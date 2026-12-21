@@ -2,18 +2,17 @@ const std = @import("std");
 const kit = @import("app_kit");
 const c = kit.c;
 const model = @import("model.zig");
+const raster = @import("raster_tools.zig");
+const actions = @import("actions.zig");
+const command_palette = @import("command_palette.zig");
+const resize_dialog = @import("resize_dialog.zig");
+const export_dialog = @import("export_dialog.zig");
+const rename_dialog = @import("rename_dialog.zig");
+const tabs_mod = @import("documents.zig");
 const HexEdit = @import("hex.zig").HexEdit;
 const portal = @import("chooser.zig");
-const bus = @import("dbus");
-const png = @import("png.zig");
 const view = @import("view.zig");
 const allocator = std.heap.c_allocator;
-
-extern "c" fn fopen(path: [*:0]const u8, mode: [*:0]const u8) ?*anyopaque;
-extern "c" fn fread(ptr: [*]u8, size: usize, count: usize, file: *anyopaque) usize;
-extern "c" fn fwrite(ptr: [*]const u8, size: usize, count: usize, file: *anyopaque) usize;
-extern "c" fn rewind(file: *anyopaque) void;
-extern "c" fn fclose(file: *anyopaque) c_int;
 
 pub const App = struct {
     w: i32 = 1000,
@@ -28,17 +27,74 @@ pub const App = struct {
     shift: bool = false,
     alt: bool = false,
     canvas: model.Canvas,
+    documents: tabs_mod.Manager,
+    native_tabs: bool = false,
+    fallback_strip: kit.ui.tab_strip = .{},
+    close_confirmation: ?u32 = null,
+    close_focus_confirm: bool = false,
+    palette: command_palette.Palette = .{},
+    resize_state: ?resize_dialog.State = null,
+    export_state: ?export_dialog.State = null,
+    rename_state: ?rename_dialog.State = null,
+    rename_document_id: u32 = 0,
+    export_quality: u8 = 90,
+    palette_pressed: ?command_palette.Hit = null,
+    inspector: view.Inspector = .color,
+    color_slot: view.ColorSlot = .foreground,
+    color_picker: view.Picker = .init(view.toColor(view.swatches[0])),
+    recent_colors: @TypeOf(view.suggestions) = view.suggestions,
+    background_color: u32 = 0xffffffff,
+    picker_focused: bool = false,
+    layer_scroll: usize = 0,
+    history_scroll: usize = 0,
+    pending_layer_opacity: ?u8 = null,
+    shape_origin: raster.Point = .{ .x = 0, .y = 0 },
+    shape_end: raster.Point = .{ .x = 0, .y = 0 },
+    preview_pixels: ?[]u32 = null,
+    preview_active: ?[]u32 = null,
+    shape_mode: raster.ShapeMode = .stroke,
+    shape_dashed: bool = false,
+    corner_radius: f64 = 8,
+    polygon_sides: u8 = 5,
+    star_mode: bool = false,
+    fill_tolerance: u8 = 0,
+    fill_contiguous: bool = true,
+    sample_all_layers: bool = false,
+    selection: ?raster.Rect = null,
+    selection_move: ?@import("selection_move.zig").State = null,
+    show_grid: bool = false,
+    show_rulers: bool = false,
+    snap_to_grid: bool = false,
+    grid_spacing: u32 = 16,
+    copied_pixels: ?raster.OwnedRaster = null,
+    pan_last_x: f64 = 0,
+    pan_last_y: f64 = 0,
+    text_point: ?raster.Point = null,
+    text_bytes: [512]u8 = undefined,
+    text_len: usize = 0,
+    text_size: u8 = 24,
+    text_mono: bool = false,
+    text_bold: bool = false,
+    text_italic: bool = false,
+    stroke_pixels: ?[]u32 = null,
+    smooth_brush: bool = true,
+    last_brush_point: raster.Point = .{ .x = 0, .y = 0 },
+    brush_angle: f64 = 45,
+    airbrush_density: u8 = 35,
+    brush_seed: u64 = 0x1d764f783bed17f9,
+    last_spray_ms: i64 = 0,
     session_bus: []const u8,
     io: std.Io,
     chooser: ?portal.Chooser = null,
-    tool: view.Tool = .pencil,
+    tool: view.Tool = .brush,
     color: u32 = view.swatches[0],
+    secondary_stroke: bool = false,
     hex_edit: ?HexEdit = null,
     clipboard_revision: u64 = 0,
     paste_requested: bool = false,
     x: f64 = -1,
     y: f64 = -1,
-    drag: enum { none, stroke, size, opacity, red, green, blue } = .none,
+    drag: enum { none, stroke, specialty, size, opacity, color_picker, layer_opacity, shape, select, move_selection, pan } = .none,
     pressed: ?view.Button = null,
     file_menu: ?view.Button = null,
     titlebar_menu_available: bool = false,
@@ -48,13 +104,19 @@ pub const App = struct {
     status_len: usize = 0,
 
     pub fn init(input: ?[:0]const u8, environ: std.process.Environ, io: std.Io) !App {
-        var canvas = if (input) |path| try loadPng(path) else try model.Canvas.init(allocator, 720, 480);
+        var canvas = if (input) |path| try @import("app_io.zig").loadDocument(io, path) else try model.Canvas.init(allocator, 720, 480);
         canvas.brush_size = 6;
-        return .{ .canvas = canvas, .session_bus = environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse "", .io = io };
+        var docs = tabs_mod.Manager.init(if (input) |path| std.fs.path.basename(path) else "Untitled");
+        docs.activeDocument().markSaved(canvas.state_id);
+        return .{ .canvas = canvas, .documents = docs, .session_bus = environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse "", .io = io };
     }
 
     pub fn deinit(self: *App) void {
         if (self.chooser) |*chooser| chooser.deinit();
+        self.cancelSelectionMove();
+        self.clearPreview();
+        if (self.copied_pixels) |*pixels| pixels.deinit(allocator);
+        self.documents.deinit();
         self.canvas.deinit();
     }
 
@@ -62,9 +124,55 @@ pub const App = struct {
         return "RediWM Paint";
     }
 
-    pub fn requestClose(self: *App) void {
-        self.closed = true;
-    }
+    pub const requestClose = actions.requestClose;
+    pub const syncDocument = actions.syncDocument;
+    pub const stripTabs = actions.stripTabs;
+    pub const adoptDocument = actions.adoptDocument;
+    pub const newDocument = actions.newDocument;
+    pub const switchDocument = actions.switchDocument;
+    pub const cycleDocument = actions.cycleDocument;
+    pub const closeDocument = actions.closeDocument;
+    pub const confirmClose = actions.confirmClose;
+    pub const tabAction = actions.tabAction;
+    pub const activeColor = actions.activeColor;
+    pub const paintColor = actions.paintColor;
+    pub const setColor = actions.setColor;
+    pub const rememberColor = actions.rememberColor;
+    pub const chooseColorSlot = actions.chooseColorSlot;
+    pub const clearPreview = actions.clearPreview;
+    pub const beginShape = actions.beginShape;
+    pub const updateShape = actions.updateShape;
+    pub const commitShape = actions.commitShape;
+    pub const fillAt = actions.fillAt;
+    pub const layerAction = actions.layerAction;
+    pub const layerOpacity = actions.layerOpacity;
+    pub const previewLayerOpacity = actions.previewLayerOpacity;
+    pub const selectLayer = actions.selectLayer;
+    pub const historySelect = actions.historySelect;
+    pub const zoomBy = actions.zoomBy;
+    pub const zoomAt = actions.zoomAt;
+    pub const resetView = actions.resetView;
+    pub const updateSelection = actions.updateSelection;
+    pub const copySelection = actions.copySelection;
+    pub const pasteSelection = actions.pasteSelection;
+    pub const cropSelection = actions.cropSelection;
+    pub const transform = actions.transform;
+    pub const openPalette = @import("app_commands.zig").openPalette;
+    pub const paletteKey = @import("app_commands.zig").paletteKey;
+    pub const paletteAction = @import("app_commands.zig").paletteAction;
+    pub const openResize = @import("app_commands.zig").openResize;
+    pub const openExport = @import("app_commands.zig").openExport;
+    pub const openRename = @import("app_commands.zig").openRename;
+    pub const renameAction = @import("app_commands.zig").renameAction;
+    pub const exportAction = @import("app_commands.zig").exportAction;
+    pub const resizeAction = @import("app_commands.zig").resizeAction;
+    pub const selectAll = @import("app_commands.zig").selectAll;
+    pub const eraseSelection = @import("app_commands.zig").eraseSelection;
+    pub const containsSelection = @import("app_selection.zig").containsSelection;
+    pub const beginSelectionMove = @import("app_selection.zig").beginSelectionMove;
+    pub const updateSelectionMove = @import("app_selection.zig").updateSelectionMove;
+    pub const cancelSelectionMove = @import("app_selection.zig").cancelSelectionMove;
+    pub const commitSelectionMove = @import("app_selection.zig").commitSelectionMove;
 
     pub fn setSuspended(self: *App, suspended: bool) void {
         self.suspended = suspended;
@@ -90,6 +198,13 @@ pub const App = struct {
 
     pub fn cancelDrag(self: *App) void {
         if (self.drag == .stroke) self.canvas.endStroke();
+        if (self.drag == .specialty) self.finishSpecialty();
+        if (self.drag == .color_picker) self.color_picker.release();
+        if (self.drag == .move_selection) self.cancelSelectionMove();
+        self.clearPreview();
+        self.pending_layer_opacity = null;
+        self.secondary_stroke = false;
+        self.syncDocument();
         self.drag = .none;
         self.pressed = null;
         self.x = -1;
@@ -99,17 +214,33 @@ pub const App = struct {
 
     pub fn geometry(self: *const App) view.Layout {
         var layout = view.Layout.init(self.w, self.h, self.canvas.width, self.canvas.height);
+        layout.inspector = self.inspector;
+        layout.tool = self.tool;
         layout.titlebar_menu = self.titlebar_menu;
+        if (!self.native_tabs) layout = layout.withFallbackTabs();
+        if (self.show_rulers) layout = layout.withRulers();
+        const doc = self.documents.activeDocumentConst();
+        const fit = layout.fit;
+        layout.canvas = .{
+            .x = fit.x + fit.w / 2 - fit.w * doc.zoom / 2 + doc.pan_x,
+            .y = fit.y + fit.h / 2 - fit.h * doc.zoom / 2 + doc.pan_y,
+            .w = fit.w * doc.zoom,
+            .h = fit.h * doc.zoom,
+        };
         layout.menu_x = std.math.clamp(self.menu_anchor_x, 6, @max(6, layout.w - view.menu_width - 6));
         return layout;
     }
 
     pub fn titlebarTabHandler(self: *App) kit.ui.client_tabs.Handler {
-        return kit.ui.client_tabs.handlerFor(self, TitlebarMenu);
+        var handler = kit.ui.client_tabs.handlerFor(self, TitlebarMenu);
+        handler.cycle_shortcut = true;
+        return handler;
     }
 
     pub fn setTitlebarTabs(self: *App, available: bool) void {
         self.titlebar_menu_available = available;
+        self.native_tabs = available;
+        self.dirty = true;
     }
 
     pub fn publishTitlebarTabs(self: *App, tabs: *kit.ui.client_tabs) void {
@@ -120,17 +251,28 @@ pub const App = struct {
             self.menu_anchor_x = 9;
             self.dirty = true;
         }
-        tabs.publish(&.{}, 0, show);
+        var storage: [kit.ui.tab_strip.max_tabs]kit.ui.client_tabs.Tab = undefined;
+        tabs.publish(self.stripTabs(&storage), self.documents.active, show);
     }
 
     const TitlebarMenu = struct {
-        pub fn select(_: *App, _: u32) void {}
-        pub fn close(_: *App, _: u32) void {}
-        pub fn newTab(_: *App) void {}
-        pub fn move(_: *App, _: u32, _: u32) void {}
+        pub fn select(self: *App, id: u32) void {
+            self.switchDocument(id);
+        }
+        pub fn close(self: *App, id: u32) void {
+            self.closeDocument(id, false);
+        }
+        pub fn newTab(self: *App) void {
+            self.newDocument();
+        }
+        pub fn move(self: *App, id: u32, index: u32) void {
+            if (self.chooser != null or self.close_confirmation != null) return;
+            _ = self.documents.reorder(id, index);
+            self.dirty = true;
+        }
 
         pub fn leading(self: *App, x: f64) void {
-            if (!self.titlebar_menu or self.chooser != null) return;
+            if (!self.titlebar_menu or self.chooser != null or self.close_confirmation != null) return;
             self.cancelDrag();
             self.hex_edit = null;
             self.menu_anchor_x = x;
@@ -138,469 +280,54 @@ pub const App = struct {
         }
     };
 
-    pub fn cursorName(self: *App) [*:0]const u8 {
-        const l = self.geometry();
-        if (self.file_menu != null) return if (l.buttonAt(self.x, self.y, true) != null) "pointer" else "default";
-        if (l.hexField().contains(self.x, self.y)) return "text";
-        if (l.canvas.contains(self.x, self.y)) return "crosshair";
-        if (l.buttonAt(self.x, self.y, false) != null or l.swatchAt(self.x, self.y) != null or
-            l.size.contains(self.x, self.y) or l.opacity.contains(self.x, self.y)) return "pointer";
-        for (0..3) |i| if (l.channel(i).contains(self.x, self.y)) return "pointer";
-        return "default";
-    }
-
-    fn canvasPoint(self: *const App, rect: view.Rect) struct { x: i32, y: i32 } {
-        // Input and layout use the same logical box, independent of the output scale.
-        const w: f64 = @floatFromInt(self.canvas.width);
-        const h: f64 = @floatFromInt(self.canvas.height);
-        return .{
-            .x = @intFromFloat(@floor(std.math.clamp((self.x - rect.x) * w / rect.w, -w, 2 * w))),
-            .y = @intFromFloat(@floor(std.math.clamp((self.y - rect.y) * h / rect.h, -h, 2 * h))),
-        };
-    }
-
-    pub fn handleMotion(self: *App, x: f64, y: f64) void {
-        self.x = x;
-        self.y = y;
-        const l = self.geometry();
-        if (self.file_menu != null) {
-            if (l.buttonAt(x, y, true)) |item| {
-                if (item == .open or item == .save) self.file_menu = item;
-            }
-        } else self.updateDrag(l);
-        self.dirty = true;
-    }
-
-    fn updateDrag(self: *App, l: view.Layout) void {
-        switch (self.drag) {
-            .none => {},
-            .stroke => {
-                const point = self.canvasPoint(l.canvas);
-                self.canvas.extendStroke(point.x, point.y);
-            },
-            .size => self.canvas.brush_size = view.sliderValue(l.size, self.x, 1, 64),
-            .opacity => self.canvas.brush_opacity = view.sliderValue(l.opacity, self.x, 0, 255),
-            .red, .green, .blue => {
-                const i: usize = switch (self.drag) {
-                    .red => 0,
-                    .green => 1,
-                    .blue => 2,
-                    else => unreachable,
-                };
-                const shift_by: u5 = @intCast((2 - i) * 8);
-                const value: u32 = view.sliderValue(l.channel(i), self.x, 0, 255);
-                self.color = (self.color & ~(@as(u32, 255) << shift_by)) | (value << shift_by);
-            },
-        }
-    }
-
-    pub fn handleButton(self: *App, code: u32, down: bool) void {
-        if (code != 0x110) return;
-        const l = self.geometry();
-        self.dirty = true;
-        const button_at_pointer = l.buttonAt(self.x, self.y, self.file_menu != null);
-        if (!down) {
-            if (self.drag == .stroke) self.canvas.endStroke();
-            self.drag = .none;
-            if (self.pressed) |button| {
-                if (button_at_pointer == button) self.activate(button);
-            }
-            self.pressed = null;
-            return;
-        }
-        if (self.file_menu != null and button_at_pointer == null) {
-            self.file_menu = null;
-            self.pressed = null;
-            return;
-        }
-        if (self.file_menu == null and l.hexField().contains(self.x, self.y)) {
-            var edit: HexEdit = .{};
-            const initial = std.fmt.bufPrint(&edit.bytes, "#{X:0>6}", .{self.color & 0xffffff}) catch unreachable;
-            edit.len = initial.len;
-            edit.cursor = initial.len;
-            self.hex_edit = edit;
-            self.pressed = null;
-            return;
-        }
-        self.hex_edit = null;
-        if (button_at_pointer) |button| {
-            if ((button == .undo and !self.canvas.canUndo()) or
-                (button == .redo and !self.canvas.canRedo()) or
-                (button == .file_menu and self.chooser != null)) return;
-            self.pressed = button;
-            return;
-        }
-        if (l.swatchAt(self.x, self.y)) |i| {
-            self.color = view.swatches[i];
-            return;
-        }
-        if (l.size.contains(self.x, self.y)) {
-            self.drag = .size;
-        } else if (l.opacity.contains(self.x, self.y)) {
-            self.drag = .opacity;
-        } else if (l.channel(0).contains(self.x, self.y)) {
-            self.drag = .red;
-        } else if (l.channel(1).contains(self.x, self.y)) {
-            self.drag = .green;
-        } else if (l.channel(2).contains(self.x, self.y)) {
-            self.drag = .blue;
-        } else if (l.canvas.contains(self.x, self.y)) {
-            const point = self.canvasPoint(l.canvas);
-            if (self.tool == .picker) {
-                if (self.canvas.sample(point.x, point.y)) |color| self.color = color;
-                self.tool = .pencil;
-            } else {
-                self.canvas.beginStroke(point.x, point.y, if (self.tool == .eraser) .eraser else .pencil, self.color) catch {
-                    self.setStatus("Not enough memory to start a stroke", .{});
-                    return;
-                };
-                self.drag = .stroke;
-            }
-            return;
-        }
-        self.updateDrag(l);
-    }
-
-    fn activate(self: *App, button: view.Button) void {
-        switch (button) {
-            .file_menu => if (self.chooser == null) {
-                if (!self.titlebar_menu) self.menu_anchor_x = 9;
-                self.file_menu = if (self.file_menu == null) .open else null;
-            },
-            .pencil => self.tool = .pencil,
-            .eraser => self.tool = .eraser,
-            .picker => self.tool = .picker,
-            .undo => _ = self.canvas.undo(),
-            .redo => _ = self.canvas.redo(),
-            .open => self.choose(.open),
-            .save => self.choose(.save_as),
-        }
-        self.dirty = true;
-    }
-
-    pub fn handleKey(self: *App, symbol: u32, utf8: []const u8) void {
-        if (!self.focused or self.alt or self.drag != .none) return;
-        if (self.hex_edit != null) {
-            self.handleHexKey(symbol, utf8);
-            return;
-        }
-        if (self.file_menu) |selected| {
-            self.dirty = true;
-            switch (symbol) {
-                c.XKB_KEY_Escape, c.XKB_KEY_F10 => self.file_menu = null,
-                c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Tab => self.file_menu = if (selected == .open) .save else .open,
-                c.XKB_KEY_Return, c.XKB_KEY_KP_Enter, c.XKB_KEY_space => self.activate(selected),
-                else => {},
-            }
-            if (!self.ctrl or symbol == c.XKB_KEY_F10) return;
-        }
-        if (symbol == c.XKB_KEY_F10) {
-            self.activate(.file_menu);
-            return;
-        }
-        if (self.ctrl) {
-            switch (symbol) {
-                c.XKB_KEY_z, c.XKB_KEY_Z => self.activate(if (self.shift) .redo else .undo),
-                c.XKB_KEY_y, c.XKB_KEY_Y => self.activate(.redo),
-                c.XKB_KEY_o, c.XKB_KEY_O => self.activate(.open),
-                c.XKB_KEY_s, c.XKB_KEY_S => self.activate(.save),
-                c.XKB_KEY_e, c.XKB_KEY_E => if (self.shift and self.chooser == null) {
-                    self.save();
-                    self.dirty = true;
-                },
-                c.XKB_KEY_q, c.XKB_KEY_Q => self.requestClose(),
-                else => {},
-            }
-            return;
-        }
-        switch (symbol) {
-            c.XKB_KEY_b, c.XKB_KEY_B => self.activate(.pencil),
-            c.XKB_KEY_e, c.XKB_KEY_E => self.activate(.eraser),
-            c.XKB_KEY_i, c.XKB_KEY_I => self.activate(.picker),
-            else => {},
-        }
-    }
-
-    fn handleHexKey(self: *App, symbol: u32, utf8: []const u8) void {
-        const edit = if (self.hex_edit) |*value| value else return;
-        self.dirty = true;
-        if (self.ctrl) {
-            switch (symbol) {
-                c.XKB_KEY_a, c.XKB_KEY_A => edit.select_all = true,
-                c.XKB_KEY_v, c.XKB_KEY_V => self.paste_requested = true,
-                else => {},
-            }
-            return;
-        }
-        switch (symbol) {
-            c.XKB_KEY_Escape => self.hex_edit = null,
-            c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => {
-                self.color = edit.color() catch {
-                    edit.invalid = true;
-                    return;
-                };
-                self.hex_edit = null;
-            },
-            c.XKB_KEY_BackSpace, c.XKB_KEY_Delete => {
-                if (edit.select_all) {
-                    edit.len = 0;
-                    edit.cursor = 0;
-                } else if (symbol == c.XKB_KEY_BackSpace and edit.cursor > 0) {
-                    edit.cursor -= 1;
-                    edit.erase(edit.cursor);
-                } else if (symbol == c.XKB_KEY_Delete) edit.erase(edit.cursor);
-                edit.select_all = false;
-                edit.invalid = false;
-            },
-            c.XKB_KEY_Left, c.XKB_KEY_Home => {
-                edit.cursor = if (edit.select_all or symbol == c.XKB_KEY_Home) 0 else edit.cursor -| 1;
-                edit.select_all = false;
-            },
-            c.XKB_KEY_Right, c.XKB_KEY_End => {
-                edit.cursor = if (edit.select_all or symbol == c.XKB_KEY_End) edit.len else @min(edit.len, edit.cursor + 1);
-                edit.select_all = false;
-            },
-            else => edit.insert(utf8),
-        }
-    }
-
-    pub fn clipboardText(_: *App) []const u8 {
-        return "";
-    }
-
-    pub fn pasteText(self: *App, text: []const u8) void {
-        if (self.hex_edit) |*edit| {
-            edit.insert(std.mem.trim(u8, text, " \t\r\n"));
-            self.dirty = true;
-        }
-    }
-
-    pub fn keyRepeats(_: *App, _: u32, _: []const u8) bool {
-        return false;
-    }
-
-    pub fn inspectionSnapshot(self: *const App, arena: std.mem.Allocator, titlebar_height: i32, _: u32, _: u32) !kit.ui.client_inspection.Snapshot {
-        const inspection = kit.ui.client_inspection;
-        const title: f64 = @floatFromInt(titlebar_height);
-        const l = self.geometry();
-        const buttons = l.toolbarButtons();
-        const regular_controls = 1 + buttons.len + 6 + view.swatches.len;
-        const controls = try arena.alloc(inspection.Control, regular_controls + if (self.file_menu == null) @as(usize, 0) else view.file_items.len);
-        controls[0] = .{ .id = "canvas", .rect = inspectRect(l.canvas, title) };
-        for (buttons, 1..) |button, i| controls[i] = .{
-            .id = @tagName(button),
-            .rect = inspectRect(l.button(button), title),
-            .enabled = switch (button) {
-                .undo => self.canvas.canUndo(),
-                .redo => self.canvas.canRedo(),
-                .file_menu => self.chooser == null,
-                else => true,
-            },
-        };
-        const start = 1 + buttons.len;
-        controls[start] = .{ .id = "size", .rect = inspectRect(l.size, title) };
-        controls[start + 1] = .{ .id = "opacity", .rect = inspectRect(l.opacity, title) };
-        for ([_][]const u8{ "red", "green", "blue" }, 0..) |id, i| controls[start + 2 + i] = .{
-            .id = id,
-            .rect = inspectRect(l.channel(i), title),
-        };
-        for (0..view.swatches.len) |i| controls[start + 5 + i] = .{
-            .id = try std.fmt.allocPrint(arena, "swatch_{d}", .{i}),
-            .rect = inspectRect(l.swatch(i), title),
-        };
-        controls[regular_controls - 1] = .{ .id = "hex_color", .rect = inspectRect(l.hexField(), title) };
-        if (self.file_menu != null) for (view.file_items, controls[regular_controls..]) |item, *control| {
-            control.* = .{ .id = @tagName(item), .rect = inspectRect(l.button(item), title) };
-        };
-        return .{
-            .width = self.w,
-            .height = self.h + titlebar_height,
-            .scale = self.scale,
-            .folder = "",
-            .list_view = false,
-            .location_field = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
-            .toolbar = if (self.closed or self.suspended)
-                &.{}
-            else if (self.file_menu != null)
-                controls[regular_controls..]
-            else
-                controls,
-            .breadcrumbs = &.{},
-            .sidebar_rows = &.{},
-            .viewport = inspectRect(l.canvas, title),
-            .entries = &.{},
-            .entries_offset = 0,
-            .entries_total = 0,
-        };
-    }
+    pub const cursorName = @import("app_input.zig").cursorName;
+    pub const canvasPoint = @import("app_input.zig").canvasPoint;
+    pub const handleMotion = @import("app_input.zig").handleMotion;
+    pub const updateDrag = @import("app_input.zig").updateDrag;
+    pub const releasePointer = @import("app_input.zig").releasePointer;
+    pub const handleButton = @import("app_input.zig").handleButton;
+    pub const handleAxis = @import("app_input.zig").handleAxis;
+    pub const activate = @import("app_input.zig").activate;
+    pub const menuStep = @import("app_input.zig").menuStep;
+    pub const handleKey = @import("app_input.zig").handleKey;
+    pub const handleHexKey = @import("app_input.zig").handleHexKey;
+    pub const clipboardText = @import("app_input.zig").clipboardText;
+    pub const pasteText = @import("app_input.zig").pasteText;
+    pub const keyRepeats = @import("app_input.zig").keyRepeats;
+    pub const inspectionSnapshot = @import("app_inspection.zig").snapshot;
 
     pub fn render(self: *App, cr: *c.cairo_t) void {
         view.render(self, cr);
+        if (self.palette.visible) self.palette.paint(cr, self.palette.layout(self.w, self.h), self.focused, .{ .x = self.x, .y = self.y });
+        if (self.resize_state) |*state| state.paint(cr, resize_dialog.Geometry.init(self.w, self.h), self.x, self.y);
+        if (self.export_state) |*state| state.paint(cr, export_dialog.Geometry.init(self.w, self.h), self.x, self.y);
+        if (self.rename_state) |*state| state.paint(cr, rename_dialog.Geometry.init(self.w, self.h), self.x, self.y);
     }
 
-    fn setStatus(self: *App, comptime fmt: []const u8, args: anytype) void {
+    pub fn setStatus(self: *App, comptime fmt: []const u8, args: anytype) void {
         const result = std.fmt.bufPrint(&self.status, fmt, args) catch "";
         self.status_len = result.len;
     }
 
-    fn choose(self: *App, kind: portal.Kind) void {
-        self.file_menu = null;
-        if (self.chooser != null) return;
-        if (self.session_bus.len == 0) {
-            self.setStatus("System file chooser is unavailable", .{});
-            return;
-        }
-        // The opener keeps a pointer to the chooser, so start it in place.
-        self.chooser = .{ .kind = kind, .loop = undefined, .started_at = 0 };
-        if (self.chooser) |*chooser| chooser.start(kind, self.session_bus, self.io, bus.connection.nowMs()) catch {
-            self.chooser = null;
-            self.setStatus("Could not contact the system file chooser", .{});
-            return;
-        };
-        self.setStatus("Waiting for the system file chooser", .{});
-    }
-
-    pub fn pollFds(self: *App, fds: []c.struct_pollfd) usize {
-        const chooser = if (self.chooser) |*active| active else return 0;
-        if (fds.len == 0) return 0;
-        fds[0] = .{ .fd = chooser.fd(), .events = c.POLLIN, .revents = 0 };
-        return 1;
-    }
-
-    pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
-        if (fds.len != 0 and fds[0].revents != 0) {
-            if (self.chooser) |*chooser| chooser.dispatch();
-        }
-    }
-
+    pub const choose = @import("app_io.zig").choose;
+    pub const pollFds = @import("app_io.zig").pollFds;
+    pub const pollReady = @import("app_io.zig").pollReady;
     pub fn timeoutMs(self: *App, now: i64) ?i64 {
-        const chooser = if (self.chooser) |*active| active else return null;
-        if (chooser.conn != null) return null;
-        return @max(0, chooser.started_at + 5000 - now);
+        if (self.drag == .specialty and self.tool == .airbrush) return @max(0, self.last_spray_ms + 40 - now);
+        return @import("app_io.zig").timeoutMs(self, now);
     }
-
     pub fn onLoop(self: *App, now: i64) void {
-        const chooser = if (self.chooser) |*active| active else return;
-        const result = chooser.result orelse if (chooser.conn == null and now >= chooser.started_at + 5000)
-            portal.Selection.failed
-        else
-            return;
-        if (chooser.result != null) chooser.result = .canceled;
-        defer portal.freeSelection(result);
-        const kind = chooser.kind;
-        chooser.deinit();
-        self.chooser = null;
-        self.dirty = true;
-        switch (result) {
-            .canceled => self.setStatus("", .{}),
-            .failed => self.setStatus("System file chooser failed or is unavailable", .{}),
-            .path => |path| switch (kind) {
-                .open => self.openChosen(path),
-                .save_as => self.saveChosen(path),
-            },
-        }
+        @import("app_gestures.zig").sprayTick(self, now);
+        @import("app_io.zig").onLoop(self, now);
     }
-
-    fn openChosen(self: *App, path: [:0]const u8) void {
-        var canvas = loadPng(path) catch {
-            self.setStatus("Could not open this PNG", .{});
-            return;
-        };
-        self.cancelDrag();
-        canvas.brush_size = self.canvas.brush_size;
-        canvas.brush_opacity = self.canvas.brush_opacity;
-        self.canvas.deinit();
-        self.canvas = canvas;
-        self.setStatus("Opened {s}", .{std.fs.path.basename(path)});
+    pub fn pointerLeave(self: *App) void {
+        if (self.drag != .none) self.cancelDrag();
+        self.secondary_stroke = false;
     }
-
-    fn saveChosen(self: *App, path: [:0]const u8) void {
-        const bytes = png.encode(allocator, self.canvas.width, self.canvas.height, self.canvas.pixels) catch {
-            self.setStatus("Could not encode the PNG", .{});
-            return;
-        };
-        defer allocator.free(bytes);
-        var file = std.Io.Dir.cwd().createFileAtomic(self.io, path, .{ .replace = true }) catch {
-            self.setStatus("Could not open the selected save location", .{});
-            return;
-        };
-        defer file.deinit(self.io);
-        file.file.writeStreamingAll(self.io, bytes) catch {
-            self.setStatus("Could not finish writing the PNG", .{});
-            return;
-        };
-        file.replace(self.io) catch {
-            self.setStatus("Could not replace the selected PNG", .{});
-            return;
-        };
-        self.setStatus("Saved {s}", .{std.fs.path.basename(path)});
-    }
-
-    fn save(self: *App) void {
-        const bytes = png.encode(allocator, self.canvas.width, self.canvas.height, self.canvas.pixels) catch {
-            self.setStatus("Could not encode the PNG", .{});
-            return;
-        };
-        defer allocator.free(bytes);
-        var name: [64]u8 = undefined;
-        for (1..100) |i| {
-            const path = std.fmt.bufPrintSentinel(&name, "rediwm-paint-{d}.png", .{i}, 0) catch unreachable;
-            // Exclusive creation: saving never overwrites an existing file.
-            const file = fopen(path, "wbx") orelse continue;
-            const written = fwrite(bytes.ptr, 1, bytes.len, file);
-            const closed = fclose(file);
-            if (written != bytes.len or closed != 0) {
-                self.setStatus("Could not finish writing {s}", .{path});
-                return;
-            }
-            self.setStatus("Saved {s}", .{path});
-            return;
-        }
-        self.setStatus("Could not create a new PNG in this directory", .{});
-    }
+    pub const save = @import("app_io.zig").save;
+    pub const beginSpecialty = @import("app_gestures.zig").beginSpecialty;
+    pub const extendSpecialty = @import("app_gestures.zig").extendSpecialty;
+    pub const finishSpecialty = @import("app_gestures.zig").finishSpecialty;
+    pub const handleTextKey = @import("app_gestures.zig").handleTextKey;
+    pub const commitText = @import("app_gestures.zig").commitText;
 };
-
-fn inspectRect(rect: view.Rect, title: f64) kit.ui.client_inspection.Rect {
-    return .{ .x = rect.x, .y = rect.y + title, .w = rect.w, .h = rect.h };
-}
-
-fn readPngData(context: ?*anyopaque, bytes: [*c]u8, length: c_uint) callconv(.c) c.cairo_status_t {
-    if (fread(bytes, 1, length, context.?) != length) return c.CAIRO_STATUS_READ_ERROR;
-    return c.CAIRO_STATUS_SUCCESS;
-}
-
-fn loadPng(path: [:0]const u8) !model.Canvas {
-    const file = fopen(path, "rb") orelse return error.CannotOpenImage;
-    defer _ = fclose(file);
-    // Check the canvas limits before the decoder allocates an image buffer.
-    var header: [24]u8 = undefined;
-    if (fread(&header, 1, header.len, file) != header.len or
-        !std.mem.eql(u8, header[0..8], "\x89PNG\r\n\x1a\n") or
-        !std.mem.eql(u8, header[12..16], "IHDR")) return error.InvalidPng;
-    const w = std.mem.readInt(u32, header[16..20], .big);
-    const h = std.mem.readInt(u32, header[20..24], .big);
-    _ = try model.pixelCount(w, h);
-    rewind(file);
-    const image = c.cairo_image_surface_create_from_png_stream(readPngData, file) orelse return error.InvalidPng;
-    defer c.cairo_surface_destroy(image);
-    if (c.cairo_surface_status(image) != c.CAIRO_STATUS_SUCCESS or
-        c.cairo_image_surface_get_width(image) != @as(c_int, @intCast(w)) or
-        c.cairo_image_surface_get_height(image) != @as(c_int, @intCast(h))) return error.InvalidPng;
-    var canvas = try model.Canvas.init(allocator, w, h);
-    errdefer canvas.deinit();
-    {
-        const target = view.surface(&canvas) orelse return error.InvalidImageSurface;
-        defer c.cairo_surface_destroy(target);
-        if (c.cairo_surface_status(target) != c.CAIRO_STATUS_SUCCESS) return error.InvalidImageSurface;
-        const cr = c.cairo_create(target) orelse return error.InvalidImageSurface;
-        defer c.cairo_destroy(cr);
-        if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS) return error.InvalidImageSurface;
-        // Import premultiplied pixels, including alpha.
-        c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
-        c.cairo_set_source_surface(cr, image, 0, 0);
-        c.cairo_paint(cr);
-        c.cairo_surface_flush(target);
-    }
-    try canvas.replaceFromPixels(canvas.pixels);
-    return canvas;
-}

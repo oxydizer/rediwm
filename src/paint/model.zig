@@ -415,18 +415,20 @@ pub const Canvas = struct {
         self.recompose();
     }
 
-    fn compositePixel(self: *const Canvas, i: usize, preview: ?[]const u32) u32 {
+    fn compositePixel(self: *const Canvas, i: usize, preview: ?[]const u32, opacity_override: ?u8) u32 {
         var out: u32 = 0;
         for (self.layers.items) |entry| {
-            if (!entry.visible or entry.opacity == 0) continue;
-            const pixel = if (preview != null and entry.id == self.active_layer_id) preview.?[i] else entry.pixels[i];
-            out = layer.composite(out, layer.scale(pixel, entry.opacity), entry.blend_mode);
+            const active = entry.id == self.active_layer_id;
+            const opacity = if (active) opacity_override orelse entry.opacity else entry.opacity;
+            if (!entry.visible or opacity == 0) continue;
+            const pixel = if (preview != null and active) preview.?[i] else entry.pixels[i];
+            out = layer.composite(out, layer.scale(pixel, opacity), entry.blend_mode);
         }
         return out;
     }
 
     fn recompose(self: *Canvas) void {
-        for (self.pixels, 0..) |*pixel, i| pixel.* = self.compositePixel(i, null);
+        for (self.pixels, 0..) |*pixel, i| pixel.* = self.compositePixel(i, null, null);
     }
 
     /// Composite a tool preview without changing the model, history, or saved
@@ -438,7 +440,15 @@ pub const Canvas = struct {
         for (self.layers.items) |entry| {
             if (overlap(target, entry.pixels)) return error.AliasedPreview;
         }
-        for (target, 0..) |*pixel, i| pixel.* = self.compositePixel(i, preview_pixels);
+        for (target, 0..) |*pixel, i| pixel.* = self.compositePixel(i, preview_pixels, null);
+    }
+
+    /// Preview active layer opacity without recording an edit or changing the composite.
+    pub fn compositeWithActiveOpacity(self: *const Canvas, target: []u32, opacity: u8) !void {
+        if (target.len != self.pixels.len) return error.InvalidPixelCount;
+        if (overlap(target, self.pixels)) return error.AliasedPreview;
+        for (self.layers.items) |entry| if (overlap(target, entry.pixels)) return error.AliasedPreview;
+        for (target, 0..) |*pixel, i| pixel.* = self.compositePixel(i, null, opacity);
     }
 
     pub fn sample(self: *const Canvas, x: i32, y: i32) ?u32 {
@@ -576,7 +586,7 @@ pub const Canvas = struct {
                 if (pixel == pixels[i]) continue;
                 pixels[i] = pixel;
                 self.stroke.?.changed = true;
-                self.pixels[i] = self.compositePixel(i, null);
+                self.pixels[i] = self.compositePixel(i, null, null);
             }
         }
     }

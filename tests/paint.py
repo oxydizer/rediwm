@@ -90,7 +90,10 @@ def run(scale):
                 assert {"open", "save"}.isdisjoint(toolbar_ids())
                 def titlebar_menu():
                     nodes = ipc.get_widget_tree(f"window/{win['id']}")["widgets"]
-                    matches = [node for node in nodes if node["name"] == "app_menu" and node["visible"]]
+                    # Paint v2 publishes document tabs. RediWM identifies the
+                    # leading icon of a populated strip as tab_leading, not
+                    # the standalone app_menu used by Paint v1.
+                    matches = [node for node in nodes if node["name"] == "tab_leading" and node["visible"]]
                     assert len(matches) <= 1, matches
                     return matches[0] if matches else None
 
@@ -132,6 +135,9 @@ def run(scale):
                 erased = exported(win)
                 assert erased.getpixel(sample) == WHITE
                 ipc.close_window(win["id"])
+                wait_for(lambda: "confirm_close" in toolbar_ids(),
+                         "Raster export must not silently discard editable layers")
+                ui.client_click(win, "confirm_close")
                 ipc.wait_for("window_closed", window_id=win["id"])
                 assert app.wait(timeout=5) == 0
 
@@ -157,6 +163,9 @@ def run(scale):
                 ui.client_click(win, "canvas", at={"x": 0.5, "y": 0.9})
                 assert exported(win).getpixel(raster_target(win, canceled_dot, painted.size)) == (26, 43, 60)
                 ipc.close_window(win["id"])
+                wait_for(lambda: "confirm_close" in toolbar_ids(),
+                         "Raster export must not silently discard editable layers")
+                ui.client_click(win, "confirm_close")
                 ipc.wait_for("window_closed", window_id=win["id"])
                 assert app.wait(timeout=5) == 0
                 print(f"PASS: Paint file menu, editable hex, alignment, history, tools, and PNG round-trip at {scale}x")

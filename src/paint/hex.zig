@@ -1,8 +1,8 @@
-//! Editing buffer for an opaque RGB hex color.
+//! Editing buffer for RGB or RGBA hex colors.
 const std = @import("std");
 
 pub const HexEdit = struct {
-    bytes: [7]u8 = undefined,
+    bytes: [9]u8 = undefined,
     len: usize = 0,
     cursor: usize = 0,
     select_all: bool = true,
@@ -36,9 +36,14 @@ pub const HexEdit = struct {
     pub fn color(edit: *const HexEdit) !u32 {
         const raw = edit.text();
         const digits = if (std.mem.startsWith(u8, raw, "#")) raw[1..] else raw;
-        if (digits.len != 6) return error.InvalidHexColor;
-        const rgb = try std.fmt.parseInt(u24, digits, 16);
-        return 0xff000000 | @as(u32, rgb);
+        return switch (digits.len) {
+            6 => 0xff000000 | @as(u32, try std.fmt.parseInt(u24, digits, 16)),
+            8 => blk: {
+                const rgba = try std.fmt.parseInt(u32, digits, 16);
+                break :blk (rgba << 24) | (rgba >> 8);
+            },
+            else => error.InvalidHexColor,
+        };
     }
 };
 
@@ -62,4 +67,13 @@ test "invalid or incomplete input never becomes an RGB color" {
     field.erase(2);
     try std.testing.expectEqualStrings("12456", field.text());
     try std.testing.expectError(error.InvalidHexColor, field.color());
+}
+
+test "RGBA hex preserves straight alpha and uses CSS channel order" {
+    var field: HexEdit = .{};
+    field.insert("#A1B2C380");
+    try std.testing.expectEqual(@as(u32, 0x80a1b2c3), try field.color());
+    field.select_all = true;
+    field.insert("#ffffff00");
+    try std.testing.expectEqual(@as(u32, 0x00ffffff), try field.color());
 }
