@@ -90,6 +90,7 @@ struct desktop_host {
   bool (*input_settings)(void *context, struct input_settings *settings);
   void (*pointer_info)(void *context, void *device, struct pointer_info *info);
   void (*pointer_settings)(void *context, const char *id, bool touchpad, struct pointer_settings *settings);
+  double (*pointer_multiplier)(void *context, double dx, double dy);
   bool (*step)(void *context, int width, int height, bool wake, int *delay);
   bool (*paint)(void *context, uint32_t *pixels);
   void (*motion)(void *context, double x, double y, bool inside);

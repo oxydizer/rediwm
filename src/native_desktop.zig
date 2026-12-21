@@ -84,6 +84,8 @@ const Bar = @import("taskbar/native.zig");
 const Host = struct {
     bar: Bar = .{},
     preferences: ?config.loader.Config = null,
+    accel_profile: config.types.AccelProfile = .flat,
+    accel_curve: config.types.AccelCurve = undefined,
     cursor_theme: ?ui.xcursor.Theme = null,
     io: std.Io,
     env: std.process.Environ,
@@ -247,6 +249,8 @@ const Host = struct {
     fn inputSettings(context: ?*anyopaque, result: [*c]native.struct_input_settings) callconv(.c) bool {
         const self = from(context);
         const input = if (self.preferences) |*prefs| prefs.input else config.loader.InputConfig{};
+        self.accel_profile = input.accel_profile;
+        self.accel_curve = config.types.AccelCurve.init(input.accel_p1, input.accel_p2, input.accel_max_speed);
         const map = if (self.preferences) |*prefs| prefs.keyboard_keymap else null;
         const keyboard_map: *c.xkb_keymap = if (map) |loaded|
             c.xkb_keymap_ref(@ptrCast(loaded)) orelse return false
@@ -301,6 +305,11 @@ const Host = struct {
             .tap_drag = effective.tap_drag,
             .disable_while_typing = effective.disable_while_typing,
         };
+    }
+
+    fn pointerMultiplier(context: ?*anyopaque, dx: f64, dy: f64) callconv(.c) f64 {
+        const self = from(context);
+        return self.accel_curve.multiplier(self.accel_profile, dx, dy);
     }
 
     fn init(self: *Host) !void {
@@ -637,6 +646,7 @@ pub fn main(init: std.process.Init) u8 {
         .input_settings = Host.inputSettings,
         .pointer_info = if (kms) Host.pointerInfo else null,
         .pointer_settings = if (kms) Host.pointerSettings else null,
+        .pointer_multiplier = if (kms) Host.pointerMultiplier else null,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,

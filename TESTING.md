@@ -543,7 +543,11 @@ touchpad settings, unsupported capabilities, ambiguous keys and reconnect.
 The simulated input lane checks that the native desktop applies non-default
 touchpad speed, scroll direction, handedness, tap, tap-drag and
 disable-while-typing overrides for an exact persisted USB identity, at
-discovery and on seat resume.
+discovery and on seat resume. The same lane drives a known linear Bezier
+profile, checks adjusted and raw relative deltas, confirms absolute
+coordinates and verifies that a locked pointer does not move.
+`make -C tests/native_scene motion-precision` tests the physical pointer's
+fixed-point carry, warp and constraint reset without a display.
 
 Run `make -C tests/native_scene kms` on Linux with libdrm, libseat,
 libinput and libudev development files and the native desktop prerequisites. Both KMS-enabled desktop

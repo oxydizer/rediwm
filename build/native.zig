@@ -125,6 +125,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         archive.addFileInput(b.path("src/native/direct_input.h"));
         archive.addFileInput(b.path("src/native/direct_pointer.c"));
         archive.addFileInput(b.path("src/native/direct_pointer.h"));
+        archive.addFileInput(b.path("src/native/direct_motion.h"));
         module.addImport("c_libinput", support.cHeader(b, target, module.optimize.?, b.path("src/c/libinput.h"), &.{ "libinput", "libudev" }));
         if (renderer == .pixman) module.linkSystemLibrary("drm", .{});
         inline for (.{ "libseat", "libinput", "libudev" }) |lib| module.linkSystemLibrary(lib, .{});

@@ -590,6 +590,16 @@ def run(binary, directory, scenario, driver, editor):
                    TMPDIR=str(root), WAYLAND_DISPLAY=child)
 
         disable_clock(root, env)
+        # All geometry-oriented fixtures use flat motion for exact pixel
+        # placement. Exercise the configurable curve in its own lane.
+        if scenario != "input":
+            with Path(env["REDIWM_CONFIG"]).open("a") as settings:
+                if scenario == "acceleration":
+                    settings.write('[input]\naccel_profile = "bezier"\n'
+                                   'accel_p1 = [0.33333333, 0.33333333]\n'
+                                   'accel_p2 = [0.66666667, 0.66666667]\naccel_max_speed = 8.0\n')
+                else:
+                    settings.write('[input]\naccel_profile = "flat"\n')
         rotation = scenario.startswith("rotation-")
         if rotation:
             with Path(env["REDIWM_CONFIG"]).open("a") as settings:
@@ -603,7 +613,7 @@ def run(binary, directory, scenario, driver, editor):
                 for field in (b"Fixture touchpad", b"serial", b"fixture-touchpad-1", b"00"):
                     digest.update(struct.pack("<Q", len(field)) + field)
                 key = prefix.decode() + digest.hexdigest()
-                settings.write('[input]\npointer_speed_touchpad = 0.35\nleft_handed = false\n'
+                settings.write('[input]\naccel_profile = "flat"\npointer_speed_touchpad = 0.35\nleft_handed = false\n'
                                'natural_scroll = true\ntap_to_click = true\ntap_drag = true\n'
                                'disable_while_typing_touchpad = true\n'
                                f'[[input_device]]\nid = "{key}"\npointer_speed = -0.45\n'
@@ -634,7 +644,7 @@ def run(binary, directory, scenario, driver, editor):
         backend = ["--drm-fd", str(device.fileno())]
         driver_env = dict(env, LD_PRELOAD=str(driver), REDIWM_TEST_KMS_CASE=scenario,
                           REDIWM_TEST_SCANOUT_FD=str(storage.fileno()))
-        if rotation or scenario in ("input", "hotplug", "stacked", "capture", "plane"):
+        if rotation or scenario in ("input", "acceleration", "hotplug", "stacked", "capture", "plane"):
             from theme_packs import cursor_bytes
             icons = root / "icons"
             theme = icons / "default/cursors"
@@ -642,7 +652,7 @@ def run(binary, directory, scenario, driver, editor):
             arrow_color = 0xffdd7755
             (theme / "default").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", arrow_color))]))
             driver_env["XCURSOR_PATH"] = str(icons)
-        if rotation or scenario in ("seat", "input", "hotplug", "stacked", "capture", "sleep", "login", "plane"):
+        if rotation or scenario in ("seat", "input", "acceleration", "hotplug", "stacked", "capture", "sleep", "login", "plane"):
             monitor, notifications = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(monitor)
             stack.enter_context(notifications)
@@ -711,6 +721,53 @@ def run(binary, directory, scenario, driver, editor):
             assert pointer.process.wait(timeout=5) == 0
             if editor:
                 check_editor(display, source, launch, env, editor, root)
+            display.settle(front)
+            server.terminate()
+            assert server.wait(timeout=6) == 0
+        elif scenario == "acceleration":
+            # The simulated linear Bezier profile reaches unit gain at
+            # magnitude eight. Two counts yield half a logical pixel.
+            source.sendall(struct.pack("=iii", ord("a"), 0, 0))
+            front = display.event("queued")
+            display.complete()
+            front = display.settle(front)
+            pointer = Observer(launch([driver.parent / "pointer/constraints-client"], env=env))
+            pointer.expect("ready")
+            pointer.expect("configure")
+            pointer.expect("enter main")
+
+            def command(value):
+                start = len(pointer.events)
+                pointer.process.stdin.write(value + "\n")
+                pointer.process.stdin.flush()
+                pointer.expect("ack " + value)
+                return pointer.events[start:]
+
+            command("relative")
+            command("warp main 40 40")
+            source.sendall(struct.pack("=iii", ord("m"), 2, 0))
+            pointer.expect("relative 0.500 0.000 2.000 0.000")
+            pointer.expect("motion 40.500 40.000")
+            source.sendall(struct.pack("=iii", ord("m"), 8, 0))
+            pointer.expect("relative 8.000 0.000 8.000 0.000")
+            pointer.expect("motion 48.500 40.000")
+            # Absolute coordinates must not be multiplied by a curve.
+            source.sendall(struct.pack("=iii", ord("p"), 90, 70))
+            front = display.settle(front)
+            assert display.pixel(front, 90, 70) == arrow_color
+            # Locked relative input retains the original unaccelerated
+            # count and adjusted delta without moving the cursor.
+            events = command("lock persistent")
+            if "locked" not in events:
+                pointer.expect("locked")
+            start = len(pointer.events)
+            source.sendall(struct.pack("=iii", ord("m"), 2, 0))
+            pointer.expect("relative 0.500 0.000 2.000 0.000")
+            command("sync")
+            assert not any(line.startswith("motion ") for line in pointer.events[start:])
+            command("unlock")
+            pointer.process.stdin.close()
+            assert pointer.process.wait(timeout=5) == 0
             display.settle(front)
             server.terminate()
             assert server.wait(timeout=6) == 0
@@ -801,8 +858,9 @@ if __name__ == "__main__":
                     run(binary, suite, scenario, driver, None)
                 continue
             if args.input_only:
-                run(binary, suite, "input", driver, args.editor)
-                print(f"{binary}: simulated input preferences and input delivery passed")
+                for scenario in ("input", "acceleration"):
+                    run(binary, suite, scenario, driver, args.editor)
+                print(f"{binary}: simulated input preferences, acceleration and input delivery passed")
                 continue
             if args.mixed_scale_only:
                 for scenario in ("hotplug", "stacked"):
@@ -812,6 +870,6 @@ if __name__ == "__main__":
             for transform in orientation.REFERENCE:
                 run(binary, suite, "rotation-" + transform, driver, None)
             print(f"{binary}: all output rotations, reflections, cursor pixels and input passed")
-            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "dual", "settings", "hotplug", "stacked", "lock", "capture"):
+            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "acceleration", "dual", "settings", "hotplug", "stacked", "lock", "capture"):
                 run(binary, suite, scenario, driver, args.editor)
             print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input, display settings, mixed density, hotplug and unwind passed")

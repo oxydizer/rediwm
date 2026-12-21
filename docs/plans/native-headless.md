@@ -416,8 +416,13 @@ handedness, natural scrolling, tap-to-click, tap drag and disable while
 typing inherit the global mouse or touchpad defaults unless a matching
 `[[input_device]]` record overrides them. A duplicate live identity resets
 all peers to their defaults until disconnect. Unsupported settings are
-ignored. Live settings editing and touchscreen output assignments remain
-separate work. Physical keyboard, motion, button,
+ignored. The physical relative-pointer path applies the same configured
+flat or Bezier multiplier as the production backend, preserves raw
+relative deltas and accumulates fixed-point rounding error until motion
+crosses a coordinate step. Absolute input, client warps and pointer
+constraints do not accumulate rejected motion. Nested input is already
+adjusted by the parent and is not accelerated again. Live settings editing
+and touchscreen output assignments remain separate work. Physical keyboard, motion, button,
 wheel and touch events use the same seat dispatch as nested input.
 The cursor is composited into the free scanout buffer. The inherited
 descriptor mode provides output only.

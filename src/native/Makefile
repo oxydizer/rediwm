@@ -162,7 +162,7 @@ kms_objects += $(out)/kms_gpu.o $(out)/kms_hdr.o
 $(out)/kms_hdr.o $(out)/kms.o: kms_hdr.h
 $(out)/kms_gpu.o $(out)/kms.o: kms_gpu.h dmabuf.h
 endif
-$(kms_objects): $(out)/%.o: %.c kms_connectors.h direct_input.h direct_pointer.h server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h desktop.h $(out)/presentation-protocol-server.h Makefile
+$(kms_objects): $(out)/%.o: %.c kms_connectors.h direct_input.h direct_pointer.h direct_motion.h server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h desktop.h $(out)/presentation-protocol-server.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) libdrm libseat libinput libudev xkbcommon wayland-client) -c $< -o $@
 endif
 

@@ -14,6 +14,7 @@
 #include <xkbcommon/xkbcommon.h>
 #include "direct_input.h"
 #include "direct_pointer.h"
+#include "direct_motion.h"
 #include "desktop.h"
 #include "seat.h"
 #ifdef REDIWM_NATIVE_GPU
@@ -33,6 +34,7 @@ struct direct_input {
   struct wl_list devices;
   struct input_settings settings;
   struct direct_pointers pointer_settings;
+  struct direct_motion motion;
   struct xkb_state *state;
   pixman_image_t *arrow;
   int keyboards, pointers, touches;
@@ -176,7 +178,8 @@ static void scroll(struct seat *seat, struct libinput_event_pointer *event, enum
   seat_pointer_events.frame(seat, NULL);
 }
 
-static void pointer(struct seat *seat, struct libinput_event_pointer *event, enum libinput_event_type type) {
+static void pointer(struct direct_input *input, struct libinput_event_pointer *event, enum libinput_event_type type) {
+  struct seat *seat = input->seat;
   touch_interrupt(&seat->touch);
   uint32_t time = libinput_event_pointer_get_time(event);
   if (type == LIBINPUT_EVENT_POINTER_BUTTON) {
@@ -188,15 +191,28 @@ static void pointer(struct seat *seat, struct libinput_event_pointer *event, enu
     return scroll(seat, event, type);
   struct rediwm_snap layout = seat->server->logical;
   bool absolute = type == LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE;
-  double x = absolute ? layout.x + libinput_event_pointer_get_absolute_x_transformed(event, layout.width) :
-      wl_fixed_to_double(seat->x) + libinput_event_pointer_get_dx(event);
-  double y = absolute ? layout.y + libinput_event_pointer_get_absolute_y_transformed(event, layout.height) :
-      wl_fixed_to_double(seat->y) + libinput_event_pointer_get_dy(event);
-  if (!absolute) pointer_relative(seat, libinput_event_pointer_get_time_usec(event),
-      libinput_event_pointer_get_dx(event), libinput_event_pointer_get_dy(event),
-      libinput_event_pointer_get_dx_unaccelerated(event), libinput_event_pointer_get_dy_unaccelerated(event));
+  double x, y;
+  const bool free_motion = !seat->protocols.active;
+  if (absolute) {
+    input->motion.valid = false;
+    x = layout.x + libinput_event_pointer_get_absolute_x_transformed(event, layout.width);
+    y = layout.y + libinput_event_pointer_get_absolute_y_transformed(event, layout.height);
+  } else {
+    const struct desktop_host *host = seat->server->desktop_input;
+    double dx = libinput_event_pointer_get_dx(event), dy = libinput_event_pointer_get_dy(event);
+    const double multiplier = host->pointer_multiplier(host->context, dx, dy);
+    dx *= multiplier;
+    dy *= multiplier;
+    pointer_relative(seat, libinput_event_pointer_get_time_usec(event), dx, dy,
+        libinput_event_pointer_get_dx_unaccelerated(event), libinput_event_pointer_get_dy_unaccelerated(event));
+    direct_motion_begin(&input->motion, free_motion, seat->x, seat->y, dx, dy, &x, &y);
+  }
   output_clamp(seat->server, &x, &y);
-  seat_motion(seat, NULL, time, wl_fixed_from_double(x), wl_fixed_from_double(y));
+  const wl_fixed_t requested_x = wl_fixed_from_double(x), requested_y = wl_fixed_from_double(y);
+  seat_motion(seat, NULL, time, requested_x, requested_y);
+  if (!absolute)
+    direct_motion_end(&input->motion, free_motion && !seat->protocols.active, x, y,
+        requested_x, requested_y, seat->x, seat->y);
   repaint(seat->server);
 }
 
@@ -233,7 +249,7 @@ static bool process(struct direct_input *input) {
       case LIBINPUT_EVENT_POINTER_SCROLL_WHEEL:
       case LIBINPUT_EVENT_POINTER_SCROLL_FINGER:
       case LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS:
-        pointer(input->seat, libinput_event_get_pointer_event(event), type);
+        pointer(input, libinput_event_get_pointer_event(event), type);
         break;
       case LIBINPUT_EVENT_TOUCH_DOWN:
       case LIBINPUT_EVENT_TOUCH_MOTION:
@@ -286,7 +302,7 @@ struct direct_input *direct_input_start(struct server *server, struct libseat *s
   wl_list_init(&input->devices);
   const struct desktop_host *host = server->desktop_input;
   direct_pointers_init(&input->pointer_settings, host);
-  if (!host || !host->pointer_info || !host->pointer_settings || !host->input_settings(host->context, &input->settings)) goto failed;
+  if (!host || !host->pointer_info || !host->pointer_settings || !host->pointer_multiplier || !host->input_settings(host->context, &input->settings)) goto failed;
   struct input_settings *settings = &input->settings;
   input->arrow = pixman_image_create_bits(PIXMAN_a8r8g8b8, settings->width, settings->height,
       (uint32_t *)settings->arrow, settings->width * 4);
