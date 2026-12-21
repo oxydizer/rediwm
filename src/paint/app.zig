@@ -588,17 +588,19 @@ fn loadPng(path: [:0]const u8) !model.Canvas {
         c.cairo_image_surface_get_height(image) != @as(c_int, @intCast(h))) return error.InvalidPng;
     var canvas = try model.Canvas.init(allocator, w, h);
     errdefer canvas.deinit();
-    const target = view.surface(&canvas) orelse return error.InvalidImageSurface;
-    defer c.cairo_surface_destroy(target);
-    if (c.cairo_surface_status(target) != c.CAIRO_STATUS_SUCCESS) return error.InvalidImageSurface;
-    const cr = c.cairo_create(target) orelse return error.InvalidImageSurface;
-    defer c.cairo_destroy(cr);
-    if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS) return error.InvalidImageSurface;
-    // Flatten transparency onto the white canvas that the eraser uses.
-    c.cairo_set_source_rgb(cr, 1, 1, 1);
-    c.cairo_paint(cr);
-    c.cairo_set_source_surface(cr, image, 0, 0);
-    c.cairo_paint(cr);
-    c.cairo_surface_flush(target);
+    {
+        const target = view.surface(&canvas) orelse return error.InvalidImageSurface;
+        defer c.cairo_surface_destroy(target);
+        if (c.cairo_surface_status(target) != c.CAIRO_STATUS_SUCCESS) return error.InvalidImageSurface;
+        const cr = c.cairo_create(target) orelse return error.InvalidImageSurface;
+        defer c.cairo_destroy(cr);
+        if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS) return error.InvalidImageSurface;
+        // Import premultiplied pixels, including alpha.
+        c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
+        c.cairo_set_source_surface(cr, image, 0, 0);
+        c.cairo_paint(cr);
+        c.cairo_surface_flush(target);
+    }
+    try canvas.replaceFromPixels(canvas.pixels);
     return canvas;
 }
