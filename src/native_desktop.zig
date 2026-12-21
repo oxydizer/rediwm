@@ -264,11 +264,6 @@ const Host = struct {
             .keymap = @ptrCast(keyboard_map),
             .rate = @intCast(input.key_repeat_rate),
             .delay = @intCast(input.key_repeat_delay),
-            .tap = input.tap_to_click,
-            .left_handed = input.left_handed,
-            .natural_scroll = input.natural_scroll,
-            .speed = input.pointer_speed,
-            .touchpad_speed = input.pointer_speed_touchpad,
             .arrow = frame.pixels.ptr,
             .width = @intCast(frame.width),
             .height = @intCast(frame.height),
@@ -276,6 +271,36 @@ const Host = struct {
             .hotspot_y = @intCast(frame.hotspot_y),
         };
         return true;
+    }
+
+    fn pointerInfo(_: ?*anyopaque, device: ?*anyopaque, result: [*c]native.struct_pointer_info) callconv(.c) void {
+        result.* = std.mem.zeroes(native.struct_pointer_info);
+        if (comptime @import("native_options").kms) {
+            const libinput = @import("c_libinput");
+            const backend = @import("libinput_identity.zig");
+            const identity = @import("pointer_identity.zig");
+            const handle: *libinput.libinput_device = @ptrCast(device orelse return);
+            result.*.touchpad = backend.kind(handle) == .touchpad;
+            const stable_id = backend.get(handle, identity.pointer_prefix) orelse return;
+            const text = stable_id.text();
+            if (text.len >= result.*.id.len) return;
+            @memcpy(result.*.id[0..text.len], text);
+        }
+    }
+
+    fn pointerSettings(context: ?*anyopaque, id: [*c]const u8, touchpad: bool, result: [*c]native.struct_pointer_settings) callconv(.c) void {
+        const self = from(context);
+        const input = if (self.preferences) |*prefs| prefs.input else config.loader.InputConfig{};
+        const records: []const config.input_device.Record = if (self.preferences) |*prefs| prefs.input_devices else &.{};
+        const effective = config.input_device.resolve(input, records, if (id == null) null else std.mem.span(id), touchpad);
+        result.* = .{
+            .speed = effective.pointer_speed,
+            .natural_scroll = effective.natural_scroll,
+            .left_handed = effective.left_handed,
+            .tap = effective.tap_to_click,
+            .tap_drag = effective.tap_drag,
+            .disable_while_typing = effective.disable_while_typing,
+        };
     }
 
     fn init(self: *Host) !void {
@@ -610,6 +635,8 @@ pub fn main(init: std.process.Init) u8 {
         .monitor_settings = Host.monitorSettings,
         .output_scale = Host.outputScale,
         .input_settings = Host.inputSettings,
+        .pointer_info = if (kms) Host.pointerInfo else null,
+        .pointer_settings = if (kms) Host.pointerSettings else null,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,

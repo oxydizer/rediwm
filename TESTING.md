@@ -217,7 +217,8 @@ The Nix check `nix build .#checks.x86_64-linux.native-compositor` builds
 standalone, nested and KMS-capable desktop executables for Pixman, GLES
 and Vulkan in a separate closure without wlroots. The Pixman lane runs
 pixel and pacing checks, Debug and ReleaseSafe desktop smoke checks,
-and the two simulated mixed-scale KMS layouts. The GLES and Vulkan
+and the two simulated mixed-scale KMS layouts. It also checks the native
+pointer preference adapter and simulated input lane. The GLES and Vulkan
 lanes compile and link without driving a render node. The check inspects
 all executable dependency closures; it is not physical-session qualification.
 
@@ -535,6 +536,14 @@ and both desktop variants deliver two contacts to the fullscreen Wayland
 peer, then exercise cancellation and hotplug recovery. A second peer
 without wl_touch checks primary-button emulation and release on unplug.
 The two desktops also open and close Start by tapping its live button.
+
+Run `make -C tests/native_scene input-preferences` for a device-independent
+test of the actual pointer adapter: matched overrides, default mouse and
+touchpad settings, unsupported capabilities, ambiguous keys and reconnect.
+The simulated input lane checks that the native desktop applies non-default
+touchpad speed, scroll direction, handedness, tap, tap-drag and
+disable-while-typing overrides for an exact persisted USB identity, at
+discovery and on seat resume.
 
 Run `make -C tests/native_scene kms` on Linux with libdrm, libseat,
 libinput and libudev development files and the native desktop prerequisites. Both KMS-enabled desktop

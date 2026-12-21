@@ -410,8 +410,14 @@ seat failure exits with an error. Neither entry point is a login session.
 
 The managed path discovers devices on the selected seat with libinput.
 Only libseat opens and closes their device files. It applies the initial
-XKB configuration, key repeat, cursor theme, pointer speed, handedness,
-natural scrolling and tap settings. Physical keyboard, motion, button,
+XKB configuration, key repeat and cursor theme. On device discovery it
+uses the production pointer identity and preference resolver: pointer speed,
+handedness, natural scrolling, tap-to-click, tap drag and disable while
+typing inherit the global mouse or touchpad defaults unless a matching
+`[[input_device]]` record overrides them. A duplicate live identity resets
+all peers to their defaults until disconnect. Unsupported settings are
+ignored. Live settings editing and touchscreen output assignments remain
+separate work. Physical keyboard, motion, button,
 wheel and touch events use the same seat dispatch as nested input.
 The cursor is composited into the free scanout buffer. The inherited
 descriptor mode provides output only.
@@ -487,8 +493,8 @@ the last monitor. Reconnecting restores scanout. Use a canonical card
 path, since matching uses the udev device node.
 
 Physical seat qualification, live monitor configuration,
-per-device preferences, atomic planes and forced revocation recovery
-remain outstanding. The simulated driver cannot establish physical parity.
+live per-device preference editing, touchscreen assignments, atomic planes
+and forced revocation recovery remain outstanding. The simulated driver cannot establish physical parity.
 
 ## Layer-shell panels
 

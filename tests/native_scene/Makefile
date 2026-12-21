@@ -13,6 +13,15 @@ smoke:
 	$(out)/scale-test
 	python3 smoke.py $(out)
 
+# No device, compositor, or private seat is required.
+.PHONY: input-preferences
+input-preferences:
+	mkdir -p $(out)
+	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native \
+		input_preferences.c ../../src/native/direct_pointer.c \
+		$(shell pkg-config --cflags libinput wayland-server) $(shell pkg-config --libs wayland-server) -o $(out)/input-preferences-test
+	$(out)/input-preferences-test
+
 .PHONY: nested
 nested: smoke
 	$(MAKE) -C ../../src/native nested

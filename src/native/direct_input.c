@@ -13,6 +13,7 @@
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
 #include "direct_input.h"
+#include "direct_pointer.h"
 #include "desktop.h"
 #include "seat.h"
 #ifdef REDIWM_NATIVE_GPU
@@ -31,6 +32,7 @@ struct direct_input {
   struct wl_event_source *events;
   struct wl_list devices;
   struct input_settings settings;
+  struct direct_pointers pointer_settings;
   struct xkb_state *state;
   pixman_image_t *arrow;
   int keyboards, pointers, touches;
@@ -135,12 +137,8 @@ static bool change_device(struct direct_input *input, struct libinput_device *de
   if (libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_POINTER)) {
     input->pointers += delta;
     if (delta > 0) {
-      bool touchpad = libinput_device_config_tap_get_finger_count(device) > 0;
-      if (touchpad) libinput_device_config_tap_set_enabled(device, input->settings.tap);
-      libinput_device_config_accel_set_speed(device, touchpad ? input->settings.touchpad_speed : input->settings.speed);
-      libinput_device_config_left_handed_set(device, input->settings.left_handed);
-      libinput_device_config_scroll_set_natural_scroll_enabled(device, input->settings.natural_scroll);
-    }
+      if (!direct_pointer_added(&input->pointer_settings, device)) return false;
+    } else direct_pointer_removed(&input->pointer_settings, device);
   }
   return capabilities(input);
 }
@@ -267,6 +265,7 @@ void direct_input_stop(struct direct_input *input) {
   input->keyboards = input->pointers = input->touches = 0;
   if (input->seat->server->publish) capabilities(input);
   input->seat->cursor.local = false;
+  direct_pointers_finish(&input->pointer_settings);
   if (input->context) libinput_unref(input->context);
   while (!wl_list_empty(&input->devices)) {
     struct device *device = wl_container_of(input->devices.next, device, link);
@@ -286,7 +285,8 @@ struct direct_input *direct_input_start(struct server *server, struct libseat *s
   input->session = session;
   wl_list_init(&input->devices);
   const struct desktop_host *host = server->desktop_input;
-  if (!host->input_settings(host->context, &input->settings)) goto failed;
+  direct_pointers_init(&input->pointer_settings, host);
+  if (!host || !host->pointer_info || !host->pointer_settings || !host->input_settings(host->context, &input->settings)) goto failed;
   struct input_settings *settings = &input->settings;
   input->arrow = pixman_image_create_bits(PIXMAN_a8r8g8b8, settings->width, settings->height,
       (uint32_t *)settings->arrow, settings->width * 4);

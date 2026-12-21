@@ -70,7 +70,16 @@ enum libinput_event_type libinput_event_get_type(struct libinput_event *event) {
   }
 }
 
-void libinput_event_destroy(struct libinput_event *event) { assert(event); }
+static bool touchpad_case(void);
+enum { SPEED = 1, HANDED = 2, SCROLL = 4, TAP = 8, DRAG = 16, DWT = 32 };
+static unsigned configured;
+void libinput_event_destroy(struct libinput_event *event) {
+  assert(event);
+  if (event->type == 'a' && touchpad_case()) {
+    assert(configured == (SPEED | HANDED | SCROLL | TAP | DRAG | DWT));
+    configured = 0;
+  }
+}
 
 struct libinput_device *libinput_event_get_device(struct libinput_event *event) {
   return (struct libinput_device *)event;
@@ -81,24 +90,72 @@ int libinput_device_has_capability(struct libinput_device *device, enum libinput
   return cap == LIBINPUT_DEVICE_CAP_KEYBOARD || cap == LIBINPUT_DEVICE_CAP_POINTER || cap == LIBINPUT_DEVICE_CAP_TOUCH;
 }
 
+// The input lane uses a touchpad with explicit non-default preferences.
+static bool touchpad_case(void) {
+  const char *scenario = getenv("REDIWM_TEST_KMS_CASE");
+  return scenario && !strcmp(scenario, "input");
+}
+
+struct libinput_device *libinput_device_ref(struct libinput_device *device) { assert(device); return device; }
+struct libinput_device *libinput_device_unref(struct libinput_device *device) { assert(device); return NULL; }
+struct udev_device *fixture_pointer_udev(void);
+struct udev_device *libinput_device_get_udev_device(struct libinput_device *device) {
+  assert(device);
+  return touchpad_case() ? fixture_pointer_udev() : NULL;
+}
+const char *libinput_device_get_name(struct libinput_device *device) { assert(device); return "Fixture touchpad"; }
+unsigned int libinput_device_get_id_bustype(struct libinput_device *device) { assert(device); return 3; }
+unsigned int libinput_device_get_id_vendor(struct libinput_device *device) { assert(device); return 0x1234; }
+unsigned int libinput_device_get_id_product(struct libinput_device *device) { assert(device); return 0x5678; }
+
 int libinput_device_config_tap_get_finger_count(struct libinput_device *device) {
   assert(device);
-  return 0;
+  return touchpad_case() ? 3 : 0;
+}
+
+int libinput_device_config_accel_is_available(struct libinput_device *device) { assert(device); return 1; }
+int libinput_device_config_left_handed_is_available(struct libinput_device *device) { assert(device); return 1; }
+int libinput_device_config_scroll_has_natural_scroll(struct libinput_device *device) { assert(device); return 1; }
+int libinput_device_config_dwt_is_available(struct libinput_device *device) { assert(device); return touchpad_case(); }
+
+enum libinput_config_status libinput_device_config_tap_set_enabled(
+    struct libinput_device *device, enum libinput_config_tap_state state) {
+  assert(device && touchpad_case() && state == LIBINPUT_CONFIG_TAP_DISABLED);
+  configured |= TAP;
+  return LIBINPUT_CONFIG_STATUS_SUCCESS;
+}
+enum libinput_config_status libinput_device_config_tap_set_drag_enabled(
+    struct libinput_device *device, enum libinput_config_drag_state state) {
+  assert(device && touchpad_case() && state == LIBINPUT_CONFIG_DRAG_DISABLED);
+  configured |= DRAG;
+  return LIBINPUT_CONFIG_STATUS_SUCCESS;
+}
+enum libinput_config_status libinput_device_config_dwt_set_enabled(
+    struct libinput_device *device, enum libinput_config_dwt_state state) {
+  assert(device && touchpad_case() && state == LIBINPUT_CONFIG_DWT_DISABLED);
+  configured |= DWT;
+  return LIBINPUT_CONFIG_STATUS_SUCCESS;
 }
 
 enum libinput_config_status libinput_device_config_accel_set_speed(struct libinput_device *device, double value) {
   assert(device && value >= -1 && value <= 1);
+  if (touchpad_case()) {
+    assert(value > -.451 && value < -.449);
+    configured |= SPEED;
+  }
   return LIBINPUT_CONFIG_STATUS_SUCCESS;
 }
 
 enum libinput_config_status libinput_device_config_left_handed_set(struct libinput_device *device, int value) {
-  assert(device && !value);
+  assert(device && value == touchpad_case());
+  configured |= HANDED;
   return LIBINPUT_CONFIG_STATUS_SUCCESS;
 }
 
 enum libinput_config_status libinput_device_config_scroll_set_natural_scroll_enabled(struct libinput_device *device,
                                                                                   int value) {
-  assert(device && value);
+  assert(device && value == !touchpad_case());
+  configured |= SCROLL;
   return LIBINPUT_CONFIG_STATUS_SUCCESS;
 }
 

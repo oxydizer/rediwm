@@ -431,9 +431,11 @@ int libseat_close_seat(struct libseat *seat) {
 // (including the EGL implementation) keep their own real contexts.
 #include <libudev.h>
 static int monitor_fd = -1;
-static char monitor_cookie, change_cookie;
+static char monitor_cookie, change_cookie, pointer_cookie;
 #define MONITOR ((struct udev_monitor *)&monitor_cookie)
 #define CHANGE ((struct udev_device *)&change_cookie)
+#define POINTER ((struct udev_device *)&pointer_cookie)
+struct udev_device *fixture_pointer_udev(void) { return POINTER; }
 #define NEXT(name) ((__typeof__(&name))dlsym(RTLD_NEXT, #name))
 
 struct udev_monitor *udev_monitor_new_from_netlink(struct udev *udev, const char *name) {
@@ -473,13 +475,28 @@ const char *udev_device_get_devnode(struct udev_device *device) {
 }
 
 const char *udev_device_get_property_value(struct udev_device *device, const char *key) {
+  if (device == POINTER) {
+    if (!strcmp(key, "ID_INPUT_TOUCHPAD")) return "1";
+    if (!strcmp(key, "ID_SERIAL_SHORT")) return "fixture-touchpad-1";
+    if (!strcmp(key, "ID_USB_INTERFACE_NUM")) return "00";
+    return NULL;
+  }
   if (device != CHANGE) return NEXT(udev_device_get_property_value)(device, key);
   assert(!strcmp(key, "HOTPLUG"));
   return "1";
 }
 
+const char *udev_device_get_sysattr_value(struct udev_device *device, const char *key) {
+  if (device == POINTER) return !strcmp(key, "id/bustype") ? "0003" : NULL;
+  return NEXT(udev_device_get_sysattr_value)(device, key);
+}
+
+struct udev_device *udev_device_get_parent(struct udev_device *device) {
+  return device == POINTER ? NULL : NEXT(udev_device_get_parent)(device);
+}
+
 struct udev_device *udev_device_unref(struct udev_device *device) {
-  return device == CHANGE ? NULL : NEXT(udev_device_unref)(device);
+  return device == CHANGE || device == POINTER ? NULL : NEXT(udev_device_unref)(device);
 }
 
 struct udev_monitor *udev_monitor_unref(struct udev_monitor *monitor) {

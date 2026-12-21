@@ -1,6 +1,7 @@
 """Simulate KMS with a socketpair. Optional GPU tests use only a render node."""
 from contextlib import ExitStack
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import select
@@ -593,6 +594,21 @@ def run(binary, directory, scenario, driver, editor):
         if rotation:
             with Path(env["REDIWM_CONFIG"]).open("a") as settings:
                 settings.write('[[outputs]]\nname = "NATIVE-1"\ntransform = "' + scenario.removeprefix("rotation-") + '"\n')
+        if scenario == "input":
+            with Path(env["REDIWM_CONFIG"]).open("a") as settings:
+                # Same documented, length-framed persistent key as the default
+                # backend, built independently from the simulated USB facts.
+                prefix = b"pointer-v1:"
+                digest = hashlib.sha256(prefix + struct.pack("<III", 3, 0x1234, 0x5678))
+                for field in (b"Fixture touchpad", b"serial", b"fixture-touchpad-1", b"00"):
+                    digest.update(struct.pack("<Q", len(field)) + field)
+                key = prefix.decode() + digest.hexdigest()
+                settings.write('[input]\npointer_speed_touchpad = 0.35\nleft_handed = false\n'
+                               'natural_scroll = true\ntap_to_click = true\ntap_drag = true\n'
+                               'disable_while_typing_touchpad = true\n'
+                               f'[[input_device]]\nid = "{key}"\npointer_speed = -0.45\n'
+                               'left_handed = true\nnatural_scroll = false\ntap_to_click = false\n'
+                               'tap_drag = false\ndisable_while_typing = false\n')
         if scenario == "settings":
             with Path(env["REDIWM_CONFIG"]).open("a") as settings:
                 settings.write('[[outputs]]\nname = "NATIVE-2"\nenabled = false\n'
@@ -740,29 +756,32 @@ if __name__ == "__main__":
     parser.add_argument("--editor", type=Path)
     parser.add_argument("--power", action="store_true")
     parser.add_argument("--mixed-scale-only", action="store_true", help="Run the two simulated mixed-scale layouts")
+    parser.add_argument("--input-only", action="store_true", help="Run the simulated input preference and input delivery lane")
     parser.add_argument("--gpu", type=Path, help="Allocate scanout on a render node in the simulated KMS fixture")
     parser.add_argument("binaries", nargs="+", type=Path)
     args = parser.parse_args()
-    if args.mixed_scale_only and (args.gpu or args.power):
-        parser.error("--mixed-scale-only cannot be combined with --gpu or --power")
+    if sum(bool(flag) for flag in (args.mixed_scale_only, args.input_only, args.gpu, args.power)) > 1:
+        parser.error("Select one qualification mode")
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
-        build_client(tmp, scanout=bool(args.gpu))
-        from layer_lifecycle import build_layer_client
-        build_layer_client(tmp)
+        if not args.input_only:
+            build_client(tmp, scanout=bool(args.gpu))
+            from layer_lifecycle import build_layer_client
+            build_layer_client(tmp)
         from pointer_constraints import compile_client
         pointer_dir = tmp / "pointer"
         pointer_dir.mkdir()
         compile_client(pointer_dir)
-        from wlr_protocols import compile_fixture
-        security_dir = tmp / "security"
-        security_dir.mkdir()
-        compile_fixture(security_dir)
-        from capture_fixture import build_client as build_capture
-        capture_dir = tmp / "capture"
-        capture_dir.mkdir()
-        build_capture(capture_dir, shm_only=True)
+        if not args.input_only:
+            from wlr_protocols import compile_fixture
+            security_dir = tmp / "security"
+            security_dir.mkdir()
+            compile_fixture(security_dir)
+            from capture_fixture import build_client as build_capture
+            capture_dir = tmp / "capture"
+            capture_dir.mkdir()
+            build_capture(capture_dir, shm_only=True)
         driver = tmp / "kms_fixture.so"
         flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdrm", "libinput", "libseat"], text=True))
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,
@@ -780,6 +799,10 @@ if __name__ == "__main__":
             if args.power:
                 for scenario in ("sleep", "login"):
                     run(binary, suite, scenario, driver, None)
+                continue
+            if args.input_only:
+                run(binary, suite, "input", driver, args.editor)
+                print(f"{binary}: simulated input preferences and input delivery passed")
                 continue
             if args.mixed_scale_only:
                 for scenario in ("hotplug", "stacked"):
