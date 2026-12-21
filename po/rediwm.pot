@@ -4885,7 +4885,11 @@ msgid "Image"
 msgstr ""
 
 #: src/images/app_thumbs.zig
-msgid "Image exceeds the 32 megapixel preview limit"
+msgid "Image exceeds the decoder limit"
+msgstr ""
+
+#: src/images/app_thumbs.zig
+msgid "Image exceeds the memory budget"
 msgstr ""
 
 #: src/images/app_thumbs.zig

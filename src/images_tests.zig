@@ -1,6 +1,10 @@
 const std = @import("std");
 const c = @import("c_gfx");
 const loader = @import("images/loader.zig");
+const decode = @import("images/decode.zig");
+const png = @import("png.zig");
+const budget = @import("images/budget.zig");
+const edit = @import("images/edit.zig");
 test {
     _ = @import("images/view.zig");
     _ = @import("images/app.zig");
@@ -36,7 +40,7 @@ test "decoder handles alpha and rejects corrupt images" {
 
 test "decoder worker replaces pending navigation and wakes without polling" {
     const paths = [_][:0]const u8{ "/nonexistent/rediwm-image-a", "/nonexistent/rediwm-image-b" };
-    const worker = try loader.Loader.init(&paths);
+    const worker = try loader.Loader.init(std.testing.io, &paths);
     defer worker.deinit();
     _ = worker.request(&.{.{ .index = 0 }});
     const generation = worker.request(&.{.{ .index = 1 }});
@@ -80,4 +84,71 @@ test "streaming decoder enforces dimensions before full raster allocation" {
     const raster = @as([32769 * 3]u8, @splat(0));
     try std.testing.expectEqual(@as(isize, raster.len), c.write(fd, &raster, raster.len));
     try std.testing.expectError(error.ImageTooLarge, loader.load(std.mem.sliceTo(&path, 0), false));
+}
+
+test "large native PNG keeps full resolution under the selected byte budget" {
+    const allocator = std.testing.allocator;
+    const bytes = try @import("image_test_fixtures.zig").largePngFixture();
+    defer allocator.free(bytes);
+    try std.testing.expectError(error.ImageTooLarge, png.decode(allocator, bytes));
+    const raster_bytes = 8640 * 4320 * @sizeOf(u32);
+    try std.testing.expectError(error.ImageMemoryBudget, png.decodeWithBudget(allocator, bytes, .{
+        .raster_bytes = raster_bytes - 1,
+        .peak_bytes = raster_bytes * 3,
+        .raster_copies = 3,
+    }));
+
+    var path = "/tmp/rediwm-images-large-XXXXXX".*;
+    const fd = c.mkstemp(&path);
+    try std.testing.expect(fd >= 0);
+    defer _ = c.close(fd);
+    defer _ = c.unlink(&path);
+    try @import("platform").fs.writeAll(fd, bytes);
+    {
+        const image = try decode.loadWith(std.mem.sliceTo(&path, 0), .{ .png_budget = budget.selectedPng(4 * 1024 * 1024 * 1024).? });
+        defer image.deinit();
+        try std.testing.expectEqual(@as(i32, 8640), image.w);
+        try std.testing.expectEqual(@as(i32, 4320), image.h);
+        try std.testing.expectEqual(@as(u32, 0xff125cc9), image.pixels[0]);
+        try std.testing.expectEqual(@as(u32, 0xffd35721), image.pixels[image.pixels.len - 1]);
+        const thumb = try loader.makeThumbnail(image);
+        defer thumb.deinit();
+        try std.testing.expectEqual(@as(i32, 240), thumb.w);
+        try std.testing.expectEqual(@as(i32, 120), thumb.h);
+        const rotated = try edit.rotate(image);
+        defer rotated.deinit();
+        try std.testing.expectEqual(@as(i32, 4320), rotated.w);
+        try std.testing.expectEqual(@as(i32, 8640), rotated.h);
+        try std.testing.expectEqual(@as(u32, 0xff125cc9), rotated.pixels[0]);
+        try std.testing.expectEqual(@as(u32, 0xffd35721), rotated.pixels[rotated.pixels.len - 1]);
+    }
+
+    // The speculative loader must not allocate the full large raster.
+    const paths = [_][:0]const u8{std.mem.sliceTo(&path, 0)};
+    const worker = try loader.Loader.init(std.testing.io, &paths);
+    defer worker.deinit();
+    const speculative = worker.request(&.{.{ .index = 0, .speculative_raster_bytes = 24 << 20 }});
+    var wake = c.struct_pollfd{ .fd = worker.fds[0], .events = c.POLLIN, .revents = 0 };
+    try std.testing.expect(c.poll(&wake, 1, 10000) > 0);
+    const refused = worker.take() orelse return error.MissingResult;
+    defer if (refused.image) |image| image.deinit();
+    try std.testing.expectEqual(speculative, refused.generation);
+    try std.testing.expect(refused.image == null);
+    try std.testing.expectEqual(@as(?anyerror, error.ImageMemoryBudget), refused.err);
+
+    // The platform can decline a large load under genuine memory pressure.
+    if (budget.selectedPng(@import("platform").system.availableMemory())) |limits| {
+        if (limits.raster_bytes >= raster_bytes and limits.peak_bytes >= raster_bytes * 3) {
+            const selected = worker.request(&.{.{ .index = 0, .selected = true }});
+            wake.revents = 0;
+            try std.testing.expect(c.poll(&wake, 1, 10000) > 0);
+            const result = worker.take() orelse return error.MissingResult;
+            try std.testing.expectEqual(selected, result.generation);
+            if (result.image) |image| {
+                defer image.deinit();
+                try std.testing.expectEqual(@as(i32, 8640), image.w);
+                try std.testing.expectEqual(@as(i32, 4320), image.h);
+            } else return result.err orelse error.MissingResult;
+        }
+    }
 }

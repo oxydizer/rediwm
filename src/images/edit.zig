@@ -3,12 +3,15 @@ const std = @import("std");
 const platform = @import("platform");
 const c = @import("c_gfx");
 const Image = @import("loader.zig").Image;
+const budget = @import("budget.zig");
 const Stamp = @import("cache.zig").Stamp;
 const a = std.heap.c_allocator;
 
 pub fn crop(image: Image, x: i32, y: i32, w: i32, h: i32) !Image {
     if (x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > image.w or y + h > image.h) return error.InvalidCrop;
-    const pixels = try a.alloc(u32, @intCast(@as(i64, w) * h));
+    const count: usize = @intCast(@as(i64, w) * h);
+    try budget.ensureAdditionalRaster(count, platform.system.availableMemory());
+    const pixels = try a.alloc(u32, count);
     for (0..@intCast(h)) |row| {
         const src = (row + @as(usize, @intCast(y))) * @as(usize, @intCast(image.w)) + @as(usize, @intCast(x));
         const dst = row * @as(usize, @intCast(w));
@@ -17,6 +20,7 @@ pub fn crop(image: Image, x: i32, y: i32, w: i32, h: i32) !Image {
     return .{ .pixels = pixels, .w = w, .h = h };
 }
 pub fn rotate(image: Image) !Image {
+    try budget.ensureAdditionalRaster(image.pixels.len, platform.system.availableMemory());
     const pixels = try a.alloc(u32, image.pixels.len);
     const w: usize = @intCast(image.w);
     const h: usize = @intCast(image.h);
@@ -69,7 +73,10 @@ pub const Operation = struct {
         errdefer a.destroy(self);
         self.* = .{ .kind = kind, .path = try a.dupeSentinel(u8, path, 0), .io = io, .stamp = stamp };
         errdefer a.free(self.path);
-        if (decoded) |image| self.image = .{ .pixels = try a.dupe(u32, image.pixels), .w = image.w, .h = image.h };
+        if (decoded) |image| {
+            try budget.ensureAdditionalRaster(image.pixels.len, platform.system.availableMemory());
+            self.image = .{ .pixels = try a.dupe(u32, image.pixels), .w = image.w, .h = image.h };
+        }
         errdefer if (self.image) |image| image.deinit();
         if (c.pipe2(&self.fds, c.O_CLOEXEC | c.O_NONBLOCK) != 0) return error.PipeFailed;
         errdefer {

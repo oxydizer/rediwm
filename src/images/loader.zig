@@ -3,12 +3,19 @@ const std = @import("std");
 const c = @import("c_gfx");
 const Stamp = @import("cache.zig").Stamp;
 const decode = @import("decode.zig");
+const budget = @import("budget.zig");
+const platform = @import("platform");
 const a = std.heap.c_allocator;
 pub const Image = decode.Image;
 pub const load = decode.load;
 pub const makeThumbnail = decode.makeThumbnail;
 
-pub const Job = struct { index: usize, thumbnail: bool = false };
+pub const Job = struct {
+    index: usize,
+    thumbnail: bool = false,
+    selected: bool = false,
+    speculative_raster_bytes: ?usize = null,
+};
 pub const Result = struct { job: Job, generation: u64, image: ?Image, err: ?anyerror, stamp: ?Stamp = null };
 pub const Loader = struct {
     paths: []const [:0]const u8,
@@ -116,15 +123,25 @@ pub const Loader = struct {
             _ = c.pthread_mutex_unlock(&self.mutex);
             const stamp = Stamp.read(self.paths[job.index]);
             var err: ?anyerror = null;
+            const pixels: i64 = if (job.speculative_raster_bytes) |bytes| @intCast(bytes / @sizeOf(u32)) else 32 * 1024 * 1024;
+            const png_budget = if (job.selected)
+                budget.selectedPng(platform.system.availableMemory())
+            else if (job.speculative_raster_bytes) |bytes|
+                budget.speculativePng(bytes)
+            else
+                null;
             const decoded = decode.loadWith(self.paths[job.index], .{
                 .io = self.io,
                 .box = if (job.thumbnail) decode.tile_box else null,
+                .max_pixels = pixels,
+                .max_pixels_jpeg = pixels,
+                .png_budget = png_budget,
             }) catch |failure| blk: {
                 err = failure;
                 break :blk null;
             };
             _ = c.pthread_mutex_lock(&self.mutex);
-            if (self.stop) {
+            if (self.stop or generation != self.generation) {
                 if (decoded) |image| image.deinit();
                 continue;
             }

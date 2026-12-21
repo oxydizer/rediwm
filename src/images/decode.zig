@@ -27,6 +27,8 @@ pub const Options = struct {
     max_pixels: i64 = 32 * 1024 * 1024,
     /// Budget for JPEG, whose scaled decode needs memory only for the result.
     max_pixels_jpeg: i64 = 32 * 1024 * 1024,
+    /// Explicit admission for full-resolution native PNGs only.
+    png_budget: ?png.Budget = null,
     /// Receives facts about the file; see `Meta`.
     meta: ?*Meta = null,
 };
@@ -140,6 +142,15 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
         }
     }
     const file_size: usize = @intCast(stat.st_size);
+    if (options.box == null) {
+        if (options.png_budget) |budget| {
+            if (file_size > budget.peak_bytes) {
+                var signature: [8]u8 = undefined;
+                if (c.pread(fd, &signature, signature.len, 0) == signature.len and
+                    std.mem.eql(u8, &signature, "\x89PNG\r\n\x1a\n")) return error.ImageMemoryBudget;
+            }
+        }
+    }
     const map = c.mmap(null, file_size, c.PROT_READ, c.MAP_PRIVATE, fd, 0);
     if (map == c.MAP_FAILED) return error.UnsupportedImage;
     defer _ = c.munmap(map, file_size);
@@ -148,14 +159,14 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
 
     // Try fast native Zig decoder for PNG truecolor images
     if (options.box == null and plainPng(bytes)) {
-        if (png.decode(a, bytes)) |pimg| {
+        if (png.decodeWithBudget(a, bytes, options.png_budget)) |pimg| {
             return .{
                 .pixels = pimg.pixels,
                 .w = pimg.width,
                 .h = pimg.height,
             };
         } else |err| {
-            if (err == error.ImageTooLarge) return error.ImageTooLarge;
+            if (err == error.ImageTooLarge or err == error.ImageMemoryBudget or err == error.OutOfMemory) return err;
             // Fall back to GdkPixbuf for palette or interlaced PNG
         }
     }
