@@ -9,7 +9,7 @@ RUN printf '[options]\nArchitecture = auto\nSigLevel = Never\nDisableDownloadTim
     pacman --root /baseline --dbpath /baseline/var/lib/pacman --config /etc/pacman.conf \
       --noscriptlet -Sy --noconfirm base base-devel ca-certificates meson ninja patchelf curl python vulkan-headers vulkan-icd-loader glslang \
       wayland wayland-protocols pixman libxkbcommon freetype2 harfbuzz fontconfig \
-      rust gdk-pixbuf2 cairo pango libinput poppler-glib libarchive libwebp libpng \
+      rust gdk-pixbuf2 cairo pango libinput poppler-glib libarchive libwebp giflib libtiff libpng \
       libjpeg-turbo libpulse pipewire pam libcups mesa readline libdrm libglvnd \
       seatd lcms2 hwdata libxcb xcb-util-wm xcb-util-renderutil xcb-util-errors \
       dbus git

@@ -151,6 +151,35 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     files_step.dependOn(&install_images.step);
     files_step.dependOn(&images_entry.step);
 
+    if (target.result.os.tag == .linux) {
+        const image_worker = b.addExecutable(.{
+            .name = "rediwm-image-decode",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/svg_decode_main.zig"),
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+            }),
+            .use_llvm = use_llvm,
+            .use_lld = use_llvm,
+        });
+        image_worker.root_module.addImport("platform", ctx.platform_mod);
+        support.linkSvg(image_worker.root_module, ctx.target_svg);
+        inline for (.{ "webp", "gif", "tiff" }, .{ "libwebp", "gif", "libtiff-4" }) |codec, lib| {
+            image_worker.root_module.addCSourceFile(.{ .file = b.path("src/images/" ++ codec ++ "_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+            image_worker.root_module.linkSystemLibrary(lib, .{});
+        }
+        const install_image_worker = b.addInstallArtifact(image_worker, .{});
+        b.getInstallStep().dependOn(&install_image_worker.step);
+        files_step.dependOn(&install_image_worker.step);
+        images_step.dependOn(&install_image_worker.step);
+        const svg_decode_tests = b.addSystemCommand(&.{"python3"});
+        svg_decode_tests.addFileArg(b.path("tests/svg_decode.py"));
+        svg_decode_tests.addArtifactArg(image_worker);
+        b.step("test-image-decode", "Exercise the isolated image decoder").dependOn(&svg_decode_tests.step);
+        b.step("test-svg-decode", "Exercise the isolated image decoder").dependOn(&svg_decode_tests.step);
+    }
+
     const monitor = utility(ctx, "monitor", "system_monitor", "System Monitor");
     const calculator = utility(ctx, "calculator", "calculator", "Calculator");
     // Every shared control in every state, for theme authors and the theme editor.

@@ -34,6 +34,8 @@
   libjpeg,
   libpng,
   libwebp,
+  giflib,
+  libtiff,
   readline,
   libtorrent-rasterbar,
   boost,
@@ -141,6 +143,8 @@ stdenv.mkDerivation {
     libjpeg
     libpng
     libwebp
+    giflib
+    libtiff
     readline
     libtorrent-rasterbar
     boost
@@ -237,6 +241,7 @@ stdenv.mkDerivation {
   installCheckPhase = ''
     runHook preInstallCheck
     "$out/bin/rediwm-msg" --help > /dev/null
+    python3 tests/svg_decode.py "$out/bin/rediwm-image-decode"
     test -x "$out/bin/rediwm-session"
     grep -Fx "Exec=$out/bin/rediwm-session" "$out/share/wayland-sessions/rediwm.desktop"
     grep -Fx "TryExec=$out/bin/rediwm-session" "$out/share/wayland-sessions/rediwm.desktop"

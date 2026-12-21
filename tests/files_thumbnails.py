@@ -20,6 +20,7 @@ from urllib.parse import quote
 from PIL import Image, ImageChops, PngImagePlugin
 
 from files_browser import wait_for
+from ipc_client import IPCClient
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,6 +31,7 @@ YELLOW = (255, 255, 0)
 MAGENTA = (255, 0, 255)
 CYAN = (0, 255, 255)
 LIME = (128, 255, 0)
+ORANGE = (255, 128, 0)
 
 
 def near(image, color, tolerance=40):
@@ -75,6 +77,10 @@ def make_pictures(pics):
     # A picture whose shared-cache entry (cyan) is seeded below, so showing
     # cyan proves the entry was found by name and validated.
     Image.new("RGB", (900, 900), RED).save(pics / "g_seeded.png")
+    (pics / "h_wide.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320">'
+        '<rect width="640" height="320" fill="#ff8000"/></svg>'
+    )
 
 
 def seed_cache(cache, picture, color):
@@ -146,7 +152,7 @@ def run():
         try:
             start("rediwm")
             paths = wait_for(lambda: list(tmp.glob("rediwm-*.sock")), "IPC unavailable")
-            with socket.socket(socket.AF_UNIX) as sock:
+            with socket.socket(socket.AF_UNIX) as sock, IPCClient(paths[0]) as ipc:
                 sock.settimeout(10)
                 sock.connect(str(paths[0]))
                 reader = sock.makefile("r")
@@ -191,13 +197,31 @@ def run():
                     p.wait(timeout=5)
                     wait_for(lambda: not windows(), "window did not close")
 
-                def wait_blob(color, expected_size, what, slack=3):
+                def snapshot():
+                    return ipc.get_client_tree(windows()[0]["id"], entry_offset=0, entry_count=0)["snapshot"]
+
+                def crop_rect(image, rect):
+                    return image.crop((round(rect["x"]), round(rect["y"]),
+                                       round(rect["x"] + rect["w"]), round(rect["y"] + rect["h"])))
+
+                def entry_image(image, name, tree=None):
+                    tree = snapshot() if tree is None else tree
+                    entries = [entry for entry in tree["entries"]
+                               if entry["name"] == name and entry.get("visible", True)]
+                    assert len(entries) <= 1, f"ambiguous visible entry: {name}"
+                    return crop_rect(image, entries[0]["rect"]) if entries else None
+
+                def entry_blob(image, name, color, tree=None):
+                    cell = entry_image(image, name, tree)
+                    return blob(cell, color) if cell is not None else (None, 0)
+
+                def wait_blob(name, color, expected_size, what, slack=3):
                     last = {}
 
                     def check():
                         image = screenshot()
                         last["image"] = image
-                        box, count = blob(image, color)
+                        box, count = entry_blob(image, name, color)
                         last["box"] = box
                         return box and count > 100 and close(size_of(box), expected_size, slack)
                     try:
@@ -210,14 +234,20 @@ def run():
 
                 # --- First visit: decode, draw, write to the shared cache. ---
                 files = launch()
-                wait_blob(GREEN, (54, 40), "800x600 PNG thumbnail (54x40)")
-                wait_blob(BLUE, (18, 54), "300x900 PNG thumbnail keeps its shape (18x54)")
-                wait_blob(RED, (54, 40), "1600x1200 JPEG thumbnail (54x40)")
-                image = wait_blob(CYAN, (54, 54), "seeded shared-cache entry (54x54)")
-                # The seeded entry replaced the real picture: no 900x900 red square
-                # in that cell, only the JPEG's 54x40 red one counted above.
-                yellow_box, _ = blob(image, YELLOW)
-                magenta_box, _ = blob(image, MAGENTA)
+                wait_blob("b_green.png", GREEN, (54, 40), "800x600 PNG thumbnail (54x40)")
+                wait_blob("c_blue_tall.png", BLUE, (18, 54), "300x900 PNG thumbnail keeps its shape (18x54)")
+                wait_blob("a_red.jpg", RED, (54, 40), "1600x1200 JPEG thumbnail (54x40)")
+                wait_blob("h_wide.svg", ORANGE, (54, 27), "wide SVG thumbnail keeps its shape (54x27)")
+                image = wait_blob("g_seeded.png", CYAN, (54, 54), "seeded shared-cache entry (54x54)")
+                # Verify the seeded red source is not drawn and both halves of
+                # the rotated image belong to its own entry, not a type icon.
+                tree = snapshot()
+                assert entry_blob(image, "g_seeded.png", RED, tree)[1] < 100
+                wait_blob("f_rotated.jpg", YELLOW, (14, 54), "EXIF yellow half")
+                image = wait_blob("f_rotated.jpg", MAGENTA, (14, 54), "EXIF magenta half")
+                tree = snapshot()
+                yellow_box, _ = entry_blob(image, "f_rotated.jpg", YELLOW, tree)
+                magenta_box, _ = entry_blob(image, "f_rotated.jpg", MAGENTA, tree)
                 assert yellow_box and magenta_box, "EXIF-rotated thumbnail missing"
                 # Orientation 6 turns the landscape picture upright: 27x54, with
                 # yellow (the original top half) on the right of magenta.
@@ -225,8 +255,8 @@ def run():
                 assert close(size_of(magenta_box), (14, 54), 3), magenta_box
                 assert magenta_box[0] < yellow_box[0], (magenta_box, yellow_box)
                 print("Thumbnails drawn with correct shape, color and EXIF orientation.")
-                # Nothing was drawn for the corrupt picture or the text file:
-                # they keep their type icons, which hold no pure colors.
+                # The corrupt picture and text file keep their type icons.
+                # Those icons can contain the same colors as real thumbnails.
                 if preview := os.environ.get("REDIWM_FILES_PREVIEW"):
                     image.save(preview)
 
@@ -234,8 +264,8 @@ def run():
                     return sorted((cache / "thumbnails" / "normal").glob("*.png"))
                 # The original pictures are bigger than a thumbnail, so each
                 # got an entry (the seeded one was already there).
-                wait_for(lambda: len(written()) == 5, "shared cache write-back")
-                for name in ("a_red.jpg", "b_green.png", "c_blue_tall.png", "f_rotated.jpg"):
+                wait_for(lambda: len(written()) == 6, "shared cache write-back")
+                for name in ("a_red.jpg", "b_green.png", "c_blue_tall.png", "f_rotated.jpg", "h_wide.svg"):
                     picture = pics / name
                     uri = file_uri(picture)
                     entry = cache / "thumbnails" / "normal" / (hashlib.md5(uri.encode()).hexdigest() + ".png")
@@ -250,8 +280,8 @@ def run():
 
                 # --- Editing a file replaces its thumbnail. ---
                 Image.new("RGB", (1000, 400), LIME).save(pics / "a_red.jpg", quality=90)
-                wait_blob(LIME, (54, 22), "edited picture's new thumbnail (54x22)", slack=3)
-                assert blob(screenshot(), RED)[1] < 100, "stale red thumbnail still drawn"
+                wait_blob("a_red.jpg", LIME, (54, 22), "edited picture's new thumbnail (54x22)", slack=3)
+                assert entry_blob(screenshot(), "a_red.jpg", RED)[1] < 100, "stale red thumbnail still drawn"
                 print("Editing a picture refreshes its thumbnail.")
 
                 # --- An idle window makes no wakeups. ---
@@ -266,15 +296,18 @@ def run():
 
                 # --- A later visit shows the same pictures from the cache. ---
                 files = launch()
-                wait_blob(GREEN, (54, 40), "cached thumbnail on second visit")
+                wait_blob("b_green.png", GREEN, (54, 40), "cached thumbnail on second visit")
                 stop(files)
 
                 # --- The environment switch turns the feature off. ---
                 files = launch(REDIWM_FILES_THUMBNAILS="0")
                 time.sleep(1.5)
                 image = screenshot()
-                for color in (GREEN, BLUE, CYAN, MAGENTA):
-                    assert blob(image, color)[1] < 100, f"thumbnails drawn despite REDIWM_FILES_THUMBNAILS=0 ({color})"
+                tree = snapshot()
+                for name, color in (("b_green.png", GREEN), ("c_blue_tall.png", BLUE),
+                                    ("g_seeded.png", CYAN), ("f_rotated.jpg", MAGENTA)):
+                    assert entry_image(image, name, tree) is not None, f"missing entry: {name}"
+                    assert entry_blob(image, name, color, tree)[1] < 100, f"thumbnails drawn despite REDIWM_FILES_THUMBNAILS=0 ({name})"
                 stop(files)
                 print("Thumbnails off when REDIWM_FILES_THUMBNAILS=0.")
 
@@ -283,15 +316,25 @@ def run():
                 make_big_folder(big)
                 started = time.monotonic()
                 files = launch(big)
-                items = (215, 165, 940, 555)  # the file grid inside the window
-                wait_for(lambda: saturated(screenshot(), items) > 7 * 1500,
+                def visible_saturation(last_name=None):
+                    tree = snapshot()
+                    if last_name is not None and not any(
+                            entry["name"] == last_name and entry.get("visible", True)
+                            for entry in tree["entries"]):
+                        return 0
+                    image = screenshot()
+                    viewport = tree["viewport"]
+                    crop = crop_rect(image, viewport)
+                    return saturated(crop, (0, 0, *crop.size))
+
+                wait_for(lambda: visible_saturation() > 7 * 1500,
                          "thumbnails for the first screenful of 240 pictures", timeout=15)
                 first = time.monotonic() - started
                 # Jump to the last picture, far beyond anything prefetched.
                 for pressed in (True, False):
                     action('key', {"keycode": 107, "pressed": pressed})  # End
                 scrolled = time.monotonic()
-                wait_for(lambda: saturated(screenshot(), items) > 5 * 1500,
+                wait_for(lambda: visible_saturation("img_0239.jpg") > 5 * 1500,
                          "thumbnails after jumping to the end of the folder", timeout=15)
                 last = time.monotonic() - scrolled
                 assert first < 10 and last < 10, (first, last)

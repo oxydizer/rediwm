@@ -12,6 +12,7 @@ pub const Job = struct { index: usize, thumbnail: bool = false };
 pub const Result = struct { job: Job, generation: u64, image: ?Image, err: ?anyerror, stamp: ?Stamp = null };
 pub const Loader = struct {
     paths: []const [:0]const u8,
+    io: std.Io,
     mutex: c.pthread_mutex_t = undefined,
     cond: c.pthread_cond_t = undefined,
     thread: ?std.Thread = null,
@@ -26,10 +27,10 @@ pub const Loader = struct {
     tail: usize = 0,
     results_count: usize = 0,
 
-    pub fn init(paths: []const [:0]const u8) !*Loader {
+    pub fn init(io: std.Io, paths: []const [:0]const u8) !*Loader {
         const self = try a.create(Loader);
         errdefer a.destroy(self);
-        self.* = .{ .paths = paths };
+        self.* = .{ .io = io, .paths = paths };
         if (c.pthread_mutex_init(&self.mutex, null) != 0) return error.MutexFailed;
         errdefer _ = c.pthread_mutex_destroy(&self.mutex);
         if (c.pthread_cond_init(&self.cond, null) != 0) return error.CondFailed;
@@ -115,7 +116,10 @@ pub const Loader = struct {
             _ = c.pthread_mutex_unlock(&self.mutex);
             const stamp = Stamp.read(self.paths[job.index]);
             var err: ?anyerror = null;
-            const decoded = load(self.paths[job.index], job.thumbnail) catch |failure| blk: {
+            const decoded = decode.loadWith(self.paths[job.index], .{
+                .io = self.io,
+                .box = if (job.thumbnail) decode.tile_box else null,
+            }) catch |failure| blk: {
                 err = failure;
                 break :blk null;
             };

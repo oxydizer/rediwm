@@ -140,7 +140,7 @@ pub fn generate(ctx: Context, path: [:0]const u8, mtime: i64, bytes: i64, is_sym
     var outcome = if (video)
         fromVideo(ctx, path, decode_edge) orelse return .failed
     else
-        fromOriginal(path, decode_edge) orelse return .failed;
+        fromOriginal(ctx.io, path, decode_edge) orelse return .failed;
     switch (outcome) {
         .ok => |*decoded| {
             decoded.file_mtime = file_mtime;
@@ -407,10 +407,11 @@ test "video helper timeout terminates the child process" {
     try std.testing.expect(outcome == .failed);
 }
 
-fn fromOriginal(path: [:0]const u8, edge: i32) ?Outcome {
+fn fromOriginal(io: ?std.Io, path: [:0]const u8, edge: i32) ?Outcome {
     if (decodeNative(path, edge)) |result| return result;
     var meta: decode.Meta = .{};
     const image = decode.loadWith(path, .{
+        .io = io,
         .box = .{ .w = edge, .h = edge },
         .max_pixels = max_pixels,
         .max_pixels_jpeg = max_pixels_jpeg,

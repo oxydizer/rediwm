@@ -4,7 +4,21 @@ const std = @import("std");
 
 extern fn rediwm_svg_parse(data: [*]const u8, len: usize) ?*Tree;
 extern fn rediwm_svg_destroy(tree: *Tree) void;
-extern fn rediwm_svg_render(tree: *const Tree, pixels: [*]u8, len: usize, side: u32) bool;
+extern fn rediwm_svg_dimensions(tree: *const Tree, w: *u32, h: *u32) void;
+extern fn rediwm_svg_render(tree: *const Tree, pixels: [*]u8, len: usize, width: u32, height: u32) bool;
+
+pub const max_edge = 32768;
+pub const max_pixels = 32 * 1024 * 1024;
+pub const Size = struct {
+    width: u32,
+    height: u32,
+
+    pub fn pixelCount(self: Size) ?usize {
+        if (self.width == 0 or self.height == 0 or self.width > max_edge or self.height > max_edge) return null;
+        const count = @as(u64, self.width) * self.height;
+        return if (count <= max_pixels) @intCast(count) else null;
+    }
+};
 extern fn rediwm_svg_center(tree: *const Tree, id: [*:0]const u8, x: *f64, y: *f64) bool;
 
 pub const Tree = opaque {
@@ -29,11 +43,21 @@ pub const Tree = opaque {
         // tiny-skia's intermediate layers even on a malformed size request.
         const max_side = 4096;
         if (side == 0 or side > max_side) return error.BadImage;
-        const pixels = try allocator.alloc(u32, side * side);
+        return self.renderSize(allocator, .{ .width = side, .height = side });
+    }
+
+    pub fn dimensions(self: *const Tree) Size {
+        var size: Size = undefined;
+        rediwm_svg_dimensions(self, &size.width, &size.height);
+        return size;
+    }
+
+    pub fn renderSize(self: *const Tree, allocator: std.mem.Allocator, size: Size) ![]u32 {
+        const pixels = try allocator.alloc(u32, size.pixelCount() orelse return error.BadImage);
         errdefer allocator.free(pixels);
         @memset(pixels, 0);
         const bytes = std.mem.sliceAsBytes(pixels);
-        if (!rediwm_svg_render(self, bytes.ptr, bytes.len, side)) return error.BadImage;
+        if (!rediwm_svg_render(self, bytes.ptr, bytes.len, size.width, size.height)) return error.BadImage;
         // resvg emits RGBA bytes, already premultiplied. Cairo and Xcursor
         // use native 0xAARRGGBB words. Preserve the alpha exactly.
         for (pixels) |*pixel| {
