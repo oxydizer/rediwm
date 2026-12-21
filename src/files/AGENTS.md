@@ -314,7 +314,10 @@ composition silently stops after a window switch.
   database: literal names beat suffix globs, which beat wildcard patterns
   regardless of weight, and a `cs` glob repeated without the flag stays
   case sensitive. Re-run that comparison before changing the matching order.
-  Returned strings live for the process (a changed `globs2` is picked up at
+  Listing association icons use the native MIME catalog, loaded lazily once
+  per worker scan and freed before publishing its snapshot. The specific MIME
+  icon precedes the selected application icon, then generic MIME fallbacks.
+  Returned MIME database strings live for the process (a changed `globs2` is picked up at
   most every 5 s by swapping in a new copy; the old one is retired, not freed).
 * **Application discovery and launching remain on GIO** (`associations.zig`: system
   resolution and Open With discovery and launching), so `xdg-open`,

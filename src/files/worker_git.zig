@@ -157,7 +157,8 @@ fn scan(w: *Worker, job: *const Job) void {
             result.state = .repository;
             result.repository = repo;
             var owners: std.AutoHashMapUnmanaged(c.uid_t, []const u8) = .empty;
-            var associations: @import("associations.zig").Resolver = .{ .allocator = mem };
+            var associations = @import("associations.zig").Resolver.init(mem, w.io, w.environ);
+            defer associations.deinit();
             result.changed = worker_scan.changedItems(mem, repo, job.dir, job.show_hidden, &owners, &associations, &result.changed_truncated);
             result.missing = worker_scan.missingItems(mem, repo, job.dir, job.show_hidden);
             var locale = collation.Locale.init(job.collation_name) orelse collation.Locale.init("C").?;

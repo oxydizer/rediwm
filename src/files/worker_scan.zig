@@ -111,7 +111,8 @@ pub fn scan(self: *Worker, dir_path: []const u8, show_hidden: bool, req_id: u64)
         self.recent_entries_available.store(entries.len != 0, .release);
         var list: std.ArrayList(Item) = .empty;
         var owners: std.AutoHashMapUnmanaged(c.uid_t, []const u8) = .empty;
-        var associations: @import("associations.zig").Resolver = .{ .allocator = mem };
+        var associations = @import("associations.zig").Resolver.init(mem, self.io, self.environ);
+        defer associations.deinit();
         var seen: std.StringHashMapUnmanaged(void) = .empty;
         for (entries) |entry| {
             const name = std.fs.path.basename(entry.path);
@@ -148,7 +149,8 @@ pub fn scan(self: *Worker, dir_path: []const u8, show_hidden: bool, req_id: u64)
     var entries = dir.iterate();
     var list: std.ArrayList(Item) = .empty;
     var owners: std.AutoHashMapUnmanaged(c.uid_t, []const u8) = .empty;
-    var associations: @import("associations.zig").Resolver = .{ .allocator = mem };
+    var associations = @import("associations.zig").Resolver.init(mem, self.io, self.environ);
+    defer associations.deinit();
 
     while (entries.next(self.io) catch null) |entry| {
         if (!show_hidden and (std.mem.startsWith(u8, entry.name, ".") or isHiddenEntry(hidden_entries, entry.name))) continue;

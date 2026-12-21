@@ -24,30 +24,68 @@ extern fn g_object_unref(object: *anyopaque) void;
 extern fn g_free(memory: ?*anyopaque) void;
 
 pub const Resolver = struct {
-    // All storage, including cached candidate lists, belongs to the snapshot.
+    // Candidate lists belong to the listing snapshot. The native application
+    // catalog is private worker scratch and is discarded after the scan.
     allocator: Allocator,
+    io: std.Io,
+    environ: std.process.Environ,
+    scratch: std.heap.ArenaAllocator,
+    catalog: ?mime_handlers.Catalog = null,
+    catalog_attempted: bool = false,
     by_type: std.StringHashMapUnmanaged([]const []const u8) = .empty,
+
+    pub fn init(allocator: Allocator, io: std.Io, environ: std.process.Environ) Resolver {
+        return .{ .allocator = allocator, .io = io, .environ = environ, .scratch = std.heap.ArenaAllocator.init(std.heap.c_allocator) };
+    }
+
+    pub fn deinit(self: *Resolver) void {
+        self.scratch.deinit();
+        self.* = undefined;
+    }
+
+    fn associatedIcon(self: *Resolver, kind: []const u8) ?[]const u8 {
+        const mem = self.scratch.allocator();
+        if (!self.catalog_attempted) {
+            self.catalog_attempted = true;
+            self.catalog = mime_handlers.Catalog.load(mem, self.io, self.environ) catch null;
+        }
+        const catalog = if (self.catalog) |*value| value else return null;
+        const choices = catalog.handlers(mem, self.io, self.environ, kind) catch return null;
+        const app = choices.first() orelse return null;
+        const icon = app.icon orelse return null;
+        return if (icon.len != 0) icon else null;
+    }
+
+    fn candidatesFor(self: *Resolver, kind: []const u8, mime_icons: []const []const u8) ![]const []const u8 {
+        if (self.by_type.get(kind)) |cached| return cached;
+        var names: std.ArrayList([]const u8) = .empty;
+        try appendMimeIcons(self.allocator, &names, mime_icons, true);
+        if (self.associatedIcon(kind)) |icon| {
+            // Desktop entries provide a themed name or an absolute path.
+            // Preserve a regular/symbolic fallback for a themed icon.
+            try appendName(self.allocator, &names, icon);
+            if (!std.fs.path.isAbsolute(icon)) {
+                if (std.mem.endsWith(u8, icon, "-symbolic")) {
+                    try appendName(self.allocator, &names, icon[0 .. icon.len - "-symbolic".len]);
+                } else {
+                    const symbolic = try std.fmt.allocPrint(self.scratch.allocator(), "{s}-symbolic", .{icon});
+                    try appendName(self.allocator, &names, symbolic);
+                }
+            }
+        }
+        try appendMimeIcons(self.allocator, &names, mime_icons, false);
+        const result = try names.toOwnedSlice(self.allocator);
+        try self.by_type.put(self.allocator, kind, result);
+        return result;
+    }
 
     pub fn candidates(self: *Resolver, filename: [:0]const u8) ![]const []const u8 {
         // Filename globs come from shared-mime-info, including app-installed
         // types such as OpenSCAD. Never read arbitrary file contents here.
-        const key = mime_db.guess(filename);
-        if (self.by_type.get(key)) |cached| return cached;
-        var names: std.ArrayList([]const u8) = .empty;
+        const kind = mime_db.guess(filename);
+        if (self.by_type.get(kind)) |cached| return cached;
         var buffer: mime_db.IconBuffer = .{};
-        const mime_icons = mime_db.iconNames(key, &buffer);
-        // A specific file icon wins. A plain document fallback must not hide
-        // the icon of the user's associated application.
-        try appendMimeIcons(self.allocator, &names, mime_icons, true);
-        var type_z: TypeZ = undefined;
-        if (type_z.set(key)) |content_type| if (g_app_info_get_default_for_type(content_type, 0)) |app| {
-            defer g_object_unref(app);
-            if (g_app_info_get_icon(app)) |icon| try appendIcon(self.allocator, &names, icon, false);
-        };
-        try appendMimeIcons(self.allocator, &names, mime_icons, false);
-        const result = try names.toOwnedSlice(self.allocator);
-        try self.by_type.put(self.allocator, try self.allocator.dupe(u8, key), result);
-        return result;
+        return self.candidatesFor(kind, mime_db.iconNames(kind, &buffer));
     }
 };
 
@@ -422,4 +460,34 @@ pub fn hasAlternativeDefault(path: []const u8, bundled_id: []const u8) bool {
     defer g_object_unref(app);
     const id = g_app_info_get_id(app) orelse return true;
     return !std.mem.eql(u8, std.mem.span(id), bundled_id);
+}
+
+test "native listing icons retain MIME and application precedence after catalog retirement" {
+    const testing = std.testing;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    var values: [4:null]?[*:0]const u8 = undefined;
+    inline for (.{ "XDG_CONFIG_HOME={s}", "XDG_CONFIG_DIRS={s}/missing", "XDG_DATA_HOME={s}/user", "XDG_DATA_DIRS={s}/system" }, 0..) |pattern, i| {
+        values[i] = (try std.fmt.allocPrintSentinel(a, pattern, .{root}, 0)).ptr;
+    }
+    const env: std.process.Environ = .{ .block = .{ .slice = &values } };
+    try tmp.dir.createDirPath(io, "user/applications");
+    try tmp.dir.writeFile(io, .{ .sub_path = "user/applications/chosen.desktop", .data = "[Desktop Entry]\nType=Application\nName=Chosen\nIcon=chosen-tool\nExec=/bin/true %F\nMimeType=application/x-fixture;\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "user/applications/other.desktop", .data = "[Desktop Entry]\nType=Application\nName=Other\nIcon=other-tool\nExec=/bin/true %F\nMimeType=application/x-fixture;\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "mimeapps.list", .data = "[Default Applications]\napplication/x-fixture=chosen.desktop;\n" });
+    var resolver = Resolver.init(a, io, env);
+    const icons = try resolver.candidatesFor("application/x-fixture", &.{ "specific-file", "application-x-generic" });
+    const fallback = try resolver.candidatesFor("application/x-unknown-fixture", &.{"application-x-generic"});
+    try testing.expectEqual(icons.ptr, (try resolver.candidatesFor("application/x-fixture", &.{})).ptr);
+    resolver.deinit();
+    // Returned strings must remain valid when worker scratch is destroyed.
+    const expected = [_][]const u8{ "specific-file", "specific-file-symbolic", "chosen-tool", "chosen-tool-symbolic", "application-x-generic", "application-x-generic-symbolic" };
+    try testing.expectEqual(expected.len, icons.len);
+    for (expected, icons) |want, got| try testing.expectEqualStrings(want, got);
+    try testing.expectEqualStrings("application-x-generic", fallback[0]);
 }
