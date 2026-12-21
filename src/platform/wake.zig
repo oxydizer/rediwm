@@ -30,6 +30,33 @@ pub fn create() ?std.posix.fd_t {
     }
 }
 
+/// Signal a nonblocking descriptor. A saturated counter is already readable.
+pub fn signal(fd: std.posix.fd_t) void {
+    const one: u64 = 1;
+    while (true) {
+        const result = std.posix.system.write(fd, std.mem.asBytes(&one), @sizeOf(u64));
+        switch (std.posix.errno(result)) {
+            .SUCCESS => return,
+            .INTR => continue,
+            .AGAIN => return,
+            else => std.debug.panic("wake descriptor write failed: {s}", .{@tagName(std.posix.errno(result))}),
+        }
+    }
+}
+
+/// Drain the current counter. Concurrent later writes remain readable.
+pub fn drain(fd: std.posix.fd_t) void {
+    var count: u64 = 0;
+    while (true) {
+        const result = std.posix.system.read(fd, std.mem.asBytes(&count), @sizeOf(u64));
+        switch (std.posix.errno(result)) {
+            .SUCCESS, .AGAIN => return,
+            .INTR => continue,
+            else => std.debug.panic("wake descriptor read failed: {s}", .{@tagName(std.posix.errno(result))}),
+        }
+    }
+}
+
 test "a wake descriptor turns readable when written and drains when read" {
     const sys = std.posix.system;
     const fd = create().?;
@@ -41,6 +68,12 @@ test "a wake descriptor turns readable when written and drains when read" {
     var count: u64 = 0;
     try std.testing.expectEqual(@as(usize, 8), @as(usize, @intCast(sys.read(fd, std.mem.asBytes(&count), 8))));
     try std.testing.expectEqual(@as(u64, 1), count);
+    try std.testing.expect(!readable(fd));
+    signal(fd);
+    signal(fd);
+    try std.testing.expect(readable(fd));
+    drain(fd);
+    drain(fd); // Nonblocking even when the counter is already empty.
     try std.testing.expect(!readable(fd));
 }
 

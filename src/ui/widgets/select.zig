@@ -107,9 +107,11 @@ pub fn visibleCount(w: *const Widget) usize {
 }
 pub fn optionAt(w: *const Widget, x: f32, y: f32) ?usize {
     const bounds = popupBounds(w);
-    if (x < bounds.x + padding or x >= bounds.x + bounds.w - padding or y < bounds.y + padding) return null;
+    const top = bounds.y + padding;
+    if (x < bounds.x + padding or x >= bounds.x + bounds.w - padding or y < top) return null;
     if (y >= bounds.y + bounds.h - padding) return null;
-    const row: usize = @intFromFloat(@floor((y - bounds.y - padding) / rowHeight()));
+    // Subtract the same rounded edge that accepted the hit.
+    const row: usize = @intFromFloat(@floor((y - top) / rowHeight()));
     if (row >= visibleCount(w)) return null;
     const index = w.kind.select.first_visible + row;
     return if (index < w.kind.select.labels.len) index else null;
@@ -288,4 +290,21 @@ test "a refreshed dropdown keeps authoritative values and refuses incompatible s
     changed.kind.select.disabled = false;
     changed.name = "other";
     try std.testing.expect(restore(&changed, &saved) == null);
+}
+
+test "a fractional dropdown accepts the exact top edge of its first option" {
+    var children = [_]Widget{.{
+        .kind = .{ .select = .{ .labels = &.{ "A", "B" } } },
+        .computed_x = 10,
+        .computed_y = 1.002,
+        .computed_width = 100,
+        .computed_height = 20,
+    }};
+    var root: Widget = .{ .kind = .container, .children = &children, .computed_width = 200, .computed_height = 300 };
+    root.linkParents();
+    const choice = &children[0];
+    const top = popupBounds(choice).y + padding;
+    try std.testing.expectEqual(null, optionAt(choice, 20, top - 0.001));
+    try std.testing.expectEqual(@as(?usize, 0), optionAt(choice, 20, top));
+    try std.testing.expectEqual(@as(?usize, 1), optionAt(choice, 20, top + rowHeight() * 1.5));
 }

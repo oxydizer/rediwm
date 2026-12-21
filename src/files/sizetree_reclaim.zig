@@ -95,7 +95,10 @@ pub fn run(svc: *Service) void {
 /// Called with the mutex held after finding no scans or resolutions to
 /// dispatch. Retry after OOM even if the service receives no more requests.
 pub fn wait(svc: *Service) void {
-    if (!hasWork(svc) and !svc.notifications_enabled) {
+    // Only the emergency fallback polls notifications from scan workers.
+    // Normally the listener owns readiness and wakes workers via enqueue.
+    const fallback_poll = svc.notifications_enabled and svc.notification_thread == null;
+    if (!hasWork(svc) and !fallback_poll) {
         svc.beforeWait();
         _ = c.pthread_cond_wait(&svc.cond, &svc.mutex);
         svc.resumedAfterWait(@src());
