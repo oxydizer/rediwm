@@ -568,6 +568,12 @@ pub fn addZig(ctx: Context, session: Session, settings_helper: *std.Build.Step.C
         "Measure the Files copy path per file set and strategy (REDIWM_RUN_BENCHMARKS=1)",
     ).dependOn(&run_copy_bench.step);
 
+    const scope_tests_module = b.createModule(.{ .root_source_file = b.path("src/terminal_scope.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    scope_tests_module.addImport("dbus", ctx.dbus_mod);
+    scope_tests_module.addImport("wayland", ctx.wayland);
+    const scope_tests = b.addRunArtifact(b.addTest(.{ .root_module = scope_tests_module }));
+    b.step("test-terminal-scope", "Test shared application scope request encoding").dependOn(&scope_tests.step);
+    test_step.dependOn(&scope_tests.step);
     const terminal_integration = b.addSystemCommand(&.{"env"});
     terminal_integration.addPrefixedDirectoryArg("REDIWM_TEST_BIN=", support.installed(.bin, ""));
     terminal_integration.addArg("python3");
