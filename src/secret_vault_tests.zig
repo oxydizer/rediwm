@@ -9,6 +9,7 @@ test {
     _ = @import("secret_service/vault_items.zig");
     _ = @import("secret_service/provider_policy.zig");
     _ = @import("secret_service/startup_gate.zig");
+    _ = @import("secret_service/session_guard.zig");
     _ = @import("secret_service/provider_discovery.zig");
     _ = @import("secret_service/daemon_state_tests.zig");
     _ = @import("secret_service/session_registry_tests.zig");
