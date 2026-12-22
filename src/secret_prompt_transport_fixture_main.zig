@@ -11,9 +11,11 @@ pub fn main(init: std.process.Init) !void {
     platform.process.ignoreBrokenPipes();
     if (std.c.geteuid() == 0) return error.RunAsDesktopUser;
     const args = init.minimal.args.vector;
-    if (args.len != 4 or !std.mem.eql(u8, std.mem.span(args[1]), "--fixture-pipe")) return error.ExplicitFixtureRequired;
+    if ((args.len != 4 and args.len != 5) or !std.mem.eql(u8, std.mem.span(args[1]), "--fixture-pipe")) return error.ExplicitFixtureRequired;
     const fd = try std.fmt.parseInt(c_int, std.mem.span(args[2]), 10);
     if (fd <= 2) return error.ExplicitFixtureRequired;
+    const stat = platform.fs.statFd(fd) orelse return error.ExplicitFixtureRequired;
+    if (stat.mode & std.posix.S.IFMT != std.posix.S.IFIFO or stat.uid != std.c.geteuid()) return error.ExplicitFixtureRequired;
     const mode_arg = std.mem.span(args[3]);
     const mode: local.Mode = if (std.mem.eql(u8, mode_arg, "--setup")) .setup else if (std.mem.eql(u8, mode_arg, "--unlock")) .unlock else return error.ExplicitFixtureRequired;
     const runtime = init.minimal.environ.getPosix("XDG_RUNTIME_DIR") orelse return error.ExplicitFixtureRequired;
@@ -27,7 +29,9 @@ pub fn main(init: std.process.Init) !void {
     defer store.deinit();
     var controller = try local.Controller.init();
     defer controller.deinit();
+    const interactive = args.len == 5 and std.mem.eql(u8, std.mem.span(args[4]), "--interactive-fixture");
+    if (args.len == 5 and !interactive) return error.ExplicitFixtureRequired;
     const now = channel.nowMs(init.io);
     const ticket = try controller.begin(&store, mode, now);
-    if (!try channel.receive(fd, init.io, &controller, &store, ticket, now + 2_000)) return error.FixtureCancelled;
+    if (!try channel.receive(fd, init.io, &controller, &store, ticket, now + (if (interactive) local.lifetime_ms else @as(u64, 2_000)))) return error.FixtureCancelled;
 }
