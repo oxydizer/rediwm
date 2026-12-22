@@ -7,7 +7,7 @@ const service_interface = model.service_interface;
 const collection_interface = model.collection_interface;
 const properties_interface = model.properties_interface;
 const item_prefix = collection_path ++ "/";
-const test_wire = @import("../dbus/wire.zig");
+const test_wire = @import("dbus").wire;
 const TestState = model.StateType(test_wire);
 
 fn callFrom(state: *TestState, sender: []const u8, path: []const u8, iface: []const u8, member: []const u8, sig: []const u8, body: *test_wire.Writer, out: *test_wire.Writer) ![]const u8 {
