@@ -325,6 +325,24 @@ def run(scale, gold=False, top=False, popup_only=False):
                     bounds = ink(line)
                     assert bounds and abs((bounds[0] + bounds[2]) / 2 - shown.width / 2) <= 2 * float(scale), bounds
 
+                def set_date_position(key, expected):
+                    ui.click(ui.scroll_into_view("clock_date_position"), panel="control_center")
+                    ipc.key_press(key)
+                    ipc.key_press("Return")
+                    ui.wait_settled("control_center")
+                    assert tomllib.loads(cfg_path.read_text())["region"]["clock_date_position"] == expected
+
+                assert ui.find("clock_date_position")["selected_index"] == 0
+                set_date_position("End", "beside")
+                beside = clock_image()
+                assert beside.width > shown.width + 8 * float(scale)
+                bounds = ink(beside)
+                assert bounds and bounds[3] - bounds[1] < 22 * float(scale), "date still draws below the time"
+                for half in (beside.crop((0, 0, beside.width // 2, beside.height)),
+                             beside.crop((beside.width // 2, 0, beside.width, beside.height))):
+                    half_bounds = ink(half)
+                    assert half_bounds and abs((half_bounds[1] + half_bounds[3]) / 2 - beside.height / 2) <= 2 * float(scale)
+
                 ui.click(ui.scroll_into_view("clock_show_seconds"))
                 ui.wait_settled("control_center")
                 assert any(w["label"] == "3:24:00 PM" for w in ui.widgets())
@@ -353,6 +371,8 @@ def run(scale, gold=False, top=False, popup_only=False):
                 ui.wait_settled("control_center")
                 assert ui.find("clock_show_seconds")["on"] is True
                 assert ui.find("clock_show_day")["on"] is False
+                assert ui.find("clock_date_position")["selected_index"] == 1
+                assert ui.find("clock_date_position")["is_disabled"]
                 ui.click(ui.scroll_into_view("clock_show_seconds"))
                 ui.wait_settled("control_center")
                 before = ipc.get_perf()["taskbar_clock_frame_requests"]
@@ -360,6 +380,12 @@ def run(scale, gold=False, top=False, popup_only=False):
                 assert ipc.get_perf()["taskbar_clock_frame_requests"] - before <= 1, "disabled seconds still wake every second"
                 ui.click(ui.scroll_into_view("clock_show_day"))
                 ui.wait_settled("control_center")
+
+                set_date_position("Home", "below")
+                below = clock_image()
+                assert below.width < beside.width
+                assert ink(below.crop((0, 0, below.width, below.height // 2)))
+                assert ink(below.crop((0, below.height // 2, below.width, below.height)))
 
                 # Check that the taskbar itself follows the regional date,
                 # when a second installed locale is available on the test host.
