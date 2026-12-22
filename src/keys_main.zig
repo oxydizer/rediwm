@@ -41,6 +41,7 @@ fn run(init: std.process.Init) !void {
             reply.failure = @errorName(err);
         };
     }
+    const agent_status = keys.agent_status.inspect(env.getPosix("SSH_AUTH_SOCK"), std.c.geteuid());
     const keygen = platform.tool.system(init.io, "ssh-keygen") != null;
     const trash = platform.tool.system(init.io, "gio") != null;
     const directory = std.Io.Dir.cwd().openDir(init.io, try keys.scan.sshDir(a, env), .{ .iterate = true, .follow_symlinks = false }) catch |err| blk: {
@@ -61,6 +62,7 @@ fn run(init: std.process.Init) !void {
         break :blk .{};
     };
     reply.inventory.keygen = keygen;
+    reply.inventory.agent_status = agent_status;
     reply.inventory.trash = trash;
     if (index_fd >= 0) {
         var info: c.struct_stat = undefined;
