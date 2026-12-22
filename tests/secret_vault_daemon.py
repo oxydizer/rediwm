@@ -55,7 +55,7 @@ def synthetic_encrypt(key, value):
         destroy(ctx)
 
 
-def persistent_sessions(address, lock, prompt_accept=None):
+def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None):
     gio = C.CDLL("libgio-2.0.so.0")
     P = C.c_void_p
     S = C.c_char_p
@@ -183,7 +183,13 @@ def persistent_sessions(address, lock, prompt_accept=None):
                 second_sub = subscribe(b, SERVICE.encode(), prompt_iface.encode(), b"Completed", path.encode(), None, 0, foreign_cb, None, None)
                 try:
                     call(a, path, prompt_iface, member, arguments)
-                    deadline = time.monotonic() + 2.0
+                    if launch_ui is not None and member == "Prompt":
+                        # Prompt() returns before input; the daemon remains
+                        # responsive and the store stays locked.
+                        assert "<true>" in call(a, ALIAS, PROPS, "Get", f"('{COLLECTION_IFACE}', 'Locked')")
+                        call(a, path, prompt_iface, "Prompt", arguments, expected_error="LimitsExceeded")
+                        launch_ui()
+                    deadline = time.monotonic() + (65.0 if launch_ui is not None else 2.0)
                     while time.monotonic() < deadline and not received:
                         while iterate(None, 0):
                             pass
@@ -200,12 +206,17 @@ def persistent_sessions(address, lock, prompt_accept=None):
                     unsubscribe(a, first_sub)
                     unsubscribe(b, second_sub)
 
-            first_prompt = offer()
-            call(b, first_prompt, prompt_iface, "Dismiss", expected_error="NoSuchObject")
-            completion(first_prompt, "Dismiss", "()", True)
-            call(a, first_prompt, prompt_iface, "Dismiss", expected_error="UnknownMethod")
-            next_prompt = offer()
-            assert next_prompt != first_prompt
+            if launch_ui is None:
+                first_prompt = offer()
+                call(b, first_prompt, prompt_iface, "Dismiss", expected_error="NoSuchObject")
+                completion(first_prompt, "Dismiss", "()", True)
+                call(a, first_prompt, prompt_iface, "Dismiss", expected_error="UnknownMethod")
+                next_prompt = offer()
+                assert next_prompt != first_prompt
+            else:
+                # An inherited fixture pipe is one-shot, bound to generation 1.
+                next_prompt = offer()
+                assert next_prompt.endswith("/1"), next_prompt
             call(b, next_prompt, prompt_iface, "Prompt", "('',)", expected_error="NoSuchObject")
             completion(next_prompt, "Prompt", "('',)", not prompt_accept)
             call(a, next_prompt, prompt_iface, "Dismiss", expected_error="UnknownMethod")
@@ -378,5 +389,93 @@ def run(binary):
     print("PASS: durable vault metadata, locked startup, authenticated reopen, collection lock, connection-owned Close, and encrypted synthetic reads, writes, item metadata edits, individual item retirement and owner-scoped prompt completion")
 
 
+def run_graphical(binary, ui):
+    """Connect a real test dialog to the private fixture's owner-bound prompt."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-vault-daemon-") as directory:
+        root = Path(directory)
+        vault = root / "vault"
+        vault.mkdir(mode=0o700)
+        env = dict(os.environ, HOME=directory, XDG_RUNTIME_DIR=directory,
+                   XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
+                   XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
+        env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        address = f"unix:path={root / 'bus'}"
+        conf = root / "bus.conf"
+        conf.write_text(f"""<busconfig>
+<type>session</type><listen>{address}</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
+</busconfig>""")
+        def stop(child):
+            if child is not None and child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+        def ready(child):
+            for _ in range(100):
+                assert child.poll() is None, "private fixture exited"
+                result = subprocess.run(
+                    ["gdbus", "call", "--address", address, "--dest", SERVICE,
+                     "--object-path", ROOT, "--method", IFACE + ".ReadAlias", "default",
+                     "--timeout", "2"], capture_output=True, text=True, timeout=4)
+                if result.returncode == 0:
+                    assert COLLECTION in result.stdout
+                    return
+                time.sleep(.025)
+            raise AssertionError("private fixture was not ready")
+        read_fd, write_fd = os.pipe()
+        status_r, status_w = os.pipe()
+        for fd in (read_fd, write_fd, status_r, status_w):
+            os.set_blocking(fd, False)
+        seed = daemon = dialog = bus = None
+        try:
+            bus = subprocess.Popen(["dbus-daemon", "--nofork", f"--config-file={conf}"], env=env)
+            for _ in range(100):
+                if (root / "bus").exists():
+                    break
+                assert bus.poll() is None
+                time.sleep(.025)
+            assert (root / "bus").exists()
+            base = [binary, "--fixture-bus", address, "--fixture-dir", vault]
+            seed = subprocess.Popen(base + ["--seed"], env=env)
+            ready(seed)
+            stop(seed)
+            daemon = subprocess.Popen(base + ["--locked-prompt-pipe", "--input-fd", str(read_fd),
+                                              "--status-fd", str(status_w)],
+                                      env=env, pass_fds=(read_fd, status_w))
+            os.close(read_fd)
+            read_fd = -1
+            os.close(status_w)
+            status_w = -1
+            ready(daemon)
+
+            def launch_ui():
+                nonlocal dialog, write_fd, status_r
+                print("Use only the disposable passphrase 'synthetic private-bus vault password'.", flush=True)
+                dialog = subprocess.Popen(
+                    [ui, "--synthetic-prompt-pipe", str(write_fd), "--unlock", "--status-fd", str(status_r)],
+                    pass_fds=(write_fd, status_r), stdin=subprocess.DEVNULL)
+                os.close(write_fd)
+                write_fd = -1
+                os.close(status_r)
+                status_r = -1
+            persistent_sessions(address, None, prompt_accept=True, launch_ui=launch_ui)
+            assert dialog is not None
+            print("Close the dialog after the confirmed result.", flush=True)
+            assert dialog.wait(timeout=15) == 0
+            print("PASS: graphical unlock completed by the private daemon for its original request owner")
+        finally:
+            for fd in (read_fd, write_fd, status_r, status_w):
+                if fd >= 0:
+                    os.close(fd)
+            for child in (dialog, daemon, seed, bus):
+                stop(child)
+
+
 if __name__ == "__main__":
-    run(sys.argv[1])
+    if len(sys.argv) == 3:
+        run_graphical(sys.argv[1], sys.argv[2])
+    else:
+        run(sys.argv[1])
