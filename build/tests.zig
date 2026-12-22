@@ -765,6 +765,7 @@ pub fn addZig(ctx: Context, session: Session, settings_helper: *std.Build.Step.C
     const mpris_integration = b.addSystemCommand(&.{"python3"});
     mpris_integration.addFileArg(b.path("tests/player_mpris.py"));
     mpris_integration.addArtifactArg(audio_fixture);
+    mpris_integration.addArg("--native-runtime");
     b.step("test-player-mpris", "Test rediwm-player's MPRIS and TrackList interfaces from an independent client").dependOn(&mpris_integration.step);
     const share_picker_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/share_picker_tests.zig"),
