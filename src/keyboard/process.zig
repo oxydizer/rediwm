@@ -148,7 +148,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
                 keyboard.hardware_consumed[event_keycode] = true;
                 return;
             }
-            if (keyboard.offerControlCenterText(event_keycode)) return;
+            if (keyboard.offerControlCenterText(time_msec, event_keycode)) return;
             for (keyboard.bindingSyms(keycode)) |sym| {
                 const action = keyboard.server.config.lookupKeybind(wlr_keyboard.getModifiers(), sym) orelse continue;
                 if (!keybinds.isHardwareAction(action) and !(keyboard.server.locker != null and keybinds.worksWhileLocked(action))) continue;
@@ -489,6 +489,8 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
                     }
                 }
             }
+            // Shift, Ctrl+Space and the like: the method's own triggers.
+            if (state == .pressed and shell_text_input.offer(keyboard, .{ .control_center = cc }, time_msec, event_keycode)) return;
             if (state == .pressed) {
                 const repeats = keyboard.shellKeyRepeats(event_keycode, .{ .control_center = cc });
                 keyboard.deliverShell(.{ .control_center = cc }, event_keycode);

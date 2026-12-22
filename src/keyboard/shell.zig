@@ -10,6 +10,7 @@ const StartMenu = @import("../start_menu/panel.zig").StartMenu;
 const ui = @import("ui");
 const ui_compose = @import("ui").compose;
 const Keyboard = @import("../Keyboard.zig");
+const shell_text_input = @import("../input/shell_text_input.zig");
 
 /// Compositor-drawn UI that takes keys straight from `processKey`.
 pub const ShellTarget = union(enum) {
@@ -139,7 +140,7 @@ fn controlCenterKey(sym: xkb.Keysym, mods: wlr.Keyboard.ModifierMask, utf8: []co
     };
 }
 
-pub fn offerControlCenterText(keyboard: *Keyboard, event_keycode: u32) bool {
+pub fn offerControlCenterText(keyboard: *Keyboard, time_msec: u32, event_keycode: u32) bool {
     const target = keyboard.currentShellTarget() orelse return false;
     if (target != .control_center or target.control_center.focusedTextField() == null) return false;
     const server = keyboard.server;
@@ -171,6 +172,7 @@ pub fn offerControlCenterText(keyboard: *Keyboard, event_keycode: u32) bool {
         if (mods.ctrl and (key == .tab or key == .enter or key == .escape)) return false;
     }
 
+    if (!find and shell_text_input.offer(keyboard, target, time_msec, event_keycode)) return true;
     const repeats = keyboard.shellKeyRepeats(event_keycode, target);
     if (event_keycode < keyboard.shortcut_consumed.len) keyboard.shortcut_consumed[event_keycode] = true;
     keyboard.deliverShell(target, event_keycode);
