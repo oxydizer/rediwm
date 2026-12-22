@@ -42,6 +42,7 @@ const c = @import("c_gfx");
 const linux = std.os.linux;
 
 test {
+    _ = @import("files/player_link_protocol.zig");
     _ = @import("files/chooser_completion_tests.zig");
     _ = @import("files/editor.zig");
     _ = @import("files/editor_field.zig");
