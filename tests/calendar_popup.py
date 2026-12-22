@@ -2,7 +2,6 @@
 """Clock popup navigation and dismissal, isolated from the host desktop."""
 import argparse
 import json
-import locale
 import os
 import subprocess
 import sys
@@ -16,14 +15,22 @@ from PIL import Image, ImageChops
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
 
+FORMAT_LOCALE = "de_DE.UTF-8"
+
+
+def german_locale(tmp):
+    locales = tmp / "locales"
+    locales.mkdir()
+    subprocess.run(["localedef", "--no-archive", "-i", "de_DE", "-f", "UTF-8",
+                    str(locales / FORMAT_LOCALE)], check=True, capture_output=True)
+    return locales
+
+
 def regional_names(scale):
     """Private German LC_TIME data exercises formats independently of UI language."""
     with tempfile.TemporaryDirectory(prefix="rediwm-calendar-locale-") as directory:
         tmp = Path(directory)
-        locales = tmp / "locales"
-        locales.mkdir()
-        subprocess.run(["localedef", "--no-archive", "-i", "de_DE", "-f", "UTF-8",
-                        str(locales / "de_DE.UTF-8")], check=True, capture_output=True)
+        locales = german_locale(tmp)
         config = ('[compositor]\nxwayland = false\n[animations]\nenabled = false\n'
                   '[region]\nlanguage = "C"\nformats = "C"\n')
         process, log = spawn_compositor(tmp, scale=scale, config_content=config,
@@ -89,8 +96,21 @@ def run(scale, gold=False, top=False, popup_only=False):
         config += '[animations]\nenabled = false\n'
         if gold:
             config += '[theme]\nbase = "gold"\n'
-        process, log = spawn_compositor(tmp, scale=scale, renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"), config_content=config,
-                                        env_extra={"DBUS_SESSION_BUS_ADDRESS": "", "XDG_CACHE_HOME": directory, "TZ": "Pacific/Auckland", "LC_ALL": "C", "LANGUAGE": "en"})
+        env = {"DBUS_SESSION_BUS_ADDRESS": "", "XDG_CACHE_HOME": directory,
+               "TZ": "Pacific/Auckland", "LC_ALL": "C", "LANGUAGE": "en"}
+        if not popup_only:
+            # `locale -a` does not enumerate locale definitions under LOCPATH.
+            # Supply the list explicitly in this private session and let RediWM
+            # validate the generated locale with newlocale as usual.
+            env["LOCPATH"] = str(german_locale(tmp))
+            helpers = tmp / "bin"
+            helpers.mkdir()
+            locale_list = helpers / "locale"
+            locale_list.write_text(f"#!/bin/sh\n[ \"$1\" = -a ] || exit 2\nprintf '%s\\n' C C.utf8 POSIX {FORMAT_LOCALE}\n")
+            locale_list.chmod(0o755)
+            env["PATH"] = str(helpers) + os.pathsep + os.environ["PATH"]
+        process, log = spawn_compositor(tmp, scale=scale, renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
+                                        config_content=config, env_extra=env)
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
@@ -255,7 +275,7 @@ def run(scale, gold=False, top=False, popup_only=False):
                 assert ui.find("first_day_of_week", panel="control_center")["selected_index"] == 0
                 assert any(w["label"] == "3:24 PM" for w in ui.widgets())
                 assert any("session only; system defaults are unchanged" in (w["label"] or "") for w in ui.widgets())
-                wait(lambda: not ui.find("language")["is_disabled"], "installed locales")
+                wait(lambda: not ui.find("formats")["is_disabled"], "private format locale")
                 language_choice = None
                 for name in ("language", "formats"):
                     ui.click(ui.scroll_into_view(name), panel="control_center")
@@ -270,7 +290,7 @@ def run(scale, gold=False, top=False, popup_only=False):
                         assert selected in {"de_DE.UTF-8", "es_ES.UTF-8", "fr_FR.UTF-8", "pt_BR.UTF-8", "ru_RU.UTF-8"}, selected
                         language_choice = selected
                     else:
-                        assert selected == "C"
+                        assert selected == FORMAT_LOCALE, selected
                 # UTC is the last sorted zone. Changing it must refresh the
                 # existing clock without modifying the host's timezone files.
                 before_zone = capture()
@@ -291,7 +311,7 @@ def run(scale, gold=False, top=False, popup_only=False):
                 child_env = json.loads(marker.read_text())
                 assert child_env["TZ"] == "UTC", child_env
                 assert child_env["LANG"] == child_env["LC_MESSAGES"] == language_choice
-                assert child_env["LC_TIME"] == child_env["LC_NUMERIC"] == child_env["LC_MONETARY"] == "C"
+                assert child_env["LC_TIME"] == child_env["LC_NUMERIC"] == child_env["LC_MONETARY"] == FORMAT_LOCALE
                 assert "LC_ALL" not in child_env and "LANGUAGE" not in child_env
                 # Reopen Settings to prove that choices survive its arenas.
                 window = next(w for w in ipc.get_windows() if w["app_id"] == "rediwm-settings")
@@ -300,7 +320,7 @@ def run(scale, gold=False, top=False, popup_only=False):
                 ipc.open_control_center()
                 ui.wait_settled("control_center")
                 ui.click("region", panel="control_center")
-                wait(lambda: not ui.find("language")["is_disabled"], "locales after reopen")
+                wait(lambda: not ui.find("formats")["is_disabled"], "private format locale after reopen")
                 for name in ("timezone", "language", "formats"):
                     assert ui.find(name)["selected_index"] > 0
                     ui.click(ui.scroll_into_view(name), panel="control_center")
@@ -387,24 +407,20 @@ def run(scale, gold=False, top=False, popup_only=False):
                 assert ink(below.crop((0, 0, below.width, below.height // 2)))
                 assert ink(below.crop((0, below.height // 2, below.width, below.height)))
 
-                # Check that the taskbar itself follows the regional date,
-                # when a second installed locale is available on the test host.
-                try:
-                    locale.setlocale(locale.LC_TIME, "en_NZ.utf8")
-                except locale.Error:
-                    pass
-                else:
-                    baseline_config = cfg_path.read_text()
-                    cfg_path.write_text(baseline_config.replace('formats = ""', 'formats = "C"'))
-                    ipc.reload_config()
-                    us_date = clock_image()
-                    cfg_path.write_text(baseline_config.replace('formats = ""', 'formats = "en_NZ.utf8"'))
-                    ipc.reload_config()
-                    nz_date = clock_image()
-                    # The C format has a two-digit year; en_NZ uses four.
-                    assert us_date.size != nz_date.size or ImageChops.difference(us_date, nz_date).getbbox(), "taskbar date ignored regional format"
-                    cfg_path.write_text(baseline_config)
-                    ipc.reload_config()
+                # Compare two known formats without depending on locale
+                # archives installed by the host.
+                baseline_config = cfg_path.read_text()
+                cfg_path.write_text(baseline_config.replace('formats = ""', 'formats = "C"'))
+                ipc.reload_config()
+                ipc.wait_for_frame()
+                us_date = clock_image()
+                cfg_path.write_text(baseline_config.replace('formats = ""', f'formats = "{FORMAT_LOCALE}"'))
+                ipc.reload_config()
+                ipc.wait_for_frame()
+                german_date = clock_image()
+                assert us_date.size != german_date.size or ImageChops.difference(us_date, german_date).getbbox(), "taskbar date ignored regional format"
+                cfg_path.write_text(baseline_config)
+                ipc.reload_config()
                 print(f"PASS: calendar, region/language/timezone, centered clock, seconds/day toggles, persistence and child environment at scale {scale}")
         except Exception:
             log.flush()
