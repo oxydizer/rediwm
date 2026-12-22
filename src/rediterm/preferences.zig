@@ -1,6 +1,36 @@
 //! RediTerm preferences saved across launches.
 const std = @import("std");
 const state = @import("app_kit").state;
+const Scheme = @import("../files/terminal/paint.zig").Scheme;
+
+/// Shared by windows on this connection and loaded from disk on launch.
+pub const Colors = struct {
+    file: ?[]const u8,
+    scheme: Scheme = .system,
+
+    pub fn load(io: std.Io, file: ?[]const u8) Colors {
+        var result: Colors = .{ .file = file };
+        if (file) |name| {
+            var bytes: [16]u8 = undefined;
+            const data = std.Io.Dir.cwd().readFile(io, name, &bytes) catch return result;
+            result.scheme = std.meta.stringToEnum(Scheme, std.mem.trim(u8, data, " \t\r\n")) orelse .system;
+        }
+        return result;
+    }
+
+    pub fn set(self: *Colors, io: std.Io, scheme: Scheme) void {
+        if (self.scheme == scheme) return;
+        self.scheme = scheme;
+        const value: []const u8 = switch (scheme) {
+            .system => "system\n",
+            .light => "light\n",
+            .dark => "dark\n",
+        };
+        if (self.file) |file| state.write(io, file, value) catch |err| {
+            std.log.warn("could not save terminal colors: {s}", .{@errorName(err)});
+        };
+    }
+};
 
 pub fn loadFont(io: std.Io, file: []const u8) f32 {
     var bytes: [64]u8 = undefined;
