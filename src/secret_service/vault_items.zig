@@ -30,7 +30,10 @@ pub const ItemStore = struct {
     }
 
     pub fn initialize(self: *ItemStore, password: []const u8) !void {
-        try self.vault.initialize(password);
+        const now = self.timestamp();
+        const payload = try codec.encodeCollection(1, &.{}, now, now);
+        defer codec.free(payload);
+        try self.vault.initializePayload(password, payload);
     }
 
     pub fn unlock(self: *ItemStore, password: []const u8) !void {
@@ -45,6 +48,11 @@ pub const ItemStore = struct {
 
     fn snapshot(self: *const ItemStore) !codec.Snapshot {
         return codec.decode(try self.vault.snapshot());
+    }
+
+    pub fn collectionDates(self: *const ItemStore) !struct { created: u64, modified: u64 } {
+        const data = try self.snapshot();
+        return .{ .created = data.collection_created, .modified = data.collection_modified };
     }
 
     /// The returned views expire on the next mutation, lock or deinit.
@@ -110,7 +118,7 @@ pub const ItemStore = struct {
 
     pub fn delete(self: *ItemStore, id: u64) !void {
         const before = try self.snapshot();
-        try self.apply(before, .{ .delete = id }, before.next_id, 0);
+        try self.apply(before, .{ .delete = id }, before.next_id, self.timestamp());
     }
 
     fn timestamp(self: *const ItemStore) u64 {
@@ -172,7 +180,7 @@ pub const ItemStore = struct {
             n += 1;
         }
         std.debug.assert(n == count and used == attr_count);
-        const encoded = try codec.encode(next_id, descriptors);
+        const encoded = try codec.encodeCollection(next_id, descriptors, before.collection_created, @max(now, before.collection_modified));
         defer codec.free(encoded);
         try self.vault.save(encoded);
     }
@@ -311,4 +319,29 @@ test "item dates are durable and do not regress when the clock moves backwards" 
     const c = try store.get(2);
     try std.testing.expectEqual(@as(u64, 200), c.created);
     try std.testing.expectEqual(@as(u64, 200), c.modified);
+}
+
+test "collection creation is atomic and durable; edits and deletion update only modified" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try testDir(tmp.dir);
+    defer dir.close(io);
+    var store = try ItemStore.init(dir, io, std.testing.allocator);
+    defer store.deinit();
+    const initial = try codec.encodeCollection(1, &.{}, 100, 100);
+    defer codec.free(initial);
+    try store.vault.initializePayload(test_password, initial);
+    try std.testing.expectEqual(@as(u64, 100), (try store.collectionDates()).created);
+    try store.apply(try store.snapshot(), .{ .create = input }, 2, 200);
+    try store.apply(try store.snapshot(), .{ .replace = .{ .id = 1, .item = input } }, 2, 150);
+    try std.testing.expectEqual(@as(u64, 200), (try store.collectionDates()).modified);
+    try store.apply(try store.snapshot(), .{ .delete = 1 }, 2, 300);
+    store.lock();
+    try std.testing.expectError(error.VaultLocked, store.collectionDates());
+    try store.unlock(test_password);
+    const dates = try store.collectionDates();
+    try std.testing.expectEqual(@as(u64, 100), dates.created);
+    try std.testing.expectEqual(@as(u64, 300), dates.modified);
+    try std.testing.expectEqual(@as(u64, 2), try store.prospectiveId());
 }
