@@ -6,7 +6,6 @@ const support = @import("support.zig");
 const addThumbCodec = support.addThumbCodec;
 const addFilesTerminal = support.addFilesTerminal;
 const addVolumes = support.addVolumes;
-const addPlayerLink = support.addPlayerLink;
 const localizedData = support.localizedData;
 
 pub const Apps = struct {
@@ -41,12 +40,11 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     });
     files.root_module.addImport("wayland", wayland);
     files.root_module.addImport("dbus", ctx.dbus_mod);
-    inline for (.{ "wayland-client", "xkbcommon", "gio-2.0", "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| files.root_module.linkSystemLibrary(lib, .{});
+    inline for (.{ "wayland-client", "xkbcommon", "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| files.root_module.linkSystemLibrary(lib, .{});
     files.root_module.linkSystemLibrary("libarchive", .{});
     files.root_module.addImport("c_archive", ctx.c.archive);
     addThumbCodec(b, files.root_module);
     addVolumes(b, files.root_module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
-    addPlayerLink(b, files.root_module);
     addFilesTerminal(b, files.root_module, false);
     const terminal_license = b.addInstallFileWithDir(b.dependency("vterm", .{}).path("LICENSE"), .prefix, "share/licenses/rediwm/libvterm-LICENSE");
     b.getInstallStep().dependOn(&terminal_license.step);
