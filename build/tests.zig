@@ -271,6 +271,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_shared_dbus_tests = b.addRunArtifact(shared_dbus_tests);
     test_step.dependOn(&run_shared_ui_tests.step);
     test_step.dependOn(&run_shared_config_tests.step);
+    b.step("test-config", "Run configuration parsing and persistence tests").dependOn(&run_shared_config_tests.step);
     test_step.dependOn(&run_shared_dbus_tests.step);
     const dbus_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/dbus_tests.zig"),
