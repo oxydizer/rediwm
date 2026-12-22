@@ -253,7 +253,13 @@ pub fn run(init: std.process.Init) !void {
         std.posix.sigaction(.INT, &old_int, null);
     }
     _ = try conn.hello(&runtime, Runtime.hello);
-    while (!conn.closed and runtime.phase == .starting and !stopping.load(.acquire)) try loop.dispatch(-1);
+    while (!conn.closed and runtime.phase == .starting and !stopping.load(.acquire)) {
+        loop.dispatch(-1) catch |err| {
+            if (!stopping.load(.acquire)) return err;
+            return;
+        };
+    }
+    if (stopping.load(.acquire) and runtime.phase != .serving) return;
     if (runtime.phase == .forwarded) return;
     if (runtime.phase != .serving) return error.PlayerStartupFailed;
     var deadline: ?i64 = null;
@@ -264,7 +270,14 @@ pub fn run(init: std.process.Init) !void {
             if (deadline == null) deadline = platform.clock.monotonicMs() + 3000;
             if (platform.clock.monotonicMs() >= deadline.?) return error.PlayerFlushTimeout;
             try loop.dispatch(20);
-        } else try loop.dispatch(-1);
+        } else {
+            loop.dispatch(-1) catch |err| {
+                // A POSIX signal can interrupt the blocking dispatch before
+                // the wake callback runs. Still publish Stopped and flush.
+                if (!stopping.load(.acquire)) return err;
+                runtime.controller.stop();
+            };
+        }
     }
     return error.PlayerDisconnected;
 }

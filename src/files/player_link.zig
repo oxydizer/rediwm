@@ -181,7 +181,7 @@ const Worker = struct {
             for (self.commands.items) |cmd| cmd.destroy();
             self.commands.clearRetainingCapacity();
             // Retain the UI-owned handle until its nonblocking retirement.
-            // No timer, system polling or command allocations while offline.
+            // No timer or system polling while offline.
             while (!self.stopping) self.stopped_condition.waitUncancelable(io.io(), &self.mutex);
         };
     }
@@ -218,7 +218,8 @@ const Worker = struct {
         const replace = self.playlist_revision != observation.playlist_revision;
         const replacement = if (replace and observation.playlist != null)
             Published.create(observation.playlist.?) catch null
-        else null;
+        else
+            null;
         self.lock();
         defer self.unlock();
         if (replace) {
@@ -338,7 +339,11 @@ const Worker = struct {
                 try body.string(player);
                 try body.string("LoopStatus");
                 try body.variant("s");
-                try body.string(switch (cmd.repeat) { .none => "None", .track => "Track", .playlist => "Playlist" });
+                try body.string(switch (cmd.repeat) {
+                    .none => "None",
+                    .track => "Track",
+                    .playlist => "Playlist",
+                });
             },
         }
         _ = try conn.callWithFlags(self.observer.name(), object, iface, member, sig, &body, null, null, 3000, wire.flag_no_auto_start);

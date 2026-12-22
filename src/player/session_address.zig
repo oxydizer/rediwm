@@ -21,3 +21,14 @@ pub fn resolve(a: std.mem.Allocator, environ: std.process.Environ) ![]u8 {
     return address.toOwnedSlice(a);
 }
 
+test "explicit session address wins over the runtime directory" {
+    const t = std.testing;
+    const entries = [_:null]?[*:0]const u8{
+        "DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/private",
+        "XDG_RUNTIME_DIR=/tmp/runtime directory",
+    };
+    const environ: std.process.Environ = .{ .block = .{ .slice = &entries } };
+    const address = try resolve(t.allocator, environ);
+    defer t.allocator.free(address);
+    try t.expectEqualStrings("unix:path=/tmp/private", address);
+}
