@@ -388,3 +388,27 @@ successful setup, refused replacement, wrong passphrase and authenticated
 reopen (no snapshot changes from unlock). Production child launch,
 graphical prompt and Secret Service Prompt completion are not wired in
 this increment.
+
+### Standalone graphical prompt fixture
+
+The noninstalled RediWM app-kit dialog renders setup and unlock variants,
+using the shared button widgets and theme. It deliberately omits clipboard,
+primary selection, input methods, and client inspection; its optional
+private keyboard hook bypasses general-purpose UTF-8 and compose buffers.
+Direct XKB output goes into a page-locked scratch buffer, wiped after each
+key, and input accumulates in the locked buffers. Only a bounded string
+of bullet glyphs enters the renderer. Focus loss wipes both fields; close
+and suspension close the pipe and wipe all inputs. The worker still
+checks the ticket, complete frame, deadline, vault presence, and password.
+The UI receives only an explicitly inherited nonblocking write end of a
+same-user anonymous pipe. It has no vault path or ordinary D-Bus interface.
+
+The manual harness creates the disposable runtime for its worker, opens
+a fresh anonymous pipe for each of setup and unlock, and launches the
+standalone dialog on the user's existing Wayland session. The dialog
+clearly labels itself a test fixture. Run `zig build test-secret-prompt-ui`
+with only the sample test passphrase printed by the harness; no live
+keyring or real credentials are needed. `zig build build-secret-prompt-ui-fixture`
+compiles the UI without opening a window. There is no production
+installation or provider activation. A two-way status channel and
+standard D-Bus Prompt lifecycle will be separate increments.
