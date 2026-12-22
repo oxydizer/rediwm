@@ -536,6 +536,7 @@ fn testApp(scale: i32) App {
         .paste_preference = undefined,
         .auto_copy_preference = undefined,
         .busy_preference = undefined,
+        .colors_preference = undefined,
         .find_open = true,
         .scale = scale,
     };

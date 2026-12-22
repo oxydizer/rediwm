@@ -1980,6 +1980,10 @@ msgstr ""
 msgid "Color"
 msgstr ""
 
+#: src/rediterm/menus.zig
+msgid "Color Scheme"
+msgstr ""
+
 #: src/widget_factory/pages.zig
 msgid "Color swatches"
 msgstr ""

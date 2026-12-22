@@ -52,6 +52,25 @@ pub const settings = struct {
     pub const sidebar_narrow_breakpoint = 660;
 };
 
+/// Built-in terminal colors for an explicit override. Desktop chrome and
+/// the Files terminal drawer continue using the desktop theme.
+pub const TerminalPreset = struct {
+    background: [4]f32,
+    foreground: [4]f32,
+    cursor: [4]f32,
+
+    pub const dark: TerminalPreset = .{
+        .background = .{ 24.0 / 255.0, 24.0 / 255.0, 24.0 / 255.0, 1 },
+        .foreground = .{ 229.0 / 255.0, 229.0 / 255.0, 229.0 / 255.0, 1 },
+        .cursor = .{ 229.0 / 255.0, 229.0 / 255.0, 229.0 / 255.0, 1 },
+    };
+    pub const light: TerminalPreset = .{
+        .background = .{ 248.0 / 255.0, 248.0 / 255.0, 248.0 / 255.0, 1 },
+        .foreground = .{ 32.0 / 255.0, 32.0 / 255.0, 32.0 / 255.0, 1 },
+        .cursor = .{ 32.0 / 255.0, 32.0 / 255.0, 32.0 / 255.0, 1 },
+    };
+};
+
 pub const Theme = struct {
     font: []const u8 = "Manrope",
     font_rendering: FontRendering = .balanced,

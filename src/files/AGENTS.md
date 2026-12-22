@@ -188,6 +188,11 @@ hooks and re-wrap a `PS1` that themes rebuild each prompt
 Both set `KITTY_WINDOW_ID=0` for Kitty graphics detection and keep
 `TERM=xterm-256color`. RediTerm shows the OSC 0/2 title (`ft_title`), which
 Files ignores. `tests/terminal.py`.
+The RediTerm titlebar's Color Scheme menu saves System, Light, or Dark in
+`terminal-color-scheme` in the app state directory. System keeps the desktop
+terminal tokens; the forced palettes apply to the grid, not the titlebar or
+Files drawer. The shared choice repaints every window on the connection,
+and a new process reads the saved choice before it starts its first PTY.
 New RediTerm tabs use the active tab's OSC 7 local directory, falling back to
 the foreground PTY process group's directory via `system_monitor/proc.zig`.
 OSC 52 forwards raw fragments only to an explicitly installed receiver.
