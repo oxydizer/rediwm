@@ -10,6 +10,8 @@ const registry = @import("secret_service/session_registry.zig");
 const records = @import("secret_service/vault_records.zig");
 const local_prompt = @import("secret_service/local_prompt.zig");
 const channel = @import("secret_service/prompt_channel.zig");
+const Child = @import("session/child.zig");
+extern fn rediwm_prompt_fixture_spawn([*:0]const u8, u64, *platform.child.Pid, *c_int, *c_int) c_int;
 const secure = @import("network/secure_allocator.zig").allocator;
 const wire = dbus.wire;
 const C = dbus.Connection;
@@ -34,8 +36,64 @@ const App = struct {
     pipe_source: ?*wl.EventSource = null,
     prompt_deadline: u64 = 0,
     loop: ?*wl.EventLoop = null,
+    child_path: ?[:0]const u8 = null,
+    child: ?*Child = null,
+    child_timer: ?*wl.EventSource = null,
+    stopping: bool = false,
+
+    fn stopRequested(_: c_int, self: *App) c_int {
+        self.stopping = true;
+        return 0;
+    }
+
+    fn shutdownChild(self: *App) void {
+        if (self.child) |child| {
+            const pid = child.pid;
+            child.signal(.KILL);
+            child.cancel();
+            self.child = null;
+            // Only at daemon shutdown, never in the event-loop request path.
+            platform.child.killAndReap(pid);
+        }
+    }
+
+    fn childTimeout(self: *App) c_int {
+        if (self.child) |child| child.signal(.KILL);
+        return 0;
+    }
+
+    fn childExited(owner: ?*anyopaque, _: *Child, status: ?u32) void {
+        const self = from(owner);
+        self.child = null;
+        if (self.child_timer) |timer| timer.timerUpdate(0) catch {
+            self.failed = true;
+        };
+        std.log.info("synthetic prompt child reaped ({s})", .{if (status != null) "collected" else "no status"});
+        if (self.pipe_id != 0) {
+            if (self.conn) |conn| self.completePipe(conn, self.pipe_id, .cancelled);
+        }
+    }
+
+    fn spawnChild(self: *App, id: u64) !void {
+        const path = self.child_path orelse return error.NoPrompt;
+        if (self.child != null or self.pipe_input >= 0 or self.pipe_status >= 0) return error.PromptBusy;
+        var pid: platform.child.Pid = 0;
+        if (rediwm_prompt_fixture_spawn(path.ptr, id, &pid, &self.pipe_input, &self.pipe_status) != 0)
+            return error.PromptSpawnFailed;
+        self.pipe_id = id;
+        errdefer self.retirePipe(.failed);
+        self.child = Child.watch(self.state.store.allocator, self.loop.?, pid, self, childExited) catch |err| {
+            platform.child.killAndReap(pid);
+            return err;
+        };
+    }
 
     fn retirePipe(self: *App, status: channel.Status) void {
+        self.closePipe(status);
+        if (self.child) |child| child.signal(.KILL);
+    }
+
+    fn closePipe(self: *App, status: channel.Status) void {
         if (self.pipe_source) |source| source.remove();
         self.pipe_source = null;
         if (self.pipe_reader) |*reader| reader.deinit();
@@ -55,6 +113,7 @@ const App = struct {
     }
 
     fn startPipe(self: *App, id: u64) !void {
+        if (self.child_path != null) try self.spawnChild(id);
         if (self.pipe_id != id or self.pipe_input < 0 or self.pipe_status < 0 or self.pipe_source != null)
             return error.NoPrompt;
         self.pipe_reader = try channel.SubmissionReader.init();
@@ -122,13 +181,18 @@ const App = struct {
         defer if (status_fd >= 0) {
             _ = std.c.close(status_fd);
         };
-        self.retirePipe(.cancelled);
+        self.closePipe(.cancelled);
         var status = result;
         self.completePipeState(conn, id, result == .success) catch {
             self.failed = true;
             self.state.lock();
             status = .failed;
         };
+        if (self.child != null) {
+            if (self.child_timer) |timer| timer.timerUpdate(30000) catch {
+                self.failed = true;
+            };
+        }
         std.log.info("synthetic graphical prompt result: {s}", .{@tagName(status)});
         if (status_fd >= 0) {
             const packet = channel.encodeStatus(id, status);
@@ -542,7 +606,7 @@ const App = struct {
 
 pub fn main(init: std.process.Init) !void {
     const args = init.minimal.args.vector;
-    if ((args.len != 6 and args.len != 10) or !std.mem.eql(u8, std.mem.span(args[1]), "--fixture-bus") or
+    if ((args.len != 6 and args.len != 7 and args.len != 10) or !std.mem.eql(u8, std.mem.span(args[1]), "--fixture-bus") or
         !std.mem.eql(u8, std.mem.span(args[3]), "--fixture-dir")) return error.ExplicitFixtureRequired;
     if (std.c.geteuid() == 0) return error.RunAsDesktopUser;
     const address = std.mem.span(args[2]);
@@ -560,8 +624,9 @@ pub fn main(init: std.process.Init) !void {
         return error.ExplicitFixtureRequired;
     const mode = std.mem.span(args[5]);
     const pipe_mode = std.mem.eql(u8, mode, "--locked-prompt-pipe");
-    if (pipe_mode != (args.len == 10)) return error.ExplicitFixtureRequired;
-    if (!pipe_mode and !std.mem.eql(u8, mode, "--seed") and !std.mem.eql(u8, mode, "--reopen") and !std.mem.eql(u8, mode, "--locked") and !std.mem.eql(u8, mode, "--locked-prompt-accept"))
+    const child_mode = std.mem.eql(u8, mode, "--locked-prompt-child");
+    if (pipe_mode != (args.len == 10) or child_mode != (args.len == 7)) return error.ExplicitFixtureRequired;
+    if (!pipe_mode and !child_mode and !std.mem.eql(u8, mode, "--seed") and !std.mem.eql(u8, mode, "--reopen") and !std.mem.eql(u8, mode, "--locked") and !std.mem.eql(u8, mode, "--locked-prompt-accept"))
         return error.ExplicitFixtureRequired;
     try platform.process.denyDumps();
     platform.process.ignoreBrokenPipes();
@@ -582,6 +647,13 @@ pub fn main(init: std.process.Init) !void {
         app.fixture_pipe_mode = true;
         app.pipe_input = input;
         app.pipe_status = status;
+    }
+    if (child_mode) {
+        const path = std.mem.span(args[6]);
+        if (!std.fs.path.isAbsolute(path) or !std.mem.eql(u8, std.fs.path.basename(path), "rediwm-secret-prompt-ui-fixture"))
+            return error.ExplicitFixtureRequired;
+        app.child_path = path;
+        app.fixture_pipe_mode = true;
     }
     // Exercise the same local prompt boundary with synthetic inputs only.
     if (std.mem.eql(u8, mode, "--seed")) {
@@ -611,9 +683,16 @@ pub fn main(init: std.process.Init) !void {
     defer conn.destroy();
     app.conn = conn;
     app.loop = display.getEventLoop();
+    defer app.shutdownChild();
     defer app.retirePipe(.cancelled);
     app.prompt_timer = try display.getEventLoop().addTimer(*App, App.promptTimeout, app);
     defer app.prompt_timer.?.remove();
+    app.child_timer = try display.getEventLoop().addTimer(*App, App.childTimeout, app);
+    defer app.child_timer.?.remove();
+    const term = try display.getEventLoop().addSignal(*App, @backingInt(std.posix.SIG.TERM), App.stopRequested, app);
+    defer term.remove();
+    const intr = try display.getEventLoop().addSignal(*App, @backingInt(std.posix.SIG.INT), App.stopRequested, app);
+    defer intr.remove();
     conn.wipe_buffers = true;
     inline for (.{ "ReadAlias", "SearchItems", "Lock", "OpenSession", "GetSecrets", "Unlock", "CreateCollection", "SetAlias" }) |member|
         try conn.register(.{ .path = model.service_path, .interface = model.service_interface, .member = member, .owner = app, .callback = App.method });
@@ -629,7 +708,7 @@ pub fn main(init: std.process.Init) !void {
 
     try app.syncItems(conn);
     _ = try conn.hello(app, App.hello);
-    while (!app.failed and !conn.closed) try display.getEventLoop().dispatch(-1);
+    while (!app.failed and !app.stopping and !conn.closed) try display.getEventLoop().dispatch(-1);
     if (app.failed or !app.named) return error.NameNotOwned;
 }
 
