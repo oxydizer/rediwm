@@ -50,7 +50,6 @@ makedepends=(
 optdepends=(
   'xorg-xwayland: run X11 applications'
   'xdg-desktop-portal-wlr: screen sharing and portal integration'
-  'foot: default terminal application'
   'brightnessctl: brightness controls'
 )
 provides=('rediwm')
