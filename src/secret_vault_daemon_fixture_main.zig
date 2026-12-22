@@ -68,7 +68,8 @@ const App = struct {
             errdefer conn.unregisterMethodsByOwner(route);
             inline for (.{ "GetSecret", "SetSecret", "Delete" }) |member|
                 try conn.register(.{ .path = path, .interface = model.item_interface, .member = member, .owner = route, .callback = ItemRoute.dispatch });
-            try conn.register(.{ .path = path, .interface = model.properties_interface, .member = "Get", .owner = route, .callback = ItemRoute.dispatch });
+            inline for (.{ "Get", "GetAll", "Set" }) |member|
+                try conn.register(.{ .path = path, .interface = model.properties_interface, .member = member, .owner = route, .callback = ItemRoute.dispatch });
             route.id = id;
         }
     }
@@ -175,6 +176,53 @@ const App = struct {
         }
     }
 
+    // Signals carry only object IDs and invalidated property names, never
+    // secret bytes or the contents of labels or attribute dictionaries.
+    fn invalidate(conn: *C, path: []const u8, iface: []const u8, names: []const []const u8) !void {
+        var body: wire.Writer = .{ .allocator = secure };
+        defer body.deinit();
+        try body.string(iface);
+        const changed = try body.beginArray(8);
+        try body.endArray(changed);
+        const invalidated = try body.beginArray(4);
+        for (names) |name| try body.string(name);
+        try body.endArray(invalidated);
+        try conn.signal(path, model.properties_interface, "PropertiesChanged", "sa{sv}as", &body);
+    }
+
+    fn notifyChange(conn: *C, event: model.Change) !void {
+        if (event == .locked) {
+            try invalidate(conn, model.collection_path, model.collection_interface, &.{ "Locked", "Items" });
+            try invalidate(conn, model.default_path, model.collection_interface, &.{ "Locked", "Items" });
+            return;
+        }
+        const id = switch (event) {
+            inline .created, .changed, .deleted, .label, .attributes => |value| value,
+            .locked => unreachable,
+        };
+        var buf: [128]u8 = undefined;
+        const path = try model.StateType(wire).itemPath(&buf, id);
+        var body: wire.Writer = .{ .allocator = secure };
+        defer body.deinit();
+        try body.objectPath(path);
+        const member: []const u8 = switch (event) {
+            .created => "ItemCreated",
+            .deleted => "ItemDeleted",
+            else => "ItemChanged",
+        };
+        try conn.signal(model.collection_path, model.collection_interface, member, "o", &body);
+        switch (event) {
+            .created, .deleted => {
+                try invalidate(conn, model.collection_path, model.collection_interface, &.{"Items"});
+                try invalidate(conn, model.default_path, model.collection_interface, &.{"Items"});
+            },
+            .label => try invalidate(conn, path, model.item_interface, &.{"Label"}),
+            .attributes => try invalidate(conn, path, model.item_interface, &.{"Attributes"}),
+            .changed => try invalidate(conn, path, model.item_interface, &.{ "Label", "Attributes" }),
+            .locked => unreachable,
+        }
+    }
+
     fn method(owner: ?*anyopaque, conn: *C, request: wire.Message) !void {
         const self = from(owner);
         if (!self.named) return conn.replyError(request, "org.freedesktop.DBus.Error.AccessDenied", "Vault fixture name is not owned");
@@ -195,6 +243,7 @@ const App = struct {
                 error.VaultLocked => "org.freedesktop.Secret.Error.IsLocked",
                 error.NotSupported => "org.freedesktop.DBus.Error.NotSupported",
                 error.UnknownMethod => "org.freedesktop.DBus.Error.UnknownMethod",
+                error.PropertyReadOnly => "org.freedesktop.DBus.Error.PropertyReadOnly",
                 error.UnknownProperty => "org.freedesktop.DBus.Error.UnknownProperty",
                 error.LimitExceeded => "org.freedesktop.DBus.Error.LimitsExceeded",
                 error.OutOfMemory => "org.freedesktop.DBus.Error.NoMemory",
@@ -215,6 +264,11 @@ const App = struct {
                 return conn.replyError(request, "org.freedesktop.DBus.Error.Failed", "Item route could not be reconciled");
             };
         }
+        if (self.state.change) |event| notifyChange(conn, event) catch {
+            self.failed = true;
+            self.state.lock();
+            return conn.replyError(request, "org.freedesktop.DBus.Error.Failed", "Committed change could not be announced");
+        };
         conn.reply(request, sig, &out) catch |err| {
             // If the success response cannot be queued, retire the session
             // rather than keeping an inaccessible key.
