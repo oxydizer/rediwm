@@ -309,8 +309,40 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
         .optimize = optimize,
         .link_libc = true,
     }) });
+    secret_vault_tests.root_module.addImport("platform", ctx.platform_mod);
     secret_vault_tests.root_module.linkSystemLibrary("sodium", .{});
-    b.step("test-secret-vault", "Test encrypted vault snapshots and atomic storage").dependOn(&b.addRunArtifact(secret_vault_tests).step);
+    const secret_vault_step = b.step("test-secret-vault", "Test encrypted vault snapshots and atomic storage");
+    secret_vault_step.dependOn(&b.addRunArtifact(secret_vault_tests).step);
+    // Keep the original filesystem helper tests when the vault imports the
+    // shared platform module instead of importing its source a second time.
+    const vault_fs_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/platform/fs.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    secret_vault_step.dependOn(&b.addRunArtifact(vault_fs_tests).step);
+
+    const daemon_fixture = b.addExecutable(.{
+        .name = "rediwm-secret-vault-daemon-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_vault_daemon_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    daemon_fixture.root_module.addImport("platform", ctx.platform_mod);
+    daemon_fixture.root_module.addImport("dbus", dbus_mod);
+    daemon_fixture.root_module.addImport("wayland", wayland);
+    daemon_fixture.root_module.linkSystemLibrary("wayland-server", .{});
+    daemon_fixture.root_module.linkSystemLibrary("sodium", .{});
+    const daemon_bus = b.addSystemCommand(&.{"python3"});
+    daemon_bus.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    daemon_bus.addArtifactArg(daemon_fixture);
+    b.step("test-secret-vault-daemon-bus", "Qualify the synthetic vault-backed daemon on a private bus").dependOn(&daemon_bus.step);
 
     const secret_provider_probe_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/secret_provider_probe_tests.zig"),
