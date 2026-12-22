@@ -3,7 +3,8 @@
 const std = @import("std");
 const secure = @import("../network/secure_allocator.zig").allocator;
 const max_bytes = @import("vault_envelope.zig").max_payload_bytes;
-const magic = "RDIITEM\x02";
+const magic = "RDIITEM\x03";
+const item_dates_magic = "RDIITEM\x02";
 const legacy_magic = "RDIITEM\x01";
 pub const max_records = 1024;
 pub const max_attrs = 32;
@@ -119,6 +120,8 @@ pub const Snapshot = struct {
     count: usize,
     next_id: u64,
     legacy: bool = false,
+    collection_created: u64 = 0,
+    collection_modified: u64 = 0,
     pub fn iterator(self: Snapshot) Iterator {
         return .{ .reader = .{ .left = self.records }, .remaining = self.count, .next_id = self.next_id, .legacy = self.legacy };
     }
@@ -132,12 +135,16 @@ pub fn decode(bytes: []const u8) !Snapshot {
     var reader: Reader = .{ .left = bytes };
     const signature = try reader.take(magic.len);
     const legacy = std.mem.eql(u8, signature, legacy_magic);
-    if (!legacy and !std.mem.eql(u8, signature, magic)) return error.UnsupportedSnapshot;
+    const current = std.mem.eql(u8, signature, magic);
+    if (!legacy and !current and !std.mem.eql(u8, signature, item_dates_magic)) return error.UnsupportedSnapshot;
     const next_id = try reader.int(u64);
     if (next_id == 0) return error.InvalidSnapshot;
     const count = try reader.int(u16);
+    const created = if (current) try reader.int(u64) else 0;
+    const modified = if (current) try reader.int(u64) else 0;
+    if (modified < created) return error.InvalidSnapshot;
     if (count > max_records) return error.LimitExceeded;
-    const result: Snapshot = .{ .records = reader.left, .count = count, .next_id = next_id, .legacy = legacy };
+    const result: Snapshot = .{ .records = reader.left, .count = count, .next_id = next_id, .legacy = legacy, .collection_created = created, .collection_modified = modified };
     var it = result.iterator();
     while (try it.next() != null) {}
     return result;
@@ -161,9 +168,14 @@ const Writer = struct {
 
 /// The returned plaintext is page-locked. Always release it through free().
 pub fn encode(next_id: u64, records: []const Record) ![]u8 {
+    return encodeCollection(next_id, records, 0, 0);
+}
+
+pub fn encodeCollection(next_id: u64, records: []const Record, created: u64, modified: u64) ![]u8 {
+    if (modified < created) return error.InvalidSnapshot;
     if (next_id == 0) return error.InvalidSnapshot;
     if (records.len > max_records) return error.LimitExceeded;
-    var size: usize = magic.len + @sizeOf(u64) + @sizeOf(u16);
+    var size: usize = magic.len + 3 * @sizeOf(u64) + @sizeOf(u16);
     var last_id: u64 = 0;
     for (records) |r| {
         if (r.id <= last_id or r.id >= next_id) return error.InvalidSnapshot;
@@ -185,6 +197,8 @@ pub fn encode(next_id: u64, records: []const Record) ![]u8 {
     w.data(magic);
     w.int(u64, next_id);
     w.int(u16, @intCast(records.len));
+    w.int(u64, created);
+    w.int(u64, modified);
     for (records) |r| {
         w.int(u64, r.id);
         w.int(u64, r.created);
@@ -244,9 +258,9 @@ test "reject partial, invalid and over-limit records before exposing data" {
     @memcpy(trailing[0..valid.len], valid);
     trailing[valid.len] = 0;
     try std.testing.expectError(error.InvalidSnapshot, decode(trailing));
-    valid[magic.len - 1] = 3;
+    valid[magic.len - 1] = 4;
     try std.testing.expectError(error.UnsupportedSnapshot, decode(valid));
-    valid[magic.len - 1] = 2;
+    valid[magic.len - 1] = 3;
     std.mem.writeInt(u64, valid[magic.len..][0..8], 1, .little);
     try std.testing.expectError(error.InvalidSnapshot, decode(valid));
     try std.testing.expectError(error.InvalidSnapshot, encode(2, &.{ r, r }));
@@ -301,4 +315,19 @@ test "legacy record payload has unknown dates and upgrades without fabricating t
         .value = "V",
         .attributes = &.{},
     }}));
+}
+
+test "v2 item dates remain readable without inventing collection dates" {
+    const old = item_dates_magic ++ "\x02\x00\x00\x00\x00\x00\x00\x00\x01\x00" ++
+        "\x01\x00\x00\x00\x00\x00\x00\x00" ++
+        "\x03\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00" ++
+        "\x01\x00\x00\x00L\x01\x00\x00\x00T\x01\x00\x00\x00V\x00\x00";
+    const snapshot = try decode(old);
+    try std.testing.expectEqual(@as(u64, 0), snapshot.collection_created);
+    try std.testing.expectEqual(@as(u64, 0), snapshot.collection_modified);
+    var iterator = snapshot.iterator();
+    const record = (try iterator.next()).?;
+    try std.testing.expectEqual(@as(u64, 3), record.created);
+    try std.testing.expectEqual(@as(u64, 4), record.modified);
+    try std.testing.expectError(error.InvalidSnapshot, encodeCollection(1, &.{}, 20, 10));
 }
