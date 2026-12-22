@@ -262,3 +262,147 @@ test "encrypted read replies are bound to the session owner and never contain pl
     try std.testing.expectError(error.NoSession, call(&state, service_path, service_interface, "GetSecrets", "aoo", &input, &output));
     try std.testing.expectEqual(@as(usize, 0), output.bytes.items.len);
 }
+
+fn createRequest(input: *test_wire.Writer, encrypted: *const @import("session_cipher.zig").Encrypted, replace: bool, malformed: bool) !void {
+    input.bytes.clearRetainingCapacity();
+    const props = try input.beginArray(8);
+    try input.alignTo(8);
+    try input.string("org.freedesktop.Secret.Item.Label");
+    try input.variant("s");
+    try input.string("Synthetic encrypted write");
+    try input.alignTo(8);
+    try input.string("org.freedesktop.Secret.Item.Attributes");
+    try input.variant("a{ss}");
+    const attrs = try input.beginArray(8);
+    try input.alignTo(8);
+    try input.string("fixture");
+    try input.string("encrypted-write");
+    try input.endArray(attrs);
+    try input.endArray(props);
+    try input.alignTo(8);
+    try input.objectPath(model.session_prefix ++ "1");
+    const iv = try input.beginArray(1);
+    try input.raw(&encrypted.iv);
+    try input.endArray(iv);
+    const value = try input.beginArray(1);
+    if (!malformed) try input.raw(encrypted.bytes);
+    try input.endArray(value);
+    try input.string("application/octet-stream");
+    try input.boolean(replace);
+}
+
+test "encrypted CreateItem commits and replaces only exact attributes after owner validation" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    const cipher = @import("session_cipher.zig");
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "vault", .fromMode(0o700));
+    const dir = try tmp.dir.openDir(io, "vault", .{ .follow_symlinks = false });
+    defer dir.close(io);
+    const key: [16]u8 = @splat(0x89);
+    const initial = "synthetic first";
+    const replacement = "synthetic replacement\x00\xff";
+    {
+        var state = try TestState.init(dir, io, a);
+        defer state.deinit();
+        try state.initialize(sample_password);
+        // The existing item is a superset: it must never be selected as
+        // the replacement for this exact dictionary.
+        _ = try state.store.create(.{
+            .label = "Superset",
+            .content_type = "text/plain",
+            .value = "unrelated synthetic value",
+            .attributes = &.{ .{ .name = "fixture", .value = "encrypted-write" }, .{ .name = "extra", .value = "preserve" } },
+        });
+        _ = try state.sessions.insert(":1.25", &key);
+        var input: test_wire.Writer = .{ .allocator = a };
+        defer input.deinit();
+        var output: test_wire.Writer = .{ .allocator = a };
+        defer output.deinit();
+        var packet = try cipher.encrypt(a, &key, initial);
+        defer packet.deinit();
+        try createRequest(&input, &packet, true, false);
+        try std.testing.expectError(error.NoSession, callFrom(&state, ":1.26", collection_path, collection_interface, "CreateItem", "a{sv}(oayays)b", &input, &output));
+        try std.testing.expectEqual(@as(usize, 0), output.bytes.items.len);
+        try std.testing.expectError(error.NoSuchItem, state.store.get(2));
+        try createRequest(&input, &packet, true, true);
+        try std.testing.expectError(error.InvalidEncryptedValue, call(&state, collection_path, collection_interface, "CreateItem", "a{sv}(oayays)b", &input, &output));
+        try std.testing.expectError(error.NoSuchItem, state.store.get(2));
+        try createRequest(&input, &packet, true, false);
+        try std.testing.expectEqualStrings("oo", try call(&state, collection_path, collection_interface, "CreateItem", "a{sv}(oayays)b", &input, &output));
+        var reply: test_wire.Reader = .{ .bytes = output.bytes.items };
+        try std.testing.expectEqualStrings(item_prefix ++ "2", try reply.objectPath());
+        try std.testing.expectEqualStrings("/", try reply.objectPath());
+        try reply.done();
+        try std.testing.expectEqualSlices(u8, initial, (try state.store.get(2)).value);
+        try std.testing.expectEqualStrings("unrelated synthetic value", (try state.store.get(1)).value);
+
+        var next = try cipher.encrypt(a, &key, replacement);
+        defer next.deinit();
+        output.bytes.clearRetainingCapacity();
+        try createRequest(&input, &next, true, false);
+        try std.testing.expectEqualStrings("oo", try call(&state, default_path, collection_interface, "CreateItem", "a{sv}(oayays)b", &input, &output));
+        reply = .{ .bytes = output.bytes.items };
+        try std.testing.expectEqualStrings(item_prefix ++ "2", try reply.objectPath());
+        try std.testing.expectEqualStrings("/", try reply.objectPath());
+        try reply.done();
+        try std.testing.expectError(error.NoSuchItem, state.store.get(3));
+        try std.testing.expectEqualSlices(u8, replacement, (try state.store.get(2)).value);
+        // A client can explicitly request a duplicate. A later replacement
+        // must refuse ambiguity and leave both existing records intact.
+        output.bytes.clearRetainingCapacity();
+        try createRequest(&input, &packet, false, false);
+        _ = try call(&state, collection_path, collection_interface, "CreateItem", "a{sv}(oayays)b", &input, &output);
+        try std.testing.expectEqualSlices(u8, initial, (try state.store.get(3)).value);
+        output.bytes.clearRetainingCapacity();
+        try createRequest(&input, &next, true, false);
+        try std.testing.expectError(error.AmbiguousItem, call(&state, collection_path, collection_interface, "CreateItem", "a{sv}(oayays)b", &input, &output));
+        try std.testing.expectEqual(@as(usize, 0), output.bytes.items.len);
+        try std.testing.expectEqualSlices(u8, initial, (try state.store.get(3)).value);
+        try std.testing.expectEqualSlices(u8, replacement, (try state.store.get(2)).value);
+    }
+    var reopened = try TestState.init(dir, io, a);
+    defer reopened.deinit();
+    try reopened.unlock(sample_password);
+    try std.testing.expectEqualStrings("unrelated synthetic value", (try reopened.store.get(1)).value);
+    try std.testing.expectEqualSlices(u8, replacement, (try reopened.store.get(2)).value);
+    const ciphertext = try dir.readFileAlloc(io, "vault.bin", a, .limited(8192));
+    defer a.free(ciphertext);
+    try std.testing.expect(std.mem.indexOf(u8, ciphertext, replacement) == null);
+}
+
+test "stale encrypted write locks the vault and retires every session" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "vault", .fromMode(0o700));
+    const dir = try tmp.dir.openDir(io, "vault", .{ .follow_symlinks = false });
+    defer dir.close(io);
+    var state = try TestState.init(dir, io, a);
+    defer state.deinit();
+    try state.initialize(sample_password);
+    var other = try @import("vault_items.zig").ItemStore.init(dir, io, a);
+    defer other.deinit();
+    try other.unlock(sample_password);
+    const key: [16]u8 = @splat(0x17);
+    _ = try state.sessions.insert(":1.25", &key);
+    _ = try state.sessions.insert(":1.26", &key);
+    _ = try other.create(.{ .label = "Other writer", .content_type = "text/plain", .value = "winner", .attributes = &.{} });
+    var input: test_wire.Writer = .{ .allocator = a };
+    defer input.deinit();
+    var output: test_wire.Writer = .{ .allocator = a };
+    defer output.deinit();
+    var encrypted = try @import("session_cipher.zig").encrypt(a, &key, "stale synthetic write");
+    defer encrypted.deinit();
+    try createRequest(&input, &encrypted, false, false);
+    try std.testing.expectError(error.VaultChanged, call(&state, collection_path, collection_interface, "CreateItem", "a{sv}(oayays)b", &input, &output));
+    // The fixture discards the prepared reply on failure.
+    try std.testing.expect(state.isLocked());
+    try std.testing.expectError(error.NoSession, state.sessions.lookup(":1.25", 1));
+    try std.testing.expectError(error.NoSession, state.sessions.lookup(":1.26", 2));
+    try state.unlock(sample_password);
+    try std.testing.expectEqualStrings("winner", (try state.store.get(1)).value);
+    try std.testing.expectError(error.NoSuchItem, state.store.get(2));
+}
