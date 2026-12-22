@@ -173,3 +173,26 @@ transfer. The standard compatibility algorithm is legacy transport
 cryptography, not post-quantum authenticated encryption; the vault's
 at-rest protection is separate. See the
 [Secret Service transfer specification](https://specifications.freedesktop.org/secret-service/latest/transfer-secrets.html).
+
+### Compatibility key agreement component
+
+The next draft adds a noninstalled, independently tested key-negotiation
+component using the OpenSSL 3 provider API for the protocol's fixed
+1024-bit Diffie-Hellman group and HKDF-SHA256. It uses the protocol's
+standard p/g parameters for key generation, checks the received public
+value with the known subgroup order as well as the public range, and
+uses the fixed-width shared value for derivation. A fresh private key is
+generated for every negotiation. The shared value and derived session key
+use locked allocations. OpenSSL owns its ephemeral private state and frees
+it before returning the negotiated result; its internal allocations are
+not claimed to be page-locked. Failure returns no session key and never
+falls back to plaintext or changes the system's crypto policy.
+
+Synthetic tests verify independent ephemeral peers agree, reject malformed
+public inputs, and compare the derivation against the independent Zig HKDF
+implementation for a deliberately non-secret peer. OpenSSL can refuse this
+legacy group under a stricter policy; the service must preserve that
+failure. The algorithm is not post-quantum or authenticated against
+active attacks. No D-Bus handler exposes it yet; actual secret transfer,
+session admission/Close dispatch, and libsecret interoperability still
+need qualification. The separate vault remains encrypted at rest.
