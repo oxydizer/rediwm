@@ -1,14 +1,17 @@
 //! Vault-backed service state, owned by the standalone daemon's worker.
 //! This increment exposes only collection metadata and explicit locking.
-//! Secret transfer is deliberately unavailable until encrypted sessions exist.
+//! Negotiation is enabled on the private fixture; item transfer is not.
 const std = @import("std");
 const items = @import("vault_items.zig");
 const records = @import("vault_records.zig");
 const sessions = @import("session_registry.zig");
+const handshake = @import("session_handshake.zig");
 
 pub const service_path = "/org/freedesktop/secrets";
 pub const collection_path = service_path ++ "/collection/redi_vault";
 pub const default_path = service_path ++ "/aliases/default";
+pub const session_prefix = service_path ++ "/session/";
+pub const session_interface = "org.freedesktop.Secret.Session";
 pub const service_interface = "org.freedesktop.Secret.Service";
 pub const collection_interface = "org.freedesktop.Secret.Collection";
 pub const properties_interface = "org.freedesktop.DBus.Properties";
@@ -135,6 +138,43 @@ pub fn StateType(comptime wire: type) type {
             if (wanted) self.lock();
         }
 
+        pub fn sessionPath(buf: []u8, id: u64) ![]const u8 {
+            return std.fmt.bufPrint(buf, "{s}{d}", .{ session_prefix, id });
+        }
+
+        fn sessionId(path: []const u8) !u64 {
+            if (!std.mem.startsWith(u8, path, session_prefix)) return error.NoSession;
+            const suffix = path[session_prefix.len..];
+            if (suffix.len == 0 or suffix[0] == '0') return error.NoSession;
+            for (suffix) |c| if (!std.ascii.isDigit(c)) return error.NoSession;
+            return std.fmt.parseInt(u64, suffix, 10) catch error.NoSession;
+        }
+
+        fn openSession(self: *State, owner: []const u8, reader: *wire.Reader, out: *wire.Writer) !void {
+            const algorithm = try reader.string();
+            if (!eq(algorithm, handshake.algorithm)) return error.NotSupported;
+            if (!eq(try reader.variant(), "ay")) return error.InvalidArguments;
+            var bytes = try reader.array(1);
+            const peer = try bytes.take(bytes.bytes.len - bytes.offset);
+            try bytes.done();
+            try reader.done();
+            if (peer.len == 0 or peer.len > handshake.public_size) return error.InvalidArguments;
+            if (self.isLocked()) return error.VaultLocked;
+            // Admission and reply construction precede publication. The worker
+            // is single-threaded, so the prospective ID cannot change.
+            const id = try self.sessions.prospectiveId(owner);
+            var negotiated = try handshake.negotiate(peer);
+            defer negotiated.deinit();
+            try out.variant("ay");
+            const array = try out.beginArray(1);
+            try out.raw(&negotiated.public);
+            try out.endArray(array);
+            var buf: [128]u8 = undefined;
+            try out.objectPath(try sessionPath(&buf, id));
+            const inserted = try self.sessions.insert(owner, negotiated.key);
+            std.debug.assert(inserted == id);
+        }
+
         /// A fresh reply writer is required. Discard it on any error.
         pub fn handle(self: *State, request: wire.Message, out: *wire.Writer) ![]const u8 {
             const owner = request.headers.sender orelse return error.InvalidArguments;
@@ -169,7 +209,12 @@ pub fn StateType(comptime wire: type) type {
                     try self.lockObjects(&reader, out);
                     return "aoo";
                 }
-                if (eq(member, "OpenSession") or eq(member, "GetSecrets") or eq(member, "Unlock") or eq(member, "CreateCollection") or eq(member, "SetAlias"))
+                if (eq(member, "OpenSession")) {
+                    if (!eq(sig, "sv")) return error.InvalidArguments;
+                    try self.openSession(owner, &reader, out);
+                    return "vo";
+                }
+                if (eq(member, "GetSecrets") or eq(member, "Unlock") or eq(member, "CreateCollection") or eq(member, "SetAlias"))
                     return error.NotSupported;
             }
             if (collection(path) and eq(iface, collection_interface)) {
@@ -179,6 +224,12 @@ pub fn StateType(comptime wire: type) type {
                     return "ao";
                 }
                 if (eq(member, "CreateItem") or eq(member, "Delete")) return error.NotSupported;
+            }
+            if (std.mem.startsWith(u8, path, session_prefix) and eq(iface, session_interface) and eq(member, "Close")) {
+                if (sig.len != 0) return error.InvalidArguments;
+                try reader.done();
+                try self.sessions.close(owner, try sessionId(path));
+                return "";
             }
             return error.UnknownMethod;
         }
