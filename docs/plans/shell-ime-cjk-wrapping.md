@@ -5,7 +5,8 @@ Drafted 2026-12-22 for the `feat/shell-ime-cjk-wrapping` branch, on v0.4.2
 serve yet. No translation is part of this work: both fixes matter to people
 who run the English interface and write in Chinese, Japanese or Korean.
 
-Status: plan. "As built" at the end is updated with each stage.
+Status: all stages built; waiting for the compositor suites and real Fcitx5
+on the owner's machine. See "As built" at the end.
 
 ## The two problems
 
@@ -172,4 +173,27 @@ Han glyph variants from RediWM's language setting, and mixed-direction text.
 
 ## As built
 
-Nothing yet.
+Stages 1 to 5, 2026-12-22. `zig build` and `zig build test` pass in the cloud
+sandbox, except `dirsize: an unreadable folder`, which always fails there
+because it runs as root. **No compositor suite has run**, `shell_ime.py`
+included: the sandbox has no render node.
+
+Differences from the design:
+
+* The composition lives on `ui.input.Dispatcher`, beside the caret, rather
+  than in `TextInputData`: like the caret it has to outlive the tree a
+  keystroke rebuilds. The desktop keeps its own on `App`.
+* `line_break.zig` also has `opportunity`, which is null for one unbreakable
+  word. Desktop labels use it, so a long Latin name keeps its single line and
+  ellipsis.
+* Number editors in Control Center take raw keys, like secrets.
+* Clipboard search takes the method only once a search has begun; before that
+  its letters are commands (P pins).
+* Key repeat was settled in the code: a method's own keyboard never arms the
+  shell's repeat, because the method repeats what it holds. Still to confirm
+  with real Fcitx5.
+* The candidate window for "Open with" sits at the start of its field, not at
+  the caret: that field measures its text only while painting.
+* A click on a candidate no longer counts as a click outside the start menu.
+* `shell_ime.py` covers the start menu and Settings search. Rename, notes,
+  "Open with", secrets and the lock screen are on the list for a hand check.

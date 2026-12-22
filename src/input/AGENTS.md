@@ -34,6 +34,16 @@
   wlroots clears the seat keyboard with it: `Keyboard.enter` restores a
   surviving keyboard (physical first, other virtual next, IM echo last)
   instead of dropping the focus change (#339).
+* **IMEs in shell fields** (`shell_text_input.zig`): a field the compositor
+  draws is the relay's `.shell` endpoint. `sync` derives its owner before each
+  press and each frame, so a panel needs no hook; a stored `Field` is only
+  compared, never dereferenced. The client behind the start menu gets no
+  `leave`, only `deactivate`, and `syncFocus` re-derives it when the panel
+  goes. A new panel with text fields adds its cases there and calls `offer`
+  in `keyboard/process.zig` after its binding checks. Never add a secret, a
+  number editor or a key recorder. Super is never offered. A method repeats
+  the keys it holds, so its echo never arms the shell's repeat.
+  `tests/shell_ime.py`.
 * **Layouts:** layout-zero fallback is for binding lookup only; text uses the
   active XKB state.
 * **Input sources** (`input_sources.zig`, `input_sources/`): the config's

@@ -180,6 +180,13 @@ the malformed files in `tests/theme_packs.py`.
 
 ## Text entry
 
+* **Line breaks:** wrap with `measure.TextLines` or `text_area`, both on
+  `line_break.zig`. Never split at spaces yourself: Chinese and Japanese have
+  none, and a line may not start with their closing punctuation.
+* **Composition:** `Dispatcher.preedit` holds what an input method is
+  composing in the focused `.text_input`; the painter draws it at the caret.
+  It is never part of `value`.
+
 For any code that turns key presses into text, here or in an app client.
 
 * **Dead keys:** `xkb_state_key_get_utf8` returns nothing for them, so any
