@@ -209,6 +209,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .users, .title = i18n.msg("Accounts"), .target = "@Accounts", .heading = i18n.msg("Accounts"), .keywords = i18n.msg("users login password administrator groups") },
     .{ .page = .users, .title = i18n.msg("Automatic login"), .target = "@Automatic login", .heading = i18n.msg("Automatic login"), .keywords = i18n.msg("autologin boot") },
     .{ .page = .printers, .title = i18n.msg("Printers"), .target = "@Printers", .heading = i18n.msg("Printers"), .keywords = i18n.msg("printing cups add queue jobs paper driver label") },
+    .{ .page = .services, .title = i18n.msg("Enable RediWM Secret Service"), .target = "secret_service_enabled", .keywords = i18n.msg("keyring vault passwords") },
     .{ .page = .services, .title = i18n.msg("Services"), .target = "services_search", .keywords = i18n.msg("systemd startup boot daemon unit enabled failed slow") },
     .{ .page = .general, .title = i18n.msg("Desktop portals"), .target = "portal_default", .keywords = i18n.msg("backend gtk kde dialogs") },
     .{ .page = .general, .title = i18n.msg("File dialogs"), .target = "portal_file_chooser", .keywords = i18n.msg("chooser portal") },
