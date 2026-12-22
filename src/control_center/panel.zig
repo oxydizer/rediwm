@@ -77,7 +77,7 @@ pub const page_descriptions = [_]i18n.Message{
     i18n.msg("Choose the keys for your everyday actions."),          i18n.msg("Configure your desktop canvas and panning area."),
     i18n.msg("Connect and manage your Bluetooth devices."),          i18n.msg("Your language, regional formats and calendar preferences."),
     i18n.msg("Review login accounts and automatic-login settings."), i18n.msg("Printer status, jobs and connection diagnostics."),
-    i18n.msg("Manage and analyze systemd services."),                i18n.msg("Screen, sleep and power-source preferences."),
+    i18n.msg("Manage desktop and system services."),                 i18n.msg("Screen, sleep and power-source preferences."),
     i18n.msg("Your SSH keys, public identities and passphrases."),
 };
 pub const page_icons = [_]layout.IconId{ .settings, .mouse, .display, .music, .wifi, .edit, .keyboard, .squares, .bluetooth, .globe, .users, .print, .settings, .battery, .lock };
