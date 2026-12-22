@@ -236,3 +236,27 @@ provider, other keyring, or live credential data is accessed. The direct
 encoded tests verify a binary value round-trip, foreign-session rejection,
 duplicate rejection, and no reply after locking. The native private-bus
 persistent-connection test also checks a synthetic encrypted read.
+
+### Synthetic encrypted creation and replacement
+
+The private fixture now accepts CreateItem with typed Label and Attributes
+properties, a caller-owned encrypted session, an IV and encrypted value,
+and an explicit replace flag. It rejects unknown or duplicate properties,
+malformed input, foreign sessions and invalid encrypted values before a
+durable update. Replacement requires the same complete attribute dictionary;
+a superset is not a match and multiple exact matches are refused. The
+success path is prepared before mutation and returned only after the
+authenticated snapshot is durably committed. A stale or uncertain commit
+that locks the vault also retires every transport key and Close route.
+The worker keeps decrypted values in locked buffers and frees them on all
+paths. The fixture remains noninstalled and synthetic-only; this legacy
+protocol does not authenticate ciphertext or protect against active attacks.
+Production activation, prompts, item methods and integration qualification
+are still separate.
+
+Direct encoded tests cover creation, replacement, unrelated superset
+preservation, ambiguous duplicate refusal, reopen, malformed values,
+foreign-session refusal and stale write retirement. Native qualification
+adds a persistent synthetic client which negotiates a key, creates and
+replaces an item, verifies its stable ID, and verifies its presence after
+reopen. No live keyring is used.
