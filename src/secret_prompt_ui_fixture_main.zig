@@ -1,0 +1,304 @@
+//! Noninstalled visual fixture for the RediWM vault prompt. The only
+//! destination is the synthetic worker's inherited pipe. Not a provider.
+const std = @import("std");
+const kit = @import("app_kit");
+const ui = kit.ui;
+const c = kit.c;
+const cairo = ui.cairo;
+const theme = ui.theme;
+const local = @import("secret_service/local_prompt.zig");
+const transport = @import("secret_service/prompt_channel.zig");
+const secure = @import("network/secure_allocator.zig").allocator;
+const platform = @import("platform");
+const W = ui.layout.Widget;
+
+const App = struct {
+    mode: local.Mode,
+    io: std.Io,
+    fd: c_int,
+    deadline: u64,
+    password: local.Input,
+    confirmation: local.Input,
+    scratch: *[64]u8,
+    w: i32 = 420,
+    h: i32 = 300,
+    scale: i32 = 1,
+    density: f64 = 1,
+    dirty: bool = true,
+    closed: bool = false,
+    suspended: bool = false,
+    focused: bool = false,
+    ctrl: bool = false,
+    alt: bool = false,
+    shift: bool = false,
+    px: f32 = -1,
+    py: f32 = -1,
+    second: bool = false,
+    error_text: []const u8 = "",
+    root: W = .{ .kind = .container },
+    buttons: [2]W = undefined,
+    initialized: bool = false,
+    dispatcher: ui.input.Dispatcher = .{},
+
+    pub fn getTitle(_: *App) [*:0]const u8 {
+        return "RediWM App Secrets — test fixture";
+    }
+
+    pub fn requestClose(self: *App) void {
+        if (self.fd >= 0) {
+            _ = std.c.close(self.fd);
+            self.fd = -1;
+        }
+        self.password.clear();
+        self.confirmation.clear();
+        std.crypto.secureZero(u8, self.scratch);
+        self.closed = true;
+    }
+
+    pub fn deinit(self: *App) void {
+        self.requestClose();
+        self.password.deinit();
+        self.confirmation.deinit();
+        secure.destroy(self.scratch);
+        self.dispatcher.reset();
+    }
+
+    pub fn setSuspended(self: *App, suspended: bool) void {
+        self.suspended = suspended;
+        if (suspended) self.requestClose();
+        self.dirty = true;
+    }
+
+    pub fn keyboardLeave(self: *App) void {
+        // Wipe input on focus loss; do not retain hidden credentials.
+        self.password.clear();
+        self.confirmation.clear();
+        std.crypto.secureZero(u8, self.scratch);
+        self.dirty = true;
+    }
+
+    pub fn onLoop(self: *App, _: i64) void {
+        if (transport.nowMs(self.io) >= self.deadline) self.requestClose();
+    }
+
+    pub fn timeoutMs(self: *App, _: i64) ?i64 {
+        if (self.closed) return 0;
+        const now = transport.nowMs(self.io);
+        return @intCast(@min(self.deadline -| now, 1000));
+    }
+
+    fn ensure(self: *App) void {
+        if (self.initialized) return;
+        self.initialized = true;
+        for (&self.buttons, 0..) |*button, i| {
+            button.* = .{ .kind = .{ .button = .{
+                .label = if (i == 0) "Cancel" else if (self.mode == .setup) "Create vault" else "Unlock",
+                .size = .lg,
+                .variant = if (i == 0) .secondary else .primary,
+                .owner = self,
+                .id = i,
+                .on_click = clicked,
+            } } };
+        }
+        self.root.children = &self.buttons;
+        self.root.linkParents();
+        self.layout();
+    }
+
+    fn layout(self: *App) void {
+        if (!self.initialized) return;
+        const width: f32 = @floatFromInt(self.w);
+        const height: f32 = @floatFromInt(self.h);
+        self.root.computed_width = width;
+        self.root.computed_height = height;
+        ui.arrange.arrange(&self.buttons[0], width - 256, height - 55, 104, 36);
+        ui.arrange.arrange(&self.buttons[1], width - 144, height - 55, 124, 36);
+    }
+
+    pub fn resize(self: *App, w: i32, h: i32) void {
+        self.w = @max(340, w);
+        self.h = @max(280, h);
+        self.layout();
+        self.dirty = true;
+    }
+
+    fn clicked(owner: ?*anyopaque, id: usize) void {
+        const self: *App = @ptrCast(@alignCast(owner.?));
+        if (id == 0) self.requestClose() else self.submit();
+    }
+
+    fn submit(self: *App) void {
+        if (self.fd < 0 or self.closed) return;
+        if (self.password.len == 0 or (self.mode == .setup and
+            (self.password.len < local.min_setup_bytes or self.password.len != self.confirmation.len or
+                std.crypto.timing_safe.compare(u8, self.password.bytes, self.confirmation.bytes, .little) != .eq)))
+        {
+            self.error_text = if (self.mode == .setup) "Use matching test passphrases (12+ bytes)." else "Enter the test passphrase.";
+            self.password.clear();
+            self.confirmation.clear();
+            self.second = false;
+            self.dirty = true;
+            return;
+        }
+        const bytes = transport.encode(.{ .mode = self.mode, .generation = 1 }, .submit, self.password.value(), self.confirmation.value()) catch {
+            self.error_text = "Could not prepare the test request.";
+            self.password.clear();
+            self.confirmation.clear();
+            self.dirty = true;
+            return;
+        };
+        defer transport.free(bytes);
+        // The test pipe is inherited from the harness. No stdout, clipboard,
+        // ordinary IPC, inspection snapshot or D-Bus secret submission.
+        transport.writeAll(self.fd, bytes) catch {
+            self.requestClose();
+            return;
+        };
+        self.requestClose();
+    }
+
+    pub fn cancelDrag(self: *App) void {
+        self.px = -1;
+        self.py = -1;
+        if (self.initialized) {
+            self.dispatcher.pointerLeave(&self.root);
+            self.dispatcher.pressed = null;
+            self.dispatcher.hovered = null;
+        }
+        self.dirty = true;
+    }
+
+    pub fn cursorName(self: *App) [*:0]const u8 {
+        return if (self.dispatcher.hovered != null) "pointer" else "default";
+    }
+
+    pub fn handleMotion(self: *App, x: f64, y: f64) void {
+        self.ensure();
+        self.px = @floatCast(x);
+        self.py = @floatCast(y);
+        self.dispatcher.pointerMotion(&self.root, self.px, self.py);
+        self.dirty = true;
+    }
+
+    pub fn handleButton(self: *App, code: u32, pressed: bool) void {
+        self.ensure();
+        if (code != 0x110) return;
+        if (pressed) {
+            if (self.py >= 95 and self.py < 137) self.second = false;
+            if (self.mode == .setup and self.py >= 157 and self.py < 199) self.second = true;
+            self.dispatcher.pointerButtonDown(&self.root, self.px, self.py);
+        } else self.dispatcher.pointerButtonUp(&self.root, self.px, self.py);
+        self.dirty = true;
+    }
+
+    fn erase(input: *local.Input) void {
+        if (input.len == 0) return;
+        var start = input.len - 1;
+        while (start > 0 and input.bytes[start] & 0xc0 == 0x80) start -= 1;
+        std.crypto.secureZero(u8, input.bytes[start..input.len]);
+        input.len = start;
+    }
+
+    // The app-kit host bypasses its ordinary stack UTF-8 buffers and compose
+    // pipeline for this optional hook. Direct XKB input only in this fixture.
+    pub fn privateKey(self: *App, state: *c.xkb_state, keycode: u32) void {
+        const sym = c.xkb_state_key_get_one_sym(state, keycode);
+        self.dirty = true;
+        if (sym == c.XKB_KEY_Escape) return self.requestClose();
+        if (self.ctrl or self.alt) return;
+        if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) {
+            if (self.mode == .setup) self.second = !self.second;
+            return;
+        }
+        if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) {
+            if (self.mode == .setup and !self.second) {
+                self.second = true;
+                return;
+            }
+            return self.submit();
+        }
+        const input = if (self.second) &self.confirmation else &self.password;
+        if (sym == c.XKB_KEY_BackSpace) return erase(input);
+        if (sym == c.XKB_KEY_Delete) return input.clear();
+        defer std.crypto.secureZero(u8, self.scratch);
+        const n = c.xkb_state_key_get_utf8(state, keycode, self.scratch, self.scratch.len);
+        if (n <= 0 or n >= self.scratch.len) return;
+        const bytes = self.scratch[0..@intCast(n)];
+        for (bytes) |byte| if (byte < 32 or byte == 127) return;
+        input.append(bytes) catch {
+            self.error_text = "Test passphrase is too long.";
+            self.password.clear();
+            self.confirmation.clear();
+        };
+    }
+
+    pub fn handleKey(_: *App, _: u32, _: []const u8) void {}
+    pub fn keyRepeats(_: *App, _: u32, _: []const u8) bool {
+        return false;
+    }
+
+    fn field(self: *App, cr: *c.cairo_t, y: f64, label: []const u8, count: usize, selected: bool) void {
+        cairo.setSource(cr, theme.global.window_fg);
+        cairo.drawText(cr, label, 20, y - 8, 13, false);
+        cairo.roundedPath(cr, 20, y, @floatFromInt(self.w - 40), 36, 6);
+        c.cairo_set_line_width(cr, if (selected and self.focused) 2 else 1);
+        c.cairo_stroke(cr);
+        // Only fixed bullet glyphs, never secret bytes, reach the renderer.
+        const bullets = "••••••••••••••••••••••••";
+        const visible = @min(count, 24);
+        cairo.drawText(cr, bullets[0 .. visible * 3], 30, y + 24, 16, true);
+    }
+
+    pub fn render(self: *App, cr: *c.cairo_t) void {
+        self.ensure();
+        self.layout();
+        cairo.setSource(cr, theme.global.app_bg);
+        c.cairo_paint(cr);
+        cairo.setSource(cr, theme.global.window_fg);
+        cairo.drawText(cr, if (self.mode == .setup) "Set up App Secrets" else "Unlock App Secrets", 20, 31, 22, true);
+        cairo.drawText(cr, "Disposable test vault — do not use a real password.", 20, 58, 12, false);
+        self.field(cr, 95, "Test passphrase", self.password.len, !self.second);
+        if (self.mode == .setup) self.field(cr, 157, "Confirm test passphrase", self.confirmation.len, self.second);
+        if (self.error_text.len > 0) cairo.drawText(cr, self.error_text, 20, 222, 12, false);
+        ui.input.active_dispatcher = &self.dispatcher;
+        defer ui.input.active_dispatcher = null;
+        if (cairo.Layer.begin(cr, .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.h) })) |value| {
+            var layer = value;
+            layer.renderer.palette = theme.shellPalette();
+            layer.renderer.keyboard_focus_active = self.focused;
+            ui.paint.paint(&self.root, &layer.renderer);
+            layer.finish();
+        }
+    }
+};
+
+pub fn main(init: std.process.Init) !void {
+    try platform.process.denyDumps();
+    platform.process.ignoreBrokenPipes();
+    if (std.c.geteuid() == 0) return error.RunAsDesktopUser;
+    const args = init.minimal.args.vector;
+    if (args.len != 4 or !std.mem.eql(u8, std.mem.span(args[1]), "--synthetic-prompt-pipe")) return error.ExplicitFixtureRequired;
+    const fd = try std.fmt.parseInt(c_int, std.mem.span(args[2]), 10);
+    if (fd <= 2) return error.ExplicitFixtureRequired;
+    const stat = platform.fs.statFd(fd) orelse return error.ExplicitFixtureRequired;
+    if (stat.mode & std.posix.S.IFMT != std.posix.S.IFIFO or stat.uid != std.c.geteuid()) return error.ExplicitFixtureRequired;
+    const flags_raw = std.c.fcntl(fd, std.posix.F.GETFL);
+    if (flags_raw < 0) return error.ExplicitFixtureRequired;
+    const flags: std.posix.O = @bitCast(@as(u32, @intCast(flags_raw)));
+    if (flags.ACCMODE != .WRONLY or !flags.NONBLOCK) return error.ExplicitFixtureRequired;
+    const mode_arg = std.mem.span(args[3]);
+    const mode: local.Mode = if (std.mem.eql(u8, mode_arg, "--setup")) .setup else if (std.mem.eql(u8, mode_arg, "--unlock")) .unlock else return error.ExplicitFixtureRequired;
+    var app = try createApp(init.io, fd, mode);
+    defer app.deinit();
+    try kit.window.run(App, &app, init, .{ .app_id = "rediwm-secret-prompt-ui-fixture", .default_width = 420, .default_height = 300, .min_width = 340, .min_height = 280 });
+}
+
+fn createApp(io: std.Io, fd: c_int, mode: local.Mode) !App {
+    var password = try local.Input.init();
+    errdefer password.deinit();
+    var confirmation = try local.Input.init();
+    errdefer confirmation.deinit();
+    const scratch = try secure.create([64]u8);
+    @memset(scratch, 0);
+    return .{ .mode = mode, .io = io, .fd = fd, .deadline = transport.nowMs(io) + local.lifetime_ms, .password = password, .confirmation = confirmation, .scratch = scratch };
+}
