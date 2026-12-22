@@ -216,3 +216,23 @@ clients than the total session quota to verify disconnect retirement.
 Two persistent GIO test connections also exercise foreign Close rejection,
 owner Close, retired routes, and lock retirement. GIO is test-only.
 A locked vault refuses new sessions until a separate unlock prompt exists.
+
+### Read-only encrypted synthetic replies
+
+This draft adds the isolated OpenSSL AES-128-CBC/PKCS#7 framing component
+specified by the compatibility protocol. Encryption always uses a new IV.
+Decryption returns an owned, bounded, locked allocation only after successful
+library decoding; all invalid encrypted values use one error. CBC does not
+provide integrity or authenticate a caller. The production vault still uses
+its separate authenticated envelope. Incoming encrypted writes remain disabled.
+
+The private fixture now implements a bounded GetSecrets read for its
+synthetic data. It validates the request and session ownership before
+accessing records, refuses duplicates and malformed paths, omits missing
+IDs, and never writes a plaintext value to the response. The encrypted
+response uses the requested owning session and content type. The fixture
+continues to refuse plaintext negotiation and item creation. No shipping
+provider, other keyring, or live credential data is accessed. The direct
+encoded tests verify a binary value round-trip, foreign-session rejection,
+duplicate rejection, and no reply after locking. The native private-bus
+persistent-connection test also checks a synthetic encrypted read.
