@@ -173,6 +173,9 @@ def persistent_sessions(address, lock):
         call(a, item_path, PROPS, "Set", f"('{item_iface}', 'Attributes', <{{'fixture': 'native-write', 'edited': 'yes'}}>)")
         properties = call(a, item_path, PROPS, "GetAll", f"('{item_iface}',)")
         assert "Renamed synthetic native item" in properties and "'edited': 'yes'" in properties, properties
+        assert "'Created': <uint64 " in properties and "'Modified': <uint64 " in properties, properties
+        xml = call(a, item_path, "org.freedesktop.DBus.Introspectable", "Introspect")
+        assert "GetSecret" in xml and "Modified" in xml and "Renamed synthetic native item" not in xml, xml
         call(a, item_path, PROPS, "Set", f"('{item_iface}', 'Locked', <false>)", expected_error="PropertyReadOnly")
         call(b, item_path, item_iface, "GetSecret", f"(objectpath '{first}',)", expected_error="NoSession")
         item_reply = call(a, item_path, item_iface, "GetSecret", f"(objectpath '{first}',)")
@@ -273,6 +276,9 @@ def run(binary):
                                 locked(False)
                             if mode == "--locked":
                                 locked(True)
+                                all_props = call(ALIAS, PROPS, "GetAll", COLLECTION_IFACE)
+                                good(all_props, "Locked")
+                                assert "Items" not in all_props.stdout, all_props.stdout
                                 bad(call(ROOT, IFACE, "OpenSession",
                                          "dh-ietf1024-sha256-aes128-cbc-pkcs7",
                                          "<@ay [0x02]>"), "IsLocked")
