@@ -99,7 +99,7 @@ pub fn parseTrackId(value: []const u8) ?queue.TrackId {
     return std.fmt.parseInt(queue.TrackId, digits, 10) catch null;
 }
 
-fn fileUri(a: std.mem.Allocator, filename: []const u8) ![]u8 {
+pub fn fileUri(a: std.mem.Allocator, filename: []const u8) ![]u8 {
     if (!std.fs.path.isAbsolute(filename)) return error.InvalidPath;
     var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(a);
