@@ -12,6 +12,7 @@ test {
     _ = @import("secret_service/daemon_state_tests.zig");
     _ = @import("secret_service/session_registry_tests.zig");
     _ = @import("secret_service/session_handshake.zig");
+    _ = @import("secret_service/session_cipher.zig");
 }
 
 test "encrypted record snapshots reopen with stable IDs and intact binary values" {
