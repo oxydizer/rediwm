@@ -302,6 +302,15 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     dbus_step.dependOn(&run_dbus_tests.step);
     dbus_step.dependOn(&dbus_integration.step);
 
+    const secret_vault_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/secret_vault_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    secret_vault_tests.root_module.linkSystemLibrary("sodium", .{});
+    b.step("test-secret-vault", "Test the encrypted vault envelope with libsodium").dependOn(&b.addRunArtifact(secret_vault_tests).step);
+
     const secret_service_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/secret_service_tests.zig"),
         .target = target,

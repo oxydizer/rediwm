@@ -47,6 +47,24 @@ transport is post-quantum. Do not change that wire protocol silently or use
 the synthetic fixture's plain transfer with live data. If we later add
 remote sharing, decide and qualify its key establishment separately.
 
+### Envelope v1 boundary
+
+The draft codec has two layers: a password-wrapped vault key and an encrypted
+snapshot. The header includes the version, random salt, wrapping nonce, and
+wrapped key. The snapshot binds that header and uses a fresh nonce on every
+seal. V1 fixes Argon2id v1.3 at 3 operations and 64 MiB, with no options
+taken from the file. Keys and unlocked snapshots use RediWM's locked,
+zeroing allocator. No unlocked key is returned until both authentication
+checks succeed. The draft caps a snapshot at 1 MiB and accepts no empty
+passphrase.
+
+`zig build test-secret-vault` needs libsodium. It qualifies only this codec;
+the installed desktop still has no libsodium dependency, vault files, or
+PAM integration. Before writing real vaults, qualify the KDF on the least
+capable supported host and test atomic publish, backup and recovery, and
+serialization of concurrent saves. This envelope authenticates its bytes;
+it does not by itself detect replacement with a previous valid snapshot.
+
 ## Shipping gates
 
 1. **Interoperability in isolation.** Use a dedicated user daemon and reusable
