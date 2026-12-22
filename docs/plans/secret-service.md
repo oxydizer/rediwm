@@ -1,0 +1,531 @@
+# RediWM app secrets, SSH keys, and certificates
+
+RediWM should have one Settings home for keys and credentials. The features
+behind it have separate owners and lifetimes:
+
+- **App secrets:** RediWM's own unprivileged session daemon implements the
+  [freedesktop Secret Service API](https://specifications.freedesktop.org/secret-service/latest/).
+  It runs outside the compositor, greeter, and privileged account helper.
+- **SSH:** Extend the existing Keys & Certificates page to show and manage
+  the user's OpenSSH agent. Respect a valid inherited `SSH_AUTH_SOCK`.
+  If there is no agent, starting OpenSSH's agent should be an explicit
+  session choice. Leave private keys in `~/.ssh`. Confirm a GitHub SSH
+  operation through the existing agent, rather than moving keys to a vault.
+- **Certificates and trust:** Continue the existing
+  [Keys & Certificates plan](keys-certificates.md). Inventory first. Do not
+  conflate viewing certificates with automatically modifying trust stores
+  or with providing a PKCS#11 module.
+
+## Milestone 1: Synthetic protocol fixture
+
+The fixture uses a private session bus supplied by the test. It claims only
+`org.rediwm.SecretService.Fixture`; it does not install a service, claim
+`org.freedesktop.secrets`, load a user's vault, or write credentials. The
+in-memory model supports a default alias, collection item creation/replacement,
+attribute searches, session owner checks, disconnect retirement, and batched
+retrieval. The `plain` transport is for this synthetic fixture only; do not
+enable it as a fallback in the shipping daemon. Unit tests exercise encoded
+D-Bus requests; the private-bus smoke checks method dispatch and session cleanup.
+On a host with `secret-tool`, `zig build test-secret-service-libsecret` also
+checks lookup of a missing item, store, exact lookup, and replacement via
+libsecret. It uses only the fixture bus and fixture name, not the real keyring.
+
+## Vault encryption default
+
+The local vault has no public-key exchange. Give each vault a random 256-bit
+data key and seal its records with [libsodium's XChaCha20-Poly1305](https://libsodium.gitbook.io/doc/secret-key_cryptography/aead/chacha20-poly1305/xchacha20-poly1305_construction).
+Use versioned authenticated metadata and fresh nonces from the library.
+Wrap the data key with a key derived from the vault passphrase using
+[Argon2id](https://libsodium.gitbook.io/doc/password_hashing/default_phf),
+with a random salt and explicit, bounded parameters. Qualify the cost on the
+slowest supported device; do not quietly lower it or fall back to plaintext.
+The passphrase remains part of the protection. The vault format must reject
+unsupported versions and failed authentication without writing changes.
+
+This is an at-rest requirement, not a claim that the legacy Secret Service
+transport is post-quantum. Do not change that wire protocol silently or use
+the synthetic fixture's plain transfer with live data. If we later add
+remote sharing, decide and qualify its key establishment separately.
+
+### Envelope v1 boundary
+
+The draft codec has two layers: a password-wrapped vault key and an encrypted
+snapshot. The header includes the version, random salt, wrapping nonce, and
+wrapped key. The snapshot binds that header and uses a fresh nonce on every
+seal. V1 fixes Argon2id v1.3 at 3 operations and 64 MiB, with no options
+taken from the file. Keys and unlocked snapshots use RediWM's locked,
+zeroing allocator. No unlocked key is returned until both authentication
+checks succeed. The draft caps a snapshot at 1 MiB and accepts no empty
+passphrase.
+
+`zig build test-secret-vault` needs libsodium. It qualifies only this codec;
+the installed desktop still has no libsodium dependency, vault files, or
+PAM integration. Before writing real vaults, qualify the KDF on the least
+capable supported host and repeat atomic publish, backup and recovery, and
+concurrent-save checks on supported filesystems. This envelope authenticates its bytes;
+it does not by itself detect replacement with a previous valid snapshot.
+
+### Atomic persistence boundary
+
+The storage layer accepts an already opened private directory. Each save
+takes an advisory lock and compares the current ciphertext with the snapshot
+the writer authenticated at open. If it differs, the writer must reopen
+rather than overwriting another process's changes. The previous snapshot
+and new snapshot are staged in the same directory; files are synced before
+publication and the directory is synced after each change. Files and lock
+paths must be private, singly linked, owned regular files.
+
+A corrupt primary never silently falls back to the previous snapshot. The
+recovery API reads and authenticates the previous snapshot without promoting
+it. Recovery UI and real service wiring are not part of this layer. If
+publication succeeds but syncing the directory fails, durability is uncertain
+and the caller must reopen before any retry.
+
+## Shipping gates
+
+1. **Interoperability in isolation.** Use a dedicated user daemon and reusable
+   transport where appropriate. Implement only the required standardized
+   interfaces. Use established libraries for protocol protection and storage,
+   not new cryptography. Check an actual libsecret store/lookup and an
+   Electron test profile on an isolated bus. Confirm that locked/missing
+   stores fail cleanly and never create a substitute plaintext key. Remove
+   connection-owned state on disconnect; never put secrets in logs,
+   generic compositor IPC, argv, or the environment.
+2. **Storage and prompt.** Add durable encrypted storage, atomic private
+   writes, locking, restart/round-trip tests, and a dedicated vault prompt.
+   Test wrong-password, cancellation, and unavailable-provider behavior
+   with synthetic data. Keep prompts out of the greeter and keep the
+   compositor out of the secret path.
+3. **Default-on fallback.** Once qualified and installed, RediWM's provider is
+   enabled by default for normal user sessions. Do not start it if another
+   provider owns or can activate the Secret Service name, or if the bus could
+   not answer. Request the name without replacing or queueing; if another
+   process wins the race, leave it alone. Enabling the service is not vault
+   setup. Creating or unlocking the vault is a separate user action.
+   Disabling the setting suppresses RediWM startup; do not stop another
+   provider or erase or migrate any vault. Only the lifetime owner may stop
+   an already-running RediWM daemon shared by sessions. Existing Signal
+   profiles still need their original key.
+4. **Login and sandboxed apps.** Qualify manual unlock first. Review a
+   separate PAM opt-in with failure-safe login, multiple sessions, autologin,
+   and password changes before installing any hook. Treat the Flatpak Secret
+   portal as a distinct compatibility gate; do not grant blanket bus access.
+5. **One Settings switch.** Put **Enable RediWM Secret Service** in
+   **Control Center → Services** (default On), independent of systemd.
+   Persist it under `[services]` in config.toml through the configuration
+   worker. In **Keys & Certificates → App Secrets**, show provider status
+   independently, and link to Services when startup is disabled. During
+   development the switch only saves a startup preference; label it as such
+   until a qualified daemon controller exists. It does not start or stop
+   anything, including external providers. Status will distinguish another
+   provider, checking/unavailable, not set up, locked, and unlocked. Use read-only queries directed to the bus daemon to discover
+   providers without activating them. Opening this page does not open a
+   Secret Service session or inspect any item. Setup and unlock launch a
+   dedicated unprivileged prompt rather than placing a passphrase input in
+   Control Center. Search and item management go in the standalone vault
+   interface; Control Center never receives secret values. Keep agent
+   management and certificate inventory separate from app-secrets storage.
+
+Until these gates pass, do not use the fixture with real secrets or present it
+as a replacement for the user's existing keyring.
+
+
+## Vault-backed daemon boundary
+
+The next noninstalled fixture claims only
+`org.rediwm.SecretService.VaultFixture` on a disposable test bus. It starts
+locked unless the test explicitly seeds or reopens a synthetic vault. The
+service and collection paths expose the default alias, read-only collection
+properties, exact attribute searches and collection locking. The worker owns
+the actual encrypted `ItemStore`; no second in-memory item database is used.
+All attributes and IDs are unavailable when locked: the draft reports IsLocked
+rather than a false empty search. A malformed or empty lock request cannot
+change the vault state.
+
+No D-Bus passphrase input or secret transfer is implemented here: OpenSession,
+GetSecrets, CreateItem and Unlock are refused. The shipping daemon still needs
+encrypted owner-scoped sessions, the separate trusted prompt, change signals,
+full properties/introspection and application compatibility tests. Do not
+activate the shipping service name or add startup integration yet.
+
+Qualification: `zig build test-secret-vault` exercises encoded requests and
+the encrypted store. `zig build test-secret-vault-daemon-bus` checks the
+noninstalled daemon on a fresh private bus with synthetic data, verifies
+locked startup, reopening and locking, and refuses both plain and encrypted
+session negotiation until transport is implemented.
+
+### Session lifetime foundation
+
+Before implementing key agreement, establish bounded session ownership.
+The registry accepts only a validated unique D-Bus connection name and
+a successfully negotiated key supplied by a future transport implementation.
+Each key has its own locked, zeroed allocation. A session lookup or close
+requires both the sender and the session ID; unknown and foreign IDs return
+the same error. A client cannot create unlimited sessions. IDs are not
+reused during the daemon lifetime, including after lock/unlock. The fixture
+subscribes to bus-originated disconnect notifications before claiming its
+private name. A disconnect retires the corresponding client's sessions;
+collection lock and daemon teardown retire all sessions.
+
+Only internal tests insert synthetic session keys. This increment does not
+implement key agreement, expose session creation, or allow any secret
+transfer. The standard compatibility algorithm is legacy transport
+cryptography, not post-quantum authenticated encryption; the vault's
+at-rest protection is separate. See the
+[Secret Service transfer specification](https://specifications.freedesktop.org/secret-service/latest/transfer-secrets.html).
+
+### Compatibility key agreement component
+
+The next draft adds a noninstalled, independently tested key-negotiation
+component using the OpenSSL 3 provider API for the protocol's fixed
+1024-bit Diffie-Hellman group and HKDF-SHA256. It uses the protocol's
+standard p/g parameters for key generation, checks the received public
+value with the known subgroup order as well as the public range, and
+uses the fixed-width shared value for derivation. A fresh private key is
+generated for every negotiation. The shared value and derived session key
+use locked allocations. OpenSSL owns its ephemeral private state and frees
+it before returning the negotiated result; its internal allocations are
+not claimed to be page-locked. Failure returns no session key and never
+falls back to plaintext or changes the system's crypto policy.
+
+Synthetic tests verify independent ephemeral peers agree, reject malformed
+public inputs, and compare the derivation against the independent Zig HKDF
+implementation for a deliberately non-secret peer. OpenSSL can refuse this
+legacy group under a stricter policy; the service must preserve that
+failure. The algorithm is not post-quantum or authenticated against
+active attacks. No D-Bus handler exposes it yet; actual secret transfer,
+session admission/Close dispatch, and libsecret interoperability still
+need qualification. The separate vault remains encrypted at rest.
+
+### Private-bus OpenSession and Close
+
+The synthetic vault fixture now accepts the encrypted negotiation algorithm
+on its explicit disposable bus. Plain and unknown algorithms are refused.
+Admission checks the caller's unique connection name and both quotas before
+running key agreement; malformed variants and locked vaults are refused
+before cryptographic work. The reply is prepared before publishing the
+session. Each live ID has a dedicated Close route, with stable storage only
+for the route's lifetime. The daemon retires routes when their keys are
+removed, including disconnect, Close, lock, and failed reply delivery.
+Only the owning connection may close a live session. No real secret transfer
+is exposed; the existing GetSecrets and CreateItem refusals remain.
+
+Encoded unit tests verify the negotiation result, owner-only Close, quota
+and lock retirement. The private-bus test goes through more independent
+clients than the total session quota to verify disconnect retirement.
+Two persistent GIO test connections also exercise foreign Close rejection,
+owner Close, retired routes, and lock retirement. GIO is test-only.
+A locked vault refuses new sessions until a separate unlock prompt exists.
+
+### Read-only encrypted synthetic replies
+
+This draft adds the isolated OpenSSL AES-128-CBC/PKCS#7 framing component
+specified by the compatibility protocol. Encryption always uses a new IV.
+Decryption returns an owned, bounded, locked allocation only after successful
+library decoding; all invalid encrypted values use one error. CBC does not
+provide integrity or authenticate a caller. The production vault still uses
+its separate authenticated envelope. Incoming encrypted writes remain disabled.
+
+The private fixture now implements a bounded GetSecrets read for its
+synthetic data. It validates the request and session ownership before
+accessing records, refuses duplicates and malformed paths, omits missing
+IDs, and never writes a plaintext value to the response. The encrypted
+response uses the requested owning session and content type. The fixture
+continues to refuse plaintext negotiation and item creation. No shipping
+provider, other keyring, or live credential data is accessed. The direct
+encoded tests verify a binary value round-trip, foreign-session rejection,
+duplicate rejection, and no reply after locking. The native private-bus
+persistent-connection test also checks a synthetic encrypted read.
+
+### Synthetic encrypted creation and replacement
+
+The private fixture now accepts CreateItem with typed Label and Attributes
+properties, a caller-owned encrypted session, an IV and encrypted value,
+and an explicit replace flag. It rejects unknown or duplicate properties,
+malformed input, foreign sessions and invalid encrypted values before a
+durable update. Replacement requires the same complete attribute dictionary;
+a superset is not a match and multiple exact matches are refused. The
+success path is prepared before mutation and returned only after the
+authenticated snapshot is durably committed. A stale or uncertain commit
+that locks the vault also retires every transport key and Close route.
+The worker keeps decrypted values in locked buffers and frees them on all
+paths. The fixture remains noninstalled and synthetic-only; this legacy
+protocol does not authenticate ciphertext or protect against active attacks.
+Production activation, prompts, item methods and integration qualification
+are still separate.
+
+Direct encoded tests cover creation, replacement, unrelated superset
+preservation, ambiguous duplicate refusal, reopen, malformed values,
+foreign-session refusal and stale write retirement. Native qualification
+adds a persistent synthetic client which negotiates a key, creates and
+replaces an item, verifies its stable ID, and verifies its presence after
+reopen. No live keyring is used.
+
+### Individual synthetic item methods
+
+The private fixture now registers individual object routes for existing
+unlocked items. It retires the routes when an item is deleted or the vault
+locks. GetSecret and SetSecret require a live session owned by the caller,
+and use the encrypted value framing. SetSecret preserves the label and
+attribute dictionary while durably changing the value and content type.
+Read-only Label, Attributes and Locked properties are available while the
+item exists and the vault is unlocked. Delete follows the protocol's
+no-session signature only in the explicitly isolated synthetic fixture.
+It prepares the no-prompt reply before durable deletion, and the ID is
+never reused. The previous authenticated backup may retain encrypted
+historical data; this is not a secure erasure claim.
+
+Encoded tests exercise independent reads, owner-checked updates, metadata
+preservation, reopen, durable deletion and retired IDs. Native qualification
+exercises the new routes with two persistent synthetic connections, including
+foreign-session rejection, route removal after deletion, and removal on
+lock. Property mutation, GetAll/introspection, change notifications, prompt
+authorization and real provider activation remain separate gates.
+
+
+### Synthetic item metadata edits and notifications
+
+The fixture supports Properties.Set for Label and Attributes, preserving
+the value and content type. The complete attribute dictionary replaces
+the previous one, with duplicate names refused. Locked is read-only.
+Item GetAll enumerates the supported properties only; timestamps and
+introspection remain separate work. Stale or uncertain commits lock the
+vault and retire transport sessions. A successful durable mutation records
+an ID-only change descriptor, then the fixture reconciles object routes
+before emitting ItemCreated, ItemChanged or ItemDeleted. Property
+invalidations contain names only, not metadata or secret values. A
+collection lock invalidates Locked and Items without listing item IDs.
+No notifications are emitted for rejected mutations. Encoded tests cover
+durable metadata edits, malformed dictionaries, read-only properties
+and change descriptors. Native fixture qualification includes metadata
+round trips on the private bus; signal delivery and real provider
+activation are not yet qualified.
+
+
+### Item dates and introspection
+
+Record payload v2 adds authenticated, encrypted Created and Modified
+values as unsigned Unix seconds. The v1 decoder remains supported:
+unknown historical dates stay zero and are never reconstructed from file
+metadata. A successful create assigns both dates; a successful replacement
+retains Created and updates Modified without moving backwards if the
+wall clock regresses. Unrelated items retain their original dates.
+The new payload is written only as part of a successful mutation; all
+existing envelope and durability checks still apply. Collection-level
+timestamps remain separate.
+
+The private fixture now exposes those item properties as read-only
+unsigned 64-bit values and invalidates Modified after durable edits.
+Its static Introspectable descriptions expose supported methods,
+properties and signals only. They do not contain labels, attribute
+values, item inventories or session keys. Retired routes remain removed;
+the synthetic session introspection route checks ownership. Service and
+collection GetAll return accessible properties, omitting Items while the
+vault is locked rather than pretending that the collection is empty.
+Native tests exercise the metadata and introspection on the private bus;
+this is not a production provider.
+
+
+### Collection dates
+
+Payload v3 adds the encrypted and authenticated collection Created and
+Modified timestamps. The v1 and v2 formats remain readable. Initial
+collection creation publishes the typed empty snapshot in the same
+transaction as vault creation; item creation, replacement, metadata
+edits and deletion update collection Modified with the existing
+durability rules. Clock regression cannot reduce Modified. Lock and
+unlock do not change timestamps. The locked collection does not expose
+dates or item IDs, and GetAll omits those inaccessible properties.
+Notifications invalidate Modified without exposing dates. Legacy
+collection dates are unknown rather than inferred from file metadata.
+
+### Trusted local setup/unlock controller
+
+The standalone worker now has a local-only prompt controller. It checks
+whether the authenticated vault exists before offering explicit setup or
+unlock. An orphaned predecessor requires a separate recovery decision.
+Setup confirms two independently held passphrase buffers and refuses
+short new passphrases (minimum 12 bytes); unlock cannot initialize an
+absent vault. Setup cannot replace an existing vault. The controller
+owns page-locked bounded buffers and wipes them on completion, failure,
+cancel, expiration or retirement. One monotone generation identifies
+one prompt, and expires after 60 seconds. A stale generation cannot submit
+input to the current prompt. The serialized worker consumes the active
+ticket before deriving a key. Confirmation compares the fixed-size
+zero-padded input buffers without logging their contents. A failed unlock
+does not write any snapshot.
+
+The noninstalled vault fixture now exercises this controller on seed
+and reopen with synthetic constants. No real password or identity is
+accepted from D-Bus or command-line arguments; the production provider
+is still not activated. This increment is the local prompt's state and
+consent machinery, not a graphical password entry window yet. The next
+UI increment must keep the input buffer in the separate unprivileged
+prompt process, use a private inherited channel to the vault worker,
+render only masked length/status, cancel on close and timeout, avoid
+clipboard/inspection/logging exposure, and preserve the explicit
+setup/unlock distinction. The standard D-Bus Prompt object will report
+completion/cancel only after the trusted local interaction is qualified.
+
+### Private prompt result transport
+
+A separate local prompt can return one framed result through an anonymous
+pipe whose descriptors are created and owned by the worker. The bounded
+record has a version, action, mode, generation and two lengths. It has no
+pathname, listener, sender-provided routing, or public bus endpoint. The
+worker requires the expected generation and mode, an exact frame and EOF
+before submitting to the local controller. It retires the ticket on errors
+and uses an absolute boot-clock deadline, including time spent suspended.
+The byte buffer is page-locked and wiped on every exit. Wait only on the
+independent vault worker, never on the compositor.
+
+The noninstalled subprocess fixture accepts just an inherited read
+descriptor and an explicit synthetic runtime directory. The harness
+creates a private anonymous pipe, passes the read end to the fixture,
+writes only synthetic values and closes it. It checks cancellation, stale
+generation, truncated and trailing bytes, a complete packet without EOF,
+successful setup, refused replacement, wrong passphrase and authenticated
+reopen (no snapshot changes from unlock). Production child launch,
+graphical prompt and Secret Service Prompt completion are not wired in
+this increment.
+
+### Standalone graphical prompt fixture
+
+The noninstalled RediWM app-kit dialog renders setup and unlock variants,
+using the shared button widgets and theme. It deliberately omits clipboard,
+primary selection, input methods, and client inspection; its optional
+private keyboard hook bypasses general-purpose UTF-8 and compose buffers.
+Direct XKB output goes into a page-locked scratch buffer, wiped after each
+key, and input accumulates in the locked buffers. Only a bounded string
+of bullet glyphs enters the renderer. Focus loss wipes both fields; close
+and suspension close the pipe and wipe all inputs. The worker still
+checks the ticket, complete frame, deadline, vault presence, and password.
+The UI receives only an explicitly inherited nonblocking write end of a
+same-user anonymous pipe. It has no vault path or ordinary D-Bus interface.
+
+The manual harness creates the disposable runtime for its worker, opens
+a fresh anonymous pipe for each of setup and unlock, and launches the
+standalone dialog on the user's existing Wayland session. The dialog
+clearly labels itself a test fixture. Run `zig build test-secret-prompt-ui`
+with only the sample test passphrase printed by the harness; no live
+keyring or real credentials are needed. `zig build build-secret-prompt-ui-fixture`
+compiles the UI without opening a window. There is no production
+installation or provider activation. A two-way status channel and
+standard D-Bus Prompt lifecycle will be separate increments.
+
+### Two-way local prompt status
+
+The worker returns exactly one fixed-size, generation-bound status record
+through a second inherited anonymous pipe. The status enum contains only
+success, cancellation, authentication failure, invalid input, expiration
+or an unspecified failure. No exception text, password, label or paths
+are sent to the window. The nonblocking window reader accepts a complete
+record only after EOF; malformed, stale, partial and oversized status
+records are not confirmation. The UI clears inputs on submission, waits
+without accepting further credentials, and displays success only for a
+verified worker response. A missing result is reported as unverified,
+not success or a presumed rollback. Close, timeout and suspension retire
+both descriptor ends available to the UI. This is still the disposable
+fixture; there is no production provider or real keyring access.
+
+Automated private process tests now verify the exact returned status
+record for cancel, malformed input, timeout, setup, refused replacement,
+wrong test passphrase and authenticated reopen. The manual graphical
+harness waits for the confirmed result before the person closes each
+dialog.
+
+### Secret Service Prompt object lifetime
+
+Locked collection Unlock returns an empty immediate list and a single
+owner-scoped, monotone prompt object path. Unlock of an already unlocked
+collection returns the canonical path immediately and no prompt.
+The fixture accepts the canonical collection and default alias only;
+item unlock and collection creation remain separate. Prompt(window-id)
+does not accept credentials, and a window identifier grants no consent.
+Only its creating unique bus owner may start, introspect or dismiss it.
+A repeated start, foreign owner or old path is refused. Lock, dismissal,
+deadline expiration and owner disconnect retire the route; the ID is
+never reused.
+
+The trusted local completion method will only report acceptance after
+the authenticated store is already unlocked. Item routes are restored
+before Completed(false, variant ao) is sent. Dismissal sends
+Completed(true, variant empty ao). A completion signal is addressed to
+the original unique owner rather than broadcast. The private fixture
+defaults to dismissal and permits a synthetic acceptance only in its
+explicit locked-prompt-accept mode, using its disposable seeded password
+through the local controller; no bus input supplies that password.
+This is not a production prompt launcher. The native private-bus harness
+tests two persistent clients, owner rejection, one addressed completion
+per prompt and retirement. The real graphical child lifecycle and
+production registration remain unqualified.
+
+## Current fixture qualification and production boundary
+
+The earlier sections record the individual increments. The current
+noninstalled fixture now connects the graphical setup/unlock flow to its
+private daemon, receives exact frames without blocking on input, owns its
+prompt child, and returns an owner-addressed completion only after the
+authenticated synthetic vault unlocks. The daemon's event loop watches the
+actual child identity and reaps it. It does not execute a client-supplied
+command or accept a passphrase via D-Bus.
+
+The graphical fixture uses the shared dialog, secret field, and button
+components. Its eye is a press-and-hold reveal: release, leaving the eye,
+focus loss, new key input, resize, submit and retirement restore masking.
+The sensitive text path bypasses its ordinary caches and the temporary
+layer is scrubbed after compositing. Visible revealed pixels can still
+be captured or retained by a compositor; this is not proof of production
+capture protection. Use only the disposable passphrase printed by each
+test harness.
+
+The real libsecret qualification on a fresh isolated bus checks encrypted
+session negotiation (plain is refused), synthetic store, lookup,
+replacement, daemon restart and deletion that survives reopening.
+The at-rest scheme uses a 256-bit symmetric key; the interoperable legacy
+wire negotiation is not a post-quantum protocol.
+
+The startup qualification is fail closed: no normal desktop consent or
+qualified installed provider means no startup, and unknown/activatable/
+running providers are not replaced. A second fresh absence check narrows
+the race; a no-queue, no-replacement name claim must still win on its
+fresh connection. The fixture's race test uses dummy peers on an isolated
+bus, not the user's keyring.
+
+Before promoting this to an installed provider, qualify:
+- the session owner's authentication UI and capture/inspection boundary;
+- lock/session end, prompt retirement, crash and restart behavior;
+- provider installation and first-run setup with explicit local consent,
+  no automatic replacement, conversion, or access to existing keyrings;
+- independent review of encrypted storage, wire protocol, crash handling,
+  and failure paths, including the oldest supported platform.
+
+The noninstalled fixture is not the installed provider. Keep the
+production readiness gate closed until this qualification is complete.
+SSH agent management remains a separate feature using the existing
+OpenSSH agent rather than importing private keys into App Secrets.
+
+Native commands:
+- `zig build test-secret-vault test-secret-provider-probe`
+- `zig build test-secret-prompt-transport test-secret-prompt-spawn`
+- `zig build test-secret-vault-daemon-bus test-secret-vault-libsecret`
+- `zig build test-secret-prompt-ui`
+- `zig build test-secret-vault-owned-prompt` (dismiss, lock and client
+  disconnect retire the child; the final generation requires the
+  disposable test unlock and must be reaped).
+
+### Optional login unlock
+
+Offer the existing keyring behavior only as an explicit opt-in. An
+independently reviewed, trusted local authentication integration may
+attempt vault authentication after a successful ordinary password login,
+when the password is available within that authentication boundary. A
+matching password unlocks the vault; a mismatch or any unavailable
+authentication result leaves it locked for manual unlock. Biometric,
+hardware-token and automatic login do not imply a vault password.
+
+Never save, log, export, or send the login password as compositor IPC.
+Do not retain or replay it to enroll SSH keys. The metadata-only policy
+tests eligibility and authenticated results; it never obtains or relays
+the login credential. Deployment of a login adapter remains gated on
+separate security review and local authentication qualification.

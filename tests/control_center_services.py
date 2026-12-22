@@ -301,9 +301,14 @@ def systemd_services(scale):
                 ipc.open_control_center()
                 ui = UIDriver(ipc)
                 ui.wait_settled('control_center')
-                assert not any(w['name'] == 'services' for w in ui.widgets())
+                # Desktop service preferences are available even without systemd.
+                ui.click('services', panel='control_center')
+                wait(lambda: any(w['name'] == 'secret_service_enabled' for w in ui.widgets()), 'desktop services')
+                assert ui.find('secret_service_enabled')['on'] is True
+                assert not any(w['name'] == 'services_search' for w in ui.widgets())
+                ui.click('general', panel='control_center')
+                ui.wait_settled('control_center')
                 fake = start_fake()
-                wait(lambda: any(w['name'] == 'services' for w in ui.widgets()), 'systemd availability')
                 def labels(): return [w['label'] or '' for w in ui.widgets()]
                 def records():
                     result = []
@@ -614,11 +619,11 @@ def systemd_services(scale):
                 dangling = count('Subscribe') - count('Unsubscribe')
                 assert dangling == 1, (count('Subscribe'), count('Unsubscribe'))
                 stop_process(fake); fake = None
-                wait(lambda: not any(w['name'] == 'services' for w in ui.widgets()), 'systemd disappears')
-                assert ipc.get_shell_state()['control_center']['category'] == 'general'
+                wait(lambda: not any(w['name'] == 'services_search' for w in ui.widgets()), 'systemd disappears')
+                assert ipc.get_shell_state()['control_center']['category'] == 'services'
+                assert ui.find('secret_service_enabled')['on'] is True
                 fake = start_fake()
-                wait(lambda: any(w['name'] == 'services' for w in ui.widgets()), 'systemd returns')
-                click('services')
+                wait(lambda: any(w['name'] == 'services_search' for w in ui.widgets()), 'systemd returns')
                 wait(lambda: any('46 services' in label for label in labels()), 'reload after daemon restart')
                 # Services enforces enough space for fixed controls and its table.
                 window = next(w for w in ipc.get_windows() if w.get('app_id') == 'rediwm-settings')

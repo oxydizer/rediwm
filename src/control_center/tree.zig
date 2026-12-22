@@ -93,7 +93,7 @@ pub fn buildTree(cc: *ControlCenter) void {
     if (cc.page == .region and cc.built_page == .region) cc.input_sources.capture();
     if (cc.page == .appearance) appearance_section.captureItemFocus(&cc.appearance);
     ui.input.reset();
-    const has_services = if (cc.systemd_client) |client| client.available() else false;
+    const has_services = !cc.server.greeter_mode;
     if (cc.page == .services and !has_services) cc.page = .general;
     if (!cc.search.empty()) {
         if (cc.page == .displays) {
