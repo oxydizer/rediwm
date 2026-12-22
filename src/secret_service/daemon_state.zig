@@ -4,6 +4,7 @@
 const std = @import("std");
 const items = @import("vault_items.zig");
 const records = @import("vault_records.zig");
+const sessions = @import("session_registry.zig");
 
 pub const service_path = "/org/freedesktop/secrets";
 pub const collection_path = service_path ++ "/collection/redi_vault";
@@ -21,12 +22,14 @@ pub fn StateType(comptime wire: type) type {
     return struct {
         const State = @This();
         store: items.ItemStore,
+        sessions: sessions.Registry(wire) = .{},
 
         pub fn init(dir: std.Io.Dir, io: std.Io, allocator: std.mem.Allocator) !State {
             return .{ .store = try items.ItemStore.init(dir, io, allocator) };
         }
 
         pub fn deinit(self: *State) void {
+            self.sessions.clear();
             self.store.deinit();
             self.* = undefined;
         }
@@ -46,7 +49,12 @@ pub fn StateType(comptime wire: type) type {
         }
 
         pub fn lock(self: *State) void {
+            self.sessions.clear();
             self.store.lock();
+        }
+
+        pub fn retire(self: *State, owner: []const u8) void {
+            self.sessions.retire(owner);
         }
 
         fn collection(path: []const u8) bool {
