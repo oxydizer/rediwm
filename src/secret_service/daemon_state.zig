@@ -1,6 +1,6 @@
 //! Vault-backed service state, owned by the standalone daemon's worker.
 //! This increment exposes only collection metadata and explicit locking.
-//! Negotiation and read-only encrypted replies are private-fixture only.
+//! Negotiation and encrypted item operations are private-fixture only.
 const std = @import("std");
 const items = @import("vault_items.zig");
 const records = @import("vault_records.zig");
@@ -232,6 +232,81 @@ pub fn StateType(comptime wire: type) type {
             try out.endArray(map);
         }
 
+        fn readBytes(reader: *wire.Reader) ![]const u8 {
+            var arr = try reader.array(1);
+            const result = try arr.take(arr.bytes.len - arr.offset);
+            try arr.done();
+            return result;
+        }
+
+        /// Only the explicit synthetic fixture may exercise this write path.
+        /// The legacy encrypted transfer is not an authentication mechanism.
+        fn createItem(self: *State, owner: []const u8, reader: *wire.Reader, out: *wire.Writer) !void {
+            // A stale or uncertain storage commit can lock the vault. Retire
+            // the transport keys as part of that same failure.
+            errdefer if (self.isLocked()) self.sessions.clear();
+            var properties = try reader.array(8);
+            var label: ?[]const u8 = null;
+            var attrs: [records.max_attrs]records.Attribute = undefined;
+            var attr_count: ?usize = null;
+            while (properties.offset < properties.bytes.len) {
+                try properties.alignTo(8);
+                const property_name = try properties.string();
+                const variant = try properties.variant();
+                if (eq(property_name, "org.freedesktop.Secret.Item.Label")) {
+                    if (label != null or !eq(variant, "s")) return error.InvalidArguments;
+                    label = try properties.string();
+                } else if (eq(property_name, "org.freedesktop.Secret.Item.Attributes")) {
+                    if (attr_count != null or !eq(variant, "a{ss}")) return error.InvalidArguments;
+                    var entries = try properties.array(8);
+                    var n: usize = 0;
+                    while (entries.offset < entries.bytes.len) {
+                        if (n == attrs.len) return error.LimitExceeded;
+                        try entries.alignTo(8);
+                        attrs[n] = .{ .name = try entries.string(), .value = try entries.string() };
+                        n += 1;
+                    }
+                    try entries.done();
+                    attr_count = n;
+                } else return error.InvalidArguments;
+            }
+            try properties.done();
+            const item_label = label orelse return error.InvalidArguments;
+            const attributes = attrs[0 .. attr_count orelse return error.InvalidArguments];
+            try records.validateAttributes(attributes);
+            try reader.alignTo(8);
+            const session_path = try reader.objectPath();
+            const iv = try readBytes(reader);
+            const ciphertext = try readBytes(reader);
+            const content_type = try reader.string();
+            const replace = try reader.boolean();
+            try reader.done();
+
+            // No vault lookup, decryption or writes for a foreign session.
+            const key = try self.sessions.lookup(owner, try sessionId(session_path));
+            if (self.isLocked()) return error.VaultLocked;
+            var plaintext = try cipher.decrypt(key, iv, ciphertext);
+            defer plaintext.deinit();
+            const existing = if (replace) try self.store.exactReplacement(attributes) else null;
+            const id = existing orelse try self.store.prospectiveId();
+            // Allocate and encode the success response before durable mutation.
+            var path_buf: [128]u8 = undefined;
+            try out.objectPath(try std.fmt.bufPrint(&path_buf, "{s}{d}", .{ item_prefix, id }));
+            try out.objectPath("/");
+            const item: items.Item = .{
+                .label = item_label,
+                .content_type = content_type,
+                .value = plaintext.value(),
+                .attributes = attributes,
+            };
+            if (existing) |target| {
+                try self.store.replace(target, item);
+            } else {
+                const created = try self.store.create(item);
+                std.debug.assert(created == id);
+            }
+        }
+
         /// A fresh reply writer is required. Discard it on any error.
         pub fn handle(self: *State, request: wire.Message, out: *wire.Writer) ![]const u8 {
             const owner = request.headers.sender orelse return error.InvalidArguments;
@@ -285,7 +360,12 @@ pub fn StateType(comptime wire: type) type {
                     try self.match(&reader, out);
                     return "ao";
                 }
-                if (eq(member, "CreateItem") or eq(member, "Delete")) return error.NotSupported;
+                if (eq(member, "CreateItem")) {
+                    if (!eq(sig, "a{sv}(oayays)b")) return error.InvalidArguments;
+                    try self.createItem(owner, &reader, out);
+                    return "oo";
+                }
+                if (eq(member, "Delete")) return error.NotSupported;
             }
             if (std.mem.startsWith(u8, path, session_prefix) and eq(iface, session_interface) and eq(member, "Close")) {
                 if (sig.len != 0) return error.InvalidArguments;
