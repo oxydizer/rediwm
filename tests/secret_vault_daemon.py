@@ -55,7 +55,7 @@ def synthetic_encrypt(key, value):
         destroy(ctx)
 
 
-def persistent_sessions(address, lock):
+def persistent_sessions(address, lock, prompt_accept=None):
     gio = C.CDLL("libgio-2.0.so.0")
     P = C.c_void_p
     S = C.c_char_p
@@ -152,6 +152,68 @@ def persistent_sessions(address, lock):
     b = None
     try:
         b = peer()
+        if prompt_accept is not None:
+            signal_type = C.CFUNCTYPE(None, P, S, S, S, S, P, P)
+            subscribe = bind("g_dbus_connection_signal_subscribe", C.c_uint,
+                             P, S, S, S, S, S, C.c_int, signal_type, P, P)
+            unsubscribe = bind("g_dbus_connection_signal_unsubscribe", None, P, C.c_uint)
+            iterate = bind("g_main_context_iteration", C.c_int, P, C.c_int)
+            prompt_iface = "org.freedesktop.Secret.Prompt"
+            received, foreign = [], []
+            def callback_for(target):
+                @signal_type
+                def callback(_conn, _sender, _path, _iface, _member, params, _data):
+                    printed = render(params, 1)
+                    try:
+                        target.append(C.string_at(printed).decode())
+                    finally:
+                        free(printed)
+                return callback
+            owner_cb = callback_for(received)
+            foreign_cb = callback_for(foreign)
+
+            def offer():
+                response = call(a, ROOT, IFACE, "Unlock", f"([objectpath '{ALIAS}'],)")
+                found = re.findall(re.escape(ROOT) + r"/prompt/[0-9]+", response)
+                assert len(found) == 1, response
+                return found[0]
+
+            def completion(path, member, arguments, dismissed):
+                first_sub = subscribe(a, SERVICE.encode(), prompt_iface.encode(), b"Completed", path.encode(), None, 0, owner_cb, None, None)
+                second_sub = subscribe(b, SERVICE.encode(), prompt_iface.encode(), b"Completed", path.encode(), None, 0, foreign_cb, None, None)
+                try:
+                    call(a, path, prompt_iface, member, arguments)
+                    deadline = time.monotonic() + 2.0
+                    while time.monotonic() < deadline and not received:
+                        while iterate(None, 0):
+                            pass
+                        time.sleep(.01)
+                    assert len(received) == 1, received
+                    assert received[0].startswith("(true," if dismissed else "(false,"), received
+                    if not dismissed:
+                        assert COLLECTION in received[0], received
+                    while iterate(None, 0):
+                        pass
+                    assert not foreign, foreign
+                    received.clear()
+                finally:
+                    unsubscribe(a, first_sub)
+                    unsubscribe(b, second_sub)
+
+            first_prompt = offer()
+            call(b, first_prompt, prompt_iface, "Dismiss", expected_error="NoSuchObject")
+            completion(first_prompt, "Dismiss", "()", True)
+            call(a, first_prompt, prompt_iface, "Dismiss", expected_error="UnknownMethod")
+            next_prompt = offer()
+            assert next_prompt != first_prompt
+            call(b, next_prompt, prompt_iface, "Prompt", "('',)", expected_error="NoSuchObject")
+            completion(next_prompt, "Prompt", "('',)", not prompt_accept)
+            call(a, next_prompt, prompt_iface, "Dismiss", expected_error="UnknownMethod")
+            state_value = call(a, ALIAS, PROPS, "Get", f"('{COLLECTION_IFACE}', 'Locked')")
+            assert ("<false>" if prompt_accept else "<true>") in state_value, state_value
+            if prompt_accept:
+                call(a, COLLECTION + "/1", PROPS, "Get", "('org.freedesktop.Secret.Item', 'Label')")
+            return
         first, key = open_session(a)
         args = f"([objectpath '{COLLECTION}/1'], objectpath '{first}')"
         call(b, ROOT, IFACE, "GetSecrets", args, expected_error="NoSession")
@@ -263,7 +325,7 @@ def run(binary):
                     assert bus.poll() is None, "private bus exited"
                     time.sleep(.025)
                 assert (root / "bus").exists()
-                for mode in ("--seed", "--locked", "--reopen"):
+                for mode in ("--seed", "--locked", "--locked-prompt-accept", "--reopen"):
                     with subprocess.Popen([binary, "--fixture-bus", address, "--fixture-dir", vault, mode], env=env) as daemon:
                         try:
                             readiness(daemon)
@@ -274,7 +336,7 @@ def run(binary):
                                                            env=env, capture_output=True, timeout=5)
                                 assert contender.returncode != 0, "a second fixture must not replace the owner"
                                 locked(False)
-                            if mode == "--locked":
+                            if mode in ("--locked", "--locked-prompt-accept"):
                                 locked(True)
                                 all_props = call(ALIAS, PROPS, "GetAll", COLLECTION_IFACE)
                                 good(all_props, "Locked")
@@ -284,6 +346,8 @@ def run(binary):
                                          "<@ay [0x02]>"), "IsLocked")
                                 bad(search(), "IsLocked")
                                 bad(call(ALIAS, PROPS, "Get", COLLECTION_IFACE, "Items"), "IsLocked")
+                                persistent_sessions(address, None, prompt_accept=mode == "--locked-prompt-accept")
+                                locked(mode == "--locked")
                             else:
                                 locked(False)
                                 dates = call(ALIAS, PROPS, "GetAll", COLLECTION_IFACE)
@@ -311,7 +375,7 @@ def run(binary):
                             stop(daemon)
             finally:
                 stop(bus)
-    print("PASS: durable vault metadata, locked startup, authenticated reopen, collection lock, connection-owned Close, and encrypted synthetic reads, writes, item metadata edits and individual item retirement")
+    print("PASS: durable vault metadata, locked startup, authenticated reopen, collection lock, connection-owned Close, and encrypted synthetic reads, writes, item metadata edits, individual item retirement and owner-scoped prompt completion")
 
 
 if __name__ == "__main__":
