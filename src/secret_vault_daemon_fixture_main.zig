@@ -31,6 +31,30 @@ const App = struct {
             self.failed = true;
             return;
         }
+        // Subscribe before taking the service name: no client session can
+        // exist before connection retirement notifications are installed.
+        _ = conn.subscribe(.{
+            .sender = "org.freedesktop.DBus",
+            .path = "/org/freedesktop/DBus",
+            .interface = "org.freedesktop.DBus",
+            .member = "NameOwnerChanged",
+            .owner = self,
+            .callback = ownerChanged,
+        }, self, subscribed) catch {
+            self.failed = true;
+        };
+    }
+
+    fn subscribed(owner: ?*anyopaque, conn: *C, result: C.Failure!wire.Message) void {
+        const self = from(owner);
+        const reply = result catch {
+            self.failed = true;
+            return;
+        };
+        if (reply.kind != .method_return) {
+            self.failed = true;
+            return;
+        }
         // No queueing or replacement, even on the private fixture name.
         _ = conn.requestName(bus_name, 4, self, nameResult) catch {
             self.failed = true;
@@ -48,6 +72,17 @@ const App = struct {
             self.named = false;
         };
         self.failed = !self.named;
+    }
+
+    fn ownerChanged(owner: ?*anyopaque, _: *C, message: wire.Message) !void {
+        if (!std.mem.eql(u8, message.headers.signature, "sss")) return;
+        var body = message.body;
+        const name = try body.string();
+        const previous = try body.string();
+        const next = try body.string();
+        try body.done();
+        if (wire.validUniqueName(name) and std.mem.eql(u8, name, previous) and next.len == 0)
+            from(owner).state.retire(name);
     }
 
     fn method(owner: ?*anyopaque, conn: *C, request: wire.Message) !void {
