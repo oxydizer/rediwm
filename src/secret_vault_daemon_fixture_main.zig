@@ -138,9 +138,13 @@ const App = struct {
         var out: wire.Writer = .{ .allocator = secure };
         defer out.deinit();
         const sig = self.state.handle(request, &out) catch |err| {
+            self.syncRoutes(conn) catch {
+                self.failed = true;
+                self.state.lock();
+            };
             const name = switch (err) {
                 error.NoSession => "org.freedesktop.Secret.Error.NoSession",
-                error.CryptoUnavailable, error.EncryptionFailed => "org.freedesktop.DBus.Error.Failed",
+                error.CryptoUnavailable, error.EncryptionFailed, error.VaultChanged, error.VaultBusy, error.DurabilityUncertain => "org.freedesktop.DBus.Error.Failed",
                 error.VaultLocked => "org.freedesktop.Secret.Error.IsLocked",
                 error.NotSupported => "org.freedesktop.DBus.Error.NotSupported",
                 error.UnknownMethod => "org.freedesktop.DBus.Error.UnknownMethod",
