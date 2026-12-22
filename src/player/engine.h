@@ -14,9 +14,12 @@ typedef struct rp_engine rp_engine;
 /* Called on the audio thread, once, when the track played to its end. It must
  * only hand the event to another thread. */
 typedef void (*rp_ended_fn)(void *user);
+/* Native player receives the immutable generation of the device that ended. */
+typedef void (*rp_tagged_ended_fn)(void *user, uint64_t generation);
 
 /* NULL when no playback backend can be started. */
 rp_engine *rp_engine_new(rp_ended_fn ended, void *user);
+rp_engine *rp_engine_new_tagged(rp_tagged_ended_fn ended, void *user);
 void rp_engine_free(rp_engine *e);
 
 /* Replaces the current track, starting it when `start` (paused at its
@@ -24,6 +27,7 @@ void rp_engine_free(rp_engine *e);
  * then the current track is untouched; -2 when no output device can be
  * opened, and then there is no track. */
 int rp_engine_open(rp_engine *e, const char *path, int start);
+int rp_engine_open_tagged(rp_engine *e, const char *path, int start, uint64_t generation);
 /* Drops the current track and releases the device. */
 void rp_engine_close(rp_engine *e);
 
