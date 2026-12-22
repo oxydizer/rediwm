@@ -4,7 +4,7 @@ const std = @import("std");
 const secure = @import("../network/secure_allocator.zig").allocator;
 const max_bytes = @import("vault_envelope.zig").max_payload_bytes;
 const magic = "RDIITEM\x01";
-const max_records = 1024;
+pub const max_records = 1024;
 const max_attrs = 32;
 const max_string = 4096;
 const max_value = 64 * 1024;
@@ -64,6 +64,11 @@ fn checkAttr(previous: []const Attribute, attr: Attribute) !void {
     for (previous) |p| {
         if (std.mem.eql(u8, p.name, attr.name)) return error.InvalidSnapshot;
     }
+}
+
+pub fn validateAttributes(attributes: []const Attribute) !void {
+    if (attributes.len > max_attrs) return error.LimitExceeded;
+    for (attributes, 0..) |attr, i| try checkAttr(attributes[0..i], attr);
 }
 
 pub const Iterator = struct {
@@ -153,10 +158,10 @@ pub fn encode(next_id: u64, records: []const Record) ![]u8 {
         last_id = r.id;
         try checkText(r.label);
         try checkText(r.content_type);
-        if (r.value.len > max_value or r.attributes.len > max_attrs) return error.LimitExceeded;
+        if (r.value.len > max_value) return error.LimitExceeded;
+        try validateAttributes(r.attributes);
         size += @sizeOf(u64) + 3 * @sizeOf(u32) + @sizeOf(u16) + r.label.len + r.content_type.len + r.value.len;
-        for (r.attributes, 0..) |attr, i| {
-            try checkAttr(r.attributes[0..i], attr);
+        for (r.attributes) |attr| {
             size += 2 * @sizeOf(u32) + attr.name.len + attr.value.len;
         }
         if (size > max_bytes) return error.LimitExceeded;
