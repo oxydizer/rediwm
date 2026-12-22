@@ -153,3 +153,23 @@ the encrypted store. `zig build test-secret-vault-daemon-bus` checks the
 noninstalled daemon on a fresh private bus with synthetic data, verifies
 locked startup, reopening and locking, and refuses both plain and encrypted
 session negotiation until transport is implemented.
+
+### Session lifetime foundation
+
+Before implementing key agreement, establish bounded session ownership.
+The registry accepts only a validated unique D-Bus connection name and
+a successfully negotiated key supplied by a future transport implementation.
+Each key has its own locked, zeroed allocation. A session lookup or close
+requires both the sender and the session ID; unknown and foreign IDs return
+the same error. A client cannot create unlimited sessions. IDs are not
+reused during the daemon lifetime, including after lock/unlock. The fixture
+subscribes to bus-originated disconnect notifications before claiming its
+private name. A disconnect retires the corresponding client's sessions;
+collection lock and daemon teardown retire all sessions.
+
+Only internal tests insert synthetic session keys. This increment does not
+implement key agreement, expose session creation, or allow any secret
+transfer. The standard compatibility algorithm is legacy transport
+cryptography, not post-quantum authenticated encryption; the vault's
+at-rest protection is separate. See the
+[Secret Service transfer specification](https://specifications.freedesktop.org/secret-service/latest/transfer-secrets.html).
