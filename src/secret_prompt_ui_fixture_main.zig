@@ -21,6 +21,8 @@ const App = struct {
     waiting: bool = false,
     result: ?transport.Status = null,
     deadline: u64,
+    generation: u64 = 1,
+    managed: bool = false,
     password: local.Input,
     confirmation: local.Input,
     scratch: *[64]u8,
@@ -136,7 +138,8 @@ const App = struct {
     pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
         if (self.status_fd < 0 or fds.len == 0 or fds[0].fd != self.status_fd) return;
         if (fds[0].revents == 0) return;
-        const result = self.status_reader.readReady(self.status_fd, 1) catch {
+        const result = self.status_reader.readReady(self.status_fd, self.generation) catch {
+            if (self.managed) return self.requestClose();
             self.finish(null);
             return;
         };
@@ -196,7 +199,7 @@ const App = struct {
             self.dirty = true;
             return;
         }
-        const bytes = transport.encode(.{ .mode = self.mode, .generation = 1 }, .submit, self.password.value(), self.confirmation.value()) catch {
+        const bytes = transport.encode(.{ .mode = self.mode, .generation = self.generation }, .submit, self.password.value(), self.confirmation.value()) catch {
             self.error_text = "Could not prepare the test request.";
             self.password.clear();
             self.confirmation.clear();
@@ -346,7 +349,7 @@ pub fn main(init: std.process.Init) !void {
     platform.process.ignoreBrokenPipes();
     if (std.c.geteuid() == 0) return error.RunAsDesktopUser;
     const args = init.minimal.args.vector;
-    if (args.len != 6 or !std.mem.eql(u8, std.mem.span(args[1]), "--synthetic-prompt-pipe")) return error.ExplicitFixtureRequired;
+    if ((args.len != 6 and args.len != 8) or !std.mem.eql(u8, std.mem.span(args[1]), "--synthetic-prompt-pipe")) return error.ExplicitFixtureRequired;
     const fd = try std.fmt.parseInt(c_int, std.mem.span(args[2]), 10);
     if (fd <= 2) return error.ExplicitFixtureRequired;
     const stat = platform.fs.statFd(fd) orelse return error.ExplicitFixtureRequired;
@@ -368,6 +371,13 @@ pub fn main(init: std.process.Init) !void {
     if (status_flags.ACCMODE != .RDONLY or !status_flags.NONBLOCK) return error.ExplicitFixtureRequired;
     var app = try createApp(init.io, fd, status_fd, mode);
     defer app.deinit();
+    if (args.len == 8) {
+        if (!std.mem.eql(u8, std.mem.span(args[6]), "--managed-generation") or mode != .unlock)
+            return error.ExplicitFixtureRequired;
+        app.generation = try std.fmt.parseInt(u64, std.mem.span(args[7]), 10);
+        if (app.generation == 0) return error.ExplicitFixtureRequired;
+        app.managed = true;
+    }
     try kit.window.run(App, &app, init, .{ .app_id = "rediwm-secret-prompt-ui-fixture", .default_width = 420, .default_height = 300, .min_width = 340, .min_height = 280 });
 }
 
