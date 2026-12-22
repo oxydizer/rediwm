@@ -311,6 +311,34 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     secret_vault_tests.root_module.linkSystemLibrary("sodium", .{});
     b.step("test-secret-vault", "Test encrypted vault snapshots and atomic storage").dependOn(&b.addRunArtifact(secret_vault_tests).step);
 
+    const secret_provider_probe_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/secret_provider_probe_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    secret_provider_probe_tests.root_module.addImport("wayland", wayland);
+    secret_provider_probe_tests.root_module.addImport("platform", ctx.platform_mod);
+    secret_provider_probe_tests.root_module.linkSystemLibrary("wayland-server", .{});
+    const provider_probe_step = b.step("test-secret-provider-probe", "Test the non-activating Secret Service provider probe");
+    provider_probe_step.dependOn(&b.addRunArtifact(secret_provider_probe_tests).step);
+    const provider_probe_fixture = b.addExecutable(.{
+        .name = "rediwm-provider-probe-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_provider_probe_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    provider_probe_fixture.root_module.addImport("wayland", wayland);
+    provider_probe_fixture.root_module.addImport("platform", ctx.platform_mod);
+    provider_probe_fixture.root_module.linkSystemLibrary("wayland-server", .{});
+    const provider_probe_bus = b.addSystemCommand(&.{"python3"});
+    provider_probe_bus.addFileArg(b.path("tests/secret_provider_probe.py"));
+    provider_probe_bus.addArtifactArg(provider_probe_fixture);
+    provider_probe_step.dependOn(&provider_probe_bus.step);
+
     const secret_service_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/secret_service_tests.zig"),
         .target = target,
