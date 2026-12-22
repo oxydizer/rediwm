@@ -66,6 +66,8 @@ const collection_xml =
     \\<property name="Label" type="s" access="read"/>
     \\<property name="Locked" type="b" access="read"/>
     \\<property name="Items" type="ao" access="read"/>
+    \\<property name="Created" type="t" access="read"/>
+    \\<property name="Modified" type="t" access="read"/>
     \\<signal name="ItemCreated"><arg type="o"/></signal>
     \\<signal name="ItemChanged"><arg type="o"/></signal>
     \\<signal name="ItemDeleted"><arg type="o"/></signal>
@@ -206,6 +208,10 @@ pub fn StateType(comptime wire: type) type {
             } else if (eq(name, "Label")) {
                 try out.variant("s");
                 try out.string("RediWM");
+            } else if (eq(name, "Created") or eq(name, "Modified")) {
+                const dates = try self.store.collectionDates();
+                try out.variant("t");
+                try out.uint64(if (eq(name, "Created")) dates.created else dates.modified);
             } else if (eq(name, "Items")) {
                 var ids: [records.max_records]u64 = undefined;
                 const found = try self.store.find(&.{}, &ids);
@@ -220,7 +226,7 @@ pub fn StateType(comptime wire: type) type {
             const names: []const []const u8 = if (eq(path, service_path) and eq(iface, service_interface))
                 &.{"Collections"}
             else if (collection(path) and eq(iface, collection_interface))
-                if (self.isLocked()) &.{ "Label", "Locked" } else &.{ "Label", "Locked", "Items" }
+                if (self.isLocked()) &.{ "Label", "Locked" } else &.{ "Label", "Locked", "Items", "Created", "Modified" }
             else
                 return error.UnknownProperty;
             const array = try out.beginArray(8);
