@@ -184,6 +184,70 @@ pub const Opened = struct {
     }
 };
 
+/// Manual lock/unlock boundary for a single serialized worker. Owns its Store
+/// and never retains the passphrase. No system bus, prompt, or login wiring.
+pub const LockedVault = struct {
+    store: Store,
+    opened: ?Opened = null,
+
+    pub fn init(dir: Io.Dir, io: Io, allocator: std.mem.Allocator) !LockedVault {
+        return .{ .store = try Store.init(dir, io, allocator) };
+    }
+
+    pub fn deinit(self: *LockedVault) void {
+        self.lock();
+        self.store.deinit();
+        self.* = undefined;
+    }
+
+    pub fn isLocked(self: *const LockedVault) bool {
+        return self.opened == null;
+    }
+
+    /// First-use setup is explicit. Unlock never creates a missing vault.
+    pub fn initialize(self: *LockedVault, password: []const u8) !void {
+        if (!self.isLocked()) return error.AlreadyUnlocked;
+        const empty = try secured.alloc(u8, 0);
+        errdefer secured.free(empty);
+        const session = try self.store.create(password, empty);
+        self.opened = .{ .session = session, .plaintext = empty };
+    }
+
+    pub fn unlock(self: *LockedVault, password: []const u8) !void {
+        if (!self.isLocked()) return error.AlreadyUnlocked;
+        const opened = try self.store.open(password);
+        self.opened = opened;
+    }
+
+    pub fn lock(self: *LockedVault) void {
+        if (self.opened) |value| {
+            self.opened = null;
+            var opened = value;
+            opened.deinit();
+        }
+    }
+
+    /// Borrow only on the owning worker. Invalid after save, lock or deinit.
+    pub fn snapshot(self: *const LockedVault) ![]const u8 {
+        return if (self.opened) |opened| opened.plaintext else error.VaultLocked;
+    }
+
+    pub fn save(self: *LockedVault, plaintext: []const u8) !void {
+        const opened = if (self.opened) |*value| value else return error.VaultLocked;
+        if (plaintext.len > crypto.max_payload_bytes) return error.PayloadTooLarge;
+        const replacement = try secured.dupe(u8, plaintext);
+        errdefer secured.free(replacement);
+        opened.session.save(self.store, replacement) catch |err| {
+            // A competing lock is retryable. Every other storage failure
+            // requires a fresh authenticated open before more reads or writes.
+            if (err != error.VaultBusy) self.lock();
+            return err;
+        };
+        secured.free(opened.plaintext);
+        opened.plaintext = replacement;
+    }
+};
+
 fn testStore(parent: Io.Dir) !Store {
     const io = std.testing.io;
     try parent.createDir(io, "vault", .fromMode(0o700));
@@ -273,4 +337,59 @@ test "damaged primary never falls back or replaces the previous snapshot" {
     const damaged = try store.read(current_name);
     defer store.allocator.free(damaged);
     try std.testing.expectEqualStrings("truncated", damaged);
+}
+
+test "manual vault lifecycle never creates on unlock and scrubs access on lock" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const store = try testStore(tmp.dir);
+    defer store.deinit();
+    var vault = try LockedVault.init(store.dir, store.io, store.allocator);
+    defer vault.deinit();
+    const password = "synthetic manual-unlock password";
+
+    try std.testing.expect(vault.isLocked());
+    try std.testing.expectError(error.VaultLocked, vault.snapshot());
+    try std.testing.expectError(error.VaultLocked, vault.save("blocked"));
+    try std.testing.expectError(error.FileNotFound, vault.unlock(password));
+    try std.testing.expect(!try store.exists(current_name));
+    try vault.initialize(password);
+    try std.testing.expectEqualStrings("", try vault.snapshot());
+    try std.testing.expectError(error.AlreadyUnlocked, vault.unlock(password));
+    try vault.save("synthetic saved snapshot");
+    vault.lock();
+    vault.lock();
+    try std.testing.expectError(error.VaultLocked, vault.snapshot());
+    try std.testing.expectError(error.AuthenticationFailed, vault.unlock("wrong"));
+    try std.testing.expect(vault.isLocked());
+    try std.testing.expectError(error.VaultAlreadyExists, vault.initialize(password));
+    try std.testing.expect(vault.isLocked());
+    try vault.unlock(password);
+    try std.testing.expectEqualStrings("synthetic saved snapshot", try vault.snapshot());
+}
+
+test "busy saves preserve the snapshot, but stale saves lock the vault" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const store = try testStore(tmp.dir);
+    defer store.deinit();
+    var vault = try LockedVault.init(store.dir, store.io, store.allocator);
+    defer vault.deinit();
+    const password = "synthetic contested-writer password";
+    try vault.initialize(password);
+    try vault.save("old");
+    {
+        const held = try store.acquire();
+        defer held.close(store.io);
+        try std.testing.expectError(error.VaultBusy, vault.save("blocked"));
+        try std.testing.expectEqualStrings("old", try vault.snapshot());
+    }
+    var other = try store.open(password);
+    defer other.deinit();
+    try other.session.save(store, "new");
+    try std.testing.expectError(error.VaultChanged, vault.save("stale"));
+    try std.testing.expect(vault.isLocked());
+    try std.testing.expectError(error.VaultLocked, vault.snapshot());
+    try vault.unlock(password);
+    try std.testing.expectEqualStrings("new", try vault.snapshot());
 }
