@@ -1,7 +1,9 @@
 """Private-bus qualification for a noninstalled, synthetic-only vault daemon."""
 import ctypes as C
+import ctypes.util
+import hashlib
+import hmac
 import os
-import re
 from pathlib import Path
 import subprocess
 import sys
@@ -23,6 +25,35 @@ class GError(C.Structure):
     _fields_ = [("domain", C.c_uint), ("code", C.c_int), ("message", C.c_char_p)]
 
 
+def synthetic_encrypt(key, value):
+    # Only a disposable peer on the fixture bus uses this test helper.
+    # Use an independent library call, never place a key on a command line.
+    crypto = C.CDLL(ctypes.util.find_library("crypto"))
+    P = C.c_void_p
+    def bind(name, result, *args):
+        fn = getattr(crypto, name)
+        fn.restype, fn.argtypes = result, args
+        return fn
+    create = bind("EVP_CIPHER_CTX_new", P)
+    destroy = bind("EVP_CIPHER_CTX_free", None, P)
+    aes = bind("EVP_aes_128_cbc", P)
+    start = bind("EVP_EncryptInit_ex", C.c_int, P, P, P, C.c_char_p, C.c_char_p)
+    update = bind("EVP_EncryptUpdate", C.c_int, P, P, C.POINTER(C.c_int), C.c_char_p, C.c_int)
+    finish = bind("EVP_EncryptFinal_ex", C.c_int, P, P, C.POINTER(C.c_int))
+    iv = os.urandom(16)
+    result = C.create_string_buffer(len(value) + 16)
+    first, last = C.c_int(), C.c_int()
+    ctx = create()
+    assert ctx
+    try:
+        assert start(ctx, aes(), None, key, iv) == 1
+        assert update(ctx, result, C.byref(first), value, len(value)) == 1
+        assert finish(ctx, C.byref(result, first.value), C.byref(last)) == 1
+        return iv, result.raw[:first.value + last.value]
+    finally:
+        destroy(ctx)
+
+
 def persistent_sessions(address, lock):
     gio = C.CDLL("libgio-2.0.so.0")
     P = C.c_void_p
@@ -42,6 +73,10 @@ def persistent_sessions(address, lock):
     error_free = bind("g_error_free", None, C.POINTER(GError))
     close = bind("g_dbus_connection_close_sync", C.c_int, P, P, E)
     object_unref = bind("g_object_unref", None, P)
+    child = bind("g_variant_get_child_value", P, P, C.c_size_t)
+    unwrap = bind("g_variant_get_variant", P, P)
+    fixed = bind("g_variant_get_fixed_array", P, P, C.POINTER(C.c_size_t), C.c_size_t)
+    string = bind("g_variant_get_string", S, P, C.POINTER(C.c_size_t))
     def error_text(err):
         if not err:
             return "no GError"
@@ -54,7 +89,7 @@ def persistent_sessions(address, lock):
         conn = connect(address.encode(), 1 | 8, None, None, C.byref(err))
         assert conn, error_text(err)
         return conn
-    def call(conn, path, iface, member, args="()", expected_error=None):
+    def call(conn, path, iface, member, args="()", expected_error=None, decode=None):
         err = C.POINTER(GError)()
         parameters = parse(None, args.encode(), None, None, C.byref(err))
         assert parameters, error_text(err)
@@ -70,6 +105,8 @@ def persistent_sessions(address, lock):
             return None
         try:
             assert expected_error is None, "request unexpectedly succeeded"
+            if decode:
+                return decode(result)
             printed = render(result, 1)
             try:
                 return C.string_at(printed).decode()
@@ -77,27 +114,58 @@ def persistent_sessions(address, lock):
                 free(printed)
         finally:
             unref(result)
+    def session_result(result):
+        variant = child(result, 0)
+        path = child(result, 1)
+        public = unwrap(variant)
+        try:
+            count = C.c_size_t()
+            data = fixed(public, C.byref(count), 1)
+            assert data and count.value == 128
+            public_bytes = C.string_at(data, count.value)
+            # Deliberately non-secret test exponent 1: the server public
+            # value equals the fixed-width shared value for this test peer.
+            prk = hmac.new(bytes(32), public_bytes, hashlib.sha256).digest()
+            key = hmac.new(prk, bytes([1]), hashlib.sha256).digest()[:16]
+            return string(path, None).decode(), key
+        finally:
+            unref(public)
+            unref(path)
+            unref(variant)
     def open_session(conn):
-        result = call(conn, ROOT, IFACE, "OpenSession",
-                      "('dh-ietf1024-sha256-aes128-cbc-pkcs7', <@ay [0x02]>)")
-        matches = re.findall(re.escape(ROOT) + r"/session/[0-9]+", result)
-        assert len(matches) == 1, result
-        return matches[0]
+        return call(conn, ROOT, IFACE, "OpenSession",
+                    "('dh-ietf1024-sha256-aes128-cbc-pkcs7', <@ay [0x02]>)",
+                    decode=session_result)
+    def byte_array(value):
+        return "[" + ", ".join(f"0x{byte:02x}" for byte in value) + "]"
+    def write_args(path, key, value):
+        iv, ciphertext = synthetic_encrypt(key, value)
+        properties = ("{'org.freedesktop.Secret.Item.Label': <'Synthetic native write'>,"
+                      " 'org.freedesktop.Secret.Item.Attributes': <{'fixture': 'native-write'}>}")
+        return (f"({properties}, (objectpath '{path}', @ay {byte_array(iv)},"
+                f" @ay {byte_array(ciphertext)}, 'application/octet-stream'), true)")
     session_iface = "org.freedesktop.Secret.Session"
     a = peer()
     b = None
     try:
         b = peer()
-        first = open_session(a)
+        first, key = open_session(a)
         args = f"([objectpath '{COLLECTION}/1'], objectpath '{first}')"
         call(b, ROOT, IFACE, "GetSecrets", args, expected_error="NoSession")
         encrypted = call(a, ROOT, IFACE, "GetSecrets", args)
         assert COLLECTION + "/1" in encrypted
         assert "synthetic private-bus test value" not in encrypted
+        first_write = write_args(first, key, b"synthetic native write 1")
+        call(b, ALIAS, COLLECTION_IFACE, "CreateItem", first_write, expected_error="NoSession")
+        created = call(a, ALIAS, COLLECTION_IFACE, "CreateItem", first_write)
+        assert COLLECTION + "/2" in created, created
+        replaced = call(a, ALIAS, COLLECTION_IFACE, "CreateItem",
+                        write_args(first, key, b"synthetic native write 2"))
+        assert COLLECTION + "/2" in replaced, replaced
         call(b, first, session_iface, "Close", expected_error="NoSession")
         call(a, first, session_iface, "Close")
         call(a, first, session_iface, "Close", expected_error="UnknownMethod")
-        second = open_session(a)
+        second, _ = open_session(a)
         assert second != first
         lock()
         call(a, second, session_iface, "Close", expected_error="UnknownMethod")
@@ -193,6 +261,8 @@ def run(binary):
                                 good(search(), COLLECTION + "/1")
                                 good(call(ALIAS, PROPS, "Get", COLLECTION_IFACE, "Items"), COLLECTION + "/1")
                                 assert b"synthetic private-bus test value" not in (vault / "vault.bin").read_bytes()
+                                if mode == "--reopen":
+                                    good(call(ROOT, IFACE, "SearchItems", "{'fixture': 'native-write'}"), COLLECTION + "/2")
                                 persistent_sessions(address, lambda: good(
                                     call(ROOT, IFACE, "Lock", f"[objectpath '{ALIAS}']"), COLLECTION))
                                 locked(True)
@@ -204,7 +274,7 @@ def run(binary):
                             stop(daemon)
             finally:
                 stop(bus)
-    print("PASS: durable vault metadata, locked startup, authenticated reopen, collection lock, connection-owned Close, and encrypted synthetic read replies")
+    print("PASS: durable vault metadata, locked startup, authenticated reopen, collection lock, connection-owned Close, and encrypted synthetic read/write replies")
 
 
 if __name__ == "__main__":
