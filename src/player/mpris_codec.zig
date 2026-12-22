@@ -73,6 +73,11 @@ fn properties(iface: []const u8) ![]const Property {
     return error.UnknownInterface;
 }
 
+pub fn propertySignature(iface: []const u8, name: []const u8) ![]const u8 {
+    for (try properties(iface)) |property| if (eq(property.name, name)) return property.signature;
+    return error.UnknownProperty;
+}
+
 fn field(w: *wire.Writer, name: []const u8, signature: []const u8) !void {
     try w.alignTo(8);
     try w.string(name);
