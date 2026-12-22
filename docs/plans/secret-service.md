@@ -412,3 +412,24 @@ keyring or real credentials are needed. `zig build build-secret-prompt-ui-fixtur
 compiles the UI without opening a window. There is no production
 installation or provider activation. A two-way status channel and
 standard D-Bus Prompt lifecycle will be separate increments.
+
+### Two-way local prompt status
+
+The worker returns exactly one fixed-size, generation-bound status record
+through a second inherited anonymous pipe. The status enum contains only
+success, cancellation, authentication failure, invalid input, expiration
+or an unspecified failure. No exception text, password, label or paths
+are sent to the window. The nonblocking window reader accepts a complete
+record only after EOF; malformed, stale, partial and oversized status
+records are not confirmation. The UI clears inputs on submission, waits
+without accepting further credentials, and displays success only for a
+verified worker response. A missing result is reported as unverified,
+not success or a presumed rollback. Close, timeout and suspension retire
+both descriptor ends available to the UI. This is still the disposable
+fixture; there is no production provider or real keyring access.
+
+Automated private process tests now verify the exact returned status
+record for cancel, malformed input, timeout, setup, refused replacement,
+wrong test passphrase and authenticated reopen. The manual graphical
+harness waits for the confirmed result before the person closes each
+dialog.
