@@ -77,6 +77,12 @@ test "vault-backed metadata reopens and disappears behind a collection lock" {
     try std.testing.expectError(error.NotSupported, call(&state, service_path, service_interface, "OpenSession", "sv", &negotiation, &output));
     try std.testing.expectEqual(@as(usize, 0), output.bytes.items.len);
     try state.unlock(sample_password);
+    const synthetic_session_key: [16]u8 = @splat(0x21);
+    const retired_session = try state.sessions.insert(":1.38", &synthetic_session_key);
+    const live_session = try state.sessions.insert(":1.25", &synthetic_session_key);
+    state.retire(":1.38");
+    try std.testing.expectError(error.NoSession, state.sessions.lookup(":1.38", retired_session));
+    _ = try state.sessions.lookup(":1.25", live_session);
     try std.testing.expectEqualStrings("aoao", try call(&state, service_path, service_interface, "SearchItems", "a{ss}", &input, &output));
     reply = .{ .bytes = output.bytes.items };
     var found = try reply.array(4);
@@ -128,4 +134,5 @@ test "vault-backed metadata reopens and disappears behind a collection lock" {
     try std.testing.expectEqualStrings("/", try reply.objectPath());
     try reply.done();
     try std.testing.expectError(error.VaultLocked, state.store.get(1));
+    try std.testing.expectError(error.NoSession, state.sessions.lookup(":1.25", live_session));
 }
