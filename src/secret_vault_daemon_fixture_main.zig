@@ -70,6 +70,7 @@ const App = struct {
                 try conn.register(.{ .path = path, .interface = model.item_interface, .member = member, .owner = route, .callback = ItemRoute.dispatch });
             inline for (.{ "Get", "GetAll", "Set" }) |member|
                 try conn.register(.{ .path = path, .interface = model.properties_interface, .member = member, .owner = route, .callback = ItemRoute.dispatch });
+            try conn.register(.{ .path = path, .interface = model.introspect_interface, .member = "Introspect", .owner = route, .callback = ItemRoute.dispatch });
             route.id = id;
         }
     }
@@ -98,6 +99,8 @@ const App = struct {
             const path = try model.StateType(wire).sessionPath(&route.path, id);
             route.app = self;
             try conn.register(.{ .path = path, .interface = model.session_interface, .member = "Close", .owner = route, .callback = Route.close });
+            errdefer conn.unregisterMethodsByOwner(route);
+            try conn.register(.{ .path = path, .interface = model.introspect_interface, .member = "Introspect", .owner = route, .callback = Route.close });
             route.id = id;
         }
     }
@@ -216,9 +219,9 @@ const App = struct {
                 try invalidate(conn, model.collection_path, model.collection_interface, &.{"Items"});
                 try invalidate(conn, model.default_path, model.collection_interface, &.{"Items"});
             },
-            .label => try invalidate(conn, path, model.item_interface, &.{"Label"}),
-            .attributes => try invalidate(conn, path, model.item_interface, &.{"Attributes"}),
-            .changed => try invalidate(conn, path, model.item_interface, &.{ "Label", "Attributes" }),
+            .label => try invalidate(conn, path, model.item_interface, &.{ "Label", "Modified" }),
+            .attributes => try invalidate(conn, path, model.item_interface, &.{ "Attributes", "Modified" }),
+            .changed => try invalidate(conn, path, model.item_interface, &.{ "Label", "Attributes", "Modified" }),
             .locked => unreachable,
         }
     }
@@ -329,8 +332,11 @@ pub fn main(init: std.process.Init) !void {
     conn.wipe_buffers = true;
     inline for (.{ "ReadAlias", "SearchItems", "Lock", "OpenSession", "GetSecrets", "Unlock", "CreateCollection", "SetAlias" }) |member|
         try conn.register(.{ .path = model.service_path, .interface = model.service_interface, .member = member, .owner = app, .callback = App.method });
-    inline for (.{ model.service_path, model.collection_path, model.default_path }) |path|
-        try conn.register(.{ .path = path, .interface = model.properties_interface, .member = "Get", .owner = app, .callback = App.method });
+    inline for (.{ model.service_path, model.collection_path, model.default_path }) |path| {
+        inline for (.{ "Get", "GetAll" }) |member|
+            try conn.register(.{ .path = path, .interface = model.properties_interface, .member = member, .owner = app, .callback = App.method });
+        try conn.register(.{ .path = path, .interface = model.introspect_interface, .member = "Introspect", .owner = app, .callback = App.method });
+    }
     inline for (.{ model.collection_path, model.default_path }) |path| {
         inline for (.{ "SearchItems", "CreateItem", "Delete" }) |member|
             try conn.register(.{ .path = path, .interface = model.collection_interface, .member = member, .owner = app, .callback = App.method });
