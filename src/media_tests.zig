@@ -3,6 +3,7 @@ test {
     _ = @import("player/queue_model.zig");
     _ = @import("player/playback_policy.zig");
     _ = @import("player/settings_model.zig");
+    _ = @import("player/mpris_codec.zig");
     _ = @import("media/snapshot.zig");
     _ = @import("media/presentation.zig");
     _ = @import("media/selection.zig");
