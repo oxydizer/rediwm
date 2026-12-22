@@ -8,9 +8,13 @@ const keys_page = @import("keys.zig");
 const forms = @import("keys_forms.zig");
 const details = @import("keys_details.zig");
 pub fn tree(self: *keys_page.Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !Widget {
-    keys_page.start(self, cc) catch return keys_page.text(i18n.tr("Could not load SSH keys."), true);
-    const client = self.client.?;
     var widgets: std.ArrayList(Widget) = .empty;
+    if (!cc.server.greeter_mode) try widgets.append(a, try @import("keys_secrets.zig").card(self, cc, a));
+    keys_page.start(self, cc) catch {
+        try widgets.append(a, keys_page.text(i18n.tr("Could not load SSH keys."), true));
+        return keys_page.group(a, widgets.items);
+    };
+    const client = self.client.?;
     try widgets.append(a, panel.sectionTitle(i18n.tr("SSH keys")));
     try widgets.append(a, keys_page.text(i18n.tr("Manage the current user's keys in ~/.ssh."), true));
     const keygen = if (client.current) |current| current.value.inventory.keygen else false;
