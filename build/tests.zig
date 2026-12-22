@@ -390,6 +390,11 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     prompt_ui.addArtifactArg(prompt_fixture);
     prompt_ui.addArtifactArg(prompt_ui_fixture);
     b.step("test-secret-prompt-ui", "Manually qualify the disposable graphical prompt").dependOn(&prompt_ui.step);
+    const daemon_prompt_ui = b.addSystemCommand(&.{"python3"});
+    daemon_prompt_ui.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    daemon_prompt_ui.addArtifactArg(daemon_fixture);
+    daemon_prompt_ui.addArtifactArg(prompt_ui_fixture);
+    b.step("test-secret-vault-daemon-ui", "Manually qualify graphical unlock on the private fixture bus").dependOn(&daemon_prompt_ui.step);
 
     const secret_provider_probe_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/secret_provider_probe_tests.zig"),
