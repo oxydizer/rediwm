@@ -324,3 +324,17 @@ collection GetAll return accessible properties, omitting Items while the
 vault is locked rather than pretending that the collection is empty.
 Native tests exercise the metadata and introspection on the private bus;
 this is not a production provider.
+
+
+### Collection dates
+
+Payload v3 adds the encrypted and authenticated collection Created and
+Modified timestamps. The v1 and v2 formats remain readable. Initial
+collection creation publishes the typed empty snapshot in the same
+transaction as vault creation; item creation, replacement, metadata
+edits and deletion update collection Modified with the existing
+durability rules. Clock regression cannot reduce Modified. Lock and
+unlock do not change timestamps. The locked collection does not expose
+dates or item IDs, and GetAll omits those inaccessible properties.
+Notifications invalidate Modified without exposing dates. Legacy
+collection dates are unknown rather than inferred from file metadata.
