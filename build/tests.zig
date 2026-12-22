@@ -313,6 +313,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     secret_vault_tests.root_module.linkSystemLibrary("sodium", .{});
     secret_vault_tests.root_module.linkSystemLibrary("crypto", .{});
     secret_vault_tests.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    secret_vault_tests.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const secret_vault_step = b.step("test-secret-vault", "Test encrypted vault snapshots and atomic storage");
     secret_vault_step.dependOn(&b.addRunArtifact(secret_vault_tests).step);
     // Keep the original filesystem helper tests when the vault imports the
@@ -343,6 +344,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     daemon_fixture.root_module.linkSystemLibrary("sodium", .{});
     daemon_fixture.root_module.linkSystemLibrary("crypto", .{});
     daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const daemon_bus = b.addSystemCommand(&.{"python3"});
     daemon_bus.addFileArg(b.path("tests/secret_vault_daemon.py"));
     daemon_bus.addArtifactArg(daemon_fixture);
