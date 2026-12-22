@@ -1,32 +1,66 @@
-// A single nonblocking helper at a time. Repeats accumulate while it runs;
-// output is bounded, and only a successful machine-readable result is shown.
+//! One operation per backlight. Key repeats accumulate during discovery,
+//! logind writes, readback or the optional brightnessctl fallback.
 const std = @import("std");
 const wl = @import("wayland").server.wl;
+const dbus = @import("dbus");
+const login = @import("session/login_manager.zig");
+const platform = @import("platform");
+const backlight = platform.backlight;
+const Device = backlight.Device;
 const Child = @import("session/child.zig");
 const Server = @import("Server.zig");
 const c = @import("c");
 const Brightness = @This();
-pub const Kind = enum { screen, keyboard };
+pub const Kind = backlight.Kind;
+const timeout_ms = 2000;
+const step_percent = 5;
+
+const Request = union(enum) {
+    query,
+    percent: u32,
+    steps: i32,
+
+    fn target(self: Request, kind: Kind, device: Device) u32 {
+        const value: i64 = switch (self) {
+            .query => unreachable,
+            .percent => |percent| @divTrunc(@as(i64, device.maximum) * percent + 50, 100),
+            .steps => |steps| blk: {
+                // Even a panel with fewer than 20 levels must move one tick.
+                const delta: i64 = @max(1, @divTrunc(@as(i64, device.maximum) * step_percent + 50, 100));
+                break :blk @as(i64, device.current) + delta * steps;
+            },
+        };
+        return @intCast(std.math.clamp(value, if (kind == .screen) @as(i64, 1) else 0, device.maximum));
+    }
+};
+
 kind: Kind = .screen,
 server: ?*Server = null,
-child: ?std.process.Child = null,
+pending: ?Request = null,
+active: ?Request = null,
 timer: ?*wl.EventSource = null,
-source: ?*wl.EventSource = null,
-watch: ?*Child = null,
-pending: i32 = 0,
-bytes: [1024]u8 = undefined,
-len: usize = 0,
 failed: bool = false,
 level: ?f32 = null,
-pending_level: ?f32 = null,
-query_pending: bool = false,
-querying: bool = false,
-show_osd: bool = false,
+
+// Only the read worker touches snapshot until join. The wake fd is reused
+// for the next operation, with no periodic refresh.
+reader: ?std.Thread = null,
+wake_fd: ?c_int = null,
+wake_source: ?*wl.EventSource = null,
+snapshot: ?Device = null,
+device: ?Device = null,
+waiting_session: bool = false,
+generation: u64 = 0,
+
+child: ?std.process.Child = null,
+source: ?*wl.EventSource = null,
+watch: ?*Child = null,
+bytes: [1024]u8 = undefined,
+len: usize = 0,
 
 pub fn query(self: *Brightness, server: *Server) void {
-    self.server = server;
-    self.query_pending = true;
-    if (self.child == null) self.start(server) catch self.unavailable(server);
+    if (self.pending == null) self.pending = .query;
+    self.start(server);
 }
 
 pub fn set(self: *Brightness, server: *Server, level: f32) void {
@@ -35,52 +69,170 @@ pub fn set(self: *Brightness, server: *Server, level: f32) void {
 }
 
 pub fn setAuto(self: *Brightness, server: *Server, level: f32) void {
-    self.server = server;
-    self.pending_level = std.math.clamp(level, if (self.kind == .screen) @as(f32, 0.01) else 0, 1);
-    self.pending = 0;
-    if (self.child == null) self.start(server) catch self.unavailable(server);
-}
-
-fn unavailable(self: *Brightness, server: *Server) void {
-    self.pending = 0;
-    self.pending_level = null;
-    self.query_pending = false;
-    self.level = null;
-    self.failed = true;
-    if (!self.querying) server.power_policy.failed(@import("i18n").tr("Brightness could not be changed. Check backlight support and permissions."));
-    if (server.input.open_control_center) |cc| cc.refresh();
-    if (server.locker) |lock| lock.controlsChanged();
+    const percent: u32 = @intFromFloat(@round(std.math.clamp(level, 0, 1) * 100));
+    self.pending = .{ .percent = if (self.kind == .screen) @max(1, percent) else percent };
+    self.start(server);
 }
 
 pub fn adjust(self: *Brightness, server: *Server, steps: i32) void {
-    self.server = server;
     if (self.kind == .screen) server.power_policy.manualBrightness();
-    if (self.pending_level) |level| {
-        self.pending_level = std.math.clamp(level + @as(f32, @floatFromInt(steps)) * 0.05, 0.01, 1);
-    } else self.pending = std.math.clamp(self.pending + steps, -20, 20);
-    if (self.child == null) self.start(server) catch |err| {
-        self.pending = 0;
+    const pending = self.pending orelse .query;
+    if (pending == .percent) {
+        const percent = @as(i64, pending.percent) + steps * step_percent;
+        self.pending = .{ .percent = @intCast(std.math.clamp(percent, 1, 100)) };
+    } else {
+        const previous = if (pending == .steps) pending.steps else 0;
+        const total = std.math.clamp(previous + steps, -20, 20);
+        self.pending = if (total == 0) null else .{ .steps = total };
+    }
+    self.start(server);
+}
+
+fn start(self: *Brightness, server: *Server) void {
+    if (self.active != null or self.pending == null or server.greeter_mode) return;
+    self.server = server;
+    self.active = self.pending;
+    self.pending = null;
+    self.device = null;
+    self.failed = false;
+    if (server.power) |power| {
+        if (power.loginSessionId() != null) {
+            self.readAsync(server) catch self.fallback();
+            return;
+        }
+    }
+    self.fallback();
+}
+
+fn readAsync(self: *Brightness, server: *Server) !void {
+    if (self.wake_fd == null) {
+        const fd = platform.wake.create() orelse return error.WakeUnavailable;
+        errdefer _ = c.close(fd);
+        self.wake_source = try server.wl_server.getEventLoop().addFd(*Brightness, fd, .{ .readable = true }, readReady, self);
+        self.wake_fd = fd;
+    }
+    self.reader = try std.Thread.spawn(.{}, readWorker, .{ self, server.io });
+}
+
+fn readWorker(self: *Brightness, io: std.Io) void {
+    self.snapshot = backlight.read(io, self.kind, if (self.device) |*device| device else null);
+    platform.wake.signal(self.wake_fd.?);
+}
+
+fn readReady(fd: c_int, _: wl.EventMask, self: *Brightness) c_int {
+    platform.wake.drain(fd);
+    self.reader.?.join();
+    self.reader = null;
+    self.onRead();
+    return 0;
+}
+
+fn onRead(self: *Brightness) void {
+    const power = self.server.?.power.?;
+    if (self.device != null) {
+        // Readback after a write. Never repeat an adjustment if confirmation
+        // was lost, and never publish a result from a previous login owner.
+        if (power.owner_generation != self.generation) return self.discardStale();
+        return self.finish(if (self.snapshot) |device| device.level() else null);
+    }
+    const device = self.snapshot orelse return self.fallback();
+    if (self.active.? == .query or self.active.?.target(self.kind, device) == device.current)
+        return self.finish(device.level());
+    self.device = device;
+    // The initial power policy can run before the asynchronous GetSession.
+    const conn = power.connection() catch return self.fallback();
+    if (power.session_path != null) return self.writeNative();
+    if (power.signal_sender != null) power.watchSession(conn);
+    self.armTimer() catch return self.fallback();
+    self.waiting_session = true;
+}
+
+pub fn sessionResolved(self: *Brightness) void {
+    if (!self.waiting_session) return;
+    self.waiting_session = false;
+    self.timer.?.timerUpdate(0) catch {};
+    self.writeNative();
+}
+
+fn writeNative(self: *Brightness) void {
+    const power = self.server.?.power.?;
+    const device = &self.device.?;
+    if (power.server.session) |session| if (!session.active) return self.finish(null);
+    const path = power.session_path orelse return self.fallback();
+    const sender = power.signal_sender orelse return self.fallback();
+    self.generation = power.owner_generation;
+    _ = login.call(power.conn.?, .{ .brightness = .{
+        .path = path,
+        .subsystem = self.kind.subsystem(),
+        .device = device.name(),
+        .value = self.active.?.target(self.kind, device.*),
+    } }, sender, self, onWritten, timeout_ms) catch self.fallback();
+}
+
+fn onWritten(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!dbus.wire.Message) void {
+    const self: *Brightness = @ptrCast(@alignCast(owner.?));
+    const server = self.server orelse return; // Teardown closes the shared bus last.
+    const power = server.power.?;
+    if (power.closing) return;
+    if (power.owner_generation != self.generation or conn != power.conn) return self.discardStale();
+    const msg = result catch return self.finish(null);
+    if (msg.kind == .error_reply) {
+        const name = msg.headers.error_name orelse return self.finish(null);
+        std.log.warn("logind SetBrightness: {s}", .{name});
+        switch (login.actionError(name)) {
+            .denied, .authorization_required => return self.finish(null),
+            else => {},
+        }
+        return self.fallback();
+    }
+    if (msg.kind != .method_return or msg.headers.signature.len != 0) return self.finish(null);
+    self.readAsync(server) catch self.finish(null);
+}
+
+fn armTimer(self: *Brightness) !void {
+    if (self.timer == null) self.timer = try self.server.?.wl_server.getEventLoop().addTimer(*Brightness, timeout, self);
+    try self.timer.?.timerUpdate(timeout_ms);
+}
+
+fn fallback(self: *Brightness) void {
+    const server = self.server.?;
+    if (server.session) |session| if (!session.active) return self.finish(null);
+    self.startHelper(server) catch |err| {
         std.log.warn("brightnessctl: {}", .{err});
+        self.finish(null);
     };
 }
 
-fn start(self: *Brightness, server: *Server) !void {
-    if (self.child != null or (self.pending == 0 and self.pending_level == null and !self.query_pending)) return;
-    if (self.timer == null) self.timer = try server.wl_server.getEventLoop().addTimer(*Brightness, timeout, self);
+fn startHelper(self: *Brightness, server: *Server) !void {
+    const request = self.active.?;
     var value_buf: [16]u8 = undefined;
-    self.querying = self.pending == 0 and self.pending_level == null;
-    self.show_osd = !self.querying and self.pending_level == null;
-    const value = if (self.pending_level) |level|
-        try std.fmt.bufPrint(&value_buf, "{d}%", .{@as(u32, @intFromFloat(@round(level * 100)))})
-    else
-        try std.fmt.bufPrint(&value_buf, "{d}%{s}", .{ @abs(self.pending) * 5, if (self.pending > 0) "+" else "-" });
-    self.pending = 0;
-    self.pending_level = null;
-    self.query_pending = false;
-    const args: []const []const u8 = if (self.kind == .keyboard)
-        (if (self.querying) &.{ "brightnessctl", "--class=leds", "--device=*::kbd_backlight", "--machine-readable", "info" } else &.{ "brightnessctl", "--class=leds", "--device=*::kbd_backlight", "--machine-readable", "set", value })
-    else if (self.querying) &.{ "brightnessctl", "--class=backlight", "--machine-readable", "info" } else &.{ "brightnessctl", "--class=backlight", "--machine-readable", "--min-value=1", "set", value };
-    var child = try std.process.spawn(server.io, .{ .argv = args, .stdin = .ignore, .stdout = .pipe, .stderr = .ignore });
+    var device_buf: [272]u8 = undefined;
+    var argv: [7][]const u8 = undefined;
+    var args = std.ArrayList([]const u8).initBuffer(&argv);
+    args.appendAssumeCapacity("brightnessctl");
+    args.appendAssumeCapacity(if (self.kind == .screen) "--class=backlight" else "--class=leds");
+    if (self.device) |*device| {
+        // brightnessctl interprets the device argument as a glob.
+        if (std.mem.indexOfAny(u8, device.name(), "*?[\\") != null) return error.InvalidDevice;
+        args.appendAssumeCapacity(try std.fmt.bufPrint(&device_buf, "--device={s}", .{device.name()}));
+    } else if (self.kind == .keyboard) args.appendAssumeCapacity("--device=*::kbd_backlight");
+    args.appendAssumeCapacity("--machine-readable");
+    if (request == .query) {
+        args.appendAssumeCapacity("info");
+    } else {
+        if (self.kind == .screen) args.appendAssumeCapacity("--min-value=1");
+        args.appendAssumeCapacity("set");
+        // If native discovery succeeded, use the same device and absolute
+        // target. A retry can never apply a relative key step twice.
+        args.appendAssumeCapacity(if (self.device) |device|
+            try std.fmt.bufPrint(&value_buf, "{d}", .{request.target(self.kind, device)})
+        else switch (request) {
+            .percent => |percent| try std.fmt.bufPrint(&value_buf, "{d}%", .{percent}),
+            .steps => |steps| try std.fmt.bufPrint(&value_buf, "{d}%{s}", .{ @abs(steps) * step_percent, if (steps > 0) "+" else "-" }),
+            .query => unreachable,
+        });
+    }
+    var child = try std.process.spawn(server.io, .{ .argv = args.items, .stdin = .ignore, .stdout = .pipe, .stderr = .ignore });
     errdefer child.kill(server.io);
     if (c.fcntl(child.stdout.?.handle, c.F_SETFL, @as(c_int, c.O_NONBLOCK)) < 0) return error.NonblockingFailed;
     self.source = try server.wl_server.getEventLoop().addFd(*Brightness, child.stdout.?.handle, .{ .readable = true }, readable, self);
@@ -88,7 +240,7 @@ fn start(self: *Brightness, server: *Server) !void {
         self.source.?.remove();
         self.source = null;
     }
-    try self.timer.?.timerUpdate(2000);
+    try self.armTimer();
     errdefer self.timer.?.timerUpdate(0) catch {};
     self.watch = try Child.watch(@import("main.zig").gpa, server.wl_server.getEventLoop(), child.id.?, self, exited);
     self.child = child;
@@ -123,6 +275,11 @@ fn readable(_: c_int, mask: wl.EventMask, self: *Brightness) c_int {
 }
 
 fn timeout(self: *Brightness) c_int {
+    if (self.waiting_session) {
+        self.waiting_session = false;
+        self.fallback();
+        return 0;
+    }
     if (self.watch) |watch| {
         self.failed = true;
         watch.signal(.KILL);
@@ -142,28 +299,37 @@ fn exited(owner: ?*anyopaque, _: *Child, status: ?u32) void {
     const child = &self.child.?;
     child.stdout.?.close(server.io);
     self.child = null;
-    if (status != null and status.? == 0 and !self.failed) {
-        if (parseLevelKind(self.bytes[0..self.len], self.kind)) |level| {
-            self.level = level;
-            if (self.show_osd and self.kind == .screen) @import("osd.zig").show(server, .{ .kind = .brightness, .level = level });
-        } else self.failed = true;
-    } else self.failed = true;
+    const level = if (status == 0 and !self.failed) parseLevelKind(self.bytes[0..self.len], self.kind) else null;
+    if (level == null) std.log.warn("brightnessctl failed or returned no backlight state", .{});
+    self.finish(level);
+}
+
+fn discardStale(self: *Brightness) void {
+    self.active = null;
+    self.start(self.server.?);
+}
+
+fn finish(self: *Brightness, level: ?f32) void {
+    const server = self.server.?;
+    const request = self.active.?;
+    self.active = null;
+    self.level = level;
+    self.failed = level == null;
+    if (level) |confirmed| {
+        if (request == .steps and self.kind == .screen) @import("osd.zig").show(server, .{ .kind = .brightness, .level = confirmed });
+    } else if (request != .query) server.power_policy.failed(@import("i18n").tr("Brightness could not be changed. Check backlight support and permissions."));
     if (server.input.open_control_center) |cc| cc.refresh();
-    if (self.failed) {
-        self.unavailable(server);
-        std.log.warn("brightnessctl failed or returned no backlight state", .{});
-    }
     if (server.locker) |lock| lock.controlsChanged();
-    if (self.kind == .screen and self.querying and !self.failed) {
+    if (self.kind == .screen and request == .query and level != null) {
         if (server.idle) |idle| if (idle.dimmed and !idle.isBlanked()) server.power_policy.dim();
     }
-    self.start(server) catch |err| {
-        self.unavailable(server);
-        std.log.warn("brightnessctl: {}", .{err});
-    };
+    self.start(server);
 }
 
 pub fn deinit(self: *Brightness, server: *Server) void {
+    if (self.reader) |thread| thread.join();
+    if (self.wake_source) |source| source.remove();
+    if (self.wake_fd) |fd| _ = c.close(fd);
     if (self.timer) |timer| timer.remove();
     if (self.source) |source| source.remove();
     if (self.watch) |watch| {
@@ -181,7 +347,7 @@ pub fn parseLevel(bytes: []const u8) ?f32 {
 fn parseLevelKind(bytes: []const u8, kind: Kind) ?f32 {
     var fields = std.mem.splitScalar(u8, std.mem.trim(u8, bytes, " \r\n"), ',');
     _ = fields.next() orelse return null;
-    if (!std.mem.eql(u8, fields.next() orelse return null, if (kind == .screen) "backlight" else "leds")) return null;
+    if (!std.mem.eql(u8, fields.next() orelse return null, kind.subsystem())) return null;
     const current = std.fmt.parseInt(u64, fields.next() orelse return null, 10) catch return null;
     _ = fields.next() orelse return null;
     const max = std.fmt.parseInt(u64, fields.next() orelse return null, 10) catch return null;
@@ -192,4 +358,18 @@ fn parseLevelKind(bytes: []const u8, kind: Kind) ?f32 {
 test "brightness result uses actual values and rejects invalid or ambiguous devices" {
     try std.testing.expectApproxEqAbs(@as(f32, 0.7), parseLevel("intel,backlight,700,70%,1000\n").?, 0.0001);
     for ([_][]const u8{ "", "dev,leds,1,1%,100", "dev,backlight,1,0%,0", "dev,backlight,101,100%,100", "a,backlight,1,1%,100\nb,backlight,1,1%,100" }) |bad| try std.testing.expectEqual(null, parseLevel(bad));
+}
+
+test "backlight steps move coarse devices, clamp at the limits and never turn the screen off" {
+    const coarse: Device = .{ .current = 1, .maximum = 3 };
+    const up: Request = .{ .steps = 1 };
+    const down: Request = .{ .steps = -1 };
+    const off: Request = .{ .percent = 0 };
+    try std.testing.expectEqual(2, up.target(.screen, coarse));
+    try std.testing.expectEqual(1, down.target(.screen, coarse));
+    try std.testing.expectEqual(0, off.target(.keyboard, coarse));
+    try std.testing.expectEqual(1, off.target(.screen, coarse));
+    const panel: Device = .{ .current = 19000, .maximum = 19200 };
+    try std.testing.expectEqual(19200, up.target(.screen, panel));
+    try std.testing.expectEqual(18040, down.target(.screen, panel));
 }

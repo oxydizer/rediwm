@@ -18,7 +18,13 @@ Installing never replaces your login manager. SDDM, GDM and friends keep
 working. `rediwm-dm` is only installed with `--dm`, and even then it isn't
 enabled.
 
-Optional: `foot`, `brightnessctl`, `gio`/`xdg-open`, `git` (for Files repo
+In a RediWM login session on Linux, the display brightness keys and the slider
+in Settings → General use logind. The optional `brightnessctl` helper supports
+other setups, including direct starts without a verified login session. On Arch
+and CachyOS, install the fallback with `sudo pacman -S --needed brightnessctl`.
+It also supplies brightness controls for older releases such as v0.4.1.
+
+Optional: `foot`, `gio`/`xdg-open`, `git` (for Files repo
 status), `paplay` (event sounds). For screen sharing you want
 `xdg-desktop-portal`, `xdg-desktop-portal-wlr` and `xdg-desktop-portal-gtk`;
 the installer adds all three.

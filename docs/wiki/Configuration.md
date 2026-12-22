@@ -392,8 +392,17 @@ points of recovery hysteresis. Recovery restores the prior/configured mode only
 while the automatic change still owns it. Critical actions are opt-in, trigger
 once per episode, and respect system authorization and sleep inhibitors.
 
-Keyboard lighting uses `brightnessctl`'s keyboard-backlight device. Charging
-limits appear only when firmware exposes `charge_control_end_threshold`; changing
+In a verified Linux login session, RediWM reads the display and keyboard
+backlights from sysfs and requests changes through logind. It prefers firmware
+display controls, then platform controls, then raw controls. Keyboard lighting
+uses only LEDs whose names end in `::kbd_backlight`. Display brightness stays
+at or above one hardware step. Keyboard lighting can turn off.
+
+Install `brightnessctl` for direct starts or systems without support for
+logind brightness changes. If logind denies permission or a write times out,
+RediWM does not retry that write through the helper.
+
+Charging limits appear only when firmware exposes `charge_control_end_threshold`; changing
 them requires existing write permission. RediWM never elevates for sysfs writes.
 A start threshold at or above the requested end threshold is rejected. The UI
 shows the firmware's readback, including any hardware rounding. Charging limits
