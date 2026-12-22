@@ -8,6 +8,7 @@ const platform = @import("platform");
 const model = @import("secret_service/daemon_state.zig");
 const registry = @import("secret_service/session_registry.zig");
 const records = @import("secret_service/vault_records.zig");
+const local_prompt = @import("secret_service/local_prompt.zig");
 const secure = @import("network/secure_allocator.zig").allocator;
 const wire = dbus.wire;
 const C = dbus.Connection;
@@ -320,8 +321,14 @@ pub fn main(init: std.process.Init) !void {
     defer secure.destroy(app);
     app.* = .{ .state = try model.StateType(wire).init(dir, init.io, init.gpa) };
     defer app.state.deinit();
+    // Exercise the same local prompt boundary with synthetic inputs only.
     if (std.mem.eql(u8, mode, "--seed")) {
-        try app.state.initialize(test_password);
+        var prompt = try local_prompt.Controller.init();
+        defer prompt.deinit();
+        const ticket = try prompt.begin(&app.state.store, .setup, 0);
+        try prompt.append(ticket, .password, 1, test_password);
+        try prompt.append(ticket, .confirmation, 1, test_password);
+        try prompt.submit(&app.state.store, ticket, 2);
         _ = try app.state.store.create(.{
             .label = "Synthetic private-bus fixture",
             .content_type = "text/plain",
@@ -329,7 +336,11 @@ pub fn main(init: std.process.Init) !void {
             .attributes = &.{.{ .name = "fixture", .value = "durable" }},
         });
     } else if (std.mem.eql(u8, mode, "--reopen")) {
-        try app.state.unlock(test_password);
+        var prompt = try local_prompt.Controller.init();
+        defer prompt.deinit();
+        const ticket = try prompt.begin(&app.state.store, .unlock, 0);
+        try prompt.append(ticket, .password, 1, test_password);
+        try prompt.submit(&app.state.store, ticket, 2);
     }
 
     const display = try wl.Server.create();
