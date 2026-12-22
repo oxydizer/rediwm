@@ -351,6 +351,11 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     daemon_bus.addFileArg(b.path("tests/secret_vault_daemon.py"));
     daemon_bus.addArtifactArg(daemon_fixture);
     b.step("test-secret-vault-daemon-bus", "Qualify the synthetic vault-backed daemon on a private bus").dependOn(&daemon_bus.step);
+    const daemon_libsecret = b.addSystemCommand(&.{"python3"});
+    daemon_libsecret.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    daemon_libsecret.addArtifactArg(daemon_fixture);
+    daemon_libsecret.addArg("--libsecret");
+    b.step("test-secret-vault-libsecret", "Qualify real libsecret with encrypted synthetic vault records").dependOn(&daemon_libsecret.step);
 
     const prompt_fixture = b.addExecutable(.{
         .name = "rediwm-secret-prompt-transport-fixture",
