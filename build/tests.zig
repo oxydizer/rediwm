@@ -310,6 +310,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
         .link_libc = true,
     }) });
     secret_vault_tests.root_module.addImport("platform", ctx.platform_mod);
+    secret_vault_tests.root_module.addImport("dbus", dbus_mod);
     secret_vault_tests.root_module.linkSystemLibrary("sodium", .{});
     secret_vault_tests.root_module.linkSystemLibrary("crypto", .{});
     secret_vault_tests.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
@@ -398,6 +399,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     }) });
     secret_provider_probe_tests.root_module.addImport("wayland", wayland);
     secret_provider_probe_tests.root_module.addImport("platform", ctx.platform_mod);
+    secret_provider_probe_tests.root_module.addImport("dbus", dbus_mod);
     secret_provider_probe_tests.root_module.linkSystemLibrary("wayland-server", .{});
     const provider_probe_step = b.step("test-secret-provider-probe", "Test the non-activating Secret Service provider probe");
     provider_probe_step.dependOn(&b.addRunArtifact(secret_provider_probe_tests).step);
@@ -412,6 +414,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     });
     provider_probe_fixture.root_module.addImport("wayland", wayland);
     provider_probe_fixture.root_module.addImport("platform", ctx.platform_mod);
+    provider_probe_fixture.root_module.addImport("dbus", dbus_mod);
     provider_probe_fixture.root_module.linkSystemLibrary("wayland-server", .{});
     const provider_probe_bus = b.addSystemCommand(&.{"python3"});
     provider_probe_bus.addFileArg(b.path("tests/secret_provider_probe.py"));
