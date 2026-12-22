@@ -67,7 +67,15 @@ pub fn Keyboard(comptime Client: type) type {
         }
 
         pub fn appRepeats(self: *Client, key: u32) bool {
-            if (@hasDecl(@TypeOf(self.app.*), "privateKey")) return false;
+            if (@hasDecl(@TypeOf(self.app.*), "privateKey")) {
+                // Optional symbol-only repeat policy. Never construct normal
+                // UTF-8 or compose buffers for a private input application.
+                if (@hasDecl(@TypeOf(self.app.*), "privateKeyRepeats")) {
+                    const state = self.xkb_state orelse return false;
+                    return self.app.privateKeyRepeats(state, key + 8);
+                }
+                return false;
+            }
             if (self.compose.consumed) return false;
             const state = self.xkb_state orelse return false;
             var buf: [64]u8 = undefined;
