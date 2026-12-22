@@ -12,7 +12,7 @@ const secure = @import("network/secure_allocator.zig").allocator;
 const platform = @import("platform");
 const W = ui.layout.Widget;
 const geometry = @import("secret_service/prompt_layout.zig");
-const mask = @import("secret_service/prompt_mask.zig");
+const field_options: ui.widgets.field.Options = .{ .leading_icon = .lock, .trailing = .reveal, .secret_dots = .{ .diameter = 0.32, .pitch = 0.65 } };
 
 const App = struct {
     mode: local.Mode,
@@ -42,6 +42,7 @@ const App = struct {
     px: f32 = -1,
     py: f32 = -1,
     second: bool = false,
+    reveal: geometry.Reveal = .{},
     error_text: []const u8 = "",
     root: W = .{ .kind = .container },
     buttons: [2]W = undefined,
@@ -53,6 +54,7 @@ const App = struct {
     }
 
     pub fn requestClose(self: *App) void {
+        self.reveal.clear();
         if (self.fd >= 0) {
             _ = std.c.close(self.fd);
             self.fd = -1;
@@ -82,6 +84,7 @@ const App = struct {
     }
 
     pub fn keyboardLeave(self: *App) void {
+        self.reveal.clear();
         // Wipe input on focus loss; do not retain hidden credentials.
         self.password.clear();
         self.confirmation.clear();
@@ -104,6 +107,7 @@ const App = struct {
     }
 
     fn finish(self: *App, result: ?transport.Status) void {
+        self.reveal.clear();
         if (self.fd >= 0) {
             _ = std.c.close(self.fd);
             self.fd = -1;
@@ -179,6 +183,7 @@ const App = struct {
     }
 
     pub fn resize(self: *App, w: i32, h: i32) void {
+        self.reveal.clear();
         self.w = @max(geometry.min_width, w);
         self.h = @max(geometry.minHeight(self.mode == .setup), h);
         self.layout();
@@ -191,6 +196,7 @@ const App = struct {
     }
 
     fn submit(self: *App) void {
+        self.reveal.clear();
         if (self.fd < 0 or self.closed or self.waiting or self.result != null) return;
         if (self.password.len == 0 or (self.mode == .setup and
             (self.password.len < local.min_setup_bytes or self.password.len != self.confirmation.len or
@@ -228,6 +234,7 @@ const App = struct {
     }
 
     pub fn cancelDrag(self: *App) void {
+        self.reveal.clear();
         self.px = -1;
         self.py = -1;
         if (self.initialized) {
@@ -238,14 +245,28 @@ const App = struct {
         self.dirty = true;
     }
 
+    fn eyeAt(self: *App, x: f32, y: f32) ?geometry.Reveal.Field {
+        if (self.waiting or self.result != null or self.closed) return null;
+        const g = geometry.layout(self.w, self.h, self.mode == .setup);
+        const palette = theme.shellPalette();
+        const first = ui.widgets.field.arrange(.{ .x = g.first.x, .y = g.first.y, .w = g.first.w, .h = g.first.h }, field_options, palette).trailing.?;
+        if ((geometry.Rect{ .x = first.x, .y = first.y, .w = first.w, .h = first.h }).contains(x, y)) return .first;
+        if (self.mode == .setup) {
+            const second = ui.widgets.field.arrange(.{ .x = g.second.x, .y = g.second.y, .w = g.second.w, .h = g.second.h }, field_options, palette).trailing.?;
+            if ((geometry.Rect{ .x = second.x, .y = second.y, .w = second.w, .h = second.h }).contains(x, y)) return .second;
+        }
+        return null;
+    }
+
     pub fn cursorName(self: *App) [*:0]const u8 {
-        return if (self.dispatcher.hovered != null) "pointer" else "default";
+        return if (self.dispatcher.hovered != null or self.eyeAt(self.px, self.py) != null) "pointer" else "default";
     }
 
     pub fn handleMotion(self: *App, x: f64, y: f64) void {
         self.ensure();
         self.px = @floatCast(x);
         self.py = @floatCast(y);
+        self.reveal.move(self.eyeAt(self.px, self.py));
         self.dispatcher.pointerMotion(&self.root, self.px, self.py);
         self.dirty = true;
     }
@@ -253,7 +274,20 @@ const App = struct {
     pub fn handleButton(self: *App, code: u32, pressed: bool) void {
         self.ensure();
         if (code != 0x110) return;
+        if (!pressed and self.reveal.held != null) {
+            self.reveal.clear();
+            self.dirty = true;
+            return;
+        }
         if (pressed) {
+            self.reveal.clear();
+            if (self.eyeAt(self.px, self.py)) |which| {
+                self.second = which == .second;
+                self.reveal.press(which, self.focused);
+                self.dispatcher.pressed = null;
+                self.dirty = true;
+                return;
+            }
             const g = geometry.layout(self.w, self.h, self.mode == .setup);
             if (!self.waiting and self.result == null) {
                 if (g.first.contains(self.px, self.py)) self.second = false;
@@ -275,6 +309,7 @@ const App = struct {
     // The app-kit host bypasses its ordinary stack UTF-8 buffers and compose
     // pipeline for this optional hook. Direct XKB input only in this fixture.
     pub fn privateKey(self: *App, state: *c.xkb_state, keycode: u32) void {
+        self.reveal.clear();
         const sym = c.xkb_state_key_get_one_sym(state, keycode);
         self.dirty = true;
         if (sym == c.XKB_KEY_Escape) return self.requestClose();
@@ -317,7 +352,7 @@ const App = struct {
         return false;
     }
 
-    fn field(self: *App, renderer: *ui.paint.Renderer, label_box: geometry.Rect, box: geometry.Rect, label: []const u8, count: usize, selected: bool) void {
+    fn field(self: *App, renderer: *ui.paint.Renderer, label_box: geometry.Rect, box: geometry.Rect, label: []const u8, input: *local.Input, which: geometry.Reveal.Field, selected: bool) void {
         const palette = renderer.palette orelse theme.shellPalette();
         renderer.drawText(label_box.x, label_box.y, label_box.w, label_box.h, .{
             .content = label,
@@ -325,23 +360,19 @@ const App = struct {
             .weight = 600,
             .color = palette.fg,
         });
-        // Use the shared RediKit field chrome, but only a fixed mask is
-        // handed to its text renderer. Never pass the input storage.
-        const placed = ui.widgets.field.paintFrame(renderer, .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h }, .{
-            .leading_icon = .lock,
-        }, .{ .focused = selected and self.focused, .invalid = self.error_text.len > 0 });
-        const shown = mask.text(count);
-        const content = if (count == 0) "Enter disposable passphrase" else shown;
-        const style: ui.layout.TextStyle = .{
-            .content = content,
-            .font_size = placed.font_size,
-            .color = if (count == 0) palette.dim else palette.fg,
+        // Borrow locked input. The shared secret field uses circles when
+        // hidden and its uncached sensitive-text renderer when revealed.
+        // The input never enters a generic widget value or text cache.
+        const borrowed: ui.widgets.secret_input.Input = .{
+            .storage = input.bytes[0..],
+            .len = input.len,
+            .cursor = input.len,
         };
-        renderer.drawText(placed.text.x, placed.text.y, placed.text.w, placed.text.h, style);
-        if (selected and self.focused and count != 0) {
-            const advance = @min(placed.text.w - 2, renderer.textWidth(style) + 2);
-            if (advance >= 0) renderer.fillRect(placed.text.x + advance, placed.text.y + 12, 1, 20, .{ .color = palette.accent });
-        }
+        _ = ui.widgets.field.paintSecret(renderer, .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h }, field_options, .{
+            .focused = selected and self.focused,
+            .invalid = self.error_text.len > 0,
+            .revealed = self.focused and self.reveal.visible(which),
+        }, &borrowed, "Enter disposable passphrase");
     }
 
     pub fn render(self: *App, cr: *c.cairo_t) void {
@@ -380,8 +411,8 @@ const App = struct {
                 .color = palette.dim,
             });
             if (!self.waiting and self.result == null) {
-                self.field(renderer, g.first_label, g.first, "Passphrase", self.password.len, !self.second);
-                if (self.mode == .setup) self.field(renderer, g.second_label, g.second, "Confirm passphrase", self.confirmation.len, self.second);
+                self.field(renderer, g.first_label, g.first, "Passphrase", &self.password, .first, !self.second);
+                if (self.mode == .setup) self.field(renderer, g.second_label, g.second, "Confirm passphrase", &self.confirmation, .second, self.second);
                 renderer.drawText(g.feedback.x, g.feedback.y, g.feedback.w, g.feedback.h, .{
                     .content = if (self.error_text.len != 0) self.error_text else if (self.mode == .setup) "At least 12 bytes; both entries must match." else "Enter unlocks the vault. Esc cancels.",
                     .font_size = palette.font_size,
@@ -401,7 +432,7 @@ const App = struct {
                 });
             }
             ui.paint.paint(&self.root, renderer);
-            layer.finish();
+            if (self.reveal.held != null and self.focused) layer.finishSensitive() else layer.finish();
         }
     }
 };
