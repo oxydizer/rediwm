@@ -341,6 +341,8 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     daemon_fixture.root_module.addImport("wayland", wayland);
     daemon_fixture.root_module.linkSystemLibrary("wayland-server", .{});
     daemon_fixture.root_module.linkSystemLibrary("sodium", .{});
+    daemon_fixture.root_module.linkSystemLibrary("crypto", .{});
+    daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const daemon_bus = b.addSystemCommand(&.{"python3"});
     daemon_bus.addFileArg(b.path("tests/secret_vault_daemon.py"));
     daemon_bus.addArtifactArg(daemon_fixture);
