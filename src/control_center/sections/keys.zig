@@ -18,6 +18,7 @@ pub const Section = struct {
     arena: std.heap.ArenaAllocator = .init(gpa),
     root: Widget = undefined,
     client: ?*client.Client = null,
+    provider: @import("../../secret_service/provider_probe.zig").Probe = .{},
     items: []const model.Item = &.{},
     selected: [64]u8 = undefined,
     selected_len: usize = 0,
@@ -54,6 +55,7 @@ pub const Section = struct {
         if (self.focused_len > 0) if (find(&self.root, self.focused[0..self.focused_len])) |widget| ui.input.current.focus(&cc.root, widget);
     }
     pub fn hide(self: *Section) void {
+        self.provider.cancel();
         self.clearSecrets();
         self.saveFields();
         if (self.client) |worker| worker.destroy();
