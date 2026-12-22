@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import os
 import re
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -566,8 +567,105 @@ def run_owned_graphical(binary, ui):
                 print(log.read_text(), end="")
 
 
+def run_libsecret(binary):
+    """Real libsecret, encrypted sessions, and durable synthetic records."""
+    if shutil.which("secret-tool") is None:
+        raise SystemExit("Install libsecret (secret-tool) to qualify the encrypted fixture.")
+    with tempfile.TemporaryDirectory(prefix="rediwm-vault-daemon-") as directory:
+        root = Path(directory)
+        vault = root / "vault"
+        vault.mkdir(mode=0o700)
+        env = dict(os.environ, HOME=directory, XDG_RUNTIME_DIR=directory,
+                   XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
+                   XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
+        env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        address = f"unix:path={root / 'bus'}"
+        conf = root / "bus.conf"
+        conf.write_text(f"""<busconfig>
+<type>session</type><listen>{address}</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
+</busconfig>""")
+        # No activation entries, ordinary session bus, real account or real secrets.
+        client_env = dict(env, DBUS_SESSION_BUS_ADDRESS=address,
+                          SECRET_BACKEND="service", SECRET_SERVICE_BUS_NAME=SERVICE)
+        attrs = ["rediwm-fixture", "encrypted-libsecret"]
+        first = b"synthetic libsecret record one"
+        second = b"synthetic libsecret record two"
+        def client(args, value=None):
+            return subprocess.run(["secret-tool", *args], env=client_env,
+                                  input=value, capture_output=True, timeout=10)
+        def success(result, label):
+            assert result.returncode == 0, f"{label} failed: {result.stderr.decode(errors='replace')}"
+        def lookup(expected):
+            result = client(["lookup", *attrs])
+            success(result, "lookup")
+            assert result.stdout == expected, "libsecret returned the wrong synthetic value"
+        def call(path, interface, member, *args):
+            return subprocess.run(["gdbus", "call", "--address", address, "--dest", SERVICE,
+                                   "--object-path", path, "--method", f"{interface}.{member}",
+                                   "--timeout", "2", *args], capture_output=True, text=True, timeout=4)
+        def stop(child):
+            if child is not None and child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+        def start(mode):
+            child = subprocess.Popen([binary, "--fixture-bus", address, "--fixture-dir", vault, mode], env=env)
+            try:
+                for _ in range(100):
+                    assert child.poll() is None, "private encrypted fixture exited"
+                    result = call(ROOT, IFACE, "ReadAlias", "default")
+                    if result.returncode == 0:
+                        assert COLLECTION in result.stdout
+                        return child
+                    time.sleep(.025)
+                raise AssertionError("private fixture was not ready")
+            except BaseException:
+                stop(child)
+                raise
+        daemon = bus = None
+        try:
+            bus = subprocess.Popen(["dbus-daemon", "--nofork", f"--config-file={conf}"], env=env)
+            for _ in range(100):
+                if (root / "bus").exists():
+                    break
+                assert bus.poll() is None
+                time.sleep(.025)
+            assert (root / "bus").exists()
+            daemon = start("--seed")
+            rejected = call(ROOT, IFACE, "OpenSession", "plain", "<''>")
+            assert rejected.returncode != 0 and "NotSupported" in rejected.stderr
+            absent = client(["lookup", *attrs])
+            assert absent.returncode != 0 and not absent.stdout, "unexpected pre-existing synthetic record"
+            success(client(["store", "--label=Synthetic encrypted fixture", *attrs], first), "store")
+            lookup(first)
+            success(client(["store", "--label=Synthetic encrypted replacement", *attrs], second), "replace")
+            lookup(second)
+            encrypted = (vault / "vault.bin").read_bytes()
+            assert first not in encrypted and second not in encrypted, "fixture plaintext present on disk"
+            stop(daemon)
+            daemon = start("--reopen")
+            lookup(second)
+            success(client(["clear", *attrs]), "clear")
+            missing = client(["lookup", *attrs])
+            assert missing.returncode != 0 and not missing.stdout, "cleared fixture record still returned"
+            stop(daemon)
+            daemon = start("--reopen")
+            missing = client(["lookup", *attrs])
+            assert missing.returncode != 0 and not missing.stdout, "deleted fixture record reappeared after reopen"
+            print("PASS: encrypted real libsecret store, lookup, replacement, restart, clear and durable deletion")
+        finally:
+            stop(daemon)
+            stop(bus)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[3] == "--owned":
+    if len(sys.argv) == 3 and sys.argv[2] == "--libsecret":
+        run_libsecret(sys.argv[1])
+    elif len(sys.argv) == 4 and sys.argv[3] == "--owned":
         run_owned_graphical(sys.argv[1], sys.argv[2])
     elif len(sys.argv) == 3:
         run_graphical(sys.argv[1], sys.argv[2])
