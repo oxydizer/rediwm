@@ -21,6 +21,10 @@ const App = struct {
     failed: bool = false,
     routes: [registry.max_sessions]Route = @splat(.{}),
     item_routes: [records.max_records]ItemRoute = @splat(.{}),
+    prompt_route: PromptRoute = .{},
+    prompt_timer: ?*wl.EventSource = null,
+    conn: ?*C = null,
+    fixture_prompt_accept: bool = false,
 
     const Route = struct {
         app: ?*App = null,
@@ -43,6 +47,92 @@ const App = struct {
             try method(route.app.?, conn, request);
         }
     };
+
+    const PromptRoute = struct {
+        app: ?*App = null,
+        id: u64 = 0,
+        path: [128]u8 = undefined,
+
+        fn dispatch(owner: ?*anyopaque, conn: *C, request: wire.Message) !void {
+            const route: *PromptRoute = @ptrCast(@alignCast(owner.?));
+            try method(route.app.?, conn, request);
+        }
+    };
+
+    fn syncPrompt(self: *App, conn: *C) !void {
+        const id = if (self.state.prompts.pending) |request| request.id else 0;
+        const route = &self.prompt_route;
+        if (route.id == id) return;
+        conn.unregisterMethodsByOwner(route);
+        route.id = 0;
+        try self.prompt_timer.?.timerUpdate(0);
+        if (id == 0) return;
+        const path = try model.StateType(wire).promptPath(&route.path, id);
+        route.app = self;
+        errdefer conn.unregisterMethodsByOwner(route);
+        inline for (.{ "Prompt", "Dismiss" }) |member|
+            try conn.register(.{ .path = path, .interface = model.prompt_interface, .member = member, .owner = route, .callback = PromptRoute.dispatch });
+        try conn.register(.{ .path = path, .interface = model.introspect_interface, .member = "Introspect", .owner = route, .callback = PromptRoute.dispatch });
+        try self.prompt_timer.?.timerUpdate(@intCast(local_prompt.lifetime_ms));
+        route.id = id;
+    }
+
+    fn emitPrompt(self: *App, conn: *C) !void {
+        const completion = self.state.prompt_completion orelse return;
+        self.state.prompt_completion = null;
+        var buf: [128]u8 = undefined;
+        const path = try model.StateType(wire).promptPath(&buf, completion.request.id);
+        var body: wire.Writer = .{ .allocator = secure };
+        defer body.deinit();
+        try model.StateType(wire).encodePromptCompletion(completion, &body);
+        // Completion is addressed only to the original unique bus owner.
+        try conn.send(.signal, 0, conn.allocateSerial(), .{
+            .path = path,
+            .interface = model.prompt_interface,
+            .member = "Completed",
+            .signature = "bv",
+            .destination = completion.request.ownerName(),
+        }, &body);
+    }
+
+    fn promptTimeout(self: *App) c_int {
+        self.state.expirePrompt();
+        const conn = self.conn orelse return 0;
+        self.syncPrompt(conn) catch {
+            self.failed = true;
+            return 0;
+        };
+        self.emitPrompt(conn) catch {
+            self.failed = true;
+        };
+        return 0;
+    }
+
+    // Only the explicit --locked-prompt-accept fixture mode can simulate
+    // accepted local consent. The default fixture dismisses instead. No
+    // passwords or consent are accepted via a public bus argument.
+    fn finishSyntheticPrompt(self: *App, conn: *C, id: u64) !void {
+        var accepted = false;
+        if (self.fixture_prompt_accept) {
+            var prompt = try local_prompt.Controller.init();
+            defer prompt.deinit();
+            const ticket = try prompt.begin(&self.state.store, .unlock, 0);
+            try prompt.append(ticket, .password, 1, test_password);
+            prompt.submit(&self.state.store, ticket, 2) catch {
+                try self.state.completeLocalPrompt(id, false);
+                try self.syncPrompt(conn);
+                return self.emitPrompt(conn);
+            };
+            accepted = true;
+        }
+        try self.state.completeLocalPrompt(id, accepted);
+        try self.syncPrompt(conn);
+        if (accepted) {
+            try self.syncItems(conn);
+            try notifyChange(conn, .unlocked);
+        }
+        try self.emitPrompt(conn);
+    }
 
     // Only unlocked, existing synthetic items have individual method routes.
     // Reconcile on creation, deletion or lock, not on ordinary reads.
@@ -177,6 +267,10 @@ const App = struct {
                 self.failed = true;
                 self.state.lock();
             };
+            self.syncPrompt(conn) catch {
+                self.failed = true;
+                self.state.lock();
+            };
         }
     }
 
@@ -195,14 +289,14 @@ const App = struct {
     }
 
     fn notifyChange(conn: *C, event: model.Change) !void {
-        if (event == .locked) {
+        if (event == .locked or event == .unlocked) {
             try invalidate(conn, model.collection_path, model.collection_interface, &.{ "Locked", "Items", "Created", "Modified" });
             try invalidate(conn, model.default_path, model.collection_interface, &.{ "Locked", "Items", "Created", "Modified" });
             return;
         }
         const id = switch (event) {
             inline .created, .changed, .deleted, .label, .attributes => |value| value,
-            .locked => unreachable,
+            .locked, .unlocked => unreachable,
         };
         var buf: [128]u8 = undefined;
         const path = try model.StateType(wire).itemPath(&buf, id);
@@ -223,7 +317,7 @@ const App = struct {
             .label => try invalidate(conn, path, model.item_interface, &.{ "Label", "Modified" }),
             .attributes => try invalidate(conn, path, model.item_interface, &.{ "Attributes", "Modified" }),
             .changed => try invalidate(conn, path, model.item_interface, &.{ "Label", "Attributes", "Modified" }),
-            .locked => unreachable,
+            .locked, .unlocked => unreachable,
         }
         switch (event) {
             .label, .attributes, .changed => {
@@ -244,12 +338,17 @@ const App = struct {
                 self.failed = true;
                 self.state.lock();
             };
+            self.syncPrompt(conn) catch {
+                self.failed = true;
+            };
             if (self.state.isLocked()) self.syncItems(conn) catch {
                 self.failed = true;
             };
             const name = switch (err) {
                 error.NoSuchItem => "org.freedesktop.Secret.Error.NoSuchObject",
                 error.NoSession => "org.freedesktop.Secret.Error.NoSession",
+                error.NoPrompt => "org.freedesktop.Secret.Error.NoSuchObject",
+                error.PromptBusy => "org.freedesktop.DBus.Error.LimitsExceeded",
                 error.CryptoUnavailable, error.EncryptionFailed, error.VaultChanged, error.VaultBusy, error.DurabilityUncertain => "org.freedesktop.DBus.Error.Failed",
                 error.VaultLocked => "org.freedesktop.Secret.Error.IsLocked",
                 error.NotSupported => "org.freedesktop.DBus.Error.NotSupported",
@@ -266,6 +365,11 @@ const App = struct {
             self.failed = true;
             self.state.lock();
             return conn.replyError(request, "org.freedesktop.DBus.Error.Failed", "Session route could not be registered");
+        };
+        self.syncPrompt(conn) catch {
+            self.failed = true;
+            self.state.lock();
+            return conn.replyError(request, "org.freedesktop.DBus.Error.Failed", "Prompt route could not be reconciled");
         };
         const member = request.headers.member orelse "";
         if (std.mem.eql(u8, member, "CreateItem") or std.mem.eql(u8, member, "Delete") or std.mem.eql(u8, member, "Lock")) {
@@ -287,7 +391,20 @@ const App = struct {
             self.syncRoutes(conn) catch {
                 self.failed = true;
             };
+            self.syncPrompt(conn) catch {
+                self.failed = true;
+            };
             return err;
+        };
+        if (self.state.prompt_to_start) |id| {
+            self.state.prompt_to_start = null;
+            self.finishSyntheticPrompt(conn, id) catch {
+                self.failed = true;
+                self.state.lock();
+            };
+        } else self.emitPrompt(conn) catch {
+            self.failed = true;
+            self.state.lock();
         };
     }
 };
@@ -311,7 +428,7 @@ pub fn main(init: std.process.Init) !void {
     if (!std.mem.eql(u8, address, expected_bus) or !std.mem.eql(u8, std.mem.span(args[4]), expected_dir))
         return error.ExplicitFixtureRequired;
     const mode = std.mem.span(args[5]);
-    if (!std.mem.eql(u8, mode, "--seed") and !std.mem.eql(u8, mode, "--reopen") and !std.mem.eql(u8, mode, "--locked"))
+    if (!std.mem.eql(u8, mode, "--seed") and !std.mem.eql(u8, mode, "--reopen") and !std.mem.eql(u8, mode, "--locked") and !std.mem.eql(u8, mode, "--locked-prompt-accept"))
         return error.ExplicitFixtureRequired;
     try platform.process.denyDumps();
     platform.process.ignoreBrokenPipes();
@@ -319,7 +436,7 @@ pub fn main(init: std.process.Init) !void {
     defer dir.close(init.io);
     const app = try secure.create(App);
     defer secure.destroy(app);
-    app.* = .{ .state = try model.StateType(wire).init(dir, init.io, init.gpa) };
+    app.* = .{ .state = try model.StateType(wire).init(dir, init.io, init.gpa), .fixture_prompt_accept = std.mem.eql(u8, mode, "--locked-prompt-accept") };
     defer app.state.deinit();
     // Exercise the same local prompt boundary with synthetic inputs only.
     if (std.mem.eql(u8, mode, "--seed")) {
@@ -347,6 +464,9 @@ pub fn main(init: std.process.Init) !void {
     defer display.destroy();
     const conn = try C.open(secure, display.getEventLoop(), address);
     defer conn.destroy();
+    app.conn = conn;
+    app.prompt_timer = try display.getEventLoop().addTimer(*App, App.promptTimeout, app);
+    defer app.prompt_timer.?.remove();
     conn.wipe_buffers = true;
     inline for (.{ "ReadAlias", "SearchItems", "Lock", "OpenSession", "GetSecrets", "Unlock", "CreateCollection", "SetAlias" }) |member|
         try conn.register(.{ .path = model.service_path, .interface = model.service_interface, .member = member, .owner = app, .callback = App.method });
