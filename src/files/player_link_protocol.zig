@@ -6,7 +6,8 @@ const model = @import("player_link_state.zig");
 const exec = @import("../start_menu/exec.zig");
 
 pub const State = model.State;
-pub const max_tracks = 4096;
+pub const max_tracks = 16384;
+pub const metadata_batch = 256;
 const max_fields = 128;
 const max_reply_bytes = 8 * 1024 * 1024;
 
@@ -136,26 +137,53 @@ pub fn decodePlaylist(a: std.mem.Allocator, body: wire.Reader) ![]Track {
     return tracks.toOwnedSlice(a);
 }
 
-/// Convert Tracks' boxed object-path array to the request body for
-/// GetTracksMetadata (ao), with a limit before writing each entry.
-pub fn metadataRequest(a: std.mem.Allocator, body: wire.Reader) !wire.Writer {
+/// The queue has at most 16,384 entries. Bound each metadata request
+/// separately; a long URI must not turn the full queue into one huge reply.
+pub const TrackId = struct {
+    bytes: [128]u8 = @splat(0),
+
+    pub fn text(self: *const TrackId) []const u8 {
+        return std.mem.sliceTo(&self.bytes, 0);
+    }
+};
+
+pub fn decodeTrackIds(a: std.mem.Allocator, body: wire.Reader) ![]TrackId {
     try bounded(body);
     var reader = body;
     if (!eq(try reader.variant(), "ao")) return error.InvalidMessage;
     var paths = try reader.array(4);
-    var request: wire.Writer = .{ .allocator = a };
-    errdefer request.deinit();
-    const array = try request.beginArray(4);
+    var ids: std.ArrayList(TrackId) = .empty;
+    errdefer ids.deinit(a);
     var count: usize = 0;
     while (paths.offset < paths.bytes.len) {
         count += 1;
         if (count > max_tracks) return error.TooLarge;
-        try request.objectPath(try paths.objectPath());
+        const value = try paths.objectPath();
+        if (value.len >= 128) continue; // cannot be represented in the Files UI
+        var id: TrackId = .{};
+        copyText(&id.bytes, value);
+        try ids.append(a, id);
     }
     try paths.done();
     try reader.done();
+    return ids.toOwnedSlice(a);
+}
+
+pub fn batchRequest(a: std.mem.Allocator, ids: []const TrackId) !wire.Writer {
+    if (ids.len > metadata_batch) return error.TooLarge;
+    var request: wire.Writer = .{ .allocator = a };
+    errdefer request.deinit();
+    const array = try request.beginArray(4);
+    for (ids) |*id| try request.objectPath(id.text());
     try request.endArray(array);
     return request;
+}
+
+// Retain the focused small-array test and helper.
+pub fn metadataRequest(a: std.mem.Allocator, body: wire.Reader) !wire.Writer {
+    const ids = try decodeTrackIds(a, body);
+    defer a.free(ids);
+    return batchRequest(a, ids);
 }
 
 fn entry(w: *wire.Writer, key: []const u8, sig: []const u8) !void {
@@ -240,4 +268,26 @@ test "Files MPRIS native track metadata request preserves object path order" {
     try std.testing.expectEqualStrings("/track/2", try array.objectPath());
     try array.done();
     try reader.done();
+}
+
+test "Files accepts the full native queue and bounds each metadata request" {
+    const a = std.testing.allocator;
+    var w: wire.Writer = .{ .allocator = a };
+    defer w.deinit();
+    try w.variant("ao");
+    const paths = try w.beginArray(4);
+    for (0..max_tracks) |i| {
+        var buf: [64]u8 = undefined;
+        try w.objectPath(try std.fmt.bufPrint(&buf, "/track/{d}", .{i}));
+    }
+    try w.endArray(paths);
+    const ids = try decodeTrackIds(a, .{ .bytes = w.bytes.items });
+    defer a.free(ids);
+    try std.testing.expectEqual(@as(usize, max_tracks), ids.len);
+    try std.testing.expectError(error.TooLarge, batchRequest(a, ids));
+    var request = try batchRequest(a, ids[metadata_batch..][0..metadata_batch]);
+    defer request.deinit();
+    var reader: wire.Reader = .{ .bytes = request.bytes.items };
+    var array = try reader.array(4);
+    try std.testing.expectEqualStrings("/track/256", try array.objectPath());
 }
