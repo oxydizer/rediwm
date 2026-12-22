@@ -309,7 +309,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
         .link_libc = true,
     }) });
     secret_vault_tests.root_module.linkSystemLibrary("sodium", .{});
-    b.step("test-secret-vault", "Test the encrypted vault envelope with libsodium").dependOn(&b.addRunArtifact(secret_vault_tests).step);
+    b.step("test-secret-vault", "Test encrypted vault snapshots and atomic storage").dependOn(&b.addRunArtifact(secret_vault_tests).step);
 
     const secret_service_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/secret_service_tests.zig"),

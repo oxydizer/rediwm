@@ -61,9 +61,25 @@ passphrase.
 `zig build test-secret-vault` needs libsodium. It qualifies only this codec;
 the installed desktop still has no libsodium dependency, vault files, or
 PAM integration. Before writing real vaults, qualify the KDF on the least
-capable supported host and test atomic publish, backup and recovery, and
-serialization of concurrent saves. This envelope authenticates its bytes;
+capable supported host and repeat atomic publish, backup and recovery, and
+concurrent-save checks on supported filesystems. This envelope authenticates its bytes;
 it does not by itself detect replacement with a previous valid snapshot.
+
+### Atomic persistence boundary
+
+The storage layer accepts an already opened private directory. Each save
+takes an advisory lock and compares the current ciphertext with the snapshot
+the writer authenticated at open. If it differs, the writer must reopen
+rather than overwriting another process's changes. The previous snapshot
+and new snapshot are staged in the same directory; files are synced before
+publication and the directory is synced after each change. Files and lock
+paths must be private, singly linked, owned regular files.
+
+A corrupt primary never silently falls back to the previous snapshot. The
+recovery API reads and authenticates the previous snapshot without promoting
+it. Recovery UI and real service wiring are not part of this layer. If
+publication succeeds but syncing the directory fails, durability is uncertain
+and the caller must reopen before any retry.
 
 ## Shipping gates
 
