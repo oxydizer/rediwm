@@ -1,6 +1,6 @@
 //! Pure decoder for read-only queries to the D-Bus daemon. No provider calls.
 const std = @import("std");
-const wire = @import("../dbus/wire.zig");
+const wire = @import("dbus").wire;
 const policy = @import("provider_policy.zig");
 
 pub const service_name = "org.freedesktop.secrets";
