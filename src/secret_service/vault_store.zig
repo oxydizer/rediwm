@@ -5,7 +5,7 @@ const Io = std.Io;
 const crypto = @import("vault_envelope.zig");
 const secured = @import("../network/secure_allocator.zig").allocator;
 const c = std.c;
-const fs = @import("../platform/fs.zig");
+const fs = @import("platform").fs;
 
 const current_name: [:0]const u8 = "vault.bin";
 const previous_name: [:0]const u8 = "vault.previous";
