@@ -27,6 +27,8 @@ const App = struct {
     managed: bool = false,
     password: local.Input,
     confirmation: local.Input,
+    password_cursor: usize = 0,
+    confirmation_cursor: usize = 0,
     scratch: *[64]u8,
     w: i32 = geometry.default_width,
     h: i32 = geometry.minHeight(true),
@@ -63,8 +65,7 @@ const App = struct {
             _ = std.c.close(self.status_fd);
             self.status_fd = -1;
         }
-        self.password.clear();
-        self.confirmation.clear();
+        self.clearInputs();
         std.crypto.secureZero(u8, self.scratch);
         self.closed = true;
     }
@@ -86,8 +87,7 @@ const App = struct {
     pub fn keyboardLeave(self: *App) void {
         self.reveal.clear();
         // Wipe input on focus loss; do not retain hidden credentials.
-        self.password.clear();
-        self.confirmation.clear();
+        self.clearInputs();
         std.crypto.secureZero(u8, self.scratch);
         self.dirty = true;
     }
@@ -116,8 +116,7 @@ const App = struct {
             _ = std.c.close(self.status_fd);
             self.status_fd = -1;
         }
-        self.password.clear();
-        self.confirmation.clear();
+        self.clearInputs();
         std.crypto.secureZero(u8, self.scratch);
         self.waiting = false;
         self.result = result orelse .failed;
@@ -203,16 +202,14 @@ const App = struct {
                 std.crypto.timing_safe.compare(u8, self.password.bytes, self.confirmation.bytes, .little) != .eq)))
         {
             self.error_text = if (self.mode == .setup) "Use matching test passphrases (12+ bytes)." else "Enter the test passphrase.";
-            self.password.clear();
-            self.confirmation.clear();
+            self.clearInputs();
             self.second = false;
             self.dirty = true;
             return;
         }
         const bytes = transport.encode(.{ .mode = self.mode, .generation = self.generation }, .submit, self.password.value(), self.confirmation.value()) catch {
             self.error_text = "Could not prepare the test request.";
-            self.password.clear();
-            self.confirmation.clear();
+            self.clearInputs();
             self.dirty = true;
             return;
         };
@@ -225,8 +222,7 @@ const App = struct {
         };
         _ = std.c.close(self.fd);
         self.fd = -1;
-        self.password.clear();
-        self.confirmation.clear();
+        self.clearInputs();
         std.crypto.secureZero(u8, self.scratch);
         self.waiting = true;
         self.error_text = "Waiting for the test worker…";
@@ -298,12 +294,31 @@ const App = struct {
         self.dirty = true;
     }
 
-    fn erase(input: *local.Input) void {
-        if (input.len == 0) return;
-        var start = input.len - 1;
-        while (start > 0 and input.bytes[start] & 0xc0 == 0x80) start -= 1;
-        std.crypto.secureZero(u8, input.bytes[start..input.len]);
-        input.len = start;
+    fn clearInputs(self: *App) void {
+        self.password.clear();
+        self.confirmation.clear();
+        self.password_cursor = 0;
+        self.confirmation_cursor = 0;
+    }
+
+    fn activeInput(self: *App) *local.Input {
+        return if (self.second) &self.confirmation else &self.password;
+    }
+
+    fn activeCursor(self: *App) *usize {
+        return if (self.second) &self.confirmation_cursor else &self.password_cursor;
+    }
+
+    // Only the destructive editing keys may repeat. No text extraction,
+    // compose, clipboard, Enter or other shortcut is repeated here.
+    pub fn privateKeyRepeats(self: *App, state: *c.xkb_state, keycode: u32) bool {
+        if (!self.focused or self.waiting or self.closed or self.result != null or self.ctrl or self.alt) return false;
+        const sym = c.xkb_state_key_get_one_sym(state, keycode);
+        return switch (sym) {
+            c.XKB_KEY_BackSpace => self.activeCursor().* > 0,
+            c.XKB_KEY_Delete, c.XKB_KEY_KP_Delete => self.activeCursor().* < self.activeInput().len,
+            else => false,
+        };
     }
 
     // The app-kit host bypasses its ordinary stack UTF-8 buffers and compose
@@ -330,20 +345,34 @@ const App = struct {
             }
             return self.submit();
         }
-        const input = if (self.second) &self.confirmation else &self.password;
-        if (sym == c.XKB_KEY_BackSpace) return erase(input);
-        if (sym == c.XKB_KEY_Delete) return input.clear();
-        defer std.crypto.secureZero(u8, self.scratch);
-        const n = c.xkb_state_key_get_utf8(state, keycode, self.scratch, self.scratch.len);
-        if (n <= 0 or n >= self.scratch.len) return;
-        const bytes = self.scratch[0..@intCast(n)];
-        for (bytes) |byte| if (byte < 32 or byte == 127) return;
-        input.append(bytes) catch {
-            self.error_text = "Test passphrase is too long.";
-            self.password.clear();
-            self.confirmation.clear();
-            return;
+        const input = self.activeInput();
+        const cursor = self.activeCursor();
+        var borrowed: ui.widgets.secret_input.Input = .{
+            .storage = input.bytes[0..],
+            .len = input.len,
+            .cursor = cursor.*,
         };
+        switch (sym) {
+            c.XKB_KEY_BackSpace => borrowed.backspace(),
+            c.XKB_KEY_Delete, c.XKB_KEY_KP_Delete => borrowed.delete(),
+            c.XKB_KEY_Left, c.XKB_KEY_KP_Left => borrowed.left(),
+            c.XKB_KEY_Right, c.XKB_KEY_KP_Right => borrowed.right(),
+            c.XKB_KEY_Home, c.XKB_KEY_KP_Home => borrowed.cursor = 0,
+            c.XKB_KEY_End, c.XKB_KEY_KP_End => borrowed.cursor = borrowed.len,
+            else => {
+                defer std.crypto.secureZero(u8, self.scratch);
+                const n = c.xkb_state_key_get_utf8(state, keycode, self.scratch, self.scratch.len);
+                if (n <= 0 or n >= self.scratch.len) return;
+                const bytes = self.scratch[0..@intCast(n)];
+                for (bytes) |byte| if (byte < 32 or byte == 127) return;
+                if (!borrowed.insert(bytes)) {
+                    self.error_text = "Test passphrase is too long or invalid.";
+                    return;
+                }
+            },
+        }
+        input.len = borrowed.len;
+        cursor.* = borrowed.cursor;
         self.error_text = "";
     }
 
@@ -366,7 +395,7 @@ const App = struct {
         const borrowed: ui.widgets.secret_input.Input = .{
             .storage = input.bytes[0..],
             .len = input.len,
-            .cursor = input.len,
+            .cursor = if (which == .first) self.password_cursor else self.confirmation_cursor,
         };
         _ = ui.widgets.field.paintSecret(renderer, .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h }, field_options, .{
             .focused = selected and self.focused,
