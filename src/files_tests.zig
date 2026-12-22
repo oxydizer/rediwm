@@ -44,6 +44,7 @@ const linux = std.os.linux;
 test {
     _ = @import("files/player_link_protocol.zig");
     _ = @import("files/player_link_observer.zig");
+    _ = @import("files/player_link.zig");
     _ = @import("files/chooser_completion_tests.zig");
     _ = @import("files/editor.zig");
     _ = @import("files/editor_field.zig");

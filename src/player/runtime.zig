@@ -12,6 +12,7 @@ const service = @import("mpris_service.zig");
 const codec = @import("mpris_codec.zig");
 const signals = @import("mpris_signals.zig");
 const scope = @import("../session/scope_request.zig");
+const session_address = @import("session_address.zig");
 const log = std.log.scoped(.player);
 const a = std.heap.c_allocator;
 
@@ -209,7 +210,9 @@ pub fn run(init: std.process.Init) !void {
     defer if (preference_path) |value| a.free(value);
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
-    const conn = try dbus.Connection.openSession(a, loop, init.minimal.environ);
+    const address = try session_address.resolve(a, init.minimal.environ);
+    defer a.free(address);
+    const conn = try dbus.Connection.open(a, loop, address);
     defer conn.destroy();
     const worker = try Worker.start();
     defer worker.stop();

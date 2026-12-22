@@ -32,7 +32,7 @@ pub fn startAudio(self: *App) void {
         const socket = std.fmt.bufPrintSentinel(&buf, "{s}/bus", .{runtime}, 0) catch return;
         if (std.c.access(socket, std.c.F_OK) != 0) return;
     }
-    self.audio_link = player_link.Link.start(self.environ);
+    self.audio_link = player_link.Link.start(self.environ, self.reaper);
 }
 
 /// Readable when `drainAudio` has news; -1 before `startAudio`.

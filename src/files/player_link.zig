@@ -8,6 +8,8 @@ const platform = @import("platform");
 const protocol = @import("player_link_protocol.zig");
 const Observer = @import("player_link_observer.zig").Observer;
 const uri_codec = @import("../player/mpris_codec.zig");
+const session_address = @import("../player/session_address.zig");
+const reaper_mod = @import("reaper.zig");
 const a = std.heap.c_allocator;
 const io = std.Io.Threaded.global_single_threaded;
 const log = std.log.scoped(.files_player);
@@ -90,24 +92,10 @@ fn eq(left: []const u8, right: []const u8) bool {
     return std.mem.eql(u8, left, right);
 }
 
-/// Explicit session addresses never autolaunch a D-Bus daemon. The fallback
-/// preserves Files' existing XDG runtime bus check.
-fn sessionAddress(environ: std.process.Environ) ![]u8 {
-    if (environ.getPosix("DBUS_SESSION_BUS_ADDRESS")) |address| return a.dupe(u8, address);
-    const runtime = environ.getPosix("XDG_RUNTIME_DIR") orelse return error.NoSessionBus;
-    var address: std.ArrayList(u8) = .empty;
-    errdefer address.deinit(a);
-    try address.appendSlice(a, "unix:path=");
-    const hex = "0123456789ABCDEF";
-    for (runtime) |byte| {
-        if (std.ascii.isAlphanumeric(byte) or std.mem.indexOfScalar(u8, "/._-", byte) != null) {
-            try address.append(a, byte);
-        } else {
-            try address.appendSlice(a, &.{ '%', hex[byte >> 4], hex[byte & 15] });
-        }
-    }
-    try address.appendSlice(a, "/bus");
-    return address.toOwnedSlice(a);
+fn missingOwner(reply: wire.Message) bool {
+    if (reply.kind != .error_reply or !eq(reply.headers.sender orelse "", dbus.connection.bus_name)) return false;
+    const name = reply.headers.error_name orelse return false;
+    return eq(name, "org.freedesktop.DBus.Error.NameHasNoOwner") or eq(name, "org.freedesktop.DBus.Error.ServiceUnknown");
 }
 
 const Worker = struct {
@@ -116,6 +104,9 @@ const Worker = struct {
     input: c_int,
     output: c_int,
     stopping: bool = false,
+    available: bool = true,
+    stopped_condition: std.Io.Condition = .init,
+    thread: ?std.Thread = null,
     commands: std.ArrayList(*Command) = .empty,
     state: State = .{},
     dirty: bool = false,
@@ -141,7 +132,7 @@ const Worker = struct {
     }
 
     fn start(environ: std.process.Environ) !*Worker {
-        const address = try sessionAddress(environ);
+        const address = try session_address.resolve(a, environ);
         errdefer a.free(address);
         const self = try a.create(Worker);
         errdefer a.destroy(self);
@@ -152,41 +143,46 @@ const Worker = struct {
         self.* = .{ .address = address, .input = input, .output = output };
         self.observer.context = self;
         self.observer.on_change = publish;
-        const thread = try std.Thread.spawn(.{}, run, .{self});
-        thread.detach();
+        self.thread = try std.Thread.spawn(.{}, run, .{self});
         return self;
     }
 
+    fn requestStop(self: *Worker) void {
+        self.lock();
+        defer self.unlock();
+        self.stopping = true;
+        self.stopped_condition.signal(io.io());
+        platform.wake.signal(self.input);
+    }
+
+    fn deinit(self: *Worker) void {
+        if (self.thread) |thread| thread.join();
+        self.observer.deinit();
+        if (self.published) |value| value.release();
+        for (self.commands.items) |cmd| cmd.destroy();
+        self.commands.deinit(a);
+        a.free(self.address);
+        _ = std.posix.system.close(self.input);
+        _ = std.posix.system.close(self.output);
+        a.destroy(self);
+    }
+
     fn run(self: *Worker) void {
-        defer {
-            self.observer.deinit();
-            if (self.published) |value| value.release();
-            for (self.commands.items) |cmd| cmd.destroy();
-            self.commands.deinit(a);
-            a.free(self.address);
-            _ = std.posix.system.close(self.input);
-            _ = std.posix.system.close(self.output);
-            a.destroy(self);
-        }
         self.serve() catch |err| {
             log.debug("native player bus unavailable: {s}", .{@errorName(err)});
             self.lock();
+            defer self.unlock();
+            self.available = false;
             self.state = .{};
             if (self.published) |value| value.release();
             self.published = null;
             self.dirty = true;
             platform.wake.signal(self.output);
-            self.unlock();
-            // A failed bus never frees a handle still owned by the UI.
-            while (!self.stopped()) {
-                var fds = [_]std.posix.pollfd{.{ .fd = self.input, .events = std.posix.POLL.IN, .revents = 0 }};
-                _ = std.posix.system.poll(&fds, 1, -1);
-                platform.wake.drain(self.input);
-                self.lock();
-                for (self.commands.items) |cmd| cmd.destroy();
-                self.commands.clearRetainingCapacity();
-                self.unlock();
-            }
+            for (self.commands.items) |cmd| cmd.destroy();
+            self.commands.clearRetainingCapacity();
+            // Retain the UI-owned handle until its nonblocking retirement.
+            // No timer, system polling or command allocations while offline.
+            while (!self.stopping) self.stopped_condition.waitUncancelable(io.io(), &self.mutex);
         };
     }
 
@@ -240,7 +236,7 @@ const Worker = struct {
     fn submit(self: *Worker, cmd: *Command) void {
         self.lock();
         defer self.unlock();
-        if (self.stopping or self.commands.items.len == max_commands) {
+        if (self.stopping or !self.available or self.commands.items.len == max_commands) {
             cmd.destroy();
             return;
         }
@@ -283,10 +279,7 @@ const Worker = struct {
         const cmd: *Command = @ptrCast(@alignCast(ptr.?));
         defer cmd.destroy();
         const reply = result catch return;
-        if (reply.kind != .error_reply or !eq(reply.headers.sender orelse "", dbus.connection.bus_name)) return;
-        const name = reply.headers.error_name orelse return;
-        if (!eq(name, "org.freedesktop.DBus.Error.NameHasNoOwner") and !eq(name, "org.freedesktop.DBus.Error.ServiceUnknown")) return;
-        if (cmd.worker.stopped()) return;
+        if (!missingOwner(reply) or cmd.worker.stopped()) return;
         spawn(cmd) catch |err| log.warn("could not start audio player: {s}", .{@errorName(err)});
     }
 
@@ -355,18 +348,24 @@ const Worker = struct {
 
 pub const Link = struct {
     handle: *Worker,
+    reaper: ?*reaper_mod.Reaper = null,
 
-    pub fn start(environ: std.process.Environ) ?Link {
-        return .{ .handle = Worker.start(environ) catch return null };
+    pub fn start(environ: std.process.Environ, reaper: ?*reaper_mod.Reaper) ?Link {
+        if (reaper) |owner| owner.reserve() catch return null;
+        const worker = Worker.start(environ) catch {
+            if (reaper) |owner| owner.releaseReservation();
+            return null;
+        };
+        return .{ .handle = worker, .reaper = reaper };
     }
 
-    /// Ends the worker without waiting. The handle is unusable afterward.
+    /// Retire without joining on the window thread. A reserved reaper slot
+    /// makes this allocation-free even when memory is exhausted.
     pub fn stop(self: Link) void {
-        const worker = self.handle;
-        worker.lock();
-        defer worker.unlock();
-        worker.stopping = true;
-        platform.wake.signal(worker.input);
+        self.handle.requestStop();
+        if (self.reaper) |owner| {
+            owner.handReserved(reaper_mod.Item.of(self.handle, Worker.deinit));
+        } else self.handle.deinit(); // Apps constructed directly by tests.
     }
 
     pub fn wakeFd(self: Link) c_int {
@@ -464,4 +463,25 @@ test "published audio playlist retains independent UI ownership" {
     try std.testing.expectEqual(@as(usize, 1), list.count());
     try std.testing.expectEqualStrings("/music/song", list.path(0));
     try std.testing.expectEqualStrings("/track/1", list.id(0));
+}
+
+test "audio launch requires an explicit no-owner reply from the bus" {
+    var reply: wire.Message = .{
+        .kind = .error_reply,
+        .serial = 1,
+        .headers = .{ .sender = dbus.connection.bus_name, .error_name = "org.freedesktop.DBus.Error.ServiceUnknown" },
+        .body = .{ .bytes = &.{} },
+    };
+    try std.testing.expect(missingOwner(reply));
+    reply.headers.error_name = "org.freedesktop.DBus.Error.NameHasNoOwner";
+    try std.testing.expect(missingOwner(reply));
+    reply.headers.error_name = "org.freedesktop.DBus.Error.NoReply";
+    try std.testing.expect(!missingOwner(reply));
+    reply.headers.error_name = "org.freedesktop.DBus.Error.NotSupported";
+    try std.testing.expect(!missingOwner(reply));
+    reply.headers.error_name = "org.freedesktop.DBus.Error.ServiceUnknown";
+    reply.headers.sender = ":1.10";
+    try std.testing.expect(!missingOwner(reply));
+    reply.kind = .method_return;
+    try std.testing.expect(!missingOwner(reply));
 }
