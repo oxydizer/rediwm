@@ -440,6 +440,7 @@ pub const source =
     \\
     \\[services]
     \\secret_service_enabled = true # Start RediWM Secret Service when available
+    \\secret_service_login_unlock = false # Reserved opt-in preference; login integration not installed
     \\
     \\[storage]
     \\automount_removable = false
