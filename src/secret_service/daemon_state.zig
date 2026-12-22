@@ -1,11 +1,12 @@
 //! Vault-backed service state, owned by the standalone daemon's worker.
 //! This increment exposes only collection metadata and explicit locking.
-//! Negotiation is enabled on the private fixture; item transfer is not.
+//! Negotiation and read-only encrypted replies are private-fixture only.
 const std = @import("std");
 const items = @import("vault_items.zig");
 const records = @import("vault_records.zig");
 const sessions = @import("session_registry.zig");
 const handshake = @import("session_handshake.zig");
+const cipher = @import("session_cipher.zig");
 
 pub const service_path = "/org/freedesktop/secrets";
 pub const collection_path = service_path ++ "/collection/redi_vault";
@@ -175,6 +176,62 @@ pub fn StateType(comptime wire: type) type {
             std.debug.assert(inserted == id);
         }
 
+        const max_items_per_reply = 32;
+
+        fn itemId(path: []const u8) !u64 {
+            if (!std.mem.startsWith(u8, path, item_prefix)) return error.InvalidArguments;
+            const suffix = path[item_prefix.len..];
+            if (suffix.len == 0 or suffix[0] == '0') return error.InvalidArguments;
+            for (suffix) |c| if (!std.ascii.isDigit(c)) return error.InvalidArguments;
+            return std.fmt.parseInt(u64, suffix, 10) catch error.InvalidArguments;
+        }
+
+        fn writeBytes(out: *wire.Writer, bytes: []const u8) !void {
+            const array = try out.beginArray(1);
+            try out.raw(bytes);
+            try out.endArray(array);
+        }
+
+        /// The standalone fixture stores only synthetic values. This path
+        /// cannot be used with a live keyring until separately qualified.
+        fn getSecrets(self: *State, owner: []const u8, reader: *wire.Reader, out: *wire.Writer) !void {
+            var objects = try reader.array(4);
+            var ids: [max_items_per_reply]u64 = undefined;
+            var count: usize = 0;
+            while (objects.offset < objects.bytes.len) {
+                if (count == ids.len) return error.LimitExceeded;
+                const id = try itemId(try objects.objectPath());
+                if (std.mem.indexOfScalar(u64, ids[0..count], id) != null) return error.InvalidArguments;
+                ids[count] = id;
+                count += 1;
+            }
+            try objects.done();
+            const path = try reader.objectPath();
+            try reader.done();
+            // Check ownership before accessing any item metadata or content.
+            const key = try self.sessions.lookup(owner, try sessionId(path));
+            if (self.isLocked()) return error.VaultLocked;
+
+            const map = try out.beginArray(8);
+            for (ids[0..count]) |id| {
+                const record = self.store.get(id) catch |err| switch (err) {
+                    error.NoSuchItem => continue,
+                    else => return err,
+                };
+                var encrypted = try cipher.encrypt(out.allocator, key, record.value);
+                defer encrypted.deinit();
+                var item_path: [128]u8 = undefined;
+                try out.alignTo(8);
+                try out.objectPath(try std.fmt.bufPrint(&item_path, "{s}{d}", .{ item_prefix, id }));
+                try out.alignTo(8);
+                try out.objectPath(path);
+                try writeBytes(out, &encrypted.iv);
+                try writeBytes(out, encrypted.bytes);
+                try out.string(record.content_type);
+            }
+            try out.endArray(map);
+        }
+
         /// A fresh reply writer is required. Discard it on any error.
         pub fn handle(self: *State, request: wire.Message, out: *wire.Writer) ![]const u8 {
             const owner = request.headers.sender orelse return error.InvalidArguments;
@@ -214,7 +271,12 @@ pub fn StateType(comptime wire: type) type {
                     try self.openSession(owner, &reader, out);
                     return "vo";
                 }
-                if (eq(member, "GetSecrets") or eq(member, "Unlock") or eq(member, "CreateCollection") or eq(member, "SetAlias"))
+                if (eq(member, "GetSecrets")) {
+                    if (!eq(sig, "aoo")) return error.InvalidArguments;
+                    try self.getSecrets(owner, &reader, out);
+                    return "a{o(oayays)}";
+                }
+                if (eq(member, "Unlock") or eq(member, "CreateCollection") or eq(member, "SetAlias"))
                     return error.NotSupported;
             }
             if (collection(path) and eq(iface, collection_interface)) {
