@@ -406,3 +406,95 @@ test "stale encrypted write locks the vault and retires every session" {
     try std.testing.expectEqualStrings("winner", (try state.store.get(1)).value);
     try std.testing.expectError(error.NoSuchItem, state.store.get(2));
 }
+
+test "individual encrypted item operations preserve metadata and retire deleted IDs" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    const cipher = @import("session_cipher.zig");
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "vault", .fromMode(0o700));
+    const dir = try tmp.dir.openDir(io, "vault", .{ .follow_symlinks = false });
+    defer dir.close(io);
+    var state = try TestState.init(dir, io, a);
+    defer state.deinit();
+    try state.initialize(sample_password);
+    _ = try state.store.create(.{
+        .label = "Synthetic metadata",
+        .content_type = "text/plain",
+        .value = "initial synthetic",
+        .attributes = &.{.{ .name = "fixture", .value = "item-operations" }},
+    });
+    const key: [16]u8 = @splat(0xa3);
+    _ = try state.sessions.insert(":1.25", &key);
+    var input: test_wire.Writer = .{ .allocator = a };
+    defer input.deinit();
+    var output: test_wire.Writer = .{ .allocator = a };
+    defer output.deinit();
+    const item_path = item_prefix ++ "1";
+    try input.string(model.item_interface);
+    try input.string("Label");
+    try std.testing.expectEqualStrings("v", try call(&state, item_path, properties_interface, "Get", "ss", &input, &output));
+    var reply: test_wire.Reader = .{ .bytes = output.bytes.items };
+    try std.testing.expectEqualStrings("s", try reply.variant());
+    try std.testing.expectEqualStrings("Synthetic metadata", try reply.string());
+    try reply.done();
+
+    input.bytes.clearRetainingCapacity();
+    output.bytes.clearRetainingCapacity();
+    try input.objectPath(model.session_prefix ++ "1");
+    try std.testing.expectError(error.NoSession, callFrom(&state, ":1.26", item_path, model.item_interface, "GetSecret", "o", &input, &output));
+    try std.testing.expectEqualStrings("(oayays)", try call(&state, item_path, model.item_interface, "GetSecret", "o", &input, &output));
+    reply = .{ .bytes = output.bytes.items };
+    try reply.alignTo(8);
+    try std.testing.expectEqualStrings(model.session_prefix ++ "1", try reply.objectPath());
+    var iv = try reply.array(1);
+    const iv_bytes = try iv.take(iv.bytes.len - iv.offset);
+    var ciphertext = try reply.array(1);
+    const encrypted = try ciphertext.take(ciphertext.bytes.len - ciphertext.offset);
+    try std.testing.expectEqualStrings("text/plain", try reply.string());
+    try reply.done();
+    var decoded = try cipher.decrypt(&key, iv_bytes, encrypted);
+    defer decoded.deinit();
+    try std.testing.expectEqualStrings("initial synthetic", decoded.value());
+
+    input.bytes.clearRetainingCapacity();
+    output.bytes.clearRetainingCapacity();
+    var packet = try cipher.encrypt(a, &key, "updated\x00\xffsynthetic");
+    defer packet.deinit();
+    try input.alignTo(8);
+    try input.objectPath(model.session_prefix ++ "1");
+    const iv_arr = try input.beginArray(1);
+    try input.raw(&packet.iv);
+    try input.endArray(iv_arr);
+    const values = try input.beginArray(1);
+    try input.raw(packet.bytes);
+    try input.endArray(values);
+    try input.string("application/octet-stream");
+    try std.testing.expectError(error.NoSession, callFrom(&state, ":1.26", item_path, model.item_interface, "SetSecret", "(oayays)", &input, &output));
+    try std.testing.expectEqualStrings("initial synthetic", (try state.store.get(1)).value);
+    try std.testing.expectEqualStrings("", try call(&state, item_path, model.item_interface, "SetSecret", "(oayays)", &input, &output));
+    const updated = try state.store.get(1);
+    try std.testing.expectEqualStrings("updated\x00\xffsynthetic", updated.value);
+    try std.testing.expectEqualStrings("application/octet-stream", updated.content_type);
+    try std.testing.expectEqualStrings("Synthetic metadata", updated.label);
+    try std.testing.expectEqualStrings("item-operations", updated.attributes()[0].value);
+
+    // A restart preserves the updated value. Deletion is durable and the ID
+    // is not reused even after another lock/unlock.
+    state.lock();
+    try state.unlock(sample_password);
+    try std.testing.expectEqualStrings("updated\x00\xffsynthetic", (try state.store.get(1)).value);
+    input.bytes.clearRetainingCapacity();
+    output.bytes.clearRetainingCapacity();
+    try std.testing.expectEqualStrings("o", try call(&state, item_path, model.item_interface, "Delete", "", &input, &output));
+    reply = .{ .bytes = output.bytes.items };
+    try std.testing.expectEqualStrings("/", try reply.objectPath());
+    try reply.done();
+    try std.testing.expectError(error.NoSuchItem, state.store.get(1));
+    state.lock();
+    try state.unlock(sample_password);
+    try std.testing.expectError(error.NoSuchItem, state.store.get(1));
+    const new_id = try state.store.create(.{ .label = "New", .content_type = "text/plain", .value = "synthetic new", .attributes = &.{} });
+    try std.testing.expectEqual(@as(u64, 2), new_id);
+}
