@@ -43,6 +43,20 @@ pub fn executable(ctx: Context, name: []const u8, test_null_device: bool) *std.B
 pub fn add(ctx: Context) void {
     const b = ctx.b;
     const player = executable(ctx, "rediwm-player", false);
+    // Noninstalled synthetic provider. The harness uses a private bus and
+    // independent busctl/dbus-monitor clients; no audio device or file I/O.
+    const fixture = b.addExecutable(.{
+        .name = "rediwm-player-native-mpris-fixture",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/player_native_mpris_fixture_main.zig"), .target = ctx.target, .optimize = ctx.optimize, .link_libc = true }),
+    });
+    fixture.root_module.addImport("dbus", ctx.dbus_mod);
+    fixture.root_module.addImport("wayland", ctx.wayland);
+    fixture.root_module.addImport("platform", ctx.platform_mod);
+    fixture.root_module.linkSystemLibrary("wayland-server", .{});
+    const run_native = b.addSystemCommand(&.{ "dbus-run-session", "--", "python3" });
+    run_native.addFileArg(b.path("tests/player_native_mpris.py"));
+    run_native.addArtifactArg(fixture);
+    b.step("test-player-native-mpris", "Qualify the synthetic native MPRIS provider on a private bus").dependOn(&run_native.step);
     const install = b.addInstallArtifact(player, .{});
     // Registers the player for audio types, so Open With lists it and an
     // explicit default can replace it (Files falls back to it otherwise).
