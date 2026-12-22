@@ -513,3 +513,19 @@ Native commands:
 - `zig build test-secret-vault-owned-prompt` (dismiss, lock and client
   disconnect retire the child; the final generation requires the
   disposable test unlock and must be reaped).
+
+### Optional login unlock
+
+Offer the existing keyring behavior only as an explicit opt-in. An
+independently reviewed, trusted local authentication integration may
+attempt vault authentication after a successful ordinary password login,
+when the password is available within that authentication boundary. A
+matching password unlocks the vault; a mismatch or any unavailable
+authentication result leaves it locked for manual unlock. Biometric,
+hardware-token and automatic login do not imply a vault password.
+
+Never save, log, export, or send the login password as compositor IPC.
+Do not retain or replay it to enroll SSH keys. The metadata-only policy
+tests eligibility and authenticated results; it never obtains or relays
+the login credential. Deployment of a login adapter remains gated on
+separate security review and local authentication qualification.
