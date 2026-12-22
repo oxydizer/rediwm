@@ -263,6 +263,7 @@ pub const Toast = struct {
                 .id = 999999,
                 .on_click = handleCloseClick,
             } },
+            .automation_id = "close",
             .width = .{ .fixed = 24 },
             .height = .{ .fixed = 24 },
         };

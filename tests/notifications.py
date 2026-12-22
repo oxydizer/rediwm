@@ -11,8 +11,9 @@ import time
 
 from PIL import Image
 
-from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
+from ipc_client import IPCClient, spawn_compositor, stop_process
 from desktop_zoom import build_client
+from ui_driver import UIDriver
 from xwayland_support import wayland_display_name
 
 NAME = "org.freedesktop.Notifications"
@@ -384,13 +385,11 @@ dnd_bypass = true
             print("13. Testing card rendering, pointer dismissal and idle expiry...")
             check_live_icon_reload(ipc, tmp_dir)
             time.sleep(0.35)  # the taskbar edge change also reflows the card
-            output = ipc.get_outputs()[0]
             preview = os.environ.get("REDIWM_NOTIFICATION_PREVIEW")
             if preview:
                 ipc.screenshot(path=str(Path(preview).resolve()))
-            # Card is inset 20px; close button is centered 28px inside its right edge.
-            ipc.click_at(output["x"] + output["logical_width"] - 48,
-                         output["y"] + 55)
+            assert len(ipc.get_notifications()["toasts"]) == 1
+            UIDriver(ipc).panel_click("toast", "toast/close")
             wait_for(lambda: not ipc.get_notifications()["toasts"], "pointer close")
             bus_call("Notify", "susssasa{sv}i", "Timer", 0, "", "Expires",
                      "No input or continuous repaint needed", 0, 0, 650)
