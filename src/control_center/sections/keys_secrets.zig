@@ -21,6 +21,10 @@ fn refresh(raw: ?*anyopaque, _: usize) void {
     cc.refresh();
 }
 
+fn openServices(raw: ?*anyopaque, _: usize) void {
+    keys.owner(raw).selectPage(.services);
+}
+
 pub fn card(self: *keys.Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !Widget {
     if (self.provider.status == .idle) probe(cc);
     const status = switch (self.provider.status) {
@@ -32,9 +36,12 @@ pub fn card(self: *keys.Section, cc: *panel.ControlCenter, a: std.mem.Allocator)
     };
     var label = keys.text(status, true);
     label.name = "keys_secret_provider_status";
-    return keys.card(a, &.{
-        panel.sectionTitle(i18n.tr("App Secrets")),
-        label,
-        keys.button(cc, "keys_secret_provider_refresh", i18n.tr("Refresh"), 0, self.provider.status == .checking, refresh),
-    });
+    var children: std.ArrayList(Widget) = .empty;
+    try children.appendSlice(a, &.{ panel.sectionTitle(i18n.tr("App Secrets")), label });
+    if (!cc.server.config.secret_service_enabled) {
+        try children.append(a, keys.text(i18n.tr("RediWM Secret Service startup is disabled."), true));
+        try children.append(a, keys.button(cc, "keys_secret_services_link", i18n.tr("Open Services"), 0, false, openServices));
+    }
+    try children.append(a, keys.button(cc, "keys_secret_provider_refresh", i18n.tr("Refresh"), 0, self.provider.status == .checking, refresh));
+    return keys.card(a, children.items);
 }
