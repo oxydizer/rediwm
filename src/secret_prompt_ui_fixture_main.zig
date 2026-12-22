@@ -312,9 +312,7 @@ const App = struct {
         c.cairo_set_line_width(cr, if (selected and self.focused) 2 else 1);
         c.cairo_stroke(cr);
         // Only fixed bullet glyphs, never secret bytes, reach the renderer.
-        const bullets = "••••••••••••••••••••••••";
-        const visible = @min(count, 24);
-        cairo.drawText(cr, bullets[0 .. visible * 3], 30, y + 24, 16, true);
+        cairo.drawText(cr, @import("secret_service/prompt_mask.zig").text(count), 30, y + 24, 16, true);
     }
 
     pub fn render(self: *App, cr: *c.cairo_t) void {
