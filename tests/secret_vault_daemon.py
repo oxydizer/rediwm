@@ -89,6 +89,11 @@ def persistent_sessions(address, lock):
     try:
         b = peer()
         first = open_session(a)
+        args = f"([objectpath '{COLLECTION}/1'], objectpath '{first}')"
+        call(b, ROOT, IFACE, "GetSecrets", args, expected_error="NoSession")
+        encrypted = call(a, ROOT, IFACE, "GetSecrets", args)
+        assert COLLECTION + "/1" in encrypted
+        assert "synthetic private-bus test value" not in encrypted
         call(b, first, session_iface, "Close", expected_error="NoSession")
         call(a, first, session_iface, "Close")
         call(a, first, session_iface, "Close", expected_error="UnknownMethod")
@@ -147,7 +152,7 @@ def run(binary):
         def no_transfer():
             bad(call(ROOT, IFACE, "OpenSession", "plain", "<''>"), "NotSupported")
             bad(call(ROOT, IFACE, "OpenSession", "dh-ietf1024-sha256-aes128-cbc-pkcs7", "<@ay []>"), "InvalidArgs")
-            bad(call(ROOT, IFACE, "GetSecrets", "@ao []", "objectpath '/'"), "NotSupported")
+            bad(call(ROOT, IFACE, "GetSecrets", "@ao []", "objectpath '/'"), "NoSession")
         def stop(process):
             process.terminate()
             process.wait(timeout=5)
@@ -199,7 +204,7 @@ def run(binary):
                             stop(daemon)
             finally:
                 stop(bus)
-    print("PASS: durable vault metadata, locked startup, authenticated reopen, collection lock, connection-owned Close, and no secret transfer")
+    print("PASS: durable vault metadata, locked startup, authenticated reopen, collection lock, connection-owned Close, and encrypted synthetic read replies")
 
 
 if __name__ == "__main__":
