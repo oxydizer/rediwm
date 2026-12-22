@@ -44,6 +44,7 @@ const App = struct {
         self.pipe_input = -1;
         if (self.pipe_status >= 0) {
             if (self.pipe_id != 0) {
+                std.log.info("synthetic prompt retired: {s}", .{@tagName(status)});
                 const packet = channel.encodeStatus(self.pipe_id, status);
                 channel.writeAll(self.pipe_status, &packet) catch {};
             }
@@ -79,7 +80,8 @@ const App = struct {
             return 0;
         }
         const ticket: local_prompt.Ticket = .{ .mode = .unlock, .generation = pending.id };
-        const frame = self.pipe_reader.?.readReady(self.pipe_input, ticket) catch {
+        const frame = self.pipe_reader.?.readReady(self.pipe_input, ticket) catch |err| {
+            std.log.info("synthetic prompt frame rejected: {s}", .{@errorName(err)});
             self.completePipe(conn, pending.id, .failed);
             return 0;
         };
@@ -87,12 +89,21 @@ const App = struct {
         // This is a disposable fixture, not a general password provider. No
         // arbitrary user passphrase may unlock it; only its known test value.
         const result: channel.Status = if (value.action == .cancel) .cancelled else if (!std.mem.eql(u8, value.password, test_password)) .authentication_failed else blk: {
-            var controller = local_prompt.Controller.init() catch break :blk .failed;
+            var controller = local_prompt.Controller.init() catch |err| {
+                std.log.info("synthetic prompt controller init failed: {s}", .{@errorName(err)});
+                break :blk .failed;
+            };
             defer controller.deinit();
             const now = channel.nowMs(self.state.store.io);
-            const local_ticket = controller.begin(&self.state.store, .unlock, now) catch break :blk .failed;
+            const local_ticket = controller.begin(&self.state.store, .unlock, now) catch |err| {
+                std.log.info("synthetic prompt begin failed: {s}", .{@errorName(err)});
+                break :blk .failed;
+            };
             controller.append(local_ticket, .password, now, test_password) catch break :blk .failed;
-            controller.submit(&self.state.store, local_ticket, now) catch break :blk .failed;
+            controller.submit(&self.state.store, local_ticket, now) catch |err| {
+                std.log.info("synthetic prompt authentication failed: {s}", .{@errorName(err)});
+                break :blk .failed;
+            };
             if (channel.nowMs(self.state.store.io) >= self.prompt_deadline) {
                 self.state.store.lock();
                 break :blk .expired;
@@ -118,6 +129,7 @@ const App = struct {
             self.state.lock();
             status = .failed;
         };
+        std.log.info("synthetic graphical prompt result: {s}", .{@tagName(status)});
         if (status_fd >= 0) {
             const packet = channel.encodeStatus(id, status);
             channel.writeAll(status_fd, &packet) catch {};
@@ -511,7 +523,8 @@ const App = struct {
         if (self.state.prompt_to_start) |id| {
             self.state.prompt_to_start = null;
             if (self.fixture_pipe_mode) {
-                self.startPipe(id) catch {
+                self.startPipe(id) catch |err| {
+                    std.log.info("synthetic prompt event source failed: {s}", .{@errorName(err)});
                     self.completePipe(conn, id, .failed);
                 };
                 return;
