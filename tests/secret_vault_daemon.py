@@ -173,13 +173,13 @@ def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None, wait_
             owner_cb = callback_for(received)
             foreign_cb = callback_for(foreign)
 
-            def offer():
-                response = call(a, ROOT, IFACE, "Unlock", f"([objectpath '{ALIAS}'],)")
+            def offer(owner=a):
+                response = call(owner, ROOT, IFACE, "Unlock", f"([objectpath '{ALIAS}'],)")
                 found = re.findall(re.escape(ROOT) + r"/prompt/[0-9]+", response)
                 assert len(found) == 1, response
                 return found[0]
 
-            def completion(path, member, arguments, dismissed, cancel_after_start=False):
+            def completion(path, member, arguments, dismissed, cancel_after_start=None):
                 first_sub = subscribe(a, SERVICE.encode(), prompt_iface.encode(), b"Completed", path.encode(), None, 0, owner_cb, None, None)
                 second_sub = subscribe(b, SERVICE.encode(), prompt_iface.encode(), b"Completed", path.encode(), None, 0, foreign_cb, None, None)
                 try:
@@ -189,8 +189,10 @@ def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None, wait_
                         # responsive and the store stays locked.
                         assert "<true>" in call(a, ALIAS, PROPS, "Get", f"('{COLLECTION_IFACE}', 'Locked')")
                         call(a, path, prompt_iface, "Prompt", arguments, expected_error="LimitsExceeded")
-                        if cancel_after_start:
+                        if cancel_after_start == "dismiss":
                             call(a, path, prompt_iface, "Dismiss")
+                        elif cancel_after_start == "lock":
+                            call(b, ROOT, IFACE, "Lock", f"([objectpath '{ALIAS}'],)")
                         else:
                             launch_ui()
                     deadline = time.monotonic() + (65.0 if launch_ui is not None else 2.0)
@@ -219,10 +221,32 @@ def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None, wait_
                 assert next_prompt != first_prompt
             elif wait_reaped is not None:
                 cancelled = offer()
-                completion(cancelled, "Prompt", "('',)", True, cancel_after_start=True)
+                completion(cancelled, "Prompt", "('',)", True, cancel_after_start="dismiss")
                 wait_reaped(1)
+                locked_prompt = offer()
+                assert locked_prompt != cancelled
+                completion(locked_prompt, "Prompt", "('',)", True, cancel_after_start="lock")
+                wait_reaped(2)
+
+                # Disconnect the original requesting peer while the child
+                # exists. Another peer must not inherit the retired request.
+                departing = peer()
+                try:
+                    abandoned = offer(departing)
+                    assert abandoned != locked_prompt
+                    call(departing, abandoned, prompt_iface, "Prompt", "('',)")
+                    call(b, abandoned, prompt_iface, "Dismiss", expected_error="NoSuchObject")
+                    assert close(departing, None, None)
+                    object_unref(departing)
+                    departing = None
+                    wait_reaped(3)
+                    call(a, abandoned, prompt_iface, "Dismiss", expected_error="UnknownMethod")
+                finally:
+                    if departing:
+                        close(departing, None, None)
+                        object_unref(departing)
                 next_prompt = offer()
-                assert next_prompt != cancelled
+                assert next_prompt not in (cancelled, locked_prompt, abandoned)
             else:
                 # An inherited fixture pipe is one-shot, bound to generation 1.
                 next_prompt = offer()
@@ -485,7 +509,7 @@ def run_graphical(binary, ui):
 
 
 def run_owned_graphical(binary, ui):
-    """One cancellation then a real unlock; both children must be reaped."""
+    """Dismissal, lock and disconnect before a new real graphical unlock."""
     with tempfile.TemporaryDirectory(prefix="rediwm-vault-daemon-") as directory:
         root = Path(directory)
         vault = root / "vault"
@@ -558,8 +582,8 @@ def run_owned_graphical(binary, ui):
                 print("Wait for the confirmed result, then close the dialog.", flush=True)
             persistent_sessions(address, None, prompt_accept=True, launch_ui=announce,
                                 wait_reaped=wait_reaped)
-            wait_reaped(2)
-            print("PASS: daemon-owned prompt cancellation, reaping and graphical unlock on a new generation")
+            wait_reaped(4)
+            print("PASS: daemon-owned dismiss, lock, disconnect, reaping and graphical unlock on a new generation")
         finally:
             for child in (daemon, seed, bus):
                 stop(child)
