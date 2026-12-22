@@ -17,6 +17,15 @@ pub const service_interface = "org.freedesktop.Secret.Service";
 pub const item_interface = "org.freedesktop.Secret.Item";
 pub const collection_interface = "org.freedesktop.Secret.Collection";
 pub const properties_interface = "org.freedesktop.DBus.Properties";
+pub const Change = union(enum) {
+    created: u64,
+    changed: u64,
+    deleted: u64,
+    label: u64,
+    attributes: u64,
+    locked,
+};
+
 const item_prefix = collection_path ++ "/";
 
 fn eq(a: []const u8, b: []const u8) bool {
@@ -28,6 +37,7 @@ pub fn StateType(comptime wire: type) type {
         const State = @This();
         store: items.ItemStore,
         sessions: sessions.Registry(wire) = .{},
+        change: ?Change = null,
 
         pub fn init(dir: std.Io.Dir, io: std.Io, allocator: std.mem.Allocator) !State {
             return .{ .store = try items.ItemStore.init(dir, io, allocator) };
@@ -137,7 +147,10 @@ pub fn StateType(comptime wire: type) type {
             if (wanted) try out.objectPath(collection_path);
             try out.endArray(array);
             try out.objectPath("/");
-            if (wanted) self.lock();
+            if (wanted and !self.isLocked()) {
+                self.lock();
+                self.change = .locked;
+            }
         }
 
         pub fn sessionPath(buf: []u8, id: u64) ![]const u8 {
@@ -217,6 +230,10 @@ pub fn StateType(comptime wire: type) type {
             const name = try reader.string();
             try reader.done();
             const record = try self.store.get(id);
+            try itemValue(record, name, out);
+        }
+
+        fn itemValue(record: records.RecordView, name: []const u8, out: *wire.Writer) !void {
             if (eq(name, "Label")) {
                 try out.variant("s");
                 try out.string(record.label);
@@ -233,6 +250,58 @@ pub fn StateType(comptime wire: type) type {
                 try out.variant("b");
                 try out.boolean(false);
             } else return error.UnknownProperty;
+        }
+
+        fn itemGetAll(self: *const State, id: u64, reader: *wire.Reader, out: *wire.Writer) !void {
+            if (!eq(try reader.string(), item_interface)) return error.UnknownProperty;
+            try reader.done();
+            const record = try self.store.get(id);
+            const array = try out.beginArray(8);
+            for ([_][]const u8{ "Label", "Attributes", "Locked" }) |name| {
+                try out.alignTo(8);
+                try out.string(name);
+                try itemValue(record, name, out);
+            }
+            try out.endArray(array);
+        }
+
+        fn setItemProperty(self: *State, id: u64, reader: *wire.Reader) !void {
+            errdefer if (self.isLocked()) self.sessions.clear();
+            if (!eq(try reader.string(), item_interface)) return error.UnknownProperty;
+            const name = try reader.string();
+            if (eq(name, "Locked")) return error.PropertyReadOnly;
+            const variant = try reader.variant();
+            const record = try self.store.get(id);
+            var item: items.Item = .{
+                .label = record.label,
+                .attributes = record.attributes(),
+                .content_type = record.content_type,
+                .value = record.value,
+            };
+            var attrs: [records.max_attrs]records.Attribute = undefined;
+            const change: Change = if (eq(name, "Label")) blk: {
+                if (!eq(variant, "s")) return error.InvalidArguments;
+                item.label = try reader.string();
+                break :blk .{ .label = id };
+            } else if (eq(name, "Attributes")) blk: {
+                if (!eq(variant, "a{ss}")) return error.InvalidArguments;
+                var entries = try reader.array(8);
+                var n: usize = 0;
+                while (entries.offset < entries.bytes.len) {
+                    if (n == attrs.len) return error.LimitExceeded;
+                    try entries.alignTo(8);
+                    attrs[n] = .{ .name = try entries.string(), .value = try entries.string() };
+                    n += 1;
+                }
+                try entries.done();
+                item.attributes = attrs[0..n];
+                try records.validateAttributes(item.attributes);
+                break :blk .{ .attributes = id };
+            } else return error.UnknownProperty;
+            try reader.done();
+            // Only publish after the authenticated replacement is durable.
+            try self.store.replace(id, item);
+            self.change = change;
         }
 
         fn getSecret(self: *State, owner: []const u8, id: u64, reader: *wire.Reader, out: *wire.Writer) !void {
@@ -261,6 +330,7 @@ pub fn StateType(comptime wire: type) type {
                 .content_type = content_type,
                 .value = plaintext.value(),
             });
+            self.change = .{ .changed = id };
         }
 
         fn deleteItem(self: *State, id: u64, reader: *wire.Reader, out: *wire.Writer) !void {
@@ -271,6 +341,7 @@ pub fn StateType(comptime wire: type) type {
             _ = try self.store.get(id);
             try out.objectPath("/");
             try self.store.delete(id);
+            self.change = .{ .deleted = id };
         }
 
         /// The standalone fixture stores only synthetic values. This path
@@ -376,14 +447,17 @@ pub fn StateType(comptime wire: type) type {
             };
             if (existing) |target| {
                 try self.store.replace(target, item);
+                self.change = .{ .changed = target };
             } else {
                 const created = try self.store.create(item);
                 std.debug.assert(created == id);
+                self.change = .{ .created = id };
             }
         }
 
         /// A fresh reply writer is required. Discard it on any error.
         pub fn handle(self: *State, request: wire.Message, out: *wire.Writer) ![]const u8 {
+            self.change = null;
             const owner = request.headers.sender orelse return error.InvalidArguments;
             if (request.kind != .method_call or !wire.validUniqueName(owner)) return error.InvalidArguments;
             const path = request.headers.path orelse return error.InvalidArguments;
@@ -448,6 +522,16 @@ pub fn StateType(comptime wire: type) type {
                     if (!eq(sig, "ss")) return error.InvalidArguments;
                     try self.itemProperty(id, &reader, out);
                     return "v";
+                }
+                if (eq(iface, properties_interface) and eq(member, "GetAll")) {
+                    if (!eq(sig, "s")) return error.InvalidArguments;
+                    try self.itemGetAll(id, &reader, out);
+                    return "a{sv}";
+                }
+                if (eq(iface, properties_interface) and eq(member, "Set")) {
+                    if (!eq(sig, "ssv")) return error.InvalidArguments;
+                    try self.setItemProperty(id, &reader);
+                    return "";
                 }
                 if (eq(iface, item_interface)) {
                     if (eq(member, "GetSecret")) {
