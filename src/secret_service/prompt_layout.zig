@@ -79,3 +79,41 @@ test "setup and unlock fit their minimum-size window and hit regions do not over
         }
     }
 }
+
+/// The secret is visible only while an explicit eye press is held inside
+/// that eye. Leaving cancels the hold; returning does not start it again.
+pub const Reveal = struct {
+    pub const Field = enum { first, second };
+    held: ?Field = null,
+
+    pub fn press(self: *Reveal, field: Field, active: bool) void {
+        self.held = if (active) field else null;
+    }
+    pub fn move(self: *Reveal, inside: ?Field) void {
+        if (self.held != inside) self.clear();
+    }
+    pub fn clear(self: *Reveal) void {
+        self.held = null;
+    }
+    pub fn visible(self: Reveal, field: Field) bool {
+        return self.held == field;
+    }
+};
+
+test "reveal is a one-field hold, not a persistent toggle" {
+    var reveal: Reveal = .{};
+    reveal.press(.first, false);
+    try std.testing.expect(!reveal.visible(.first));
+    reveal.press(.first, true);
+    try std.testing.expect(reveal.visible(.first));
+    try std.testing.expect(!reveal.visible(.second));
+    reveal.move(.first);
+    try std.testing.expect(reveal.visible(.first));
+    reveal.move(null);
+    reveal.move(.first);
+    try std.testing.expect(!reveal.visible(.first));
+    reveal.press(.second, true);
+    try std.testing.expect(reveal.visible(.second));
+    reveal.clear();
+    try std.testing.expect(!reveal.visible(.second));
+}
