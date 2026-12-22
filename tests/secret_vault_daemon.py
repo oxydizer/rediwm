@@ -4,6 +4,7 @@ import ctypes.util
 import hashlib
 import hmac
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -138,12 +139,14 @@ def persistent_sessions(address, lock):
                     decode=session_result)
     def byte_array(value):
         return "[" + ", ".join(f"0x{byte:02x}" for byte in value) + "]"
-    def write_args(path, key, value):
+    def secret_args(path, key, value):
         iv, ciphertext = synthetic_encrypt(key, value)
+        return (f"(objectpath '{path}', @ay {byte_array(iv)},"
+                f" @ay {byte_array(ciphertext)}, 'application/octet-stream')")
+    def write_args(path, key, value, attribute="native-write"):
         properties = ("{'org.freedesktop.Secret.Item.Label': <'Synthetic native write'>,"
-                      " 'org.freedesktop.Secret.Item.Attributes': <{'fixture': 'native-write'}>}")
-        return (f"({properties}, (objectpath '{path}', @ay {byte_array(iv)},"
-                f" @ay {byte_array(ciphertext)}, 'application/octet-stream'), true)")
+                      f" 'org.freedesktop.Secret.Item.Attributes': <{{'fixture': '{attribute}'}}>}}")
+        return f"({properties}, {secret_args(path, key, value)}, true)"
     session_iface = "org.freedesktop.Secret.Session"
     a = peer()
     b = None
@@ -162,6 +165,22 @@ def persistent_sessions(address, lock):
         replaced = call(a, ALIAS, COLLECTION_IFACE, "CreateItem",
                         write_args(first, key, b"synthetic native write 2"))
         assert COLLECTION + "/2" in replaced, replaced
+        item_iface = "org.freedesktop.Secret.Item"
+        item_path = COLLECTION + "/2"
+        label = call(a, item_path, PROPS, "Get", f"('{item_iface}', 'Label')")
+        assert "Synthetic native write" in label
+        call(b, item_path, item_iface, "GetSecret", f"(objectpath '{first}',)", expected_error="NoSession")
+        item_reply = call(a, item_path, item_iface, "GetSecret", f"(objectpath '{first}',)")
+        assert first in item_reply
+        update_args = f"({secret_args(first, key, b'synthetic individual update')},)"
+        call(b, item_path, item_iface, "SetSecret", update_args, expected_error="NoSession")
+        call(a, item_path, item_iface, "SetSecret", update_args)
+        temporary = call(a, ALIAS, COLLECTION_IFACE, "CreateItem",
+                         write_args(first, key, b"synthetic temporary item", "native-delete"))
+        ids = re.findall(re.escape(COLLECTION) + r"/[0-9]+", temporary)
+        assert len(ids) == 1
+        call(a, ids[0], item_iface, "Delete")
+        call(a, ids[0], item_iface, "GetSecret", f"(objectpath '{first}',)", expected_error="UnknownMethod")
         call(b, first, session_iface, "Close", expected_error="NoSession")
         call(a, first, session_iface, "Close")
         call(a, first, session_iface, "Close", expected_error="UnknownMethod")
@@ -169,6 +188,7 @@ def persistent_sessions(address, lock):
         assert second != first
         lock()
         call(a, second, session_iface, "Close", expected_error="UnknownMethod")
+        call(a, item_path, PROPS, "Get", f"('{item_iface}', 'Label')", expected_error="UnknownMethod")
         call(b, ROOT, IFACE, "OpenSession",
              "('dh-ietf1024-sha256-aes128-cbc-pkcs7', <@ay [0x02]>)",
              expected_error="IsLocked")
@@ -274,7 +294,7 @@ def run(binary):
                             stop(daemon)
             finally:
                 stop(bus)
-    print("PASS: durable vault metadata, locked startup, authenticated reopen, collection lock, connection-owned Close, and encrypted synthetic read/write replies")
+    print("PASS: durable vault metadata, locked startup, authenticated reopen, collection lock, connection-owned Close, and encrypted synthetic reads, writes and individual item retirement")
 
 
 if __name__ == "__main__":
