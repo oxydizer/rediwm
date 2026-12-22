@@ -9,6 +9,7 @@ const model = @import("secret_service/daemon_state.zig");
 const registry = @import("secret_service/session_registry.zig");
 const records = @import("secret_service/vault_records.zig");
 const local_prompt = @import("secret_service/local_prompt.zig");
+const channel = @import("secret_service/prompt_channel.zig");
 const secure = @import("network/secure_allocator.zig").allocator;
 const wire = dbus.wire;
 const C = dbus.Connection;
@@ -25,6 +26,113 @@ const App = struct {
     prompt_timer: ?*wl.EventSource = null,
     conn: ?*C = null,
     fixture_prompt_accept: bool = false,
+    fixture_pipe_mode: bool = false,
+    pipe_input: c_int = -1,
+    pipe_status: c_int = -1,
+    pipe_id: u64 = 0,
+    pipe_reader: ?channel.SubmissionReader = null,
+    pipe_source: ?*wl.EventSource = null,
+    prompt_deadline: u64 = 0,
+    loop: ?*wl.EventLoop = null,
+
+    fn retirePipe(self: *App, status: channel.Status) void {
+        if (self.pipe_source) |source| source.remove();
+        self.pipe_source = null;
+        if (self.pipe_reader) |*reader| reader.deinit();
+        self.pipe_reader = null;
+        if (self.pipe_input >= 0) _ = std.c.close(self.pipe_input);
+        self.pipe_input = -1;
+        if (self.pipe_status >= 0) {
+            if (self.pipe_id != 0) {
+                const packet = channel.encodeStatus(self.pipe_id, status);
+                channel.writeAll(self.pipe_status, &packet) catch {};
+            }
+            _ = std.c.close(self.pipe_status);
+        }
+        self.pipe_status = -1;
+        self.pipe_id = 0;
+    }
+
+    fn startPipe(self: *App, id: u64) !void {
+        if (self.pipe_id != id or self.pipe_input < 0 or self.pipe_status < 0 or self.pipe_source != null)
+            return error.NoPrompt;
+        self.pipe_reader = try channel.SubmissionReader.init();
+        errdefer self.retirePipe(.failed);
+        self.pipe_source = try self.loop.?.addFd(*App, self.pipe_input, .{ .readable = true }, pipeReady, self);
+    }
+
+    fn pipeReady(_: c_int, _: wl.EventMask, self: *App) c_int {
+        const conn = self.conn orelse return 0;
+        const pending = self.state.prompts.pending orelse {
+            self.retirePipe(.cancelled);
+            return 0;
+        };
+        if (!pending.started or pending.id != self.pipe_id or channel.nowMs(self.state.store.io) >= self.prompt_deadline) {
+            self.state.expirePrompt();
+            self.retirePipe(.expired);
+            self.syncPrompt(conn) catch {
+                self.failed = true;
+            };
+            self.emitPrompt(conn) catch {
+                self.failed = true;
+            };
+            return 0;
+        }
+        const ticket: local_prompt.Ticket = .{ .mode = .unlock, .generation = pending.id };
+        const frame = self.pipe_reader.?.readReady(self.pipe_input, ticket) catch {
+            self.completePipe(conn, pending.id, .failed);
+            return 0;
+        };
+        const value = frame orelse return 0;
+        // This is a disposable fixture, not a general password provider. No
+        // arbitrary user passphrase may unlock it; only its known test value.
+        const result: channel.Status = if (value.action == .cancel) .cancelled else if (!std.mem.eql(u8, value.password, test_password)) .authentication_failed else blk: {
+            var controller = local_prompt.Controller.init() catch break :blk .failed;
+            defer controller.deinit();
+            const now = channel.nowMs(self.state.store.io);
+            const local_ticket = controller.begin(&self.state.store, .unlock, now) catch break :blk .failed;
+            controller.append(local_ticket, .password, now, test_password) catch break :blk .failed;
+            controller.submit(&self.state.store, local_ticket, now) catch break :blk .failed;
+            if (channel.nowMs(self.state.store.io) >= self.prompt_deadline) {
+                self.state.store.lock();
+                break :blk .expired;
+            }
+            break :blk .success;
+        };
+        self.completePipe(conn, pending.id, result);
+        return 0;
+    }
+
+    fn completePipe(self: *App, conn: *C, id: u64, result: channel.Status) void {
+        // Detach the status pipe while reconciling the retired request.
+        // Success is never sent unless the authenticated store and bus agree.
+        const status_fd = self.pipe_status;
+        self.pipe_status = -1;
+        defer if (status_fd >= 0) {
+            _ = std.c.close(status_fd);
+        };
+        self.retirePipe(.cancelled);
+        var status = result;
+        self.completePipeState(conn, id, result == .success) catch {
+            self.failed = true;
+            self.state.lock();
+            status = .failed;
+        };
+        if (status_fd >= 0) {
+            const packet = channel.encodeStatus(id, status);
+            channel.writeAll(status_fd, &packet) catch {};
+        }
+    }
+
+    fn completePipeState(self: *App, conn: *C, id: u64, accepted: bool) !void {
+        try self.state.completeLocalPrompt(id, accepted);
+        try self.syncPrompt(conn);
+        if (accepted) {
+            try self.syncItems(conn);
+            try notifyChange(conn, .unlocked);
+        }
+        try self.emitPrompt(conn);
+    }
 
     const Route = struct {
         app: ?*App = null,
@@ -63,6 +171,7 @@ const App = struct {
         const id = if (self.state.prompts.pending) |request| request.id else 0;
         const route = &self.prompt_route;
         if (route.id == id) return;
+        if (self.pipe_id != 0 and self.pipe_id != id) self.retirePipe(.cancelled);
         conn.unregisterMethodsByOwner(route);
         route.id = 0;
         try self.prompt_timer.?.timerUpdate(0);
@@ -74,6 +183,8 @@ const App = struct {
             try conn.register(.{ .path = path, .interface = model.prompt_interface, .member = member, .owner = route, .callback = PromptRoute.dispatch });
         try conn.register(.{ .path = path, .interface = model.introspect_interface, .member = "Introspect", .owner = route, .callback = PromptRoute.dispatch });
         try self.prompt_timer.?.timerUpdate(@intCast(local_prompt.lifetime_ms));
+        self.prompt_deadline = channel.nowMs(self.state.store.io) + local_prompt.lifetime_ms;
+        if (self.fixture_pipe_mode and self.pipe_input >= 0) self.pipe_id = id;
         route.id = id;
     }
 
@@ -97,6 +208,7 @@ const App = struct {
 
     fn promptTimeout(self: *App) c_int {
         self.state.expirePrompt();
+        if (self.pipe_id != 0) self.retirePipe(.expired);
         const conn = self.conn orelse return 0;
         self.syncPrompt(conn) catch {
             self.failed = true;
@@ -398,6 +510,12 @@ const App = struct {
         };
         if (self.state.prompt_to_start) |id| {
             self.state.prompt_to_start = null;
+            if (self.fixture_pipe_mode) {
+                self.startPipe(id) catch {
+                    self.completePipe(conn, id, .failed);
+                };
+                return;
+            }
             self.finishSyntheticPrompt(conn, id) catch {
                 self.failed = true;
                 self.state.lock();
@@ -411,7 +529,7 @@ const App = struct {
 
 pub fn main(init: std.process.Init) !void {
     const args = init.minimal.args.vector;
-    if (args.len != 6 or !std.mem.eql(u8, std.mem.span(args[1]), "--fixture-bus") or
+    if ((args.len != 6 and args.len != 10) or !std.mem.eql(u8, std.mem.span(args[1]), "--fixture-bus") or
         !std.mem.eql(u8, std.mem.span(args[3]), "--fixture-dir")) return error.ExplicitFixtureRequired;
     if (std.c.geteuid() == 0) return error.RunAsDesktopUser;
     const address = std.mem.span(args[2]);
@@ -428,7 +546,9 @@ pub fn main(init: std.process.Init) !void {
     if (!std.mem.eql(u8, address, expected_bus) or !std.mem.eql(u8, std.mem.span(args[4]), expected_dir))
         return error.ExplicitFixtureRequired;
     const mode = std.mem.span(args[5]);
-    if (!std.mem.eql(u8, mode, "--seed") and !std.mem.eql(u8, mode, "--reopen") and !std.mem.eql(u8, mode, "--locked") and !std.mem.eql(u8, mode, "--locked-prompt-accept"))
+    const pipe_mode = std.mem.eql(u8, mode, "--locked-prompt-pipe");
+    if (pipe_mode != (args.len == 10)) return error.ExplicitFixtureRequired;
+    if (!pipe_mode and !std.mem.eql(u8, mode, "--seed") and !std.mem.eql(u8, mode, "--reopen") and !std.mem.eql(u8, mode, "--locked") and !std.mem.eql(u8, mode, "--locked-prompt-accept"))
         return error.ExplicitFixtureRequired;
     try platform.process.denyDumps();
     platform.process.ignoreBrokenPipes();
@@ -438,6 +558,18 @@ pub fn main(init: std.process.Init) !void {
     defer secure.destroy(app);
     app.* = .{ .state = try model.StateType(wire).init(dir, init.io, init.gpa), .fixture_prompt_accept = std.mem.eql(u8, mode, "--locked-prompt-accept") };
     defer app.state.deinit();
+    // The harness owns the disposable graphical child. No bus argument
+    // controls descriptors, executable paths, or the fixture environment.
+    if (pipe_mode) {
+        if (!std.mem.eql(u8, std.mem.span(args[6]), "--input-fd") or
+            !std.mem.eql(u8, std.mem.span(args[8]), "--status-fd")) return error.ExplicitFixtureRequired;
+        const input = try fixtureFd(std.mem.span(args[7]), .RDONLY);
+        const status = try fixtureFd(std.mem.span(args[9]), .WRONLY);
+        if (input == status) return error.ExplicitFixtureRequired;
+        app.fixture_pipe_mode = true;
+        app.pipe_input = input;
+        app.pipe_status = status;
+    }
     // Exercise the same local prompt boundary with synthetic inputs only.
     if (std.mem.eql(u8, mode, "--seed")) {
         var prompt = try local_prompt.Controller.init();
@@ -465,6 +597,8 @@ pub fn main(init: std.process.Init) !void {
     const conn = try C.open(secure, display.getEventLoop(), address);
     defer conn.destroy();
     app.conn = conn;
+    app.loop = display.getEventLoop();
+    defer app.retirePipe(.cancelled);
     app.prompt_timer = try display.getEventLoop().addTimer(*App, App.promptTimeout, app);
     defer app.prompt_timer.?.remove();
     conn.wipe_buffers = true;
@@ -484,4 +618,17 @@ pub fn main(init: std.process.Init) !void {
     _ = try conn.hello(app, App.hello);
     while (!app.failed and !conn.closed) try display.getEventLoop().dispatch(-1);
     if (app.failed or !app.named) return error.NameNotOwned;
+}
+
+fn fixtureFd(value: []const u8, access: std.posix.ACCMODE) !c_int {
+    const fd = try std.fmt.parseInt(c_int, value, 10);
+    if (fd <= 2) return error.ExplicitFixtureRequired;
+    const stat = platform.fs.statFd(fd) orelse return error.ExplicitFixtureRequired;
+    if (stat.mode & std.posix.S.IFMT != std.posix.S.IFIFO or stat.uid != std.c.geteuid())
+        return error.ExplicitFixtureRequired;
+    const raw = std.c.fcntl(fd, std.posix.F.GETFL);
+    if (raw < 0) return error.ExplicitFixtureRequired;
+    const flags: std.posix.O = @bitCast(@as(u32, @intCast(raw)));
+    if (flags.ACCMODE != access or !flags.NONBLOCK) return error.ExplicitFixtureRequired;
+    return fd;
 }
