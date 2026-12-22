@@ -8,6 +8,7 @@ test {
     _ = records;
     _ = @import("secret_service/vault_items.zig");
     _ = @import("secret_service/provider_policy.zig");
+    _ = @import("secret_service/provider_discovery.zig");
 }
 
 test "encrypted record snapshots reopen with stable IDs and intact binary values" {
