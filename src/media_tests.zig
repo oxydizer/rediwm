@@ -1,5 +1,6 @@
 //! Media policy, wire protocol and client callback tests.
 test {
+    _ = @import("player/queue_model.zig");
     _ = @import("media/snapshot.zig");
     _ = @import("media/presentation.zig");
     _ = @import("media/selection.zig");
