@@ -70,6 +70,21 @@ pub fn add(ctx: Context) void {
     run_engine.addFileArg(b.path("tests/player_native_engine.py"));
     run_engine.addArtifactArg(engine_fixture);
     b.step("test-player-native-engine", "Qualify the native Zig engine owner with paced null audio").dependOn(&run_engine.step);
+    const controller_fixture = b.addExecutable(.{
+        .name = "rediwm-player-native-controller-fixture",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/player_native_controller_fixture_main.zig"), .target = ctx.target, .optimize = ctx.optimize, .link_libc = true }),
+    });
+    controller_fixture.root_module.addImport("dbus", ctx.dbus_mod);
+    controller_fixture.root_module.addImport("wayland", ctx.wayland);
+    controller_fixture.root_module.addImport("platform", ctx.platform_mod);
+    controller_fixture.root_module.addImport("c_player_engine", @import("support.zig").cHeader(b, ctx.target, ctx.optimize, b.path("src/player/engine.h"), &.{}));
+    controller_fixture.root_module.addCSourceFile(.{ .file = b.path("src/player/engine.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DRP_TEST_NULL_DEVICE" } });
+    controller_fixture.root_module.linkLibrary(miniaudio(ctx));
+    controller_fixture.root_module.linkSystemLibrary("m", .{});
+    const run_controller = b.addSystemCommand(&.{"python3"});
+    run_controller.addFileArg(b.path("tests/player_native_engine.py"));
+    run_controller.addArtifactArg(controller_fixture);
+    b.step("test-player-native-controller", "Qualify native playback command handling with paced null audio").dependOn(&run_controller.step);
     const install = b.addInstallArtifact(player, .{});
     // Registers the player for audio types, so Open With lists it and an
     // explicit default can replace it (Files falls back to it otherwise).
