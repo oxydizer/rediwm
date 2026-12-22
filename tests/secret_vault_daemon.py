@@ -286,6 +286,9 @@ def run(binary):
                                 bad(call(ALIAS, PROPS, "Get", COLLECTION_IFACE, "Items"), "IsLocked")
                             else:
                                 locked(False)
+                                dates = call(ALIAS, PROPS, "GetAll", COLLECTION_IFACE)
+                                good(dates, "'Created': <uint64 ")
+                                good(dates, "'Modified': <uint64 ")
                                 # Sequential, independent peers exceed the entire
                                 # session quota only if disconnect retirement works.
                                 for _ in range(20):
