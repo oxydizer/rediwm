@@ -10,16 +10,20 @@ const item_prefix = collection_path ++ "/";
 const test_wire = @import("../dbus/wire.zig");
 const TestState = model.StateType(test_wire);
 
-fn call(state: *TestState, path: []const u8, iface: []const u8, member: []const u8, sig: []const u8, body: *test_wire.Writer, out: *test_wire.Writer) ![]const u8 {
+fn callFrom(state: *TestState, sender: []const u8, path: []const u8, iface: []const u8, member: []const u8, sig: []const u8, body: *test_wire.Writer, out: *test_wire.Writer) ![]const u8 {
     var packet = try test_wire.encode(std.testing.allocator, .method_call, 0, 1, .{
         .path = path,
         .interface = iface,
         .member = member,
-        .sender = ":1.25",
+        .sender = sender,
         .signature = sig,
     }, body);
     defer packet.deinit();
     return state.handle(try test_wire.decode(packet.bytes.items), out);
+}
+
+fn call(state: *TestState, path: []const u8, iface: []const u8, member: []const u8, sig: []const u8, body: *test_wire.Writer, out: *test_wire.Writer) ![]const u8 {
+    return callFrom(state, ":1.25", path, iface, member, sig, body, out);
 }
 
 const sample_password = "synthetic daemon-state test password";
@@ -135,4 +139,58 @@ test "vault-backed metadata reopens and disappears behind a collection lock" {
     try reply.done();
     try std.testing.expectError(error.VaultLocked, state.store.get(1));
     try std.testing.expectError(error.NoSession, state.sessions.lookup(":1.25", live_session));
+}
+
+test "encoded private session negotiation checks owner and retires on lock" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "vault", .fromMode(0o700));
+    const dir = try tmp.dir.openDir(io, "vault", .{ .follow_symlinks = false });
+    defer dir.close(io);
+    var state = try TestState.init(dir, io, a);
+    defer state.deinit();
+    var input: test_wire.Writer = .{ .allocator = a };
+    defer input.deinit();
+    var output: test_wire.Writer = .{ .allocator = a };
+    defer output.deinit();
+    var empty: test_wire.Writer = .{ .allocator = a };
+    defer empty.deinit();
+    try input.string(@import("session_handshake.zig").algorithm);
+    try input.variant("ay");
+    const arr = try input.beginArray(1);
+    try input.byte(2); // deliberately non-secret synthetic peer
+    try input.endArray(arr);
+    try std.testing.expectError(error.VaultLocked, call(&state, service_path, service_interface, "OpenSession", "sv", &input, &output));
+    try state.initialize(sample_password);
+    try std.testing.expectEqualStrings("vo", try call(&state, service_path, service_interface, "OpenSession", "sv", &input, &output));
+    var reply: test_wire.Reader = .{ .bytes = output.bytes.items };
+    try std.testing.expectEqualStrings("ay", try reply.variant());
+    var public = try reply.array(1);
+    _ = try public.take(128);
+    try public.done();
+    const path = try reply.objectPath();
+    try std.testing.expectEqualStrings(model.session_prefix ++ "1", path);
+    try reply.done();
+    // Copy path before clearing the output writer.
+    var path_buf: [128]u8 = undefined;
+    @memcpy(path_buf[0..path.len], path);
+    const owned_path = path_buf[0..path.len];
+    output.bytes.clearRetainingCapacity();
+    try std.testing.expectError(error.NoSession, callFrom(&state, ":2.8", owned_path, model.session_interface, "Close", "", &empty, &output));
+    _ = try state.sessions.lookup(":1.25", 1);
+    try std.testing.expectEqualStrings("", try call(&state, owned_path, model.session_interface, "Close", "", &empty, &output));
+    try std.testing.expectError(error.NoSession, state.sessions.lookup(":1.25", 1));
+    try std.testing.expectError(error.NoSession, call(&state, owned_path, model.session_interface, "Close", "", &empty, &output));
+    for (0..@import("session_registry.zig").max_per_owner) |_| {
+        output.bytes.clearRetainingCapacity();
+        _ = try call(&state, service_path, service_interface, "OpenSession", "sv", &input, &output);
+    }
+    output.bytes.clearRetainingCapacity();
+    try std.testing.expectError(error.LimitExceeded, call(&state, service_path, service_interface, "OpenSession", "sv", &input, &output));
+    // A lock retires every live session, including earlier IDs.
+    state.lock();
+    var ids: [@import("session_registry.zig").max_sessions]u64 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), state.sessions.activeIds(&ids).len);
 }
