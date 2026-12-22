@@ -7,7 +7,7 @@ const magic = "RDIITEM\x01";
 pub const max_records = 1024;
 pub const max_attrs = 32;
 const max_string = 4096;
-const max_value = 64 * 1024;
+pub const max_value = 64 * 1024;
 
 pub const Attribute = struct { name: []const u8, value: []const u8 };
 pub const Record = struct {
