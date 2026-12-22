@@ -5,8 +5,7 @@ Drafted 2026-12-22 for the `feat/shell-ime-cjk-wrapping` branch, on v0.4.2
 serve yet. No translation is part of this work: both fixes matter to people
 who run the English interface and write in Chinese, Japanese or Korean.
 
-Status: all stages built and the input method suites pass; the last
-checks with real Fcitx5 are open. See "As built" at the end.
+Status: built and qualified on the owner's machine, with real Fcitx5. See "As built" at the end.
 
 ## The two problems
 
@@ -198,8 +197,13 @@ the toast's close button.
 Real Fcitx5 with Pinyin, in a nested session, 2026-12-22: typing `weixin` in
 Start search shows the composition underlined at the caret with the candidate
 window beside it, and leaves the results alone until something is committed.
-Still to check by hand: committing, holding Backspace, Settings, rename, notes
-and a Chinese notification.
+The owner also confirmed: committing 微信 and
+finding an app of that name, holding Backspace at normal speed, composing in
+Settings search, renaming a desktop file, a sticky note's title and body, and
+a Chinese notification wrapping over several lines and closing from its X.
+
+Not checked: "Open with", candidate placement at a fractional scale, near a
+screen edge or over a zoomed window, and methods other than Pinyin.
 
 Differences from the design:
 
@@ -213,10 +217,11 @@ Differences from the design:
 * Clipboard search takes the method only once a search has begun; before that
   its letters are commands (P pins).
 * Key repeat was settled in the code: a method's own keyboard never arms the
-  shell's repeat, because the method repeats what it holds. Still to confirm
-  with real Fcitx5.
+  shell's repeat, because the method repeats what it holds. Confirmed with
+  real Fcitx5.
 * The candidate window for "Open with" sits at the start of its field, not at
   the caret: that field measures its text only while painting.
 * A click on a candidate no longer counts as a click outside the start menu.
-* `shell_ime.py` covers the start menu and Settings search. Rename, notes,
-  "Open with", secrets and the lock screen are on the list for a hand check.
+* `shell_ime.py` covers the start menu and Settings search. Rename and
+  notes were checked by hand; "Open with", secrets and the lock screen are
+  covered by the code only.
