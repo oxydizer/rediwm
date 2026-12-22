@@ -300,3 +300,27 @@ durable metadata edits, malformed dictionaries, read-only properties
 and change descriptors. Native fixture qualification includes metadata
 round trips on the private bus; signal delivery and real provider
 activation are not yet qualified.
+
+
+### Item dates and introspection
+
+Record payload v2 adds authenticated, encrypted Created and Modified
+values as unsigned Unix seconds. The v1 decoder remains supported:
+unknown historical dates stay zero and are never reconstructed from file
+metadata. A successful create assigns both dates; a successful replacement
+retains Created and updates Modified without moving backwards if the
+wall clock regresses. Unrelated items retain their original dates.
+The new payload is written only as part of a successful mutation; all
+existing envelope and durability checks still apply. Collection-level
+timestamps remain separate.
+
+The private fixture now exposes those item properties as read-only
+unsigned 64-bit values and invalidates Modified after durable edits.
+Its static Introspectable descriptions expose supported methods,
+properties and signals only. They do not contain labels, attribute
+values, item inventories or session keys. Retired routes remain removed;
+the synthetic session introspection route checks ownership. Service and
+collection GetAll return accessible properties, omitting Items while the
+vault is locked rather than pretending that the collection is empty.
+Native tests exercise the metadata and introspection on the private bus;
+this is not a production provider.
