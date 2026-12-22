@@ -5,8 +5,8 @@ Drafted 2026-12-22 for the `feat/shell-ime-cjk-wrapping` branch, on v0.4.2
 serve yet. No translation is part of this work: both fixes matter to people
 who run the English interface and write in Chinese, Japanese or Korean.
 
-Status: all stages built and the input method suites pass; waiting for a
-comparison of two other suites with master, and for real Fcitx5. See "As built" at the end.
+Status: all stages built and the input method suites pass; waiting for the
+rest of two suites that fail early on master too, and for real Fcitx5. See "As built" at the end.
 
 ## The two problems
 
@@ -180,7 +180,10 @@ because it runs as root.
 Owner's machine, 2026-12-22, scale 1, at `f3eebf1`: `zig build test` has no
 failures. `shell_ime.py`, `ime_refocus.py`, `text_input_v1.py`,
 `switcher_ime.py`, `input_sources.py` and `dead_keys.py` pass. Two suites fail
-and still need a run on master (`54cf71e`) to compare:
+the same way on master (`54cf71e`), 3 runs out of 3 in each checkout, so this
+branch is not the cause. Each stops there, so what follows has not run: the
+rest of `start_menu.py`, and step 13 of `notifications.py`, which clicks and
+expires a toast.
 
 * `start_menu.py`: the menu painted twice, not once, on a warm reopen at 1.5x
   with two outputs. No input method is connected there, so the new code
