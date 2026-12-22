@@ -1,0 +1,178 @@
+//! Vault-backed service state, owned by the standalone daemon's worker.
+//! This increment exposes only collection metadata and explicit locking.
+//! Secret transfer is deliberately unavailable until encrypted sessions exist.
+const std = @import("std");
+const items = @import("vault_items.zig");
+const records = @import("vault_records.zig");
+
+pub const service_path = "/org/freedesktop/secrets";
+pub const collection_path = service_path ++ "/collection/redi_vault";
+pub const default_path = service_path ++ "/aliases/default";
+pub const service_interface = "org.freedesktop.Secret.Service";
+pub const collection_interface = "org.freedesktop.Secret.Collection";
+pub const properties_interface = "org.freedesktop.DBus.Properties";
+const item_prefix = collection_path ++ "/";
+
+fn eq(a: []const u8, b: []const u8) bool {
+    return std.mem.eql(u8, a, b);
+}
+
+pub fn StateType(comptime wire: type) type {
+    return struct {
+        const State = @This();
+        store: items.ItemStore,
+
+        pub fn init(dir: std.Io.Dir, io: std.Io, allocator: std.mem.Allocator) !State {
+            return .{ .store = try items.ItemStore.init(dir, io, allocator) };
+        }
+
+        pub fn deinit(self: *State) void {
+            self.store.deinit();
+            self.* = undefined;
+        }
+
+        pub fn isLocked(self: *const State) bool {
+            return self.store.vault.isLocked();
+        }
+
+        /// Only the trusted local prompt may call these. They are NOT
+        /// exported as D-Bus methods, and unlock never creates a new vault.
+        pub fn initialize(self: *State, password: []const u8) !void {
+            try self.store.initialize(password);
+        }
+
+        pub fn unlock(self: *State, password: []const u8) !void {
+            try self.store.unlock(password);
+        }
+
+        pub fn lock(self: *State) void {
+            self.store.lock();
+        }
+
+        fn collection(path: []const u8) bool {
+            return eq(path, collection_path) or eq(path, default_path);
+        }
+
+        fn paths(out: *wire.Writer, ids: []const u64) !void {
+            const array = try out.beginArray(4);
+            for (ids) |id| {
+                var buf: [128]u8 = undefined;
+                try out.objectPath(try std.fmt.bufPrint(&buf, "{s}{d}", .{ item_prefix, id }));
+            }
+            try out.endArray(array);
+        }
+
+        fn match(self: *const State, reader: *wire.Reader, out: *wire.Writer) !void {
+            var entries = try reader.array(8);
+            var attrs: [records.max_attrs]records.Attribute = undefined;
+            var n: usize = 0;
+            while (entries.offset < entries.bytes.len) {
+                if (n == attrs.len) return error.LimitExceeded;
+                try entries.alignTo(8);
+                attrs[n] = .{ .name = try entries.string(), .value = try entries.string() };
+                n += 1;
+            }
+            try entries.done();
+            try reader.done();
+            try records.validateAttributes(attrs[0..n]);
+            var ids: [records.max_records]u64 = undefined;
+            // All attributes are encrypted at rest. Never return a misleading
+            // empty match or cache item IDs/attributes while the vault is locked.
+            try paths(out, try self.store.find(attrs[0..n], &ids));
+        }
+
+        fn property(self: *const State, path: []const u8, reader: *wire.Reader, out: *wire.Writer) !void {
+            const iface = try reader.string();
+            const name = try reader.string();
+            try reader.done();
+            if (eq(path, service_path) and eq(iface, service_interface) and eq(name, "Collections")) {
+                try out.variant("ao");
+                const array = try out.beginArray(4);
+                try out.objectPath(collection_path);
+                try out.endArray(array);
+                return;
+            }
+            if (!collection(path) or !eq(iface, collection_interface)) return error.UnknownProperty;
+            if (eq(name, "Locked")) {
+                try out.variant("b");
+                try out.boolean(self.isLocked());
+            } else if (eq(name, "Label")) {
+                try out.variant("s");
+                try out.string("RediWM");
+            } else if (eq(name, "Items")) {
+                var ids: [records.max_records]u64 = undefined;
+                const found = try self.store.find(&.{}, &ids);
+                try out.variant("ao");
+                try paths(out, found);
+            } else return error.UnknownProperty;
+        }
+
+        fn lockObjects(self: *State, reader: *wire.Reader, out: *wire.Writer) !void {
+            var objects = try reader.array(4);
+            var wanted = false;
+            var count: usize = 0;
+            while (objects.offset < objects.bytes.len) {
+                count += 1;
+                if (count > records.max_records) return error.LimitExceeded;
+                if (!collection(try objects.objectPath())) return error.InvalidArguments;
+                wanted = true;
+            }
+            try objects.done();
+            try reader.done();
+            // Fully validate and prepare the reply before changing state.
+            const array = try out.beginArray(4);
+            if (wanted) try out.objectPath(collection_path);
+            try out.endArray(array);
+            try out.objectPath("/");
+            if (wanted) self.lock();
+        }
+
+        /// A fresh reply writer is required. Discard it on any error.
+        pub fn handle(self: *State, request: wire.Message, out: *wire.Writer) ![]const u8 {
+            const owner = request.headers.sender orelse return error.InvalidArguments;
+            if (request.kind != .method_call or !wire.validUniqueName(owner)) return error.InvalidArguments;
+            const path = request.headers.path orelse return error.InvalidArguments;
+            const iface = request.headers.interface orelse return error.InvalidArguments;
+            const member = request.headers.member orelse return error.InvalidArguments;
+            const sig = request.headers.signature;
+            var reader = request.body;
+
+            if ((eq(path, service_path) or collection(path)) and eq(iface, properties_interface) and eq(member, "Get")) {
+                if (!eq(sig, "ss")) return error.InvalidArguments;
+                try self.property(path, &reader, out);
+                return "v";
+            }
+            if (eq(path, service_path) and eq(iface, service_interface)) {
+                if (eq(member, "ReadAlias")) {
+                    if (!eq(sig, "s")) return error.InvalidArguments;
+                    const alias = try reader.string();
+                    try reader.done();
+                    try out.objectPath(if (eq(alias, "default")) collection_path else "/");
+                    return "o";
+                }
+                if (eq(member, "SearchItems")) {
+                    if (!eq(sig, "a{ss}")) return error.InvalidArguments;
+                    try self.match(&reader, out);
+                    try paths(out, &.{});
+                    return "aoao";
+                }
+                if (eq(member, "Lock")) {
+                    if (!eq(sig, "ao")) return error.InvalidArguments;
+                    try self.lockObjects(&reader, out);
+                    return "aoo";
+                }
+                if (eq(member, "OpenSession") or eq(member, "GetSecrets") or eq(member, "Unlock") or eq(member, "CreateCollection") or eq(member, "SetAlias"))
+                    return error.NotSupported;
+            }
+            if (collection(path) and eq(iface, collection_interface)) {
+                if (eq(member, "SearchItems")) {
+                    if (!eq(sig, "a{ss}")) return error.InvalidArguments;
+                    try self.match(&reader, out);
+                    return "ao";
+                }
+                if (eq(member, "CreateItem") or eq(member, "Delete")) return error.NotSupported;
+            }
+            return error.UnknownMethod;
+        }
+    };
+}
