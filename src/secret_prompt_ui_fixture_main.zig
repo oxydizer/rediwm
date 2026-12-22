@@ -11,6 +11,8 @@ const transport = @import("secret_service/prompt_channel.zig");
 const secure = @import("network/secure_allocator.zig").allocator;
 const platform = @import("platform");
 const W = ui.layout.Widget;
+const geometry = @import("secret_service/prompt_layout.zig");
+const mask = @import("secret_service/prompt_mask.zig");
 
 const App = struct {
     mode: local.Mode,
@@ -26,8 +28,8 @@ const App = struct {
     password: local.Input,
     confirmation: local.Input,
     scratch: *[64]u8,
-    w: i32 = 420,
-    h: i32 = 300,
+    w: i32 = geometry.default_width,
+    h: i32 = geometry.minHeight(true),
     scale: i32 = 1,
     density: f64 = 1,
     dirty: bool = true,
@@ -170,13 +172,15 @@ const App = struct {
         const height: f32 = @floatFromInt(self.h);
         self.root.computed_width = width;
         self.root.computed_height = height;
-        ui.arrange.arrange(&self.buttons[0], width - 256, height - 55, 104, 36);
-        ui.arrange.arrange(&self.buttons[1], width - 144, height - 55, 124, 36);
+        const g = geometry.layout(self.w, self.h, self.mode == .setup);
+        const secondary = if (self.waiting or self.result != null) g.close else g.cancel;
+        ui.arrange.arrange(&self.buttons[0], secondary.x, secondary.y, secondary.w, secondary.h);
+        ui.arrange.arrange(&self.buttons[1], g.confirm.x, g.confirm.y, g.confirm.w, g.confirm.h);
     }
 
     pub fn resize(self: *App, w: i32, h: i32) void {
-        self.w = @max(340, w);
-        self.h = @max(280, h);
+        self.w = @max(geometry.min_width, w);
+        self.h = @max(geometry.minHeight(self.mode == .setup), h);
         self.layout();
         self.dirty = true;
     }
@@ -250,8 +254,11 @@ const App = struct {
         self.ensure();
         if (code != 0x110) return;
         if (pressed) {
-            if (self.py >= 95 and self.py < 137) self.second = false;
-            if (self.mode == .setup and self.py >= 157 and self.py < 199) self.second = true;
+            const g = geometry.layout(self.w, self.h, self.mode == .setup);
+            if (!self.waiting and self.result == null) {
+                if (g.first.contains(self.px, self.py)) self.second = false;
+                if (self.mode == .setup and g.second.contains(self.px, self.py)) self.second = true;
+            }
             self.dispatcher.pointerButtonDown(&self.root, self.px, self.py);
         } else self.dispatcher.pointerButtonUp(&self.root, self.px, self.py);
         self.dirty = true;
@@ -300,7 +307,9 @@ const App = struct {
             self.error_text = "Test passphrase is too long.";
             self.password.clear();
             self.confirmation.clear();
+            return;
         };
+        self.error_text = "";
     }
 
     pub fn handleKey(_: *App, _: u32, _: []const u8) void {}
@@ -308,37 +317,90 @@ const App = struct {
         return false;
     }
 
-    fn field(self: *App, cr: *c.cairo_t, y: f64, label: []const u8, count: usize, selected: bool) void {
-        cairo.setSource(cr, theme.global.window_fg);
-        cairo.drawText(cr, label, 20, y - 8, 13, false);
-        cairo.roundedPath(cr, 20, y, @floatFromInt(self.w - 40), 36, 6);
-        c.cairo_set_line_width(cr, if (selected and self.focused) 2 else 1);
-        c.cairo_stroke(cr);
-        // Only fixed bullet glyphs, never secret bytes, reach the renderer.
-        cairo.drawText(cr, @import("secret_service/prompt_mask.zig").text(count), 30, y + 24, 16, true);
+    fn field(self: *App, renderer: *ui.paint.Renderer, label_box: geometry.Rect, box: geometry.Rect, label: []const u8, count: usize, selected: bool) void {
+        const palette = renderer.palette orelse theme.shellPalette();
+        renderer.drawText(label_box.x, label_box.y, label_box.w, label_box.h, .{
+            .content = label,
+            .font_size = palette.font_size,
+            .weight = 600,
+            .color = palette.fg,
+        });
+        // Use the shared RediKit field chrome, but only a fixed mask is
+        // handed to its text renderer. Never pass the input storage.
+        const placed = ui.widgets.field.paintFrame(renderer, .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h }, .{
+            .leading_icon = .lock,
+        }, .{ .focused = selected and self.focused, .invalid = self.error_text.len > 0 });
+        const shown = mask.text(count);
+        const content = if (count == 0) "Enter disposable passphrase" else shown;
+        const style: ui.layout.TextStyle = .{
+            .content = content,
+            .font_size = placed.font_size,
+            .color = if (count == 0) palette.dim else palette.fg,
+        };
+        renderer.drawText(placed.text.x, placed.text.y, placed.text.w, placed.text.h, style);
+        if (selected and self.focused and count != 0) {
+            const advance = @min(placed.text.w - 2, renderer.textWidth(style) + 2);
+            if (advance >= 0) renderer.fillRect(placed.text.x + advance, placed.text.y + 12, 1, 20, .{ .color = palette.accent });
+        }
     }
 
     pub fn render(self: *App, cr: *c.cairo_t) void {
         self.ensure();
         self.layout();
-        cairo.setSource(cr, theme.global.app_bg);
+        const palette = theme.shellPalette();
+        cairo.setSource(cr, palette.window_bg);
         c.cairo_paint(cr);
-        cairo.setSource(cr, theme.global.window_fg);
-        cairo.drawText(cr, if (self.mode == .setup) "Set up App Secrets" else "Unlock App Secrets", 20, 31, 22, true);
-        cairo.drawText(cr, "Disposable test vault — do not use a real password.", 20, 58, 12, false);
-        if (!self.waiting and self.result == null) {
-            self.field(cr, 95, "Test passphrase", self.password.len, !self.second);
-            if (self.mode == .setup) self.field(cr, 157, "Confirm test passphrase", self.confirmation.len, self.second);
-        }
-        if (self.error_text.len > 0) cairo.drawText(cr, self.error_text, 20, 222, 12, false);
+        const g = geometry.layout(self.w, self.h, self.mode == .setup);
         self.root.children = if (self.waiting or self.result != null) self.buttons[0..1] else &self.buttons;
         ui.input.active_dispatcher = &self.dispatcher;
         defer ui.input.active_dispatcher = null;
         if (cairo.Layer.begin(cr, .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.h) })) |value| {
             var layer = value;
-            layer.renderer.palette = theme.shellPalette();
-            layer.renderer.keyboard_focus_active = self.focused;
-            ui.paint.paint(&self.root, &layer.renderer);
+            const renderer = &layer.renderer;
+            renderer.palette = palette;
+            renderer.keyboard_focus_active = self.focused;
+            const title = if (self.result) |status|
+                (if (status == .success) "Vault ready" else "Request ended")
+            else if (self.mode == .setup) "Set up App Secrets" else "Unlock App Secrets";
+            ui.widgets.dialog.paintHeader(renderer, g.header.x, g.header.y, g.header.w, .{
+                .icon = if (self.result == .success) .checkmark else .lock,
+                .title = title,
+                .subtitle = if (self.waiting) "Waiting for the vault worker" else "Private vault • RediWM",
+                .compact = false,
+            });
+            renderer.fillRect(g.notice.x, g.notice.y, g.notice.w, g.notice.h, .{
+                .color = palette.app_item,
+                .radius = palette.field_radius,
+                .border_width = 1,
+                .border_color = palette.app_item_border,
+            });
+            renderer.drawText(g.notice.x + 10, g.notice.y, g.notice.w - 20, g.notice.h, .{
+                .content = "Test vault only. Never enter a real password.",
+                .font_size = palette.font_size,
+                .color = palette.dim,
+            });
+            if (!self.waiting and self.result == null) {
+                self.field(renderer, g.first_label, g.first, "Passphrase", self.password.len, !self.second);
+                if (self.mode == .setup) self.field(renderer, g.second_label, g.second, "Confirm passphrase", self.confirmation.len, self.second);
+                renderer.drawText(g.feedback.x, g.feedback.y, g.feedback.w, g.feedback.h, .{
+                    .content = if (self.error_text.len != 0) self.error_text else if (self.mode == .setup) "At least 12 bytes; both entries must match." else "Enter unlocks the vault. Esc cancels.",
+                    .font_size = palette.font_size,
+                    .color = if (self.error_text.len != 0) palette.danger else palette.dim,
+                });
+            } else {
+                renderer.fillRect(g.result_card.x, g.result_card.y, g.result_card.w, g.result_card.h, .{
+                    .color = palette.app_item,
+                    .radius = palette.field_radius,
+                    .border_width = 1,
+                    .border_color = palette.app_item_border,
+                });
+                renderer.drawText(g.result_card.x + 16, g.result_card.y + 8, g.result_card.w - 32, g.result_card.h - 16, .{
+                    .content = self.error_text,
+                    .font_size = palette.font_size,
+                    .color = if (self.result == .success or self.waiting) palette.fg else palette.danger,
+                });
+            }
+            ui.paint.paint(&self.root, renderer);
             layer.finish();
         }
     }
@@ -378,7 +440,8 @@ pub fn main(init: std.process.Init) !void {
         if (app.generation == 0) return error.ExplicitFixtureRequired;
         app.managed = true;
     }
-    try kit.window.run(App, &app, init, .{ .app_id = "rediwm-secret-prompt-ui-fixture", .default_width = 420, .default_height = 300, .min_width = 340, .min_height = 280 });
+    app.h = geometry.minHeight(mode == .setup);
+    try kit.window.run(App, &app, init, .{ .app_id = "rediwm-secret-prompt-ui-fixture", .default_width = geometry.default_width, .default_height = app.h, .min_width = geometry.min_width, .min_height = app.h });
 }
 
 fn createApp(io: std.Io, fd: c_int, status_fd: c_int, mode: local.Mode) !App {
