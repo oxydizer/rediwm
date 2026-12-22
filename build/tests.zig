@@ -346,6 +346,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     daemon_fixture.root_module.linkSystemLibrary("crypto", .{});
     daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/prompt_spawn_fixture.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const daemon_bus = b.addSystemCommand(&.{"python3"});
     daemon_bus.addFileArg(b.path("tests/secret_vault_daemon.py"));
     daemon_bus.addArtifactArg(daemon_fixture);
@@ -395,6 +396,12 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     daemon_prompt_ui.addArtifactArg(daemon_fixture);
     daemon_prompt_ui.addArtifactArg(prompt_ui_fixture);
     b.step("test-secret-vault-daemon-ui", "Manually qualify graphical unlock on the private fixture bus").dependOn(&daemon_prompt_ui.step);
+    const owned_prompt_ui = b.addSystemCommand(&.{"python3"});
+    owned_prompt_ui.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    owned_prompt_ui.addArtifactArg(daemon_fixture);
+    owned_prompt_ui.addArtifactArg(prompt_ui_fixture);
+    owned_prompt_ui.addArg("--owned");
+    b.step("test-secret-vault-owned-prompt", "Manually qualify private daemon prompt child ownership and retirement").dependOn(&owned_prompt_ui.step);
 
     const secret_provider_probe_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/secret_provider_probe_tests.zig"),
@@ -768,6 +775,16 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
+    const prompt_spawn_test = b.addExecutable(.{
+        .name = "secret-prompt-spawn-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
+    });
+    inline for (.{ "src/secret_service/prompt_spawn_fixture.c", "tests/secret_prompt_spawn.c" }) |path|
+        prompt_spawn_test.root_module.addCSourceFile(.{ .file = b.path(path), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    const run_prompt_spawn_test = b.addRunArtifact(prompt_spawn_test);
+    b.step("test-secret-prompt-spawn", "Test fixture child descriptor ownership").dependOn(&run_prompt_spawn_test.step);
+    test_step.dependOn(&run_prompt_spawn_test.step);
+
     const storage_tests = b.step("test-storage-transport", "Test shared volume transport and private D-Bus lifecycle");
     inline for (.{ .{ "volumes-transport-test", "tests/volumes_transport.c" }, .{ "volumes-dbus-test", "tests/volumes_dbus.c" } }) |fixture| {
         const exe = b.addExecutable(.{
