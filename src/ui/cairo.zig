@@ -466,6 +466,16 @@ pub const Layer = struct {
         allocator.free(self.pixels);
         self.pixels = &.{};
     }
+
+    /// Do not keep revealed sensitive glyph pixels in the temporary heap
+    /// layer once it has been composited. The caller still owns the visible
+    /// output surface and must replace its content when reveal ends.
+    pub fn finishSensitive(self: *Layer) void {
+        composite(self.cr, self.pixels, self.width, self.height, self.device_x, self.device_y);
+        std.crypto.secureZero(u32, self.pixels);
+        allocator.free(self.pixels);
+        self.pixels = &.{};
+    }
 };
 
 test "drawText lands its baseline where cairo_show_text would put it" {
