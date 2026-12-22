@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -51,15 +52,26 @@ def helper_checks(root, env, binary):
             argv += ['-b', str(bits)]
         subprocess.run(argv, check=True, env=env, capture_output=True)
 
-    def invoke(action='scan', **fields):
+    def invoke(action='scan', env_override=None, **fields):
         result = subprocess.run([str(binary), 'scan' if action == 'scan' else 'op'],
                                 input=None if action == 'scan' else json.dumps(dict(action=action, **fields)).encode(),
-                                capture_output=True, check=True, env=env, timeout=20)
+                                capture_output=True, check=True, env=env_override if env_override is not None else env, timeout=20)
         assert b'PRIVATE KEY' not in result.stdout
         return json.loads(result.stdout)
 
     def identity(reply, name):
         return next(item for item in reply['inventory']['items'] if any(Path(p['path']).name == name for p in item['locations']))
+
+    # The test socket has no agent protocol or identities. Only metadata is
+    # examined and no connection is made to it.
+    assert invoke()["inventory"]["agent_status"] == "not_configured"
+    dummy_path = root / "synthetic-agent.sock"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stub:
+        stub.bind(str(dummy_path))
+        assert invoke(env_override=dict(env, SSH_AUTH_SOCK=str(dummy_path)))["inventory"]["agent_status"] == "socket_found"
+    dummy_path.unlink()
+    assert invoke(env_override=dict(env, SSH_AUTH_SOCK=str(dummy_path)))["inventory"]["agent_status"] == "unverified"
+    print("PASS: SSH agent socket metadata only, no real agent access")
 
     generate('extensionless')
     generate('protected', 'old secret')
@@ -167,6 +179,7 @@ def page_checks(root, env, binary):
             ui.wait_settled('control_center')
             ui.click('keys', panel='control_center')
             wait(lambda: any(w.get('name') == 'keys_item_0' for w in ui.widgets()) and idle(), 'key inventory')
+            assert ui.find('keys_agent_status')['label'] == 'No SSH agent socket is configured.'
             if preview := os.environ.get('REDIWM_KEYS_SETTINGS_PREVIEW'):
                 ui.wait_settled('control_center')
                 ipc.screenshot(preview)
