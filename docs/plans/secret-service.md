@@ -366,3 +366,25 @@ render only masked length/status, cancel on close and timeout, avoid
 clipboard/inspection/logging exposure, and preserve the explicit
 setup/unlock distinction. The standard D-Bus Prompt object will report
 completion/cancel only after the trusted local interaction is qualified.
+
+### Private prompt result transport
+
+A separate local prompt can return one framed result through an anonymous
+pipe whose descriptors are created and owned by the worker. The bounded
+record has a version, action, mode, generation and two lengths. It has no
+pathname, listener, sender-provided routing, or public bus endpoint. The
+worker requires the expected generation and mode, an exact frame and EOF
+before submitting to the local controller. It retires the ticket on errors
+and uses an absolute boot-clock deadline, including time spent suspended.
+The byte buffer is page-locked and wiped on every exit. Wait only on the
+independent vault worker, never on the compositor.
+
+The noninstalled subprocess fixture accepts just an inherited read
+descriptor and an explicit synthetic runtime directory. The harness
+creates a private anonymous pipe, passes the read end to the fixture,
+writes only synthetic values and closes it. It checks cancellation, stale
+generation, truncated and trailing bytes, a complete packet without EOF,
+successful setup, refused replacement, wrong passphrase and authenticated
+reopen (no snapshot changes from unlock). Production child launch,
+graphical prompt and Secret Service Prompt completion are not wired in
+this increment.
