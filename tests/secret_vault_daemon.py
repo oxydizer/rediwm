@@ -55,7 +55,7 @@ def synthetic_encrypt(key, value):
         destroy(ctx)
 
 
-def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None):
+def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None, wait_reaped=None):
     gio = C.CDLL("libgio-2.0.so.0")
     P = C.c_void_p
     S = C.c_char_p
@@ -178,7 +178,7 @@ def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None):
                 assert len(found) == 1, response
                 return found[0]
 
-            def completion(path, member, arguments, dismissed):
+            def completion(path, member, arguments, dismissed, cancel_after_start=False):
                 first_sub = subscribe(a, SERVICE.encode(), prompt_iface.encode(), b"Completed", path.encode(), None, 0, owner_cb, None, None)
                 second_sub = subscribe(b, SERVICE.encode(), prompt_iface.encode(), b"Completed", path.encode(), None, 0, foreign_cb, None, None)
                 try:
@@ -188,7 +188,10 @@ def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None):
                         # responsive and the store stays locked.
                         assert "<true>" in call(a, ALIAS, PROPS, "Get", f"('{COLLECTION_IFACE}', 'Locked')")
                         call(a, path, prompt_iface, "Prompt", arguments, expected_error="LimitsExceeded")
-                        launch_ui()
+                        if cancel_after_start:
+                            call(a, path, prompt_iface, "Dismiss")
+                        else:
+                            launch_ui()
                     deadline = time.monotonic() + (65.0 if launch_ui is not None else 2.0)
                     while time.monotonic() < deadline and not received:
                         while iterate(None, 0):
@@ -213,6 +216,12 @@ def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None):
                 call(a, first_prompt, prompt_iface, "Dismiss", expected_error="UnknownMethod")
                 next_prompt = offer()
                 assert next_prompt != first_prompt
+            elif wait_reaped is not None:
+                cancelled = offer()
+                completion(cancelled, "Prompt", "('',)", True, cancel_after_start=True)
+                wait_reaped(1)
+                next_prompt = offer()
+                assert next_prompt != cancelled
             else:
                 # An inherited fixture pipe is one-shot, bound to generation 1.
                 next_prompt = offer()
@@ -474,8 +483,93 @@ def run_graphical(binary, ui):
                 stop(child)
 
 
+def run_owned_graphical(binary, ui):
+    """One cancellation then a real unlock; both children must be reaped."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-vault-daemon-") as directory:
+        root = Path(directory)
+        vault = root / "vault"
+        vault.mkdir(mode=0o700)
+        env = dict(os.environ, HOME=directory, XDG_RUNTIME_DIR=directory,
+                   XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
+                   XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
+        display = Path(os.environ["WAYLAND_DISPLAY"])
+        if not display.is_absolute():
+            display = Path(os.environ["XDG_RUNTIME_DIR"]) / display
+        env["WAYLAND_DISPLAY"] = str(display)
+        env.pop("WAYLAND_SOCKET", None)
+        env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        address = f"unix:path={root / 'bus'}"
+        conf = root / "bus.conf"
+        conf.write_text(f"""<busconfig>
+<type>session</type><listen>{address}</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
+</busconfig>""")
+        def stop(child):
+            if child is not None and child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+        def ready(child):
+            for _ in range(100):
+                assert child.poll() is None, "private fixture exited"
+                reply = subprocess.run(
+                    ["gdbus", "call", "--address", address, "--dest", SERVICE,
+                     "--object-path", ROOT, "--method", IFACE + ".ReadAlias", "default",
+                     "--timeout", "2"], capture_output=True, text=True, timeout=4)
+                if reply.returncode == 0:
+                    assert COLLECTION in reply.stdout
+                    return
+                time.sleep(.025)
+            raise AssertionError("private fixture was not ready")
+        seed = daemon = bus = None
+        log = root / "owned.log"
+        try:
+            bus = subprocess.Popen(["dbus-daemon", "--nofork", f"--config-file={conf}"], env=env)
+            for _ in range(100):
+                if (root / "bus").exists():
+                    break
+                assert bus.poll() is None
+                time.sleep(.025)
+            assert (root / "bus").exists()
+            base = [binary, "--fixture-bus", address, "--fixture-dir", vault]
+            seed = subprocess.Popen(base + ["--seed"], env=env)
+            ready(seed)
+            stop(seed)
+            with log.open("wb") as output:
+                daemon = subprocess.Popen(base + ["--locked-prompt-child", str(Path(ui).resolve())],
+                                          env=env, stdout=output, stderr=subprocess.STDOUT)
+            ready(daemon)
+
+            def wait_reaped(count):
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    assert daemon.poll() is None, "fixture exited before reaping child"
+                    if log.read_text().count("synthetic prompt child reaped (collected)") >= count:
+                        return
+                    time.sleep(.025)
+                raise AssertionError("daemon did not collect its prompt child")
+
+            def announce():
+                print("Use only the disposable passphrase 'synthetic private-bus vault password'.", flush=True)
+                print("Wait for the confirmed result, then close the dialog.", flush=True)
+            persistent_sessions(address, None, prompt_accept=True, launch_ui=announce,
+                                wait_reaped=wait_reaped)
+            wait_reaped(2)
+            print("PASS: daemon-owned prompt cancellation, reaping and graphical unlock on a new generation")
+        finally:
+            for child in (daemon, seed, bus):
+                stop(child)
+            if log.exists():
+                print(log.read_text(), end="")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) == 3:
+    if len(sys.argv) == 4 and sys.argv[3] == "--owned":
+        run_owned_graphical(sys.argv[1], sys.argv[2])
+    elif len(sys.argv) == 3:
         run_graphical(sys.argv[1], sys.argv[2])
     else:
         run(sys.argv[1])
