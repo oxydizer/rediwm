@@ -16,6 +16,10 @@ const App = struct {
     mode: local.Mode,
     io: std.Io,
     fd: c_int,
+    status_fd: c_int,
+    status_reader: transport.StatusReader = .{},
+    waiting: bool = false,
+    result: ?transport.Status = null,
     deadline: u64,
     password: local.Input,
     confirmation: local.Input,
@@ -49,6 +53,10 @@ const App = struct {
             _ = std.c.close(self.fd);
             self.fd = -1;
         }
+        if (self.status_fd >= 0) {
+            _ = std.c.close(self.status_fd);
+            self.status_fd = -1;
+        }
         self.password.clear();
         self.confirmation.clear();
         std.crypto.secureZero(u8, self.scratch);
@@ -78,13 +86,61 @@ const App = struct {
     }
 
     pub fn onLoop(self: *App, _: i64) void {
-        if (transport.nowMs(self.io) >= self.deadline) self.requestClose();
+        if (self.result != null) return;
+        if (transport.nowMs(self.io) >= self.deadline) {
+            self.finish(null);
+        }
     }
 
     pub fn timeoutMs(self: *App, _: i64) ?i64 {
         if (self.closed) return 0;
+        if (self.result != null or self.status_fd < 0) return null;
         const now = transport.nowMs(self.io);
         return @intCast(@min(self.deadline -| now, 1000));
+    }
+
+    fn finish(self: *App, result: ?transport.Status) void {
+        if (self.fd >= 0) {
+            _ = std.c.close(self.fd);
+            self.fd = -1;
+        }
+        if (self.status_fd >= 0) {
+            _ = std.c.close(self.status_fd);
+            self.status_fd = -1;
+        }
+        self.password.clear();
+        self.confirmation.clear();
+        std.crypto.secureZero(u8, self.scratch);
+        self.waiting = false;
+        self.result = result orelse .failed;
+        self.error_text = if (result == null)
+            "No verified result. Check the test worker."
+        else switch (result.?) {
+            .success => if (self.mode == .setup) "Test vault created." else "Test vault unlocked.",
+            .authentication_failed => "Incorrect test passphrase. Start a new prompt.",
+            .invalid_input => "Test passphrases were rejected.",
+            .cancelled => "Request cancelled.",
+            .expired => "Request expired. Start a new prompt.",
+            .failed => "The test worker could not complete the request.",
+        };
+        if (self.initialized) self.buttons[0].kind.button.label = "Close";
+        self.dirty = true;
+    }
+
+    pub fn pollFds(self: *App, fds: []c.struct_pollfd) usize {
+        if (self.status_fd < 0 or fds.len == 0) return 0;
+        fds[0] = .{ .fd = self.status_fd, .events = c.POLLIN, .revents = 0 };
+        return 1;
+    }
+
+    pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
+        if (self.status_fd < 0 or fds.len == 0 or fds[0].fd != self.status_fd) return;
+        if (fds[0].revents == 0) return;
+        const result = self.status_reader.readReady(self.status_fd, 1) catch {
+            self.finish(null);
+            return;
+        };
+        if (result) |status| self.finish(if (status == .success and !self.waiting) null else status);
     }
 
     fn ensure(self: *App) void {
@@ -92,7 +148,7 @@ const App = struct {
         self.initialized = true;
         for (&self.buttons, 0..) |*button, i| {
             button.* = .{ .kind = .{ .button = .{
-                .label = if (i == 0) "Cancel" else if (self.mode == .setup) "Create vault" else "Unlock",
+                .label = if (i == 0) (if (self.result != null) "Close" else "Cancel") else if (self.mode == .setup) "Create vault" else "Unlock",
                 .size = .lg,
                 .variant = if (i == 0) .secondary else .primary,
                 .owner = self,
@@ -128,7 +184,7 @@ const App = struct {
     }
 
     fn submit(self: *App) void {
-        if (self.fd < 0 or self.closed) return;
+        if (self.fd < 0 or self.closed or self.waiting or self.result != null) return;
         if (self.password.len == 0 or (self.mode == .setup and
             (self.password.len < local.min_setup_bytes or self.password.len != self.confirmation.len or
                 std.crypto.timing_safe.compare(u8, self.password.bytes, self.confirmation.bytes, .little) != .eq)))
@@ -151,10 +207,17 @@ const App = struct {
         // The test pipe is inherited from the harness. No stdout, clipboard,
         // ordinary IPC, inspection snapshot or D-Bus secret submission.
         transport.writeAll(self.fd, bytes) catch {
-            self.requestClose();
+            self.finish(null);
             return;
         };
-        self.requestClose();
+        _ = std.c.close(self.fd);
+        self.fd = -1;
+        self.password.clear();
+        self.confirmation.clear();
+        std.crypto.secureZero(u8, self.scratch);
+        self.waiting = true;
+        self.error_text = "Waiting for the test worker…";
+        self.dirty = true;
     }
 
     pub fn cancelDrag(self: *App) void {
@@ -205,6 +268,11 @@ const App = struct {
         const sym = c.xkb_state_key_get_one_sym(state, keycode);
         self.dirty = true;
         if (sym == c.XKB_KEY_Escape) return self.requestClose();
+        if (self.result != null) {
+            if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) self.requestClose();
+            return;
+        }
+        if (self.waiting) return;
         if (self.ctrl or self.alt) return;
         if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) {
             if (self.mode == .setup) self.second = !self.second;
@@ -257,9 +325,12 @@ const App = struct {
         cairo.setSource(cr, theme.global.window_fg);
         cairo.drawText(cr, if (self.mode == .setup) "Set up App Secrets" else "Unlock App Secrets", 20, 31, 22, true);
         cairo.drawText(cr, "Disposable test vault — do not use a real password.", 20, 58, 12, false);
-        self.field(cr, 95, "Test passphrase", self.password.len, !self.second);
-        if (self.mode == .setup) self.field(cr, 157, "Confirm test passphrase", self.confirmation.len, self.second);
+        if (!self.waiting and self.result == null) {
+            self.field(cr, 95, "Test passphrase", self.password.len, !self.second);
+            if (self.mode == .setup) self.field(cr, 157, "Confirm test passphrase", self.confirmation.len, self.second);
+        }
         if (self.error_text.len > 0) cairo.drawText(cr, self.error_text, 20, 222, 12, false);
+        self.root.children = if (self.waiting or self.result != null) self.buttons[0..1] else &self.buttons;
         ui.input.active_dispatcher = &self.dispatcher;
         defer ui.input.active_dispatcher = null;
         if (cairo.Layer.begin(cr, .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.h) })) |value| {
@@ -277,7 +348,7 @@ pub fn main(init: std.process.Init) !void {
     platform.process.ignoreBrokenPipes();
     if (std.c.geteuid() == 0) return error.RunAsDesktopUser;
     const args = init.minimal.args.vector;
-    if (args.len != 4 or !std.mem.eql(u8, std.mem.span(args[1]), "--synthetic-prompt-pipe")) return error.ExplicitFixtureRequired;
+    if (args.len != 6 or !std.mem.eql(u8, std.mem.span(args[1]), "--synthetic-prompt-pipe")) return error.ExplicitFixtureRequired;
     const fd = try std.fmt.parseInt(c_int, std.mem.span(args[2]), 10);
     if (fd <= 2) return error.ExplicitFixtureRequired;
     const stat = platform.fs.statFd(fd) orelse return error.ExplicitFixtureRequired;
@@ -288,17 +359,26 @@ pub fn main(init: std.process.Init) !void {
     if (flags.ACCMODE != .WRONLY or !flags.NONBLOCK) return error.ExplicitFixtureRequired;
     const mode_arg = std.mem.span(args[3]);
     const mode: local.Mode = if (std.mem.eql(u8, mode_arg, "--setup")) .setup else if (std.mem.eql(u8, mode_arg, "--unlock")) .unlock else return error.ExplicitFixtureRequired;
-    var app = try createApp(init.io, fd, mode);
+    if (!std.mem.eql(u8, std.mem.span(args[4]), "--status-fd")) return error.ExplicitFixtureRequired;
+    const status_fd = try std.fmt.parseInt(c_int, std.mem.span(args[5]), 10);
+    if (status_fd <= 2 or status_fd == fd) return error.ExplicitFixtureRequired;
+    const status_stat = platform.fs.statFd(status_fd) orelse return error.ExplicitFixtureRequired;
+    if (status_stat.mode & std.posix.S.IFMT != std.posix.S.IFIFO or status_stat.uid != std.c.geteuid()) return error.ExplicitFixtureRequired;
+    const status_flags_raw = std.c.fcntl(status_fd, std.posix.F.GETFL);
+    if (status_flags_raw < 0) return error.ExplicitFixtureRequired;
+    const status_flags: std.posix.O = @bitCast(@as(u32, @intCast(status_flags_raw)));
+    if (status_flags.ACCMODE != .RDONLY or !status_flags.NONBLOCK) return error.ExplicitFixtureRequired;
+    var app = try createApp(init.io, fd, status_fd, mode);
     defer app.deinit();
     try kit.window.run(App, &app, init, .{ .app_id = "rediwm-secret-prompt-ui-fixture", .default_width = 420, .default_height = 300, .min_width = 340, .min_height = 280 });
 }
 
-fn createApp(io: std.Io, fd: c_int, mode: local.Mode) !App {
+fn createApp(io: std.Io, fd: c_int, status_fd: c_int, mode: local.Mode) !App {
     var password = try local.Input.init();
     errdefer password.deinit();
     var confirmation = try local.Input.init();
     errdefer confirmation.deinit();
     const scratch = try secure.create([64]u8);
     @memset(scratch, 0);
-    return .{ .mode = mode, .io = io, .fd = fd, .deadline = transport.nowMs(io) + local.lifetime_ms, .password = password, .confirmation = confirmation, .scratch = scratch };
+    return .{ .mode = mode, .io = io, .fd = fd, .status_fd = status_fd, .deadline = transport.nowMs(io) + local.lifetime_ms, .password = password, .confirmation = confirmation, .scratch = scratch };
 }
