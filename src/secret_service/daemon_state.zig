@@ -16,6 +16,7 @@ pub const session_interface = "org.freedesktop.Secret.Session";
 pub const service_interface = "org.freedesktop.Secret.Service";
 pub const item_interface = "org.freedesktop.Secret.Item";
 pub const collection_interface = "org.freedesktop.Secret.Collection";
+pub const introspect_interface = "org.freedesktop.DBus.Introspectable";
 pub const properties_interface = "org.freedesktop.DBus.Properties";
 pub const Change = union(enum) {
     created: u64,
@@ -27,6 +28,85 @@ pub const Change = union(enum) {
 };
 
 const item_prefix = collection_path ++ "/";
+
+const service_xml =
+    \\<node>
+    \\<interface name="org.freedesktop.DBus.Introspectable">
+    \\<method name="Introspect"><arg type="s" direction="out"/></method>
+    \\</interface>
+    \\<interface name="org.freedesktop.DBus.Properties">
+    \\<method name="Get"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+    \\<method name="GetAll"><arg type="s" direction="in"/><arg type="a{sv}" direction="out"/></method>
+    \\<signal name="PropertiesChanged"><arg type="s"/><arg type="a{sv}"/><arg type="as"/></signal>
+    \\</interface>
+    \\<interface name="org.freedesktop.Secret.Service">
+    \\<method name="ReadAlias"><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
+    \\<method name="SearchItems"><arg type="a{ss}" direction="in"/><arg type="ao" direction="out"/><arg type="ao" direction="out"/></method>
+    \\<method name="Lock"><arg type="ao" direction="in"/><arg type="ao" direction="out"/><arg type="o" direction="out"/></method>
+    \\<method name="OpenSession"><arg type="s" direction="in"/><arg type="v" direction="in"/><arg type="v" direction="out"/><arg type="o" direction="out"/></method>
+    \\<method name="GetSecrets"><arg type="ao" direction="in"/><arg type="o" direction="in"/><arg type="a{o(oayays)}" direction="out"/></method>
+    \\<property name="Collections" type="ao" access="read"/>
+    \\</interface>
+    \\</node>
+;
+
+const collection_xml =
+    \\<node>
+    \\<interface name="org.freedesktop.DBus.Introspectable">
+    \\<method name="Introspect"><arg type="s" direction="out"/></method>
+    \\</interface>
+    \\<interface name="org.freedesktop.DBus.Properties">
+    \\<method name="Get"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+    \\<method name="GetAll"><arg type="s" direction="in"/><arg type="a{sv}" direction="out"/></method>
+    \\<signal name="PropertiesChanged"><arg type="s"/><arg type="a{sv}"/><arg type="as"/></signal>
+    \\</interface>
+    \\<interface name="org.freedesktop.Secret.Collection">
+    \\<method name="SearchItems"><arg type="a{ss}" direction="in"/><arg type="ao" direction="out"/></method>
+    \\<method name="CreateItem"><arg type="a{sv}" direction="in"/><arg type="(oayays)" direction="in"/><arg type="b" direction="in"/><arg type="o" direction="out"/><arg type="o" direction="out"/></method>
+    \\<property name="Label" type="s" access="read"/>
+    \\<property name="Locked" type="b" access="read"/>
+    \\<property name="Items" type="ao" access="read"/>
+    \\<signal name="ItemCreated"><arg type="o"/></signal>
+    \\<signal name="ItemChanged"><arg type="o"/></signal>
+    \\<signal name="ItemDeleted"><arg type="o"/></signal>
+    \\</interface>
+    \\</node>
+;
+
+const item_xml =
+    \\<node>
+    \\<interface name="org.freedesktop.DBus.Introspectable">
+    \\<method name="Introspect"><arg type="s" direction="out"/></method>
+    \\</interface>
+    \\<interface name="org.freedesktop.DBus.Properties">
+    \\<method name="Get"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+    \\<method name="GetAll"><arg type="s" direction="in"/><arg type="a{sv}" direction="out"/></method>
+    \\<signal name="PropertiesChanged"><arg type="s"/><arg type="a{sv}"/><arg type="as"/></signal>
+    \\<method name="Set"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="in"/></method>
+    \\</interface>
+    \\<interface name="org.freedesktop.Secret.Item">
+    \\<method name="GetSecret"><arg type="o" direction="in"/><arg type="(oayays)" direction="out"/></method>
+    \\<method name="SetSecret"><arg type="(oayays)" direction="in"/></method>
+    \\<method name="Delete"><arg type="o" direction="out"/></method>
+    \\<property name="Label" type="s" access="readwrite"/>
+    \\<property name="Attributes" type="a{ss}" access="readwrite"/>
+    \\<property name="Locked" type="b" access="read"/>
+    \\<property name="Created" type="t" access="read"/>
+    \\<property name="Modified" type="t" access="read"/>
+    \\</interface>
+    \\</node>
+;
+
+const session_xml =
+    \\<node>
+    \\<interface name="org.freedesktop.DBus.Introspectable">
+    \\<method name="Introspect"><arg type="s" direction="out"/></method>
+    \\</interface>
+    \\<interface name="org.freedesktop.Secret.Session">
+    \\<method name="Close"></method>
+    \\</interface>
+    \\</node>
+;
 
 fn eq(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
@@ -108,6 +188,10 @@ pub fn StateType(comptime wire: type) type {
             const iface = try reader.string();
             const name = try reader.string();
             try reader.done();
+            try self.propertyValue(path, iface, name, out);
+        }
+
+        fn propertyValue(self: *const State, path: []const u8, iface: []const u8, name: []const u8, out: *wire.Writer) !void {
             if (eq(path, service_path) and eq(iface, service_interface) and eq(name, "Collections")) {
                 try out.variant("ao");
                 const array = try out.beginArray(4);
@@ -128,6 +212,39 @@ pub fn StateType(comptime wire: type) type {
                 try out.variant("ao");
                 try paths(out, found);
             } else return error.UnknownProperty;
+        }
+
+        fn getAll(self: *const State, path: []const u8, reader: *wire.Reader, out: *wire.Writer) !void {
+            const iface = try reader.string();
+            try reader.done();
+            const names: []const []const u8 = if (eq(path, service_path) and eq(iface, service_interface))
+                &.{"Collections"}
+            else if (collection(path) and eq(iface, collection_interface))
+                if (self.isLocked()) &.{ "Label", "Locked" } else &.{ "Label", "Locked", "Items" }
+            else
+                return error.UnknownProperty;
+            const array = try out.beginArray(8);
+            for (names) |name| {
+                try out.alignTo(8);
+                try out.string(name);
+                try self.propertyValue(path, iface, name, out);
+            }
+            try out.endArray(array);
+        }
+
+        fn introspect(self: *State, owner: []const u8, path: []const u8, out: *wire.Writer) !void {
+            const xml = if (eq(path, service_path))
+                service_xml
+            else if (collection(path))
+                collection_xml
+            else if (std.mem.startsWith(u8, path, item_prefix)) blk: {
+                _ = try self.store.get(try itemId(path));
+                break :blk item_xml;
+            } else if (std.mem.startsWith(u8, path, session_prefix)) blk: {
+                _ = try self.sessions.lookup(owner, try sessionId(path));
+                break :blk session_xml;
+            } else return error.UnknownMethod;
+            try out.string(xml);
         }
 
         fn lockObjects(self: *State, reader: *wire.Reader, out: *wire.Writer) !void {
@@ -246,6 +363,9 @@ pub fn StateType(comptime wire: type) type {
                     try out.string(attr.value);
                 }
                 try out.endArray(arr);
+            } else if (eq(name, "Created") or eq(name, "Modified")) {
+                try out.variant("t");
+                try out.uint64(if (eq(name, "Created")) record.created else record.modified);
             } else if (eq(name, "Locked")) {
                 try out.variant("b");
                 try out.boolean(false);
@@ -257,7 +377,7 @@ pub fn StateType(comptime wire: type) type {
             try reader.done();
             const record = try self.store.get(id);
             const array = try out.beginArray(8);
-            for ([_][]const u8{ "Label", "Attributes", "Locked" }) |name| {
+            for ([_][]const u8{ "Label", "Attributes", "Locked", "Created", "Modified" }) |name| {
                 try out.alignTo(8);
                 try out.string(name);
                 try itemValue(record, name, out);
@@ -269,7 +389,7 @@ pub fn StateType(comptime wire: type) type {
             errdefer if (self.isLocked()) self.sessions.clear();
             if (!eq(try reader.string(), item_interface)) return error.UnknownProperty;
             const name = try reader.string();
-            if (eq(name, "Locked")) return error.PropertyReadOnly;
+            if (eq(name, "Locked") or eq(name, "Created") or eq(name, "Modified")) return error.PropertyReadOnly;
             const variant = try reader.variant();
             const record = try self.store.get(id);
             var item: items.Item = .{
@@ -466,6 +586,17 @@ pub fn StateType(comptime wire: type) type {
             const sig = request.headers.signature;
             var reader = request.body;
 
+            if (eq(iface, introspect_interface) and eq(member, "Introspect")) {
+                if (sig.len != 0) return error.InvalidArguments;
+                try reader.done();
+                try self.introspect(owner, path, out);
+                return "s";
+            }
+            if ((eq(path, service_path) or collection(path)) and eq(iface, properties_interface) and eq(member, "GetAll")) {
+                if (!eq(sig, "s")) return error.InvalidArguments;
+                try self.getAll(path, &reader, out);
+                return "a{sv}";
+            }
             if ((eq(path, service_path) or collection(path)) and eq(iface, properties_interface) and eq(member, "Get")) {
                 if (!eq(sig, "ss")) return error.InvalidArguments;
                 try self.property(path, &reader, out);
