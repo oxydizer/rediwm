@@ -1,6 +1,6 @@
 const std = @import("std");
 const registry = @import("session_registry.zig");
-const T = registry.Registry(@import("../dbus/wire.zig"));
+const T = registry.Registry(@import("dbus").wire);
 const synthetic_key: [registry.key_size]u8 = @splat(0x42);
 
 test "session identity is connection-owned and closed IDs are never reused" {
