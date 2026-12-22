@@ -196,3 +196,23 @@ failure. The algorithm is not post-quantum or authenticated against
 active attacks. No D-Bus handler exposes it yet; actual secret transfer,
 session admission/Close dispatch, and libsecret interoperability still
 need qualification. The separate vault remains encrypted at rest.
+
+### Private-bus OpenSession and Close
+
+The synthetic vault fixture now accepts the encrypted negotiation algorithm
+on its explicit disposable bus. Plain and unknown algorithms are refused.
+Admission checks the caller's unique connection name and both quotas before
+running key agreement; malformed variants and locked vaults are refused
+before cryptographic work. The reply is prepared before publishing the
+session. Each live ID has a dedicated Close route, with stable storage only
+for the route's lifetime. The daemon retires routes when their keys are
+removed, including disconnect, Close, lock, and failed reply delivery.
+Only the owning connection may close a live session. No real secret transfer
+is exposed; the existing GetSecrets and CreateItem refusals remain.
+
+Encoded unit tests verify the negotiation result, owner-only Close, quota
+and lock retirement. The private-bus test goes through more independent
+clients than the total session quota to verify disconnect retirement.
+Two persistent GIO test connections also exercise foreign Close rejection,
+owner Close, retired routes, and lock retirement. GIO is test-only.
+A locked vault refuses new sessions until a separate unlock prompt exists.
