@@ -350,6 +350,24 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     daemon_bus.addArtifactArg(daemon_fixture);
     b.step("test-secret-vault-daemon-bus", "Qualify the synthetic vault-backed daemon on a private bus").dependOn(&daemon_bus.step);
 
+    const prompt_fixture = b.addExecutable(.{
+        .name = "rediwm-secret-prompt-transport-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_prompt_transport_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    prompt_fixture.root_module.addImport("platform", ctx.platform_mod);
+    prompt_fixture.root_module.linkSystemLibrary("sodium", .{});
+    const prompt_test = b.addSystemCommand(&.{"python3"});
+    prompt_test.addFileArg(b.path("tests/secret_prompt_transport.py"));
+    prompt_test.addArtifactArg(prompt_fixture);
+    b.step("test-secret-prompt-transport", "Qualify the private synthetic prompt pipe").dependOn(&prompt_test.step);
+
     const secret_provider_probe_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/secret_provider_probe_tests.zig"),
         .target = target,
