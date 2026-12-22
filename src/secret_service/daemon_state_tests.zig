@@ -781,3 +781,39 @@ test "dismiss, lock, timeout and disconnect retire prompt paths without ID reuse
     try std.testing.expectEqual(@as(u64, 5), state.prompts.pending.?.id);
     try std.testing.expect(state.isLocked());
 }
+
+test "trusted session retirement locks a synthetic store and resume does not restore sessions" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    const lifecycle = @import("session_guard.zig");
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "vault", .fromMode(0o700));
+    const dir = try tmp.dir.openDir(io, "vault", .{ .follow_symlinks = false });
+    defer dir.close(io);
+    var state = try TestState.init(dir, io, a);
+    defer state.deinit();
+    try state.initialize(sample_password);
+    state.lock();
+
+    var guard: lifecycle.Guard = .{};
+    _ = guard.enforce(&state, .desktop_confirmed_unlocked);
+    try std.testing.expect(state.isLocked());
+    const local_ticket = guard.beginPrompt().?;
+    try state.unlock(sample_password);
+    try std.testing.expect(guard.completeLocal(local_ticket, !state.isLocked()));
+    const synthetic: [16]u8 = @splat(0x42);
+    const session = try state.sessions.insert(":1.25", &synthetic);
+    try std.testing.expectEqual(lifecycle.Action.lock_and_retire, guard.enforce(&state, .compositor_lost));
+    try std.testing.expect(state.isLocked());
+    try std.testing.expectError(error.NoSession, state.sessions.lookup(":1.25", session));
+
+    _ = guard.enforce(&state, .desktop_confirmed_unlocked);
+    try std.testing.expect(state.isLocked());
+    try std.testing.expect(!guard.completeLocal(local_ticket, true));
+    const next = guard.beginPrompt().?;
+    try std.testing.expectEqual(lifecycle.Action.lock_and_retire, guard.enforce(&state, .suspended));
+    try std.testing.expect(!guard.completeLocal(next, true));
+    try std.testing.expect(state.isLocked());
+    try std.testing.expectEqual(lifecycle.Action.stop_locked, guard.enforce(&state, .session_ended));
+}
