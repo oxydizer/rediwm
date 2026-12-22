@@ -285,15 +285,21 @@ def failure_cases(lib):
     return 8
 
 
-def compositor_does_not_call_pixbuf():
+def check_compositor_dependencies():
     binary = ROOT / 'zig-out/bin/rediwm'
     if not binary.exists():
-        print('zig-out/bin/rediwm not built: skipping the GdkPixbuf symbol check')
+        print('zig-out/bin/rediwm not built: skipping the compositor dependency check')
         return
     undefined = subprocess.run(['nm', '-D', '--undefined-only', str(binary)], capture_output=True, text=True, check=True).stdout
-    calls = [line.split()[-1] for line in undefined.splitlines() if 'gdk_pixbuf' in line or 'glycin' in line]
-    assert not calls, f'the compositor must not call GdkPixbuf or glycin: {calls}'
-    print('The compositor calls no GdkPixbuf or glycin function')
+    calls = [line.split()[-1] for line in undefined.splitlines()
+             if line.split() and line.split()[-1].startswith(('gdk_pixbuf', 'glycin', 'g_', 'rsvg_'))]
+    assert not calls, f'unexpected compositor imports: {calls}'
+    dynamic = subprocess.check_output(['readelf', '-d', str(binary)], text=True)
+    libraries = ('libglib-2.', 'libgobject-2.', 'libgio-2.', 'librsvg-', 'libgdk_pixbuf-')
+    direct = [line.strip() for line in dynamic.splitlines()
+              if 'NEEDED' in line and any(name in line for name in libraries)]
+    assert not direct, f'unexpected direct compositor dependencies: {direct}'
+    print('Compositor has no direct GLib, GObject, GIO, GdkPixbuf, glycin or librsvg imports')
 
 
 def main():
@@ -305,7 +311,7 @@ def main():
         lib = build(Path(directory), sanitize)
         total = png_cases(lib) + pillow_cases(lib) + failure_cases(lib)
     print(f'Wallpaper codec: {total} cases passed' + (' under ASan and UBSan' if sanitize else ''))
-    compositor_does_not_call_pixbuf()
+    check_compositor_dependencies()
 
 
 if __name__ == '__main__':

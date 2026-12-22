@@ -92,3 +92,10 @@ pub fn terminalPrefix(a: std.mem.Allocator, entry: ?*const apps.AppEntry, env: s
     a.free(argv);
     return result;
 }
+
+/// Resolve the selected terminal exactly once for a multi-file launch.
+pub fn resolveTerminalPrefix(a: std.mem.Allocator, io: std.Io, env: std.process.Environ) ![]const []const u8 {
+    const prefs = load(a, io, env);
+    const entries = (try apps.scanAll(a, io, env)).entries;
+    return terminalPrefix(a, find(entries, prefs.terminal), env);
+}

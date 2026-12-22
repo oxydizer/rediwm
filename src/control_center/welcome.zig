@@ -18,11 +18,13 @@ pub const State = struct {
     action: union(enum) { layout: LayoutChoice, scale, finish, settings: ?u8 } = .finish,
     scale: ?f32 = null,
     browsers: []const []const u8 = &.{},
+    browser_id: ?[]const u8 = null,
     terminals: []const []const u8 = &.{},
     message: []const u8 = "",
 
     pub fn deinit(state: *State) void {
         if (state.idle) |source| source.remove();
+        if (state.browser_id) |id| gpa.free(id);
         state.arena.deinit();
     }
 };
@@ -175,24 +177,20 @@ fn tree(cc: *panel.ControlCenter, a: A) !W {
     return root;
 }
 
-extern fn g_app_info_get_default_for_type(content_type: [*:0]const u8, must_support_uris: c_int) ?*anyopaque;
-extern fn g_app_info_get_id(app: *anyopaque) ?[*:0]const u8;
-extern fn g_app_info_get_display_name(app: *anyopaque) [*:0]const u8;
-extern fn g_desktop_app_info_new(id: [*:0]const u8) ?*anyopaque;
-extern fn g_app_info_set_as_default_for_type(app: *anyopaque, content_type: [*:0]const u8, err: ?*?*anyopaque) c_int;
-extern fn g_object_unref(object: *anyopaque) void;
-
 fn appSelect(cc: *panel.ControlCenter, a: A, browser: bool) !W {
     const snapshot = cc.server.start_menu_catalog.retainSnapshot();
     defer snapshot.release();
-    const current_app = if (browser) g_app_info_get_default_for_type("x-scheme-handler/https", 0) else null;
-    defer if (current_app) |app| g_object_unref(app);
-    const selected = if (current_app) |app| (if (g_app_info_get_id(app)) |id| std.mem.span(id) else "") else if (browser) "" else cc.server.config.compositor.default_terminal;
+    if (browser and cc.welcome.browser_id == null) {
+        const initial = @import("../mime_handlers.zig").browser(a, cc.server.io, cc.server.environ, snapshot.entries);
+        cc.welcome.browser_id = try gpa.dupe(u8, if (initial) |app| app.id else "");
+    }
+    const current_app = if (browser) @import("../config_runtime/default_apps.zig").find(snapshot.entries, cc.welcome.browser_id.?) else null;
+    const selected = if (current_app) |app| app.id else if (browser) "" else cc.server.config.compositor.default_terminal;
     var labels: std.ArrayList([]const u8) = .empty;
     var values: std.ArrayList([]const u8) = .empty;
     // Keep the inherited browser as an explicit choice: selecting a browser
     // really changes the system's HTTP/HTTPS associations.
-    try labels.append(a, if (current_app) |app| try a.dupe(u8, std.mem.span(g_app_info_get_display_name(app))) else i18n.tr("System default"));
+    try labels.append(a, if (current_app) |app| try a.dupe(u8, app.name) else i18n.tr("System default"));
     try values.append(a, try a.dupe(u8, if (browser) selected else ""));
     var selected_index: usize = 0;
     for (snapshot.entries) |entry| {
@@ -228,7 +226,7 @@ fn appChanged(owner: ?*anyopaque, id: usize, index: usize) void {
     const value = values[index];
     if (browser) {
         if (value.len == 0) return;
-        save_jobs.queue(cc.server, saveBrowserAssociation, .{value}, .{ .path = ".", .done = welcomeAppSaved }) catch |err|
+        save_jobs.queueWith(cc.server, saveBrowserAssociation, .{value}, .{ .path = "." }, value, browserSaved) catch |err|
             welcomeAppSaved(cc.server, err);
     } else {
         save_jobs.queue(cc.server, @import("config").setting_save.saveCompositor, .{ "default_terminal", value }, .{ .reload = true, .done = welcomeAppSaved }) catch |err|
@@ -236,14 +234,17 @@ fn appChanged(owner: ?*anyopaque, id: usize, index: usize) void {
     }
 }
 
-fn saveBrowserAssociation(a: std.mem.Allocator, _: std.Io, _: []const u8, value: []const u8) !void {
-    const id = try a.dupeSentinel(u8, value, 0);
-    defer a.free(id);
-    const app = g_desktop_app_info_new(id) orelse return error.ApplicationUnavailable;
-    defer g_object_unref(app);
-    for ([_][*:0]const u8{ "x-scheme-handler/http", "x-scheme-handler/https", "text/html" }) |mime| {
-        if (g_app_info_set_as_default_for_type(app, mime, null) == 0) return error.AssociationFailed;
-    }
+fn saveBrowserAssociation(_: std.mem.Allocator, io: std.Io, _: []const u8, value: []const u8) !void {
+    try @import("../mime_handlers.zig").save(io, value, &.{ "x-scheme-handler/http", "x-scheme-handler/https", "text/html" });
+}
+
+fn browserSaved(server: *Server, id: []const u8, result: anyerror!void) void {
+    const cc = server.input.open_control_center orelse return;
+    if (result) |_| {
+        if (cc.welcome.browser_id) |old| gpa.free(old);
+        cc.welcome.browser_id = gpa.dupe(u8, id) catch null;
+    } else |_| {}
+    welcomeAppSaved(server, result);
 }
 
 fn welcomeAppSaved(server: *Server, result: anyerror!void) void {

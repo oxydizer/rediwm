@@ -1,5 +1,5 @@
 /* Executed by posix_spawn: PTY setup runs in a fresh, single-threaded process.
- * Never run libc/GIO between fork and exec in the multithreaded Files client. */
+ * Never run libc or bus clients between fork and exec in the multithreaded Files client. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -10,32 +10,8 @@
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
-#include <gio/gio.h>
-
-static void place_scope(void) {
-    /* Parent resolved the same nested/headless policy as app_scope.place.
-     * Finish placement before executing startup files or any shell children. */
-    GError *error = NULL;
-    GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &error);
-    if (!bus) { g_clear_error(&error); return; }
-    char name[96];
-    snprintf(name, sizeof name, "app-rediwm-files-terminal-%ld.scope", (long)getpid());
-    GVariantBuilder props, aux, pids;
-    g_variant_builder_init(&props, G_VARIANT_TYPE("a(sv)"));
-    g_variant_builder_init(&pids, G_VARIANT_TYPE("au"));
-    g_variant_builder_add(&pids, "u", (guint32)getpid());
-    g_variant_builder_add(&props, "(sv)", "PIDs", g_variant_builder_end(&pids));
-    g_variant_builder_add(&props, "(sv)", "Slice", g_variant_new_string("app.slice"));
-    g_variant_builder_add(&props, "(sv)", "CollectMode", g_variant_new_string("inactive-or-failed"));
-    g_variant_builder_init(&aux, G_VARIANT_TYPE("a(sa(sv))"));
-    GVariant *reply = g_dbus_connection_call_sync(bus, "org.freedesktop.systemd1",
-        "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartTransientUnit",
-        g_variant_new("(ssa(sv)a(sa(sv)))", name, "fail", &props, &aux), NULL,
-        G_DBUS_CALL_FLAGS_NO_AUTO_START, 1500, NULL, &error);
-    if (reply) g_variant_unref(reply);
-    g_clear_error(&error);
-    g_object_unref(bus);
-}
+/* Native D-Bus: bounded placement in this process before shell startup. */
+extern void rediwm_terminal_place_scope(void);
 
 /* RediTerm's Bash and zsh read its integration (OSC 133 prompt marks, OSC 7
  * directory) from `dir`; fish reports both itself. Returns only when the
@@ -72,7 +48,7 @@ int main(int argc, char **argv) {
      * --run + executable argv, or --command + argv to run on our PTY. */
     int external = !strcmp(argv[3], "--external");
     int command = !strcmp(argv[3], "--command");
-    if (!strcmp(argv[1], "1")) place_scope();
+    if (!strcmp(argv[1], "1")) rediwm_terminal_place_scope();
     if (chdir(argv[2])) { perror("Terminal directory"); return 125; }
     if (!strcmp(argv[3], "--run")) { execv(argv[4], argv + 4); perror("Run file"); return 127; }
     if (external) { execvp(argv[4], argv + 4); perror("External terminal"); return 127; }

@@ -156,7 +156,12 @@ UI never waits for it.
 Automatic folder sizes use the global `files_auto_folder_sizes` setting
 from Settings and the Files application menu. It defaults to on. Turning it
 off withdraws each window's automatic viewport demand. Explicit size requests
-and Properties keep their own demand.
+and Properties keep their own demand. One process-wide notification listener
+blocks on the watch descriptor and a control wake, then schedules rescans.
+Idle scan workers wait on their condition variable; only actual retry
+deadlines use timed waits. A coalesced update descriptor wakes the Files
+process for idle changes and final results, with the existing bounded UI
+progress cadence retained for active scans.
 
 ## Terminal drawer
 
@@ -314,25 +319,36 @@ composition silently stops after a window switch.
   database: literal names beat suffix globs, which beat wildcard patterns
   regardless of weight, and a `cs` glob repeated without the flag stays
   case sensitive. Re-run that comparison before changing the matching order.
-  Returned strings live for the process (a changed `globs2` is picked up at
+  Listing association icons use the native MIME catalog, loaded lazily once
+  per worker scan and freed before publishing its snapshot. The specific MIME
+  icon precedes the selected application icon, then generic MIME fallbacks.
+  Returned MIME database strings live for the process (a changed `globs2` is picked up at
   most every 5 s by swapping in a new copy; the old one is retired, not freed).
-* **Applications and defaults stay on GIO** (`associations.zig`: system
-  resolution, Open With, saving defaults and launching), so `xdg-open`,
-  browsers and portals agree with Files. Use [key_file](../../docs/key-file.md)
-  for reading explicit user choices and rewriting AppImage launchers.
-  GIO calls take content types as C strings through `TypeZ`.
+* **Application discovery and default resolution** use the shared native MIME
+  catalog for both Desktop and Files. Open With owns desktop IDs and display
+  data; Files and Desktop re-resolve the selected ID before native activation
+  or process launch. Each host owns child tracking, environment and terminal
+  preferences. An ambiguous activation timeout never spawns a second copy.
+  The native default writer saves remembered defaults and aliases without
+  clearing the independent file:// handler. External MIME consumers read the
+  same freedesktop files. Use [key_file](../../docs/key-file.md) for parsing
+  explicit user choices and rewriting AppImage launchers.
 * **Bundled apps first.** Enter opens text (`editor/formats.opensByDefault`)
   in the bundled editor and plays audio in the bundled player unless the
   user's own `mimeapps.list` names another app for the type
-  (`hasExplicitDefault`: GIO's default alone is whatever was installed first,
-  not a choice). PDFs use the bundled viewer unless GIO's default is another
-  app (`hasAlternativeDefault`). A failed launch reports GLib's reason
+  (`hasExplicitDefault`: the implicit system default alone is whatever was installed first,
+  not a choice). PDFs use the bundled viewer unless the native default is another
+  app (`hasAlternativeDefault`). A failed launch reports the native error
   (`associations.Why`) in the status bar and the log.
 
 * **AppImages:** `appimage.zig` reads type-2 metadata through bounded,
   timed `unsquashfs` calls on the directory worker; never run AppRun or the
   AppImage to inspect it. Publish only the rewritten launcher and icon in
-  XDG data, preserving existing MIME defaults. Registration keeps the image
+  XDG data, preserving existing MIME defaults. Validate the serialized Exec
+  with the shared native desktop-entry parser before making the image
+  executable. Native mime_handlers.registerIn writes only the user
+  mimeapps.list, preserving explicit and implicit existing handlers and
+  claiming only otherwise unhandled URL schemes. Registration keeps the image
   in place, uses its canonical absolute path and drops bundled TryExec,
   working-directory, desktop-action and D-Bus activation references.
 
@@ -475,10 +491,10 @@ configuration is not checked).
 
 ## Devices
 
-* **Transport vs policy.** `src/storage/volumes.c` is a GLib thread holding a GDBus
-  object-manager client for UDisks2 on the system bus (not `src/dbus`, which
-  is tied to the compositor's `wl.EventLoop`). It only publishes raw records
-  and runs Mount/Unmount with interactive polkit authorization. What to list,
+* **Transport vs policy.** The worker in `src/storage/volume_bus.zig` runs
+  `src/dbus` on its own Wayland event loop. It tracks UDisks2 objects by
+  provider and incarnation. Only manual calls allow interactive authorization.
+  What to list,
   the label and the stick/drive icon are `src/storage/volumes.zig`'s `shown`/`kindOf`.
   `HintIgnore` hides EFI partitions; `HintSystem` volumes mounted outside
   `/run/media`, `/media` and `/mnt` (`/`, `/home`, `/boot`) are hidden by the

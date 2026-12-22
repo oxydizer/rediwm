@@ -315,6 +315,7 @@ transfers: ?*@import("transfers/client.zig").Client = null,
 /// replaced when Settings applies a new one.
 proxy: @import("network/proxy.zig").Config = .{},
 proxy_loaded: bool = false,
+proxy_available: bool = false,
 /// Which radios were blocked before airplane mode switched them all off.
 rfkill_before: ?@import("platform").rfkill.State = null,
 bluetooth: ?*@import("bluetooth.zig").Manager = null,
@@ -467,7 +468,12 @@ pub fn applyChildEnvWithToken(server: *Server, map: *child_env.Map, token: ?[]co
 pub fn systemProxy(server: *Server) *@import("network/proxy.zig").Config {
     if (!server.proxy_loaded) {
         server.proxy_loaded = true;
-        server.proxy = @import("network/proxy_gsettings.zig").read();
+        if (!server.greeter_mode) {
+            if (@import("settings_bridge.zig").read(server.io)) |config| {
+                server.proxy = config;
+                server.proxy_available = true;
+            }
+        }
     }
     return &server.proxy;
 }

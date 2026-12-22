@@ -631,8 +631,8 @@ fn pollWindows(
         return error.DisplayFailed;
     }
 
-    // The process-wide wakes: service, endpoint, transfer, search and thumbnails.
-    const process_wakes = 5;
+    // The process-wide wakes: service, endpoint, transfer, search, thumbnails and folder sizes.
+    const process_wakes = 6;
     const watch_slots = 2;
     const app_search = @import("app_search.zig");
     var fds: [1 + max_windows * (Client.poll_slots + watch_slots) + process_wakes]c.struct_pollfd = undefined;
@@ -668,7 +668,11 @@ fn pollWindows(
     fds[search_slot] = .{ .fd = search_engine.wakeFd(), .events = c.POLLIN, .revents = 0 };
     const thumbs_slot = service_slot + 4;
     fds[thumbs_slot] = .{ .fd = if (thumbs) |shared| shared.wakeFd() else -1, .events = c.POLLIN, .revents = 0 };
+    const sizes_slot = service_slot + 5;
+    const sizes = @import("app_folder_size.zig").sharedService();
+    fds[sizes_slot] = .{ .fd = if (sizes) |shared| shared.wakeFd() else -1, .events = c.POLLIN, .revents = 0 };
     const result = c.poll(&fds, @intCast(service_slot + process_wakes), timeout);
+    if (fds[sizes_slot].revents & c.POLLIN != 0) if (sizes) |shared| shared.drainWake();
     if (result > 0 and (fds[0].revents & c.POLLIN != 0)) {
         if (display.readEvents() != .SUCCESS) return error.DisplayFailed;
     } else {

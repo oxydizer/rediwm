@@ -159,3 +159,12 @@ helpers (and `panel.ControlCenter`); `sections/` one file per page.
 * Changes that can cut the user off (blocking outgoing, lockdown, removing a
   rule that allows SSH) send `revert_after = 20`; the overview then offers
   Keep change.
+
+## Desktop compatibility
+
+Save browser and folder associations on the settings worker with
+`mime_handlers.save`. Keep GTK window-control and proxy GSettings ABI calls in
+the optional `rediwm-gsettings` process. `settings_bridge.zig` looks up the
+sibling executable and sends proxy data through a pipe. The greeter never
+starts it. Test with `zig build test-gtk-window-controls` and
+`dbus-run-session -- python3 tests/network_settings.py`.

@@ -25,162 +25,11 @@ pub const LaunchError = error{
     EntryNoLongerAvailable,
 };
 
-/// Parses an Exec string into an argument vector according to the Desktop Entry Specification.
-pub fn parseExec(
-    allocator: Allocator,
-    exec: []const u8,
-    entry: ?*const AppEntry,
-) ![]const []const u8 {
-    return parseExecUris(allocator, exec, entry, &.{});
-}
-
-pub fn parseExecUris(allocator: Allocator, exec: []const u8, entry: ?*const AppEntry, uris: []const []const u8) ![]const []const u8 {
-    var argv: std.ArrayList([]const u8) = .empty;
-    errdefer {
-        for (argv.items) |arg| allocator.free(arg);
-        argv.deinit(allocator);
-    }
-
-    var i: usize = 0;
-    while (i < exec.len) {
-        // Skip leading whitespace
-        while (i < exec.len and (exec[i] == ' ' or exec[i] == '\t')) : (i += 1) {}
-        if (i >= exec.len) break;
-
-        var arg_buf: std.ArrayList(u8) = .empty;
-        defer arg_buf.deinit(allocator);
-
-        var in_double_quotes = false;
-        var omit_arg = false;
-        var icon_expansion = false;
-
-        while (i < exec.len) {
-            const char = exec[i];
-
-            if (!in_double_quotes and (char == ' ' or char == '\t')) {
-                break;
-            }
-
-            if (char == '"') {
-                in_double_quotes = !in_double_quotes;
-                i += 1;
-                continue;
-            }
-
-            if (char == '\\' and i + 1 < exec.len) {
-                const next = exec[i + 1];
-                if (in_double_quotes) {
-                    if (next == '"' or next == '`' or next == '$' or next == '\\') {
-                        try arg_buf.append(allocator, next);
-                        i += 2;
-                        continue;
-                    }
-                } else {
-                    try arg_buf.append(allocator, next);
-                    i += 2;
-                    continue;
-                }
-            }
-
-            if (char == '%') {
-                if (i + 1 < exec.len) {
-                    const code = exec[i + 1];
-                    i += 2;
-                    switch (code) {
-                        '%' => try arg_buf.append(allocator, '%'),
-                        'c' => {
-                            if (entry) |app| try arg_buf.appendSlice(allocator, app.name);
-                        },
-                        'k' => {
-                            if (entry) |app| try arg_buf.appendSlice(allocator, app.desktop_file_path);
-                        },
-                        'i' => {
-                            if (arg_buf.items.len == 0) {
-                                icon_expansion = true;
-                            } else if (entry) |app| {
-                                if (app.icon) |icon| {
-                                    try arg_buf.appendSlice(allocator, "--icon ");
-                                    try arg_buf.appendSlice(allocator, icon);
-                                }
-                            }
-                        },
-                        'f', 'F', 'u', 'U' => {
-                            if (arg_buf.items.len != 0 or in_double_quotes or (i < exec.len and exec[i] != ' ' and exec[i] != '\t')) return error.InvalidFieldCode;
-                            const count = if (code == 'f' or code == 'u') @min(uris.len, 1) else uris.len;
-                            for (uris[0..count]) |uri| {
-                                const value = if (code == 'f' or code == 'F') try fileUriPath(allocator, uri) else try allocator.dupe(u8, uri);
-                                errdefer allocator.free(value);
-                                try argv.append(allocator, value);
-                            }
-                            omit_arg = true;
-                        },
-                        'd', 'D', 'n', 'N', 'v', 'm' => {
-                            // When launching without a target file/URL, standalone field codes omit the arg
-                            if (arg_buf.items.len == 0) {
-                                omit_arg = true;
-                            }
-                        },
-                        else => {},
-                    }
-                    continue;
-                }
-            }
-
-            try arg_buf.append(allocator, char);
-            i += 1;
-        }
-
-        if (icon_expansion) {
-            if (entry) |app| {
-                if (app.icon) |icon| {
-                    try argv.append(allocator, try allocator.dupe(u8, "--icon"));
-                    try argv.append(allocator, try allocator.dupe(u8, icon));
-                }
-            }
-            continue;
-        }
-
-        if (omit_arg and arg_buf.items.len == 0) {
-            continue;
-        }
-
-        if (arg_buf.items.len > 0) {
-            try argv.append(allocator, try arg_buf.toOwnedSlice(allocator));
-        }
-    }
-
-    return argv.toOwnedSlice(allocator);
-}
-
-pub fn fileUriPath(allocator: Allocator, uri: []const u8) ![]u8 {
-    const parsed = std.Uri.parse(uri) catch return error.InvalidUri;
-    if (!std.ascii.eqlIgnoreCase(parsed.scheme, "file") or parsed.user != null or parsed.password != null or parsed.port != null) return error.NonLocalFileUri;
-    if (parsed.host) |host| {
-        const name = switch (host) {
-            .raw, .percent_encoded => |value| value,
-        };
-        if (name.len != 0 and !std.ascii.eqlIgnoreCase(name, "localhost")) return error.NonLocalFileUri;
-    }
-    if (parsed.query != null) return error.InvalidUri;
-    const encoded = switch (parsed.path) {
-        .raw, .percent_encoded => |value| value,
-    };
-    if (encoded.len == 0 or encoded[0] != '/') return error.NonLocalFileUri;
-    var result: std.ArrayList(u8) = .empty;
-    errdefer result.deinit(allocator);
-    var i: usize = 0;
-    while (i < encoded.len) : (i += 1) {
-        const byte = if (encoded[i] == '%') blk: {
-            if (i + 2 >= encoded.len) return error.InvalidUri;
-            const value = std.fmt.parseInt(u8, encoded[i + 1 .. i + 3], 16) catch return error.InvalidUri;
-            i += 2;
-            break :blk value;
-        } else encoded[i];
-        if (byte == 0) return error.InvalidUri;
-        try result.append(allocator, byte);
-    }
-    return result.toOwnedSlice(allocator);
-}
+const exec_parser = @import("exec.zig");
+pub const fileArguments = exec_parser.fileArguments;
+pub const parseExec = exec_parser.parseExec;
+pub const parseExecUris = exec_parser.parseExecUris;
+pub const fileUriPath = exec_parser.fileUriPath;
 
 /// Builds the final argv with terminal emulator wrapping if required.
 pub fn buildLaunchArgv(
@@ -191,7 +40,7 @@ pub fn buildLaunchArgv(
     return buildLaunchArgvUris(allocator, entry, environ, &.{}, null);
 }
 
-fn buildLaunchArgvUris(allocator: Allocator, entry: *const AppEntry, environ: std.process.Environ, uris: []const []const u8, terminal: ?*const AppEntry) ![]const []const u8 {
+pub fn buildLaunchArgvUris(allocator: Allocator, entry: *const AppEntry, environ: std.process.Environ, uris: []const []const u8, terminal: ?*const AppEntry) ![]const []const u8 {
     const raw_argv = try parseExecUris(allocator, entry.exec, entry, uris);
     errdefer {
         for (raw_argv) |arg| allocator.free(arg);
@@ -379,13 +228,7 @@ pub const Pending = struct {
     }
 
     fn activate(self: *Pending) !void {
-        const allocator = self.arena.allocator();
-        const name = trimDesktopSuffix(self.entry.id);
-        const path = try makeObjectPath(allocator, name);
-        var body = wire.Writer{ .allocator = allocator };
-        defer body.deinit();
-        try writeActivationBody(&body, self.uris, self.token);
-        _ = try self.conn.call(name, path, "org.freedesktop.Application", if (self.uris.len == 0) "Activate" else "Open", if (self.uris.len == 0) "a{sv}" else "asa{sv}", &body, self, reply, 5000);
+        try activateApplication(self.arena.allocator(), self.conn, self.entry.id, self.uris, self.token, self, reply);
     }
 
     fn reply(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
@@ -453,103 +296,9 @@ fn launchDbusActivatable(server: *Server, entry: *const AppEntry, uris: []const 
     if (server.ipc) |ipc| events.onLaunchStarted(ipc, entry.id, null, null);
 }
 
-fn writeActivationBody(body: *wire.Writer, uris: []const []const u8, token: ?[]const u8) !void {
-    if (uris.len != 0) {
-        const list = try body.beginArray(4);
-        for (uris) |uri| try body.string(uri);
-        try body.endArray(list);
-    }
-    const dict = try body.beginArray(8);
-    if (token) |value| {
-        inline for (.{ "activation-token", "desktop-startup-id" }) |key| {
-            try body.alignTo(8);
-            try body.string(key);
-            try body.variant("s");
-            try body.string(value);
-        }
-    }
-    try body.endArray(dict);
-}
-
-fn trimDesktopSuffix(id: []const u8) []const u8 {
-    if (std.mem.endsWith(u8, id, ".desktop")) {
-        return id[0 .. id.len - ".desktop".len];
-    }
-    return id;
-}
-
-fn makeObjectPath(allocator: Allocator, service_name: []const u8) ![]const u8 {
-    const out = try allocator.alloc(u8, service_name.len + 1);
-    out[0] = '/';
-    for (service_name, 0..) |char, i| {
-        out[i + 1] = switch (char) {
-            '.' => '/',
-            '-' => '_',
-            else => char,
-        };
-    }
-    return out;
-}
-
-test "parseExec standard quoting and field code omission" {
-    const parsed = try parseExec(std.testing.allocator, "gedit --new-window %U", null);
-    defer {
-        for (parsed) |arg| std.testing.allocator.free(arg);
-        std.testing.allocator.free(parsed);
-    }
-    try std.testing.expectEqual(@as(usize, 2), parsed.len);
-    try std.testing.expectEqualStrings("gedit", parsed[0]);
-    try std.testing.expectEqualStrings("--new-window", parsed[1]);
-}
-
-test "parseExec double quotes and escaped spaces" {
-    const parsed = try parseExec(std.testing.allocator, "\"my app\" \\\"quoted\\\" second", null);
-    defer {
-        for (parsed) |arg| std.testing.allocator.free(arg);
-        std.testing.allocator.free(parsed);
-    }
-    try std.testing.expectEqual(@as(usize, 3), parsed.len);
-    try std.testing.expectEqualStrings("my app", parsed[0]);
-    try std.testing.expectEqualStrings("\"quoted\"", parsed[1]);
-    try std.testing.expectEqualStrings("second", parsed[2]);
-}
-
-test "parseExec expands field code %c and literal %%" {
-    const entry = AppEntry{
-        .id = "app.desktop",
-        .desktop_file_path = "/usr/share/applications/app.desktop",
-        .name = "My Application",
-        .exec = "foo --name=%c %%",
-    };
-    const parsed = try parseExec(std.testing.allocator, entry.exec, &entry);
-    defer {
-        for (parsed) |arg| std.testing.allocator.free(arg);
-        std.testing.allocator.free(parsed);
-    }
-    try std.testing.expectEqual(@as(usize, 3), parsed.len);
-    try std.testing.expectEqualStrings("foo", parsed[0]);
-    try std.testing.expectEqualStrings("--name=My Application", parsed[1]);
-    try std.testing.expectEqualStrings("%", parsed[2]);
-}
-
-test "parseExec expands %i to --icon argument" {
-    const entry = AppEntry{
-        .id = "app.desktop",
-        .desktop_file_path = "/usr/share/applications/app.desktop",
-        .name = "App",
-        .icon = "firefox",
-        .exec = "firefox %i",
-    };
-    const parsed = try parseExec(std.testing.allocator, entry.exec, &entry);
-    defer {
-        for (parsed) |arg| std.testing.allocator.free(arg);
-        std.testing.allocator.free(parsed);
-    }
-    try std.testing.expectEqual(@as(usize, 3), parsed.len);
-    try std.testing.expectEqualStrings("firefox", parsed[0]);
-    try std.testing.expectEqualStrings("--icon", parsed[1]);
-    try std.testing.expectEqualStrings("firefox", parsed[2]);
-}
+const activation_request = @import("activation_request.zig");
+pub const activateApplication = activation_request.activateApplication;
+const trimDesktopSuffix = activation_request.trimDesktopSuffix;
 
 test "buildLaunchArgv wraps terminal application" {
     const entry = AppEntry{
@@ -569,70 +318,4 @@ test "buildLaunchArgv wraps terminal application" {
     try std.testing.expectEqualStrings("rediwm-terminal", std.fs.path.basename(argv[0]));
     try std.testing.expectEqualStrings("-e", argv[1]);
     try std.testing.expectEqualStrings("htop", argv[2]);
-}
-
-test "application object path converts dashes and dots" {
-    const path = try makeObjectPath(std.testing.allocator, "org.example.Photo-Viewer");
-    defer std.testing.allocator.free(path);
-    try std.testing.expectEqualStrings("/org/example/Photo_Viewer", path);
-}
-
-test "application URI expansion preserves arguments and decodes local files" {
-    const a = std.testing.allocator;
-    const argv = try parseExecUris(a, "viewer %F -- %U", null, &.{"file:///tmp/a%20b.txt"});
-    defer {
-        for (argv) |arg| a.free(arg);
-        a.free(argv);
-    }
-    try std.testing.expectEqual(@as(usize, 4), argv.len);
-    try std.testing.expectEqualStrings("/tmp/a b.txt", argv[1]);
-    try std.testing.expectEqualStrings("file:///tmp/a%20b.txt", argv[3]);
-    try std.testing.expectError(error.NonLocalFileUri, fileUriPath(a, "file://remote/tmp/file"));
-    try std.testing.expectError(error.InvalidUri, fileUriPath(a, "file:///tmp/%00"));
-}
-
-test "application Activate and Open bodies carry activation platform data" {
-    const a = std.testing.allocator;
-    inline for (.{ false, true }) |open| {
-        var body = wire.Writer{ .allocator = a };
-        defer body.deinit();
-        try writeActivationBody(&body, if (open) &.{"file:///tmp/a%20b"} else &.{}, "token");
-        var encoded = try wire.encode(a, .method_call, 0, 1, .{
-            .path = "/org/example/App",
-            .member = if (open) "Open" else "Activate",
-            .signature = if (open) "asa{sv}" else "a{sv}",
-        }, &body);
-        defer encoded.deinit();
-        var reader = (try wire.decode(encoded.bytes.items)).body;
-        if (open) {
-            var uris = try reader.array(4);
-            try std.testing.expectEqualStrings("file:///tmp/a%20b", try uris.string());
-            try uris.done();
-        }
-        var dict = try reader.array(8);
-        inline for (.{ "activation-token", "desktop-startup-id" }) |key| {
-            try dict.alignTo(8);
-            try std.testing.expectEqualStrings(key, try dict.string());
-            try std.testing.expectEqualStrings("s", try dict.signature());
-            try std.testing.expectEqualStrings("token", try dict.string());
-        }
-        try dict.done();
-        try reader.done();
-    }
-}
-
-test "Files desktop %F preserves two Unicode and escaped filename arguments" {
-    const allocator = std.testing.allocator;
-    const argv = try parseExecUris(allocator, "rediwm-files %F", null, &.{
-        "file:///tmp/na%C3%AFve%25%20demo.txt",
-        "file:///tmp/second%20file.txt",
-    });
-    defer {
-        for (argv) |arg| allocator.free(arg);
-        allocator.free(argv);
-    }
-    try std.testing.expectEqual(@as(usize, 3), argv.len);
-    try std.testing.expectEqualStrings("rediwm-files", argv[0]);
-    try std.testing.expectEqualStrings("/tmp/naïve% demo.txt", argv[1]);
-    try std.testing.expectEqualStrings("/tmp/second file.txt", argv[2]);
 }

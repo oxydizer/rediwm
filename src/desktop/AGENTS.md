@@ -113,3 +113,12 @@ Desktop keyboard focus and compositor drop targets are in the
   replaces it atomically. File rescans never reload edits. Queue the last
   owned snapshot before stopping the worker, including on desktop disable.
   Keep test sessions on a private `XDG_DATA_HOME` (`tests/desktop_notes.py`).
+
+## Application associations
+
+The desktop worker reads desktop files and XDG MIME preferences through
+`src/mime_handlers.zig`. The shared Open With picker passes an owned desktop
+ID and paths to the worker. Revalidate that ID before launch. Reuse the Start
+menu's Exec expansion and D-Bus activation payload. Report every spawned PID
+through `Worker.adoptStarted` so the main loop can place and reap it. Files
+still uses GIO references in its own picker snapshots.

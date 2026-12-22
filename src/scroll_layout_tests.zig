@@ -366,7 +366,7 @@ test "allocation failures leave the strip intact" {
     try testing.checkAllAllocationFailures(testing.allocator, Case.run, .{});
 }
 
-test "grid swaps a split column as a unit or exchanges just its chosen member" {
+test "window commands swap a split column as a unit or exchanges just its chosen member" {
     var strip: Strip = .{};
     defer strip.deinit(testing.allocator);
     const a = member(1);
@@ -384,7 +384,15 @@ test "grid swaps a split column as a unit or exchanges just its chosen member" {
     try testing.expectEqual(b.key, right.first);
     try testing.expectEqual(c.key, right.last);
     try testing.expectEqual(a.key, strip.adjacentWindows(b.key, .before).?.first);
-    try testing.expect(strip.adjacentWindows(c.key, .after) == null);
+    // The immediate neighbor is eligible beyond the viewport, without wrapping.
+    try testing.expect(strip.rectangle(offscreen.key).?.x >= screen.x + screen.width);
+    try testing.expectEqual(offscreen.key, strip.adjacentWindows(c.key, .after).?.first);
+    try testing.expect(strip.adjacentWindows(offscreen.key, .after) == null);
+
+    strip.reveal(offscreen.key, .never);
+    const left = strip.adjacentWindows(offscreen.key, .before).?;
+    try testing.expectEqual(b.key, left.first);
+    try testing.expectEqual(c.key, left.last);
 
     var columns = try strip.clone(testing.allocator);
     defer columns.deinit(testing.allocator);

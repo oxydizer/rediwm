@@ -200,3 +200,45 @@ test "Invert Selection shortcut respects modifiers, editors, dialogs and the ter
     try std.testing.expectEqualStrings("\t", bytes[0..tc.ft_take_output(session, &bytes, bytes.len)]);
     try std.testing.expect(!app.hasSelection());
 }
+
+test "recursive refresh retains selection and focus only for the same identified row" {
+    var app = try test_support.testApp();
+    defer app.deinit();
+    app.recursive_search_active = true;
+    defer app.recursive_results.clearRetainingCapacity(); // Fixture strings are borrowed.
+    try app.recursive_results.append(app.allocator, .{
+        .entry_key = .{ .dev = 1, .ino = 2 },
+        .name = "needle.txt",
+        .path = "/nested/needle.txt",
+        .is_dir = false,
+        .is_symlink = false,
+        .is_broken = false,
+        .bytes = 5,
+        .mtime = 0,
+        .icon_name = "",
+    });
+
+    app.rebuildView();
+    try std.testing.expectEqual(@as(usize, 1), app.items.items.len);
+    app.items.items[0].selected = true;
+    app.focused_index = 0;
+    app.selection_anchor = 0;
+    app.last_click_index = 0;
+
+    // A metadata refresh of the same row keeps the active selection.
+    app.recursive_results.items[0].bytes = 9;
+    app.rebuildView();
+    try std.testing.expect(app.items.items[0].selected);
+    try std.testing.expectEqual(@as(?usize, 0), app.focused_index);
+    try std.testing.expectEqual(@as(?usize, 0), app.selection_anchor);
+    try std.testing.expectEqual(@as(?usize, 0), app.last_click_index);
+
+    // A new row with the same displayed path is not the old selection.
+    app.recursive_results.items[0].entry_key = .{ .dev = 1, .ino = 3 };
+    app.rebuildView();
+    try std.testing.expectEqual(@as(usize, 1), app.items.items.len);
+    try std.testing.expect(!app.items.items[0].selected);
+    try std.testing.expectEqual(@as(?usize, null), app.focused_index);
+    try std.testing.expectEqual(@as(?usize, null), app.selection_anchor);
+    try std.testing.expectEqual(@as(?usize, null), app.last_click_index);
+}
