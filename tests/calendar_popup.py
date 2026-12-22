@@ -84,7 +84,76 @@ def regional_names(scale):
             log.close()
 
 
-def run(scale, gold=False, top=False, popup_only=False):
+def wait_region_save(ipc, cfg_path, generation, name, expected):
+    # Wrap a matching value so false and empty strings are not treated as
+    # pending by the test harness.
+    def matches():
+        status = ipc.get_config()
+        value = tomllib.loads(cfg_path.read_text()).get("region", {}).get(name)
+        if status["generation"] > generation and status["last_reload_result"] == "ok" and expected(value):
+            return (value,)
+        return None
+
+    return wait(matches, f"applied region setting {name}")[0]
+
+
+def current_clock_box(ipc):
+    return next(i["box"] for i in ipc.get_shell_state()["taskbars"][0]["right_items"] if i["name"] == "clock")
+
+
+def clock_crop(ipc, capture, scale):
+    box = current_clock_box(ipc)
+    return capture().crop(tuple(round(v * float(scale)) for v in
+                                (box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"])))
+
+
+def ink(image):
+    return image.convert("L").point(lambda value: 255 if value > 150 else 0).getbbox()
+
+
+def set_date_position(ipc, ui, cfg_path, key, expected):
+    ui.click(ui.scroll_into_view("clock_date_position"), panel="control_center")
+    ipc.key_press(key)
+    generation = ipc.get_config()["generation"]
+    ipc.key_press("Return")
+    wait_region_save(ipc, cfg_path, generation, "clock_date_position", lambda value: value == expected)
+
+
+def check_below(image, scale):
+    split = image.height // 2
+    for line in (image.crop((0, 0, image.width, split)), image.crop((0, split, image.width, image.height))):
+        bounds = ink(line)
+        assert bounds and abs((bounds[0] + bounds[2]) / 2 - image.width / 2) <= 2 * float(scale), bounds
+
+
+def check_beside(ipc, ui, cfg_path, capture, scale):
+    shown = clock_crop(ipc, capture, scale)
+    check_below(shown, scale)
+    assert ui.find("clock_date_position")["selected_index"] == 0
+    stacked_width = current_clock_box(ipc)["width"]
+    set_date_position(ipc, ui, cfg_path, "End", "beside")
+    wait(lambda: current_clock_box(ipc)["width"] > stacked_width + 8,
+         f"live clock width grew after Beside (stacked width: {stacked_width})")
+    beside_width = current_clock_box(ipc)["width"]
+    beside = clock_crop(ipc, capture, scale)
+    assert beside.width > shown.width + 8 * float(scale), (beside.size, shown.size)
+    bounds = ink(beside)
+    assert bounds and bounds[3] - bounds[1] < 22 * float(scale), "date still draws below the time"
+    for half in (beside.crop((0, 0, beside.width // 2, beside.height)),
+                 beside.crop((beside.width // 2, 0, beside.width, beside.height))):
+        half_bounds = ink(half)
+        assert half_bounds and abs((half_bounds[1] + half_bounds[3]) / 2 - beside.height / 2) <= 2 * float(scale)
+    return beside_width
+
+
+def check_back_below(ipc, ui, cfg_path, capture, scale, beside_width):
+    set_date_position(ipc, ui, cfg_path, "Home", "below")
+    wait(lambda: current_clock_box(ipc)["width"] < beside_width,
+         f"live clock width shrank after Below (beside width: {beside_width})")
+    check_below(clock_crop(ipc, capture, scale), scale)
+
+
+def run(scale, gold=False, top=False, popup_only=False, date_position_only=False):
     with tempfile.TemporaryDirectory(prefix="rediwm-calendar-") as directory:
         tmp = Path(directory)
         # Pixel equality checks need a settled popup, not its opening slide.
@@ -98,7 +167,7 @@ def run(scale, gold=False, top=False, popup_only=False):
             config += '[theme]\nbase = "gold"\n'
         env = {"DBUS_SESSION_BUS_ADDRESS": "", "XDG_CACHE_HOME": directory,
                "TZ": "Pacific/Auckland", "LC_ALL": "C", "LANGUAGE": "en"}
-        if not popup_only:
+        if not (popup_only or date_position_only):
             # `locale -a` does not enumerate locale definitions under LOCPATH.
             # Supply the list explicitly in this private session and let RediWM
             # validate the generated locale with newlocale as usual.
@@ -118,6 +187,24 @@ def run(scale, gold=False, top=False, popup_only=False):
                 bar = taskbar["box"]
                 # Themes may move the clock (Gold centers it).
                 ui = UIDriver(ipc)
+                def capture():
+                    ipc.wait_for_frame()
+                    path = tmp / f"calendar-{time.monotonic_ns()}.png"
+                    ipc.screenshot(str(path))
+                    with Image.open(path) as image:
+                        return image.convert("RGB").copy()
+
+                if date_position_only:
+                    ipc.action("open_control_center")
+                    ui.wait_settled("control_center")
+                    ui.click("region", panel="control_center")
+                    ui.wait_settled("control_center")
+                    cfg_path = tmp / "rediwm-config.toml"
+                    beside_width = check_beside(ipc, ui, cfg_path, capture, scale)
+                    check_back_below(ipc, ui, cfg_path, capture, scale, beside_width)
+                    print(f"PASS: clock date position live setting and pixels at {scale}x")
+                    return
+
                 clock_box = ui.panel_target("taskbar", "taskbar/clock")["global_box"]
                 clock = (clock_box["x"] + clock_box["width"] // 2, clock_box["y"] + clock_box["height"] // 2)
                 assert ipc.hit_test(*clock)["widget"] == "clock"
@@ -129,13 +216,6 @@ def run(scale, gold=False, top=False, popup_only=False):
                 hit = ipc.hit_test(*point)
                 assert hit["target_type"] == "calendar", hit
                 origin = (point[0] - hit["local_x"], point[1] - hit["local_y"])
-
-                def capture():
-                    ipc.wait_for_frame()
-                    path = tmp / f"calendar-{time.monotonic_ns()}.png"
-                    ipc.screenshot(str(path))
-                    with Image.open(path) as image:
-                        return image.convert("RGB").copy()
 
                 original = capture()
                 ipc.key_down_up(106)
@@ -218,14 +298,14 @@ def run(scale, gold=False, top=False, popup_only=False):
                 assert ui.find("first_day_of_week", panel="control_center")["selected_index"] == 0
                 ui.click(ui.scroll_into_view("first_day_of_week"), panel="control_center")
                 ipc.key_down_up(108)  # Sunday -> Monday
+                generation = ipc.get_config()["generation"]
                 ipc.key_down_up(28)
-                ui.wait_settled("control_center")
                 cfg_path = tmp / "rediwm-config.toml"
-                assert tomllib.loads(cfg_path.read_text())["region"]["first_day_of_week"] == "monday"
+                wait_region_save(ipc, cfg_path, generation, "first_day_of_week", lambda value: value == "monday")
+                generation = ipc.get_config()["generation"]
                 ui.click(ui.scroll_into_view("clock_24h"), panel="control_center")
-                ui.wait_settled("control_center")
-                assert tomllib.loads(cfg_path.read_text())["region"]["clock_24h"] is True
-                assert any(w["label"] == "15:24" for w in ui.widgets())
+                wait_region_save(ipc, cfg_path, generation, "clock_24h", lambda value: value is True)
+                wait(lambda: any(w["label"] == "15:24" for w in ui.widgets()), "applied 24-hour preview")
                 window = next(w for w in ipc.get_windows() if w["app_id"] == "rediwm-settings")
                 # Cross the layout breakpoint and keep the dropdown usable in
                 # a narrow window, including its scroll position after rebuild.
@@ -281,9 +361,9 @@ def run(scale, gold=False, top=False, popup_only=False):
                     ui.click(ui.scroll_into_view(name), panel="control_center")
                     ipc.key_press("Home")
                     ipc.key_press("Down")
+                    generation = ipc.get_config()["generation"]
                     ipc.key_press("Return")
-                    ui.wait_settled("control_center")
-                    selected = tomllib.loads(cfg_path.read_text())["region"][name]
+                    selected = wait_region_save(ipc, cfg_path, generation, name, bool)
                     if name == "language":
                         # Catalog languages are offered before installed glibc
                         # locales, including drafts with English fallback.
@@ -296,9 +376,10 @@ def run(scale, gold=False, top=False, popup_only=False):
                 before_zone = capture()
                 ui.click(ui.scroll_into_view("timezone"), panel="control_center")
                 ipc.key_press("End")
+                generation = ipc.get_config()["generation"]
                 ipc.key_press("Return")
-                ui.wait_settled("control_center")
-                assert tomllib.loads(cfg_path.read_text())["region"]["timezone"] == "UTC"
+                wait_region_save(ipc, cfg_path, generation, "timezone", lambda value: value == "UTC")
+                ipc.wait_for_frame()
                 after_zone = capture()
                 clock_crop = tuple(round(v * float(scale)) for v in
                                    (clock_box["x"], bar["y"],
@@ -325,63 +406,27 @@ def run(scale, gold=False, top=False, popup_only=False):
                     assert ui.find(name)["selected_index"] > 0
                     ui.click(ui.scroll_into_view(name), panel="control_center")
                     ipc.key_press("Home")
+                    generation = ipc.get_config()["generation"]
                     ipc.key_press("Return")
-                    ui.wait_settled("control_center")
-                    assert tomllib.loads(cfg_path.read_text())["region"][name] == ""
+                    wait_region_save(ipc, cfg_path, generation, name, lambda value: value == "")
 
-                def current_clock_box():
-                    return next(i["box"] for i in ipc.get_shell_state()["taskbars"][0]["right_items"]
-                                if i["name"] == "clock")
+                clock_image = lambda: clock_crop(ipc, capture, scale)
+                beside_width = check_beside(ipc, ui, cfg_path, capture, scale)
 
-                def clock_image():
-                    box = current_clock_box()
-                    return capture().crop(tuple(round(v * float(scale)) for v in
-                                                (box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"])))
-
-                def ink(image):
-                    return image.convert("L").point(lambda value: 255 if value > 150 else 0).getbbox()
-
-                # A two-line clock centers both runs in its fitted column.
-                shown = clock_image()
-                split = shown.height // 2
-                for line in (shown.crop((0, 0, shown.width, split)), shown.crop((0, split, shown.width, shown.height))):
-                    bounds = ink(line)
-                    assert bounds and abs((bounds[0] + bounds[2]) / 2 - shown.width / 2) <= 2 * float(scale), bounds
-
-                def set_date_position(key, expected):
-                    ui.click(ui.scroll_into_view("clock_date_position"), panel="control_center")
-                    ipc.key_press(key)
-                    ipc.key_press("Return")
-                    ui.wait_settled("control_center")
-                    assert tomllib.loads(cfg_path.read_text())["region"]["clock_date_position"] == expected
-
-                assert ui.find("clock_date_position")["selected_index"] == 0
-                stacked_width = current_clock_box()["width"]
-                set_date_position("End", "beside")
-                wait(lambda: current_clock_box()["width"] > stacked_width + 8,
-                     f"live clock width grew after Beside (stacked width: {stacked_width})")
-                ipc.wait_for_frame()
-                beside_width = current_clock_box()["width"]
-                beside = clock_image()
-                assert beside.width > shown.width + 8 * float(scale), (beside.size, shown.size)
-                bounds = ink(beside)
-                assert bounds and bounds[3] - bounds[1] < 22 * float(scale), "date still draws below the time"
-                for half in (beside.crop((0, 0, beside.width // 2, beside.height)),
-                             beside.crop((beside.width // 2, 0, beside.width, beside.height))):
-                    half_bounds = ink(half)
-                    assert half_bounds and abs((half_bounds[1] + half_bounds[3]) / 2 - beside.height / 2) <= 2 * float(scale)
-
+                generation = ipc.get_config()["generation"]
                 ui.click(ui.scroll_into_view("clock_show_seconds"))
-                ui.wait_settled("control_center")
-                assert any(w["label"] == "3:24:00 PM" for w in ui.widgets())
+                wait_region_save(ipc, cfg_path, generation, "clock_show_seconds", lambda value: value is True)
+                wait(lambda: any(w["label"] == "3:24:00 PM" for w in ui.widgets()), "applied seconds preview")
                 before = ipc.get_perf()["taskbar_clock_frame_requests"]
                 first_second = clock_image()
                 time.sleep(2.2)
                 assert ipc.get_perf()["taskbar_clock_frame_requests"] - before >= 2, "seconds did not rearm the clock timer"
                 assert ImageChops.difference(first_second, clock_image()).getbbox(), "seconds did not repaint"
 
+                generation = ipc.get_config()["generation"]
                 ui.click(ui.scroll_into_view("clock_show_day"))
-                ui.wait_settled("control_center")
+                wait_region_save(ipc, cfg_path, generation, "clock_show_day", lambda value: value is False)
+                ipc.wait_for_frame()
                 prefs = tomllib.loads(cfg_path.read_text())["region"]
                 assert prefs["clock_show_seconds"] is True and prefs["clock_show_day"] is False
                 single_line = clock_image()
@@ -401,22 +446,17 @@ def run(scale, gold=False, top=False, popup_only=False):
                 assert ui.find("clock_show_day")["on"] is False
                 assert ui.find("clock_date_position")["selected_index"] == 1
                 assert ui.find("clock_date_position")["is_disabled"]
+                generation = ipc.get_config()["generation"]
                 ui.click(ui.scroll_into_view("clock_show_seconds"))
-                ui.wait_settled("control_center")
+                wait_region_save(ipc, cfg_path, generation, "clock_show_seconds", lambda value: value is False)
                 before = ipc.get_perf()["taskbar_clock_frame_requests"]
                 time.sleep(2.2)
                 assert ipc.get_perf()["taskbar_clock_frame_requests"] - before <= 1, "disabled seconds still wake every second"
+                generation = ipc.get_config()["generation"]
                 ui.click(ui.scroll_into_view("clock_show_day"))
-                ui.wait_settled("control_center")
+                wait_region_save(ipc, cfg_path, generation, "clock_show_day", lambda value: value is True)
 
-                set_date_position("Home", "below")
-                wait(lambda: current_clock_box()["width"] < beside_width,
-                     f"live clock width shrank after Below (beside width: {beside_width})")
-                ipc.wait_for_frame()
-                below = clock_image()
-                assert below.width < beside.width, (below.size, beside.size)
-                assert ink(below.crop((0, 0, below.width, below.height // 2)))
-                assert ink(below.crop((0, below.height // 2, below.width, below.height)))
+                check_back_below(ipc, ui, cfg_path, capture, scale, beside_width)
 
                 # Compare two known formats without depending on locale
                 # archives installed by the host.
@@ -498,8 +538,12 @@ if __name__ == "__main__":
     parser.add_argument("--top", action="store_true")
     parser.add_argument("--popup-only", action="store_true", help="Run popup checks without locale fixtures")
     parser.add_argument("--locale-only", action="store_true")
+    parser.add_argument("--date-position-only", action="store_true")
     parser.add_argument("--world-clocks-only", action="store_true")
     args = parser.parse_args()
+    if args.date_position_only:
+        run(args.scale, args.gold, args.top, date_position_only=True)
+        sys.exit(0)
     if args.world_clocks_only:
         world_clocks()
         sys.exit(0)
