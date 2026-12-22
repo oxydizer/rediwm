@@ -3780,6 +3780,10 @@ msgstr ""
 msgid "Enable Power Saver below"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Enable RediWM Secret Service"
+msgstr ""
+
 #: src/printing/ladder.zig
 msgid "Enable acceptance of jobs when the printer is ready."
 msgstr ""
@@ -5697,7 +5701,7 @@ msgid "Make your mouse and keyboard feel right."
 msgstr ""
 
 #: src/control_center/panel.zig
-msgid "Manage and analyze systemd services."
+msgid "Manage desktop and system services."
 msgstr ""
 
 #: src/control_center/sections/keys_ssh.zig
@@ -6897,6 +6901,10 @@ msgstr ""
 msgid "Open Recent"
 msgstr ""
 
+#: src/control_center/sections/keys_secrets.zig
+msgid "Open Services"
+msgstr ""
+
 #: src/control_center/sections/shortcut_catalog.zig
 msgid "Open System Monitor"
 msgstr ""
@@ -8041,6 +8049,10 @@ msgstr ""
 
 #: src/control_center/sections/default_apps.zig
 msgid "RediWM Files (built-in)"
+msgstr ""
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "RediWM Secret Service startup is disabled."
 msgstr ""
 
 #: src/toplevel/info.zig
@@ -9487,6 +9499,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall.zig
 msgid "Starts at boot"
+msgstr ""
+
+#: src/control_center/sections/services.zig
+msgid "Startup preference only. The RediWM provider is not ready yet."
 msgstr ""
 
 #: src/systemd/requests.zig
@@ -11980,6 +11996,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "keyboard touchpad trackpad"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "keyring vault passwords"
 msgstr ""
 
 #: src/control_center/search_index.zig
