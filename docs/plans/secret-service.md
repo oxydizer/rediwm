@@ -26,6 +26,9 @@ attribute searches, session owner checks, disconnect retirement, and batched
 retrieval. The `plain` transport is for this synthetic fixture only; do not
 enable it as a fallback in the shipping daemon. Unit tests exercise encoded
 D-Bus requests; the private-bus smoke checks method dispatch and session cleanup.
+On a host with `secret-tool`, `zig build test-secret-service-libsecret` also
+checks lookup of a missing item, store, exact lookup, and replacement via
+libsecret. It uses only the fixture bus and fixture name, not the real keyring.
 
 ## Vault encryption default
 

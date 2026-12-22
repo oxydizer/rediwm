@@ -329,6 +329,11 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     run_secret_service_bus.addFileArg(b.path("tests/secret_service.py"));
     run_secret_service_bus.addArtifactArg(secret_service_fixture);
     b.step("test-secret-service-bus", "Run the noninstalled Secret Service fixture on a private bus").dependOn(&run_secret_service_bus.step);
+    const run_secret_service_libsecret = b.addSystemCommand(&.{"python3"});
+    run_secret_service_libsecret.addFileArg(b.path("tests/secret_service.py"));
+    run_secret_service_libsecret.addArtifactArg(secret_service_fixture);
+    run_secret_service_libsecret.addArg("--libsecret");
+    b.step("test-secret-service-libsecret", "Round trip a synthetic item through libsecret on a private bus").dependOn(&run_secret_service_libsecret.step);
 
     const notify_fixture = b.addExecutable(.{
         .name = "notification-client-test",
