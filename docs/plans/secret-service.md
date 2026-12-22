@@ -433,3 +433,29 @@ record for cancel, malformed input, timeout, setup, refused replacement,
 wrong test passphrase and authenticated reopen. The manual graphical
 harness waits for the confirmed result before the person closes each
 dialog.
+
+### Secret Service Prompt object lifetime
+
+Locked collection Unlock returns an empty immediate list and a single
+owner-scoped, monotone prompt object path. Unlock of an already unlocked
+collection returns the canonical path immediately and no prompt.
+The fixture accepts the canonical collection and default alias only;
+item unlock and collection creation remain separate. Prompt(window-id)
+does not accept credentials, and a window identifier grants no consent.
+Only its creating unique bus owner may start, introspect or dismiss it.
+A repeated start, foreign owner or old path is refused. Lock, dismissal,
+deadline expiration and owner disconnect retire the route; the ID is
+never reused.
+
+The trusted local completion method will only report acceptance after
+the authenticated store is already unlocked. Item routes are restored
+before Completed(false, variant ao) is sent. Dismissal sends
+Completed(true, variant empty ao). A completion signal is addressed to
+the original unique owner rather than broadcast. The private fixture
+defaults to dismissal and permits a synthetic acceptance only in its
+explicit locked-prompt-accept mode, using its disposable seeded password
+through the local controller; no bus input supplies that password.
+This is not a production prompt launcher. The native private-bus harness
+tests two persistent clients, owner rejection, one addressed completion
+per prompt and retirement. The real graphical child lifecycle and
+production registration remain unqualified.
