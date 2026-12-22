@@ -5,7 +5,7 @@ const secure = @import("../network/secure_allocator.zig").allocator;
 const max_bytes = @import("vault_envelope.zig").max_payload_bytes;
 const magic = "RDIITEM\x01";
 pub const max_records = 1024;
-const max_attrs = 32;
+pub const max_attrs = 32;
 const max_string = 4096;
 const max_value = 64 * 1024;
 
