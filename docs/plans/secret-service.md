@@ -128,3 +128,28 @@ and the caller must reopen before any retry.
 
 Until these gates pass, do not use the fixture with real secrets or present it
 as a replacement for the user's existing keyring.
+
+
+## Vault-backed daemon boundary
+
+The next noninstalled fixture claims only
+`org.rediwm.SecretService.VaultFixture` on a disposable test bus. It starts
+locked unless the test explicitly seeds or reopens a synthetic vault. The
+service and collection paths expose the default alias, read-only collection
+properties, exact attribute searches and collection locking. The worker owns
+the actual encrypted `ItemStore`; no second in-memory item database is used.
+All attributes and IDs are unavailable when locked: the draft reports IsLocked
+rather than a false empty search. A malformed or empty lock request cannot
+change the vault state.
+
+No D-Bus passphrase input or secret transfer is implemented here: OpenSession,
+GetSecrets, CreateItem and Unlock are refused. The shipping daemon still needs
+encrypted owner-scoped sessions, the separate trusted prompt, change signals,
+full properties/introspection and application compatibility tests. Do not
+activate the shipping service name or add startup integration yet.
+
+Qualification: `zig build test-secret-vault` exercises encoded requests and
+the encrypted store. `zig build test-secret-vault-daemon-bus` checks the
+noninstalled daemon on a fresh private bus with synthetic data, verifies
+locked startup, reopening and locking, and refuses both plain and encrypted
+session negotiation until transport is implemented.
