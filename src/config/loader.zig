@@ -530,6 +530,8 @@ pub const Config = struct {
     automount_removable: bool = false,
     /// User-session startup preference, independent of provider availability.
     secret_service_enabled: bool = true,
+    /// Reserved opt-in preference; does not enable any authentication adapter.
+    secret_service_login_unlock: bool = false,
     ipc: IpcConfig = .{},
     outputs: []OutputConfig = &.{},
     keybinds: []Keybind = &.{},
