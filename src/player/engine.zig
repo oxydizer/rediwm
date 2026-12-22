@@ -47,9 +47,9 @@ pub const Engine = struct {
         return if (generation == 0) null else generation;
     }
 
-    pub fn open(self: *Engine, path: [:0]const u8, playing: bool, generation: u64) !void {
+    pub fn open(self: *Engine, path: [:0]const u8, start_playing: bool, generation: u64) !void {
         if (generation == 0) return error.InvalidGeneration;
-        switch (c.rp_engine_open_tagged(self.handle, path.ptr, @intFromBool(playing), generation)) {
+        switch (c.rp_engine_open_tagged(self.handle, path.ptr, @intFromBool(start_playing), generation)) {
             0 => {},
             -1 => return error.CannotDecode,
             else => return error.NoOutputDevice,
@@ -84,8 +84,8 @@ pub const Engine = struct {
         c.rp_engine_seek_us(self.handle, @max(0, position_us));
     }
 
-    pub fn setVolume(self: *Engine, volume: f64) void {
-        if (std.math.isFinite(volume)) c.rp_engine_set_volume(self.handle, std.math.clamp(volume, 0, 1.5));
+    pub fn setVolume(self: *Engine, requested: f64) void {
+        if (std.math.isFinite(requested)) c.rp_engine_set_volume(self.handle, std.math.clamp(requested, 0, 1.5));
     }
 
     pub fn volume(self: *const Engine) f64 {
