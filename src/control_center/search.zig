@@ -83,8 +83,9 @@ pub const State = struct {
         state.count = 0;
         var scores: [index.entries.len]u32 = undefined;
         for (index.entries, 0..) |entry, id| {
-            if (entry.page == .services and !state.services_available) continue;
-            const rank = index.scoreLocalized(id, state.query(), panel.pageLabel(@intFromEnum(entry.page))) orelse continue;
+            if (entry.page == .services and (cc.server.greeter_mode or
+                (!state.services_available and std.mem.eql(u8, entry.target, "services_search")))) continue;
+            const rank = index.scoreLocalized(id, state.query(), panel.pageLabel(@backingInt(entry.page))) orelse continue;
             var at = state.count;
             while (at > 0 and scores[at - 1] < rank) : (at -= 1) {
                 scores[at] = scores[at - 1];
@@ -206,9 +207,9 @@ pub fn key(cc: *CC, k: ui.input.Key, shift: bool) bool {
     if (search.active and field_focused and (k == .down or k == .up)) {
         const rows = cc.sidebar_children[1].children;
         for (rows, 0..) |row, i| {
-            if (row.kind.row.id != @intFromEnum(cc.page)) continue;
+            if (row.kind.row.id != @backingInt(cc.page)) continue;
             const next = if (k == .down) @min(i + 1, rows.len - 1) else i -| 1;
-            search.pending_result = search.firstInPage(@enumFromInt(rows[next].kind.row.id));
+            search.pending_result = search.firstInPage(@fromBackingInt(@intCast(rows[next].kind.row.id)));
             apply(cc);
             break;
         }

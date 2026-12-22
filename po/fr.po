@@ -240,10 +240,6 @@ msgstr "La vérification d'adresse prend en charge les imprimantes IPP. Les autr
 msgid "Administrator"
 msgstr "Administrateur"
 
-#: src/polkit/dialog.zig
-msgid "Administrator privileges are required to continue."
-msgstr "Des droits d'administration sont nécessaires pour continuer."
-
 #: src/control_center/sections/services.zig
 msgid "All"
 msgstr "Tout"
@@ -465,20 +461,12 @@ msgid "Authenticating…"
 msgstr "Authentification…"
 
 #: src/polkit/dialog.zig
-msgid "Authentication"
-msgstr "Authentification"
-
-#: src/polkit/dialog.zig
 msgid "Authentication failed."
 msgstr "Échec de l'authentification."
 
 #: src/polkit/agent.zig
 msgid "Authentication failed. Please try again."
 msgstr "Échec de l'authentification. Réessayez."
-
-#: src/polkit/dialog.zig
-msgid "Authentication required"
-msgstr "Authentification nécessaire"
 
 #: src/polkit/dialog.zig
 msgid "Authentication service unavailable."
@@ -525,8 +513,8 @@ msgid "Automatic login"
 msgstr "Connexion automatique"
 
 #: src/control_center/sections/desktop.zig
-msgid "Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+V toggles floating."
-msgstr "Mosaïque automatique avec une vue fixe et des raccourcis de type Hyprland. Faites glisser les fenêtres pour les réorganiser ; Super+V active le mode flottant."
+msgid "Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+Ctrl+V toggles floating."
+msgstr "Mosaïque automatique avec une vue fixe et des raccourcis de type Hyprland. Faites glisser les fenêtres pour les réorganiser ; Super+Ctrl+V active le mode flottant."
 
 #: src/control_center/sections/desktop.zig
 msgid "Automatic tiling"
@@ -2195,10 +2183,6 @@ msgstr "Terminer le processus"
 msgid "Enlarge this window to show the terminal"
 msgstr "Agrandissez cette fenêtre pour afficher le terminal"
 
-#: src/polkit/dialog.zig
-msgid "Enter Password"
-msgstr "Saisir le mot de passe"
-
 #: src/images/app_dialogs.zig
 msgid "Enter a filename or an absolute path."
 msgstr "Saisissez un nom de fichier ou un chemin absolu."
@@ -3168,8 +3152,8 @@ msgid "Make your mouse and keyboard feel right."
 msgstr "Réglez votre souris et votre clavier à votre goût."
 
 #: src/control_center/panel.zig
-msgid "Manage and analyze systemd services."
-msgstr "Gérer et analyser les services systemd."
+msgid "Manage desktop and system services."
+msgstr "Gérer les services du bureau et du système."
 
 #: src/control_center/sections/printers_details.zig
 msgid "Manage…"

@@ -438,6 +438,9 @@ pub const source =
     \\show_trash = true
     \\show_mounted_volumes = true
     \\
+    \\[services]
+    \\secret_service_enabled = true # Start RediWM Secret Service when available
+    \\
     \\[storage]
     \\automount_removable = false
     \\

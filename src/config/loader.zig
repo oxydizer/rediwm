@@ -528,6 +528,8 @@ pub const Config = struct {
     notifications: NotificationsConfig = .{},
     desktop: DesktopConfig = .{},
     automount_removable: bool = false,
+    /// User-session startup preference, independent of provider availability.
+    secret_service_enabled: bool = true,
     ipc: IpcConfig = .{},
     outputs: []OutputConfig = &.{},
     keybinds: []Keybind = &.{},

@@ -271,6 +271,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_shared_dbus_tests = b.addRunArtifact(shared_dbus_tests);
     test_step.dependOn(&run_shared_ui_tests.step);
     test_step.dependOn(&run_shared_config_tests.step);
+    b.step("test-config", "Run configuration parsing and persistence tests").dependOn(&run_shared_config_tests.step);
     test_step.dependOn(&run_shared_dbus_tests.step);
     const dbus_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/dbus_tests.zig"),
@@ -301,6 +302,174 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     dbus_step.dependOn(&run_shared_dbus_tests.step);
     dbus_step.dependOn(&run_dbus_tests.step);
     dbus_step.dependOn(&dbus_integration.step);
+
+    const secret_vault_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/secret_vault_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    secret_vault_tests.root_module.addImport("platform", ctx.platform_mod);
+    secret_vault_tests.root_module.addImport("dbus", dbus_mod);
+    secret_vault_tests.root_module.linkSystemLibrary("sodium", .{});
+    secret_vault_tests.root_module.linkSystemLibrary("crypto", .{});
+    secret_vault_tests.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    secret_vault_tests.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    const secret_vault_step = b.step("test-secret-vault", "Test encrypted vault snapshots and atomic storage");
+    secret_vault_step.dependOn(&b.addRunArtifact(secret_vault_tests).step);
+    // Keep the original filesystem helper tests when the vault imports the
+    // shared platform module instead of importing its source a second time.
+    const vault_fs_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/platform/fs.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    secret_vault_step.dependOn(&b.addRunArtifact(vault_fs_tests).step);
+
+    const daemon_fixture = b.addExecutable(.{
+        .name = "rediwm-secret-vault-daemon-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_vault_daemon_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    daemon_fixture.root_module.addImport("platform", ctx.platform_mod);
+    daemon_fixture.root_module.addImport("dbus", dbus_mod);
+    daemon_fixture.root_module.addImport("wayland", wayland);
+    daemon_fixture.root_module.linkSystemLibrary("wayland-server", .{});
+    daemon_fixture.root_module.linkSystemLibrary("sodium", .{});
+    daemon_fixture.root_module.linkSystemLibrary("crypto", .{});
+    daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/prompt_spawn_fixture.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    const daemon_bus = b.addSystemCommand(&.{"python3"});
+    daemon_bus.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    daemon_bus.addArtifactArg(daemon_fixture);
+    b.step("test-secret-vault-daemon-bus", "Qualify the synthetic vault-backed daemon on a private bus").dependOn(&daemon_bus.step);
+    const daemon_libsecret = b.addSystemCommand(&.{"python3"});
+    daemon_libsecret.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    daemon_libsecret.addArtifactArg(daemon_fixture);
+    daemon_libsecret.addArg("--libsecret");
+    b.step("test-secret-vault-libsecret", "Qualify real libsecret with encrypted synthetic vault records").dependOn(&daemon_libsecret.step);
+
+    const prompt_fixture = b.addExecutable(.{
+        .name = "rediwm-secret-prompt-transport-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_prompt_transport_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    prompt_fixture.root_module.addImport("platform", ctx.platform_mod);
+    prompt_fixture.root_module.linkSystemLibrary("sodium", .{});
+    const prompt_test = b.addSystemCommand(&.{"python3"});
+    prompt_test.addFileArg(b.path("tests/secret_prompt_transport.py"));
+    prompt_test.addArtifactArg(prompt_fixture);
+    b.step("test-secret-prompt-transport", "Qualify the private synthetic prompt pipe").dependOn(&prompt_test.step);
+
+    const prompt_ui_fixture = b.addExecutable(.{
+        .name = "rediwm-secret-prompt-ui-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_prompt_ui_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    prompt_ui_fixture.root_module.addImport("platform", ctx.platform_mod);
+    prompt_ui_fixture.root_module.addImport("app_kit", ctx.app_kit_mod);
+    inline for (.{ "wayland-client", "xkbcommon", "sodium", "cairo", "freetype2", "harfbuzz", "fontconfig" }) |name|
+        prompt_ui_fixture.root_module.linkSystemLibrary(name, .{});
+    b.step("build-secret-prompt-ui-fixture", "Build the noninstalled graphical prompt fixture").dependOn(&prompt_ui_fixture.step);
+    const prompt_ui = b.addSystemCommand(&.{"python3"});
+    prompt_ui.addFileArg(b.path("tests/secret_prompt_ui_fixture.py"));
+    prompt_ui.addArtifactArg(prompt_fixture);
+    prompt_ui.addArtifactArg(prompt_ui_fixture);
+    b.step("test-secret-prompt-ui", "Manually qualify the disposable graphical prompt").dependOn(&prompt_ui.step);
+    const daemon_prompt_ui = b.addSystemCommand(&.{"python3"});
+    daemon_prompt_ui.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    daemon_prompt_ui.addArtifactArg(daemon_fixture);
+    daemon_prompt_ui.addArtifactArg(prompt_ui_fixture);
+    b.step("test-secret-vault-daemon-ui", "Manually qualify graphical unlock on the private fixture bus").dependOn(&daemon_prompt_ui.step);
+    const owned_prompt_ui = b.addSystemCommand(&.{"python3"});
+    owned_prompt_ui.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    owned_prompt_ui.addArtifactArg(daemon_fixture);
+    owned_prompt_ui.addArtifactArg(prompt_ui_fixture);
+    owned_prompt_ui.addArg("--owned");
+    b.step("test-secret-vault-owned-prompt", "Manually qualify private daemon prompt child ownership and retirement").dependOn(&owned_prompt_ui.step);
+
+    const secret_provider_probe_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/secret_provider_probe_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    secret_provider_probe_tests.root_module.addImport("wayland", wayland);
+    secret_provider_probe_tests.root_module.addImport("platform", ctx.platform_mod);
+    secret_provider_probe_tests.root_module.addImport("dbus", dbus_mod);
+    secret_provider_probe_tests.root_module.linkSystemLibrary("wayland-server", .{});
+    const provider_probe_step = b.step("test-secret-provider-probe", "Test the non-activating Secret Service provider probe");
+    provider_probe_step.dependOn(&b.addRunArtifact(secret_provider_probe_tests).step);
+    const provider_probe_fixture = b.addExecutable(.{
+        .name = "rediwm-provider-probe-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_provider_probe_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    provider_probe_fixture.root_module.addImport("wayland", wayland);
+    provider_probe_fixture.root_module.addImport("platform", ctx.platform_mod);
+    provider_probe_fixture.root_module.addImport("dbus", dbus_mod);
+    provider_probe_fixture.root_module.linkSystemLibrary("wayland-server", .{});
+    const provider_probe_bus = b.addSystemCommand(&.{"python3"});
+    provider_probe_bus.addFileArg(b.path("tests/secret_provider_probe.py"));
+    provider_probe_bus.addArtifactArg(provider_probe_fixture);
+    provider_probe_step.dependOn(&provider_probe_bus.step);
+
+    const secret_service_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/secret_service_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    const run_secret_service_tests = b.addRunArtifact(secret_service_tests);
+    test_step.dependOn(&run_secret_service_tests.step);
+    b.step("test-secret-service", "Test Secret Service fixture state and wire behavior").dependOn(&run_secret_service_tests.step);
+    const secret_service_fixture = b.addExecutable(.{
+        .name = "rediwm-secret-service-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_service_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    secret_service_fixture.root_module.addImport("platform", ctx.platform_mod);
+    secret_service_fixture.root_module.addImport("dbus", dbus_mod);
+    secret_service_fixture.root_module.addImport("wayland", wayland);
+    secret_service_fixture.root_module.linkSystemLibrary("wayland-server", .{});
+    const run_secret_service_bus = b.addSystemCommand(&.{"python3"});
+    run_secret_service_bus.addFileArg(b.path("tests/secret_service.py"));
+    run_secret_service_bus.addArtifactArg(secret_service_fixture);
+    b.step("test-secret-service-bus", "Run the noninstalled Secret Service fixture on a private bus").dependOn(&run_secret_service_bus.step);
+    const run_secret_service_libsecret = b.addSystemCommand(&.{"python3"});
+    run_secret_service_libsecret.addFileArg(b.path("tests/secret_service.py"));
+    run_secret_service_libsecret.addArtifactArg(secret_service_fixture);
+    run_secret_service_libsecret.addArg("--libsecret");
+    b.step("test-secret-service-libsecret", "Round trip a synthetic item through libsecret on a private bus").dependOn(&run_secret_service_libsecret.step);
 
     const notify_fixture = b.addExecutable(.{
         .name = "notification-client-test",
@@ -611,6 +780,16 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
+    const prompt_spawn_test = b.addExecutable(.{
+        .name = "secret-prompt-spawn-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
+    });
+    inline for (.{ "src/secret_service/prompt_spawn_fixture.c", "tests/secret_prompt_spawn.c" }) |path|
+        prompt_spawn_test.root_module.addCSourceFile(.{ .file = b.path(path), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    const run_prompt_spawn_test = b.addRunArtifact(prompt_spawn_test);
+    b.step("test-secret-prompt-spawn", "Test fixture child descriptor ownership").dependOn(&run_prompt_spawn_test.step);
+    test_step.dependOn(&run_prompt_spawn_test.step);
+
     const storage_tests = b.step("test-storage-transport", "Test shared volume transport and private D-Bus lifecycle");
     inline for (.{ .{ "volumes-transport-test", "tests/volumes_transport.c" }, .{ "volumes-dbus-test", "tests/volumes_dbus.c" } }) |fixture| {
         const exe = b.addExecutable(.{

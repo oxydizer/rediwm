@@ -45,6 +45,12 @@ pub fn Keyboard(comptime Client: type) type {
         /// One press of evdev `key` through the current XKB state.
         pub fn deliverKey(self: *Client, key: u32) void {
             const state = self.xkb_state orelse return;
+            // A private prompt consumes XKB directly into its own locked
+            // scratch. Do not construct ordinary text/compose buffers.
+            if (@hasDecl(@TypeOf(self.app.*), "privateKey")) {
+                self.app.privateKey(state, key + 8);
+                return;
+            }
             const sym = keysym(self, state, key + 8);
             var buf: [64]u8 = undefined;
             const length = c.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
@@ -61,6 +67,15 @@ pub fn Keyboard(comptime Client: type) type {
         }
 
         pub fn appRepeats(self: *Client, key: u32) bool {
+            if (@hasDecl(@TypeOf(self.app.*), "privateKey")) {
+                // Optional symbol-only repeat policy. Never construct normal
+                // UTF-8 or compose buffers for a private input application.
+                if (@hasDecl(@TypeOf(self.app.*), "privateKeyRepeats")) {
+                    const state = self.xkb_state orelse return false;
+                    return self.app.privateKeyRepeats(state, key + 8);
+                }
+                return false;
+            }
             if (self.compose.consumed) return false;
             const state = self.xkb_state orelse return false;
             var buf: [64]u8 = undefined;

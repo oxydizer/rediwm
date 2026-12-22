@@ -42,6 +42,32 @@ pub fn stat(path: [*:0]const u8) ?Stat {
     }
 }
 
+pub const DescriptorStat = struct {
+    uid: u32,
+    mode: u32,
+    size: u64,
+    nlink: u64,
+};
+
+/// Metadata about an already-open descriptor without another path lookup.
+pub fn statFd(fd: c_int) ?DescriptorStat {
+    return switch (builtin.os.tag) {
+        .linux => blk: {
+            var result: linux.Statx = undefined;
+            const mask: linux.STATX = .{ .UID = true, .MODE = true, .TYPE = true, .SIZE = true, .NLINK = true };
+            if (linux.errno(linux.statx(fd, "", linux.AT.EMPTY_PATH, mask, &result)) != .SUCCESS) break :blk null;
+            if (!result.mask.UID or !result.mask.MODE or !result.mask.TYPE or !result.mask.SIZE or !result.mask.NLINK) break :blk null;
+            break :blk .{ .uid = result.uid, .mode = result.mode, .size = result.size, .nlink = result.nlink };
+        },
+        .freebsd => blk: {
+            var result: std.c.Stat = undefined;
+            if (std.c.fstat(fd, &result) != 0 or result.size < 0) break :blk null;
+            break :blk .{ .uid = result.uid, .mode = result.mode, .size = @intCast(result.size), .nlink = @intCast(result.nlink) };
+        },
+        else => unreachable,
+    };
+}
+
 pub const AttributeError = error{
     OutOfMemory,
     /// The source's attributes changed while they were being read.

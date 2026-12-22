@@ -167,6 +167,14 @@ msgstr ""
 msgid "A Git operation is still running"
 msgstr ""
 
+#: src/control_center/sections/keys_secrets.zig
+msgid "A Secret Service provider is available on demand."
+msgstr ""
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "A Secret Service provider is running."
+msgstr ""
+
 #: src/printing/ladder.zig
 msgid "A USB character device is not applicable to this connection."
 msgstr ""
@@ -427,10 +435,6 @@ msgstr ""
 msgid "Administrator"
 msgstr ""
 
-#: src/polkit/dialog.zig
-msgid "Administrator privileges are required to continue."
-msgstr ""
-
 #: src/control_center/sections/users.zig
 msgid "Administrator roles and group memberships may be wrong."
 msgstr ""
@@ -658,6 +662,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "Anywhere"
+msgstr ""
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "App Secrets"
 msgstr ""
 
 #: src/control_center/sections/appearance.zig
@@ -916,6 +924,10 @@ msgstr ""
 msgid "Authenticate"
 msgstr ""
 
+#: src/polkit/dialog.zig
+msgid "Authenticate as {name}"
+msgstr ""
+
 #: src/printing/admin.zig
 msgid "Authenticating with CUPS…"
 msgstr ""
@@ -925,19 +937,11 @@ msgid "Authenticating…"
 msgstr ""
 
 #: src/polkit/dialog.zig
-msgid "Authentication"
-msgstr ""
-
-#: src/polkit/dialog.zig
 msgid "Authentication failed."
 msgstr ""
 
 #: src/polkit/agent.zig
 msgid "Authentication failed. Please try again."
-msgstr ""
-
-#: src/polkit/dialog.zig
-msgid "Authentication required"
 msgstr ""
 
 #: src/polkit/dialog.zig
@@ -1017,7 +1021,7 @@ msgid "Automatic shows it while there is more than one source."
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
-msgid "Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+V toggles floating."
+msgid "Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+Ctrl+V toggles floating."
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
@@ -1030,6 +1034,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Automatically mount removable storage"
+msgstr ""
+
+#: src/control_center/sections/desktop.zig
+msgid "Automatically reads copies and keeps them in memory for this session. This can save sensitive data and consume one-time pastes. Turning this off clears history and pins."
 msgstr ""
 
 #: src/desktop/volume_properties.zig
@@ -1138,6 +1146,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
 msgid "Blank or no output"
+msgstr ""
+
+#: src/start_menu/clipboard_view.zig
+msgid "Blank text"
 msgstr ""
 
 #: src/control_center/sections/firewall.zig
@@ -1560,6 +1572,10 @@ msgstr ""
 msgid "Change connection…"
 msgstr ""
 
+#: src/polkit/dialog.zig
+msgid "Change firewall settings"
+msgstr ""
+
 #: src/control_center/sections/keys_forms.zig
 msgid "Change passphrase"
 msgstr ""
@@ -1710,6 +1726,10 @@ msgstr ""
 
 #: src/control_center/tree.zig
 msgid "Checking backlight…"
+msgstr ""
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "Checking for a Secret Service provider…"
 msgstr ""
 
 #: src/session/lock_input.zig
@@ -1874,6 +1894,18 @@ msgstr ""
 
 #: src/widget_factory/pages.zig
 msgid "Click a swatch to select it."
+msgstr ""
+
+#: src/start_menu/clipboard_view.zig
+msgid "Clipboard"
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Clipboard History"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Clipboard history"
 msgstr ""
 
 #: src/editor/app_edit.zig
@@ -2222,6 +2254,10 @@ msgstr ""
 msgid "Copy"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "Copy again"
+msgstr ""
+
 #: src/files/app_transfers.zig
 msgid "Copy canceled"
 msgstr ""
@@ -2244,6 +2280,10 @@ msgstr ""
 
 #: src/control_center/sections/keys_details.zig
 msgid "Copy public key"
+msgstr ""
+
+#: src/start_menu/clipboard_view.zig
+msgid "Copy text, files or an image to get started."
 msgstr ""
 
 #: src/files/app_transfers.zig
@@ -2322,6 +2362,10 @@ msgstr ""
 msgid "Could not change {item}: {error}"
 msgstr ""
 
+#: src/control_center/sections/keys_secrets.zig
+msgid "Could not check the session bus."
+msgstr ""
+
 #: src/files/app_listing.zig
 msgid "Could not clear recent history"
 msgstr ""
@@ -2372,10 +2416,6 @@ msgstr ""
 
 #: src/files/app_service.zig
 msgid "Could not delete all items"
-msgstr ""
-
-#: src/control_center/sections/shortcuts.zig
-msgid "Could not delete command"
 msgstr ""
 
 #: src/images/app_dialogs.zig
@@ -2782,10 +2822,6 @@ msgstr ""
 msgid "Could not save the display setting."
 msgstr ""
 
-#: src/control_center/sections/display_rendering.zig
-msgid "Could not save the rendering backend."
-msgstr ""
-
 #: src/files/app.zig
 msgid "Could not save view preferences"
 msgstr ""
@@ -2952,6 +2988,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_add.zig
 msgid "Could not verify existing printers. Refresh before creating a queue."
+msgstr ""
+
+#: src/control_center/sections/keys_ssh.zig
+msgid "Could not verify the SSH agent socket."
 msgstr ""
 
 #: src/control_center/sections/printers_add.zig
@@ -3720,10 +3760,6 @@ msgstr ""
 msgid "Education"
 msgstr ""
 
-#: src/control_center/sections/appearance.zig
-msgid "Effects"
-msgstr ""
-
 #: src/desktop/app_actions.zig
 msgid "Eject"
 msgstr ""
@@ -3760,6 +3796,10 @@ msgstr ""
 msgid "Enable Power Saver below"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Enable RediWM Secret Service"
+msgstr ""
+
 #: src/printing/ladder.zig
 msgid "Enable acceptance of jobs when the printer is ready."
 msgstr ""
@@ -3790,10 +3830,6 @@ msgstr ""
 
 #: src/control_center/sections/desktop_panorama.zig
 msgid "Enter Panorama"
-msgstr ""
-
-#: src/polkit/dialog.zig
-msgid "Enter Password"
 msgstr ""
 
 #: src/images/app_dialogs.zig
@@ -5013,7 +5049,6 @@ msgid "Input · Keyboard, mouse or controller"
 msgstr ""
 
 #: src/theme_editor/panel.zig
-#: src/widget_factory/pages.zig
 msgid "Inset"
 msgstr ""
 
@@ -5146,7 +5181,6 @@ msgid "Italic clock text"
 msgstr ""
 
 #: src/theme_editor/app_view.zig
-#: src/widget_factory/pages.zig
 msgid "Item"
 msgstr ""
 
@@ -5677,7 +5711,7 @@ msgid "Make your mouse and keyboard feel right."
 msgstr ""
 
 #: src/control_center/panel.zig
-msgid "Manage and analyze systemd services."
+msgid "Manage desktop and system services."
 msgstr ""
 
 #: src/control_center/sections/keys_ssh.zig
@@ -6124,6 +6158,10 @@ msgstr ""
 msgid "Natural scroll"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "Navigate"
+msgstr ""
+
 #: src/theme_editor/dial.zig
 msgid "Near"
 msgstr ""
@@ -6310,6 +6348,14 @@ msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
 msgid "No Bluetooth adapter found"
+msgstr ""
+
+#: src/control_center/sections/keys_ssh.zig
+msgid "No SSH agent socket is configured."
+msgstr ""
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "No Secret Service provider is available."
 msgstr ""
 
 #: src/control_center/sections/network_vpn.zig
@@ -6873,6 +6919,10 @@ msgstr ""
 msgid "Open Recent"
 msgstr ""
 
+#: src/control_center/sections/keys_secrets.zig
+msgid "Open Services"
+msgstr ""
+
 #: src/control_center/sections/shortcut_catalog.zig
 msgid "Open System Monitor"
 msgstr ""
@@ -7097,6 +7147,10 @@ msgstr ""
 msgid "PNG and SVG images"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "PNG image"
+msgstr ""
+
 #: src/control_center/sections/appearance_sections.zig
 msgid "Pack or system default"
 msgstr ""
@@ -7309,6 +7363,10 @@ msgstr ""
 msgid "Pin"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "Pin / unpin"
+msgstr ""
+
 #: src/start_menu/menu_view.zig
 msgid "Pin apps from All or Recent to keep them here."
 msgstr ""
@@ -7321,7 +7379,7 @@ msgstr ""
 msgid "Pink"
 msgstr ""
 
-#: src/start_menu/menu_view.zig
+#: src/start_menu/clipboard_view.zig
 msgid "Pinned"
 msgstr ""
 
@@ -7911,7 +7969,6 @@ msgid "Rainbow"
 msgstr ""
 
 #: src/theme_editor/panel.zig
-#: src/widget_factory/pages.zig
 msgid "Raised"
 msgstr ""
 
@@ -8017,6 +8074,10 @@ msgstr ""
 
 #: src/control_center/sections/default_apps.zig
 msgid "RediWM Files (built-in)"
+msgstr ""
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "RediWM Secret Service startup is disabled."
 msgstr ""
 
 #: src/toplevel/info.zig
@@ -8217,6 +8278,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Reports omit document names, user names, USB serials and private printer addresses."
+msgstr ""
+
+#: src/polkit/dialog.zig
+msgid "Request"
 msgstr ""
 
 #: src/systemd/requests.zig
@@ -8505,6 +8570,14 @@ msgstr ""
 msgid "SSH (remote login)"
 msgstr ""
 
+#: src/control_center/sections/keys_ssh.zig
+msgid "SSH agent"
+msgstr ""
+
+#: src/control_center/sections/keys_ssh.zig
+msgid "SSH agent socket found. Connection not tested."
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "SSH keys"
 msgstr ""
@@ -8665,7 +8738,7 @@ msgstr ""
 msgid "Saving recording"
 msgstr ""
 
-#: src/editor/app_files.zig
+#: src/control_center/sections/input.zig
 msgid "Saving…"
 msgstr ""
 
@@ -8797,6 +8870,10 @@ msgstr ""
 msgid "Search apps…"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "Search clipboard history…"
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "Search devices…"
 msgstr ""
@@ -8839,6 +8916,10 @@ msgstr ""
 
 #: src/theme_editor/app_view.zig
 msgid "Search tokens"
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Search, pin and paste previously copied items."
 msgstr ""
 
 #: src/files/open_with.zig
@@ -9463,6 +9544,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall.zig
 msgid "Starts at boot"
+msgstr ""
+
+#: src/control_center/sections/services.zig
+msgid "Startup preference only. The RediWM provider is not ready yet."
 msgstr ""
 
 #: src/systemd/requests.zig
@@ -10577,6 +10662,10 @@ msgstr ""
 msgid "To"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "Today"
+msgstr ""
+
 #: src/control_center/sections/shortcut_catalog.zig
 msgid "Toggle Floating"
 msgstr ""
@@ -11054,7 +11143,7 @@ msgid "Use suggested resolution"
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
-msgid "Use the window menu or Super+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."
+msgid "Use the window menu or Super+Ctrl+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."
 msgstr ""
 
 #: src/control_center/sections/zone_wallpaper.zig
@@ -11071,6 +11160,10 @@ msgstr ""
 
 #: src/control_center/sections/users.zig
 msgid "User"
+msgstr ""
+
+#: src/polkit/dialog.zig
+msgid "User ID"
 msgstr ""
 
 #: src/control_center/sections/printers.zig
@@ -11478,7 +11571,7 @@ msgstr ""
 msgid "Workspaces"
 msgstr ""
 
-#: src/clock/app.zig
+#: src/calendar.zig
 msgid "World Clock"
 msgstr ""
 
@@ -11771,6 +11864,10 @@ msgid "copy"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "copy paste pins Super+V"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "copy public permissions label comment delete trash"
 msgstr ""
 
@@ -11956,6 +12053,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "keyboard touchpad trackpad"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "keyring vault passwords"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -12930,7 +13031,7 @@ msgctxt "desktop:Comment"
 msgid "Play videos with RediWM"
 msgstr ""
 
-#: data/rediwm-release-safe.desktop
+#: data/rediwm.desktop
 msgctxt "desktop:Comment"
 msgid "RediWM Wayland compositor"
 msgstr ""
@@ -13050,7 +13151,7 @@ msgctxt "desktop:Name"
 msgid "RediTerm"
 msgstr ""
 
-#: data/rediwm-release-safe.desktop
+#: data/rediwm.desktop
 msgctxt "desktop:Name"
 msgid "RediWM"
 msgstr ""

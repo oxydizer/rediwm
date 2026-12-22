@@ -207,3 +207,24 @@ test "sensitive input edits UTF-8 in place and scrubs removed bytes" {
     input.clear();
     try std.testing.expectEqualSlices(u8, &@as([12]u8, @splat(0)), &bytes);
 }
+
+test "held backspace and delete edit at the caret and scrub removed UTF-8 bytes" {
+    var bytes: [32]u8 = @splat(0);
+    var input: Input = .{ .storage = &bytes };
+    try std.testing.expect(input.insert("aé世界z"));
+    input.left();
+    input.backspace();
+    input.backspace();
+    try std.testing.expectEqualStrings("aéz", input.value());
+    for (bytes[input.len..]) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
+    input.cursor = 0;
+    input.delete();
+    input.delete();
+    input.delete();
+    input.delete();
+    try std.testing.expectEqual(@as(usize, 0), input.len);
+    try std.testing.expectEqual(@as(usize, 0), input.cursor);
+    for (bytes) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
+    input.backspace();
+    try std.testing.expectEqual(@as(usize, 0), input.len);
+}

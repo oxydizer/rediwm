@@ -240,10 +240,6 @@ msgstr "Проверка адреса поддерживается для при
 msgid "Administrator"
 msgstr "Администратор"
 
-#: src/polkit/dialog.zig
-msgid "Administrator privileges are required to continue."
-msgstr "Для продолжения нужны права администратора."
-
 #: src/control_center/sections/services.zig
 msgid "All"
 msgstr "Все"
@@ -465,20 +461,12 @@ msgid "Authenticating…"
 msgstr "Проверка подлинности…"
 
 #: src/polkit/dialog.zig
-msgid "Authentication"
-msgstr "Проверка подлинности"
-
-#: src/polkit/dialog.zig
 msgid "Authentication failed."
 msgstr "Проверка подлинности не удалась."
 
 #: src/polkit/agent.zig
 msgid "Authentication failed. Please try again."
 msgstr "Проверка подлинности не удалась. Попробуйте ещё раз."
-
-#: src/polkit/dialog.zig
-msgid "Authentication required"
-msgstr "Требуется подтверждение"
 
 #: src/polkit/dialog.zig
 msgid "Authentication service unavailable."
@@ -525,8 +513,8 @@ msgid "Automatic login"
 msgstr "Автоматический вход"
 
 #: src/control_center/sections/desktop.zig
-msgid "Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+V toggles floating."
-msgstr "Автоматическое размещение окон с неподвижным рабочим пространством и сочетаниями клавиш в стиле Hyprland. Перетаскивайте окна для перестановки; Super+V включает свободное размещение."
+msgid "Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+Ctrl+V toggles floating."
+msgstr "Автоматическое размещение окон с неподвижным рабочим пространством и сочетаниями клавиш в стиле Hyprland. Перетаскивайте окна для перестановки; Super+Ctrl+V включает свободное размещение."
 
 #: src/control_center/sections/desktop.zig
 msgid "Automatic tiling"
@@ -2197,10 +2185,6 @@ msgstr "Завершить процесс"
 msgid "Enlarge this window to show the terminal"
 msgstr "Увеличьте окно, чтобы показать терминал"
 
-#: src/polkit/dialog.zig
-msgid "Enter Password"
-msgstr "Введите пароль"
-
 #: src/images/app_dialogs.zig
 msgid "Enter a filename or an absolute path."
 msgstr "Введите имя файла или абсолютный путь."
@@ -3170,8 +3154,8 @@ msgid "Make your mouse and keyboard feel right."
 msgstr "Настройте мышь и клавиатуру для удобной работы."
 
 #: src/control_center/panel.zig
-msgid "Manage and analyze systemd services."
-msgstr "Управляйте службами systemd и анализируйте их."
+msgid "Manage desktop and system services."
+msgstr "Управляйте службами рабочего стола и системы."
 
 #: src/control_center/sections/printers_details.zig
 msgid "Manage…"

@@ -295,3 +295,19 @@ path, and keys generated in the test.
 | D6 | Scan scope | Home only, explicit, cached; extra folders added by the user; content sniff as an opt-in "deep scan" |
 | D7 | GPG keys | Out of this plan |
 | D8 | Parsing | Native metadata parsing plus reference CLI tools for operations; do not link OpenSSL |
+
+### Optional automatic enrollment
+
+Offer an opt-in automatic enrollment policy for the local session agent.
+It is off by default. The user reviews and approves individual public
+fingerprints; a new or replaced key is not enrolled merely because it
+appears under the same filename. A key with unsafe ownership or permissions
+is refused. An already-loaded identity is not re-added.
+
+Only a verified RediWM-owned OpenSSH agent is eligible for automatic
+enrollment. Respect inherited or uncertain agents and do not modify them
+automatically. An encrypted SSH key still requires separate local consent;
+do not reuse the login or vault passphrase to unlock it. The metadata-only
+policy does not read a private key, start an agent, sign, or load an
+identity. The enrollment worker and per-session consent/expiry controls
+need independent qualification before enabling the offer.

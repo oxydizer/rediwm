@@ -54,6 +54,10 @@ pub fn saveCompositor(allocator: std.mem.Allocator, io: Io, path: []const u8, co
     } else try save(allocator, io, path, "compositor", key, value);
 }
 
+pub fn saveSecretService(allocator: std.mem.Allocator, io: Io, path: []const u8, enabled: bool) !void {
+    try save(allocator, io, path, "services", "secret_service_enabled", enabled);
+}
+
 pub fn saveAutomount(allocator: std.mem.Allocator, io: Io, path: []const u8, value: bool) !void {
     try save(allocator, io, path, "storage", "automount_removable", value);
 }
@@ -243,11 +247,13 @@ pub fn migrateTaskbarMaterial(a: std.mem.Allocator, io: Io, path: []const u8, or
     const base = cleaned orelse original;
     const preset = if (!cfg.taskbar_material_present)
         try patch(a, base, "compositor", "taskbar_material", cfg.compositor.taskbar_material)
-    else null;
+    else
+        null;
     defer if (preset) |value| a.free(value);
     const intensity = if (!cfg.taskbar_material_intensity_present)
         try patch(a, preset orelse base, "compositor", "taskbar_material_intensity", cfg.compositor.taskbar_material_intensity)
-    else null;
+    else
+        null;
     defer if (intensity) |value| a.free(value);
     try writeChecked(a, io, path, intensity orelse preset orelse base, original);
     return true;
@@ -697,4 +703,29 @@ test "queued Night Light patches preserve fields set by the preceding save" {
         "[night_light]\nenabled = true # retain\ntemperature = 4100\nschedule = \"always\"\n",
         current,
     );
+}
+
+test "Secret Service preference defaults on and persists independently" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const original = "[storage]\nautomount_removable = false\n# retain this comment\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = original });
+    const path = try tmp.dir.realPathFileAlloc(io, "config.toml", a);
+    defer a.free(path);
+    var initial = try loader.parse(a, original, path);
+    defer initial.deinit();
+    try std.testing.expect(initial.secret_service_enabled);
+    for ([_]bool{ false, true }) |enabled| {
+        try saveSecretService(a, io, path, enabled);
+        const contents = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+        defer a.free(contents);
+        try std.testing.expect(std.mem.indexOf(u8, contents, original) != null);
+        var reloaded = try loader.parse(a, contents, path);
+        defer reloaded.deinit();
+        try std.testing.expectEqual(enabled, reloaded.secret_service_enabled);
+        try std.testing.expect(!reloaded.automount_removable);
+    }
+    try std.testing.expectError(error.InvalidConfig, loader.parse(a, "[services]\nsecret_service_enabled = maybe\n", path));
 }

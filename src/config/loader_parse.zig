@@ -166,6 +166,10 @@ const ParseState = struct {
             .power => @import("power.zig").apply(&cfg.power, key, value) catch return error.InvalidConfig,
             .power_battery => @import("power.zig").applyProfile(&cfg.power.on_battery, key, value) catch return error.InvalidConfig,
             .power_plugged => @import("power.zig").applyProfile(&cfg.power.plugged_in, key, value) catch return error.InvalidConfig,
+            .services => {
+                if (!std.mem.eql(u8, key, "secret_service_enabled")) return error.InvalidConfig;
+                cfg.secret_service_enabled = if (std.mem.eql(u8, value, "true")) true else if (std.mem.eql(u8, value, "false")) false else return error.InvalidConfig;
+            },
             .storage => {
                 if (!std.mem.eql(u8, key, "automount_removable")) return error.InvalidConfig;
                 cfg.automount_removable = if (std.mem.eql(u8, value, "true")) true else if (std.mem.eql(u8, value, "false")) false else return error.InvalidConfig;
@@ -440,6 +444,7 @@ pub const Section = union(enum) {
     notification_rules,
     desktop,
     storage,
+    services,
     ipc,
     animations,
     animation_target: anim.Target,
@@ -512,7 +517,7 @@ pub fn parseSection(line: []const u8) !Section {
     if (std.mem.eql(u8, name, "power.on_battery")) return .power_battery;
     if (std.mem.eql(u8, name, "power.plugged_in")) return .power_plugged;
     // Array tables and internal tags are deliberately not accepted here.
-    inline for (.{ .theme, .taskbar_theme, .input, .input_method, .compositor, .region, .keybinds, .shortcut_commands, .shortcut_slots, .polkit, .idle, .power, .night_light, .notifications, .desktop, .storage, .ipc, .animations }) |tag| {
+    inline for (.{ .theme, .taskbar_theme, .input, .input_method, .compositor, .region, .keybinds, .shortcut_commands, .shortcut_slots, .polkit, .idle, .power, .night_light, .notifications, .desktop, .storage, .services, .ipc, .animations }) |tag| {
         if (std.mem.eql(u8, name, @tagName(tag))) return tag;
     }
     if (std.mem.eql(u8, name, "effects.window_move")) return .{ .effect_binding = .window_move };
