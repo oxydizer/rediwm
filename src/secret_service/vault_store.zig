@@ -206,11 +206,16 @@ pub const LockedVault = struct {
 
     /// First-use setup is explicit. Unlock never creates a missing vault.
     pub fn initialize(self: *LockedVault, password: []const u8) !void {
+        try self.initializePayload(password, &.{});
+    }
+
+    /// Publish the initial authenticated payload in the creation transaction.
+    pub fn initializePayload(self: *LockedVault, password: []const u8, plaintext: []const u8) !void {
         if (!self.isLocked()) return error.AlreadyUnlocked;
-        const empty = try secured.alloc(u8, 0);
-        errdefer secured.free(empty);
-        const session = try self.store.create(password, empty);
-        self.opened = .{ .session = session, .plaintext = empty };
+        const initial = try secured.dupe(u8, plaintext);
+        errdefer secured.free(initial);
+        const session = try self.store.create(password, initial);
+        self.opened = .{ .session = session, .plaintext = initial };
     }
 
     pub fn unlock(self: *LockedVault, password: []const u8) !void {
