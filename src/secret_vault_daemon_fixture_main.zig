@@ -6,6 +6,7 @@ const dbus = @import("dbus");
 const wl = @import("wayland").server.wl;
 const platform = @import("platform");
 const model = @import("secret_service/daemon_state.zig");
+const registry = @import("secret_service/session_registry.zig");
 const secure = @import("network/secure_allocator.zig").allocator;
 const wire = dbus.wire;
 const C = dbus.Connection;
@@ -16,6 +17,46 @@ const App = struct {
     state: model.StateType(wire),
     named: bool = false,
     failed: bool = false,
+    routes: [registry.max_sessions]Route = @splat(.{}),
+
+    const Route = struct {
+        app: ?*App = null,
+        id: u64 = 0,
+        path: [128]u8 = undefined,
+
+        fn close(owner: ?*anyopaque, conn: *C, request: wire.Message) !void {
+            const route: *Route = @ptrCast(@alignCast(owner.?));
+            try method(route.app.?, conn, request);
+        }
+    };
+
+    // Each registered path owns stable storage and a distinct handler owner.
+    // Reconcile before answering OpenSession, Close, or Lock, and immediately
+    // after a client disconnect. No retired handler can accumulate.
+    fn syncRoutes(self: *App, conn: *C) !void {
+        var ids: [registry.max_sessions]u64 = undefined;
+        const active = self.state.sessions.activeIds(&ids);
+        for (&self.routes) |*route| {
+            if (route.id != 0 and std.mem.indexOfScalar(u64, active, route.id) == null) {
+                conn.unregisterMethodsByOwner(route);
+                route.id = 0;
+            }
+        }
+        for (active) |id| {
+            var exists = false;
+            var free: ?*Route = null;
+            for (&self.routes) |*route| {
+                if (route.id == id) exists = true;
+                if (route.id == 0 and free == null) free = route;
+            }
+            if (exists) continue;
+            const route = free orelse return error.LimitExceeded;
+            const path = try model.StateType(wire).sessionPath(&route.path, id);
+            route.app = self;
+            try conn.register(.{ .path = path, .interface = model.session_interface, .member = "Close", .owner = route, .callback = Route.close });
+            route.id = id;
+        }
+    }
 
     fn from(owner: ?*anyopaque) *App {
         return @ptrCast(@alignCast(owner.?));
@@ -74,15 +115,21 @@ const App = struct {
         self.failed = !self.named;
     }
 
-    fn ownerChanged(owner: ?*anyopaque, _: *C, message: wire.Message) !void {
+    fn ownerChanged(owner: ?*anyopaque, conn: *C, message: wire.Message) !void {
         if (!std.mem.eql(u8, message.headers.signature, "sss")) return;
         var body = message.body;
         const name = try body.string();
         const previous = try body.string();
         const next = try body.string();
         try body.done();
-        if (wire.validUniqueName(name) and std.mem.eql(u8, name, previous) and next.len == 0)
-            from(owner).state.retire(name);
+        if (wire.validUniqueName(name) and std.mem.eql(u8, name, previous) and next.len == 0) {
+            const self = from(owner);
+            self.state.retire(name);
+            self.syncRoutes(conn) catch {
+                self.failed = true;
+                self.state.lock();
+            };
+        }
     }
 
     fn method(owner: ?*anyopaque, conn: *C, request: wire.Message) !void {
@@ -92,6 +139,8 @@ const App = struct {
         defer out.deinit();
         const sig = self.state.handle(request, &out) catch |err| {
             const name = switch (err) {
+                error.NoSession => "org.freedesktop.Secret.Error.NoSession",
+                error.CryptoUnavailable => "org.freedesktop.DBus.Error.Failed",
                 error.VaultLocked => "org.freedesktop.Secret.Error.IsLocked",
                 error.NotSupported => "org.freedesktop.DBus.Error.NotSupported",
                 error.UnknownMethod => "org.freedesktop.DBus.Error.UnknownMethod",
@@ -102,7 +151,20 @@ const App = struct {
             };
             return conn.replyError(request, name, "Vault fixture request could not be completed");
         };
-        try conn.reply(request, sig, &out);
+        self.syncRoutes(conn) catch {
+            self.failed = true;
+            self.state.lock();
+            return conn.replyError(request, "org.freedesktop.DBus.Error.Failed", "Session route could not be registered");
+        };
+        conn.reply(request, sig, &out) catch |err| {
+            // If the success response cannot be queued, retire the session
+            // rather than keeping an inaccessible key.
+            self.state.retire(request.headers.sender.?);
+            self.syncRoutes(conn) catch {
+                self.failed = true;
+            };
+            return err;
+        };
     }
 };
 
