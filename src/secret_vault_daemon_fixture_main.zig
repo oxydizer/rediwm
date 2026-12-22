@@ -7,6 +7,7 @@ const wl = @import("wayland").server.wl;
 const platform = @import("platform");
 const model = @import("secret_service/daemon_state.zig");
 const registry = @import("secret_service/session_registry.zig");
+const records = @import("secret_service/vault_records.zig");
 const secure = @import("network/secure_allocator.zig").allocator;
 const wire = dbus.wire;
 const C = dbus.Connection;
@@ -18,6 +19,7 @@ const App = struct {
     named: bool = false,
     failed: bool = false,
     routes: [registry.max_sessions]Route = @splat(.{}),
+    item_routes: [records.max_records]ItemRoute = @splat(.{}),
 
     const Route = struct {
         app: ?*App = null,
@@ -29,6 +31,47 @@ const App = struct {
             try method(route.app.?, conn, request);
         }
     };
+
+    const ItemRoute = struct {
+        app: ?*App = null,
+        id: u64 = 0,
+        path: [128]u8 = undefined,
+
+        fn dispatch(owner: ?*anyopaque, conn: *C, request: wire.Message) !void {
+            const route: *ItemRoute = @ptrCast(@alignCast(owner.?));
+            try method(route.app.?, conn, request);
+        }
+    };
+
+    // Only unlocked, existing synthetic items have individual method routes.
+    // Reconcile on creation, deletion or lock, not on ordinary reads.
+    fn syncItems(self: *App, conn: *C) !void {
+        var ids: [records.max_records]u64 = undefined;
+        const active = try self.state.activeItems(&ids);
+        for (&self.item_routes) |*route| {
+            if (route.id != 0 and std.mem.indexOfScalar(u64, active, route.id) == null) {
+                conn.unregisterMethodsByOwner(route);
+                route.id = 0;
+            }
+        }
+        for (active) |id| {
+            var exists = false;
+            var free: ?*ItemRoute = null;
+            for (&self.item_routes) |*route| {
+                if (route.id == id) exists = true;
+                if (route.id == 0 and free == null) free = route;
+            }
+            if (exists) continue;
+            const route = free orelse return error.LimitExceeded;
+            const path = try model.StateType(wire).itemPath(&route.path, id);
+            route.app = self;
+            errdefer conn.unregisterMethodsByOwner(route);
+            inline for (.{ "GetSecret", "SetSecret", "Delete" }) |member|
+                try conn.register(.{ .path = path, .interface = model.item_interface, .member = member, .owner = route, .callback = ItemRoute.dispatch });
+            try conn.register(.{ .path = path, .interface = model.properties_interface, .member = "Get", .owner = route, .callback = ItemRoute.dispatch });
+            route.id = id;
+        }
+    }
 
     // Each registered path owns stable storage and a distinct handler owner.
     // Reconcile before answering OpenSession, Close, or Lock, and immediately
@@ -142,7 +185,11 @@ const App = struct {
                 self.failed = true;
                 self.state.lock();
             };
+            if (self.state.isLocked()) self.syncItems(conn) catch {
+                self.failed = true;
+            };
             const name = switch (err) {
+                error.NoSuchItem => "org.freedesktop.Secret.Error.NoSuchObject",
                 error.NoSession => "org.freedesktop.Secret.Error.NoSession",
                 error.CryptoUnavailable, error.EncryptionFailed, error.VaultChanged, error.VaultBusy, error.DurabilityUncertain => "org.freedesktop.DBus.Error.Failed",
                 error.VaultLocked => "org.freedesktop.Secret.Error.IsLocked",
@@ -160,6 +207,14 @@ const App = struct {
             self.state.lock();
             return conn.replyError(request, "org.freedesktop.DBus.Error.Failed", "Session route could not be registered");
         };
+        const member = request.headers.member orelse "";
+        if (std.mem.eql(u8, member, "CreateItem") or std.mem.eql(u8, member, "Delete") or std.mem.eql(u8, member, "Lock")) {
+            self.syncItems(conn) catch {
+                self.failed = true;
+                self.state.lock();
+                return conn.replyError(request, "org.freedesktop.DBus.Error.Failed", "Item route could not be reconciled");
+            };
+        }
         conn.reply(request, sig, &out) catch |err| {
             // If the success response cannot be queued, retire the session
             // rather than keeping an inaccessible key.
@@ -227,6 +282,7 @@ pub fn main(init: std.process.Init) !void {
             try conn.register(.{ .path = path, .interface = model.collection_interface, .member = member, .owner = app, .callback = App.method });
     }
 
+    try app.syncItems(conn);
     _ = try conn.hello(app, App.hello);
     while (!app.failed and !conn.closed) try display.getEventLoop().dispatch(-1);
     if (app.failed or !app.named) return error.NameNotOwned;
