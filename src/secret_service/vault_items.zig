@@ -72,6 +72,29 @@ pub const ItemStore = struct {
         return out[0..count];
     }
 
+    /// The single worker can prepare a reply before making a durable write.
+    /// It must not call any other mutation between this and create.
+    pub fn prospectiveId(self: *const ItemStore) !u64 {
+        const before = try self.snapshot();
+        if (before.count >= codec.max_records) return error.LimitExceeded;
+        _ = std.math.add(u64, before.next_id, 1) catch return error.ItemIdExhausted;
+        return before.next_id;
+    }
+
+    /// Replacement matches the complete attribute dictionary, not a subset.
+    /// Refuse ambiguous duplicates instead of picking an arbitrary item.
+    pub fn exactReplacement(self: *const ItemStore, query: []const codec.Attribute) !?u64 {
+        try codec.validateAttributes(query);
+        var iter = (try self.snapshot()).iterator();
+        var found: ?u64 = null;
+        while (try iter.next()) |record| {
+            if (record.count != query.len or !matches(record.attributes(), query)) continue;
+            if (found != null) return error.AmbiguousItem;
+            found = record.id;
+        }
+        return found;
+    }
+
     pub fn create(self: *ItemStore, item: Item) !u64 {
         const before = try self.snapshot();
         const next_id = std.math.add(u64, before.next_id, 1) catch return error.ItemIdExhausted;
