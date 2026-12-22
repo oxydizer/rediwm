@@ -192,3 +192,130 @@ test "anonymous pipe cancellation, malformed data, and authenticated setup and u
     defer free(reopened);
     try std.testing.expect(try receive(try privateFixturePipe(reopened), io, &controller, &store, unlock, deadline));
 }
+
+/// Fixed status codes only. No passwords, arbitrary diagnostics or paths
+/// ever return to the UI, and no status can authorize another submission.
+pub const Status = enum(u8) {
+    success = 1,
+    cancelled = 2,
+    authentication_failed = 3,
+    invalid_input = 4,
+    expired = 5,
+    failed = 6,
+};
+
+pub const status_len = 20;
+const status_magic = "RDIPRS\x01\x00";
+
+pub fn statusForError(err: anyerror) Status {
+    return switch (err) {
+        error.AuthenticationFailed => .authentication_failed,
+        error.ConfirmationMismatch, error.InvalidPassphraseLength, error.InvalidInput => .invalid_input,
+        error.PromptTimeout => .expired,
+        else => .failed,
+    };
+}
+
+pub fn encodeStatus(generation: u64, status: Status) [status_len]u8 {
+    var bytes: [status_len]u8 = @splat(0);
+    @memcpy(bytes[0..8], status_magic);
+    std.mem.writeInt(u64, bytes[8..16], generation, .little);
+    bytes[16] = @backingInt(status);
+    return bytes;
+}
+
+pub fn decodeStatus(bytes: []const u8, expected: u64) !Status {
+    if (bytes.len != status_len or !std.mem.eql(u8, bytes[0..8], status_magic)) return error.InvalidStatus;
+    if (expected == 0 or std.mem.readInt(u64, bytes[8..16], .little) != expected) return error.InvalidStatus;
+    for (bytes[17..20]) |byte| if (byte != 0) return error.InvalidStatus;
+    return std.enums.fromInt(Status, bytes[16]) orelse error.InvalidStatus;
+}
+
+/// Event-driven UI reader; only a complete response followed by EOF is
+/// definitive. A short, extra, stale or invalid response is never success.
+/// Call on a nonblocking inherited status read end when poll says ready.
+pub const StatusReader = struct {
+    bytes: [status_len + 1]u8 = undefined,
+    used: usize = 0,
+    finished: bool = false,
+
+    pub fn readReady(self: *StatusReader, fd: c_int, expected: u64) !?Status {
+        if (self.finished) return error.StatusRetired;
+        while (true) {
+            const n = c.read(fd, self.bytes[self.used..].ptr, self.bytes.len - self.used);
+            if (n < 0) {
+                const err = std.posix.errno(n);
+                if (err == .INTR) continue;
+                if (err == .AGAIN) return null;
+                self.finished = true;
+                return error.PromptChannelFailed;
+            }
+            if (n == 0) {
+                self.finished = true;
+                return try decodeStatus(self.bytes[0..self.used], expected);
+            }
+            self.used += @intCast(n);
+            if (self.used > status_len) {
+                self.finished = true;
+                return error.InvalidStatus;
+            }
+        }
+    }
+};
+
+test "status codes use fixed metadata only and require exact generation and size" {
+    for (std.enums.values(Status)) |status| {
+        const bytes = encodeStatus(9, status);
+        try std.testing.expectEqual(status, try decodeStatus(&bytes, 9));
+        try std.testing.expectError(error.InvalidStatus, decodeStatus(&bytes, 8));
+        for (0..status_len) |n| try std.testing.expectError(error.InvalidStatus, decodeStatus(bytes[0..n], 9));
+    }
+    var invalid = encodeStatus(9, .success);
+    invalid[17] = 1;
+    try std.testing.expectError(error.InvalidStatus, decodeStatus(&invalid, 9));
+    invalid[17] = 0;
+    invalid[16] = 255;
+    try std.testing.expectError(error.InvalidStatus, decodeStatus(&invalid, 9));
+}
+
+test "status pipe accepts EOF once and refuses truncated or trailing data" {
+    const packet = encodeStatus(5, .success);
+    const fd = try privateFixturePipe(&packet);
+    defer _ = c.close(fd);
+    var reader: StatusReader = .{};
+    try std.testing.expectEqual(@as(?Status, .success), try reader.readReady(fd, 5));
+    try std.testing.expectError(error.StatusRetired, reader.readReady(fd, 5));
+    const truncated = try privateFixturePipe(packet[0..19]);
+    defer _ = c.close(truncated);
+    var short: StatusReader = .{};
+    try std.testing.expectError(error.InvalidStatus, short.readReady(truncated, 5));
+    const extra = packet ++ [_]u8{1};
+    const trailing = try privateFixturePipe(&extra);
+    defer _ = c.close(trailing);
+    var long: StatusReader = .{};
+    try std.testing.expectError(error.InvalidStatus, long.readReady(trailing, 5));
+}
+
+test "nonblocking status reader waits for EOF even after complete success packet" {
+    var fds: [2]c_int = undefined;
+    if (c.pipe(&fds) != 0) return error.PipeUnavailable;
+    defer _ = c.close(fds[0]);
+    var writer = fds[1];
+    defer if (writer >= 0) {
+        _ = c.close(writer);
+    };
+    const old = c.fcntl(fds[0], std.posix.F.GETFL);
+    if (old < 0) return error.PipeUnavailable;
+    var flags: std.posix.O = @bitCast(@as(u32, @intCast(old)));
+    flags.NONBLOCK = true;
+    if (c.fcntl(fds[0], std.posix.F.SETFL, @as(c_int, @bitCast(flags))) != 0) return error.PipeUnavailable;
+    var reader: StatusReader = .{};
+    const packet = encodeStatus(2, .success);
+    try writeAll(writer, packet[0..5]);
+    try std.testing.expect((try reader.readReady(fds[0], 2)) == null);
+    try writeAll(writer, packet[5..]);
+    try std.testing.expect((try reader.readReady(fds[0], 2)) == null);
+    _ = c.close(writer);
+    writer = -1;
+    try std.testing.expectEqual(@as(?Status, .success), try reader.readReady(fds[0], 2));
+}
