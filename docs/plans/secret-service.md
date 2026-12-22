@@ -529,3 +529,23 @@ Do not retain or replay it to enroll SSH keys. The metadata-only policy
 tests eligibility and authenticated results; it never obtains or relays
 the login credential. Deployment of a login adapter remains gated on
 separate security review and local authentication qualification.
+
+### Login integration review gate
+
+The independent `[services].secret_service_login_unlock` preference is
+reserved and defaults to false. Changing it does not enable an authentication
+adapter, affect another provider, or alter the system login configuration.
+Control Center must not present it as an effective unlock option until the
+provider and integration have passed review.
+
+Use an established, audited local authentication boundary. Separate the
+session's authentication result from vault decryption. A successful login
+is not itself a vault key. The vault remains owned by the unprivileged
+service, outside the compositor and display manager.
+
+Qualification must demonstrate with disposable data that disabled,
+unavailable, failed, passwordless, and non-local login cases leave the
+vault locked; an unavailable vault must not interfere with login. Verify
+concurrent sessions, logout, lock, suspend, and manual fallback. No
+authentication secrets may be logged, retained, exposed over generic IPC,
+or stored in configuration. Fingerprint support is outside this increment.
