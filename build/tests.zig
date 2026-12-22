@@ -368,6 +368,28 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     prompt_test.addArtifactArg(prompt_fixture);
     b.step("test-secret-prompt-transport", "Qualify the private synthetic prompt pipe").dependOn(&prompt_test.step);
 
+    const prompt_ui_fixture = b.addExecutable(.{
+        .name = "rediwm-secret-prompt-ui-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_prompt_ui_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    prompt_ui_fixture.root_module.addImport("platform", ctx.platform_mod);
+    prompt_ui_fixture.root_module.addImport("app_kit", ctx.app_kit_mod);
+    inline for (.{ "wayland-client", "xkbcommon", "sodium", "cairo", "freetype2", "harfbuzz", "fontconfig" }) |name|
+        prompt_ui_fixture.root_module.linkSystemLibrary(name, .{});
+    b.step("build-secret-prompt-ui-fixture", "Build the noninstalled graphical prompt fixture").dependOn(&prompt_ui_fixture.step);
+    const prompt_ui = b.addSystemCommand(&.{"python3"});
+    prompt_ui.addFileArg(b.path("tests/secret_prompt_ui_fixture.py"));
+    prompt_ui.addArtifactArg(prompt_fixture);
+    prompt_ui.addArtifactArg(prompt_ui_fixture);
+    b.step("test-secret-prompt-ui", "Manually qualify the disposable graphical prompt").dependOn(&prompt_ui.step);
+
     const secret_provider_probe_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/secret_provider_probe_tests.zig"),
         .target = target,
