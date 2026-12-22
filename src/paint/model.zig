@@ -434,13 +434,28 @@ pub const Canvas = struct {
     /// Composite a tool preview without changing the model, history, or saved
     /// output. Both supplied buffers are premultiplied; they must not overlap.
     pub fn compositeWithActivePixels(self: *const Canvas, target: []u32, preview_pixels: []const u32) !void {
+        try self.validateActivePreview(target, preview_pixels);
+        for (target, 0..) |*pixel, i| pixel.* = self.compositePixel(i, preview_pixels, null);
+    }
+
+    fn validateActivePreview(self: *const Canvas, target: []u32, preview_pixels: []const u32) !void {
         if (target.len != self.pixels.len or preview_pixels.len != target.len) return error.InvalidPixelCount;
         if (!self.activeLayer().editable()) return error.LayerNotEditable;
         if (overlap(target, self.pixels) or overlap(target, preview_pixels)) return error.AliasedPreview;
         for (self.layers.items) |entry| {
             if (overlap(target, entry.pixels)) return error.AliasedPreview;
         }
-        for (target, 0..) |*pixel, i| pixel.* = self.compositePixel(i, preview_pixels, null);
+    }
+
+    /// Composite only the modified spans of an otherwise valid preview.
+    pub fn compositeWithActiveDamage(self: *const Canvas, target: []u32, preview_pixels: []const u32, rows: []const @import("raster_tools.zig").RowSpan) !void {
+        try self.validateActivePreview(target, preview_pixels);
+        if (rows.len != self.height) return error.InvalidPixelCount;
+        for (rows, 0..) |span, y| {
+            if (span.left > span.right or span.right > self.width) return error.InvalidPixelCount;
+            const offset = y * self.width;
+            for (offset + span.left..offset + span.right) |i| target[i] = self.compositePixel(i, preview_pixels, null);
+        }
     }
 
     /// Preview active layer opacity without recording an edit or changing the composite.

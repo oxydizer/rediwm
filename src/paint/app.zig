@@ -52,6 +52,7 @@ pub const App = struct {
     shape_end: raster.Point = .{ .x = 0, .y = 0 },
     preview_pixels: ?[]u32 = null,
     preview_active: ?[]u32 = null,
+    preview_damage: ?[]raster.RowSpan = null,
     shape_mode: raster.ShapeMode = .stroke,
     shape_dashed: bool = false,
     corner_radius: f64 = 8,

@@ -38,6 +38,11 @@ pub const OwnedRaster = struct {
 
 pub const Point = struct { x: i32, y: i32 };
 pub const Rect = struct { x: i32, y: i32, w: u32, h: u32 };
+/// Half-open changed interval in one document row.
+pub const RowSpan = struct {
+    left: usize = 0,
+    right: usize = 0,
+};
 
 pub const Shape = enum { line, arrow, rect, rounded_rect, ellipse, polygon };
 pub const ShapeMode = enum { stroke, fill, both };
@@ -305,6 +310,17 @@ fn clippedCeil(value: f64, limit: u32) usize {
 /// Draw the committed shape once. Each pixel receives at most one fill and
 /// one stroke contribution, so translucent joins cannot accumulate opacity.
 pub fn drawShape(raster: Raster, shape: Shape, start: Point, end: Point, options: ShapeOptions) bool {
+    return drawShapeWithDamage(raster, shape, start, end, options, null);
+}
+
+/// Report actual modified pixels, conservatively grouped into one span per row.
+/// The caller must supply an empty span for every document row.
+pub fn drawShapeWithDamage(raster: Raster, shape: Shape, start: Point, end: Point, options: ShapeOptions, damage: ?[]RowSpan) bool {
+    return drawShapeImpl(raster, shape, start, end, options, damage, true);
+}
+
+fn drawShapeImpl(raster: Raster, shape: Shape, start: Point, end: Point, options: ShapeOptions, damage: ?[]RowSpan, comptime narrow_strokes: bool) bool {
+    if (damage) |rows| std.debug.assert(rows.len == raster.height);
     if (!raster.valid() or options.opacity == 0 or !std.math.isFinite(options.stroke_width)) return false;
     const width = std.math.clamp(options.stroke_width, 1, 512);
     const radius = width / 2;
@@ -349,16 +365,50 @@ pub fn drawShape(raster: Raster, shape: Shape, start: Point, end: Point, options
             }
         }
         if (crossing_count == 0 and stroke_count == 0) continue;
+        // A thin diagonal stroke covers only a small interval of each row,
+        // not its entire bounding rectangle. Intersect the segment with
+        // the row's radius band and keep a conservative horizontal margin.
+        var row_left = left;
+        var row_right = right;
+        if (narrow_strokes and line_only) {
+            row_left = right;
+            row_right = left;
+            for (strokes[0..stroke_count]) |index| {
+                const segment = path.segments[index];
+                const dy = segment.to.y - segment.from.y;
+                const dx = segment.to.x - segment.from.x;
+                // Expand the band by a pixel too: angle snapping can produce
+                // a near-horizontal segment whose rounded y lies exactly at
+                // the coverage boundary.
+                const band = radius + 1;
+                const t0 = if (dy == 0) 0 else std.math.clamp((center_y - band - segment.from.y) / dy, 0, 1);
+                const t1 = if (dy == 0) 1 else std.math.clamp((center_y + band - segment.from.y) / dy, 0, 1);
+                const x0 = segment.from.x + dx * t0;
+                const x1 = segment.from.x + dx * t1;
+                row_left = @min(row_left, clippedFloor(@min(x0, x1) - radius - 1, raster.width));
+                row_right = @max(row_right, clippedCeil(@max(x0, x1) + radius + 1, raster.width));
+            }
+            if (row_left >= row_right) continue;
+        }
         var crossing_index: usize = 0;
-        for (left..right) |x| {
+        for (row_left..row_right) |x| {
             const center = Vec{ .x = @as(f64, @floatFromInt(x)) + 0.5, .y = center_y };
             while (crossing_index < crossing_count and crossings[crossing_index] <= center.x) : (crossing_index += 1) {}
             const pixel = &raster.pixels[y * raster.width + x];
-            if (crossing_index % 2 != 0) changed = paintPixel(pixel, fill) or changed;
+            var pixel_changed = false;
+            if (crossing_index % 2 != 0) pixel_changed = paintPixel(pixel, fill);
             for (strokes[0..stroke_count]) |index| {
                 if (path.segments[index].covers(center, radius, options.dashed)) {
-                    changed = paintPixel(pixel, stroke) or changed;
+                    pixel_changed = paintPixel(pixel, stroke) or pixel_changed;
                     break;
+                }
+            }
+            if (pixel_changed) {
+                changed = true;
+                if (damage) |rows| {
+                    const span = &rows[y];
+                    if (span.left == span.right) span.left = x;
+                    span.right = x + 1;
                 }
             }
         }
@@ -545,4 +595,39 @@ pub fn filter(raster: Raster, effect: Filter) bool {
 
 test {
     _ = @import("raster_tools_tests.zig");
+}
+
+test "narrow line and arrow scan matches full bounding-box scan" {
+    const t = std.testing;
+    var full: [64 * 48]u32 = undefined;
+    var narrow: [64 * 48]u32 = undefined;
+    var prng = std.Random.DefaultPrng.init(23);
+    const random = prng.random();
+    for (0..400) |i| {
+        // The explicit first case snaps to a near-horizontal leftward stroke
+        // whose floating-point y lands on the radius boundary.
+        const from: Point = if (i == 0) .{ .x = 72, .y = 27 } else .{
+            .x = random.intRangeAtMost(i32, -100, 100),
+            .y = random.intRangeAtMost(i32, -100, 100),
+        };
+        const to: Point = if (i == 0) .{ .x = -88, .y = 31 } else .{
+            .x = random.intRangeAtMost(i32, -100, 100),
+            .y = random.intRangeAtMost(i32, -100, 100),
+        };
+        const opts: ShapeOptions = .{
+            .stroke_color = 0x80800000,
+            .fill_color = 0,
+            .opacity = 150,
+            .stroke_width = if (i == 0) 18 else @floatFromInt(random.intRangeAtMost(u32, 1, 100)),
+            .lock_aspect = i % 3 == 0,
+            .dashed = i % 2 == 0,
+        };
+        const shape: Shape = if (i % 2 == 0) .line else .arrow;
+        @memset(&full, 0x80102030);
+        @memset(&narrow, 0x80102030);
+        const expected = drawShapeImpl(.{ .width = 64, .height = 48, .pixels = &full }, shape, from, to, opts, null, false);
+        const actual = drawShape(.{ .width = 64, .height = 48, .pixels = &narrow }, shape, from, to, opts);
+        try t.expectEqual(expected, actual);
+        try t.expectEqualSlices(u32, &full, &narrow);
+    }
 }

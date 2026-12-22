@@ -78,14 +78,20 @@ test "shape preview is isolated until release and undo restores content" {
     button(&app, .shape_mode); // fill
     point(&app, 6, 6);
     app.handleButton(0x110, true);
+    point(&app, 40, 40);
+    try std.testing.expectEqual(@as(u32, 0xff307844), app.preview_pixels.?[35 * 64 + 35]);
     point(&app, 24, 24);
+    try std.testing.expectEqual(@as(u32, model.white), app.preview_pixels.?[35 * 64 + 35]);
+    const expected = try std.testing.allocator.dupe(u32, app.preview_pixels.?);
+    defer std.testing.allocator.free(expected);
     try std.testing.expectEqual(@as(usize, 0), app.canvas.historyCount());
     try std.testing.expectEqual(@as(?u32, model.white), app.canvas.sample(12, 12));
     try std.testing.expect(app.preview_pixels != null);
     app.handleButton(0x110, false);
     try std.testing.expectEqual(@as(usize, 1), app.canvas.historyCount());
     try std.testing.expectEqual(@as(?u32, 0xff307844), app.canvas.sample(12, 12));
-    try std.testing.expect(app.preview_pixels == null);
+    try std.testing.expect(app.preview_pixels == null and app.preview_damage == null);
+    try std.testing.expectEqualSlices(u32, expected, app.canvas.pixels);
     button(&app, .undo);
     try std.testing.expectEqual(@as(?u32, model.white), app.canvas.sample(12, 12));
 }
