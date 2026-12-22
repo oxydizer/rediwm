@@ -65,6 +65,8 @@ test {
     _ = @import("ui").layout;
     _ = @import("ui").measure;
     _ = @import("ui").arrange;
+    _ = @import("ui").line_break;
+    _ = @import("ui").text_area;
     _ = @import("ui").paint;
     _ = @import("ui").theme;
     _ = @import("ui").input;

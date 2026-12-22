@@ -10,7 +10,6 @@ const panel_buffer = @import("../panel_buffer.zig");
 const panel_paint = @import("../panel_paint.zig");
 const panel_present = @import("../panel_present.zig");
 const scene_data = @import("../scene_data.zig");
-const text_mod = @import("ui").text;
 const ui = @import("ui");
 const theme = @import("ui").theme;
 const glass = @import("../glass.zig");
@@ -20,6 +19,9 @@ const image_mod = @import("image.zig");
 const PanelBuffer = panel_buffer.PanelBuffer;
 const Anim = anim.Anim;
 const Widget = ui.layout.Widget;
+
+const body_size = 13;
+const max_body_lines = 4;
 
 pub const ActionPair = struct {
     key: []const u8,
@@ -266,7 +268,7 @@ pub const Toast = struct {
             .width = .{ .fixed = 24 },
             .height = .{ .fixed = 24 },
         };
-        const lines = try wrapTextLines(a, data.body, @max(1, width - 104), 13);
+        const lines = try bodyLines(a, data.body, @max(1, width - 104));
         var action_count: usize = 0;
         for (data.actions) |act| {
             if (!std.mem.eql(u8, act.key, "default")) action_count += 1;
@@ -282,7 +284,7 @@ pub const Toast = struct {
         };
         for (lines, 0..) |line, i| {
             content[i + 1] = .{
-                .kind = .{ .text = .{ .content = line, .font_size = 13, .color = tokens.notification_dim orelse tokens.window_dim } },
+                .kind = .{ .text = .{ .content = line, .font_size = body_size, .color = tokens.notification_dim orelse tokens.window_dim } },
                 .width = .{ .percent = 1 },
             };
         }
@@ -504,60 +506,29 @@ fn handleActionClick(owner: ?*anyopaque, action_idx: usize) void {
     }
 }
 
-fn wrapTextLines(allocator: std.mem.Allocator, text: []const u8, max_width: f32, font_size: f32) ![][]const u8 {
-    if (text.len == 0) return &[_][]const u8{};
-
+/// The body's lines, at most `max_body_lines`; the last ends in an ellipsis
+/// when there is more text. Slices of `text` except for that one.
+fn bodyLines(allocator: std.mem.Allocator, text: []const u8, width: f32) ![][]const u8 {
+    var wrapped = ui.measure.TextLines.init(.{ .content = text, .font_size = body_size, .color = theme.global.window_dim }, width, 1);
     var list: std.ArrayList([]const u8) = .empty;
-    var line_it = std.mem.splitScalar(u8, text, '\n');
-    const space_w = text_mod.measureWidthF(" ", .manrope, font_size, 1.0) catch 4.0;
-
-    while (line_it.next()) |para| {
-        if (para.len == 0) {
-            try list.append(allocator, "");
-            continue;
-        }
-
-        var word_it = std.mem.splitScalar(u8, para, ' ');
-        var current_line_start: usize = 0;
-        var current_line_len: usize = 0;
-        var current_w: f32 = 0;
-
-        while (word_it.next()) |word| {
-            if (word.len == 0) continue;
-            const word_w = text_mod.measureWidthF(word, .manrope, font_size, 1.0) catch 0.0;
-
-            if (current_line_len > 0 and current_w + space_w + word_w > max_width) {
-                try list.append(allocator, para[current_line_start .. current_line_start + current_line_len]);
-                const word_offset = @intFromPtr(word.ptr) - @intFromPtr(para.ptr);
-                current_line_start = word_offset;
-                current_line_len = word.len;
-                current_w = word_w;
-                if (list.items.len >= 4) break; // Limit to 4 lines
-            } else {
-                if (current_line_len == 0) {
-                    current_line_start = @intFromPtr(word.ptr) - @intFromPtr(para.ptr);
-                    current_line_len = word.len;
-                    current_w = word_w;
-                } else {
-                    current_line_len = (@intFromPtr(word.ptr) + word.len) - (@intFromPtr(para.ptr) + current_line_start);
-                    current_w += space_w + word_w;
-                }
-            }
-        }
-
-        if (current_line_len > 0 and list.items.len < 4) {
-            try list.append(allocator, para[current_line_start .. current_line_start + current_line_len]);
-        }
-        if (list.items.len >= 4) break;
+    while (list.items.len < max_body_lines) {
+        const line = wrapped.next() orelse break;
+        const cut = list.items.len + 1 == max_body_lines and std.mem.trim(u8, wrapped.remaining, " \n").len > 0;
+        try list.append(allocator, if (cut) try std.mem.concat(allocator, u8, &.{ line, "…" }) else line);
     }
-
     return list.toOwnedSlice(allocator);
 }
 
-test "wrapTextLines breaks long strings into lines" {
-    const allocator = std.testing.allocator;
-    const sample = "This is a notification with a fairly long body text that should wrap cleanly across multiple lines.";
-    const lines = try wrapTextLines(allocator, sample, 200, 13);
-    defer allocator.free(lines);
-    try std.testing.expect(lines.len >= 2);
+test "a toast body wraps with and without spaces and marks what it cuts" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const english = try bodyLines(arena.allocator(), "This is a notification with a fairly long body text that wraps.", 200);
+    try std.testing.expect(english.len >= 2);
+    for (english) |line| try std.testing.expect(!std.mem.endsWith(u8, line, "…"));
+
+    const chinese = "系统更新已下载完成，将在下次重新启动计算机时安装。请在安装之前保存所有打开的文件。";
+    const lines = try bodyLines(arena.allocator(), chinese ++ chinese ++ chinese ++ chinese ++ chinese ++ chinese, 200);
+    try std.testing.expectEqual(max_body_lines, lines.len);
+    try std.testing.expect(std.mem.endsWith(u8, lines[max_body_lines - 1], "…"));
+    try std.testing.expectEqualStrings(chinese, (try bodyLines(arena.allocator(), chinese, 10_000))[0]);
 }

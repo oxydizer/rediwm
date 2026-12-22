@@ -5,11 +5,12 @@
 //! from a `Measure`, so wrapping matches whatever draws the text; painting
 //! is `text_area_paint.zig`.
 //!
-//! Lines wrap at the last space that fits, or between characters when one
+//! Lines wrap where `line_break.zig` allows, or between characters when one
 //! word is wider than the field. A '\n' always ends a line; the spaces a
 //! wrap breaks at stay at the end of the line they follow.
 
 const std = @import("std");
+const line_break = @import("line_break.zig");
 
 /// How wide a run of text is, in the units the field is laid out in.
 pub const Measure = struct {
@@ -83,14 +84,8 @@ pub const Layout = struct {
                     fit = mid;
                 } else high = mid - 1;
             }
-            // Prefer breaking after the last space in what fits; the spaces
-            // stay on this line.
-            var cut = fit;
-            if (fit < end and text[fit] != ' ') {
-                if (std.mem.lastIndexOfScalar(u8, text[line_start..fit], ' ')) |space| {
-                    if (space > 0) cut = line_start + space + 1;
-                }
-            }
+            // Spaces the line breaks at stay on this line.
+            var cut = line_start + line_break.before(text[line_start..end], fit - line_start);
             while (cut < end and text[cut] == ' ') cut += 1;
             try self.lines.append(gpa, .{ .start = line_start, .end = cut });
             line_start = cut;
