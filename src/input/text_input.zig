@@ -526,7 +526,7 @@ pub fn updatePopups(self: *Self) void {
         const visible = visible: {
             const panels = &self.server.input;
             const active = self.active orelse break :visible false;
-            const field: ?shell.Anchor = if (active == .shell) shell.anchor(active.shell) orelse break :visible false else null;
+            const field: ?shell.Anchor = if (active == .shell) shell.anchor(self.server, active.shell) orelse break :visible false else null;
             if (self.server.locker != null or self.server.polkit_dialog != null or self.server.switcher.active() or self.server.world.overview.active()) break :visible false;
             if (field == null and (panels.open_start_menu != null or panels.open_volume != null or panels.open_wifi != null or panels.open_transfers != null or panels.open_battery != null or panels.open_calendar != null or panels.open_power_menu != null or
                 (if (panels.open_control_center) |cc| cc.hasKeyboardFocus() else false))) break :visible false;

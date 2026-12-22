@@ -352,7 +352,7 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, _: i64) void {
         c.cairo_rectangle(cr, @floatFromInt(bounds.x), @floatFromInt(bounds.y), @floatFromInt(bounds.w), @floatFromInt(bounds.h));
         c.cairo_clip(cr);
         c.cairo_push_group(cr);
-        self.rename_editor.draw(cr, placed, self.edit != .rename);
+        self.rename_editor.draw(cr, placed, self.edit != .rename, self.preedit.text());
         const overlay = c.cairo_pop_group(cr);
         c.cairo_restore(cr);
         c.cairo_set_source(cr, overlay);
@@ -388,7 +388,7 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, _: i64) void {
     }
     if (self.edit == .add_app or self.edit == .open_with) {
         if (self.applications) |*picker| {
-            picker.drawWindow(@ptrCast(cr), self.geometry.w, self.geometry.h - self.geometry.bottom, if (self.pointer_present) self.x else -1, if (self.pointer_present) self.y else -1, self.picker_theme, self.worker.io);
+            picker.drawWindow(@ptrCast(cr), self.geometry.w, self.geometry.h - self.geometry.bottom, if (self.pointer_present) self.x else -1, if (self.pointer_present) self.y else -1, self.picker_theme, self.worker.io, self.preedit.text());
         } else if (self.edit == .open_with) {
             const px = @divTrunc(self.geometry.w - 420, 2);
             const py = @divTrunc(self.geometry.h - 120, 2);

@@ -113,7 +113,16 @@ pub const Editor = struct {
     }
 
     /// A popover card holding the shared field and ✓ / ✕ buttons.
-    pub fn draw(self: *Editor, cr: *c.cairo_t, g: Geometry, creating: bool) void {
+    /// The caret as last scrolled, in desktop coordinates.
+    pub fn caretRect(self: *const Editor, geometry: Geometry) shell_ui.Rect {
+        const area = textArea(geometry);
+        const data = self.field.kind.text_input;
+        const at = self.measure(data.value[0..data.cursor_pos]);
+        return .{ .x = @floatCast(area.x + at - self.scroll), .y = area.y, .w = 1, .h = area.h };
+    }
+
+    /// `preedit` is an input method's composition, drawn at the caret.
+    pub fn draw(self: *Editor, cr: *c.cairo_t, g: Geometry, creating: bool, preedit: []const u8) void {
         const palette = ui_theme.shellPalette();
         const panel = g.panel;
         if (shell_ui.Layer.begin(cr, rectOf(panel))) |begun| {
@@ -132,10 +141,12 @@ pub const Editor = struct {
         self.raster_scale = shell_ui.scaleOf(cr);
         const area = textArea(g);
         const data = self.field.kind.text_input;
-        const caret = self.measure(data.value[0..data.cursor_pos]);
+        const before = self.measure(data.value[0..data.cursor_pos]);
+        const composed = if (preedit.len > 0) self.measure(preedit) else 0;
+        const caret = before + composed;
         const visible = area.w - 2;
         self.scroll = std.math.clamp(self.scroll, @max(0, caret - visible + 1), caret);
-        self.scroll = @min(self.scroll, @max(0, self.measure(data.value) - visible + 1));
+        self.scroll = @min(self.scroll, @max(0, self.measure(data.value) + composed - visible + 1));
         self.scroll = @round(self.scroll * self.raster_scale) / self.raster_scale;
         const origin = area.x - self.scroll;
         const metrics = shell_ui.fontMetrics(cr, font_size);
@@ -151,7 +162,16 @@ pub const Editor = struct {
             c.cairo_fill(cr);
         }
         setSource(cr, palette.fg);
-        shell_ui.drawText(cr, data.value, origin, top + metrics.ascent, font_size, false);
+        if (preedit.len == 0) {
+            shell_ui.drawText(cr, data.value, origin, top + metrics.ascent, font_size, false);
+        } else {
+            shell_ui.drawText(cr, data.value[0..data.cursor_pos], origin, top + metrics.ascent, font_size, false);
+            shell_ui.drawText(cr, data.value[data.cursor_pos..], origin + caret, top + metrics.ascent, font_size, false);
+            setSource(cr, palette.accent);
+            shell_ui.drawText(cr, preedit, origin + before, top + metrics.ascent, font_size, false);
+            c.cairo_rectangle(cr, origin + before, top + ink - 1, composed, 1);
+            c.cairo_fill(cr);
+        }
         if (data.selection() == null) {
             setSource(cr, palette.caretColor());
             c.cairo_rectangle(cr, origin + caret, top, palette.caret_width, ink);

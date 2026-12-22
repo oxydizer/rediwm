@@ -39,6 +39,13 @@ pub const Field = struct {
 pub fn current(server: *Server) ?Field {
     if (server.greeter_mode or server.world.overview.active() or server.input.window_grid.isOpen()) return null;
     const target = keyboard_shell.panelTarget(server) orelse return null;
+    if (target == .desktop) {
+        const app = &server.desktop.?.app;
+        const field = app.focusedTextField() orelse return null;
+        var hash = std.hash.Wyhash.init(@backingInt(field));
+        std.hash.autoHash(&hash, app.textFieldItem(field));
+        return .{ .target = target, .id = hash.final() };
+    }
     const widget = focusedWidget(target) orelse return null;
     return .{ .target = target, .id = switch (target) {
         .start_menu => |menu| @backingInt(menu.mode),
@@ -123,15 +130,15 @@ pub fn deliver(relay: *Relay, field: Field, state: *const wlr.InputMethodV2.Stat
     const composing: []const u8 = if (state.preedit.text) |text| std.mem.span(text) else "";
     if (state.commit_text) |text| {
         const committed = std.mem.span(text);
-        if (typable(committed)) edit(field, .{ .char = committed });
-    } else if (composing.len > 0) {
+        if (typable(committed)) edit(server, field, .{ .char = committed });
+    } else if (composing.len > 0 and field.target != .desktop) {
         // Composing replaces the selection, as typing does.
         const widget = focusedWidget(field.target) orelse return;
-        if (widget.kind.text_input.selection() != null) edit(field, .backspace);
+        if (widget.kind.text_input.selection() != null) edit(server, field, .backspace);
     }
     // The edit may have rebuilt the tree, moved focus or closed the panel.
     if (!isCurrent(server, field)) return;
-    setPreedit(field, composing, state.preedit.cursor_end);
+    setPreedit(server, field, composing, state.preedit.cursor_end);
 }
 
 /// Drops the composition shown in `field`, if its panel still exists.
@@ -139,9 +146,10 @@ pub fn clearPreedit(server: *Server, field: Field) void {
     const alive = switch (field.target) {
         .start_menu => |menu| server.input.open_start_menu == menu,
         .control_center => |cc| server.input.open_control_center == cc,
+        .desktop => server.desktop != null,
         else => false,
     };
-    if (alive) setPreedit(field, "", 0);
+    if (alive) setPreedit(server, field, "", 0);
 }
 
 fn isCurrent(server: *Server, field: Field) bool {
@@ -155,15 +163,20 @@ fn typable(text: []const u8) bool {
     return true;
 }
 
-fn edit(field: Field, key: ui.input.Key) void {
+fn edit(server: *Server, field: Field, key: ui.input.Key) void {
     switch (field.target) {
         .start_menu => |menu| _ = menu.editKey(key, .{}),
         .control_center => |cc| _ = cc.selectKey(key, false),
+        // Its own `setPreedit` replaces the selection, so only text comes here.
+        .desktop => if (server.desktop) |desktop| {
+            desktop.app.insertComposed(key.char);
+            desktop.schedule();
+        },
         else => {},
     }
 }
 
-fn setPreedit(field: Field, text: []const u8, cursor: i32) void {
+fn setPreedit(server: *Server, field: Field, text: []const u8, cursor: i32) void {
     switch (field.target) {
         .start_menu => |menu| {
             if (!menu.dispatcher.setPreedit(text, cursor)) return;
@@ -172,6 +185,9 @@ fn setPreedit(field: Field, text: []const u8, cursor: i32) void {
         .control_center => |cc| {
             if (!ui.input.current.setPreedit(text, cursor)) return;
             cc.requestWidgetRepaint();
+        },
+        .desktop => if (server.desktop) |desktop| {
+            if (desktop.app.setPreedit(text, cursor)) desktop.schedule();
         },
         else => {},
     }
@@ -187,7 +203,7 @@ pub const Anchor = struct {
     output: ?*Output,
 };
 
-pub fn anchor(field: Field) ?Anchor {
+pub fn anchor(server: *Server, field: Field) ?Anchor {
     switch (field.target) {
         .start_menu => |menu| return .{
             .x = @floatFromInt(menu.panel_box.x),
@@ -206,6 +222,19 @@ pub fn anchor(field: Field) ?Anchor {
                 .rect = caretBox(&ui.input.current.caret) orelse return null,
                 .toplevel = cc.toplevel,
                 .output = null,
+            };
+        },
+        .desktop => {
+            const desktop = server.desktop orelse return null;
+            const caret = desktop.app.textFieldCaret() orelse return null;
+            const top = desktop.layoutPoint(caret.x, caret.y);
+            const bottom = desktop.layoutPoint(caret.x, caret.y + caret.h);
+            return .{
+                .x = top.x,
+                .y = top.y,
+                .rect = .{ .x = 0, .y = 0, .width = 1, .height = @intFromFloat(@ceil(@max(1, bottom.y - top.y))) },
+                .toplevel = null,
+                .output = Output.atLayout(server, top.x, top.y),
             };
         },
         else => return null,

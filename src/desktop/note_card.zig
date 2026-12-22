@@ -113,6 +113,23 @@ pub const Card = struct {
         try self.lines.update(a, self.body.text.items, self.body.text_revision, width, face.measure());
     }
 
+    /// The caret inside the card, for an input method's candidate window.
+    pub fn caretRect(self: *Card, field: Field, w: i32, h: i32, scale: f32) area.Rect {
+        const geo = Geometry.init(w, h);
+        const face = measureFor(field, scale);
+        const edit = self.editor(field);
+        const before = edit.text.items[0..edit.cursor];
+        if (field == .title) return .{
+            .x = @as(f64, @floatFromInt(geo.title.x)) + face.measure().of(before) - edit.scroll,
+            .y = geo.title.centerY() - face.pitch() / 2,
+            .w = 1,
+            .h = face.pitch(),
+        };
+        self.wrap(geo.body, &face) catch return geo.body;
+        const caret = self.lines.caret(edit.text.items, edit.cursor, face.measure());
+        return .{ .x = geo.body.x + caret.x, .y = geo.body.y + @as(f64, @floatFromInt(caret.line)) * face.pitch() - edit.scroll, .w = 1, .h = face.pitch() };
+    }
+
     fn clampScroll(self: *Card, box: area.Rect, pitch: f64) void {
         const content = @as(f64, @floatFromInt(self.lines.lines.items.len)) * pitch;
         self.body.scroll = std.math.clamp(self.body.scroll, 0, @max(0, content - box.h));
@@ -200,7 +217,7 @@ pub const Card = struct {
         self.goal_x = null;
     }
 
-    pub fn paint(self: *Card, cr_any: *anyopaque, w: i32, h: i32, scale: f32, focus: ?Field, hover: Hit, pressed: Hit, save_failed: bool, trace_phase: ?f32) void {
+    pub fn paint(self: *Card, cr_any: *anyopaque, w: i32, h: i32, scale: f32, focus: ?Field, hover: Hit, pressed: Hit, save_failed: bool, trace_phase: ?f32, preedit: []const u8) void {
         const cr: *c.cairo_t = @ptrCast(cr_any);
         c.cairo_save(cr);
         defer c.cairo_restore(cr);
@@ -210,7 +227,7 @@ pub const Card = struct {
         palette.fg[3] = 1;
         paintPanel(cr, geo, self.opacity, palette);
         self.paintButtons(cr, geo, hover, pressed, palette);
-        self.paintTitle(cr, geo, scale, focus == .title, palette, save_failed);
+        self.paintTitle(cr, geo, scale, focus == .title, palette, save_failed, preedit);
 
         const face = measureFor(.body, scale);
         self.wrap(geo.body, &face) catch return;
@@ -218,13 +235,13 @@ pub const Card = struct {
             self.body.scroll = ui.text_area.scrollToLine(self.body.scroll, self.lines.lineOf(self.body.cursor), face.pitch(), geo.body.h, self.lines.lines.items.len);
         } else self.clampScroll(geo.body, face.pitch());
         self.reveal_cursor = false;
-        area.paint(cr, geo.body, self.body.text.items, &self.lines, paintOptions(&self.glide, &self.body, face, palette, focus == .body, self.body.scroll));
+        area.paint(cr, geo.body, self.body.text.items, &self.lines, paintOptions(&self.glide, &self.body, face, palette, focus == .body, self.body.scroll, preedit));
         if (focus != null) {
             if (trace_phase) |phase| paintFocusRail(cr, geo, phase, palette.accent);
         }
     }
 
-    fn paintTitle(self: *Card, cr: *c.cairo_t, geo: Geometry, scale: f32, focused: bool, palette: ui.theme.Theme, save_failed: bool) void {
+    fn paintTitle(self: *Card, cr: *c.cairo_t, geo: Geometry, scale: f32, focused: bool, palette: ui.theme.Theme, save_failed: bool, preedit: []const u8) void {
         const face = measureFor(.title, scale);
         const x: f64 = @floatFromInt(geo.title.x);
         const width: f64 = @floatFromInt(geo.title.w);
@@ -255,7 +272,7 @@ pub const Card = struct {
         c.cairo_clip(cr);
         var line = [_]ui.text_area.Line{.{ .start = 0, .end = text.len }};
         const layout = ui.text_area.Layout{ .lines = .fromOwnedSlice(&line) };
-        area.paint(cr, .{ .x = x - self.title.scroll, .y = y, .w = width + self.title.scroll, .h = face.pitch() }, text, &layout, paintOptions(&self.glide, &self.title, face, palette, true, 0));
+        area.paint(cr, .{ .x = x - self.title.scroll, .y = y, .w = width + self.title.scroll, .h = face.pitch() }, text, &layout, paintOptions(&self.glide, &self.title, face, palette, true, 0, preedit));
     }
 
     fn paintButtons(self: *Card, cr: *c.cairo_t, geo: Geometry, hover: Hit, pressed: Hit, palette: ui.theme.Theme) void {
@@ -284,11 +301,12 @@ fn toBox(rect: Rect) cairo.Rect {
     return .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .w = @floatFromInt(rect.w), .h = @floatFromInt(rect.h) };
 }
 
-fn paintOptions(glide: *area.CaretGlide, edit: *const Editor, face: area.ScaledFont, palette: ui.theme.Theme, focused: bool, scroll: f64) area.Options {
+fn paintOptions(glide: *area.CaretGlide, edit: *const Editor, face: area.ScaledFont, palette: ui.theme.Theme, focused: bool, scroll: f64, preedit: []const u8) area.Options {
     return .{
         .size = face.size,
         .font = face.font,
         .focused = focused,
+        .preedit = if (focused) preedit else "",
         .selection = edit.selection(),
         .cursor = edit.cursor,
         .glide = glide,

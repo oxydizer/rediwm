@@ -610,6 +610,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         // The compositor-drawn desktop is shell UI: after compositor
         // bindings, ahead of input-method grabs and client delivery.
         if (keyboard.server.desktop) |desktop| if (desktop.keyboard_focused and keyboard.server.locker == null) {
+            if (state == .pressed and shell_text_input.offer(keyboard, .desktop, time_msec, event_keycode)) return;
             if (state == .pressed) {
                 const repeats = keyboard.shellKeyRepeats(event_keycode, .desktop);
                 keyboard.deliverShell(.desktop, event_keycode);

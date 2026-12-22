@@ -451,8 +451,8 @@ pub const State = struct {
         self.drawImpl(cr, w, h, mx, my, cfg, io, true, preedit);
     }
 
-    pub fn drawWindow(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io) void {
-        self.drawImpl(cr, w, h, mx, my, cfg, io, false, "");
+    pub fn drawWindow(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io, preedit: []const u8) void {
+        self.drawImpl(cr, w, h, mx, my, cfg, io, false, preedit);
     }
 
     fn subtitle(self: *const State, buffer: []u8) []const u8 {

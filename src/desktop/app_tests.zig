@@ -747,7 +747,7 @@ test "sticky notes focus dot runs on the outer rail for title and body" {
             defer c.cairo_surface_destroy(surface);
             const cr = c.cairo_create(surface).?;
             defer c.cairo_destroy(cr);
-            card.paint(cr, width, height, 1, focus, .none, .none, false, phase);
+            card.paint(cr, width, height, 1, focus, .none, .none, false, phase, "");
             c.cairo_surface_flush(surface);
             const stride: usize = @intCast(c.cairo_image_surface_get_stride(surface));
             const data = c.cairo_image_surface_get_data(surface);
