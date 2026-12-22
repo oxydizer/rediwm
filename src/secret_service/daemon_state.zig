@@ -7,11 +7,15 @@ const records = @import("vault_records.zig");
 const sessions = @import("session_registry.zig");
 const handshake = @import("session_handshake.zig");
 const cipher = @import("session_cipher.zig");
+const prompts = @import("prompt_request.zig");
 
 pub const service_path = "/org/freedesktop/secrets";
 pub const collection_path = service_path ++ "/collection/redi_vault";
 pub const default_path = service_path ++ "/aliases/default";
 pub const session_prefix = service_path ++ "/session/";
+pub const prompt_prefix = service_path ++ "/prompt/";
+pub const prompt_interface = "org.freedesktop.Secret.Prompt";
+pub const PromptCompletion = prompts.Completion;
 pub const session_interface = "org.freedesktop.Secret.Session";
 pub const service_interface = "org.freedesktop.Secret.Service";
 pub const item_interface = "org.freedesktop.Secret.Item";
@@ -25,6 +29,7 @@ pub const Change = union(enum) {
     label: u64,
     attributes: u64,
     locked,
+    unlocked,
 };
 
 const item_prefix = collection_path ++ "/";
@@ -43,6 +48,7 @@ const service_xml =
     \\<method name="ReadAlias"><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
     \\<method name="SearchItems"><arg type="a{ss}" direction="in"/><arg type="ao" direction="out"/><arg type="ao" direction="out"/></method>
     \\<method name="Lock"><arg type="ao" direction="in"/><arg type="ao" direction="out"/><arg type="o" direction="out"/></method>
+    \\<method name="Unlock"><arg type="ao" direction="in"/><arg type="ao" direction="out"/><arg type="o" direction="out"/></method>
     \\<method name="OpenSession"><arg type="s" direction="in"/><arg type="v" direction="in"/><arg type="v" direction="out"/><arg type="o" direction="out"/></method>
     \\<method name="GetSecrets"><arg type="ao" direction="in"/><arg type="o" direction="in"/><arg type="a{o(oayays)}" direction="out"/></method>
     \\<property name="Collections" type="ao" access="read"/>
@@ -110,6 +116,19 @@ const session_xml =
     \\</node>
 ;
 
+const prompt_xml =
+    \\<node>
+    \\<interface name="org.freedesktop.DBus.Introspectable">
+    \\<method name="Introspect"><arg type="s" direction="out"/></method>
+    \\</interface>
+    \\<interface name="org.freedesktop.Secret.Prompt">
+    \\<method name="Prompt"><arg type="s" direction="in"/></method>
+    \\<method name="Dismiss"></method>
+    \\<signal name="Completed"><arg type="b"/><arg type="v"/></signal>
+    \\</interface>
+    \\</node>
+;
+
 fn eq(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
 }
@@ -120,6 +139,9 @@ pub fn StateType(comptime wire: type) type {
         store: items.ItemStore,
         sessions: sessions.Registry(wire) = .{},
         change: ?Change = null,
+        prompts: prompts.Registry(wire) = .{},
+        prompt_to_start: ?u64 = null,
+        prompt_completion: ?prompts.Completion = null,
 
         pub fn init(dir: std.Io.Dir, io: std.Io, allocator: std.mem.Allocator) !State {
             return .{ .store = try items.ItemStore.init(dir, io, allocator) };
@@ -147,11 +169,13 @@ pub fn StateType(comptime wire: type) type {
 
         pub fn lock(self: *State) void {
             self.sessions.clear();
+            if (self.prompts.cancel()) |completion| self.prompt_completion = completion;
             self.store.lock();
         }
 
         pub fn retire(self: *State, owner: []const u8) void {
             self.sessions.retire(owner);
+            self.prompts.retire(owner);
         }
 
         fn collection(path: []const u8) bool {
@@ -249,6 +273,9 @@ pub fn StateType(comptime wire: type) type {
             } else if (std.mem.startsWith(u8, path, session_prefix)) blk: {
                 _ = try self.sessions.lookup(owner, try sessionId(path));
                 break :blk session_xml;
+            } else if (std.mem.startsWith(u8, path, prompt_prefix)) blk: {
+                _ = try self.prompts.check(owner, try promptId(path));
+                break :blk prompt_xml;
             } else return error.UnknownMethod;
             try out.string(xml);
         }
@@ -270,10 +297,69 @@ pub fn StateType(comptime wire: type) type {
             if (wanted) try out.objectPath(collection_path);
             try out.endArray(array);
             try out.objectPath("/");
-            if (wanted and !self.isLocked()) {
+            if (wanted) {
+                const was_locked = self.isLocked();
                 self.lock();
-                self.change = .locked;
+                if (!was_locked) self.change = .locked;
             }
+        }
+
+        pub fn promptPath(buf: []u8, id: u64) ![]const u8 {
+            return std.fmt.bufPrint(buf, "{s}{d}", .{ prompt_prefix, id });
+        }
+
+        fn promptId(path: []const u8) !u64 {
+            if (!std.mem.startsWith(u8, path, prompt_prefix)) return error.NoPrompt;
+            const suffix = path[prompt_prefix.len..];
+            if (suffix.len == 0 or suffix[0] == '0') return error.NoPrompt;
+            for (suffix) |char| if (!std.ascii.isDigit(char)) return error.NoPrompt;
+            return std.fmt.parseInt(u64, suffix, 10) catch error.NoPrompt;
+        }
+
+        fn unlockObjects(self: *State, owner: []const u8, reader: *wire.Reader, out: *wire.Writer) !void {
+            var objects = try reader.array(4);
+            var wanted = false;
+            var count: usize = 0;
+            while (objects.offset < objects.bytes.len) {
+                count += 1;
+                if (count > records.max_records) return error.LimitExceeded;
+                if (!collection(try objects.objectPath())) return error.InvalidArguments;
+                wanted = true;
+            }
+            try objects.done();
+            try reader.done();
+            const array = try out.beginArray(4);
+            if (wanted and !self.isLocked()) try out.objectPath(collection_path);
+            try out.endArray(array);
+            if (!wanted or !self.isLocked()) {
+                try out.objectPath("/");
+                return;
+            }
+            const id = try self.prompts.prospective(owner);
+            var buf: [128]u8 = undefined;
+            try out.objectPath(try promptPath(&buf, id));
+            const offered = try self.prompts.offer(owner);
+            std.debug.assert(offered == id);
+        }
+
+        /// Only a trusted local worker may report its result. Success
+        /// requires the authenticated store to be unlocked already.
+        pub fn completeLocalPrompt(self: *State, id: u64, accepted: bool) !void {
+            if (accepted and self.isLocked()) return error.VaultLocked;
+            self.prompt_completion = try self.prompts.complete(id, accepted);
+            if (accepted) self.change = .unlocked;
+        }
+
+        pub fn expirePrompt(self: *State) void {
+            if (self.prompts.cancel()) |completion| self.prompt_completion = completion;
+        }
+
+        pub fn encodePromptCompletion(completion: prompts.Completion, out: *wire.Writer) !void {
+            try out.boolean(completion.dismissed);
+            try out.variant("ao");
+            const array = try out.beginArray(4);
+            if (!completion.dismissed) try out.objectPath(collection_path);
+            try out.endArray(array);
         }
 
         pub fn sessionPath(buf: []u8, id: u64) ![]const u8 {
@@ -584,6 +670,8 @@ pub fn StateType(comptime wire: type) type {
         /// A fresh reply writer is required. Discard it on any error.
         pub fn handle(self: *State, request: wire.Message, out: *wire.Writer) ![]const u8 {
             self.change = null;
+            self.prompt_to_start = null;
+            self.prompt_completion = null;
             const owner = request.headers.sender orelse return error.InvalidArguments;
             if (request.kind != .method_call or !wire.validUniqueName(owner)) return error.InvalidArguments;
             const path = request.headers.path orelse return error.InvalidArguments;
@@ -637,7 +725,12 @@ pub fn StateType(comptime wire: type) type {
                     try self.getSecrets(owner, &reader, out);
                     return "a{o(oayays)}";
                 }
-                if (eq(member, "Unlock") or eq(member, "CreateCollection") or eq(member, "SetAlias"))
+                if (eq(member, "Unlock")) {
+                    if (!eq(sig, "ao")) return error.InvalidArguments;
+                    try self.unlockObjects(owner, &reader, out);
+                    return "aoo";
+                }
+                if (eq(member, "CreateCollection") or eq(member, "SetAlias"))
                     return error.NotSupported;
             }
             if (collection(path) and eq(iface, collection_interface)) {
@@ -686,6 +779,25 @@ pub fn StateType(comptime wire: type) type {
                         try self.deleteItem(id, &reader, out);
                         return "o";
                     }
+                }
+            }
+            if (std.mem.startsWith(u8, path, prompt_prefix) and eq(iface, prompt_interface)) {
+                const id = try promptId(path);
+                if (eq(member, "Prompt")) {
+                    if (!eq(sig, "s")) return error.InvalidArguments;
+                    const window = try reader.string();
+                    try reader.done();
+                    if (window.len > 256) return error.InvalidArguments;
+                    // A caller-supplied window identifier is not consent.
+                    try self.prompts.start(owner, id);
+                    self.prompt_to_start = id;
+                    return "";
+                }
+                if (eq(member, "Dismiss")) {
+                    if (sig.len != 0) return error.InvalidArguments;
+                    try reader.done();
+                    self.prompt_completion = try self.prompts.dismiss(owner, id);
+                    return "";
                 }
             }
             if (std.mem.startsWith(u8, path, session_prefix) and eq(iface, session_interface) and eq(member, "Close")) {
