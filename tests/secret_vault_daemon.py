@@ -169,12 +169,20 @@ def persistent_sessions(address, lock):
         item_path = COLLECTION + "/2"
         label = call(a, item_path, PROPS, "Get", f"('{item_iface}', 'Label')")
         assert "Synthetic native write" in label
+        call(a, item_path, PROPS, "Set", f"('{item_iface}', 'Label', <'Renamed synthetic native item'>)")
+        call(a, item_path, PROPS, "Set", f"('{item_iface}', 'Attributes', <{{'fixture': 'native-write', 'edited': 'yes'}}>)")
+        properties = call(a, item_path, PROPS, "GetAll", f"('{item_iface}',)")
+        assert "Renamed synthetic native item" in properties and "'edited': 'yes'" in properties, properties
+        call(a, item_path, PROPS, "Set", f"('{item_iface}', 'Locked', <false>)", expected_error="PropertyReadOnly")
         call(b, item_path, item_iface, "GetSecret", f"(objectpath '{first}',)", expected_error="NoSession")
         item_reply = call(a, item_path, item_iface, "GetSecret", f"(objectpath '{first}',)")
         assert first in item_reply
         update_args = f"({secret_args(first, key, b'synthetic individual update')},)"
         call(b, item_path, item_iface, "SetSecret", update_args, expected_error="NoSession")
         call(a, item_path, item_iface, "SetSecret", update_args)
+        props = call(a, item_path, PROPS, "GetAll", f"('{item_iface}',)")
+        assert "Renamed synthetic native item" in props and "'edited': 'yes'" in props, props
+        call(a, item_path, PROPS, "Set", f"('{item_iface}', 'Attributes', <{{'fixture': 'native-write'}}>)")
         temporary = call(a, ALIAS, COLLECTION_IFACE, "CreateItem",
                          write_args(first, key, b"synthetic temporary item", "native-delete"))
         ids = re.findall(re.escape(COLLECTION) + r"/[0-9]+", temporary)
@@ -294,7 +302,7 @@ def run(binary):
                             stop(daemon)
             finally:
                 stop(bus)
-    print("PASS: durable vault metadata, locked startup, authenticated reopen, collection lock, connection-owned Close, and encrypted synthetic reads, writes and individual item retirement")
+    print("PASS: durable vault metadata, locked startup, authenticated reopen, collection lock, connection-owned Close, and encrypted synthetic reads, writes, item metadata edits and individual item retirement")
 
 
 if __name__ == "__main__":
