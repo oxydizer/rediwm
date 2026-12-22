@@ -167,8 +167,12 @@ const ParseState = struct {
             .power_battery => @import("power.zig").applyProfile(&cfg.power.on_battery, key, value) catch return error.InvalidConfig,
             .power_plugged => @import("power.zig").applyProfile(&cfg.power.plugged_in, key, value) catch return error.InvalidConfig,
             .services => {
-                if (!std.mem.eql(u8, key, "secret_service_enabled")) return error.InvalidConfig;
-                cfg.secret_service_enabled = if (std.mem.eql(u8, value, "true")) true else if (std.mem.eql(u8, value, "false")) false else return error.InvalidConfig;
+                const enabled = if (std.mem.eql(u8, value, "true")) true else if (std.mem.eql(u8, value, "false")) false else return error.InvalidConfig;
+                if (std.mem.eql(u8, key, "secret_service_enabled")) {
+                    cfg.secret_service_enabled = enabled;
+                } else if (std.mem.eql(u8, key, "secret_service_login_unlock")) {
+                    cfg.secret_service_login_unlock = enabled;
+                } else return error.InvalidConfig;
             },
             .storage => {
                 if (!std.mem.eql(u8, key, "automount_removable")) return error.InvalidConfig;
