@@ -10,17 +10,18 @@ pub const Item = struct {
     value: []const u8,
     attributes: []const codec.Attribute,
 
-    fn record(self: Item, id: u64) codec.Record {
-        return .{ .id = id, .label = self.label, .content_type = self.content_type, .value = self.value, .attributes = self.attributes };
+    fn record(self: Item, id: u64, created: u64, modified: u64) codec.Record {
+        return .{ .id = id, .created = created, .modified = modified, .label = self.label, .content_type = self.content_type, .value = self.value, .attributes = self.attributes };
     }
 };
 
 pub const ItemStore = struct {
     vault: persistence.LockedVault,
     allocator: std.mem.Allocator,
+    io: std.Io,
 
     pub fn init(dir: std.Io.Dir, io: std.Io, allocator: std.mem.Allocator) !ItemStore {
-        return .{ .vault = try persistence.LockedVault.init(dir, io, allocator), .allocator = allocator };
+        return .{ .vault = try persistence.LockedVault.init(dir, io, allocator), .allocator = allocator, .io = io };
     }
 
     pub fn deinit(self: *ItemStore) void {
@@ -98,23 +99,28 @@ pub const ItemStore = struct {
     pub fn create(self: *ItemStore, item: Item) !u64 {
         const before = try self.snapshot();
         const next_id = std.math.add(u64, before.next_id, 1) catch return error.ItemIdExhausted;
-        try self.apply(before, .{ .create = item }, next_id);
+        try self.apply(before, .{ .create = item }, next_id, self.timestamp());
         return before.next_id;
     }
 
     pub fn replace(self: *ItemStore, id: u64, item: Item) !void {
         const before = try self.snapshot();
-        try self.apply(before, .{ .replace = .{ .id = id, .item = item } }, before.next_id);
+        try self.apply(before, .{ .replace = .{ .id = id, .item = item } }, before.next_id, self.timestamp());
     }
 
     pub fn delete(self: *ItemStore, id: u64) !void {
         const before = try self.snapshot();
-        try self.apply(before, .{ .delete = id }, before.next_id);
+        try self.apply(before, .{ .delete = id }, before.next_id, 0);
+    }
+
+    fn timestamp(self: *const ItemStore) u64 {
+        const ns = std.Io.Clock.real.now(self.io).nanoseconds;
+        return std.math.cast(u64, @divFloor(ns, std.time.ns_per_s)) orelse 0;
     }
 
     const Change = union(enum) { create: Item, replace: struct { id: u64, item: Item }, delete: u64 };
 
-    fn apply(self: *ItemStore, before: codec.Snapshot, change: Change, next_id: u64) !void {
+    fn apply(self: *ItemStore, before: codec.Snapshot, change: Change, next_id: u64, now: u64) !void {
         const target: ?u64 = switch (change) {
             .create => null,
             .replace => |r| r.id,
@@ -150,19 +156,19 @@ pub const ItemStore = struct {
             if (target == r.id) {
                 switch (change) {
                     .delete => continue,
-                    .replace => |next| descriptors[n] = next.item.record(r.id),
+                    .replace => |next| descriptors[n] = next.item.record(r.id, r.created, @max(r.modified, now)),
                     .create => unreachable,
                 }
             } else {
                 const copied = attrs[used..][0..r.count];
                 @memcpy(copied, r.attributes());
-                descriptors[n] = .{ .id = r.id, .label = r.label, .content_type = r.content_type, .value = r.value, .attributes = copied };
+                descriptors[n] = .{ .id = r.id, .created = r.created, .modified = r.modified, .label = r.label, .content_type = r.content_type, .value = r.value, .attributes = copied };
                 used += r.count;
             }
             n += 1;
         }
         if (change == .create) {
-            descriptors[n] = change.create.record(before.next_id);
+            descriptors[n] = change.create.record(before.next_id, now, now);
             n += 1;
         }
         std.debug.assert(n == count and used == attr_count);
@@ -278,4 +284,31 @@ test "authenticated but invalid record bytes fail unlock and leave the store loc
     defer items.deinit();
     try std.testing.expectError(error.UnsupportedSnapshot, items.unlock(test_password));
     try std.testing.expectError(error.VaultLocked, items.create(input));
+}
+
+test "item dates are durable and do not regress when the clock moves backwards" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try testDir(tmp.dir);
+    defer dir.close(io);
+    var store = try ItemStore.init(dir, io, std.testing.allocator);
+    defer store.deinit();
+    try store.initialize(test_password);
+    try store.apply(try store.snapshot(), .{ .create = input }, 2, 100);
+    try store.apply(try store.snapshot(), .{ .create = input }, 3, 200);
+    try store.apply(try store.snapshot(), .{ .replace = .{ .id = 1, .item = input } }, 3, 300);
+    try store.apply(try store.snapshot(), .{ .replace = .{ .id = 1, .item = input } }, 3, 250);
+    store.lock();
+    try store.unlock(test_password);
+    const a = try store.get(1);
+    const b = try store.get(2);
+    try std.testing.expectEqual(@as(u64, 100), a.created);
+    try std.testing.expectEqual(@as(u64, 300), a.modified);
+    try std.testing.expectEqual(@as(u64, 200), b.created);
+    try std.testing.expectEqual(@as(u64, 200), b.modified);
+    try store.delete(1);
+    const c = try store.get(2);
+    try std.testing.expectEqual(@as(u64, 200), c.created);
+    try std.testing.expectEqual(@as(u64, 200), c.modified);
 }
