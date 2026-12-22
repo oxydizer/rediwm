@@ -96,20 +96,32 @@ and the caller must reopen before any retry.
    Test wrong-password, cancellation, and unavailable-provider behavior
    with synthetic data. Keep prompts out of the greeter and keep the
    compositor out of the secret path.
-3. **Opt-in activation.** Check for a running or activatable provider and
-   leave it alone by default. Offer an explicit, reversible provider choice
-   only after the service is qualified. A daemon can share the user bus
-   across desktop sessions; only its actual owner may stop it. No implicit
-   migration, masking of other keyrings, or reset. For Signal, a backend with
-   the same API is not sufficient: an existing profile needs its original key.
+3. **Default-on fallback.** Once qualified and installed, RediWM's provider is
+   enabled by default for normal user sessions. Do not start it if another
+   provider owns or can activate the Secret Service name, or if the bus could
+   not answer. Request the name without replacing or queueing; if another
+   process wins the race, leave it alone. Enabling the service is not vault
+   setup. Creating or unlocking the vault is a separate user action.
+   Disabling the setting suppresses RediWM startup; do not stop another
+   provider or erase or migrate any vault. Only the lifetime owner may stop
+   an already-running RediWM daemon shared by sessions. Existing Signal
+   profiles still need their original key.
 4. **Login and sandboxed apps.** Qualify manual unlock first. Review a
    separate PAM opt-in with failure-safe login, multiple sessions, autologin,
    and password changes before installing any hook. Treat the Flatpak Secret
    portal as a distinct compatibility gate; do not grant blanket bus access.
-5. **One Settings entry.** Add provider status and explicit setup next to
-   the Keys & Certificates tools. Surface agent loading and certificate
-   inventory without making the app-secrets daemon own the SSH agent or the
-   system trust store.
+5. **One Settings entry.** Put **App Secrets** in **Control Center → Keys &
+   Certificates**, beside the SSH tools. Keep the setting separate from status:
+   **Enable RediWM Secret Service** defaults to On, while status distinguishes
+   another provider, checking/unavailable, disabled, not set up, locked, and
+   unlocked. Do not show a writable toggle before it has a working service
+   controller. Use read-only queries directed to the bus daemon to discover
+   providers without activating them. Opening this page does not open a
+   Secret Service session or inspect any item. Setup and unlock launch a
+   dedicated unprivileged prompt rather than placing a passphrase input in
+   Control Center. Search and item management go in the standalone vault
+   interface; Control Center never receives secret values. Keep agent
+   management and certificate inventory separate from app-secrets storage.
 
 Until these gates pass, do not use the fixture with real secrets or present it
 as a replacement for the user's existing keyring.
