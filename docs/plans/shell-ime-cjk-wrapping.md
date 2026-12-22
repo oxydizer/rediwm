@@ -174,7 +174,7 @@ Han glyph variants from RediWM's language setting, and mixed-direction text.
 
 Stages 1 to 5, 2026-12-22. `zig build` and `zig build test` pass in the cloud
 sandbox, except `dirsize: an unreadable folder`, which always fails there
-because it runs as root.
+because it runs as root. The ReleaseSafe build passes there too.
 
 Owner's machine, 2026-12-22, scale 1, at `f3eebf1`: `zig build test` has no
 failures. `shell_ime.py`, `ime_refocus.py`, `text_input_v1.py`,
