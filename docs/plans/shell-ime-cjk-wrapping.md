@@ -5,8 +5,8 @@ Drafted 2026-12-22 for the `feat/shell-ime-cjk-wrapping` branch, on v0.4.2
 serve yet. No translation is part of this work: both fixes matter to people
 who run the English interface and write in Chinese, Japanese or Korean.
 
-Status: all stages built; waiting for the compositor suites and real Fcitx5
-on the owner's machine. See "As built" at the end.
+Status: all stages built and the input method suites pass; waiting for a
+comparison of two other suites with master, and for real Fcitx5. See "As built" at the end.
 
 ## The two problems
 
@@ -175,8 +175,18 @@ Han glyph variants from RediWM's language setting, and mixed-direction text.
 
 Stages 1 to 5, 2026-12-22. `zig build` and `zig build test` pass in the cloud
 sandbox, except `dirsize: an unreadable folder`, which always fails there
-because it runs as root. **No compositor suite has run**, `shell_ime.py`
-included: the sandbox has no render node.
+because it runs as root.
+
+Owner's machine, 2026-12-22, scale 1, at `f3eebf1`: `zig build test` has no
+failures. `shell_ime.py`, `ime_refocus.py`, `text_input_v1.py`,
+`switcher_ime.py`, `input_sources.py` and `dead_keys.py` pass. Two suites fail
+and still need a run on master (`54cf71e`) to compare:
+
+* `start_menu.py`: the menu painted twice, not once, on a warm reopen at 1.5x
+  with two outputs. No input method is connected there, so the new code
+  returns at its first check.
+* `notifications.py`: step 12b, a toast shown over a fullscreen window. The
+  branch changes how a toast's body wraps, not when toasts are held.
 
 Differences from the design:
 
