@@ -2,7 +2,7 @@
 //! no Secret Service connection, item read, activation or ownership change.
 const std = @import("std");
 const wl = @import("wayland").server.wl;
-const dbus = @import("../dbus/mod.zig");
+const dbus = @import("dbus");
 const discovery = @import("provider_discovery.zig");
 const wire = dbus.wire;
 const Connection = dbus.Connection;
