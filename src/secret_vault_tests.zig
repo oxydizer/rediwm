@@ -6,6 +6,7 @@ test {
     _ = @import("secret_service/vault_envelope.zig");
     _ = persistence;
     _ = records;
+    _ = @import("secret_service/vault_items.zig");
 }
 
 test "encrypted record snapshots reopen with stable IDs and intact binary values" {
