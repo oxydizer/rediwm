@@ -12,6 +12,8 @@ const previous_name: [:0]const u8 = "vault.previous";
 const lock_name: [:0]const u8 = "vault.lock";
 const private_file: Io.File.Permissions = .fromMode(0o600);
 
+pub const Presence = enum { absent, existing, recovery_required };
+
 pub const Store = struct {
     dir: Io.Dir,
     io: Io,
@@ -31,6 +33,14 @@ pub const Store = struct {
 
     pub fn deinit(self: Store) void {
         self.dir.close(self.io);
+    }
+
+    /// Read-only classification, never opens plaintext or repairs a vault.
+    /// Create still checks both paths under its publication lock.
+    pub fn presence(self: Store) !Presence {
+        if (try self.exists(current_name)) return .existing;
+        if (try self.exists(previous_name)) return .recovery_required;
+        return .absent;
     }
 
     /// Refuses to replace an existing primary or orphaned backup.
