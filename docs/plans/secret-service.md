@@ -260,3 +260,24 @@ foreign-session refusal and stale write retirement. Native qualification
 adds a persistent synthetic client which negotiates a key, creates and
 replaces an item, verifies its stable ID, and verifies its presence after
 reopen. No live keyring is used.
+
+### Individual synthetic item methods
+
+The private fixture now registers individual object routes for existing
+unlocked items. It retires the routes when an item is deleted or the vault
+locks. GetSecret and SetSecret require a live session owned by the caller,
+and use the encrypted value framing. SetSecret preserves the label and
+attribute dictionary while durably changing the value and content type.
+Read-only Label, Attributes and Locked properties are available while the
+item exists and the vault is unlocked. Delete follows the protocol's
+no-session signature only in the explicitly isolated synthetic fixture.
+It prepares the no-prompt reply before durable deletion, and the ID is
+never reused. The previous authenticated backup may retain encrypted
+historical data; this is not a secure erasure claim.
+
+Encoded tests exercise independent reads, owner-checked updates, metadata
+preservation, reopen, durable deletion and retired IDs. Native qualification
+exercises the new routes with two persistent synthetic connections, including
+foreign-session rejection, route removal after deletion, and removal on
+lock. Property mutation, GetAll/introspection, change notifications, prompt
+authorization and real provider activation remain separate gates.
