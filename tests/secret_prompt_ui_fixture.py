@@ -16,28 +16,35 @@ def run(worker, ui):
         for mode in ("--setup", "--unlock"):
             print("Use the disposable test passphrase 'synthetic sample passphrase' in the fixture.", flush=True)
             read_fd, write_fd = os.pipe()
+            status_r, status_w = os.pipe()
+            os.set_blocking(status_r, False)
             os.set_blocking(write_fd, False)
             process = None
             dialog = None
             try:
                 process = subprocess.Popen(
-                    [worker, "--fixture-pipe", str(read_fd), mode, "--interactive-fixture"],
-                    pass_fds=(read_fd,), env=worker_env, stdin=subprocess.DEVNULL,
+                    [worker, "--fixture-pipe", str(read_fd), mode, "--interactive-fixture", "--status-fd", str(status_w)],
+                    pass_fds=(read_fd, status_w), env=worker_env, stdin=subprocess.DEVNULL,
                 )
                 os.close(read_fd)
                 read_fd = -1
+                os.close(status_w)
+                status_w = -1
                 dialog = subprocess.Popen(
-                    [ui, "--synthetic-prompt-pipe", str(write_fd), mode],
-                    pass_fds=(write_fd,), stdin=subprocess.DEVNULL,
+                    [ui, "--synthetic-prompt-pipe", str(write_fd), mode, "--status-fd", str(status_r)],
+                    pass_fds=(write_fd, status_r), stdin=subprocess.DEVNULL,
                 )
                 os.close(write_fd)
                 write_fd = -1
+                os.close(status_r)
+                status_r = -1
+                print("Wait for the confirmed result, then close the dialog.", flush=True)
                 dialog.wait(timeout=70)
                 if process.wait(timeout=5) != 0 or dialog.returncode != 0:
                     raise AssertionError(f"{mode} cancelled, expired, or failed")
                 assert (vault / "vault.bin").is_file()
             finally:
-                for fd in (read_fd, write_fd):
+                for fd in (read_fd, write_fd, status_r, status_w):
                     if fd >= 0:
                         os.close(fd)
                 for child in (dialog, process):
