@@ -459,3 +459,57 @@ This is not a production prompt launcher. The native private-bus harness
 tests two persistent clients, owner rejection, one addressed completion
 per prompt and retirement. The real graphical child lifecycle and
 production registration remain unqualified.
+
+## Current fixture qualification and production boundary
+
+The earlier sections record the individual increments. The current
+noninstalled fixture now connects the graphical setup/unlock flow to its
+private daemon, receives exact frames without blocking on input, owns its
+prompt child, and returns an owner-addressed completion only after the
+authenticated synthetic vault unlocks. The daemon's event loop watches the
+actual child identity and reaps it. It does not execute a client-supplied
+command or accept a passphrase via D-Bus.
+
+The graphical fixture uses the shared dialog, secret field, and button
+components. Its eye is a press-and-hold reveal: release, leaving the eye,
+focus loss, new key input, resize, submit and retirement restore masking.
+The sensitive text path bypasses its ordinary caches and the temporary
+layer is scrubbed after compositing. Visible revealed pixels can still
+be captured or retained by a compositor; this is not proof of production
+capture protection. Use only the disposable passphrase printed by each
+test harness.
+
+The real libsecret qualification on a fresh isolated bus checks encrypted
+session negotiation (plain is refused), synthetic store, lookup,
+replacement, daemon restart and deletion that survives reopening.
+The at-rest scheme uses a 256-bit symmetric key; the interoperable legacy
+wire negotiation is not a post-quantum protocol.
+
+The startup qualification is fail closed: no normal desktop consent or
+qualified installed provider means no startup, and unknown/activatable/
+running providers are not replaced. A second fresh absence check narrows
+the race; a no-queue, no-replacement name claim must still win on its
+fresh connection. The fixture's race test uses dummy peers on an isolated
+bus, not the user's keyring.
+
+Before promoting this to an installed provider, qualify:
+- the session owner's authentication UI and capture/inspection boundary;
+- lock/session end, prompt retirement, crash and restart behavior;
+- provider installation and first-run setup with explicit local consent,
+  no automatic replacement, conversion, or access to existing keyrings;
+- independent review of encrypted storage, wire protocol, crash handling,
+  and failure paths, including the oldest supported platform.
+
+The noninstalled fixture is not the installed provider. Keep the
+production readiness gate closed until this qualification is complete.
+SSH agent management remains a separate feature using the existing
+OpenSSH agent rather than importing private keys into App Secrets.
+
+Native commands:
+- `zig build test-secret-vault test-secret-provider-probe`
+- `zig build test-secret-prompt-transport test-secret-prompt-spawn`
+- `zig build test-secret-vault-daemon-bus test-secret-vault-libsecret`
+- `zig build test-secret-prompt-ui`
+- `zig build test-secret-vault-owned-prompt` (dismiss, lock and client
+  disconnect retire the child; the final generation requires the
+  disposable test unlock and must be reaped).
