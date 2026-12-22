@@ -66,16 +66,61 @@ pub fn decode(bytes: []const u8) !Frame {
     };
 }
 
+/// One frame, bounded in locked memory, for an event-driven prompt owner.
+/// Each readiness callback performs at most one successful read. A complete
+/// record is not accepted until EOF. A returned Frame borrows this storage;
+/// retire the reader immediately after handling the result.
+pub const SubmissionReader = struct {
+    bytes: []u8,
+    used: usize = 0,
+    finished: bool = false,
+
+    pub fn init() !SubmissionReader {
+        return .{ .bytes = try secure.alloc(u8, max_frame + 1) };
+    }
+
+    pub fn deinit(self: *SubmissionReader) void {
+        free(self.bytes);
+        self.* = undefined;
+    }
+
+    pub fn readReady(self: *SubmissionReader, fd: c_int, expected: local.Ticket) !?Frame {
+        if (self.finished) return error.PromptRetired;
+        errdefer {
+            self.finished = true;
+            std.crypto.secureZero(u8, self.bytes);
+        }
+        while (true) {
+            const n = c.read(fd, self.bytes[self.used..].ptr, self.bytes.len - self.used);
+            if (n < 0) {
+                const err = std.posix.errno(n);
+                if (err == .INTR) continue;
+                if (err == .AGAIN) return null;
+                return error.PromptChannelFailed;
+            }
+            if (n == 0) {
+                self.finished = true;
+                const frame = try decode(self.bytes[0..self.used]);
+                if (frame.ticket.generation != expected.generation or frame.ticket.mode != expected.mode)
+                    return error.PromptRetired;
+                return frame;
+            }
+            self.used += @intCast(n);
+            if (self.used > max_frame) return error.InvalidFrame;
+            return null;
+        }
+    }
+};
+
 /// Read exactly one complete frame until EOF, using an absolute boot-clock
 /// deadline. Ownership of fd transfers to this function on entry. Only the
 /// independent worker may wait here; never run this on the compositor loop.
 pub fn receive(fd: c_int, io: std.Io, controller: *local.Controller, store: *items.ItemStore, expected: local.Ticket, deadline_ms: u64) !bool {
     defer _ = c.close(fd);
     errdefer _ = controller.cancel(expected);
-    const bytes = try secure.alloc(u8, max_frame + 1);
-    defer free(bytes);
-    var used: usize = 0;
-    while (true) {
+    var reader = try SubmissionReader.init();
+    defer reader.deinit();
+    const frame = while (true) {
         const now = nowMs(io);
         if (now >= deadline_ms) return error.PromptTimeout;
         var pollfd = [_]c.pollfd{.{ .fd = fd, .events = std.posix.POLL.IN, .revents = 0 }};
@@ -87,27 +132,14 @@ pub fn receive(fd: c_int, io: std.Io, controller: *local.Controller, store: *ite
         }
         if (ready == 0) continue;
         if ((pollfd[0].revents & (std.posix.POLL.IN | std.posix.POLL.HUP)) == 0) return error.PromptChannelFailed;
-        const got = c.read(fd, bytes[used..].ptr, bytes.len - used);
-        if (got < 0) {
-            const err = std.posix.errno(got);
-            if (err == .INTR or err == .AGAIN) continue;
-            return error.PromptChannelFailed;
-        }
-        if (got == 0) break;
-        used += @intCast(got);
-        if (used > max_frame) return error.InvalidFrame;
-    }
-    const frame = try decode(bytes[0..used]);
-    if (frame.ticket.generation != expected.generation or frame.ticket.mode != expected.mode) return error.PromptRetired;
+        if (try reader.readReady(fd, expected)) |value| break value;
+    };
     const now = nowMs(io);
     if (now >= deadline_ms) return error.PromptTimeout;
     if (frame.action == .cancel) {
         if (!controller.cancel(expected)) return error.PromptRetired;
         return false;
     }
-    // Forward only the expected one-shot ticket; the controller independently
-    // rechecks state and deadline before committing. Memory is wiped even
-    // if the underlying operation fails.
     try controller.append(expected, .password, now, frame.password);
     if (expected.mode == .setup) try controller.append(expected, .confirmation, now, frame.confirmation);
     try controller.submit(store, expected, now);
@@ -318,4 +350,67 @@ test "nonblocking status reader waits for EOF even after complete success packet
     _ = c.close(writer);
     writer = -1;
     try std.testing.expectEqual(@as(?Status, .success), try reader.readReady(fds[0], 2));
+}
+
+test "submission reader waits for EOF and rejects an old generation" {
+    const ticket: local.Ticket = .{ .generation = 42, .mode = .unlock };
+    const packet = try encode(ticket, .submit, "synthetic sample passphrase", "");
+    defer free(packet);
+    var fds: [2]c_int = undefined;
+    if (c.pipe(&fds) != 0) return error.PipeUnavailable;
+    defer _ = c.close(fds[0]);
+    var writer = fds[1];
+    defer if (writer >= 0) {
+        _ = c.close(writer);
+    };
+    const old = c.fcntl(fds[0], std.posix.F.GETFL);
+    if (old < 0) return error.PipeUnavailable;
+    var flags: std.posix.O = @bitCast(@as(u32, @intCast(old)));
+    flags.NONBLOCK = true;
+    if (c.fcntl(fds[0], std.posix.F.SETFL, @as(u32, @bitCast(flags))) < 0) return error.PipeUnavailable;
+    var reader = try SubmissionReader.init();
+    defer reader.deinit();
+    try std.testing.expect((try reader.readReady(fds[0], ticket)) == null);
+    try writeAll(writer, packet[0..7]);
+    try std.testing.expect((try reader.readReady(fds[0], ticket)) == null);
+    try writeAll(writer, packet[7..]);
+    try std.testing.expect((try reader.readReady(fds[0], ticket)) == null);
+    try std.testing.expect((try reader.readReady(fds[0], ticket)) == null);
+    _ = c.close(writer);
+    writer = -1;
+    const frame = (try reader.readReady(fds[0], ticket)).?;
+    try std.testing.expectEqualStrings("synthetic sample passphrase", frame.password);
+    try std.testing.expectError(error.PromptRetired, reader.readReady(fds[0], ticket));
+
+    const fd = try privateFixturePipe(packet);
+    defer _ = c.close(fd);
+    var stale = try SubmissionReader.init();
+    defer stale.deinit();
+    const other: local.Ticket = .{ .generation = 43, .mode = .unlock };
+    try std.testing.expect((try stale.readReady(fd, other)) == null);
+    try std.testing.expectError(error.PromptRetired, stale.readReady(fd, other));
+    for (stale.bytes) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
+}
+
+test "submission reader rejects trailing input and never returns a partial frame" {
+    const ticket: local.Ticket = .{ .generation = 7, .mode = .unlock };
+    const packet = try encode(ticket, .cancel, "", "");
+    defer free(packet);
+    const fd = try privateFixturePipe(packet[0 .. packet.len - 1]);
+    defer _ = c.close(fd);
+    var partial = try SubmissionReader.init();
+    defer partial.deinit();
+    try std.testing.expect((try partial.readReady(fd, ticket)) == null);
+    try std.testing.expectError(error.InvalidFrame, partial.readReady(fd, ticket));
+
+    const extra = try secure.alloc(u8, packet.len + 1);
+    defer free(extra);
+    @memcpy(extra[0..packet.len], packet);
+    extra[packet.len] = 0;
+    const trailing = try privateFixturePipe(extra);
+    defer _ = c.close(trailing);
+    var reader = try SubmissionReader.init();
+    defer reader.deinit();
+    try std.testing.expect((try reader.readReady(trailing, ticket)) == null);
+    try std.testing.expectError(error.InvalidFrame, reader.readReady(trailing, ticket));
 }
