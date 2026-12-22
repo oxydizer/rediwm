@@ -167,6 +167,14 @@ msgstr ""
 msgid "A Git operation is still running"
 msgstr ""
 
+#: src/control_center/sections/keys_secrets.zig
+msgid "A Secret Service provider is available on demand."
+msgstr ""
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "A Secret Service provider is running."
+msgstr ""
+
 #: src/printing/ladder.zig
 msgid "A USB character device is not applicable to this connection."
 msgstr ""
@@ -658,6 +666,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "Anywhere"
+msgstr ""
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "App Secrets"
 msgstr ""
 
 #: src/control_center/sections/appearance.zig
@@ -1712,6 +1724,10 @@ msgstr ""
 msgid "Checking backlight…"
 msgstr ""
 
+#: src/control_center/sections/keys_secrets.zig
+msgid "Checking for a Secret Service provider…"
+msgstr ""
+
 #: src/session/lock_input.zig
 msgid "Checking password…"
 msgstr ""
@@ -2320,6 +2336,10 @@ msgstr ""
 
 #: src/desktop/transfers.zig
 msgid "Could not change {item}: {error}"
+msgstr ""
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "Could not check the session bus."
 msgstr ""
 
 #: src/files/app_listing.zig
@@ -6310,6 +6330,10 @@ msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
 msgid "No Bluetooth adapter found"
+msgstr ""
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "No Secret Service provider is available."
 msgstr ""
 
 #: src/control_center/sections/network_vpn.zig
