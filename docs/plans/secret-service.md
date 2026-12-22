@@ -338,3 +338,31 @@ unlock do not change timestamps. The locked collection does not expose
 dates or item IDs, and GetAll omits those inaccessible properties.
 Notifications invalidate Modified without exposing dates. Legacy
 collection dates are unknown rather than inferred from file metadata.
+
+### Trusted local setup/unlock controller
+
+The standalone worker now has a local-only prompt controller. It checks
+whether the authenticated vault exists before offering explicit setup or
+unlock. An orphaned predecessor requires a separate recovery decision.
+Setup confirms two independently held passphrase buffers and refuses
+short new passphrases (minimum 12 bytes); unlock cannot initialize an
+absent vault. Setup cannot replace an existing vault. The controller
+owns page-locked bounded buffers and wipes them on completion, failure,
+cancel, expiration or retirement. One monotone generation identifies
+one prompt, and expires after 60 seconds. A stale generation cannot submit
+input to the current prompt. The serialized worker consumes the active
+ticket before deriving a key. Confirmation compares the fixed-size
+zero-padded input buffers without logging their contents. A failed unlock
+does not write any snapshot.
+
+The noninstalled vault fixture now exercises this controller on seed
+and reopen with synthetic constants. No real password or identity is
+accepted from D-Bus or command-line arguments; the production provider
+is still not activated. This increment is the local prompt's state and
+consent machinery, not a graphical password entry window yet. The next
+UI increment must keep the input buffer in the separate unprivileged
+prompt process, use a private inherited channel to the vault worker,
+render only masked length/status, cancel on close and timeout, avoid
+clipboard/inspection/logging exposure, and preserve the explicit
+setup/unlock distinction. The standard D-Bus Prompt object will report
+completion/cancel only after the trusted local interaction is qualified.
