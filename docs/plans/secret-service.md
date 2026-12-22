@@ -281,3 +281,22 @@ exercises the new routes with two persistent synthetic connections, including
 foreign-session rejection, route removal after deletion, and removal on
 lock. Property mutation, GetAll/introspection, change notifications, prompt
 authorization and real provider activation remain separate gates.
+
+
+### Synthetic item metadata edits and notifications
+
+The fixture supports Properties.Set for Label and Attributes, preserving
+the value and content type. The complete attribute dictionary replaces
+the previous one, with duplicate names refused. Locked is read-only.
+Item GetAll enumerates the supported properties only; timestamps and
+introspection remain separate work. Stale or uncertain commits lock the
+vault and retire transport sessions. A successful durable mutation records
+an ID-only change descriptor, then the fixture reconciles object routes
+before emitting ItemCreated, ItemChanged or ItemDeleted. Property
+invalidations contain names only, not metadata or secret values. A
+collection lock invalidates Locked and Items without listing item IDs.
+No notifications are emitted for rejected mutations. Encoded tests cover
+durable metadata edits, malformed dictionaries, read-only properties
+and change descriptors. Native fixture qualification includes metadata
+round trips on the private bus; signal delivery and real provider
+activation are not yet qualified.
