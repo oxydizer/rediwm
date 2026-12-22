@@ -335,6 +335,7 @@ test "encrypted CreateItem commits and replaces only exact attributes after owne
         try std.testing.expectEqualStrings(item_prefix ++ "2", try reply.objectPath());
         try std.testing.expectEqualStrings("/", try reply.objectPath());
         try reply.done();
+        try std.testing.expectEqual(model.Change{ .created = 2 }, state.change.?);
         try std.testing.expectEqualSlices(u8, initial, (try state.store.get(2)).value);
         try std.testing.expectEqualStrings("unrelated synthetic value", (try state.store.get(1)).value);
 
@@ -347,6 +348,7 @@ test "encrypted CreateItem commits and replaces only exact attributes after owne
         try std.testing.expectEqualStrings(item_prefix ++ "2", try reply.objectPath());
         try std.testing.expectEqualStrings("/", try reply.objectPath());
         try reply.done();
+        try std.testing.expectEqual(model.Change{ .changed = 2 }, state.change.?);
         try std.testing.expectError(error.NoSuchItem, state.store.get(3));
         try std.testing.expectEqualSlices(u8, replacement, (try state.store.get(2)).value);
         // A client can explicitly request a duplicate. A later replacement
@@ -474,6 +476,7 @@ test "individual encrypted item operations preserve metadata and retire deleted 
     try std.testing.expectError(error.NoSession, callFrom(&state, ":1.26", item_path, model.item_interface, "SetSecret", "(oayays)", &input, &output));
     try std.testing.expectEqualStrings("initial synthetic", (try state.store.get(1)).value);
     try std.testing.expectEqualStrings("", try call(&state, item_path, model.item_interface, "SetSecret", "(oayays)", &input, &output));
+    try std.testing.expectEqual(model.Change{ .changed = 1 }, state.change.?);
     const updated = try state.store.get(1);
     try std.testing.expectEqualStrings("updated\x00\xffsynthetic", updated.value);
     try std.testing.expectEqualStrings("application/octet-stream", updated.content_type);
@@ -488,6 +491,7 @@ test "individual encrypted item operations preserve metadata and retire deleted 
     input.bytes.clearRetainingCapacity();
     output.bytes.clearRetainingCapacity();
     try std.testing.expectEqualStrings("o", try call(&state, item_path, model.item_interface, "Delete", "", &input, &output));
+    try std.testing.expectEqual(model.Change{ .deleted = 1 }, state.change.?);
     reply = .{ .bytes = output.bytes.items };
     try std.testing.expectEqualStrings("/", try reply.objectPath());
     try reply.done();
@@ -497,4 +501,107 @@ test "individual encrypted item operations preserve metadata and retire deleted 
     try std.testing.expectError(error.NoSuchItem, state.store.get(1));
     const new_id = try state.store.create(.{ .label = "New", .content_type = "text/plain", .value = "synthetic new", .attributes = &.{} });
     try std.testing.expectEqual(@as(u64, 2), new_id);
+}
+
+test "item property updates are durable and publish metadata-free change descriptors" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "vault", .fromMode(0o700));
+    const dir = try tmp.dir.openDir(io, "vault", .{ .follow_symlinks = false });
+    defer dir.close(io);
+    var state = try TestState.init(dir, io, a);
+    defer state.deinit();
+    try state.initialize(sample_password);
+    _ = try state.store.create(.{
+        .label = "Original",
+        .content_type = "text/plain",
+        .value = "synthetic value",
+        .attributes = &.{.{ .name = "one", .value = "old" }},
+    });
+    var input: test_wire.Writer = .{ .allocator = a };
+    defer input.deinit();
+    var output: test_wire.Writer = .{ .allocator = a };
+    defer output.deinit();
+    const path = item_prefix ++ "1";
+    try input.string(model.item_interface);
+    try input.string("Label");
+    try input.variant("s");
+    try input.string("Renamed");
+    try std.testing.expectEqualStrings("", try call(&state, path, properties_interface, "Set", "ssv", &input, &output));
+    try std.testing.expectEqual(model.Change{ .label = 1 }, state.change.?);
+    try std.testing.expectEqualStrings("Renamed", (try state.store.get(1)).label);
+    try std.testing.expectEqualStrings("old", (try state.store.get(1)).attributes()[0].value);
+    input.bytes.clearRetainingCapacity();
+    try input.string(model.item_interface);
+    try input.string("Attributes");
+    try input.variant("a{ss}");
+    const arr = try input.beginArray(8);
+    try input.alignTo(8);
+    try input.string("two");
+    try input.string("new");
+    try input.alignTo(8);
+    try input.string("two");
+    try input.string("duplicate");
+    try input.endArray(arr);
+    try std.testing.expectError(error.InvalidSnapshot, call(&state, path, properties_interface, "Set", "ssv", &input, &output));
+    try std.testing.expect(state.change == null);
+    try std.testing.expectEqualStrings("old", (try state.store.get(1)).attributes()[0].value);
+    input.bytes.clearRetainingCapacity();
+    try input.string(model.item_interface);
+    try input.string("Attributes");
+    try input.variant("a{ss}");
+    const valid = try input.beginArray(8);
+    try input.alignTo(8);
+    try input.string("two");
+    try input.string("new");
+    try input.endArray(valid);
+    try std.testing.expectEqualStrings("", try call(&state, path, properties_interface, "Set", "ssv", &input, &output));
+    try std.testing.expectEqual(model.Change{ .attributes = 1 }, state.change.?);
+    state.lock();
+    try state.unlock(sample_password);
+    const record = try state.store.get(1);
+    try std.testing.expectEqualStrings("Renamed", record.label);
+    try std.testing.expectEqualStrings("synthetic value", record.value);
+    try std.testing.expectEqualStrings("text/plain", record.content_type);
+    try std.testing.expectEqualStrings("two", record.attributes()[0].name);
+    try std.testing.expectEqualStrings("new", record.attributes()[0].value);
+    input.bytes.clearRetainingCapacity();
+    try input.string(model.item_interface);
+    try std.testing.expectEqualStrings("a{sv}", try call(&state, path, properties_interface, "GetAll", "s", &input, &output));
+    try std.testing.expect(state.change == null);
+    var reply: test_wire.Reader = .{ .bytes = output.bytes.items };
+    var props = try reply.array(8);
+    try props.alignTo(8);
+    try std.testing.expectEqualStrings("Label", try props.string());
+    try std.testing.expectEqualStrings("s", try props.variant());
+    try std.testing.expectEqualStrings("Renamed", try props.string());
+    try props.alignTo(8);
+    try std.testing.expectEqualStrings("Attributes", try props.string());
+    try std.testing.expectEqualStrings("a{ss}", try props.variant());
+    var attributes = try props.array(8);
+    try attributes.alignTo(8);
+    try std.testing.expectEqualStrings("two", try attributes.string());
+    try std.testing.expectEqualStrings("new", try attributes.string());
+    try attributes.done();
+    try props.alignTo(8);
+    try std.testing.expectEqualStrings("Locked", try props.string());
+    try std.testing.expectEqualStrings("b", try props.variant());
+    try std.testing.expect(!try props.boolean());
+    try props.done();
+    try reply.done();
+
+    input.bytes.clearRetainingCapacity();
+    output.bytes.clearRetainingCapacity();
+    try input.string(model.item_interface);
+    try input.string("Locked");
+    try input.variant("b");
+    try input.boolean(false);
+    try std.testing.expectError(error.PropertyReadOnly, call(&state, path, properties_interface, "Set", "ssv", &input, &output));
+    try std.testing.expect(state.change == null);
+    state.lock();
+    input.bytes.clearRetainingCapacity();
+    try input.string(model.item_interface);
+    try std.testing.expectError(error.VaultLocked, call(&state, path, properties_interface, "GetAll", "s", &input, &output));
 }
