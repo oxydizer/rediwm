@@ -2990,6 +2990,10 @@ msgstr ""
 msgid "Could not verify existing printers. Refresh before creating a queue."
 msgstr ""
 
+#: src/control_center/sections/keys_ssh.zig
+msgid "Could not verify the SSH agent socket."
+msgstr ""
+
 #: src/control_center/sections/printers_add.zig
 msgid "Could not verify the printer's jobs. Refresh before changing its identifier."
 msgstr ""
@@ -6346,6 +6350,10 @@ msgstr ""
 msgid "No Bluetooth adapter found"
 msgstr ""
 
+#: src/control_center/sections/keys_ssh.zig
+msgid "No SSH agent socket is configured."
+msgstr ""
+
 #: src/control_center/sections/keys_secrets.zig
 msgid "No Secret Service provider is available."
 msgstr ""
@@ -8560,6 +8568,14 @@ msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "SSH (remote login)"
+msgstr ""
+
+#: src/control_center/sections/keys_ssh.zig
+msgid "SSH agent"
+msgstr ""
+
+#: src/control_center/sections/keys_ssh.zig
+msgid "SSH agent socket found. Connection not tested."
 msgstr ""
 
 #: src/control_center/search_index.zig
