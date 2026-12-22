@@ -1,5 +1,5 @@
 //! Internal lifetime manager for future negotiated encrypted sessions.
-//! No bus endpoint can create one yet. The daemon's single worker owns this
+//! The private test daemon's single worker owns this
 //! registry; borrowed key references must not outlive a dispatch.
 const std = @import("std");
 const secure = @import("../network/secure_allocator.zig").allocator;
@@ -25,9 +25,8 @@ pub fn Registry(comptime wire: type) type {
         slots: [max_sessions]?Entry = @splat(null),
         next_id: u64 = 1,
 
-        /// Call only after successful negotiation with a validated sender.
-        /// The caller remains responsible for retiring its temporary key.
-        pub fn insert(self: *Self, owner: []const u8, key: *const [key_size]u8) !u64 {
+        /// Check quotas before any expensive cryptographic work.
+        fn admission(self: *const Self, owner: []const u8) !usize {
             if (owner.len > max_owner_bytes or !wire.validUniqueName(owner)) return error.InvalidOwner;
             if (self.next_id == std.math.maxInt(u64)) return error.LimitExceeded;
             var count: usize = 0;
@@ -38,7 +37,30 @@ pub fn Registry(comptime wire: type) type {
                 } else if (free_slot == null) free_slot = i;
             }
             if (count >= max_per_owner) return error.LimitExceeded;
-            const index = free_slot orelse return error.LimitExceeded;
+            return free_slot orelse error.LimitExceeded;
+        }
+
+        pub fn prospectiveId(self: *const Self, owner: []const u8) !u64 {
+            _ = try self.admission(owner);
+            return self.next_id;
+        }
+
+        /// Internal route reconciliation; never exposes keys or owner names.
+        pub fn activeIds(self: *const Self, out: *[max_sessions]u64) []const u64 {
+            var count: usize = 0;
+            for (&self.slots) |*slot| {
+                if (slot.*) |*entry| {
+                    out[count] = entry.id;
+                    count += 1;
+                }
+            }
+            return out[0..count];
+        }
+
+        /// Call only after successful negotiation with a validated sender.
+        /// The caller remains responsible for retiring its temporary key.
+        pub fn insert(self: *Self, owner: []const u8, key: *const [key_size]u8) !u64 {
+            const index = try self.admission(owner);
             const stored_key = try secure.create([key_size]u8);
             stored_key.* = key.*;
             const id = self.next_id;
