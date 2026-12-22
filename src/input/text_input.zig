@@ -9,6 +9,7 @@ const Toplevel = @import("../Toplevel.zig");
 const Output = @import("../Output.zig");
 const gpa = @import("../main.zig").gpa;
 const Legacy = @import("text_input_v1.zig");
+const shell = @import("shell_text_input.zig");
 const Self = @This();
 
 server: *Server,
@@ -37,18 +38,34 @@ grab: ?*wlr.InputMethodV2.KeyboardGrab = null,
 pub const Endpoint = union(enum) {
     v1: *Legacy,
     v3: *TextInput,
+    /// A field the compositor draws. It has no surface or protocol state.
+    shell: shell.Field,
 
     fn surface(self: Endpoint) ?*wlr.Surface {
         return switch (self) {
             .v1 => |protocol| if (protocol.entered) protocol.target else null,
             .v3 => |protocol| protocol.input.focused_surface,
+            .shell => null,
         };
+    }
+
+    /// Ends the composition a client shows, before it loses the method.
+    pub fn clearPreedit(self: Endpoint) void {
+        switch (self) {
+            .v1 => |protocol| protocol.clearPreedit(),
+            .v3 => |protocol| if (protocol.input.focused_surface != null) {
+                protocol.input.sendPreeditString("", 0, 0);
+                protocol.input.sendDone();
+            },
+            .shell => {},
+        }
     }
 
     fn enabled(self: Endpoint) bool {
         return switch (self) {
             .v1 => |protocol| protocol.entered,
             .v3 => |protocol| protocol.input.current_enabled,
+            .shell => true,
         };
     }
 
@@ -56,6 +73,7 @@ pub const Endpoint = union(enum) {
         return switch (self) {
             .v1 => |protocol| &protocol.current,
             .v3 => |protocol| &protocol.input.current,
+            .shell => unreachable,
         };
     }
 
@@ -63,6 +81,7 @@ pub const Endpoint = union(enum) {
         return switch (self) {
             .v1 => |protocol| protocol.current.features,
             .v3 => |protocol| protocol.input.active_features,
+            .shell => unreachable,
         };
     }
 
@@ -70,6 +89,7 @@ pub const Endpoint = union(enum) {
         return switch (self) {
             .v1 => |protocol| if (protocol.current.features.cursor_rectangle) protocol.current.cursor_rectangle else null,
             .v3 => |protocol| if (protocol.cursor_rectangle_seen) protocol.input.current.cursor_rectangle else null,
+            .shell => null,
         };
     }
 };
@@ -171,7 +191,8 @@ pub fn syncFocus(self: *Self) void {
     const focus = if (self.blocked()) null else self.server.input.seat.keyboard_state.focused_surface;
     const surface = if (self.method != null) focus else null;
     if (self.active) |active| {
-        if (surface == null or active.surface() != surface) self.deactivate();
+        const lost = if (active == .shell) self.blocked() else surface == null or active.surface() != surface;
+        if (lost) self.deactivate();
     }
     // V1 activates a particular surface explicitly. A request can arrive
     // before keyboard focus or before the method connects. The newest request
@@ -237,6 +258,8 @@ pub fn activate(self: *Self, next: Endpoint) void {
     const method = self.method orelse return;
     const surface = next.surface() orelse return;
     if (self.blocked() or surface != self.server.input.seat.keyboard_state.focused_surface) return;
+    // A panel over the client has the keyboard; `shell.sync` returns it.
+    if (shell.current(self.server) != null) return;
     if (self.active) |old| {
         if (old == .v1 and !self.isActive(next)) old.v1.release(true) else self.deactivate();
     }
@@ -246,8 +269,9 @@ pub fn activate(self: *Self, next: Endpoint) void {
 }
 
 pub fn deactivate(self: *Self) void {
-    if (self.active == null) return;
+    const active = self.active orelse return;
     self.active = null;
+    if (active == .shell) shell.clearPreedit(self.server, active.shell);
     if (self.method) |method| {
         method.sendDeactivate();
         self.done();
@@ -270,7 +294,7 @@ pub fn sendState(self: *Self) void {
     self.updatePopups();
 }
 
-fn done(self: *Self) void {
+pub fn done(self: *Self) void {
     (self.method orelse return).sendDone();
     self.done_serial +%= 1;
 }
@@ -356,11 +380,17 @@ fn newMethod(listener: *wl.Listener(*wlr.InputMethodV2), method: *wlr.InputMetho
     method.events.grab_keyboard.add(&self.method_grab);
     method.events.new_popup_surface.add(&self.new_popup);
     self.syncFocus();
+    shell.sync(self);
 }
 
 fn methodCommit(listener: *wl.Listener(void)) void {
     const self: *Self = @fieldParentPtr("method_commit", listener);
     const active = self.active orelse return;
+    if (active == .shell) {
+        const method = self.method orelse return;
+        if (self.blocked() or method.current_serial != self.done_serial) return;
+        return shell.deliver(self, active.shell, &method.current);
+    }
     const surface = active.surface() orelse return;
     if (self.blocked() or !active.enabled() or surface != self.server.input.seat.keyboard_state.focused_surface) return;
     const method = self.method orelse return;
@@ -415,11 +445,8 @@ fn methodDestroy(listener: *wl.Listener(void)) void {
     const self: *Self = @fieldParentPtr("method_destroy", listener);
     // Clear composition before leaving, so a reconnect cannot strand preedit.
     if (self.active) |active| switch (active) {
-        .v1 => |protocol| protocol.clearPreedit(),
-        .v3 => |protocol| if (protocol.input.focused_surface != null) {
-            protocol.input.sendPreeditString("", 0, 0);
-            protocol.input.sendDone();
-        },
+        .v1, .v3 => active.clearPreedit(),
+        .shell => |field| shell.clearPreedit(self.server, field),
     };
     self.detachMethod();
     self.syncFocus();
@@ -497,26 +524,31 @@ pub fn updatePopups(self: *Self) void {
     var iterator = self.popups.iterator(.forward);
     while (iterator.next()) |popup| {
         const visible = visible: {
-            const shell = &self.server.input;
-            if (self.server.locker != null or self.server.polkit_dialog != null or self.server.switcher.active() or self.server.world.overview.active() or
-                shell.open_start_menu != null or shell.open_volume != null or shell.open_wifi != null or shell.open_transfers != null or shell.open_battery != null or shell.open_calendar != null or shell.open_power_menu != null or
-                (if (shell.open_control_center) |cc| cc.hasKeyboardFocus() else false)) break :visible false;
+            const panels = &self.server.input;
             const active = self.active orelse break :visible false;
-            const surface = active.surface() orelse break :visible false;
-            if (!surface.mapped or !popup.popup.surface.mapped) break :visible false;
-            const node = surfaceNode(&self.server.nodes.tree, surface) orelse break :visible false;
+            const field: ?shell.Anchor = if (active == .shell) shell.anchor(active.shell) orelse break :visible false else null;
+            if (self.server.locker != null or self.server.polkit_dialog != null or self.server.switcher.active() or self.server.world.overview.active()) break :visible false;
+            if (field == null and (panels.open_start_menu != null or panels.open_volume != null or panels.open_wifi != null or panels.open_transfers != null or panels.open_battery != null or panels.open_calendar != null or panels.open_power_menu != null or
+                (if (panels.open_control_center) |cc| cc.hasKeyboardFocus() else false))) break :visible false;
+            if (!popup.popup.surface.mapped) break :visible false;
+            const surface = active.surface();
             var sx: i32 = 0;
             var sy: i32 = 0;
-            _ = node.coords(&sx, &sy);
+            if (surface) |client| {
+                if (!client.mapped) break :visible false;
+                const node = surfaceNode(&self.server.nodes.tree, client) orelse break :visible false;
+                _ = node.coords(&sx, &sy);
+            } else if (field == null) break :visible false;
             const panorama = @import("../world/panorama.zig");
             var pane: panorama.Pane = .none;
             var zone: ?@import("../hybrid_zones.zig").View = null;
             var scale: f64 = 1;
-            var home: ?*Output = null;
-            var x: f64 = @floatFromInt(sx);
-            var y: f64 = @floatFromInt(sy);
-            if (Toplevel.fromSurface(self.server, surface)) |top| {
-                if (!top.in_world or !top.frame_tree.node.enabled or !@import("../window_visibility.zig").visible(top) or top.backend != .xdg) break :visible false;
+            var home: ?*Output = if (field) |place| place.output else null;
+            var x: f64 = if (field) |place| place.x else @floatFromInt(sx);
+            var y: f64 = if (field) |place| place.y else @floatFromInt(sy);
+            const window = if (field) |place| place.toplevel else Toplevel.fromSurface(self.server, surface.?);
+            if (window) |top| {
+                if (!top.in_world or !top.frame_tree.node.enabled or !@import("../window_visibility.zig").visible(top) or (top.backend != .xdg and field == null)) break :visible false;
                 home = @import("../workspaces.zig").outputFor(top);
                 zone = @import("../hybrid_zones.zig").forWindow(top);
                 scale = top.worldScale();
@@ -543,8 +575,10 @@ pub fn updatePopups(self: *Self) void {
                 y = shown.y;
                 if (zone) |zone_view| scale *= zone_view.scale;
                 scale *= self.server.world.camera.zoom();
-            } else if (wlr.LayerSurfaceV1.tryFromWlrSurface(surface.getRootSurface()) == null) break :visible false;
-            const rect = active.caret() orelse wlr.Box{ .x = 0, .y = 0, .width = surface.current.width, .height = surface.current.height };
+            } else if (surface) |client| {
+                if (wlr.LayerSurfaceV1.tryFromWlrSurface(client.getRootSurface()) == null) break :visible false;
+            }
+            const rect = if (field) |place| place.rect else active.caret() orelse wlr.Box{ .x = 0, .y = 0, .width = surface.?.current.width, .height = surface.?.current.height };
             // Rectangle coordinates are client-controlled signed 32-bit values.
             // Zoom and adding the scene origin can exceed that range.
             const left = x + @as(f64, @floatFromInt(rect.x)) * scale;
@@ -597,6 +631,9 @@ pub fn inspect(self: *Self, allocator: std.mem.Allocator) !@import("../ipc/proto
     const Result = @import("../ipc/protocol.zig").TextInputResult;
     var result = Result{};
     result.input_method = .{ .connected = self.method != null, .active = self.active != null, .keyboard_grab = self.grab != null };
+    if (self.active) |active| if (active == .shell) {
+        result.shell_field = active.shell.panelName();
+    };
     const focused = self.server.input.seat.keyboard_state.focused_surface;
     if (focused) |surface| {
         if (self.focusedInput(surface)) |input| {

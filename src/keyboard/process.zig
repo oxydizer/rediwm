@@ -9,6 +9,7 @@ const gpa = @import("../main.zig").gpa;
 const log = std.log.scoped(.keyboard);
 const keybinds = @import("config").keybinds;
 const Keyboard = @import("../Keyboard.zig");
+const shell_text_input = @import("../input/shell_text_input.zig");
 const ShellTarget = Keyboard.ShellTarget;
 
 pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state: wl.Keyboard.KeyState) void {
@@ -532,6 +533,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
             }
             break;
         }
+        if (state == .pressed and shell_text_input.offer(keyboard, .{ .start_menu = menu }, time_msec, event_keycode)) return;
         const repeats = state == .pressed and keyboard.shellKeyRepeats(event_keycode, .{ .start_menu = menu });
         // Keys the search box doesn't understand (e.g. compositor
         // keybinds like screenshot) fall through to normal dispatch

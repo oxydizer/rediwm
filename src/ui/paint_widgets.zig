@@ -126,9 +126,46 @@ pub fn paintCheckbox(widget: *const Widget, data: CheckboxData, renderer: *Rende
     }, data.label, .{ .icon = data.icon, .checked = data.checked, .disabled = data.disabled, .focused = ui_input.isFocused(widget) });
 }
 
-pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Renderer) void {
+/// `data` as shown while an input method composes: its text in the value, at
+/// the caret. Returns the composed range, null when there is none.
+fn composed(data: *TextInputData, preedit: *const ui_input.Preedit, buffer: []u8) ?TextInputData.Range {
+    const text = preedit.text();
+    const len = data.value.len + text.len;
+    if (text.len == 0 or len > buffer.len) return null;
+    const at = @min(data.cursor_pos, data.value.len);
+    @memcpy(buffer[0..at], data.value[0..at]);
+    @memcpy(buffer[at..][0..text.len], text);
+    @memcpy(buffer[at + text.len .. len], data.value[at..]);
+    data.value = buffer[0..len];
+    data.cursor_pos = at + preedit.cursor;
+    data.selection_anchor = null;
+    return .{ .start = at, .end = at + text.len };
+}
+
+test "a composition is drawn at the caret and leaves the value alone" {
+    var value = "ab".*;
+    const Ignore = struct {
+        fn changed(_: ?*anyopaque, _: usize, _: []const u8) void {}
+    };
+    const field: TextInputData = .{ .placeholder = "", .value = &value, .cursor_pos = 1, .on_change = &Ignore.changed };
+    var shown = field;
+    var preedit: ui_input.Preedit = .{};
+    var buffer: [16]u8 = undefined;
+    try std.testing.expect(composed(&shown, &preedit, &buffer) == null);
+    _ = preedit.set("漢字", 3);
+    const range = composed(&shown, &preedit, &buffer).?;
+    try std.testing.expectEqualStrings("a漢字b", shown.value);
+    try std.testing.expectEqualStrings("漢字", shown.value[range.start..range.end]);
+    try std.testing.expectEqual(@as(usize, 4), shown.cursor_pos);
+    try std.testing.expectEqualStrings("ab", field.value);
+}
+
+pub fn paintTextInput(widget: *const Widget, field: TextInputData, renderer: *Renderer) void {
     const palette = renderer.palette orelse theme.global;
     const focused = ui_input.isFocused(widget);
+    var data = field;
+    var composed_buffer: [4096]u8 = undefined;
+    const composition = if (focused) composed(&data, &ui_input.activeDispatcher().preedit, &composed_buffer) else null;
     const frame = field_widget.paintFrame(renderer, .{
         .x = widget.computed_x,
         .y = widget.computed_y,
@@ -244,6 +281,17 @@ pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Ren
             .style = .{ .content = shown, .font_size = font_size, .color = selected_color },
         });
     }
+
+    if (composition) |range| {
+        const start = text_mod.measureWidthF(data.value[0..range.start], .manrope, font_size, scale) catch 0;
+        const end = text_mod.measureWidthF(data.value[0..range.end], .manrope, font_size, scale) catch 0;
+        const prev = renderer.clip;
+        renderer.clip = field_clip;
+        renderer.fillRect(inner_x + start - scroll_x, ink_y + ink_h - 1, end - start, 1, .{ .color = palette.accent });
+        renderer.clip = prev;
+    }
+
+    caret.place = .{ .x = inner_x + caret_pen - scroll_x, .y = ink_y, .h = ink_h };
 
     // Record what pointer hit testing will need: it has no palette and no
     // renderer, so this is the only place the two can agree on where the text
