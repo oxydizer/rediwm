@@ -110,12 +110,15 @@ and the caller must reopen before any retry.
    separate PAM opt-in with failure-safe login, multiple sessions, autologin,
    and password changes before installing any hook. Treat the Flatpak Secret
    portal as a distinct compatibility gate; do not grant blanket bus access.
-5. **One Settings entry.** Put **App Secrets** in **Control Center → Keys &
-   Certificates**, beside the SSH tools. Keep the setting separate from status:
-   **Enable RediWM Secret Service** defaults to On, while status distinguishes
-   another provider, checking/unavailable, disabled, not set up, locked, and
-   unlocked. Do not show a writable toggle before it has a working service
-   controller. Use read-only queries directed to the bus daemon to discover
+5. **One Settings switch.** Put **Enable RediWM Secret Service** in
+   **Control Center → Services** (default On), independent of systemd.
+   Persist it under `[services]` in config.toml through the configuration
+   worker. In **Keys & Certificates → App Secrets**, show provider status
+   independently, and link to Services when startup is disabled. During
+   development the switch only saves a startup preference; label it as such
+   until a qualified daemon controller exists. It does not start or stop
+   anything, including external providers. Status will distinguish another
+   provider, checking/unavailable, not set up, locked, and unlocked. Use read-only queries directed to the bus daemon to discover
    providers without activating them. Opening this page does not open a
    Secret Service session or inspect any item. Setup and unlock launch a
    dedicated unprivileged prompt rather than placing a passphrase input in
