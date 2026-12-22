@@ -194,3 +194,71 @@ test "encoded private session negotiation checks owner and retires on lock" {
     var ids: [@import("session_registry.zig").max_sessions]u64 = undefined;
     try std.testing.expectEqual(@as(usize, 0), state.sessions.activeIds(&ids).len);
 }
+
+test "encrypted read replies are bound to the session owner and never contain plaintext" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "vault", .fromMode(0o700));
+    const dir = try tmp.dir.openDir(io, "vault", .{ .follow_symlinks = false });
+    defer dir.close(io);
+    var state = try TestState.init(dir, io, a);
+    defer state.deinit();
+    try state.initialize(sample_password);
+    const item = try state.store.create(.{
+        .label = "Synthetic read",
+        .content_type = "application/octet-stream",
+        .value = "synthetic\x00\xffbinary reply",
+        .attributes = &.{},
+    });
+    try std.testing.expectEqual(@as(u64, 1), item);
+    const key: [16]u8 = @splat(0x33);
+    const session_id = try state.sessions.insert(":1.25", &key);
+    try std.testing.expectEqual(@as(u64, 1), session_id);
+    var input: test_wire.Writer = .{ .allocator = a };
+    defer input.deinit();
+    var output: test_wire.Writer = .{ .allocator = a };
+    defer output.deinit();
+    const array = try input.beginArray(4);
+    try input.objectPath(item_prefix ++ "1");
+    try input.objectPath(item_prefix ++ "99"); // Missing items yield no map entry.
+    try input.endArray(array);
+    try input.objectPath(model.session_prefix ++ "1");
+    try std.testing.expectError(error.NoSession, callFrom(&state, ":1.26", service_path, service_interface, "GetSecrets", "aoo", &input, &output));
+    try std.testing.expectEqual(@as(usize, 0), output.bytes.items.len);
+    try std.testing.expectEqualStrings("a{o(oayays)}", try call(&state, service_path, service_interface, "GetSecrets", "aoo", &input, &output));
+    var reply: test_wire.Reader = .{ .bytes = output.bytes.items };
+    var map = try reply.array(8);
+    try map.alignTo(8);
+    try std.testing.expectEqualStrings(item_prefix ++ "1", try map.objectPath());
+    try map.alignTo(8);
+    try std.testing.expectEqualStrings(model.session_prefix ++ "1", try map.objectPath());
+    var iv = try map.array(1);
+    const iv_bytes = try iv.take(iv.bytes.len - iv.offset);
+    try iv.done();
+    var ciphertext = try map.array(1);
+    const encrypted = try ciphertext.take(ciphertext.bytes.len - ciphertext.offset);
+    try ciphertext.done();
+    try std.testing.expectEqualStrings("application/octet-stream", try map.string());
+    try map.done();
+    try reply.done();
+    var plaintext = try @import("session_cipher.zig").decrypt(&key, iv_bytes, encrypted);
+    defer plaintext.deinit();
+    try std.testing.expectEqualSlices(u8, "synthetic\x00\xffbinary reply", plaintext.value());
+    try std.testing.expect(std.mem.indexOf(u8, output.bytes.items, plaintext.value()) == null);
+
+    var duplicate: test_wire.Writer = .{ .allocator = a };
+    defer duplicate.deinit();
+    const duplicates = try duplicate.beginArray(4);
+    try duplicate.objectPath(item_prefix ++ "1");
+    try duplicate.objectPath(item_prefix ++ "1");
+    try duplicate.endArray(duplicates);
+    try duplicate.objectPath(model.session_prefix ++ "1");
+    output.bytes.clearRetainingCapacity();
+    try std.testing.expectError(error.InvalidArguments, call(&state, service_path, service_interface, "GetSecrets", "aoo", &duplicate, &output));
+    try std.testing.expectEqual(@as(usize, 0), output.bytes.items.len);
+    state.lock();
+    try std.testing.expectError(error.NoSession, call(&state, service_path, service_interface, "GetSecrets", "aoo", &input, &output));
+    try std.testing.expectEqual(@as(usize, 0), output.bytes.items.len);
+}
