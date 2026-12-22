@@ -302,6 +302,34 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     dbus_step.dependOn(&run_dbus_tests.step);
     dbus_step.dependOn(&dbus_integration.step);
 
+    const secret_service_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/secret_service_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    const run_secret_service_tests = b.addRunArtifact(secret_service_tests);
+    test_step.dependOn(&run_secret_service_tests.step);
+    b.step("test-secret-service", "Test Secret Service fixture state and wire behavior").dependOn(&run_secret_service_tests.step);
+    const secret_service_fixture = b.addExecutable(.{
+        .name = "rediwm-secret-service-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_service_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    secret_service_fixture.root_module.addImport("platform", ctx.platform_mod);
+    secret_service_fixture.root_module.addImport("dbus", dbus_mod);
+    secret_service_fixture.root_module.addImport("wayland", wayland);
+    secret_service_fixture.root_module.linkSystemLibrary("wayland-server", .{});
+    const run_secret_service_bus = b.addSystemCommand(&.{"python3"});
+    run_secret_service_bus.addFileArg(b.path("tests/secret_service.py"));
+    run_secret_service_bus.addArtifactArg(secret_service_fixture);
+    b.step("test-secret-service-bus", "Run the noninstalled Secret Service fixture on a private bus").dependOn(&run_secret_service_bus.step);
+
     const notify_fixture = b.addExecutable(.{
         .name = "notification-client-test",
         .root_module = b.createModule(.{
