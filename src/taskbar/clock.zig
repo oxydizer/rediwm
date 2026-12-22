@@ -7,6 +7,7 @@ const gpa = @import("../main.zig").gpa;
 const text = @import("ui").text;
 const ui_theme = @import("ui").theme;
 const clock_layout = @import("clock_layout.zig");
+const clock_item: usize = @intFromEnum(@import("config").taskbar_items.Item.clock);
 const stats = @import("../ipc/stats.zig");
 const nowMs = Taskbar.nowMs;
 const log = std.log.scoped(.taskbar);
@@ -54,10 +55,13 @@ pub fn refreshClockSettings(bar: *Taskbar) void {
 /// `reset_width` forgets the widest the column has been (a new format, day
 /// line or locale may fit a narrower one).
 pub fn refreshClock(bar: *Taskbar, reset_width: bool) void {
-    const previous_width = bar.clockColumnWidth();
+    // The measured cache can already reflect the new regional setting.
+    // Compare with the width actually assigned to the horizontal clock,
+    // not a measurement taken after the config was replaced.
+    const previous_width = if (bar.position.vertical()) bar.clockColumnWidth() else bar.item_layout.widths[clock_item];
     if (reset_width) bar.clock_width.valid = false;
     const changed = bar.updateClockStrings();
-    const width_changed = previous_width != bar.clockColumnWidth();
+    const width_changed = bar.itemShown(.clock) and previous_width != bar.clockColumnWidth();
     // Settings can change placement without changing the clock strings.
     if (!changed and !width_changed and !reset_width) return;
     bar.clock_dirty = true;

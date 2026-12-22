@@ -329,9 +329,12 @@ def run(scale, gold=False, top=False, popup_only=False):
                     ui.wait_settled("control_center")
                     assert tomllib.loads(cfg_path.read_text())["region"][name] == ""
 
+                def current_clock_box():
+                    return next(i["box"] for i in ipc.get_shell_state()["taskbars"][0]["right_items"]
+                                if i["name"] == "clock")
+
                 def clock_image():
-                    box = next(i["box"] for i in ipc.get_shell_state()["taskbars"][0]["right_items"]
-                               if i["name"] == "clock")
+                    box = current_clock_box()
                     return capture().crop(tuple(round(v * float(scale)) for v in
                                                 (box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"])))
 
@@ -353,9 +356,14 @@ def run(scale, gold=False, top=False, popup_only=False):
                     assert tomllib.loads(cfg_path.read_text())["region"]["clock_date_position"] == expected
 
                 assert ui.find("clock_date_position")["selected_index"] == 0
+                stacked_width = current_clock_box()["width"]
                 set_date_position("End", "beside")
+                wait(lambda: current_clock_box()["width"] > stacked_width + 8,
+                     f"live clock width grew after Beside (stacked width: {stacked_width})")
+                ipc.wait_for_frame()
+                beside_width = current_clock_box()["width"]
                 beside = clock_image()
-                assert beside.width > shown.width + 8 * float(scale)
+                assert beside.width > shown.width + 8 * float(scale), (beside.size, shown.size)
                 bounds = ink(beside)
                 assert bounds and bounds[3] - bounds[1] < 22 * float(scale), "date still draws below the time"
                 for half in (beside.crop((0, 0, beside.width // 2, beside.height)),
@@ -402,8 +410,11 @@ def run(scale, gold=False, top=False, popup_only=False):
                 ui.wait_settled("control_center")
 
                 set_date_position("Home", "below")
+                wait(lambda: current_clock_box()["width"] < beside_width,
+                     f"live clock width shrank after Below (beside width: {beside_width})")
+                ipc.wait_for_frame()
                 below = clock_image()
-                assert below.width < beside.width
+                assert below.width < beside.width, (below.size, beside.size)
                 assert ink(below.crop((0, 0, below.width, below.height // 2)))
                 assert ink(below.crop((0, below.height // 2, below.width, below.height)))
 
