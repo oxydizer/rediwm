@@ -111,6 +111,7 @@ pub const region_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(RegionConfi
     .clock_24h = .boolean,
     .clock_show_seconds = .boolean,
     .clock_show_day = .boolean,
+    .clock_date_position = .enumeration,
     .first_day_of_week = .enumeration,
 };
 

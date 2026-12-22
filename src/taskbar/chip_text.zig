@@ -9,6 +9,8 @@ const battery_badge = @import("ui").widgets.battery;
 const start_button = @import("../taskbar/start_button.zig");
 const text = @import("ui").text;
 const ui_theme = @import("ui").theme;
+const clock = @import("clock.zig");
+const clock_layout = @import("clock_layout.zig");
 const stats = @import("../ipc/stats.zig");
 const icon_scale = Taskbar.icon_scale;
 const icon_text_gap = Taskbar.icon_text_gap;
@@ -195,26 +197,25 @@ fn drawPartTextImpl(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
             const date_width = text.measureWidth(date, clockFont(), clock_date_size, scale) catch 0;
             const left: i32 = @intFromFloat(@round(bar.clockX()));
             const width: i32 = if (bar.position.vertical()) bar.box.width else @intFromFloat(bar.clockColumnWidth());
-            const clock_h: i32 = if (date.len == 0) 20 else 37;
-            const time_y = @divTrunc(band_h - clock_h, 2);
-            const date_y = time_y + 21;
-            if (bar.clockLine(time)) |line| {
+            const line = bar.clockLine(time) catch Taskbar.ClockLine{};
+            const layout = clock_layout.place(width, band_h, line.width, date_width, clock.dateBeside(bar));
+            if (line.count > 0) {
                 // Every piece shares the baseline the digits would center on.
-                const row = text.inkBaseline("0123456789", clockFont(), clock_time_size, scale, local(0, time_y, 1, 20, ox, oy)) catch null;
-                const start = left + @divTrunc(width - line.width - 1, 2);
+                const row = text.inkBaseline("0123456789", clockFont(), clock_time_size, scale, local(0, layout.time.y, 1, layout.time.h, ox, oy)) catch null;
+                const start = left + layout.time.x;
                 for (line.pieces[0..line.count]) |piece| {
                     text.drawOpts(buf.pixels, buf.width, buf.height, piece.text, Color.clock_time(), scale, clockFont(), clock_time_size, .{
-                        .rect = local(start + piece.x, time_y, piece.w + 1, 20, ox, oy),
-                        .clip = local(left, time_y, width, 20, ox, oy),
+                        .rect = local(start + piece.x, layout.time.y, piece.w + 1, layout.time.h, ox, oy),
+                        .clip = local(left, layout.time.y, width, layout.time.h, ox, oy),
                         .italic = ui_theme.taskbar(.clock_italic),
                         .center_ink = row == null,
                         .baseline = row,
                     }) catch {};
                 }
-            } else |_| {}
+            }
             if (date.len != 0) text.drawOpts(buf.pixels, buf.width, buf.height, date, Color.clock_date(), scale, clockFont(), clock_date_size, .{
-                .rect = local(left + @divTrunc(width - date_width - 1, 2), date_y, date_width + 1, 16, ox, oy),
-                .clip = local(left, date_y, width, 16, ox, oy),
+                .rect = local(left + layout.date.x, layout.date.y, date_width + 1, layout.date.h, ox, oy),
+                .clip = local(left, layout.date.y, width, layout.date.h, ox, oy),
                 .italic = ui_theme.taskbar(.clock_italic),
                 .center_ink = true,
             }) catch {};

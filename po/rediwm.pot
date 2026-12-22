@@ -1120,6 +1120,14 @@ msgstr ""
 msgid "Beam intensity"
 msgstr ""
 
+#: src/control_center/sections/region.zig
+msgid "Below time"
+msgstr ""
+
+#: src/control_center/sections/region.zig
+msgid "Beside time"
+msgstr ""
+
 #: src/files/app_archive_create.zig
 msgid "Best"
 msgstr ""
@@ -3162,6 +3170,10 @@ msgstr ""
 
 #: src/control_center/sections/region.zig
 msgid "Date format for the taskbar; date, number and currency formats for new apps."
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Date position"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
@@ -11732,6 +11744,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "clock battery tray notifications capture"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "clock date layout"
 msgstr ""
 
 #: src/control_center/search_index.zig

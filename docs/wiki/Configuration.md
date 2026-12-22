@@ -48,14 +48,17 @@ Personal clock and calendar preferences apply immediately and are saved in
 clock_24h = false
 clock_show_seconds = false
 clock_show_day = true
+clock_date_position = "below"
 first_day_of_week = "sunday"
 ```
 
 `clock_24h` applies to the taskbar, calendar and built-in lock screen.
 `clock_show_seconds` adds seconds to the taskbar time. `clock_show_day` shows
-the date line beneath it, using the selected regional format (`formats`, or
-the inherited locale). Both lines are centered; hiding the date centers the
-time vertically. These two options apply only to the taskbar clock.
+the date using the selected regional format (`formats`, or the inherited
+locale). `clock_date_position` defaults to `"below"`; `"beside"` puts the date
+after the time on horizontal taskbars. Side taskbars keep the stacked layout
+where it fits. Hiding the date centers the time vertically. These three
+options apply only to the taskbar clock.
 `first_day_of_week` accepts any lowercase weekday name, and changes both the
 weekday headings and date positions in the taskbar calendar. Existing configs
 keep 12-hour time and Sunday first until changed.

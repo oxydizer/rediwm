@@ -127,6 +127,8 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
 
     const test_step = b.step("test", "Run the project unit tests");
     test_step.dependOn(&run_state_write_tests.step);
+    const clock_layout_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/taskbar/clock_layout.zig"), .target = target, .optimize = optimize }) });
+    test_step.dependOn(&b.addRunArtifact(clock_layout_tests).step);
     const hover_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/taskbar/preview_hover.zig"), .target = target, .optimize = optimize }) });
     const run_hover_tests = b.addRunArtifact(hover_tests);
     test_step.dependOn(&run_hover_tests.step);
