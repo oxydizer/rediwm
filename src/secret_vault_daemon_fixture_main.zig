@@ -195,8 +195,8 @@ const App = struct {
 
     fn notifyChange(conn: *C, event: model.Change) !void {
         if (event == .locked) {
-            try invalidate(conn, model.collection_path, model.collection_interface, &.{ "Locked", "Items" });
-            try invalidate(conn, model.default_path, model.collection_interface, &.{ "Locked", "Items" });
+            try invalidate(conn, model.collection_path, model.collection_interface, &.{ "Locked", "Items", "Created", "Modified" });
+            try invalidate(conn, model.default_path, model.collection_interface, &.{ "Locked", "Items", "Created", "Modified" });
             return;
         }
         const id = switch (event) {
@@ -216,13 +216,20 @@ const App = struct {
         try conn.signal(model.collection_path, model.collection_interface, member, "o", &body);
         switch (event) {
             .created, .deleted => {
-                try invalidate(conn, model.collection_path, model.collection_interface, &.{"Items"});
-                try invalidate(conn, model.default_path, model.collection_interface, &.{"Items"});
+                try invalidate(conn, model.collection_path, model.collection_interface, &.{ "Items", "Modified" });
+                try invalidate(conn, model.default_path, model.collection_interface, &.{ "Items", "Modified" });
             },
             .label => try invalidate(conn, path, model.item_interface, &.{ "Label", "Modified" }),
             .attributes => try invalidate(conn, path, model.item_interface, &.{ "Attributes", "Modified" }),
             .changed => try invalidate(conn, path, model.item_interface, &.{ "Label", "Attributes", "Modified" }),
             .locked => unreachable,
+        }
+        switch (event) {
+            .label, .attributes, .changed => {
+                try invalidate(conn, model.collection_path, model.collection_interface, &.{"Modified"});
+                try invalidate(conn, model.default_path, model.collection_interface, &.{"Modified"});
+            },
+            else => {},
         }
     }
 
