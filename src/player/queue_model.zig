@@ -91,6 +91,7 @@ pub const Queue = struct {
     next_id: TrackId = 1,
     listing_generation: u64 = 0,
     dirty: bool = false,
+    revision: u64 = 0,
 
     pub fn deinit(self: *Queue) void {
         freeEntries(self.allocator, &self.entries);
@@ -127,7 +128,7 @@ pub const Queue = struct {
             self.current = id;
             self.next_id = next;
             self.listing_generation +%= 1;
-            self.dirty = true;
+            self.markChanged();
             return id;
         }
         const id = if (pathIndex(self.entries.items, path)) |at| self.entries.items[at].id else blk: {
@@ -137,7 +138,7 @@ pub const Queue = struct {
             std.mem.sort(Entry, self.entries.items, {}, less);
             self.next_id = next;
             self.listing_generation +%= 1;
-            self.dirty = true;
+            self.markChanged();
             break :blk fresh;
         };
         _ = self.select(id);
@@ -155,7 +156,7 @@ pub const Queue = struct {
             if (entry.missing and entry.id != id) {
                 self.allocator.free(entry.path);
                 _ = self.entries.orderedRemove(i);
-                self.dirty = true;
+                self.markChanged();
             } else i += 1;
         }
         return true;
@@ -222,8 +223,13 @@ pub const Queue = struct {
         freeEntries(self.allocator, &self.entries);
         self.entries = replacement;
         self.next_id = next;
-        self.dirty = true;
+        self.markChanged();
         return true;
+    }
+
+    fn markChanged(self: *Queue) void {
+        self.revision +%= 1;
+        self.dirty = true;
     }
 
     pub fn takeChanged(self: *Queue) bool {
