@@ -14,6 +14,7 @@ pub const default_path = service_path ++ "/aliases/default";
 pub const session_prefix = service_path ++ "/session/";
 pub const session_interface = "org.freedesktop.Secret.Session";
 pub const service_interface = "org.freedesktop.Secret.Service";
+pub const item_interface = "org.freedesktop.Secret.Item";
 pub const collection_interface = "org.freedesktop.Secret.Collection";
 pub const properties_interface = "org.freedesktop.DBus.Properties";
 const item_prefix = collection_path ++ "/";
@@ -178,6 +179,15 @@ pub fn StateType(comptime wire: type) type {
 
         const max_items_per_reply = 32;
 
+        pub fn itemPath(buf: []u8, id: u64) ![]const u8 {
+            return std.fmt.bufPrint(buf, "{s}{d}", .{ item_prefix, id });
+        }
+
+        pub fn activeItems(self: *const State, ids: *[records.max_records]u64) ![]const u64 {
+            if (self.isLocked()) return ids[0..0];
+            return self.store.find(&.{}, ids);
+        }
+
         fn itemId(path: []const u8) !u64 {
             if (!std.mem.startsWith(u8, path, item_prefix)) return error.InvalidArguments;
             const suffix = path[item_prefix.len..];
@@ -190,6 +200,77 @@ pub fn StateType(comptime wire: type) type {
             const array = try out.beginArray(1);
             try out.raw(bytes);
             try out.endArray(array);
+        }
+
+        fn writeSecret(out: *wire.Writer, path: []const u8, key: *const [sessions.key_size]u8, record: records.RecordView) !void {
+            var encrypted = try cipher.encrypt(out.allocator, key, record.value);
+            defer encrypted.deinit();
+            try out.alignTo(8);
+            try out.objectPath(path);
+            try writeBytes(out, &encrypted.iv);
+            try writeBytes(out, encrypted.bytes);
+            try out.string(record.content_type);
+        }
+
+        fn itemProperty(self: *const State, id: u64, reader: *wire.Reader, out: *wire.Writer) !void {
+            if (!eq(try reader.string(), item_interface)) return error.UnknownProperty;
+            const name = try reader.string();
+            try reader.done();
+            const record = try self.store.get(id);
+            if (eq(name, "Label")) {
+                try out.variant("s");
+                try out.string(record.label);
+            } else if (eq(name, "Attributes")) {
+                try out.variant("a{ss}");
+                const arr = try out.beginArray(8);
+                for (record.attributes()) |attr| {
+                    try out.alignTo(8);
+                    try out.string(attr.name);
+                    try out.string(attr.value);
+                }
+                try out.endArray(arr);
+            } else if (eq(name, "Locked")) {
+                try out.variant("b");
+                try out.boolean(false);
+            } else return error.UnknownProperty;
+        }
+
+        fn getSecret(self: *State, owner: []const u8, id: u64, reader: *wire.Reader, out: *wire.Writer) !void {
+            const path = try reader.objectPath();
+            try reader.done();
+            const key = try self.sessions.lookup(owner, try sessionId(path));
+            const record = try self.store.get(id);
+            try writeSecret(out, path, key, record);
+        }
+
+        fn setSecret(self: *State, owner: []const u8, id: u64, reader: *wire.Reader) !void {
+            errdefer if (self.isLocked()) self.sessions.clear();
+            try reader.alignTo(8);
+            const session_path = try reader.objectPath();
+            const iv = try readBytes(reader);
+            const ciphertext = try readBytes(reader);
+            const content_type = try reader.string();
+            try reader.done();
+            const key = try self.sessions.lookup(owner, try sessionId(session_path));
+            const record = try self.store.get(id);
+            var plaintext = try cipher.decrypt(key, iv, ciphertext);
+            defer plaintext.deinit();
+            try self.store.replace(id, .{
+                .label = record.label,
+                .attributes = record.attributes(),
+                .content_type = content_type,
+                .value = plaintext.value(),
+            });
+        }
+
+        fn deleteItem(self: *State, id: u64, reader: *wire.Reader, out: *wire.Writer) !void {
+            errdefer if (self.isLocked()) self.sessions.clear();
+            try reader.done();
+            // The protocol has no session parameter for Delete; only this
+            // isolated synthetic fixture permits direct unlocked deletion.
+            _ = try self.store.get(id);
+            try out.objectPath("/");
+            try self.store.delete(id);
         }
 
         /// The standalone fixture stores only synthetic values. This path
@@ -218,16 +299,10 @@ pub fn StateType(comptime wire: type) type {
                     error.NoSuchItem => continue,
                     else => return err,
                 };
-                var encrypted = try cipher.encrypt(out.allocator, key, record.value);
-                defer encrypted.deinit();
                 var item_path: [128]u8 = undefined;
                 try out.alignTo(8);
-                try out.objectPath(try std.fmt.bufPrint(&item_path, "{s}{d}", .{ item_prefix, id }));
-                try out.alignTo(8);
-                try out.objectPath(path);
-                try writeBytes(out, &encrypted.iv);
-                try writeBytes(out, encrypted.bytes);
-                try out.string(record.content_type);
+                try out.objectPath(try itemPath(&item_path, id));
+                try writeSecret(out, path, key, record);
             }
             try out.endArray(map);
         }
@@ -366,6 +441,31 @@ pub fn StateType(comptime wire: type) type {
                     return "oo";
                 }
                 if (eq(member, "Delete")) return error.NotSupported;
+            }
+            if (std.mem.startsWith(u8, path, item_prefix)) {
+                const id = try itemId(path);
+                if (eq(iface, properties_interface) and eq(member, "Get")) {
+                    if (!eq(sig, "ss")) return error.InvalidArguments;
+                    try self.itemProperty(id, &reader, out);
+                    return "v";
+                }
+                if (eq(iface, item_interface)) {
+                    if (eq(member, "GetSecret")) {
+                        if (!eq(sig, "o")) return error.InvalidArguments;
+                        try self.getSecret(owner, id, &reader, out);
+                        return "(oayays)";
+                    }
+                    if (eq(member, "SetSecret")) {
+                        if (!eq(sig, "(oayays)")) return error.InvalidArguments;
+                        try self.setSecret(owner, id, &reader);
+                        return "";
+                    }
+                    if (eq(member, "Delete")) {
+                        if (sig.len != 0) return error.InvalidArguments;
+                        try self.deleteItem(id, &reader, out);
+                        return "o";
+                    }
+                }
             }
             if (std.mem.startsWith(u8, path, session_prefix) and eq(iface, session_interface) and eq(member, "Close")) {
                 if (sig.len != 0) return error.InvalidArguments;
