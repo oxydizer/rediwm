@@ -3,7 +3,8 @@
 const std = @import("std");
 const secure = @import("../network/secure_allocator.zig").allocator;
 const max_bytes = @import("vault_envelope.zig").max_payload_bytes;
-const magic = "RDIITEM\x01";
+const magic = "RDIITEM\x02";
+const legacy_magic = "RDIITEM\x01";
 pub const max_records = 1024;
 pub const max_attrs = 32;
 const max_string = 4096;
@@ -12,6 +13,8 @@ pub const max_value = 64 * 1024;
 pub const Attribute = struct { name: []const u8, value: []const u8 };
 pub const Record = struct {
     id: u64,
+    created: u64 = 0,
+    modified: u64 = 0,
     label: []const u8,
     content_type: []const u8,
     value: []const u8,
@@ -41,6 +44,8 @@ const Reader = struct {
 
 pub const RecordView = struct {
     id: u64,
+    created: u64 = 0,
+    modified: u64 = 0,
     label: []const u8,
     content_type: []const u8,
     value: []const u8,
@@ -76,6 +81,7 @@ pub const Iterator = struct {
     remaining: usize,
     last_id: u64 = 0,
     next_id: u64,
+    legacy: bool,
 
     /// Call only while the authenticated snapshot remains unlocked.
     pub fn next(self: *Iterator) !?RecordView {
@@ -86,6 +92,9 @@ pub const Iterator = struct {
 
         const id = try self.reader.int(u64);
         if (id <= self.last_id or id >= self.next_id) return error.InvalidSnapshot;
+        const created = if (self.legacy) 0 else try self.reader.int(u64);
+        const modified = if (self.legacy) 0 else try self.reader.int(u64);
+        if (modified < created) return error.InvalidSnapshot;
         const label = try self.reader.field(max_string);
         const content_type = try self.reader.field(max_string);
         const value = try self.reader.field(max_value);
@@ -93,7 +102,7 @@ pub const Iterator = struct {
         try checkText(content_type);
         const count = try self.reader.int(u16);
         if (count > max_attrs) return error.LimitExceeded;
-        var result: RecordView = .{ .id = id, .label = label, .content_type = content_type, .value = value, .count = count };
+        var result: RecordView = .{ .id = id, .created = created, .modified = modified, .label = label, .content_type = content_type, .value = value, .count = count };
         for (result.attrs[0..count], 0..) |*slot, i| {
             const attr: Attribute = .{ .name = try self.reader.field(max_string), .value = try self.reader.field(max_string) };
             try checkAttr(result.attrs[0..i], attr);
@@ -109,8 +118,9 @@ pub const Snapshot = struct {
     records: []const u8,
     count: usize,
     next_id: u64,
+    legacy: bool = false,
     pub fn iterator(self: Snapshot) Iterator {
-        return .{ .reader = .{ .left = self.records }, .remaining = self.count, .next_id = self.next_id };
+        return .{ .reader = .{ .left = self.records }, .remaining = self.count, .next_id = self.next_id, .legacy = self.legacy };
     }
 };
 
@@ -120,12 +130,14 @@ pub fn decode(bytes: []const u8) !Snapshot {
     if (bytes.len == 0) return .{ .records = bytes, .count = 0, .next_id = 1 };
     if (bytes.len > max_bytes) return error.LimitExceeded;
     var reader: Reader = .{ .left = bytes };
-    if (!std.mem.eql(u8, try reader.take(magic.len), magic)) return error.UnsupportedSnapshot;
+    const signature = try reader.take(magic.len);
+    const legacy = std.mem.eql(u8, signature, legacy_magic);
+    if (!legacy and !std.mem.eql(u8, signature, magic)) return error.UnsupportedSnapshot;
     const next_id = try reader.int(u64);
     if (next_id == 0) return error.InvalidSnapshot;
     const count = try reader.int(u16);
     if (count > max_records) return error.LimitExceeded;
-    const result: Snapshot = .{ .records = reader.left, .count = count, .next_id = next_id };
+    const result: Snapshot = .{ .records = reader.left, .count = count, .next_id = next_id, .legacy = legacy };
     var it = result.iterator();
     while (try it.next() != null) {}
     return result;
@@ -156,11 +168,12 @@ pub fn encode(next_id: u64, records: []const Record) ![]u8 {
     for (records) |r| {
         if (r.id <= last_id or r.id >= next_id) return error.InvalidSnapshot;
         last_id = r.id;
+        if (r.modified < r.created) return error.InvalidSnapshot;
         try checkText(r.label);
         try checkText(r.content_type);
         if (r.value.len > max_value) return error.LimitExceeded;
         try validateAttributes(r.attributes);
-        size += @sizeOf(u64) + 3 * @sizeOf(u32) + @sizeOf(u16) + r.label.len + r.content_type.len + r.value.len;
+        size += 3 * @sizeOf(u64) + 3 * @sizeOf(u32) + @sizeOf(u16) + r.label.len + r.content_type.len + r.value.len;
         for (r.attributes) |attr| {
             size += 2 * @sizeOf(u32) + attr.name.len + attr.value.len;
         }
@@ -174,6 +187,8 @@ pub fn encode(next_id: u64, records: []const Record) ![]u8 {
     w.int(u16, @intCast(records.len));
     for (records) |r| {
         w.int(u64, r.id);
+        w.int(u64, r.created);
+        w.int(u64, r.modified);
         w.field(r.label);
         w.field(r.content_type);
         w.field(r.value);
@@ -193,7 +208,7 @@ pub fn free(bytes: []u8) void {
 
 test "record round trip preserves stable IDs, attributes and binary secrets" {
     const input: []const Record = &.{
-        .{ .id = 2, .label = "Café", .content_type = "application/octet-stream", .value = "a\x00\xff", .attributes = &.{.{ .name = "application", .value = "fixture" }} },
+        .{ .id = 2, .created = 100, .modified = 110, .label = "Café", .content_type = "application/octet-stream", .value = "a\x00\xff", .attributes = &.{.{ .name = "application", .value = "fixture" }} },
         .{ .id = 4, .label = "", .content_type = "text/plain", .value = "", .attributes = &.{} },
     };
     const bytes = try encode(6, input);
@@ -203,6 +218,8 @@ test "record round trip preserves stable IDs, attributes and binary secrets" {
     var it = decoded.iterator();
     const first = (try it.next()).?;
     try std.testing.expectEqual(@as(u64, 2), first.id);
+    try std.testing.expectEqual(@as(u64, 100), first.created);
+    try std.testing.expectEqual(@as(u64, 110), first.modified);
     try std.testing.expectEqualStrings(input[0].label, first.label);
     try std.testing.expectEqualStrings(input[0].content_type, first.content_type);
     try std.testing.expectEqualSlices(u8, input[0].value, first.value);
@@ -227,9 +244,9 @@ test "reject partial, invalid and over-limit records before exposing data" {
     @memcpy(trailing[0..valid.len], valid);
     trailing[valid.len] = 0;
     try std.testing.expectError(error.InvalidSnapshot, decode(trailing));
-    valid[magic.len - 1] = 2;
+    valid[magic.len - 1] = 3;
     try std.testing.expectError(error.UnsupportedSnapshot, decode(valid));
-    valid[magic.len - 1] = 1;
+    valid[magic.len - 1] = 2;
     std.mem.writeInt(u64, valid[magic.len..][0..8], 1, .little);
     try std.testing.expectError(error.InvalidSnapshot, decode(valid));
     try std.testing.expectError(error.InvalidSnapshot, encode(2, &.{ r, r }));
@@ -244,4 +261,44 @@ test "reject partial, invalid and over-limit records before exposing data" {
     bad = r;
     bad.value = &big;
     try std.testing.expectError(error.LimitExceeded, encode(2, &.{bad}));
+}
+
+test "legacy record payload has unknown dates and upgrades without fabricating them" {
+    // Exact v1 bytes: next ID 2, one record with ID 1, label L, type T,
+    // value V, no attributes. The authenticated envelope is unchanged.
+    const old = legacy_magic ++ "\x02\x00\x00\x00\x00\x00\x00\x00\x01\x00" ++
+        "\x01\x00\x00\x00\x00\x00\x00\x00" ++
+        "\x01\x00\x00\x00L\x01\x00\x00\x00T\x01\x00\x00\x00V\x00\x00";
+    const snapshot = try decode(old);
+    try std.testing.expect(snapshot.legacy);
+    var iterator = snapshot.iterator();
+    const record = (try iterator.next()).?;
+    try std.testing.expectEqual(@as(u64, 0), record.created);
+    try std.testing.expectEqual(@as(u64, 0), record.modified);
+    try std.testing.expectEqualStrings("V", record.value);
+    const upgraded = try encode(snapshot.next_id, &.{.{
+        .id = record.id,
+        .created = record.created,
+        .modified = record.modified,
+        .label = record.label,
+        .content_type = record.content_type,
+        .value = record.value,
+        .attributes = record.attributes(),
+    }});
+    defer free(upgraded);
+    const modern = try decode(upgraded);
+    try std.testing.expect(!modern.legacy);
+    var iter = modern.iterator();
+    const result = (try iter.next()).?;
+    try std.testing.expectEqual(@as(u64, 0), result.created);
+    try std.testing.expectEqual(@as(u64, 0), result.modified);
+    try std.testing.expectError(error.InvalidSnapshot, encode(2, &.{.{
+        .id = 1,
+        .created = 2,
+        .modified = 1,
+        .label = "L",
+        .content_type = "T",
+        .value = "V",
+        .attributes = &.{},
+    }}));
 }
