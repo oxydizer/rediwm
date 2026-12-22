@@ -5,8 +5,8 @@ Drafted 2026-12-22 for the `feat/shell-ime-cjk-wrapping` branch, on v0.4.2
 serve yet. No translation is part of this work: both fixes matter to people
 who run the English interface and write in Chinese, Japanese or Korean.
 
-Status: all stages built and the input method suites pass; waiting for the
-rest of two suites that fail early on master too, and for real Fcitx5. See "As built" at the end.
+Status: all stages built and the input method suites pass; the last
+checks with real Fcitx5 are open. See "As built" at the end.
 
 ## The two problems
 
@@ -190,6 +190,16 @@ expires a toast.
   returns at its first check.
 * `notifications.py`: step 12b, a toast shown over a fullscreen window. The
   branch changes how a toast's body wraps, not when toasts are held.
+
+Every later part of `start_menu.py` passes on both checkouts when run on its
+own. `notifications.py` step 13 fails on both at its fixed-position click on
+the toast's close button.
+
+Real Fcitx5 with Pinyin, in a nested session, 2026-12-22: typing `weixin` in
+Start search shows the composition underlined at the caret with the candidate
+window beside it, and leaves the results alone until something is committed.
+Still to check by hand: committing, holding Backspace, Settings, rename, notes
+and a Chinese notification.
 
 Differences from the design:
 
