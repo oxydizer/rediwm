@@ -311,6 +311,8 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     }) });
     secret_vault_tests.root_module.addImport("platform", ctx.platform_mod);
     secret_vault_tests.root_module.linkSystemLibrary("sodium", .{});
+    secret_vault_tests.root_module.linkSystemLibrary("crypto", .{});
+    secret_vault_tests.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const secret_vault_step = b.step("test-secret-vault", "Test encrypted vault snapshots and atomic storage");
     secret_vault_step.dependOn(&b.addRunArtifact(secret_vault_tests).step);
     // Keep the original filesystem helper tests when the vault imports the
