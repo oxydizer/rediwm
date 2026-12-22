@@ -589,6 +589,15 @@ test "item property updates are durable and publish metadata-free change descrip
     try std.testing.expectEqualStrings("Locked", try props.string());
     try std.testing.expectEqualStrings("b", try props.variant());
     try std.testing.expect(!try props.boolean());
+    try props.alignTo(8);
+    try std.testing.expectEqualStrings("Created", try props.string());
+    try std.testing.expectEqualStrings("t", try props.variant());
+    const created = try props.uint64();
+    try std.testing.expect(created > 0);
+    try props.alignTo(8);
+    try std.testing.expectEqualStrings("Modified", try props.string());
+    try std.testing.expectEqualStrings("t", try props.variant());
+    try std.testing.expect(try props.uint64() >= created);
     try props.done();
     try reply.done();
 
@@ -604,4 +613,50 @@ test "item property updates are durable and publish metadata-free change descrip
     input.bytes.clearRetainingCapacity();
     try input.string(model.item_interface);
     try std.testing.expectError(error.VaultLocked, call(&state, path, properties_interface, "GetAll", "s", &input, &output));
+}
+
+test "introspection describes supported routes without enumerating items while locked" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "vault", .fromMode(0o700));
+    const dir = try tmp.dir.openDir(io, "vault", .{ .follow_symlinks = false });
+    defer dir.close(io);
+    var state = try TestState.init(dir, io, a);
+    defer state.deinit();
+    try state.initialize(sample_password);
+    _ = try state.store.create(.{ .label = "Synthetic", .content_type = "text/plain", .value = "synthetic", .attributes = &.{} });
+    var input: test_wire.Writer = .{ .allocator = a };
+    defer input.deinit();
+    var output: test_wire.Writer = .{ .allocator = a };
+    defer output.deinit();
+    try std.testing.expectEqualStrings("s", try call(&state, item_prefix ++ "1", model.introspect_interface, "Introspect", "", &input, &output));
+    var reader: test_wire.Reader = .{ .bytes = output.bytes.items };
+    const xml = try reader.string();
+    try reader.done();
+    try std.testing.expect(std.mem.indexOf(u8, xml, "name=\"Modified\" type=\"t\" access=\"read\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, xml, "Synthetic") == null);
+    output.bytes.clearRetainingCapacity();
+    const key: [16]u8 = @splat(1);
+    _ = try state.sessions.insert(":1.25", &key);
+    try std.testing.expectError(error.NoSession, callFrom(&state, ":1.26", model.session_prefix ++ "1", model.introspect_interface, "Introspect", "", &input, &output));
+    try std.testing.expectEqualStrings("s", try call(&state, model.session_prefix ++ "1", model.introspect_interface, "Introspect", "", &input, &output));
+    state.lock();
+    output.bytes.clearRetainingCapacity();
+    try std.testing.expectError(error.VaultLocked, call(&state, item_prefix ++ "1", model.introspect_interface, "Introspect", "", &input, &output));
+    try input.string(collection_interface);
+    try std.testing.expectEqualStrings("a{sv}", try call(&state, default_path, properties_interface, "GetAll", "s", &input, &output));
+    reader = .{ .bytes = output.bytes.items };
+    var props = try reader.array(8);
+    try props.alignTo(8);
+    try std.testing.expectEqualStrings("Label", try props.string());
+    try std.testing.expectEqualStrings("s", try props.variant());
+    try std.testing.expectEqualStrings("RediWM", try props.string());
+    try props.alignTo(8);
+    try std.testing.expectEqualStrings("Locked", try props.string());
+    try std.testing.expectEqualStrings("b", try props.variant());
+    try std.testing.expect(try props.boolean());
+    try props.done();
+    try reader.done();
 }
