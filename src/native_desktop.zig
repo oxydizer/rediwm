@@ -206,6 +206,7 @@ const Host = struct {
     readiness: session_activation.Readiness = .{},
     file_paste_pending: bool = false,
     text_paste: @import("clipboard_pipe.zig").Reader = .{},
+    clipboard_writers: @import("clipboard_pipe.zig").WriterSet = .{},
     text_paste_note: u64 = 0,
     text_paste_target: enum { note, start } = .note,
     icon_arena: std.heap.ArenaAllocator = .init(a),
@@ -351,9 +352,8 @@ const Host = struct {
 
     fn clipboardSend(context: ?*anyopaque, bytes: [*c]const u8, len: usize, fd: c_int) callconv(.c) void {
         const self = from(context);
-        if (self.app) |*app| {
-            // enqueue owns the FD even on allocation failure and copies payload.
-            app.worker.enqueue(.{ .kind = .send, .path = "", .value = bytes[0..len], .fd = fd });
+        if (self.app != null) {
+            _ = self.clipboard_writers.start(self.loop, a, fd, bytes[0..len], 10_000);
         } else _ = std.c.close(fd);
     }
 
@@ -411,6 +411,7 @@ const Host = struct {
         const self = from(context);
         if (locked) {
             self.text_paste.cancel();
+            self.clipboard_writers.cancel();
             self.bar.dismiss();
             self.osd.cancel();
             self.notifications.setPresentation(true, false, false);
@@ -1179,6 +1180,7 @@ const Host = struct {
         const self = from(context);
         const app = &self.app.?;
         self.text_paste.cancel();
+        self.clipboard_writers.cancel();
         self.readiness.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
@@ -1213,7 +1215,8 @@ const Host = struct {
 
 pub fn main(init: std.process.Init) u8 {
     session_activation.setSessionFdInheritance(init.minimal.environ, false);
-    if (@import("native_options").xwayland) @import("platform").process.ignoreBrokenPipes();
+    // Clipboard writes may race a receiver closing its descriptor.
+    @import("platform").process.ignoreBrokenPipes();
     var args = init.minimal.args.vector;
     const X11 = @import("session/native_x11.zig").Mode;
     var x11: X11 = if (@import("native_options").xwayland and args.len >= 4) X11.fromFlag(std.mem.span(args[1])) else .off;
@@ -1343,6 +1346,7 @@ test {
     _ = @import("taskbar/native_volume.zig");
     _ = @import("taskbar/native.zig");
     _ = @import("taskbar/native_settings.zig");
+    _ = @import("capture/clipboard_grant.zig");
     _ = @import("brightness.zig");
     _ = @import("taskbar/native_osd.zig");
     _ = @import("media/native_service.zig");

@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 #include <wayland-server-core.h>
 
 struct seat;
@@ -10,6 +11,7 @@ struct clipboard {
   struct wl_list devices, offers;
   bool primary;
   uint32_t owner_serial;
+  uint64_t revision;
   struct xselection *bridge;
   void (*changed)(struct clipboard *);
   void (*focus_changed)(struct clipboard *);

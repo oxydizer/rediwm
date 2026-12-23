@@ -39,7 +39,7 @@ struct server {
   struct wl_list contexts, subscriptions, handles;
   uint64_t generation, description_id;
   struct wl_list captures;
-  uint64_t capture_epoch, capture_ticket;
+  uint64_t capture_epoch, capture_ticket, capture_clipboard_sequence;
   bool capture_suspended;
   pixman_image_t *output;
   const char *socket;

@@ -245,9 +245,10 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     }) });
     clipboard_pipe_tests.root_module.addImport("wayland", wayland);
+    clipboard_pipe_tests.root_module.addImport("platform", platform_mod);
     clipboard_pipe_tests.root_module.linkSystemLibrary("wayland-server", .{});
     const run_clipboard_pipe_tests = b.addRunArtifact(clipboard_pipe_tests);
-    b.step("test-clipboard-pipe", "Test bounded clipboard receive and cancellation").dependOn(&run_clipboard_pipe_tests.step);
+    b.step("test-clipboard-pipe", "Test bounded clipboard receive, send and cancellation").dependOn(&run_clipboard_pipe_tests.step);
 
     if (native_renderer) |renderer| {
         const desktop_module = b.createModule(.{

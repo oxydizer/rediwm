@@ -107,6 +107,7 @@ export fn clipboard_focus(seat: *c.struct_seat, client: Client) void {
     publish(&seat.primary);
 }
 fn changed(clip: *Clip) void {
+    clip.revision +%= 1;
     if (clip.changed) |notify| notify(clip);
     publish(clip);
 }
@@ -278,40 +279,47 @@ var text_mimes: [formats.text_mime_types.len][*:0]const u8 = blk: {
     break :blk names;
 };
 
-const TextSelection = struct {
-    source: Source,
-    bytes: []u8,
+fn ByteSelection(comptime mimes: anytype) type {
+    return struct {
+        const Selection = @This();
+        source: Source,
+        bytes: []u8,
 
-    fn from(source: [*c]Source) *TextSelection {
-        return @fieldParentPtr("source", @as(*Source, @ptrCast(source)));
-    }
+        fn from(source: [*c]Source) *Selection {
+            return @fieldParentPtr("source", @as(*Source, @ptrCast(source)));
+        }
 
-    fn send(source: [*c]Source, _: Mime, fd: c_int) callconv(.c) void {
-        deliverLocal(source, from(source).bytes, fd);
-    }
+        fn send(source: [*c]Source, _: Mime, fd: c_int) callconv(.c) void {
+            deliverLocal(source, from(source).bytes, fd);
+        }
 
-    fn retire(source: [*c]Source) callconv(.c) void {
-        const self = from(source);
-        alloc.free(self.bytes);
-        alloc.destroy(self);
-    }
+        fn retire(source: [*c]Source) callconv(.c) void {
+            const self = from(source);
+            alloc.free(self.bytes);
+            alloc.destroy(self);
+        }
 
-    fn create(clip: *Clip, bytes: []const u8) !*TextSelection {
-        const instance = try alloc.create(TextSelection);
-        errdefer alloc.destroy(instance);
-        instance.* = .{
-            .source = .{
-                .clipboard = clip,
-                .types = .{ .size = @sizeOf(@TypeOf(text_mimes)), .data = &text_mimes },
-                .send_local = TextSelection.send,
-                .retire_local = retire,
-                .used = true,
-            },
-            .bytes = try alloc.dupe(u8, bytes),
-        };
-        return instance;
-    }
-};
+        fn create(clip: *Clip, bytes: []const u8) !*Selection {
+            const instance = try alloc.create(Selection);
+            errdefer alloc.destroy(instance);
+            instance.* = .{
+                .source = .{
+                    .clipboard = clip,
+                    .types = .{ .size = @sizeOf(@TypeOf(mimes.*)), .data = mimes },
+                    .send_local = Selection.send,
+                    .retire_local = retire,
+                    .used = true,
+                },
+                .bytes = try alloc.dupe(u8, bytes),
+            };
+            return instance;
+        }
+    };
+}
+
+var png_mimes = [_][*:0]const u8{"image/png"};
+const TextSelection = ByteSelection(&text_mimes);
+const ImageSelection = ByteSelection(&png_mimes);
 
 fn ownFiles(source: *const Source) bool {
     return source.send_local == FileSelection.send;
@@ -362,6 +370,43 @@ export fn desktop_clipboard_text(server_ptr: ?*anyopaque, bytes: [*c]const u8, l
     if (!std.unicode.utf8ValidateSlice(bytes[0..len])) return false;
     const instance = TextSelection.create(&server.seat.*.clipboard, bytes[0..len]) catch return false;
     clipboard_replace(&server.seat.*.clipboard, &instance.source);
+    return true;
+}
+
+const grants = @import("capture/clipboard_grant.zig");
+
+fn captureClipboardActive(server: *Server) bool {
+    const seat = server.seat orelse return false;
+    const host = server.desktop_input orelse return false;
+    return seat.*.active and server.locker == null and !server.capture_suspended and server.publish != null and host.*.clipboard_send != null;
+}
+
+fn currentGrant(server: *Server) grants.Grant {
+    const seat = server.seat orelse unreachable;
+    return .{ .capture_epoch = server.capture_epoch, .selection_revision = seat.*.clipboard.revision, .sequence = server.capture_clipboard_sequence };
+}
+
+/// Only trusted native shell code can issue a capture grant. It is not a
+/// Wayland protocol request or a general clipboard write endpoint.
+export fn desktop_clipboard_capture_grant(server_ptr: ?*anyopaque, output: ?*c.struct_capture_clipboard_grant) bool {
+    const server: *Server = @ptrCast(@alignCast(server_ptr orelse return false));
+    const grant = output orelse return false;
+    if (!captureClipboardActive(server)) return false;
+    server.capture_clipboard_sequence = grants.nextSequence(server.capture_clipboard_sequence);
+    const current = currentGrant(server);
+    grant.* = .{ .capture_epoch = current.capture_epoch, .selection_revision = current.selection_revision, .sequence = current.sequence };
+    return true;
+}
+
+export fn desktop_clipboard_capture_png(server_ptr: ?*anyopaque, approved: ?*const c.struct_capture_clipboard_grant, bytes: [*c]const u8, len: usize) bool {
+    const server: *Server = @ptrCast(@alignCast(server_ptr orelse return false));
+    const grant = approved orelse return false;
+    if (bytes == null or len > grants.max_image_bytes or !captureClipboardActive(server)) return false;
+    const expected: grants.Grant = .{ .capture_epoch = grant.capture_epoch, .selection_revision = grant.selection_revision, .sequence = grant.sequence };
+    if (!expected.matches(currentGrant(server), true) or !grants.boundedPng(bytes[0..len])) return false;
+    const seat = server.seat orelse return false;
+    const instance = ImageSelection.create(&seat.*.clipboard, bytes[0..len]) catch return false;
+    clipboard_replace(&seat.*.clipboard, &instance.source);
     return true;
 }
 

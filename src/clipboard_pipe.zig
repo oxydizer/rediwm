@@ -210,3 +210,195 @@ test "replacement, owner cancellation, oversize and timeout cannot deliver stale
     try std.testing.expectEqual(@as(usize, 0), old.calls);
     try std.testing.expectEqual(@as(usize, 0), new.calls);
 }
+
+// Native clipboard sends must not occupy the filesystem worker or allow a
+// client that never reads its pipe to retain unbounded copies of large data.
+pub const WriterSet = struct {
+    pub const capacity = 4;
+    pub const max_payload = 64 * 1024 * 1024;
+    const max_total = 64 * 1024 * 1024;
+
+    slots: [capacity]?*Write = @splat(null),
+    retained: usize = 0,
+
+    const Write = struct {
+        owner: *WriterSet,
+        slot: usize,
+        allocator: std.mem.Allocator,
+        bytes: []u8,
+        fd: c_int,
+        offset: usize = 0,
+        source: ?*wl.EventSource = null,
+        timer: ?*wl.EventSource = null,
+
+        fn finish(self: *Write) void {
+            if (self.source) |source| source.remove();
+            if (self.timer) |timer| timer.remove();
+            _ = std.c.close(self.fd);
+            self.owner.slots[self.slot] = null;
+            self.owner.retained -= self.bytes.len;
+            self.allocator.free(self.bytes);
+            self.allocator.destroy(self);
+        }
+
+        fn timedOut(self: *Write) c_int {
+            self.finish();
+            return 0;
+        }
+
+        fn writable(fd: c_int, mask: wl.EventMask, self: *Write) c_int {
+            if (mask.hangup or mask.@"error") {
+                self.finish();
+                return 0;
+            }
+            const end = @min(self.bytes.len, self.offset + 64 * 1024);
+            while (self.offset < end) {
+                const written = std.c.write(fd, self.bytes.ptr + self.offset, end - self.offset);
+                if (written > 0) {
+                    self.offset += @intCast(written);
+                    continue;
+                }
+                if (written < 0) switch (std.posix.errno(written)) {
+                    .AGAIN => return 0,
+                    .INTR => continue,
+                    else => {},
+                };
+                self.finish();
+                return 0;
+            }
+            if (self.offset == self.bytes.len) self.finish();
+            return 0;
+        }
+    };
+
+    /// Takes the descriptor on every path. The copy survives selection
+    /// replacement, but cancel closes all transfers before lock or teardown.
+    /// The caller must keep this set at a fixed address until it is empty.
+    pub fn start(self: *WriterSet, loop: *wl.EventLoop, allocator: std.mem.Allocator, fd: c_int, bytes: []const u8, timeout_ms: i32) bool {
+        if (bytes.len == 0 or bytes.len > max_payload or bytes.len > max_total - self.retained) {
+            _ = std.c.close(fd);
+            return false;
+        }
+        const slot = for (self.slots, 0..) |entry, i| {
+            if (entry == null) break i;
+        } else {
+            _ = std.c.close(fd);
+            return false;
+        };
+        // A regular-file/device write can block even with O_NONBLOCK.
+        // Clipboard receivers use pipes; sockets also have nonblocking writes.
+        const info = @import("platform").fs.statFd(fd) orelse {
+            _ = std.c.close(fd);
+            return false;
+        };
+        if (info.mode & std.posix.S.IFMT != std.posix.S.IFIFO and info.mode & std.posix.S.IFMT != std.posix.S.IFSOCK) {
+            _ = std.c.close(fd);
+            return false;
+        }
+        const flags = std.c.fcntl(fd, std.c.F.GETFL, @as(c_int, 0));
+        const nonblock: c_int = @bitCast(std.posix.O{ .NONBLOCK = true });
+        if (flags < 0 or std.c.fcntl(fd, std.c.F.SETFL, flags | nonblock) < 0) {
+            _ = std.c.close(fd);
+            return false;
+        }
+        const transfer = allocator.create(Write) catch {
+            _ = std.c.close(fd);
+            return false;
+        };
+        const owned = allocator.dupe(u8, bytes) catch {
+            allocator.destroy(transfer);
+            _ = std.c.close(fd);
+            return false;
+        };
+        transfer.* = .{ .owner = self, .slot = slot, .allocator = allocator, .bytes = owned, .fd = fd };
+        self.slots[slot] = transfer;
+        self.retained += owned.len;
+        transfer.source = loop.addFd(*Write, fd, .{ .writable = true, .hangup = true }, Write.writable, transfer) catch {
+            transfer.finish();
+            return false;
+        };
+        transfer.timer = loop.addTimer(*Write, Write.timedOut, transfer) catch {
+            transfer.finish();
+            return false;
+        };
+        transfer.timer.?.timerUpdate(@max(1, timeout_ms)) catch {
+            transfer.finish();
+            return false;
+        };
+        return true;
+    }
+
+    pub fn cancel(self: *WriterSet) void {
+        for (&self.slots) |*entry| if (entry.*) |transfer| transfer.finish();
+    }
+};
+
+test "pipe writer owns bytes until transfer completes and closes the receiver" {
+    const loop = try wl.EventLoop.create();
+    defer loop.destroy();
+    var writers: WriterSet = .{};
+    defer writers.cancel();
+    const pipe = try makePipe();
+    defer _ = std.c.close(pipe[0]);
+    var input = [_]u8{ 'p', 'n', 'g' };
+    try std.testing.expect(writers.start(loop, std.testing.allocator, pipe[1], &input, 1000));
+    input[0] = 'x';
+    try loop.dispatch(100);
+    var got: [16]u8 = undefined;
+    try std.testing.expectEqual(@as(isize, 3), std.c.read(pipe[0], &got, got.len));
+    try std.testing.expectEqualStrings("png", got[0..3]);
+    try std.testing.expectEqual(@as(isize, 0), std.c.read(pipe[0], &got, got.len));
+    try std.testing.expectEqual(@as(usize, 0), writers.retained);
+}
+
+test "pipe writer bounds concurrent sends and cancels every owned descriptor" {
+    const loop = try wl.EventLoop.create();
+    defer loop.destroy();
+    var writers: WriterSet = .{};
+    defer writers.cancel();
+    var reads: [WriterSet.capacity + 1]c_int = undefined;
+    var count: usize = 0;
+    defer for (reads[0..count]) |fd| {
+        _ = std.c.close(fd);
+    };
+    for (&reads, 0..) |*read, i| {
+        const pipe = try makePipe();
+        read.* = pipe[0];
+        count += 1;
+        try std.testing.expect(writers.start(loop, std.testing.allocator, pipe[1], "payload", 1000) == (i < WriterSet.capacity));
+    }
+    try std.testing.expectEqual(@as(usize, WriterSet.capacity * "payload".len), writers.retained);
+    writers.cancel();
+    try std.testing.expectEqual(@as(usize, 0), writers.retained);
+    var byte: [1]u8 = undefined;
+    for (reads) |read| try std.testing.expectEqual(@as(isize, 0), std.c.read(read, &byte, 1));
+}
+
+test "pipe writer releases a blocked reader at its deadline" {
+    const loop = try wl.EventLoop.create();
+    defer loop.destroy();
+    var writers: WriterSet = .{};
+    defer writers.cancel();
+    const pipe = try makePipe();
+    defer _ = std.c.close(pipe[0]);
+    const content = try std.testing.allocator.alloc(u8, 1024 * 1024);
+    defer std.testing.allocator.free(content);
+    @memset(content, 42);
+    try std.testing.expect(writers.start(loop, std.testing.allocator, pipe[1], content, 1));
+    for (0..3) |_| {
+        if (writers.retained == 0) break;
+        try loop.dispatch(100);
+    }
+    try std.testing.expectEqual(@as(usize, 0), writers.retained);
+}
+
+test "pipe writer rejects a device descriptor rather than blocking the event loop" {
+    const loop = try wl.EventLoop.create();
+    defer loop.destroy();
+    var writers: WriterSet = .{};
+    defer writers.cancel();
+    const fd = std.c.open("/dev/null", .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, @as(std.c.mode_t, 0));
+    try std.testing.expect(fd >= 0);
+    try std.testing.expect(!writers.start(loop, std.testing.allocator, fd, "png", 1000));
+    try std.testing.expectEqual(@as(c_int, -1), std.c.fcntl(fd, std.c.F.GETFL, @as(c_int, 0)));
+}

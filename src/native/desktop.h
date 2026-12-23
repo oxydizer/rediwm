@@ -155,6 +155,12 @@ int desktop_clipboard_paste_files(void *server);
 void desktop_clipboard_clear_owned(void *server);
 bool desktop_clipboard_text_access(void *server);
 bool desktop_clipboard_text(void *server, const uint8_t *bytes, size_t length);
+// Internal capture host only. A delayed encoding result cannot replace a
+// newer user selection or survive a lock, pause, or newer capture request.
+struct capture_clipboard_grant { uint64_t capture_epoch, selection_revision, sequence; };
+bool desktop_clipboard_capture_grant(void *server, struct capture_clipboard_grant *grant);
+bool desktop_clipboard_capture_png(void *server, const struct capture_clipboard_grant *grant,
+                                   const uint8_t *bytes, size_t length);
 // Returns a close-on-exec read descriptor or -1; caller owns the descriptor.
 int desktop_clipboard_paste_text(void *server);
 bool desktop_capturing(void *server);
