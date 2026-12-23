@@ -1,0 +1,6 @@
+// The desktop and nested server share the headless protocols and a seat.
+comptime {
+    _ = @import("native_protocols.zig");
+    _ = @import("native_serial.zig");
+    _ = @import("native_activation.zig");
+}

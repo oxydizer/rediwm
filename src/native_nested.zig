@@ -1,7 +1,7 @@
 const std = @import("std");
 
 comptime {
-    _ = @import("native_serial.zig");
+    _ = @import("native_seat_protocols.zig");
     _ = @import("native_scroll.zig");
     _ = @import("native_headless.zig").frame_time_ms;
     _ = @import("native_headless.zig").frame_time_ns;

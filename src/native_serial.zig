@@ -1,6 +1,6 @@
 // Keyboard focus scopes the entire ring. A client can advertise both
 // selections in one dispatch, so they consume separate prefixes.
-const c = @import("native_seat");
+const c = @import("native_scene");
 const Seat = c.struct_seat;
 const capacity: c_uint = c.INPUT_HISTORY;
 

@@ -126,8 +126,9 @@ $(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-
 gles:
 	$(MAKE) renderer=gles all nested
 
-nested_sources := $(out)/nested.o $(out)/seat.o $(out)/idle.o $(out)/pointer.o $(out)/clipboard.o $(out)/drag.o $(out)/cursor.o $(out)/touch.o $(out)/activation.o $(out)/text_input.o
-$(out)/activation.o: $(out)/xdg-activation-server.h
+nested_sources := $(out)/nested.o $(out)/seat.o $(out)/idle.o $(out)/pointer.o $(out)/clipboard.o $(out)/drag.o $(out)/cursor.o $(out)/touch.o $(out)/text_input.o
+seat_protocols := xdg-activation
+seat_headers := $(foreach name,$(seat_protocols),$(out)/$(name)-server.h)
 $(out)/text_input.o: $(out)/text-input-server.h $(out)/text-input-client.h
 $(out)/pointer.o: seat_internal.h $(foreach name,$(pointer_protocols),$(out)/$(name)-client.h $(out)/$(name)-server.h)
 ifneq ($(renderer),pixman)
@@ -141,8 +142,8 @@ $(out)/cursor.o: $(out)/cursor-shape-server.h $(out)/cursor-shape-client.h
 .PHONY: nested
 nested: $(out)/rediwm-native-nested
 
-$(out)/rediwm-native-nested: ../native_scroll.zig ../native_serial.zig $(out)/seat.zig ../native_nested.zig ../platform/login_io.zig $(scene_sources) $(out)/scene.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
-	zig build-exe $(ZIG_FLAGS) --dep native_seat --dep native_scene --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/scene.zig -Mnative_seat=$(out)/seat.zig $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
+$(out)/rediwm-native-nested: ../native_seat_protocols.zig ../native_activation.zig ../native_scroll.zig ../native_serial.zig $(out)/seat.zig ../native_nested.zig ../platform/login_io.zig $(scene_sources) ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
+	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/seat.zig $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
 
 $(out)/nested.o $(out)/seat.o: $(out)/xdg-client.h
 $(out)/seat.o: seat_internal.h
@@ -163,7 +164,7 @@ $(kms_objects): $(out)/%.o: %.c kms_connectors.h direct_input.h direct_pointer.h
 endif
 
 .PHONY: archive
-archive: $(scene_headers) $(out)/librediwm-native.a
+archive: $(scene_headers) $(seat_headers) $(out)/librediwm-native.a
 $(out)/librediwm-native.a: $(nested_objects) $(common) $(kms_objects)
 	$(AR) rcs $@ $^
 
@@ -175,16 +176,16 @@ $(out)/scene.zig: protocols.h ../surface_transform.h $(scene_headers) server.h $
 visibility-test-object: $(out)/scene.zig
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_visibility.zig -Mnative_scene=$< -femit-bin=$(out)/visibility-test.o
 
-$(out)/seat.zig: $(wildcard *.h) $(node_headers) ../surface_layout.h Makefile | $(out)
-	zig translate-c -lc $(shell pkg-config --cflags wayland-server wayland-client pixman-1) seat_internal.h > $@
+$(out)/seat.zig: $(wildcard *.h) $(scene_headers) $(seat_headers) ../surface_transform.h $(node_headers) ../surface_layout.h Makefile | $(out)
+	zig translate-c -lc $(shell pkg-config --cflags wayland-server wayland-client pixman-1) -I$(out) bindings.h > $@
 
 .PHONY: test-serial test-scroll
 test-serial test-scroll: test-%: $(out)/seat.zig
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_seat -Mroot=../native_$*.zig -Mnative_seat=$< -femit-bin=$(out)/$*-test.o
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_$*.zig -Mnative_scene=$< -femit-bin=$(out)/$*-test.o
 	$(CC) -UNDEBUG -I. ../../tests/native_scene/$*.c $(out)/$*-test.o $(shell pkg-config --cflags --libs wayland-client wayland-server pixman-1) -o $(out)/$*-test
 	$(out)/$*-test
 
 .PHONY: test-protocols
-test-protocols: $(out)/scene.zig $(out)/node.o $(foreach name,$(scene_protocols),$(out)/$(name).o)
-	zig build-obj $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_protocols.zig -Mnative_scene=$< -femit-bin=$(out)/protocols-test.o
+test-protocols: $(out)/seat.zig $(out)/node.o $(foreach name,$(scene_protocols) $(seat_protocols),$(out)/$(name).o)
+	zig build-obj $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_seat_protocols.zig -Mnative_scene=$< -femit-bin=$(out)/protocols-test.o
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/protocols.zig -Mnative_scene=$< $(out)/protocols-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1)

@@ -594,3 +594,76 @@ test "modal ownership rejects cycles, orders transients and restores focus" {
     try expect(child.owner == parent and dialog.owner == null and server.pending_focus == 1);
     try expect(child.tree.*.node.enabled);
 }
+
+var activations: usize = 0;
+var grabbing = false;
+var grab_surface: Surface = .{};
+const fake_name = "00000000000000000000000000000001";
+export fn native_activation_token(name: [*]u8, capacity: usize) bool {
+    if (capacity != fake_name.len + 1) return false;
+    @memcpy(name[0..fake_name.len], fake_name);
+    name[fake_name.len] = 0;
+    return true;
+}
+export fn seat_activate_window(_: *c.struct_seat, _: *Surface) void {
+    activations += 1;
+}
+export fn popup_grab(_: *c.struct_server) [*c]Surface {
+    return if (grabbing) &grab_surface else null;
+}
+
+test "activation requires a focused serial and consumes even denied tokens" {
+    var server: c.struct_server = .{ .focused_window = 42 };
+    var seat: c.struct_seat = .{ .server = &server };
+    var source: Surface = .{ .base = entries[1].handle(), .map_id = 42 };
+    var target: Surface = .{ .base = entries[2].handle(), .map_id = 43, .top = entries[2].handle() };
+    var buffer: c.struct_rediwm_buffer = .{ .image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0).? };
+    defer _ = c.pixman_image_unref(buffer.image);
+    target.visual.buffer = &buffer;
+    var lock: c.struct_lock = .{};
+    const client: Client = @ptrCast(&server);
+    const other: Client = @ptrCast(&seat);
+    seat.focus = &source;
+    source.root = &source;
+    entries[1].data = &source;
+    entries[1].resource.client = client;
+    entries[2].data = &target;
+    entries[5].data = &seat;
+    globals = 0;
+    now = 100;
+    activations = 0;
+    try expect(c.activation_init(&seat));
+    bindings[0].?(client, &seat, 1, 0);
+    const manager = entries[0].requests(c.struct_xdg_activation_v1_interface);
+    const r = entries[0].handle();
+    const Case = enum { wrong_client, missing_seat, wrong_serial, stale_focus, locked_issue, locked_target, grabbed, buttons, expired, allowed };
+    for (std.meta.tags(Case), 1..) |scenario, index| {
+        const serial: u32 = @intCast(index);
+        errors = 0;
+        c.remember_input(&seat, source.base, serial);
+        manager.get_activation_token.?(client, r, 4);
+        const token = entries[4].requests(c.struct_xdg_activation_token_v1_interface);
+        const t = entries[4].handle();
+        if (scenario != .missing_seat) token.set_serial.?(client, t, if (scenario == .wrong_serial) 456 else serial, entries[5].handle());
+        token.set_surface.?(client, t, source.base);
+        token.set_app_id.?(client, t, "advisory");
+        if (scenario == .stale_focus) server.focused_window = 43;
+        if (scenario == .locked_issue) server.locker = &lock;
+        token.commit.?(if (scenario == .wrong_client) other else client, t);
+        token.commit.?(client, t);
+        try expect(errors == 1 and last_error == c.XDG_ACTIVATION_TOKEN_V1_ERROR_ALREADY_USED);
+        token.destroy.?(client, t);
+        server.focused_window = 42;
+        server.locker = if (scenario == .locked_target) &lock else null;
+        grabbing = scenario == .grabbed;
+        seat.buttons = @intFromBool(scenario == .buttons);
+        if (scenario == .expired) now += 10_000_000_000;
+        manager.activate.?(other, r, fake_name, target.base);
+        server.locker = null;
+        grabbing = false;
+        seat.buttons = 0;
+        manager.activate.?(other, r, fake_name, target.base);
+        try expect(activations == @intFromBool(scenario == .allowed));
+    }
+    manager.destroy.?(client, r);
+}

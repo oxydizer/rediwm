@@ -1,0 +1,103 @@
+// A focused client authorizes a single activation. The source may close
+// before the target process redeems the token, so retain only its map ID.
+const std = @import("std");
+const c = @import("native_scene");
+const wl = @import("native_resource.zig");
+const Client = wl.Client;
+const Resource = wl.Resource;
+const Seat = c.struct_seat;
+const alloc = std.heap.c_allocator;
+const lifetime = 10 * std.time.ns_per_s;
+
+extern fn native_activation_token(name: [*]u8, capacity: usize) bool;
+
+const Request = struct {
+    seat: *Seat,
+    source: u64 = 0,
+    serial: u32 = 0,
+    committed: bool = false,
+    seat_valid: bool = false,
+
+    fn pending(resource: Resource) ?*Request {
+        const request = wl.owner(Request, resource).?;
+        if (!request.committed) return request;
+        c.wl_resource_post_error(resource, c.XDG_ACTIVATION_TOKEN_V1_ERROR_ALREADY_USED, "token already committed");
+        return null;
+    }
+};
+
+fn setSerial(_: Client, resource: Resource, serial: u32, binding: Resource) callconv(.c) void {
+    const request = Request.pending(resource) orelse return;
+    request.serial = serial;
+    request.seat_valid = c.wl_resource_get_user_data(binding) == @as(*anyopaque, request.seat);
+}
+
+fn setSource(_: Client, resource: Resource, base: Resource) callconv(.c) void {
+    const request = Request.pending(resource) orelse return;
+    const surface = wl.owner(c.struct_surface, base).?;
+    request.source = if (surface.root != null) surface.root.*.map_id else 0;
+}
+
+fn setAppId(_: Client, resource: Resource, _: [*c]const u8) callconv(.c) void {
+    // An advisory app ID cannot grant authority.
+    _ = Request.pending(resource);
+}
+
+fn commit(client: Client, resource: Resource) callconv(.c) void {
+    const request = Request.pending(resource) orelse return;
+    request.committed = true;
+    var name: [c.TOKEN_BYTES * 2 + 1]u8 = @splat(0);
+    const seat = request.seat;
+    if (native_activation_token(&name, name.len) and seat.server.*.locker == null and request.seat_valid and
+        request.source != 0 and request.source == seat.server.*.focused_window and
+        c.seat_take_serial(seat, client, request.serial, c.INPUT_ACTION))
+    {
+        const ring = &seat.activation;
+        const index = ring.next;
+        ring.next = (index + 1) % c.TOKEN_SLOTS;
+        ring.tokens[index] = .{ .name = name, .expires = c.frame_time_ns() +% lifetime };
+    }
+    c.xdg_activation_token_v1_send_done(resource, &name);
+}
+
+fn gone(resource: Resource) callconv(.c) void {
+    alloc.destroy(wl.owner(Request, resource).?);
+}
+
+const token_requests: c.struct_xdg_activation_token_v1_interface = .{
+    .set_serial = setSerial,
+    .set_app_id = setAppId,
+    .set_surface = setSource,
+    .commit = commit,
+    .destroy = wl.destroy_request,
+};
+fn getToken(client: Client, manager: Resource, id: u32) callconv(.c) void {
+    const request = alloc.create(Request) catch return c.wl_client_post_no_memory(client);
+    request.* = .{ .seat = wl.owner(Seat, manager).? };
+    if (wl.create_resource(client, id, &c.xdg_activation_token_v1_interface, &token_requests, request, gone) == null)
+        alloc.destroy(request);
+}
+
+fn activate(_: Client, manager: Resource, name: [*c]const u8, base: Resource) callconv(.c) void {
+    const seat = wl.owner(Seat, manager).?;
+    const now = c.frame_time_ns();
+    for (&seat.activation.tokens) |*token| {
+        if (token.expires <= now or !std.mem.eql(u8, std.mem.span(name), std.mem.sliceTo(&token.name, 0))) continue;
+        // Even a denied target consumes the token.
+        token.* = .{};
+        const target = wl.owner(c.struct_surface, base).?;
+        if (seat.server.*.locker == null and c.is_window(target) and target.map_id != 0 and
+            target.visual.buffer.*.image != null and seat.buttons == 0 and c.popup_grab(seat.server) == null)
+            c.seat_activate_window(seat, target);
+        return;
+    }
+}
+
+const manager_requests: c.struct_xdg_activation_v1_interface = .{ .destroy = wl.destroy_request, .get_activation_token = getToken, .activate = activate };
+fn bind(client: Client, data: ?*anyopaque, _: u32, id: u32) callconv(.c) void {
+    _ = wl.create_resource(client, id, &c.xdg_activation_v1_interface, &manager_requests, data, null);
+}
+
+pub export fn activation_init(seat: *Seat) bool {
+    return c.wl_global_create(seat.server.*.display, &c.xdg_activation_v1_interface, 1, seat, bind) != null;
+}

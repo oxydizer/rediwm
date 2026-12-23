@@ -1,6 +1,6 @@
 // Direct libinput and nested Wayland share this listener. Only the
 // hovered client's pointers may receive a scroll or its metadata.
-const c = @import("native_seat");
+const c = @import("native_scene");
 const Seat = c.struct_seat;
 const Pointer = ?*c.struct_wl_pointer;
 const Data = ?*anyopaque;
