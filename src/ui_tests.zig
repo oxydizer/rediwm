@@ -61,10 +61,14 @@ test {
     _ = @import("ui").menu_glide;
     _ = @import("input/ime_placement.zig");
     _ = @import("input/text_input_v1.zig");
+    _ = @import("input/shell_text_input.zig");
     _ = @import("lifecycle_tests.zig");
     _ = @import("ui").layout;
     _ = @import("ui").measure;
     _ = @import("ui").arrange;
+    _ = @import("ui").line_break;
+    _ = @import("ui").composition;
+    _ = @import("ui").text_area;
     _ = @import("ui").paint;
     _ = @import("ui").theme;
     _ = @import("ui").input;

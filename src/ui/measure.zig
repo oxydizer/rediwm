@@ -8,6 +8,7 @@ const Widget = layout.Widget;
 const Direction = layout.Direction;
 const SizeConstraint = layout.SizeConstraint;
 
+const line_break = @import("line_break.zig");
 const text_mod = @import("text.zig");
 const theme = @import("theme.zig");
 const field = @import("widgets/field.zig");
@@ -202,26 +203,15 @@ pub const TextLines = struct {
         if (remaining.len == 0 or lines.width <= 0) return null;
         const end_of_line = std.mem.indexOfScalar(u8, remaining, '\n') orelse remaining.len;
         const line = remaining[0..end_of_line];
-        var end = line.len;
-        if (!lines.fits(line)) {
-            end = 0;
-            var words = std.mem.tokenizeScalar(u8, line, ' ');
-            while (words.next() != null) {
-                const word_end = words.index;
-                if (!lines.fits(line[0..word_end])) break;
-                end = word_end;
-            }
-            if (end == 0) {
-                while (end < line.len) {
-                    const next_end = @min(line.len, end + (std.unicode.utf8ByteSequenceLength(line[end]) catch 1));
-                    if (end != 0 and !lines.fits(line[0..next_end])) break;
-                    end = next_end;
-                }
-            }
+        if (lines.fits(line)) {
+            const consumed = if (end_of_line < remaining.len) end_of_line + 1 else end_of_line;
+            lines.remaining = std.mem.trimStart(u8, remaining[consumed..], " ");
+            return line;
         }
+        const end = line_break.before(line, line_break.fitPrefix(line, lines.width, lines.font, lines.size, lines.scale));
         const consumed = if (end == end_of_line and end < remaining.len) end + 1 else end;
         lines.remaining = std.mem.trimStart(u8, remaining[consumed..], " ");
-        return line[0..end];
+        return std.mem.trimEnd(u8, line[0..end], " ");
     }
 
     fn fits(lines: TextLines, line: []const u8) bool {

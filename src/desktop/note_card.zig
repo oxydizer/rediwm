@@ -7,6 +7,7 @@ const i18n = @import("i18n");
 const cairo = ui.cairo;
 const area = ui.text_area_paint;
 const Editor = @import("../files/editor.zig").Editor;
+const Preedit = ui.input.Preedit;
 const store = @import("note_store.zig");
 const Rect = ui.window_chrome.Rect;
 const a = std.heap.c_allocator;
@@ -68,6 +69,25 @@ fn measureFor(field: Field, scale: f32) area.ScaledFont {
     };
 }
 
+const composed_limit = store.body_limit + @sizeOf(@FieldType(Preedit, "buffer"));
+
+/// What a field shows: its text, or that with a composition in place of the
+/// selection. The editor itself never holds composed text.
+const Shown = struct {
+    text: []const u8,
+    cursor: usize,
+    selection: [2]usize = .{ 0, 0 },
+    composed: ?ui.composition.Composed = null,
+
+    fn init(edit: *const Editor, preedit: ?*const Preedit, buffer: *[composed_limit]u8) Shown {
+        const text = edit.text.items;
+        const selected = edit.selection();
+        if (preedit) |composing| if (ui.composition.Composed.init(text, .{ .start = selected[0], .end = selected[1] }, composing.text(), composing.cursor, buffer)) |view|
+            return .{ .text = view.text, .cursor = view.cursor, .composed = view };
+        return .{ .text = text, .cursor = edit.cursor, .selection = selected };
+    }
+};
+
 const WrapKey = struct { size: f64, scale: f32, generation: u32 };
 
 pub const Card = struct {
@@ -77,6 +97,8 @@ pub const Card = struct {
     accent: store.Accent = .theme,
     opacity: u8 = 80,
     lines: ui.text_area.Layout = .{},
+    /// The body with a composition in it, wrapped afresh each time.
+    composed_lines: ui.text_area.Layout = .{},
     wrap_key: ?WrapKey = null,
     goal_x: ?f64 = null,
     reveal_cursor: bool = false,
@@ -92,6 +114,7 @@ pub const Card = struct {
         self.title.deinit(a);
         self.body.deinit(a);
         self.lines.deinit(a);
+        self.composed_lines.deinit(a);
     }
 
     pub fn editor(self: *Card, field: Field) *Editor {
@@ -113,8 +136,38 @@ pub const Card = struct {
         try self.lines.update(a, self.body.text.items, self.body.text_revision, width, face.measure());
     }
 
-    fn clampScroll(self: *Card, box: area.Rect, pitch: f64) void {
-        const content = @as(f64, @floatFromInt(self.lines.lines.items.len)) * pitch;
+    /// Wraps what the body shows, and returns the lines.
+    fn wrapShown(self: *Card, shown: Shown, box: area.Rect, face: *const area.ScaledFont) !*const ui.text_area.Layout {
+        try self.wrap(box, face);
+        if (shown.composed == null) return &self.lines;
+        self.composed_lines.width = -1;
+        try self.composed_lines.update(a, shown.text, 0, self.lines.width, face.measure());
+        return &self.composed_lines;
+    }
+
+    /// The caret inside the card, for an input method's candidate window;
+    /// where the composition starts while there is one.
+    pub fn caretRect(self: *Card, field: Field, w: i32, h: i32, scale: f32, preedit: ?*const Preedit) area.Rect {
+        const geo = Geometry.init(w, h);
+        const face = measureFor(field, scale);
+        const edit = self.editor(field);
+        var buffer: [composed_limit]u8 = undefined;
+        const shown = Shown.init(edit, preedit, &buffer);
+        const at = if (shown.composed) |view| view.range.start else shown.cursor;
+        const before = shown.text[0..at];
+        if (field == .title) return .{
+            .x = @as(f64, @floatFromInt(geo.title.x)) + face.measure().of(before) - edit.scroll,
+            .y = geo.title.centerY() - face.pitch() / 2,
+            .w = 1,
+            .h = face.pitch(),
+        };
+        const lines = self.wrapShown(shown, geo.body, &face) catch return geo.body;
+        const caret = lines.caret(shown.text, at, face.measure());
+        return .{ .x = geo.body.x + caret.x, .y = geo.body.y + @as(f64, @floatFromInt(caret.line)) * face.pitch() - edit.scroll, .w = 1, .h = face.pitch() };
+    }
+
+    fn clampScroll(self: *Card, lines: *const ui.text_area.Layout, box: area.Rect, pitch: f64) void {
+        const content = @as(f64, @floatFromInt(lines.lines.items.len)) * pitch;
         self.body.scroll = std.math.clamp(self.body.scroll, 0, @max(0, content - box.h));
     }
 
@@ -124,15 +177,19 @@ pub const Card = struct {
         self.wrap(box, &face) catch return;
         self.reveal_cursor = false;
         self.body.scroll += delta;
-        self.clampScroll(box, face.pitch());
+        self.clampScroll(&self.lines, box, face.pitch());
     }
 
-    pub fn point(self: *Card, field: Field, w: i32, h: i32, scale: f32, x: f64, y: f64, drag: bool, shift: bool) void {
+    /// `preedit` is the composition the field shows, if any: the press lands on
+    /// the composed text, and starts no drag, because that text goes with it.
+    pub fn point(self: *Card, field: Field, w: i32, h: i32, scale: f32, x: f64, y: f64, drag: bool, shift: bool, preedit: ?*const Preedit) void {
         if (drag and !self.selecting) return;
         self.glide.caret.noteJump(nowMs());
         const geo = Geometry.init(w, h);
         const edit = self.editor(field);
-        const text = edit.text.items;
+        var buffer: [composed_limit]u8 = undefined;
+        const shown = Shown.init(edit, preedit, &buffer);
+        const text = shown.text;
         const face = measureFor(field, scale);
         const count = if (drag) 1 else edit.clickCount(@import("app.zig").nowMs(), x, y, shift);
         self.goal_x = null;
@@ -143,20 +200,24 @@ pub const Card = struct {
             caret = ui.text.offsetAtX(text, face.font, @floatCast(face.size), scale, target) catch return;
             character = ui.text.characterAtX(text, face.font, @floatCast(face.size), scale, target) catch caret;
         } else {
-            self.wrap(geo.body, &face) catch return;
+            const lines = self.wrapShown(shown, geo.body, &face) catch return;
             const local_x = x - geo.body.x;
             const local_y = y - geo.body.y + edit.scroll;
-            caret = self.lines.positionAt(text, local_x, local_y, face.pitch(), face.measure());
+            caret = lines.positionAt(text, local_x, local_y, face.pitch(), face.measure());
             character = caret;
             if (count == 2) {
-                const line = self.lines.lines.items[self.lines.lineOf(caret)];
+                const line = lines.lines.items[lines.lineOf(caret)];
                 character = line.start + (ui.text.characterAtX(text[line.start..line.end], face.font, @floatCast(face.size), scale, @floatCast(local_x)) catch (caret - line.start));
             }
             self.reveal_cursor = true;
         }
+        if (shown.composed) |view| {
+            caret = view.valueOffset(caret);
+            character = view.valueOffset(character);
+        }
         if (drag) edit.dragMotion(x, y);
-        const decision = ui.text_selection.decide(text, .standard, count, caret, character, drag or shift);
-        self.selecting = decision.startsDrag();
+        const decision = ui.text_selection.decide(edit.text.items, .standard, count, caret, character, drag or shift);
+        self.selecting = decision.startsDrag() and shown.composed == null;
         edit.applySelection(decision);
     }
 
@@ -200,7 +261,7 @@ pub const Card = struct {
         self.goal_x = null;
     }
 
-    pub fn paint(self: *Card, cr_any: *anyopaque, w: i32, h: i32, scale: f32, focus: ?Field, hover: Hit, pressed: Hit, save_failed: bool, trace_phase: ?f32) void {
+    pub fn paint(self: *Card, cr_any: *anyopaque, w: i32, h: i32, scale: f32, focus: ?Field, hover: Hit, pressed: Hit, save_failed: bool, trace_phase: ?f32, preedit: ?*const Preedit) void {
         const cr: *c.cairo_t = @ptrCast(cr_any);
         c.cairo_save(cr);
         defer c.cairo_restore(cr);
@@ -210,26 +271,30 @@ pub const Card = struct {
         palette.fg[3] = 1;
         paintPanel(cr, geo, self.opacity, palette);
         self.paintButtons(cr, geo, hover, pressed, palette);
-        self.paintTitle(cr, geo, scale, focus == .title, palette, save_failed);
+        self.paintTitle(cr, geo, scale, focus == .title, palette, save_failed, preedit);
 
         const face = measureFor(.body, scale);
-        self.wrap(geo.body, &face) catch return;
+        var buffer: [composed_limit]u8 = undefined;
+        const shown = Shown.init(&self.body, if (focus == .body) preedit else null, &buffer);
+        const lines = self.wrapShown(shown, geo.body, &face) catch return;
         if (focus == .body and self.reveal_cursor) {
-            self.body.scroll = ui.text_area.scrollToLine(self.body.scroll, self.lines.lineOf(self.body.cursor), face.pitch(), geo.body.h, self.lines.lines.items.len);
-        } else self.clampScroll(geo.body, face.pitch());
+            self.body.scroll = ui.text_area.scrollToLine(self.body.scroll, lines.lineOf(shown.cursor), face.pitch(), geo.body.h, lines.lines.items.len);
+        } else self.clampScroll(lines, geo.body, face.pitch());
         self.reveal_cursor = false;
-        area.paint(cr, geo.body, self.body.text.items, &self.lines, paintOptions(&self.glide, &self.body, face, palette, focus == .body, self.body.scroll));
+        area.paint(cr, geo.body, shown.text, lines, paintOptions(&self.glide, shown, face, palette, focus == .body, self.body.scroll));
         if (focus != null) {
             if (trace_phase) |phase| paintFocusRail(cr, geo, phase, palette.accent);
         }
     }
 
-    fn paintTitle(self: *Card, cr: *c.cairo_t, geo: Geometry, scale: f32, focused: bool, palette: ui.theme.Theme, save_failed: bool) void {
+    fn paintTitle(self: *Card, cr: *c.cairo_t, geo: Geometry, scale: f32, focused: bool, palette: ui.theme.Theme, save_failed: bool, preedit: ?*const Preedit) void {
         const face = measureFor(.title, scale);
         const x: f64 = @floatFromInt(geo.title.x);
         const width: f64 = @floatFromInt(geo.title.w);
+        var buffer: [composed_limit]u8 = undefined;
+        const shown = Shown.init(&self.title, if (focused) preedit else null, &buffer);
         const y = geo.title.centerY() - face.pitch() / 2;
-        const text = if (save_failed and !focused) i18n.tr("Unsaved — retrying…") else self.title.text.items;
+        const text = if (save_failed and !focused) i18n.tr("Unsaved — retrying…") else shown.text;
         const extent = face.measure().of(text);
         cairo.setSource(cr, palette.accent);
         c.cairo_rectangle(cr, 12, @floatFromInt(geo.header.h - 2), 20 + @min(width, extent + 8), 2);
@@ -245,7 +310,7 @@ pub const Card = struct {
 
         // A title always has one visual line. Shift that line under the
         // header clip so a long title stays editable right to the end.
-        const caret = face.measure().of(text[0..self.title.cursor]);
+        const caret = face.measure().of(text[0..shown.cursor]);
         const visible = @max(1, width - palette.caret_width);
         self.title.scroll = std.math.clamp(self.title.scroll, @max(0, caret - visible), caret);
         self.title.scroll = @min(self.title.scroll, @max(0, extent - visible));
@@ -255,7 +320,7 @@ pub const Card = struct {
         c.cairo_clip(cr);
         var line = [_]ui.text_area.Line{.{ .start = 0, .end = text.len }};
         const layout = ui.text_area.Layout{ .lines = .fromOwnedSlice(&line) };
-        area.paint(cr, .{ .x = x - self.title.scroll, .y = y, .w = width + self.title.scroll, .h = face.pitch() }, text, &layout, paintOptions(&self.glide, &self.title, face, palette, true, 0));
+        area.paint(cr, .{ .x = x - self.title.scroll, .y = y, .w = width + self.title.scroll, .h = face.pitch() }, text, &layout, paintOptions(&self.glide, shown, face, palette, true, 0));
     }
 
     fn paintButtons(self: *Card, cr: *c.cairo_t, geo: Geometry, hover: Hit, pressed: Hit, palette: ui.theme.Theme) void {
@@ -284,13 +349,14 @@ fn toBox(rect: Rect) cairo.Rect {
     return .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .w = @floatFromInt(rect.w), .h = @floatFromInt(rect.h) };
 }
 
-fn paintOptions(glide: *area.CaretGlide, edit: *const Editor, face: area.ScaledFont, palette: ui.theme.Theme, focused: bool, scroll: f64) area.Options {
+fn paintOptions(glide: *area.CaretGlide, shown: Shown, face: area.ScaledFont, palette: ui.theme.Theme, focused: bool, scroll: f64) area.Options {
     return .{
         .size = face.size,
         .font = face.font,
         .focused = focused,
-        .selection = edit.selection(),
-        .cursor = edit.cursor,
+        .composition = if (shown.composed) |view| .{ view.range.start, view.range.end } else .{ 0, 0 },
+        .selection = shown.selection,
+        .cursor = shown.cursor,
         .glide = glide,
         .scroll = scroll,
         .fg = palette.fg,

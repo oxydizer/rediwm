@@ -507,6 +507,15 @@ pub const Desktop = struct {
         return .{ .x = world.x - @as(f64, @floatFromInt(self.box.x)), .y = world.y - @as(f64, @floatFromInt(self.box.y)) };
     }
 
+    /// A desktop point in layout coordinates: `localPoint` backwards.
+    pub fn layoutPoint(self: *const Desktop, x: f64, y: f64) @import("../camera.zig").Vec {
+        const world_x = x + @as(f64, @floatFromInt(self.box.x));
+        const world_y = y + @as(f64, @floatFromInt(self.box.y));
+        if (self.server.config.compositor.desktop_icons_fixed) return .{ .x = world_x, .y = world_y };
+        const point = self.server.world.toLayout(world_x, world_y);
+        return .{ .x = point.x, .y = point.y };
+    }
+
     /// With `icon_only_input`, empty desktop stays empty world unless a
     /// menu, dialog or edit is open.
     pub fn accepts(self: *Desktop, x: f64, y: f64) bool {

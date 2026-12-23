@@ -77,7 +77,7 @@ Names are the wire names (`"command": "..."`). The CLI column is the
 | `hit_test` | `hit-test <x> <y> [--output]` | what's at those layout coordinates |
 | `get_scene_tree` | `scene-tree [--max-depth]` | scene node hierarchy |
 | `get_layer_surfaces` | `layers` | layer-shell surfaces |
-| `get_text_input` | `text-input` | input-method state and candidate placement, never the text |
+| `get_text_input` | `text-input` | input-method state, candidate placement and which shell panel it serves (`shell_field`), never the text |
 | `get_capture_state` | none | active screen capture sessions |
 | `get_idle_state` | none | idle state, deadlines, inhibitors |
 

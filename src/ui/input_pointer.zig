@@ -26,6 +26,7 @@ const isInteractiveButtonOrRow = input_mod.isInteractiveButtonOrRow;
 const setButtonOrRowState = input_mod.setButtonOrRowState;
 const fireRowClick = input_mod.fireRowClick;
 const text_selection = @import("text_selection.zig");
+const composition = @import("composition.zig");
 const setThumbHover = input_mod.setThumbHover;
 const findScrollContainer = input_mod.findScrollContainer;
 
@@ -178,7 +179,9 @@ pub fn pointerButtonDownWithMods(self: *Dispatcher, root: *Widget, x: f32, y: f3
 }
 
 /// Places the caret, or selects a word or the whole value on a double or
-/// triple click, and arms a drag-select.
+/// triple click, and arms a drag-select. A press ends a composition: the caret
+/// goes where the composed text was hit, and nothing is dragged, because the
+/// text moves under the pointer as the composition goes.
 pub fn pressInText(self: *Dispatcher, widget: *Widget, x: f32, y: f32) void {
     pressInTextWithMods(self, widget, x, y, .{});
 }
@@ -193,12 +196,21 @@ fn pressInTextWithMods(self: *Dispatcher, widget: *Widget, x: f32, y: f32, mods:
     // the caret at the end is what clicking an unpainted field should do
     // anyway, and the next frame fills the metrics in.
     const valid_geometry = ownsGeometry(self, widget);
-    const offset = if (valid_geometry) self.caret.offsetAt(value, x) orelse value.len else value.len;
+    var buffer: [composition.field_limit]u8 = undefined;
+    const composed = if (valid_geometry) widget.kind.text_input.composed(&self.preedit, &buffer) else null;
+    const shown = if (composed) |view| view.text else value;
+    var offset = if (valid_geometry) self.caret.offsetAt(shown, x) orelse shown.len else shown.len;
     const mode = widget.kind.text_input.selection_mode;
-    const hit = if (valid_geometry and mode == .filename and count == 2) self.caret.characterAt(value, x) orelse offset else offset;
+    var hit = if (valid_geometry and mode == .filename and count == 2) self.caret.characterAt(shown, x) orelse offset else offset;
+    if (composed) |view| {
+        offset = view.valueOffset(offset);
+        hit = view.valueOffset(hit);
+    }
+    const interrupted = self.preedit.interrupt();
+    if (interrupted) widget.markPaintDirty();
     const decision = text_selection.decide(value, mode, count, offset, hit, mods.shift);
     text_input_widget.applySelection(widget, decision);
-    self.text_drag = if (decision.startsDrag()) widget else null;
+    self.text_drag = if (decision.startsDrag() and !interrupted) widget else null;
 }
 
 pub fn pointerButtonUp(self: *Dispatcher, root: *Widget, x: f32, y: f32) void {
