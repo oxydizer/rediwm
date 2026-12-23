@@ -17,9 +17,8 @@ protocol_objects := $(addprefix $(out)/,xdg.o fractional-scale.o xdg-output.o co
 ifeq ($(xwayland),1)
 CPPFLAGS += -DREDIWM_NATIVE_XWAYLAND
 scene_flags += -DREDIWM_NATIVE_XWAYLAND=1
-libs += xcb xcb-composite xcb-xfixes xau
-native_objects += $(out)/xwm.o $(out)/xselection.o $(out)/xlaunch.o
-$(out)/xlaunch.o: desktop.h
+libs += xcb xcb-composite xcb-xfixes
+native_objects += $(out)/xwm.o $(out)/xselection.o
 $(out)/xwm.o $(out)/xselection.o: xselection.h desktop.h clipboard.h seat.h
 protocol_objects += $(out)/xwayland-shell.o
 $(out)/xwm.o: $(out)/xwayland-shell-server.h desktop.h
@@ -193,6 +192,12 @@ $(out)/vulkan.zig: $(out)/seat.zig $(out)/linux-dmabuf-client.h $(out)/linux-dma
 test-vulkan: $(out)/vulkan.zig
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep platform -Mroot=../native_vulkan.zig -Mnative_scene=$< -Mplatform=../platform/mod.zig -femit-bin=$(out)/vulkan-test.o
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/vulkan.zig -Mnative_scene=$< $(out)/vulkan-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1)
+
+# A stand-in Xwayland reports what it inherits. No display is opened.
+.PHONY: test-xlaunch
+test-xlaunch: | $(out)
+	zig translate-c -lc xserver.h > $(out)/xserver.zig
+	zig test $(ZIG_FLAGS) -lc --dep launch --dep c_xserver -Mroot=../../tests/native_scene/xlaunch.zig --dep c_xserver -Mlaunch=../native_xserver_launch.zig -Mc_xserver=$(out)/xserver.zig $(shell pkg-config --libs xau)
 
 .PHONY: test-capture
 test-capture: $(out)/seat.zig $(out)/ext-foreign-list.o $(out)/capture-source.o $(out)/capture-copy.o

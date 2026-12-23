@@ -96,8 +96,8 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     if (xwayland) {
         archive.addArg("xwayland=1");
         archive.addFileInput(b.path("src/native/xwm.c"));
-        archive.addFileInput(b.path("src/native/xlaunch.c"));
-        module.linkSystemLibrary("Xau", .{});
+        module.addImport("c_xserver", support.cHeader(b, target, module.optimize.?, b.path("src/native/xserver.h"), &.{"xau"}));
+        module.linkSystemLibrary("xau", .{});
         archive.addFileInput(b.path("src/native/xselection.c"));
         archive.addFileInput(b.path("src/native/xselection.h"));
         module.linkSystemLibrary("xcb-xfixes", .{});
