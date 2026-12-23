@@ -9,3 +9,5 @@
 #include "desktop.h"
 #include "text-input-client.h"
 #include "text-input-server.h"
+#include "primary-selection-server.h"
+#include "drag.h"

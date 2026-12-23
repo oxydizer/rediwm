@@ -52,7 +52,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         "native/desktop.h",    "native/nested.c",
         "native/bindings.h",   "native/activation.h",
         "native/drag.c",       "native/drag.h",
-        "native/clipboard.c",  "native/clipboard.h",
         "native/cursor.h",     "native/touch.h",
         "native/pointer.c",    "native/pointer.h",
         "surface_transform.h", "native/seat_internal.h",
@@ -61,6 +60,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         "node_attachment.h",   "scene_graph.h",
         "scene_sector.h",      "surface_layout.h",
     }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
+    archive.addFileInput(b.path("src/native/clipboard.h"));
     archive.addFileInput(b.path("src/native/text_input.h"));
     archive.addFileInput(b.path("protocol/wlr-layer-shell-unstable-v1.xml"));
     if (renderer != .pixman) {
