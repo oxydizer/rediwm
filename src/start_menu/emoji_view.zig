@@ -52,14 +52,14 @@ fn heading(a: Allocator, menu: *StartMenu, theme: Theme) !Widget {
 }
 
 fn categories(a: Allocator, menu: *StartMenu, width: f32) !Widget {
-    const count = @typeInfo(catalog.Category).@"enum".fields.len;
+    const count = catalog.categories.len;
     const columns: usize = @min(6, @max(1, @as(usize, @intFromFloat(@max(1, width - 28) / 86))));
     const rows = try a.alloc(Widget, (count + columns - 1) / columns);
     for (rows, 0..) |*row, i| {
         const first = i * columns;
         const children = try a.alloc(Widget, @min(columns, count - first));
         for (children, first..) |*child, id| {
-            const category: catalog.Category = @fromBackingInt(@intCast(id));
+            const category = catalog.categories[id];
             child.* = button(menu, @tagName(category), label(category), id, menu.emoji_picker.length == 0 and menu.emoji_picker.category == category, actions.category);
         }
         row.* = .{ .kind = .container, .width = .{ .percent = 1 }, .gap = 3, .children = children };

@@ -2,6 +2,8 @@
 const std = @import("std");
 
 pub const Category = enum { recent, favorites, smileys, people, animals, food, travel, activities, objects, symbols, flags };
+// Presentation order is explicit and shared by the view and its dispatch.
+pub const categories = [_]Category{ .recent, .favorites, .smileys, .people, .animals, .food, .travel, .activities, .objects, .symbols, .flags };
 pub const Entry = struct {
     id: usize,
     category: Category,
