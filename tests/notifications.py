@@ -139,6 +139,58 @@ def check_preview_retirement(ipc):
     wait_for(lambda: not ipc.get_notifications()["toasts"], "active records cleared")
     
 
+def check_center_actions(ipc, tmp_dir):
+    """Invoke a current application action from the history deck, not from a toast."""
+    ipc.clear_notifications("all")
+    bus = bus_call("Notify", "susssasa{sv}i", "Action app", 0, "", "Ready", "Open the job",
+                   2, "old", "Old action", 0, 0)
+    uid = int(bus.stdout.split()[1])
+    bell = UIDriver(ipc).panel_target("taskbar", "tray_notifications")["global_box"]
+    x = bell["x"] + bell["width"] // 2
+    by = bell["y"]
+    ipc.click_at(x, by + bell["height"] // 2)
+
+    def find_action():
+        h = ipc.hit_test(x, by - 40)
+        if h["target_type"] != "notification_center":
+            return None
+        left = int(x - h["local_x"])
+        top = int(by - 40 - h["local_y"])
+        for yy in range(max(0, top + 4), by - 12, 8):
+            for xx in range(max(0, left + 10), left + 390, 18):
+                target = ipc.hit_test(xx, yy)
+                if target["target_type"] == "notification_center" and target.get("widget") == "notification_action":
+                    return xx, yy
+        return None
+
+    wait_for(find_action, "live application action in the center")
+    assert not UIDriver(ipc).widgets("toast"), "opening center left a preview"
+    # Replace the card while the center is open. The same UI slot must use
+    # the current action, not the key from the retired version.
+    replacement = bus_call("Notify", "susssasa{sv}i", "Action app", uid, "", "Updated", "Review the job",
+                           2, "review", "Review", 0, 0)
+    assert int(replacement.stdout.split()[1]) == uid
+    log = tmp_dir / "center-action-signal.log"
+    with log.open("w") as output:
+        monitor = subprocess.Popen(["dbus-monitor", "--session",
+                                    f"type='signal',interface='{IFACE}',member='ActionInvoked'"],
+                                   stdout=output, stderr=subprocess.DEVNULL)
+        try:
+            time.sleep(0.2)
+            target = wait_for(find_action, "replacement action")
+            ipc.click_at(*target)
+            wait_for(lambda: f"uint32 {uid}" in log.read_text() and 'string "review"' in log.read_text(),
+                     "correct current D-Bus action", timeout=3)
+        finally:
+            monitor.terminate()
+            monitor.wait(timeout=2)
+    wait_for(lambda: not ipc.get_notifications()["toasts"], "nonresident action retired")
+    assert any(h["id"] == uid and h["closed"] for h in ipc.get_notifications()["history"])
+    assert find_action() is None, "retired action was still present"
+    ipc.click_at(x, by + bell["height"] // 2)
+    ipc.clear_notifications("all")
+
+
 def check_notification_center(ipc):
     """The tray panel retains quiet notifications and unfolds older cards."""
     ipc.clear_notifications("all")
@@ -569,6 +621,8 @@ dnd_bypass = true
             check_notification_center(ipc)
             print("15. Testing preview retirement independent of notification lifetime...")
             check_preview_retirement(ipc)
+            print("16. Testing application actions inside the notification center...")
+            check_center_actions(ipc, tmp_dir)
             print("All notifications integration tests passed successfully!")
 
     finally:

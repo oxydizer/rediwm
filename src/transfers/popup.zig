@@ -53,7 +53,7 @@ test "footer reserves the bottom pointer outside the controls" {
     try std.testing.expectEqual(footer, footerHeight(true, true));
 }
 
-pub const Focus = enum { pause_all, row, pause, @"resume", cancel, resolve, choose, stop_seeding, destination, done_row, dismiss_done, show, open_files, clear_done, deck_toggle, notification_read, notification_dismiss, notifications_mark_all, notifications_clear, notifications_dnd, notifications_grouping };
+pub const Focus = enum { pause_all, row, pause, @"resume", cancel, resolve, choose, stop_seeding, destination, done_row, dismiss_done, show, open_files, clear_done, deck_toggle, notification_read, notification_action, notification_dismiss, notifications_mark_all, notifications_clear, notifications_dnd, notifications_grouping };
 pub const Hit = struct { box: Rect, focus: Focus, id: u64 = 0 };
 
 pub const Popup = struct {
@@ -379,7 +379,7 @@ pub const Popup = struct {
                     self.output.closeTransfers();
                 return found.dismissDone(h.id);
             },
-            .deck_toggle, .notification_read, .notification_dismiss, .notifications_mark_all, .notifications_clear, .notifications_dnd, .notifications_grouping => unreachable,
+            .deck_toggle, .notification_read, .notification_action, .notification_dismiss, .notifications_mark_all, .notifications_clear, .notifications_dnd, .notifications_grouping => unreachable,
             .clear_done => {
                 if (found.model.liveJobs().len == 0)
                     self.output.closeTransfers();
@@ -412,6 +412,11 @@ pub const Popup = struct {
         const has_live = if (model) |m| m.liveJobs().len > 0 else false;
         self.list_top = header + (if (has_live) graph_height else 0);
         if (self.mode == .notifications) {
+            if (self.focus == .notification_action) {
+                if (self.output.server.notifications) |mgr| {
+                    if (self.center.revision != mgr.history_revision) self.focus = null;
+                }
+            }
             self.center.prepare(self.output.server.notifications);
             self.content_height = self.center.contentHeight();
         } else self.content_height = rows.contentHeight(self, model.?);

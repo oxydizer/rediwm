@@ -11,7 +11,10 @@ const Rect = ui.widgets.field.Rect;
 const button = ui.widgets.button;
 const width = panel.width;
 const card_height: f32 = 96;
-const older_heights: [model.capacity]f32 = @splat(card_height);
+const action_height: f32 = 34;
+const action_gap: f32 = 6;
+const max_actions: usize = 12;
+const empty_heights: [model.capacity]f32 = @splat(card_height);
 const inset: f32 = 14;
 const deck_gap: f32 = 8;
 
@@ -25,6 +28,7 @@ pub const State = struct {
     grouping: model.Grouping = .by_app,
     projection: model.Projection = .{},
     slots: [model.capacity]Slot = @splat(.{}),
+    card_heights: [model.capacity][model.capacity]f32 = @splat(empty_heights),
     revision: u64 = 0,
     dnd: bool = false,
 
@@ -39,6 +43,7 @@ pub const State = struct {
         const m = mgr orelse {
             self.projection = .{};
             self.slots = @splat(.{});
+            self.card_heights = @splat(empty_heights);
             return;
         };
         self.projection = m.centerProjection(self.grouping);
@@ -47,7 +52,9 @@ pub const State = struct {
         // Preserve motion for a deck as long as one of its records survives.
         // Resolve by notification id rather than retaining borrowed strings.
         var kept: [model.capacity]Slot = @splat(.{});
+        self.card_heights = @splat(empty_heights);
         for (self.projection.items(), 0..) |*deck, index| {
+            for (deck.items(), 0..) |id, row| self.card_heights[index][row] = cardHeight(m, id);
             if (deck.len <= 1) continue;
             if (self.slotFor(deck)) |previous| {
                 kept[index] = self.slots[previous];
@@ -76,8 +83,8 @@ pub const State = struct {
     fn deckGeometry(self: *const State, deck: *const model.Deck, i: usize) geometry.DeckGeometry {
         const slot = self.slots[i];
         return .{
-            .front_height = card_height,
-            .older_heights = older_heights[0 .. deck.len - 1],
+            .front_height = self.card_heights[i][0],
+            .older_heights = self.card_heights[i][1..deck.len],
             .fraction = if (deck.len > 1) slot.motion.fraction(slot.open) else 0,
         };
     }
@@ -101,6 +108,16 @@ pub const State = struct {
                 }
             },
             .notification_read => m.markHistoryRead(@intCast(h.id)),
+            .notification_action => {
+                const id: u32 = @truncate(h.id >> 32);
+                const index: usize = @intCast(h.id & 0xffffffff);
+                if (m.findToast(id)) |toast| {
+                    if (!toast.closing and index < toast.content.actions.len and index < max_actions) {
+                        m.markHistoryRead(id);
+                        m.invokeAction(id, toast.content.actions[index].key);
+                    }
+                }
+            },
             .notification_dismiss => m.dismissHistory(@intCast(h.id)),
             .notifications_mark_all => m.markAllHistoryRead(),
             .notifications_clear => m.clearNotifications("all"),
@@ -141,6 +158,16 @@ pub fn paintFooter(popup: *Popup, renderer: *ui.paint.Renderer) void {
     button.paint(renderer, clear_box, .{ .variant = .ghost, .leading_icon = .trash, .label = i18n.tr("Clear all") }, popup.hitGlow(clear_box, .notifications_clear, 0, null));
 }
 
+fn actionCount(m: *manager.Manager, id: u32) usize {
+    const toast = m.findToast(id) orelse return 0;
+    return if (toast.closing) 0 else @min(toast.content.actions.len, max_actions);
+}
+
+fn cardHeight(m: *manager.Manager, id: u32) f32 {
+    const rows = (actionCount(m, id) + 1) / 2;
+    return card_height + @as(f32, @floatFromInt(rows)) * (action_height + action_gap);
+}
+
 fn recordFor(m: *const manager.Manager, id: u32) ?*const manager.NotificationRecord {
     for (m.history.items) |*record| if (record.id == id) return record;
     return null;
@@ -165,28 +192,28 @@ pub fn paintList(popup: *Popup, renderer: *ui.paint.Renderer) void {
             const offset = visual.peekOffset(layer);
             if (offset <= 0) continue;
             const shrink = @as(f32, @floatFromInt(layer + 1)) * 6;
-            renderer.fillRect(inset + shrink, y + offset, width - 2 * (inset + shrink), card_height, .{
+            renderer.fillRect(inset + shrink, y + offset, width - 2 * (inset + shrink), visual.front_height, .{
                 .color = colors.surface_hover,
                 .radius = colors.notification_radius,
             });
         }
-        if (recordFor(m, deck.ids[0])) |record| paintCard(popup, renderer, record, y, card_height, if (deck.len > 1) deck.len else 0, state.slots[i].open);
+        if (recordFor(m, deck.ids[0])) |record| paintCard(popup, renderer, record, y, visual.front_height, visual.front_height, if (deck.len > 1) deck.len else 0, state.slots[i].open);
         const visible = visual.visibleOlderHeight();
         if (visible > 0) {
             const previous_clip = renderer.clip;
             const list_clip = popup.listClip();
-            const clip_top = @max(y + card_height, list_clip.y);
-            const clip_bottom = @min(y + card_height + visible, list_clip.y + list_clip.h);
+            const clip_top = @max(y + visual.front_height, list_clip.y);
+            const clip_bottom = @min(y + visual.front_height + visible, list_clip.y + list_clip.h);
             if (clip_bottom > clip_top) {
                 renderer.clip = .{ .x = list_clip.x, .y = clip_top, .w = list_clip.w, .h = clip_bottom - clip_top };
-                var older_y = y + card_height + geometry.row_gap;
-                for (deck.items()[1..]) |id| {
+                var older_y = y + visual.front_height + geometry.row_gap;
+                for (deck.items()[1..], visual.older_heights) |id, row_height| {
                     if (older_y >= clip_bottom) break;
                     // Partial cards paint during the reveal, but only the
                     // exposed part accepts pointer input.
-                    const hit_h = @max(0, @min(card_height, clip_bottom - older_y));
-                    if (recordFor(m, id)) |record| paintCard(popup, renderer, record, older_y, hit_h, 0, false);
-                    older_y += card_height + geometry.row_gap;
+                    const hit_h = @max(0, @min(row_height, clip_bottom - older_y));
+                    if (recordFor(m, id)) |record| paintCard(popup, renderer, record, older_y, row_height, hit_h, 0, false);
+                    older_y += row_height + geometry.row_gap;
                 }
                 renderer.clip = previous_clip;
             }
@@ -195,16 +222,16 @@ pub fn paintList(popup: *Popup, renderer: *ui.paint.Renderer) void {
     }
 }
 
-fn paintCard(popup: *Popup, renderer: *ui.paint.Renderer, record: *const manager.NotificationRecord, y: f32, hit_h: f32, count: usize, expanded: bool) void {
+fn paintCard(popup: *Popup, renderer: *ui.paint.Renderer, record: *const manager.NotificationRecord, y: f32, row_height: f32, hit_h: f32, count: usize, expanded: bool) void {
     const colors = renderer.palette.?;
     const box: Rect = .{ .x = inset, .y = y, .w = width - inset * 2, .h = hit_h };
     const role: panel.Focus = if (count > 1) .deck_toggle else .notification_read;
     const row_state = popup.addHit(box, role, record.id);
-    const card: Rect = .{ .x = inset, .y = y, .w = width - inset * 2, .h = card_height };
+    const card: Rect = .{ .x = inset, .y = y, .w = width - inset * 2, .h = row_height };
     const color = if (row_state.pointer == .hover) colors.surface_hover else colors.notification_bg orelse colors.surface;
     renderer.fillRect(card.x, card.y, card.w, card.h, .{ .color = color, .radius = colors.notification_radius });
     if (record.unread or record.urgency == 2) {
-        renderer.fillRect(card.x + 3, card.y + 9, 3, card_height - 18, .{ .color = if (record.urgency == 2) colors.notification_border orelse colors.accent else colors.accent, .radius = 1.5 });
+        renderer.fillRect(card.x + 3, card.y + 9, 3, row_height - 18, .{ .color = if (record.urgency == 2) colors.notification_border orelse colors.accent else colors.accent, .radius = 1.5 });
     }
     const sample = popup.addGlow(box, true, colors.notification_radius, popup.listClip());
     ui.interaction_surface.paintGlow(renderer, card, colors.notification_radius, sample);
@@ -217,6 +244,25 @@ fn paintCard(popup: *Popup, renderer: *ui.paint.Renderer, record: *const manager
         const line = wrapped.next() orelse break;
         renderer.drawText(card.x + 40, y + 50 + @as(f32, @floatFromInt(line_no)) * 18, card.w - 60, 18, .{ .content = line, .font_size = 12, .color = colors.window_dim });
     }
+    // Actions remain on the live notification after its temporary card folds.
+    // Index and notification id are checked again immediately before dispatch.
+    if (popup.output.server.notifications) |m| {
+        if (m.findToast(record.id)) |toast| {
+            const n = actionCount(m, record.id);
+            const action_w = (card.w - 80 - action_gap) / 2;
+            for (toast.content.actions[0..n], 0..) |action, index| {
+                const col: f32 = @floatFromInt(index % 2);
+                const row: f32 = @floatFromInt(index / 2);
+                const action_box: Rect = .{ .x = card.x + 40 + col * (action_w + action_gap), .y = y + card_height - 3 + row * (action_height + action_gap), .w = action_w, .h = action_height };
+                const label = if (action.label.len != 0) action.label else if (std.mem.eql(u8, action.key, "default")) i18n.tr("Open") else action.key;
+                const action_id = (@as(u64, record.id) << 32) | @as(u64, @intCast(index));
+                // Partially revealed buttons are painted but are not clickable.
+                const action_state = if (action_box.y + action_box.h <= y + hit_h) popup.hitGlow(action_box, .notification_action, action_id, popup.listClip()) else button.State{};
+                button.paint(renderer, action_box, .{ .variant = .ghost, .size = .sm, .label = label }, action_state);
+            }
+        }
+    }
+
     const dismiss_box: Rect = .{ .x = width - inset - 32, .y = y + 3, .w = 28, .h = 28 };
     if (hit_h >= 31) button.paint(renderer, dismiss_box, .{ .variant = .ghost, .size = .sm, .icon = .close, .label = i18n.tr("Dismiss") }, popup.hitGlow(dismiss_box, .notification_dismiss, record.id, popup.listClip()));
     if (count > 1) {
