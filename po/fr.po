@@ -5051,7 +5051,7 @@ msgstr "Définir la profondeur"
 
 #: src/control_center/sections/printers_details.zig
 msgid "Set as my default"
-msgstr "Définir comme valeur par défaut personnelle"
+msgstr "Définir par défaut pour moi"
 
 #: src/control_center/sections/printers_details.zig
 msgid "Set as system default"
@@ -13006,7 +13006,7 @@ msgstr "Champs de texte"
 
 #: src/widget_factory/pages.zig
 msgid "This theme has no relief (relief_depth is 0), so it is shown at depth 2."
-msgstr "Ce thème n'a pas de relief (relief_depth vaut 0) ; il est donc affiché avec une profondeur de 2."
+msgstr "Ce thème n'a pas de relief (relief_depth vaut 0), affiché ici avec une profondeur de 2."
 
 #: src/widget_factory/pages.zig
 msgid "Try it"

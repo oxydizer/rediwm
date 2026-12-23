@@ -219,7 +219,9 @@ pub fn settingRow(children: *[2]Widget) Widget {
             control.height = .{ .fixed = metrics.control_height };
         },
         .text => {
-            control.width = .{ .fixed = metrics.select_width };
+            const style = control.kind.text;
+            // A value longer than the shared column takes its own width.
+            control.width = .{ .fixed = @max(metrics.select_width, @ceil(ui.measure.textNatural(style.content, style.family, style.weight, style.font_size).w)) };
             control.kind.text.right_aligned = true;
         },
         else => {},
