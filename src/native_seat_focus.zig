@@ -7,7 +7,7 @@ const Server = c.struct_server;
 const Surface = c.struct_surface;
 const Resource = wl.Resource;
 const Host = c.struct_desktop_host;
-pub const Devices = wl.Iterator(c.struct_wl_resource, "link");
+const Devices = wl.Resources;
 
 pub fn hostOf(seat: *const Seat) ?*const Host {
     return seat.server.*.desktop_input;
@@ -20,11 +20,6 @@ pub fn nextSerial(seat: *const Seat) u32 {
 pub fn mapped(candidate: ?*const Surface) bool {
     const surface = candidate orelse return false;
     return surface.root != null and surface.base != null;
-}
-
-pub fn owns(device: Resource, candidate: ?*const Surface) bool {
-    const target = candidate orelse return false;
-    return target.base != null and c.wl_resource_get_client(device) == c.wl_resource_get_client(target.base);
 }
 
 pub fn sendFrame(resource: Resource) void {
@@ -52,7 +47,7 @@ pub fn hover(seat: *Seat, target: ?*Surface) void {
     const enter = nextSerial(seat);
     var leaving = Devices.init(&seat.pointers);
     while (leaving.next()) |resource| {
-        if (!owns(resource, seat.hover)) continue;
+        if (!wl.owns(resource, seat.hover)) continue;
         c.wl_pointer_send_leave(resource, leave, seat.hover.*.base);
         sendFrame(resource);
     }
@@ -61,7 +56,7 @@ pub fn hover(seat: *Seat, target: ?*Surface) void {
     c.cursor_focus(&seat.cursor, target, enter);
     var entering = Devices.init(&seat.pointers);
     while (entering.next()) |resource| {
-        if (owns(resource, target)) pointerEnter(seat, resource, enter);
+        if (wl.owns(resource, target)) pointerEnter(seat, resource, enter);
     }
 }
 
@@ -98,14 +93,14 @@ pub fn focus(seat: *Seat, target: ?*Surface) void {
         const enter = nextSerial(seat);
         var leaving = Devices.init(&seat.keyboards);
         while (leaving.next()) |resource| {
-            if (owns(resource, seat.focus)) c.wl_keyboard_send_leave(resource, leave, seat.focus.*.base);
+            if (wl.owns(resource, seat.focus)) c.wl_keyboard_send_leave(resource, leave, seat.focus.*.base);
         }
         seat.focus = target;
         c.seat_reset_serials(seat);
         c.window_focus(seat.server, target);
         var entering = Devices.init(&seat.keyboards);
         while (entering.next()) |resource| {
-            if (owns(resource, target)) keyboardEnter(seat, resource, enter);
+            if (wl.owns(resource, target)) keyboardEnter(seat, resource, enter);
         }
         const selecting = target != null and seat.server.*.locker == null;
         c.clipboard_focus(seat, if (selecting) c.wl_resource_get_client(target.?.base) else null);

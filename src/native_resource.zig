@@ -47,3 +47,10 @@ pub fn Iterator(comptime T: type, comptime field: []const u8) type {
 }
 
 pub const Surfaces = Iterator(c.struct_surface, "link");
+pub const Resources = Iterator(c.struct_wl_resource, "link");
+
+// Whether this input object belongs to the client behind a mapped surface.
+pub fn owns(device: Resource, candidate: ?*const c.struct_surface) bool {
+    const target = candidate orelse return false;
+    return target.base != null and c.wl_resource_get_client(device) == c.wl_resource_get_client(target.base);
+}

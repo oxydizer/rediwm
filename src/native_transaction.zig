@@ -50,8 +50,7 @@ pub export fn rules_drop(rules: ?*Rules) void {
     shared.refs -= 1;
     if (shared.refs != 0) return;
     c.pixman_region32_fini(&shared.region);
-    // Pointer constraints allocate the rules.
-    std.c.free(shared);
+    alloc.destroy(shared);
 }
 
 fn discard(dropped: ?*Update) void {

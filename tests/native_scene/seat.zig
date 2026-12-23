@@ -3,23 +3,16 @@
 // The expected hash was recorded from the original seat.c at 49a3a2cd.
 const std = @import("std");
 const c = @import("native_scene");
+const trace = @import("trace.zig");
 const expect = std.testing.expect;
 const Surface = c.struct_surface;
 const Seat = c.struct_seat;
 const Server = c.struct_server;
-const Resource = [*c]c.struct_wl_resource;
+const Resource = trace.Resource;
 const Fixed = c.wl_fixed_t;
-const recorded: u64 = 3527015917244311572;
+const recorded: u64 = 12530981220707638625;
 
-var hash: u64 = 0;
-var calls: std.EnumArray(Call, usize) = .initFill(0);
 const Call = enum {
-    event,
-    post_error,
-    serial,
-    proxy,
-    listen,
-    destroy_proxy,
     repaint,
     position,
     desktop_changed,
@@ -66,20 +59,10 @@ const Call = enum {
     state,
 };
 
-fn log(call: Call, values: anytype) void {
-    calls.getPtr(call).* += 1;
-    var state = std.hash.Wyhash.init(hash);
-    state.update(@tagName(call));
-    inline for (values) |value| {
-        const word: i64 = switch (@typeInfo(@TypeOf(value))) {
-            .bool => @intFromBool(value),
-            .float => @bitCast(@as(f64, value)),
-            else => @intCast(value),
-        };
-        state.update(std.mem.asBytes(&word));
-    }
-    hash = state.final();
-}
+const slots = &trace.slots;
+const number = trace.number;
+const calls = trace.Log(Call);
+const log = calls.log;
 
 var server: Server = undefined;
 var surfaces: [6]Surface = undefined;
@@ -87,7 +70,6 @@ var trees: [6]c.struct_rediwm_tree = undefined;
 var buffers: [6]c.struct_rediwm_buffer = undefined;
 var layer: c.struct_layer = undefined;
 var clients: [2]u64 align(16) = undefined;
-var proxies: [4]u64 align(16) = undefined;
 var opaque_slot: u64 align(16) = 0;
 // What the collaborators report next.
 var under: ?usize = null;
@@ -114,93 +96,6 @@ fn pick(slot: ?usize) [*c]Surface {
 fn pickMapped(slot: ?usize) [*c]Surface {
     const i = slot orelse return null;
     return if (surfaces[i].base != null) &surfaces[i] else null;
-}
-
-const Slot = struct { resource: c.struct_wl_resource = .{}, requests: ?*const anyopaque = null, data: ?*anyopaque = null, gone: c.wl_resource_destroy_func_t = null, version: c_int = 0 };
-var slots: [32]Slot = undefined;
-fn slotOf(resource: Resource) *Slot {
-    const inner: *c.struct_wl_resource = resource;
-    return @fieldParentPtr("resource", inner);
-}
-fn number(resource: Resource) i64 {
-    return @intCast((@intFromPtr(slotOf(resource)) - @intFromPtr(&slots)) / @sizeOf(Slot));
-}
-export fn wl_resource_create(client: ?*c.struct_wl_client, _: [*c]const c.struct_wl_interface, version: c_int, id: u32) Resource {
-    slots[id] = .{ .version = version };
-    slots[id].resource.client = client;
-    return &slots[id].resource;
-}
-export fn wl_resource_set_implementation(resource: Resource, requests: ?*const anyopaque, data: ?*anyopaque, gone: c.wl_resource_destroy_func_t) void {
-    const slot = slotOf(resource);
-    slot.requests = requests;
-    slot.data = data;
-    slot.gone = gone;
-}
-export fn wl_resource_get_user_data(resource: Resource) ?*anyopaque {
-    return slotOf(resource).data;
-}
-export fn wl_resource_get_version(resource: Resource) c_int {
-    return slotOf(resource).version;
-}
-export fn wl_resource_get_client(resource: Resource) ?*c.struct_wl_client {
-    return resource.*.client;
-}
-export fn wl_resource_get_link(resource: Resource) [*c]c.struct_wl_list {
-    return &resource.*.link;
-}
-export fn wl_resource_from_link(link: [*c]c.struct_wl_list) Resource {
-    const inner: *c.struct_wl_list = link;
-    const resource: *c.struct_wl_resource = @fieldParentPtr("link", inner);
-    return resource;
-}
-export fn wl_resource_destroy(resource: Resource) void {
-    if (slotOf(resource).gone) |gone| gone(resource);
-    slotOf(resource).* = .{};
-}
-export fn wl_client_post_no_memory(_: ?*c.struct_wl_client) void {}
-export fn wl_resource_post_event(resource: Resource, opcode: u32, ...) void {
-    log(.event, .{ number(resource), opcode });
-}
-export fn wl_resource_post_error(resource: Resource, code: u32, _: [*c]const u8, ...) void {
-    log(.post_error, .{ number(resource), code });
-}
-var bind: c.wl_global_bind_func_t = null;
-export fn wl_global_create(_: ?*c.struct_wl_display, _: [*c]const c.struct_wl_interface, version: c_int, _: ?*anyopaque, callback: c.wl_global_bind_func_t) ?*c.struct_wl_global {
-    log(.serial, .{version});
-    bind = callback;
-    return @ptrCast(&opaque_slot);
-}
-var next_serial: u32 = 0;
-export fn wl_display_next_serial(_: ?*c.struct_wl_display) u32 {
-    next_serial += 1;
-    log(.serial, .{next_serial});
-    return next_serial;
-}
-
-const Proxy = ?*c.struct_wl_proxy;
-var seat_events: ?*const c.struct_wl_seat_listener = null;
-fn proxyIndex(proxy: Proxy) usize {
-    return (@intFromPtr(proxy) - @intFromPtr(&proxies)) / 8;
-}
-export fn wl_proxy_marshal_flags(proxy: Proxy, opcode: u32, interface: ?*const c.struct_wl_interface, version: u32, flags: u32, ...) Proxy {
-    log(.proxy, .{ opcode, version, flags });
-    _ = proxy;
-    if (interface == &c.wl_seat_interface) return @ptrCast(&proxies[1]);
-    if (interface == &c.wl_pointer_interface) return @ptrCast(&proxies[2]);
-    if (interface == &c.wl_keyboard_interface) return @ptrCast(&proxies[3]);
-    return null;
-}
-export fn wl_proxy_add_listener(proxy: Proxy, events: ?*const anyopaque, _: ?*anyopaque) c_int {
-    log(.listen, .{proxyIndex(proxy)});
-    if (proxyIndex(proxy) == 1) seat_events = @ptrCast(@alignCast(events));
-    return 0;
-}
-export fn wl_proxy_destroy(proxy: Proxy) void {
-    log(.destroy_proxy, .{proxyIndex(proxy)});
-}
-var proxy_version: u32 = 9;
-export fn wl_proxy_get_version(_: Proxy) u32 {
-    return proxy_version;
 }
 
 export fn repaint(_: *Server) void {
@@ -429,7 +324,8 @@ fn setup() !*Seat {
     server = .{ .desktop_input = &Host.table };
     c.wl_list_init(&server.surfaces);
     c.wl_list_init(&server.stack);
-    slots = @splat(.{});
+    trace.reset();
+    trace.interfaces[1..4].* = .{ &c.wl_seat_interface, &c.wl_pointer_interface, &c.wl_keyboard_interface };
     layer = .{};
     for (&surfaces, &trees, &buffers, 0..) |*surface, *tree, *buffer, i| {
         surface.* = .{ .server = &server, .tree = tree, .root = surface, .map_id = i + 1 };
@@ -456,9 +352,9 @@ fn setup() !*Seat {
     try expect(c.seat_init(&server));
     const seat: *Seat = server.seat;
     // Version 3 has neither pointer frames nor key repeat.
-    bind.?(@ptrCast(&clients[0]), seat, 3, 8);
-    bind.?(@ptrCast(&clients[1]), seat, 9, 9);
-    c.seat_bind_parent(seat, @ptrCast(&proxies[0]), 44, 7);
+    trace.bindGlobal(&c.wl_seat_interface, &clients[0], seat, 3, 8);
+    trace.bindGlobal(&c.wl_seat_interface, &clients[1], seat, 9, 9);
+    c.seat_bind_parent(seat, trace.proxy(c.struct_wl_registry, 0), 44, 7);
     return seat;
 }
 
@@ -467,7 +363,7 @@ fn device(kind: usize, client: usize) void {
     const binding = &slots[8 + client];
     const requests: *const Bindings = @ptrCast(@alignCast(binding.requests.?));
     const id: u32 = @intCast(12 + kind * 2 + client);
-    if (slots[id].requests != null) return wl_resource_destroy(&slots[id].resource);
+    if (slots[id].requests != null) return trace.wl_resource_destroy(&slots[id].resource);
     const get = if (kind == 0) requests.get_pointer else requests.get_keyboard;
     get.?(binding.resource.client, &binding.resource, id);
 }
@@ -519,8 +415,8 @@ fn step(seat: *Seat, random: std.Random) void {
     } else if (chance < 72) {
         // The parent seat adds or removes devices.
         const flags = random.int(u3) | @as(u32, if (random.uintLessThan(u32, 3) != 0) 3 else 0);
-        proxy_version = if (random.boolean()) 9 else 2;
-        seat_events.?.capabilities.?(seat, @ptrCast(&proxies[1]), flags);
+        trace.proxy_version = if (random.boolean()) 9 else 2;
+        trace.listener(c.struct_wl_seat_listener, 1).capabilities.?(seat, trace.proxy(c.struct_wl_seat, 1), flags);
         if (seat.keyboard != null and seat.keymap < 0) {
             const reader = std.c.dup(0);
             c.seat_keyboard_events.keymap.?(seat, null, 1, reader, 60);
@@ -583,13 +479,12 @@ fn step(seat: *Seat, random: std.Random) void {
 }
 
 test "seat replays the recorded event order, focus and grab state" {
-    hash = 0;
     const seat = try setup();
     const requests: *const Bindings = @ptrCast(@alignCast(slots[8].requests.?));
     requests.get_keyboard.?(slots[8].resource.client, &slots[8].resource, 30);
     requests.get_touch.?(slots[8].resource.client, &slots[8].resource, 30);
-    try expect(calls.get(.post_error) == 2 and slots[30].requests == null);
-    seat_events.?.capabilities.?(seat, @ptrCast(&proxies[1]), 7);
+    try expect(trace.wire.count(.post_error) == 2 and slots[30].requests == null);
+    trace.listener(c.struct_wl_seat_listener, 1).capabilities.?(seat, trace.proxy(c.struct_wl_seat, 1), 7);
     requests.get_touch.?(slots[8].resource.client, &slots[8].resource, 30);
     var prng = std.Random.DefaultPrng.init(541);
     for (0..40_000) |_| {
@@ -598,14 +493,10 @@ test "seat replays the recorded event order, focus and grab state" {
     }
     c.seat_remove_parent(seat, 45);
     try expect(seat.parent != null);
-    for (12..16) |i| if (slots[i].requests != null) wl_resource_destroy(&slots[i].resource);
+    for (12..16) |i| if (slots[i].requests != null) trace.wl_resource_destroy(&slots[i].resource);
     c.seat_finish(seat);
     // The session must have exercised every collaborator.
-    for (std.enums.values(Call)) |call| {
-        if (calls.get(call) == 0) {
-            std.debug.print("never reached: {t}\n", .{call});
-            return error.IncompleteSession;
-        }
-    }
-    try std.testing.expectEqual(recorded, hash);
+    try calls.expectComplete();
+    try trace.wire.expectComplete();
+    try std.testing.expectEqual(recorded, trace.hash);
 }

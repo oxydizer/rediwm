@@ -1,6 +1,7 @@
 const std = @import("std");
 
 comptime {
+    _ = @import("native_pointer.zig");
     _ = @import("native_seat.zig");
     _ = @import("native_seat_protocols.zig");
     _ = @import("native_scroll.zig");

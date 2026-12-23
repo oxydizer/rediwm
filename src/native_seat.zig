@@ -91,7 +91,7 @@ export fn seat_capabilities(seat: *Seat, flags: u32) void {
     c.pointer_sync(seat);
     seat.capabilities = flags;
     seat.observed |= flags;
-    var bindings = focus.Devices.init(&seat.bindings);
+    var bindings = wl.Resources.init(&seat.bindings);
     while (bindings.next()) |resource| c.wl_seat_send_capabilities(resource, flags);
 }
 
@@ -137,7 +137,7 @@ fn getPointer(client: Client, binding: Resource, id: u32) callconv(.c) void {
     const seat = wl.owner(Seat, binding).?;
     if (!observed(seat, binding, c.WL_SEAT_CAPABILITY_POINTER, "no pointer device")) return;
     const resource = bindResource(client, id, c.wl_resource_get_version(binding), &c.wl_pointer_interface, &pointer_requests, seat, &seat.pointers);
-    if (resource != null and focus.owns(resource, seat.hover)) focus.pointerEnter(seat, resource, seat.cursor.child_serial);
+    if (resource != null and wl.owns(resource, seat.hover)) focus.pointerEnter(seat, resource, seat.cursor.child_serial);
 }
 
 const keyboard_requests: c.struct_wl_keyboard_interface = .{ .release = wl.destroy_request };
@@ -150,7 +150,7 @@ fn getKeyboard(client: Client, binding: Resource, id: u32) callconv(.c) void {
     if (resource == null) return;
     if (version >= c.WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION) c.wl_keyboard_send_repeat_info(resource, seat.rate, seat.delay);
     if (seat.keymap >= 0) c.wl_keyboard_send_keymap(resource, seat.format, seat.keymap, seat.size);
-    if (focus.owns(resource, seat.focus)) focus.keyboardEnter(seat, resource, focus.nextSerial(seat));
+    if (wl.owns(resource, seat.focus)) focus.keyboardEnter(seat, resource, focus.nextSerial(seat));
 }
 
 fn getTouch(client: Client, binding: Resource, id: u32) callconv(.c) void {

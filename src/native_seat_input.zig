@@ -2,6 +2,7 @@
 // serials never cross displays; every client event gets a child serial.
 const std = @import("std");
 const c = @import("native_scene");
+const wl = @import("native_resource.zig");
 const focus = @import("native_seat_focus.zig");
 const grab = @import("native_seat_grab.zig");
 const windows = @import("native_seat_windows.zig");
@@ -10,7 +11,7 @@ const Surface = c.struct_surface;
 const Pointer = ?*c.struct_wl_pointer;
 const Keyboard = ?*c.struct_wl_keyboard;
 const Window = ?*c.struct_wl_surface;
-const Devices = focus.Devices;
+const Devices = wl.Resources;
 
 fn from(data: ?*anyopaque) *Seat {
     return @ptrCast(@alignCast(data.?));
@@ -58,7 +59,7 @@ pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window)
 fn sendMotion(seat: *Seat, time: u32) void {
     var pointers = Devices.init(&seat.pointers);
     while (pointers.next()) |resource| {
-        if (!focus.owns(resource, seat.hover)) continue;
+        if (!wl.owns(resource, seat.hover)) continue;
         c.wl_pointer_send_motion(resource, time, seat.sx, seat.sy);
         focus.sendFrame(resource);
     }
@@ -175,7 +176,7 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     }
     var pointers = Devices.init(&seat.pointers);
     while (pointers.next()) |resource| {
-        if (!focus.owns(resource, seat.hover)) continue;
+        if (!wl.owns(resource, seat.hover)) continue;
         c.remember_input(seat, resource, event);
         c.wl_pointer_send_button(resource, event, time, code, state);
         focus.sendFrame(resource);
@@ -289,7 +290,7 @@ fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, stat
     const event = focus.nextSerial(seat);
     var keyboards = Devices.init(&seat.keyboards);
     while (keyboards.next()) |resource| {
-        if (!focus.owns(resource, seat.focus)) continue;
+        if (!wl.owns(resource, seat.focus)) continue;
         c.remember_input(seat, resource, event);
         c.wl_keyboard_send_key(resource, event, time, code, state);
     }
@@ -305,7 +306,7 @@ fn modifiersChanged(data: ?*anyopaque, _: Keyboard, _: u32, depressed: u32, latc
     const event = focus.nextSerial(seat);
     var keyboards = Devices.init(&seat.keyboards);
     while (keyboards.next()) |resource| {
-        if (focus.owns(resource, seat.focus)) focus.sendModifiers(seat, resource, event);
+        if (wl.owns(resource, seat.focus)) focus.sendModifiers(seat, resource, event);
     }
 }
 

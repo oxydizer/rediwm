@@ -1,5 +1,12 @@
 #pragma once
 #include "protocols.h"
+// Declare the parent objects before the seat structures that name them.
+#include "pointer-constraints-client.h"
+#include "pointer-constraints-server.h"
+#include "pointer-warp-client.h"
+#include "pointer-warp-server.h"
+#include "relative-pointer-client.h"
+#include "relative-pointer-server.h"
 #include "seat_internal.h"
 #include "xdg-activation-server.h"
 #include "ext-idle-notify-server.h"
