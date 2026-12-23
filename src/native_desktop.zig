@@ -20,7 +20,6 @@ comptime {
     _ = @import("native_headless.zig").frame_time_ms;
     _ = @import("native_headless.zig").frame_time_ns;
     _ = @import("native_headless.zig").native_wake_fd;
-    _ = @import("native_nested.zig").native_resize;
     _ = @import("native_nested.zig").native_activation_token;
     if (@import("native_options").kms) {
         _ = @import("native_direct_input.zig");

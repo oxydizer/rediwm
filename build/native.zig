@@ -56,7 +56,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         "native/pointer.h",
         "surface_transform.h",
         "native/seat_internal.h",
-        "native/seat.c",
+
         "native/seat.h",
         "node.c",
         "node_core.h",

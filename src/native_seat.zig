@@ -1,0 +1,231 @@
+// One parent seat, one child seat: device capabilities, client bindings and
+// the seat's lifetime.
+const std = @import("std");
+const c = @import("native_scene");
+const wl = @import("native_resource.zig");
+const focus = @import("native_seat_focus.zig");
+const grab = @import("native_seat_grab.zig");
+const input = @import("native_seat_input.zig");
+const alloc = std.heap.c_allocator;
+const Client = wl.Client;
+const Resource = wl.Resource;
+const Seat = c.struct_seat;
+const Server = c.struct_server;
+const Surface = c.struct_surface;
+const Parent = ?*c.struct_wl_seat;
+const seat_version = 9;
+
+fn from(data: ?*anyopaque) *Seat {
+    return @ptrCast(@alignCast(data.?));
+}
+
+export fn seat_begin_drag(seat: *Seat) void {
+    seat.press_serial = 0;
+    focus.hover(seat, null);
+    c.pointer_sync(seat);
+}
+
+export fn seat_desktop_ready(seat: *Seat) void {
+    const host = focus.hostOf(seat) orelse return;
+    host.keymap.?(host.context, seat.keymap, if (seat.format == c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) seat.size else 0);
+    host.repeat.?(host.context, seat.rate, seat.delay);
+    focus.desktopModifiers(seat);
+}
+
+fn allowPopup(surface: [*c]Surface, binding: Resource, serial: u32) callconv(.c) bool {
+    const seat: *Seat = surface.*.server.*.seat;
+    return wl.owner(Seat, binding) == seat and seat.focus == surface.*.popup.parent and
+        seat.grab.target == null and c.seat_take_serial(seat, c.wl_resource_get_client(binding), serial, c.INPUT_ACTION);
+}
+
+fn dropPointer(seat: *Seat) void {
+    const pointer = seat.pointer orelse return;
+    input.seat_leave(seat, pointer, 0, null);
+    c.cursor_pointer(&seat.cursor, null);
+    if (c.wl_pointer_get_version(pointer) >= c.WL_POINTER_RELEASE_SINCE_VERSION)
+        c.wl_pointer_release(pointer)
+    else
+        c.wl_pointer_destroy(pointer);
+    seat.pointer = null;
+}
+
+fn dropKeyboard(seat: *Seat) void {
+    const keyboard = seat.keyboard orelse return;
+    input.keyboardOut(seat, keyboard, 0, null);
+    if (c.wl_keyboard_get_version(keyboard) >= c.WL_KEYBOARD_RELEASE_SINCE_VERSION)
+        c.wl_keyboard_release(keyboard)
+    else
+        c.wl_keyboard_destroy(keyboard);
+    seat.keyboard = null;
+    if (seat.keymap >= 0) _ = std.c.close(seat.keymap);
+    seat.keymap = -1;
+    seat.rate = 0;
+    seat.delay = 0;
+}
+
+fn parentCapabilities(data: ?*anyopaque, parent: Parent, flags: u32) callconv(.c) void {
+    const seat = from(data);
+    if (flags & c.WL_SEAT_CAPABILITY_POINTER == 0) {
+        dropPointer(seat);
+    } else if (seat.pointer == null) {
+        seat.pointer = c.wl_seat_get_pointer(parent);
+        c.cursor_pointer(&seat.cursor, seat.pointer);
+        if (seat.pointer) |pointer| _ = c.wl_pointer_add_listener(pointer, &c.seat_pointer_events, seat);
+    }
+    if (flags & c.WL_SEAT_CAPABILITY_KEYBOARD == 0) {
+        dropKeyboard(seat);
+    } else if (seat.keyboard == null) {
+        seat.keyboard = c.wl_seat_get_keyboard(parent);
+        if (seat.keyboard) |keyboard| _ = c.wl_keyboard_add_listener(keyboard, &input.seat_keyboard_events, seat);
+    }
+    c.touch_capability(&seat.touch, parent, flags & c.WL_SEAT_CAPABILITY_TOUCH != 0);
+    // Touch also drives an emulated pointer.
+    var available: u32 = 0;
+    if (seat.touch.parent != null) available |= c.WL_SEAT_CAPABILITY_TOUCH | c.WL_SEAT_CAPABILITY_POINTER;
+    if (seat.pointer != null) available |= c.WL_SEAT_CAPABILITY_POINTER;
+    if (seat.keyboard != null) available |= c.WL_SEAT_CAPABILITY_KEYBOARD;
+    seat_capabilities(seat, available);
+}
+
+export fn seat_capabilities(seat: *Seat, flags: u32) void {
+    c.pointer_sync(seat);
+    seat.capabilities = flags;
+    seat.observed |= flags;
+    var bindings = focus.Devices.init(&seat.bindings);
+    while (bindings.next()) |resource| c.wl_seat_send_capabilities(resource, flags);
+}
+
+fn parentName(_: ?*anyopaque, _: Parent, _: [*c]const u8) callconv(.c) void {}
+
+const parent_events: c.struct_wl_seat_listener = .{ .capabilities = parentCapabilities, .name = parentName };
+
+export fn seat_bind_parent(seat: *Seat, registry: ?*c.struct_wl_registry, name: u32, version: u32) void {
+    if (seat.parent != null) return;
+    seat.name = name;
+    seat.parent = @ptrCast(c.wl_registry_bind(registry, name, &c.wl_seat_interface, @min(version, seat_version)));
+    if (seat.parent) |parent| _ = c.wl_seat_add_listener(parent, &parent_events, seat);
+}
+
+export fn seat_remove_parent(seat: *Seat, name: u32) void {
+    const parent = seat.parent orelse return;
+    if (seat.name != name) return;
+    parentCapabilities(seat, parent, 0);
+    c.wl_seat_destroy(parent);
+    seat.parent = null;
+}
+
+fn unbind(resource: Resource) callconv(.c) void {
+    c.wl_list_remove(c.wl_resource_get_link(resource));
+}
+
+fn bindResource(client: Client, id: u32, version: c_int, interface: *const c.struct_wl_interface, requests: *const anyopaque, seat: *Seat, list: *c.struct_wl_list) Resource {
+    const resource = wl.create_version(client, id, @intCast(version), interface, requests, seat, unbind);
+    if (resource != null) c.wl_list_insert(list, c.wl_resource_get_link(resource));
+    return resource;
+}
+
+// A client may ask for any device the seat has ever announced.
+fn observed(seat: *const Seat, binding: Resource, capability: u32, message: [*:0]const u8) bool {
+    if (seat.observed & capability != 0) return true;
+    c.wl_resource_post_error(binding, c.WL_SEAT_ERROR_MISSING_CAPABILITY, message);
+    return false;
+}
+
+const pointer_requests: c.struct_wl_pointer_interface = .{ .set_cursor = c.cursor_set, .release = wl.destroy_request };
+
+fn getPointer(client: Client, binding: Resource, id: u32) callconv(.c) void {
+    const seat = wl.owner(Seat, binding).?;
+    if (!observed(seat, binding, c.WL_SEAT_CAPABILITY_POINTER, "no pointer device")) return;
+    const resource = bindResource(client, id, c.wl_resource_get_version(binding), &c.wl_pointer_interface, &pointer_requests, seat, &seat.pointers);
+    if (resource != null and focus.owns(resource, seat.hover)) focus.pointerEnter(seat, resource, seat.cursor.child_serial);
+}
+
+const keyboard_requests: c.struct_wl_keyboard_interface = .{ .release = wl.destroy_request };
+
+fn getKeyboard(client: Client, binding: Resource, id: u32) callconv(.c) void {
+    const seat = wl.owner(Seat, binding).?;
+    if (!observed(seat, binding, c.WL_SEAT_CAPABILITY_KEYBOARD, "no keyboard device")) return;
+    const version = c.wl_resource_get_version(binding);
+    const resource = bindResource(client, id, version, &c.wl_keyboard_interface, &keyboard_requests, seat, &seat.keyboards);
+    if (resource == null) return;
+    if (version >= c.WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION) c.wl_keyboard_send_repeat_info(resource, seat.rate, seat.delay);
+    if (seat.keymap >= 0) c.wl_keyboard_send_keymap(resource, seat.format, seat.keymap, seat.size);
+    if (focus.owns(resource, seat.focus)) focus.keyboardEnter(seat, resource, focus.nextSerial(seat));
+}
+
+fn getTouch(client: Client, binding: Resource, id: u32) callconv(.c) void {
+    const seat = wl.owner(Seat, binding).?;
+    if (observed(seat, binding, c.WL_SEAT_CAPABILITY_TOUCH, "no touch device")) c.touch_bind(&seat.touch, client, binding, id);
+}
+
+const seat_requests: c.struct_wl_seat_interface = .{
+    .get_pointer = getPointer,
+    .get_keyboard = getKeyboard,
+    .get_touch = getTouch,
+    .release = wl.destroy_request,
+};
+
+fn bind(client: Client, data: ?*anyopaque, version: u32, id: u32) callconv(.c) void {
+    const seat = from(data);
+    const binding = bindResource(client, id, @intCast(version), &c.wl_seat_interface, &seat_requests, seat, &seat.bindings);
+    if (binding == null) return;
+    if (version >= c.WL_SEAT_NAME_SINCE_VERSION) c.wl_seat_send_name(binding, "native");
+    c.wl_seat_send_capabilities(binding, seat.capabilities);
+}
+
+// The session lock starts from a clean seat; nothing held may reach it.
+fn resetInput(raw: [*c]Seat) callconv(.c) void {
+    const seat: *Seat = raw;
+    seat.touch.emulating = false;
+    c.seat_touch_events.cancel.?(&seat.touch, null);
+    seat.buttons = 0;
+    seat.press_serial = 0;
+    inline for (.{ "panel_hover", "panel_grab", "desktop_grab", "dismiss_grab", "consumed_escape" }) |flag| @field(seat, flag) = false;
+    seat.keys.size = 0;
+    seat.activation = .{};
+    seat.selected = null;
+    seat.server.*.pending_focus = 0;
+    focus.hover(seat, null);
+    focus.focus(seat, null);
+    c.drag_cancel(seat);
+    grab.end(seat, true);
+    if (focus.grabRoot(seat)) |popup| c.popup_dismiss(popup);
+    c.desktop_motion(seat.server, 0, 0, false);
+}
+
+export fn seat_init(server: *Server) bool {
+    const seat = alloc.create(Seat) catch return false;
+    seat.* = .{ .server = server, .keymap = -1 };
+    seat.cursor.server = server;
+    seat.touch.server = server;
+    c.wl_list_init(&seat.touch.devices);
+    c.wl_list_init(&seat.protocols.receivers);
+    c.wl_list_init(&seat.text.inputs);
+    c.wl_array_init(&seat.keys);
+    c.wl_list_init(&seat.bindings);
+    c.wl_list_init(&seat.pointers);
+    c.wl_list_init(&seat.keyboards);
+    server.seat = seat;
+    server.reset_input = resetInput;
+    server.sync_focus = input.sceneChanged;
+    server.begin_grab = grab.begin;
+    server.allow_popup = allowPopup;
+    return c.idle_init(seat) and c.activation_init(seat) and c.clipboard_init(seat, server.display) and
+        c.wl_global_create(server.display, &c.wl_seat_interface, seat_version, seat, bind) != null;
+}
+
+export fn seat_finish(finished: ?*Seat) void {
+    const seat = finished orelse return;
+    // Child resources have already been destroyed.
+    seat.grab.target = null;
+    seat.hover = null;
+    seat.focus = null;
+    seat.selected = null;
+    seat_remove_parent(seat, seat.name);
+    if (seat.keymap >= 0) _ = std.c.close(seat.keymap);
+    c.pointer_finish(seat);
+    c.text_finish(seat);
+    c.cursor_finish(&seat.cursor);
+    c.wl_array_release(&seat.keys);
+    alloc.destroy(seat);
+}
