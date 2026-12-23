@@ -35,6 +35,16 @@ pub const NotificationRecord = struct {
     time_ms: i64,
     closed: bool = false,
     close_reason: ?u32 = null,
+    app_key: []const u8 = "",
+    unread: bool = true,
+
+    pub fn deinit(self: NotificationRecord, allocator: std.mem.Allocator) void {
+        allocator.free(self.app_name);
+        allocator.free(self.summary);
+        allocator.free(self.body);
+        allocator.free(self.app_icon);
+        allocator.free(self.app_key);
+    }
 };
 
 pub const Rule = struct {
@@ -52,6 +62,7 @@ pub const Manager = struct {
     file_chooser: ?*@import("../session/file_chooser.zig").Manager = null,
     toasts: std.ArrayList(*Toast) = .empty,
     history: std.ArrayList(NotificationRecord) = .empty,
+    history_revision: u64 = 0,
     next_id: u32 = 1,
     dnd: bool = false,
     default_timeout_ms: u32 = 5000,
@@ -113,12 +124,7 @@ pub const Manager = struct {
         }
         self.toasts.deinit(self.allocator);
 
-        for (self.history.items) |rec| {
-            self.allocator.free(rec.app_name);
-            self.allocator.free(rec.summary);
-            self.allocator.free(rec.body);
-            self.allocator.free(rec.app_icon);
-        }
+        for (self.history.items) |rec| rec.deinit(self.allocator);
         self.history.deinit(self.allocator);
 
         if (self.conn) |conn| {
@@ -193,9 +199,15 @@ pub const Manager = struct {
         // In-place update for replaces_id
         if (replaces_id != 0) {
             if (self.findToast(replaces_id)) |existing| {
+                // Prepare both owners before changing either published view.
+                // If allocation fails, the previous toast and history remain intact.
+                const record = try self.prepareHistory(replaces_id, content, urgency, now_ms, desktop_entry);
+                errdefer record.deinit(self.allocator);
+                try self.reserveHistory(replaces_id);
                 const old_icon = existing.icon_entry;
                 try existing.updateContent(content, urgency, resident, transient, expire_timeout, now_ms);
                 owned_image = null;
+                self.commitHistory(record);
                 if (old_icon) |entry| self.server.iconRelease(entry.id);
                 self.resolveIcon(existing);
                 self.relayoutStack(now_ms);
@@ -210,7 +222,7 @@ pub const Manager = struct {
         if (self.next_id == 0) self.next_id = 1;
 
         if (!should_show_toast) {
-            try self.addHistory(id, content, urgency, now_ms);
+            try self.addHistory(id, content, urgency, now_ms, desktop_entry);
             return id;
         }
 
@@ -218,7 +230,7 @@ pub const Manager = struct {
         const toast = try Toast.create(self.allocator, self.server.overlay_tree, self, id, content, urgency, resident, transient, expire_timeout, now_ms);
         owned_image = null;
         errdefer self.destroyToast(toast);
-        try self.addHistory(id, content, urgency, now_ms);
+        try self.addHistory(id, content, urgency, now_ms, desktop_entry);
 
         if (self.toasts.items.len >= self.max_visible) {
             for (self.toasts.items) |other| {
@@ -402,6 +414,7 @@ pub const Manager = struct {
                 _ = self.toasts.orderedRemove(i);
                 removed_any = true;
 
+                self.updateHistoryClosed(toast.id, toast.close_reason);
                 self.emitNotificationClosed(toast.id, toast.close_reason);
                 self.broadcastClosed(toast.id, toast.close_reason);
 
@@ -485,19 +498,23 @@ pub const Manager = struct {
             self.server.scheduleFrames();
         }
         if (std.mem.eql(u8, which, "history") or std.mem.eql(u8, which, "all")) {
-            for (self.history.items) |rec| {
-                self.allocator.free(rec.app_name);
-                self.allocator.free(rec.summary);
-                self.allocator.free(rec.body);
-                self.allocator.free(rec.app_icon);
-            }
-            self.history.clearRetainingCapacity();
+            self.clearHistory();
         }
     }
 
-    fn addHistory(self: *Manager, id: u32, content: toast_mod.Content, urgency: u8, time_ms: i64) !void {
-        const full = self.history.items.len >= 50;
-        if (!full) try self.history.ensureUnusedCapacity(self.allocator, 1);
+    fn historyIndex(self: *const Manager, id: u32) ?usize {
+        for (self.history.items, 0..) |record, i| {
+            if (record.id == id) return i;
+        }
+        return null;
+    }
+
+    fn reserveHistory(self: *Manager, id: u32) !void {
+        if (self.historyIndex(id) == null and self.history.items.len < @import("center_model.zig").capacity)
+            try self.history.ensureUnusedCapacity(self.allocator, 1);
+    }
+
+    fn prepareHistory(self: *Manager, id: u32, content: toast_mod.Content, urgency: u8, time_ms: i64, desktop_entry: []const u8) !NotificationRecord {
         const app_name = try self.allocator.dupe(u8, content.app_name);
         errdefer self.allocator.free(app_name);
         const summary = try self.allocator.dupe(u8, content.summary);
@@ -505,15 +522,10 @@ pub const Manager = struct {
         const body = try self.allocator.dupe(u8, content.body);
         errdefer self.allocator.free(body);
         const app_icon = try self.allocator.dupe(u8, content.app_icon);
+        errdefer self.allocator.free(app_icon);
+        const app_key = try self.allocator.dupe(u8, if (desktop_entry.len != 0) desktop_entry else content.app_name);
 
-        if (full) {
-            const old = self.history.orderedRemove(0);
-            self.allocator.free(old.app_name);
-            self.allocator.free(old.summary);
-            self.allocator.free(old.body);
-            self.allocator.free(old.app_icon);
-        }
-        self.history.appendAssumeCapacity(.{
+        return .{
             .id = id,
             .app_name = app_name,
             .summary = summary,
@@ -521,17 +533,72 @@ pub const Manager = struct {
             .app_icon = app_icon,
             .urgency = urgency,
             .time_ms = time_ms,
-        });
+            .app_key = app_key,
+        };
+    }
+
+    // The capacity check and string copies have already succeeded. Commit
+    // the new record at the end so replacements become the newest card.
+    fn commitHistory(self: *Manager, record: NotificationRecord) void {
+        if (self.historyIndex(record.id)) |i| {
+            self.history.orderedRemove(i).deinit(self.allocator);
+        } else if (self.history.items.len >= @import("center_model.zig").capacity) {
+            self.history.orderedRemove(0).deinit(self.allocator);
+        }
+        self.history.appendAssumeCapacity(record);
+        self.history_revision +%= 1;
+    }
+
+    fn addHistory(self: *Manager, id: u32, content: toast_mod.Content, urgency: u8, time_ms: i64, desktop_entry: []const u8) !void {
+        try self.reserveHistory(id);
+        const record = try self.prepareHistory(id, content, urgency, time_ms, desktop_entry);
+        self.commitHistory(record);
     }
 
     fn updateHistoryClosed(self: *Manager, id: u32, reason: u32) void {
-        for (self.history.items) |*rec| {
-            if (rec.id == id) {
-                rec.closed = true;
-                rec.close_reason = reason;
-                break;
-            }
+        const i = self.historyIndex(id) orelse return;
+        const rec = &self.history.items[i];
+        if (rec.closed and rec.close_reason == reason) return;
+        rec.closed = true;
+        rec.close_reason = reason;
+        self.history_revision +%= 1;
+    }
+
+    pub fn markHistoryRead(self: *Manager, id: u32) void {
+        const i = self.historyIndex(id) orelse return;
+        if (!self.history.items[i].unread) return;
+        self.history.items[i].unread = false;
+        self.history_revision +%= 1;
+    }
+
+    pub fn markAllHistoryRead(self: *Manager) void {
+        var changed = false;
+        for (self.history.items) |*record| {
+            changed = changed or record.unread;
+            record.unread = false;
         }
+        if (changed) self.history_revision +%= 1;
+    }
+
+    pub fn dismissHistory(self: *Manager, id: u32) void {
+        const i = self.historyIndex(id) orelse return;
+        self.closeNotification(id, 2);
+        self.history.orderedRemove(i).deinit(self.allocator);
+        self.history_revision +%= 1;
+    }
+
+    pub fn centerProjection(self: *const Manager, grouping: @import("center_model.zig").Grouping) @import("center_model.zig").Projection {
+        const model = @import("center_model.zig");
+        var entries: [model.capacity]model.Entry = undefined;
+        for (self.history.items, 0..) |record, i| {
+            entries[i] = .{
+                .id = record.id,
+                .app_key = record.app_key,
+                .unread = record.unread,
+                .critical = record.urgency == 2,
+            };
+        }
+        return model.Projection.build(entries[0..self.history.items.len], grouping);
     }
 
     fn emitNotificationClosed(self: *Manager, id: u32, reason: u32) void {
@@ -608,13 +675,10 @@ pub const Manager = struct {
     }
 
     pub fn clearHistory(self: *Manager) void {
-        for (self.history.items) |rec| {
-            self.allocator.free(rec.app_name);
-            self.allocator.free(rec.summary);
-            self.allocator.free(rec.body);
-            self.allocator.free(rec.app_icon);
-        }
+        if (self.history.items.len == 0) return;
+        for (self.history.items) |rec| rec.deinit(self.allocator);
         self.history.clearRetainingCapacity();
+        self.history_revision +%= 1;
     }
 };
 
