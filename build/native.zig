@@ -158,6 +158,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const audio_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native audio service", "snapshot owns device", "mixer topology" } });
     const run_audio_tests = b.addRunArtifact(audio_tests);
     b.step("test-native-audio-service", "Exercise native audio service policy and confirmed device availability").dependOn(&run_audio_tests.step);
+    const mixer_tests = b.addTest(.{ .root_module = module, .filters = &.{"native volume view"} });
+    const run_mixer_tests = b.addRunArtifact(mixer_tests);
+    b.step("test-native-volume", "Exercise shared production mixer widgets").dependOn(&run_mixer_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

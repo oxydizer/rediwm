@@ -1196,4 +1196,5 @@ test {
     _ = @import("taskbar/native_emoji.zig");
     _ = @import("taskbar/native_calendar.zig");
     _ = @import("audio/native_service.zig");
+    _ = @import("volume_view.zig");
 }
