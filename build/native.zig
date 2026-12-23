@@ -139,6 +139,12 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const center_tests = b.addTest(.{ .root_module = module, .filters = &.{"native notification center"} });
     const run_center_tests = b.addRunArtifact(center_tests);
     b.step("test-native-notification-center", "Paint and operate the native notification center").dependOn(&run_center_tests.step);
+    const power_tests = b.addTest(.{ .root_module = module, .filters = &.{"native power actions"} });
+    const run_power_tests = b.addRunArtifact(power_tests);
+    b.step("test-native-power-actions", "Exercise native session power authorization gates").dependOn(&run_power_tests.step);
+    const power_menu_tests = b.addTest(.{ .root_module = module, .filters = &.{"native power menu"} });
+    const run_power_menu_tests = b.addRunArtifact(power_menu_tests);
+    b.step("test-native-power-menu", "Paint and exercise the shared power card menu").dependOn(&run_power_menu_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

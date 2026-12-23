@@ -18,9 +18,11 @@ const Start = @This();
 const a = std.heap.c_allocator;
 const icons = @import("../icon_service.zig");
 
-const Action = union(enum) { launch: usize, pin: usize, forget: usize, show: view.View };
+const Action = union(enum) { launch: usize, pin: usize, forget: usize, show: view.View, power };
 
 open: bool = false,
+power_available: bool = false,
+power_requested: bool = false,
 icon_service: ?*icons.IconService = null,
 model: Model = .init(a),
 history: History = .{},
@@ -199,6 +201,10 @@ fn homeClick(ctx: ?*anyopaque, _: usize) void {
 fn allClick(ctx: ?*anyopaque, _: usize) void {
     callbackOwner(ctx).pending = .{ .show = .all };
 }
+fn powerClick(ctx: ?*anyopaque, _: usize) void {
+    const self = callbackOwner(ctx);
+    if (self.power_available) self.pending = .power;
+}
 fn unavailable(_: ?*anyopaque, _: usize) void {}
 fn queryChanged(_: ?*anyopaque, _: usize, _: []const u8) void {
     // The dispatcher still owns its tree while this callback runs. Sync the
@@ -215,7 +221,7 @@ fn callbacks(self: *Start) view.Callbacks {
         .show_home = homeClick,
         .show_all = allClick,
         .settings = unavailable,
-        .power = unavailable,
+        .power = powerClick,
         .query_changed = queryChanged,
     };
 }
@@ -251,7 +257,7 @@ fn buildTree(self: *Start) !void {
         .cursor = self.cursor,
         .anchor = self.anchor_pos,
         .settings_available = false,
-        .power_available = false,
+        .power_available = self.power_available,
         .callbacks = self.callbacks(),
     };
     const results = self.model.results;
@@ -466,6 +472,10 @@ fn apply(self: *Start, app: *App) void {
     const action = self.pending orelse return;
     self.pending = null;
     switch (action) {
+        .power => {
+            self.power_requested = true;
+            self.dismiss();
+        },
         .launch => |index| self.launch(app, index),
         .show => |mode| {
             self.view_mode = mode;
@@ -594,6 +604,25 @@ fn appendRows(self: *const Start, root: *const Widget, viewport: *const Widget, 
         return;
     }
     for (root.children) |*child| try self.appendRows(child, viewport, mem, rows);
+}
+
+pub fn appendFooterControls(self: *Start, mem: std.mem.Allocator, controls: *std.ArrayList(Inspection.Control)) !void {
+    if (!self.open) return;
+    const root = if (self.root) |*r| r else return;
+    for ([_][]const u8{ "settings", "power" }) |name| {
+        const item = findNamed(root, name) orelse continue;
+        if (item.kind != .button) continue;
+        try controls.append(mem, .{
+            .id = try std.fmt.allocPrint(mem, "start/{s}", .{name}),
+            .enabled = item.kind.button.state != .disabled,
+            .rect = .{
+                .x = item.computed_x + @as(f64, @floatFromInt(self.box.x)),
+                .y = item.computed_y + @as(f64, @floatFromInt(self.box.y)),
+                .w = item.computed_width,
+                .h = item.computed_height,
+            },
+        });
+    }
 }
 
 pub fn snapshot(self: *Start, mem: std.mem.Allocator) ?Inspection.MenuState {
@@ -749,4 +778,24 @@ test "native Start view borrows only visible app artwork during paint and drops 
     try std.testing.expect(first.children[0].kind.image.pixels == null);
     try std.testing.expect(service.in_flight.contains("28:first-art"));
     menu.prepareIcons(list, list, true);
+}
+
+test "native Start view opens the configured production power footer" {
+    const entries = [_]@import("../start_menu/applications.zig").AppEntry{
+        .{ .id = "alpha.desktop", .desktop_file_path = "/alpha.desktop", .name = "Alpha", .exec = "alpha" },
+    };
+    var app: App = .{ .worker = undefined, .catalog = &entries };
+    defer app.deinit();
+    var start: Start = .{ .power_available = true };
+    defer start.deinit();
+    start.show(&app);
+    start.layout(.{ .width = 800, .height = 560 }, .{ .x = 0, .y = 560, .width = 40, .height = 40 }, .{ .width = 800, .height = 600 });
+    const control = findNamed(&start.root.?, "power").?;
+    try std.testing.expect(control.kind.button.state != .disabled);
+    const x = @as(f64, @floatFromInt(start.box.x)) + control.computed_x + control.computed_width / 2;
+    const y = @as(f64, @floatFromInt(start.box.y)) + control.computed_y + control.computed_height / 2;
+    _ = start.motion(x, y, true);
+    start.button(&app, true);
+    start.button(&app, false);
+    try std.testing.expect(start.power_requested and !start.open);
 }

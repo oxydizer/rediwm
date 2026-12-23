@@ -58,6 +58,10 @@ fn stop(_: c_int, data: ?*anyopaque) callconv(.c) c_int {
     return 0;
 }
 
+export fn desktop_session_quit(server: *Server) void {
+    c.wl_display_terminate(server.display);
+}
+
 export fn desktop_session_failed(server: *Server) void {
     server.failed = 1;
     c.wl_display_terminate(server.display);

@@ -26,6 +26,7 @@ const start_button = @import("start_button.zig");
 const start_id = std.math.maxInt(u64);
 const capture_id = start_id - 1;
 const notice_id = start_id - 2;
+const power_id = start_id - 3;
 pub const Box = struct {
     x: i32 = 0,
     y: i32 = 0,
@@ -52,6 +53,8 @@ const Chip = struct {
 start: @import("native_start.zig") = .{},
 start_box: Box = .{},
 notice_box: Box = .{},
+power_box: Box = .{},
+power_menu: @import("native_power_menu.zig") = .{},
 notices: @import("native_notifications.zig") = .{},
 capturing: bool = false,
 capture_box: Box = .{},
@@ -84,6 +87,7 @@ inspection: Inspection = .{},
 
 pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const config.loader.Config) void {
     self.start.init(io, env);
+    self.start.power_available = true;
     const loaded = prefs orelse return;
     self.sections = loaded.compositor.taskbar_items;
     self.position = loaded.compositor.taskbar_position;
@@ -219,6 +223,8 @@ fn arrange(self: *Bar) void {
     const nid = @backingInt(items.Item.notifications);
     self.notices.enabled = self.sections.shown(.notifications);
     if (self.notices.enabled) widths[nid] = @floatFromInt(button_size);
+    const pid = @backingInt(items.Item.power);
+    widths[pid] = @floatFromInt(button_size);
     const inset: f32 = @floatFromInt(metrics.startButtonGap());
     const end: f32 = @floatFromInt(Taskbar.edge_pad);
     const arranged = items.arrange(self.sections, inset, @max(inset, length - end), length / 2, widths, Taskbar.tray_gap, Taskbar.clock_gap);
@@ -241,6 +247,12 @@ fn arrange(self: *Bar) void {
         const pos: i32 = @intFromFloat(@round(offset));
         const center = @divTrunc(box.height - button_size, 2);
         self.notice_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
+    }
+    self.power_box = .{};
+    if (arranged.x[pid]) |offset| {
+        const pos: i32 = @intFromFloat(@round(offset));
+        const center = @divTrunc(box.height - button_size, 2);
+        self.power_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
     }
     self.layoutMenu();
     self.clock_box = .{};
@@ -269,32 +281,34 @@ pub fn layoutMenu(self: *Bar) void {
     anchor.x += self.box.x;
     anchor.y += self.box.y;
     self.start.layout(self.work, anchor, self.output);
-    if (self.notices.manager) |m| m.setPresentation(m.locked, self.start.open or self.notices.open, m.game_dnd);
+    if (self.notices.manager) |m| m.setPresentation(m.locked, self.menuOpen(), m.game_dnd);
     var notice_anchor = self.notice_box;
     notice_anchor.x += self.box.x;
     notice_anchor.y += self.box.y;
-    if (self.start.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
+    if (self.start.open or self.power_menu.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
+    self.power_menu.layout(self.output);
 }
 
 pub fn dismiss(self: *Bar) void {
     if (!self.menuOpen()) return;
     self.start.dismiss();
     self.notices.dismiss();
+    self.power_menu.dismiss();
     self.dirty = true;
 }
 
 pub fn menuOpen(self: *const Bar) bool {
-    return self.start.open or self.notices.open;
+    return self.start.open or self.notices.open or self.power_menu.open;
 }
 
 pub fn menuVisible(self: *const Bar) bool {
-    if (self.start.open or self.notices.open) return true;
+    if (self.menuOpen()) return true;
     const m = self.notices.manager orelse return false;
     return !m.locked and m.preview.id != null and self.notices.visible();
 }
 
 pub fn menuPaint(self: *Bar, pixels: [*c]u32) bool {
-    return if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
+    return if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
 }
 
 pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u64, result: *native.struct_panel_box, delay: *c_int) bool {
@@ -311,13 +325,14 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     self.tick(delay);
     if (self.start.tick(delay)) self.dirty = true;
     if (self.notices.tick(delay)) self.dirty = true;
+    if (self.power_menu.tick(delay)) self.dirty = true;
     if (self.output.width != width or self.output.height != height) {
         self.output = .{ .width = width, .height = height };
         self.dirty = true;
     }
     if (self.dirty) self.arrange();
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
-    const menu = if (self.start.open) self.start.box else self.notices.box;
+    const menu = if (self.power_menu.open) self.power_menu.box else if (self.start.open) self.start.box else self.notices.box;
     result.menu_x = menu.x;
     result.menu_y = menu.y;
     result.menu_width = menu.width;
@@ -419,6 +434,18 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
             r.drawTextCentered(x + w - 17, y + 1, 16, 16, .{ .content = count_label, .font_size = 9, .color = palette.window_fg, .weight = 700 });
         }
     }
+    if (self.power_box.width > 0) {
+        const p = self.power_box;
+        const palette = ui.theme.shellPalette();
+        var r = ui.paint.Renderer.init(pixels, width, height, 1);
+        r.palette = palette;
+        const x: f32 = @floatFromInt(p.x);
+        const y: f32 = @floatFromInt(p.y);
+        const w: f32 = @floatFromInt(p.width);
+        const h: f32 = @floatFromInt(p.height);
+        if (self.hover == power_id or self.power_menu.open) r.fillRect(x, y, w, h, .{ .color = palette.surface_hover, .radius = 8 });
+        r.drawIcon(x + (w - 22) / 2, y + (h - 22) / 2, 22, 22, .{ .id = .power, .color = palette.window_fg });
+    }
     self.dirty = false;
 }
 
@@ -436,8 +463,10 @@ pub fn motion(self: *Bar, x: f64, y: f64, inside: bool, changed: *bool) bool {
     if (hit and self.start_box.width > 0 and start_button.hitTest(local_x, local_y - @as(f64, @floatFromInt(self.start_box.y)), self.start_box.height, self.start_box.x, self.start_box.width)) id = start_id;
     if (hit and self.capture_box.contains(local_x, local_y)) id = capture_id;
     if (hit and self.notice_box.contains(local_x, local_y)) id = notice_id;
-    const center_changed = self.notices.motion(x, y, inside and !self.start.open);
-    changed.* = self.start.motion(x, y, inside) or center_changed or id != self.hover or (!inside and self.pressed != 0);
+    if (hit and self.power_box.contains(local_x, local_y)) id = power_id;
+    const center_changed = self.notices.motion(x, y, inside and !self.start.open and !self.power_menu.open);
+    const power_changed = self.power_menu.motion(x, y, inside);
+    changed.* = self.start.motion(x, y, inside) or center_changed or power_changed or id != self.hover or (!inside and self.pressed != 0);
     if (!inside) self.pressed = 0;
     self.hover = id;
     self.dirty = self.dirty or changed.*;
@@ -447,8 +476,18 @@ pub fn motion(self: *Bar, x: f64, y: f64, inside: bool, changed: *bool) bool {
 pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@import("../desktop/app.zig").App) u64 {
     const primary = 0x110;
     if (code != primary) return 0;
+    if (self.power_menu.open) {
+        self.power_menu.button(pressed);
+        self.layoutMenu();
+        self.dirty = true;
+        return 0;
+    }
     if (self.start.open) {
         self.start.button(app, pressed);
+        if (self.start.power_requested) {
+            self.start.power_requested = false;
+            self.openPower();
+        }
         self.layoutMenu();
         self.dirty = true;
         return 0;
@@ -469,6 +508,10 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         native.desktop_stop_capture(server);
         return 0;
     }
+    if (last == power_id) {
+        self.openPower();
+        return 0;
+    }
     if (last == notice_id) {
         self.notices.show();
         self.layoutMenu();
@@ -478,6 +521,14 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
     self.start.show(app);
     self.layoutMenu();
     return 0;
+}
+
+pub fn openPower(self: *Bar) void {
+    self.start.dismiss();
+    self.notices.dismiss();
+    self.power_menu.show();
+    self.layoutMenu();
+    self.dirty = true;
 }
 
 pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
@@ -505,6 +556,12 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         b.y += self.box.y;
         controls.append(mem, .{ .id = "taskbar/notifications", .rect = b.rect() }) catch return;
     }
+    if (self.visible and self.power_box.width > 0) {
+        var b = self.power_box;
+        b.x += self.box.x;
+        b.y += self.box.y;
+        controls.append(mem, .{ .id = "taskbar/power", .rect = b.rect() }) catch return;
+    }
     for (self.chips.items) |chip| {
         if (!self.visible) break;
         if (chip.box.width <= 0) continue;
@@ -514,6 +571,7 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         const id = std.fmt.allocPrint(mem, "taskbar/window/{d}", .{chip.id}) catch return;
         controls.append(mem, .{ .id = id, .rect = box.rect() }) catch return;
     }
+    self.start.appendFooterControls(mem, &controls) catch return;
     _ = self.inspection.answer(serial, &.{
         .width = self.output.width,
         .height = self.output.height,
@@ -522,7 +580,7 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         .list_view = false,
         .location_field = empty,
         .toolbar = controls.items,
-        .menu = if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
+        .menu = if (self.power_menu.open) self.power_menu.snapshot(mem) else if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
         .breadcrumbs = &.{},
         .sidebar_rows = &.{},
         .viewport = if (self.visible) self.work.rect() else self.output.rect(),

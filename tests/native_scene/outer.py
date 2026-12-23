@@ -144,6 +144,35 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     window, = [item for item in ipc.get_windows() if item["app_id"] == app]
     identity = window["id"]
 
+    if "--power-menu" in sys.argv:
+        assert desktop_binary
+        from ui_driver import UIDriver
+        ui = UIDriver(ipc)
+        ipc.maximize(identity)
+        wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320,
+                 "power menu test needs a larger nested viewport", timeout=5)
+        ui.client_click(identity, "taskbar/start")
+        wait_for(lambda: ui.client_snapshot(identity).get("menu"), "Start did not open")
+        ui.client_click(identity, "start/power")
+        def power_menu():
+            menu = ui.client_snapshot(identity).get("menu")
+            return menu if menu and menu["kind"] == "power" else None
+        rows = wait_for(power_menu, "Start power action did not open the menu")["rows"]
+        by_id = {row["id"]: row for row in rows}
+        assert len(by_id) == 5, rows
+        for action in ("restart", "suspend", "poweroff"):
+            assert not by_id["power/" + action]["enabled"], by_id
+        assert by_id["power/logout"]["enabled"]
+        ipc.key_down_up(1)
+        wait_for(lambda: not ui.client_snapshot(identity).get("menu"), "Escape did not close power")
+        ui.client_click(identity, "taskbar/start")
+        ui.client_click(identity, "start/power")
+        wait_for(power_menu, "Power menu did not reopen")
+        ui.client_click(identity, {"menu": "power/logout"})
+        assert server.wait(timeout=5) == 0
+        print("PASS: native Start Power, nested global power refusal, Escape and clean logout")
+        sys.exit(0)
+
     if "--notifications" in sys.argv:
         from notification_center import exercise_notifications
         ipc.maximize(identity)

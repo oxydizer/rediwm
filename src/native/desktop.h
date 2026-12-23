@@ -114,6 +114,8 @@ struct desktop_host {
   bool (*menu_open)(void *context);
   /* Optional nonmodal presentation (notification preview). */
   bool (*menu_visible)(void *context);
+  /* Optional premultiplied ARGB scrim behind a modal menu. */
+  uint32_t (*menu_scrim)(void *context);
   bool (*menu_paint)(void *context, uint32_t *pixels);
   bool (*panel_motion)(void *context, double x, double y, bool inside, bool *changed);
   uint64_t (*panel_button)(void *context, uint32_t code, bool pressed);
@@ -127,6 +129,7 @@ int run_kms(int fd, const char *path, const char *socket, const struct desktop_h
 int run_nested(const char *parent, const char *socket, const struct desktop_host *host);
 
 void desktop_session_failed(void *server);
+void desktop_session_quit(void *server);
 bool desktop_lock_pending(void *server);
 void desktop_request_cover(void *server);
 void desktop_guard_changed(void *server);

@@ -133,13 +133,15 @@ pub const Manager = struct {
         return mgr;
     }
 
-    pub const isAvailable = power_capabilities.isAvailable;
-    pub const unavailableExplanation = power_capabilities.unavailableExplanation;
-    pub const setCapability = power_capabilities.setCapability;
-    pub const probeCapabilities = power_capabilities.probeCapabilities;
-    pub const maybeProbe = power_capabilities.maybeProbe;
-    pub const queryProbe = power_capabilities.queryProbe;
-    pub const finishProbeReply = power_capabilities.finishProbeReply;
+    const Capabilities = power_capabilities.For(Manager);
+    const Requests = power_requests.For(Manager);
+    pub const isAvailable = Capabilities.isAvailable;
+    pub const unavailableExplanation = Capabilities.unavailableExplanation;
+    pub const setCapability = Capabilities.setCapability;
+    pub const probeCapabilities = Capabilities.probeCapabilities;
+    pub const maybeProbe = Capabilities.maybeProbe;
+    pub const queryProbe = Capabilities.queryProbe;
+    pub const finishProbeReply = Capabilities.finishProbeReply;
 
     pub fn ensureConnected(self: *Manager) void {
         _ = self.link.connection() catch {};
@@ -152,22 +154,36 @@ pub const Manager = struct {
         self.allocator.destroy(self);
     }
 
-    pub const requestPowerOff = power_requests.requestPowerOff;
-    pub const requestReboot = power_requests.requestReboot;
-    pub const requestSuspend = power_requests.requestSuspend;
-    pub const requestPowerOffAuto = power_requests.requestPowerOffAuto;
-    pub const requestRebootAuto = power_requests.requestRebootAuto;
-    pub const requestSuspendAuto = power_requests.requestSuspendAuto;
-    pub const request = power_requests.request;
-    pub const beginRequest = power_requests.beginRequest;
-    pub const startCommand = power_requests.startCommand;
-    pub const queryCapability = power_requests.queryCapability;
-    pub const callAction = power_requests.callAction;
-    pub const queryInhibitors = power_requests.queryInhibitors;
-    pub const handleInhibitors = power_requests.handleInhibitors;
-    pub const failed = power_requests.failed;
-    pub const failedMsg = power_requests.failedMsg;
-    pub const report = power_requests.report;
+    pub const requestPowerOff = Requests.requestPowerOff;
+    pub const requestReboot = Requests.requestReboot;
+    pub const requestSuspend = Requests.requestSuspend;
+    pub const requestPowerOffAuto = Requests.requestPowerOffAuto;
+    pub const requestRebootAuto = Requests.requestRebootAuto;
+    pub const requestSuspendAuto = Requests.requestSuspendAuto;
+    pub const request = Requests.request;
+    pub const beginRequest = Requests.beginRequest;
+    pub const startCommand = Requests.startCommand;
+    pub const queryCapability = Requests.queryCapability;
+    pub const callAction = Requests.callAction;
+    pub const queryInhibitors = Requests.queryInhibitors;
+    pub const handleInhibitors = Requests.handleInhibitors;
+    pub const failed = Requests.failed;
+    pub const failedMsg = Requests.failedMsg;
+    pub const report = Requests.report;
+
+    pub fn powerIo(self: *Manager) std.Io {
+        return self.server.io;
+    }
+
+    pub fn reportPowerFailure(self: *Manager, title: []const u8, why: []const u8) void {
+        if (self.server.notifications) |notifications|
+            _ = notifications.postNotification(i18n.tr("Power"), 0, "", title, why, &.{}, 1, false, true, 4000, "", null) catch {};
+    }
+
+    pub fn capabilitiesChanged(self: *Manager) void {
+        var iterator = self.server.outputs.iterator(.forward);
+        while (iterator.next()) |out| if (out.power_menu) |menu| menu.refreshCapabilities();
+    }
 
     fn from(context: *anyopaque) *Manager {
         return @ptrCast(@alignCast(context));
@@ -181,7 +197,7 @@ pub const Manager = struct {
     }
 
     fn inspect(context: *anyopaque, conn: *dbus.Connection) void {
-        power_capabilities.inspectApi(from(context), conn);
+        Capabilities.inspectApi(from(context), conn);
     }
 
     fn unavailable(context: *anyopaque, err: dbus.Connection.Failure) void {

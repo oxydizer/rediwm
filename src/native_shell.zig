@@ -24,6 +24,8 @@ const Shell = struct {
     view: View = .{},
     panel: View = .{},
     menu: View = .{},
+    scrim: View = .{},
+    scrim_color: u32 = 0,
     prompt: View = .{},
     prompt_box: Box = .{},
     prompt_dirty: bool = false,
@@ -145,6 +147,27 @@ const Shell = struct {
         return false;
     }
 
+    fn orderScrim(self: *Shell, visible: bool) void {
+        const color = if (visible) if (self.host.menu_scrim) |get| get(self.host.context) else 0 else 0;
+        if (color == 0 or self.server.head_count == 0) {
+            if (self.scrim.buffer != null) show(nodeOf(&self.scrim), false);
+            return;
+        }
+        if (self.scrim.buffer == null and !self.addView(&self.scrim)) return;
+        if (self.scrim_color != color) {
+            const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0) orelse return;
+            defer _ = c.pixman_image_unref(image);
+            c.pixman_image_get_data(image)[0] = color;
+            c.replace_image(&self.scrim, image);
+            c.rediwm_buffer_set_source(self.scrim.buffer, .{ .width = 1, .height = 1 });
+            self.scrim_color = color;
+        }
+        const area = self.server.heads[0].box;
+        c.rediwm_node_set_position(nodeOf(&self.scrim), area.x, area.y);
+        c.rediwm_buffer_set_dest_size(self.scrim.buffer, area.width, area.height);
+        show(nodeOf(&self.scrim), true);
+    }
+
     fn order(self: *Shell) void {
         self.orderPrompt();
         if (self.server.layer_count != 0) c.rediwm_node_lower_to_bottom(nodeOf(&self.view));
@@ -152,6 +175,7 @@ const Shell = struct {
         const visible = self.panel_visible and self.server.locker == null and !covered;
         self.host.panel_visibility.?(self.host.context, visible);
         show(nodeOf(&self.panel), visible);
+        self.orderScrim(visible);
         const menu_visible = if (self.host.menu_visible) |present| present(self.host.context) else self.host.menu_open.?(self.host.context);
         show(nodeOf(&self.menu), visible and menu_visible);
     }
@@ -170,7 +194,7 @@ const Shell = struct {
             self.host.stop.?(self.host.context);
             server.desktop_input = null;
         }
-        for ([_]*View{ &self.prompt, &self.menu, &self.panel, &self.view }) |view| {
+        for ([_]*View{ &self.prompt, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
             if (view.buffer != null) c.rediwm_node_destroy(nodeOf(view));
         }
         alloc.destroy(self);

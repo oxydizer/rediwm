@@ -41,6 +41,13 @@ const KeyTarget = struct {
     alt: bool = false,
 
     pub fn handleKey(self: *KeyTarget, sym: u32, text: []const u8) void {
+        if (self.bar.power_menu.open) {
+            _ = self.bar.power_menu.key(sym, self.shift);
+            self.host.runPowerSelection();
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
         if (self.bar.notices.open) {
             _ = self.bar.notices.key(sym, self.shift);
             self.bar.layoutMenu();
@@ -63,7 +70,7 @@ const KeyTarget = struct {
     }
 
     pub fn keyRepeats(self: *KeyTarget, sym: u32, text: []const u8) bool {
-        if (self.bar.notices.open) return false;
+        if (self.bar.notices.open or self.bar.power_menu.open) return false;
         if (self.bar.start.open) return !self.ctrl and !self.alt and switch (sym) {
             c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => true,
             else => text.len > 0 and text[0] >= ' ' and text[0] != 127,
@@ -100,6 +107,7 @@ const Keys = struct {
 const auth_enabled = @import("native_options").auth;
 const Guard = @import("session/native_guard.zig");
 const PowerLink = @import("session/power_link.zig");
+const NativePower = @import("session/native_power_actions.zig").Manager;
 const Bar = @import("taskbar/native.zig");
 
 const Host = struct {
@@ -122,6 +130,7 @@ const Host = struct {
     managed_seat: bool,
     xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
+    power_actions: ?NativePower = null,
     readiness: session_activation.Readiness = .{},
     file_paste_pending: bool = false,
     text_paste: @import("clipboard_pipe.zig").Reader = .{},
@@ -350,6 +359,27 @@ const Host = struct {
         native.desktop_request_cover(from(context).server);
     }
 
+    fn powerInspect(context: *anyopaque, conn: *@import("dbus").Connection) void {
+        if (from(context).power_actions) |*actions| actions.inspect(conn);
+    }
+
+    fn powerReset(context: *anyopaque) void {
+        if (from(context).power_actions) |*actions| actions.reset();
+    }
+
+    fn powerUnavailable(context: *anyopaque, err: @import("dbus").Connection.Failure) void {
+        if (from(context).power_actions) |*actions| actions.unavailable(err);
+    }
+
+    fn powerChanged(context: *anyopaque) void {
+        notificationChanged(context);
+    }
+
+    fn powerFailure(context: *anyopaque, title: []const u8, why: []const u8) void {
+        const self = from(context);
+        _ = self.notifications.postNotification(@import("i18n").tr("Power"), 0, "", title, why, &.{}, 1, false, true, 4000, "", null) catch {};
+    }
+
     fn lockCovered(context: ?*anyopaque) callconv(.c) void {
         if (from(context).power) |*power| power.lockCovered();
     }
@@ -543,6 +573,7 @@ const Host = struct {
         if (auth_enabled) self.guard = try Guard.create(self.server, self.loop, ui.compose.localeFromEnviron(self.env));
         errdefer if (auth_enabled) self.guard.?.destroy();
         self.bar.init(self.io, self.env, if (self.preferences) |*prefs| prefs else null);
+        self.bar.power_menu.allow_lock = auth_enabled;
         errdefer self.bar.deinit();
         self.startIcons() catch |err| std.log.warn("native icon service unavailable: {t}", .{err});
         errdefer self.stopIcons();
@@ -588,7 +619,21 @@ const Host = struct {
                 .wants = wantsInhibitor,
                 .lock = lockForSleep,
                 .schedule = scheduleCover,
+                .inspect = powerInspect,
+                .reset = powerReset,
+                .unavailable = powerUnavailable,
+                .session_resolved = powerChanged,
             };
+            self.power_actions = .{
+                .allocator = a,
+                .io = self.io,
+                .link = &self.power.?,
+                .context = self,
+                .report_failure = powerFailure,
+                .changed = powerChanged,
+                .managed_login = session_activation.shouldPublish(session_activation.viewFromEnviron(self.env)),
+            };
+            self.bar.power_menu.service = &self.power_actions.?;
             _ = self.power.?.connection() catch |err| {
                 std.log.warn("native login manager unavailable: {t}", .{err});
             };
@@ -787,6 +832,11 @@ const Host = struct {
         return from(context).bar.menuVisible();
     }
 
+    fn menuScrim(context: ?*anyopaque) callconv(.c) u32 {
+        if (!from(context).bar.power_menu.open) return 0;
+        return @import("taskbar/types.zig").Color.fromRgba(ui.theme.global.power_menu_backdrop).argb();
+    }
+
     fn panelPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
         from(context).bar.paint(pixels) catch return false;
         return true;
@@ -810,8 +860,35 @@ const Host = struct {
         if (pressed) self.text_paste.cancel();
         const open = self.bar.menuOpen();
         const id = self.bar.button(self.server, code, pressed, &self.app.?);
+        self.runPowerSelection();
         if (open != self.bar.menuOpen()) self.keys.reset();
         return id;
+    }
+
+    fn runPowerSelection(self: *Host) void {
+        const action = self.bar.power_menu.take() orelse return;
+        self.bar.layoutMenu();
+        self.bar.dirty = true;
+        switch (action) {
+            .lock_screen => if (auth_enabled) {
+                _ = native.desktop_lock_pending(self.server);
+            },
+            .quit => native.desktop_session_quit(self.server),
+            .reboot, .poweroff, .@"suspend" => if (self.power_actions) |*power| {
+                const kind: @import("session/power.zig").Kind = switch (action) {
+                    .reboot => .reboot,
+                    .poweroff => .poweroff,
+                    .@"suspend" => .@"suspend",
+                    else => unreachable,
+                };
+                if (!power.request(kind)) self.notifyPowerUnavailable();
+            } else self.notifyPowerUnavailable(),
+            else => {},
+        }
+    }
+
+    fn notifyPowerUnavailable(self: *Host) void {
+        powerFailure(self, @import("i18n").tr("Power action failed"), @import("i18n").tr("Not available on this system."));
     }
 
     fn bind(context: ?*anyopaque, registry: ?*anyopaque, name: u32, interface: [*c]const u8, version: u32) callconv(.c) void {
@@ -833,6 +910,7 @@ const Host = struct {
         self.text_paste.cancel();
         self.readiness.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
+        if (self.power_actions) |*actions| actions.deinit();
         if (self.power) |*power| power.deinit();
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
@@ -947,6 +1025,7 @@ pub fn main(init: std.process.Init) u8 {
         .panel_paint = Host.panelPaint,
         .menu_open = Host.menuOpen,
         .menu_visible = Host.menuVisible,
+        .menu_scrim = Host.menuScrim,
         .menu_paint = Host.menuPaint,
         .panel_motion = Host.panelMotion,
         .panel_button = Host.panelButton,
@@ -976,4 +1055,6 @@ test {
     _ = @import("taskbar/native_start.zig");
     _ = @import("notifications/native_manager.zig");
     _ = @import("taskbar/native_notifications.zig");
+    _ = @import("session/native_power_actions.zig");
+    _ = @import("taskbar/native_power_menu.zig");
 }
