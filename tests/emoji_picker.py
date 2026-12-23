@@ -76,9 +76,9 @@ def run(scale):
                 # Check selection with history collection disabled, so the
                 # picker is independent of clipboard history.
                 picker()
-                assert any(node.get("semantic_id") == f"row_{catalog_id('😀')}" for node in cells())
+                assert any(node.get("semantic_id") == f"emoji_{catalog_id('😀')}" for node in cells())
                 search("grinning face")
-                first = next(node for node in cells() if node.get("semantic_id") == f"row_{catalog_id('😀')}")
+                first = next(node for node in cells() if node.get("semantic_id") == f"emoji_{catalog_id('😀')}")
                 assert first["selected"], first
                 ui.panel_click(PANEL, "start_menu/emoji_favorite")
                 ui.panel_click(PANEL, "start_menu/emoji_copy")
@@ -87,7 +87,7 @@ def run(scale):
 
                 picker()
                 ui.panel_click(PANEL, "start_menu/favorites")
-                assert [node["semantic_id"] for node in cells()] == [f"row_{catalog_id('😀')}"]
+                assert [node["semantic_id"] for node in cells()] == [f"emoji_{catalog_id('😀')}"]
                 chord(52)
                 client.wait_for("menu_closed", timeout_ms=5000)
 
@@ -100,7 +100,7 @@ def run(scale):
                 client.focus_window(window["id"])
                 picker()
                 search("thumbs up dark skin tone")
-                target = f"row_{catalog_id('👍🏿')}"
+                target = f"emoji_{catalog_id('👍🏿')}"
                 ui.panel_click(PANEL, target)
                 client.wait_for("menu_closed", timeout_ms=5000)
                 wait_for(lambda: any(w["title"].startswith("* emoji.txt") for w in client.get_windows()),
