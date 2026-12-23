@@ -384,7 +384,17 @@ fn launchApp(self: *Worker, cmd: Command) !void {
         const launch = @import("../start_menu/launch.zig");
         const cached = defaults.find(self.catalog, cmd.value) orelse return error.EntryNoLongerAvailable;
         const entry = try launch.revalidate(mem, self.io, self.environ, "", cached);
-        if (entry.dbus_activatable and try @import("../start_menu/open_files.zig").activate(mem, self.environ, entry.id, &.{})) return;
+        if (entry.dbus_activatable and try @import("../start_menu/open_files.zig").activate(mem, self.environ, entry.id, &.{})) {
+            if (cmd.token != 0) {
+                var launched = Launched{ .token = cmd.token, .pid = 0 };
+                launched.setApp(std.fs.path.stem(entry.id));
+                _ = c.pthread_mutex_lock(&self.mutex);
+                self.launched = launched;
+                _ = c.pthread_mutex_unlock(&self.mutex);
+                signal(self.wake_main);
+            }
+            return;
+        }
         if (entry.terminal) try args.appendSlice(mem, try defaults.terminalPrefix(mem, defaults.find(self.catalog, preferences.terminal), self.environ));
         const parsed = try launch.parseExec(mem, entry.exec, &entry);
         if (parsed.len == 0) return error.EmptyCommand;

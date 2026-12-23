@@ -345,8 +345,12 @@ fn receivePipe(source: *Source, mime: Mime) c_int {
 
 export fn desktop_clipboard_text_access(server_ptr: ?*anyopaque) bool {
     const server: *Server = @ptrCast(@alignCast(server_ptr orelse return false));
-    return server.locker == null and server.seat != null and server.desktop_selected and
-        server.seat.*.desktop_focus and server.seat.*.active;
+    if (server.locker != null or server.seat == null or !server.seat.*.desktop_focus or !server.seat.*.active) return false;
+    if (server.desktop_selected) return true;
+    // Start can own the internal keyboard focus over a selected client.
+    // The compositor host alone determines whether its menu is open.
+    const host: *const c.struct_desktop_host = server.desktop_input orelse return false;
+    return if (host.menu_open) |open| open(host.context) else false;
 }
 
 export fn desktop_clipboard_text(server_ptr: ?*anyopaque, bytes: [*c]const u8, len: usize) bool {

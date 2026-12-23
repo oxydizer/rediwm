@@ -77,6 +77,7 @@ visible: bool = false,
 inspection: Inspection = .{},
 
 pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const config.loader.Config) void {
+    self.start.init(io, env);
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const theme = @import("../icon_theme.zig").resolveConfig(arena.allocator(), env) catch return;
@@ -103,7 +104,7 @@ pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const con
 
 pub fn deinit(self: *Bar) void {
     if (self.clock_locale) |locale| c.freelocale(locale);
-    self.start.model.deinit();
+    self.start.deinit();
     self.windows.deinit(a);
     self.chips.deinit(a);
     self.scratch.deinit(a);
@@ -238,12 +239,12 @@ pub fn layoutMenu(self: *Bar) void {
     var anchor = self.start_box;
     anchor.x += self.box.x;
     anchor.y += self.box.y;
-    self.start.layout(self.work, anchor);
+    self.start.layout(self.work, anchor, self.output);
 }
 
 pub fn dismiss(self: *Bar) void {
     if (!self.start.open) return;
-    self.start.open = false;
+    self.start.dismiss();
     self.dirty = true;
 }
 
@@ -259,6 +260,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         self.dirty = true;
     }
     self.tick(delay);
+    if (self.start.tick(delay)) self.dirty = true;
     if (self.output.width != width or self.output.height != height) {
         self.output = .{ .width = width, .height = height };
         self.dirty = true;
@@ -369,6 +371,7 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
     if (code != primary) return 0;
     if (self.start.open) {
         self.start.button(app, pressed);
+        self.layoutMenu();
         self.dirty = true;
         return 0;
     }

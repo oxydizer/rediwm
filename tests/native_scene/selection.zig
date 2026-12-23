@@ -195,8 +195,14 @@ test "desktop file selection publishes both copied-files formats and retires on 
     c.clipboard_replace(&seat.clipboard, null);
 }
 
+fn testMenuOpen(context: ?*anyopaque) callconv(.c) bool {
+    const active: *bool = @ptrCast(@alignCast(context orelse return false));
+    return active.*;
+}
+
 test "internal desktop text selection is copied, uses preferred text MIME, and fences lock and focus" {
-    const host: c.struct_desktop_host = .{ .clipboard_limit = 1024, .clipboard_send = sendLocal };
+    var menu_open = false;
+    const host: c.struct_desktop_host = .{ .clipboard_limit = 1024, .clipboard_send = sendLocal, .menu_open = testMenuOpen, .context = &menu_open };
     var server: c.struct_server = .{ .desktop_input = &host, .desktop_selected = true };
     var seat: c.struct_seat = .{ .server = &server, .desktop_focus = true, .active = true };
     server.seat = &seat;
@@ -238,6 +244,22 @@ test "internal desktop text selection is copied, uses preferred text MIME, and f
     try expect(local_sends == 1 and close(pipes[1]) == -1);
     _ = close(pipes[0]);
     server.locker = null;
+
+    // Start can own keyboard focus even with a client selected. Access still
+    // requires the active seat, internal focus and an unlocked session.
+    server.desktop_selected = false;
+    try expect(!c.desktop_clipboard_text_access(&server));
+    menu_open = true;
+    try expect(c.desktop_clipboard_text_access(&server));
+    seat.desktop_focus = false;
+    try expect(!c.desktop_clipboard_text_access(&server));
+    seat.desktop_focus = true;
+    server.locker = @ptrCast(@alignCast(&server));
+    try expect(!c.desktop_clipboard_text_access(&server));
+    server.locker = null;
+    menu_open = false;
+    try expect(!c.desktop_clipboard_text_access(&server));
+    server.desktop_selected = true;
 
     // Replacing a text selection with files changes MIME and preserves cut.
     const file = "file:///tmp/a\r\n";

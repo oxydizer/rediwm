@@ -23,6 +23,7 @@ pub export const seat_pointer_events: c.struct_wl_pointer_listener = .{
 pub export fn seat_reset_scroll(s: *Seat) void {
     s.scrolling = false;
     s.wheel_remainder = @splat(0);
+    s.panel_v120 = 0;
 }
 
 fn seat(data: Data) *Seat {
@@ -52,15 +53,31 @@ fn pointers(s: *Seat) Pointers {
 
 fn frame(data: Data, _: Pointer) callconv(.c) void {
     const s = seat(data);
+    s.panel_v120 = 0;
     if (!s.scrolling) return;
     s.scrolling = false;
     var it = pointers(s);
     while (it.next(c.WL_POINTER_FRAME_SINCE_VERSION)) |r| c.wl_pointer_send_frame(r);
 }
 
+fn menuHost(s: *Seat) ?*const c.struct_desktop_host {
+    if (!s.panel_hover or !s.active or s.server == null or s.server.*.locker != null) return null;
+    const host: *const c.struct_desktop_host = s.server.*.desktop_input orelse return null;
+    if (host.panel_scroll == null or host.menu_open == null or !host.menu_open.?(host.context)) return null;
+    return host;
+}
+
 fn axis(data: Data, parent: Pointer, time: u32, id: u32, value: i32) callconv(.c) void {
     const s = seat(data);
     c.idle_activity(s);
+    if (menuHost(s)) |host| {
+        if (id == c.WL_POINTER_AXIS_VERTICAL_SCROLL) {
+            const discrete_steps = s.panel_v120;
+            s.panel_v120 = 0;
+            if (host.panel_scroll.?(host.context, c.wl_fixed_to_double(value), discrete_steps)) c.desktop_changed(s.server);
+        }
+        return;
+    }
     var it = pointers(s);
     while (it.next(1)) |r| c.wl_pointer_send_axis(r, time, id, value);
     s.scrolling = true;
@@ -90,6 +107,10 @@ fn direction(data: Data, _: Pointer, id: u32, relative: u32) callconv(.c) void {
 
 fn value120(data: Data, _: Pointer, id: u32, value: i32) callconv(.c) void {
     const s = seat(data);
+    if (menuHost(s) != null) {
+        if (id == c.WL_POINTER_AXIS_VERTICAL_SCROLL) s.panel_v120 +|= value;
+        return;
+    }
     c.idle_activity(s);
     if (s.hover == null or id > c.WL_POINTER_AXIS_HORIZONTAL_SCROLL or value == 0) return;
     const total = @as(i64, s.wheel_remainder[id]) + value;

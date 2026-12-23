@@ -43,6 +43,7 @@ pub const Host = struct {
         copyText: ?*const fn (?*anyopaque, []const u8) bool = null,
         pasteText: ?*const fn (?*anyopaque) void = null,
         cancelPaste: ?*const fn (?*anyopaque) void = null,
+        launchAccepted: ?*const fn (?*anyopaque, u64) void = null,
         propertiesExecutor: *const fn (ctx: ?*anyopaque) anyerror!*@import("properties_executor.zig").Executor = struct {
             fn f(_: ?*anyopaque) anyerror!*@import("properties_executor.zig").Executor {
                 return error.Unsupported;

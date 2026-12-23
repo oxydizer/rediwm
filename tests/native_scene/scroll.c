@@ -1,5 +1,6 @@
 // Drive the actual listener with libwayland lists and record outgoing events.
 #include "seat_internal.h"
+#include "desktop.h"
 #include <assert.h>
 #include <stdarg.h>
 
@@ -31,6 +32,17 @@ void wl_resource_post_event(struct wl_resource *r, uint32_t opcode, ...) {
 }
 
 void idle_activity(struct seat *s) {}
+static unsigned panel_calls, panel_changes;
+static double panel_delta;
+static int32_t panel_discrete;
+static bool menu_open(void *context) { return true; }
+static bool panel_scroll(void *context, double delta, int32_t discrete) {
+  ++panel_calls;
+  panel_delta = delta;
+  panel_discrete = discrete;
+  return true;
+}
+void desktop_changed(struct server *server) { ++panel_changes; }
 void seat_enter(void *s, struct wl_pointer *p, uint32_t n, struct wl_surface *w, int x, int y) {}
 void seat_leave(void *s, struct wl_pointer *p, uint32_t n, struct wl_surface *w) {}
 void seat_motion(void *s, struct wl_pointer *p, uint32_t n, int x, int y) {}
@@ -69,4 +81,23 @@ int main(void) {
   assert(!targets[4].count && !s.scrolling);
   seat_reset_scroll(&s);
   assert(!s.wheel_remainder[0] && !s.wheel_remainder[1]);
+  // An active Start menu consumes wheel and finger motion exactly once,
+  // with no duplicate client scroll or stale v120 remainder.
+  struct desktop_host host = {.menu_open=menu_open, .panel_scroll=panel_scroll};
+  struct server server = {.desktop_input=&host};
+  s.server = &server;
+  s.hover = NULL;
+  s.active = true;
+  s.panel_hover = true;
+  listener->axis_value120(&s, NULL, WL_POINTER_AXIS_VERTICAL_SCROLL, 120);
+  listener->axis(&s, NULL, 0, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_double(15.0));
+  assert(panel_calls == 1 && panel_changes == 1 && panel_delta == 15 && panel_discrete == 120);
+  listener->frame(&s, NULL);
+  listener->axis(&s, NULL, 0, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_double(-8.0));
+  assert(panel_calls == 2 && panel_changes == 2 && panel_delta == -8 && panel_discrete == 0);
+  listener->axis(&s, NULL, 0, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_double(5.0));
+  assert(panel_calls == 2);
+  server.locker = &server.guard;
+  listener->axis(&s, NULL, 0, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_double(15.0));
+  assert(panel_calls == 2);
 }

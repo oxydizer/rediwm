@@ -113,6 +113,7 @@ struct desktop_host {
   bool (*menu_paint)(void *context, uint32_t *pixels);
   bool (*panel_motion)(void *context, double x, double y, bool inside, bool *changed);
   uint64_t (*panel_button)(void *context, uint32_t code, bool pressed);
+  bool (*panel_scroll)(void *context, double delta, int32_t discrete);
   void (*bind)(void *context, void *registry, uint32_t name, const char *interface, uint32_t version);
   void (*attach)(void *context, void *surface);
   void (*unbind)(void *context);

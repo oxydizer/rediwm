@@ -504,6 +504,7 @@ pub fn syncCursor(self: *App) void {
 
 pub fn updateLaunch(self: *App, now: i64) void {
     if (self.worker.takeLaunched()) |launched| {
+        if (self.host.vtable.launchAccepted) |accepted| accepted(self.host.ctx, launched.token);
         if (launched.token == self.launch_token) self.launched = launched;
     }
     if (self.launching_until == 0) return;

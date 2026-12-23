@@ -130,6 +130,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     support.addWallpaperCodec(b, module);
     support.addVolumes(b, module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     inline for (.{ "wayland-server", "wayland-client", "pixman-1", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
+    const native_start_tests = b.addTest(.{ .root_module = module, .filters = &.{"native Start view"} });
+    const run_native_start_tests = b.addRunArtifact(native_start_tests);
+    b.step("test-native-start-view", "Exercise the shared Start view on the native host").dependOn(&run_native_start_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

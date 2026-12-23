@@ -35,13 +35,20 @@ comptime {
 const KeyTarget = struct {
     model: *desktop.App,
     bar: *Bar,
+    host: *Host,
     ctrl: bool = false,
     shift: bool = false,
     alt: bool = false,
 
     pub fn handleKey(self: *KeyTarget, sym: u32, text: []const u8) void {
         if (self.bar.start.open) {
-            self.bar.start.key(self.model, sym, if (self.alt or self.ctrl) "" else text);
+            if (self.ctrl and !self.alt) switch (sym) {
+                c.XKB_KEY_c, c.XKB_KEY_C => return self.host.copyStart(false),
+                c.XKB_KEY_x, c.XKB_KEY_X => return self.host.copyStart(true),
+                c.XKB_KEY_v, c.XKB_KEY_V => return self.host.pasteStart(),
+                else => {},
+            };
+            self.bar.start.key(self.model, sym, if (self.alt or self.ctrl) "" else text, self.ctrl, self.shift);
             self.bar.layoutMenu();
             self.bar.dirty = true;
             return;
@@ -50,7 +57,10 @@ const KeyTarget = struct {
     }
 
     pub fn keyRepeats(self: *KeyTarget, sym: u32, text: []const u8) bool {
-        if (self.bar.start.open) return sym == c.XKB_KEY_BackSpace or sym == c.XKB_KEY_Up or sym == c.XKB_KEY_Down;
+        if (self.bar.start.open) return !self.ctrl and !self.alt and switch (sym) {
+            c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => true,
+            else => text.len > 0 and text[0] >= ' ' and text[0] != 127,
+        };
         return self.model.keyRepeats(sym, text);
     }
 };
@@ -108,6 +118,7 @@ const Host = struct {
     file_paste_pending: bool = false,
     text_paste: @import("clipboard_pipe.zig").Reader = .{},
     text_paste_note: u64 = 0,
+    text_paste_target: enum { note, start } = .note,
 
     fn from(context: ?*anyopaque) *Host {
         return @ptrCast(@alignCast(context.?));
@@ -124,6 +135,7 @@ const Host = struct {
         table.copyText = copyText;
         table.pasteText = pasteText;
         table.cancelPaste = cancelPaste;
+        table.launchAccepted = launchAccepted;
         break :blk table;
     };
 
@@ -181,21 +193,55 @@ const Host = struct {
         const fd = native.desktop_clipboard_paste_text(self.server);
         if (fd < 0) return;
         self.text_paste_note = app.notes.front().id;
+        self.text_paste_target = .note;
         _ = self.text_paste.attach(self.loop, a, fd, @import("clipboard_pipe.zig").max_text_bytes, false, 5000, *Host, pasted, self);
     }
 
     fn pasted(self: *Host, bytes: []const u8) void {
         const app = if (self.app) |*value| value else return;
-        if (!native.desktop_clipboard_text_access(self.server) or self.bar.start.open or
-            app.notes.focus == null or app.notes.items.items.len == 0 or
+        if (!native.desktop_clipboard_text_access(self.server)) return;
+        if (self.text_paste_target == .start) {
+            if (!self.bar.start.open or !self.bar.start.insertPasted(app, bytes)) return;
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            watcher.Worker.signal(app.worker.wake_main);
+            return;
+        }
+        if (self.bar.start.open or app.notes.focus == null or app.notes.items.items.len == 0 or
             app.notes.front().id != self.text_paste_note or app.menu or app.edit != .none) return;
         @import("desktop/note_input.zig").pasted(app, bytes);
         app.invalidate();
         watcher.Worker.signal(app.worker.wake_main);
     }
 
+    fn copyStart(self: *Host, cut: bool) void {
+        const bytes = self.bar.start.selectedText();
+        if (bytes.len == 0 or !copyText(self, bytes)) return;
+        if (cut) {
+            self.bar.start.cutSelected(&self.app.?);
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+        }
+    }
+
+    fn pasteStart(self: *Host) void {
+        self.text_paste.cancel();
+        const fd = native.desktop_clipboard_paste_text(self.server);
+        if (fd < 0) return;
+        self.text_paste_target = .start;
+        _ = self.text_paste.attach(self.loop, a, fd, 4096, false, 5000, *Host, pasted, self);
+    }
+
     fn cancelPaste(context: ?*anyopaque) void {
         from(context).text_paste.cancel();
+    }
+
+    fn launchAccepted(context: ?*anyopaque, token: u64) void {
+        const self = from(context);
+        if (self.bar.start.launchAccepted(token)) {
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+        }
     }
 
     fn clipboardSend(context: ?*anyopaque, bytes: [*c]const u8, len: usize, fd: c_int) callconv(.c) void {
@@ -452,7 +498,7 @@ const Host = struct {
         _ = child_env.swapRemove("REDIWM_NATIVE_XWAYLAND");
         const worker = try watcher.Worker.init(self.io, self.env, child_env);
         self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
-        self.target = .{ .model = &self.app.?, .bar = &self.bar };
+        self.target = .{ .model = &self.app.?, .bar = &self.bar, .host = self };
         self.keys = .{ .app = &self.target, .locale = ui.compose.localeFromEnviron(self.env) };
         // Only an authenticated, seat-managed backend participates in
         // system sleep. Never claim inhibitors from a nested desktop.
@@ -518,25 +564,25 @@ const Host = struct {
     }
 
     fn paint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
-        return from(context).paintLayer(pixels, false);
+        return from(context).paintLayer(pixels);
     }
 
     fn menuPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
-        return from(context).paintLayer(pixels, true);
+        return from(context).bar.start.paint(pixels);
     }
 
-    fn paintLayer(self: *Host, pixels: [*c]u32, menu: bool) bool {
+    fn paintLayer(self: *Host, pixels: [*c]u32) bool {
         const app = &self.app.?;
-        const width = if (menu) self.bar.start.box.width else app.geometry.w;
-        const height = if (menu) self.bar.start.box.height else app.geometry.h;
+        const width = app.geometry.w;
+        const height = app.geometry.h;
         const surface = c.cairo_image_surface_create_for_data(@ptrCast(pixels), c.CAIRO_FORMAT_ARGB32, width, height, width * 4) orelse return false;
         defer c.cairo_surface_destroy(surface);
         const cr = c.cairo_create(surface) orelse return false;
         defer c.cairo_destroy(cr);
-        if (menu) self.bar.start.paint(cr) else app.paint(cr, &.{ .full = true });
+        app.paint(cr, &.{ .full = true });
         c.cairo_surface_flush(surface);
         if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS or c.cairo_surface_status(surface) != c.CAIRO_STATUS_SUCCESS) return false;
-        if (!menu) app.presented();
+        app.presented();
         return true;
     }
 
@@ -652,6 +698,14 @@ const Host = struct {
 
     fn panelMotion(context: ?*anyopaque, x: f64, y: f64, inside: bool, changed: [*c]bool) callconv(.c) bool {
         return from(context).bar.motion(x, y, inside, @ptrCast(changed));
+    }
+
+    fn panelScroll(context: ?*anyopaque, delta: f64, discrete: i32) callconv(.c) bool {
+        const self = from(context);
+        const pixels = ui.widgets.scroll_container.axisDeltaPx(delta, discrete);
+        if (!self.bar.start.scroll(pixels)) return false;
+        self.bar.dirty = true;
+        return true;
     }
 
     fn panelButton(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) u64 {
@@ -795,6 +849,7 @@ pub fn main(init: std.process.Init) u8 {
         .menu_paint = Host.menuPaint,
         .panel_motion = Host.panelMotion,
         .panel_button = Host.panelButton,
+        .panel_scroll = Host.panelScroll,
         .bind = Host.bind,
         .attach = Host.attach,
         .unbind = Host.unbind,
@@ -814,4 +869,8 @@ pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.s
     limits.minimum = @intFromFloat(@min(65535, @round((caps.min_nits orelse 0) * 10000)));
     limits.average = @intFromFloat(@round(caps.max_fall_nits orelse 0));
     return true;
+}
+
+test {
+    _ = @import("taskbar/native_start.zig");
 }

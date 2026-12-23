@@ -4,7 +4,6 @@
 //! finds no room for itself is simply not remembered.
 const std = @import("std");
 const Server = @import("../Server.zig");
-const gpa = @import("../main.zig").gpa;
 
 pub const History = struct {
     const Entry = struct {
@@ -22,14 +21,20 @@ pub const History = struct {
     loaded: bool = false,
 
     pub fn load(h: *History, server: *Server) void {
-        if (h.loaded or server.greeter_mode) return;
+        if (server.greeter_mode) return;
+        h.loadFor(server.io, server.environ);
+    }
+
+    /// Shared persisted launcher format, without requiring a compositor Server.
+    pub fn loadFor(h: *History, io: std.Io, env: std.process.Environ) void {
+        if (h.loaded) return;
         h.loaded = true;
-        var arena = std.heap.ArenaAllocator.init(gpa);
+        var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
         defer arena.deinit();
         const a = arena.allocator();
-        const dir = (@import("../window_sizes.zig").resolveStateDir(a, server.environ) catch return) orelse return;
+        const dir = (@import("../window_sizes.zig").resolveStateDir(a, env) catch return) orelse return;
         const path = std.fmt.allocPrint(a, "{s}/launcher", .{dir}) catch return;
-        const bytes = std.Io.Dir.cwd().readFileAlloc(server.io, path, a, .limited(capacity * 515)) catch return;
+        const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(capacity * 515)) catch return;
         var lines = std.mem.splitScalar(u8, bytes, '\n');
         while (lines.next()) |line| {
             if (line.len < 3 or line[1] != '\t' or (line[0] != 'P' and line[0] != 'R')) continue;
@@ -69,7 +74,7 @@ pub const History = struct {
         }
     }
 
-    fn remember(h: *History, app_id: []const u8) void {
+    pub fn remember(h: *History, app_id: []const u8) void {
         if (!valid(app_id)) return;
         const pin = h.pinned(app_id);
         // A pin keeps its place: launching it must not reorder the grid.
@@ -107,11 +112,16 @@ pub const History = struct {
     }
 
     pub fn togglePin(h: *History, server: *Server, app_id: []const u8) void {
-        if (server.greeter_mode or !valid(app_id)) return;
+        if (server.greeter_mode) return;
+        if (h.toggle(app_id)) h.save(server);
+    }
+
+    pub fn toggle(h: *History, app_id: []const u8) bool {
+        if (!valid(app_id)) return false;
         if (h.index(app_id) == null) h.remember(app_id);
-        const i = h.index(app_id) orelse return;
+        const i = h.index(app_id) orelse return false;
         h.toggleAt(i);
-        h.save(server);
+        return true;
     }
 
     /// Pins and recents share one list; each keeps its own order in it. A new
@@ -130,11 +140,15 @@ pub const History = struct {
     /// Drops an unpinned app from the recents until it is launched again.
     pub fn forget(h: *History, server: *Server, app_id: []const u8) void {
         if (server.greeter_mode) return;
-        const i = h.index(app_id) orelse return;
-        if (h.entries[i].pinned) return;
+        if (h.forgetEntry(app_id)) h.save(server);
+    }
+
+    pub fn forgetEntry(h: *History, app_id: []const u8) bool {
+        const i = h.index(app_id) orelse return false;
+        if (h.entries[i].pinned) return false;
         std.mem.copyForwards(Entry, h.entries[i .. h.len - 1], h.entries[i + 1 .. h.len]);
         h.len -= 1;
-        h.save(server);
+        return true;
     }
 
     pub fn isEmpty(h: *const History) bool {
@@ -160,14 +174,18 @@ pub const History = struct {
     }
 
     fn save(h: *const History, server: *Server) void {
-        h.queueSave(server) catch |err| std.log.warn("queue launcher history: {s}", .{@errorName(err)});
+        h.saveFor(server.io, server.environ, &server.desktop_state_writes);
     }
 
-    fn queueSave(h: *const History, server: *Server) !void {
+    pub fn saveFor(h: *const History, io: std.Io, env: std.process.Environ, writer: *@import("../compositor_state_writes.zig").Writer) void {
+        h.queueSaveFor(io, env, writer) catch |err| std.log.warn("queue launcher history: {s}", .{@errorName(err)});
+    }
+
+    fn queueSaveFor(h: *const History, io: std.Io, env: std.process.Environ, writer: *@import("../compositor_state_writes.zig").Writer) !void {
         var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
         errdefer arena.deinit();
         const a = arena.allocator();
-        const dir = (try @import("../window_sizes.zig").resolveStateDir(a, server.environ)) orelse return error.NoStateDirectory;
+        const dir = (try @import("../window_sizes.zig").resolveStateDir(a, env)) orelse return error.NoStateDirectory;
         const path = try std.fmt.allocPrint(a, "{s}/launcher", .{dir});
         var bytes: std.ArrayList(u8) = .empty;
         for (h.entries[0..h.len]) |*entry| {
@@ -175,7 +193,7 @@ pub const History = struct {
             try bytes.appendSlice(a, entry.id());
             try bytes.append(a, '\n');
         }
-        try server.desktop_state_writes.queueLauncher(server.io, arena, path, bytes.items);
+        try writer.queueLauncher(io, arena, path, bytes.items);
     }
 };
 
