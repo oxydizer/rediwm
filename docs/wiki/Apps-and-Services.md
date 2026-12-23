@@ -193,11 +193,13 @@ IPC: `notifications`, `set_dnd`, `dismiss_notification`,
 ## Screen capture and sharing
 
 Press **Ctrl+Shift+S** and select **Video**, or press **Ctrl+Shift+R** to open
-the picker in Video mode. Drag a region or select **Record Screen** to record
-that monitor. Select **Stop recording** in the taskbar or press **Ctrl+Shift+R**
+the picker in Video mode. Drag a region, select **Window** to record a native
+Wayland window's isolated client content, or select **Record Screen** to
+record that monitor. Closing or minimizing the selected window ends the
+recording. Select **Stop recording** in the taskbar or press **Ctrl+Shift+R**
 again to save a silent MP4. The taskbar shows elapsed time
-while recording. After a successful stop, **Open recordings folder** and
-**Close** remain in the taskbar until you dismiss them or start another recording.
+while recording. After a successful stop, the taskbar shows a folder icon
+and a close button for the latest saved capture.
 RediWM uses its bundled `rediwm-recorder` with the system
 FFmpeg libraries. Recordings are saved under the XDG videos directory
 (`XDG_VIDEOS_DIR` from `~/.config/user-dirs.dirs`, `~/Videos` without one) in a
@@ -213,9 +215,11 @@ window’s client content, or **Full Screen** to capture the output. Turn
 screenshots without creating a file or directory. An explicit path given to
 the IPC screenshot command is still used exactly as supplied; an IPC capture
 without a path still returns its PNG data. The preference defaults to on.
-After successful capture publication, the **Capture folders** taskbar tray
-item opens the actual Screenshots or Recordings directory in the preferred
-file manager. Clipboard-only captures do not add a new folder.
+The folder icon opens the actual containing directory and selects the latest
+saved capture in RediWM Files. Other configured file managers receive the
+containing directory. The close button dismisses the controls without
+deleting the file. A newer successful capture replaces the receipt;
+clipboard-only captures and explicit IPC screenshots never create one.
 
 `wlr-screencopy` and `ext-image-copy-capture` work (grim, wf-recorder, OBS,
 the portal). Other streams use the taskbar **Stop sharing** indicator. Capture

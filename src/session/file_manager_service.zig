@@ -93,12 +93,14 @@ fn show(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     try conn.reply(msg, "", &empty);
 }
 
-/// Open a directory in the user's preferred file manager.
-pub fn openFolder(server: *Server, folder: []const u8) void {
+/// Reveal the actual saved file; the built-in Files receives the file path,
+/// while other configured managers receive its parent through the existing fallback.
+pub fn revealItem(server: *Server, path: []const u8) void {
     if (server.greeter_mode or server.locker != null or server.polkit_dialog != null) return;
+    const folder = std.fs.path.dirname(path) orelse return;
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
-    open(server, arena.allocator(), folder, &.{});
+    open(server, arena.allocator(), folder, &.{path});
 }
 
 fn open(server: *Server, a: std.mem.Allocator, folder: []const u8, items: []const []const u8) void {

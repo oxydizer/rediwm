@@ -54,7 +54,7 @@ pub const Menu = struct {
     glow: [128]interaction_surface.GlowEntry = @splat(.{}),
     glow_count: usize = 0,
 
-    const TrayMenu = union(enum) { none, sources: usize, desktop_mode, capture_folders };
+    const TrayMenu = union(enum) { none, sources: usize, desktop_mode };
     const padding = 6;
     const row_height = 32;
     const separator = 7;
@@ -74,7 +74,6 @@ pub const Menu = struct {
         remove,
         unpin,
         desktop_mode: DesktopMode,
-        capture_folder: @import("../capture/folders.zig").Kind,
 
         fn label(action: Action) []const u8 {
             return switch (action) {
@@ -88,10 +87,6 @@ pub const Menu = struct {
                 .force_close => i18n.tr("Force Close"),
                 .remove => i18n.tr("Remove from dock"),
                 .unpin => i18n.tr("Unpin from dock"),
-                .capture_folder => |kind| switch (kind) {
-                    .screenshots => i18n.tr("Open screenshots folder"),
-                    .recordings => i18n.tr("Open recordings folder"),
-                },
                 .desktop_mode => |mode| switch (mode) {
                     .classic => i18n.tr("Classic"),
                     .canvas => i18n.tr("Canvas"),
@@ -114,13 +109,6 @@ pub const Menu = struct {
 
     fn fillRows(self: *Menu) void {
         self.row_count = 0;
-        if (self.tray_menu == .capture_folders) {
-            const folders = &self.output.?.server.capture_folders;
-            for ([_]@import("../capture/folders.zig").Kind{ .screenshots, .recordings }) |kind| {
-                if (folders.folder(kind) != null) self.add(.{ .capture_folder = kind });
-            }
-            return;
-        }
         if (self.tray_menu == .desktop_mode) {
             for ([_]DesktopMode{ .classic, .canvas, .tiling, .scrolling }) |mode| self.add(.{ .desktop_mode = mode });
             return;
@@ -188,22 +176,6 @@ pub const Menu = struct {
 
     pub fn desktopModeChanged(self: *Menu) void {
         if (self.tray_menu == .desktop_mode) self.paint();
-    }
-
-    pub fn openCaptureFolders(self: *Menu, bar: *Taskbar) void {
-        if (!bar.server.capture_folders.present()) return;
-        const output = Output.fromWlr(bar.wlr_output) orelse return;
-        if (self.tray_menu == .capture_folders and self.node != null and self.bar == bar) {
-            self.close();
-            return;
-        }
-        const anchor = bar.itemBox(.capture_folders) orelse return;
-        self.openOn(output, bar, null, null, null, null, anchor.x + @divTrunc(anchor.width, 2), anchor.y + @divTrunc(anchor.height, 2), &.{}, .capture_folders);
-    }
-
-    /// Row count can change while a capture completes. Retire stale menu geometry.
-    pub fn captureFoldersChanged(self: *Menu) void {
-        if (self.tray_menu == .capture_folders and self.node != null) self.close();
     }
 
     /// The input sources, anchored above (or below) the taskbar item at `x`.
@@ -277,7 +249,7 @@ pub const Menu = struct {
             self.pinned = true;
         }
         self.fillRows();
-        const natural_width: i32 = if (ids.len > 0) 360 else if (tray_menu == .sources or tray_menu == .capture_folders) 280 else if (self.hasFloatingRows()) 248 else 216;
+        const natural_width: i32 = if (ids.len > 0) 360 else if (tray_menu == .sources) 280 else if (self.hasFloatingRows()) 248 else 216;
         const width = @min(natural_width, bounds.width);
         const available_height = if (dock) |owner| switch (owner.position) {
             .top => bounds.y + bounds.height - owner.box.y - owner.box.height - 4,
@@ -510,7 +482,6 @@ pub const Menu = struct {
             .remove => if (dock) |owner| if (shortcut) |entry| owner.removeShortcut(entry),
             .unpin => if (dock) |owner| owner.unpinApp(pin),
             .desktop_mode => |mode| @import("../effects/desktop_cube.zig").choose(server, mode),
-            .capture_folder => |kind| @import("../capture/folders.zig").open(server, kind),
         }
     }
 
@@ -534,7 +505,7 @@ pub const Menu = struct {
         renderer.palette = ui.theme.global;
         popup_style.background(&renderer, buf, width, @floatFromInt(self.box.height), 0, 0, false, surface);
         renderer.palette = palette;
-        if (self.tray_menu == .capture_folders) self.paintCaptureFolders(&renderer) else if (self.tray_menu == .sources) self.paintSources(&renderer) else if (self.window_ids.len > 0) self.paintWindows(&renderer) else for (self.actions(), 0..) |action, i| {
+        if (self.tray_menu == .sources) self.paintSources(&renderer) else if (self.window_ids.len > 0) self.paintWindows(&renderer) else for (self.actions(), 0..) |action, i| {
             const y: f32 = @floatFromInt(self.rowY(i));
             const checked = switch (action) {
                 .desktop_mode => |mode| mode == output.server.world.workspaces.mode,
@@ -581,33 +552,6 @@ pub const Menu = struct {
             .radius = tokens.popup_radius,
             .fill = tokens.popup_bg orelse tokens.window_bg,
         });
-    }
-
-    /// A row for each successful capture kind, with a stable semantic name.
-    fn paintCaptureFolders(self: *Menu, renderer: *ui.paint.Renderer) void {
-        self.picker_root = .{ .kind = .container };
-        _ = self.picker_arena.reset(.retain_capacity);
-        const rows = self.picker_arena.allocator().alloc(ui.layout.Widget, self.actions().len) catch return;
-        const width: f32 = @floatFromInt(self.box.width);
-        const palette = ui.theme.global;
-        for (rows, self.actions(), 0..) |*row, action, index| {
-            const y: f32 = @floatFromInt(self.rowY(index));
-            const row_rect: interaction_surface.Rect = .{ .x = padding, .y = y, .w = @max(0, width - 2 * padding), .h = row_height };
-            const sample = self.glowSample(row_rect);
-            row.* = .{
-                .name = @tagName(action.capture_folder),
-                .kind = .{ .row = .{ .state = if (self.selected == index) .hover else .idle } },
-                .computed_x = padding,
-                .computed_y = y,
-                .computed_width = row_rect.w,
-                .computed_height = row_height,
-                .proximity = .{ .rect = .{ .x = row_rect.x, .y = row_rect.y, .w = row_rect.w, .h = row_rect.h }, .distance = sample.distance, .x = sample.x, .y = sample.y },
-            };
-            ui.paint.paint(row, renderer);
-            renderer.drawIcon(18, y + 8, 16, 16, .{ .id = .folder, .color = palette.window_fg });
-            renderer.drawText(44, y, @max(0, width - 60), row_height, .{ .content = action.label(), .font_size = palette.font_size, .color = palette.window_fg });
-        }
-        self.picker_root = .{ .kind = .container, .computed_width = width, .computed_height = @floatFromInt(self.box.height), .children = rows };
     }
 
     /// One row per source: its indicator text in a small badge, its name and a

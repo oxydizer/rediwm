@@ -355,7 +355,7 @@ fn trayGlyph(bar: *Taskbar, i: usize) glyph_layers.Glyph {
             const summary = client.model.summary();
             break :busy summary.active != 0 or summary.attention or summary.failed > 0;
         } else false },
-        .power, .input_source, .desktop_mode, .capture_folders => .{},
+        .power, .input_source, .desktop_mode => .{},
     };
 }
 
@@ -542,7 +542,7 @@ fn paintPreparedPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
         const alert = switch (kind) {
             .volume => bar.audio_muted,
             .wifi, .wired => bar.network_offline,
-            .power, .input_source, .desktop_mode, .transfers, .capture_folders => false,
+            .power, .input_source, .desktop_mode, .transfers => false,
         };
         const color = if (alert) blk: {
             var danger = Color.fromRgba(ui_theme.taskbar(.danger));
@@ -566,7 +566,6 @@ fn paintPreparedPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
                 .wired => .ethernet,
                 .volume => @import("ui").layout.volumeIcon(bar.audio_volume, bar.audio_muted),
                 .power => .power,
-                .capture_folders => .folder,
                 .desktop_mode => switch (bar.server.world.workspaces.mode) {
                     .classic => .display,
                     .canvas => .desktop_canvas,

@@ -168,7 +168,7 @@ pub fn buildCapturePickerWidgetTree(
             .visible = rect.width > 0 and rect.height > 0,
             .is_disabled = picker.dragging or (control == .save_to_disk and (picker.mode != .screenshot or picker.output.?.server.screenshot_save_pending)),
             .selected = switch (control) {
-                .screenshot => picker.mode == .screenshot and !picker.window_pick,
+                .screenshot => picker.mode == .screenshot,
                 .video => picker.mode == .recording,
                 .window => picker.window_pick,
                 .save_to_disk => picker.output.?.server.config.compositor.screenshot_save_to_disk,
@@ -243,7 +243,7 @@ pub fn buildTaskbarWidgetTree(
     if (bar.itemShown(.capture)) {
         if (bar.captureCompletionBoxes()) |controls| {
             inline for (.{
-                .{ "capture_folder", "taskbar/capture_folder", @import("../capture/recording.zig").openFolderLabel(), controls.folder },
+                .{ "capture_folder", "taskbar/capture_folder", @import("../capture/folders.zig").openLabel(bar.server), controls.folder },
                 .{ "capture_dismiss", "taskbar/capture_dismiss", "Close", controls.dismiss },
             }) |item| {
                 const box = item[3];
@@ -400,22 +400,6 @@ pub fn buildTaskbarWidgetTree(
             .label = if (summary.active == 0) "Idle" else if (summary.all_paused) "Paused" else "Active",
             .box = .{ .x = transfers_box.x - bar.box.x, .y = transfers_box.y - bar.box.y, .width = transfers_box.width, .height = transfers_box.height },
             .global_box = .{ .x = transfers_box.x, .y = transfers_box.y, .width = transfers_box.width, .height = transfers_box.height },
-            .visible = true,
-            .is_disabled = false,
-        });
-    }
-
-    if (bar.itemBox(.capture_folders)) |box| {
-        try widgets.append(allocator, .{
-            .id = widgets.items.len + 1,
-            .parent_index = 0,
-            .role = "button",
-            .name = "capture_folders",
-            .path = "taskbar/capture_folders",
-            .semantic_id = "tray_capture_folders",
-            .label = "Capture folders",
-            .box = .{ .x = box.x - bar.box.x, .y = box.y - bar.box.y, .width = box.width, .height = box.height },
-            .global_box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
             .visible = true,
             .is_disabled = false,
         });

@@ -225,7 +225,7 @@ fn paintToolbar(self: *Self, mode: Mode) !void {
     const buttons = ui.widgets.button;
     for (layout.modes, std.enums.values(Mode)) |box, choice| {
         buttons.paint(&renderer, paintRect(box), .{
-            .variant = if (mode == choice and !(choice == .screenshot and self.window_pick)) .primary else .ghost,
+            .variant = if (mode == choice) .primary else .ghost,
             .label = switch (choice) {
                 .screenshot => i18n.tr("Screenshot"),
                 .recording => i18n.tr("Video"),
@@ -313,6 +313,7 @@ fn windowAt(self: *Self, x: f64, y: f64) ?*@import("../Toplevel.zig") {
         else => return null,
     };
     if (!@import("capture.zig").selectableWindow(top)) return null;
+    if (self.mode == .recording and top.foreign_handle == null) return null;
     return top;
 }
 
@@ -387,7 +388,7 @@ pub fn button(self: *Self, button_code: u32, pressed: bool, x: f64, y: f64) void
             if (layout.controlAt(local_x, local_y)) |control| switch (control) {
                 .screenshot => self.selectMode(.screenshot),
                 .video => self.selectMode(.recording),
-                .window => self.selectPickerMode(.screenshot, !self.window_pick),
+                .window => self.selectPickerMode(self.mode, !self.window_pick),
                 .monitor => self.capture(null),
                 .save_to_disk => self.toggleSaveToDisk(),
                 .cancel => self.cancel(),
@@ -399,8 +400,12 @@ pub fn button(self: *Self, button_code: u32, pressed: bool, x: f64, y: f64) void
             if (self.windowAt(x, y)) |top| {
                 const id = top.id;
                 const output = self.output.?;
+                const mode = self.mode;
                 self.cancel();
-                saveWindow(output.server, output, id) catch |err| report(output.server, i18n.tr("Screenshot failed"), @errorName(err));
+                switch (mode) {
+                    .screenshot => saveWindow(output.server, output, id) catch |err| report(output.server, i18n.tr("Screenshot failed"), @errorName(err)),
+                    .recording => output.server.recording.startWindow(output.server, output, id),
+                }
             }
             return;
         }

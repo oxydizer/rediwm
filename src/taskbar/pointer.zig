@@ -388,9 +388,6 @@ pub fn pointerPress(bar: *Taskbar, sx: f64, sy: f64) void {
             if (@as(TrayKind, @fromBackingInt(@intCast(i))) == .transfers) {
                 if (Output.fromWlr(bar.wlr_output)) |out| out.toggleTransfers();
             }
-            if (@as(TrayKind, @fromBackingInt(@intCast(i))) == .capture_folders) {
-                bar.server.input.window_menu.openCaptureFolders(bar);
-            }
             if (@as(TrayKind, @fromBackingInt(@intCast(i))) == .desktop_mode) {
                 const mode = @import("../config_runtime/workspace_controls.zig").toggleTarget(bar.server);
                 @import("../effects/desktop_cube.zig").choose(bar.server, mode);
@@ -404,10 +401,10 @@ pub fn pointerPress(bar: *Taskbar, sx: f64, sy: f64) void {
             bar.capture_dirty = true;
             did_mutate = true;
             bar.capture_press.pulseTo(now_ms, press_scale, 1, anim.curveFor(.taskbar_press));
-            bar.server.recording.openCompletedFolder(bar.server);
+            @import("../capture/folders.zig").open(bar.server);
         },
         .capture_dismiss => {
-            bar.server.recording.dismissCompletion(bar.server);
+            @import("../capture/folders.zig").dismiss(bar.server);
             did_mutate = true;
         },
         .capture_indicator => {

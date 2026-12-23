@@ -930,10 +930,92 @@ def run():
     print("screen recording: picker, fractional crop, targeted stop, and lock passed")
 
 
+def run_window():
+    """Qualify exact native window capture rather than screen-region cropping."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-window-recording-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        client = tmp / "client"
+        process, log = spawn_compositor(
+            tmp, scale="1.5", outputs="1", renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
+            config_content="[compositor]\nxwayland = false\n[animations]\nenabled = false\n",
+            env_extra={"HOME": str(tmp), "XDG_CACHE_HOME": str(tmp / "cache"), "WLR_RENDERER_ALLOW_SOFTWARE": "1"})
+        children = []
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
+                windows = []
+                for app_id, green in (("rediwm.window-video-bottom", False), ("rediwm.window-video-top", True)):
+                    child_env = dict(env, CAPTURE_APP_ID=app_id)
+                    if green:
+                        child_env["CAPTURE_GREEN"] = "1"
+                    with (tmp / (app_id + ".log")).open("w") as out:
+                        child = subprocess.Popen([str(client)], stdin=subprocess.PIPE, stdout=out,
+                                                 stderr=out, text=True, env=child_env)
+                    children.append(child)
+                    win = wait_for(lambda: next((w for w in ipc.get_windows() if w["app_id"] == app_id), None),
+                                   "window did not map")
+                    wait_for(lambda: "presented\n" in (tmp / (app_id + ".log")).read_text(), "window not presented")
+                    windows.append(win)
+                bottom, top = windows
+                assert 0 < top["x"] - bottom["x"] < 200 and 0 < top["y"] - bottom["y"] < 150, windows
+                box = ipc.get_window_debug(bottom["id"])["client_box"]
+                output = ipc.get_outputs()[0]
+                x, y = box["x"] + 10 - output["x"], box["y"] + 10 - output["y"]
+                shots = tmp / "Videos" / "Recordings"
+
+                def open_picker():
+                    ipc.move_cursor(x, y, output=output["name"])
+                    recording_shortcut(ipc)
+                    click_picker_button(ipc, "window")
+
+                open_picker()
+                ipc.key_press("Escape")
+                ipc.wait_for_frame()
+                assert not shots.exists()
+                open_picker()
+                ipc.move_cursor(x, y, output=output["name"])
+                ipc.wait_for_frame()
+                ipc.pointer_button(272, True)
+                ipc.pointer_button(272, False)
+                state = wait_for_capture_sessions(ipc, 1, "window recording failed")
+                assert state["sessions"] == [{"output": None, "window_id": bottom["id"]}], state
+                wait_for(lambda: next(shots.glob("*.part-*"), None), "window has no frames")
+                time.sleep(1.1)
+                # Selected window closure must finalize without another source.
+                children[0].stdin.write("quit\n")
+                children[0].stdin.flush()
+                movie = wait_for(lambda: next(iter(published(shots)), None), "closing window did not finalize recording")
+                assert probe(movie, minimum_duration=.9) == (200, 150), "window raster must be 1x logical client content"
+                png = tmp / "first.png"
+                subprocess.run(["ffmpeg", "-v", "error", "-i", str(movie), "-frames:v", "1",
+                                "-threads", "1", str(png)], check=True, timeout=8)
+                with Image.open(png) as image:
+                    r, g, b = image.convert("RGB").getpixel((50, 50))
+                    assert r > 220 and g < 40 and b < 40, (r, g, b)
+                wait_for_capture_sessions(ipc, 0, "window close left capture session")
+                assert process.poll() is None
+        except Exception:
+            log.flush()
+            print(Path(log.name).read_text()[-10000:])
+            raise
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    stop_process(child)
+            stop_process(process)
+            log.close()
+    print("window recording: cancel, exact source, occlusion, 1x raster and close finalization passed")
+
+
 if __name__ == "__main__":
     from recorder_gpu import run_gpu_capture, run_gpu_performance, run_gpu_profile, run_timings
 
-    if "--hdr-capture" in sys.argv:
+    if "--window" in sys.argv:
+        run_window()
+    elif "--hdr-capture" in sys.argv:
         run_hdr()
     elif "--software-fallback" in sys.argv:
         run_software_fallback()

@@ -29,7 +29,7 @@ pub fn appTrayCount(bar: *Taskbar) usize {
         for (@import("layout.zig").side_status_items) |item| {
             if (bar.itemShown(item)) fixed += trayHit() + tray_gap;
         }
-        if (bar.captureCompleted()) fixed += 2 * (trayHit() + tray_gap) else if (bar.capturing()) fixed += trayHit() + tray_gap;
+        if (bar.capturing()) fixed += trayHit() + tray_gap;
         const spare_rows: usize = @intCast(@divTrunc(@max(0, bar.box.height - fixed - Taskbar.barHeight() - 20), trayHit() + tray_gap));
         return @min(mgr.visibleCount(), spare_rows * bar.appTrayColumns());
     }
@@ -41,7 +41,6 @@ pub fn appTrayCount(bar: *Taskbar) usize {
     if (bar.itemShown(.volume)) fixed += @floatFromInt(trayHit());
     if (bar.itemShown(.clock)) fixed += bar.clockColumnWidth();
     if (bar.itemShown(.power)) fixed += @floatFromInt(trayHit() + tray_gap);
-    if (bar.itemShown(.capture_folders)) fixed += @floatFromInt(trayHit() + tray_gap);
     if (bar.capturing()) fixed += @floatFromInt(bar.captureWidth());
     const room = @max(0, @as(f32, @floatFromInt(bar.box.width)) - fixed);
     return @min(mgr.visibleCount(), @as(usize, @intFromFloat(room / @as(f32, @floatFromInt(trayHit() + tray_gap)))));

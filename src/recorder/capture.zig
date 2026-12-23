@@ -1,4 +1,4 @@
-//! Wayland output capture. One SHM buffer and one request in flight, with a
+//! Wayland output or isolated window capture. One SHM buffer and one request in flight, with a
 //! frame rate ceiling. The compositor can leave the request waiting for damage.
 //! When the recorder runs with GPU-resident capture enabled
 //! (`REDIWM_RECORDER_GPU_CAPTURE=1`, the C2 opt-in gate), the session's
@@ -22,6 +22,8 @@ const frame_interval_ms = 33;
 // FFmpeg SIMD reads may reach past the last input pixel.
 const padding_bytes = av.AV_INPUT_BUFFER_PADDING_SIZE;
 
+pub const Target = union(enum) { output: []const u8, window: []const u8 };
+
 pub const Region = struct {
     x: u31,
     y: u31,
@@ -37,7 +39,7 @@ const Output = struct {
     owner: *Capture,
 
     fn event(_: *wl.Output, message: wl.Output.Event, self: *Output) void {
-        if (message == .name) self.matches = std.mem.eql(u8, self.owner.name, std.mem.span(message.name.name));
+        if (self.owner.target == .output and message == .name) self.matches = std.mem.eql(u8, self.owner.target.output, std.mem.span(message.name.name));
     }
 };
 
@@ -98,12 +100,16 @@ const GpuImports = struct {
 };
 
 const Capture = struct {
-    name: []const u8,
+    target: Target,
     outputs: std.ArrayList(*Output) = .empty,
     output: ?*Output = null,
     shm: ?*wl.Shm = null,
     dmabuf: ?*zwp.LinuxDmabufV1 = null,
     sources: ?*ext.OutputImageCaptureSourceManagerV1 = null,
+    window_list: ?*ext.ForeignToplevelListV1 = null,
+    window_sources: ?*ext.ForeignToplevelImageCaptureSourceManagerV1 = null,
+    window_handles: std.ArrayList(*ext.ForeignToplevelHandleV1) = .empty,
+    window_handle: ?*ext.ForeignToplevelHandleV1 = null,
     manager: ?*ext.ImageCopyCaptureManagerV1 = null,
     size: Size = .{ .width = 0, .height = 0 },
     format: ?wl.Shm.Format = null,
@@ -149,6 +155,10 @@ const Capture = struct {
         if (self.buffer) |buffer| buffer.deinit();
         if (self.manager) |manager| manager.destroy();
         if (self.sources) |sources| sources.destroy();
+        if (self.window_sources) |sources| sources.destroy();
+        for (self.window_handles.items) |handle| handle.destroy();
+        self.window_handles.deinit(a);
+        if (self.window_list) |list| list.destroy();
         if (self.shm) |shm| shm.destroy();
         if (self.dmabuf) |dmabuf_proxy| dmabuf_proxy.destroy();
         for (self.gpu_offers.items) |*offer| offer.modifiers.deinit(a);
@@ -188,8 +198,62 @@ const Capture = struct {
             self.dmabuf = try registry.bind(id, zwp.LinuxDmabufV1, @min(version, 4));
         } else if (std.mem.eql(u8, interface, std.mem.span(ext.OutputImageCaptureSourceManagerV1.interface.name))) {
             self.sources = try registry.bind(id, ext.OutputImageCaptureSourceManagerV1, 1);
+        } else if (self.target == .window and std.mem.eql(u8, interface, std.mem.span(ext.ForeignToplevelListV1.interface.name))) {
+            self.window_list = try registry.bind(id, ext.ForeignToplevelListV1, 1);
+            self.window_list.?.setListener(*Capture, Capture.windowListEvent, self);
+        } else if (self.target == .window and std.mem.eql(u8, interface, std.mem.span(ext.ForeignToplevelImageCaptureSourceManagerV1.interface.name))) {
+            self.window_sources = try registry.bind(id, ext.ForeignToplevelImageCaptureSourceManagerV1, 1);
         } else if (std.mem.eql(u8, interface, std.mem.span(ext.ImageCopyCaptureManagerV1.interface.name))) {
             self.manager = try registry.bind(id, ext.ImageCopyCaptureManagerV1, 1);
+        }
+    }
+
+    fn windowListEvent(_: *ext.ForeignToplevelListV1, message: ext.ForeignToplevelListV1.Event, self: *Capture) void {
+        switch (message) {
+            .toplevel => |event| {
+                const handle = event.toplevel;
+                self.window_handles.append(a, handle) catch |err| {
+                    handle.destroy();
+                    self.failure = err;
+                    return;
+                };
+                handle.setListener(*Capture, Capture.windowHandleEvent, self);
+            },
+            .finished => {},
+        }
+    }
+
+    fn windowHandleEvent(handle: *ext.ForeignToplevelHandleV1, message: ext.ForeignToplevelHandleV1.Event, self: *Capture) void {
+        switch (message) {
+            .identifier => |event| {
+                if (std.mem.eql(u8, self.target.window, std.mem.span(event.identifier))) {
+                    if (self.window_handle != null and self.window_handle != handle) {
+                        self.failure = error.AmbiguousWindow;
+                        return;
+                    }
+                    self.window_handle = handle;
+                }
+            },
+            .done => {
+                if (self.window_handle != handle) {
+                    self.retireWindowHandle(handle);
+                }
+            },
+            .closed => {
+                if (self.window_handle == handle) {
+                    self.stopped = true;
+                } else self.retireWindowHandle(handle);
+            },
+            else => {},
+        }
+    }
+
+    fn retireWindowHandle(self: *Capture, handle: *ext.ForeignToplevelHandleV1) void {
+        for (self.window_handles.items, 0..) |known, idx| {
+            if (known != handle) continue;
+            _ = self.window_handles.swapRemove(idx);
+            handle.destroy();
+            break;
         }
     }
 
@@ -280,7 +344,7 @@ const Capture = struct {
     }
 
     fn startSession(self: *Capture, source: *ext.ImageCaptureSourceV1) !void {
-        const session = try self.manager.?.createSession(source, .{ .paint_cursors = true });
+        const session = try self.manager.?.createSession(source, .{ .paint_cursors = self.target == .output });
         self.session = session;
         session.setListener(*Capture, Capture.sessionEvent, self);
     }
@@ -393,19 +457,23 @@ const Capture = struct {
     }
 };
 
-/// Captures `name` into the staging file for `path` and returns the
+/// Captures the selected target into the staging file for `path` and returns the
 /// destination actually published. `path` is the frozen default-destination
 /// base when `auto_destination` is set (the publication suffixes around
 /// collisions and reports the real name), or the exact destination
 /// otherwise.
-pub fn run(name: []const u8, path: [:0]const u8, region: ?Region, display_fd: c_int, stop_fd: c_int, auto_destination: bool) ![]const u8 {
+pub fn run(target: Target, path: [:0]const u8, region: ?Region, display_fd: c_int, stop_fd: c_int, auto_destination: bool) ![]const u8 {
     const display = try wl.Display.connectToFd(display_fd);
     defer display.disconnect();
-    var capture: Capture = .{ .name = name, .display = display };
+    var capture: Capture = .{ .target = target, .display = display };
     // The C2 opt-in gate: GPU-resident capture stays off by default until
     // its qualification completes and the owner accepts it.
-    if (c.getenv("REDIWM_RECORDER_GPU_CAPTURE")) |value| {
-        capture.gpu_wanted = std.mem.eql(u8, std.mem.span(value), "1");
+    // Window source SHM is the qualified isolated raster path. Keep GPU
+    // negotiation confined to monitor/region recordings.
+    if (target == .output) {
+        if (c.getenv("REDIWM_RECORDER_GPU_CAPTURE")) |value| {
+            capture.gpu_wanted = std.mem.eql(u8, std.mem.span(value), "1");
+        }
     }
     defer capture.deinit();
     const registry = try display.getRegistry();
@@ -413,16 +481,26 @@ pub fn run(name: []const u8, path: [:0]const u8, region: ?Region, display_fd: c_
     registry.setListener(*Capture, Capture.registryEvent, &capture);
     if (display.roundtrip() != .SUCCESS or display.roundtrip() != .SUCCESS) return error.DisplayFailed;
     if (capture.failure) |err| return err;
-    for (capture.outputs.items) |output| {
-        if (output.matches) {
-            capture.output = output;
-            break;
-        }
-    }
-    const output = capture.output orelse return error.OutputNotFound;
-    const sources = capture.sources orelse return error.CaptureUnavailable;
-    if (capture.manager == null or capture.shm == null) return error.CaptureUnavailable;
-    const source = try sources.createSource(output.proxy);
+    if (capture.window_list) |list| list.stop();
+    if (capture.manager == null or capture.shm == null or capture.stopped) return error.CaptureUnavailable;
+    const source = switch (target) {
+        .output => blk: {
+            for (capture.outputs.items) |output| {
+                if (output.matches) {
+                    capture.output = output;
+                    break;
+                }
+            }
+            const output = capture.output orelse return error.OutputNotFound;
+            const sources = capture.sources orelse return error.CaptureUnavailable;
+            break :blk try sources.createSource(output.proxy);
+        },
+        .window => blk: {
+            const handle = capture.window_handle orelse return error.WindowNotFound;
+            const sources = capture.window_sources orelse return error.CaptureUnavailable;
+            break :blk try sources.createSource(handle);
+        },
+    };
     defer source.destroy();
     try capture.startSession(source);
 

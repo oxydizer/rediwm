@@ -248,9 +248,7 @@ fn drawPartTextImpl(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
                 }, .{
                     .variant = .secondary,
                     .size = .sm,
-                    .label = @import("../capture/recording.zig").openFolderLabel(),
-                    .font_size = 12,
-                    .icon = if (vertical) .folder else null,
+                    .icon = .folder,
                 }, .{ .pointer = if (hover > 0) .hover else .idle, .hover_amount = hover });
                 buttons.paint(&renderer, .{
                     .x = @floatFromInt(controls.dismiss.x - bar.box.x - ox),

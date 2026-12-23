@@ -7031,12 +7031,11 @@ msgstr ""
 msgid "Open or close the application launcher."
 msgstr ""
 
-#: src/capture/recording.zig
-#: src/taskbar/window_menu.zig
+#: src/capture/folders.zig
 msgid "Open recordings folder"
 msgstr ""
 
-#: src/taskbar/window_menu.zig
+#: src/capture/folders.zig
 msgid "Open screenshots folder"
 msgstr ""
 

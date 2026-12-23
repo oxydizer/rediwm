@@ -23,21 +23,32 @@ path: ?[]const u8 = null,
 publish_fd: c_int = -1,
 started_ms: i64 = 0,
 elapsed_seconds: ?u64 = null,
-/// The verified final publication receipt; owned until dismissal or a new attempt.
-completed_path: ?[]const u8 = null,
+/// Stable selected toplevel for a private window recording.
+window_id: ?u64 = null,
 
 pub fn start(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box) void {
-    self.launch(server, output, crop) catch |err| {
+    self.launch(server, output, crop, null) catch |err| {
         std.log.warn("could not start screen recording: {}", .{err});
         report(server, i18n.tr("Recording failed"), i18n.tr("Could not start the screen recorder."));
     };
 }
 
-fn launch(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box) !void {
+pub fn startWindow(self: *Self, server: *Server, output: *Output, id: u64) void {
+    self.launch(server, output, null, id) catch |err| {
+        std.log.warn("could not start window recording: {}", .{err});
+        report(server, i18n.tr("Recording failed"), i18n.tr("Could not start the screen recorder."));
+    };
+}
+
+fn launch(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box, window_id: ?u64) !void {
     if (server.greeter_mode or server.locker != null or server.polkit_dialog != null or
         server.capture_mgr == null or !output.isAvailable()) return error.CaptureUnavailable;
     if (self.child != null) return error.RecordingInProgress;
-    self.dismissCompletion(server);
+    const identifier = if (window_id) |id| blk: {
+        const top = server.findToplevelById(id) orelse return error.CaptureUnavailable;
+        if (!@import("../screenshot/capture.zig").selectableWindow(top)) return error.CaptureUnavailable;
+        break :blk std.mem.span((top.foreign_handle orelse return error.CaptureUnavailable).identifier);
+    } else null;
 
     // The shared default destination, frozen at recording start: the
     // XDG_VIDEOS_DIR user directory (~/Videos without configuration) plus
@@ -74,7 +85,7 @@ fn launch(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box) !void {
     const result_pipe: std.Io.File = .{ .handle = publish_write, .flags = .{ .nonblocking = false } };
 
     var executable: [platform.exe.max_path]u8 = undefined;
-    const args = [_][]const u8{ platform.exe.siblingOrName(&executable, "rediwm-recorder"), "--managed", std.mem.span(output.wlr_output.name), base };
+    const args = [_][]const u8{ platform.exe.siblingOrName(&executable, "rediwm-recorder"), if (identifier != null) "--managed-window" else "--managed", identifier orelse std.mem.span(output.wlr_output.name), base };
     var argv: std.ArrayList([]const u8) = .empty;
     var argument_storage: [4][16]u8 = undefined;
     var scale_storage: [32]u8 = undefined;
@@ -109,6 +120,7 @@ fn launch(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box) !void {
     @import("../session/app_scope.zig").place(server, pid, "rediwm-recorder");
     self.child = try Child.watch(gpa, loop, pid, self, exited);
     self.client = client;
+    self.window_id = window_id;
     client.addDestroyListener(&self.client_destroy);
     self.timer = timer;
     self.path = base;
@@ -126,6 +138,10 @@ pub fn stop(self: *Self) void {
     if (self.client) |client| client.destroy();
 }
 
+pub fn stopForWindow(self: *Self, id: u64) void {
+    if (self.window_id == id) self.stop();
+}
+
 pub fn deinit(self: *Self) void {
     self.stop();
     if (self.child) |child| child.detach();
@@ -137,28 +153,6 @@ pub fn deinit(self: *Self) void {
     }
     if (self.path) |path| gpa.free(path);
     self.path = null;
-    self.clearCompletion();
-}
-
-fn clearCompletion(self: *Self) void {
-    if (self.completed_path) |path| gpa.free(path);
-    self.completed_path = null;
-}
-
-pub fn dismissCompletion(self: *Self, server: *Server) void {
-    if (self.completed_path == null) return;
-    self.clearCompletion();
-    server.scheduleFrames();
-}
-
-pub fn openCompletedFolder(self: *const Self, server: *Server) void {
-    const path = self.completed_path orelse return;
-    const folder = std.fs.path.dirname(path) orelse return;
-    @import("../session/file_manager_service.zig").openFolder(server, folder);
-}
-
-pub fn openFolderLabel() []const u8 {
-    return i18n.tr("Open recordings folder");
 }
 
 pub fn toggle(server: *Server) void {
@@ -195,6 +189,7 @@ fn disconnected(listener: *wl.Listener(*wl.Client), _: *wl.Client) void {
     const server: *Server = @fieldParentPtr("recording", self);
     self.client_destroy.link.remove();
     self.client = null;
+    self.window_id = null;
     if (self.timer) |timer| timer.remove();
     self.timer = null;
     server.scheduleFrames();
@@ -221,8 +216,7 @@ fn exited(owner: ?*anyopaque, _: *Child, status: ?u32) void {
             // a name taken mid-recording was suffixed around, never
             // overwritten.
             if (readPublished(result_fd, base)) |published_path| {
-                self.clearCompletion();
-                self.completed_path = published_path;
+                defer gpa.free(published_path);
                 @import("folders.zig").remember(server, .recordings, published_path);
                 report(server, i18n.tr("Recording saved"), published_path);
                 return;

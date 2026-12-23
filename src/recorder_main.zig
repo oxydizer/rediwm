@@ -1,4 +1,4 @@
-//! rediwm-recorder: capture a monitor or a region to a local MP4.
+//! rediwm-recorder: capture a monitor, region or window to a local MP4.
 const std = @import("std");
 const c = @import("c");
 const capture = @import("recorder/capture.zig");
@@ -7,6 +7,7 @@ const destination = @import("capture/destination.zig");
 const usage =
     \\rediwm-recorder is launched by RediWM's screen recording shortcut (Ctrl+Shift+R).
     \\rediwm-recorder --managed <output> <path> [x y w h scale] [--auto-destination]
+    \\rediwm-recorder --managed-window <identifier> <path> [--auto-destination]
     \\
 ;
 
@@ -24,7 +25,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     // exact destination, and a collision fails the recording.
     const auto_destination = args.len > 0 and std.mem.eql(u8, std.mem.span(args[args.len - 1]), "--auto-destination");
     if (auto_destination) args = args[0 .. args.len - 1];
-    if ((args.len != 3 and args.len != 8) or !std.mem.eql(u8, std.mem.span(args[0]), "--managed")) {
+    const window = args.len == 3 and std.mem.eql(u8, std.mem.span(args[0]), "--managed-window");
+    if (!window and ((args.len != 3 and args.len != 8) or !std.mem.eql(u8, std.mem.span(args[0]), "--managed"))) {
         std.debug.print("{s}", .{usage});
         return error.InvalidArguments;
     }
@@ -49,7 +51,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     std.posix.sigaction(.INT, &action, null);
     std.posix.sigaction(.TERM, &action, null);
 
-    const published = capture.run(std.mem.span(values[0]), std.mem.span(values[1]), region, c.STDIN_FILENO, signals[0], auto_destination) catch |err| {
+    const published = capture.run(if (window) .{ .window = std.mem.span(values[0]) } else .{ .output = std.mem.span(values[0]) }, std.mem.span(values[1]), region, c.STDIN_FILENO, signals[0], auto_destination) catch |err| {
         // A failed capture removed its staging file and touched no
         // destination name; nothing else needs cleaning up.
         std.log.warn("recording failed: {s}", .{@errorName(err)});
