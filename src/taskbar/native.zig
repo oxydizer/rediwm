@@ -35,6 +35,7 @@ const battery_id = start_id - 8;
 const wifi_id = start_id - 9;
 const wired_id = start_id - 10;
 const source_id = start_id - 11;
+const transfer_id = start_id - 12;
 pub const Box = struct {
     x: i32 = 0,
     y: i32 = 0,
@@ -61,6 +62,11 @@ const Chip = struct {
 start: @import("native_start.zig") = .{},
 start_box: Box = .{},
 notice_box: Box = .{},
+transfer_box: Box = .{},
+transfers: @import("native_transfers.zig") = .{},
+transfer_model: ?*const @import("../transfers/model.zig").Model = null,
+transfer_epoch: u64 = 0,
+transfer_intent: ?@import("native_transfers.zig").Intent = null,
 power_box: Box = .{},
 power_menu: @import("native_power_menu.zig") = .{},
 emoji: @import("native_emoji.zig") = .{},
@@ -276,6 +282,8 @@ fn arrange(self: *Bar) void {
     if (self.recording_status != .idle) widths[share] = @floatFromInt(if (side) 2 * band else recording_width) else if (self.capturing) widths[share] = @floatFromInt(if (side) band else capture_width) else if (self.capture_completed) widths[share] = @floatFromInt(if (side) 2 * band else completion_width);
     widths[cid] = if (side) @floatFromInt(band) else clock_width;
     const nid = @backingInt(items.Item.notifications);
+    const transfer = @backingInt(items.Item.transfers);
+    if (self.network_presence.transfers) widths[transfer] = @floatFromInt(button_size);
     self.notices.enabled = self.sections.shown(.notifications);
     if (self.notices.enabled) widths[nid] = @floatFromInt(button_size);
     const bid = @backingInt(items.Item.battery);
@@ -341,6 +349,12 @@ fn arrange(self: *Bar) void {
         const pos: i32 = @intFromFloat(@round(offset));
         const center = @divTrunc(box.height - button_size, 2);
         self.start_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
+    }
+    self.transfer_box = .{};
+    if (arranged.x[transfer]) |offset| {
+        const pos: i32 = @intFromFloat(@round(offset));
+        const center = @divTrunc(box.height - button_size, 2);
+        self.transfer_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
     }
     self.notice_box = .{};
     if (arranged.x[nid]) |offset| {
@@ -416,7 +430,11 @@ pub fn layoutMenu(self: *Bar) void {
     var notice_anchor = self.notice_box;
     notice_anchor.x += self.box.x;
     notice_anchor.y += self.box.y;
-    if (self.picker.open or self.start.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.network.open or self.sources.open or self.tray.open() or self.settings.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
+    if (self.transfers.open or self.picker.open or self.start.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.network.open or self.sources.open or self.tray.open() or self.settings.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
+    var transfer_anchor = self.transfer_box;
+    transfer_anchor.x += self.box.x;
+    transfer_anchor.y += self.box.y;
+    if (self.transfer_model) |model| self.transfers.layout(self.work, transfer_anchor, model, self.transfer_epoch) else self.transfers.dismiss();
     self.power_menu.layout(self.output);
     self.emoji.layout(self.output);
     var clock_anchor = self.clock_box;
@@ -448,6 +466,14 @@ pub fn layoutMenu(self: *Bar) void {
     };
 }
 
+pub fn applyTransfers(self: *Bar, model: ?*const @import("../transfers/model.zig").Model, epoch: u64) void {
+    self.transfer_model = model;
+    self.transfer_epoch = epoch;
+    self.network_presence.transfers = if (model) |m| m.present() else false;
+    if (!self.network_presence.transfers) self.transfers.dismiss();
+    self.dirty = true;
+}
+
 pub fn applyBattery(self: *Bar, state: @import("battery.zig").State) bool {
     const prior = self.battery.state;
     if (!self.battery.update(state)) return false;
@@ -460,6 +486,8 @@ pub fn dismiss(self: *Bar) void {
     if (!self.menuOpen()) return;
     self.start.dismiss();
     self.notices.dismiss();
+    self.transfers.dismiss();
+    self.transfer_intent = null;
     self.power_menu.dismiss();
     self.emoji.dismiss();
     self.calendar.dismiss();
@@ -474,7 +502,7 @@ pub fn dismiss(self: *Bar) void {
 }
 
 pub fn menuOpen(self: *const Bar) bool {
-    return self.picker.open or self.start.open or self.notices.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.network.open or self.sources.open or self.tray.open() or self.settings.open;
+    return self.transfers.open or self.picker.open or self.start.open or self.notices.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.network.open or self.sources.open or self.tray.open() or self.settings.open;
 }
 
 pub fn captureTooltip(self: *const Bar) ?@import("native_tooltip.zig").Target {
@@ -526,7 +554,7 @@ pub fn menuVisible(self: *const Bar) bool {
 }
 
 pub fn menuPaint(self: *Bar, pixels: [*c]u32) bool {
-    return if (self.picker.open) self.picker.paint(pixels) else if (self.settings.open) self.settings.paint(pixels) else if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.volume.open) self.volume.paint(pixels) else if (self.battery.open) self.battery.paint(pixels) else if (self.network.open) self.network.paint(pixels) else if (self.tray.open()) self.tray.paintMenu(pixels) else if (self.sources.open) self.sources.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
+    return if (self.picker.open) self.picker.paint(pixels) else if (self.settings.open) self.settings.paint(pixels) else if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.volume.open) self.volume.paint(pixels) else if (self.battery.open) self.battery.paint(pixels) else if (self.network.open) self.network.paint(pixels) else if (self.tray.open()) self.tray.paintMenu(pixels) else if (self.sources.open) self.sources.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else if (self.transfers.open) if (self.transfer_model) |model| self.transfers.paint(model, pixels) else false else self.notices.paint(pixels);
 }
 
 fn syncRecording(self: *Bar, now: i64, delay: *c_int) void {
@@ -593,7 +621,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     }
     if (self.dirty) self.arrange();
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
-    const menu = if (self.picker.open) self.picker.box else if (self.settings.open) self.settings.box else if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.volume.open) self.volume.box else if (self.battery.open) self.battery.box else if (self.network.open) self.network.box else if (self.tray.open()) self.tray.menu_box else if (self.sources.open) self.sources.box else if (self.calendar.open) self.calendar.box else if (self.start.open) self.start.box else self.notices.box;
+    const menu = if (self.picker.open) self.picker.box else if (self.settings.open) self.settings.box else if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.volume.open) self.volume.box else if (self.battery.open) self.battery.box else if (self.network.open) self.network.box else if (self.tray.open()) self.tray.menu_box else if (self.sources.open) self.sources.box else if (self.calendar.open) self.calendar.box else if (self.start.open) self.start.box else if (self.transfers.open) self.transfers.box else self.notices.box;
     result.menu_x = menu.x;
     result.menu_y = menu.y;
     result.menu_width = menu.width;
@@ -705,6 +733,19 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
         const date = std.mem.sliceTo(&self.clock_date, 0);
         chip_text.drawClock(pixels, width, height, 1, date, clock.makeLine(time, 1, self.clock_cell) catch null, area.x, area.width, area.height, 0, -area.y, !self.position.vertical() and self.region.clock_date_position == .beside);
     }
+    if (self.transfer_box.width > 0) if (self.transfer_model) |model| {
+        var r = ui.paint.Renderer.init(pixels, width, height, 1);
+        const palette = ui.theme.shellPalette();
+        r.palette = palette;
+        const area_t = self.transfer_box;
+        const x: f32 = @floatFromInt(area_t.x);
+        const y: f32 = @floatFromInt(area_t.y);
+        const w: f32 = @floatFromInt(area_t.width);
+        const h: f32 = @floatFromInt(area_t.height);
+        if (self.hover == transfer_id or self.transfers.open) r.fillRect(x, y, w, h, .{ .color = palette.surface_hover, .radius = 8 });
+        const size = @min(w, h) * 0.68;
+        @import("../transfers/icon.zig").paintSummary(&r, model.summary(), x + (w - size) / 2, y + (h - size) / 2, size, palette.window_fg);
+    };
     if (self.notice_box.width > 0) {
         const area_n = self.notice_box;
         const palette = ui.theme.shellPalette();
@@ -828,6 +869,8 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
     if (hit and self.capture_folder_box.contains(local_x, local_y)) id = capture_folder_id;
     if (hit and self.capture_dismiss_box.contains(local_x, local_y)) id = capture_dismiss_id;
     if (hit and self.notice_box.contains(local_x, local_y)) id = notice_id;
+    if (hit and self.transfer_box.contains(local_x, local_y)) id = transfer_id;
+    const transfer_changed = self.transfers.motion(x, y, inside);
     if (hit and self.power_box.contains(local_x, local_y)) id = power_id;
     if (hit and self.clock_box.contains(local_x, local_y)) id = clock_id;
     if (hit and self.volume_box.contains(local_x, local_y)) id = volume_id;
@@ -839,13 +882,13 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
     if (hit and self.source_box.contains(local_x, local_y)) id = source_id;
     const source_changed = self.sources.motion(x, y, inside);
     const tray_changed = self.tray.motion(x, y, self.box, inside and (!self.menuOpen() or self.tray.open()));
-    const center_changed = self.notices.motion(x, y, inside and !self.start.open and !self.power_menu.open and !self.emoji.open and !self.calendar.open and !self.volume.open and !self.battery.open and !self.network.open and !self.sources.open and !self.tray.open() and !self.settings.open);
+    const center_changed = self.notices.motion(x, y, inside and !self.transfers.open and !self.start.open and !self.power_menu.open and !self.emoji.open and !self.calendar.open and !self.volume.open and !self.battery.open and !self.network.open and !self.sources.open and !self.tray.open() and !self.settings.open);
     const power_changed = self.power_menu.motion(x, y, inside);
     const emoji_changed = self.emoji.motion(x, y, inside);
     const calendar_changed = self.calendar.motion(x, y, inside);
     const volume_changed = self.volume.motion(x, y, inside);
     const settings_changed = self.settings.motion(x, y, inside);
-    changed.* = self.start.motion(x, y, inside) or center_changed or power_changed or emoji_changed or calendar_changed or volume_changed or network_changed or battery_changed or source_changed or tray_changed or settings_changed or id != self.hover or (!inside and self.pressed != 0);
+    changed.* = self.start.motion(x, y, inside) or transfer_changed or center_changed or power_changed or emoji_changed or calendar_changed or volume_changed or network_changed or battery_changed or source_changed or tray_changed or settings_changed or id != self.hover or (!inside and self.pressed != 0);
     if (!inside) self.pressed = 0;
     self.hover = id;
     self.dirty = self.dirty or changed.*;
@@ -881,6 +924,12 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         return 0;
     }
     if (code != primary) return 0;
+    if (self.transfers.open) {
+        if (pressed and self.transfers.pointer == null) self.transfers.dismiss() else if (self.transfer_model) |model| self.transfer_intent = self.transfers.button(model, pressed);
+        self.layoutMenu();
+        self.dirty = true;
+        return 0;
+    }
     if (self.settings.open) {
         self.settings.button(pressed);
         self.layoutMenu();
@@ -959,6 +1008,11 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         if (self.recording_status != .idle) {
             if (self.recording) |rec| rec.stop();
         } else native.desktop_stop_capture(server);
+        return 0;
+    }
+    if (last == transfer_id) {
+        if (self.transfer_model) |model| self.transfers.show(model, self.transfer_epoch);
+        self.layoutMenu();
         return 0;
     }
     if (last == volume_id) {
@@ -1076,6 +1130,12 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         b.x += self.box.x;
         b.y += self.box.y;
         controls.append(mem, .{ .id = "taskbar/clock", .rect = b.rect() }) catch return;
+    }
+    if (self.visible and self.transfer_box.width > 0) {
+        var b = self.transfer_box;
+        b.x += self.box.x;
+        b.y += self.box.y;
+        controls.append(mem, .{ .id = "taskbar/transfers", .rect = b.rect() }) catch return;
     }
     if (self.visible and self.notice_box.width > 0) {
         var b = self.notice_box;
@@ -1357,4 +1417,36 @@ test "native input source model tray is automatic and its selector fits all task
     bar.network_presence.input_sources = false;
     bar.arrange();
     try t.expectEqual(@as(i32, 0), bar.source_box.width);
+}
+
+test "native transfer panel tray follows real model on all taskbar edges and opens the shared view" {
+    const t = std.testing;
+    var bar: Bar = .{};
+    defer bar.deinit();
+    var app: @import("../desktop/app.zig").App = .{ .worker = undefined };
+    defer app.deinit();
+    var model: @import("../transfers/model.zig").Model = .{};
+    bar.output = .{ .width = 900, .height = 700 };
+    bar.arrange();
+    try t.expect(bar.transfer_box.width == 0);
+    try t.expect(try model.applyLine(t.allocator, "{\"version\":1,\"event\":\"snapshot\",\"sequence\":1,\"jobs\":[{\"id\":5,\"kind\":\"copy\",\"state\":\"running\",\"label\":\"file\"}]}"));
+    bar.applyTransfers(&model, 17);
+    for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.position = position;
+        bar.arrange();
+        try t.expect(bar.transfer_box.width > 0 and bar.transfer_box.height > 0);
+        try t.expect(bar.transfer_box.x >= 0 and bar.transfer_box.x + bar.transfer_box.width <= bar.box.width);
+        try t.expect(bar.transfer_box.y >= 0 and bar.transfer_box.y + bar.transfer_box.height <= bar.box.height);
+    }
+    bar.hover = transfer_id;
+    _ = bar.button(@ptrCast(&bar), 0x110, true, &app);
+    _ = bar.button(@ptrCast(&bar), 0x110, false, &app);
+    try t.expect(bar.transfers.open and bar.menuOpen() and bar.transfers.box.width > 0);
+    const pixels = try t.allocator.alloc(u32, @intCast(bar.transfers.box.width * bar.transfers.box.height));
+    defer t.allocator.free(pixels);
+    try t.expect(bar.menuPaint(pixels.ptr));
+    model.disconnected();
+    bar.applyTransfers(&model, 18);
+    bar.arrange();
+    try t.expect(!bar.transfers.open and bar.transfer_box.width == 0);
 }

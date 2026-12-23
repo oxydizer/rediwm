@@ -23,7 +23,7 @@ fn wants(bar: *Bar, app: *App) ?Identity {
         const widget = bar.emoji.dispatch.focused orelse return null;
         return if (widget.kind == .text_input) .{ .emoji = bar.emoji.ime_epoch } else null;
     }
-    if (bar.settings.open or bar.volume.open or bar.tray.open() or bar.sources.open or bar.network.open or bar.battery.open or bar.calendar.open or bar.power_menu.open or bar.notices.open) return null;
+    if (bar.transfers.open or bar.settings.open or bar.volume.open or bar.tray.open() or bar.sources.open or bar.network.open or bar.battery.open or bar.calendar.open or bar.power_menu.open or bar.notices.open) return null;
     if (bar.start.open) {
         const widget = bar.start.dispatcher.focused orelse return null;
         return if (widget.kind == .text_input) .{ .start = bar.start.ime_epoch } else null;

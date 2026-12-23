@@ -418,6 +418,7 @@ fn launchApp(self: *Worker, cmd: Command) !void {
             try args.appendSlice(mem, try defaults.terminalArgv(mem, null, self.environ));
         } else if (shortcuts.builtin(cmd.shortcut_kind)) |program| {
             try args.append(mem, platform.exe.siblingOrName(&sibling, program));
+            if (cmd.shortcut_kind == .files_path and cmd.path.len > 0) try args.append(mem, cmd.path);
         } else {
             try args.appendSlice(mem, try shortcuts.commandArgs(mem, cmd.shortcut_kind, cmd.value, &self.child_env));
         }

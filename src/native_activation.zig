@@ -61,6 +61,20 @@ fn commit(client: Client, resource: Resource) callconv(.c) void {
     c.xdg_activation_token_v1_send_done(resource, &name);
 }
 
+// An action chosen in a trusted, active shell panel may authorize exactly
+// one native window activation. No protocol client can invoke this path.
+export fn desktop_activation_token(server: *c.struct_server, out: [*c]u8, capacity: usize) bool {
+    const seat: *Seat = server.seat orelse return false;
+    if (!seat.active or !seat.desktop_focus or server.locker != null or seat.buttons != 0 or seat.transfer != null or seat.grab.target != null or c.popup_grab(server) != null or out == null) return false;
+    var name: [c.TOKEN_BYTES * 2 + 1]u8 = @splat(0);
+    if (capacity < name.len or !native_activation_token(&name, name.len)) return false;
+    const index = seat.activation.next;
+    seat.activation.next = (index + 1) % c.TOKEN_SLOTS;
+    seat.activation.tokens[index] = .{ .name = name, .expires = c.frame_time_ns() +% lifetime };
+    @memcpy(out[0..name.len], &name);
+    return true;
+}
+
 fn gone(resource: Resource) callconv(.c) void {
     alloc.destroy(wl.owner(Request, resource).?);
 }

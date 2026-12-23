@@ -108,6 +108,13 @@ const KeyTarget = struct {
             self.bar.dirty = true;
             return;
         }
+        if (self.bar.transfers.open) {
+            if (self.bar.transfer_model) |model| self.bar.transfer_intent = self.bar.transfers.key(model, sym, self.shift);
+            self.host.runTransferIntent();
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
         if (self.bar.notices.open) {
             _ = self.bar.notices.key(sym, self.shift);
             self.bar.layoutMenu();
@@ -211,6 +218,34 @@ const NativeBrightness = backlight.For(Host, struct {
     }
 });
 
+const TransferClient = @import("transfers/client_core.zig").For(Host, TransferHooks);
+const TransferHooks = struct {
+    pub const allocator = a;
+    pub fn display(self: *Host) ?[]const u8 {
+        return self.socket;
+    }
+    pub fn runtime(self: *Host) ?[]const u8 {
+        return self.env.getPosix("XDG_RUNTIME_DIR");
+    }
+    pub fn loop(self: *Host) *wl.EventLoop {
+        return self.loop;
+    }
+    pub fn activationToken(self: *Host) ?[]const u8 {
+        if (!native.desktop_activation_token(self.server, &self.transfer_token, self.transfer_token.len)) return null;
+        return std.mem.sliceTo(&self.transfer_token, 0);
+    }
+    pub fn openFallback(self: *Host, path: []const u8) void {
+        const app = if (self.app) |*value| value else return;
+        const token = app.beginLaunch();
+        if (!app.worker.launchShortcut(.files_path, path, token)) app.endLaunch();
+    }
+    pub fn changed(self: *Host, model: *const @import("transfers/model.zig").Model) void {
+        const client = self.transfer_client orelse return;
+        self.bar.applyTransfers(model, client.connection_epoch);
+        if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
+    }
+};
+
 const Host = struct {
     bar: Bar = .{},
     notifications: @import("notifications/native_manager.zig").Manager = .{ .allocator = a, .locked = true },
@@ -257,6 +292,8 @@ const Host = struct {
     text_paste: @import("clipboard_pipe.zig").Reader = .{},
     clipboard_writers: @import("clipboard_pipe.zig").WriterSet = .{},
     monitor_pending_until: i64 = 0,
+    transfer_client: ?*TransferClient = null,
+    transfer_token: [33]u8 = @splat(0),
     shell_ime: @import("native_shell_ime.zig").State = .{},
     text_paste_note: u64 = 0,
     text_paste_target: enum { note, start } = .note,
@@ -729,6 +766,13 @@ const Host = struct {
         const worker = try watcher.Worker.init(self.io, self.env, child_env);
         if (self.icon_service) |service| worker.updateTheme(service.cfg);
         self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
+        if (self.bar.sections.shown(.transfers)) {
+            self.transfer_client = TransferClient.create(self) catch |err| blk: {
+                std.log.warn("native Transfers subscriber unavailable: {t}", .{err});
+                break :blk null;
+            };
+            if (self.transfer_client) |client| self.bar.applyTransfers(&client.model, client.connection_epoch);
+        }
         self.target = .{ .model = &self.app.?, .bar = &self.bar, .host = self };
         self.keys = .{ .app = &self.target, .locale = ui.compose.localeFromEnviron(self.env) };
         self.sources.init(self.loop, .{ .context = self, .changed = sourceChanged, .change_group = sourceSelect });
@@ -1582,7 +1626,7 @@ const Host = struct {
             self.bar.dirty = true;
             return true;
         }
-        const changed = if (self.bar.settings.open) self.bar.settings.scroll(pixels) else if (self.bar.volume.open) self.bar.volume.scroll(delta, discrete, self.target.shift) else if (self.bar.network.open) self.bar.network.scroll(pixels) else if (self.bar.sources.open) self.bar.sources.scroll(pixels) else if (self.bar.emoji.open) self.bar.emoji.wheel(pixels) else if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
+        const changed = if (self.bar.settings.open) self.bar.settings.scroll(pixels) else if (self.bar.volume.open) self.bar.volume.scroll(delta, discrete, self.target.shift) else if (self.bar.network.open) self.bar.network.scroll(pixels) else if (self.bar.sources.open) self.bar.sources.scroll(pixels) else if (self.bar.emoji.open) self.bar.emoji.wheel(pixels) else if (self.bar.transfers.open) self.bar.transfers.scrollBy(pixels) else if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
         if (!changed) return false;
         self.bar.dirty = true;
         return true;
@@ -1600,6 +1644,7 @@ const Host = struct {
         }
         const open = self.bar.menuOpen();
         const id = self.bar.button(self.server, code, pressed, &self.app.?);
+        self.runTransferIntent();
         if (self.bar.audio_feedback) {
             self.bar.audio_feedback = false;
             if (@import("taskbar/native_osd.zig").audioState(&self.audio.snapshot, false)) |feedback|
@@ -1706,6 +1751,49 @@ const Host = struct {
         self.bar.dirty = true;
     }
 
+    fn runTransferIntent(self: *Host) void {
+        const intent = self.bar.transfer_intent orelse return;
+        self.bar.transfer_intent = null;
+        const client = self.transfer_client orelse return;
+        if (!native.desktop_hardware_active(self.server) or !@import("taskbar/native_transfers.zig").valid(intent, &client.model, client.connection_epoch)) return;
+        const home = self.env.getPosix("HOME") orelse "/";
+        switch (intent.role) {
+            .pause_all => {
+                const resume_all = client.model.summary().all_paused;
+                for (client.model.liveJobs()) |job| {
+                    if (job.cancel_requested or job.state.isTerminal() or job.state == .seeding or job.choose_files or job.kind == .extract) continue;
+                    if (resume_all and job.state == .paused) client.control(.@"resume", job.id);
+                    if (!resume_all and job.state != .paused) client.control(.pause, job.id);
+                }
+            },
+            .pause => if (client.model.find(intent.id)) |job| client.control(if (job.state == .paused) .@"resume" else .pause, job.id),
+            .@"resume" => client.control(.@"resume", intent.id),
+            .cancel => client.control(.cancel, intent.id),
+            .stop_seeding => client.control(.pause, intent.id),
+            .resolve, .choose, .destination => {
+                const job = client.model.find(intent.id) orelse return;
+                client.openWindow(if (job.destination.len > 0) job.destination.slice() else home, if (intent.role == .destination) null else job.id);
+                self.bar.transfers.dismiss();
+            },
+            .done_row, .show => {
+                for (client.model.doneJobs()) |job| if (job.id == intent.id) {
+                    client.openWindow(job.destination.slice(), null);
+                    break;
+                };
+                self.bar.transfers.dismiss();
+            },
+            .open_files => {
+                client.openWindow(home, null);
+                self.bar.transfers.dismiss();
+            },
+            .dismiss_done => client.dismissDone(intent.id),
+            .clear_done => client.clearDone(),
+            else => return,
+        }
+        self.bar.layoutMenu();
+        self.bar.dirty = true;
+    }
+
     fn runPowerSelection(self: *Host) void {
         const action = self.bar.power_menu.take() orelse return;
         self.bar.layoutMenu();
@@ -1761,6 +1849,9 @@ const Host = struct {
         if (self.power) |*power| power.deinit();
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
+        self.bar.applyTransfers(null, 0);
+        if (self.transfer_client) |client| client.destroy();
+        self.transfer_client = null;
         self.bar.tray.stop();
         self.bar.sources.dismiss();
         self.bar.sources.model = null;

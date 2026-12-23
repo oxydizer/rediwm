@@ -757,3 +757,22 @@ test {
     _ = @import("output_membership.zig");
     _ = @import("output_layout.zig");
 }
+
+test "trusted shell activation tokens require active unlocked desktop focus" {
+    var server: c.struct_server = .{};
+    c.wl_list_init(&server.popups);
+    var seat: c.struct_seat = .{ .server = &server, .active = true, .desktop_focus = true };
+    server.seat = &seat;
+    var name: [33]u8 = @splat(0);
+    try expect(!c.desktop_activation_token(&server, &name, name.len - 1));
+    try expect(c.desktop_activation_token(&server, &name, name.len));
+    try expect(std.mem.eql(u8, std.mem.sliceTo(&name, 0), fake_name) and seat.activation.next == 1);
+    seat.desktop_focus = false;
+    try expect(!c.desktop_activation_token(&server, &name, name.len));
+    seat.desktop_focus = true;
+    seat.buttons = 1;
+    try expect(!c.desktop_activation_token(&server, &name, name.len));
+    seat.buttons = 0;
+    server.locker = @ptrCast(@alignCast(&server));
+    try expect(!c.desktop_activation_token(&server, &name, name.len) and seat.activation.next == 1);
+}

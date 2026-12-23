@@ -3,7 +3,7 @@
 //! resolved at execution time, not from stale launcher UI strings.
 const std = @import("std");
 
-pub const Kind = enum { file_manager, terminal, shell, custom, monitor };
+pub const Kind = enum { file_manager, terminal, shell, custom, monitor, files_path };
 
 pub fn classify(command: []const u8) Kind {
     if (std.mem.eql(u8, command, "rediwm-files") or std.mem.eql(u8, command, "default-file-manager")) return .file_manager;
@@ -13,7 +13,7 @@ pub fn classify(command: []const u8) Kind {
 
 pub fn builtin(kind: Kind) ?[]const u8 {
     return switch (kind) {
-        .file_manager => "rediwm-files",
+        .file_manager, .files_path => "rediwm-files",
         .terminal => "rediwm-terminal",
         .monitor => "rediwm-monitor",
         else => null,
