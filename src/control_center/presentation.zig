@@ -129,6 +129,22 @@ pub fn card(children: []Widget) Widget {
     };
 }
 
+/// The actual General-page brightness card, with the host's readback and
+/// authorized setter. An unavailable device has no interactive slider.
+pub fn brightnessCard(children: *[2]Widget, row: *[3]Widget, percent: []u8, level: ?f32, failed: bool, owner: ?*anyopaque, on_change: *const fn (?*anyopaque, usize, f32) void) Widget {
+    children.* = .{ sectionTitle(i18n.tr("Brightness")), label(if (failed) i18n.tr("No supported backlight") else i18n.tr("Checking backlight…"), 13, true) };
+    if (level) |value| {
+        row.* = .{
+            .{ .kind = .{ .icon = .{ .id = .brightness, .color = palette().fg } }, .width = .{ .fixed = 24 }, .height = .{ .fixed = 24 } },
+            .{ .name = "brightness", .kind = .{ .slider = .{ .style = .settings, .value = value, .min = 0.01, .max = 1, .step = 0.01, .owner = owner, .on_change = on_change } }, .width = .{ .flex = 1 } },
+            ui.widgets.slider.valuePill(std.fmt.bufPrint(percent, "{d}%", .{@as(i32, @intFromFloat(@round(value * 100)))}) catch "", 13, palette().dim),
+        };
+        row[2].width = .{ .fixed = 52 };
+        children[1] = .{ .kind = .container, .direction = .row, .gap = 12, .@"align" = .center, .children = row };
+    }
+    return card(children);
+}
+
 /// The same card geometry with the quieter Settings topic surface.
 pub fn quietCard(children: []Widget) Widget {
     var result = card(children);

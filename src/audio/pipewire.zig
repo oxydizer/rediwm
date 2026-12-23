@@ -444,6 +444,20 @@ pub const AudioManager = struct {
         self.enqueueTargeted(.{ .action = .{ .set_slider_volume = std.math.clamp(volume, 0, 1) }, .target = target });
     }
 
+    // Keep Settings' existing level and balance semantics while binding
+    // queued operations to the displayed device, not a later default.
+    pub fn setDisplayedOutputLevel(self: *AudioManager, index: u32, name: []const u8, level: f32) void {
+        if (!std.math.isFinite(level)) return;
+        const target = ActionTarget.capture(index, name) orelse return;
+        self.enqueueTargeted(.{ .action = .{ .set_volume = std.math.clamp(level, 0, 1) }, .target = target });
+    }
+
+    pub fn setDisplayedBalance(self: *AudioManager, index: u32, name: []const u8, balance: f32) void {
+        if (!std.math.isFinite(balance)) return;
+        const target = ActionTarget.capture(index, name) orelse return;
+        self.enqueueTargeted(.{ .action = .{ .set_balance = std.math.clamp(balance, -1, 1) }, .target = target });
+    }
+
     pub fn toggleDisplayedMute(self: *AudioManager, input: bool, index: u32, name: []const u8) void {
         const target = ActionTarget.capture(index, name) orelse return;
         self.enqueueTargeted(.{ .action = if (input) .mic_mute else .volume_mute, .target = target });

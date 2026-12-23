@@ -86,6 +86,7 @@ clock_cell: i32 = 0,
 clock_box: Box = .{},
 calendar: @import("native_calendar.zig") = .{},
 volume: @import("native_volume.zig") = .{},
+settings: @import("native_settings.zig") = .{},
 volume_box: Box = .{},
 audio_feedback: bool = false,
 next_tick: i64 = 0,
@@ -97,6 +98,7 @@ pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const con
     self.calendar.io = io;
     self.calendar.env = env;
     self.start.power_available = true;
+    self.start.settings_available = true;
     const loaded = prefs orelse return;
     self.sections = loaded.compositor.taskbar_items;
     self.position = loaded.compositor.taskbar_position;
@@ -143,6 +145,7 @@ pub fn deinit(self: *Bar) void {
     self.emoji.deinit();
     self.calendar.dismiss();
     self.volume.dismiss();
+    self.settings.dismiss();
     self.windows.deinit(a);
     self.chips.deinit(a);
     self.scratch.deinit(a);
@@ -307,7 +310,7 @@ pub fn layoutMenu(self: *Bar) void {
     var notice_anchor = self.notice_box;
     notice_anchor.x += self.box.x;
     notice_anchor.y += self.box.y;
-    if (self.start.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
+    if (self.start.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.settings.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
     self.power_menu.layout(self.output);
     self.emoji.layout(self.output);
     var clock_anchor = self.clock_box;
@@ -318,6 +321,7 @@ pub fn layoutMenu(self: *Bar) void {
     volume_anchor.x += self.box.x;
     volume_anchor.y += self.box.y;
     self.volume.layout(self.work, volume_anchor, self.position);
+    self.settings.layout(self.work);
 }
 
 pub fn dismiss(self: *Bar) void {
@@ -328,11 +332,12 @@ pub fn dismiss(self: *Bar) void {
     self.emoji.dismiss();
     self.calendar.dismiss();
     self.volume.dismiss();
+    self.settings.dismiss();
     self.dirty = true;
 }
 
 pub fn menuOpen(self: *const Bar) bool {
-    return self.start.open or self.notices.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open;
+    return self.start.open or self.notices.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.settings.open;
 }
 
 pub fn menuVisible(self: *const Bar) bool {
@@ -342,7 +347,7 @@ pub fn menuVisible(self: *const Bar) bool {
 }
 
 pub fn menuPaint(self: *Bar, pixels: [*c]u32) bool {
-    return if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.volume.open) self.volume.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
+    return if (self.settings.open) self.settings.paint(pixels) else if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.volume.open) self.volume.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
 }
 
 pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u64, result: *native.struct_panel_box, delay: *c_int) bool {
@@ -363,13 +368,14 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     if (self.emoji.tick(delay)) self.dirty = true;
     if (self.calendar.tick(delay)) self.dirty = true;
     if (self.volume.tick(delay)) self.dirty = true;
+    if (self.settings.tick(delay)) self.dirty = true;
     if (self.output.width != width or self.output.height != height) {
         self.output = .{ .width = width, .height = height };
         self.dirty = true;
     }
     if (self.dirty) self.arrange();
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
-    const menu = if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.volume.open) self.volume.box else if (self.calendar.open) self.calendar.box else if (self.start.open) self.start.box else self.notices.box;
+    const menu = if (self.settings.open) self.settings.box else if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.volume.open) self.volume.box else if (self.calendar.open) self.calendar.box else if (self.start.open) self.start.box else self.notices.box;
     result.menu_x = menu.x;
     result.menu_y = menu.y;
     result.menu_width = menu.width;
@@ -524,12 +530,13 @@ pub fn motion(self: *Bar, x: f64, y: f64, inside: bool, changed: *bool) bool {
     if (hit and self.power_box.contains(local_x, local_y)) id = power_id;
     if (hit and self.clock_box.contains(local_x, local_y)) id = clock_id;
     if (hit and self.volume_box.contains(local_x, local_y)) id = volume_id;
-    const center_changed = self.notices.motion(x, y, inside and !self.start.open and !self.power_menu.open and !self.emoji.open and !self.calendar.open and !self.volume.open);
+    const center_changed = self.notices.motion(x, y, inside and !self.start.open and !self.power_menu.open and !self.emoji.open and !self.calendar.open and !self.volume.open and !self.settings.open);
     const power_changed = self.power_menu.motion(x, y, inside);
     const emoji_changed = self.emoji.motion(x, y, inside);
     const calendar_changed = self.calendar.motion(x, y, inside);
     const volume_changed = self.volume.motion(x, y, inside);
-    changed.* = self.start.motion(x, y, inside) or center_changed or power_changed or emoji_changed or calendar_changed or volume_changed or id != self.hover or (!inside and self.pressed != 0);
+    const settings_changed = self.settings.motion(x, y, inside);
+    changed.* = self.start.motion(x, y, inside) or center_changed or power_changed or emoji_changed or calendar_changed or volume_changed or settings_changed or id != self.hover or (!inside and self.pressed != 0);
     if (!inside) self.pressed = 0;
     self.hover = id;
     self.dirty = self.dirty or changed.*;
@@ -552,8 +559,15 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         return 0;
     }
     if (code != primary) return 0;
+    if (self.settings.open) {
+        self.settings.button(pressed);
+        self.layoutMenu();
+        self.dirty = true;
+        return 0;
+    }
     if (self.volume.open) {
         self.volume.button(pressed);
+        self.runMenuRequests();
         self.layoutMenu();
         self.dirty = true;
         return 0;
@@ -572,10 +586,7 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
     }
     if (self.start.open) {
         self.start.button(app, pressed);
-        if (self.start.power_requested) {
-            self.start.power_requested = false;
-            self.openPower();
-        }
+        self.runMenuRequests();
         self.layoutMenu();
         self.dirty = true;
         return 0;
@@ -621,11 +632,32 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
     return 0;
 }
 
+pub fn runMenuRequests(self: *Bar) void {
+    if (self.start.settings_requested) {
+        self.start.settings_requested = false;
+        self.openSettings(.general);
+    } else if (self.volume.settings_requested) {
+        self.volume.settings_requested = false;
+        self.openSettings(.audio);
+    } else if (self.start.power_requested) {
+        self.start.power_requested = false;
+        self.openPower();
+    }
+}
+
+fn openSettings(self: *Bar, page: @import("native_settings.zig").Page) void {
+    self.dismiss();
+    self.settings.show(page);
+    self.layoutMenu();
+    self.dirty = true;
+}
+
 pub fn openPower(self: *Bar) void {
     self.start.dismiss();
     self.notices.dismiss();
     self.calendar.dismiss();
     self.volume.dismiss();
+    self.settings.dismiss();
     self.power_menu.show();
     self.layoutMenu();
     self.dirty = true;
@@ -692,7 +724,7 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         .list_view = false,
         .location_field = empty,
         .toolbar = controls.items,
-        .menu = if (self.emoji.open) self.emoji.snapshot(mem) else if (self.power_menu.open) self.power_menu.snapshot(mem) else if (self.volume.open) self.volume.inspection(mem) else if (self.calendar.open) self.calendar.snapshot(mem) else if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
+        .menu = if (self.settings.open) self.settings.snapshot(mem) else if (self.emoji.open) self.emoji.snapshot(mem) else if (self.power_menu.open) self.power_menu.snapshot(mem) else if (self.volume.open) self.volume.inspection(mem) else if (self.calendar.open) self.calendar.snapshot(mem) else if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
         .breadcrumbs = &.{},
         .sidebar_rows = &.{},
         .viewport = if (self.visible) self.work.rect() else self.output.rect(),
@@ -700,4 +732,23 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         .entries_offset = 0,
         .entries_total = 0,
     }, a);
+}
+
+test "native settings entry requests switch retained hosts after dispatch" {
+    var bar: Bar = .{ .work = .{ .width = 960, .height = 700 } };
+    defer bar.deinit();
+    bar.start.settings_requested = true;
+    bar.runMenuRequests();
+    try std.testing.expect(bar.settings.open and bar.menuOpen());
+    try std.testing.expectEqual(@import("native_settings.zig").Page.general, bar.settings.page);
+    bar.dismiss();
+    try std.testing.expect(!bar.menuOpen());
+    bar.volume.show();
+    try std.testing.expect(bar.volume.open);
+    bar.volume.settings_requested = true;
+    bar.runMenuRequests();
+    try std.testing.expect(!bar.volume.open and bar.settings.open);
+    try std.testing.expectEqual(@import("native_settings.zig").Page.audio, bar.settings.page);
+    bar.dismiss();
+    try std.testing.expect(!bar.menuOpen());
 }

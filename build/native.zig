@@ -170,6 +170,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const media_tests = b.addTest(.{ .root_module = module, .filters = &.{"native media service"} });
     const run_media_tests = b.addRunArtifact(media_tests);
     b.step("test-native-media", "Exercise native media service routing and private bus policy").dependOn(&run_media_tests.step);
+    const settings_tests = b.addTest(.{ .root_module = module, .filters = &.{"native settings"} });
+    const run_settings_tests = b.addRunArtifact(settings_tests);
+    b.step("test-native-settings", "Exercise retained native Settings and service guards").dependOn(&run_settings_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

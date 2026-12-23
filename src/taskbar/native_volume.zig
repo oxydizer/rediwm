@@ -50,7 +50,8 @@ const Tree = view.Tree(Popup, struct {
     pub const paintMediaProgress = Media.paintMediaProgress;
     pub const resetRoleInput = volume_media.resetRoleInput;
     pub const updateMediaProgress = Media.updateMediaProgress;
-    pub const settings = false;
+    pub const settings = true;
+    pub const openSettings = Popup.openSettings;
     pub const deviceChanged = Popup.deviceChanged;
     pub const volumeChanged = Popup.volumeChanged;
     pub const streamVolumeChanged = Popup.streamVolumeChanged;
@@ -60,6 +61,7 @@ const Tree = view.Tree(Popup, struct {
 });
 
 open: bool = false,
+settings_requested: bool = false,
 service: ?*Service = null,
 media_service: ?*MediaService = null,
 media_view: media_presentation.View = .{},
@@ -84,6 +86,7 @@ needs_sync: bool = false,
 
 pub fn show(self: *Popup) void {
     self.dismiss();
+    self.settings_requested = false;
     self.tree = a.create(Tree) catch return;
     self.tree.?.* = .{};
     self.open = true;
@@ -142,9 +145,7 @@ fn active(self: *Popup) bool {
 }
 
 fn sameTargets(left: *const audio.Snapshot, right: *const audio.Snapshot) bool {
-    return left.sameTopology(right) and
-        audio.defaultDevice(left.outputs()) == audio.defaultDevice(right.outputs()) and
-        audio.defaultDevice(left.inputs()) == audio.defaultDevice(right.inputs());
+    return left.sameTargets(right);
 }
 
 pub fn tick(self: *Popup, delay: *c_int) bool {
@@ -353,6 +354,10 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     defer ui.input.active_dispatcher = previous;
     ui.paint.paint(&tree.root, &renderer);
     return true;
+}
+
+fn openSettings(value: ?*anyopaque, _: usize) void {
+    owner(value).settings_requested = true;
 }
 
 fn owner(value: ?*anyopaque) *Popup {

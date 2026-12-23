@@ -1,0 +1,405 @@
+//! Interim native Settings host. The production Settings presentation and
+//! sound section remain the source of widgets and actions. Only the pages
+//! with native service adapters are exposed; this is not yet a managed
+//! Settings toplevel.
+const std = @import("std");
+const ui = @import("ui");
+const c = @import("c_gfx");
+const i18n = @import("i18n");
+const view = @import("../control_center/presentation.zig");
+const sound_section = @import("../control_center/sections/sound.zig");
+const audio = @import("../audio/native_service.zig");
+const snapshots = @import("../volume_snapshot.zig");
+const Box = @import("native.zig").Box;
+const Widget = ui.layout.Widget;
+const Inspection = ui.client_inspection;
+const a = std.heap.c_allocator;
+const Settings = @This();
+
+pub const Page = enum { general, audio };
+const Choice = enum { general, audio, close };
+pub const BrightnessState = struct {
+    level: ?f32 = null,
+    failed: bool = true,
+};
+pub const BrightnessPort = struct {
+    context: *anyopaque,
+    read: *const fn (*anyopaque) BrightnessState,
+    query: *const fn (*anyopaque) void,
+    set: *const fn (*anyopaque, f32) void,
+};
+
+const width: f32 = 840;
+const height: f32 = 540;
+const Tree = struct {
+    root: Widget = undefined,
+    root_children: [2]Widget = undefined,
+    header: [2]Widget = undefined,
+    body: [2]Widget = undefined,
+    nav: [2]Widget = undefined,
+    content: [3]Widget = undefined,
+    general_volume: [2]Widget = undefined,
+    brightness_children: [2]Widget = undefined,
+    brightness_row: [3]Widget = undefined,
+    brightness_percent: [8]u8 = undefined,
+    audio_card: [1]Widget = undefined,
+    sound: sound_section.Section = .{ .guard_targets = true },
+};
+
+open: bool = false,
+service: ?*audio = null,
+brightness: ?BrightnessPort = null,
+tree: ?*Tree = null,
+page: Page = .general,
+pending: ?Choice = null,
+audio_generation: ?u32 = null,
+brightness_state: BrightnessState = .{},
+brightness_refresh: bool = false,
+box: Box = .{},
+factor: f32 = 1,
+pointer: ?[2]f32 = null,
+pointer_down: bool = false,
+dispatcher: ui.input.Dispatcher = .{},
+layout_dirty: bool = true,
+
+pub fn show(self: *Settings, page: Page) void {
+    self.dismiss();
+    const tree = a.create(Tree) catch return;
+    tree.* = .{};
+    self.tree = tree;
+    self.open = true;
+    self.page = page;
+    if (page == .general) self.queryBrightness();
+    self.rebuild(false, false);
+}
+
+pub fn dismiss(self: *Settings) void {
+    self.dispatcher.reset();
+    if (self.tree) |tree| a.destroy(tree);
+    self.tree = null;
+    self.open = false;
+    self.pending = null;
+    self.pointer = null;
+    self.pointer_down = false;
+    self.box = .{};
+    self.brightness_refresh = false;
+}
+
+fn queryBrightness(self: *Settings) void {
+    if (self.brightness) |port| port.query(port.context);
+}
+
+fn brightnessState(self: *const Settings) BrightnessState {
+    return if (self.brightness) |port| port.read(port.context) else .{};
+}
+
+fn brightnessChanged(ctx: ?*anyopaque, _: usize, level: f32) void {
+    const self: *Settings = @ptrCast(@alignCast(ctx orelse return));
+    if (!self.open or self.page != .general or !std.math.isFinite(level)) return;
+    if (self.brightnessState().level == null) {
+        self.brightness_refresh = true;
+        return;
+    }
+    const port = self.brightness orelse return;
+    const tree = self.tree orelse return;
+    const value = std.math.clamp(level, 0.01, 1);
+    port.set(port.context, value);
+    self.brightness_refresh = true;
+    tree.brightness_row[2].kind.text.content = std.fmt.bufPrint(&tree.brightness_percent, "{d}%", .{@as(i32, @intFromFloat(@round(value * 100)))}) catch "";
+    tree.brightness_row[2].markDirty();
+}
+
+fn choose(ctx: ?*anyopaque, id: usize) void {
+    const self: *Settings = @ptrCast(@alignCast(ctx orelse return));
+    if (!self.open or id >= 3) return;
+    self.pending = @fromBackingInt(@intCast(id));
+}
+
+fn apply(self: *Settings) void {
+    const choice = self.pending orelse return;
+    self.pending = null;
+    if (choice == .close) return self.dismiss();
+    const page: Page = if (choice == .audio) .audio else .general;
+    if (self.page == page) return;
+    self.page = page;
+    if (page == .general) self.queryBrightness();
+    self.rebuild(false, false);
+}
+
+fn find(widget: *Widget, name: []const u8) ?*Widget {
+    if (widget.name) |id| if (std.mem.eql(u8, id, name)) return widget;
+    for (widget.children) |*child| if (find(child, name)) |match| return match;
+    return null;
+}
+
+fn rebuild(self: *Settings, preserve_scroll: bool, preserve_focus: bool) void {
+    const tree = self.tree orelse return;
+    const offset = if (preserve_scroll) tree.body[1].kind.scroll_container.scroll_offset else 0;
+    var focus_buffer: [128]u8 = undefined;
+    const focus = if (preserve_focus) blk: {
+        const focused = self.dispatcher.focused orelse break :blk "";
+        const name = focused.name orelse break :blk "";
+        if (name.len > focus_buffer.len) break :blk "";
+        @memcpy(focus_buffer[0..name.len], name);
+        break :blk focus_buffer[0..name.len];
+    } else "";
+    self.dispatcher.reset();
+    sound_section.build(&tree.sound, if (self.service) |svc| svc.manager else null);
+    self.audio_generation = if (self.service) |svc| svc.snapshot.generation else null;
+    self.brightness_state = self.brightnessState();
+    self.brightness_refresh = false;
+    const page_ids = [_]view.Page{ .general, .audio };
+    for (page_ids, 0..) |page, i| {
+        const id = @backingInt(page);
+        tree.nav[i] = .{
+            .name = view.page_names[id],
+            .kind = .{ .button = .{ .label = view.pageLabel(id), .leading_icon = view.page_icons[id], .alignment = .left, .selected = @backingInt(self.page) == i, .owner = self, .id = i, .on_click = choose } },
+            .width = .{ .percent = 1 },
+            .height = .{ .fixed = view.metrics.sidebar_row },
+        };
+    }
+    tree.header = .{
+        view.pageTitle(i18n.tr("Settings")),
+        .{ .name = "close", .kind = .{ .button = .{ .label = i18n.tr("Close"), .leading_icon = .close, .owner = self, .id = @backingInt(Choice.close), .on_click = choose } }, .height = .{ .fixed = view.metrics.control_height } },
+    };
+    tree.header[0].width = .{ .flex = 1 };
+    tree.content[0] = view.pageTitle(view.pageLabel(@backingInt(page_ids[@backingInt(self.page)])));
+    var count: usize = 2;
+    switch (self.page) {
+        .general => {
+            tree.general_volume = .{
+                view.sectionTitle(i18n.tr("Master volume")),
+                if (tree.sound.available and snapshots.defaultDevice(tree.sound.displayed.outputs()) != null) tree.sound.body_children[1] else view.label(i18n.tr("Audio unavailable"), 13, true),
+            };
+            tree.content[1] = view.card(&tree.general_volume);
+            tree.content[2] = view.brightnessCard(&tree.brightness_children, &tree.brightness_row, &tree.brightness_percent, self.brightness_state.level, self.brightness_state.failed, self, brightnessChanged);
+            count = 3;
+        },
+        .audio => {
+            tree.audio_card[0] = tree.sound.root;
+            view.restyle(&tree.audio_card[0]);
+            tree.content[1] = view.card(&tree.audio_card);
+        },
+    }
+    tree.body = .{
+        .{ .kind = .{ .rect = .{ .color = ui.theme.global.app_item, .radius = ui.theme.global.settings_card_radius } }, .direction = .column, .gap = view.metrics.sidebar_gap, .padding = ui.layout.Edges.all(view.metrics.sidebar_padding), .width = .{ .fixed = 200 }, .height = .{ .percent = 1 }, .children = &tree.nav },
+        .{ .name = "settings_content", .kind = .{ .scroll_container = .{ .scroll_offset = offset } }, .direction = .column, .@"align" = .stretch, .width = .{ .flex = 1 }, .height = .{ .percent = 1 }, .padding = ui.layout.Edges.all(view.metrics.content_padding), .gap = view.metrics.card_gap, .children = tree.content[0..count] },
+    };
+    tree.body[1].padding.right += ui.widgets.scrollbar.gutter(ui.theme.global.scrollbar_width);
+    tree.root_children = .{
+        .{ .kind = .container, .direction = .row, .@"align" = .center, .gap = 12, .width = .{ .percent = 1 }, .height = .{ .fixed = 40 }, .children = &tree.header },
+        .{ .kind = .container, .direction = .row, .gap = 12, .width = .{ .percent = 1 }, .height = .{ .flex = 1 }, .children = &tree.body },
+    };
+    tree.root = .{ .kind = .{ .rect = .{ .color = view.bodyColor(), .radius = view.palette().radius } }, .direction = .column, .padding = ui.layout.Edges.all(12), .gap = 12, .width = .{ .fixed = width }, .height = .{ .fixed = height }, .children = &tree.root_children };
+    tree.root.linkParents();
+    if (focus.len != 0) if (find(&tree.root, focus)) |target| {
+        if (ui.input.isTabFocusable(target)) self.dispatcher.focus(&tree.root, target);
+    };
+    self.layout_dirty = true;
+}
+
+pub fn tick(self: *Settings, delay: *c_int) bool {
+    const tree = self.tree orelse return false;
+    var changed = false;
+    const generation = if (self.service) |svc| svc.snapshot.generation else null;
+    if (!self.pointer_down and (self.brightness_refresh or tree.sound.refresh_requested or generation != self.audio_generation or
+        (self.page == .general and !std.meta.eql(self.brightness_state, self.brightnessState()))))
+    {
+        const preserve = if (self.service) |svc| tree.sound.displayed.sameTargets(&svc.snapshot) else true;
+        self.rebuild(true, preserve);
+        changed = true;
+    }
+    const feedback = ui.widgets.scroll_container.stepBars(&tree.root, ui.anim.nowMs());
+    if (feedback.pending()) {
+        delay.* = if (delay.* <= 0) 16 else @min(delay.*, 16);
+        changed = true;
+    }
+    return changed;
+}
+
+pub fn layout(self: *Settings, work: Box) void {
+    const tree = self.tree orelse return;
+    if (work.width <= 0 or work.height <= 0) return self.dismiss();
+    const prior = self.factor;
+    self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, work.width - 24))) / width, @as(f32, @floatFromInt(@max(1, work.height - 24))) / height));
+    const w: i32 = @max(1, @as(i32, @intFromFloat(@round(width * self.factor))));
+    const h: i32 = @max(1, @as(i32, @intFromFloat(@round(height * self.factor))));
+    const next = Box{ .x = work.x + @divTrunc(work.width - w, 2), .y = work.y + @divTrunc(work.height - h, 2), .width = w, .height = h };
+    if (!std.meta.eql(next, self.box) or self.factor != prior) {
+        self.dispatcher.reset();
+        self.pointer = null;
+        self.pointer_down = false;
+        self.layout_dirty = true;
+    }
+    self.box = next;
+    if (self.layout_dirty) {
+        ui.measure.measureAtScale(&tree.root, width, height, self.factor);
+        ui.arrange.arrange(&tree.root, 0, 0, width, height);
+        self.layout_dirty = false;
+    }
+}
+
+pub fn motion(self: *Settings, x: f64, y: f64, inside: bool) bool {
+    const tree = self.tree orelse return false;
+    const revision = ui.layout.paint_revision;
+    const p = [2]f32{ @as(f32, @floatCast(x - @as(f64, @floatFromInt(self.box.x)))) / self.factor, @as(f32, @floatCast(y - @as(f64, @floatFromInt(self.box.y)))) / self.factor };
+    self.pointer = if (inside and self.box.contains(x, y)) p else null;
+    if (self.pointer != null or (inside and self.pointer_down)) self.dispatcher.pointerMotion(&tree.root, p[0], p[1]) else self.dispatcher.pointerLeave(&tree.root);
+    return revision != ui.layout.paint_revision or self.pointer_down;
+}
+
+pub fn button(self: *Settings, down: bool) void {
+    const tree = self.tree orelse return;
+    if (down) {
+        const p = self.pointer orelse return self.dismiss();
+        if (self.pointer_down) return;
+        self.pointer_down = true;
+        self.dispatcher.pointerButtonDown(&tree.root, p[0], p[1]);
+        if (self.dispatcher.slider_drag) |slider| self.dispatcher.setFocused(slider);
+        return;
+    }
+    if (!self.pointer_down) return;
+    const p = self.pointer orelse [2]f32{ -1, -1 };
+    self.dispatcher.pointerButtonUp(&tree.root, p[0], p[1]);
+    self.pointer_down = false;
+    self.apply();
+}
+
+fn setLevel(target: *Widget, value: f32) void {
+    const slider = &target.kind.slider;
+    if (slider.disabled) return;
+    const level = std.math.clamp(value, slider.min, slider.max);
+    if (level == slider.value) return;
+    slider.value = level;
+    slider.on_change(slider.owner, slider.id, level);
+    target.markDirty();
+}
+
+pub fn key(self: *Settings, sym: u32, shift: bool) void {
+    const tree = self.tree orelse return;
+    if (sym == c.XKB_KEY_Escape) return self.dismiss();
+    if (self.pointer_down) return;
+    if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) {
+        _ = self.dispatcher.focusNext(&tree.root, shift or sym == c.XKB_KEY_ISO_Left_Tab);
+        return;
+    }
+    const target = self.dispatcher.focused orelse return;
+    const activate = sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter or sym == c.XKB_KEY_space;
+    switch (target.kind) {
+        .button => if (activate) ui.widgets.button.press(target),
+        .row => |row| if (activate and row.state != .disabled) {
+            if (row.on_click) |callback| callback(row.owner, row.id);
+        },
+        .slider => |slider| setLevel(target, switch (sym) {
+            c.XKB_KEY_Left, c.XKB_KEY_Down => slider.value - slider.step,
+            c.XKB_KEY_Right, c.XKB_KEY_Up => slider.value + slider.step,
+            c.XKB_KEY_Home => slider.min,
+            c.XKB_KEY_End => slider.max,
+            else => return,
+        }),
+        else => {},
+    }
+    self.apply();
+}
+
+pub fn scroll(self: *Settings, amount: f32) bool {
+    const tree = self.tree orelse return false;
+    const p = self.pointer orelse return false;
+    if (amount == 0 or self.pointer_down) return false;
+    const revision = ui.layout.paint_revision;
+    _ = self.dispatcher.scrollWheel(&tree.root, p[0], p[1], amount, null);
+    return revision != ui.layout.paint_revision;
+}
+
+pub fn paint(self: *Settings, ptr: [*c]u32) bool {
+    const tree = self.tree orelse return false;
+    if (self.box.width <= 0 or self.box.height <= 0) return false;
+    const pixels = ptr[0..@intCast(self.box.width * self.box.height)];
+    @memset(pixels, 0);
+    var renderer = ui.paint.Renderer.init(pixels, self.box.width, self.box.height, self.factor);
+    renderer.palette = view.palette();
+    const previous = ui.input.active_dispatcher;
+    ui.input.active_dispatcher = &self.dispatcher;
+    defer ui.input.active_dispatcher = previous;
+    ui.paint.paintTree(&tree.root, &renderer);
+    return true;
+}
+
+fn appendRows(self: *const Settings, widget: *const Widget, mem: std.mem.Allocator, rows: *std.ArrayList(Inspection.MenuRow), clip: [4]f32) !void {
+    const bounds = if (widget.kind == .scroll_container) [4]f32{
+        @max(clip[0], widget.computed_x),                         @max(clip[1], widget.computed_y),
+        @min(clip[2], widget.computed_x + widget.computed_width), @min(clip[3], widget.computed_y + widget.computed_height),
+    } else clip;
+    const interactive = switch (widget.kind) {
+        .button, .row, .slider => true,
+        else => false,
+    };
+    if (interactive) if (widget.name) |name| {
+        const x = @max(bounds[0], widget.computed_x);
+        const y = @max(bounds[1], widget.computed_y);
+        const right = @min(bounds[2], widget.computed_x + widget.computed_width);
+        const bottom = @min(bounds[3], widget.computed_y + widget.computed_height);
+        if (right > x and bottom > y) try rows.append(mem, .{
+            .id = try std.fmt.allocPrint(mem, "settings/{s}", .{name}),
+            .enabled = ui.input.isTabFocusable(widget),
+            .rect = .{ .x = @as(f64, @floatFromInt(self.box.x)) + x * self.factor, .y = @as(f64, @floatFromInt(self.box.y)) + y * self.factor, .w = (right - x) * self.factor, .h = (bottom - y) * self.factor },
+        });
+    };
+    for (widget.children) |*child| try self.appendRows(child, mem, rows, bounds);
+}
+
+pub fn snapshot(self: *const Settings, mem: std.mem.Allocator) ?Inspection.MenuState {
+    const tree = self.tree orelse return null;
+    var rows: std.ArrayList(Inspection.MenuRow) = .empty;
+    self.appendRows(&tree.root, mem, &rows, .{ 0, 0, width, height }) catch return null;
+    return .{ .kind = "settings", .rows = rows.items };
+}
+
+test "native settings paints real brightness, navigates and retires controls when authorization changes" {
+    const Fake = struct {
+        state: BrightnessState = .{ .level = 0.5, .failed = false },
+        queries: usize = 0,
+        writes: usize = 0,
+        value: f32 = 0,
+        fn read(ctx: *anyopaque) BrightnessState {
+            const fake: *@This() = @ptrCast(@alignCast(ctx));
+            return fake.state;
+        }
+        fn query(ctx: *anyopaque) void {
+            const fake: *@This() = @ptrCast(@alignCast(ctx));
+            fake.queries += 1;
+        }
+        fn set(ctx: *anyopaque, value: f32) void {
+            const fake: *@This() = @ptrCast(@alignCast(ctx));
+            fake.writes += 1;
+            fake.value = value;
+        }
+    };
+    var fake: Fake = .{};
+    var shell: Settings = .{ .brightness = .{ .context = &fake, .read = Fake.read, .query = Fake.query, .set = Fake.set } };
+    defer shell.dismiss();
+    shell.show(.general);
+    try std.testing.expectEqual(@as(usize, 1), fake.queries);
+    shell.layout(.{ .width = 960, .height = 700 });
+    const pixels = try std.testing.allocator.alloc(u32, @intCast(shell.box.width * shell.box.height));
+    defer std.testing.allocator.free(pixels);
+    try std.testing.expect(shell.paint(pixels.ptr));
+    const slider = find(&shell.tree.?.root, "brightness").?;
+    shell.dispatcher.focus(&shell.tree.?.root, slider);
+    shell.key(c.XKB_KEY_End, false);
+    try std.testing.expectEqual(@as(usize, 1), fake.writes);
+    try std.testing.expectEqual(@as(f32, 1), fake.value);
+    fake.state = .{};
+    shell.key(c.XKB_KEY_Home, false);
+    try std.testing.expectEqual(@as(usize, 1), fake.writes);
+    var delay: c_int = 0;
+    try std.testing.expect(shell.tick(&delay));
+    shell.layout(.{ .width = 960, .height = 700 });
+    try std.testing.expect(find(&shell.tree.?.root, "brightness") == null);
+    shell.dispatcher.focus(&shell.tree.?.root, find(&shell.tree.?.root, "audio").?);
+    shell.key(c.XKB_KEY_Return, false);
+    try std.testing.expectEqual(Page.audio, shell.page);
+    try std.testing.expect(!shell.tree.?.sound.available);
+    shell.key(c.XKB_KEY_Escape, false);
+    try std.testing.expect(!shell.open and shell.tree == null);
+}

@@ -48,8 +48,15 @@ const KeyTarget = struct {
             self.bar.dirty = true;
             return;
         }
+        if (self.bar.settings.open) {
+            self.bar.settings.key(sym, self.shift);
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
         if (self.bar.volume.open) {
             self.bar.volume.key(sym, self.shift);
+            self.bar.runMenuRequests();
             self.bar.layoutMenu();
             self.bar.dirty = true;
             return;
@@ -81,6 +88,7 @@ const KeyTarget = struct {
                 else => {},
             };
             self.bar.start.key(self.model, sym, if (self.alt or self.ctrl) "" else text, self.ctrl, self.shift);
+            self.bar.runMenuRequests();
             self.bar.layoutMenu();
             self.bar.dirty = true;
             return;
@@ -89,7 +97,7 @@ const KeyTarget = struct {
     }
 
     pub fn keyRepeats(self: *KeyTarget, sym: u32, text: []const u8) bool {
-        if (self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open or self.bar.calendar.open or self.bar.volume.open) return false;
+        if (self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open or self.bar.calendar.open or self.bar.volume.open or self.bar.settings.open) return false;
         if (self.bar.start.open) return !self.ctrl and !self.alt and switch (sym) {
             c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => true,
             else => text.len > 0 and text[0] >= ' ' and text[0] != 127,
@@ -678,6 +686,8 @@ const Host = struct {
         if (self.bar.sections.shown(.notifications)) self.notifications.connect(self.loop, self.env, external_daemon) catch |err|
             std.log.warn("native notification service unavailable: {t}", .{err});
         self.bar.volume.service = &self.audio;
+        self.bar.settings.service = &self.audio;
+        self.bar.settings.brightness = .{ .context = self, .read = settingsBrightness, .query = querySettingsBrightness, .set = setSettingsBrightness };
         self.bar.volume.media_service = &self.media;
         self.audio.context = self;
         self.audio.changed = audioChanged;
@@ -897,6 +907,22 @@ const Host = struct {
         return self.media.command(null, .{ .playback = action });
     }
 
+    fn settingsBrightness(context: *anyopaque) @import("taskbar/native_settings.zig").BrightnessState {
+        const self = from(context);
+        if (!self.brightnessAllowed()) return .{};
+        return .{ .level = self.brightness.level, .failed = self.brightness.failed };
+    }
+
+    fn querySettingsBrightness(context: *anyopaque) void {
+        const self = from(context);
+        if (self.brightnessAllowed()) self.brightness.query(self);
+    }
+
+    fn setSettingsBrightness(context: *anyopaque, level: f32) void {
+        const self = from(context);
+        if (self.brightnessAllowed()) self.brightness.set(self, level);
+    }
+
     fn brightnessAllowed(self: *Host) bool {
         return self.managed_seat and native.desktop_hardware_active(self.server) and
             session_activation.shouldPublish(session_activation.viewFromEnviron(self.env)) and
@@ -1007,7 +1033,7 @@ const Host = struct {
     fn panelScroll(context: ?*anyopaque, delta: f64, discrete: i32) callconv(.c) bool {
         const self = from(context);
         const pixels = ui.widgets.scroll_container.axisDeltaPx(delta, discrete);
-        const changed = if (self.bar.volume.open) self.bar.volume.scroll(delta, discrete, self.target.shift) else if (self.bar.emoji.open) self.bar.emoji.wheel(pixels) else if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
+        const changed = if (self.bar.settings.open) self.bar.settings.scroll(pixels) else if (self.bar.volume.open) self.bar.volume.scroll(delta, discrete, self.target.shift) else if (self.bar.emoji.open) self.bar.emoji.wheel(pixels) else if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
         if (!changed) return false;
         self.bar.dirty = true;
         return true;

@@ -18,11 +18,13 @@ const Start = @This();
 const a = std.heap.c_allocator;
 const icons = @import("../icon_service.zig");
 
-const Action = union(enum) { launch: usize, pin: usize, forget: usize, show: view.View, power };
+const Action = union(enum) { launch: usize, pin: usize, forget: usize, show: view.View, power, settings };
 
 open: bool = false,
 power_available: bool = false,
 power_requested: bool = false,
+settings_available: bool = false,
+settings_requested: bool = false,
 icon_service: ?*icons.IconService = null,
 model: Model = .init(a),
 history: History = .{},
@@ -86,7 +88,8 @@ fn rememberCatalog(self: *Start, app: *const App) void {
 }
 
 pub fn show(self: *Start, app: *App) void {
-    self.model.category = .apps; // System Settings is not a native panel yet.
+    self.model.category = .apps; // Search only the actual app catalog.
+    self.settings_requested = false;
     self.model.history = &self.history;
     self.model.setQuery("", app.catalog) catch return;
     self.rememberCatalog(app);
@@ -205,7 +208,10 @@ fn powerClick(ctx: ?*anyopaque, _: usize) void {
     const self = callbackOwner(ctx);
     if (self.power_available) self.pending = .power;
 }
-fn unavailable(_: ?*anyopaque, _: usize) void {}
+fn settingsClick(ctx: ?*anyopaque, _: usize) void {
+    const self = callbackOwner(ctx);
+    if (self.settings_available) self.pending = .settings;
+}
 fn queryChanged(_: ?*anyopaque, _: usize, _: []const u8) void {
     // The dispatcher still owns its tree while this callback runs. Sync the
     // model and rebuild only after dispatch returns.
@@ -220,7 +226,7 @@ fn callbacks(self: *Start) view.Callbacks {
         .forget = forgetClick,
         .show_home = homeClick,
         .show_all = allClick,
-        .settings = unavailable,
+        .settings = settingsClick,
         .power = powerClick,
         .query_changed = queryChanged,
     };
@@ -256,7 +262,7 @@ fn buildTree(self: *Start) !void {
         .query = self.model.query.items,
         .cursor = self.cursor,
         .anchor = self.anchor_pos,
-        .settings_available = false,
+        .settings_available = self.settings_available,
         .power_available = self.power_available,
         .callbacks = self.callbacks(),
     };
@@ -472,6 +478,10 @@ fn apply(self: *Start, app: *App) void {
     const action = self.pending orelse return;
     self.pending = null;
     switch (action) {
+        .settings => {
+            self.settings_requested = true;
+            self.dismiss();
+        },
         .power => {
             self.power_requested = true;
             self.dismiss();
@@ -798,4 +808,24 @@ test "native Start view opens the configured production power footer" {
     start.button(&app, true);
     start.button(&app, false);
     try std.testing.expect(start.power_requested and !start.open);
+}
+
+test "native Start view opens the available Settings footer" {
+    const entries = [_]@import("../start_menu/applications.zig").AppEntry{
+        .{ .id = "alpha.desktop", .desktop_file_path = "/alpha.desktop", .name = "Alpha", .exec = "alpha" },
+    };
+    var app: App = .{ .worker = undefined, .catalog = &entries };
+    defer app.deinit();
+    var start: Start = .{ .settings_available = true };
+    defer start.deinit();
+    start.show(&app);
+    start.layout(.{ .width = 800, .height = 560 }, .{ .x = 0, .y = 560, .width = 40, .height = 40 }, .{ .width = 800, .height = 600 });
+    const control = findNamed(&start.root.?, "settings").?;
+    try std.testing.expect(control.kind.button.state != .disabled);
+    const x = @as(f64, @floatFromInt(start.box.x)) + control.computed_x + control.computed_width / 2;
+    const y = @as(f64, @floatFromInt(start.box.y)) + control.computed_y + control.computed_height / 2;
+    _ = start.motion(x, y, true);
+    start.button(&app, true);
+    start.button(&app, false);
+    try std.testing.expect(start.settings_requested and !start.open);
 }

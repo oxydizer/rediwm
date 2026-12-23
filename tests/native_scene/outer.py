@@ -354,6 +354,41 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         player.terminate()
         player.wait(timeout=5)
         wait_for(lambda: target not in rows(), "retired stream remained in the mixer")
+        ui.client_click(identity, {"menu": "volume/audio_settings"})
+        def settings_rows():
+            menu = ui.client_snapshot(identity).get("menu")
+            return {r["id"]: r for r in menu["rows"]} if menu and menu["kind"] == "settings" else {}
+        wait_for(lambda: settings_rows().get("settings/output_volume", {}).get("enabled"),
+                 "Audio Settings did not open from the production mixer")
+        ui.client_click(identity, {"menu": "settings/output_volume"}, at={"x": .35})
+        def settings_level():
+            values = [int(v) for v in re.findall(r"(\d+)%", pactl("get-sink-volume", "osd_test"))]
+            return values and all(25 <= v <= 45 for v in values)
+        wait_for(settings_level, "Settings output slider did not set the private device")
+        ui.client_click(identity, {"menu": "settings/input_mute"})
+        wait_for(lambda: "no" in pactl("get-source-mute", "osd_mic"), "Settings input mute did not toggle")
+        settings_player = launch(["paplay", "--raw", "--format=s16le", "--rate=48000", "--channels=2", "/dev/zero"])
+        settings_stream = wait_for(playback, "private Settings playback stream did not appear", timeout=10)
+        settings_target = f"settings/stream_mute_{settings_stream['index']}"
+        wait_for(lambda: settings_rows().get(settings_target, {}).get("enabled"), "Settings stream row missing")
+        ui.client_click(identity, {"menu": settings_target})
+        wait_for(lambda: playback() and playback()["mute"], "Settings stream mute not confirmed")
+        settings_player.terminate()
+        settings_player.wait(timeout=5)
+        wait_for(lambda: settings_target not in settings_rows(), "retired stream remained in Settings")
+        ui.client_click(identity, {"menu": "settings/general"})
+        wait_for(lambda: "settings/output_volume" in settings_rows() and "settings/input_mute" not in settings_rows(),
+                 "General Settings did not open")
+        assert "settings/brightness" not in settings_rows(), "nested compositor exposed real host backlight"
+        ui.client_click(identity, {"menu": "settings/close"})
+        wait_for(lambda: not ui.client_snapshot(identity).get("menu"), "Settings did not close")
+        ui.client_click(identity, "taskbar/start")
+        ui.client_click(identity, "start/settings")
+        wait_for(lambda: "settings/general" in settings_rows(), "Start Settings did not open")
+        ipc.key_down_up(1)
+        wait_for(lambda: not ui.client_snapshot(identity).get("menu"), "Escape did not close Settings")
+        ui.client_click(identity, "taskbar/volume")
+        wait_for(lambda: live_control("volume/output_mute"), "mixer did not reopen")
         ipc.key_down_up(1)
         wait_for(lambda: not ui.client_snapshot(identity).get("menu"), "Escape did not close mixer")
         # The OSD has its own noninteractive surface inside the work area.
@@ -372,7 +407,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         wait_for(lambda: "no" in pactl("get-sink-mute", "osd_test"), "middle-click did not unmute")
         ipc.close_window(identity)
         assert server.wait(timeout=5) == 0
-        print("PASS: native volume tray, output slider/mute, input mute, live stream and retirement, Escape, middle-click and OSD expiry")
+        print("PASS: native volume tray, output slider/mute, input mute, live stream and retirement, real Audio Settings and Start routing, Escape, middle-click and OSD expiry")
         sys.exit(0)
 
     if "--notifications" in sys.argv:
