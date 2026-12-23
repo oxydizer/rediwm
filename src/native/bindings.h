@@ -6,3 +6,4 @@
 #include "idle-inhibit-server.h"
 #include "cursor-shape-server.h"
 #include "cursor-shape-client.h"
+#include "desktop.h"

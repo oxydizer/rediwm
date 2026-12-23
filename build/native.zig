@@ -18,7 +18,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     const make = if (host.os.tag == .freebsd) "gmake" else "make";
     const archive = b.addSystemCommand(&.{ make, "-C" });
     archive.addDirectoryArg(b.path("src/native"));
-    archive.addFileInput(b.path("src/native/cursor.h"));
     // Keep the C flags in the archive cache key and emit machine code even
     // if the host package builder enables GCC link-time optimization.
     const flags = b.graph.environ_map.get("CFLAGS") orelse "";
@@ -56,7 +55,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         "native/drag.c",         "native/drag.h",
         "native/clipboard.c",    "native/clipboard.h",
         "native/text_input.c",   "native/text_input.h",
-        "native/touch.c",        "native/touch.h",
+        "native/cursor.h",       "native/touch.h",
         "native/pointer.c",      "native/pointer.h",
         "surface_transform.h",   "native/seat_internal.h",
         "native/seat.c",         "native/seat.h",

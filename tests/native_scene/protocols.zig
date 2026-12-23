@@ -39,7 +39,7 @@ export fn wl_global_create(_: ?*c.struct_wl_display, _: Interface, _: c_int, _: 
     globals += 1;
     return @ptrCast(&globals);
 }
-export fn wl_resource_create(_: Client, interface: Interface, version: c_int, id: u32) R {
+export fn wl_resource_create(client: Client, interface: Interface, version: c_int, id: u32) R {
     if (id == 0 and interface == &c.ext_foreign_toplevel_handle_v1_interface) {
         const index = next_handle;
         next_handle += 1;
@@ -48,6 +48,7 @@ export fn wl_resource_create(_: Client, interface: Interface, version: c_int, id
     }
     if (id >= entries.len) return null;
     entries[id] = .{ .version = version };
+    entries[id].resource.client = client;
     return entries[id].handle();
 }
 export fn wl_resource_set_implementation(r: R, impl: ?*const anyopaque, data: ?*anyopaque, destroy: c.wl_resource_destroy_func_t) void {
@@ -324,7 +325,8 @@ test "only matching visible heads release older barriers and resume asynchronous
 
 const List = c.struct_wl_list;
 pub var notifications: List = undefined;
-var events: [5]u32 = @splat(0);
+pub var late_events: usize = 0;
+pub var events: [8]u32 = @splat(0);
 
 export fn wl_resource_get_version(r: [*c]const c.struct_wl_resource) c_int {
     return entry(@constCast(r)).version;
@@ -345,6 +347,7 @@ export fn wl_resource_get_client(r: R) Client {
 }
 export fn wl_resource_post_event(r: R, opcode: u32, ...) void {
     if (r == entries[3].handle()) events[opcode] += 1;
+    if (r == entries[6].handle()) late_events += 1;
     if (r == entries[2].handle() and opcode == c.WL_OUTPUT_DONE) output_done += 1;
 }
 
@@ -726,4 +729,5 @@ test "idle inhibition follows visibility and lock input stays private" {
 
 test {
     _ = @import("cursor.zig");
+    _ = @import("touch.zig");
 }
