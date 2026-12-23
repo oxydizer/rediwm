@@ -321,7 +321,8 @@ fn dateFields(text: []const u8) [128]u16 {
         if (text[i] != '%') continue;
         i += 1;
         while (i < text.len and !std.ascii.isAlphabetic(text[i]) and text[i] != '%') : (i += 1) {}
-        if (i < text.len and text[i] < 128) counts[text[i]] +|= 1;
+        // Chinese writes the month as a number, 12月, where English names it.
+        if (i < text.len and text[i] < 128) counts[if (text[i] == 'm') 'B' else text[i]] +|= 1;
     }
     return counts;
 }
@@ -499,6 +500,8 @@ fn compile(path: []const u8) !void {
             };
             if (complete) reviewed_count += 1;
         }
+        // A catalog whose drafts are all still fuzzy would only show English.
+        if (reviewed_count == 0) continue;
         try w.writer.print(".{{ .tag = {s}, .native_name = {s}, .locale = {s}, .translated = {d}, .total = {d}, .reviewed = {} }},\n", .{
             try quoted(tag),                                                         try quoted(if (native.len > 0) native else metadataDefault(tag, true)),
             try quoted(if (locale.len > 0) locale else metadataDefault(tag, false)), reviewed_count,
