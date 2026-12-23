@@ -271,6 +271,7 @@ const Host = struct {
     keys: Keys = undefined,
     guard: ?*Guard = null,
     managed_seat: bool,
+    supervised_session: bool = false,
     xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
@@ -492,7 +493,7 @@ const Host = struct {
         const self = from(context);
         var map = self.app.?.worker.cloneChildEnv() catch return false;
         defer map.deinit();
-        self.readiness.start(a, self.io, self.env, &map, self.loop, self, acknowledged) catch return false;
+        self.readiness.start(a, self.io, self.env, &map, self.loop, self, acknowledged, false) catch return false;
         return true;
     }
 
@@ -513,7 +514,7 @@ const Host = struct {
             self.osd.cancel();
             self.notifications.setPresentation(true, false, false);
         }
-        session_activation.reportLocked(self.env, locked);
+        if (self.supervised_session) session_activation.reportLocked(self.env, locked);
         if (self.power) |*power| power.lockChanged(locked);
     }
 
@@ -768,8 +769,7 @@ const Host = struct {
             .app_scopes = self.app_scopes != null,
         });
         _ = child_env.swapRemove("REDIWM_SOCKET");
-        _ = child_env.swapRemove("REDIWM_NATIVE_PARENT");
-        _ = child_env.swapRemove("REDIWM_NATIVE_XWAYLAND");
+        @import("session/native_launch.zig").clearSelectors(&child_env);
         const worker = try watcher.Worker.init(self.io, self.env, child_env);
         if (self.icon_service) |service| worker.updateTheme(service.cfg);
         self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
@@ -842,7 +842,7 @@ const Host = struct {
         self.bar.volume.media_service = &self.media;
         self.audio.context = self;
         self.audio.changed = audioChanged;
-        self.audio.start(a, self.loop, self.env, self.managed_seat, session_activation.shouldPublish(session_activation.viewFromEnviron(self.env))) catch |err|
+        self.audio.start(a, self.loop, self.env, self.managed_seat, self.verifiedLogin()) catch |err|
             std.log.warn("native audio unavailable: {t}", .{err});
         self.media.context = self;
         self.media.changed = mediaChanged;
@@ -872,7 +872,7 @@ const Host = struct {
                 .context = self,
                 .report_failure = powerFailure,
                 .changed = powerChanged,
-                .managed_login = session_activation.shouldPublish(session_activation.viewFromEnviron(self.env)),
+                .managed_login = self.verifiedLogin(),
             };
             self.bar.power_menu.service = &self.power_actions.?;
             _ = self.power.?.connection() catch |err| {
@@ -1234,9 +1234,13 @@ const Host = struct {
         if (self.brightnessAllowed()) self.brightness.set(self, level);
     }
 
+    fn verifiedLogin(self: *const Host) bool {
+        return self.supervised_session and self.managed_seat and session_activation.shouldPublish(session_activation.viewFromEnviron(self.env));
+    }
+
     fn brightnessAllowed(self: *Host) bool {
         return self.managed_seat and native.desktop_hardware_active(self.server) and
-            session_activation.shouldPublish(session_activation.viewFromEnviron(self.env)) and
+            self.verifiedLogin() and
             self.power != null and self.power.?.loginSessionId() != null;
     }
 
@@ -1970,15 +1974,28 @@ pub fn main(init: std.process.Init) u8 {
         args = args[4..];
     }
     const env = init.minimal.environ;
-    const parent = if (args.len == 1 and session_activation.sessionFd(env) != null)
-        env.getPosix("REDIWM_NATIVE_PARENT")
+    const kms = @import("native_options").kms;
+    const native_launch = @import("session/native_launch.zig");
+    const supervised = args.len == 1 and session_activation.nativeSupervisorFd(env) != null;
+    const target: ?native_launch.Target = if (supervised)
+        native_launch.fromSelectors(env.getPosix("REDIWM_NATIVE_PARENT"), env.getPosix("REDIWM_NATIVE_CARD"), kms) catch return 2
     else
         null;
-    if (parent != null) x11 = X11.fromSession(env);
-    const kms = @import("native_options").kms;
+    const parent = if (target) |selection| switch (selection) {
+        .nested => |name| name,
+        .seat_card => null,
+    } else null;
+    const supervised_card = if (target) |selection| switch (selection) {
+        .nested => null,
+        .seat_card => |path| path,
+    } else null;
+    if (supervised) {
+        x11 = X11.fromSession(env);
+        if (x11 != .off and !@import("native_options").xwayland) return 2;
+    }
     const inherited = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--drm-fd");
-    const managed = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--seat-card");
-    if (parent == null and !inherited and !managed and args.len != 3) {
+    const managed = kms and (supervised_card != null or (args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--seat-card")));
+    if (!supervised and !inherited and !managed and args.len != 3) {
         std.debug.print("usage: rediwm-native-desktop PARENT native-NAME\n", .{});
         if (@import("native_options").xwayland) std.debug.print("       prepend --xwayland, --xwayland-gl or --xwayland-fds WAYLAND WM READY\n", .{});
         if (kms) std.debug.print("       rediwm-native-desktop (--drm-fd FD | --seat-card PATH) native-NAME\n", .{});
@@ -1988,11 +2005,11 @@ pub fn main(init: std.process.Init) u8 {
     // A crashed process can leave its socket inode behind. Give each
     // supervisor generation a distinct name instead of unlinking a peer.
     var name: [48]u8 = undefined;
-    const socket = if (parent != null)
+    const socket = if (supervised)
         std.fmt.bufPrintSentinel(&name, "native-session-{d}", .{@import("c").getpid()}, 0) catch return 1
     else
         std.mem.span(args[args.len - 1]);
-    var host = Host{ .io = init.io, .env = env, .socket = socket, .managed_seat = managed };
+    var host = Host{ .io = init.io, .env = env, .socket = socket, .managed_seat = managed, .supervised_session = supervised };
     host.xserver.launch.glamor = x11 == .gl;
     defer Host.deinit();
     host.preferences = host.loadPreferences();
@@ -2008,8 +2025,8 @@ pub fn main(init: std.process.Init) u8 {
         .xwayland_fd = sockets[0],
         .wm_fd = sockets[1],
         .ready_fd = sockets[2],
-        .startup_locked = session_activation.takeLockRequest(host.env),
-        .session_ready = if (parent != null) Host.sessionReady else null,
+        .startup_locked = supervised and session_activation.takeLockRequest(host.env),
+        .session_ready = if (supervised) Host.sessionReady else null,
         .announce_lock = Host.announceLock,
         .guard_paint = if (auth_enabled) Host.guardPaint else null,
         .guard_key = if (auth_enabled) Host.guardKey else null,
@@ -2071,7 +2088,7 @@ pub fn main(init: std.process.Init) u8 {
         .attach = Host.attach,
         .unbind = Host.unbind,
     };
-    if (kms and managed) return @intCast(native.run_kms(-1, args[2], args[3], &callbacks));
+    if (kms and managed) return @intCast(native.run_kms(-1, if (supervised_card) |path| path.ptr else args[2], socket.ptr, &callbacks));
     if (kms and inherited) {
         const fd = std.fmt.parseInt(c_int, std.mem.span(args[2]), 10) catch return 2;
         return @intCast(native.run_kms(fd, null, args[3], &callbacks));

@@ -4,9 +4,8 @@ const support = @import("support.zig");
 
 pub const Renderer = enum { pixman, gles, vulkan };
 
-pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, renderer: Renderer, xwayland: bool, recorder: bool, use_llvm: bool, sysconfdir: []const u8) void {
+pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, renderer: Renderer, kms: bool, xwayland: bool, recorder: bool, use_llvm: bool, sysconfdir: []const u8) void {
     const b = ctx.b;
-    const kms = b.option(bool, "native-kms", "Include the experimental DRM and libseat output") orelse false;
     const auth = b.option(bool, "native-auth", "Enable local PAM unlock for the native desktop") orelse false;
     const options = b.addOptions();
     options.addOption(bool, "auth", auth);

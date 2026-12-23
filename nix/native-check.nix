@@ -111,7 +111,7 @@ stdenv.mkDerivation {
     make -j"$NIX_BUILD_CORES" -C tests/native_scene nested input-preferences motion-precision touch-mapping
     zig test src/config/types.zig
     for mode in Debug ReleaseSafe; do
-      zig build -Dnative-desktop=pixman -Doptimize="$mode" -Dcpu=baseline test-clipboard-pipe test-native-start-view test-native-notification-model test-native-notification-center test-native-power-actions test-native-power-menu test-native-emoji test-native-calendar test-native-audio-service test-native-volume test-native-brightness test-native-osd test-native-media test-native-settings test-native-capture-clipboard test-native-screenshot-worker test-native-screenshot-picker test-native-screenshot-preference test-native-capture-receipt test-native-capture-tooltip test-native-capture-multihead test-native-recording-receipt test-native-recording-manager test-native-recording-controls test-native-battery test-native-network-host test-native-network-view test-native-power-profiles test-native-keyboard-group test-native-input-sources
+      zig build -Dnative-desktop=pixman -Doptimize="$mode" -Dcpu=baseline test-clipboard-pipe test-native-start-view test-native-notification-model test-native-notification-center test-native-power-actions test-native-power-menu test-native-emoji test-native-calendar test-native-audio-service test-native-volume test-native-brightness test-native-osd test-native-media test-native-settings test-native-capture-clipboard test-native-screenshot-worker test-native-screenshot-picker test-native-screenshot-preference test-native-capture-receipt test-native-capture-tooltip test-native-capture-multihead test-native-recording-receipt test-native-recording-manager test-native-recording-controls test-native-battery test-native-network-host test-native-network-view test-native-power-profiles test-native-keyboard-group test-native-input-sources test-native-session-launch
       prefix="zig-out/native-ci-$mode"
       zig build -Dnative-desktop=pixman -Dnative-kms=true -Doptimize="$mode" -Dcpu=baseline \
         -j"$NIX_BUILD_CORES" --prefix "$prefix"
@@ -136,10 +136,11 @@ stdenv.mkDerivation {
     for renderer in gles vulkan; do
       make -j"$NIX_BUILD_CORES" -C src/native renderer="$renderer" all nested
       zig build -Dnative-desktop="$renderer" -Dnative-kms=true \
-        -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
+        -Dnative-session=true -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
         --prefix "zig-out/native-ci-$renderer"
       autoPatchelf "zig-out/native-ci-$renderer/bin"
     done
+    python3 tests/native_scene/supervised_launch.py zig-out/native-ci-gles/bin/rediwm-native-session
     for binary in zig-out/native-{scene,gles,vulkan}/rediwm-native-{headless,nested} \
       zig-out/native-ci-{Debug,ReleaseSafe,gles,vulkan}/bin/rediwm-native-desktop; do
       loader="$(readelf -lW "$binary" | sed -n 's/.*Requesting program interpreter: \([^]]*\)\].*/\1/p')"

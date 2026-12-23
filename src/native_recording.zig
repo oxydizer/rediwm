@@ -170,7 +170,7 @@ fn launch(self: *Manager, selection: Pending, base: []const u8) !void {
     var env = try port.env.createMap(a);
     defer env.deinit();
     try @import("child_env.zig").apply(&env, .{});
-    inline for (.{ "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "XAUTHORITY", "REDIWM_SOCKET", "REDIWM_NATIVE_PARENT", "REDIWM_NATIVE_XWAYLAND" }) |key| _ = env.swapRemove(key);
+    inline for (.{ "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "XAUTHORITY", "REDIWM_SOCKET", "REDIWM_NATIVE_PARENT", "REDIWM_NATIVE_CARD", "REDIWM_NATIVE_XWAYLAND" }) |key| _ = env.swapRemove(key);
     var child = try std.process.spawn(port.io, .{
         .argv = argv[0..len],
         .environ_map = &env,

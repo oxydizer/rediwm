@@ -67,6 +67,16 @@ pub fn sessionFd(environ: std.process.Environ) ?std.posix.fd_t {
     return if (fd >= 3) fd else null;
 }
 
+/// A native supervised launch accepts selectors only from the private
+/// connected sequenced-packet socket created by its immediate parent. This
+/// checks launch provenance, not login/publication authority (the supervisor
+/// verifies that independently through the login manager).
+pub fn nativeSupervisorFd(environ: std.process.Environ) ?std.posix.fd_t {
+    const fd = sessionFd(environ) orelse return null;
+    if (!@import("native_supervisor_channel.zig").matches(fd, std.c.getppid(), std.c.getuid())) return null;
+    return fd;
+}
+
 /// Close on ordinary child exec; retain only for a compositor exec restart.
 pub fn setSessionFdInheritance(environ: std.process.Environ, inherit: bool) void {
     const fd = sessionFd(environ) orelse return;
@@ -138,11 +148,12 @@ pub const Readiness = struct {
         loop: *wl.EventLoop,
         owner: *anyopaque,
         completion: Completion,
+        configure_wlr_portal: bool,
     ) !void {
         self.owner = owner;
         self.completion = completion;
         const view = viewFromEnviron(environ);
-        if (shouldPublish(view)) writeXdpwConfig(allocator, view, io) catch |err| {
+        if (configure_wlr_portal and shouldPublish(view)) writeXdpwConfig(allocator, view, io) catch |err| {
             log.warn("could not write xdpw config: {}", .{err});
         };
         const fd = sessionFd(environ) orelse {

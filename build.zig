@@ -266,9 +266,10 @@ pub fn build(b: *std.Build) void {
         desktop_module.addImport("c_png", c_headers.png);
         desktop_module.addImport("xkbcommon", xkbcommon);
         const xwayland = b.option(bool, "native-xwayland", "Support owned or inherited rootless Xwayland") orelse false;
+        const native_kms = b.option(bool, "native-kms", "Include the experimental DRM and libseat output") orelse false;
         const native_apps = b.option(bool, "native-apps", "Include standalone RediWM applications in the native prefix") orelse false;
         const native_recorder = b.option(bool, "native-recorder", "Install the shared screen recorder in the native prefix") orelse native_apps;
-        @import("build/native.zig").add(ctx, desktop_module, renderer, xwayland, native_recorder, use_llvm, layout.sysconfdir);
+        @import("build/native.zig").add(ctx, desktop_module, renderer, native_kms, xwayland, native_recorder, use_llvm, layout.sysconfdir);
         if (native_recorder) _ = @import("build/recorder.zig").add(ctx);
         if (native_apps) {
             _ = apps.add(ctx, video_build.add(ctx).install_step);
@@ -276,8 +277,31 @@ pub fn build(b: *std.Build) void {
             data.wallpapers(b);
             installThemes(b);
         }
-        if (b.option(bool, "native-session", "Include the opt-in nested session supervisor") orelse false)
-            b.installArtifact(session_build.supervisor(ctx, true, xwayland));
+        if (b.option(bool, "native-session", "Include the opt-in native session supervisor") orelse false) {
+            const native_session = session_build.supervisor(ctx, true, xwayland, native_kms);
+            b.installArtifact(native_session);
+            if (native_kms) {
+                const launch_test = b.addSystemCommand(&.{"python3"});
+                launch_test.addFileArg(b.path("tests/native_scene/supervised_launch.py"));
+                launch_test.addArtifactArg(native_session);
+                b.step("test-native-supervisor-launch", "Test native physical and nested supervisor selectors, readiness, and locked restart").dependOn(&launch_test.step);
+            }
+        }
+        const channel_tests = b.addTest(.{ .root_module = b.createModule(.{
+            .root_source_file = b.path("src/session/native_supervisor_channel.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }) });
+        channel_tests.root_module.addImport("platform", platform_mod);
+        const selector_tests = b.addTest(.{ .root_module = b.createModule(.{
+            .root_source_file = b.path("src/session/native_launch.zig"),
+            .target = target,
+            .optimize = optimize,
+        }) });
+        const launch_tests = b.step("test-native-session-launch", "Test native supervisor channel and explicit target selection");
+        launch_tests.dependOn(&b.addRunArtifact(channel_tests).step);
+        launch_tests.dependOn(&b.addRunArtifact(selector_tests).step);
         const run_native = runCommand(b);
         run_native.addFileArg(support.installed(.bin, "rediwm-native-desktop"));
         run_native.addPassthruArgs();

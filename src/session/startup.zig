@@ -25,7 +25,7 @@ pub fn start(self: *Startup, server: *Server) !void {
     var env = try server.environ.createMap(gpa);
     defer env.deinit();
     try server.applyChildEnv(&env);
-    try self.readiness.start(gpa, server.io, server.environ, &env, server.wl_server.getEventLoop(), self, onReady);
+    try self.readiness.start(gpa, server.io, server.environ, &env, server.wl_server.getEventLoop(), self, onReady, true);
     self.refreshFrameWait();
 }
 

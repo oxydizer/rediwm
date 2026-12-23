@@ -593,6 +593,46 @@ runtime is removed. The new generation never unlinks another socket.
 The parent name and supervisor descriptor stay out of the application
 launch environment.
 
+## Supervised physical sessions (experimental)
+
+Build the native prefix with `-Dnative-desktop=gles -Dnative-kms=true
+-Dnative-session=true`. Add `-Dnative-auth=true` when qualifying local
+PAM unlock. From a spare local VT, as a regular user, explicitly select
+a DRM card:
+
+```sh
+zig-out/native-hardware/bin/rediwm-native-session --seat-card /dev/dri/card1
+```
+
+Replace the example card with the intended display card. A
+`/dev/dri/by-path/...-card` name is also accepted. For owned Xwayland,
+build with `-Dnative-xwayland=true` and put `--xwayland` or
+`--xwayland-gl` before `--seat-card`. The separate executable does not
+replace the installed wlroots session or display manager entry.
+
+The supervisor verifies the login and checks contention before granting
+activation publication, as in the production session. A text-VT login that
+does not meet those checks still uses the private child environment. It does
+not replace the other desktop's activation environment. Native readiness
+does not write the wlroots portal configuration. The target selector is
+passed only to the compositor generation over its inherited supervisor
+authority; sibling applications do not inherit selector variables.
+
+The real-supervisor fixture uses a disposable fake compositor, an unavailable
+bus, and an inherited private channel to check nested/physical selection,
+readiness, and a locked crash/restart without opening any DRM device:
+
+```sh
+zig build -Dnative-desktop=gles -Dnative-kms=true -Dnative-session=true test-native-session-launch test-native-supervisor-launch
+```
+
+The existing independent logind/systemd publication fixture accepts a
+native supervisor too: `python3 tests/session_bus.py
+zig-out/native-hardware/bin/rediwm-native-session --native`. This needs
+Python GObject and a private D-Bus daemon. The supervisor fixture is not a
+physical qualification. Test real scanout, VT handover, PAM, publication and
+device/session teardown before adding a native login entry.
+
 ## Native client lock
 
 On the desktop, ext-session-lock-v1 requires presentation feedback. The

@@ -11,6 +11,7 @@ const login = @import("session/login_manager.zig");
 const login_bus = @import("session/login_bus.zig");
 const publication = @import("session/publication.zig");
 const supervisor = @import("session/supervisor.zig");
+const native_launch = @import("session/native_launch.zig");
 
 const Publication = if (login.owns_session) @import("session/private_publication.zig").Publication(login_bus.Bus) else publication.Publication(login_bus.Bus);
 const user_bus = @import("session/user_bus.zig");
@@ -28,6 +29,7 @@ pub fn main(init: std.process.Init) !u8 {
     var env = try environ.createMap(allocator);
     defer env.deinit();
     for ([_][]const u8{ "REDIWM_LOGIN_SESSION", "REDIWM_SESSION_PRIMARY", "REDIWM_SESSION_FD" }) |key| _ = env.swapRemove(key);
+    if (native) native_launch.clearSelectors(&env);
     if (login.owns_session) {
         _ = env.swapRemove("XDG_SESSION_COOKIE");
         _ = env.swapRemove("XDG_SESSION_ID");
@@ -38,22 +40,22 @@ pub fn main(init: std.process.Init) !u8 {
     const arena = arena_state.allocator();
 
     if (native) {
+        const args = init.minimal.args.vector;
+        const available = @import("session_options");
+        const choice = native_launch.parse(args[1..], available.kms, available.xwayland, environ.getPosix("WAYLAND_SOCKET") != null) catch |err| {
+            sys.diagnostic("invalid native session target: {t}", .{err});
+            sys.diagnostic("usage: rediwm-native-session {s}PARENT{s} (unset WAYLAND_SOCKET)", .{
+                if (available.xwayland) "[--xwayland | --xwayland-gl] " else "",
+                if (available.kms) " | --seat-card /dev/dri/cardN" else "",
+            });
+            return 2;
+        };
+        try native_launch.apply(choice, &env);
         // A nested comparison session never claims a login or publishes
         // activation state, even when launched from a verified login.
-        const args = init.minimal.args.vector;
-        const available = @import("session_options").xwayland;
-        const X11 = @import("session/native_x11.zig").Mode;
-        const mode: X11 = if (available and args.len == 3) X11.fromFlag(std.mem.span(args[1])) else .off;
-        if ((mode == .off and args.len != 2) or environ.getPosix("WAYLAND_SOCKET") != null) {
-            sys.diagnostic("usage: rediwm-native-session {s}PARENT (unset WAYLAND_SOCKET)", .{if (available) "[--xwayland | --xwayland-gl] " else ""});
-            return 2;
-        }
-        const parent = std.mem.span(args[args.len - 1]);
-        if (X11.fromFlag(parent) != .off) return 2;
-        try mode.setSession(&env);
-        if (parent.len == 0 or std.mem.indexOfScalar(u8, parent, '/') != null) return 2;
-        try env.put("REDIWM_NATIVE_PARENT", parent);
-        return launch(init.io, arena, &env, null);
+        if (choice.target.nestedSession()) return launch(init.io, arena, &env, null);
+        // Physical selection is explicit. Verification and publication below
+        // still use the same login-manager checks as the regular supervisor.
     }
 
     const runtime_env = environ.getPosix("XDG_RUNTIME_DIR");
@@ -94,7 +96,7 @@ fn launch(io: std.Io, arena: std.mem.Allocator, env: *std.process.Environ.Map, l
     try env.put("XDG_SESSION_TYPE", "wayland");
     for ([_][]const u8{ "DISPLAY", "WAYLAND_DISPLAY", "WLR_BACKENDS", "WLR_WL_OUTPUTS", "WLR_HEADLESS_OUTPUTS", "REDIWM_NESTED", "REDIWM_SCALE" }) |key| _ = env.swapRemove(key);
 
-    if (native) try env.put("REDIWM_NESTED", "1");
+    if (native and env.get("REDIWM_NATIVE_PARENT") != null) try env.put("REDIWM_NESTED", "1");
     const state_dir = if (native) "rediwm-native" else "rediwm";
     const state = if (env.get("XDG_STATE_HOME")) |dir|
         try std.fs.path.join(arena, &.{ dir, state_dir })
@@ -190,4 +192,5 @@ test {
     _ = publication;
     _ = supervisor;
     _ = login_bus;
+    _ = native_launch;
 }
