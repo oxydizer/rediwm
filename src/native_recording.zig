@@ -49,6 +49,7 @@ path: ?[]const u8 = null,
 publish_fd: c_int = -1,
 started_ms: i64 = 0,
 elapsed_seconds: u64 = 0,
+receipt_generation: u64 = 0,
 closing: bool = false,
 privacy_retired: bool = false,
 
@@ -238,7 +239,9 @@ fn exited(owner: ?*anyopaque, _: *Child, status_code: ?u32) void {
                 if (self.port) |port| {
                     // Pre-lock recording may finalize on disk, but never
                     // present private path or receipt while locked.
-                    if (!self.privacy_retired and native.desktop_hardware_active(port.server)) _ = port.history.remember(.recordings, actual);
+                    if (!self.privacy_retired and native.desktop_hardware_active(port.server)) {
+                        if (port.history.remember(.recordings, actual)) self.receipt_generation +%= 1;
+                    }
                 }
                 self.report(i18n.tr("Recording saved"), actual);
                 return;

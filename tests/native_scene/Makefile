@@ -299,3 +299,7 @@ native-screenshot-picker: desktop
 .PHONY: native-capture-receipt
 native-capture-receipt: desktop apps-build
 	python3 outer.py $(out) --desktop ../../zig-out/native-suite/bin/rediwm-native-desktop --bundled --native-screenshot-output --native-capture-receipt
+
+.PHONY: native-recording
+native-recording: desktop apps-build
+	python3 outer.py $(out) --desktop ../../zig-out/native-suite/bin/rediwm-native-desktop --bundled --native-recording

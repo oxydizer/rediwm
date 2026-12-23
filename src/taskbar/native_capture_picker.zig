@@ -1,5 +1,5 @@
-//! Modal screenshot picker using the common capture geometry and theme.
-//! Only real screenshot actions are exposed; recording is not wired here.
+//! Modal capture picker using shared geometry and theme; video is exposed
+//! only when the managed native recorder is available.
 const std = @import("std");
 const ui = @import("ui");
 const native = @import("c_native");
@@ -24,6 +24,8 @@ destination_menu: ?Toolbar.DestinationMenu = null,
 destination_press: ?Toolbar.Destination = null,
 toolbar: Toolbar = undefined,
 window_mode: bool = false,
+recording_available: bool = false,
+mode: Toolbar.Mode = .screenshot,
 pointer: ?Point = null,
 anchor: ?Point = null,
 press: ?Toolbar.Control = null,
@@ -32,7 +34,11 @@ window_hover: Hit = .{},
 pending: ?Capture.Target = null,
 
 pub fn show(self: *Picker, output: Capture.Output, save: bool) void {
-    self.* = .{ .open = true, .output = output, .save_to_disk = save };
+    self.showMode(output, save, false, .screenshot);
+}
+
+pub fn showMode(self: *Picker, output: Capture.Output, save: bool, recording_available: bool, mode: Toolbar.Mode) void {
+    self.* = .{ .open = true, .output = output, .save_to_disk = save, .recording_available = recording_available, .mode = if (recording_available) mode else .screenshot };
     self.layout(.{ .width = output.width, .height = output.height });
 }
 
@@ -48,12 +54,12 @@ fn labelRoom(label: []const u8) i32 {
 }
 
 fn hint(self: *const Picker) []const u8 {
-    return if (self.window_mode) i18n.tr("Click a window · Esc to cancel") else if (self.save_to_disk) i18n.tr("Drag to save and copy · Esc to cancel") else i18n.tr("Drag to copy · Esc to cancel");
+    return if (self.window_mode) i18n.tr("Click a window · Esc to cancel") else if (self.mode == .recording) i18n.tr("Drag to record a region · Esc to cancel") else if (self.save_to_disk) i18n.tr("Drag to save and copy · Esc to cancel") else i18n.tr("Drag to copy · Esc to cancel");
 }
 
 fn hintRoom() i32 {
     var width: f32 = 0;
-    for ([_][]const u8{ i18n.tr("Click a window · Esc to cancel"), i18n.tr("Drag to save and copy · Esc to cancel"), i18n.tr("Drag to copy · Esc to cancel") }) |label|
+    for ([_][]const u8{ i18n.tr("Click a window · Esc to cancel"), i18n.tr("Drag to save and copy · Esc to cancel"), i18n.tr("Drag to copy · Esc to cancel"), i18n.tr("Drag to record a region · Esc to cancel") }) |label|
         width = @max(width, ui.measure.textNaturalAtScale(label, .sans, 400, 13, 1).w);
     return @intFromFloat(@ceil(width));
 }
@@ -63,11 +69,12 @@ pub fn layout(self: *Picker, output: Box) void {
     const chosen = self.output orelse return self.dismiss();
     if (chosen.width != output.width or chosen.height != output.height or output.width < 100 or output.height < 110) return self.dismiss();
     self.box = output;
-    self.toolbar = Toolbar.layoutScreenshot(output.width, .{
+    const room: Toolbar.Room = .{
         .window = labelRoom(i18n.tr("Window")),
-        .monitor = labelRoom(i18n.tr("Full Screen")),
+        .monitor = @max(labelRoom(i18n.tr("Full Screen")), labelRoom(i18n.tr("Record Screen"))),
         .hint = hintRoom(),
-    });
+    };
+    self.toolbar = if (self.recording_available) Toolbar.layout(output.width, room) else Toolbar.layoutScreenshot(output.width, room);
 }
 
 fn point(self: *const Picker, x: f64, y: f64) Point {
@@ -193,12 +200,20 @@ pub fn button(self: *Picker, code: u32, down: bool) void {
         self.press = null;
         if (self.control(pos) != pressed) return;
         switch (pressed) {
-            .screenshot => self.window_mode = false,
+            .screenshot => {
+                self.mode = .screenshot;
+                self.window_mode = false;
+            },
+            .video => if (self.recording_available) {
+                self.mode = .recording;
+                self.window_mode = false;
+            },
             .window => self.window_mode = true,
-            .destination => self.destination_menu = Toolbar.DestinationMenu.layout(self.toolbar, self.box.width, self.box.height),
+            .destination => if (self.mode == .screenshot) {
+                self.destination_menu = Toolbar.DestinationMenu.layout(self.toolbar, self.box.width, self.box.height);
+            },
             .monitor => self.complete(.{ .output = self.output.? }),
             .cancel => self.dismiss(),
-            else => {},
         }
         return;
     }
@@ -242,7 +257,7 @@ fn outline(renderer: *ui.paint.Renderer, bounds: Capture.Region, width: i32, hei
 }
 
 fn state(self: *const Picker, item: Toolbar.Control) ui.widgets.button.State {
-    if (self.save_pending and item != .cancel) return .{ .pointer = .disabled };
+    if ((self.save_pending and item != .cancel) or (item == .destination and self.mode == .recording)) return .{ .pointer = .disabled };
     const p = self.pointer orelse return .{};
     if (self.control(p) != item) return .{};
     return .{ .pointer = if (self.press == item) .press else .hover };
@@ -265,12 +280,13 @@ pub fn paint(self: *Picker, ptr: [*c]u32) bool {
     const t = self.toolbar;
     renderer.fillRect(f(t.box.x), f(t.box.y), f(t.box.width), Toolbar.bar_height, .{ .color = palette.window_bg, .radius = 9, .border_width = 1, .border_color = palette.border_hover });
     const buttons = ui.widgets.button;
-    const variant: buttons.Variant = if (self.window_mode) .ghost else .primary;
+    const variant: buttons.Variant = if (self.mode == .screenshot) .primary else .ghost;
     buttons.paintBackground(&renderer, rect(t.screenshotSplit(), t.box), .{ .variant = variant }, self.state(.screenshot));
     buttons.paintContent(&renderer, rect(t.modes[0], t.box), .{ .variant = variant, .icon = .camera, .label = i18n.tr("Screenshot") }, self.state(.screenshot));
     buttons.paintContent(&renderer, rect(t.destination, t.box), .{ .variant = variant, .icon = .chevron_down, .icon_scale = 0.5, .label = i18n.tr("Screenshot destination") }, self.state(.destination));
+    if (self.recording_available) buttons.paint(&renderer, rect(t.modes[1], t.box), .{ .variant = if (self.mode == .recording) .primary else .ghost, .icon = .video_camera, .label = i18n.tr("Video") }, self.state(.video));
     buttons.paint(&renderer, rect(t.window, t.box), .{ .variant = if (self.window_mode) .primary else .secondary, .label = i18n.tr("Window"), .horizontal_padding = 8 }, self.state(.window));
-    buttons.paint(&renderer, rect(t.monitor, t.box), .{ .variant = .secondary, .label = i18n.tr("Full Screen"), .horizontal_padding = 8 }, self.state(.monitor));
+    buttons.paint(&renderer, rect(t.monitor, t.box), .{ .variant = .secondary, .label = if (self.mode == .recording) i18n.tr("Record Screen") else i18n.tr("Full Screen"), .horizontal_padding = 8 }, self.state(.monitor));
     buttons.paint(&renderer, rect(t.cancel, t.box), .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Cancel") }, self.state(.cancel));
     renderer.drawTextCentered(f(t.box.x), f(t.box.y + Toolbar.bar_height + 6), f(t.box.width), 22, .{ .content = self.hint(), .font_size = 13, .color = ui.theme.global.screenshot_fg });
     if (self.destination_menu) |menu| {
@@ -298,7 +314,8 @@ pub fn tooltipTarget(self: *const Picker) ?@import("native_tooltip.zig").Target 
     const item = self.control(pos) orelse return null;
     const label = switch (item) {
         .screenshot => i18n.tr("Screenshot"),
-        .destination => i18n.tr("Screenshot destination"),
+        .destination => if (self.mode == .recording) i18n.tr("Save screenshots to disk (unavailable while recording)") else i18n.tr("Screenshot destination"),
+        .video => i18n.tr("Video"),
         .cancel => i18n.tr("Cancel"),
         else => return null,
     };
@@ -308,11 +325,11 @@ pub fn tooltipTarget(self: *const Picker) ?@import("native_tooltip.zig").Target 
 
 pub fn snapshot(self: *const Picker, a: std.mem.Allocator) ?Inspection.MenuState {
     if (!self.open) return null;
-    const controls = [_]Toolbar.Control{ .screenshot, .destination, .window, .monitor, .cancel };
+    const controls: []const Toolbar.Control = if (self.recording_available) &.{ .screenshot, .destination, .video, .window, .monitor, .cancel } else &.{ .screenshot, .destination, .window, .monitor, .cancel };
     const rows = a.alloc(Inspection.MenuRow, controls.len + @as(usize, if (self.destination_menu != null) 2 else 0)) catch return null;
     for (controls, rows[0..controls.len]) |item, *row| {
         const r = rect(self.toolbar.controlBox(item), self.toolbar.box);
-        row.* = .{ .id = std.fmt.allocPrint(a, "capture/{s}", .{@tagName(item)}) catch return null, .enabled = !self.save_pending or item == .cancel, .rect = .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h } };
+        row.* = .{ .id = std.fmt.allocPrint(a, "capture/{s}", .{@tagName(item)}) catch return null, .enabled = (!self.save_pending or item == .cancel) and !(item == .destination and self.mode == .recording), .rect = .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h } };
     }
     if (self.destination_menu) |menu| {
         for (Toolbar.destinations, rows[controls.len..]) |option, *row| {
@@ -422,4 +439,24 @@ test "native capture tooltip follows picker split segments and never survives re
     try std.testing.expect(picker.tooltipTarget() == null);
     picker.dismiss();
     try std.testing.expect(picker.tooltipTarget() == null);
+}
+
+test "native recording picker uses the shared video mode and disables screenshot destination" {
+    var picker: Picker = .{};
+    picker.showMode(.{ .width = 800, .height = 600 }, true, true, .recording);
+    try std.testing.expectEqual(Toolbar.Mode.recording, picker.mode);
+    const split = picker.toolbar.destination;
+    _ = picker.motion(f(picker.toolbar.box.x + split.x + 2), f(picker.toolbar.box.y + split.y + 2), true, null);
+    picker.button(0x110, true);
+    picker.button(0x110, false);
+    try std.testing.expect(picker.destination_menu == null and picker.takePreference() == null);
+    const monitor = picker.toolbar.monitor;
+    _ = picker.motion(f(picker.toolbar.box.x + monitor.x + 2), f(picker.toolbar.box.y + monitor.y + 2), true, null);
+    picker.button(0x110, true);
+    picker.button(0x110, false);
+    try std.testing.expect(picker.take().? == .output);
+    try std.testing.expectEqual(Toolbar.Mode.recording, picker.mode);
+    picker.showMode(.{ .width = 800, .height = 600 }, true, false, .recording);
+    try std.testing.expectEqual(Toolbar.Mode.screenshot, picker.mode);
+    try std.testing.expectEqual(@as(i32, 0), picker.toolbar.modes[1].width);
 }

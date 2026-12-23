@@ -258,26 +258,31 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, code: u32) bool {
     // Capture shortcuts are shell-owned, but cannot steal an active drag,
     // popup grab or layer's keyboard focus. A full output screenshot may
     // include an already-open ordinary shell menu.
-    if ((shortcut == c.SHORTCUT_SCREENSHOT_OUTPUT or shortcut == c.SHORTCUT_SCREENSHOT_REGION) and seat.buttons == 0 and
-        seat.grab.target == null and seat.transfer == null and c.popup_grab(seat.server) == null and
-        (seat.focus == null or seat.focus.*.root.*.layer == null))
-    {
-        if (host.capture_open) |open| {
-            const server: *Server = seat.server;
-            const x = c.wl_fixed_to_double(seat.x);
-            const y = c.wl_fixed_to_double(seat.y);
-            var head: u32 = 0;
-            for (server.heads[0..server.head_count]) |*output| {
-                if (c.rediwm_snap_contains(output.box, x, y)) {
-                    head = output.index;
-                    break;
-                }
+    if (shortcut == c.SHORTCUT_SCREENSHOT_OUTPUT or shortcut == c.SHORTCUT_SCREENSHOT_REGION or shortcut == c.SHORTCUT_RECORD_SCREEN) {
+        const allow_open = seat.buttons == 0 and seat.grab.target == null and seat.transfer == null and
+            c.popup_grab(seat.server) == null and (seat.focus == null or seat.focus.*.root.*.layer == null);
+        const server: *Server = seat.server;
+        const x = c.wl_fixed_to_double(seat.x);
+        const y = c.wl_fixed_to_double(seat.y);
+        var head: u32 = 0;
+        for (server.heads[0..server.head_count]) |*output| {
+            if (c.rediwm_snap_contains(output.box, x, y)) {
+                head = output.index;
+                break;
             }
-            if (open(host.context, head, shortcut == c.SHORTCUT_SCREENSHOT_REGION)) {
-                focus.sync(seat);
-                c.desktop_changed(server);
-                return true;
-            }
+        }
+        // An already-active recording must be stoppable even while an
+        // unrelated client holds a grab. Opening a picker remains guarded.
+        const handled = if (shortcut == c.SHORTCUT_RECORD_SCREEN)
+            if (host.recording_toggle) |toggle| toggle(host.context, head, allow_open) else false
+        else if (allow_open)
+            if (host.capture_open) |open| open(host.context, head, shortcut == c.SHORTCUT_SCREENSHOT_REGION) else false
+        else
+            false;
+        if (handled) {
+            focus.sync(seat);
+            c.desktop_changed(server);
+            return true;
         }
     }
     // Playback is a fallback, never an override of an existing shell

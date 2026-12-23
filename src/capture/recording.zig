@@ -172,7 +172,7 @@ pub fn saving(self: *const Self) bool {
 }
 
 pub fn label(seconds: u64, storage: []u8) []const u8 {
-    return std.fmt.bufPrint(storage, "{d:0>2}:{d:0>2}", .{ seconds / 60, seconds % 60 }) catch "00:00";
+    return @import("controls_geometry.zig").durationLabel(seconds, storage);
 }
 
 fn tick(self: *Self) c_int {

@@ -65,6 +65,14 @@ capturing: bool = false,
 picker: @import("native_capture_picker.zig") = .{},
 capture_box: Box = .{},
 capture_history: ?*@import("../capture/folder_history.zig").History = null,
+recording: ?*@import("../native_recording.zig") = null,
+recording_status: @import("../native_recording.zig").Status = .idle,
+recording_seconds: u64 = 0,
+recording_receipt_generation: u64 = 0,
+recording_duration_box: Box = .{},
+completion_started: ?i64 = null,
+completion_seconds: u64 = 0,
+completion_progress: f32 = 1,
 capture_completed: bool = false,
 capture_folder_box: Box = .{},
 capture_dismiss_box: Box = .{},
@@ -242,8 +250,11 @@ fn arrange(self: *Bar) void {
     const share = @backingInt(items.Item.capture);
     const label_width = ui.text.measureWidth(Taskbar.capture_label, .manrope, chip_text.capture_text_size, 1) catch 0;
     const capture_width = layout.captureWidthFor(label_width, if (side) box.height else null);
-    const completion_width = @import("../capture/controls_geometry.zig").completionWidth(button_size, button_size, 4, 1);
-    if (self.capturing) widths[share] = @floatFromInt(if (side) band else capture_width) else if (self.capture_completed) widths[share] = @floatFromInt(if (side) 2 * band else completion_width);
+    const duration_width = @max(button_size, (ui.text.measureWidth("999:59", .manrope, 12, 1) catch 48) + 12);
+    const geometry = @import("../capture/controls_geometry.zig");
+    const completion_width = geometry.completionWidth(button_size, duration_width, 4, self.completion_progress);
+    const recording_width = geometry.completionWidth(button_size, duration_width, 4, 0);
+    if (self.recording_status != .idle) widths[share] = @floatFromInt(if (side) 2 * band else recording_width) else if (self.capturing) widths[share] = @floatFromInt(if (side) band else capture_width) else if (self.capture_completed) widths[share] = @floatFromInt(if (side) 2 * band else completion_width);
     widths[cid] = if (side) @floatFromInt(band) else clock_width;
     const nid = @backingInt(items.Item.notifications);
     self.notices.enabled = self.sections.shown(.notifications);
@@ -256,9 +267,18 @@ fn arrange(self: *Bar) void {
     const end: f32 = @floatFromInt(Taskbar.edge_pad);
     const arranged = items.arrange(self.sections, inset, @max(inset, length - end), length / 2, widths, Taskbar.tray_gap, Taskbar.clock_gap);
     self.capture_box = .{};
+    self.recording_duration_box = .{};
     if (self.capturing) if (arranged.x[share]) |offset| {
         const pos: i32 = @intFromFloat(@round(offset));
-        self.capture_box = if (side)
+        if (self.recording_status != .idle) {
+            const center = @divTrunc(box.height - button_size, 2);
+            const vertical_duration = @min(box.height, duration_width);
+            self.recording_duration_box = if (side)
+                .{ .x = @divTrunc(box.height - vertical_duration, 2), .y = pos, .width = vertical_duration, .height = band }
+            else
+                .{ .x = pos, .y = center, .width = duration_width, .height = button_size };
+            self.capture_box = .{ .x = if (side) center else pos + duration_width + 4, .y = if (side) pos + band else center, .width = button_size, .height = button_size };
+        } else self.capture_box = if (side)
             .{ .x = @divTrunc(box.height - capture_width, 2), .y = pos, .width = capture_width, .height = band }
         else
             .{ .x = pos, .width = capture_width, .height = box.height };
@@ -268,8 +288,9 @@ fn arrange(self: *Bar) void {
     if (self.capture_completed and !self.capturing) if (arranged.x[share]) |offset| {
         const pos: i32 = @intFromFloat(@round(offset));
         const center = @divTrunc(box.height - button_size, 2);
-        self.capture_folder_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
-        self.capture_dismiss_box = .{ .x = if (side) center else pos + button_size + 4, .y = if (side) pos + band else center, .width = button_size, .height = button_size };
+        const first = if (side) @min(box.height, completion_width - button_size - 4) else completion_width - button_size - 4;
+        self.capture_folder_box = .{ .x = if (side) @divTrunc(box.height - first, 2) else pos, .y = if (side) pos else center, .width = first, .height = button_size };
+        self.capture_dismiss_box = .{ .x = if (side) center else pos + first + 4, .y = if (side) pos + band else center, .width = button_size, .height = button_size };
     };
     self.start_box = .{};
     if (arranged.x[sid]) |offset| {
@@ -371,7 +392,11 @@ pub fn captureTooltip(self: *const Bar) ?@import("native_tooltip.zig").Target {
         if (!history.present() or self.capturing) return null;
     }
     const info: struct { label: []const u8, bounds: Box } = switch (self.hover) {
-        capture_id => .{ .label = i18n.tr("Stop sharing"), .bounds = self.capture_box },
+        capture_id => .{ .label = switch (self.recording_status) {
+            .idle => i18n.tr("Stop sharing"),
+            .starting, .recording => i18n.tr("Stop recording"),
+            .saving => i18n.tr("Saving recording"),
+        }, .bounds = self.capture_box },
         capture_folder_id => .{ .label = if (self.capture_history) |history| if (history.kind == .recordings) i18n.tr("Open recordings folder") else i18n.tr("Open screenshots folder") else return null, .bounds = self.capture_folder_box },
         capture_dismiss_id => .{ .label = i18n.tr("Close"), .bounds = self.capture_dismiss_box },
         else => return null,
@@ -406,8 +431,40 @@ pub fn menuPaint(self: *Bar, pixels: [*c]u32) bool {
     return if (self.picker.open) self.picker.paint(pixels) else if (self.settings.open) self.settings.paint(pixels) else if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.volume.open) self.volume.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
 }
 
+fn syncRecording(self: *Bar, now: i64, delay: *c_int) void {
+    const rec = self.recording orelse return;
+    const current = rec.status();
+    if (self.recording_status != current or self.recording_seconds != rec.elapsed_seconds) {
+        self.recording_status = current;
+        self.recording_seconds = rec.elapsed_seconds;
+        self.dirty = true;
+    }
+    if (self.recording_receipt_generation != rec.receipt_generation) {
+        self.recording_receipt_generation = rec.receipt_generation;
+        self.completion_started = now;
+        self.completion_seconds = rec.elapsed_seconds;
+        self.completion_progress = 0;
+        self.dirty = true;
+    }
+    const recording_receipt = if (self.capture_history) |history| history.present() and history.kind == .recordings else false;
+    if (current != .idle or !recording_receipt) {
+        if (self.completion_started != null) self.dirty = true;
+        self.completion_started = null;
+        self.completion_progress = 1;
+    }
+    if (self.completion_started) |start| {
+        const fraction: f32 = @min(1, @as(f32, @floatFromInt(@max(0, now - start))) / 220);
+        const progress = 1 - (1 - fraction) * (1 - fraction);
+        if (progress != self.completion_progress) self.dirty = true;
+        self.completion_progress = progress;
+        if (fraction >= 1) self.completion_started = null else delay.* = if (delay.* <= 0) 16 else @min(delay.*, 16);
+    }
+}
+
 pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u64, result: *native.struct_panel_box, delay: *c_int) bool {
-    const capturing = native.desktop_capturing(server);
+    self.tick(delay);
+    self.syncRecording(ui.anim.nowMs(), delay);
+    const capturing = self.recording_status != .idle or native.desktop_capturing(server);
     if (self.capturing != capturing) {
         self.capturing = capturing;
         self.dirty = true;
@@ -422,7 +479,6 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         self.revision = revision;
         self.dirty = true;
     }
-    self.tick(delay);
     if (self.start.tick(delay)) self.dirty = true;
     if (self.notices.tick(delay)) self.dirty = true;
     if (self.power_menu.tick(delay)) self.dirty = true;
@@ -502,7 +558,7 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
             const py = y + 0.5 - @as(f32, @floatFromInt(start.y));
             color = raster.paintStartPixel(start.x, logo, sample, start.height, x + 0.5, py, 1, .all).over(color);
         }
-        if (capture.width > 0) {
+        if (capture.width > 0 and self.recording_status == .idle) {
             const py = y + 0.5 - @as(f32, @floatFromInt(capture.y));
             const press = if (self.pressed == capture_id) Taskbar.press_scale else 1;
             color = Taskbar.paintCapturePixel(capture.height, if (self.hover == capture_id) 1 else 0, press, @floatFromInt(capture.x), @floatFromInt(capture.width), x + 0.5, py, 1).over(color);
@@ -510,13 +566,32 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
         pixel.* = color.argb();
     }
     for (self.chips.items) |chip| try self.drawChip(chip, pixels);
-    if (capture.width > 0) chip_text.drawCaptureLabel(pixels, width, height, Taskbar.capture_label, capture.x, capture.width, capture.height, 0, -capture.y, 1);
+    if (capture.width > 0 and self.recording_status == .idle) chip_text.drawCaptureLabel(pixels, width, height, Taskbar.capture_label, capture.x, capture.width, capture.height, 0, -capture.y, 1);
+    if (capture.width > 0 and self.recording_status != .idle) {
+        var renderer = ui.paint.Renderer.init(pixels, width, height, 1);
+        const palette = ui.theme.shellPalette();
+        renderer.palette = palette;
+        const duration = self.recording_duration_box;
+        var storage: [32]u8 = undefined;
+        const label = if (self.recording_status == .starting) "…" else @import("../capture/controls_geometry.zig").durationLabel(self.recording_seconds, &storage);
+        renderer.drawTextCentered(@floatFromInt(duration.x), @floatFromInt(duration.y), @floatFromInt(duration.width), @floatFromInt(duration.height), .{ .content = label, .font_size = 12, .color = palette.window_fg });
+        ui.widgets.button.paint(&renderer, .{ .x = @floatFromInt(capture.x), .y = @floatFromInt(capture.y), .w = @floatFromInt(capture.width), .h = @floatFromInt(capture.height) }, .{ .variant = .secondary, .size = .sm, .icon = .stop, .destructive = true }, .{ .pointer = if (self.recording_status == .saving) .disabled else if (self.pressed == capture_id and self.hover == capture_id) .press else if (self.hover == capture_id) .hover else .idle });
+    }
     if (self.capture_folder_box.width > 0) {
         var renderer = ui.paint.Renderer.init(pixels, width, height, 1);
         renderer.palette = ui.theme.shellPalette();
         const buttons = ui.widgets.button;
         for ([_]Box{ self.capture_folder_box, self.capture_dismiss_box }, [_]u64{ capture_folder_id, capture_dismiss_id }, [_]@FieldType(ui.widgets.button.Options, "icon"){ .folder, .close }) |bounds, id, icon| {
-            buttons.paint(&renderer, .{ .x = @floatFromInt(bounds.x), .y = @floatFromInt(bounds.y), .w = @floatFromInt(bounds.width), .h = @floatFromInt(bounds.height) }, .{ .variant = .secondary, .size = .sm, .icon = icon, .icon_scale = 0.5 }, .{ .pointer = if (self.pressed == id and self.hover == id) .press else if (self.hover == id) .hover else .idle });
+            const progress = self.completion_progress;
+            const folder = id == capture_folder_id;
+            buttons.paint(&renderer, .{ .x = @floatFromInt(bounds.x), .y = @floatFromInt(bounds.y), .w = @floatFromInt(bounds.width), .h = @floatFromInt(bounds.height) }, .{ .variant = if (folder) .secondary else .chrome, .size = .sm, .icon = if (folder and progress <= 0.4) null else icon, .icon_scale = if (folder) @max(0.01, @min(0.5, (progress - 0.4) / 1.2)) else 1 }, .{ .pointer = if (self.pressed == id and self.hover == id) .press else if (self.hover == id) .hover else .idle });
+            if (folder and progress < 0.5) {
+                var label_storage: [32]u8 = undefined;
+                const label = @import("../capture/controls_geometry.zig").durationLabel(self.completion_seconds, &label_storage);
+                var ink = ui.theme.shellPalette().window_fg;
+                ink[3] *= 1 - progress * 2;
+                renderer.drawTextCentered(@floatFromInt(bounds.x), @floatFromInt(bounds.y), @floatFromInt(bounds.width), @floatFromInt(bounds.height), .{ .content = label, .font_size = 12, .color = ink });
+            }
         }
     }
     const area = self.clock_box;
@@ -699,7 +774,9 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         return 0;
     }
     if (last == capture_id) {
-        native.desktop_stop_capture(server);
+        if (self.recording_status != .idle) {
+            if (self.recording) |rec| rec.stop();
+        } else native.desktop_stop_capture(server);
         return 0;
     }
     if (last == volume_id) {
@@ -769,7 +846,13 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         var capture = self.capture_box;
         capture.x += self.box.x;
         capture.y += self.box.y;
-        controls.append(mem, .{ .id = "taskbar/capture", .rect = capture.rect() }) catch return;
+        controls.append(mem, .{ .id = if (self.recording_status == .idle) "taskbar/capture" else "taskbar/recording_stop", .rect = capture.rect(), .enabled = self.recording_status != .saving }) catch return;
+    }
+    if (self.visible and self.recording_duration_box.width > 0) {
+        var duration = self.recording_duration_box;
+        duration.x += self.box.x;
+        duration.y += self.box.y;
+        controls.append(mem, .{ .id = "taskbar/recording_duration", .rect = duration.rect() }) catch return;
     }
     if (self.visible and self.capture_folder_box.width > 0) {
         var folder = self.capture_folder_box;
@@ -927,4 +1010,26 @@ test "native capture multihead picker stays sized to the selected secondary outp
     try std.testing.expectEqual(@as(i32, -800), request.output.x);
     try std.testing.expectEqual(@as(i32, 700), request.box.width);
     try std.testing.expectEqual(@as(i32, 700), request.box.height);
+}
+
+test "native recording controls keep duration and stop separate, then collapse receipt" {
+    var bar: Bar = .{ .output = .{ .width = 1000, .height = 800 }, .capturing = true, .recording_status = .recording };
+    defer bar.deinit();
+    for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.position = position;
+        bar.arrange();
+        try std.testing.expect(bar.recording_duration_box.width > 0 and bar.capture_box.width > 0);
+        if (position.vertical()) try std.testing.expect(bar.recording_duration_box.y + bar.recording_duration_box.height <= bar.capture_box.y) else try std.testing.expect(bar.recording_duration_box.x + bar.recording_duration_box.width <= bar.capture_box.x);
+    }
+    bar.position = .bottom;
+    bar.capturing = false;
+    bar.recording_status = .idle;
+    bar.capture_completed = true;
+    bar.completion_progress = 0;
+    bar.arrange();
+    const large = bar.capture_folder_box.width;
+    bar.completion_progress = 1;
+    bar.arrange();
+    try std.testing.expect(bar.capture_folder_box.width < large);
+    try std.testing.expect(bar.capture_folder_box.x + bar.capture_folder_box.width <= bar.capture_dismiss_box.x);
 }

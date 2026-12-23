@@ -35,6 +35,7 @@ const Shell = struct {
     prompt_dirty: bool = false,
     foreign_revision: u64 = 0,
     panel_visible: bool = false,
+    menu_retired: bool = false,
     wake: ?*c.struct_wl_event_source = null,
     timer: ?*c.struct_wl_event_source = null,
     idle: ?*c.struct_wl_event_source = null,
@@ -132,6 +133,7 @@ const Shell = struct {
         if (bar_dirty) {
             try paintView(&self.panel, bar, host.panel_paint.?, host.context);
             try paintView(&self.menu, menu, host.menu_paint.?, host.context);
+            self.menu_retired = false;
             self.panel_visible = panel.width > 0 and panel.height > 0;
         } else {
             c.rediwm_node_set_position(nodeOf(&self.panel), bar.x, bar.y);
@@ -228,7 +230,7 @@ const Shell = struct {
         show(nodeOf(&self.panel), visible);
         self.orderScrim(visible);
         const menu_visible = if (self.host.menu_visible) |present| present(self.host.context) else self.host.menu_open.?(self.host.context);
-        show(nodeOf(&self.menu), self.server.locker == null and (visible or self.capturePickerOpen()) and menu_visible);
+        show(nodeOf(&self.menu), !self.menu_retired and self.server.locker == null and (visible or self.capturePickerOpen()) and menu_visible);
         if (self.server.locker != null) self.osd_visible = false;
         if (self.osd.buffer != null) show(nodeOf(&self.osd), self.osd_visible and self.server.locker == null);
         if (self.tooltip.buffer != null) show(nodeOf(&self.tooltip), self.tooltip_visible and self.server.locker == null and self.host.tooltip_visible.?(self.host.context));
@@ -398,4 +400,15 @@ export fn desktop_capture_window_at(server: *Server, head: u32, revision: u64, x
         return true;
     }
     return false;
+}
+
+// The selector is a trusted shell overlay, not capture content. Keep its
+// previously painted buffer hidden until the next menu paint, even if an
+// unrelated notification becomes visible before a recorder's first frame.
+export fn desktop_capture_picker_retire(server: *Server) void {
+    const shell = of(server) orelse return;
+    shell.menu_retired = true;
+    if (shell.menu.buffer != null) show(nodeOf(&shell.menu), false);
+    if (shell.tooltip.buffer != null) show(nodeOf(&shell.tooltip), false);
+    c.repaint(server);
 }

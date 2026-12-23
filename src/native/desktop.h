@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION };
+enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION, SHORTCUT_RECORD_SCREEN };
 
 struct emoji_target { uint64_t map_id, generation; bool terminal, desktop; };
 
@@ -114,6 +114,7 @@ struct desktop_host {
   bool (*media_key)(void *context, uint32_t key);
   bool (*emoji_open)(void *context, const struct emoji_target *target);
   bool (*capture_open)(void *context, uint32_t head, bool picker);
+  bool (*recording_toggle)(void *context, uint32_t head, bool allow_open);
   void (*key)(void *context, uint32_t key, bool pressed);
   void (*blur)(void *context);
   bool (*panel_step)(void *context, int width, int height, uint64_t revision,
@@ -198,6 +199,7 @@ size_t desktop_capture_outputs(void *server, struct desktop_capture_output *out,
 bool desktop_capture_request(void *server, const struct desktop_capture_request *request,
                              void *context, desktop_capture_complete_fn complete);
 void desktop_capture_cancel(void *server, uint64_t id);
+void desktop_capture_picker_retire(void *server);
 /* A validated managed recorder source. Region coordinates are physical
  * pixels in the upright output stream; zero dimensions select all pixels. */
 struct desktop_recording_source {

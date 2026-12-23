@@ -443,6 +443,15 @@ test "capture picker scene and pointer use the chosen output origin independentl
     try expect(c.desktop_panel_motion(&server, -40, -13, true));
     try expect(Helper.inside and Helper.x == 10 and Helper.y == 7);
     Helper.active = false;
+    // A new notification could make menu_visible true before its pixels
+    // replace the old capture selector. Retirement must hide the old node.
+    menu_open = true;
+    c.desktop_capture_picker_retire(&server);
+    c.desktop_order(&server);
+    try expect(!menu_node.enabled);
+    try expect(c.desktop_configure(&server, &host));
+    c.desktop_order(&server);
+    try expect(menu_node.enabled);
     menu_open = false;
     c.desktop_order(&server);
     try expect(!menu_node.enabled);

@@ -393,6 +393,7 @@ int main(int argc, char **argv) {
   assert(argc == 2 && getenv("WAYLAND_DISPLAY") && !getenv("WAYLAND_SOCKET"));
   bool overlay = !strcmp(argv[1], "overlay");
   bool interactive = !strcmp(argv[1], "interactive");
+  bool capture_window = interactive && getenv("REDIWM_TEST_CAPTURE_WINDOW") != NULL;
   bool scaled = !strcmp(argv[1], "scaled");
   bool inset = scaled || interactive || !strcmp(argv[1], "inset");
   bool hole = !strcmp(argv[1], "hole");
@@ -437,7 +438,7 @@ int main(int argc, char **argv) {
     client.window.surface = surface;
     client.window.top = top;
     client.window.viewport = wp_viewporter_get_viewport(client.viewporter, surface);
-    xdg_toplevel_set_max_size(top, 18, 14);
+    xdg_toplevel_set_max_size(top, capture_window ? 320 : 18, capture_window ? 240 : 14);
   }
   struct wl_region *region = wl_compositor_create_region(client.compositor);
   wl_region_add(region, 0, 0, 4, 3);
@@ -469,7 +470,7 @@ int main(int argc, char **argv) {
                                                            WL_SHM_FORMAT_XRGB8888);
     wl_buffer_add_listener(unused, &release, &client);
     wl_surface_attach(surface, unused, 0, 0);
-    int offset = (inset || hole) ? 40 : overlay ? 1 : -1;
+    int offset = capture_window ? 0 : (inset || hole) ? 40 : overlay ? 1 : -1;
     if (client.geometry) {
       offset = 0;
       wl_surface_set_buffer_scale(surface, 2);
@@ -488,7 +489,12 @@ int main(int argc, char **argv) {
       }
     } else wl_surface_attach(surface, buffer, offset, offset);
     wl_buffer_destroy(unused);
-    wl_surface_damage(surface, 0, 0, 4, 3);
+    if (capture_window) {
+      wp_viewport_set_destination(client.window.viewport, 320, 240);
+      xdg_surface_set_window_geometry(role, 0, 0, 320, 240);
+      wl_surface_set_opaque_region(surface, NULL);
+      wl_surface_damage(surface, 0, 0, 320, 240);
+    } else wl_surface_damage(surface, 0, 0, 4, 3);
     wl_callback_add_listener(wl_surface_frame(surface), &frame, &client);
     wl_callback_add_listener(wl_surface_frame(surface), &frame, &client);
     wl_surface_commit(surface);

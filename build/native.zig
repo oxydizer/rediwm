@@ -201,6 +201,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const recording_manager_tests = b.addTest(.{ .root_module = module, .filters = &.{"native recording manager"} });
     const run_recording_manager_tests = b.addRunArtifact(recording_manager_tests);
     b.step("test-native-recording-manager", "Exercise private recording connection, child receipt and stale preparation").dependOn(&run_recording_manager_tests.step);
+    const recording_control_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native recording controls", "native recording picker" } });
+    const run_recording_control_tests = b.addRunArtifact(recording_control_tests);
+    b.step("test-native-recording-controls", "Exercise recording picker and taskbar controls").dependOn(&run_recording_control_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

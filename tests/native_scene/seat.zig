@@ -633,3 +633,42 @@ test "capture shortcut selects the physical output containing the pointer" {
     try expect(Helper.head == 0 and !Helper.picker and seat.keys.size == 0);
     events.key.?(seat, null, 4, 8, 99, c.WL_KEYBOARD_KEY_STATE_RELEASED);
 }
+
+test "recording toggle can stop during an unrelated pointer grab without opening a picker" {
+    const Helper = struct {
+        var allow: ?bool = null;
+        var head: ?u32 = null;
+        fn toggle(_: ?*anyopaque, selected: u32, allow_open: bool) callconv(.c) bool {
+            allow = allow_open;
+            head = selected;
+            return true;
+        }
+    };
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    var host = Host.table;
+    host.recording_toggle = Helper.toggle;
+    seat.server.*.desktop_input = &host;
+    seat.server.*.head_count = 1;
+    seat.server.*.heads[0].index = 0;
+    seat.server.*.heads[0].box = .{ .width = 100, .height = 100 };
+    seat.active = true;
+    seat.desktop_focus = false;
+    locks_key = false;
+    seat.server.*.locker = null;
+    popup = null;
+    menu = false;
+    seat.buttons = 1;
+    shortcut = c.SHORTCUT_RECORD_SCREEN;
+    const events = &c.seat_keyboard_events;
+    events.key.?(seat, null, 1, 5, 19, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(Helper.head == 0 and Helper.allow == false and seat.keys.size == 0);
+    events.key.?(seat, null, 2, 6, 19, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    seat.buttons = 0;
+    seat.grab.target = null;
+    seat.transfer = null;
+    seat.focus = null;
+    events.key.?(seat, null, 3, 7, 19, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(Helper.allow == true and seat.keys.size == 0);
+    events.key.?(seat, null, 4, 8, 19, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+}

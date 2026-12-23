@@ -110,14 +110,15 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         with rules.open("a") as settings:
             settings.write(f'[taskbar_theme]\ndanger = "#{palette[0]}"\nwindow_close_fg = "#{palette[1]}"\n')
         env["REDIWM_CONFIG"] = str(rules)
+    recording = "--native-recording" in sys.argv
     picker = "--native-screenshot-picker" in sys.argv
     screenshot = picker or "--native-screenshot-output" in sys.argv or "--native-screenshot-clipboard-only" in sys.argv
     disk = "--native-screenshot-output" in sys.argv
-    if screenshot:
+    if screenshot or recording:
         assert desktop_binary
         native_config = root / "native.toml"
         native_config.write_text(f"[compositor]\nscreenshot_save_to_disk = {str(disk).lower()}\n"
-                                 '[keybinds]\n"Print" = "screenshot_output"\n"Ctrl+Shift+s" = "screenshot_region"\n')
+                                 '[keybinds]\n"Print" = "screenshot_output"\n"Ctrl+Shift+s" = "screenshot_region"\n"Ctrl+Shift+r" = "record_screen"\n')
         env["REDIWM_CONFIG"] = str(native_config)
     command = [desktop_binary or out / app, parent, child]
     if "--supervised" in sys.argv and "--owned-xwayland" not in sys.argv:
@@ -174,6 +175,90 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     ipc.wait_for("window_mapped", app_id=app)
     window, = [item for item in ipc.get_windows() if item["app_id"] == app]
     identity = window["id"]
+
+    if recording:
+        import desktop
+        import json
+        import time
+        from PIL import Image
+        from ui_driver import UIDriver
+        ui = UIDriver(ipc)
+        ipc.maximize(identity)
+        wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320,
+                 "recording test needs a larger viewport")
+        box = ipc.get_window_debug(identity)["client_box"]
+        clipboard = root / "recording-reference.png"
+        peer = launch([out / "client", "interactive"], WAYLAND_DISPLAY=child,
+                      REDIWM_TEST_CAPTURE_WINDOW="1", REDIWM_TEST_CLIPBOARD_PNG=str(clipboard))
+        wait_for(lambda: len(desktop.window_ids(ui, identity)) == 1, "green test window did not map")
+        ipc.key_down_up(99)
+        wait_for(clipboard.exists, "reference screenshot missing")
+        with Image.open(clipboard) as image:
+            rgb = image.convert("RGB")
+            green_points = [(x, y) for y in range(110, rgb.height, 5) for x in range(0, rgb.width, 5)
+                            if rgb.getpixel((x, y)) == (0, 255, 0)]
+        assert green_points, "green window was not painted"
+        gx, gy = green_points[len(green_points) // 2]
+        folder = root / "Videos/Recordings"
+
+        def toolbar_control(name):
+            return next((item for item in ui.client_snapshot(identity)["toolbar"] if item["id"] == name), None)
+
+        def begin_recording():
+            ipc.key(29, True)
+            ipc.key(42, True)
+            ipc.key_down_up(19)  # Ctrl+Shift+R
+            ipc.key(42, False)
+            ipc.key(29, False)
+            wait_for(lambda: (ui.client_snapshot(identity).get("menu") or {}).get("kind") == "capture",
+                     "recording picker did not open")
+            assert any(row["id"] == "capture/video" for row in ui.client_snapshot(identity)["menu"]["rows"])
+
+        def finish_recording(before, size_check, *, green=False):
+            wait_for(lambda: toolbar_control("taskbar/recording_stop"), "managed stop control missing")
+            wait_for(lambda: any(folder.glob("*.part-*")), "real encoder did not create staging video", timeout=20)
+            time.sleep(1.0)
+            ui.client_click(identity, "taskbar/recording_stop")
+            wait_for(lambda: len(set(folder.glob("*.mp4")) - before) == 1,
+                     "managed recorder did not publish final MP4", timeout=20)
+            saved, = set(folder.glob("*.mp4")) - before
+            info = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_streams",
+                                                       "-of", "json", str(saved)], text=True))
+            video, = [stream for stream in info["streams"] if stream["codec_type"] == "video"]
+            assert size_check(video["width"], video["height"]), video
+            if green:
+                frame = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(saved),
+                                                 "-vf", "scale=1:1", "-frames:v", "1",
+                                                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+                assert len(frame) == 3 and frame[1] > 180 and frame[0] < 80 and frame[2] < 80, frame
+            wait_for(lambda: toolbar_control("taskbar/capture_folder"), "published video receipt missing")
+            wait_for(lambda: not list(folder.glob("*.part-*")), "staging video was left behind")
+            time.sleep(.3)  # completed duration slot settles into the folder icon
+            ui.client_click(identity, "taskbar/capture_dismiss")
+            assert saved.exists()
+
+        begin_recording()
+        ui.client_click(identity, {"menu": "capture/monitor"})
+        finish_recording(set(), lambda w, h: w > 320 and h > 100)
+        before = set(folder.glob("*.mp4"))
+        begin_recording()
+        x, y = box["x"] + 40, box["y"] + 140
+        ipc.move_cursor(x, y)
+        ipc.pointer_button(0x110, True)
+        ipc.move_cursor(x + 160, y + 120)
+        ipc.pointer_button(0x110, False)
+        finish_recording(before, lambda w, h: (w, h) == (160, 120))
+        before = set(folder.glob("*.mp4"))
+        begin_recording()
+        ui.client_click(identity, {"menu": "capture/window"})
+        ipc.click_at(box["x"] + gx, box["y"] + gy)
+        finish_recording(before, lambda w, h: (w, h) == (320, 240), green=True)
+        peer.terminate()
+        peer.wait(timeout=5)
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        print("PASS: real native recorder fullscreen, region and isolated window MP4, stop and dismissal")
+        sys.exit(0)
 
     if screenshot:
         import desktop

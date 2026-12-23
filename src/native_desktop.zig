@@ -669,6 +669,7 @@ const Host = struct {
         errdefer if (auth_enabled) self.guard.?.destroy();
         self.bar.init(self.io, self.env, if (self.preferences) |*prefs| prefs else null);
         self.bar.capture_history = &self.screenshot.history;
+        self.bar.recording = &self.recording;
         self.bar.power_menu.allow_lock = auth_enabled;
         errdefer self.bar.deinit();
         self.startIcons() catch |err| std.log.warn("native icon service unavailable: {t}", .{err});
@@ -1034,13 +1035,32 @@ const Host = struct {
             }
             self.text_paste.cancel();
             self.bar.dismiss();
-            self.bar.picker.show(output, save);
+            self.bar.picker.showMode(output, save, @import("native_options").recorder and self.recording.status() == .idle, .screenshot);
             self.bar.dirty = true;
             self.keys.reset();
             return true;
         }
         self.screenshot.request(.{ .output = output }, save) catch |err|
             captureReport(self, @import("i18n").tr("Screenshot failed"), @errorName(err));
+        return true;
+    }
+
+    fn recordingToggle(context: ?*anyopaque, head: u32, allow_open: bool) callconv(.c) bool {
+        const self = from(context);
+        if (!@import("native_options").recorder) return false;
+        if (self.recording.status() != .idle) {
+            self.recording.stop();
+            return true;
+        }
+        if (!allow_open or !self.screenshot.active()) return false;
+        if (self.capture_save_pending) return true;
+        const output = self.screenshot.currentOutput(head) orelse return false;
+        if (output.width < 100 or output.height < 110) return false;
+        self.text_paste.cancel();
+        self.bar.dismiss();
+        self.bar.picker.showMode(output, self.captureSaveValue(), true, .recording);
+        self.bar.dirty = true;
+        self.keys.reset();
         return true;
     }
 
@@ -1054,12 +1074,14 @@ const Host = struct {
             if (prefs.lookupKeybind(mods, @fromBackingInt(sym))) |action| {
                 if (auth_enabled and action == .lock_screen) return native.SHORTCUT_LOCK;
                 if (action == .toggle_emoji) return native.SHORTCUT_EMOJI;
+                if (@import("native_options").recorder and action == .record_screen) return native.SHORTCUT_RECORD_SCREEN;
                 if (action == .screenshot_region) return native.SHORTCUT_SCREENSHOT_REGION;
                 if (action == .screenshot_output) return native.SHORTCUT_SCREENSHOT_OUTPUT;
             }
         } else {
             if (auth_enabled and logo and !mods.ctrl and !mods.alt and !mods.shift and sym == c.XKB_KEY_l) return native.SHORTCUT_LOCK;
             if (mods.ctrl and !logo and !mods.alt and !mods.shift and sym == c.XKB_KEY_period) return native.SHORTCUT_EMOJI;
+            if (@import("native_options").recorder and mods.ctrl and mods.shift and !mods.alt and !logo and (sym == c.XKB_KEY_r or sym == c.XKB_KEY_R)) return native.SHORTCUT_RECORD_SCREEN;
             if (mods.ctrl and mods.shift and !mods.alt and !logo and (sym == c.XKB_KEY_s or sym == c.XKB_KEY_S)) return native.SHORTCUT_SCREENSHOT_REGION;
             if (!mods.ctrl and !mods.alt and !mods.shift and (sym == c.XKB_KEY_Print or sym == c.XKB_KEY_Sys_Req)) return native.SHORTCUT_SCREENSHOT_OUTPUT;
         }
@@ -1224,7 +1246,12 @@ const Host = struct {
         if (self.bar.picker.take()) |target| {
             // Keep the retired picker invisible during capture submission.
             // repaint() reorders the scene before the capture ticket stages.
-            self.screenshot.request(target, self.bar.picker.save_to_disk) catch |err|
+            const mode = self.bar.picker.mode;
+            const save = self.bar.picker.save_to_disk;
+            native.desktop_capture_picker_retire(self.server);
+            if (mode == .recording) {
+                self.queueRecording(target) catch |err| recordingReport(self, @import("i18n").tr("Recording failed"), @errorName(err));
+            } else self.screenshot.request(target, save) catch |err|
                 captureReport(self, @import("i18n").tr("Screenshot failed"), @errorName(err));
             self.bar.picker.dismiss();
             self.bar.dirty = true;
@@ -1482,6 +1509,7 @@ pub fn main(init: std.process.Init) u8 {
         .media_key = Host.mediaKey,
         .emoji_open = Host.emojiOpen,
         .capture_open = Host.captureOpen,
+        .recording_toggle = Host.recordingToggle,
         .key = Host.key,
         .blur = Host.blur,
         .panel_step = Host.panelStep,
