@@ -1057,4 +1057,5 @@ test {
     _ = @import("taskbar/native_notifications.zig");
     _ = @import("session/native_power_actions.zig");
     _ = @import("taskbar/native_power_menu.zig");
+    _ = @import("taskbar/native_emoji.zig");
 }

@@ -145,6 +145,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const power_menu_tests = b.addTest(.{ .root_module = module, .filters = &.{"native power menu"} });
     const run_power_menu_tests = b.addRunArtifact(power_menu_tests);
     b.step("test-native-power-menu", "Paint and exercise the shared power card menu").dependOn(&run_power_menu_tests.step);
+    const emoji_tests = b.addTest(.{ .root_module = module, .filters = &.{"native emoji view"} });
+    const run_emoji_tests = b.addRunArtifact(emoji_tests);
+    b.step("test-native-emoji", "Paint and operate the shared native emoji view").dependOn(&run_emoji_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

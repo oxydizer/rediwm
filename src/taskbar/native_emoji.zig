@@ -1,0 +1,357 @@
+//! Native host of the production Unicode emoji view. Selection yields an
+//! explicit intent so the seat, not the widget tree, may authorize paste.
+const std = @import("std");
+const ui = @import("ui");
+const c = @import("c_gfx");
+const model = @import("../emoji/model.zig");
+const view = @import("../start_menu/emoji_view.zig");
+const Box = @import("native.zig").Box;
+const Widget = ui.layout.Widget;
+const Scroll = ui.widgets.scroll_container;
+const Inspection = ui.client_inspection;
+const a = std.heap.c_allocator;
+const Menu = @This();
+pub const Choice = struct { id: usize, insert: bool };
+const Action = union(enum) { close, category: usize, tones, next: bool, favorite: usize, choose: Choice };
+
+open: bool = false,
+box: Box = .{},
+factor: f32 = 1,
+emoji_picker: model.Picker(void) = .{},
+history: model.History = .{},
+query_cursor: usize = 0,
+query_anchor: ?usize = null,
+root: ?Widget = null,
+arena: std.heap.ArenaAllocator = .init(a),
+dispatch: ui.input.Dispatcher = .{},
+pointer: ?[2]f32 = null,
+pending: ?Action = null,
+choice: ?Choice = null,
+rebuild: bool = true,
+reset_scroll: bool = true,
+reveal: bool = false,
+
+pub fn show(self: *Menu) void {
+    self.open = true;
+    self.emoji_picker = .{};
+    if (self.history.recent[0] != 0) self.emoji_picker.category = .recent;
+    self.query_cursor = 0;
+    self.query_anchor = null;
+    self.pending = null;
+    self.choice = null;
+    self.pointer = null;
+    self.reset_scroll = true;
+    self.reveal = false;
+    self.rebuild = true;
+    self.dispatch.reset();
+    self.dispatch.caret.noteJump(ui.anim.nowMs());
+}
+
+pub fn dismiss(self: *Menu) void {
+    self.open = false;
+    self.box = .{};
+    self.pending = null;
+    self.choice = null;
+    self.dispatch.reset();
+    self.pointer = null;
+}
+
+pub fn deinit(self: *Menu) void {
+    self.dispatch.reset();
+    self.arena.deinit();
+}
+
+pub fn layoutWidth(_: *const Menu) f32 {
+    return 520;
+}
+
+pub fn layout(self: *Menu, output: Box) void {
+    if (!self.open or output.width <= 0 or output.height <= 0) {
+        self.box = .{};
+        return;
+    }
+    self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, output.width - 16))) / 520, @as(f32, @floatFromInt(@max(1, output.height - 16))) / 550));
+    const width: i32 = @max(1, @as(i32, @intFromFloat(@round(520 * self.factor))));
+    const height: i32 = @max(1, @as(i32, @intFromFloat(@round(550 * self.factor))));
+    self.box = .{ .x = output.x + @divTrunc(output.width - width, 2), .y = output.y + @divTrunc(output.height - height, 2), .width = width, .height = height };
+    if (self.rebuild or self.root == null) self.build() catch self.dismiss();
+}
+
+fn owner(ctx: ?*anyopaque) *Menu {
+    return @ptrCast(@alignCast(ctx.?));
+}
+fn close(ctx: ?*anyopaque, _: usize) void {
+    owner(ctx).pending = .close;
+}
+fn category(ctx: ?*anyopaque, id: usize) void {
+    owner(ctx).pending = .{ .category = id };
+}
+fn tones(ctx: ?*anyopaque, _: usize) void {
+    owner(ctx).pending = .tones;
+}
+fn page(ctx: ?*anyopaque, id: usize) void {
+    owner(ctx).pending = .{ .next = id != 0 };
+}
+fn favorite(ctx: ?*anyopaque, id: usize) void {
+    owner(ctx).pending = .{ .favorite = id };
+}
+fn copy(ctx: ?*anyopaque, id: usize) void {
+    owner(ctx).pending = .{ .choose = .{ .id = id, .insert = false } };
+}
+fn insert(ctx: ?*anyopaque, id: usize) void {
+    owner(ctx).pending = .{ .choose = .{ .id = id, .insert = true } };
+}
+fn queryChanged(_: ?*anyopaque, _: usize, _: []const u8) void {}
+
+fn find(root: *Widget, name: []const u8, id: ?usize) ?*Widget {
+    if (std.mem.eql(u8, root.name orelse "", name)) {
+        if (id == null or (root.kind == .row and root.kind.row.id == id.?)) return root;
+    }
+    for (root.children) |*child| if (find(child, name, id)) |found| return found;
+    return null;
+}
+
+fn build(self: *Menu) !void {
+    const offset = if (!self.reset_scroll) if (self.root) |*r| if (find(r, "emoji_grid", null)) |grid| Scroll.restingOffset(grid) else 0 else 0 else 0;
+    self.dispatch.reset();
+    self.root = null;
+    _ = self.arena.reset(.retain_capacity);
+    self.emoji_picker.update(&self.history);
+    self.root = try view.buildFor(self, self.arena.allocator(), @import("../start_menu/panel.zig").menuPalette(), &self.history, .{
+        .close = close,
+        .category = category,
+        .toggleTones = tones,
+        .page = page,
+        .favorite = favorite,
+        .copy = copy,
+        .insert = insert,
+        .query = queryChanged,
+    });
+    const root = &self.root.?;
+    root.height = .{ .fixed = 550 };
+    root.linkParents();
+    ui.measure.measureAtScale(root, 520, 550, 1);
+    ui.arrange.arrange(root, 0, 0, 520, 550);
+    self.dispatch.tree = root;
+    self.dispatch.focused = find(root, "search_input", null);
+    if (find(root, "emoji_grid", null)) |grid| {
+        Scroll.scrollBy(grid, offset);
+        if (self.reveal) if (find(grid, "emoji_cell", self.emoji_picker.selected)) |cell| Scroll.ensureVisibleChild(grid, cell);
+    }
+    self.reset_scroll = false;
+    self.reveal = false;
+    self.rebuild = false;
+    if (self.pointer) |p| self.dispatch.pointerMotion(root, p[0], p[1]);
+}
+
+fn syncQuery(self: *Menu) void {
+    const root = if (self.root) |*r| r else return;
+    const field = find(root, "search_input", null) orelse return;
+    const input = field.kind.text_input;
+    self.query_cursor = input.cursor_pos;
+    self.query_anchor = input.selection_anchor;
+    if (!std.mem.eql(u8, input.value, self.emoji_picker.text())) {
+        self.emoji_picker.setQuery(input.value);
+        self.reset_scroll = true;
+        self.rebuild = true;
+    }
+}
+
+fn apply(self: *Menu) void {
+    self.syncQuery();
+    const action = self.pending orelse return;
+    self.pending = null;
+    const picker = &self.emoji_picker;
+    switch (action) {
+        .close => self.dismiss(),
+        .category => |id| {
+            if (id >= model.categories.len) return;
+            picker.category = model.categories[id];
+            picker.setQuery("");
+            self.query_cursor = 0;
+            self.query_anchor = null;
+            self.reset_scroll = true;
+            self.rebuild = true;
+        },
+        .tones => {
+            picker.tones = !picker.tones;
+            picker.result.page = 0;
+            picker.selected = 0;
+            self.reset_scroll = true;
+            self.rebuild = true;
+        },
+        .next => |next| if (picker.turnPage(next)) {
+            self.reset_scroll = true;
+            self.rebuild = true;
+        },
+        .favorite => |id| {
+            self.history.toggleFavorite(id);
+            self.rebuild = true;
+        },
+        .choose => |selection| if (model.get(selection.id) != null) {
+            self.choice = selection;
+        },
+    }
+}
+
+pub fn take(self: *Menu) ?Choice {
+    const choice = self.choice;
+    self.choice = null;
+    return choice;
+}
+
+pub fn accepted(self: *Menu, id: usize) void {
+    self.history.remember(id);
+    self.dismiss();
+}
+
+pub fn motion(self: *Menu, x: f64, y: f64, inside: bool) bool {
+    if (!self.open) return false;
+    const lx = x - @as(f64, @floatFromInt(self.box.x));
+    const ly = y - @as(f64, @floatFromInt(self.box.y));
+    const next: ?[2]f32 = if (inside and lx >= 0 and ly >= 0 and lx < @as(f64, @floatFromInt(self.box.width)) and ly < @as(f64, @floatFromInt(self.box.height)))
+        .{ @as(f32, @floatCast(lx)) / self.factor, @as(f32, @floatCast(ly)) / self.factor }
+    else
+        null;
+    if (std.meta.eql(self.pointer, next)) return false;
+    self.pointer = next;
+    if (self.root) |*root| if (next) |p| self.dispatch.pointerMotion(root, p[0], p[1]) else {
+        self.dispatch.pointerLeave(root);
+        self.dispatch.setHovered(null);
+    };
+    return true;
+}
+
+pub fn button(self: *Menu, code: u32, pressed: bool) void {
+    const root = if (self.root) |*r| r else return;
+    const p = self.pointer orelse {
+        if (!pressed and code == 0x110) self.dismiss();
+        return;
+    };
+    if (code == 0x111) {
+        const hit = ui.input.findInteractive(ui.input.hitTest(root, p[0], p[1]));
+        const id: usize = if (hit) |cell| if (cell.kind == .row and cell.kind.row.on_click == insert) cell.kind.row.id else 0 else 0;
+        if (pressed) self.emoji_picker.secondary_id = id else {
+            const previous = self.emoji_picker.secondary_id;
+            self.emoji_picker.secondary_id = 0;
+            if (id != 0 and id == previous) {
+                self.emoji_picker.selected = id;
+                self.emoji_picker.navigating = true;
+                self.rebuild = true;
+            }
+        }
+        return;
+    }
+    if (code != 0x110) return;
+    if (pressed) self.dispatch.pointerButtonDownWithMods(root, p[0], p[1], .{}) else self.dispatch.pointerButtonUp(root, p[0], p[1]);
+    self.apply();
+}
+
+pub fn wheel(self: *Menu, delta: f32) bool {
+    const root = if (self.root) |*r| r else return false;
+    const p = self.pointer orelse return false;
+    const grid = find(root, "emoji_grid", null) orelse return false;
+    const before = Scroll.restingOffset(grid);
+    _ = self.dispatch.scrollWheel(root, p[0], p[1], delta / self.factor, null);
+    return before != Scroll.restingOffset(grid);
+}
+
+pub fn key(self: *Menu, sym: u32, text: []const u8, ctrl: bool, shift: bool) void {
+    const root = if (self.root) |*r| r else return;
+    const picker = &self.emoji_picker;
+    if (ctrl and (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C) and picker.navigating) {
+        copy(self, picker.selected);
+        self.apply();
+        return;
+    }
+    switch (sym) {
+        c.XKB_KEY_Escape => self.dismiss(),
+        c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => {
+            insert(self, picker.selected);
+            self.apply();
+        },
+        c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => {
+            page(self, @intFromBool(sym == c.XKB_KEY_Page_Down));
+            self.apply();
+        },
+        c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab => self.navigate(if (sym == c.XKB_KEY_Up) -@as(isize, @intCast(picker.column_count)) else if (sym == c.XKB_KEY_Down) @as(isize, @intCast(picker.column_count)) else if (shift or sym == c.XKB_KEY_ISO_Left_Tab) -1 else 1),
+        else => {
+            if (picker.navigating and !shift and (sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right)) {
+                self.navigate(if (sym == c.XKB_KEY_Left) -1 else 1);
+                return;
+            }
+            const edit: ui.input.Key = switch (sym) {
+                c.XKB_KEY_BackSpace => .backspace,
+                c.XKB_KEY_Delete => .delete,
+                c.XKB_KEY_Left => .left,
+                c.XKB_KEY_Right => .right,
+                c.XKB_KEY_Home => .home,
+                c.XKB_KEY_End => .end,
+                c.XKB_KEY_a, c.XKB_KEY_A => if (ctrl) .select_all else if (text.len != 0) .{ .char = text } else return,
+                else => if (!ctrl and text.len > 0 and text[0] >= ' ' and text[0] != 127) .{ .char = text } else return,
+            };
+            const field = find(root, "search_input", null) orelse return;
+            if (edit == .char and field.kind.text_input.value.len - field.kind.text_input.selectedText().len + edit.char.len > picker.query.len) return;
+            self.dispatch.focus(root, field);
+            _ = self.dispatch.keyEvent(self.arena.allocator(), edit, .{ .shift = shift }) catch return;
+            self.apply();
+        },
+    }
+}
+
+fn navigate(self: *Menu, delta: isize) void {
+    self.emoji_picker.move(&self.history, delta);
+    self.rebuild = true;
+    self.reveal = true;
+}
+
+pub fn paint(self: *Menu, pixels: [*c]u32) bool {
+    const root = if (self.root) |*r| r else return false;
+    if (!self.open or self.box.width <= 0 or self.box.height <= 0) return false;
+    const buf = pixels[0..@intCast(self.box.width * self.box.height)];
+    @memset(buf, 0);
+    var renderer = ui.paint.Renderer.init(buf, self.box.width, self.box.height, self.factor);
+    renderer.palette = @import("../start_menu/panel.zig").menuPalette();
+    renderer.animate_text_caret = true;
+    const previous = ui.input.active_dispatcher;
+    ui.input.active_dispatcher = &self.dispatch;
+    defer ui.input.active_dispatcher = previous;
+    ui.paint.paintTree(root, &renderer);
+    return true;
+}
+
+test "native emoji view shares the production grid, query, favorites and selection intents" {
+    var menu: Menu = .{};
+    defer menu.deinit();
+    const output: Box = .{ .width = 800, .height = 600 };
+    menu.show();
+    menu.layout(output);
+    const pixels = try std.testing.allocator.alloc(u32, @intCast(menu.box.width * menu.box.height));
+    defer std.testing.allocator.free(pixels);
+    try std.testing.expect(menu.paint(pixels.ptr));
+    try std.testing.expect(find(&menu.root.?, "emoji_grid", null) != null);
+    for (model.categories) |cat| try std.testing.expect(find(&menu.root.?, @tagName(cat), null) != null);
+    menu.key(c.XKB_KEY_g, "grinning face", false, false);
+    menu.layout(output);
+    try std.testing.expectEqualStrings("grinning face", menu.emoji_picker.text());
+    const id = menu.emoji_picker.selected;
+    try std.testing.expectEqualStrings("😀", model.get(id).?.glyph);
+    const cell = find(&menu.root.?, "emoji_cell", id).?;
+    _ = menu.motion(@as(f64, @floatFromInt(menu.box.x)) + (cell.computed_x + cell.computed_width / 2) * menu.factor, @as(f64, @floatFromInt(menu.box.y)) + (cell.computed_y + cell.computed_height / 2) * menu.factor, true);
+    menu.button(0x111, true);
+    menu.button(0x111, false);
+    menu.layout(output);
+    menu.key(c.XKB_KEY_c, "", true, false);
+    const choice = menu.take().?;
+    try std.testing.expect(choice.id == id and !choice.insert);
+    try std.testing.expectEqual(@as(usize, 0), menu.history.recent[0]); // only seat acceptance promotes history
+    favorite(&menu, id);
+    menu.apply();
+    try std.testing.expect(menu.history.isFavorite(id));
+    menu.key(c.XKB_KEY_Return, "", false, false);
+    const selected = menu.take().?;
+    try std.testing.expect(selected.id == id and selected.insert);
+    menu.accepted(id);
+    try std.testing.expectEqual(id, menu.history.recent[0]);
+    try std.testing.expect(!menu.open);
+}

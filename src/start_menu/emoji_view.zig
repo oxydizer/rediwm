@@ -9,6 +9,8 @@ const Theme = ui.theme.Theme;
 const StartMenu = @import("StartMenu.zig");
 const catalog = @import("../emoji/model.zig");
 const actions = @import("menu_emoji.zig");
+
+pub const Callbacks = struct { close: view.Callback, category: view.Callback, insert: view.Callback, page: view.Callback, favorite: view.Callback, toggleTones: view.Callback, copy: view.Callback, query: @FieldType(view.Callbacks, "query_changed") };
 const view = @import("menu_view.zig");
 
 fn label(category: catalog.Category) []const u8 {
@@ -27,7 +29,7 @@ fn label(category: catalog.Category) []const u8 {
     };
 }
 
-fn button(menu: *StartMenu, name: []const u8, title: []const u8, id: usize, selected: bool, callback: view.Callback) Widget {
+fn button(menu: anytype, name: []const u8, title: []const u8, id: usize, selected: bool, callback: view.Callback) Widget {
     return .{
         .name = name,
         .kind = .{ .button = .{ .owner = menu, .id = id, .label = title, .variant = .ghost, .size = .sm, .selected = selected, .on_click = callback } },
@@ -36,7 +38,7 @@ fn button(menu: *StartMenu, name: []const u8, title: []const u8, id: usize, sele
     };
 }
 
-fn heading(a: Allocator, menu: *StartMenu, theme: Theme) !Widget {
+fn heading(a: Allocator, menu: anytype, theme: Theme, cb: Callbacks) !Widget {
     return .{
         .kind = .container,
         .width = .{ .percent = 1 },
@@ -46,17 +48,17 @@ fn heading(a: Allocator, menu: *StartMenu, theme: Theme) !Widget {
         .children = try a.dupe(Widget, &.{
             .{ .kind = .{ .text = .{ .content = "😀", .font_size = 23, .color = theme.fg } } },
             .{ .kind = .{ .text = .{ .content = tr("Emoji"), .font_size = theme.settings_title_size, .weight = 600, .color = theme.fg } }, .width = .{ .flex = 1 } },
-            .{ .name = "emoji_close", .kind = .{ .button = .{ .icon = .close, .label = tr("Close"), .variant = .ghost, .owner = menu, .on_click = actions.close } }, .width = .{ .fixed = 32 }, .height = .{ .fixed = 32 } },
+            .{ .name = "emoji_close", .kind = .{ .button = .{ .icon = .close, .label = tr("Close"), .variant = .ghost, .owner = menu, .on_click = cb.close } }, .width = .{ .fixed = 32 }, .height = .{ .fixed = 32 } },
         }),
     };
 }
 
-fn categoryButton(menu: *StartMenu, id: usize) Widget {
+fn categoryButton(menu: anytype, id: usize, cb: Callbacks) Widget {
     const category = catalog.categories[id];
-    return button(menu, @tagName(category), label(category), id, menu.emoji_picker.length == 0 and menu.emoji_picker.category == category, actions.category);
+    return button(menu, @tagName(category), label(category), id, menu.emoji_picker.length == 0 and menu.emoji_picker.category == category, cb.category);
 }
 
-fn categories(a: Allocator, menu: *StartMenu) !Widget {
+fn categories(a: Allocator, menu: anytype, cb: Callbacks) !Widget {
     // Nine Unicode groups in a fixed three-by-three grid. Recent and
     // Favorites are personal collections, not Unicode groups.
     const columns = 3;
@@ -66,7 +68,7 @@ fn categories(a: Allocator, menu: *StartMenu) !Widget {
     for (rows[0..group_rows], 0..) |*row, i| {
         const first = first_group + i * columns;
         const children = try a.alloc(Widget, columns);
-        for (children, first..) |*child, id| child.* = categoryButton(menu, id);
+        for (children, first..) |*child, id| child.* = categoryButton(menu, id, cb);
         row.* = .{ .kind = .container, .width = .{ .percent = 1 }, .gap = 3, .children = children };
     }
     rows[group_rows] = .{
@@ -74,12 +76,12 @@ fn categories(a: Allocator, menu: *StartMenu) !Widget {
         .width = .{ .percent = 1 },
         .padding = .{ .top = 4 },
         .gap = 3,
-        .children = try a.dupe(Widget, &.{ categoryButton(menu, 0), categoryButton(menu, 1) }),
+        .children = try a.dupe(Widget, &.{ categoryButton(menu, 0, cb), categoryButton(menu, 1, cb) }),
     };
     return .{ .kind = .container, .direction = .column, .width = .{ .percent = 1 }, .padding = .{ .left = 14, .right = 14, .bottom = 6 }, .gap = 2, .children = rows };
 }
 
-fn grid(a: Allocator, menu: *StartMenu, theme: Theme, width: f32) !Widget {
+fn grid(a: Allocator, menu: anytype, theme: Theme, width: f32, cb: Callbacks) !Widget {
     const picker = &menu.emoji_picker;
     const ids = picker.result.visible();
     const cell_size: f32 = 48;
@@ -97,7 +99,7 @@ fn grid(a: Allocator, menu: *StartMenu, theme: Theme, width: f32) !Widget {
             cell.* = .{
                 .name = "emoji_cell",
                 .automation_id = try std.fmt.allocPrint(a, "emoji_{d}", .{id}),
-                .kind = .{ .row = .{ .label = entry.name, .owner = menu, .id = id, .on_click = actions.insert, .selected = picker.selected == id, .hover_with_children = true } },
+                .kind = .{ .row = .{ .label = entry.name, .owner = menu, .id = id, .on_click = cb.insert, .selected = picker.selected == id, .hover_with_children = true } },
                 .width = .{ .fixed = cell_size },
                 .height = .{ .fixed = cell_size },
                 .justify = .center,
@@ -110,24 +112,24 @@ fn grid(a: Allocator, menu: *StartMenu, theme: Theme, width: f32) !Widget {
     return .{ .name = "emoji_grid", .kind = .{ .scroll_container = .{} }, .direction = .column, .width = .{ .percent = 1 }, .height = .{ .flex = 1 }, .padding = .{ .left = 14, .right = 14, .bottom = 6 }, .gap = gap, .children = rows };
 }
 
-fn footer(a: Allocator, menu: *StartMenu, theme: Theme) !Widget {
+fn footer(a: Allocator, menu: anytype, theme: Theme, history: *const catalog.History, cb: Callbacks) !Widget {
     const picker = &menu.emoji_picker;
     const current = catalog.get(picker.selected);
     const page_count = @max(1, (picker.result.total + catalog.page_size - 1) / catalog.page_size);
     const page_text = try std.fmt.allocPrint(a, "{d}/{d}", .{ picker.result.page + 1, page_count });
-    const favorite = menu.server.emoji_history.isFavorite(picker.selected);
-    var previous = button(menu, "emoji_previous", tr("Previous page"), 0, false, actions.page);
+    const favorite = history.isFavorite(picker.selected);
+    var previous = button(menu, "emoji_previous", tr("Previous page"), 0, false, cb.page);
     previous.kind.button.icon = .chevron_left;
     previous.width = .{ .fixed = 30 };
     if (picker.result.page == 0) previous.kind.button.state = .disabled;
-    var next = button(menu, "emoji_next", tr("Next page"), 1, false, actions.page);
+    var next = button(menu, "emoji_next", tr("Next page"), 1, false, cb.page);
     next.kind.button.icon = .chevron_right;
     next.width = .{ .fixed = 30 };
     if (picker.result.page + 1 >= page_count) next.kind.button.state = .disabled;
-    var pin = button(menu, "emoji_favorite", if (favorite) tr("Remove favorite") else tr("Add favorite"), picker.selected, favorite, actions.favorite);
+    var pin = button(menu, "emoji_favorite", if (favorite) tr("Remove favorite") else tr("Add favorite"), picker.selected, favorite, cb.favorite);
     if (current == null) pin.kind.button.state = .disabled;
-    const tone = button(menu, "emoji_tones", tr("Skin tones"), 0, picker.tones, actions.toggleTones);
-    var copy = button(menu, "emoji_copy", tr("Copy"), picker.selected, false, actions.copy);
+    const tone = button(menu, "emoji_tones", tr("Skin tones"), 0, picker.tones, cb.toggleTones);
+    var copy = button(menu, "emoji_copy", tr("Copy"), picker.selected, false, cb.copy);
     copy.kind.button.icon = .copy;
     copy.width = .{ .fixed = 30 };
     if (current == null) copy.kind.button.state = .disabled;
@@ -152,14 +154,27 @@ fn footer(a: Allocator, menu: *StartMenu, theme: Theme) !Widget {
 }
 
 pub fn build(menu: *StartMenu, a: Allocator, theme: Theme) !Widget {
+    return buildFor(menu, a, theme, &menu.server.emoji_history, .{
+        .close = actions.close,
+        .category = actions.category,
+        .insert = actions.insert,
+        .page = actions.page,
+        .favorite = actions.favorite,
+        .toggleTones = actions.toggleTones,
+        .copy = actions.copy,
+        .query = StartMenu.onQueryChanged,
+    });
+}
+
+pub fn buildFor(menu: anytype, a: Allocator, theme: Theme, history: *const catalog.History, cb: Callbacks) !Widget {
     const picker = &menu.emoji_picker;
     const width = menu.layoutWidth();
     return view.panel(try a.dupe(Widget, &.{
-        try heading(a, menu, theme),
-        try view.searchField(a, picker.text(), menu.query_cursor, menu.query_anchor, tr("Search emoji…"), StartMenu.onQueryChanged, theme),
-        try categories(a, menu),
-        try grid(a, menu, theme, width),
+        try heading(a, menu, theme, cb),
+        try view.searchField(a, picker.text(), menu.query_cursor, menu.query_anchor, tr("Search emoji…"), cb.query, theme),
+        try categories(a, menu, cb),
+        try grid(a, menu, theme, width, cb),
         view.hairline(theme),
-        try footer(a, menu, theme),
+        try footer(a, menu, theme, history, cb),
     }), width, theme);
 }
