@@ -148,6 +148,20 @@ pub fn resolveVolumePopup(out: *Output) ?PanelRoot {
     };
 }
 
+/// The top toast of the notification stack that is not closing.
+pub fn resolveToast(out: *Output) ?PanelRoot {
+    const manager = out.server.notifications orelse return null;
+    for (manager.toasts.items) |toast| {
+        if (toast.closing) continue;
+        const node = toast.buffer_node;
+        var x: i32 = 0;
+        var y: i32 = 0;
+        if (node.dst_width <= 0 or node.dst_height <= 0 or !node.node.coords(&x, &y)) return null;
+        return .{ .root = &toast.root, .box = .{ .x = x, .y = y, .width = node.dst_width, .height = node.dst_height } };
+    }
+    return null;
+}
+
 pub const panel_registry = [_]PanelRegistryEntry{
     .{ .name = "dock", .resolve = resolveDock },
     .{ .name = "window_picker", .resolve = resolveWindowPicker },
@@ -156,4 +170,5 @@ pub const panel_registry = [_]PanelRegistryEntry{
     .{ .name = "control_center", .resolve = resolveControlCenter },
     .{ .name = "power_menu", .resolve = resolvePowerMenu },
     .{ .name = "volume_popup", .resolve = resolveVolumePopup },
+    .{ .name = "toast", .resolve = resolveToast },
 };

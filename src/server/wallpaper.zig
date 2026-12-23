@@ -66,19 +66,8 @@ pub const Wallpaper = struct {
     pub fn attachCover(w: Wallpaper, node: *sn.Buffer, box: wlr.Box) void {
         node.node.setPosition(box.x, box.y);
         w.attach(node, box.width, box.height);
-        const image_width: f64 = @floatFromInt(w.width());
-        const image_height: f64 = @floatFromInt(w.height());
-        const dest_width: f64 = @floatFromInt(box.width);
-        const dest_height: f64 = @floatFromInt(box.height);
-        const scale = @max(dest_width / image_width, dest_height / image_height);
-        const source_width = @min(dest_width / scale, image_width);
-        const source_height = @min(dest_height / scale, image_height);
-        node.setSourceBox(&.{
-            .x = (image_width - source_width) / 2,
-            .y = (image_height - source_height) / 2,
-            .width = source_width,
-            .height = source_height,
-        });
+        const source = wallpapers.coverSource(w.width(), w.height(), box.width, box.height);
+        node.setSourceBox(&.{ .x = source.x, .y = source.y, .width = source.width, .height = source.height });
     }
 
     pub fn release(w: Wallpaper) void {

@@ -11,8 +11,9 @@ import time
 
 from PIL import Image
 
-from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
+from ipc_client import IPCClient, spawn_compositor, stop_process
 from desktop_zoom import build_client
+from ui_driver import UIDriver
 from xwayland_support import wayland_display_name
 
 NAME = "org.freedesktop.Notifications"
@@ -356,21 +357,66 @@ dnd_bypass = true
             client_env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_dir),
                               WAYLAND_DISPLAY=wayland_display_name(tmp_dir))
             client_env.pop("DISPLAY", None)
-            game = subprocess.Popen([str(tmp_dir / "client")], env=client_env,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # The client commits a new state only when told to, so each check
+            # between a request and its commit is certain to run there.
+            client_env["REDIWM_TEST_COMMANDS"] = "1"
+            game_log = tmp_dir / "game.log"
+            with game_log.open("w") as out:
+                game = subprocess.Popen([str(tmp_dir / "client")], env=client_env, stdin=subprocess.PIPE,
+                                        stdout=out, stderr=subprocess.DEVNULL, text=True)
+
+            def command(line):
+                game.stdin.write(line + "\n")
+                game.stdin.flush()
+
+            def hold_commits():
+                holding = game_log.read_text().count("holding")
+                command("hold")
+                wait_for(lambda: game_log.read_text().count("holding") > holding, "client holding commits")
+                return game_log.read_text().count("configure held")
+
+            def wait_held(before):
+                wait_for(lambda: game_log.read_text().count("configure held") > before, "configure held by the client")
+
+            def adaptive_sync():
+                """Follows the committed state, by the same rule as tearing (game.window)."""
+                return ipc.get_outputs()[0]["adaptive_sync_wanted"]
+
             try:
                 window = wait_for(lambda: next(iter(ipc.get_windows()), None), "game window mapped")
                 ipc.focus_window(window["id"])
+                assert not adaptive_sync(), "adaptive sync wanted for a windowed client"
+
+                # Entering: asked for, not committed. Toasts are held already.
+                held = hold_commits()
                 ipc.fullscreen(window["id"])
                 wait_for(lambda: ipc.get_windows()[0]["placement"] == "fullscreen", "window fullscreen")
+                wait_held(held)
+                bus_call("Notify", "susssasa{sv}i", "chat_app", 0, "", "Entering Game", "held", 0, 0, 5000)
+                notifs = ipc.get_notifications()
+                assert not notifs["toasts"], notifs["toasts"]
+                assert any(h["summary"] == "Entering Game" for h in notifs["history"]), "held toast not in history"
+                assert not adaptive_sync(), "adaptive sync did not wait for the fullscreen commit"
+                command("release")
+                wait_for(adaptive_sync, "adaptive sync after the fullscreen commit")
+
                 bus_call("Notify", "susssasa{sv}i", "chat_app", 0, "", "Game Chat", "held", 0, 0, 5000)
                 notifs = ipc.get_notifications()
                 assert not notifs["toasts"], notifs["toasts"]
                 assert any(h["summary"] == "Game Chat" for h in notifs["history"]), "held toast not in history"
                 bus_call("Notify", "susssasa{sv}i", "vip_app", 0, "", "Game VIP", "shown", 0, 0, 5000)
                 assert [t["summary"] for t in ipc.get_notifications()["toasts"]] == ["Game VIP"]
+
+                # Leaving: asked for, not committed. Toasts show again already.
+                held = hold_commits()
                 ipc.fullscreen(window["id"])
                 wait_for(lambda: ipc.get_windows()[0]["placement"] != "fullscreen", "window left fullscreen")
+                wait_held(held)
+                bus_call("Notify", "susssasa{sv}i", "chat_app", 0, "", "Leaving Game", "shown", 0, 0, 5000)
+                assert "Leaving Game" in [t["summary"] for t in ipc.get_notifications()["toasts"]]
+                assert adaptive_sync(), "adaptive sync did not wait for the windowed commit"
+                command("release")
+                wait_for(lambda: not adaptive_sync(), "adaptive sync after the windowed commit")
                 bus_call("Notify", "susssasa{sv}i", "chat_app", 0, "", "After Game", "shown", 0, 0, 5000)
                 assert "After Game" in [t["summary"] for t in ipc.get_notifications()["toasts"]]
             finally:
@@ -384,13 +430,11 @@ dnd_bypass = true
             print("13. Testing card rendering, pointer dismissal and idle expiry...")
             check_live_icon_reload(ipc, tmp_dir)
             time.sleep(0.35)  # the taskbar edge change also reflows the card
-            output = ipc.get_outputs()[0]
             preview = os.environ.get("REDIWM_NOTIFICATION_PREVIEW")
             if preview:
                 ipc.screenshot(path=str(Path(preview).resolve()))
-            # Card is inset 20px; close button is centered 28px inside its right edge.
-            ipc.click_at(output["x"] + output["logical_width"] - 48,
-                         output["y"] + 55)
+            assert len(ipc.get_notifications()["toasts"]) == 1
+            UIDriver(ipc).panel_click("toast", "toast/close")
             wait_for(lambda: not ipc.get_notifications()["toasts"], "pointer close")
             bus_call("Notify", "susssasa{sv}i", "Timer", 0, "", "Expires",
                      "No input or continuous repaint needed", 0, 0, 650)

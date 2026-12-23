@@ -240,11 +240,12 @@ pub const Manager = struct {
     }
 
     /// Whether a game (output/game.zig: the focused window filling the output,
-    /// fullscreen or borderless) is on the output toasts appear on.
+    /// fullscreen or borderless) is on the output toasts appear on. Counts
+    /// from the fullscreen request, so no toast slips in before the client commits.
     fn gameShown(self: *Manager) bool {
         if (!self.server.config.notifications.game_dnd) return false;
         const output = self.server.getDefaultOutput() orelse return false;
-        return game.window(output) != null;
+        return game.requestedWindow(output) != null;
     }
 
     pub fn themeChanged(self: *Manager) void {

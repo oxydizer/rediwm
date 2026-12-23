@@ -114,10 +114,10 @@ See [installation and packaging](docs/installation.md) for details.
 <details>
 <summary><b>openSUSE Tumbleweed · Build from source</b></summary>
 
-Tumbleweed uses a source build with the system wlroots 0.20 package. There is no prebuilt openSUSE archive. To install v0.4.1 on a fresh checkout, run the installer from that release with `--build`.
+Tumbleweed uses a source build with the system wlroots 0.20 package. There is no prebuilt openSUSE archive. To install v0.4.2 on a fresh checkout, run the installer from that release with `--build`.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/oxydizer/rediwm/v0.4.1/scripts/install.sh | REDIWM_REF=v0.4.1 sh -s -- --build
+curl -fsSL https://raw.githubusercontent.com/oxydizer/rediwm/v0.4.2/scripts/install.sh | REDIWM_REF=v0.4.2 sh -s -- --build
 ```
 
 The installer uses Zypper for build dependencies, including FFmpeg and libva. Leave `REDIWM_PRIVATE_WLROOTS` disabled on openSUSE. If you already have a RediWM source checkout, the installer reuses it; update that checkout first.

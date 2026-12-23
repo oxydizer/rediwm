@@ -83,10 +83,11 @@ pub fn blur(app: *App) void {
     app.notes.last_title = null;
 }
 
-fn point(app: *App, field: card.Field, drag: bool) void {
+/// `composed` is set for a press on the field that shows the composition.
+fn point(app: *App, field: card.Field, drag: bool, composed: bool) void {
     const note = app.notes.front();
     const rect = note.rect;
-    note.card.point(field, rect.w, rect.h, note.scale, app.x - @as(f64, @floatFromInt(rect.x)), app.y - @as(f64, @floatFromInt(rect.y)), drag, app.shift);
+    note.card.point(field, rect.w, rect.h, note.scale, app.x - @as(f64, @floatFromInt(rect.x)), app.y - @as(f64, @floatFromInt(rect.y)), drag, app.shift, if (composed) &app.preedit else null);
     app.notes.damageFront();
 }
 
@@ -117,7 +118,7 @@ fn displayForGrab(app: *App, grab: Grab) host.Screen {
 fn dragMotion(app: *App, grab: Grab) void {
     const board = &app.notes;
     switch (grab.kind) {
-        .select => return point(app, board.focus orelse return, true),
+        .select => return point(app, board.focus orelse return, true, false),
         .close, .pin => return,
         .move, .resize => {},
     }
@@ -226,8 +227,10 @@ pub fn button(app: *App, code: u32, pressed: bool) bool {
         grab.edge = value;
     } else if (part == .body or edit_title) {
         const field: card.Field = if (edit_title) .title else .body;
+        const composed = board.focus == field;
         focus(app, field);
-        point(app, field, false);
+        point(app, field, false, composed);
+        _ = app.preedit.interrupt();
         grab.kind = .select;
     } else {
         focus(app, null);

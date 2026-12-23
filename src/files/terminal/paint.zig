@@ -85,6 +85,7 @@ pub const View = struct {
     transparent_default_bg: bool = false,
     /// That background's alpha, which the preedit box keeps.
     background_alpha: f32 = 1,
+    scheme: Scheme = .system,
     /// Scrollback search. Empty unless RediTerm's find bar is open; the
     /// Files drawer leaves these unset. Matches are painted under a selection.
     find_query: []const u8 = "",
@@ -105,11 +106,34 @@ pub const Cursor = struct {
     }
 };
 
+pub const Scheme = enum {
+    system,
+    light,
+    dark,
+
+    pub fn colors(self: Scheme) theme.TerminalPreset {
+        return switch (self) {
+            .system => .{
+                .background = background(),
+                .foreground = theme.global.terminal_fg orelse theme.global.window_fg,
+                .cursor = theme.global.terminal_cursor orelse theme.shellPalette().caretColor(),
+            },
+            .light => theme.TerminalPreset.light,
+            .dark => theme.TerminalPreset.dark,
+        };
+    }
+};
+
 pub fn applyPalette(session: *tc.FT) void {
+    applyScheme(session, .system);
+}
+
+pub fn applyScheme(session: *tc.FT, scheme: Scheme) void {
     const tokens = theme.global;
-    setColor(session, tc.FT_DEFAULT_FG, tokens.terminal_fg orelse tokens.window_fg);
-    setColor(session, tc.FT_DEFAULT_BG, background());
-    setColor(session, tc.FT_CURSOR_COLOR, cursorColor());
+    const colors = scheme.colors();
+    setColor(session, tc.FT_DEFAULT_FG, colors.foreground);
+    setColor(session, tc.FT_DEFAULT_BG, colors.background);
+    setColor(session, tc.FT_CURSOR_COLOR, colors.cursor);
     const names = .{ "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "bright_black", "bright_red", "bright_green", "bright_yellow", "bright_blue", "bright_magenta", "bright_cyan", "bright_white" };
     const defaults = [_][3]u8{
         .{ 24, 24, 24 },    .{ 205, 49, 49 },   .{ 13, 188, 121 }, .{ 229, 190, 11 },
@@ -117,9 +141,16 @@ pub fn applyPalette(session: *tc.FT) void {
         .{ 102, 102, 102 }, .{ 241, 76, 76 },   .{ 35, 209, 139 }, .{ 245, 245, 67 },
         .{ 59, 142, 234 },  .{ 214, 112, 214 }, .{ 41, 184, 219 }, .{ 255, 255, 255 },
     };
+    const light_inks = [_][3]u8{
+        .{ 24, 24, 24 },  .{ 160, 36, 36 },  .{ 0, 104, 65 },  .{ 120, 88, 0 },
+        .{ 24, 78, 155 }, .{ 123, 43, 123 }, .{ 0, 97, 118 },  .{ 87, 87, 87 },
+        .{ 93, 93, 93 },  .{ 183, 47, 47 },  .{ 0, 120, 72 },  .{ 130, 91, 0 },
+        .{ 31, 94, 174 }, .{ 149, 54, 149 }, .{ 0, 110, 132 }, .{ 106, 106, 106 },
+    };
     inline for (names, 0..) |name, i| {
-        if (@field(tokens, "terminal_" ++ name)) |color| setColor(session, i, color) else {
-            const color = defaults[i];
+        const override = if (scheme == .system) @field(tokens, "terminal_" ++ name) else null;
+        if (override) |color| setColor(session, i, color) else {
+            const color = if (scheme == .light) light_inks[i] else defaults[i];
             tc.ft_palette(session, i, color[0], color[1], color[2]);
         }
     }
@@ -128,10 +159,6 @@ pub fn applyPalette(session: *tc.FT) void {
 /// The theme's terminal background, as the palette's default background.
 pub fn background() [4]f32 {
     return theme.global.terminal_bg orelse theme.global.app_bg;
-}
-
-fn cursorColor() [4]f32 {
-    return theme.global.terminal_cursor orelse theme.shellPalette().caretColor();
 }
 
 fn setColor(session: *tc.FT, index: c_int, color: [4]f32) void {
@@ -399,14 +426,15 @@ fn paintPreedit(cr: *c.cairo_t, session: *tc.FT, view: View) bool {
     defer c.cairo_restore(cr);
     shell.pixelRect(cr, x, y, x + box_w, y + ch);
     c.cairo_clip(cr);
-    var fill = background();
+    const colors = view.scheme.colors();
+    var fill = colors.background;
     fill[3] = view.background_alpha;
     shell.setSource(cr, fill);
     shell.pixelRect(cr, x, y, x + box_w, y + ch);
     c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
     c.cairo_fill(cr);
     c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
-    const foreground = theme.global.terminal_fg orelse theme.global.window_fg;
+    const foreground = colors.foreground;
     shell.setSource(cr, foreground);
     shell.drawTextFont(cr, view.preedit, x, y + view.metrics.ascent, size, .mono);
     const underline = y + view.metrics.ascent + 1;
@@ -415,7 +443,7 @@ fn paintPreedit(cr: *c.cairo_t, session: *tc.FT, view: View) bool {
     const caret = view.preedit_caret orelse return true;
     if (caret[0] > caret[1] or caret[1] > view.preedit.len) return true;
     const begin = x + (ui.text.measureWidthF(view.preedit[0..caret[0]], .mono, @floatCast(size), scale) catch return true);
-    shell.setSource(cr, cursorColor());
+    shell.setSource(cr, colors.cursor);
     if (caret[0] == caret[1]) {
         c.cairo_rectangle(cr, begin, y, 2, ch);
     } else {
@@ -508,7 +536,7 @@ fn paintCursor(cr: *c.cairo_t, session: *tc.FT, view: View, cursor: Cursor) void
     const position = if (view.focused) view.cursor_position orelse rest else rest;
     const x = view.x + position.x;
     const y = view.y + position.y;
-    shell.setSource(cr, cursorColor());
+    shell.setSource(cr, view.scheme.colors().cursor);
     if (!view.focused) {
         c.cairo_set_line_width(cr, 1);
         c.cairo_rectangle(cr, x + 0.5, y + 0.5, cw - 1, ch - 1);
@@ -532,7 +560,7 @@ fn paintBusyCursor(cr: *c.cairo_t, session: *tc.FT, view: View, shape: c_int, po
     const width = if (bar) 2 else view.metrics.cell_w;
     const x = view.x + position.x;
     const y = view.y + position.y;
-    const color = cursorColor();
+    const color = view.scheme.colors().cursor;
     if (bar) {
         shell.setSource(cr, .{ color[0], color[1], color[2], color[3] * 0.35 });
         shell.pixelRect(cr, x, y, x + width, y + cell_h);
@@ -569,7 +597,8 @@ fn paintBlockGlyphs(cr: *c.cairo_t, session: *tc.FT, view: View, position: Curso
     const end_col: i32 = @min(tc.ft_cols(session), @as(i32, @intFromFloat(@ceil((position.x + cw) / cw))));
     const end_row: i32 = @min(tc.ft_rows(session), @as(i32, @intFromFloat(@ceil((position.y + ch) / ch))));
     var row: i32 = @intFromFloat(@floor(position.y / ch));
-    shell.setSource(cr, background());
+    const grid_background = view.scheme.colors().background;
+    shell.setSource(cr, grid_background);
     while (row < end_row) : (row += 1) {
         const top = view.y + @as(f64, @floatFromInt(row)) * ch;
         c.cairo_save(cr);
@@ -581,7 +610,7 @@ fn paintBlockGlyphs(cr: *c.cairo_t, session: *tc.FT, view: View, position: Curso
             if (!tc.ft_cell(session, row, col, &cell) or cell.width == 0 or cell.chars[0] == 0 or cell.attrs & tc.FT_CONCEAL != 0) continue;
             var text: [24]u8 = undefined;
             const pen = view.x + @as(f64, @floatFromInt(col)) * cw;
-            if (cell.width == 1 and cell.chars[1] == 0 and glyphs.draw(cr, cell.chars[0], pen, top, pen + cw, top + ch, background())) continue;
+            if (cell.width == 1 and cell.chars[1] == 0 and glyphs.draw(cr, cell.chars[0], pen, top, pen + cw, top + ch, grid_background)) continue;
             shell.drawStyledText(cr, cellBytes(cell, &text), pen, top + view.metrics.ascent, view.metrics.fontSize(), if (cell.attrs & tc.FT_BOLD != 0) .mono_bold else .mono, cell.attrs & tc.FT_ITALIC != 0);
         }
         c.cairo_restore(cr);

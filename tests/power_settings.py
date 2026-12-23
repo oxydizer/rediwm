@@ -41,11 +41,132 @@ def records(path):
     return [json.loads(line) for line in path.read_text().splitlines() if line.startswith('{')]
 
 
-def start_daemon(code, path):
+def start_daemon(code, path, **env):
     stream = path.open('w')
-    proc = subprocess.Popen([sys.executable, '-c', code], stdin=subprocess.PIPE, stdout=stream, text=True)
+    proc = subprocess.Popen([sys.executable, '-c', code], stdin=subprocess.PIPE, stdout=stream, text=True, env={**os.environ, **env})
     wait_for(lambda: 'ready' in path.read_text(), 'private daemon ready')
     return proc, stream
+
+
+def native_brightness(root, hook, scale):
+    """Managed login with isolated sysfs, logind and a recording fallback."""
+    def device(subsystem, name, maximum, current, interface=None):
+        directory = root / subsystem / name
+        directory.mkdir(parents=True)
+        (directory / 'max_brightness').write_text(str(maximum))
+        if interface:
+            (directory / 'type').write_text(interface)
+        value = directory / 'brightness'
+        value.write_text(str(current))
+        return value
+
+    raw = device('backlight', 'a_raw', 255, 135, 'raw')
+    device('backlight', 'b_invalid', 0, 0, 'firmware')
+    screen = device('backlight', 'lcd', 1000, 600, 'firmware')
+    caps = device('leds', 'input0::capslock', 1, 1)
+    keyboard = device('leds', 'asus::kbd_backlight', 3, 2)
+    mode = root / 'mode'
+    mode.write_text('ok')
+    helper = root / 'brightnessctl'
+    helper.write_text("""#!/bin/sh
+echo "$@" >> "$POWER_FIXTURE/helper-calls"
+echo "lcd,backlight,750,75%,1000"
+""")
+    helper.chmod(0o755)
+    calls = root / 'helper-calls'
+    login_log = root / 'native.log'
+    logind, login_stream = start_daemon(FAKE_LOGIND, login_log, FAKE_BACKLIGHT_ROOT=str(root))
+    proc = stream = None
+    try:
+        config = """[compositor]
+xwayland = false
+lock_on_suspend = false
+[power]
+enabled = true
+[power.plugged_in]
+brightness = 80
+keyboard_brightness = 0
+"""
+        proc, stream = spawn_compositor(root, scale=scale, config_content=config, env_extra={
+            'LD_PRELOAD': str(hook), 'REDIWM_TEST_BATTERY_DIR': str(root / 'power_supply'),
+            'REDIWM_TEST_BACKLIGHT_DIR': str(root / 'backlight'), 'REDIWM_TEST_LEDS_DIR': str(root / 'leds'),
+            'REDIWM_LOGIN_SESSION': '1', 'DBUS_SYSTEM_BUS_ADDRESS': os.environ['DBUS_SESSION_BUS_ADDRESS'],
+            'PATH': str(root) + os.pathsep + os.environ['PATH'], 'POWER_FIXTURE': str(root),
+        })
+        with IPCClient(root, timeout=15) as ipc:
+            ipc.wait_for('wallpaper_presented', timeout_ms=10000)
+            wait_for(lambda: screen.read_text() == '800' and keyboard.read_text() == '0', 'logind login policy')
+            assert raw.read_text() == '135' and caps.read_text() == '1'
+            assert not calls.exists(), 'startup raced GetSession'
+            def writes():
+                return [r['value'] for r in records(login_log) if r.get('device') == 'lcd']
+            mode.write_text('delay')
+            for _ in range(3):
+                ipc.key_press('XF86MonBrightnessDown')
+            wait_for(lambda: screen.read_text() == '650', 'repeat steps while logind busy')
+            assert writes() == [800, 750, 650], writes()
+            # An external adjustment must be picked up before the next step.
+            screen.write_text('10')
+            mode.write_text('ok')
+            ipc.key_press('XF86MonBrightnessDown')
+            wait_for(lambda: screen.read_text() == '1', 'screen stays lit')
+            mode.write_text('timeout')
+            ipc.key_press('XF86MonBrightnessUp')
+            wait_for(lambda: screen.read_text() == '51', 'write with lost reply')
+            time.sleep(2.2)
+            assert writes().count(51) == 1 and not calls.exists()
+            mode.write_text('AccessDenied')
+            ipc.key_press('XF86MonBrightnessUp')
+            wait_for(lambda: writes()[-1] == 101, 'policy denial')
+            time.sleep(.15)
+            assert not calls.exists(), 'policy denial retried via brightnessctl'
+            mode.write_text('UnknownMethod')
+            screen.write_text('800')
+            ipc.key_press('XF86MonBrightnessDown')
+            wait_for(calls.exists, 'unsupported logind method fallback')
+            assert calls.read_text().splitlines() == [
+                '--class=backlight --device=lcd --machine-readable --min-value=1 set 750']
+            mode.write_text('ok')
+            ipc.key_press('XF86MonBrightnessUp')
+            wait_for(lambda: screen.read_text() == '850', 'native backlight recovered')
+            # The slider must report what the driver accepted, even if it rounded.
+            ipc.open_control_center()
+            ui = UIDriver(ipc)
+            ui.wait_settled('control_center')
+            def slider_at(expected):
+                return any(w.get('name') == 'brightness' and abs(w['value'] - expected) < .001
+                           for w in ui.widgets('control_center'))
+            wait_for(lambda: slider_at(.85), 'native brightness query')
+            mode.write_text('round')
+            ipc.key_press('XF86MonBrightnessDown')
+            wait_for(lambda: slider_at(.782), 'rounded brightness readback')
+            assert writes()[-1] == 800
+            mode.write_text('ok')
+            ui.click(ui.find('brightness', panel='control_center', role='slider'),
+                     panel='control_center', fraction=.6)
+            wait_for(lambda: screen.read_text() in ('600', '610'), 'absolute slider write via logind')
+            # A missing device during readback must not silently switch to the
+            # remaining one. The next explicit operation discovers it afresh.
+            mode.write_text('unplug')
+            ipc.key_press('XF86MonBrightnessUp')
+            wait_for(lambda: not screen.exists(), 'simulated backlight removal')
+            def slider_absent():
+                widgets = ui.widgets('control_center')
+                return widgets and not any(w.get('name') == 'brightness' for w in widgets)
+            wait_for(slider_absent, 'no readback from a different device')
+            assert raw.read_text() == '135'
+            mode.write_text('ok')
+            ipc.key_press('XF86MonBrightnessUp')
+            wait_for(lambda: raw.read_text() == '148', 'rediscovered raw panel')
+            wait_for(lambda: slider_at(148 / 255), 'replacement device readback')
+            assert len(calls.read_text().splitlines()) == 1
+        print('PASS: logind startup, device selection, coalescing, timeout, denial, fallback, readback and removal')
+    finally:
+        if proc is not None:
+            stop_process(proc)
+            stream.close()
+        stop_process(logind)
+        login_stream.close()
 
 
 def run(scale):
@@ -72,6 +193,10 @@ def run(scale):
         supply(True, emit=False)
         hook = root / 'battery.so'
         subprocess.run(['cc', '-shared', '-fPIC', '-Wall', '-Wextra', '-Werror', str(Path(__file__).with_name('battery_hook.c')), '-ldl', '-o', str(hook)], check=True)
+        with tempfile.TemporaryDirectory(prefix='rediwm-native-light-') as native_dir:
+            native = Path(native_dir)
+            (native / 'power_supply').symlink_to(battery.parent)
+            native_brightness(native, hook, scale)
         helpers = root / 'bin'
         helpers.mkdir()
         brightness = helpers / 'brightnessctl'

@@ -378,7 +378,8 @@ App checks include [calculator](tests/calculator.py), [RediTerm](tests/terminal.
 [shell integration](tests/terminal_shell_integration.py)),
 [editor](tests/editor.py),
 [editor visuals](tests/editor_visuals.py) and
-[Files input methods](tests/files_ime.py). Run `python3 tests/text_input_v1.py`
+[Files input methods](tests/files_ime.py). Input methods in the shell's own
+fields: [shell IME](tests/shell_ime.py). Run `python3 tests/text_input_v1.py`
 
 Run `python3 tests/files_client_inspection.py` to qualify the client
 inspection transport (#338): a window's application answers the
@@ -572,7 +573,9 @@ then change a global default and check that the reset device inherits it after
 reload, reconnection and restart.
 
 Power policy: `python3 tests/power_settings.py` uses private PowerProfiles and
-logind services, fake sysfs events, and a fake brightnessctl. Repeat with
+logind services, redirected sysfs backlights and power events, and a fake
+brightnessctl. It checks device selection, startup writes, repeated keys,
+readback, denial, lost replies and the helper fallback. Repeat with
 `REDIWM_TEST_SCALE=1.5`. Also run `tests/idle.py`, `tests/power.py`,
 `tests/power_profiles.py`, `tests/battery_popup.py`, `tests/control_center.py`,
 `tests/hardware_keys.py`, `tests/keyboard_backlight.py` (Linux),

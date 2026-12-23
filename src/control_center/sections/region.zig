@@ -14,6 +14,8 @@ const Child = @import("../../session/child.zig");
 const input_sources_section = @import("input_sources.zig");
 const c = @import("c");
 
+const date_positions = [_]i18n.Message{ i18n.msg("Below time"), i18n.msg("Beside time") };
+
 const days = [_]i18n.Message{ i18n.msg("Sunday"), i18n.msg("Monday"), i18n.msg("Tuesday"), i18n.msg("Wednesday"), i18n.msg("Thursday"), i18n.msg("Friday"), i18n.msg("Saturday") };
 
 pub const Section = struct {
@@ -316,6 +318,15 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, keybo
     const day_toggle = try panel.allocatedRow(a, tr("Show day"),
         .{ .name = "clock_show_day", .kind = .{ .toggle = .{ .on = prefs.clock_show_day, .style = .settings, .owner = cc, .on_change = dayChanged } } },
     );
+    const date_position = try panel.allocatedRow(a, tr("Date position"),
+        .{ .name = "clock_date_position", .kind = .{ .select = .{
+            .labels = panel.translatedLabels(&date_positions),
+            .selected = @intFromEnum(prefs.clock_date_position),
+            .disabled = !prefs.clock_show_day,
+            .owner = cc,
+            .on_change = datePositionChanged,
+        } } },
+    );
     const timing = try card(a, &.{
         panel.sectionTitle(tr("Time & Date")),
         text(tr("Time zone"), 13, false),
@@ -324,6 +335,7 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, keybo
         panel.description(tr("Taskbar, calendar, lock screen and new apps.")),
         seconds_toggle,
         day_toggle,
+        date_position,
         panel.description(tr("Taskbar clock. The date uses your regional format.")),
         text(tr("First day of the week"), 13, false),
         .{ .name = "first_day_of_week", .kind = .{ .select = .{ .labels = panel.translatedLabels(&days), .selected = @intFromEnum(prefs.first_day_of_week), .owner = cc, .on_change = firstDayChanged } }, .width = .{ .percent = 1 } },
@@ -355,6 +367,9 @@ fn secondsChanged(owner: ?*anyopaque, _: usize, on: bool) void {
 }
 fn dayChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     save(owner, "clock_show_day", on);
+}
+fn datePositionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    if (index < date_positions.len) save(owner, "clock_date_position", @enumFromInt(index));
 }
 fn firstDayChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     if (index < days.len) save(owner, "first_day_of_week", @enumFromInt(index));

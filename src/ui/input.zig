@@ -504,6 +504,7 @@ pub const multi_click_ms = input_caret.multi_click_ms;
 pub const multi_click_slop = input_caret.multi_click_slop;
 pub const caret_snap_distance = input_caret.caret_snap_distance;
 pub const Caret = input_caret.Caret;
+pub const Preedit = input_caret.Preedit;
 
 /// Process-wide, like `theme.global`, and for the same reason: widgets read
 /// it at paint time, so there is nothing to thread through the tree.
@@ -532,6 +533,8 @@ pub const Dispatcher = struct {
     /// rebuilds its tree (and so resets its dispatcher) on every keystroke,
     /// which is precisely when a caret must *not* forget where it was.
     caret: Caret = .{},
+    /// Survives `reset`/`bindTree` like the caret; the input relay clears it.
+    preedit: Preedit = .{},
     field_trace_phase: ?f32 = null,
     /// Dropdown type-ahead survives page rebuilds without retaining tree data.
     type_select: TypeSelect = .{},
@@ -544,13 +547,13 @@ pub const Dispatcher = struct {
     /// been freed — unlike `pointerMotion`, this does not dereference.
     pub fn reset(self: *Dispatcher) void {
         self.caret.field = null;
-        self.* = .{ .caret = self.caret, .type_select = self.type_select };
+        self.* = .{ .caret = self.caret, .preedit = self.preedit, .type_select = self.type_select };
     }
 
     pub fn bindTree(self: *Dispatcher, root: *Widget) void {
         if (self.tree == root) return;
         if (self.tree != null) self.caret.field = null;
-        self.* = .{ .tree = root, .caret = self.caret, .type_select = self.type_select };
+        self.* = .{ .tree = root, .caret = self.caret, .preedit = self.preedit, .type_select = self.type_select };
     }
 
     /// The pointer is over something else now, so no scrollbar thumb of `root`
@@ -575,6 +578,17 @@ pub const Dispatcher = struct {
             .segmented => self.setHovered(null),
             else => {},
         };
+    }
+
+    /// Shows an input method's composition in the focused field. True when
+    /// that changed what is drawn; the host then repaints. Composing ends a
+    /// selection drag, as a press ends a composition: never both at once.
+    pub fn setPreedit(self: *Dispatcher, text: []const u8, cursor: i32) bool {
+        if (!self.preedit.set(text, cursor)) return false;
+        if (self.preedit.len > 0) self.text_drag = null;
+        self.caret.noteEdit(anim.nowMs());
+        if (self.focused) |field| field.markPaintDirty();
+        return true;
     }
 
     /// Focus moves are jumps: the caret reappears somewhere unrelated, and a
@@ -814,4 +828,5 @@ pub fn keyEvent(allocator: Allocator, key: Key, mods: Mods) !KeyOutcome {
 
 test {
     _ = @import("input_tests.zig");
+    _ = input_caret;
 }
