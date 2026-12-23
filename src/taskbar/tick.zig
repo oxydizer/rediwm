@@ -34,6 +34,7 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
         bar.server.updateTaskbarFullscreenVisibility();
     }
     if (bar.parked) {
+        @import("capture_tip.zig").clear(bar);
         // Away: the tree stays off, so nothing paints or takes hits; its
         // pending dirt is kept and renders once the bar is revealed again.
         @import("paint.zig").hideMaterial(bar);
@@ -41,6 +42,7 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
     }
     // A fullscreen window on this output keeps the bar hidden.
     bar.tree.node.setEnabled(!bar.fullscreen_hidden);
+    if (bar.fullscreen_hidden) @import("capture_tip.zig").clear(bar);
 
     var causes = bar.paint_causes;
     bar.paint_causes = 0;
@@ -62,6 +64,19 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
     const saving = bar.server.recording.saving();
     const completed = bar.captureCompleted();
     const completion_changed = completed != bar.recording_completed;
+    if (completion_changed) {
+        if (completed and bar.recording_seconds != null) {
+            // The elapsed-time slot becomes the reveal button; the stop slot
+            // becomes Close. Sample the same progress for paint and geometry.
+            bar.capture_completion_seconds = bar.recording_seconds;
+            bar.capture_completion_anim = Anim.initCurve(0, 1, now_ms, anim.curveFor(.taskbar_hover));
+            bar.capture_completion_progress = std.math.clamp(bar.capture_completion_anim.value(now_ms), 0, 1);
+        } else {
+            bar.capture_completion_anim = .{ .to = 1 };
+            bar.capture_completion_progress = 1;
+            bar.capture_completion_seconds = null;
+        }
+    }
     const recording_changed = recording != bar.recording_seconds or saving != bar.recording_saving or completion_changed;
     if (sessions != bar.capture_sessions or recording_changed) {
         const layout_changed = sessions != bar.capture_sessions or (recording == null) != (bar.recording_seconds == null) or completion_changed;
@@ -79,6 +94,31 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
     }
 
     var animating = false;
+    if (completed and bar.capture_completion_seconds != null) {
+        const before = bar.captureWidth();
+        const progress = std.math.clamp(bar.capture_completion_anim.value(now_ms), 0, 1);
+        if (bar.capture_completion_anim.sampleChanged(now_ms, anim.rasterAlphaQuantum())) {
+            bar.capture_completion_progress = progress;
+            if (before != bar.captureWidth()) _ = bar.reconcile(now_ms);
+            bar.capture_dirty = true;
+            bar.dirty = true;
+            causes |= paint_capture;
+        }
+        if (bar.capture_completion_anim.settled(now_ms)) {
+            bar.capture_completion_progress = 1;
+            bar.capture_completion_seconds = null;
+            if (before != bar.captureWidth()) _ = bar.reconcile(now_ms);
+            bar.capture_dirty = true;
+            bar.dirty = true;
+            causes |= paint_capture;
+        } else animating = true;
+    }
+    // Capture controls may move under a stationary pointer during collapse.
+    if (bar.pointer) |xy| {
+        if (completion_changed or animating) bar.pointerMotion(xy[0], xy[1]);
+        @import("capture_tip.zig").sync(bar, bar.hitTest(xy[0], xy[1]));
+    } else @import("capture_tip.zig").clear(bar);
+
     if (bar.battery_shimmer.sweep.sampleChanged(now_ms, anim.rasterPixelQuantum(bar.wlr_output.scale) / (battery_width + 46))) {
         if (bar.battery_state.percent != null) {
             bar.battery_dirty = true;
@@ -208,6 +248,7 @@ pub fn captureAnimations(
     try anim.captureIfLive(allocator, list, &bar.capture_hover, .taskbar_hover, now_ms);
     try anim.captureIfLive(allocator, list, &bar.capture_press, .taskbar_press, now_ms);
     try anim.captureIfLive(allocator, list, &bar.capture_dismiss_hover, .taskbar_hover, now_ms);
+    try anim.captureIfLive(allocator, list, &bar.capture_completion_anim, .taskbar_hover, now_ms);
     for (bar.chips.items) |*chip| {
         try anim.captureIfLive(allocator, list, &chip.hover, .taskbar_hover, now_ms);
         try anim.captureIfLive(allocator, list, &chip.press, .taskbar_press, now_ms);
@@ -230,6 +271,7 @@ pub fn appendAnimations(
     try appendLive(allocator, list, "taskbar.start.open", bar.start.open_amt, now_ms);
     try appendLive(allocator, list, "taskbar.capture.hover", bar.capture_hover, now_ms);
     try appendLive(allocator, list, "taskbar.capture.press", bar.capture_press, now_ms);
+    try appendLive(allocator, list, "taskbar.capture.completion", bar.capture_completion_anim, now_ms);
     try appendLive(allocator, list, "taskbar.capture.dismiss_hover", bar.capture_dismiss_hover, now_ms);
     for (bar.chips.items) |chip| {
         const id = chip.toplevel.id;

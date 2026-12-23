@@ -17,7 +17,6 @@ const icon_text_gap = Taskbar.icon_text_gap;
 const title_pad_right = Taskbar.title_pad_right;
 const paint_chips = Taskbar.paint_chips;
 const capture_label = Taskbar.capture_label;
-const i18n = @import("i18n");
 const ChipState = Taskbar.ChipState;
 const ChipMemo = Taskbar.ChipMemo;
 const ChipRasterKey = Taskbar.ChipRasterKey;
@@ -233,23 +232,36 @@ fn drawPartTextImpl(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
         },
         .tray => {},
         .capture => {
+            const buttons = @import("ui").widgets.button;
+            const vertical = bar.position.vertical();
+            const item_y = if (vertical) (bar.itemLocalBox(.capture) orelse return).y else 0;
+            var renderer = @import("ui").paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
+            const hover = bar.capture_hover.value(now_ms);
             if (bar.captureCompletionBoxes()) |controls| {
-                const buttons = @import("ui").widgets.button;
-                const vertical = bar.position.vertical();
-                const item_y = if (vertical) (bar.itemLocalBox(.capture) orelse return).y else 0;
-                var renderer = @import("ui").paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
-                const hover = bar.capture_hover.value(now_ms);
+                const progress = bar.capture_completion_progress;
                 const dismiss_hover = bar.capture_dismiss_hover.value(now_ms);
+                const folder_x = controls.folder.x - bar.box.x - ox;
+                const folder_y = controls.folder.y - bar.box.y - item_y - oy;
                 buttons.paint(&renderer, .{
-                    .x = @floatFromInt(controls.folder.x - bar.box.x - ox),
-                    .y = @floatFromInt(controls.folder.y - bar.box.y - item_y - oy),
+                    .x = @floatFromInt(folder_x),
+                    .y = @floatFromInt(folder_y),
                     .w = @floatFromInt(controls.folder.width),
                     .h = @floatFromInt(controls.folder.height),
                 }, .{
                     .variant = .secondary,
                     .size = .sm,
-                    .icon = .folder,
+                    .icon = if (progress > 0.40) .folder else null,
+                    .icon_scale = @max(0.01, @min(0.5, (progress - 0.40) / 1.2)),
                 }, .{ .pointer = if (hover > 0) .hover else .idle, .hover_amount = hover });
+                if (bar.capture_completion_seconds) |seconds| {
+                    if (progress < 0.5) {
+                        var storage: [32]u8 = undefined;
+                        const label = @import("../capture/recording.zig").label(seconds, &storage);
+                        var color = textColor(Color.glyph);
+                        color.a *= 1 - progress * 2;
+                        drawCenteredText(buf.pixels, buf.width, buf.height, .{ .x = folder_x, .y = folder_y, .w = controls.folder.width, .h = controls.folder.height }, label, color, scale, .manrope, 12) catch {};
+                    }
+                }
                 buttons.paint(&renderer, .{
                     .x = @floatFromInt(controls.dismiss.x - bar.box.x - ox),
                     .y = @floatFromInt(controls.dismiss.y - bar.box.y - item_y - oy),
@@ -262,19 +274,34 @@ fn drawPartTextImpl(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
                 }, .{ .pointer = if (dismiss_hover > 0) .hover else .idle, .hover_amount = dismiss_hover });
                 return;
             }
+            if (bar.recordingBoxes()) |controls| {
+                var storage: [32]u8 = undefined;
+                const label = @import("../capture/recording.zig").label(bar.server.recording.elapsed_seconds orelse 0, &storage);
+                drawCenteredText(buf.pixels, buf.width, buf.height, .{
+                    .x = controls.duration.x - bar.box.x - ox,
+                    .y = controls.duration.y - bar.box.y - item_y - oy,
+                    .w = controls.duration.width,
+                    .h = controls.duration.height,
+                }, label, textColor(Color.glyph), scale, .manrope, 12) catch {};
+                buttons.paint(&renderer, .{
+                    .x = @floatFromInt(controls.stop.x - bar.box.x - ox),
+                    .y = @floatFromInt(controls.stop.y - bar.box.y - item_y - oy),
+                    .w = @floatFromInt(controls.stop.width),
+                    .h = @floatFromInt(controls.stop.height),
+                }, .{
+                    .variant = .secondary,
+                    .size = .sm,
+                    .icon = .stop,
+                    .destructive = true,
+                }, .{ .pointer = if (bar.server.recording.saving()) .disabled else if (hover > 0) .hover else .idle, .hover_amount = hover });
+                return;
+            }
             const capture_x: i32 = @intFromFloat(@round(bar.captureX()));
             const capture_width = bar.captureWidth();
-            var storage: [128]u8 = undefined;
-            const label = if (bar.recording_saving)
-                i18n.tr("Saving recording")
-            else if (bar.recording_seconds) |seconds|
-                @import("../capture/recording.zig").label(seconds, &storage)
-            else
-                capture_label;
+            const label = capture_label;
             const label_w = text.measureWidth(label, .manrope, 12, scale) catch 0;
             if (bar.position.vertical() and label_w > capture_width - 4) {
                 const size: f32 = @floatFromInt(@min(10, capture_width));
-                var renderer = @import("ui").paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
                 renderer.fillRect(@as(f32, @floatFromInt(capture_x - ox)) + (@as(f32, @floatFromInt(capture_width)) - size) / 2, (@as(f32, @floatFromInt(band_h)) - size) / 2, size, size, .{ .color = .{ 1, 1, 1, 1 }, .radius = 1 });
                 return;
             }

@@ -196,9 +196,9 @@ Press **Ctrl+Shift+S** and select **Video**, or press **Ctrl+Shift+R** to open
 the picker in Video mode. Drag a region, select **Window** to record a native
 Wayland window's isolated client content, or select **Record Screen** to
 record that monitor. Closing or minimizing the selected window ends the
-recording. Select **Stop recording** in the taskbar or press **Ctrl+Shift+R**
-again to save a silent MP4. The taskbar shows elapsed time
-while recording. After a successful stop, the taskbar shows a folder icon
+recording. Select the red Stop button in the taskbar or press **Ctrl+Shift+R**
+again to save a silent MP4. The taskbar shows elapsed time before the Stop button
+while recording. After a successful stop, the time slot contracts into a folder icon
 and a close button for the latest saved capture.
 RediWM uses its bundled `rediwm-recorder` with the system
 FFmpeg libraries. Recordings are saved under the XDG videos directory
@@ -209,7 +209,7 @@ the same policy under `XDG_PICTURES_DIR` (`~/Pictures`) in `Screenshots`, named
 `Screenshot-YYYY-MM-DD_HH-MM-SS.png` and are also copied to the clipboard.
 Press **Ctrl+Shift+S** for a region, **Window** to select a single visible
 window’s client content, or **Full Screen** to capture the output. Turn
-**Save screenshots to disk** off directly in the picker or in
+the disk-shaped **Save screenshots to disk** toggle off directly in the picker or in
 **Settings → Desktop** (or set
 `screenshot_save_to_disk = false` under `[compositor]`) to copy interactive
 screenshots without creating a file or directory. An explicit path given to

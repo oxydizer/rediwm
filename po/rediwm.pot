@@ -8670,6 +8670,18 @@ msgstr ""
 msgid "Save screenshots to disk"
 msgstr ""
 
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk (unavailable while recording)"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: Off"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: On"
+msgstr ""
+
 #: src/clock/dialog.zig
 msgid "Save"
 msgstr ""
@@ -8802,7 +8814,8 @@ msgstr ""
 msgid "Saving image…"
 msgstr ""
 
-#: src/taskbar/chip_text.zig
+#: src/ipc/handlers_widgets.zig
+#: src/taskbar/capture_tip.zig
 msgid "Saving recording"
 msgstr ""
 
@@ -9702,8 +9715,14 @@ msgstr ""
 msgid "Stop preview"
 msgstr ""
 
-#: src/capture/recording.zig
+#: src/ipc/handlers_widgets.zig
+#: src/taskbar/capture_tip.zig
 msgid "Stop recording"
+msgstr ""
+
+#: src/ipc/handlers_widgets.zig
+#: src/taskbar/capture_tip.zig
+msgid "Stop sharing"
 msgstr ""
 
 #: src/transfers/popup_rows.zig

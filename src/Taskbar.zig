@@ -181,6 +181,13 @@ capture_sessions: usize = 0,
 recording_seconds: ?u64 = null,
 recording_saving: bool = false,
 recording_completed: bool = false,
+capture_completion_anim: Anim = .{ .to = 1 },
+capture_completion_progress: f32 = 1,
+capture_completion_seconds: ?u64 = null,
+capture_tip: @import("ui_tooltip.zig") = .{},
+capture_tip_target: Target = .none,
+capture_tip_anchor: ?wlr.Box = null,
+capture_tip_label: ?[]const u8 = null,
 
 start: start_button.State = .{},
 start_logo: ?icon_service.Entry = null,
@@ -343,6 +350,8 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
         .clock_minute = @divFloor(c_time.time(null), 60),
         .timer = undefined,
     };
+    bar.capture_tip.create(tree) catch {};
+    errdefer bar.capture_tip.deinit();
     bar.node_data = .{ .role = .{ .taskbar = bar } };
     scene_data.SceneData.attach(&bar.node_data, &buffer_node.node);
     scene_data.SceneData.attach(&bar.node_data, &start_node.node);
@@ -371,6 +380,7 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
 pub fn destroy(bar: *Taskbar) void {
     if (bar.server.tray) |tray_mgr| tray_mgr.closeMenu();
     bar.server.input.detachTaskbar(bar);
+    bar.capture_tip.deinit();
     bar.timer.remove();
     if (bar.blink_timer) |timer| timer.remove();
     if (bar.reveal_timer) |timer| timer.remove();
@@ -461,9 +471,8 @@ pub fn applyInputSource(bar: *Taskbar, presence_changed: bool) void {
     bar.wlr_output.scheduleFrame();
 }
 
-/// A published capture makes its actual folder available on every bar.
+/// The frame tick reconciles completion geometry and starts its transition.
 pub fn applyCaptureFolders(bar: *Taskbar) void {
-    _ = bar.reconcile(nowMs());
     bar.tray_dirty = @splat(true);
     bar.clock_dirty = true;
     bar.capture_dirty = true;
@@ -616,6 +625,7 @@ pub const itemShown = taskbar_layout.itemShown;
 pub const capturing = taskbar_layout.capturing;
 pub const captureCompleted = taskbar_layout.captureCompleted;
 pub const captureCompletionBoxes = taskbar_layout.captureCompletionBoxes;
+pub const recordingBoxes = taskbar_layout.recordingBoxes;
 pub const captureWidth = taskbar_layout.captureWidth;
 pub const captureLabelWidth = taskbar_layout.captureLabelWidth;
 pub const captureX = taskbar_layout.captureX;

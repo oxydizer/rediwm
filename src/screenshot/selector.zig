@@ -24,6 +24,8 @@ window_hover_id: ?u64 = null,
 tree: ?*sn.Tree = null,
 toolbar: *sn.Buffer = undefined,
 toolbar_layout: Toolbar = undefined,
+tip: @import("../ui_tooltip.zig") = .{},
+tip_target: ?Toolbar.Control = null,
 shades: [4]?*sn.Rect = @splat(null),
 borders: [4]?*sn.Buffer = @splat(null),
 // GLES can release SceneBuffer.buffer after uploading its pixels. Keep the
@@ -48,6 +50,7 @@ fn selectionWhite() col.Straight {
 }
 
 pub fn cancel(self: *Self) void {
+    self.tip.deinit();
     if (self.tree) |tree| tree.node.destroy();
     if (self.output) |output| output.server.input.setDefaultCursor();
     self.* = .{};
@@ -60,6 +63,10 @@ pub fn open(self: *Self, server: *Server) !void {
 pub fn openMode(self: *Self, server: *Server, mode: Mode) !void {
     if (server.locker != null or server.polkit_dialog != null or server.input.active_buttons != 0 or server.input.cursor_mode != .passthrough) return;
     self.cancel();
+    var bars = server.outputs.iterator(.forward);
+    while (bars.next()) |out| {
+        if (out.taskbar) |bar| bar.pointerLeave();
+    }
     server.switcher.cancel();
     // Keep open panels in the scene being captured. Modal input routing keeps
     // selection gestures from activating or dismissing them.
@@ -87,6 +94,9 @@ pub fn openMode(self: *Self, server: *Server, mode: Mode) !void {
     self.toolbar.setDestSize(toolbar_box.width, Toolbar.height);
     self.toolbar.node.setPosition(toolbar_box.x, toolbar_box.y);
     try self.paintToolbar(mode);
+    if (self.tip.create(self.tree.?)) {
+        stats.global_stats.screenshot_selection.scene_nodes_created += 1;
+    } else |_| {}
     self.dirty = true;
     self.flush(output);
 }
@@ -245,8 +255,14 @@ fn paintToolbar(self: *Self, mode: Mode) !void {
     }, .{});
     buttons.paint(&renderer, paintRect(layout.cancel), .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Cancel") }, .{});
     const server = self.output.?.server;
-    const save_box = layout.save_to_disk;
-    ui.widgets.checkbox.paint(&renderer, .{ .x = @floatFromInt(save_box.x), .y = @floatFromInt(save_box.y), .w = @floatFromInt(save_box.width), .h = @floatFromInt(save_box.height) }, i18n.tr("Save screenshots to disk"), .{ .checked = server.config.compositor.screenshot_save_to_disk, .disabled = mode != .screenshot or server.screenshot_save_pending });
+    buttons.paint(&renderer, paintRect(layout.save_to_disk), .{
+        .variant = .secondary,
+        .icon = .save,
+        .label = i18n.tr("Save screenshots to disk"),
+    }, .{
+        .selected = mode == .screenshot and server.config.compositor.screenshot_save_to_disk,
+        .pointer = if (mode != .screenshot or server.screenshot_save_pending) .disabled else .idle,
+    });
     renderer.drawText(12, Toolbar.bar_height + 6, @max(0, width - 24), 22, .{ .content = if (self.window_pick) i18n.tr("Click a window · Esc to cancel") else if (mode == .recording) i18n.tr("Drag to record a region · Esc to cancel") else if (self.output.?.server.config.compositor.screenshot_save_to_disk) i18n.tr("Drag to save and copy · Esc to cancel") else i18n.tr("Drag to copy · Esc to cancel"), .font_size = 13, .color = selectionWhite().toRgba() });
     self.toolbar.setBuffer(&image.base);
     stats.global_stats.screenshot_selection.toolbar_paints += 1;
@@ -256,6 +272,7 @@ fn paintToolbar(self: *Self, mode: Mode) !void {
 /// session and its config job, not to a particular picker instance.
 pub fn preferenceChanged(self: *Self) void {
     const output = self.output orelse return;
+    self.hideTip();
     self.paintToolbar(self.mode) catch |err| {
         std.log.warn("could not repaint screenshot destination preference: {}", .{err});
         return;
@@ -352,7 +369,54 @@ fn hoverWindow(self: *Self, x: f64, y: f64) void {
     self.invalidate();
 }
 
+pub fn tipLabel(self: *const Self, control: Toolbar.Control) ?[]const u8 {
+    return switch (control) {
+        .cancel => i18n.tr("Cancel"),
+        .save_to_disk => if (self.mode == .recording)
+            i18n.tr("Save screenshots to disk (unavailable while recording)")
+        else if (self.output.?.server.config.compositor.screenshot_save_to_disk)
+            i18n.tr("Save screenshots to disk: On")
+        else
+            i18n.tr("Save screenshots to disk: Off"),
+        else => null,
+    };
+}
+
+fn hideTip(self: *Self) void {
+    self.tip_target = null;
+    if (self.tip.hide()) if (self.output) |output| output.wlr_output.scheduleFrame();
+}
+
+fn updateTip(self: *Self, x: f64, y: f64) void {
+    const output = self.output orelse return;
+    const target = if (self.dragging) null else self.toolbar_layout.controlAt(x - @as(f64, @floatFromInt(self.box.x)), y - @as(f64, @floatFromInt(self.box.y)));
+    const symbol = if (target) |control| if (self.tipLabel(control) != null) control else null else null;
+    if (symbol == self.tip_target) return;
+    self.hideTip();
+    self.tip_target = symbol;
+    if (symbol != null) self.tip.arm(output.server.wl_server.getEventLoop(), self, tipExpired);
+}
+
+fn tipExpired(owner: *anyopaque) void {
+    const self: *Self = @ptrCast(@alignCast(owner));
+    const output = self.output orelse return;
+    if (self.dragging) return;
+    const target = self.tip_target orelse return;
+    const label = self.tipLabel(target) orelse return;
+    const control = self.toolbar_layout.controlBox(target);
+    const toolbar = self.toolbar_layout.box;
+    const anchor: wlr.Box = .{
+        .x = self.box.x + toolbar.x + control.x,
+        .y = self.box.y + toolbar.y,
+        .width = control.width,
+        .height = Toolbar.height,
+    };
+    self.tip.show(label, anchor, self.box, .bottom, self.box.x, self.box.y, output.wlr_output.scale) catch return;
+    if (self.tip.box != null) output.wlr_output.scheduleFrame();
+}
+
 pub fn motion(self: *Self, x: f64, y: f64) void {
+    self.updateTip(x, y);
     if (self.window_pick) {
         self.hoverWindow(x, y);
         return;
@@ -381,6 +445,7 @@ pub fn button(self: *Self, button_code: u32, pressed: bool, x: f64, y: f64) void
     const lx = @as(i32, @intFromFloat(x)) - self.box.x;
     const ly = @as(i32, @intFromFloat(y)) - self.box.y;
     if (pressed) {
+        self.hideTip();
         const layout = self.toolbar_layout;
         const local_x = x - @as(f64, @floatFromInt(self.box.x));
         const local_y = y - @as(f64, @floatFromInt(self.box.y));

@@ -640,15 +640,25 @@ def run_custom_dirs():
                 wait_for_capture_sessions(ipc, 1, "recording session did not start")
                 wait_for(lambda: next(shots.glob("*.part-*"), None), "recorder received no frames")
                 assert not (tmp / "Videos").exists(), "the default destination was created beside the configured one"
-                # The shortcut toggles stop; the clip publishes its staged
-                # bytes onto the first free name and reports it.
-                recording_shortcut(ipc)
+                # Duration is not a stop target: it is a separate read-only label.
+                ui = UIDriver(ipc)
+                duration = ui.panel_target("taskbar", "capture_duration")
+                stop = ui.panel_target("taskbar", "capture_indicator")
+                assert duration["role"] == "text" and stop["role"] == "button", (duration, stop)
+                assert duration["global_box"]["x"] < stop["global_box"]["x"], (duration, stop)
+                ui.panel_click("taskbar", "capture_duration")
+                wait_for_capture_sessions(ipc, 1, "elapsed-time label stopped the recorder")
+                ui.panel_hover("taskbar", "capture_indicator")
+                wait_for(lambda: any(w.get("semantic_id") == "capture_tooltip" and w.get("label") == "Stop recording" and w.get("visible") for w in ui.widgets("taskbar")), "Stop tooltip missing")
+                # The symbolic Stop button publishes its staged bytes.
+                ui.panel_click("taskbar", "capture_indicator")
                 region = wait_for(lambda: next(iter(published(shots)), None), "recording did not save")
                 assert RECORDING_NAME.match(region.name), region.name
                 assert probe(region) == clean.size, "configured-destination recording has the wrong dimensions"
                 wait_for_capture_sessions(ipc, 0, "recording did not stop")
                 ui = UIDriver(ipc)
                 wait_for(lambda: any(w.get("semantic_id") == "capture_folder" and w.get("visible") for w in ui.widgets("taskbar")), "completed recording controls not visible")
+                assert not any(w.get("semantic_id") == "capture_duration" and w.get("visible") for w in ui.widgets("taskbar")), "elapsed time survived completion"
                 assert not marker.exists(), "recording completion launched Files without a click"
                 ui.panel_click("taskbar", "capture_folder")
                 wait_for(marker.exists, "Open recordings folder did not launch the configured file manager")

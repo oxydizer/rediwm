@@ -20,7 +20,6 @@ const paint_chips = Taskbar.paint_chips;
 const paint_tray = Taskbar.paint_tray;
 const paint_clock = Taskbar.paint_clock;
 const capture_label = Taskbar.capture_label;
-const i18n = @import("i18n");
 const TrayKind = Taskbar.TrayKind;
 const Bleed = Taskbar.Bleed;
 const battery_width = Taskbar.battery_width;
@@ -269,34 +268,59 @@ pub fn captureCompleted(bar: *Taskbar) bool {
 }
 
 pub const CaptureCompletionBoxes = struct { folder: wlr.Box, dismiss: wlr.Box };
+pub const RecordingBoxes = struct { duration: wlr.Box, stop: wlr.Box };
+const CapturePair = struct { first: wlr.Box, second: wlr.Box };
 
-pub fn captureCompletionBoxes(bar: *Taskbar) ?CaptureCompletionBoxes {
-    if (!bar.captureCompleted()) return null;
-    const area = if (bar.position.vertical()) bar.itemBox(.capture) orelse return null else bar.captureIndicatorBox() orelse return null;
+fn capturePair(bar: *Taskbar) ?CapturePair {
+    const area = captureAreaBox(bar) orelse return null;
     const vertical = bar.position.vertical();
     const span = if (vertical) area.height else area.width;
     if (span < 2 or area.width <= 0 or area.height <= 0) return null;
     const gap = @min(completion_gap, span - 2);
-    const dismiss = @min(trayHit(), @max(1, if (vertical) @divTrunc(span - gap, 2) else span - gap - 1));
-    const first = span - dismiss - gap;
-    var folder_box = area;
-    var close_box = area;
+    const second_span = @min(trayHit(), @max(1, if (vertical) @divTrunc(span - gap, 2) else span - gap - 1));
+    const first_span = span - second_span - gap;
+    var first = area;
+    var second = area;
     if (vertical) {
-        folder_box.height = first;
-        close_box.y += first + gap;
-        close_box.height = dismiss;
+        first.height = first_span;
+        second.y += first_span + gap;
+        second.height = second_span;
     } else {
-        folder_box.width = first;
-        close_box.x += first + gap;
-        close_box.width = dismiss;
+        first.width = first_span;
+        second.x += first_span + gap;
+        second.width = second_span;
     }
-    return .{ .folder = folder_box, .dismiss = close_box };
+    return .{ .first = first, .second = second };
+}
+
+pub fn captureCompletionBoxes(bar: *Taskbar) ?CaptureCompletionBoxes {
+    if (!bar.captureCompleted()) return null;
+    const pair = capturePair(bar) orelse return null;
+    return .{ .folder = pair.first, .dismiss = pair.second };
+}
+
+pub fn recordingBoxes(bar: *Taskbar) ?RecordingBoxes {
+    if (bar.server.recording.elapsed_seconds == null or bar.captureCompleted()) return null;
+    const pair = capturePair(bar) orelse return null;
+    return .{ .duration = pair.first, .stop = pair.second };
+}
+
+fn recordingDurationWidth(bar: *Taskbar) i32 {
+    const scale = bar.wlr_output.scale;
+    if (bar.recording_width.get(scale)) |width| return @intFromFloat(width);
+    var storage: [32]u8 = undefined;
+    const sample = @import("../capture/recording.zig").label(999 * std.time.s_per_min + 59, &storage);
+    const measured = text.measureWidth(sample, .manrope, 12, scale) catch 48;
+    return @intFromFloat(bar.recording_width.put(scale, @floatFromInt(@max(trayHit(), measured + 12))));
 }
 
 pub fn captureWidth(bar: *Taskbar) i32 {
-    if (bar.captureCompleted()) {
-        if (bar.position.vertical()) return @max(1, @min(bar.box.width - 8, trayHit()));
-        return 2 * trayHit() + completion_gap;
+    const completed = bar.captureCompleted();
+    const recording = bar.server.recording.elapsed_seconds != null;
+    if (completed or recording) {
+        const width = @import("../capture/controls_geometry.zig").completionWidth(trayHit(), recordingDurationWidth(bar), completion_gap, if (completed) bar.capture_completion_progress else 0);
+        if (bar.position.vertical()) return @max(1, @min(bar.box.width - 8, width - trayHit() - completion_gap));
+        return width;
     }
     if (bar.position.vertical()) return @max(1, @min(bar.box.width - 8, @max(trayHit(), bar.captureLabelWidth() + 24)));
     return @max(trayHit(), bar.captureLabelWidth() + 24);
@@ -304,15 +328,9 @@ pub fn captureWidth(bar: *Taskbar) i32 {
 
 pub fn captureLabelWidth(bar: *Taskbar) i32 {
     const scale = bar.wlr_output.scale;
-    const recording = bar.server.recording.elapsed_seconds != null;
-    const cache = if (recording) &bar.recording_width else &bar.capture_width;
-    if (cache.get(scale)) |width| return @intFromFloat(width);
-    var storage: [128]u8 = undefined;
-    const three_digit_minutes = 999 * std.time.s_per_min + 59;
-    const label = if (recording) @import("../capture/recording.zig").label(three_digit_minutes, &storage) else capture_label;
-    const width = text.measureWidth(label, .manrope, 12, scale) catch return 80;
-    const saving_width = if (recording) text.measureWidth(i18n.tr("Saving recording"), .manrope, 12, scale) catch 0 else 0;
-    return @intFromFloat(cache.put(scale, @floatFromInt(@max(width, saving_width))));
+    if (bar.capture_width.get(scale)) |width| return @intFromFloat(width);
+    const width = text.measureWidth(capture_label, .manrope, 12, scale) catch return 80;
+    return @intFromFloat(bar.capture_width.put(scale, @floatFromInt(width)));
 }
 
 pub fn captureX(bar: *Taskbar) f32 {
@@ -320,21 +338,25 @@ pub fn captureX(bar: *Taskbar) f32 {
     return bar.item_layout.x[@backingInt(taskbar_items.Item.capture)] orelse 0;
 }
 
-pub fn captureIndicatorBox(bar: *Taskbar) ?wlr.Box {
+fn captureAreaBox(bar: *Taskbar) ?wlr.Box {
     if (!bar.capturing()) return null;
-    if (bar.position.vertical()) {
-        var area = bar.itemBox(.capture) orelse return null;
-        area.y += @divTrunc(area.height - trayHit(), 2);
-        area.height = trayHit();
-        return area;
-    }
-    const x = bar.captureX();
+    if (bar.position.vertical()) return bar.itemBox(.capture);
     return .{
-        .x = bar.box.x + @as(i32, @intFromFloat(@round(x))),
+        .x = bar.box.x + @as(i32, @intFromFloat(@round(bar.captureX()))),
         .y = bar.box.y + @divTrunc(bar.box.height - trayHit(), 2),
         .width = bar.captureWidth(),
         .height = trayHit(),
     };
+}
+
+pub fn captureIndicatorBox(bar: *Taskbar) ?wlr.Box {
+    if (bar.recordingBoxes()) |boxes| return boxes.stop;
+    var area = captureAreaBox(bar) orelse return null;
+    if (bar.position.vertical()) {
+        area.y += @divTrunc(area.height - trayHit(), 2);
+        area.height = trayHit();
+    }
+    return area;
 }
 
 pub fn sharedChipWidth(bar: *Taskbar, count: usize) f32 {
@@ -375,7 +397,7 @@ fn verticalLayout(bar: *Taskbar, items: taskbar_items.Config, window_count: usiz
     const tray_height = @as(f32, @floatFromInt(tray_rows)) * status_row;
     const windows_height = @as(f32, @floatFromInt(window_count)) * @as(f32, @floatFromInt(rowPitch()));
     const battery_height = if (bar.battery_state.percent == null) 0 else status_row;
-    const capture_height = if (bar.captureCompleted()) 2 * status_row else if (bar.capturing()) status_row else 0;
+    const capture_height = if (bar.captureCompleted() or bar.server.recording.elapsed_seconds != null) 2 * status_row else if (bar.capturing()) status_row else 0;
     const end: f32 = @floatFromInt(@max(side_item_inset, bar.box.height - side_item_inset));
     return taskbar_items.arrange(items, side_item_inset, end, @as(f32, @floatFromInt(bar.box.height)) / 2, .{ battery_height, status_row, status_row, row, row, windows_height, tray_height, status_row, capture_height, status_row, status_row, status_row, status_row }, 0, side_section_gap);
 }
@@ -383,7 +405,7 @@ fn verticalLayout(bar: *Taskbar, items: taskbar_items.Config, window_count: usiz
 pub const side_status_items = [_]taskbar_items.Item{ .volume, .wifi, .power, .wired, .input_source, .desktop_mode, .transfers, .battery };
 
 fn sideStatusCount(bar: *Taskbar) i32 {
-    var count: i32 = if (bar.captureCompleted()) 2 else @intFromBool(bar.capturing());
+    var count: i32 = if (bar.captureCompleted() or bar.server.recording.elapsed_seconds != null) 2 else @intFromBool(bar.capturing());
     for (side_status_items) |item| count += @intFromBool(bar.itemShown(item));
     return count;
 }

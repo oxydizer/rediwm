@@ -19,9 +19,8 @@ pub const Box = struct {
 
 const max_width = 510;
 const button_height = 42;
-const primary_height = 58;
-pub const bar_height = 92;
-pub const height = 122;
+pub const bar_height = 58;
+pub const height = 88;
 
 box: Box,
 modes: [2]Box,
@@ -32,23 +31,23 @@ save_to_disk: Box,
 
 pub fn layout(output_width: i32) Toolbar {
     const width = @min(max_width, output_width);
-    const gap: i32 = @min(8, @divTrunc(width, 12));
-    const usable = width - 6 * gap;
-    const close_width = @min(36, @divTrunc(usable, 5));
-    const mode_width = @divTrunc(usable - close_width, 4);
-    const monitor_width = usable - close_width - 3 * mode_width;
+    const gap: i32 = @min(8, @divTrunc(width, 14));
+    const usable = width - 7 * gap;
+    const icon_width = @min(36, @divTrunc(usable, 6));
+    const mode_width = @divTrunc(usable - 2 * icon_width, 4);
+    const monitor_width = usable - 2 * icon_width - 3 * mode_width;
     return .{
         .box = .{ .x = @divTrunc(output_width - width, 2), .y = 20, .width = width, .height = height },
         .modes = .{ buttonBox(gap, mode_width), buttonBox(2 * gap + mode_width, mode_width) },
         .window = buttonBox(3 * gap + 2 * mode_width, mode_width),
         .monitor = buttonBox(4 * gap + 3 * mode_width, monitor_width),
-        .cancel = buttonBox(width - gap - close_width, close_width),
-        .save_to_disk = .{ .x = gap * 2, .y = primary_height, .width = width - gap * 4, .height = bar_height - primary_height - 4 },
+        .cancel = buttonBox(width - gap - icon_width, icon_width),
+        .save_to_disk = buttonBox(width - 2 * gap - 2 * icon_width, icon_width),
     };
 }
 
 fn buttonBox(x: i32, width: i32) Box {
-    return .{ .x = x, .y = @divTrunc(primary_height - button_height, 2), .width = width, .height = button_height };
+    return .{ .x = x, .y = @divTrunc(bar_height - button_height, 2), .width = width, .height = button_height };
 }
 
 pub fn controlBox(toolbar: Toolbar, control: Control) Box {
@@ -80,6 +79,13 @@ test "capture toolbar input follows the same boxes on wide and narrow outputs" {
             const box = toolbar.controlBox(control);
             try std.testing.expect(box.width > 0 and box.height > 0);
             try std.testing.expect(box.x >= 0 and box.x + box.width <= toolbar.box.width);
+            try std.testing.expectEqual(toolbar.modes[0].y, box.y);
+            try std.testing.expectEqual(toolbar.modes[0].height, box.height);
+            for (controls) |other| {
+                if (other == control) continue;
+                const next = toolbar.controlBox(other);
+                try std.testing.expect(box.x + box.width <= next.x or next.x + next.width <= box.x);
+            }
             const x: f64 = @floatFromInt(toolbar.box.x + box.x + @divTrunc(box.width, 2));
             const y: f64 = @floatFromInt(toolbar.box.y + box.y + @divTrunc(box.height, 2));
             try std.testing.expectEqual(@as(?Control, control), toolbar.controlAt(x, y));

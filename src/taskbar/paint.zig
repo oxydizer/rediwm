@@ -519,7 +519,7 @@ fn paintPreparedPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
     if (layers == .glyph and part != .start) {
         // A reused buffer still holds an earlier frame: the glyph goes over nothing.
         @memset(buf.pixels, 0);
-    } else if (part == .capture and bar.captureCompleted()) {
+    } else if (part == .capture and (bar.captureCompleted() or bar.recordingBoxes() != null)) {
         @memset(buf.pixels, 0);
     } else if (polygon) |poly| {
         // The raster reaches no further than the bar's own box.

@@ -172,7 +172,7 @@ pub fn saving(self: *const Self) bool {
 }
 
 pub fn label(seconds: u64, storage: []u8) []const u8 {
-    return std.fmt.bufPrint(storage, "{s}  {d:0>2}:{d:0>2}", .{ i18n.tr("Stop recording"), seconds / 60, seconds % 60 }) catch i18n.tr("Stop recording");
+    return std.fmt.bufPrint(storage, "{d:0>2}:{d:0>2}", .{ seconds / 60, seconds % 60 }) catch "00:00";
 }
 
 fn tick(self: *Self) c_int {

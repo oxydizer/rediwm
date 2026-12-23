@@ -69,11 +69,23 @@ def run(scale, builtin):
                          "second capture publication was not acknowledged")
                 ipc.wait_for_frame()
                 assert not marker.exists(), "publication launched the file manager automatically"
+
+                def tip():
+                    return next((w["label"] for w in ui.widgets("taskbar")
+                                 if w.get("semantic_id") == "capture_tooltip" and w.get("visible")), None)
+
+                ui.panel_hover("taskbar", "capture_folder")
+                assert tip() is None, "folder tooltip appeared immediately"
+                wait_for(lambda: tip() == "Open screenshots folder", "folder tooltip missing")
+                ui.panel_hover("taskbar", "capture_dismiss")
+                assert tip() is None, "old tooltip survived target change"
+                wait_for(lambda: tip() == "Close", "dismiss tooltip missing")
                 ui.panel_click("taskbar", "capture_folder")
                 wait_for(marker.exists, "preferred file manager was not launched")
                 assert marker.read_text().splitlines() == [str(latest if builtin else shots)], marker.read_text()
                 ui.panel_click("taskbar", "capture_dismiss")
                 wait_for(lambda: not controls_present(), "completion controls did not dismiss")
+                assert tip() is None, "dismiss left a tooltip"
                 assert first.exists() and latest.exists(), "dismiss removed published files"
                 ipc.key_press("Print")
                 wait_for(lambda: len(list(shots.glob("*.png"))) == 3, "third Print did not publish")

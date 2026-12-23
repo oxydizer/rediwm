@@ -58,7 +58,21 @@ def session(runtime, home, config, expected, toggle):
             # The picker shows the same persisted preference and can change it.
             screenshot_shortcut(ipc)
             ipc.wait_for_frame()
-            assert ui.panel_target("capture_picker", "save_to_disk")["selected"] is expected
+            save = ui.panel_target("capture_picker", "save_to_disk")
+            assert save["selected"] is expected and save["role"] == "button"
+            assert save["box"]["y"] == ui.panel_target("capture_picker", "cancel")["box"]["y"], "Save toggle grew a second row"
+
+            def picker_tip():
+                return next((w["label"] for w in ui.widgets("capture_picker")
+                             if w.get("semantic_id") == "capture_picker_tooltip" and w.get("visible")), None)
+
+            ui.panel_hover("capture_picker", "save_to_disk")
+            assert picker_tip() is None, "tooltip appeared without its delay"
+            wait_for(lambda: picker_tip() == ("Save screenshots to disk: On" if expected else "Save screenshots to disk: Off"),
+                     "Save toggle tooltip missing")
+            ui.panel_hover("capture_picker", "cancel")
+            assert picker_tip() is None, "old tooltip survived a target change"
+            wait_for(lambda: picker_tip() == "Cancel", "Cancel tooltip missing")
             if expected:
                 for wanted in (False, True):
                     ui.panel_click("capture_picker", "save_to_disk")
