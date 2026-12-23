@@ -20,6 +20,12 @@ def check(setting, override, expected, fallback, missing_icd=False, binary=None)
         proc, log = spawn_compositor(tmp, config_content=f'[compositor]\nxwayland = false\nrenderer = "{setting}"\n',
                                      renderer=override, env_extra=env, binary=binary)
         try:
+            if expected is None:
+                assert proc.wait(timeout=15) != 0
+                text = Path(log.name).read_text(errors="replace")
+                assert "VulkanUnavailable" in text and "Running compositor on" not in text, text[-1500:]
+                print(f"PASS override={override} rejected without a usable Vulkan device")
+                return
             with IPCClient(tmp) as ipc:
                 runtime = ipc.get_runtime()
                 assert (runtime["renderer"], runtime["renderer_setting"], runtime["renderer_fallback"]) == (
@@ -31,7 +37,7 @@ def check(setting, override, expected, fallback, missing_icd=False, binary=None)
         print(f"PASS config={setting} override={override or 'unset'} active={expected} fallback={fallback}")
 
 
-def output_failures(binary):
+def output_failures(binary, renderer):
     with tempfile.TemporaryDirectory(prefix="rediwm-renderer-failure-") as directory:
         root = Path(directory)
         hook = root / "failure.so"
@@ -50,7 +56,8 @@ def output_failures(binary):
             if outputs == 2 and fallback:
                 config += '[[outputs]]\nname = "HEADLESS-2"\nenabled = false\n'
             proc, log = spawn_compositor(tmp, config_content=config,
-                                         outputs=str(outputs), renderer="", env_extra=env, binary=binary)
+                                         outputs=str(outputs), renderer="" if renderer == "vulkan" else renderer,
+                                         env_extra=env, binary=binary)
 
             def log_text():
                 assert proc.poll() is None, Path(log.name).read_text(errors="replace")[-2000:]
@@ -62,13 +69,13 @@ def output_failures(binary):
                     wait_for(lambda: log_text().count("Running compositor on WAYLAND_DISPLAY") == 2,
                              "no compositor restart after Vulkan failure")
                 with IPCClient(tmp) as ipc:
-                    ipc.require_renderer("gles2" if fallback else "vulkan")
+                    ipc.require_renderer("gles2" if fallback else renderer)
                     assert ipc.get_runtime()["renderer_fallback"] == fallback
                     wait_for(lambda: ipc.get_perf()["startup"]["first_visible_ns"], "no visible desktop")
                     if outputs == 2 and not fallback:
                         # Wait beyond the first-frame deadline. The healthy output must survive.
                         time.sleep(7)
-                        ipc.require_renderer("vulkan")
+                        ipc.require_renderer(renderer)
                         assert ipc.get_perf()["output_commits"] > 0
                 rejected = log_text().count("fixture: rejected")
                 if failure == "persistent":
@@ -78,7 +85,7 @@ def output_failures(binary):
                     assert "fixture: withheld presentation" in log_text()
                 else:
                     assert rejected == 1
-                print(f"PASS {failure}, {outputs} outputs, {rejected} rejected commits, fallback={fallback}")
+                print(f"PASS {renderer} {failure}, {outputs} outputs, {rejected} rejected commits, fallback={fallback}")
             finally:
                 stop_process(proc)
                 log.close()
@@ -91,10 +98,14 @@ if __name__ == "__main__":
     args = parser.parse_args()
     check("auto", "", "gles2", False, binary=args.binary)
     check("vulkan", "gles2", "gles2", False, binary=args.binary)
+    check("vulkan", "owned-gles2", "owned-gles2", False, binary=args.binary)
     check("vulkan", "", "gles2", True, missing_icd=True, binary=args.binary)
+    check("gles2", "owned-vulkan", None, False, missing_icd=True, binary=args.binary)
     if args.gles_only:
         check("vulkan", "", "gles2", True, binary=args.binary)
     else:
         check("vulkan", "", "vulkan", False, binary=args.binary)
         check("gles2", "vulkan", "vulkan", False, binary=args.binary)
-        output_failures(args.binary)
+        check("gles2", "owned-vulkan", "owned-vulkan", False, binary=args.binary)
+        for renderer in ("vulkan", "owned-vulkan"):
+            output_failures(args.binary, renderer)

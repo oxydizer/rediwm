@@ -103,7 +103,7 @@ wl_server: *wl.Server,
 backend: *wlr.Backend,
 renderer: *wlr.Renderer,
 renderer_fallback: bool = false,
-renderer_hdr_cursor: bool = false,
+renderer_policy: @import("server/renderer.zig").DriverPolicy = .{},
 renderer_device_lost: bool = false,
 renderer_lost: wl.Listener(void) = .init(@import("server/renderer.zig").deviceLost),
 vulkan_available: ?bool = null,
@@ -339,6 +339,8 @@ pub fn findToplevelById(server: *Server, id: u64) ?*@import("Toplevel.zig") {
     }
     return null;
 }
+
+pub const usesVulkan = @import("server/renderer.zig").usesVulkan;
 
 /// Raw CLOCK_MONOTONIC milliseconds for the undo coalescing window.
 /// Must NOT use anim.nowMs() — integration tests pin that clock to a fixed

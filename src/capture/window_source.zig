@@ -80,6 +80,7 @@ pub const WindowCaptureSource = struct {
     /// monitor and window semantics" excludes server decorations, shadows,
     /// and backdrop glass, which can sample unrelated windows.
     content_node: *sn.Node,
+    constraints_update: wl.Listener(void) = .init(offerOpaqueFormat),
     node_destroy: wl.Listener(void) = .init(handleNodeDestroy),
     descriptor_destroy: wl.Listener(*wl.Resource) = .init(handleDescriptorDestroy),
     active_sessions: usize = 0,
@@ -116,8 +117,33 @@ pub const WindowCaptureSource = struct {
         // Each request owns one descriptor, which can outlive or precede any
         // number of sessions. A session also survives its descriptor.
         self.base.resources.first().?.addDestroyListener(&self.descriptor_destroy);
+        // Run before the session listeners, including on resize.
+        self.base.events.constraints_update.add(&self.constraints_update);
         toplevel.content_tree.node.events.destroy.add(&self.node_destroy);
         manager.window_sources.prepend(self);
+    }
+
+    // xdg-desktop-portal-wlr can negotiate an opaque PipeWire stream
+    // from an alpha format. Its SHM destination then needs that exact
+    // fourcc in the constraints too. Keep alpha first for transparent views.
+    fn offerOpaqueFormat(listener: *wl.Listener(void)) void {
+        const self: *WindowCaptureSource = @fieldParentPtr("constraints_update", listener);
+        const source = &self.base;
+        if (source.shm_formats_len != 1) return;
+        const formats = source.shm_formats orelse return;
+        const opaque_format: u32 = switch (formats[0]) {
+            DRM_FORMAT_ARGB8888 => 0x34325258, // DRM_FORMAT_XRGB8888
+            0x34324241 => 0x34324258, // DRM_FORMAT_ABGR8888 to DRM_FORMAT_XBGR8888
+            else => return,
+        };
+        const supported = self.manager.server.renderer.getTextureFormats(@backingInt(wlr.BufferCap.data_ptr)) orelse return;
+        if (supported.get(opaque_format) == null) return;
+        // wlroots allocates this array with calloc and frees it on the
+        // next constraints update or when the source is finished.
+        const pair: [*]u32 = @ptrCast(@alignCast(std.c.realloc(formats, 2 * @sizeOf(u32)) orelse return));
+        pair[1] = opaque_format;
+        source.shm_formats = pair;
+        source.shm_formats_len = 2;
     }
 
     fn handleDescriptorDestroy(listener: *wl.Listener(*wl.Resource), _: *wl.Resource) void {
@@ -167,6 +193,7 @@ pub const WindowCaptureSource = struct {
     /// frame without destroying anything and so still needs
     /// `Manager.stopForWindow`'s hard fallback — see `Toplevel.minimize`).
     pub fn destroy(self: *WindowCaptureSource) void {
+        self.constraints_update.link.remove();
         self.node_destroy.link.remove();
         self.descriptor_destroy.link.remove();
         self.link.remove();
@@ -245,7 +272,7 @@ pub const WindowCaptureSource = struct {
         const server = self.manager.server;
         if (self.swapchain == null or self.swap_width != geom.width or self.swap_height != geom.height) {
             self.releaseSwapchain();
-            const format = try pickFormat(server.renderer);
+            const format = rediwm_scene_render_format(server.renderer, DRM_FORMAT_ARGB8888) orelse return error.UnsupportedCaptureFormat;
             self.swapchain = try wlr.Swapchain.create(server.allocator, geom.width, geom.height, @constCast(format));
             self.swap_width = geom.width;
             self.swap_height = geom.height;
@@ -392,7 +419,7 @@ pub const ScreenshotPixels = struct { pixels: []u32, width: u32, height: u32 };
 pub fn screenshotPixels(allocator: std.mem.Allocator, server: *Server, toplevel: *Toplevel, scale: f64) !ScreenshotPixels {
     const geom = WindowCaptureSource.geometryFor(toplevel) orelse return error.NoGeometry;
     const box = raster.dimensions(geom.width, geom.height, scale) orelse return error.InvalidDimensions;
-    const format = try pickFormat(server.renderer);
+    const format = rediwm_scene_render_format(server.renderer, DRM_FORMAT_ARGB8888) orelse return error.UnsupportedCaptureFormat;
     const swapchain = try wlr.Swapchain.create(server.allocator, box.width, box.height, @constCast(format));
     defer swapchain.destroy();
     const buffer = try swapchain.acquire();
@@ -417,7 +444,4 @@ pub fn screenshotPixels(allocator: std.mem.Allocator, server: *Server, toplevel:
     return .{ .pixels = pixels, .width = width, .height = height };
 }
 
-fn pickFormat(renderer: *wlr.Renderer) !*const wlr.DrmFormat {
-    const set = renderer.getTextureFormats(renderer.render_buffer_caps) orelse return error.NoTextureFormats;
-    return set.get(DRM_FORMAT_ARGB8888) orelse error.UnsupportedCaptureFormat;
-}
+extern fn rediwm_scene_render_format(renderer: *wlr.Renderer, format: u32) ?*const wlr.DrmFormat;

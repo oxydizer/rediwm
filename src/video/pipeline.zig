@@ -29,6 +29,10 @@ pub const Pipeline = struct {
     generation: u64 = 1,
     target: i64,
     preview_only: bool,
+    // Only the Wayland thread changes parked. The worker acknowledges under
+    // the lock once it no longer holds a decoder or borrows our device.
+    parked: bool = false,
+    video_parked: bool = false,
     seek_mode: SeekMode = .exact,
     /// The audio stream being decoded; changes under the lock, and workers
     /// take it at the start of each generation (a seek always follows).
@@ -116,8 +120,19 @@ pub const Pipeline = struct {
         while (self.pictures.pop()) |pic| pic.free();
     }
 
+    pub fn park(self: *Pipeline) void {
+        self.lock();
+        defer self.unlock();
+        self.generation += 1;
+        self.parked = true;
+        self.video_parked = false;
+        self.clear();
+        self.broadcast();
+        signal(self.space_fd);
+    }
+
     /// The caller stops the audio device before resetting the producer.
-    pub fn seek(self: *Pipeline, target: i64, software: bool, paused: bool, mode: SeekMode) void {
+    pub fn seek(self: *Pipeline, target: i64, device: ?*const hw.Device, paused: bool, mode: SeekMode) void {
         self.lock();
         defer self.unlock();
         self.generation += 1;
@@ -125,7 +140,8 @@ pub const Pipeline = struct {
         self.preview_only = paused;
         self.seek_mode = mode;
         self.clear();
-        if (software) self.device = null;
+        self.device = device;
+        self.parked = false;
         if (self.output) |out| out.rv_audio_reset();
         self.read_eof = false;
         self.video_eof = false;
@@ -170,6 +186,11 @@ pub const Pipeline = struct {
             self.lock();
             while (self.active(previous)) self.wait();
             const gen = self.generation;
+            if (self.parked and !self.stop) {
+                previous = gen;
+                self.unlock();
+                continue;
+            }
             // At a keyframe boundary a backward step needs the preceding
             // GOP. Move one stream tick before the displayed timestamp.
             const tick = @max(1, c.av_rescale_q(1, self.media.video.base, @import("media.zig").ns_base));

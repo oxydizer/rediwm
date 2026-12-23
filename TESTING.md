@@ -232,6 +232,158 @@ and `tests/hdr_content.py`. Run `tests/hdr_linear.py --ten-bit-capture` on
 a render node with 10-bit capture support. `tests/rediwm_session.py` covers
 crash and device-loss recovery, including a locked session.
 
+### RediWM Vulkan renderer
+
+`WLR_RENDERER=owned-vulkan` selects the experimental RediWM renderer and
+allocator for this process. `WLR_RENDERER=vulkan` selects the wlroots device
+and importer with the same RediWM drawing pass. Both use wlroots output
+commits. Builds enable both when wlroots has Vulkan and the Vulkan development
+files are available. `-Dvulkan=false` omits both.
+
+The owned renderer needs a Vulkan 1.2 graphics device matching the DRM render
+node, explicit DMA-BUF modifiers and sync-file import and export. An explicit
+request fails at initialization if the renderer cannot be created. The
+greeter and supervised GLES recovery still use wlroots GLES2.
+
+From a built checkout inside a Wayland session, run
+
+```sh
+WLR_BACKENDS=wayland WLR_RENDERER=owned-vulkan REDIWM_SCALE=1 ./zig-out/bin/rediwm
+```
+
+Check `rediwm-msg runtime` from a terminal in the nested session. Its
+`renderer` field must read `owned-vulkan`. To test on a specific GPU, set
+`WLR_RENDER_DRM_DEVICE` to the same render node for the reference and the
+candidate. The following checks use private headless or nested outputs.
+
+```sh
+umask 077
+export WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
+zig build --cache-poison=poisoned test-owned-vulkan test-owned-vulkan-lifetime test-vulkan
+python3 tests/rendering_backend.py
+python3 tests/owned_gles.py --renderer owned-vulkan
+python3 tests/vulkan_drm.py --renderer owned-vulkan --headless
+python3 tests/vulkan_lifetime.py --renderer owned-vulkan --cycles 12
+REDIWM_TEST_SCALE=1.5 python3 tests/vulkan_lifetime.py --renderer owned-vulkan --cycles 12
+export REDIWM_TEST_RENDERER=owned-vulkan
+for suite in capture explicit_sync idle wlr_protocols screenshot_tool screenshot_regressions screencast recording panel_damage; do
+    python3 "tests/$suite.py" || exit 1
+done
+python3 tests/hdr_linear.py --ten-bit-capture
+python3 tests/recording.py --hdr-capture
+python3 tests/hdr_content.py --mpv
+zig build --cache-poison=poisoned test-video-integration
+```
+
+The lifetime target cycles 50 independent devices, reads a texture after
+scene teardown and creates another pass. Set `REDIWM_TEST_LSAN` to the
+LeakSanitizer library to check retained allocations. The scene fixture
+checks padded and interrupted shm uploads, independent plane locks, video
+colour conversion, cropped readback, fences and buffer lifetime. Check
+the reported skips on each driver. To include synchronization validation
+with the Khronos layer installed, set `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`
+and `VK_LAYER_VALIDATE_SYNC=1`.
+
+For an exact comparison, follow the [GLES pixel procedure](#rediwm-gles-renderer)
+with `--renderer vulkan` on the clean reference and its repeat, then
+`--renderer owned-vulkan` for the candidate. Keep both runs on the same GPU.
+Reserve physical modesets, direct scanout, hotplug and monitor power checks
+for the [dedicated VT procedure](#vulkan-buffer-lifetime-and-physical-outputs).
+
+### RediWM GLES renderer
+
+`WLR_RENDERER=owned-gles2` selects the experimental renderer and allocator
+for a normal compositor launch. Check the renderer field of `rediwm-msg runtime`
+inside that session. A failed opt-in reports an initialization error. Automatic,
+saved GLES2, Vulkan recovery and the greeter retain their usual choices.
+
+From a built tree, choose a DRM render node and use the same one for both
+sides of each comparison. The nested test starts its own private Wayland parent
+and samples the pixels received by that parent after resizing clients.
+
+```sh
+umask 077
+export WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
+zig build --cache-poison=poisoned test-owned-gles test-scene-pass test-hdr test-vulkan
+python3 tests/owned_gles.py
+python3 tests/owned_gles.py --binary zig-out/release-safe/bin/rediwm
+REDIWM_TEST_RENDERER=owned-gles2 python3 tests/screencast.py
+REDIWM_TEST_RENDERER=owned-gles2 zig build --cache-poison=poisoned test-video-integration
+python3 tests/vulkan_lifetime.py --renderer owned-gles2
+REDIWM_TEST_SCALE=1.5 python3 tests/vulkan_lifetime.py --renderer owned-gles2
+python3 tests/vulkan_drm.py --renderer owned-gles2 --headless
+for suite in explicit_sync capture hdr_content hdr_linear recording screenshot_tool screenshot_regressions wlr_protocols; do
+    REDIWM_TEST_RENDERER=owned-gles2 python3 "tests/$suite.py" || exit 1
+done
+REDIWM_TEST_RENDERER=owned-gles2 python3 tests/hdr_linear.py --ten-bit-capture
+REDIWM_TEST_RENDERER=owned-gles2 python3 tests/recording.py --hdr-capture
+```
+
+Omit `test-vulkan` on builds without Vulkan. The ten-bit fixture prefers XB30
+on NVIDIA for GBM capture compatibility and tries XR30 first elsewhere. The lifetime test also needs Wayland EGL.
+It verifies both halves of 24 distinct frames through the open output share
+and requires reuse of the EGL client's buffer IDs. Its default renderer
+remains Vulkan.
+
+`zig build test-scene-completion` verifies the GLES completion policy without a
+GPU: failed draws, fence export/import failure, ordering, and retirement of
+retained reads. The physical-device `test-owned-gles` fixture also injects a
+failed draw after an earlier texture draw, native fence export failure, and
+EGLImage binding failures. It checks that a failed pass does not publish a
+success timeline point, buffer locks retire, cached image siblings survive,
+and a subsequent pass succeeds. CI compiles the device fixture but does not
+claim to run it on hardware.
+
+`zig build test-owned-gles-lifetime` creates, draws, reads back and destroys
+50 independent renderers on the selected device. It excludes the reference
+renderer and video fixtures so their separate driver allocations do not
+affect leak checks. On Linux with LeakSanitizer installed, run
+
+```sh
+REDIWM_TEST_LSAN="$(cc -print-file-name=liblsan.so)" \
+  zig build --cache-poison=poisoned test-owned-gles-lifetime
+```
+
+`python3 tests/portal_screencast.py --renderer owned-gles2` requires a
+working ScreenCast stack. It starts a private compositor, D-Bus session,
+permission store, xdg-desktop-portal and xdg-desktop-portal-wlr, PipeWire
+and policy-only WirePlumber. A native consumer uses the file descriptor
+from `OpenPipeWireRemote` and checks four two-color patterns in a monitor
+stream and in both alpha and opaque window streams, including session release.
+It needs PyGObject with Gio, dbus-daemon, pw-metadata, the PipeWire development
+headers and the Wayland EGL fixture dependencies. `tests/screencast.py` runs
+this case automatically when available and reports missing dependencies.
+
+Add `--gstreamer` to `tests/portal_screencast.py` to check a second consumer
+with GStreamer's PipeWire, video conversion and appsink plugins, plus Gst
+and GstVideo introspection. The sink reads pixels immediately without
+scheduling them for playback. This client can briefly pause the stream
+during negotiation. With xdg-desktop-portal-wlr 0.8.4 we saw a duplicate
+frame request on that transition even on clean HEAD. The same workload
+passed with [0.9.0](https://github.com/emersion/xdg-desktop-portal-wlr/releases/tag/v0.9.0).
+To test a private build, prepend its binary directory to `PATH` for the
+test command. The fixture prints the selected backend path.
+
+For a pixel comparison set `BASE` to a clean baseline compositor binary.
+Make fresh captures on each GPU. First check the baseline against itself.
+The harness masks the changing taskbar and covers scale 1, 1.5 and mixed outputs.
+
+```sh
+golden=$(mktemp -d)
+scene_pixels() {
+    python3 tests/scene_baseline.py --configs scale1,scale1.5,mixed --modes clean \
+        --no-perf --seconds 1 --tolerance 0 "$@"
+}
+scene_pixels --binary "$BASE" --capture "$golden"
+scene_pixels --binary "$BASE" --compare "$golden"
+scene_pixels --renderer owned-gles2 --compare "$golden"
+```
+
+Headless blanking, scanout and nested buffer commits leave physical KMS,
+hardware cursor behavior, connector changes and monitor sleep/wake unqualified.
+Reserve those checks for the dedicated VT procedure below, adding
+`--renderer owned-gles2` to the display probe.
+
 ### Vulkan buffer lifetime and physical outputs
 
 Run `REDIWM_TEST_RENDERER=vulkan python3 tests/idle.py` on a render node to
@@ -260,17 +412,38 @@ probe uses scale 1 so client and output pixels match. Headless uses implicit
 sync because the backend has no KMS release timeline. The physical probe
 keeps normal sync negotiation.
 
-For physical qualification, start the probe as a regular user from a
-dedicated text VT and name the actual DRM connector. The test starts a
-private compositor on the seat. F12 exits it.
+For virtual KMS, use a dedicated text VT inside a virgl guest. Choose the
+guest connector and the guest render node. For example, run
 
 ```sh
-python3 -u tests/vulkan_drm.py --output DP-1 --reconnect > /tmp/rediwm-vulkan-drm.log 2>&1
+python3 -u tests/vulkan_drm.py --renderer owned-gles2 --output Virtual-1 --virtio
 ```
+
+The guest must use virtio_gpu. It can report a zero refresh counter and
+RediWM draws its software cursor, which the probe client hides to allow
+scanout. The test still checks advancing hardware timestamps, zero-copy
+feedback, capture, blanking and wake. Add `--reconnect` when the virtual
+display can disconnect. A VM cannot qualify a physical cursor plane, cable
+or monitor power transition.
+
+For physical qualification, first run `python3 tests/vulkan_drm.py --list-connectors`
+from your desktop. It only reads sysfs. On a hybrid system, match
+`WLR_RENDER_DRM_DEVICE` to the connector's render node. Then start the
+probe as a regular user from a dedicated text VT. The test starts a
+private compositor on the seat. F12 exits it. Replace the example node
+and connector with the pair from your machine.
+
+```sh
+WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 python3 -u tests/vulkan_drm.py \
+  --renderer owned-gles2 --output DP-1 --reconnect > /tmp/rediwm-owned-drm.log 2>&1
+```
+
+Use `--renderer vulkan` or `--renderer owned-vulkan` for the Vulkan pass.
 
 Follow the log over SSH so the test VT stays active. Unplug and reconnect
 the selected monitor when prompted. Omit `--reconnect` for a fixed panel.
-The probe requires hardware-timed vsync presentation on the selected output
+The probe repeats fullscreen scanout and capture after wake and reconnect.
+It requires hardware-timed vsync presentation on the selected output
 before and after fullscreen, blank/wake and reconnect, plus forward progress
 without failed output commits. It verifies zero-copy presentation on the
 fullscreen client, checks both halves of the green and blue image through

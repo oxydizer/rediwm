@@ -195,6 +195,9 @@ static void render_effect(struct entry *e, struct wlr_render_pass *pass, const s
         struct rediwm_buffer *b = rediwm_buffer_from_node(f->transport);
         if (b->is_single_pixel_buffer || b->transform != WL_OUTPUT_TRANSFORM_NORMAL) break;
         o.front = rediwm_output_buffer_texture(r, b);
+        // The alpha read also needs a release point if the ordinary
+        // surface draw is outside this frame's damage.
+        if (o.front && b->wait_timeline) f->sampled = true;
         o.front_source = b;
         o.front_box = device_box(f->box, v);
         o.front_opacity = f->item.content.opacity;

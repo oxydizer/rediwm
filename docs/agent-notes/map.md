@@ -15,7 +15,9 @@ or a lowercase directory named after a TitleCase host (`Dock.zig` → `dock/`).
 
 The scene pass lives in `src/scene_pass*.c`, its Vulkan device and frame
 management in `src/vk/`, and shared shader programs in `src/shaders/`.
-Renderer selection happens in `src/server/renderer.zig`. IPC traversal of
+Renderer selection happens in `src/server/renderer.zig`. The opt-in
+implementations live in `src/gles/` and `src/vk/`. Both share render-node
+selection and DMA-BUF allocation in `src/render_device.c`. IPC traversal of
 shared widget state lives in `src/ipc/widget_tree.zig`.
 
 ## Split files

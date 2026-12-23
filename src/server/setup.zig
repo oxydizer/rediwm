@@ -128,8 +128,8 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
         .allocator = selection.allocator,
         .output_renderer = selection.output,
         .renderer_fallback = selection.fallback or retry_gles,
-        .renderer_hdr_cursor = selection.hdr_cursor,
-        .vulkan_available = if (!renderer.isGles2()) true else if (selection.fallback or retry_gles) false else null,
+        .renderer_policy = selection.policy,
+        .vulkan_available = selection.vulkanAvailable(retry_gles),
         .scene_outputs = scene_outputs,
         .nodes = nodes,
         .background_tree = background_tree,
@@ -157,8 +157,8 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
         .greeter_mode = greeter,
     };
 
-    if (!renderer.isGles2()) renderer.events.lost.add(&server.renderer_lost);
-    errdefer if (!renderer.isGles2()) server.renderer_lost.link.remove();
+    if (server.usesVulkan()) renderer.events.lost.add(&server.renderer_lost);
+    errdefer if (server.usesVulkan()) server.renderer_lost.link.remove();
     try initSession(server, world_tree);
     @import("../session/login_hdr.zig").start(server);
     server.saveLoginTheme();
@@ -218,7 +218,7 @@ fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {
     const want_glass = !greeter and environ.getPosix("REDIWM_NO_GLASS") == null;
     @import("../effects/window_move.zig").configure(server);
     if (!greeter and !server.output_renderer.enableExternal()) return error.RendererInitFailed;
-    log.info("scene renderer: owned {s} output pass", .{@import("renderer.zig").name(renderer)});
+    log.info("scene renderer: owned {s} output pass", .{if (server.usesVulkan()) "vulkan" else "gles2"});
     // The window shapes: rounded clip, ring and shadow. Built here, before any
     // window exists. Without them windows are square, with no ring or shadow.
     if (server.output_renderer.enableShapes()) {

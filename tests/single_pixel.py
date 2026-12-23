@@ -135,7 +135,9 @@ def run():
                 assert (win["width"], win["height"]) == (320, 240), win
                 wait_for(lambda: "frame 1\n" in client_log.read_text(), "frame callback missing")
                 ipc.action("move_window_to", {"id": win["id"], "x": 100, "y": 100})
-                ipc.move_cursor(0, 0)
+                ipc.wait_for("window_geometry_settled", window_id=win["id"])
+                # A pointer at the output corner continuously pans the canvas.
+                ipc.move_cursor(600, 350)
                 commands = 0
                 captures = 0
 

@@ -169,7 +169,7 @@ It omits libwacom tablet identification and the optional GSettings helper.
 
 Zig builds the resvg adapter with Cargo using `src/svg/Cargo.lock`. For an offline build, first run `cargo fetch --locked --manifest-path src/svg/Cargo.toml` while connected.
 
-Wayland, wayland-protocols, xkbcommon, libxcb (including xcb-xinput), pixman, libdrm, GBM, libudev, FreeType, HarfBuzz, Fontconfig, GdkPixbuf, PangoCairo, libinput, PAM, libpulse, libpipewire-0.3, Poppler GLib, libarchive, libjpeg, libpng, libwebp, giflib and libtiff (Linux image worker), FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample), libva, CUPS and GNU Readline.
+Wayland, wayland-protocols, xkbcommon, libxcb (including xcb-xinput), pixman, libdrm, GBM, EGL, GLES, libudev, FreeType, HarfBuzz, Fontconfig, GdkPixbuf, PangoCairo, libinput, PAM, libpulse, libpipewire-0.3, Poppler GLib, libarchive, libjpeg, libpng, libwebp, giflib and libtiff (Linux image worker), FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample), libva, CUPS and GNU Readline.
 
 </details>
 

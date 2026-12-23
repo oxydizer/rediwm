@@ -18,7 +18,7 @@ pub fn deinit(server: *Server) void {
     }
     defer server.window_sizes.deinit();
     defer server.desktop_state_writes.finish(server.io);
-    if (!server.renderer.isGles2()) server.renderer_lost.link.remove();
+    if (server.usesVulkan()) server.renderer_lost.link.remove();
     @import("../effects/window_move.zig").cancel(server);
     @import("../effects/window_minimize.zig").cancelAll(server);
     @import("../effects/desktop_cube.zig").cancelAll(server);

@@ -1,6 +1,6 @@
-// One view per sampled texture/conversion per submission. A client-buffer
-// lock retains shm textures, and also prevents in-place updates while read.
-#include "internal.h"
+// One view per texture/conversion per submission. Retain owned textures
+// directly. A wlroots upload needs its client buffer or scene reference.
+#include "owned.h"
 #include "../node.h"
 #include "../scene_texture_ref.h"
 #include "../platform/dmabuf_sync.h"
@@ -26,6 +26,8 @@ static bool video_format(VkFormat format) {
 }
 
 bool vk_front_supported(struct wlr_texture *texture) {
+    struct owned_vk_texture *owned = vk_owned_texture(texture);
+    if (owned) return owned->pixels->bytes != 0;
     if (!wlr_texture_is_vk(texture)) return false;
     struct wlr_vk_image_attribs attr;
     wlr_vk_texture_get_image_attribs(texture, &attr);
@@ -101,7 +103,9 @@ static struct wlr_buffer *copy_texture(struct vk_frame *frame, struct wlr_textur
 bool vk_sample_texture(struct vk_frame *frame, unsigned unit, struct wlr_texture *texture,
                        const struct rediwm_buffer *node, struct wlr_drm_syncobj_timeline *timeline, uint64_t point,
                        bool nearest) {
-    if (!texture || texture->renderer != frame->device->renderer || !wlr_texture_is_vk(texture)) return false;
+    if (!texture || texture->renderer != frame->device->renderer) return false;
+    struct owned_vk_texture *owned = vk_owned_texture(texture);
+    if (!owned && !wlr_texture_is_vk(texture)) return false;
     enum wlr_color_encoding encoding = node ? node->color_encoding : WLR_COLOR_ENCODING_NONE;
     enum wlr_color_range range = node ? node->color_range : WLR_COLOR_RANGE_NONE;
     struct vk_sample *sample;
@@ -124,7 +128,14 @@ bool vk_sample_texture(struct vk_frame *frame, unsigned unit, struct wlr_texture
     struct wlr_buffer *source = node ? node->buffer : NULL;
     if (client) source = client->source;
     struct wlr_buffer *copy = NULL;
-    if (source && wlr_buffer_get_dmabuf(source, &dma)) {
+    if (owned) {
+        owned->refs++;
+        sample->owned = texture;
+        if (owned->source) {
+            sample->buffer = wlr_buffer_lock(owned->source);
+            sample->external = true;
+        }
+    } else if (source && wlr_buffer_get_dmabuf(source, &dma)) {
         sample->buffer = wlr_buffer_lock(source);
         sample->external = true;
     } else if (client && client->texture == texture) {
@@ -149,25 +160,35 @@ bool vk_sample_texture(struct vk_frame *frame, unsigned unit, struct wlr_texture
         return false;
     if (sample->external) {
         if (sample->buffer == frame->buffer) return false;
-        sample->owned = wlr_texture_from_buffer(frame->device->renderer, sample->buffer);
+        if (!owned) sample->owned = wlr_texture_from_buffer(frame->device->renderer, sample->buffer);
         if (!sample->owned || !wlr_buffer_get_dmabuf(sample->buffer, &dma)) return false;
         if (!timeline || copy) {
             for (int i = 0; i < dma.n_planes; i++)
                 if (!vk_wait_fd(frame, dmabuf_export_fence(dma.fd[i], false))) return false;
         }
-    } else {
+    } else if (!owned) {
         frame->flush_uploads = true;
     }
-    struct wlr_vk_image_attribs attr;
-    wlr_vk_texture_get_image_attribs(sample->owned ? sample->owned : texture, &attr);
-    sample->image = attr.image;
+    VkFormat format;
+    VkImage sampled;
+    if (owned) {
+        sample->image = owned->image->image;
+        struct vk_image *image = owned->image->video_copy ? owned->image->video_copy : owned->image;
+        sampled = image->image;
+        format = image->pixel_format;
+    } else {
+        struct wlr_vk_image_attribs attr;
+        wlr_vk_texture_get_image_attribs(sample->owned ? sample->owned : texture, &attr);
+        sampled = sample->image = attr.image;
+        format = attr.format;
+    }
     // wlroots 0.20 uploads shm to SHADER_READ_ONLY_OPTIMAL. Imported
     // dma-bufs enter this layout through our queue-family acquire barrier.
     sample->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     VkSamplerYcbcrConversionInfo conversion = {.sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO};
-    if (video_format(attr.format)) {
+    if (video_format(format)) {
         if (unit != 0) return false;
-        sample->conversion = vk_layout(frame->device, attr.format, encoding, range, nearest);
+        sample->conversion = vk_layout(frame->device, format, encoding, range, nearest);
         if (!sample->conversion) return false;
         conversion.conversion = sample->conversion->conversion;
     }
@@ -176,8 +197,8 @@ bool vk_sample_texture(struct vk_frame *frame, unsigned unit, struct wlr_texture
             vkCreateImageView(frame->device->dev,
                               &(VkImageViewCreateInfo){.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                                                        .pNext = sample->conversion ? &conversion : NULL,
-                                                       .image = sample->image,
-                                                       .format = attr.format,
+                                                       .image = sampled,
+                                                       .format = format,
                                                        .viewType = VK_IMAGE_VIEW_TYPE_2D,
                                                        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}},
                               NULL, &sample->view),

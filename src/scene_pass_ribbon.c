@@ -1,6 +1,7 @@
 // Optional ribbon program: never built or visited by ordinary window draws.
 #include "scene_pass_internal.h"
 #include "ribbon.h"
+#include "node.h"
 
 // The linear twin: the same shader under another
 // name, whose sRGB, premultiplied result is decoded to linear light. Built inside
@@ -51,13 +52,14 @@ void rediwm_scene_pass_add_ribbon(struct wlr_render_pass *base, struct wlr_box b
     if (p->failed) return;
     uniform_1i(g, g->loc.mode, mesh->edge);
     uniform_1f(g, g->loc.alpha, opacity);
+    struct wlr_drm_syncobj_timeline *timeline = p->source ? p->source->wait_timeline : NULL;
+    uint64_t point = p->source ? p->source->wait_point : 0;
     if (mesh->edge == 2 && p->vk) {
-        if (!scene_vk.texture(p->vk, 0, texture, p->source, NULL, 0, false)) { p->failed = true; return; }
+        if (!scene_vk.texture(p->vk, 0, texture, p->source, timeline, point, false)) { p->failed = true; return; }
     } else if (mesh->edge == 2) {
-        if (!texture || !wlr_texture_is_gles2(texture)) { p->failed = true; return; }
         struct wlr_gles2_texture_attribs a;
-        wlr_gles2_texture_get_attribs(texture, &a);
-        if (a.target != GL_TEXTURE_2D) { p->failed = true; return; }
+        if (!gles_texture_get(r->renderer, texture, &a) || a.target != GL_TEXTURE_2D ||
+                !scene_pass_wait_texture(p, texture, timeline, point)) { p->failed = true; return; }
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, a.tex);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);

@@ -541,6 +541,19 @@ class IPCClient:
 
 
 
+def isolated_env(tmp):
+    return {
+        "HOME": str(tmp),
+        "XDG_CONFIG_HOME": str(tmp / "config"),
+        "XDG_DATA_HOME": str(tmp / "data"),
+        "XDG_CACHE_HOME": str(tmp / "cache"),
+        "XDG_STATE_HOME": str(tmp / "state"),
+        "DBUS_SESSION_BUS_ADDRESS": "",
+        "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/nonexistent-rediwm-test-system-bus",
+        "PULSE_SERVER": "unix:/nonexistent-rediwm-test-audio",
+    }
+
+
 def spawn_compositor(
     tmp_dir: Path,
     scale: str = "1",
@@ -588,7 +601,7 @@ def spawn_compositor(
     keep = os.environ.get("REDIWM_TEST_LOG_DIR")
     # Some catalog fixtures hide system desktop entries with XDG_DATA_DIRS.
     # Keep the host's Vulkan ICD directories discoverable independently.
-    if (env.get("WLR_RENDERER") == "vulkan" and env_extra and "XDG_DATA_DIRS" in env_extra
+    if (env.get("WLR_RENDERER") in ("vulkan", "owned-vulkan") and env_extra and "XDG_DATA_DIRS" in env_extra
             and not any(env.get(key) for key in ("VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES"))):
         directories = (Path(base) / "vulkan/icd.d" for base in
                        os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":") if base)
