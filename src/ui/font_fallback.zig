@@ -158,19 +158,16 @@ pub fn findCovering(
     c.FcDefaultSubstitute(pat);
 
     var result: c.FcResult = undefined;
-    // Trimming drops a face that adds no characters, such as a regional sibling.
-    const trim: c.FcBool = if (language == null) c.FcTrue else c.FcFalse;
-    const set = c.FcFontSort(null, pat, trim, null, &result) orelse return null;
+    const wanted_regions = if (language) |tag| regionsFor(std.mem.span(tag)) else &.{};
+    const set = c.FcFontSort(null, pat, sortTrim(wanted_regions), null, &result) orelse return null;
     defer c.FcFontSetDestroy(set);
 
     var i: c_int = 0;
     while (i < set.*.nfont) : (i += 1) {
         const font = set.*.fonts[@intCast(i)] orelse continue;
         if (!covers(font, codepoint, color)) continue;
-        if (language) |tag| {
-            if (regionalSibling(set, font, std.mem.span(tag), codepoint, color)) |sibling| {
-                if (candidateFromPattern(allocator, sibling)) |cand| return cand;
-            }
+        if (regionalSibling(set, font, wanted_regions, codepoint, color)) |sibling| {
+            if (candidateFromPattern(allocator, sibling)) |cand| return cand;
         }
         if (candidateFromPattern(allocator, font)) |cand| return cand;
     }
@@ -186,19 +183,23 @@ fn covers(font: *c.FcPattern, codepoint: u32, color: bool) bool {
     return c.FcPatternGetBool(font, c.FC_COLOR, 0, &is_color) == c.FcResultMatch and is_color != 0;
 }
 
-/// The face of `font`'s family drawn for `language`, or null to keep `font`.
+/// Trimming drops a face that adds no characters, such as a regional sibling.
+/// Only a language with regional faces needs the longer list.
+fn sortTrim(regions: []const []const u8) c.FcBool {
+    return if (regions.len == 0) c.FcTrue else c.FcFalse;
+}
+
+/// The face of `font`'s family for the first of `regions` (best first) that it
+/// has, or null to keep `font`.
 /// Every regional face of a pan-CJK family (Noto Sans CJK, Source Han Sans)
 /// covers the same characters and so claims the same languages. Unless the
 /// system configuration has a rule for the language, Fontconfig ranks them by
 /// its generic family order, which can put the Japanese face first for Chinese.
 /// Only the family name tells them apart. `set` is in Fontconfig's order, so
 /// the first match has the closest weight.
-fn regionalSibling(set: *c.FcFontSet, font: *c.FcPattern, language: []const u8, codepoint: u32, color: bool) ?*c.FcPattern {
-    const wanted = regionsFor(language);
-    for (wanted) |region| {
+fn regionalSibling(set: *c.FcFontSet, font: *c.FcPattern, regions: []const []const u8, codepoint: u32, color: bool) ?*c.FcPattern {
+    for (regions) |region| {
         if (sharesFamily(font, font, region)) return null;
-    }
-    for (wanted) |region| {
         for (0..@intCast(set.nfont)) |i| {
             const other = set.fonts[i] orelse continue;
             if (sharesFamily(font, other, region) and covers(other, codepoint, color)) return other;
@@ -345,7 +346,7 @@ test "a pan-CJK family gives the face of the interface language in any order" {
     _ = c.FcCharSetAddChar(charset, zhi);
     const set = c.FcFontSetCreate() orelse return error.OutOfMemory;
     defer c.FcFontSetDestroy(set);
-    const families = [_][:0]const u8{ "Noto Sans CJK JP", "Noto Serif CJK SC", "Noto Sans CJK KR", "Noto Sans CJK SC", "Noto Sans CJK TC", "WenQuanYi Zen Hei" };
+    const families = [_][:0]const u8{ "Noto Sans CJK JP", "Noto Serif CJK SC", "Noto Sans CJK KR", "Noto Sans CJK SC", "Noto Sans CJK TC", "WenQuanYi Zen Hei", "Source Han Sans TC", "Source Han Sans HK" };
     for (families) |family| {
         const pat = c.FcPatternCreate() orelse return error.OutOfMemory;
         _ = c.FcPatternAddString(pat, c.FC_FAMILY, family.ptr);
@@ -356,7 +357,9 @@ test "a pan-CJK family gives the face of the interface language in any order" {
     for ([_]Case{
         .{ .first = 0, .language = "zh-cn", .expected = 3 },
         .{ .first = 0, .language = "zh-tw", .expected = 4 },
-        .{ .first = 0, .language = "zh-hk", .expected = 4 }, // no HK face here
+        .{ .first = 0, .language = "zh-hk", .expected = 4 }, // no HK face in this family
+        .{ .first = 4, .language = "zh-hk", .expected = null },
+        .{ .first = 6, .language = "zh-hk", .expected = 7 }, // HK goes before TC
         .{ .first = 0, .language = "ko", .expected = 2 },
         .{ .first = 3, .language = "ja", .expected = 0 },
         // Already right, no such face, or another family: Fontconfig's choice stays.
@@ -365,8 +368,17 @@ test "a pan-CJK family gives the face of the interface language in any order" {
         .{ .first = 5, .language = "zh-cn", .expected = null },
     }) |case| {
         const expected = if (case.expected) |i| set.*.fonts[i] else null;
-        try std.testing.expectEqual(expected, regionalSibling(set, set.*.fonts[case.first].?, case.language, zhi, false));
+        try std.testing.expectEqual(expected, regionalSibling(set, set.*.fonts[case.first].?, regionsFor(case.language), zhi, false));
         // A face without the character is no replacement.
-        try std.testing.expectEqual(null, regionalSibling(set, set.*.fonts[case.first].?, case.language, 'A', false));
+        try std.testing.expectEqual(null, regionalSibling(set, set.*.fonts[case.first].?, regionsFor(case.language), 'A', false));
+    }
+}
+
+test "only languages with regional faces need the untrimmed font list" {
+    for ([_][]const u8{ "zh-cn", "zh-tw", "zh-hk", "ja", "ko" }) |language| {
+        try std.testing.expectEqual(c.FcFalse, sortTrim(regionsFor(language)));
+    }
+    for ([_][]const u8{ "en", "ar", "de", "" }) |language| {
+        try std.testing.expectEqual(c.FcTrue, sortTrim(regionsFor(language)));
     }
 }
