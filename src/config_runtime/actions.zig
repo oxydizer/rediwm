@@ -69,6 +69,7 @@ pub fn executeAction(server: *Server, action: Action) void {
         .tile_down => tileFocused(server, .down),
         .toggle_start_menu => toggleStartMenu(server, .launcher),
         .toggle_clipboard => toggleStartMenu(server, .clipboard),
+        .toggle_emoji => toggleStartMenu(server, .emoji),
         .open_system_monitor => openSystemMonitor(server),
         .set_depth => |band| setFocusedDepth(server, band),
         .zoom_in => zoomFocused(server, -1),
@@ -272,9 +273,11 @@ pub fn spawnAutostart(server: *Server) void {
 }
 
 fn toggleStartMenu(server: *Server, mode: @import("../start_menu/StartMenu.zig").Mode) void {
-    if (mode == .clipboard) {
-        if (server.greeter_mode or !server.config.compositor.clipboard_history or server.polkit_dialog != null or server.input.seat.drag != null) return;
-        if (server.input.open_start_menu) |menu| if (menu.mode == .clipboard) {
+    if (mode == .clipboard or mode == .emoji) {
+        if (server.greeter_mode or server.polkit_dialog != null or server.input.seat.drag != null) return;
+        if (mode == .clipboard and !server.config.compositor.clipboard_history) return;
+        if (mode == .emoji and (server.input.seat.keyboardHasGrab() or server.input.shortcuts_inhibit.inhibiting())) return;
+        if (server.input.open_start_menu) |menu| if (menu.mode == mode) {
             if (Output.fromWlr(menu.wlr_output)) |owner| owner.closeStartMenu();
             return;
         };
@@ -289,7 +292,7 @@ fn toggleStartMenu(server: *Server, mode: @import("../start_menu/StartMenu.zig")
         var out_it = server.outputs.iterator(.forward);
         break :blk out_it.next();
     };
-    if (output) |out| if (mode == .clipboard) out.openMenu(mode) else out.toggleAppLauncher();
+    if (output) |out| if (mode == .clipboard or mode == .emoji) out.openMenu(mode) else out.toggleAppLauncher();
 }
 
 fn setFocusedDepth(server: *Server, band: u8) void {

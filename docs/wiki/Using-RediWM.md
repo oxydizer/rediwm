@@ -6,6 +6,7 @@
 | --- | --- |
 | Super+Space | centered app launcher |
 | Super+V | clipboard history (when enabled) |
+| Ctrl+. | emoji picker |
 | Super+Shift+Space | next keyboard layout or input method |
 | Super+T / E / B | terminal / Files / browser |
 | Super+Q, Super+F, Super+M | close, fullscreen, maximize |
@@ -40,6 +41,29 @@ The taskbar's **Desktop mode** item (off by default; turn it on in Settings →
 Appearance) shows the current mode. Left-click it to switch modes, or
 right-click it to choose **Classic**, **Canvas**, **Tiling** or **Scrolling** from a menu. A checkmark
 shows which mode is active.
+
+### Emoji picker
+
+Press **Ctrl+.** to open the themed emoji picker in any focused application.
+Search by English emoji name or browse by category. Use **Tab** or the
+arrow keys to select an emoji, **Enter** or left-click to insert it, and
+**Esc** or **Ctrl+.** to close the picker. The left and right arrows move the
+search caret until you navigate to the grid with Tab or the up/down arrows.
+Right-click an emoji to select it without inserting it, then choose
+**Add favorite** to keep it in Favorites. Use **Skin tones** to include
+tone variants. Recent and favorite emoji remain in session memory.
+
+The picker inserts into a focused RediWM shell text field directly.
+For other applications it places the chosen emoji on the clipboard and
+sends the application's usual paste shortcut (Ctrl+Shift+V for RediTerm).
+Choose Copy to use an application's own paste command if needed. No paste
+is sent if keyboard focus changed after the picker opened. The picker is
+not available on the lock screen or in an authentication dialog. It respects
+shortcut inhibitors. The shortcut can be changed in Settings → Keyboard
+Shortcuts (Emoji Picker).
+
+For full-color emoji, install a color emoji font such as
+Noto Color Emoji (`noto-fonts-emoji` on Arch Linux).
 
 ### Clipboard history
 
