@@ -20,6 +20,16 @@ pub fn configured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
         .close_window => native.SHORTCUT_CLOSE,
         .toggle_desktop_mode => native.SHORTCUT_LAYOUT_MODE,
         .toggle_floating => native.SHORTCUT_LAYOUT_FLOAT,
+        .toggle_workspace_tiling => native.SHORTCUT_LAYOUT_WORKSPACE,
+        .toggle_split => native.SHORTCUT_LAYOUT_ROTATE,
+        .swap_left => native.SHORTCUT_LAYOUT_SWAP_LEFT,
+        .swap_right => native.SHORTCUT_LAYOUT_SWAP_RIGHT,
+        .swap_up => native.SHORTCUT_LAYOUT_SWAP_UP,
+        .swap_down => native.SHORTCUT_LAYOUT_SWAP_DOWN,
+        .resize_split_left => native.SHORTCUT_LAYOUT_RESIZE_LEFT,
+        .resize_split_right => native.SHORTCUT_LAYOUT_RESIZE_RIGHT,
+        .resize_split_up => native.SHORTCUT_LAYOUT_RESIZE_UP,
+        .resize_split_down => native.SHORTCUT_LAYOUT_RESIZE_DOWN,
         .toggle_maximize => native.SHORTCUT_MAXIMIZE,
         .toggle_fullscreen => native.SHORTCUT_FULLSCREEN,
         .tile_left => native.SHORTCUT_TILE_LEFT,
@@ -69,6 +79,8 @@ pub fn fallback(mods: keybinds.ModifierMask, sym: u32, auth: bool, recorder: boo
     }
     if (mods.logo and mods.shift and !mods.alt and !mods.ctrl and (sym == c.XKB_KEY_w or sym == c.XKB_KEY_W)) return native.SHORTCUT_LAYOUT_MODE;
     if (mods.logo and mods.ctrl and !mods.alt and !mods.shift and (sym == c.XKB_KEY_v or sym == c.XKB_KEY_V)) return native.SHORTCUT_LAYOUT_FLOAT;
+    if (mods.logo and mods.shift and !mods.alt and !mods.ctrl and sym == c.XKB_KEY_space) return native.SHORTCUT_LAYOUT_WORKSPACE;
+    if (mods.logo and !mods.shift and !mods.alt and !mods.ctrl and sym == c.XKB_KEY_j) return native.SHORTCUT_LAYOUT_ROTATE;
     if (mods.logo and !mods.alt and mods.shift != mods.ctrl) {
         return switch (sym) {
             c.XKB_KEY_Left => if (mods.shift) native.SHORTCUT_TILE_LEFT else native.SHORTCUT_FOCUS_LEFT,
@@ -122,6 +134,10 @@ test "native shortcut mapping honors configured actions, noop and unsupported mo
     try t.expectEqual(native.SHORTCUT_NONE, configured(.{ .workspace = 33 }, true, true));
     try t.expectEqual(native.SHORTCUT_NONE, configured(.{ .workspace = 0 }, true, true));
     try t.expectEqual(native.SHORTCUT_LAYOUT_MODE, configured(.toggle_desktop_mode, true, true));
+    try t.expectEqual(native.SHORTCUT_LAYOUT_ROTATE, configured(.toggle_split, true, true));
+    try t.expectEqual(native.SHORTCUT_LAYOUT_SWAP_LEFT, configured(.swap_left, true, true));
+    try t.expectEqual(native.SHORTCUT_LAYOUT_RESIZE_DOWN, configured(.resize_split_down, true, true));
+    try t.expectEqual(native.SHORTCUT_LAYOUT_WORKSPACE, configured(.toggle_workspace_tiling, true, true));
     try t.expectEqual(native.SHORTCUT_LAYOUT_FLOAT, configured(.toggle_floating, true, true));
     try t.expectEqual(native.SHORTCUT_LAYOUT_MODE, fallback(.{ .logo = true, .shift = true }, c.XKB_KEY_W, true, true));
     try t.expectEqual(native.SHORTCUT_WORKSPACE_NEXT, configured(.workspace_next, true, true));

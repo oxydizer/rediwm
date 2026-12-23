@@ -51,6 +51,7 @@ const Entry = struct {
 };
 
 const State = struct {
+    suspended: [workspace.count]bool = @splat(false),
     trees: [workspace.count][c.MAX_HEADS]Entry = @splat(@splat(.{})),
 };
 
@@ -99,9 +100,10 @@ fn eligible(surface: *const Surface) bool {
 
 pub export fn window_toggle_floating(target: ?*Surface) bool {
     const requested = target orelse return false;
-    const surface: *Surface = c.window_owner(requested);
+    if (requested.owner != null) return false;
+    const surface = requested;
     const server: *Server = surface.server;
-    if (!server.automatic_layout or server.locker != null or !mapped(surface) or !workspace.visible(surface) or surface.minimized) return false;
+    if (!server.automatic_layout or server.locker != null or !mapped(surface) or !workspace.visible(surface) or surface.minimized or surface.maximized or surface.fullscreen) return false;
     const was_floating = floating(surface) or surface.tile != 0;
     surface.automatic_floating = !was_floating;
     surface.automatic_override = true;
@@ -109,6 +111,58 @@ pub export fn window_toggle_floating(target: ?*Surface) bool {
         surface.tile = 0;
         c.window_configure(surface);
     }
+    c.repaint(server);
+    return true;
+}
+
+pub export fn desktop_layout_workspace_toggle(raw: *anyopaque) bool {
+    const server: *Server = @ptrCast(@alignCast(raw));
+    if (!server.automatic_layout or server.locker != null) return false;
+    const current = state(server) orelse return false;
+    const index = workspace.active(server) - 1;
+    current.suspended[index] = !current.suspended[index];
+    c.repaint(server);
+    return true;
+}
+
+pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
+    const surface = target orelse return false;
+    const server: *Server = surface.server;
+    if (!server.automatic_layout or server.locker != null or !eligible(surface) or !workspace.visible(surface) or
+        surface.minimized or surface.maximized or surface.fullscreen or server.head_count == 0) return false;
+    desktop_layout_sync(server);
+    const current = state(server) orelse return false;
+    const slot = workspace.active(server) - 1;
+    if (current.suspended[slot]) return false;
+    const entry = &current.trees[slot][headFor(server, surface)];
+    if (!entry.valid) return false;
+    const key: layout.Key = .{ .id = surface.map_id };
+    if (entry.tree.rectangle(key) == null) return false;
+    switch (action) {
+        c.SHORTCUT_LAYOUT_ROTATE => {
+            if (entry.tree.splitFor(key, null) == null) return false;
+            entry.tree.rotate(key);
+        },
+        c.SHORTCUT_LAYOUT_SWAP_LEFT, c.SHORTCUT_LAYOUT_SWAP_RIGHT, c.SHORTCUT_LAYOUT_SWAP_UP, c.SHORTCUT_LAYOUT_SWAP_DOWN => {
+            const direction: layout.Direction = switch (action) {
+                c.SHORTCUT_LAYOUT_SWAP_LEFT => .left,
+                c.SHORTCUT_LAYOUT_SWAP_RIGHT => .right,
+                c.SHORTCUT_LAYOUT_SWAP_UP => .up,
+                else => .down,
+            };
+            const other = entry.tree.neighbor(key, direction) orelse return false;
+            entry.tree.swap(key, other);
+        },
+        c.SHORTCUT_LAYOUT_RESIZE_LEFT, c.SHORTCUT_LAYOUT_RESIZE_RIGHT, c.SHORTCUT_LAYOUT_RESIZE_UP, c.SHORTCUT_LAYOUT_RESIZE_DOWN => {
+            const horizontal = action == c.SHORTCUT_LAYOUT_RESIZE_LEFT or action == c.SHORTCUT_LAYOUT_RESIZE_RIGHT;
+            const split = entry.tree.splitFor(key, if (horizontal) .horizontal else .vertical) orelse return false;
+            if (split.span <= 0) return false;
+            const delta: f64 = if (action == c.SHORTCUT_LAYOUT_RESIZE_LEFT or action == c.SHORTCUT_LAYOUT_RESIZE_UP) -32 else 32;
+            entry.tree.setRatio(key, split.axis, split.ratio + delta / @as(f64, @floatFromInt(split.span)));
+        },
+        else => return false,
+    }
+    entry.tree.arrange(entry.members.items, entry.usable, entry.gap);
     c.repaint(server);
     return true;
 }
@@ -158,6 +212,13 @@ pub export fn desktop_layout_sync(server: *Server) void {
     if (server.head_count == 0 or server.head_count > c.MAX_HEADS) return;
     const current = state(server) orelse return;
     const active = workspace.active(server);
+    if (current.suspended[active - 1]) {
+        var visible = wl.Surfaces.init(&server.surfaces);
+        while (visible.next()) |surface| {
+            if (mapped(surface) and workspace.visible(surface)) clear(surface);
+        }
+        return;
+    }
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
         if (!mapped(surface) or !workspace.visible(surface)) continue;

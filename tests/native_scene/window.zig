@@ -289,9 +289,35 @@ test "native split policy places real XDG windows per workspace and head, with s
     c.desktop_layout_sync(&server);
     for (&windows) |*s| try expect(entries(s).len == 1);
 
+    try expect(c.window_layout_action(&windows[0], c.SHORTCUT_LAYOUT_SWAP_RIGHT));
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, second));
+    try expect(c.window_layout_action(&windows[0], c.SHORTCUT_LAYOUT_SWAP_LEFT));
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, first));
+    try expect(c.window_layout_action(&windows[0], c.SHORTCUT_LAYOUT_ROTATE));
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 784 and windows[0].automatic_box.height < first.height);
+    try expect(c.window_layout_action(&windows[0], c.SHORTCUT_LAYOUT_ROTATE));
+    c.desktop_layout_sync(&server);
+    try expect(c.window_layout_action(&windows[0], c.SHORTCUT_LAYOUT_RESIZE_RIGHT));
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width > first.width);
+    try expect(c.window_layout_action(&windows[0], c.SHORTCUT_LAYOUT_RESIZE_LEFT));
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, first));
+    try expect(c.desktop_layout_workspace_toggle(&server));
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 0 and windows[2].automatic_box.width == 0);
+    try expect(!c.window_layout_action(&windows[0], c.SHORTCUT_LAYOUT_ROTATE));
+    try expect(c.desktop_layout_workspace_toggle(&server));
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, first) and std.meta.eql(windows[1].automatic_box, second));
+
+    const second_before_minimize = entries(&windows[1]).len;
     windows[1].minimized = true;
     c.desktop_layout_sync(&server);
-    try expect(windows[0].automatic_box.width == 784 and entries(&windows[1]).len == 1);
+    try expect(windows[0].automatic_box.width == 784 and entries(&windows[1]).len == second_before_minimize);
     windows[1].minimized = false;
     c.desktop_layout_sync(&server);
     try expect(std.meta.eql(windows[0].automatic_box, first) and std.meta.eql(windows[1].automatic_box, second));

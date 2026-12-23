@@ -357,6 +357,8 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
         c.SHORTCUT_PREVIOUS => windows.cycle(seat, .backward),
         c.SHORTCUT_CLOSE => c.window_close(seat.selected),
         c.SHORTCUT_LAYOUT_FLOAT => return c.window_toggle_floating(seat.selected),
+        c.SHORTCUT_LAYOUT_WORKSPACE => return c.desktop_layout_workspace_toggle(seat.server),
+        c.SHORTCUT_LAYOUT_ROTATE, c.SHORTCUT_LAYOUT_SWAP_LEFT, c.SHORTCUT_LAYOUT_SWAP_RIGHT, c.SHORTCUT_LAYOUT_SWAP_UP, c.SHORTCUT_LAYOUT_SWAP_DOWN, c.SHORTCUT_LAYOUT_RESIZE_LEFT, c.SHORTCUT_LAYOUT_RESIZE_RIGHT, c.SHORTCUT_LAYOUT_RESIZE_UP, c.SHORTCUT_LAYOUT_RESIZE_DOWN => return c.window_layout_action(seat.selected, shortcut),
         c.SHORTCUT_MAXIMIZE => return c.window_toggle_mode(seat.selected, false),
         c.SHORTCUT_FULLSCREEN => return c.window_toggle_mode(seat.selected, true),
         c.SHORTCUT_TILE_LEFT, c.SHORTCUT_TILE_RIGHT, c.SHORTCUT_TILE_UP, c.SHORTCUT_TILE_DOWN => return c.window_tile_step(seat.selected, shortcut),

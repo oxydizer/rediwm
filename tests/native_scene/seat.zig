@@ -276,6 +276,16 @@ export fn window_toggle_floating(surface: [*c]Surface) bool {
     float_toggles += 1;
     return true;
 }
+var layout_action: c_int = 0;
+export fn window_layout_action(surface: [*c]Surface, action: c_int) bool {
+    if (surface == null) return false;
+    layout_action = action;
+    return true;
+}
+export fn desktop_layout_workspace_toggle(_: *anyopaque) bool {
+    layout_action = c.SHORTCUT_LAYOUT_WORKSPACE;
+    return true;
+}
 var toggle_modes: usize = 0;
 var last_fullscreen: bool = false;
 export fn window_toggle_mode(surface: [*c]Surface, fullscreen: bool) bool {
@@ -804,6 +814,14 @@ test "native configured menu and mode shortcuts consume presses and matching rel
     events.key.?(seat, null, 12, 12, 34, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     try expect(Fixture.calls_count == 3 and menu and seat.keys.size == 0);
     menu = false;
+    shortcut = c.SHORTCUT_LAYOUT_SWAP_LEFT;
+    events.key.?(seat, null, 13, 13, 35, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 14, 14, 35, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(layout_action == c.SHORTCUT_LAYOUT_SWAP_LEFT and seat.keys.size == 0);
+    shortcut = c.SHORTCUT_LAYOUT_WORKSPACE;
+    events.key.?(seat, null, 15, 15, 36, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 16, 16, 36, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(layout_action == c.SHORTCUT_LAYOUT_WORKSPACE and seat.keys.size == 0);
 
     shortcut = c.SHORTCUT_MAXIMIZE;
     events.key.?(seat, null, 9, 9, 33, c.WL_KEYBOARD_KEY_STATE_PRESSED);

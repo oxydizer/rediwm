@@ -15,3 +15,5 @@ void desktop_workspace_state(void *server, struct desktop_workspace_state *state
 // Experimental split layout; stacking remains the default.
 bool desktop_layout_enabled(void *server);
 void desktop_layout_set(void *server, bool enabled);
+
+bool desktop_layout_workspace_toggle(void *server);
