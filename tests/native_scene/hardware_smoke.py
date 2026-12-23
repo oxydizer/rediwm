@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Explicit, bounded native desktop smoke test from a spare local Linux VT.
+
+Run qualification_batch.py first. Uses a separate checkout-private prefix
+and a fresh private home/runtime; never changes the display manager or
+installed session. The current login remains open on its own VT.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import re
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+REMOVE = {
+    "DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY",
+    "DBUS_SESSION_BUS_ADDRESS", "XDG_CURRENT_DESKTOP", "DESKTOP_SESSION",
+    "GDK_BACKEND", "QT_QPA_PLATFORM", "SDL_VIDEODRIVER",
+}
+
+
+def private_environment(original: dict[str, str], root: Path, prefix: Path) -> dict[str, str]:
+    env = {key: value for key, value in original.items()
+           if key not in REMOVE and not key.startswith(("REDIWM_", "WLR_"))}
+    for key, name in {
+        "HOME": "home",
+        "XDG_RUNTIME_DIR": "runtime",
+        "XDG_CONFIG_HOME": "config",
+        "XDG_DATA_HOME": "data",
+        "XDG_STATE_HOME": "state",
+        "XDG_CACHE_HOME": "cache",
+        "TMPDIR": "tmp",
+    }.items():
+        directory = root / name
+        directory.mkdir(mode=0o700)
+        env[key] = str(directory)
+    env["XDG_DATA_DIRS"] = f"{prefix}/share:/usr/local/share:/usr/share"
+    env["PATH"] = f"{prefix}/bin:{original.get('PATH', os.defpath)}"
+    return env
+
+
+def command(prefix: Path, card: str, seconds: int, supervised: bool, xwayland: str) -> list[str]:
+    binary = "rediwm-native-session" if supervised else "rediwm-native-desktop"
+    args = [str(prefix / "bin" / binary)]
+    if xwayland != "off":
+        args.append("--xwayland-gl" if xwayland == "gl" else "--xwayland")
+    args.extend(("--seat-card", card))
+    if not supervised:
+        args.append("native-hardware")
+    return ["timeout", "--signal=TERM", "--kill-after=10s", f"{seconds}s", *args]
+
+
+def ready(log: Path, root: Path, supervised: bool) -> bool:
+    if supervised:
+        session_log = root / "state/rediwm-native/session.log"
+        if not session_log.exists():
+            return False
+        return any(re.search(r"native session ready on native-session-\d+$", line)
+                   for line in session_log.read_text(errors="replace").splitlines())
+    return any(line.strip() == "ready native-hardware"
+               for line in log.read_text(errors="replace").splitlines())
+
+
+def valid_card(path: str) -> bool:
+    if not re.fullmatch(r"/dev/dri/(?:card\d+|by-path/[A-Za-z0-9_.:+@-]+-card)", path):
+        return False
+    try:
+        resolved = Path(path).resolve(strict=True)
+        return (re.fullmatch(r"/dev/dri/card\d+", str(resolved)) is not None
+                and stat.S_ISCHR(resolved.stat().st_mode))
+    except OSError:
+        return False
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--head", required=True, help="Exact SHA successfully built by qualification_batch.py")
+    parser.add_argument("--card", required=True, help="Explicit display card /dev/dri/cardN or /dev/dri/by-path/...-card")
+    parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out/native-hardware")
+    parser.add_argument("--duration", type=int, default=120, help="Automatic exit after 30–600 seconds")
+    parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
+    x = parser.add_mutually_exclusive_group()
+    x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
+    x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
+    args = parser.parse_args()
+    if not 30 <= args.duration <= 600:
+        parser.error("--duration must be 30–600 seconds")
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", args.head):
+        parser.error("--head must be the exact 40-character commit")
+    try:
+        vt = os.ttyname(sys.stdin.fileno())
+    except OSError:
+        parser.error("Run this from a spare text VT, not a terminal window or remote shell.")
+    if not re.fullmatch(r"/dev/tty[1-9]\d*", vt) or os.environ.get("SSH_CONNECTION"):
+        parser.error("Run this from a spare local text VT, not a terminal window or remote shell.")
+    if os.getuid() == 0 or os.geteuid() == 0:
+        parser.error("Do not use sudo; log in on the spare VT as your normal user.")
+    if os.environ.get("XDG_SESSION_TYPE") not in (None, "", "tty"):
+        parser.error("A graphical login is not the isolated text-VT qualification session.")
+    if not valid_card(args.card):
+        parser.error("The specified card must be an existing DRM display character device.")
+    actual = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "HEAD"], text=True).strip()
+    if actual != args.head.lower():
+        parser.error(f"HEAD mismatch: expected {args.head}, found {actual}")
+    if subprocess.check_output(["git", "-C", ROOT, "status", "--porcelain"], text=True).strip():
+        parser.error("worktree changed: qualify the exact clean revision")
+    prefix = args.prefix.resolve()
+    if not prefix.is_relative_to(ROOT / "zig-out") or prefix == ROOT / "zig-out":
+        parser.error("--prefix must be inside this checkout's zig-out directory")
+    stamp = prefix / ".native-qualification-head"
+    if not stamp.is_file() or stamp.read_text().strip() != actual:
+        parser.error("The private prefix was not successfully built at this pin. Run qualification_batch.py first.")
+    mode = "gl" if args.xwayland_gl else "shm" if args.xwayland else "off"
+    launch = command(prefix, args.card, args.duration, args.supervised, mode)
+    if not os.access(launch[4], os.X_OK):
+        parser.error(f"Missing native executable: {launch[4]}")
+    root = Path(tempfile.mkdtemp(prefix=".rediwm-native-hw.", dir=Path.home()))
+    env = private_environment(dict(os.environ), root, prefix)
+    log = root / "hardware.log"
+    print(f"HEAD {actual}\nLocal VT {vt}\nPrivate test directory {root}\nLog {log}", flush=True)
+    print("Your other login and files are not replaced. This test ends automatically. Do not lock or suspend yet.",
+          flush=True)
+    with log.open("wb") as stream:
+        stream.write((shlex.join(launch) + "\n\n").encode())
+        stream.flush()
+        try:
+            status = subprocess.run(launch, cwd=root / "home", env=env, stdout=stream,
+                                    stderr=subprocess.STDOUT, close_fds=True).returncode
+        except OSError as err:
+            stream.write(f"Could not launch native desktop: {err}\n".encode())
+            status = 127
+    acknowledged = ready(log, root, args.supervised)
+    print(f"Native process exit: {status}; readiness: {'observed' if acknowledged else 'NOT observed'}",
+          flush=True)
+    if args.supervised:
+        print(f"Supervisor log: {root / 'state/rediwm-native/session.log'}", flush=True)
+    print(f"Private files retained at {root}. Physical visual checks require your confirmation.", flush=True)
+    if status not in (0, 124) or not acknowledged:
+        print("\n".join(log.read_text(errors="replace").splitlines()[-20:]), flush=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
