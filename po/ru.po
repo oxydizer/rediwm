@@ -240,10 +240,6 @@ msgstr "Проверка адреса поддерживается для при
 msgid "Administrator"
 msgstr "Администратор"
 
-#: src/polkit/dialog.zig
-msgid "Administrator privileges are required to continue."
-msgstr "Для продолжения нужны права администратора."
-
 #: src/control_center/sections/services.zig
 msgid "All"
 msgstr "Все"
@@ -465,20 +461,12 @@ msgid "Authenticating…"
 msgstr "Проверка подлинности…"
 
 #: src/polkit/dialog.zig
-msgid "Authentication"
-msgstr "Проверка подлинности"
-
-#: src/polkit/dialog.zig
 msgid "Authentication failed."
 msgstr "Проверка подлинности не удалась."
 
 #: src/polkit/agent.zig
 msgid "Authentication failed. Please try again."
 msgstr "Проверка подлинности не удалась. Попробуйте ещё раз."
-
-#: src/polkit/dialog.zig
-msgid "Authentication required"
-msgstr "Требуется подтверждение"
 
 #: src/polkit/dialog.zig
 msgid "Authentication service unavailable."
@@ -523,10 +511,6 @@ msgstr "Автоматически ($TERMINAL / RediTerm)"
 #: src/control_center/search_index.zig
 msgid "Automatic login"
 msgstr "Автоматический вход"
-
-#: src/control_center/sections/desktop.zig
-msgid "Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+V toggles floating."
-msgstr "Автоматическое размещение окон с неподвижным рабочим пространством и сочетаниями клавиш в стиле Hyprland. Перетаскивайте окна для перестановки; Super+V включает свободное размещение."
 
 #: src/control_center/sections/desktop.zig
 msgid "Automatic tiling"
@@ -2196,10 +2180,6 @@ msgstr "Завершить процесс"
 #: src/files/app_terminal.zig
 msgid "Enlarge this window to show the terminal"
 msgstr "Увеличьте окно, чтобы показать терминал"
-
-#: src/polkit/dialog.zig
-msgid "Enter Password"
-msgstr "Введите пароль"
 
 #: src/images/app_dialogs.zig
 msgid "Enter a filename or an absolute path."
@@ -7326,114 +7306,6 @@ msgstr "настройки;управление;панель;параметры;
 msgid "English"
 msgstr "Английский"
 
-#: src/battery_popup.zig
-msgid "No power profile service is running."
-msgstr ""
-
-#: src/battery_popup.zig
-msgid "Power profiles unavailable"
-msgstr ""
-
-#: src/editor/app_search.zig
-msgid "Replace All"
-msgstr ""
-
-#: src/editor/app_search.zig
-msgid "Replace with…"
-msgstr ""
-
-#: src/editor/app_search.zig
-msgid "Matches replaced: {count}"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Disable while typing"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Left-handed mode"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "No devices"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "No pointer devices connected."
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "No unique device identity; settings are unavailable."
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Pointer device"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Pointer speed"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "Settings apply only to this device."
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Tap and drag"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "The device could not apply this setting."
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "This setting is unavailable on the selected device."
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "keyboard touchpad trackpad"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "mouse buttons swap primary"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "mouse touchpad trackpad acceleration sensitivity"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "mouse touchpad trackpad select"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "Could not reset or restore the previous settings."
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "Could not reset. The previous settings were restored."
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "Could not save or restore the previous settings."
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "Could not save. The previous settings were restored."
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Reset pointer settings"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "Reset to defaults"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "mouse touchpad trackball default custom inherit"
-msgstr ""
-
 #. SSH settings draft; native review pending.
 #, fuzzy
 msgid "A file already exists at that location. Choose another name."
@@ -7984,3 +7856,6639 @@ msgstr "Сенсорный ввод охватывает весь рабочий
 
 msgid "That display is no longer available."
 msgstr "Этот экран больше недоступен."
+
+#: data/rediwm-clock.desktop
+#, fuzzy
+msgctxt "desktop:Comment"
+msgid "Compare world times, set alarms and timers, and record laps"
+msgstr "Сравнение времени в разных городах, будильники, таймеры и круги секундомера"
+
+#: data/rediwm-clock.desktop
+#, fuzzy
+msgctxt "desktop:Keywords"
+msgid "world;time;zone;alarm;timer;stopwatch;"
+msgstr "мир;время;пояс;будильник;таймер;секундомер;"
+
+#: data/rediwm-clock.desktop
+#, fuzzy
+msgctxt "desktop:Name"
+msgid "Clock"
+msgstr "Часы"
+
+#: data/rediwm-player.desktop
+#, fuzzy
+msgctxt "desktop:Comment"
+msgid "Play audio files in the background with RediWM"
+msgstr "Воспроизведение аудиофайлов в фоне с помощью RediWM"
+
+#: data/rediwm-player.desktop
+#, fuzzy
+msgctxt "desktop:Name"
+msgid "Audio Player"
+msgstr "Аудиоплеер"
+
+#: data/rediwm-theme-editor.desktop
+#, fuzzy
+msgctxt "desktop:Comment"
+msgid "Create and change RediWM themes, flat or neumorphic"
+msgstr "Создание и изменение тем RediWM, плоских или неоморфных"
+
+#: data/rediwm-theme-editor.desktop
+#, fuzzy
+msgctxt "desktop:Keywords"
+msgid "theme;appearance;colors;colors;neumorphism;relief;"
+msgstr "тема;оформление;цвета;цвета;неоморфизм;рельеф;"
+
+#: data/rediwm-theme-editor.desktop
+#, fuzzy
+msgctxt "desktop:Name"
+msgid "Theme Editor"
+msgstr "Редактор тем"
+
+#: data/rediwm-video.desktop
+#, fuzzy
+msgctxt "desktop:Comment"
+msgid "Play videos with RediWM"
+msgstr "Воспроизведение видео с помощью RediWM"
+
+#: data/rediwm-video.desktop
+#, fuzzy
+msgctxt "desktop:Name"
+msgid "Videos"
+msgstr "Видео"
+
+#: data/rediwm-widget-factory.desktop
+#, fuzzy
+msgctxt "desktop:Comment"
+msgid "Every RediWM control in every state, for checking themes"
+msgstr "Все элементы управления RediWM во всех состояниях для проверки тем"
+
+#: data/rediwm-widget-factory.desktop
+#, fuzzy
+msgctxt "desktop:Keywords"
+msgid "theme;controls;widgets;preview;"
+msgstr "тема;элементы управления;виджеты;просмотр;"
+
+#: data/rediwm-widget-factory.desktop
+#, fuzzy
+msgctxt "desktop:Name"
+msgid "Widget Factory"
+msgstr "Галерея элементов"
+
+#: src/battery_popup.zig
+#, fuzzy
+msgid "No power profile service is running."
+msgstr "Служба профилей питания не запущена."
+
+#: src/battery_popup.zig
+#, fuzzy
+msgid "Power & Battery settings"
+msgstr "Настройки питания и батареи"
+
+#: src/battery_popup.zig
+#, fuzzy
+msgid "Power profiles unavailable"
+msgstr "Профили питания недоступны"
+
+#: src/brightness.zig
+#, fuzzy
+msgid "Brightness could not be changed. Check backlight support and permissions."
+msgstr "Не удалось изменить яркость. Проверьте поддержку подсветки и права доступа."
+
+#: src/calendar.zig
+#, fuzzy
+msgid "World Clock"
+msgstr "Мировое время"
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "Could not open the screen recording picker."
+msgstr "Не удалось открыть выбор области для записи экрана."
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "Could not start the screen recorder."
+msgstr "Не удалось запустить запись экрана."
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "Recording failed"
+msgstr "Ошибка записи"
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "Recording saved"
+msgstr "Запись сохранена"
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "Screen recording"
+msgstr "Запись экрана"
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "Stop recording"
+msgstr "Остановить запись"
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "The recorder could not confirm the saved video's location."
+msgstr "Программе записи не удалось подтвердить, где сохранено видео."
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "The screen recorder did not save a video."
+msgstr "Программа записи экрана не сохранила видео."
+
+#: src/clock/alert_notices.zig
+#, fuzzy
+msgid "Alarm"
+msgstr "Будильник"
+
+#: src/clock/alert_notices.zig
+#, fuzzy
+msgid "Dismiss"
+msgstr "Отключить"
+
+#: src/clock/alert_notices.zig
+#, fuzzy
+msgid "Snooze"
+msgstr "Отложить"
+
+#: src/clock/alert_notices.zig
+#, fuzzy
+msgid "Timer finished"
+msgstr "Таймер завершён"
+
+#: src/clock/app.zig
+#, fuzzy
+msgid "Alarms"
+msgstr "Будильники"
+
+#: src/clock/app.zig
+#, fuzzy
+msgid "Could not load saved clocks"
+msgstr "Не удалось загрузить сохранённые часы"
+
+#: src/clock/app.zig
+#, fuzzy
+msgid "Could not schedule alert"
+msgstr "Не удалось запланировать оповещение"
+
+#: src/clock/app.zig
+#, fuzzy
+msgid "Stopwatch"
+msgstr "Секундомер"
+
+#: src/clock/app.zig
+#, fuzzy
+msgid "Timer"
+msgstr "Таймер"
+
+#: src/clock/controls.zig
+#, fuzzy
+msgid "Add a city, country, or time zone…"
+msgstr "Добавьте город, страну или часовой пояс…"
+
+#: src/clock/controls.zig
+#, fuzzy
+msgid "Label (optional)"
+msgstr "Название (необязательно)"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Add alarm"
+msgstr "Добавить будильник"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Closing Clock will discard the elapsed time and laps."
+msgstr "При закрытии приложения «Часы» прошедшее время и круги будут потеряны."
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Edit alarm"
+msgstr "Изменить будильник"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Fri"
+msgstr "Пт"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Hour (0–23)"
+msgstr "Часы (0–23)"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Minute"
+msgstr "Минуты"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Mon"
+msgstr "Пн"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Next · {date} at {time}"
+msgstr "Следующий · {date} в {time}"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Once · Select days to repeat"
+msgstr "Один раз · Выберите дни для повтора"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Repeat on"
+msgstr "Повторять по"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Sat"
+msgstr "Сб"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Stop and close"
+msgstr "Остановить и закрыть"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Stop the stopwatch?"
+msgstr "Остановить секундомер?"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Sun"
+msgstr "Вс"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Thu"
+msgstr "Чт"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Tue"
+msgstr "Вт"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Wed"
+msgstr "Ср"
+
+#: src/clock/layout.zig
+#, fuzzy
+msgid "Add"
+msgstr "Добавить"
+
+#: src/clock/layout.zig
+#, fuzzy
+msgid "Alarms follow your local time"
+msgstr "Будильники срабатывают по местному времени"
+
+#: src/clock/layout.zig
+#, fuzzy
+msgid "Count down to an alert"
+msgstr "Обратный отсчёт до сигнала"
+
+#: src/clock/layout.zig
+#, fuzzy
+msgid "Lap"
+msgstr "Круг"
+
+#: src/clock/layout.zig
+#, fuzzy
+msgid "Measure elapsed time and lap splits"
+msgstr "Измерение времени и кругов"
+
+#: src/clock/layout.zig
+#, fuzzy
+msgid "Reset"
+msgstr "Сбросить"
+
+#: src/clock/layout.zig
+#, fuzzy
+msgid "Track time across your locations"
+msgstr "Время во всех ваших местах"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "City removed · Ctrl+Z to undo"
+msgstr "Город удалён · Ctrl+Z — отменить"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "Could not save clocks"
+msgstr "Не удалось сохранить часы"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "Delete"
+msgstr "Удалить"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "Edit"
+msgstr "Изменить"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "Move down"
+msgstr "Переместить вниз"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "Move up"
+msgstr "Переместить вверх"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "No matching cities"
+msgstr "Города не найдены"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "Places changed in another window"
+msgstr "Места изменены в другом окне"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "Remove a city before adding another"
+msgstr "Удалите один город, прежде чем добавить другой"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Add a city to see its local time"
+msgstr "Добавьте город, чтобы видеть его местное время"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Alert service unavailable or changes could not be saved"
+msgstr "Служба оповещений недоступна или изменения не сохранены"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Every day"
+msgstr "Каждый день"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Hours"
+msgstr "Часы"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Lap {number}"
+msgstr "Круг {number}"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Minutes"
+msgstr "Минуты"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "No alarms yet"
+msgstr "Будильников пока нет"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Once"
+msgstr "Один раз"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Play a chime for timers and alarms"
+msgstr "Звуковой сигнал для таймеров и будильников"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Press Lap to record a split"
+msgstr "Нажмите «Круг», чтобы записать промежуточное время"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Remaining"
+msgstr "Осталось"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Ringing"
+msgstr "Звонит"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Seconds"
+msgstr "Секунды"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Time zone unavailable"
+msgstr "Часовой пояс недоступен"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Time’s up"
+msgstr "Время вышло"
+
+#: src/clock/world.zig
+#, fuzzy
+msgid "Coordinated Universal Time"
+msgstr "Всемирное координированное время"
+
+#: src/clock/world.zig
+#, fuzzy
+msgid "Local time"
+msgstr "Местное время"
+
+#: src/control_center/disclosure.zig
+#, fuzzy
+msgid "Advanced"
+msgstr "Дополнительно"
+
+#: src/control_center/number.zig
+#, fuzzy
+msgid "Enter a value"
+msgstr "Введите значение"
+
+#: src/control_center/panel.zig
+#, fuzzy
+msgid "Power & Battery"
+msgstr "Питание и батарея"
+
+#: src/control_center/panel.zig
+#, fuzzy
+msgid "Screen, sleep and power-source preferences."
+msgstr "Параметры экрана, сна и источника питания."
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Airplane mode"
+msgstr "Режим полёта"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Automatic Power Saver"
+msgstr "Автоматическое энергосбережение"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Automatic brightness"
+msgstr "Автоматическая яркость"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Automatically mount removable storage"
+msgstr "Автоматически подключать съёмные носители"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Backdrop blur"
+msgstr "Размытие фона"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Beam intensity"
+msgstr "Яркость луча"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Built-in audio player"
+msgstr "Встроенный аудиоплеер"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "CRT power-on"
+msgstr "Включение как у ЭЛТ"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "CRT shutdown"
+msgstr "Выключение как у ЭЛТ"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Center zoom"
+msgstr "Масштаб центра"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Charging limit"
+msgstr "Предел зарядки"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Clipboard history"
+msgstr "История буфера обмена"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Cloth"
+msgstr "Ткань"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Critical battery"
+msgstr "Критический заряд"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Custom Commands"
+msgstr "Свои команды"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Date position"
+msgstr "Положение даты"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Desktop icons"
+msgstr "Значки рабочего стола"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Desktop mode cube"
+msgstr "Куб при смене режима"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Dialog buttons"
+msgstr "Кнопки диалогов"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Dim screen after"
+msgstr "Затемнять экран через"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Disable while typing"
+msgstr "Отключать при наборе"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Drag smoke color"
+msgstr "Цвет дыма при перетаскивании"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "External display lid action"
+msgstr "Действие при закрытии крышки с внешним экраном"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Filament glow when minimizing windows"
+msgstr "Свечение нити при сворачивании окон"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Firewall"
+msgstr "Брандмауэр"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Floating windows"
+msgstr "Плавающие окна"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Follow RediWM application colors"
+msgstr "Применять цвета RediWM к приложениям"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Font rendering"
+msgstr "Отображение шрифтов"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Ghost trails"
+msgstr "Призрачный след"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Glow while moving windows"
+msgstr "Свечение при перемещении окон"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Glow while resizing windows"
+msgstr "Свечение при изменении размера окон"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Haze density"
+msgstr "Плотность дымки"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "IP address and DNS"
+msgstr "IP-адрес и DNS"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Input sources"
+msgstr "Источники ввода"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Keyboard backlight"
+msgstr "Подсветка клавиатуры"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Layout switch keys"
+msgstr "Клавиши смены раскладки"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Left-handed mode"
+msgstr "Режим для левши"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Liquid collisions"
+msgstr "Жидкие столкновения"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Live window previews"
+msgstr "Живой просмотр окон"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Lock before sleep"
+msgstr "Блокировать перед сном"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Low battery warning"
+msgstr "Предупреждение о низком заряде"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Opening"
+msgstr "Открытие"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Optical sheen"
+msgstr "Оптический блик"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Other applications"
+msgstr "Другие приложения"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Outline trace"
+msgstr "Бегущий контур"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Overall height"
+msgstr "Общая высота"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Panorama Mode"
+msgstr "Режим панорамы"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Peripheral height"
+msgstr "Высота боковых панелей"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Peripheral width"
+msgstr "Ширина боковых панелей"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Peripheral zoom"
+msgstr "Масштаб боковых панелей"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Perspective angle"
+msgstr "Угол перспективы"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Pointer device"
+msgstr "Указывающее устройство"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Pointer speed"
+msgstr "Скорость указателя"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Power mode"
+msgstr "Режим питания"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Preview size"
+msgstr "Размер просмотра"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Project taskbar popups"
+msgstr "Проецировать всплывающие окна панели задач"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Project the hovered control"
+msgstr "Проецировать элемент под указателем"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Project the start menu"
+msgstr "Проецировать меню запуска"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Projected surface opacity"
+msgstr "Непрозрачность проекции"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Projection time"
+msgstr "Длительность проекции"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Proxy"
+msgstr "Прокси"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Rendering backend"
+msgstr "Система отрисовки"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Reset pointer settings"
+msgstr "Сбросить настройки указателя"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Scroll on titlebar to manage windows"
+msgstr "Управлять окнами прокруткой на заголовке"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Show Home"
+msgstr "Показывать домашнюю папку"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Show all devices"
+msgstr "Показывать все устройства"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Show grid while scrolling"
+msgstr "Показывать сетку при прокрутке"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Show mounted removable storage"
+msgstr "Показывать подключённые съёмные носители"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Show window chrome"
+msgstr "Показывать оформление окон"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Sleep after"
+msgstr "Переходить в сон через"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Smoke color"
+msgstr "Цвет дыма"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Smoke drift speed"
+msgstr "Скорость движения дыма"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Smoke when closing windows"
+msgstr "Дым при закрытии окон"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Smoke when opening windows"
+msgstr "Дым при открытии окон"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Smoke while moving windows"
+msgstr "Дым при перемещении окон"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Tab position"
+msgstr "Положение вкладок"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Tap and drag"
+msgstr "Касание с перетаскиванием"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Taskbar alignment"
+msgstr "Выравнивание панели задач"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Taskbar auto hide"
+msgstr "Автоскрытие панели задач"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Text field focus trace"
+msgstr "Бегущий огонёк в текстовых полях"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Three-finger Canvas pan"
+msgstr "Перемещение холста тремя пальцами"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Titlebar position"
+msgstr "Положение заголовка окна"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Titlebar visibility"
+msgstr "Видимость заголовка окна"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Turn off screen after"
+msgstr "Выключать экран через"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "USB SD automount"
+msgstr "USB SD автоподключение"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Underwater"
+msgstr "Под водой"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "VPN"
+msgstr "VPN"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Window controls"
+msgstr "Кнопки управления окном"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Window grid"
+msgstr "Сетка окна"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Window stack position"
+msgstr "Положение стопки окон"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Window switcher"
+msgstr "Переключатель окон"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Zone A wallpaper"
+msgstr "Обои зоны A"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Zone B wallpaper"
+msgstr "Обои зоны B"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "add keyboard shortcut executable script launcher"
+msgstr "добавить сочетание клавиш программа скрипт запуск"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "alt tab linear circular cover flow applications"
+msgstr "alt tab линейный круговой cover flow приложения"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "automatic suspend idle"
+msgstr "автоматический сон бездействие"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "backlight battery plugged"
+msgstr "подсветка батарея сеть"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "battery health threshold"
+msgstr "состояние батареи порог"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "border edge band tile quarter half maximize minimize close buttons titlebar"
+msgstr "рамка край полоса плитка четверть половина развернуть свернуть закрыть кнопки заголовок"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "brightness idle"
+msgstr "яркость бездействие"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "brightness plugged battery"
+msgstr "яркость сеть батарея"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "browser brave chrome firefox falkon gtk qt colors theme sync"
+msgstr "браузер brave chrome firefox falkon gtk qt цвета тема синхронизация"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "button order cancel ok left right confirmation"
+msgstr "порядок кнопок отмена ок слева справа подтверждение"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "canvas panning grid"
+msgstr "холст перемещение сетка"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "clock date layout"
+msgstr "часы дата расположение"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "copy paste pins Super+V"
+msgstr "копировать вставить закреплённые Super+V"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "crisp balanced smooth subpixel hinting"
+msgstr "чёткий сбалансированный гладкий субпиксель хинтинг"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "dock monitor laptop"
+msgstr "док-станция монитор ноутбук"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "effects fire flame flames trail ribbon drag animation glow"
+msgstr "эффекты огонь пламя след лента перетаскивание анимация свечение"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "effects fire trail ribbon animation"
+msgstr "эффекты огонь след лента анимация"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "files folders directories sort order before"
+msgstr "файлы папки каталоги сортировка порядок сначала"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "firewall ports block allow incoming outgoing ufw firewalld pf nftables ssh listening lockdown"
+msgstr "брандмауэр порты блокировать разрешить входящие исходящие ufw firewalld pf nftables ssh прослушивание изоляция"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "flight radios bluetooth wi-fi rfkill"
+msgstr "полёт радио bluetooth wi-fi rfkill"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "floating apps tiling windows"
+msgstr "плавающие приложения плитка окна"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "http https socks pac proxy server bypass"
+msgstr "http https socks pac прокси сервер исключения"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "hybrid zones background image"
+msgstr "гибридные зоны фоновое изображение"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "idle timeout display"
+msgstr "бездействие тайм-аут экран"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "ipv4 ipv6 static dhcp gateway mtu metered forget saved network"
+msgstr "ipv4 ipv6 статический dhcp шлюз mtu лимитное забыть сохранённая сеть"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "keyboard layout alt shift caps lock toggle"
+msgstr "клавиатура раскладка alt shift caps lock переключение"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "keyboard layout language input method ime fcitx switch"
+msgstr "клавиатура раскладка язык метод ввода ime fcitx переключить"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "keyboard touchpad trackpad"
+msgstr "клавиатура сенсорная панель трекпад"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "laser beam hover widget button focus"
+msgstr "лазер луч наведение элемент кнопка фокус"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "laser beam light"
+msgstr "лазер луч свет"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "laser beam light calendar volume"
+msgstr "лазер луч свет календарь громкость"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "low battery"
+msgstr "низкий заряд"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "mouse buttons swap primary"
+msgstr "мышь кнопки поменять основная"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "mouse touchpad trackball default custom inherit"
+msgstr "мышь сенсорная панель трекбол по умолчанию свои наследовать"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "mouse touchpad trackpad acceleration sensitivity"
+msgstr "мышь сенсорная панель трекпад ускорение чувствительность"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "mouse touchpad trackpad select"
+msgstr "мышь сенсорная панель трекпад выбрать"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "mouse wheel maximize restore minimize window title bar"
+msgstr "мышь колесо развернуть восстановить свернуть окно заголовок"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "music play sound mp3 flac wav files"
+msgstr "музыка воспроизвести звук mp3 flac wav файлы"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "notification percent"
+msgstr "уведомление процент"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "panel hide automatically"
+msgstr "панель скрывать автоматически"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "panel left center right"
+msgstr "панель слева центр справа"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "panorama flat 3D"
+msgstr "панорама плоская 3D"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "panorama magnification"
+msgstr "панорама увеличение"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "panorama side pane magnification"
+msgstr "панорама боковая панель увеличение"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "panorama side pane size"
+msgstr "панорама боковая панель размер"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "panorama vertical pane size"
+msgstr "панорама панель вертикальный размер"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "performance balanced saver plugged unplugged"
+msgstr "производительность сбалансированный экономия сеть батарея"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection background"
+msgstr "проекция фон"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection duration"
+msgstr "проекция длительность"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection fog"
+msgstr "проекция туман"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection haze"
+msgstr "проекция дымка"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection highlight"
+msgstr "проекция блик"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection laser brightness"
+msgstr "проекция лазер яркость"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection laser popup opening"
+msgstr "проекция лазер окно открытие"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection transparency"
+msgstr "проекция прозрачность"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "security suspend"
+msgstr "безопасность сон"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "sleep battery charging energy"
+msgstr "сон батарея зарядка энергия"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "sleep shutdown"
+msgstr "сон выключение"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "super click grid tic tac toe tile maximize minimize close"
+msgstr "super щелчок сетка крестики-нолики плитка развернуть свернуть закрыть"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "taskbar switch rotate animation"
+msgstr "панель задач переключение поворот анимация"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "taskbar thumbnail hover"
+msgstr "панель задач миниатюра наведение"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "taskbar thumbnails"
+msgstr "панель задач миниатюры"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "three panes peripheral workspaces"
+msgstr "три панели боковые рабочие пространства"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "tiling scrolling decorations title bars borders"
+msgstr "плитка прокрутка оформление заголовки рамки"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "touchpad trackpad swipe gesture"
+msgstr "сенсорная панель трекпад смахивание жест"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "vulkan opengl gles gpu renderer graphics"
+msgstr "vulkan opengl gles gpu отрисовка графика"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window chrome decorations title bars client server automatic always never"
+msgstr "оформление окна заголовок клиент сервер автоматически всегда никогда"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window chrome park collapse left right"
+msgstr "оформление окна убрать свернуть слева справа"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window chrome tint"
+msgstr "оформление окна оттенок"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window chrome top bar side always visible on hover hidden"
+msgstr "оформление окна панель сверху сбоку всегда видна при наведении скрыта"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects appear plume"
+msgstr "эффекты окон появление клубы"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects close black smoke tint"
+msgstr "эффекты окон закрытие чёрный дым оттенок"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects close disappear puff"
+msgstr "эффекты окон закрытие исчезновение клуб дыма"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects drag smoke"
+msgstr "эффекты окон перетаскивание дым"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects glowing line dot close minimize hide"
+msgstr "эффекты окон светящаяся линия точка закрыть свернуть скрыть"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects glowing line dot open restore show"
+msgstr "эффекты окон светящаяся линия точка открыть восстановить показать"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects moving black smoke tint"
+msgstr "эффекты окон перемещение чёрный дым оттенок"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects moving drag afterimages fading copies"
+msgstr "эффекты окон перемещение перетаскивание остаточные копии угасание"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects moving drag fabric wobble"
+msgstr "эффекты окон перемещение перетаскивание ткань колыхание"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects moving refraction wallpaper ripples"
+msgstr "эффекты окон перемещение преломление обои рябь"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects moving squash ripple flick"
+msgstr "эффекты окон перемещение сжатие рябь рывок"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window transparency chrome"
+msgstr "прозрачность окна оформление"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "wireguard openvpn tunnel private network"
+msgstr "wireguard openvpn туннель частная сеть"
+
+#: src/control_center/sections/appearance.zig
+#, fuzzy
+msgid "App color integration"
+msgstr "Единые цвета приложений"
+
+#: src/control_center/sections/appearance.zig
+#, fuzzy
+msgid "Moving and resizing windows"
+msgstr "Перемещение окон и изменение размера"
+
+#: src/control_center/sections/appearance.zig
+#, fuzzy
+msgid "Showing and hiding windows"
+msgstr "Показ и скрытие окон"
+
+#: src/control_center/sections/appearance.zig
+#, fuzzy
+msgid "Window Chrome"
+msgstr "Оформление окон"
+
+#: src/control_center/sections/appearance_chrome.zig
+#, fuzzy
+msgid "Cursor theme did not load"
+msgstr "Тема указателя не загружена"
+
+#: src/control_center/sections/appearance_chrome.zig
+#, fuzzy
+msgid "Cursor theme not saved"
+msgstr "Тема указателя не сохранена"
+
+#: src/control_center/sections/appearance_chrome.zig
+#, fuzzy
+msgid "The selection is applied but could not be saved, so it is temporary. Pick it again to retry saving."
+msgstr "Выбор применён, но не сохранён, поэтому он временный. Выберите его ещё раз, чтобы повторить сохранение."
+
+#: src/control_center/sections/appearance_colors.zig
+#, fuzzy
+msgid "Automatic updates are off. Applications keep the last applied colors."
+msgstr "Автоматическое обновление отключено. Приложения сохраняют последние применённые цвета."
+
+#: src/control_center/sections/appearance_colors.zig
+#, fuzzy
+msgid "Could not save application color preference: {reason}."
+msgstr "Не удалось сохранить настройку цветов приложений: {reason}."
+
+#: src/control_center/sections/appearance_colors.zig
+#, fuzzy
+msgid "Following GTK colors. Install qt5ct or qt6ct to include Qt apps. Choose GTK in Brave or Chrome, or System theme in Firefox; restart apps once if needed."
+msgstr "Применяются цвета GTK. Установите qt5ct или qt6ct, чтобы охватить приложения Qt. Выберите GTK в Brave или Chrome либо системную тему в Firefox; при необходимости один раз перезапустите приложения."
+
+#: src/control_center/sections/appearance_colors.zig
+#, fuzzy
+msgid "Following application colors. GTK live updates are unavailable; restart GTK apps after theme changes. Choose GTK in Brave or Chrome, System theme in Firefox, or Linux in Falkon."
+msgstr "Применяются цвета приложений. Обновление GTK на лету недоступно; после смены темы перезапускайте приложения GTK. Выберите GTK в Brave или Chrome, системную тему в Firefox или Linux в Falkon."
+
+#: src/control_center/sections/appearance_colors.zig
+#, fuzzy
+msgid "Following the main theme. Choose GTK in Brave or Chrome, System theme in Firefox, or Linux in Falkon. Restart apps once if needed; apps with their own styles may differ."
+msgstr "Применяется основная тема. Выберите GTK в Brave или Chrome, системную тему в Firefox или Linux в Falkon. При необходимости один раз перезапустите приложения; приложения с собственным стилем могут отличаться."
+
+#: src/control_center/sections/appearance_projection.zig
+#, fuzzy
+msgid "Compact"
+msgstr "Компактно"
+
+#: src/control_center/sections/appearance_projection.zig
+#, fuzzy
+msgid "Detailed"
+msgstr "Подробно"
+
+#: src/control_center/sections/appearance_projection.zig
+#, fuzzy
+msgid "Grow"
+msgstr "Рост"
+
+#: src/control_center/sections/appearance_projection.zig
+#, fuzzy
+msgid "Quarter"
+msgstr "Четверть"
+
+#: src/control_center/sections/appearance_projection.zig
+#, fuzzy
+msgid "Scan in"
+msgstr "Развёртка"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Accent"
+msgstr "Акцент"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Alert"
+msgstr "Предупреждение"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Always visible"
+msgstr "Всегда видно"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Black"
+msgstr "Чёрный"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Border"
+msgstr "Рамка"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Border: click a window's edge to tile, maximize or minimize it; drag the edge to move it."
+msgstr "Рамка: щёлкните край окна, чтобы разместить его плиткой, развернуть или свернуть; потяните за край, чтобы переместить."
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Buttons"
+msgstr "Кнопки"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Circular"
+msgstr "Круговой"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Collapse to a line and dot on close or minimize instead of smoke or glow"
+msgstr "При закрытии и сворачивании сжимать окно в линию и точку вместо дыма или свечения"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Cover flow"
+msgstr "Cover flow"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Crisp"
+msgstr "Чёткий"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Cursor appearance"
+msgstr "Вид указателя"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Cursor handedness"
+msgstr "Рука указателя"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Dark"
+msgstr "Тёмный"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Dissolve the window into smoke that sweeps downward"
+msgstr "Растворять окно в дыме, уходящем вниз"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Expand a glowing dot into a line, then open or restore the window"
+msgstr "Растягивать светящуюся точку в линию, затем открывать или восстанавливать окно"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Gather smoke from below into the opening window"
+msgstr "Собирать дым снизу в открывающееся окно"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Hidden"
+msgstr "Скрыто"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Interactive surface glow"
+msgstr "Свечение интерактивных элементов"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Leave four fading copies behind fast drags"
+msgstr "Оставлять четыре угасающие копии при быстром перетаскивании"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Let the loose edges trail behind the pointer"
+msgstr "Свободные края тянутся за указателем"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Light"
+msgstr "Светлый"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Light interactive control edges near the pointer"
+msgstr "Подсвечивать края элементов управления рядом с указателем"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Linear"
+msgstr "Линейный"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Needs Animations to be on"
+msgstr "Требует включённых анимаций"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Never"
+msgstr "Никогда"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "On hover"
+msgstr "При наведении"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Qt apps that RediWM colors and some GTK 3 dialogs follow this too. GTK 4 apps always show Cancel, OK."
+msgstr "Действует и для приложений Qt, которые окрашивает RediWM, и для некоторых диалогов GTK 3. Приложения GTK 4 всегда показывают «Отмена», «ОК»."
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Send a ripple through neighboring windows"
+msgstr "Пускать волну по соседним окнам"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Send ripples from every edge of a moving window"
+msgstr "Пускать рябь от каждого края движущегося окна"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Side"
+msgstr "Сбоку"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Smooth"
+msgstr "Плавный"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Super+click opens the window grid"
+msgstr "Super+щелчок открывает сетку окна"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Turn the window into smoke and reform it as movement slows"
+msgstr "Превращать окно в дым и собирать снова, когда движение замедляется"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "When window controls are on the left or right"
+msgstr "Когда кнопки окна слева или справа"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Window background"
+msgstr "Фон окна"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Window text"
+msgstr "Текст окна"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "{first}, {second}"
+msgstr "{first}, {second}"
+
+#: src/control_center/sections/appearance_sections.zig
+#, fuzzy
+msgid "Adaptive contrast for custom logo"
+msgstr "Адаптивный контраст для своего логотипа"
+
+#: src/control_center/sections/appearance_sections.zig
+#, fuzzy
+msgid "Auto-hide taskbar"
+msgstr "Автоматически скрывать панель задач"
+
+#: src/control_center/sections/appearance_sections.zig
+#, fuzzy
+msgid "Center"
+msgstr "По центру"
+
+#: src/control_center/sections/appearance_sections.zig
+#, fuzzy
+msgid "Manage theme"
+msgstr "Управление темой"
+
+#: src/control_center/sections/appearance_sections.zig
+#, fuzzy
+msgid "The theme “{missing}” is not installed, so {fallback} is shown. Install it again or pick another theme."
+msgstr "Тема «{missing}» не установлена, поэтому показана {fallback}. Установите её снова или выберите другую тему."
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+Ctrl+V toggles floating."
+msgstr "Автоматические плитки с неподвижным видом и сочетаниями клавиш в стиле Hyprland. Перетаскивайте плитки, чтобы менять порядок; Super+Ctrl+V включает и отключает плавающий режим."
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Automatically reads copies and keeps them in memory for this session. This can save sensitive data and consume one-time pastes. Turning this off clears history and pins."
+msgstr "Автоматически считывает скопированное и хранит в памяти до конца сеанса. При этом могут сохраниться конфиденциальные данные и израсходоваться одноразовые вставки. При отключении история и закреплённые записи удаляются."
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Choose each zone’s layout and zoom in its header. Drag the divider to resize the zones."
+msgstr "Раскладка и масштаб каждой зоны выбираются в её заголовке. Перетащите разделитель, чтобы изменить размер зон."
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Desktop settings"
+msgstr "Настройки рабочего стола"
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Hybrid zones"
+msgstr "Гибридные зоны"
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Left / right"
+msgstr "Слева / справа"
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Single"
+msgstr "Одна"
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Top / bottom"
+msgstr "Сверху / снизу"
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Use the window menu or Super+Ctrl+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."
+msgstr "Чтобы сделать окно плавающим, используйте меню окна или Super+Ctrl+V. Пункт «Всегда плавающее для этого приложения» сохраняет выбор для приложения; шаблоны floating_apps и [[window_rules]] продолжают действовать."
+
+#: src/control_center/sections/desktop_panorama.zig
+#, fuzzy
+msgid "Enter Panorama"
+msgstr "Включить панораму"
+
+#: src/control_center/sections/desktop_panorama.zig
+#, fuzzy
+msgid "Exit Panorama"
+msgstr "Выйти из панорамы"
+
+#: src/control_center/sections/desktop_panorama.zig
+#, fuzzy
+msgid "Flat"
+msgstr "Плоский"
+
+#: src/control_center/sections/desktop_panorama.zig
+#, fuzzy
+msgid "Super+P toggles Panorama. Use windows directly in any pane. Drag a window by its titlebar into a side pane to maximize it there. Super+Left and Super+Right change the center workspace."
+msgstr "Super+P включает и выключает панораму. С окнами можно работать прямо в любой панели. Перетащите окно за заголовок в боковую панель, чтобы развернуть его там. Super+Влево и Super+Вправо меняют центральное рабочее пространство."
+
+#: src/control_center/sections/display.zig
+#, fuzzy
+msgid "Display mode"
+msgstr "Режим экрана"
+
+#: src/control_center/sections/display.zig
+#, fuzzy
+msgid "Power and lid settings"
+msgstr "Настройки питания и крышки"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "(in use)"
+msgstr "(используется)"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Compatibility with older graphics hardware."
+msgstr "Совместимость со старыми видеокартами."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Experimental"
+msgstr "Экспериментально"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Graphics & Rendering"
+msgstr "Графика и отрисовка"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "In use: OpenGL ES 2.0. Changes apply the next time you sign in."
+msgstr "Используется OpenGL ES 2.0. Изменения вступят в силу при следующем входе."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "In use: OpenGL ES 2.0. Vulkan starts the next time you sign in."
+msgstr "Используется OpenGL ES 2.0. Vulkan запустится при следующем входе."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "In use: OpenGL ES 2.0. WLR_RENDERER overrides the saved setting."
+msgstr "Используется OpenGL ES 2.0. WLR_RENDERER переопределяет сохранённую настройку."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "In use: Vulkan. Changes apply the next time you sign in."
+msgstr "Используется Vulkan. Изменения вступят в силу при следующем входе."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "In use: Vulkan. The new setting applies the next time you sign in."
+msgstr "Используется Vulkan. Новая настройка вступит в силу при следующем входе."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "In use: Vulkan. WLR_RENDERER overrides the saved setting."
+msgstr "Используется Vulkan. WLR_RENDERER переопределяет сохранённую настройку."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Modern graphics interface for current hardware."
+msgstr "Современный графический интерфейс для новых видеокарт."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Not available on this system"
+msgstr "Недоступно в этой системе"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "OpenGL ES 2.0"
+msgstr "OpenGL ES 2.0"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Recommended"
+msgstr "Рекомендуется"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Select the best supported renderer."
+msgstr "Выбирает лучшую из поддерживаемых систем отрисовки."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Vulkan"
+msgstr "Vulkan"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Vulkan didn't start, so OpenGL ES 2.0 is in use."
+msgstr "Vulkan не запустился, поэтому используется OpenGL ES 2.0."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "192.168.1.0/24"
+msgstr "192.168.1.0/24"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "203.0.113.9 or 10.0.0.0/8"
+msgstr "203.0.113.9 или 10.0.0.0/8"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "8080 or 6000-6010"
+msgstr "8080 или 6000-6010"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "A program"
+msgstr "Программа"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "All network connections are blocked."
+msgstr "Все сетевые подключения заблокированы."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Allow"
+msgstr "Разрешить"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Also active:"
+msgstr "Также активны:"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Another firewall change is still running."
+msgstr "Другое изменение брандмауэра ещё выполняется."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Answered"
+msgstr "С ответом"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Applying…"
+msgstr "Применение…"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Block"
+msgstr "Блокировать"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Blocking all connections"
+msgstr "Все подключения блокируются"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Firewall settings are not installed for this build: its polkit policy is missing."
+msgstr "Настройки брандмауэра не установлены в этой сборке: отсутствует политика polkit."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Forwarding"
+msgstr "Пересылка"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Ignored"
+msgstr "Без ответа"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Incoming"
+msgstr "Входящие"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Keep change"
+msgstr "Сохранить изменение"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Locked"
+msgstr "Заблокировано"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Logging"
+msgstr "Журналирование"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Low"
+msgstr "Низкий"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Managed by RediOS. Change it with redi; it is shown here read-only."
+msgstr "Управляется RediOS. Изменить можно с помощью redi; здесь только просмотр."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "More than one firewall is active. Turn all but one off to make changes here."
+msgstr "Активно несколько брандмауэров. Чтобы вносить изменения здесь, оставьте включённым только один."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "No"
+msgstr "Нет"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "No firewall tool is installed (nftables, ufw, firewalld or pf)."
+msgstr "Не установлено ни одного средства брандмауэра (nftables, ufw, firewalld или pf)."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "No listening program can be reached from every network."
+msgstr "Ни одна ожидающая подключений программа не доступна из всех сетей."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "No program is listening for connections."
+msgstr "Нет программ, ожидающих подключений."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Not available"
+msgstr "Недоступно"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Optional"
+msgstr "Необязательно"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Outgoing"
+msgstr "Исходящие"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Ping"
+msgstr "Ping"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Protected by {name} · {incoming}, {outgoing}"
+msgstr "Защищено: {name} · {incoming}, {outgoing}"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Reading…"
+msgstr "Чтение…"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "RediWM (nftables)"
+msgstr "RediWM (nftables)"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Reject"
+msgstr "Отклонять"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Starts at boot"
+msgstr "Запускается при загрузке"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Stop blocking"
+msgstr "Снять блокировку"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "The firewall helper could not be started."
+msgstr "Не удалось запустить вспомогательную программу брандмауэра."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "The firewall helper did not answer."
+msgstr "Вспомогательная программа брандмауэра не ответила."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "The last change is undone in about {seconds} s unless you keep it."
+msgstr "Последнее изменение будет отменено примерно через {seconds} с, если его не сохранить."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Turning on adds RediWM's anchor to pf.conf (a backup is kept)."
+msgstr "При включении в pf.conf добавляется якорь RediWM (резервная копия сохраняется)."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Unlock to change firewall settings."
+msgstr "Разблокируйте, чтобы изменить настройки брандмауэра."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Unlock to view the firewall."
+msgstr "Разблокируйте, чтобы просмотреть брандмауэр."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Yes"
+msgstr "Да"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "allows incoming"
+msgstr "входящие разрешены"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "allows outgoing"
+msgstr "исходящие разрешены"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "another firewall"
+msgstr "другой брандмауэр"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "blocks incoming"
+msgstr "входящие блокируются"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "blocks outgoing"
+msgstr "исходящие блокируются"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "pf (RediWM rules)"
+msgstr "pf (правила RediWM)"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "{allow} allowed · {block} blocked"
+msgstr "Разрешено: {allow} · Заблокировано: {block}"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "{name} (port {port}) can be reached from any network."
+msgstr "{name} (порт {port}) доступен из любой сети."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "{name} is installed but not filtering. Unprotected."
+msgstr "{name} установлен, но не фильтрует трафик. Защиты нет."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Allow on home networks"
+msgstr "Разрешить в домашних сетях"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Answer ping"
+msgstr "Отвечать на ping"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Any network"
+msgstr "Любая сеть"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Block all connections"
+msgstr "Блокировать все подключения"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Blocking stops every program from connecting out unless a rule allows it. It is undone after 20 s unless you keep it."
+msgstr "Блокировка запрещает всем программам исходящие подключения, если их не разрешает правило. Отменяется через 20 с, если её не сохранить."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Connections the firewall refused in the last day."
+msgstr "Подключения, отклонённые брандмауэром за последние сутки."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Cut this computer off from every network until you stop it or restart. Undone after 20 s unless you keep it."
+msgstr "Отключает компьютер от всех сетей, пока вы не отмените это или не перезагрузитесь. Отменяется через 20 с, если не сохранить."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Drops a source that opens more than 6 SSH connections a minute."
+msgstr "Отбрасывает источник, открывающий более 6 подключений SSH в минуту."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Home networks also get the rules marked \"home networks only\", such as sharing and device discovery. New networks are Public."
+msgstr "В домашних сетях действуют и правила с пометкой «только домашние сети», например для общего доступа и поиска устройств. Новые сети считаются общедоступными."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Home or local networks"
+msgstr "Домашние или локальные сети"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Incoming connections"
+msgstr "Входящие подключения"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Let other computers check that this one is there."
+msgstr "Другие компьютеры смогут проверить, что этот компьютер в сети."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Listening programs"
+msgstr "Программы, ожидающие подключений"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Load the firewall before the network comes up."
+msgstr "Загружать брандмауэр до включения сети."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Loaded by other programs. RediWM never changes them, and they apply in addition to the rules above."
+msgstr "Загружены другими программами. RediWM их не меняет; они действуют вместе с правилами выше."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Lockdown"
+msgstr "Изоляция"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Log blocked connections"
+msgstr "Записывать заблокированные подключения"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Logging is off, so only blocks from before it was turned off can show."
+msgstr "Журналирование отключено, поэтому видны только более ранние блокировки."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Networks"
+msgstr "Сети"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "No program is listening."
+msgstr "Нет программ, ожидающих подключений."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "No single rule opens this port; check the rules list."
+msgstr "Ни одно отдельное правило не открывает этот порт; проверьте список правил."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Nothing was blocked recently."
+msgstr "В последнее время ничего не блокировалось."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Other programs' rules"
+msgstr "Правила других программ"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Outgoing connections"
+msgstr "Исходящие подключения"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Programs waiting for connections, and who can reach them through the firewall."
+msgstr "Программы, ожидающие подключений, и кто может до них достучаться через брандмауэр."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Public"
+msgstr "Общедоступная"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Recent blocks"
+msgstr "Недавние блокировки"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Records blocked connections in the system log, at a limited rate."
+msgstr "Записывает заблокированные подключения в системный журнал с ограничением частоты."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Show"
+msgstr "Показать"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Slow down SSH login attempts"
+msgstr "Замедлять попытки входа по SSH"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Start at boot"
+msgstr "Запускать при загрузке"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "This computer only"
+msgstr "Только этот компьютер"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "This firewall applies the same rules on every network."
+msgstr "Этот брандмауэр применяет одинаковые правила во всех сетях."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Traffic passing through this computer, for virtual machines or sharing a connection."
+msgstr "Трафик, проходящий через этот компьютер: виртуальные машины или общий доступ к подключению."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Unknown program"
+msgstr "Неизвестная программа"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "What happens to connections no rule allows. Block is the safe choice."
+msgstr "Что делать с подключениями, которые не разрешены правилами. Безопасный выбор — блокировать."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "from"
+msgstr "от"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "in"
+msgstr "вход."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "out"
+msgstr "исх."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "to"
+msgstr "к"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "{count} rules"
+msgstr "Правил: {count}"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Action"
+msgstr "Действие"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Add rule"
+msgstr "Добавить правило"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Add rule…"
+msgstr "Добавить правило…"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Address"
+msgstr "Адрес"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Address or network"
+msgstr "Адрес или сеть"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "All networks"
+msgstr "Все сети"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "All traffic"
+msgstr "Весь трафик"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Allow, rate-limited"
+msgstr "Разрешить с ограничением частоты"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "An address"
+msgstr "Адрес"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Anywhere"
+msgstr "Откуда угодно"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Direction"
+msgstr "Направление"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Enter a port from 1 to 65535, or a range like 6000-6010."
+msgstr "Введите порт от 1 до 65535 или диапазон, например 6000-6010."
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Enter an IP address, or a network like 10.0.0.0/8."
+msgstr "Введите IP-адрес или сеть, например 10.0.0.0/8."
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Files transfers (BitTorrent)"
+msgstr "Передачи в приложении «Файлы» (BitTorrent)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "From"
+msgstr "От"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Home networks only"
+msgstr "Только домашние сети"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "KDE Connect / GSConnect"
+msgstr "KDE Connect / GSConnect"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Kind"
+msgstr "Тип"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Local network"
+msgstr "Локальная сеть"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Local network discovery (mDNS)"
+msgstr "Обнаружение в локальной сети (mDNS)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Media sharing (DLNA)"
+msgstr "Общий доступ к медиа (DLNA)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Minecraft server"
+msgstr "Сервер Minecraft"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "NFS file sharing"
+msgstr "Общий доступ к файлам NFS"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "No rules. Incoming connections follow the default: {policy}."
+msgstr "Правил нет. Входящие подключения обрабатываются по умолчанию: {policy}."
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Note"
+msgstr "Примечание"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Port"
+msgstr "Порт"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Port or range"
+msgstr "Порт или диапазон"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Printer sharing (IPP)"
+msgstr "Общий доступ к принтеру (IPP)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Protocol"
+msgstr "Протокол"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Remote desktop (RDP)"
+msgstr "Удалённый рабочий стол (RDP)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Remove?"
+msgstr "Удалить?"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Rules"
+msgstr "Правила"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "SSH (remote login)"
+msgstr "SSH (удалённый вход)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Screen sharing (VNC)"
+msgstr "Демонстрация экрана (VNC)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Spotify local discovery"
+msgstr "Локальное обнаружение Spotify"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Steam Remote Play"
+msgstr "Steam Remote Play"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Syncthing"
+msgstr "Syncthing"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "TCP"
+msgstr "TCP"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "TCP and UDP"
+msgstr "TCP и UDP"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "The note may use up to 64 plain characters, without quotes."
+msgstr "Примечание может содержать до 64 простых символов без кавычек."
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "This rule cannot be added."
+msgstr "Это правило нельзя добавить."
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "To"
+msgstr "К"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "UDP"
+msgstr "UDP"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Web server (HTTP)"
+msgstr "Веб-сервер (HTTP)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Web server (HTTPS)"
+msgstr "Веб-сервер (HTTPS)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Where"
+msgstr "Где"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Windows file sharing (Samba)"
+msgstr "Общий доступ к файлам Windows (Samba)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "WireGuard server"
+msgstr "Сервер WireGuard"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "can only be removed here"
+msgstr "здесь можно только удалить"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "home networks only"
+msgstr "только домашние сети"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "incoming"
+msgstr "входящие"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "local network only"
+msgstr "только локальная сеть"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "on"
+msgstr "на"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "outgoing"
+msgstr "исходящие"
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "Could not reset or restore the previous settings."
+msgstr "Не удалось ни сбросить, ни восстановить прежние настройки."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "Could not reset. The previous settings were restored."
+msgstr "Не удалось сбросить. Прежние настройки восстановлены."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "Could not save or restore the previous settings."
+msgstr "Не удалось ни сохранить, ни восстановить прежние настройки."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "Could not save. The previous settings were restored."
+msgstr "Не удалось сохранить. Прежние настройки восстановлены."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "No devices"
+msgstr "Нет устройств"
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "No pointer devices connected."
+msgstr "Указывающие устройства не подключены."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "No unique device identity; settings are unavailable."
+msgstr "Устройство нельзя однозначно определить; настройки недоступны."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "Reset to defaults"
+msgstr "Сбросить до значений по умолчанию"
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "Settings apply only to this device."
+msgstr "Настройки действуют только для этого устройства."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "The device could not apply this setting."
+msgstr "Устройству не удалось применить эту настройку."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "This setting is unavailable on the selected device."
+msgstr "Эта настройка недоступна для выбранного устройства."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Add layout…"
+msgstr "Добавить раскладку…"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Also switch with"
+msgstr "Также переключать"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Alt+Shift"
+msgstr "Alt+Shift"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Automatic shows it while there is more than one source."
+msgstr "В автоматическом режиме показывается, если источников больше одного."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Both Shift keys"
+msgstr "Обе клавиши Shift"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Caps Lock"
+msgstr "Caps Lock"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Configure in Fcitx…"
+msgstr "Настроить в Fcitx…"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Ctrl+Shift"
+msgstr "Ctrl+Shift"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Custom ({option})"
+msgstr "Своё ({option})"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Fcitx 5 is not running. Its input methods appear here while it runs."
+msgstr "Fcitx 5 не запущен. Его методы ввода появляются здесь, когда он работает."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Fcitx manages its own list; RediWM only switches between its methods."
+msgstr "Fcitx сам ведёт свой список; RediWM лишь переключает методы."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Fcitx's current group has no input methods besides keyboards."
+msgstr "В текущей группе Fcitx нет методов ввода, кроме клавиатур."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Four keyboard layouts is the most XKB allows."
+msgstr "XKB допускает не более четырёх раскладок клавиатуры."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Input Sources"
+msgstr "Источники ввода"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Input methods (Fcitx 5)"
+msgstr "Методы ввода (Fcitx 5)"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Input sources are unavailable."
+msgstr "Источники ввода недоступны."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Loading layouts…"
+msgstr "Загрузка раскладок…"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "No layouts match this search."
+msgstr "По этому запросу раскладок не найдено."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "No layouts match."
+msgstr "Подходящих раскладок нет."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Only the shortcut (Super+Shift+Space)"
+msgstr "Только сочетание клавиш (Super+Shift+Пробел)"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Search layouts or languages…"
+msgstr "Поиск раскладок и языков…"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Show in taskbar"
+msgstr "Показывать на панели задач"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "The taskbar shows the active source. Click it, or press Super+Shift+Space, to switch."
+msgstr "На панели задач показан активный источник. Щёлкните его или нажмите Super+Shift+Пробел, чтобы переключить."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "XKB switch keys change keyboard layouts only."
+msgstr "Клавиши переключения XKB меняют только раскладки клавиатуры."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "{shown} of {total} layouts; type to narrow the list."
+msgstr "Показано {shown} из {total}; введите текст, чтобы сузить список."
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "A hardware switch is blocking a radio."
+msgstr "Радиомодуль заблокирован аппаратным переключателем."
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "Confirm forget"
+msgstr "Подтвердить удаление"
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "Could not change the radios. Check access to /dev/rfkill."
+msgstr "Не удалось переключить радиомодули. Проверьте доступ к /dev/rfkill."
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "Edit settings…"
+msgstr "Изменить настройки…"
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "Forget"
+msgstr "Забыть"
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "Turns off Wi-Fi, Bluetooth and other radios."
+msgstr "Отключает Wi-Fi, Bluetooth и другие радиомодули."
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "Unlock to change connection settings."
+msgstr "Разблокируйте, чтобы изменить настройки подключения."
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "Your account is not allowed to change network connections."
+msgstr "У вашей учётной записи нет прав на изменение сетевых подключений."
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Access point"
+msgstr "Точка доступа"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Band"
+msgstr "Диапазон"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Configuration"
+msgstr "Конфигурация"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "IPv4 {v4} · IPv6 {v6}"
+msgstr "IPv4 {v4} · IPv6 {v6}"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "IPv6 DNS servers"
+msgstr "DNS-серверы IPv6"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "IPv6 address"
+msgstr "Адрес IPv6"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "IPv6 gateway"
+msgstr "Шлюз IPv6"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Link-local only"
+msgstr "Только локальный канал"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Manual"
+msgstr "Вручную"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Other"
+msgstr "Другое"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Search domains"
+msgstr "Домены поиска"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Shared"
+msgstr "Общий доступ"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Signal"
+msgstr "Сигнал"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "WPA2/WPA3 Personal"
+msgstr "WPA2/WPA3 Personal"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "{band} · channel {channel}"
+msgstr "{band} · канал {channel}"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "1.1.1.1, 2606:4700:4700::1111"
+msgstr "1.1.1.1, 2606:4700:4700::1111"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "192.168.1.1"
+msgstr "192.168.1.1"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "192.168.1.20"
+msgstr "192.168.1.20"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "2001:db8::20"
+msgstr "2001:db8::20"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "24"
+msgstr "24"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "64"
+msgstr "64"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Check the DNS server addresses."
+msgstr "Проверьте адреса DNS-серверов."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Connection settings"
+msgstr "Настройки подключения"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Enter a valid IPv4 address."
+msgstr "Введите корректный адрес IPv4."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Enter a valid IPv6 address."
+msgstr "Введите корректный адрес IPv6."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Enter an IPv4 prefix length from 1 to 32."
+msgstr "Введите длину префикса IPv4 от 1 до 32."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Enter an IPv6 prefix length from 1 to 128."
+msgstr "Введите длину префикса IPv6 от 1 до 128."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Enter at least one DNS server, or choose Automatic."
+msgstr "Введите хотя бы один DNS-сервер или выберите «Автоматически»."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Forget connection"
+msgstr "Забыть подключение"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "IPv4"
+msgstr "IPv4"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "IPv6"
+msgstr "IPv6"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Loading connection settings…"
+msgstr "Загрузка настроек подключения…"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "MTU"
+msgstr "MTU"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Metered connection"
+msgstr "Лимитное подключение"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Other (unchanged)"
+msgstr "Другое (без изменений)"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Prefix length"
+msgstr "Длина префикса"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Servers, separated by commas"
+msgstr "Серверы через запятую"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "The IPv4 gateway is not a valid address."
+msgstr "Шлюз IPv4 указан некорректно."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "The IPv6 gateway is not a valid address."
+msgstr "Шлюз IPv6 указан некорректно."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "The MTU must be between 576 and 9000, or empty."
+msgstr "MTU должно быть от 576 до 9000 либо пустым."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "fe80::1"
+msgstr "fe80::1"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "8080"
+msgstr "8080"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Applied."
+msgstr "Применено."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Applied. Apps you start from now on use this proxy."
+msgstr "Применено. Приложения, запущенные с этого момента, будут использовать этот прокси."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Apps that follow the system proxy use this. A manual proxy is also given to apps started from RediWM."
+msgstr "Используется приложениями, которые следуют системному прокси. Прокси, заданный вручную, передаётся и приложениям, запущенным из RediWM."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Bypass the proxy for"
+msgstr "Не использовать прокси для"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Check the HTTP proxy host and port (1–65535)."
+msgstr "Проверьте узел и порт HTTP-прокси (1–65535)."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Check the HTTPS proxy host and port (1–65535)."
+msgstr "Проверьте узел и порт HTTPS-прокси (1–65535)."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Check the SOCKS host and port (1–65535)."
+msgstr "Проверьте узел и порт SOCKS (1–65535)."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Configuration URL"
+msgstr "URL конфигурации"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Each bypass entry must be at most 64 characters."
+msgstr "Каждое исключение должно быть не длиннее 64 символов."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Enter an http://, https:// or file:// address."
+msgstr "Введите адрес http://, https:// или file://."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Enter at least one proxy."
+msgstr "Введите хотя бы один прокси."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "HTTP proxy"
+msgstr "HTTP-прокси"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "HTTPS proxy"
+msgstr "HTTPS-прокси"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "SOCKS host"
+msgstr "Узел SOCKS"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "System proxy settings need the gsettings-desktop-schemas package."
+msgstr "Для настройки системного прокси нужен пакет gsettings-desktop-schemas."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "http://wpad.example.com/wpad.dat"
+msgstr "http://wpad.example.com/wpad.dat"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "localhost, 127.0.0.0/8, ::1"
+msgstr "localhost, 127.0.0.0/8, ::1"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "proxy.example.com"
+msgstr "proxy.example.com"
+
+#: src/control_center/sections/network_vpn.zig
+#, fuzzy
+msgid "Confirm remove"
+msgstr "Подтвердить удаление"
+
+#: src/control_center/sections/network_vpn.zig
+#, fuzzy
+msgid "No VPN connections. Add one with your VPN's NetworkManager plugin or nmcli; it then appears here."
+msgstr "Нет подключений VPN. Добавьте его с помощью модуля NetworkManager для вашего VPN или nmcli, и оно появится здесь."
+
+#: src/control_center/sections/portals.zig
+#, fuzzy
+msgid "Default backend"
+msgstr "Реализация по умолчанию"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "At critical battery level"
+msgstr "При критическом заряде"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Automatic power actions are inactive in this session."
+msgstr "Автоматические действия питания в этом сеансе не работают."
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Battery health: {percent}%"
+msgstr "Состояние батареи: {percent}%"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Brightness and power mode apply on login and when the power source changes. Manual changes last until the next source change."
+msgstr "Яркость и режим питания применяются при входе и при смене источника питания. Ручные изменения действуют до следующей смены источника."
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Charging limits require write permission from your system administrator."
+msgstr "Для ограничения зарядки нужно право записи от системного администратора."
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Could not save power settings."
+msgstr "Не удалось сохранить настройки питания."
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Critical battery level"
+msgstr "Критический уровень заряда"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Current power mode: {mode}"
+msgstr "Текущий режим питания: {mode}"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Dim brightness"
+msgstr "Яркость при затемнении"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Enable Power Saver below"
+msgstr "Включать энергосбережение ниже"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Firmware charging limit: {percent}%"
+msgstr "Предел зарядки прошивки: {percent}%"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Follow lid action"
+msgstr "Как при закрытии крышки"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Keep working"
+msgstr "Продолжать работу"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Leave unchanged"
+msgstr "Не менять"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Lid closed with external display"
+msgstr "Крышка закрыта, подключён внешний экран"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Notify only"
+msgstr "Только уведомить"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "On battery"
+msgstr "От батареи"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Plugged in"
+msgstr "От сети"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Power settings"
+msgstr "Настройки питания"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Set brightness"
+msgstr "Задать яркость"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Sleep and battery"
+msgstr "Сон и батарея"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Stop charging at"
+msgstr "Прекращать зарядку при"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Turn off built-in screen"
+msgstr "Выключить встроенный экран"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Warn when battery reaches"
+msgstr "Предупреждать при заряде"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "When the lid closes"
+msgstr "При закрытии крышки"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "{n} minute"
+msgid_plural "{n} minutes"
+msgstr[0] "{n} минута"
+msgstr[1] "{n} минуты"
+msgstr[2] "{n} минут"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "{n} second"
+msgid_plural "{n} seconds"
+msgstr[0] "{n} секунда"
+msgstr[1] "{n} секунды"
+msgstr[2] "{n} секунд"
+
+#: src/control_center/sections/region.zig
+#, fuzzy
+msgid "Below time"
+msgstr "Под временем"
+
+#: src/control_center/sections/region.zig
+#, fuzzy
+msgid "Beside time"
+msgstr "Рядом со временем"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Always Float This App"
+msgstr "Всегда плавающее для этого приложения"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Always Tile This App"
+msgstr "Всегда плиткой для этого приложения"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Clipboard History"
+msgstr "История буфера обмена"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Command is missing."
+msgstr "Команда не указана."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Custom Command"
+msgstr "Своя команда"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Forget App Floating Choice"
+msgstr "Забыть выбор режима для приложения"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Move To Workspace {n}"
+msgstr "Переместить на рабочее пространство {n}"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Next Input Source"
+msgstr "Следующий источник ввода"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Open File Manager"
+msgstr "Открыть файловый менеджер"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Open Firefox"
+msgstr "Открыть Firefox"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Open Terminal"
+msgstr "Открыть терминал"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Open the focused window's app floating from now on."
+msgstr "Впредь открывать приложение активного окна плавающим."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Open the focused window's app tiled from now on."
+msgstr "Впредь открывать приложение активного окна плиткой."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Open the window grid over the window under the pointer: tile, maximize, minimize or close it."
+msgstr "Открыть сетку над окном под указателем: разместить плиткой, развернуть, свернуть или закрыть."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Previous Input Source"
+msgstr "Предыдущий источник ввода"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Record Screen"
+msgstr "Записать экран"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Record a display or region, or stop the current recording."
+msgstr "Записать экран или область либо остановить текущую запись."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Remove the floating choice saved for the focused window's app."
+msgstr "Удалить сохранённый выбор режима для приложения активного окна."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Search, pin and paste previously copied items."
+msgstr "Искать, закреплять и вставлять ранее скопированное."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Set Depth {depth}"
+msgstr "Задать глубину {depth}"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Show the active workspace and two live side panes."
+msgstr "Показать активное рабочее пространство и две живые боковые панели."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Spread all canvas windows into a grid, including minimized windows. On a scrolling workspace, show its whole strip."
+msgstr "Разложить все окна холста сеткой, включая свёрнутые. На прокручиваемом рабочем пространстве показать всю ленту."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Switch Desktop Mode"
+msgstr "Сменить режим рабочего стола"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Switch between Canvas and Workspaces."
+msgstr "Переключать режимы «Холст» и «Рабочие пространства»."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Switch to the next keyboard layout or input method."
+msgstr "Перейти к следующей раскладке клавиатуры или методу ввода."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Switch to the previous keyboard layout or input method."
+msgstr "Перейти к предыдущей раскладке клавиатуры или методу ввода."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Toggle Panorama Mode"
+msgstr "Включить или выключить режим панорамы"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Window Grid"
+msgstr "Сетка окна"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Window Overview"
+msgstr "Обзор окон"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "A factory shortcut is in use. Unassign it before resetting."
+msgstr "Стандартное сочетание занято. Снимите назначение перед сбросом."
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Add Custom Command"
+msgstr "Добавить свою команду"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Add shortcut"
+msgstr "Добавить сочетание"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Additional shortcut"
+msgstr "Дополнительное сочетание"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Clear shortcut"
+msgstr "Очистить сочетание"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Clear shortcut search"
+msgstr "Очистить поиск сочетаний"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Command changed externally"
+msgstr "Команда изменена извне"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Command saved, but configuration reload failed"
+msgstr "Команда сохранена, но перезагрузить конфигурацию не удалось"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Could not save command"
+msgstr "Не удалось сохранить команду"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Delete command"
+msgstr "Удалить команду"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Disabled Shortcuts"
+msgstr "Отключённые сочетания"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Executable and arguments"
+msgstr "Программа и аргументы"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Inherited shortcut"
+msgstr "Унаследованное сочетание"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Invalid command"
+msgstr "Недопустимая команда"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "No matching shortcuts. Try an action name, command, or key combination."
+msgstr "Сочетания не найдены. Попробуйте название действия, команду или комбинацию клавиш."
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Not assigned"
+msgstr "Не назначено"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Reset All Shortcuts"
+msgstr "Сбросить все сочетания"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Reset built-in shortcuts"
+msgstr "Сбросить встроенные сочетания"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Restore factory bindings"
+msgstr "Восстановить стандартные назначения"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Restore factory bindings for built-in actions in this desktop mode. Custom commands are kept."
+msgstr "Восстановить стандартные назначения встроенных действий в этом режиме. Свои команды сохранятся."
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Search shortcuts…"
+msgstr "Поиск сочетаний…"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Unassign shortcut"
+msgstr "Снять назначение"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Workspaces"
+msgstr "Рабочие пространства"
+
+#: src/control_center/sections/users.zig
+#, fuzzy
+msgid "Choose a user first to pick a session."
+msgstr "Чтобы выбрать сеанс, сначала выберите пользователя."
+
+#: src/control_center/sections/zone_wallpaper.zig
+#, fuzzy
+msgid "Choose image…"
+msgstr "Выбрать изображение…"
+
+#: src/control_center/sections/zone_wallpaper.zig
+#, fuzzy
+msgid "Could not load this wallpaper."
+msgstr "Не удалось загрузить эти обои."
+
+#: src/control_center/sections/zone_wallpaper.zig
+#, fuzzy
+msgid "Desktop wallpaper"
+msgstr "Обои рабочего стола"
+
+#: src/control_center/sections/zone_wallpaper.zig
+#, fuzzy
+msgid "Use desktop wallpaper"
+msgstr "Использовать обои рабочего стола"
+
+#: src/control_center/sections/zone_wallpaper.zig
+#, fuzzy
+msgid "Use wallpaper"
+msgstr "Использовать обои"
+
+#: src/control_center/sections/zone_wallpaper.zig
+#, fuzzy
+msgid "Wallpaper images"
+msgstr "Изображения для обоев"
+
+#: src/control_center/sidebar.zig
+#, fuzzy
+msgid "Administration"
+msgstr "Администрирование"
+
+#: src/control_center/sidebar.zig
+#, fuzzy
+msgid "Hardware"
+msgstr "Оборудование"
+
+#: src/control_center/sidebar.zig
+#, fuzzy
+msgid "Personalization"
+msgstr "Персонализация"
+
+#: src/control_center/tree.zig
+#, fuzzy
+msgid "In Files, list folders before files. A folder where you changed this in Files keeps its own choice."
+msgstr "В приложении «Файлы» показывать папки перед файлами. Папка, для которой вы изменили это в «Файлах», сохраняет свою настройку."
+
+#: src/control_center/tree.zig
+#, fuzzy
+msgid "In Files, show a play button on audio files and play them in the background player. A default application chosen in Open With still takes over."
+msgstr "В приложении «Файлы» показывать кнопку воспроизведения у аудиофайлов и проигрывать их в фоновом плеере. Приложение по умолчанию, выбранное в «Открыть с помощью», имеет приоритет."
+
+#: src/cursor_theme.zig
+#, fuzzy
+msgid "Hyprcursor"
+msgstr "Hyprcursor"
+
+#: src/cursor_theme.zig
+#, fuzzy
+msgid "Xcursor"
+msgstr "Xcursor"
+
+#: src/delete_dialog.zig
+#, fuzzy
+msgid "Delete sticky note?"
+msgstr "Удалить заметку?"
+
+#: src/delete_dialog.zig
+#, fuzzy
+msgid "Sticky Note"
+msgstr "Заметка"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "40%"
+msgstr "40%"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "60%"
+msgstr "60%"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "80%"
+msgstr "80%"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Accent color"
+msgstr "Цвет акцента"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Background opacity"
+msgstr "Непрозрачность фона"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Blue"
+msgstr "Синий"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Could not prepare the application list"
+msgstr "Не удалось подготовить список приложений"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Could not start device operation"
+msgstr "Не удалось начать операцию с устройством"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Delete Note"
+msgstr "Удалить заметку"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Green"
+msgstr "Зелёный"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "New Sticky Note"
+msgstr "Новая заметка"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "New folder"
+msgstr "Новая папка"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Orange"
+msgstr "Оранжевый"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Pink"
+msgstr "Розовый"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Purple"
+msgstr "Фиолетовый"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Red"
+msgstr "Красный"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Yellow"
+msgstr "Жёлтый"
+
+#: src/desktop/app_paint.zig
+#, fuzzy
+msgid "Escape to cancel"
+msgstr "Escape — отмена"
+
+#: src/desktop/app_paint.zig
+#, fuzzy
+msgid "Finding applications…"
+msgstr "Поиск приложений…"
+
+#: src/desktop/app_paint.zig
+#, fuzzy
+msgid "Loading…"
+msgstr "Загрузка…"
+
+#: src/desktop/note_card.zig
+#, fuzzy
+msgid "Pin"
+msgstr "Закрепить"
+
+#: src/desktop/note_card.zig
+#, fuzzy
+msgid "Unsaved — retrying…"
+msgstr "Не сохранено — повтор…"
+
+#: src/desktop/notes.zig
+#, fuzzy
+msgid "Could not load sticky notes. The saved file was left untouched."
+msgstr "Не удалось загрузить заметки. Сохранённый файл не изменён."
+
+#: src/desktop/notes.zig
+#, fuzzy
+msgid "Could not save sticky notes."
+msgstr "Не удалось сохранить заметки."
+
+#: src/desktop/notes.zig
+#, fuzzy
+msgid "Sticky notes are still loading."
+msgstr "Заметки ещё загружаются."
+
+#: src/desktop/notes.zig
+#, fuzzy
+msgid "Too many sticky notes. Delete a note to make room."
+msgstr "Слишком много заметок. Удалите одну, чтобы освободить место."
+
+#: src/desktop/rename.zig
+#, fuzzy
+msgid "Create"
+msgstr "Создать"
+
+#: src/desktop/volume_properties.zig
+#, fuzzy
+msgid "Available"
+msgstr "Доступно"
+
+#: src/desktop/volume_properties.zig
+#, fuzzy
+msgid "Calculating…"
+msgstr "Вычисление…"
+
+#: src/desktop/volume_properties.zig
+#, fuzzy
+msgid "Capacity"
+msgstr "Ёмкость"
+
+#: src/desktop/volume_properties.zig
+#, fuzzy
+msgid "Filesystem"
+msgstr "Файловая система"
+
+#: src/desktop/volume_properties.zig
+#, fuzzy
+msgid "Mounted volume"
+msgstr "Подключённый том"
+
+#: src/desktop/volume_properties.zig
+#, fuzzy
+msgid "Used"
+msgstr "Занято"
+
+#: src/desktop/watcher.zig
+#, fuzzy
+msgid "Sticky notes are unsaved. Check disk space and permissions. Retrying automatically."
+msgstr "Заметки не сохранены. Проверьте место на диске и права доступа. Повтор выполняется автоматически."
+
+#: src/desktop/watcher.zig
+#, fuzzy
+msgid "This volume is no longer available."
+msgstr "Этот том больше недоступен."
+
+#: src/editor/app.zig
+#, fuzzy
+msgid "Always on Top"
+msgstr "Всегда поверх других окон"
+
+#: src/editor/app.zig
+#, fuzzy
+msgid "Line Numbers"
+msgstr "Номера строк"
+
+#: src/editor/app.zig
+#, fuzzy
+msgid "Open Recent"
+msgstr "Открыть недавние"
+
+#: src/editor/app_files.zig
+#, fuzzy
+msgid "Could not read the version to compare with."
+msgstr "Не удалось прочитать версию для сравнения."
+
+#: src/editor/app_recent.zig
+#, fuzzy
+msgid "Clear Recent"
+msgstr "Очистить недавние"
+
+#: src/editor/app_search.zig
+#, fuzzy
+msgid "Matches replaced: {count}"
+msgstr "Заменено совпадений: {count}"
+
+#: src/editor/app_search.zig
+#, fuzzy
+msgid "Replace All"
+msgstr "Заменить все"
+
+#: src/editor/app_search.zig
+#, fuzzy
+msgid "Replace with…"
+msgstr "Заменить на…"
+
+#: src/editor/compare_view.zig
+#, fuzzy
+msgid "Close compare"
+msgstr "Закрыть сравнение"
+
+#: src/editor/compare_view.zig
+#, fuzzy
+msgid "On disk  +{added} −{removed}"
+msgstr "На диске  +{added} −{removed}"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "1 selected item"
+msgstr "Выбран 1 объект"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Archive"
+msgstr "Архив"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Archive name"
+msgstr "Имя архива"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Best"
+msgstr "Максимальное"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Compression"
+msgstr "Сжатие"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Could not prepare archive"
+msgstr "Не удалось подготовить архив"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Could not prepare archive name"
+msgstr "Не удалось подготовить имя архива"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Could not update archive name"
+msgstr "Не удалось обновить имя архива"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Create Archive"
+msgstr "Создать архив"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Enter a valid archive name"
+msgstr "Введите допустимое имя архива"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Enter an archive name"
+msgstr "Введите имя архива"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Format"
+msgstr "Формат"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Password protection"
+msgstr "Защита паролем"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Password protection is available for ZIP archives only."
+msgstr "Защита паролем доступна только для архивов ZIP."
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Passwords do not match"
+msgstr "Пароли не совпадают"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Store"
+msgstr "Без сжатия"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "ZIP uses AES-256 encryption when a password is set. File names remain visible."
+msgstr "При заданном пароле ZIP использует шифрование AES-256. Имена файлов остаются видимыми."
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "{count} selected items"
+msgstr "Выбрано объектов: {count}"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive clipboard copy canceled"
+msgstr "Копирование из архива в буфер обмена отменено"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive created"
+msgstr "Архив создан"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive creation canceled"
+msgstr "Создание архива отменено"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive drag canceled"
+msgstr "Перетаскивание из архива отменено"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive extracted"
+msgstr "Архив извлечён"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive extraction canceled"
+msgstr "Извлечение архива отменено"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive member is no longer in this view"
+msgstr "Этого элемента архива больше нет в списке"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive member opened"
+msgstr "Элемент архива открыт"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive member opening canceled"
+msgstr "Открытие элемента архива отменено"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive members copied to clipboard"
+msgstr "Элементы архива скопированы в буфер обмена"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive members ready for drag"
+msgstr "Элементы архива готовы к перетаскиванию"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not copy archive members"
+msgstr "Не удалось скопировать элементы архива"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not create archive"
+msgstr "Не удалось создать архив"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not prepare archive creation"
+msgstr "Не удалось подготовить создание архива"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not prepare archive drag"
+msgstr "Не удалось подготовить перетаскивание из архива"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not prepare archive members for Open With"
+msgstr "Не удалось подготовить элементы архива для «Открыть с помощью»"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not prepare archive password retry"
+msgstr "Не удалось подготовить повторный ввод пароля"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not prepare archive path"
+msgstr "Не удалось подготовить путь к архиву"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not retry archive extraction"
+msgstr "Не удалось повторить извлечение архива"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not start archive creation"
+msgstr "Не удалось начать создание архива"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not take extracted archive members"
+msgstr "Не удалось получить извлечённые элементы"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Creating archive…"
+msgstr "Создание архива…"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Extracting archive"
+msgstr "Извлечение архива"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Opening archive member"
+msgstr "Открытие элемента архива"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Preparing archive members for Open With canceled"
+msgstr "Подготовка элементов для «Открыть с помощью» отменена"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Preparing archive members for Open With…"
+msgstr "Подготовка элементов для «Открыть с помощью»…"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Preparing archive members for clipboard"
+msgstr "Подготовка элементов для буфера обмена"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Preparing files for drag…"
+msgstr "Подготовка файлов к перетаскиванию…"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Retrying archive extraction…"
+msgstr "Повторное извлечение архива…"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "This archive requires a password."
+msgstr "Для этого архива нужен пароль."
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Too many archive jobs running"
+msgstr "Слишком много операций с архивами"
+
+#: src/files/app_audio.zig
+#, fuzzy
+msgid "Could not play the file"
+msgstr "Не удалось воспроизвести файл"
+
+#: src/files/app_audio.zig
+#, fuzzy
+msgid "Play"
+msgstr "Воспроизвести"
+
+#: src/files/app_audio_bar.zig
+#, fuzzy
+msgid "Collapse player"
+msgstr "Свернуть плеер"
+
+#: src/files/app_audio_bar.zig
+#, fuzzy
+msgid "Expand player"
+msgstr "Развернуть плеер"
+
+#: src/files/app_audio_bar.zig
+#, fuzzy
+msgid "Playlist"
+msgstr "Список воспроизведения"
+
+#: src/files/app_audio_bar.zig
+#, fuzzy
+msgid "Repeat all"
+msgstr "Повторять все"
+
+#: src/files/app_audio_bar.zig
+#, fuzzy
+msgid "Repeat off"
+msgstr "Не повторять"
+
+#: src/files/app_audio_bar.zig
+#, fuzzy
+msgid "Repeat one"
+msgstr "Повторять одну"
+
+#: src/files/app_audio_playlist.zig
+#, fuzzy
+msgid "Close playlist"
+msgstr "Закрыть список воспроизведения"
+
+#: src/files/app_audio_playlist.zig
+#, fuzzy
+msgid "No audio files"
+msgstr "Нет аудиофайлов"
+
+#: src/files/app_audio_playlist.zig
+#, fuzzy
+msgid "PLAYLIST"
+msgstr "СПИСОК"
+
+#: src/files/app_chooser_completion.zig
+#, fuzzy
+msgid "Tab to complete"
+msgstr "Tab — дополнить"
+
+#: src/files/app_conflict_host.zig
+#, fuzzy
+msgid "File conflict — RediWM Files"
+msgstr "Конфликт файлов — Файлы RediWM"
+
+#: src/files/app_dialogs.zig
+#, fuzzy
+msgid "Rename Bookmark"
+msgstr "Переименовать закладку"
+
+#: src/files/app_folder_selection.zig
+#, fuzzy
+msgid "Enter a valid folder name"
+msgstr "Введите допустимое имя папки"
+
+#: src/files/app_folder_selection.zig
+#, fuzzy
+msgid "Group in New Folder"
+msgstr "Сгруппировать в новую папку"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "1 changed file will move with you to {branch}."
+msgstr "1 изменённый файл перейдёт с вами в {branch}."
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "1 selected file"
+msgstr "Выбран 1 файл"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "A Git operation is still running"
+msgstr "Операция Git ещё выполняется"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Busy, try again"
+msgstr "Занято, повторите попытку"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Commit"
+msgstr "Коммит"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Commit changes"
+msgstr "Закоммитить изменения"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Commit message"
+msgstr "Сообщение коммита"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Committed"
+msgstr "Коммит создан"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Committed {id}"
+msgstr "Создан коммит {id}"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Committing…"
+msgstr "Создание коммита…"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Creating a Git repository…"
+msgstr "Создание репозитория Git…"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Describe your changes…"
+msgstr "Опишите изменения…"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Files are committed as they are on disk. Hooks are not run."
+msgstr "Файлы попадают в коммит такими, какие они на диске. Хуки не запускаются."
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Git repository created"
+msgstr "Репозиторий Git создан"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Scroll for {count} more"
+msgstr "Прокрутите, чтобы увидеть ещё {count}"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Select the files to commit"
+msgstr "Выберите файлы для коммита"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Switch branches?"
+msgstr "Сменить ветку?"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Switched branches"
+msgstr "Ветка изменена"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Switched to the new branch"
+msgstr "Выполнен переход на новую ветку"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Switched to {branch}"
+msgstr "Выполнен переход на {branch}"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Switching branches…"
+msgstr "Переход на другую ветку…"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "{count} changed files will move with you to {branch}."
+msgstr "Изменённых файлов, которые перейдут с вами в {branch}: {count}."
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "{count} selected files"
+msgstr "Выбрано файлов: {count}"
+
+#: src/files/app_listing.zig
+#, fuzzy
+msgid "Could not clear recent history"
+msgstr "Не удалось очистить историю"
+
+#: src/files/app_listing.zig
+#, fuzzy
+msgid "Could not remove recent entry"
+msgstr "Не удалось удалить запись из истории"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "All subfolders"
+msgstr "Все вложенные папки"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Could not queue history clearing"
+msgstr "Не удалось поставить в очередь очистку истории"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Could not queue history removal"
+msgstr "Не удалось поставить в очередь удаление из истории"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "File View"
+msgstr "Вид файлов"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Grid View"
+msgstr "Вид «Сетка»"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Initialize Git repository"
+msgstr "Создать репозиторий Git"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Invert Selection"
+msgstr "Инвертировать выделение"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "New Branch…"
+msgstr "Новая ветка…"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "New Torrent…"
+msgstr "Новый торрент…"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "New…"
+msgstr "Создать…"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Reset Folder View"
+msgstr "Сбросить вид папки"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Select All"
+msgstr "Выделить всё"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Sort…"
+msgstr "Сортировка…"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "This folder only"
+msgstr "Только эта папка"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Clear History"
+msgstr "Очистить историю"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Commit selected files…"
+msgstr "Закоммитить выбранные файлы…"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Create Archive…"
+msgstr "Создать архив…"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Group in New Folder…"
+msgstr "Сгруппировать в новую папку…"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Lock Bookmarks"
+msgstr "Заблокировать закладки"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Open containing folder"
+msgstr "Открыть содержащую папку"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Paste into Folder"
+msgstr "Вставить в папку"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Remove from History"
+msgstr "Удалить из истории"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Rename Bookmark…"
+msgstr "Переименовать закладку…"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Restore Default Bookmarks"
+msgstr "Восстановить стандартные закладки"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Run"
+msgstr "Запустить"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Unlock Bookmarks"
+msgstr "Разблокировать закладки"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "View changes"
+msgstr "Показать изменения"
+
+#: src/files/app_opening.zig
+#, fuzzy
+msgid "Could not open file: {reason}"
+msgstr "Не удалось открыть файл: {reason}"
+
+#: src/files/app_opening.zig
+#, fuzzy
+msgid "Could not prepare archive members"
+msgstr "Не удалось подготовить элементы архива"
+
+#: src/files/app_opening.zig
+#, fuzzy
+msgid "Could not run file"
+msgstr "Не удалось запустить файл"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Apply to all"
+msgstr "Применить ко всем"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Keep running"
+msgstr "Продолжить выполнение"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Merge"
+msgstr "Объединить"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "More actions"
+msgstr "Другие действия"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Paste a magnet link"
+msgstr "Вставьте magnet-ссылку"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Searching subfolders…"
+msgstr "Поиск во вложенных папках…"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Searching…"
+msgstr "Поиск…"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Skip"
+msgstr "Пропустить"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Stop them"
+msgstr "Остановить"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Switch"
+msgstr "Перейти"
+
+#: src/files/app_places.zig
+#, fuzzy
+msgid "Bookmark location is unavailable"
+msgstr "Расположение закладки недоступно"
+
+#: src/files/app_places.zig
+#, fuzzy
+msgid "Device operation outcome unknown"
+msgstr "Результат операции с устройством неизвестен"
+
+#: src/files/app_places.zig
+#, fuzzy
+msgid "Invalid bookmark label"
+msgstr "Недопустимое имя закладки"
+
+#: src/files/app_quit.zig
+#, fuzzy
+msgid "File operations are running"
+msgstr "Выполняются операции с файлами"
+
+#: src/files/app_quit.zig
+#, fuzzy
+msgid "File operations are still running."
+msgstr "Операции с файлами ещё выполняются."
+
+#: src/files/app_quit.zig
+#, fuzzy
+msgid "{count} file operation is still running."
+msgid_plural "{count} file operations are still running."
+msgstr[0] "Ещё выполняется {count} операция с файлами."
+msgstr[1] "Ещё выполняются {count} операции с файлами."
+msgstr[2] "Ещё выполняется {count} операций с файлами."
+
+#: src/files/app_requests.zig
+#, fuzzy
+msgid "Could not change permissions for {failed} of {total} items"
+msgstr "Не удалось изменить права доступа для {failed} из {total} объектов"
+
+#: src/files/app_requests.zig
+#, fuzzy
+msgid "Could not resolve file conflict"
+msgstr "Не удалось разрешить конфликт файлов"
+
+#: src/files/app_search.zig
+#, fuzzy
+msgid "Could not start recursive search"
+msgstr "Не удалось начать поиск во вложенных папках"
+
+#: src/files/app_search.zig
+#, fuzzy
+msgid "Search reached a safety limit; results may be incomplete"
+msgstr "Поиск достиг предела безопасности; результаты могут быть неполными"
+
+#: src/files/app_search.zig
+#, fuzzy
+msgid "Some folders could not be searched"
+msgstr "Некоторые папки не удалось просмотреть"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Absolute folder path"
+msgstr "Полный путь к папке"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Add search filter"
+msgstr "Добавить фильтр поиска"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "At least"
+msgstr "Не менее"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "At most"
+msgstr "Не более"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Check the filter value"
+msgstr "Проверьте значение фильтра"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Folder path"
+msgstr "Путь к папке"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Last 30 days"
+msgstr "Последние 30 дней"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Last 7 days"
+msgstr "Последние 7 дней"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Last day"
+msgstr "Последние сутки"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "No maximum"
+msgstr "Без максимума"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "No minimum"
+msgstr "Без минимума"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Remove filter"
+msgstr "Удалить фильтр"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Use current folder"
+msgstr "Использовать текущую папку"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Use selected folder"
+msgstr "Использовать выбранную папку"
+
+#: src/files/app_search_footer.zig
+#, fuzzy
+msgid "Matches"
+msgstr "Совпадения"
+
+#: src/files/app_search_footer.zig
+#, fuzzy
+msgid "More results available"
+msgstr "Есть ещё результаты"
+
+#: src/files/app_search_footer.zig
+#, fuzzy
+msgid "Partial results"
+msgstr "Неполные результаты"
+
+#: src/files/app_search_footer.zig
+#, fuzzy
+msgid "{count} match"
+msgid_plural "{count} matches"
+msgstr[0] "{count} совпадение"
+msgstr[1] "{count} совпадения"
+msgstr[2] "{count} совпадений"
+
+#: src/files/app_service.zig
+#, fuzzy
+msgid "Could not cancel file transfer"
+msgstr "Не удалось отменить передачу файлов"
+
+#: src/files/app_service.zig
+#, fuzzy
+msgid "Could not pause file transfer"
+msgstr "Не удалось приостановить передачу файлов"
+
+#: src/files/app_service.zig
+#, fuzzy
+msgid "Could not resume file transfer"
+msgstr "Не удалось возобновить передачу файлов"
+
+#: src/files/app_service.zig
+#, fuzzy
+msgid "Deleting items…"
+msgstr "Удаление объектов…"
+
+#: src/files/app_service.zig
+#, fuzzy
+msgid "Emptying Trash…"
+msgstr "Очистка корзины…"
+
+#: src/files/app_service.zig
+#, fuzzy
+msgid "Moving items to Trash…"
+msgstr "Перемещение объектов в корзину…"
+
+#: src/files/app_service.zig
+#, fuzzy
+msgid "Too many deletions running"
+msgstr "Выполняется слишком много удалений"
+
+#: src/files/app_sidebar_paint.zig
+#, fuzzy
+msgid "DRIVES"
+msgstr "ДИСКИ"
+
+#: src/files/app_terminal.zig
+#, fuzzy
+msgid "Could not open link"
+msgstr "Не удалось открыть ссылку"
+
+#: src/files/app_torrent_browse.zig
+#, fuzzy
+msgid "Reading torrent…"
+msgstr "Чтение торрента…"
+
+#: src/files/app_torrent_browse.zig
+#, fuzzy
+msgid "Starting download…"
+msgstr "Запуск загрузки…"
+
+#: src/files/app_torrent_browse.zig
+#, fuzzy
+msgid "Still downloading"
+msgstr "Ещё загружается"
+
+#: src/files/app_torrent_browse.zig
+#, fuzzy
+msgid "This download is no longer available"
+msgstr "Эта загрузка больше недоступна"
+
+#: src/files/app_torrent_browse.zig
+#, fuzzy
+msgid "Tick the file to download it"
+msgstr "Отметьте файл, чтобы загрузить его"
+
+#: src/files/app_torrent_browse.zig
+#, fuzzy
+msgid "{count} file · {size} · tick files to download them into {path}"
+msgid_plural "{count} files · {size} · tick files to download them into {path}"
+msgstr[0] "{count} файл · {size} · отметьте файлы, чтобы загрузить их в {path}"
+msgstr[1] "{count} файла · {size} · отметьте файлы, чтобы загрузить их в {path}"
+msgstr[2] "{count} файлов · {size} · отметьте файлы, чтобы загрузить их в {path}"
+
+#: src/files/app_torrent_browse.zig
+#, fuzzy
+msgid "{count} of {total} file ticked · {done} of {size} · into {path}"
+msgid_plural "{count} of {total} files ticked · {done} of {size} · into {path}"
+msgstr[0] "Отмечен {count} файл из {total} · {done} из {size} · в {path}"
+msgstr[1] "Отмечено {count} файла из {total} · {done} из {size} · в {path}"
+msgstr[2] "Отмечено {count} файлов из {total} · {done} из {size} · в {path}"
+
+#: src/files/app_torrent_rows.zig
+#, fuzzy
+msgid "↓ {rate}/s    ↑ {rate2}/s"
+msgstr "↓ {rate}/с    ↑ {rate2}/с"
+
+#: src/files/app_torrents.zig
+#, fuzzy
+msgid "Adding download…"
+msgstr "Добавление загрузки…"
+
+#: src/files/app_torrents.zig
+#, fuzzy
+msgid "New Torrent"
+msgstr "Новый торрент"
+
+#: src/files/app_torrents.zig
+#, fuzzy
+msgid "Paste a magnet link (magnet:?…)"
+msgstr "Вставьте magnet-ссылку (magnet:?…)"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "A folder and its contents cannot be moved together"
+msgstr "Нельзя переместить папку одновременно с её содержимым"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Cannot move a mounted directory"
+msgstr "Нельзя переместить точку подключения"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Copy canceled"
+msgstr "Копирование отменено"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Copy failed"
+msgstr "Ошибка копирования"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Copying items"
+msgstr "Копирование объектов"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Copying {name}"
+msgstr "Копирование: {name}"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Could not copy all items"
+msgstr "Не все объекты удалось скопировать"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Could not move all items"
+msgstr "Не все объекты удалось переместить"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Item copied"
+msgstr "Объект скопирован"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Item moved"
+msgstr "Объект перемещён"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Items copied"
+msgstr "Объекты скопированы"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Items moved"
+msgstr "Объекты перемещены"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Move canceled"
+msgstr "Перемещение отменено"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Move failed"
+msgstr "Ошибка перемещения"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Moving items"
+msgstr "Перемещение объектов"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Moving items without replacing existing names is unavailable"
+msgstr "Перемещение без замены существующих имён недоступно"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Moving {name}"
+msgstr "Перемещение: {name}"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Some items cannot be transferred"
+msgstr "Некоторые объекты нельзя передать"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "The items are already here"
+msgstr "Объекты уже находятся здесь"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Too many transfers running"
+msgstr "Выполняется слишком много передач"
+
+#: src/files/archive.zig
+#, fuzzy
+msgid "Archive requires a password"
+msgstr "Для архива нужен пароль"
+
+#: src/files/archive.zig
+#, fuzzy
+msgid "Incorrect archive password"
+msgstr "Неверный пароль архива"
+
+#: src/files/archive.zig
+#, fuzzy
+msgid "Not enough free disk space to safely extract this archive"
+msgstr "Недостаточно места на диске для безопасного извлечения архива"
+
+#: src/files/archive_password_dialog.zig
+#, fuzzy
+msgid "Archive Password"
+msgstr "Пароль архива"
+
+#: src/files/archive_password_dialog.zig
+#, fuzzy
+msgid "Could not open password prompt"
+msgstr "Не удалось открыть запрос пароля"
+
+#: src/files/archive_password_dialog.zig
+#, fuzzy
+msgid "Enter a password or cancel"
+msgstr "Введите пароль или отмените"
+
+#: src/files/archive_password_dialog.zig
+#, fuzzy
+msgid "Enter archive password"
+msgstr "Введите пароль архива"
+
+#: src/files/archive_password_dialog.zig
+#, fuzzy
+msgid "Retry"
+msgstr "Повторить"
+
+#: src/files/archive_password_dialog.zig
+#, fuzzy
+msgid "That password did not work. Try again."
+msgstr "Пароль не подошёл. Попробуйте ещё раз."
+
+#: src/files/archive_password_dialog.zig
+#, fuzzy
+msgid "This archive is password-protected."
+msgstr "Этот архив защищён паролем."
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git could not read it"
+msgstr "Git не смог прочитать репозиторий"
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git is not installed"
+msgstr "Git не установлен"
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git status is not shown: Git could not read this repository."
+msgstr "Состояние Git не показано: Git не смог прочитать этот репозиторий."
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git status is not shown: Git took too long. It is tried again when the folder changes."
+msgstr "Состояние Git не показано: Git работал слишком долго. Попытка повторится при изменении папки."
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git status is not shown: install Git to see it."
+msgstr "Состояние Git не показано: установите Git, чтобы его видеть."
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git status is not shown: the repository belongs to another user. Add it to safe.directory to trust it."
+msgstr "Состояние Git не показано: репозиторий принадлежит другому пользователю. Чтобы доверять ему, добавьте его в safe.directory."
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git status is not shown: the repository has more changes than Files can list."
+msgstr "Состояние Git не показано: в репозитории больше изменений, чем может показать приложение «Файлы»."
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git status is not shown: this repository's own settings run programs. Use Git in a terminal."
+msgstr "Состояние Git не показано: настройки этого репозитория запускают программы. Используйте Git в терминале."
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Owned by another user"
+msgstr "Принадлежит другому пользователю"
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Runs its own programs"
+msgstr "Запускает свои программы"
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Too many changes"
+msgstr "Слишком много изменений"
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Too slow to read"
+msgstr "Чтение слишком долгое"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "A branch with that name already exists"
+msgstr "Ветка с таким именем уже существует"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "A selected file belongs to a submodule or another repository"
+msgstr "Выбранный файл принадлежит подмодулю или другому репозиторию"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "A selected file is behind a symbolic link"
+msgstr "Выбранный файл доступен через символическую ссылку"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "A selected file is outside the repository"
+msgstr "Выбранный файл находится вне репозитория"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Another Git operation is running in this repository"
+msgstr "В этом репозитории выполняется другая операция Git"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Another Git program is working in this repository; try again when it is done"
+msgstr "С этим репозиторием работает другая программа Git; повторите, когда она закончит"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Binary files cannot be compared"
+msgstr "Двоичные файлы нельзя сравнить"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Committed, but the index could not be updated"
+msgstr "Коммит создан, но обновить индекс не удалось"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not create a temporary file"
+msgstr "Не удалось создать временный файл"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not create a temporary index"
+msgstr "Не удалось создать временный индекс"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not create the commit"
+msgstr "Не удалось создать коммит"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not read the committed version"
+msgstr "Не удалось прочитать версию из коммита"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not read the current commit"
+msgstr "Не удалось прочитать текущий коммит"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not read the repository status"
+msgstr "Не удалось прочитать состояние репозитория"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not stage the selected files"
+msgstr "Не удалось добавить выбранные файлы в индекс"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not write the commit tree"
+msgstr "Не удалось записать дерево коммита"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "No files selected"
+msgstr "Файлы не выбраны"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Set your Git name and email first (git config --global user.name / user.email)"
+msgstr "Сначала укажите имя и почту для Git (git config --global user.name / user.email)"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "That branch no longer exists"
+msgstr "Этой ветки больше нет"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "The branch changed since this window was opened; nothing was committed"
+msgstr "Ветка изменилась после открытия этого окна; коммит не создан"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "The commit message is too long"
+msgstr "Сообщение коммита слишком длинное"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "The file is too large to compare"
+msgstr "Файл слишком большой для сравнения"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "The folder is unavailable"
+msgstr "Папка недоступна"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "The repository changed meanwhile; nothing was committed"
+msgstr "Репозиторий тем временем изменился; коммит не создан"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "The repository is no longer there"
+msgstr "Репозитория больше нет на месте"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "The selected files have no changes to commit"
+msgstr "В выбранных файлах нет изменений для коммита"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "This folder is already in a Git repository"
+msgstr "Эта папка уже находится в репозитории Git"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "This repository belongs to another user; add it to safe.directory to use it"
+msgstr "Репозиторий принадлежит другому пользователю; чтобы использовать его, добавьте его в safe.directory"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "This repository runs its own programs; use a terminal for it"
+msgstr "Этот репозиторий запускает свои программы; работайте с ним в терминале"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Too many files selected"
+msgstr "Выбрано слишком много файлов"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Write a commit message"
+msgstr "Введите сообщение коммита"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "You do not have permission to change this repository"
+msgstr "У вас нет прав на изменение этого репозитория"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "git init failed"
+msgstr "Ошибка git init"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "Copy finished"
+msgstr "Копирование завершено"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "Download finished"
+msgstr "Загрузка завершена"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "Extraction finished"
+msgstr "Извлечение завершено"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "File operation canceled"
+msgstr "Операция с файлами отменена"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "File operation finished"
+msgstr "Операция с файлами завершена"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "File operation finished with errors"
+msgstr "Операция с файлами завершена с ошибками"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "Items deleted"
+msgstr "Объекты удалены"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "Move finished"
+msgstr "Перемещение завершено"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "{name} and {count} more"
+msgstr "{name} и ещё {count}"
+
+#: src/files/open_with.zig
+#, fuzzy
+msgid "Could not prepare this application launch."
+msgstr "Не удалось подготовить запуск этого приложения."
+
+#: src/files/open_with.zig
+#, fuzzy
+msgid "Enlarge the window to choose an app"
+msgstr "Увеличьте окно, чтобы выбрать приложение"
+
+#: src/files/open_with.zig
+#, fuzzy
+msgid "No matching applications"
+msgstr "Подходящих приложений нет"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Could not apply permission changes"
+msgstr "Не удалось применить изменения прав доступа"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Could not open file to change permissions"
+msgstr "Не удалось открыть файл для изменения прав доступа"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Could not read file permissions"
+msgstr "Не удалось прочитать права доступа к файлу"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Folders"
+msgstr "Папки"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Permissions cannot be changed for this selection"
+msgstr "Права доступа для выделенного изменить нельзя"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Symbolic link permissions cannot be changed"
+msgstr "Права доступа символических ссылок изменить нельзя"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Trash is read-only"
+msgstr "Корзина доступна только для чтения"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Updating permissions…"
+msgstr "Обновление прав доступа…"
+
+#: src/files/search_filters.zig
+#, fuzzy
+msgid "Last {count} day"
+msgid_plural "Last {count} days"
+msgstr[0] "Последний {count} день"
+msgstr[1] "Последние {count} дня"
+msgstr[2] "Последние {count} дней"
+
+#: src/files/torrents.zig
+#, fuzzy
+msgid "Downloads are not reachable right now. Try again in a moment."
+msgstr "Загрузки сейчас недоступны. Повторите попытку чуть позже."
+
+#: src/files/torrents.zig
+#, fuzzy
+msgid "Downloads stopped answering. Open the folder again to reconnect."
+msgstr "Загрузки перестали отвечать. Откройте папку снова, чтобы переподключиться."
+
+#: src/files/trash_properties.zig
+#, fuzzy
+msgid "At least {size}"
+msgstr "Не менее {size}"
+
+#: src/files/trash_properties.zig
+#, fuzzy
+msgid "Deleted files and folders"
+msgstr "Удалённые файлы и папки"
+
+#: src/files/trash_properties.zig
+#, fuzzy
+msgid "{count} item"
+msgid_plural "{count} items"
+msgstr[0] "{count} объект"
+msgstr[1] "{count} объекта"
+msgstr[2] "{count} объектов"
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Connection forgotten."
+msgstr "Подключение забыто."
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Could not forget the connection."
+msgstr "Не удалось забыть подключение."
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Could not read the connection settings."
+msgstr "Не удалось прочитать настройки подключения."
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Could not save the connection settings."
+msgstr "Не удалось сохранить настройки подключения."
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Could not start the connection."
+msgstr "Не удалось запустить подключение."
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Could not stop the connection."
+msgstr "Не удалось остановить подключение."
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Forgetting…"
+msgstr "Удаление…"
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Saved."
+msgstr "Сохранено."
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "The connection request was refused."
+msgstr "Запрос на подключение отклонён."
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Canvas pan undone"
+msgstr "Перемещение холста отменено"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Canvas zoom undone"
+msgstr "Масштабирование холста отменено"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Focus restored"
+msgstr "Фокус восстановлен"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Layout restored"
+msgstr "Расположение восстановлено"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Nothing to undo"
+msgstr "Нечего отменять"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Saved choice removed"
+msgstr "Сохранённый выбор удалён"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Window move undone"
+msgstr "Перемещение окна отменено"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Window resize undone"
+msgstr "Изменение размера окна отменено"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Window zoom undone"
+msgstr "Масштабирование окна отменено"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "{app} will open floating"
+msgstr "{app} будет открываться плавающим"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "{app} will open tiled"
+msgstr "{app} будет открываться плиткой"
+
+#: src/polkit/dialog.zig
+#, fuzzy
+msgid "Authenticate as {name}"
+msgstr "Аутентификация от имени {name}"
+
+#: src/polkit/dialog.zig
+#, fuzzy
+msgid "Change firewall settings"
+msgstr "Изменить настройки брандмауэра"
+
+#: src/polkit/dialog.zig
+#, fuzzy
+msgid "Request"
+msgstr "Запрос"
+
+#: src/polkit/dialog.zig
+#, fuzzy
+msgid "User ID"
+msgstr "ID пользователя"
+
+#: src/power_profiles.zig
+#, fuzzy
+msgid "Power mode change was refused by the system."
+msgstr "Система отклонила смену режима питания."
+
+#: src/power_profiles.zig
+#, fuzzy
+msgid "Power mode could not be changed."
+msgstr "Не удалось сменить режим питания."
+
+#: src/rediterm/command_notice.zig
+#, fuzzy
+msgid "Command failed"
+msgstr "Ошибка выполнения команды"
+
+#: src/rediterm/command_notice.zig
+#, fuzzy
+msgid "Command finished"
+msgstr "Команда выполнена"
+
+#: src/rediterm/command_notice.zig
+#, fuzzy
+msgid "Tab {tab} · {seconds} s"
+msgstr "Вкладка {tab} · {seconds} с"
+
+#: src/rediterm/command_notice.zig
+#, fuzzy
+msgid "Tab {tab} · {seconds} s · Exit status {status}"
+msgstr "Вкладка {tab} · {seconds} с · Код завершения {status}"
+
+#: src/rediterm/find.zig
+#, fuzzy
+msgid "Next match"
+msgstr "Следующее совпадение"
+
+#: src/rediterm/find.zig
+#, fuzzy
+msgid "Previous match"
+msgstr "Предыдущее совпадение"
+
+#: src/rediterm/menus.zig
+#, fuzzy
+msgid "Auto copy selection"
+msgstr "Автоматически копировать выделение"
+
+#: src/rediterm/menus.zig
+#, fuzzy
+msgid "Color Scheme"
+msgstr "Цветовая схема"
+
+#: src/rediterm/menus.zig
+#, fuzzy
+msgid "Copy link"
+msgstr "Копировать ссылку"
+
+#: src/rediterm/menus.zig
+#, fuzzy
+msgid "Options"
+msgstr "Параметры"
+
+#: src/rediterm/menus.zig
+#, fuzzy
+msgid "Paste with Ctrl+V"
+msgstr "Вставка по Ctrl+V"
+
+#: src/screenshot/selector.zig
+#, fuzzy
+msgid "Drag to record a region · Esc to cancel"
+msgstr "Выделите область для записи · Esc — отмена"
+
+#: src/screenshot/selector.zig
+#, fuzzy
+msgid "Video"
+msgstr "Видео"
+
+#: src/server/session.zig
+#, fuzzy
+msgid "OpenGL ES 2.0 is in use."
+msgstr "Используется OpenGL ES 2.0."
+
+#: src/server/session.zig
+#, fuzzy
+msgid "Vulkan didn't start"
+msgstr "Vulkan не запустился"
+
+#: src/server/wakeups.zig
+#, fuzzy
+msgid "Battery is at {percent}%. Plug in your charger."
+msgstr "Заряд батареи: {percent}%. Подключите зарядное устройство."
+
+#: src/server/wakeups.zig
+#, fuzzy
+msgid "Low battery"
+msgstr "Низкий заряд батареи"
+
+#: src/server/wakeups.zig
+#, fuzzy
+msgid "Plug in your charger."
+msgstr "Подключите зарядное устройство."
+
+#: src/session/power_policy.zig
+#, fuzzy
+msgid "Battery is critically low. Plug in your charger."
+msgstr "Критически низкий заряд батареи. Подключите зарядное устройство."
+
+#: src/session/power_policy.zig
+#, fuzzy
+msgid "Charging limit could not be changed. Check hardware support, permissions and the start threshold."
+msgstr "Не удалось изменить предел зарядки. Проверьте поддержку оборудования, права доступа и порог начала зарядки."
+
+#: src/session/power_policy.zig
+#, fuzzy
+msgid "The configured power mode is unavailable."
+msgstr "Заданный режим питания недоступен."
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Blank text"
+msgstr "Пустой текст"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Clipboard"
+msgstr "Буфер обмена"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Copy again"
+msgstr "Копировать снова"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Copy text, files or an image to get started."
+msgstr "Скопируйте текст, файлы или изображение, чтобы начать."
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Navigate"
+msgstr "Навигация"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "PNG image"
+msgstr "Изображение PNG"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Pin / unpin"
+msgstr "Закрепить / открепить"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Pinned"
+msgstr "Закреплённые"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Search clipboard history…"
+msgstr "Поиск в истории буфера обмена…"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Today"
+msgstr "Сегодня"
+
+#: src/start_menu/menu_list.zig
+#, fuzzy
+msgid "WS {number}"
+msgstr "РП {number}"
+
+#: src/start_menu/menu_list.zig
+#, fuzzy
+msgid "Window · {app}"
+msgstr "Окно · {app}"
+
+#: src/start_menu/menu_list.zig
+#, fuzzy
+msgid "Window · {app} · {workspace}"
+msgstr "Окно · {app} · {workspace}"
+
+#: src/start_menu/menu_start.zig
+#, fuzzy
+msgid "Search apps, open windows, or > commands…"
+msgstr "Поиск приложений, открытых окон или > команд…"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Development"
+msgstr "Разработка"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Education"
+msgstr "Образование"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Games"
+msgstr "Игры"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Graphics"
+msgstr "Графика"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Multimedia"
+msgstr "Мультимедиа"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "No applications installed"
+msgstr "Нет установленных приложений"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Office"
+msgstr "Офис"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Open New Window"
+msgstr "Открыть новое окно"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Pin apps from All or Recent to keep them here."
+msgstr "Закрепите приложения из разделов «Все» или «Недавние», чтобы они оставались здесь."
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Remove from Pinned"
+msgstr "Удалить из закреплённых"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Remove from Recent"
+msgstr "Удалить из недавних"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Science"
+msgstr "Наука"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Search apps…"
+msgstr "Поиск приложений…"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Utilities"
+msgstr "Утилиты"
+
+#: src/start_menu/menu_view_windows.zig
+#, fuzzy
+msgid "Float window"
+msgstr "Сделать окно плавающим"
+
+#: src/start_menu/menu_view_windows.zig
+#, fuzzy
+msgid "Focused"
+msgstr "В фокусе"
+
+#: src/start_menu/menu_view_windows.zig
+#, fuzzy
+msgid "Minimized"
+msgstr "Свёрнуто"
+
+#: src/start_menu/menu_view_windows.zig
+#, fuzzy
+msgid "Open Windows"
+msgstr "Открытые окна"
+
+#: src/start_menu/menu_view_windows.zig
+#, fuzzy
+msgid "Tile window"
+msgstr "Разместить окно плиткой"
+
+#: src/start_menu/menu_view_windows.zig
+#, fuzzy
+msgid "Tiled"
+msgstr "Плиткой"
+
+#: src/start_menu/menu_view_windows.zig
+#, fuzzy
+msgid "{count} window"
+msgid_plural "{count} windows"
+msgstr[0] "{count} окно"
+msgstr[1] "{count} окна"
+msgstr[2] "{count} окон"
+
+#: src/start_menu/menu_windows.zig
+#, fuzzy
+msgid "Close All Windows"
+msgstr "Закрыть все окна"
+
+#: src/start_menu/menu_windows.zig
+#, fuzzy
+msgid "Move to Workspace {number}"
+msgstr "Переместить на рабочее пространство {number}"
+
+#: src/switcher/circular.zig
+#, fuzzy
+msgid "Window"
+msgstr "Окно"
+
+#: src/system_monitor/app.zig
+#, fuzzy
+msgid "Collapse"
+msgstr "Свернуть"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "CPU"
+msgstr "ЦП"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "NET"
+msgstr "СЕТЬ"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "RAM"
+msgstr "ОЗУ"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "SWAP"
+msgstr "SWAP"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "TEMP"
+msgstr "ТЕМП"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "UPTIME"
+msgstr "РАБОТА"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "{hours}h {minutes}m"
+msgstr "{hours} ч {minutes} мин"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "{n} CPU"
+msgid_plural "{n} CPUs"
+msgstr[0] "{n} ЦП"
+msgstr[1] "{n} ЦП"
+msgstr[2] "{n} ЦП"
+
+#: src/system_monitor/app_summary_cpu.zig
+#, fuzzy
+msgid "Load"
+msgstr "Нагрузка"
+
+#: src/system_monitor/app_summary_cpu.zig
+#, fuzzy
+msgid "Per-core load is unavailable"
+msgstr "Нагрузка по ядрам недоступна"
+
+#: src/system_monitor/app_summary_cpu.zig
+#, fuzzy
+msgid "{n} thread"
+msgid_plural "{n} threads"
+msgstr[0] "{n} поток"
+msgstr[1] "{n} потока"
+msgstr[2] "{n} потоков"
+
+#: src/system_monitor/app_summary_ram.zig
+#, fuzzy
+msgid "Cached"
+msgstr "Кэш"
+
+#: src/system_monitor/app_summary_ram.zig
+#, fuzzy
+msgid "Free"
+msgstr "Свободно"
+
+#: src/system_monitor/app_summary_ram.zig
+#, fuzzy
+msgid "Most memory"
+msgstr "Больше всего памяти"
+
+#: src/system_monitor/app_summary_ram.zig
+#, fuzzy
+msgid "Swap"
+msgstr "Подкачка"
+
+#: src/taskbar/battery.zig
+#, fuzzy
+msgid "{hours}h {minutes}min"
+msgstr "{hours} ч {minutes} мин"
+
+#: src/taskbar/battery.zig
+#, fuzzy
+msgid "{minutes}min"
+msgstr "{minutes} мин"
+
+#: src/taskbar/battery.zig
+#, fuzzy
+msgid "~{time} left"
+msgstr "Осталось ~{time}"
+
+#: src/taskbar/chip_text.zig
+#, fuzzy
+msgid "Saving recording"
+msgstr "Сохранение записи"
+
+#: src/taskbar/window_menu.zig
+#, fuzzy
+msgid "Always float this app"
+msgstr "Всегда плавающее для этого приложения"
+
+#: src/taskbar/window_menu.zig
+#, fuzzy
+msgid "Always tile this app"
+msgstr "Всегда плиткой для этого приложения"
+
+#: src/taskbar/window_menu.zig
+#, fuzzy
+msgid "Float"
+msgstr "Сделать плавающим"
+
+#: src/taskbar/window_menu.zig
+#, fuzzy
+msgid "Forget choice for this app"
+msgstr "Забыть выбор для этого приложения"
+
+#: src/taskbar/window_menu.zig
+#, fuzzy
+msgid "Input settings…"
+msgstr "Настройки ввода…"
+
+#: src/taskbar/window_menu.zig
+#, fuzzy
+msgid "Tile"
+msgstr "Разместить плиткой"
+
+#: src/theme_editor/app.zig
+#, fuzzy
+msgid "Theme Editor"
+msgstr "Редактор тем"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "A theme with this ID exists"
+msgstr "Тема с таким ID уже существует"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Applied"
+msgstr "Применено"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Could not delete"
+msgstr "Не удалось удалить"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Could not save"
+msgstr "Не удалось сохранить"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Could not start the preview session"
+msgstr "Не удалось запустить сеанс просмотра"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Could not update the preview session"
+msgstr "Не удалось обновить сеанс просмотра"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Line"
+msgstr "Строка"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Preview session ended"
+msgstr "Сеанс просмотра завершён"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Preview session running: edits show there as you make them"
+msgstr "Сеанс просмотра запущен: изменения сразу видны в нём"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Saved to"
+msgstr "Сохранено в"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Starting the preview session…"
+msgstr "Запуск сеанса просмотра…"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "The name cannot hold quotes or backslashes"
+msgstr "Имя не может содержать кавычки и обратную косую черту"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "The text is not a valid theme"
+msgstr "Текст не является корректной темой"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Theme deleted"
+msgstr "Тема удалена"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Type a name"
+msgstr "Введите имя"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Use letters or digits in the name"
+msgstr "Используйте в имени буквы или цифры"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "copy"
+msgstr "копия"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "yours"
+msgstr "ваша"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "All tokens"
+msgstr "Все токены"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Close without saving the changes to this theme?"
+msgstr "Закрыть, не сохраняя изменения этой темы?"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Derive from surface"
+msgstr "Вывести из поверхности"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Discard the changes to this theme?"
+msgstr "Отменить изменения этой темы?"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Fewer"
+msgstr "Меньше"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Finishing"
+msgstr "Отделка"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Flat keeps each item's shape, so switching back restores the relief."
+msgstr "Плоский стиль сохраняет форму элементов, поэтому при обратном переключении рельеф восстановится."
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Item"
+msgstr "Элемент"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Light from"
+msgstr "Свет"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Material"
+msgstr "Материал"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "More…"
+msgstr "Ещё…"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Neumorphic"
+msgstr "Неоморфный"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "No token matches the search."
+msgstr "По запросу токенов не найдено."
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Preview"
+msgstr "Просмотр"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Preview session"
+msgstr "Сеанс просмотра"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Redo"
+msgstr "Повторить"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Revert"
+msgstr "Вернуть"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Save As…"
+msgstr "Сохранить как…"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Save…"
+msgstr "Сохранить…"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Search tokens"
+msgstr "Поиск токенов"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Shadow colors"
+msgstr "Цвета тени"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Stop preview"
+msgstr "Остановить просмотр"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Style"
+msgstr "Стиль"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "TOML"
+msgstr "TOML"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Turn the knob; the samples below follow."
+msgstr "Поверните регулятор; образцы ниже изменятся."
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "East"
+msgstr "Восток"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "Near"
+msgstr "Почти"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "North"
+msgstr "Север"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "North-East"
+msgstr "Северо-восток"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "North-West"
+msgstr "Северо-запад"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "South"
+msgstr "Юг"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "South-East"
+msgstr "Юго-восток"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "South-West"
+msgstr "Юго-запад"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "West"
+msgstr "Запад"
+
+#: src/theme_editor/panel.zig
+#, fuzzy
+msgid "Inset"
+msgstr "Вдавленный"
+
+#: src/theme_editor/panel.zig
+#, fuzzy
+msgid "Raised"
+msgstr "Выпуклый"
+
+#: src/theme_editor/panel.zig
+#, fuzzy
+msgid "inherit"
+msgstr "наследовать"
+
+#: src/transfers/popup.zig
+#, fuzzy
+msgid "Clear finished ({count})"
+msgstr "Очистить завершённые ({count})"
+
+#: src/transfers/popup.zig
+#, fuzzy
+msgid "Open Files"
+msgstr "Открыть «Файлы»"
+
+#: src/transfers/popup.zig
+#, fuzzy
+msgid "Pause all"
+msgstr "Приостановить все"
+
+#: src/transfers/popup.zig
+#, fuzzy
+msgid "Resume all"
+msgstr "Возобновить все"
+
+#: src/transfers/popup.zig
+#, fuzzy
+msgid "{count} active"
+msgstr "Активных: {count}"
+
+#: src/transfers/popup.zig
+#, fuzzy
+msgid "{count} seeding"
+msgstr "Раздаётся: {count}"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "A file already exists"
+msgstr "Файл уже существует"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Avg {average} · Peak {peak}"
+msgstr "Среднее {average} · Пик {peak}"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Canceling…"
+msgstr "Отмена…"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Choose files…"
+msgstr "Выбрать файлы…"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Choose the files to download"
+msgstr "Выберите файлы для загрузки"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Copies, moves and extractions in Files appear here."
+msgstr "Здесь отображаются копирование, перемещение и извлечение из приложения «Файлы»."
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Counting…"
+msgstr "Подсчёт…"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Finished"
+msgstr "Завершено"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Finished with errors"
+msgstr "Завершено с ошибками"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Finishing…"
+msgstr "Завершение…"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Last minute"
+msgstr "Последняя минута"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "No transfers"
+msgstr "Нет передач"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Peak {speed}"
+msgstr "Пик {speed}"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Queued"
+msgstr "В очереди"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Resolve…"
+msgstr "Разрешить…"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Seeding · ratio {ratio}"
+msgstr "Раздаётся · рейтинг {ratio}"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Seeding · ratio {ratio} of {limit}"
+msgstr "Раздаётся · рейтинг {ratio} из {limit}"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Sharing"
+msgstr "Раздача"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Stop seeding"
+msgstr "Остановить раздачу"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Waiting for {place}…"
+msgstr "Ожидание: {place}…"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "{count} peers"
+msgstr "Пиров: {count}"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "{done} of {total} items"
+msgstr "{done} из {total} объектов"
+
+#: src/video/chooser.zig
+#, fuzzy
+msgid "Open subtitles"
+msgstr "Открыть субтитры"
+
+#: src/video/chooser.zig
+#, fuzzy
+msgid "SRT subtitles"
+msgstr "Субтитры SRT"
+
+#: src/video/chooser.zig
+#, fuzzy
+msgid "Videos and SRT subtitles"
+msgstr "Видео и субтитры SRT"
+
+#: src/video/osd.zig
+#, fuzzy
+msgid "Audio track"
+msgstr "Звуковая дорожка"
+
+#: src/video/osd.zig
+#, fuzzy
+msgid "Fullscreen"
+msgstr "На весь экран"
+
+#: src/video/osd.zig
+#, fuzzy
+msgid "Mute"
+msgstr "Без звука"
+
+#: src/video/osd.zig
+#, fuzzy
+msgid "Subtitles"
+msgstr "Субтитры"
+
+#: src/video/player.zig
+#, fuzzy
+msgid "Could not load subtitles"
+msgstr "Не удалось загрузить субтитры"
+
+#: src/video/player.zig
+#, fuzzy
+msgid "Open a video before loading subtitles"
+msgstr "Откройте видео, прежде чем загружать субтитры"
+
+#: src/video/player.zig
+#, fuzzy
+msgid "Subtitles off"
+msgstr "Субтитры выключены"
+
+#: src/video/player.zig
+#, fuzzy
+msgid "Subtitles on"
+msgstr "Субтитры включены"
+
+#: src/video/subtitle_menu.zig
+#, fuzzy
+msgid "Load subtitle file…"
+msgstr "Загрузить файл субтитров…"
+
+#: src/video/subtitle_menu.zig
+#, fuzzy
+msgid "No audio"
+msgstr "Нет звука"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "Audio server unavailable"
+msgstr "Звуковой сервер недоступен"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "Mute output"
+msgstr "Отключить звук вывода"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "No active playback streams"
+msgstr "Нет активных потоков воспроизведения"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "No input device"
+msgstr "Нет устройства ввода"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "No output device"
+msgstr "Нет устройства вывода"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "Now Playing"
+msgstr "Сейчас воспроизводится"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "Playback stream"
+msgstr "Поток воспроизведения"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "Unmute output"
+msgstr "Включить звук вывода"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "{count} playing"
+msgstr "Воспроизводится: {count}"
+
+#: src/widget_factory/app.zig
+#, fuzzy
+msgid "Widget Factory"
+msgstr "Галерея элементов"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Avatar"
+msgstr "Аватар"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Battery"
+msgstr "Батарея"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Button"
+msgstr "Кнопка"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Checkbox"
+msgstr "Флажок"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Choice"
+msgstr "Выбор"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Choosing"
+msgstr "Выбор значений"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Click a swatch to select it."
+msgstr "Щёлкните образец, чтобы выбрать его."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Color swatches"
+msgstr "Образцы цвета"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Destructive"
+msgstr "Опасное действие"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Dropdown"
+msgstr "Раскрывающийся список"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Each control's relief keys set to raised, inset or flat, lit from relief_light_angle."
+msgstr "Ключи рельефа каждого элемента: выпуклый, вдавленный или плоский, со светом из relief_light_angle."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Each variant in every state; the first column takes real input."
+msgstr "Все варианты во всех состояниях; первый столбец реагирует на настоящий ввод."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Empty"
+msgstr "Пусто"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Ghost"
+msgstr "Прозрачная"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Hover"
+msgstr "Наведение"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Hovered row"
+msgstr "Строка под указателем"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "List row"
+msgstr "Строка списка"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Lists"
+msgstr "Списки"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Miscellaneous"
+msgstr "Разное"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "More"
+msgstr "Ещё"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Pressed"
+msgstr "Нажато"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Pressed button"
+msgstr "Нажатая кнопка"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Pressed is a drag in progress."
+msgstr "«Нажато» — идёт перетаскивание."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Primary"
+msgstr "Основная"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Radio row"
+msgstr "Строка переключателя"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Ranges"
+msgstr "Диапазоны"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Relief"
+msgstr "Рельеф"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Report"
+msgstr "Отчёт"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Rows and scrolling"
+msgstr "Строки и прокрутка"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Scroll area"
+msgstr "Область прокрутки"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Search"
+msgstr "Поиск"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Secondary"
+msgstr "Дополнительная"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Segmented"
+msgstr "Сегменты"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Selected"
+msgstr "Выбрано"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Selected is a focused field with its text selected."
+msgstr "«Выбрано» — поле в фокусе с выделенным текстом."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Selected is checked or on. Pressed opens a dropdown."
+msgstr "«Выбрано» — отмечено или включено. «Нажато» открывает раскрывающийся список."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Selected row"
+msgstr "Выбранная строка"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Selected rows carry the accent marker. For the scrollbar, Selected is just after a scroll."
+msgstr "Выбранные строки помечены акцентом. Для полосы прокрутки «Выбрано» — момент сразу после прокрутки."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Settings slider"
+msgstr "Ползунок настроек"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Settings switch"
+msgstr "Переключатель настроек"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Shapes"
+msgstr "Формы"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Slider"
+msgstr "Ползунок"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Sliders and steppers"
+msgstr "Ползунки и счётчики"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Stepper"
+msgstr "Счётчик"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Swatch"
+msgstr "Образец"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Swatches"
+msgstr "Образцы"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Text"
+msgstr "Текст"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Text field"
+msgstr "Текстовое поле"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Text fields"
+msgstr "Текстовые поля"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "This theme has no relief (relief_depth is 0), so it is shown at depth 2."
+msgstr "У этой темы нет рельефа (relief_depth равно 0), поэтому показана глубина 2."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Try it"
+msgstr "Попробуйте"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Type here"
+msgstr "Введите текст"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Variants"
+msgstr "Варианты"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "With icon"
+msgstr "Со значком"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "With text"
+msgstr "С текстом"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Wrap"
+msgstr "Перенос"
+
+#: src/window_grid.zig
+#, fuzzy
+msgid "Always float"
+msgstr "Всегда плавающее"
+
+#: src/window_grid.zig
+#, fuzzy
+msgid "Always tile"
+msgstr "Всегда плиткой"
+
+#: src/window_grid.zig
+#, fuzzy
+msgid "Leave full"
+msgstr "Выйти из полного экрана"
+
+#: src/window_grid.zig
+#, fuzzy
+msgid "Maximize"
+msgstr "Развернуть"
+
+#: src/window_grid.zig
+#, fuzzy
+msgid "Minimize"
+msgstr "Свернуть"
+
+#: src/window_grid.zig
+#, fuzzy
+msgid "Not on top"
+msgstr "Не поверх"
+
+#: src/window_grid.zig
+#, fuzzy
+msgid "On top"
+msgstr "Поверх"
+
+#: src/zone_headers.zig
+#, fuzzy
+msgid "Master–stack"
+msgstr "Главное–стопка"
+
+#: src/zone_headers.zig
+#, fuzzy
+msgid "Zone settings"
+msgstr "Настройки зоны"

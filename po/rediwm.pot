@@ -427,10 +427,6 @@ msgstr ""
 msgid "Administrator"
 msgstr ""
 
-#: src/polkit/dialog.zig
-msgid "Administrator privileges are required to continue."
-msgstr ""
-
 #: src/control_center/sections/users.zig
 msgid "Administrator roles and group memberships may be wrong."
 msgstr ""
@@ -916,6 +912,10 @@ msgstr ""
 msgid "Authenticate"
 msgstr ""
 
+#: src/polkit/dialog.zig
+msgid "Authenticate as {name}"
+msgstr ""
+
 #: src/printing/admin.zig
 msgid "Authenticating with CUPS…"
 msgstr ""
@@ -925,19 +925,11 @@ msgid "Authenticating…"
 msgstr ""
 
 #: src/polkit/dialog.zig
-msgid "Authentication"
-msgstr ""
-
-#: src/polkit/dialog.zig
 msgid "Authentication failed."
 msgstr ""
 
 #: src/polkit/agent.zig
 msgid "Authentication failed. Please try again."
-msgstr ""
-
-#: src/polkit/dialog.zig
-msgid "Authentication required"
 msgstr ""
 
 #: src/polkit/dialog.zig
@@ -1017,7 +1009,7 @@ msgid "Automatic shows it while there is more than one source."
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
-msgid "Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+V toggles floating."
+msgid "Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+Ctrl+V toggles floating."
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
@@ -1030,6 +1022,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Automatically mount removable storage"
+msgstr ""
+
+#: src/control_center/sections/desktop.zig
+msgid "Automatically reads copies and keeps them in memory for this session. This can save sensitive data and consume one-time pastes. Turning this off clears history and pins."
 msgstr ""
 
 #: src/desktop/volume_properties.zig
@@ -1146,6 +1142,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
 msgid "Blank or no output"
+msgstr ""
+
+#: src/start_menu/clipboard_view.zig
+msgid "Blank text"
 msgstr ""
 
 #: src/control_center/sections/firewall.zig
@@ -1568,6 +1568,10 @@ msgstr ""
 msgid "Change connection…"
 msgstr ""
 
+#: src/polkit/dialog.zig
+msgid "Change firewall settings"
+msgstr ""
+
 #: src/control_center/sections/keys_forms.zig
 msgid "Change passphrase"
 msgstr ""
@@ -1882,6 +1886,18 @@ msgstr ""
 
 #: src/widget_factory/pages.zig
 msgid "Click a swatch to select it."
+msgstr ""
+
+#: src/start_menu/clipboard_view.zig
+msgid "Clipboard"
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Clipboard History"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Clipboard history"
 msgstr ""
 
 #: src/editor/app_edit.zig
@@ -2230,6 +2246,10 @@ msgstr ""
 msgid "Copy"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "Copy again"
+msgstr ""
+
 #: src/files/app_transfers.zig
 msgid "Copy canceled"
 msgstr ""
@@ -2252,6 +2272,10 @@ msgstr ""
 
 #: src/control_center/sections/keys_details.zig
 msgid "Copy public key"
+msgstr ""
+
+#: src/start_menu/clipboard_view.zig
+msgid "Copy text, files or an image to get started."
 msgstr ""
 
 #: src/files/app_transfers.zig
@@ -2380,10 +2404,6 @@ msgstr ""
 
 #: src/files/app_service.zig
 msgid "Could not delete all items"
-msgstr ""
-
-#: src/control_center/sections/shortcuts.zig
-msgid "Could not delete command"
 msgstr ""
 
 #: src/images/app_dialogs.zig
@@ -2788,10 +2808,6 @@ msgstr ""
 
 #: src/control_center/sections/display.zig
 msgid "Could not save the display setting."
-msgstr ""
-
-#: src/control_center/sections/display_rendering.zig
-msgid "Could not save the rendering backend."
 msgstr ""
 
 #: src/files/app.zig
@@ -3732,10 +3748,6 @@ msgstr ""
 msgid "Education"
 msgstr ""
 
-#: src/control_center/sections/appearance.zig
-msgid "Effects"
-msgstr ""
-
 #: src/desktop/app_actions.zig
 msgid "Eject"
 msgstr ""
@@ -3802,10 +3814,6 @@ msgstr ""
 
 #: src/control_center/sections/desktop_panorama.zig
 msgid "Enter Panorama"
-msgstr ""
-
-#: src/polkit/dialog.zig
-msgid "Enter Password"
 msgstr ""
 
 #: src/images/app_dialogs.zig
@@ -5025,7 +5033,6 @@ msgid "Input · Keyboard, mouse or controller"
 msgstr ""
 
 #: src/theme_editor/panel.zig
-#: src/widget_factory/pages.zig
 msgid "Inset"
 msgstr ""
 
@@ -5158,7 +5165,6 @@ msgid "Italic clock text"
 msgstr ""
 
 #: src/theme_editor/app_view.zig
-#: src/widget_factory/pages.zig
 msgid "Item"
 msgstr ""
 
@@ -6136,6 +6142,10 @@ msgstr ""
 msgid "Natural scroll"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "Navigate"
+msgstr ""
+
 #: src/theme_editor/dial.zig
 msgid "Near"
 msgstr ""
@@ -7109,6 +7119,10 @@ msgstr ""
 msgid "PNG and SVG images"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "PNG image"
+msgstr ""
+
 #: src/control_center/sections/appearance_sections.zig
 msgid "Pack or system default"
 msgstr ""
@@ -7321,6 +7335,10 @@ msgstr ""
 msgid "Pin"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "Pin / unpin"
+msgstr ""
+
 #: src/start_menu/menu_view.zig
 msgid "Pin apps from All or Recent to keep them here."
 msgstr ""
@@ -7333,7 +7351,7 @@ msgstr ""
 msgid "Pink"
 msgstr ""
 
-#: src/start_menu/menu_view.zig
+#: src/start_menu/clipboard_view.zig
 msgid "Pinned"
 msgstr ""
 
@@ -7919,7 +7937,6 @@ msgid "Radius"
 msgstr ""
 
 #: src/theme_editor/panel.zig
-#: src/widget_factory/pages.zig
 msgid "Raised"
 msgstr ""
 
@@ -8225,6 +8242,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Reports omit document names, user names, USB serials and private printer addresses."
+msgstr ""
+
+#: src/polkit/dialog.zig
+msgid "Request"
 msgstr ""
 
 #: src/systemd/requests.zig
@@ -8673,7 +8694,7 @@ msgstr ""
 msgid "Saving recording"
 msgstr ""
 
-#: src/editor/app_files.zig
+#: src/control_center/sections/input.zig
 msgid "Saving…"
 msgstr ""
 
@@ -8805,6 +8826,10 @@ msgstr ""
 msgid "Search apps…"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "Search clipboard history…"
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "Search devices…"
 msgstr ""
@@ -8847,6 +8872,10 @@ msgstr ""
 
 #: src/theme_editor/app_view.zig
 msgid "Search tokens"
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Search, pin and paste previously copied items."
 msgstr ""
 
 #: src/files/open_with.zig
@@ -10577,6 +10606,10 @@ msgstr ""
 msgid "To"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "Today"
+msgstr ""
+
 #: src/control_center/sections/shortcut_catalog.zig
 msgid "Toggle Floating"
 msgstr ""
@@ -11046,7 +11079,7 @@ msgid "Use suggested resolution"
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
-msgid "Use the window menu or Super+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."
+msgid "Use the window menu or Super+Ctrl+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."
 msgstr ""
 
 #: src/control_center/sections/zone_wallpaper.zig
@@ -11063,6 +11096,10 @@ msgstr ""
 
 #: src/control_center/sections/users.zig
 msgid "User"
+msgstr ""
+
+#: src/polkit/dialog.zig
+msgid "User ID"
 msgstr ""
 
 #: src/control_center/sections/printers.zig
@@ -11466,7 +11503,7 @@ msgstr ""
 msgid "Workspaces"
 msgstr ""
 
-#: src/clock/app.zig
+#: src/calendar.zig
 msgid "World Clock"
 msgstr ""
 
@@ -11756,6 +11793,10 @@ msgstr ""
 
 #: src/theme_editor/app_model.zig
 msgid "copy"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "copy paste pins Super+V"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -12914,7 +12955,7 @@ msgctxt "desktop:Comment"
 msgid "Play videos with RediWM"
 msgstr ""
 
-#: data/rediwm-release-safe.desktop
+#: data/rediwm.desktop
 msgctxt "desktop:Comment"
 msgid "RediWM Wayland compositor"
 msgstr ""
@@ -13034,7 +13075,7 @@ msgctxt "desktop:Name"
 msgid "RediTerm"
 msgstr ""
 
-#: data/rediwm-release-safe.desktop
+#: data/rediwm.desktop
 msgctxt "desktop:Name"
 msgid "RediWM"
 msgstr ""
