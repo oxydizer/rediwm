@@ -238,3 +238,39 @@ applications and supervisor. They do not verify actual library linkage,
 device access, PAM, packaging or a running FreeBSD session.
 
 See the [migration plan](native-headless.md#physical-checks-still-required) for the physical checks still required.
+
+### Replay qualification after the desktop integration
+
+The replay fixtures hash both driver calls and shader payloads. The upstream
+video color-range change (85395aaf) merged by the renderer integration changes
+the shared shaped shader bytes and external sampler locations. It does not
+change the native Zig renderer implementation. Therefore the C-port replay
+hashes from 49a3a2cd must not be treated as unchanged when those shader inputs
+are different.
+
+The overnight integration used three independent comparisons:
+
+| Renderer | Original shader inputs, qualified Zig baseline 1e9e7cf2 | Integrated shader inputs, original C 49a3a2cd | Integrated shader inputs, unchanged Zig 1e9e7cf2 and integration head |
+| --- | ---: | ---: | ---: |
+| GLES | 794632515863214163 | 11152961320864732428 | 11152961320864732428 |
+| Vulkan | 2494194432409680261 | 5902868542531136952 | 5902868542531136952 |
+
+For the A/B run, retain the original renderer implementations and fixtures.
+In separate reference worktrees, replace only `src/scene_program_build.h`,
+`src/scene_pass_uniform.h`, `src/shaders/gles.frag.glsl`,
+`src/shaders/shaped.frag.glsl`, the shaped SPIR-V fragments, and their
+manifest with the integrated copies. Regenerate the headers with
+`tools/scene_shaders.py embed`. First run the unchanged Zig baseline with the
+original inputs; it must match the original C record. Then run that same
+renderer with the integrated inputs. Compile `gles.c`, `vulkan.c`, and
+`vulkan_dma.c` from 49a3a2cd using the integrated shader headers; link the
+same fake drivers against those C objects (the 1e9e7cf2 bindings have the same
+server and surface ABI). Both independent C and Zig replays must match the
+new hash. Do not simply adopt a newly observed hash from the implementation
+being tested.
+
+The original recorded hashes are retained in the fixture comments. The
+server-only replay has a narrow fake window collaborator; automatic placement
+is unreachable there because the replay never enables it. Real placement
+remains exercised by the protocol and workspace fixtures. These tests do
+not open a physical GPU or establish real-display performance.

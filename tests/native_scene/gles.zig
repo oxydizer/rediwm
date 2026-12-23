@@ -8,7 +8,12 @@ const expect = std.testing.expect;
 const Server = c.struct_server;
 const Box = c.struct_rediwm_snap;
 const Image = c.pixman_image_t;
-const recorded: u64 = 794632515863214163;
+// Original 49a3a2cd C trace with its original shader inputs: 794632515863214163.
+// Re-recorded independently from that same C implementation with only the
+// integrated shared YUV shader sources/SPIR-V and program headers replaced.
+// Unchanged 1e9e7cf2 Zig renderer with those inputs emits the same trace.
+// See docs/plans/native-qualification.md (integrated shader replay).
+const recorded: u64 = 11152961320864732428;
 
 const calls = trace.Log(enum { session, started, gl, egl, shader, uniform, read, import, offer, publish, frame, render, materialize, failed, bad_format, hdr, pixels });
 const log = calls.log;

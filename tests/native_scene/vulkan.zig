@@ -11,7 +11,12 @@ const Box = c.struct_rediwm_snap;
 const Pixels = c.pixman_image_t;
 const Handle = ?*anyopaque;
 const Result = c.VkResult;
-const recorded: u64 = 2494194432409680261;
+// Original 49a3a2cd C trace with its original shader inputs: 2494194432409680261.
+// Re-recorded independently from that same C implementation with only the
+// integrated shared YUV shader sources/SPIR-V and program headers replaced.
+// Unchanged 1e9e7cf2 Zig renderer with those inputs emits the same trace.
+// See docs/plans/native-qualification.md (integrated shader replay).
+const recorded: u64 = 5902868542531136952;
 
 const calls = trace.Log(enum { session, started, create, destroy, call, command, info, submit, fence, memory, offer, publish, frame, render, materialize, failed, hdr, pixels, stat });
 const log = calls.log;

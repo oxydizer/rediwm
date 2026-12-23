@@ -264,6 +264,12 @@ export fn window_configure(surface: *Surface) void {
     log(.configure, .{});
     surface.phase = c.CONFIGURED;
 }
+// This replay never enables automatic layout; its narrower fake window
+// collaborator must still satisfy the imported symbol. Other protocol and
+// workspace fixtures exercise real window_auto_place and the split tree.
+export fn window_auto_place(_: *Surface, _: Box, _: u32) bool {
+    unreachable;
+}
 export fn window_ack(_: ?*c.struct_wl_client, resource: Resource, _: u32) void {
     const surface: *Surface = @ptrCast(@alignCast(slots[trace.number(resource)].data.?));
     surface.phase = c.ACKED;
