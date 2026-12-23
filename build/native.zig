@@ -204,6 +204,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const recording_control_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native recording controls", "native recording picker" } });
     const run_recording_control_tests = b.addRunArtifact(recording_control_tests);
     b.step("test-native-recording-controls", "Exercise recording picker and taskbar controls").dependOn(&run_recording_control_tests.step);
+    const real_recording_tests = b.addTest(.{ .root_module = module, .filters = &.{"native recording real private protocol"} });
+    const run_real_recording_tests = b.addRunArtifact(real_recording_tests);
+    b.step("test-native-recording-real", "Exercise the actual installed recorder over a private Wayland connection").dependOn(&run_real_recording_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

@@ -441,3 +441,115 @@ test "native recording manager retires stale preparations and owns a private chi
     try t.expectEqualStrings(saved, history.path().?);
     try t.expectEqual(@as(usize, 1), fixture.notifications);
 }
+
+// Run the genuine encoder over an inherited private Wayland socket. This is
+// a real protocol/codec test, not a replacement compositor or listener.
+test "native recording real private protocol encodes an MP4" {
+    const t = std.testing;
+    const scene = @import("native_scene");
+    const executable = c.getenv("REDIWM_NATIVE_RECORDING_TEST_EXE") orelse return error.SkipZigTest;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const home = try tmp.dir.realPathFileAlloc(t.io, ".", a);
+    defer a.free(home);
+    const home_entry = try std.fmt.allocPrintSentinel(a, "HOME={s}", .{home}, 0);
+    defer a.free(home_entry);
+    const lib_entry = try std.fmt.allocPrintSentinel(a, "LD_LIBRARY_PATH={s}", .{if (c.getenv("LD_LIBRARY_PATH")) |value| std.mem.span(value) else ""}, 0);
+    defer a.free(lib_entry);
+    const entries = [_:null]?[*:0]const u8{ home_entry.ptr, lib_entry.ptr };
+    const env: std.process.Environ = .{ .block = .{ .slice = entries[0..2 :null] } };
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const Fixture = struct {
+        var frames: usize = 0;
+        var epoch_ms: i64 = 0;
+        fn cursor(_: [*c]scene.struct_server, _: c_uint, _: [*c]scene.struct_surface, _: ?*scene.pixman_image_t) callconv(.c) bool {
+            return true;
+        }
+        fn publish(raw: [*c]scene.struct_server) callconv(.c) bool {
+            const server: *scene.struct_server = raw;
+            const pixels = scene.pixman_image_get_data(server.output);
+            @memset(pixels[0 .. 160 * 120], 0xff00ff00);
+            const ticket = scene.capture_submit(server, 0);
+            if (ticket != 0) {
+                const now = @max(0, platform.clock.monotonicMs() - epoch_ms);
+                const secs: u64 = @intCast(@divTrunc(now, 1000));
+                scene.capture_presented(server, ticket, @intCast(secs >> 32), @truncate(secs), @intCast(@mod(now, 1000) * 1_000_000));
+                frames += 1;
+            }
+            return true;
+        }
+        fn changed(_: *anyopaque) void {}
+        fn report(_: *anyopaque, _: []const u8, _: []const u8) void {}
+    };
+    Fixture.frames = 0;
+    Fixture.epoch_ms = platform.clock.monotonicMs();
+    var marker: u64 = 0;
+    var history: History = .{};
+    var host: scene.struct_desktop_host = .{};
+    var backend: scene.struct_native_output = .{ .model = "Private qualification fixture", .description = "Private qualification fixture", .paint_cursor = Fixture.cursor };
+    var server: scene.struct_server = .{
+        .display = @ptrCast(display),
+        .publish = Fixture.publish,
+        .desktop_input = &host,
+        .backend = &backend,
+        .presentation_available = true,
+    };
+    var seat: scene.struct_seat = .{ .server = &server, .active = true };
+    server.seat = &seat;
+    scene.wl_array_init(&server.draws);
+    scene.wl_array_init(&server.draw_history);
+    defer scene.wl_array_release(&server.draw_history);
+    defer scene.wl_array_release(&server.draws);
+    for ([_]*scene.struct_wl_list{ &server.captures, &server.surfaces, &server.popups, &server.stack, &server.transactions, &server.output_bindings }) |list| scene.wl_list_init(list);
+    server.scene = scene.rediwm_scene_create(null, &server) orelse return error.OutOfMemory;
+    defer scene.rediwm_scene_destroy(server.scene);
+    const mode: scene.struct_output_mode = .{ .width = 160, .height = 120, .refresh_mhz = 60000, .scale = 120 };
+    try t.expect(scene.output_layout(&server, &mode, 1));
+    defer _ = scene.pixman_image_unref(server.output);
+    try t.expect(scene.wl_display_init_shm(server.display) == 0);
+    try t.expect(scene.capture_init(&server));
+    var manager: Manager = .{ .port = .{
+        .server = &server,
+        .loop = display.getEventLoop(),
+        .io = t.io,
+        .env = env,
+        .context = &marker,
+        .history = &history,
+        .changed = Fixture.changed,
+        .report = Fixture.report,
+        .test_executable = std.mem.span(executable),
+    } };
+    defer manager.deinit();
+    const output: Capture.Output = .{ .head = 0, .width = 160, .height = 120, .layout_revision = server.capture_layout_revision };
+    const token = try manager.begin(.{ .region = .{ .output = output, .box = .{ .x = 20, .y = 10, .width = 64, .height = 48 } } });
+    const path = try std.fs.path.join(a, &.{ home, "actual.mp4" });
+    defer a.free(path);
+    manager.prepared(token, path, null);
+    try t.expectEqual(Status.recording, manager.status());
+    const loop = display.getEventLoop();
+    var attempts: usize = 0;
+    while (Fixture.frames < 20 and manager.status() == .recording and attempts < 400) : (attempts += 1) {
+        try loop.dispatch(25);
+        scene.wl_display_flush_clients(server.display);
+    }
+    try t.expect(Fixture.frames >= 20);
+    manager.stop();
+    attempts = 0;
+    while (manager.status() != .idle and attempts < 400) : (attempts += 1) {
+        try loop.dispatch(25);
+        scene.wl_display_flush_clients(server.display);
+    }
+    try t.expectEqual(Status.idle, manager.status());
+    const actual = history.path() orelse return error.MissingReceipt;
+    const result = try std.process.run(a, t.io, .{ .argv = &.{ "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", actual }, .stdout_limit = .limited(4096), .stderr_limit = .limited(4096) });
+    defer a.free(result.stdout);
+    defer a.free(result.stderr);
+    try t.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+    try t.expectEqualStrings("64,48", std.mem.trim(u8, result.stdout, " \r\n"));
+    const decoded = try std.process.run(a, t.io, .{ .argv = &.{ "ffmpeg", "-v", "error", "-i", actual, "-vf", "scale=1:1", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-" }, .stdout_limit = .limited(4096), .stderr_limit = .limited(4096) });
+    defer a.free(decoded.stdout);
+    defer a.free(decoded.stderr);
+    try t.expectEqual(std.process.Child.Term{ .exited = 0 }, decoded.term);
+    try t.expect(decoded.stdout.len == 3 and decoded.stdout[1] > 180 and decoded.stdout[0] < 80 and decoded.stdout[2] < 80);
+}

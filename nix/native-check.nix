@@ -58,6 +58,7 @@ stdenv.mkDerivation {
     (python3.withPackages (ps: [ ps.pillow ]))
     pkg-config
     wayland-scanner
+    ffmpeg
     autoPatchelfHook
     xz
   ];
@@ -122,6 +123,8 @@ stdenv.mkDerivation {
     zig build -Dnative-desktop=pixman -Dnative-recorder=true -Doptimize=ReleaseSafe -Dcpu=baseline --prefix zig-out/native-recorder-ci recorder
     autoPatchelf zig-out/native-recorder-ci/bin
     zig-out/native-recorder-ci/bin/rediwm-recorder --help
+    REDIWM_NATIVE_RECORDING_TEST_EXE="$PWD/zig-out/native-recorder-ci/bin/rediwm-recorder" \
+      zig build -Dnative-desktop=pixman -Dnative-recorder=true -Doptimize=ReleaseSafe -Dcpu=baseline test-native-recording-real
     # No render nodes or connectors are needed. Run the simulated KMS
     # mixed-scale cases and compile the hardware-capable renderer variants.
     python3 tests/native_scene/kms.py --mixed-scale-only \
