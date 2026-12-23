@@ -292,6 +292,12 @@ pub fn drawOpts(
         const tolerance: i32 = @as(i32, @intFromFloat(@ceil(scale * 2.0))) * 64;
         if (run.width > available + tolerance) {
             const fitted = try fitWithEllipsis(font, size, utf8, available, &fitted_storage);
+            @import("cut_text.zig").note(utf8, .{
+                .x = @as(f64, @floatFromInt(start_x)) / 64,
+                .y = @floatFromInt(y0),
+                .w = @as(f64, @floatFromInt(available)) / 64,
+                .h = @floatFromInt(y1 - y0),
+            });
             if (fitted.len == 0) return;
             run = try shapedRun(font, size, fitted);
         }

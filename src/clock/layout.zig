@@ -46,7 +46,11 @@ pub fn build(self: *App) void {
     const space = width - left - inset;
     const title_width = @min(275, space * 0.42);
     const subtitle_width = ui.text.measureWidthF(subtitle(self.page), .manrope, ui.cairo.textSize() * 1.07, density) catch 0;
-    const stacked = self.page == .world and (space < 564 or subtitle_width + 12 > title_width or ui.cairo.textSize() > 15);
+    const add_width = buttonWidth(tr("Add"), 78, density);
+    // The undo button comes and goes, so its room does not count here: the
+    // page would change its layout with it.
+    const search_room = space - title_width - add_width - 8;
+    const stacked = self.page == .world and (space < 564 or controls.searchWidth(density) > search_room or subtitle_width + 12 > title_width or ui.cairo.textSize() > 15);
     const top: f32 = if (stacked) 130 else 96;
     self.geometry = .{
         .sidebar = sidebar,
@@ -69,7 +73,7 @@ pub fn build(self: *App) void {
         .world => {
             const right = width - inset;
             const undo = self.places.canUndo();
-            const button_w: f32 = 78;
+            const button_w = add_width;
             const undo_width: f32 = if (undo) 46 else 0;
             const field_x = if (stacked) left else left + title_width;
             const y: f32 = if (stacked) 78 else 26;
@@ -84,9 +88,10 @@ pub fn build(self: *App) void {
             makeList(self, self.places.rows().len, @max(86, ui.cairo.textSize() * 4.5 + 24), 8);
         },
         .alarms => {
-            const x = width - inset - 124;
+            const button_w = buttonWidth(tr("Add alarm"), 124, density);
+            const x = width - inset - button_w;
             self.geometry.heading.w = x - left - 12;
-            const button = panel.button(self, box(x, 26, 124, 40), .add_alarm, tr("Add alarm"), .plus, true);
+            const button = panel.button(self, box(x, 26, button_w, 40), .add_alarm, tr("Add alarm"), .plus, true);
             if (self.client.state.count == self.client.state.alarms.len) button.kind.button.state = .disabled;
             addChime(self);
             makeList(self, self.client.state.count, 98, 10);
@@ -98,6 +103,11 @@ pub fn build(self: *App) void {
         .stopwatch => stopwatch(self),
     }
     panel.finish();
+}
+
+/// Width of a header button with a plus sign.
+fn buttonWidth(label: []const u8, minimum: f32, density: f32) f32 {
+    return ui.measure.buttonWidth(.{ .label = label, .leading_icon = .plus }, minimum, density);
 }
 
 fn addChime(self: *App) void {

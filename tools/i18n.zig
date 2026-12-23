@@ -270,6 +270,9 @@ fn sameSources(source: []const Entry, pot: []const Entry) bool {
     return count == source.len;
 }
 fn countPlural(tag: []const u8) usize {
+    // One form for every count; the same rule as src/i18n/mod.zig.
+    const base = tag[0 .. std.mem.indexOfScalar(u8, tag, '_') orelse tag.len];
+    for ([_][]const u8{ "zh", "ja", "ko" }) |single| if (std.mem.eql(u8, base, single)) return 1;
     return if (std.mem.eql(u8, tag, "ru")) 3 else 2;
 }
 fn placeholders(text: []const u8) ![]const []const u8 {
@@ -318,7 +321,8 @@ fn dateFields(text: []const u8) [128]u16 {
         if (text[i] != '%') continue;
         i += 1;
         while (i < text.len and !std.ascii.isAlphabetic(text[i]) and text[i] != '%') : (i += 1) {}
-        if (i < text.len and text[i] < 128) counts[text[i]] +|= 1;
+        // Chinese writes the month as a number, 12月, where English names it.
+        if (i < text.len and text[i] < 128) counts[if (text[i] == 'm') 'B' else text[i]] +|= 1;
     }
     return counts;
 }
@@ -496,6 +500,8 @@ fn compile(path: []const u8) !void {
             };
             if (complete) reviewed_count += 1;
         }
+        // A catalog whose drafts are all still fuzzy would only show English.
+        if (reviewed_count == 0) continue;
         try w.writer.print(".{{ .tag = {s}, .native_name = {s}, .locale = {s}, .translated = {d}, .total = {d}, .reviewed = {} }},\n", .{
             try quoted(tag),                                                         try quoted(if (native.len > 0) native else metadataDefault(tag, true)),
             try quoted(if (locale.len > 0) locale else metadataDefault(tag, false)), reviewed_count,
@@ -614,6 +620,7 @@ test "validation rejects stale ids, placeholders, plural families and unsupporte
     const source = [_]Entry{ .{ .id = "{n} file", .plural = "{n} files" }, .{ .id = "Open" } };
     const plural = [_]Entry{.{ .id = "{n} file", .plural = "{n} files", .count = 2, .forms = .{ "{n} файл", "{n} файлов", "" } }};
     try std.testing.expectError(error.WrongPluralCount, validate("ru", &plural, &source));
+    try std.testing.expectError(error.WrongPluralCount, validate("zh_CN", &plural, &source));
     const stale = [_]Entry{.{ .id = "Missing", .count = 1 }};
     try std.testing.expectError(error.StaleTranslation, validate("de", &stale, &source));
     const bad = [_]Entry{.{ .id = "Open", .count = 1, .forms = .{ "{name}", "", "" } }};

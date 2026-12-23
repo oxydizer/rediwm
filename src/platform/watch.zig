@@ -235,6 +235,81 @@ pub const Watcher = struct {
     }
 };
 
+pub const PathWatch = struct {
+    handle: Watch = none,
+    fallback: bool = false,
+
+    pub const Update = struct {
+        changed: bool = false,
+        rearm: bool = false,
+    };
+
+    pub fn reset(self: *PathWatch, watcher: Watcher) void {
+        if (self.handle != none) watcher.remove(self.handle);
+        self.* = .{};
+    }
+
+    /// Watch the target itself, or its nearest watchable ancestor when it is
+    /// missing. Recheck after installing an ancestor watch to close the race
+    /// between a failed add and recreation. Return false only after bounded
+    /// repeated changes, so the caller can retry without spinning.
+    pub fn arm(self: *PathWatch, watcher: Watcher, path: []const u8) bool {
+        var previous_path: ?[]const u8 = null;
+        for (0..8) |_| {
+            var at = path;
+            const next = blk: {
+                while (true) {
+                    if (watcher.add(at, .listing)) |id| break :blk id;
+                    at = std.fs.path.dirname(at) orelse {
+                        self.reset(watcher);
+                        return true;
+                    };
+                }
+            };
+            const stable = self.handle == next and
+                (if (previous_path) |previous| std.mem.eql(u8, previous, at) else false);
+            if (self.handle != none and self.handle != next) watcher.remove(self.handle);
+            self.handle = next;
+            self.fallback = !std.mem.eql(u8, path, at);
+            if (!self.fallback or stable) return true;
+            previous_path = at;
+        }
+        return false;
+    }
+
+    const Events = struct {
+        handle: Watch,
+        fallback: bool,
+        lost: bool = false,
+        update: Update = .{},
+
+        fn event(self: *Events, ev: Event) void {
+            if (ev.flags.overflow) {
+                self.update = .{ .changed = true, .rearm = true };
+                return;
+            }
+            if (self.handle == none or ev.watch != self.handle) return;
+            if (ev.flags.lost()) {
+                self.lost = true;
+                self.update = .{ .changed = true, .rearm = true };
+            } else if (ev.flags.isChange()) {
+                self.update.changed = true;
+                if (self.fallback) self.update.rearm = true;
+            }
+        }
+    };
+
+    pub fn drain(self: *PathWatch, watcher: Watcher) error{Broken}!Update {
+        var events: Events = .{ .handle = self.handle, .fallback = self.fallback };
+        try watcher.drain(&events, Events.event);
+        // A moved directory can still hold its old inode watch. Explicitly
+        // remove it before re-arming the pathname, even if deletion already
+        // removed it from the kernel.
+        if (events.lost) self.reset(watcher);
+        return events.update;
+    }
+};
+
 fn mask(interest: Flags) u32 {
     var bits: u32 = IN.DELETE_SELF | IN.MOVE_SELF;
     if (interest.created) bits |= IN.CREATE;
@@ -366,4 +441,73 @@ test "a missing directory falls back to its nearest parent and re-adding keeps t
     try t.expectEqual(@as(usize, 1), seen.count);
     try t.expect(seen.flags[0].created and seen.flags[0].is_dir);
     try t.expectEqualStrings("not", seen.name(0));
+}
+
+test "path watch recovers after deletion recreation and replacement" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tempDirectory(&tmp);
+    defer t.allocator.free(root);
+    const path = try std.fs.path.join(t.allocator, &.{ root, "browsed" });
+    defer t.allocator.free(path);
+    try tmp.dir.createDir(t.io, "browsed", .default_dir);
+    var watcher = try Watcher.init();
+    defer watcher.deinit();
+    var state: PathWatch = .{};
+    defer state.reset(watcher);
+    try t.expect(state.arm(watcher, path));
+    try t.expect(!state.fallback);
+
+    try tmp.dir.deleteDir(t.io, "browsed");
+    const gone = try state.drain(watcher);
+    try t.expect(gone.changed and gone.rearm);
+    try t.expectEqual(none, state.handle);
+    try t.expect(state.arm(watcher, path));
+    try t.expect(state.fallback);
+
+    try tmp.dir.createDir(t.io, "browsed", .default_dir);
+    const returned = try state.drain(watcher);
+    try t.expect(returned.changed and returned.rearm);
+    try t.expect(state.arm(watcher, path));
+    try t.expect(!state.fallback);
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "browsed/new.txt", .data = "a" });
+    const content = try state.drain(watcher);
+    try t.expect(content.changed and !content.rearm);
+
+    // Moving the old inode out of the pathname may not drop its watch.
+    try tmp.dir.rename("browsed", tmp.dir, "old", t.io);
+    try tmp.dir.createDir(t.io, "browsed", .default_dir);
+    const replaced = try state.drain(watcher);
+    try t.expect(replaced.changed and replaced.rearm);
+    try t.expect(state.arm(watcher, path));
+    try t.expect(!state.fallback);
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "old/irrelevant.txt", .data = "old" });
+    try t.expect(!(try state.drain(watcher)).changed);
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "browsed/visible.txt", .data = "new" });
+    try t.expect((try state.drain(watcher)).changed);
+}
+
+test "path watch follows a missing chain of parent directories" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tempDirectory(&tmp);
+    defer t.allocator.free(root);
+    const path = try std.fs.path.join(t.allocator, &.{ root, "parent", "child" });
+    defer t.allocator.free(path);
+    var watcher = try Watcher.init();
+    defer watcher.deinit();
+    var state: PathWatch = .{};
+    defer state.reset(watcher);
+    try t.expect(state.arm(watcher, path));
+    try t.expect(state.fallback);
+    try tmp.dir.createDir(t.io, "parent", .default_dir);
+    try t.expect((try state.drain(watcher)).rearm);
+    try t.expect(state.arm(watcher, path));
+    try t.expect(state.fallback);
+    try tmp.dir.createDir(t.io, "parent/child", .default_dir);
+    try t.expect((try state.drain(watcher)).rearm);
+    try t.expect(state.arm(watcher, path));
+    try t.expect(!state.fallback);
 }

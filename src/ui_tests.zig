@@ -4,6 +4,7 @@ test {
     _ = @import("session/login_manager.zig");
     _ = @import("effects/border.zig");
     _ = @import("effects/laser.zig");
+    _ = @import("effects/idle_clock.zig");
     _ = @import("start_menu/menu_previews.zig");
     _ = @import("emoji/model.zig");
     _ = @import("start_menu/menu_preview_band.zig");
@@ -70,6 +71,7 @@ test {
     _ = @import("ui").arrange;
     _ = @import("ui").line_break;
     _ = @import("ui").composition;
+    _ = @import("ui").cut_text;
     _ = @import("ui").text_area;
     _ = @import("ui").paint;
     _ = @import("ui").theme;

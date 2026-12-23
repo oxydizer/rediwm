@@ -323,13 +323,14 @@ pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
             .final = menu.panel_box,
             .radius = theme.global.start_menu_radius,
             .reveal = menu.projector.reveal,
+            .projected = true,
             .fill = theme.global.start_menu_bg,
         });
     } else {
         // Do not leave a moving Start material in the global frame hub.
         menu.material.release();
     }
-    menu.projector.restack(menu.buffer_node);
+    menu.projector.restack(menu.buffer_node, &menu.material);
     menu.foreground.place(menu.server, menu.buffer_node, menu.projector.reveal, menu.glass_effect);
     if (menu.state == .opening and (menu.slide.settled(now_ms) or panel_present.slideOffset(progress, slide_distance) == 0)) menu.state = .open;
 }

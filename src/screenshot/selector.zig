@@ -75,7 +75,7 @@ pub fn openMode(self: *Self, server: *Server, mode: Mode) !void {
     server.input.seat.pointerNotifyClearFocus();
     server.input.setNamedCursor("crosshair");
     try self.createSelection();
-    self.toolbar_layout = Toolbar.layout(self.box.width);
+    self.toolbar_layout = Toolbar.layout(self.box.width, toolbarRoom(self.output.?.wlr_output.scale));
     const toolbar_box = self.toolbar_layout.box;
     self.toolbar = try self.tree.?.createSceneBuffer(null);
     stats.global_stats.screenshot_selection.scene_nodes_created += 1;
@@ -205,6 +205,44 @@ fn updateSelection(self: *Self) !void {
     label_node.node.setPosition(std.math.clamp(right - 116, 0, @max(0, self.box.width - 116)), @min(bottom + 10, self.box.height - 30));
 }
 
+const button_padding = 8;
+const hint_size = 13;
+
+fn modeLabel(mode: Mode) []const u8 {
+    return switch (mode) {
+        .screenshot => i18n.tr("Screenshot"),
+        .recording => i18n.tr("Video"),
+    };
+}
+
+fn monitorLabel(mode: Mode) []const u8 {
+    return if (mode == .recording) i18n.tr("Record Screen") else i18n.tr("Full Screen");
+}
+
+fn hint(mode: Mode) []const u8 {
+    return if (mode == .recording) i18n.tr("Drag to record a region · Esc to cancel") else i18n.tr("Drag to save and copy · Esc to cancel");
+}
+
+fn labelRoom(label: []const u8, scale: f32) f32 {
+    const tokens = ui.theme.shellPalette();
+    const font_size = ui.widgets.button.metrics(.md, tokens).font_size;
+    const text = ui.measure.textNaturalAtScale(label, .sans, 600, font_size, scale);
+    return @ceil(ui.widgets.button.naturalSize(.{ .label = label, .horizontal_padding = button_padding }, tokens, text.w).w);
+}
+
+/// The bar keeps one size in both modes, so its buttons stay put.
+fn toolbarRoom(scale: f32) Toolbar.Room {
+    var mode_width: f32 = 0;
+    var monitor_width: f32 = 0;
+    var hint_width: f32 = 0;
+    for (std.enums.values(Mode)) |mode| {
+        mode_width = @max(mode_width, labelRoom(modeLabel(mode), scale));
+        monitor_width = @max(monitor_width, labelRoom(monitorLabel(mode), scale));
+        hint_width = @max(hint_width, @ceil(ui.measure.textNaturalAtScale(hint(mode), .sans, 400, hint_size, scale).w));
+    }
+    return .{ .mode = @intFromFloat(mode_width), .monitor = @intFromFloat(monitor_width), .hint = @intFromFloat(hint_width) };
+}
+
 fn paintToolbar(self: *Self, mode: Mode) !void {
     const layout = self.toolbar_layout;
     const width: f32 = @floatFromInt(layout.box.width);
@@ -219,20 +257,17 @@ fn paintToolbar(self: *Self, mode: Mode) !void {
     for (layout.modes, std.enums.values(Mode)) |box, choice| {
         buttons.paint(&renderer, paintRect(box), .{
             .variant = if (mode == choice) .primary else .ghost,
-            .label = switch (choice) {
-                .screenshot => i18n.tr("Screenshot"),
-                .recording => i18n.tr("Video"),
-            },
-            .horizontal_padding = 8,
+            .label = modeLabel(choice),
+            .horizontal_padding = button_padding,
         }, .{});
     }
     buttons.paint(&renderer, paintRect(layout.monitor), .{
         .variant = .secondary,
-        .label = if (mode == .recording) i18n.tr("Record Screen") else i18n.tr("Full Screen"),
-        .horizontal_padding = 8,
+        .label = monitorLabel(mode),
+        .horizontal_padding = button_padding,
     }, .{});
     buttons.paint(&renderer, paintRect(layout.cancel), .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Cancel") }, .{});
-    renderer.drawText(12, 64, @max(0, width - 24), 22, .{ .content = if (mode == .recording) i18n.tr("Drag to record a region · Esc to cancel") else i18n.tr("Drag to save and copy · Esc to cancel"), .font_size = 13, .color = selectionWhite().toRgba() });
+    renderer.drawText(Toolbar.hint_inset, 64, @max(0, width - 2 * Toolbar.hint_inset), 22, .{ .content = hint(mode), .font_size = hint_size, .color = selectionWhite().toRgba() });
     self.toolbar.setBuffer(&image.base);
     stats.global_stats.screenshot_selection.toolbar_paints += 1;
 }

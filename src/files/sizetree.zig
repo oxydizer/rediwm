@@ -160,23 +160,23 @@ pub const PathEntry = resolution.PathEntry;
 pub const Resolution = resolution.Job;
 pub const Owner = demand.Owner;
 
-/// Whether a disk is measured without being asked: any identified local
-/// block device, including rotational and USB storage. Null means the
-/// backing disk could not be identified.
+/// Whether a filesystem is measured without being asked: any identified
+/// local block device, including rotational and USB storage, or tmpfs.
+/// Null means it is not known to be an eligible local filesystem.
 pub const AutoPolicy = *const fn (dev_major: u32, dev_minor: u32, mount_id: ?u64) ?bool;
 
 pub fn defaultAutoPolicy(dev_major: u32, dev_minor: u32, mount_id: ?u64) ?bool {
     if (builtin.os.tag != .linux) return null;
     if (mount_id) |id| {
-        _ = platform.mounts.diskOfMount(id) orelse return null;
-        return true;
+        if (platform.mounts.diskOfMount(id) != null or platform.mounts.isTmpfs(dev_major, dev_minor, id)) return true;
+        return null;
     }
     const major: u64 = dev_major;
     const minor: u64 = dev_minor;
     // `stat`'s encoding of the device number (glibc `makedev`).
     const st_dev = ((major & 0xfff) << 8) | ((major & ~@as(u64, 0xfff)) << 32) | (minor & 0xff) | ((minor & ~@as(u64, 0xff)) << 12);
-    _ = platform.mounts.diskOf(st_dev) orelse return null;
-    return true;
+    if (platform.mounts.diskOf(st_dev) != null or platform.mounts.isTmpfs(dev_major, dev_minor, null)) return true;
+    return null;
 }
 
 /// Tree, queue, and scan helpers exposed for the worker and tests are internal.
