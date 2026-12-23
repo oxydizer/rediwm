@@ -1296,6 +1296,10 @@ const Host = struct {
         return true;
     }
 
+    fn windowGap(context: ?*anyopaque) callconv(.c) u32 {
+        return if (from(context).preferences) |*prefs| prefs.compositor.windowGap() else 0;
+    }
+
     fn shortcut(context: ?*anyopaque, code: u32) callconv(.c) c_int {
         if (code > std.math.maxInt(u32) - 8) return native.SHORTCUT_NONE;
         const self = from(context);
@@ -1771,6 +1775,7 @@ pub fn main(init: std.process.Init) u8 {
         .keymap = Host.keymap,
         .modifiers = Host.modifiers,
         .repeat = Host.repeatInfo,
+        .window_gap = Host.windowGap,
         .shortcut = Host.shortcut,
         .shell_shortcut = Host.shellShortcut,
         .audio_key = Host.audioKey,

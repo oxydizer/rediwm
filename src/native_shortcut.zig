@@ -13,6 +13,14 @@ pub fn configured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
         .close_window => native.SHORTCUT_CLOSE,
         .toggle_maximize => native.SHORTCUT_MAXIMIZE,
         .toggle_fullscreen => native.SHORTCUT_FULLSCREEN,
+        .tile_left => native.SHORTCUT_TILE_LEFT,
+        .tile_right => native.SHORTCUT_TILE_RIGHT,
+        .tile_up => native.SHORTCUT_TILE_UP,
+        .tile_down => native.SHORTCUT_TILE_DOWN,
+        .focus_left => native.SHORTCUT_FOCUS_LEFT,
+        .focus_right => native.SHORTCUT_FOCUS_RIGHT,
+        .focus_up => native.SHORTCUT_FOCUS_UP,
+        .focus_down => native.SHORTCUT_FOCUS_DOWN,
         .toggle_start_menu => native.SHORTCUT_START,
         .toggle_power_menu => native.SHORTCUT_POWER,
         .toggle_emoji => native.SHORTCUT_EMOJI,
@@ -25,6 +33,15 @@ pub fn configured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
 }
 
 pub fn fallback(mods: keybinds.ModifierMask, sym: u32, auth: bool, recorder: bool) c_int {
+    if (mods.logo and !mods.alt and mods.shift != mods.ctrl) {
+        return switch (sym) {
+            c.XKB_KEY_Left => if (mods.shift) native.SHORTCUT_TILE_LEFT else native.SHORTCUT_FOCUS_LEFT,
+            c.XKB_KEY_Right => if (mods.shift) native.SHORTCUT_TILE_RIGHT else native.SHORTCUT_FOCUS_RIGHT,
+            c.XKB_KEY_Up => if (mods.shift) native.SHORTCUT_TILE_UP else native.SHORTCUT_FOCUS_UP,
+            c.XKB_KEY_Down => if (mods.shift) native.SHORTCUT_TILE_DOWN else native.SHORTCUT_FOCUS_DOWN,
+            else => native.SHORTCUT_NONE,
+        };
+    }
     if (mods.logo and !mods.ctrl and !mods.alt and !mods.shift) return switch (sym) {
         c.XKB_KEY_l => if (auth) native.SHORTCUT_LOCK else native.SHORTCUT_NONE,
         c.XKB_KEY_f => native.SHORTCUT_FULLSCREEN,
@@ -55,6 +72,10 @@ test "native shortcut mapping honors configured actions, noop and unsupported mo
     try t.expectEqual(native.SHORTCUT_POWER, configured(.toggle_power_menu, true, true));
     try t.expectEqual(native.SHORTCUT_MAXIMIZE, configured(.toggle_maximize, true, true));
     try t.expectEqual(native.SHORTCUT_FULLSCREEN, configured(.toggle_fullscreen, true, true));
+    try t.expectEqual(native.SHORTCUT_TILE_LEFT, configured(.tile_left, true, true));
+    try t.expectEqual(native.SHORTCUT_FOCUS_DOWN, configured(.focus_down, true, true));
+    try t.expectEqual(native.SHORTCUT_TILE_UP, fallback(.{ .logo = true, .shift = true }, c.XKB_KEY_Up, true, true));
+    try t.expectEqual(native.SHORTCUT_FOCUS_RIGHT, fallback(.{ .logo = true, .ctrl = true }, c.XKB_KEY_Right, true, true));
     try t.expectEqual(native.SHORTCUT_NONE, configured(.{ .workspace = 2 }, true, true));
     try t.expectEqual(native.SHORTCUT_NONE, configured(.lock_screen, false, true));
     try t.expectEqual(native.SHORTCUT_NONE, configured(.record_screen, true, false));

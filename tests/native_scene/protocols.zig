@@ -25,6 +25,9 @@ pub var bindings: [8]c.wl_global_bind_func_t = @splat(null);
 pub var globals: usize = 0;
 pub var errors: usize = 0;
 pub var last_error: u32 = 0;
+pub var watch_toplevel: R = null;
+pub var toplevel_states: [6]u32 = @splat(0);
+pub var toplevel_state_count: usize = 0;
 var accesses: usize = 0;
 var bytes: [22]u8 = undefined;
 var stride: i32 = 11;
@@ -349,6 +352,16 @@ export fn wl_resource_get_client(r: R) Client {
     return r.*.client;
 }
 export fn wl_resource_post_event(r: R, opcode: u32, ...) void {
+    if (watch_toplevel != null and watch_toplevel == r and opcode == c.XDG_TOPLEVEL_CONFIGURE) {
+        var args = @cVaStart();
+        defer @cVaEnd(&args);
+        _ = @cVaArg(&args, c_int);
+        _ = @cVaArg(&args, c_int);
+        const states = @cVaArg(&args, *const c.struct_wl_array);
+        toplevel_state_count = states.size / @sizeOf(u32);
+        const values: [*]const u32 = @ptrCast(@alignCast(states.data.?));
+        @memcpy(toplevel_states[0..toplevel_state_count], values[0..toplevel_state_count]);
+    }
     if (r == entries[3].handle()) events[opcode] += 1;
     if (r == entries[6].handle()) {
         late_events += 1;

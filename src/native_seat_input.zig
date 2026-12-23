@@ -311,7 +311,7 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, code: u32) bool {
         c.desktop_changed(seat.server);
         return true;
     }
-    if (seat.buttons != 0 or c.popup_grab(seat.server) != null or
+    if (seat.buttons != 0 or seat.grab.target != null or seat.transfer != null or c.popup_grab(seat.server) != null or
         (seat.focus != null and seat.focus.*.root.*.layer != null)) return false;
     switch (shortcut) {
         c.SHORTCUT_EMOJI => {
@@ -326,6 +326,11 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, code: u32) bool {
         c.SHORTCUT_CLOSE => c.window_close(seat.selected),
         c.SHORTCUT_MAXIMIZE => return c.window_toggle_mode(seat.selected, false),
         c.SHORTCUT_FULLSCREEN => return c.window_toggle_mode(seat.selected, true),
+        c.SHORTCUT_TILE_LEFT, c.SHORTCUT_TILE_RIGHT, c.SHORTCUT_TILE_UP, c.SHORTCUT_TILE_DOWN => return c.window_tile_step(seat.selected, shortcut),
+        c.SHORTCUT_FOCUS_LEFT => return windows.directional(seat, .left),
+        c.SHORTCUT_FOCUS_RIGHT => return windows.directional(seat, .right),
+        c.SHORTCUT_FOCUS_UP => return windows.directional(seat, .up),
+        c.SHORTCUT_FOCUS_DOWN => return windows.directional(seat, .down),
         else => return false,
     }
     return true;

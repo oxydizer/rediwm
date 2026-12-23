@@ -257,6 +257,19 @@ export fn window_owner(surface: [*c]Surface) [*c]Surface {
 export fn window_close(surface: [*c]Surface) void {
     log(.window_close, .{index(surface)});
 }
+var tile_action: c_int = 0;
+export fn window_tile_step(surface: [*c]Surface, action: c_int) bool {
+    if (surface == null) return false;
+    tile_action = action;
+    return true;
+}
+export fn window_visible(surface: [*c]Surface) bool {
+    var cur = surface;
+    while (cur != null) : (cur = cur.*.owner) {
+        if (cur.*.minimized or cur.*.base == null) return false;
+    }
+    return true;
+}
 var toggle_modes: usize = 0;
 var last_fullscreen: bool = false;
 export fn window_toggle_mode(surface: [*c]Surface, fullscreen: bool) bool {
@@ -784,4 +797,41 @@ test "native configured menu and mode shortcuts consume presses and matching rel
     events.key.?(seat, null, 11, 11, 33, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     try expect(toggle_modes == 2 and Fixture.calls_count == 2);
     locks_key = false;
+}
+
+test "directional and tile shortcuts select visible real windows and consume paired releases" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.desktop_focus = false;
+    seat.server.*.locker = null;
+    seat.server.*.head_count = 1;
+    seat.server.*.heads[0].box = .{ .width = 700, .height = 500 };
+    locks_key = false;
+    popup = null;
+    modal = null;
+    menu = false;
+    seat.buttons = 0;
+    seat.grab.target = null;
+    seat.transfer = null;
+    seat.selected = &surfaces[0];
+    tile_action = 0;
+    const events = &c.seat_keyboard_events;
+    shortcut = c.SHORTCUT_TILE_LEFT;
+    events.key.?(seat, null, 1, 1, 32, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 2, 2, 32, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(tile_action == c.SHORTCUT_TILE_LEFT and seat.keys.size == 0);
+    shortcut = c.SHORTCUT_FOCUS_RIGHT;
+    events.key.?(seat, null, 3, 3, 33, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 4, 4, 33, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.selected == &surfaces[1] and seat.keys.size == 0);
+    shortcut = c.SHORTCUT_FOCUS_LEFT;
+    events.key.?(seat, null, 5, 5, 34, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 6, 6, 34, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.selected == &surfaces[0]);
+    surfaces[1].minimized = true;
+    shortcut = c.SHORTCUT_FOCUS_RIGHT;
+    events.key.?(seat, null, 7, 7, 35, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 8, 8, 35, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.selected == &surfaces[0] and seat.keys.size == 0);
 }

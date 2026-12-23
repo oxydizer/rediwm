@@ -30,6 +30,7 @@ fn resetRole(surface: *Surface) void {
     surface.restore = .{};
     surface.fullscreen_head = null;
     surface.maximized = false;
+    surface.tile = 0;
     surface.fullscreen = false;
     surface.minimized = false;
     if (surface.map_id != 0) c.desktop_windows_changed(surface.server);

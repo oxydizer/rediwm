@@ -222,6 +222,7 @@ struct surface {
   struct window_state pending_window, window;
   struct rediwm_snap restore;
   bool maximized, fullscreen, minimized;
+  uint32_t tile; /* 0 is floating; otherwise snap_model.Tile + 1 */
   struct output_head *fullscreen_head;
   int32_t dx, dy;
   pixman_image_t *latest;

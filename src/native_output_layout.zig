@@ -34,7 +34,7 @@ export fn output_resized(server: *Server) void {
     c.lock_resize(server);
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
-        if (surface.top != null and surface.phase != c.INITIAL and (surface.maximized or surface.fullscreen))
+        if (surface.top != null and surface.phase != c.INITIAL and (surface.maximized or surface.fullscreen or surface.tile != 0))
             c.window_configure(surface);
     }
 }
@@ -91,7 +91,7 @@ fn relocate(server: *Server, modes: []const Mode, boxes: []const Box) void {
         var y = @as(i64, box.y) - previous.box.y;
         if (x >= destination.width or x + box.width <= 0) x = 0;
         if (y >= destination.height or y + box.height <= 0) y = 0;
-        if (!surface.fullscreen and !surface.maximized)
+        if (!surface.fullscreen and !surface.maximized and surface.tile == 0)
             c.rediwm_node_set_position(&surface.tree.*.node, c.rediwm_node_coordinate(x + destination.x - surface.window.geometry.x), c.rediwm_node_coordinate(y + destination.y - surface.window.geometry.y));
         const restore = &surface.restore;
         if (restore.width != 0 and c.rediwm_snap_contains(previous.box, @floatFromInt(restore.x), @floatFromInt(restore.y))) {

@@ -2,6 +2,7 @@
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
+const snap = @import("snap_model.zig");
 const Seat = c.struct_seat;
 const Surface = c.struct_surface;
 
@@ -64,4 +65,38 @@ pub fn cycle(seat: *Seat, direction: enum { forward, backward }) void {
     }
     const target = found orelse (if (direction == .forward) first else previous) orelse return;
     if (target != selected) seat_activate_window(seat, target);
+}
+
+fn onOutput(seat: *Seat, box: c.struct_rediwm_snap) bool {
+    if (box.width <= 0 or box.height <= 0) return false;
+    for (seat.server.*.heads[0..seat.server.*.head_count]) |head| {
+        const h = head.box;
+        if (h.width <= 0 or h.height <= 0) continue;
+        if (@as(i64, box.x) < @as(i64, h.x) + h.width and @as(i64, h.x) < @as(i64, box.x) + box.width and
+            @as(i64, box.y) < @as(i64, h.y) + h.height and @as(i64, h.y) < @as(i64, box.y) + box.height) return true;
+    }
+    return false;
+}
+
+pub fn directional(seat: *Seat, direction: snap.Direction) bool {
+    const selected: *Surface = seat.selected orelse return false;
+    if (!present(selected) or !c.window_visible(selected)) return false;
+    const origin = c.window_bounds(selected);
+    var best: ?*Surface = null;
+    var best_score: u128 = 0;
+    var surfaces = wl.Surfaces.init(&seat.server.*.surfaces);
+    while (surfaces.next()) |surface| {
+        if (surface == selected or !present(surface) or surface.lock_head != null or surface.layer != null or surface.popup.parent != null or surface.ime_role or !c.window_visible(surface) or c.window_modal(surface) != surface) continue;
+        const box = c.window_bounds(surface);
+        if (!onOutput(seat, box)) continue;
+        const dx = 2 * (@as(i64, box.x) - origin.x) + @as(i64, box.width) - origin.width;
+        const dy = 2 * (@as(i64, box.y) - origin.y) + @as(i64, box.height) - origin.height;
+        const score = snap.directionalScore(dx, dy, direction) orelse continue;
+        if (best == null or score < best_score) {
+            best = surface;
+            best_score = score;
+        }
+    }
+    if (best) |target| seat_activate_window(seat, target);
+    return true;
 }

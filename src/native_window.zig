@@ -2,6 +2,7 @@
 // acquire fences. Focus changes must preserve outstanding placement.
 const std = @import("std");
 const c = @import("native_scene");
+const snap = @import("snap_model.zig");
 const wl = @import("native_resource.zig");
 const R = wl.Resource;
 const Client = wl.Client;
@@ -16,19 +17,27 @@ fn queue(s: *Surface) []Entry {
     const data: [*]Entry = @ptrCast(@alignCast(s.serials.data.?));
     return data[0 .. s.serials.size / @sizeOf(Entry)];
 }
-fn configure(s: *Surface, box: Box, edges: u32, state: u32) void {
+fn configure(s: *Surface, box: Box, edges: u32, state: u32, tiled_edges: u32) void {
     const slot = c.wl_array_add(&s.serials, @sizeOf(Entry)) orelse return c.wl_resource_post_no_memory(s.role);
     const entry: *Entry = @ptrCast(@alignCast(slot));
-    entry.* = .{ .serial = c.wl_display_next_serial(s.server.*.display), .edges = edges, .state = state, .box = box };
+    entry.* = .{ .serial = c.wl_display_next_serial(s.server.*.display), .edges = edges, .state = state, .tiled_edges = tiled_edges, .box = box };
     if (s.popup.resource != null) {
         s.popup.configured = box;
         c.xdg_popup_send_configure(s.popup.resource, box.x, box.y, box.width, box.height);
     } else {
-        var flags: [2]u32 = undefined;
+        var flags: [6]u32 = undefined;
         var count: usize = 0;
         if (state != 0) {
             flags[count] = state;
             count += 1;
+        }
+        if (c.wl_resource_get_version(s.top) >= c.XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION) {
+            for ([_]u32{ c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT, c.XDG_TOPLEVEL_RESIZE_EDGE_TOP, c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM }, [_]u32{ c.XDG_TOPLEVEL_STATE_TILED_LEFT, c.XDG_TOPLEVEL_STATE_TILED_RIGHT, c.XDG_TOPLEVEL_STATE_TILED_TOP, c.XDG_TOPLEVEL_STATE_TILED_BOTTOM }) |edge, flag| {
+                if (tiled_edges & edge != 0) {
+                    flags[count] = flag;
+                    count += 1;
+                }
+            }
         }
         if (s.map_id != 0 and s.map_id == s.server.*.focused_window) {
             flags[count] = c.XDG_TOPLEVEL_STATE_ACTIVATED;
@@ -43,9 +52,9 @@ fn configure(s: *Surface, box: Box, edges: u32, state: u32) void {
 fn activationConfigure(s: *Surface) void {
     const entries = queue(s);
     const req = if (entries.len != 0) entries[entries.len - 1] else s.pending_window.ack;
-    if (req.serial != 0) return configure(s, req.box, req.edges, req.state);
-    if (s.maximized or s.fullscreen) return window_configure(s);
-    configure(s, .{}, 0, 0);
+    if (req.serial != 0) return configure(s, req.box, req.edges, req.state, req.tiled_edges);
+    if (s.maximized or s.fullscreen or s.tile != 0) return window_configure(s);
+    configure(s, .{}, 0, 0, 0);
 }
 export fn window_focus(server: *Server, target: ?*Surface) void {
     const previous = server.focused_window;
@@ -100,7 +109,10 @@ fn shift(s: *Surface, dx: i64, dy: i64) void {
 }
 export fn window_apply(s: *Surface, update: *c.struct_update) void {
     const previous = s.window.geometry;
-    if (update.window.ack.serial == 0) update.window.ack.state = s.window.ack.state;
+    if (update.window.ack.serial == 0) {
+        update.window.ack.state = s.window.ack.state;
+        update.window.ack.tiled_edges = s.window.ack.tiled_edges;
+    }
     s.window = update.window;
     if (update.image == null) return;
     const ack = update.window.ack;
@@ -113,7 +125,7 @@ export fn window_apply(s: *Surface, update: *c.struct_update) void {
         if (ack.box.width == 0 and (s.map_id != 0 or s.popup.parent != null)) shift(s, -dx, -dy);
     }
     if (ack.box.width == 0) return;
-    if (ack.state == 0 and ack.edges == 0 and !s.maximized and !s.fullscreen) s.restore = .{};
+    if (ack.state == 0 and ack.edges == 0 and ack.tiled_edges == 0 and !s.maximized and !s.fullscreen and s.tile == 0) s.restore = .{};
     const actual = window_bounds(s);
     var x = @as(i64, ack.box.x) - s.window.geometry.x;
     var y = @as(i64, ack.box.y) - s.window.geometry.y;
@@ -126,7 +138,7 @@ export fn window_apply(s: *Surface, update: *c.struct_update) void {
     c.rediwm_node_set_position(&s.tree.*.node, c.rediwm_node_coordinate(x), c.rediwm_node_coordinate(y));
 }
 export fn window_resize(s: *Surface, box: Box, edges: u32, active: bool) void {
-    configure(s, box, edges, if (active) c.XDG_TOPLEVEL_STATE_RESIZING else 0);
+    configure(s, box, edges, if (active) c.XDG_TOPLEVEL_STATE_RESIZING else 0, 0);
 }
 fn minimum(_: Client, r: R, w: i32, h: i32) callconv(.c) void {
     if (w < 0 or h < 0) return c.wl_resource_post_error(r, c.XDG_TOPLEVEL_ERROR_INVALID_SIZE, "negative minimum size");
@@ -204,17 +216,74 @@ fn advertise(s: *Surface) void {
     }
 }
 export fn window_configure(s: *Surface) void {
-    if (s.popup.parent != null) return configure(s, c.popup_placement(s), 0, 0);
+    if (s.popup.parent != null) return configure(s, c.popup_placement(s), 0, 0, 0);
     if (s.phase == c.INITIAL) advertise(s);
     const state: u32 = if (s.fullscreen) c.XDG_TOPLEVEL_STATE_FULLSCREEN else if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0;
-    const box = if (state != 0) c.output_area(s, s.fullscreen) else s.restore;
+    const tile: ?snap.Tile = if (state == 0 and s.tile != 0) @fromBackingInt(@intCast(s.tile - 1)) else null;
+    const box = if (state != 0) c.output_area(s, s.fullscreen) else if (tile) |t|
+        snap.tileRect(Box, c.output_area(s, false), t, windowGap(s))
+    else
+        s.restore;
+    if (tile != null and (box.width <= 0 or box.height <= 0)) return;
     if (s.visual.outputs == 0) c.scale_membership(s, 0);
-    configure(s, box, 0, state);
+    configure(s, box, 0, state, if (tile) |t| tiledEdges(t) else 0);
 }
+fn windowGap(s: *Surface) u32 {
+    const host = s.server.*.desktop_input;
+    if (host != null) if (host.*.window_gap) |gap| return gap(host.*.context);
+    return 0;
+}
+
+fn tiledEdges(tile: snap.Tile) u32 {
+    const l = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+    const r = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    const t = c.XDG_TOPLEVEL_RESIZE_EDGE_TOP;
+    const b = c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    return switch (tile) {
+        .left => l | t | b,
+        .right => r | t | b,
+        .top_left => l | t,
+        .top_right => r | t,
+        .bottom_left => l | b,
+        .bottom_right => r | b,
+    };
+}
+
+fn rememberFloating(s: *Surface) void {
+    if (!s.maximized and !s.fullscreen and s.tile == 0 and s.restore.width == 0 and s.root != null) s.restore = window_bounds(s);
+}
+
+export fn window_tile_step(target: ?*Surface, action: c_int) bool {
+    const s = target orelse return false;
+    if (s.top == null or s.root == null or s.minimized or s.server.*.locker != null or s.fullscreen) return false;
+    const direction: snap.Direction = switch (action) {
+        c.SHORTCUT_TILE_LEFT => .left,
+        c.SHORTCUT_TILE_RIGHT => .right,
+        c.SHORTCUT_TILE_UP => .up,
+        c.SHORTCUT_TILE_DOWN => .down,
+        else => return false,
+    };
+    const area = c.output_area(s, false);
+    if (area.width < 2 or area.height < 2) return false;
+    const old: snap.Layout = if (s.maximized) .maximized else if (s.tile != 0) .{ .tiled = @fromBackingInt(@intCast(s.tile - 1)) } else .floating;
+    const next = snap.step(old, direction);
+    if (old.eql(next)) return true;
+    rememberFloating(s);
+    s.maximized = next == .maximized;
+    s.tile = if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0;
+    window_configure(s);
+    return true;
+}
+
 fn mode(s: *Surface, full: bool, enabled: bool) void {
     // Capture floating bounds once across bursts of mode requests.
-    if (enabled and !s.maximized and !s.fullscreen and s.restore.width == 0 and s.root != null) s.restore = window_bounds(s);
-    if (full) s.fullscreen = enabled else s.maximized = enabled;
+    if (enabled) rememberFloating(s);
+    if (full) {
+        s.fullscreen = enabled;
+    } else {
+        s.maximized = enabled;
+        if (enabled) s.tile = 0;
+    }
     if (s.phase != c.INITIAL) window_configure(s);
 }
 // The native shell uses the same requested-mode and configure queue as

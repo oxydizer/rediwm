@@ -64,7 +64,7 @@ export fn layer_arrange(server: *Server, resizing: bool) void {
         if (resizing) continue;
         var it = wl.Surfaces.init(&server.surfaces);
         while (it.next()) |s| {
-            if (s.top != null and s.maximized and !s.fullscreen and s.phase != c.INITIAL and s.visual.primary == i) c.window_configure(s);
+            if (s.top != null and (s.maximized or s.tile != 0) and !s.fullscreen and s.phase != c.INITIAL and s.visual.primary == i) c.window_configure(s);
         }
     }
 }

@@ -132,3 +132,77 @@ test "native compositor mode shortcut shares configure intent and preserves floa
     server.locker = @ptrCast(@alignCast(&server));
     try expect(!c.window_toggle_mode(&s, false) and entries(&s).len == 4);
 }
+
+test "native snap steps queue tiled edges, preserve activation and restore through fullscreen and commits" {
+    const gap = struct {
+        fn get(_: ?*anyopaque) callconv(.c) u32 {
+            return 8;
+        }
+    };
+    const host: c.struct_desktop_host = .{ .window_gap = gap.get };
+    var server: c.struct_server = .{ .head_count = 1, .desktop_input = &host };
+    server.heads[0].box = .{ .x = -100, .y = 20, .width = 801, .height = 601 };
+    server.heads[0].usable = .{ .x = -100, .y = 20, .width = 801, .height = 553 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    var tree: c.struct_rediwm_tree = .{};
+    tree.node.x = 100;
+    tree.node.y = 50;
+    const role = h.entries[1].handle();
+    var s: c.struct_surface = .{ .server = &server, .tree = &tree, .base = role, .role = role, .top = h.entries[2].handle(), .map_id = 44, .phase = c.ACKED };
+    s.root = &s;
+    s.window.geometry = .{ .x = 2, .y = 3, .width = 320, .height = 240 };
+    h.entries[1].data = &s;
+    h.entries[2].version = c.XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION;
+    h.watch_toplevel = h.entries[2].handle();
+    defer {
+        h.watch_toplevel = null;
+        h.entries[2] = .{};
+    }
+    defer h.entries[1] = .{};
+    defer c.wl_array_release(&s.serials);
+    c.wl_list_insert(&server.surfaces, &s.link);
+    const l = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+    const t = c.XDG_TOPLEVEL_RESIZE_EDGE_TOP;
+    const b = c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    try expect(c.window_tile_step(&s, c.SHORTCUT_TILE_LEFT));
+    try expect(entries(&s)[0].box.x == -92 and entries(&s)[0].box.y == 28);
+    try expect(entries(&s)[0].box.width == 388 and entries(&s)[0].box.height == 537);
+    try expect(entries(&s)[0].tiled_edges == l | t | b);
+    try expect(std.mem.eql(u32, h.toplevel_states[0..h.toplevel_state_count], &.{ c.XDG_TOPLEVEL_STATE_TILED_LEFT, c.XDG_TOPLEVEL_STATE_TILED_TOP, c.XDG_TOPLEVEL_STATE_TILED_BOTTOM }));
+    try expect(c.window_tile_step(&s, c.SHORTCUT_TILE_UP));
+    const quarter = entries(&s)[1];
+    try expect(quarter.box.height == 264 and quarter.tiled_edges == l | t);
+    c.window_focus(&server, &s);
+    try expect(entries(&s)[2].tiled_edges == quarter.tiled_edges);
+    try expect(std.mem.eql(u32, h.toplevel_states[0..h.toplevel_state_count], &.{ c.XDG_TOPLEVEL_STATE_TILED_LEFT, c.XDG_TOPLEVEL_STATE_TILED_TOP, c.XDG_TOPLEVEL_STATE_ACTIVATED }));
+    try expect(c.window_take_configure(&s, quarter.serial));
+    var update: c.struct_update = .{ .window = s.pending_window, .image = @ptrCast(&tree) };
+    update.window.geometry = .{ .width = quarter.box.width, .height = quarter.box.height };
+    c.window_apply(&s, &update);
+    try expect(s.restore.x == 102 and s.restore.width == 320 and tree.node.x == -92);
+    update.window.ack = .{};
+    c.window_apply(&s, &update);
+    try expect(s.window.ack.tiled_edges == l | t);
+    try expect(c.window_toggle_mode(&s, true));
+    try expect(entries(&s)[1].state == c.XDG_TOPLEVEL_STATE_FULLSCREEN and entries(&s)[1].tiled_edges == 0);
+    try expect(!c.window_tile_step(&s, c.SHORTCUT_TILE_RIGHT));
+    try expect(c.window_toggle_mode(&s, true));
+    try expect(entries(&s)[2].tiled_edges == quarter.tiled_edges);
+    try expect(std.mem.eql(u32, h.toplevel_states[0..h.toplevel_state_count], &.{ c.XDG_TOPLEVEL_STATE_TILED_LEFT, c.XDG_TOPLEVEL_STATE_TILED_TOP, c.XDG_TOPLEVEL_STATE_ACTIVATED }));
+    try expect(c.window_tile_step(&s, c.SHORTCUT_TILE_DOWN));
+    try expect(entries(&s)[3].tiled_edges == l | t | b);
+    try expect(c.window_tile_step(&s, c.SHORTCUT_TILE_RIGHT));
+    const floating = entries(&s)[4];
+    try expect(floating.tiled_edges == 0 and floating.box.x == 102 and floating.box.width == 320);
+    try expect(c.window_take_configure(&s, floating.serial));
+    update.window.ack = s.pending_window.ack;
+    update.window.geometry = .{ .x = 2, .y = 3, .width = 320, .height = 240 };
+    c.window_apply(&s, &update);
+    try expect(s.restore.width == 0 and s.tile == 0 and tree.node.x == 100 and tree.node.y == 50);
+    h.entries[2].version = 1;
+    try expect(c.window_tile_step(&s, c.SHORTCUT_TILE_LEFT));
+    try expect(std.mem.eql(u32, h.toplevel_states[0..h.toplevel_state_count], &.{c.XDG_TOPLEVEL_STATE_ACTIVATED}));
+    server.locker = @ptrCast(@alignCast(&server));
+    try expect(!c.window_tile_step(&s, c.SHORTCUT_TILE_RIGHT));
+}

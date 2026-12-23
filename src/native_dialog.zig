@@ -123,7 +123,7 @@ fn center(origin: i32, extent: i32, size: i32, start: i32, available: i32) i64 {
 pub export fn window_place_dialog(surface: *Surface) void {
     const owner: *Surface = surface.owner;
     // X11 clients position transients in X root coordinates.
-    if (surface.xwindow == null and !surface.fullscreen and !surface.maximized) {
+    if (surface.xwindow == null and !surface.fullscreen and !surface.maximized and surface.tile == 0) {
         const parent = c.window_bounds(owner);
         const box = c.window_bounds(surface);
         const area = c.output_area(owner, c.window_fullscreen(owner));
