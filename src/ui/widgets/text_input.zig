@@ -197,19 +197,20 @@ pub fn clear(allocator: Allocator, widget: *Widget) !void {
 
 pub fn insertText(allocator: Allocator, widget: *Widget, utf8: []const u8) !void {
     if (utf8.len == 0) return;
-    // Typing over a selection replaces it. Do this first so the insert below
-    // sees a plain caret; it fires `on_change` twice, which every caller
-    // already tolerates (each edit fires it once anyway).
-    _ = try deleteSelection(allocator, widget);
     switch (widget.kind) {
         .text_input => |*data| {
-            const new_value = try allocator.alloc(u8, data.value.len + utf8.len);
-            @memcpy(new_value[0..data.cursor_pos], data.value[0..data.cursor_pos]);
-            @memcpy(new_value[data.cursor_pos..][0..utf8.len], utf8);
-            @memcpy(new_value[data.cursor_pos + utf8.len ..], data.value[data.cursor_pos..]);
+            // Typing over a selection replaces it in one edit: no owner sees
+            // the value without either text, and a failure changes nothing.
+            const range = data.selection() orelse layout.TextInputData.Range{ .start = data.cursor_pos, .end = data.cursor_pos };
+            const end = range.start + utf8.len;
+            const new_value = try allocator.alloc(u8, data.value.len - (range.end - range.start) + utf8.len);
+            @memcpy(new_value[0..range.start], data.value[0..range.start]);
+            @memcpy(new_value[range.start..end], utf8);
+            @memcpy(new_value[end..], data.value[range.end..]);
             allocator.free(data.value);
             data.value = new_value;
-            data.cursor_pos += utf8.len;
+            data.cursor_pos = end;
+            data.selection_anchor = null;
             widget.markDirty();
             data.on_change(data.owner, data.id, data.value);
         },

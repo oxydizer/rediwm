@@ -237,10 +237,6 @@ msgstr "La comprobación de direcciones admite impresoras IPP. Las demás conexi
 msgid "Administrator"
 msgstr "Administrador"
 
-#: src/polkit/dialog.zig
-msgid "Administrator privileges are required to continue."
-msgstr "Se necesitan privilegios de administrador para continuar."
-
 #: src/control_center/sections/services.zig
 msgid "All"
 msgstr "Todo"
@@ -462,20 +458,12 @@ msgid "Authenticating…"
 msgstr "Autenticando…"
 
 #: src/polkit/dialog.zig
-msgid "Authentication"
-msgstr "Autenticación"
-
-#: src/polkit/dialog.zig
 msgid "Authentication failed."
 msgstr "La autenticación falló."
 
 #: src/polkit/agent.zig
 msgid "Authentication failed. Please try again."
 msgstr "La autenticación falló. Inténtalo de nuevo."
-
-#: src/polkit/dialog.zig
-msgid "Authentication required"
-msgstr "Se requiere autenticación"
 
 #: src/polkit/dialog.zig
 msgid "Authentication service unavailable."
@@ -520,10 +508,6 @@ msgstr "Automático ($TERMINAL / RediTerm)"
 #: src/control_center/search_index.zig
 msgid "Automatic login"
 msgstr "Inicio de sesión automático"
-
-#: src/control_center/sections/desktop.zig
-msgid "Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+V toggles floating."
-msgstr "Mosaico automático con una vista fija y atajos al estilo de Hyprland. Arrastra las ventanas para reorganizarlas; Super+V cambia el modo flotante."
 
 #: src/control_center/sections/desktop.zig
 msgid "Automatic tiling"
@@ -2191,10 +2175,6 @@ msgstr "Terminar proceso"
 #: src/files/app_terminal.zig
 msgid "Enlarge this window to show the terminal"
 msgstr "Amplía esta ventana para mostrar el terminal"
-
-#: src/polkit/dialog.zig
-msgid "Enter Password"
-msgstr "Introducir contraseña"
 
 #: src/images/app_dialogs.zig
 msgid "Enter a filename or an absolute path."
@@ -7311,114 +7291,6 @@ msgstr "configuración;control;panel;preferencias;pantalla;apariencia;ratón;tec
 msgid "English"
 msgstr "Inglés"
 
-#: src/battery_popup.zig
-msgid "No power profile service is running."
-msgstr ""
-
-#: src/battery_popup.zig
-msgid "Power profiles unavailable"
-msgstr ""
-
-#: src/editor/app_search.zig
-msgid "Replace All"
-msgstr ""
-
-#: src/editor/app_search.zig
-msgid "Replace with…"
-msgstr ""
-
-#: src/editor/app_search.zig
-msgid "Matches replaced: {count}"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Disable while typing"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Left-handed mode"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "No devices"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "No pointer devices connected."
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "No unique device identity; settings are unavailable."
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Pointer device"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Pointer speed"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "Settings apply only to this device."
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Tap and drag"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "The device could not apply this setting."
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "This setting is unavailable on the selected device."
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "keyboard touchpad trackpad"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "mouse buttons swap primary"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "mouse touchpad trackpad acceleration sensitivity"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "mouse touchpad trackpad select"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "Could not reset or restore the previous settings."
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "Could not reset. The previous settings were restored."
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "Could not save or restore the previous settings."
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "Could not save. The previous settings were restored."
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Reset pointer settings"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "Reset to defaults"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "mouse touchpad trackball default custom inherit"
-msgstr ""
-
 #. SSH settings draft; native review pending.
 #, fuzzy
 msgid "A file already exists at that location. Choose another name."
@@ -7969,3 +7841,6628 @@ msgstr "La entrada táctil abarca todo el escritorio."
 
 msgid "That display is no longer available."
 msgstr "Esa pantalla ya no está disponible."
+
+#: data/rediwm-clock.desktop
+#, fuzzy
+msgctxt "desktop:Comment"
+msgid "Compare world times, set alarms and timers, and record laps"
+msgstr "Compara horas del mundo, pon alarmas y temporizadores y registra vueltas"
+
+#: data/rediwm-clock.desktop
+#, fuzzy
+msgctxt "desktop:Keywords"
+msgid "world;time;zone;alarm;timer;stopwatch;"
+msgstr "mundo;hora;zona;alarma;temporizador;cronómetro;"
+
+#: data/rediwm-clock.desktop
+#, fuzzy
+msgctxt "desktop:Name"
+msgid "Clock"
+msgstr "Reloj"
+
+#: data/rediwm-player.desktop
+#, fuzzy
+msgctxt "desktop:Comment"
+msgid "Play audio files in the background with RediWM"
+msgstr "Reproduce archivos de audio en segundo plano con RediWM"
+
+#: data/rediwm-player.desktop
+#, fuzzy
+msgctxt "desktop:Name"
+msgid "Audio Player"
+msgstr "Reproductor de audio"
+
+#: data/rediwm-theme-editor.desktop
+#, fuzzy
+msgctxt "desktop:Comment"
+msgid "Create and change RediWM themes, flat or neumorphic"
+msgstr "Crea y modifica temas de RediWM, planos o neumórficos"
+
+#: data/rediwm-theme-editor.desktop
+#, fuzzy
+msgctxt "desktop:Keywords"
+msgid "theme;appearance;colors;colors;neumorphism;relief;"
+msgstr "tema;apariencia;colores;colores;neumorfismo;relieve;"
+
+#: data/rediwm-theme-editor.desktop
+#, fuzzy
+msgctxt "desktop:Name"
+msgid "Theme Editor"
+msgstr "Editor de temas"
+
+#: data/rediwm-video.desktop
+#, fuzzy
+msgctxt "desktop:Comment"
+msgid "Play videos with RediWM"
+msgstr "Reproduce vídeos con RediWM"
+
+#: data/rediwm-video.desktop
+#, fuzzy
+msgctxt "desktop:Name"
+msgid "Videos"
+msgstr "Vídeos"
+
+#: data/rediwm-widget-factory.desktop
+#, fuzzy
+msgctxt "desktop:Comment"
+msgid "Every RediWM control in every state, for checking themes"
+msgstr "Todos los controles de RediWM en todos sus estados, para comprobar temas"
+
+#: data/rediwm-widget-factory.desktop
+#, fuzzy
+msgctxt "desktop:Keywords"
+msgid "theme;controls;widgets;preview;"
+msgstr "tema;controles;widgets;vista previa;"
+
+#: data/rediwm-widget-factory.desktop
+#, fuzzy
+msgctxt "desktop:Name"
+msgid "Widget Factory"
+msgstr "Galería de controles"
+
+#: src/battery_popup.zig
+#, fuzzy
+msgid "No power profile service is running."
+msgstr "No hay ningún servicio de perfiles de energía en ejecución."
+
+#: src/battery_popup.zig
+#, fuzzy
+msgid "Power & Battery settings"
+msgstr "Ajustes de energía y batería"
+
+#: src/battery_popup.zig
+#, fuzzy
+msgid "Power profiles unavailable"
+msgstr "Perfiles de energía no disponibles"
+
+#: src/brightness.zig
+#, fuzzy
+msgid "Brightness could not be changed. Check backlight support and permissions."
+msgstr "No se pudo cambiar el brillo. Comprueba la compatibilidad de la retroiluminación y los permisos."
+
+#: src/calendar.zig
+#, fuzzy
+msgid "World Clock"
+msgstr "Reloj mundial"
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "Could not open the screen recording picker."
+msgstr "No se pudo abrir el selector de grabación de pantalla."
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "Could not start the screen recorder."
+msgstr "No se pudo iniciar la grabadora de pantalla."
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "Recording failed"
+msgstr "Error de grabación"
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "Recording saved"
+msgstr "Grabación guardada"
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "Screen recording"
+msgstr "Grabación de pantalla"
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "Stop recording"
+msgstr "Detener grabación"
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "The recorder could not confirm the saved video's location."
+msgstr "La grabadora no pudo confirmar dónde se guardó el vídeo."
+
+#: src/capture/recording.zig
+#, fuzzy
+msgid "The screen recorder did not save a video."
+msgstr "La grabadora de pantalla no guardó ningún vídeo."
+
+#: src/clock/alert_notices.zig
+#, fuzzy
+msgid "Alarm"
+msgstr "Alarma"
+
+#: src/clock/alert_notices.zig
+#, fuzzy
+msgid "Dismiss"
+msgstr "Descartar"
+
+#: src/clock/alert_notices.zig
+#, fuzzy
+msgid "Snooze"
+msgstr "Posponer"
+
+#: src/clock/alert_notices.zig
+#, fuzzy
+msgid "Timer finished"
+msgstr "Temporizador terminado"
+
+#: src/clock/app.zig
+#, fuzzy
+msgid "Alarms"
+msgstr "Alarmas"
+
+#: src/clock/app.zig
+#, fuzzy
+msgid "Could not load saved clocks"
+msgstr "No se pudieron cargar los relojes guardados"
+
+#: src/clock/app.zig
+#, fuzzy
+msgid "Could not schedule alert"
+msgstr "No se pudo programar el aviso"
+
+#: src/clock/app.zig
+#, fuzzy
+msgid "Stopwatch"
+msgstr "Cronómetro"
+
+#: src/clock/app.zig
+#, fuzzy
+msgid "Timer"
+msgstr "Temporizador"
+
+#: src/clock/controls.zig
+#, fuzzy
+msgid "Add a city, country, or time zone…"
+msgstr "Añade una ciudad, un país o una zona horaria…"
+
+#: src/clock/controls.zig
+#, fuzzy
+msgid "Label (optional)"
+msgstr "Etiqueta (opcional)"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Add alarm"
+msgstr "Añadir alarma"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Closing Clock will discard the elapsed time and laps."
+msgstr "Al cerrar Reloj se perderán el tiempo transcurrido y las vueltas."
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Edit alarm"
+msgstr "Editar alarma"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Fri"
+msgstr "vie"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Hour (0–23)"
+msgstr "Hora (0–23)"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Minute"
+msgstr "Minuto"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Mon"
+msgstr "lun"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Next · {date} at {time}"
+msgstr "Próxima · {date} a las {time}"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Once · Select days to repeat"
+msgstr "Una vez · Selecciona días para repetir"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Repeat on"
+msgstr "Repetir los"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Sat"
+msgstr "sáb"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Stop and close"
+msgstr "Detener y cerrar"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Stop the stopwatch?"
+msgstr "¿Detener el cronómetro?"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Sun"
+msgstr "dom"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Thu"
+msgstr "jue"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Tue"
+msgstr "mar"
+
+#: src/clock/dialog.zig
+#, fuzzy
+msgid "Wed"
+msgstr "mié"
+
+#: src/clock/layout.zig
+#, fuzzy
+msgid "Add"
+msgstr "Añadir"
+
+#: src/clock/layout.zig
+#, fuzzy
+msgid "Alarms follow your local time"
+msgstr "Las alarmas siguen tu hora local"
+
+#: src/clock/layout.zig
+#, fuzzy
+msgid "Count down to an alert"
+msgstr "Cuenta atrás hasta un aviso"
+
+#: src/clock/layout.zig
+#, fuzzy
+msgid "Lap"
+msgstr "Vuelta"
+
+#: src/clock/layout.zig
+#, fuzzy
+msgid "Measure elapsed time and lap splits"
+msgstr "Mide el tiempo transcurrido y las vueltas"
+
+#: src/clock/layout.zig
+#, fuzzy
+msgid "Reset"
+msgstr "Restablecer"
+
+#: src/clock/layout.zig
+#, fuzzy
+msgid "Track time across your locations"
+msgstr "Sigue la hora en tus lugares"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "City removed · Ctrl+Z to undo"
+msgstr "Ciudad eliminada · Ctrl+Z para deshacer"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "Could not save clocks"
+msgstr "No se pudieron guardar los relojes"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "Delete"
+msgstr "Eliminar"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "Edit"
+msgstr "Editar"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "Move down"
+msgstr "Bajar"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "Move up"
+msgstr "Subir"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "No matching cities"
+msgstr "Ninguna ciudad coincide"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "Places changed in another window"
+msgstr "Los lugares cambiaron en otra ventana"
+
+#: src/clock/menus.zig
+#, fuzzy
+msgid "Remove a city before adding another"
+msgstr "Quita una ciudad antes de añadir otra"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Add a city to see its local time"
+msgstr "Añade una ciudad para ver su hora local"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Alert service unavailable or changes could not be saved"
+msgstr "El servicio de avisos no está disponible o no se pudieron guardar los cambios"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Every day"
+msgstr "Todos los días"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Hours"
+msgstr "Horas"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Lap {number}"
+msgstr "Vuelta {number}"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Minutes"
+msgstr "Minutos"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "No alarms yet"
+msgstr "Aún no hay alarmas"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Once"
+msgstr "Una vez"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Play a chime for timers and alarms"
+msgstr "Reproducir un tono con temporizadores y alarmas"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Press Lap to record a split"
+msgstr "Pulsa Vuelta para registrar un parcial"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Remaining"
+msgstr "Restante"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Ringing"
+msgstr "Sonando"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Seconds"
+msgstr "Segundos"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Time zone unavailable"
+msgstr "Zona horaria no disponible"
+
+#: src/clock/paint.zig
+#, fuzzy
+msgid "Time’s up"
+msgstr "Se acabó el tiempo"
+
+#: src/clock/world.zig
+#, fuzzy
+msgid "Coordinated Universal Time"
+msgstr "Tiempo universal coordinado"
+
+#: src/clock/world.zig
+#, fuzzy
+msgid "Local time"
+msgstr "Hora local"
+
+#: src/control_center/disclosure.zig
+#, fuzzy
+msgid "Advanced"
+msgstr "Avanzado"
+
+#: src/control_center/number.zig
+#, fuzzy
+msgid "Enter a value"
+msgstr "Introduce un valor"
+
+#: src/control_center/panel.zig
+#, fuzzy
+msgid "Power & Battery"
+msgstr "Energía y batería"
+
+#: src/control_center/panel.zig
+#, fuzzy
+msgid "Screen, sleep and power-source preferences."
+msgstr "Preferencias de pantalla, suspensión y fuente de energía."
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Airplane mode"
+msgstr "Modo avión"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Automatic Power Saver"
+msgstr "Ahorro de energía automático"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Automatic brightness"
+msgstr "Brillo automático"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Automatically mount removable storage"
+msgstr "Montar automáticamente los dispositivos extraíbles"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Backdrop blur"
+msgstr "Desenfoque del fondo"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Beam intensity"
+msgstr "Intensidad del haz"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Built-in audio player"
+msgstr "Reproductor de audio integrado"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "CRT power-on"
+msgstr "Encendido CRT"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "CRT shutdown"
+msgstr "Apagado CRT"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Center zoom"
+msgstr "Zoom central"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Charging limit"
+msgstr "Límite de carga"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Clipboard history"
+msgstr "Historial del portapapeles"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Cloth"
+msgstr "Tela"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Critical battery"
+msgstr "Batería crítica"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Custom Commands"
+msgstr "Comandos personalizados"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Date position"
+msgstr "Posición de la fecha"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Desktop icons"
+msgstr "Iconos del escritorio"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Desktop mode cube"
+msgstr "Cubo del modo de escritorio"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Dialog buttons"
+msgstr "Botones de diálogo"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Dim screen after"
+msgstr "Atenuar la pantalla tras"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Disable while typing"
+msgstr "Desactivar al escribir"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Drag smoke color"
+msgstr "Color del humo al arrastrar"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "External display lid action"
+msgstr "Acción de la tapa con pantalla externa"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Filament glow when minimizing windows"
+msgstr "Brillo de filamento al minimizar ventanas"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Firewall"
+msgstr "Cortafuegos"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Floating windows"
+msgstr "Ventanas flotantes"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Follow RediWM application colors"
+msgstr "Seguir los colores de RediWM en las aplicaciones"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Font rendering"
+msgstr "Renderizado de fuentes"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Ghost trails"
+msgstr "Estelas fantasma"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Glow while moving windows"
+msgstr "Brillo al mover ventanas"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Glow while resizing windows"
+msgstr "Brillo al redimensionar ventanas"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Haze density"
+msgstr "Densidad de la neblina"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "IP address and DNS"
+msgstr "Dirección IP y DNS"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Input sources"
+msgstr "Fuentes de entrada"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Keyboard backlight"
+msgstr "Retroiluminación del teclado"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Layout switch keys"
+msgstr "Teclas para cambiar de distribución"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Left-handed mode"
+msgstr "Modo para zurdos"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Liquid collisions"
+msgstr "Choques líquidos"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Live window previews"
+msgstr "Vistas previas de ventanas en vivo"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Lock before sleep"
+msgstr "Bloquear antes de suspender"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Low battery warning"
+msgstr "Aviso de batería baja"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Opening"
+msgstr "Apertura"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Optical sheen"
+msgstr "Brillo óptico"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Other applications"
+msgstr "Otras aplicaciones"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Outline trace"
+msgstr "Trazo del contorno"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Overall height"
+msgstr "Altura total"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Panorama Mode"
+msgstr "Modo panorama"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Peripheral height"
+msgstr "Altura lateral"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Peripheral width"
+msgstr "Anchura lateral"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Peripheral zoom"
+msgstr "Zoom lateral"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Perspective angle"
+msgstr "Ángulo de perspectiva"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Pointer device"
+msgstr "Dispositivo apuntador"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Pointer speed"
+msgstr "Velocidad del puntero"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Power mode"
+msgstr "Modo de energía"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Preview size"
+msgstr "Tamaño de la vista previa"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Project taskbar popups"
+msgstr "Proyectar los menús de la barra de tareas"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Project the hovered control"
+msgstr "Proyectar el control bajo el puntero"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Project the start menu"
+msgstr "Proyectar el menú de inicio"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Projected surface opacity"
+msgstr "Opacidad de la superficie proyectada"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Projection time"
+msgstr "Duración de la proyección"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Proxy"
+msgstr "Proxy"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Rendering backend"
+msgstr "Motor de renderizado"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Reset pointer settings"
+msgstr "Restablecer ajustes del puntero"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Scroll on titlebar to manage windows"
+msgstr "Usar la rueda en la barra de título para gestionar ventanas"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Show Home"
+msgstr "Mostrar carpeta personal"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Show all devices"
+msgstr "Mostrar todos los dispositivos"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Show grid while scrolling"
+msgstr "Mostrar cuadrícula al desplazarse"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Show mounted removable storage"
+msgstr "Mostrar dispositivos extraíbles montados"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Show window chrome"
+msgstr "Mostrar marco de ventana"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Sleep after"
+msgstr "Suspender tras"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Smoke color"
+msgstr "Color del humo"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Smoke drift speed"
+msgstr "Velocidad de deriva del humo"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Smoke when closing windows"
+msgstr "Humo al cerrar ventanas"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Smoke when opening windows"
+msgstr "Humo al abrir ventanas"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Smoke while moving windows"
+msgstr "Humo al mover ventanas"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Tab position"
+msgstr "Posición de las pestañas"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Tap and drag"
+msgstr "Tocar y arrastrar"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Taskbar alignment"
+msgstr "Alineación de la barra de tareas"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Taskbar auto hide"
+msgstr "Ocultar la barra de tareas automáticamente"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Text field focus trace"
+msgstr "Luz de foco en campos de texto"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Three-finger Canvas pan"
+msgstr "Mover el lienzo con tres dedos"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Titlebar position"
+msgstr "Posición de la barra de título"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Titlebar visibility"
+msgstr "Visibilidad de la barra de título"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Turn off screen after"
+msgstr "Apagar la pantalla tras"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "USB SD automount"
+msgstr "USB SD automontaje"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Underwater"
+msgstr "Bajo el agua"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "VPN"
+msgstr "VPN"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Window controls"
+msgstr "Controles de ventana"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Window grid"
+msgstr "Cuadrícula de ventana"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Window stack position"
+msgstr "Posición de la pila de ventanas"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Window switcher"
+msgstr "Selector de ventanas"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Zone A wallpaper"
+msgstr "Fondo de la zona A"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Zone B wallpaper"
+msgstr "Fondo de la zona B"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "add keyboard shortcut executable script launcher"
+msgstr "añadir atajo de teclado ejecutable script lanzador"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "alt tab linear circular cover flow applications"
+msgstr "alt tab lineal circular cover flow aplicaciones"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "automatic suspend idle"
+msgstr "suspensión automática inactividad"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "backlight battery plugged"
+msgstr "retroiluminación batería enchufado"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "battery health threshold"
+msgstr "salud batería umbral"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "border edge band tile quarter half maximize minimize close buttons titlebar"
+msgstr "borde franja mosaico cuarto mitad maximizar minimizar cerrar botones barra de título"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "brightness idle"
+msgstr "brillo inactividad"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "brightness plugged battery"
+msgstr "brillo enchufado batería"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "browser brave chrome firefox falkon gtk qt colors theme sync"
+msgstr "navegador brave chrome firefox falkon gtk qt colores tema sincronizar"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "button order cancel ok left right confirmation"
+msgstr "orden botones cancelar aceptar izquierda derecha confirmación"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "canvas panning grid"
+msgstr "lienzo desplazamiento cuadrícula"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "clock date layout"
+msgstr "reloj fecha disposición"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "copy paste pins Super+V"
+msgstr "copiar pegar fijados Super+V"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "crisp balanced smooth subpixel hinting"
+msgstr "nítido equilibrado suave subpíxel hinting"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "dock monitor laptop"
+msgstr "base monitor portátil"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "effects fire flame flames trail ribbon drag animation glow"
+msgstr "efectos fuego llama llamas estela cinta arrastrar animación brillo"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "effects fire trail ribbon animation"
+msgstr "efectos fuego estela cinta animación"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "files folders directories sort order before"
+msgstr "archivos carpetas directorios ordenar orden antes"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "firewall ports block allow incoming outgoing ufw firewalld pf nftables ssh listening lockdown"
+msgstr "cortafuegos puertos bloquear permitir entrante saliente ufw firewalld pf nftables ssh escucha bloqueo"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "flight radios bluetooth wi-fi rfkill"
+msgstr "vuelo radios bluetooth wifi rfkill"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "floating apps tiling windows"
+msgstr "flotante aplicaciones mosaico ventanas"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "http https socks pac proxy server bypass"
+msgstr "http https socks pac proxy servidor excepción"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "hybrid zones background image"
+msgstr "zonas híbridas imagen de fondo"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "idle timeout display"
+msgstr "inactividad tiempo de espera pantalla"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "ipv4 ipv6 static dhcp gateway mtu metered forget saved network"
+msgstr "ipv4 ipv6 estática dhcp puerta de enlace mtu medida olvidar red guardada"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "keyboard layout alt shift caps lock toggle"
+msgstr "teclado distribución alt mayús bloq mayús alternar"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "keyboard layout language input method ime fcitx switch"
+msgstr "teclado distribución idioma método de entrada ime fcitx cambiar"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "keyboard touchpad trackpad"
+msgstr "teclado panel táctil trackpad"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "laser beam hover widget button focus"
+msgstr "láser haz puntero control botón foco"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "laser beam light"
+msgstr "láser haz luz"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "laser beam light calendar volume"
+msgstr "láser haz luz calendario volumen"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "low battery"
+msgstr "batería baja"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "mouse buttons swap primary"
+msgstr "ratón botones intercambiar principal"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "mouse touchpad trackball default custom inherit"
+msgstr "ratón panel táctil trackball predeterminado personalizado heredar"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "mouse touchpad trackpad acceleration sensitivity"
+msgstr "ratón panel táctil trackpad aceleración sensibilidad"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "mouse touchpad trackpad select"
+msgstr "ratón panel táctil trackpad seleccionar"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "mouse wheel maximize restore minimize window title bar"
+msgstr "ratón rueda maximizar restaurar minimizar ventana barra de título"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "music play sound mp3 flac wav files"
+msgstr "música reproducir sonido mp3 flac wav archivos"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "notification percent"
+msgstr "notificación porcentaje"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "panel hide automatically"
+msgstr "panel ocultar automáticamente"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "panel left center right"
+msgstr "panel izquierda centro derecha"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "panorama flat 3D"
+msgstr "panorama plano 3D"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "panorama magnification"
+msgstr "panorama ampliación"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "panorama side pane magnification"
+msgstr "panorama panel lateral ampliación"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "panorama side pane size"
+msgstr "panorama panel lateral tamaño"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "panorama vertical pane size"
+msgstr "panorama panel vertical tamaño"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "performance balanced saver plugged unplugged"
+msgstr "rendimiento equilibrado ahorro enchufado desenchufado"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection background"
+msgstr "proyección fondo"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection duration"
+msgstr "proyección duración"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection fog"
+msgstr "proyección niebla"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection haze"
+msgstr "proyección neblina"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection highlight"
+msgstr "proyección reflejo"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection laser brightness"
+msgstr "proyección láser brillo"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection laser popup opening"
+msgstr "proyección láser menú apertura"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "projection transparency"
+msgstr "proyección transparencia"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "security suspend"
+msgstr "seguridad suspender"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "sleep battery charging energy"
+msgstr "suspensión batería carga energía"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "sleep shutdown"
+msgstr "suspender apagar"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "super click grid tic tac toe tile maximize minimize close"
+msgstr "super clic cuadrícula tres en raya mosaico maximizar minimizar cerrar"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "taskbar switch rotate animation"
+msgstr "barra de tareas cambiar rotar animación"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "taskbar thumbnail hover"
+msgstr "barra de tareas miniatura puntero"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "taskbar thumbnails"
+msgstr "barra de tareas miniaturas"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "three panes peripheral workspaces"
+msgstr "tres paneles laterales espacios de trabajo"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "tiling scrolling decorations title bars borders"
+msgstr "mosaico desplazamiento decoraciones barras de título bordes"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "touchpad trackpad swipe gesture"
+msgstr "panel táctil trackpad deslizar gesto"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "vulkan opengl gles gpu renderer graphics"
+msgstr "vulkan opengl gles gpu renderizador gráficos"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window chrome decorations title bars client server automatic always never"
+msgstr "marco de ventana decoraciones barra de título cliente servidor automático siempre nunca"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window chrome park collapse left right"
+msgstr "marco de ventana aparcar contraer izquierda derecha"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window chrome tint"
+msgstr "marco de ventana tinte"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window chrome top bar side always visible on hover hidden"
+msgstr "marco de ventana barra superior lateral siempre visible al pasar oculta"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects appear plume"
+msgstr "efectos de ventana aparecer penacho"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects close black smoke tint"
+msgstr "efectos de ventana cerrar negro humo tinte"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects close disappear puff"
+msgstr "efectos de ventana cerrar desaparecer bocanada"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects drag smoke"
+msgstr "efectos de ventana arrastrar humo"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects glowing line dot close minimize hide"
+msgstr "efectos de ventana línea brillante punto cerrar minimizar ocultar"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects glowing line dot open restore show"
+msgstr "efectos de ventana línea brillante punto abrir restaurar mostrar"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects moving black smoke tint"
+msgstr "efectos de ventana mover negro humo tinte"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects moving drag afterimages fading copies"
+msgstr "efectos de ventana mover arrastrar imágenes residuales copias desvanecer"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects moving drag fabric wobble"
+msgstr "efectos de ventana mover arrastrar tela ondular"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects moving refraction wallpaper ripples"
+msgstr "efectos de ventana mover refracción fondo ondas"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window effects moving squash ripple flick"
+msgstr "efectos de ventana mover aplastar onda sacudida"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "window transparency chrome"
+msgstr "transparencia de ventana marco"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "wireguard openvpn tunnel private network"
+msgstr "wireguard openvpn túnel red privada"
+
+#: src/control_center/sections/appearance.zig
+#, fuzzy
+msgid "App color integration"
+msgstr "Integración de colores de aplicaciones"
+
+#: src/control_center/sections/appearance.zig
+#, fuzzy
+msgid "Moving and resizing windows"
+msgstr "Mover y redimensionar ventanas"
+
+#: src/control_center/sections/appearance.zig
+#, fuzzy
+msgid "Showing and hiding windows"
+msgstr "Mostrar y ocultar ventanas"
+
+#: src/control_center/sections/appearance.zig
+#, fuzzy
+msgid "Window Chrome"
+msgstr "Marco de ventana"
+
+#: src/control_center/sections/appearance_chrome.zig
+#, fuzzy
+msgid "Cursor theme did not load"
+msgstr "No se cargó el tema del cursor"
+
+#: src/control_center/sections/appearance_chrome.zig
+#, fuzzy
+msgid "Cursor theme not saved"
+msgstr "No se guardó el tema del cursor"
+
+#: src/control_center/sections/appearance_chrome.zig
+#, fuzzy
+msgid "The selection is applied but could not be saved, so it is temporary. Pick it again to retry saving."
+msgstr "La selección está aplicada, pero no se pudo guardar, así que es temporal. Vuelve a elegirla para intentar guardarla."
+
+#: src/control_center/sections/appearance_colors.zig
+#, fuzzy
+msgid "Automatic updates are off. Applications keep the last applied colors."
+msgstr "Las actualizaciones automáticas están desactivadas. Las aplicaciones conservan los últimos colores aplicados."
+
+#: src/control_center/sections/appearance_colors.zig
+#, fuzzy
+msgid "Could not save application color preference: {reason}."
+msgstr "No se pudo guardar la preferencia de colores de aplicaciones: {reason}."
+
+#: src/control_center/sections/appearance_colors.zig
+#, fuzzy
+msgid "Following GTK colors. Install qt5ct or qt6ct to include Qt apps. Choose GTK in Brave or Chrome, or System theme in Firefox; restart apps once if needed."
+msgstr "Siguiendo los colores de GTK. Instala qt5ct o qt6ct para incluir las aplicaciones Qt. Elige GTK en Brave o Chrome, o el tema del sistema en Firefox; reinicia las aplicaciones una vez si hace falta."
+
+#: src/control_center/sections/appearance_colors.zig
+#, fuzzy
+msgid "Following application colors. GTK live updates are unavailable; restart GTK apps after theme changes. Choose GTK in Brave or Chrome, System theme in Firefox, or Linux in Falkon."
+msgstr "Siguiendo los colores de aplicaciones. Las actualizaciones GTK en vivo no están disponibles; reinicia las aplicaciones GTK tras cambiar de tema. Elige GTK en Brave o Chrome, el tema del sistema en Firefox o Linux en Falkon."
+
+#: src/control_center/sections/appearance_colors.zig
+#, fuzzy
+msgid "Following the main theme. Choose GTK in Brave or Chrome, System theme in Firefox, or Linux in Falkon. Restart apps once if needed; apps with their own styles may differ."
+msgstr "Siguiendo el tema principal. Elige GTK en Brave o Chrome, el tema del sistema en Firefox o Linux en Falkon. Reinicia las aplicaciones una vez si hace falta; las que tienen estilos propios pueden verse distintas."
+
+#: src/control_center/sections/appearance_projection.zig
+#, fuzzy
+msgid "Compact"
+msgstr "Compacto"
+
+#: src/control_center/sections/appearance_projection.zig
+#, fuzzy
+msgid "Detailed"
+msgstr "Detallado"
+
+#: src/control_center/sections/appearance_projection.zig
+#, fuzzy
+msgid "Grow"
+msgstr "Crecer"
+
+#: src/control_center/sections/appearance_projection.zig
+#, fuzzy
+msgid "Quarter"
+msgstr "Cuarto"
+
+#: src/control_center/sections/appearance_projection.zig
+#, fuzzy
+msgid "Scan in"
+msgstr "Barrido"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Accent"
+msgstr "Énfasis"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Alert"
+msgstr "Alerta"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Always visible"
+msgstr "Siempre visible"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Black"
+msgstr "Negro"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Border"
+msgstr "Borde"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Border: click a window's edge to tile, maximize or minimize it; drag the edge to move it."
+msgstr "Borde: haz clic en un borde de la ventana para ponerla en mosaico, maximizarla o minimizarla; arrástralo para moverla."
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Buttons"
+msgstr "Botones"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Circular"
+msgstr "Circular"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Collapse to a line and dot on close or minimize instead of smoke or glow"
+msgstr "Al cerrar o minimizar, contraer en una línea y un punto en lugar de humo o brillo"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Cover flow"
+msgstr "Cover flow"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Crisp"
+msgstr "Nítido"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Cursor appearance"
+msgstr "Aspecto del cursor"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Cursor handedness"
+msgstr "Mano del cursor"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Dark"
+msgstr "Oscuro"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Dissolve the window into smoke that sweeps downward"
+msgstr "Disolver la ventana en humo que cae"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Expand a glowing dot into a line, then open or restore the window"
+msgstr "Expandir un punto brillante en una línea y luego abrir o restaurar la ventana"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Gather smoke from below into the opening window"
+msgstr "Reunir humo desde abajo en la ventana que se abre"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Hidden"
+msgstr "Oculto"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Interactive surface glow"
+msgstr "Brillo de superficies interactivas"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Leave four fading copies behind fast drags"
+msgstr "Dejar cuatro copias que se desvanecen tras arrastres rápidos"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Let the loose edges trail behind the pointer"
+msgstr "Dejar que los bordes sueltos sigan al puntero"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Light"
+msgstr "Claro"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Light interactive control edges near the pointer"
+msgstr "Iluminar los bordes de los controles cerca del puntero"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Linear"
+msgstr "Lineal"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Needs Animations to be on"
+msgstr "Requiere que las animaciones estén activadas"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Never"
+msgstr "Nunca"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "On hover"
+msgstr "Al pasar el puntero"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Qt apps that RediWM colors and some GTK 3 dialogs follow this too. GTK 4 apps always show Cancel, OK."
+msgstr "También se aplica a las aplicaciones Qt que RediWM colorea y a algunos diálogos GTK 3. Las aplicaciones GTK 4 siempre muestran Cancelar, Aceptar."
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Send a ripple through neighboring windows"
+msgstr "Enviar una onda a las ventanas vecinas"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Send ripples from every edge of a moving window"
+msgstr "Enviar ondas desde cada borde de una ventana en movimiento"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Side"
+msgstr "Lateral"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Smooth"
+msgstr "Suave"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Super+click opens the window grid"
+msgstr "Super+clic abre la cuadrícula de ventana"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Turn the window into smoke and reform it as movement slows"
+msgstr "Convertir la ventana en humo y recomponerla al frenar"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "When window controls are on the left or right"
+msgstr "Cuando los controles de ventana están a la izquierda o a la derecha"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Window background"
+msgstr "Fondo de ventana"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Window text"
+msgstr "Texto de ventana"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "{first}, {second}"
+msgstr "{first}, {second}"
+
+#: src/control_center/sections/appearance_sections.zig
+#, fuzzy
+msgid "Adaptive contrast for custom logo"
+msgstr "Contraste adaptativo para el logotipo personalizado"
+
+#: src/control_center/sections/appearance_sections.zig
+#, fuzzy
+msgid "Auto-hide taskbar"
+msgstr "Ocultar automáticamente la barra de tareas"
+
+#: src/control_center/sections/appearance_sections.zig
+#, fuzzy
+msgid "Center"
+msgstr "Centro"
+
+#: src/control_center/sections/appearance_sections.zig
+#, fuzzy
+msgid "Manage theme"
+msgstr "Gestionar tema"
+
+#: src/control_center/sections/appearance_sections.zig
+#, fuzzy
+msgid "The theme “{missing}” is not installed, so {fallback} is shown. Install it again or pick another theme."
+msgstr "El tema «{missing}» no está instalado, por lo que se muestra {fallback}. Instálalo de nuevo o elige otro tema."
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+Ctrl+V toggles floating."
+msgstr "Mosaicos automáticos con vista fija y atajos al estilo de Hyprland. Arrastra las ventanas para reordenarlas; Super+Ctrl+V alterna el modo flotante."
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Automatically reads copies and keeps them in memory for this session. This can save sensitive data and consume one-time pastes. Turning this off clears history and pins."
+msgstr "Lee automáticamente lo que copias y lo guarda en memoria durante esta sesión. Puede guardar datos sensibles y consumir pegados de un solo uso. Al desactivarlo se borran el historial y los elementos fijados."
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Choose each zone’s layout and zoom in its header. Drag the divider to resize the zones."
+msgstr "Elige la disposición y el zoom de cada zona en su cabecera. Arrastra el divisor para redimensionar las zonas."
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Desktop settings"
+msgstr "Ajustes del escritorio"
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Hybrid zones"
+msgstr "Zonas híbridas"
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Left / right"
+msgstr "Izquierda / derecha"
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Single"
+msgstr "Única"
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Top / bottom"
+msgstr "Arriba / abajo"
+
+#: src/control_center/sections/desktop.zig
+#, fuzzy
+msgid "Use the window menu or Super+Ctrl+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."
+msgstr "Usa el menú de ventana o Super+Ctrl+V para hacer flotar una ventana. «Hacer flotar siempre esta aplicación» guarda la elección para esa aplicación; los patrones de floating_apps y [[window_rules]] siguen aplicándose."
+
+#: src/control_center/sections/desktop_panorama.zig
+#, fuzzy
+msgid "Enter Panorama"
+msgstr "Entrar en panorama"
+
+#: src/control_center/sections/desktop_panorama.zig
+#, fuzzy
+msgid "Exit Panorama"
+msgstr "Salir de panorama"
+
+#: src/control_center/sections/desktop_panorama.zig
+#, fuzzy
+msgid "Flat"
+msgstr "Plano"
+
+#: src/control_center/sections/desktop_panorama.zig
+#, fuzzy
+msgid "Super+P toggles Panorama. Use windows directly in any pane. Drag a window by its titlebar into a side pane to maximize it there. Super+Left and Super+Right change the center workspace."
+msgstr "Super+P activa o desactiva Panorama. Usa las ventanas directamente en cualquier panel. Arrastra una ventana por su barra de título a un panel lateral para maximizarla allí. Super+Izquierda y Super+Derecha cambian el espacio de trabajo central."
+
+#: src/control_center/sections/display.zig
+#, fuzzy
+msgid "Display mode"
+msgstr "Modo de pantalla"
+
+#: src/control_center/sections/display.zig
+#, fuzzy
+msgid "Power and lid settings"
+msgstr "Ajustes de energía y tapa"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "(in use)"
+msgstr "(en uso)"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Compatibility with older graphics hardware."
+msgstr "Compatibilidad con hardware gráfico antiguo."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Experimental"
+msgstr "Experimental"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Graphics & Rendering"
+msgstr "Gráficos y renderizado"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "In use: OpenGL ES 2.0. Changes apply the next time you sign in."
+msgstr "En uso: OpenGL ES 2.0. Los cambios se aplican la próxima vez que inicies sesión."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "In use: OpenGL ES 2.0. Vulkan starts the next time you sign in."
+msgstr "En uso: OpenGL ES 2.0. Vulkan se iniciará la próxima vez que inicies sesión."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "In use: OpenGL ES 2.0. WLR_RENDERER overrides the saved setting."
+msgstr "En uso: OpenGL ES 2.0. WLR_RENDERER tiene prioridad sobre el ajuste guardado."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "In use: Vulkan. Changes apply the next time you sign in."
+msgstr "En uso: Vulkan. Los cambios se aplican la próxima vez que inicies sesión."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "In use: Vulkan. The new setting applies the next time you sign in."
+msgstr "En uso: Vulkan. El nuevo ajuste se aplica la próxima vez que inicies sesión."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "In use: Vulkan. WLR_RENDERER overrides the saved setting."
+msgstr "En uso: Vulkan. WLR_RENDERER tiene prioridad sobre el ajuste guardado."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Modern graphics interface for current hardware."
+msgstr "Interfaz gráfica moderna para hardware actual."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Not available on this system"
+msgstr "No disponible en este sistema"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "OpenGL ES 2.0"
+msgstr "OpenGL ES 2.0"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Recommended"
+msgstr "Recomendado"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Select the best supported renderer."
+msgstr "Selecciona el mejor renderizador compatible."
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Vulkan"
+msgstr "Vulkan"
+
+#: src/control_center/sections/display_rendering.zig
+#, fuzzy
+msgid "Vulkan didn't start, so OpenGL ES 2.0 is in use."
+msgstr "Vulkan no se inició, así que se usa OpenGL ES 2.0."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "192.168.1.0/24"
+msgstr "192.168.1.0/24"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "203.0.113.9 or 10.0.0.0/8"
+msgstr "203.0.113.9 o 10.0.0.0/8"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "8080 or 6000-6010"
+msgstr "8080 o 6000-6010"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "A program"
+msgstr "Un programa"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "All network connections are blocked."
+msgstr "Todas las conexiones de red están bloqueadas."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Allow"
+msgstr "Permitir"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Also active:"
+msgstr "También activos:"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Another firewall change is still running."
+msgstr "Otro cambio del cortafuegos sigue en curso."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Answered"
+msgstr "Respondido"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Applying…"
+msgstr "Aplicando…"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Block"
+msgstr "Bloquear"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Blocking all connections"
+msgstr "Bloqueando todas las conexiones"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Firewall settings are not installed for this build: its polkit policy is missing."
+msgstr "Los ajustes del cortafuegos no están instalados en esta compilación: falta su política de polkit."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Forwarding"
+msgstr "Reenvío"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Ignored"
+msgstr "Ignorado"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Incoming"
+msgstr "Entrante"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Keep change"
+msgstr "Conservar cambio"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Locked"
+msgstr "Bloqueado"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Logging"
+msgstr "Registro"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Low"
+msgstr "Bajo"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Managed by RediOS. Change it with redi; it is shown here read-only."
+msgstr "Gestionado por RediOS. Cámbialo con redi; aquí se muestra solo para lectura."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "More than one firewall is active. Turn all but one off to make changes here."
+msgstr "Hay más de un cortafuegos activo. Desactiva todos menos uno para hacer cambios aquí."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "No"
+msgstr "No"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "No firewall tool is installed (nftables, ufw, firewalld or pf)."
+msgstr "No hay ninguna herramienta de cortafuegos instalada (nftables, ufw, firewalld o pf)."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "No listening program can be reached from every network."
+msgstr "Ningún programa a la escucha es accesible desde todas las redes."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "No program is listening for connections."
+msgstr "Ningún programa está esperando conexiones."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Not available"
+msgstr "No disponible"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Optional"
+msgstr "Opcional"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Outgoing"
+msgstr "Saliente"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Ping"
+msgstr "Ping"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Protected by {name} · {incoming}, {outgoing}"
+msgstr "Protegido por {name} · {incoming}, {outgoing}"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Reading…"
+msgstr "Leyendo…"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "RediWM (nftables)"
+msgstr "RediWM (nftables)"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Reject"
+msgstr "Rechazar"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Starts at boot"
+msgstr "Se inicia con el sistema"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Stop blocking"
+msgstr "Dejar de bloquear"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "The firewall helper could not be started."
+msgstr "No se pudo iniciar el asistente del cortafuegos."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "The firewall helper did not answer."
+msgstr "El asistente del cortafuegos no respondió."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "The last change is undone in about {seconds} s unless you keep it."
+msgstr "El último cambio se deshará en unos {seconds} s si no lo conservas."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Turning on adds RediWM's anchor to pf.conf (a backup is kept)."
+msgstr "Al activarlo se añade el ancla de RediWM a pf.conf (se guarda una copia)."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Unlock to change firewall settings."
+msgstr "Desbloquea para cambiar los ajustes del cortafuegos."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Unlock to view the firewall."
+msgstr "Desbloquea para ver el cortafuegos."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "Yes"
+msgstr "Sí"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "allows incoming"
+msgstr "permite entrantes"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "allows outgoing"
+msgstr "permite salientes"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "another firewall"
+msgstr "otro cortafuegos"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "blocks incoming"
+msgstr "bloquea entrantes"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "blocks outgoing"
+msgstr "bloquea salientes"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "pf (RediWM rules)"
+msgstr "pf (reglas de RediWM)"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "{allow} allowed · {block} blocked"
+msgstr "{allow} permitidas · {block} bloqueadas"
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "{name} (port {port}) can be reached from any network."
+msgstr "{name} (puerto {port}) es accesible desde cualquier red."
+
+#: src/control_center/sections/firewall.zig
+#, fuzzy
+msgid "{name} is installed but not filtering. Unprotected."
+msgstr "{name} está instalado, pero no filtra. Sin protección."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Allow on home networks"
+msgstr "Permitir en redes domésticas"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Answer ping"
+msgstr "Responder a ping"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Any network"
+msgstr "Cualquier red"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Block all connections"
+msgstr "Bloquear todas las conexiones"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Blocking stops every program from connecting out unless a rule allows it. It is undone after 20 s unless you keep it."
+msgstr "Bloquear impide que cualquier programa se conecte al exterior salvo que una regla lo permita. Se deshace a los 20 s si no lo conservas."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Connections the firewall refused in the last day."
+msgstr "Conexiones que el cortafuegos rechazó en el último día."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Cut this computer off from every network until you stop it or restart. Undone after 20 s unless you keep it."
+msgstr "Aísla este equipo de todas las redes hasta que lo detengas o reinicies. Se deshace a los 20 s si no lo conservas."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Drops a source that opens more than 6 SSH connections a minute."
+msgstr "Descarta un origen que abra más de 6 conexiones SSH por minuto."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Home networks also get the rules marked \"home networks only\", such as sharing and device discovery. New networks are Public."
+msgstr "Las redes domésticas también usan las reglas marcadas «solo redes domésticas», como compartir y descubrir dispositivos. Las redes nuevas son públicas."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Home or local networks"
+msgstr "Redes domésticas o locales"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Incoming connections"
+msgstr "Conexiones entrantes"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Let other computers check that this one is there."
+msgstr "Permitir que otros equipos comprueben que este está ahí."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Listening programs"
+msgstr "Programas a la escucha"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Load the firewall before the network comes up."
+msgstr "Cargar el cortafuegos antes de que se active la red."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Loaded by other programs. RediWM never changes them, and they apply in addition to the rules above."
+msgstr "Cargadas por otros programas. RediWM nunca las cambia y se aplican además de las reglas anteriores."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Lockdown"
+msgstr "Aislamiento"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Log blocked connections"
+msgstr "Registrar conexiones bloqueadas"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Logging is off, so only blocks from before it was turned off can show."
+msgstr "El registro está desactivado, así que solo pueden verse los bloqueos anteriores a su desactivación."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Networks"
+msgstr "Redes"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "No program is listening."
+msgstr "Ningún programa está a la escucha."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "No single rule opens this port; check the rules list."
+msgstr "Ninguna regla abre este puerto por sí sola; revisa la lista de reglas."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Nothing was blocked recently."
+msgstr "No se ha bloqueado nada recientemente."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Other programs' rules"
+msgstr "Reglas de otros programas"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Outgoing connections"
+msgstr "Conexiones salientes"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Programs waiting for connections, and who can reach them through the firewall."
+msgstr "Programas que esperan conexiones y quién puede llegar a ellos a través del cortafuegos."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Public"
+msgstr "Pública"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Recent blocks"
+msgstr "Bloqueos recientes"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Records blocked connections in the system log, at a limited rate."
+msgstr "Registra las conexiones bloqueadas en el registro del sistema, con frecuencia limitada."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Show"
+msgstr "Mostrar"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Slow down SSH login attempts"
+msgstr "Ralentizar los intentos de inicio de sesión SSH"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Start at boot"
+msgstr "Iniciar con el sistema"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "This computer only"
+msgstr "Solo este equipo"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "This firewall applies the same rules on every network."
+msgstr "Este cortafuegos aplica las mismas reglas en todas las redes."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Traffic passing through this computer, for virtual machines or sharing a connection."
+msgstr "Tráfico que pasa por este equipo, para máquinas virtuales o para compartir una conexión."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "Unknown program"
+msgstr "Programa desconocido"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "What happens to connections no rule allows. Block is the safe choice."
+msgstr "Qué ocurre con las conexiones que ninguna regla permite. Bloquear es la opción segura."
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "from"
+msgstr "desde"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "in"
+msgstr "entrada"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "out"
+msgstr "salida"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "to"
+msgstr "hacia"
+
+#: src/control_center/sections/firewall_cards.zig
+#, fuzzy
+msgid "{count} rules"
+msgstr "{count} reglas"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Action"
+msgstr "Acción"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Add rule"
+msgstr "Añadir regla"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Add rule…"
+msgstr "Añadir regla…"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Address"
+msgstr "Dirección"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Address or network"
+msgstr "Dirección o red"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "All networks"
+msgstr "Todas las redes"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "All traffic"
+msgstr "Todo el tráfico"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Allow, rate-limited"
+msgstr "Permitir, con límite de frecuencia"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "An address"
+msgstr "Una dirección"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Anywhere"
+msgstr "Cualquier lugar"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Direction"
+msgstr "Dirección"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Enter a port from 1 to 65535, or a range like 6000-6010."
+msgstr "Introduce un puerto del 1 al 65535 o un intervalo como 6000-6010."
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Enter an IP address, or a network like 10.0.0.0/8."
+msgstr "Introduce una dirección IP o una red como 10.0.0.0/8."
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Files transfers (BitTorrent)"
+msgstr "Transferencias de Archivos (BitTorrent)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "From"
+msgstr "Desde"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Home networks only"
+msgstr "Solo redes domésticas"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "KDE Connect / GSConnect"
+msgstr "KDE Connect / GSConnect"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Kind"
+msgstr "Tipo"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Local network"
+msgstr "Red local"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Local network discovery (mDNS)"
+msgstr "Detección en la red local (mDNS)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Media sharing (DLNA)"
+msgstr "Compartir multimedia (DLNA)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Minecraft server"
+msgstr "Servidor de Minecraft"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "NFS file sharing"
+msgstr "Compartir archivos por NFS"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "No rules. Incoming connections follow the default: {policy}."
+msgstr "No hay reglas. Las conexiones entrantes siguen el valor predeterminado: {policy}."
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Note"
+msgstr "Nota"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Port"
+msgstr "Puerto"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Port or range"
+msgstr "Puerto o intervalo"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Printer sharing (IPP)"
+msgstr "Compartir impresoras (IPP)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Protocol"
+msgstr "Protocolo"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Remote desktop (RDP)"
+msgstr "Escritorio remoto (RDP)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Remove?"
+msgstr "¿Quitar?"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Rules"
+msgstr "Reglas"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "SSH (remote login)"
+msgstr "SSH (acceso remoto)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Screen sharing (VNC)"
+msgstr "Compartir pantalla (VNC)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Spotify local discovery"
+msgstr "Detección local de Spotify"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Steam Remote Play"
+msgstr "Steam Remote Play"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Syncthing"
+msgstr "Syncthing"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "TCP"
+msgstr "TCP"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "TCP and UDP"
+msgstr "TCP y UDP"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "The note may use up to 64 plain characters, without quotes."
+msgstr "La nota puede tener hasta 64 caracteres simples, sin comillas."
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "This rule cannot be added."
+msgstr "No se puede añadir esta regla."
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "To"
+msgstr "Hacia"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "UDP"
+msgstr "UDP"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Web server (HTTP)"
+msgstr "Servidor web (HTTP)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Web server (HTTPS)"
+msgstr "Servidor web (HTTPS)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Where"
+msgstr "Dónde"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "Windows file sharing (Samba)"
+msgstr "Compartir archivos de Windows (Samba)"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "WireGuard server"
+msgstr "Servidor WireGuard"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "can only be removed here"
+msgstr "aquí solo se puede quitar"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "home networks only"
+msgstr "solo redes domésticas"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "incoming"
+msgstr "entrante"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "local network only"
+msgstr "solo red local"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "on"
+msgstr "en"
+
+#: src/control_center/sections/firewall_rules.zig
+#, fuzzy
+msgid "outgoing"
+msgstr "saliente"
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "Could not reset or restore the previous settings."
+msgstr "No se pudieron restablecer ni restaurar los ajustes anteriores."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "Could not reset. The previous settings were restored."
+msgstr "No se pudo restablecer. Se restauraron los ajustes anteriores."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "Could not save or restore the previous settings."
+msgstr "No se pudieron guardar ni restaurar los ajustes anteriores."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "Could not save. The previous settings were restored."
+msgstr "No se pudo guardar. Se restauraron los ajustes anteriores."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "No devices"
+msgstr "No hay dispositivos"
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "No pointer devices connected."
+msgstr "No hay dispositivos apuntadores conectados."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "No unique device identity; settings are unavailable."
+msgstr "El dispositivo no tiene una identidad única; los ajustes no están disponibles."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "Reset to defaults"
+msgstr "Restablecer valores predeterminados"
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "Settings apply only to this device."
+msgstr "Los ajustes se aplican solo a este dispositivo."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "The device could not apply this setting."
+msgstr "El dispositivo no pudo aplicar este ajuste."
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "This setting is unavailable on the selected device."
+msgstr "Este ajuste no está disponible en el dispositivo seleccionado."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Add layout…"
+msgstr "Añadir distribución…"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Also switch with"
+msgstr "Cambiar también con"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Alt+Shift"
+msgstr "Alt+Mayús"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Automatic shows it while there is more than one source."
+msgstr "En automático se muestra cuando hay más de una fuente."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Both Shift keys"
+msgstr "Ambas teclas Mayús"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Caps Lock"
+msgstr "Bloq Mayús"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Configure in Fcitx…"
+msgstr "Configurar en Fcitx…"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Ctrl+Shift"
+msgstr "Ctrl+Mayús"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Custom ({option})"
+msgstr "Personalizado ({option})"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Fcitx 5 is not running. Its input methods appear here while it runs."
+msgstr "Fcitx 5 no está en ejecución. Sus métodos de entrada aparecen aquí cuando lo está."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Fcitx manages its own list; RediWM only switches between its methods."
+msgstr "Fcitx gestiona su propia lista; RediWM solo cambia entre sus métodos."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Fcitx's current group has no input methods besides keyboards."
+msgstr "El grupo actual de Fcitx no tiene métodos de entrada aparte de los teclados."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Four keyboard layouts is the most XKB allows."
+msgstr "XKB admite como máximo cuatro distribuciones de teclado."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Input Sources"
+msgstr "Fuentes de entrada"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Input methods (Fcitx 5)"
+msgstr "Métodos de entrada (Fcitx 5)"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Input sources are unavailable."
+msgstr "Las fuentes de entrada no están disponibles."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Loading layouts…"
+msgstr "Cargando distribuciones…"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "No layouts match this search."
+msgstr "Ninguna distribución coincide con esta búsqueda."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "No layouts match."
+msgstr "Ninguna distribución coincide."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Only the shortcut (Super+Shift+Space)"
+msgstr "Solo el atajo (Super+Mayús+Espacio)"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Search layouts or languages…"
+msgstr "Buscar distribuciones o idiomas…"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "Show in taskbar"
+msgstr "Mostrar en la barra de tareas"
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "The taskbar shows the active source. Click it, or press Super+Shift+Space, to switch."
+msgstr "La barra de tareas muestra la fuente activa. Haz clic en ella o pulsa Super+Mayús+Espacio para cambiar."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "XKB switch keys change keyboard layouts only."
+msgstr "Las teclas de cambio de XKB solo cambian distribuciones de teclado."
+
+#: src/control_center/sections/input_sources.zig
+#, fuzzy
+msgid "{shown} of {total} layouts; type to narrow the list."
+msgstr "{shown} de {total} distribuciones; escribe para acotar la lista."
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "A hardware switch is blocking a radio."
+msgstr "Un interruptor físico está bloqueando una radio."
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "Confirm forget"
+msgstr "Confirmar olvido"
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "Could not change the radios. Check access to /dev/rfkill."
+msgstr "No se pudieron cambiar las radios. Comprueba el acceso a /dev/rfkill."
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "Edit settings…"
+msgstr "Editar ajustes…"
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "Forget"
+msgstr "Olvidar"
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "Turns off Wi-Fi, Bluetooth and other radios."
+msgstr "Desactiva el wifi, Bluetooth y otras radios."
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "Unlock to change connection settings."
+msgstr "Desbloquea para cambiar los ajustes de conexión."
+
+#: src/control_center/sections/network.zig
+#, fuzzy
+msgid "Your account is not allowed to change network connections."
+msgstr "Tu cuenta no tiene permiso para cambiar conexiones de red."
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Access point"
+msgstr "Punto de acceso"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Band"
+msgstr "Banda"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Configuration"
+msgstr "Configuración"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "IPv4 {v4} · IPv6 {v6}"
+msgstr "IPv4 {v4} · IPv6 {v6}"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "IPv6 DNS servers"
+msgstr "Servidores DNS IPv6"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "IPv6 address"
+msgstr "Dirección IPv6"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "IPv6 gateway"
+msgstr "Puerta de enlace IPv6"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Link-local only"
+msgstr "Solo enlace local"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Manual"
+msgstr "Manual"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Other"
+msgstr "Otro"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Search domains"
+msgstr "Dominios de búsqueda"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Shared"
+msgstr "Compartida"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "Signal"
+msgstr "Señal"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "WPA2/WPA3 Personal"
+msgstr "WPA2/WPA3 Personal"
+
+#: src/control_center/sections/network_details.zig
+#, fuzzy
+msgid "{band} · channel {channel}"
+msgstr "{band} · canal {channel}"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "1.1.1.1, 2606:4700:4700::1111"
+msgstr "1.1.1.1, 2606:4700:4700::1111"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "192.168.1.1"
+msgstr "192.168.1.1"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "192.168.1.20"
+msgstr "192.168.1.20"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "2001:db8::20"
+msgstr "2001:db8::20"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "24"
+msgstr "24"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "64"
+msgstr "64"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Check the DNS server addresses."
+msgstr "Comprueba las direcciones de los servidores DNS."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Connection settings"
+msgstr "Ajustes de conexión"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Enter a valid IPv4 address."
+msgstr "Introduce una dirección IPv4 válida."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Enter a valid IPv6 address."
+msgstr "Introduce una dirección IPv6 válida."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Enter an IPv4 prefix length from 1 to 32."
+msgstr "Introduce una longitud de prefijo IPv4 de 1 a 32."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Enter an IPv6 prefix length from 1 to 128."
+msgstr "Introduce una longitud de prefijo IPv6 de 1 a 128."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Enter at least one DNS server, or choose Automatic."
+msgstr "Introduce al menos un servidor DNS o elige Automático."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Forget connection"
+msgstr "Olvidar conexión"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "IPv4"
+msgstr "IPv4"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "IPv6"
+msgstr "IPv6"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Loading connection settings…"
+msgstr "Cargando ajustes de conexión…"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "MTU"
+msgstr "MTU"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Metered connection"
+msgstr "Conexión de uso medido"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Other (unchanged)"
+msgstr "Otro (sin cambios)"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Prefix length"
+msgstr "Longitud del prefijo"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "Servers, separated by commas"
+msgstr "Servidores, separados por comas"
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "The IPv4 gateway is not a valid address."
+msgstr "La puerta de enlace IPv4 no es una dirección válida."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "The IPv6 gateway is not a valid address."
+msgstr "La puerta de enlace IPv6 no es una dirección válida."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "The MTU must be between 576 and 9000, or empty."
+msgstr "La MTU debe estar entre 576 y 9000, o quedar vacía."
+
+#: src/control_center/sections/network_editor.zig
+#, fuzzy
+msgid "fe80::1"
+msgstr "fe80::1"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "8080"
+msgstr "8080"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Applied."
+msgstr "Aplicado."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Applied. Apps you start from now on use this proxy."
+msgstr "Aplicado. Las aplicaciones que inicies a partir de ahora usarán este proxy."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Apps that follow the system proxy use this. A manual proxy is also given to apps started from RediWM."
+msgstr "Lo usan las aplicaciones que siguen el proxy del sistema. Un proxy manual también se pasa a las aplicaciones iniciadas desde RediWM."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Bypass the proxy for"
+msgstr "No usar el proxy para"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Check the HTTP proxy host and port (1–65535)."
+msgstr "Comprueba el host y el puerto del proxy HTTP (1–65535)."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Check the HTTPS proxy host and port (1–65535)."
+msgstr "Comprueba el host y el puerto del proxy HTTPS (1–65535)."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Check the SOCKS host and port (1–65535)."
+msgstr "Comprueba el host y el puerto SOCKS (1–65535)."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Configuration URL"
+msgstr "URL de configuración"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Each bypass entry must be at most 64 characters."
+msgstr "Cada excepción puede tener como máximo 64 caracteres."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Enter an http://, https:// or file:// address."
+msgstr "Introduce una dirección http://, https:// o file://."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "Enter at least one proxy."
+msgstr "Introduce al menos un proxy."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "HTTP proxy"
+msgstr "Proxy HTTP"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "HTTPS proxy"
+msgstr "Proxy HTTPS"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "SOCKS host"
+msgstr "Host SOCKS"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "System proxy settings need the gsettings-desktop-schemas package."
+msgstr "Los ajustes de proxy del sistema necesitan el paquete gsettings-desktop-schemas."
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "http://wpad.example.com/wpad.dat"
+msgstr "http://wpad.example.com/wpad.dat"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "localhost, 127.0.0.0/8, ::1"
+msgstr "localhost, 127.0.0.0/8, ::1"
+
+#: src/control_center/sections/network_proxy.zig
+#, fuzzy
+msgid "proxy.example.com"
+msgstr "proxy.example.com"
+
+#: src/control_center/sections/network_vpn.zig
+#, fuzzy
+msgid "Confirm remove"
+msgstr "Confirmar eliminación"
+
+#: src/control_center/sections/network_vpn.zig
+#, fuzzy
+msgid "No VPN connections. Add one with your VPN's NetworkManager plugin or nmcli; it then appears here."
+msgstr "No hay conexiones VPN. Añade una con el complemento de NetworkManager de tu VPN o con nmcli; después aparecerá aquí."
+
+#: src/control_center/sections/portals.zig
+#, fuzzy
+msgid "Default backend"
+msgstr "Backend predeterminado"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "At critical battery level"
+msgstr "Con batería en nivel crítico"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Automatic power actions are inactive in this session."
+msgstr "Las acciones automáticas de energía están inactivas en esta sesión."
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Battery health: {percent}%"
+msgstr "Salud de la batería: {percent}%"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Brightness and power mode apply on login and when the power source changes. Manual changes last until the next source change."
+msgstr "El brillo y el modo de energía se aplican al iniciar sesión y al cambiar la fuente de energía. Los cambios manuales duran hasta el siguiente cambio de fuente."
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Charging limits require write permission from your system administrator."
+msgstr "Los límites de carga requieren que el administrador del sistema dé permiso de escritura."
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Could not save power settings."
+msgstr "No se pudieron guardar los ajustes de energía."
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Critical battery level"
+msgstr "Nivel crítico de batería"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Current power mode: {mode}"
+msgstr "Modo de energía actual: {mode}"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Dim brightness"
+msgstr "Brillo atenuado"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Enable Power Saver below"
+msgstr "Activar ahorro de energía por debajo de"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Firmware charging limit: {percent}%"
+msgstr "Límite de carga del firmware: {percent}%"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Follow lid action"
+msgstr "Seguir la acción de la tapa"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Keep working"
+msgstr "Seguir trabajando"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Leave unchanged"
+msgstr "No cambiar"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Lid closed with external display"
+msgstr "Tapa cerrada con pantalla externa"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Notify only"
+msgstr "Solo avisar"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "On battery"
+msgstr "Con batería"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Plugged in"
+msgstr "Enchufado"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Power settings"
+msgstr "Ajustes de energía"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Set brightness"
+msgstr "Establecer brillo"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Sleep and battery"
+msgstr "Suspensión y batería"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Stop charging at"
+msgstr "Dejar de cargar al"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Turn off built-in screen"
+msgstr "Apagar la pantalla integrada"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "Warn when battery reaches"
+msgstr "Avisar cuando la batería llegue al"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "When the lid closes"
+msgstr "Al cerrar la tapa"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "{n} minute"
+msgid_plural "{n} minutes"
+msgstr[0] "{n} minuto"
+msgstr[1] "{n} minutos"
+
+#: src/control_center/sections/power.zig
+#, fuzzy
+msgid "{n} second"
+msgid_plural "{n} seconds"
+msgstr[0] "{n} segundo"
+msgstr[1] "{n} segundos"
+
+#: src/control_center/sections/region.zig
+#, fuzzy
+msgid "Below time"
+msgstr "Debajo de la hora"
+
+#: src/control_center/sections/region.zig
+#, fuzzy
+msgid "Beside time"
+msgstr "Junto a la hora"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Always Float This App"
+msgstr "Hacer flotar siempre esta aplicación"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Always Tile This App"
+msgstr "Poner siempre en mosaico esta aplicación"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Clipboard History"
+msgstr "Historial del portapapeles"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Command is missing."
+msgstr "Falta el comando."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Custom Command"
+msgstr "Comando personalizado"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Forget App Floating Choice"
+msgstr "Olvidar la elección flotante de la aplicación"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Move To Workspace {n}"
+msgstr "Mover al espacio de trabajo {n}"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Next Input Source"
+msgstr "Fuente de entrada siguiente"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Open File Manager"
+msgstr "Abrir gestor de archivos"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Open Firefox"
+msgstr "Abrir Firefox"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Open Terminal"
+msgstr "Abrir terminal"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Open the focused window's app floating from now on."
+msgstr "Abrir en adelante como flotante la aplicación de la ventana enfocada."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Open the focused window's app tiled from now on."
+msgstr "Abrir en adelante en mosaico la aplicación de la ventana enfocada."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Open the window grid over the window under the pointer: tile, maximize, minimize or close it."
+msgstr "Abrir la cuadrícula sobre la ventana bajo el puntero: ponerla en mosaico, maximizarla, minimizarla o cerrarla."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Previous Input Source"
+msgstr "Fuente de entrada anterior"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Record Screen"
+msgstr "Grabar pantalla"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Record a display or region, or stop the current recording."
+msgstr "Grabar una pantalla o una región, o detener la grabación actual."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Remove the floating choice saved for the focused window's app."
+msgstr "Eliminar la elección flotante guardada para la aplicación de la ventana enfocada."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Search, pin and paste previously copied items."
+msgstr "Buscar, fijar y pegar elementos copiados antes."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Set Depth {depth}"
+msgstr "Establecer profundidad {depth}"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Show the active workspace and two live side panes."
+msgstr "Mostrar el espacio de trabajo activo y dos paneles laterales en vivo."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Spread all canvas windows into a grid, including minimized windows. On a scrolling workspace, show its whole strip."
+msgstr "Distribuir en cuadrícula todas las ventanas del lienzo, incluidas las minimizadas. En un espacio de trabajo con desplazamiento, mostrar toda su tira."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Switch Desktop Mode"
+msgstr "Cambiar modo de escritorio"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Switch between Canvas and Workspaces."
+msgstr "Cambiar entre Lienzo y Espacios de trabajo."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Switch to the next keyboard layout or input method."
+msgstr "Cambiar a la siguiente distribución de teclado o método de entrada."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Switch to the previous keyboard layout or input method."
+msgstr "Cambiar a la anterior distribución de teclado o método de entrada."
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Toggle Panorama Mode"
+msgstr "Alternar modo panorama"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Window Grid"
+msgstr "Cuadrícula de ventana"
+
+#: src/control_center/sections/shortcut_catalog.zig
+#, fuzzy
+msgid "Window Overview"
+msgstr "Vista general de ventanas"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "A factory shortcut is in use. Unassign it before resetting."
+msgstr "Un atajo de fábrica está en uso. Desasígnalo antes de restablecer."
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Add Custom Command"
+msgstr "Añadir comando personalizado"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Add shortcut"
+msgstr "Añadir atajo"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Additional shortcut"
+msgstr "Atajo adicional"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Clear shortcut"
+msgstr "Borrar atajo"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Clear shortcut search"
+msgstr "Borrar búsqueda de atajos"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Command changed externally"
+msgstr "El comando cambió externamente"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Command saved, but configuration reload failed"
+msgstr "Comando guardado, pero no se pudo recargar la configuración"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Could not save command"
+msgstr "No se pudo guardar el comando"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Delete command"
+msgstr "Eliminar comando"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Disabled Shortcuts"
+msgstr "Atajos desactivados"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Executable and arguments"
+msgstr "Ejecutable y argumentos"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Inherited shortcut"
+msgstr "Atajo heredado"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Invalid command"
+msgstr "Comando no válido"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "No matching shortcuts. Try an action name, command, or key combination."
+msgstr "Ningún atajo coincide. Prueba con el nombre de una acción, un comando o una combinación de teclas."
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Not assigned"
+msgstr "Sin asignar"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Reset All Shortcuts"
+msgstr "Restablecer todos los atajos"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Reset built-in shortcuts"
+msgstr "Restablecer atajos integrados"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Restore factory bindings"
+msgstr "Restaurar asignaciones de fábrica"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Restore factory bindings for built-in actions in this desktop mode. Custom commands are kept."
+msgstr "Restaurar las asignaciones de fábrica de las acciones integradas en este modo de escritorio. Los comandos personalizados se conservan."
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Search shortcuts…"
+msgstr "Buscar atajos…"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Unassign shortcut"
+msgstr "Desasignar atajo"
+
+#: src/control_center/sections/shortcuts.zig
+#, fuzzy
+msgid "Workspaces"
+msgstr "Espacios de trabajo"
+
+#: src/control_center/sections/users.zig
+#, fuzzy
+msgid "Choose a user first to pick a session."
+msgstr "Elige primero un usuario para seleccionar una sesión."
+
+#: src/control_center/sections/zone_wallpaper.zig
+#, fuzzy
+msgid "Choose image…"
+msgstr "Elegir imagen…"
+
+#: src/control_center/sections/zone_wallpaper.zig
+#, fuzzy
+msgid "Could not load this wallpaper."
+msgstr "No se pudo cargar este fondo."
+
+#: src/control_center/sections/zone_wallpaper.zig
+#, fuzzy
+msgid "Desktop wallpaper"
+msgstr "Fondo del escritorio"
+
+#: src/control_center/sections/zone_wallpaper.zig
+#, fuzzy
+msgid "Use desktop wallpaper"
+msgstr "Usar el fondo del escritorio"
+
+#: src/control_center/sections/zone_wallpaper.zig
+#, fuzzy
+msgid "Use wallpaper"
+msgstr "Usar fondo"
+
+#: src/control_center/sections/zone_wallpaper.zig
+#, fuzzy
+msgid "Wallpaper images"
+msgstr "Imágenes de fondo"
+
+#: src/control_center/sidebar.zig
+#, fuzzy
+msgid "Administration"
+msgstr "Administración"
+
+#: src/control_center/sidebar.zig
+#, fuzzy
+msgid "Hardware"
+msgstr "Hardware"
+
+#: src/control_center/sidebar.zig
+#, fuzzy
+msgid "Personalization"
+msgstr "Personalización"
+
+#: src/control_center/tree.zig
+#, fuzzy
+msgid "In Files, list folders before files. A folder where you changed this in Files keeps its own choice."
+msgstr "En Archivos, mostrar las carpetas antes que los archivos. Una carpeta donde lo cambiaste en Archivos conserva su propia elección."
+
+#: src/control_center/tree.zig
+#, fuzzy
+msgid "In Files, show a play button on audio files and play them in the background player. A default application chosen in Open With still takes over."
+msgstr "En Archivos, mostrar un botón de reproducción en los archivos de audio y reproducirlos en segundo plano. Una aplicación predeterminada elegida en Abrir con sigue teniendo prioridad."
+
+#: src/cursor_theme.zig
+#, fuzzy
+msgid "Hyprcursor"
+msgstr "Hyprcursor"
+
+#: src/cursor_theme.zig
+#, fuzzy
+msgid "Xcursor"
+msgstr "Xcursor"
+
+#: src/delete_dialog.zig
+#, fuzzy
+msgid "Delete sticky note?"
+msgstr "¿Eliminar la nota adhesiva?"
+
+#: src/delete_dialog.zig
+#, fuzzy
+msgid "Sticky Note"
+msgstr "Nota adhesiva"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "40%"
+msgstr "40%"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "60%"
+msgstr "60%"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "80%"
+msgstr "80%"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Accent color"
+msgstr "Color de énfasis"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Background opacity"
+msgstr "Opacidad del fondo"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Blue"
+msgstr "Azul"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Could not prepare the application list"
+msgstr "No se pudo preparar la lista de aplicaciones"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Could not start device operation"
+msgstr "No se pudo iniciar la operación del dispositivo"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Delete Note"
+msgstr "Eliminar nota"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Green"
+msgstr "Verde"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "New Sticky Note"
+msgstr "Nueva nota adhesiva"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "New folder"
+msgstr "Nueva carpeta"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Orange"
+msgstr "Naranja"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Pink"
+msgstr "Rosa"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Purple"
+msgstr "Morado"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Red"
+msgstr "Rojo"
+
+#: src/desktop/app_actions.zig
+#, fuzzy
+msgid "Yellow"
+msgstr "Amarillo"
+
+#: src/desktop/app_paint.zig
+#, fuzzy
+msgid "Escape to cancel"
+msgstr "Escape para cancelar"
+
+#: src/desktop/app_paint.zig
+#, fuzzy
+msgid "Finding applications…"
+msgstr "Buscando aplicaciones…"
+
+#: src/desktop/app_paint.zig
+#, fuzzy
+msgid "Loading…"
+msgstr "Cargando…"
+
+#: src/desktop/note_card.zig
+#, fuzzy
+msgid "Pin"
+msgstr "Fijar"
+
+#: src/desktop/note_card.zig
+#, fuzzy
+msgid "Unsaved — retrying…"
+msgstr "Sin guardar: reintentando…"
+
+#: src/desktop/notes.zig
+#, fuzzy
+msgid "Could not load sticky notes. The saved file was left untouched."
+msgstr "No se pudieron cargar las notas adhesivas. El archivo guardado no se ha modificado."
+
+#: src/desktop/notes.zig
+#, fuzzy
+msgid "Could not save sticky notes."
+msgstr "No se pudieron guardar las notas adhesivas."
+
+#: src/desktop/notes.zig
+#, fuzzy
+msgid "Sticky notes are still loading."
+msgstr "Las notas adhesivas aún se están cargando."
+
+#: src/desktop/notes.zig
+#, fuzzy
+msgid "Too many sticky notes. Delete a note to make room."
+msgstr "Demasiadas notas adhesivas. Elimina una para hacer sitio."
+
+#: src/desktop/rename.zig
+#, fuzzy
+msgid "Create"
+msgstr "Crear"
+
+#: src/desktop/volume_properties.zig
+#, fuzzy
+msgid "Available"
+msgstr "Disponible"
+
+#: src/desktop/volume_properties.zig
+#, fuzzy
+msgid "Calculating…"
+msgstr "Calculando…"
+
+#: src/desktop/volume_properties.zig
+#, fuzzy
+msgid "Capacity"
+msgstr "Capacidad"
+
+#: src/desktop/volume_properties.zig
+#, fuzzy
+msgid "Filesystem"
+msgstr "Sistema de archivos"
+
+#: src/desktop/volume_properties.zig
+#, fuzzy
+msgid "Mounted volume"
+msgstr "Volumen montado"
+
+#: src/desktop/volume_properties.zig
+#, fuzzy
+msgid "Used"
+msgstr "Usado"
+
+#: src/desktop/watcher.zig
+#, fuzzy
+msgid "Sticky notes are unsaved. Check disk space and permissions. Retrying automatically."
+msgstr "Las notas adhesivas no se han guardado. Comprueba el espacio en disco y los permisos. Se reintenta automáticamente."
+
+#: src/desktop/watcher.zig
+#, fuzzy
+msgid "This volume is no longer available."
+msgstr "Este volumen ya no está disponible."
+
+#: src/editor/app.zig
+#, fuzzy
+msgid "Always on Top"
+msgstr "Siempre visible encima"
+
+#: src/editor/app.zig
+#, fuzzy
+msgid "Line Numbers"
+msgstr "Números de línea"
+
+#: src/editor/app.zig
+#, fuzzy
+msgid "Open Recent"
+msgstr "Abrir reciente"
+
+#: src/editor/app_files.zig
+#, fuzzy
+msgid "Could not read the version to compare with."
+msgstr "No se pudo leer la versión para comparar."
+
+#: src/editor/app_recent.zig
+#, fuzzy
+msgid "Clear Recent"
+msgstr "Borrar recientes"
+
+#: src/editor/app_search.zig
+#, fuzzy
+msgid "Matches replaced: {count}"
+msgstr "Coincidencias reemplazadas: {count}"
+
+#: src/editor/app_search.zig
+#, fuzzy
+msgid "Replace All"
+msgstr "Reemplazar todo"
+
+#: src/editor/app_search.zig
+#, fuzzy
+msgid "Replace with…"
+msgstr "Reemplazar por…"
+
+#: src/editor/compare_view.zig
+#, fuzzy
+msgid "Close compare"
+msgstr "Cerrar comparación"
+
+#: src/editor/compare_view.zig
+#, fuzzy
+msgid "On disk  +{added} −{removed}"
+msgstr "En disco  +{added} −{removed}"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "1 selected item"
+msgstr "1 elemento seleccionado"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Archive"
+msgstr "Archivo comprimido"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Archive name"
+msgstr "Nombre del archivo comprimido"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Best"
+msgstr "Máxima"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Compression"
+msgstr "Compresión"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Could not prepare archive"
+msgstr "No se pudo preparar el archivo comprimido"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Could not prepare archive name"
+msgstr "No se pudo preparar el nombre del archivo comprimido"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Could not update archive name"
+msgstr "No se pudo actualizar el nombre del archivo comprimido"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Create Archive"
+msgstr "Crear archivo comprimido"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Enter a valid archive name"
+msgstr "Introduce un nombre de archivo comprimido válido"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Enter an archive name"
+msgstr "Introduce un nombre para el archivo comprimido"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Format"
+msgstr "Formato"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Password protection"
+msgstr "Protección con contraseña"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Password protection is available for ZIP archives only."
+msgstr "La protección con contraseña solo está disponible para archivos ZIP."
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Passwords do not match"
+msgstr "Las contraseñas no coinciden"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "Store"
+msgstr "Sin compresión"
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "ZIP uses AES-256 encryption when a password is set. File names remain visible."
+msgstr "ZIP usa cifrado AES-256 cuando se establece una contraseña. Los nombres de archivo siguen siendo visibles."
+
+#: src/files/app_archive_create.zig
+#, fuzzy
+msgid "{count} selected items"
+msgstr "{count} elementos seleccionados"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive clipboard copy canceled"
+msgstr "Copia al portapapeles desde el archivo comprimido cancelada"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive created"
+msgstr "Archivo comprimido creado"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive creation canceled"
+msgstr "Creación del archivo comprimido cancelada"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive drag canceled"
+msgstr "Arrastre desde el archivo comprimido cancelado"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive extracted"
+msgstr "Archivo comprimido extraído"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive extraction canceled"
+msgstr "Extracción del archivo comprimido cancelada"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive member is no longer in this view"
+msgstr "El elemento del archivo comprimido ya no está en esta vista"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive member opened"
+msgstr "Elemento del archivo comprimido abierto"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive member opening canceled"
+msgstr "Apertura del elemento del archivo comprimido cancelada"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive members copied to clipboard"
+msgstr "Elementos del archivo comprimido copiados al portapapeles"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Archive members ready for drag"
+msgstr "Elementos del archivo comprimido listos para arrastrar"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not copy archive members"
+msgstr "No se pudieron copiar los elementos del archivo comprimido"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not create archive"
+msgstr "No se pudo crear el archivo comprimido"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not prepare archive creation"
+msgstr "No se pudo preparar la creación del archivo comprimido"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not prepare archive drag"
+msgstr "No se pudo preparar el arrastre desde el archivo comprimido"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not prepare archive members for Open With"
+msgstr "No se pudieron preparar los elementos del archivo comprimido para Abrir con"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not prepare archive password retry"
+msgstr "No se pudo preparar el nuevo intento de contraseña"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not prepare archive path"
+msgstr "No se pudo preparar la ruta del archivo comprimido"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not retry archive extraction"
+msgstr "No se pudo reintentar la extracción"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not start archive creation"
+msgstr "No se pudo iniciar la creación del archivo comprimido"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Could not take extracted archive members"
+msgstr "No se pudieron recoger los elementos extraídos"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Creating archive…"
+msgstr "Creando archivo comprimido…"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Extracting archive"
+msgstr "Extrayendo archivo comprimido"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Opening archive member"
+msgstr "Abriendo elemento del archivo comprimido"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Preparing archive members for Open With canceled"
+msgstr "Preparación de elementos para Abrir con cancelada"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Preparing archive members for Open With…"
+msgstr "Preparando elementos para Abrir con…"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Preparing archive members for clipboard"
+msgstr "Preparando elementos para el portapapeles"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Preparing files for drag…"
+msgstr "Preparando archivos para arrastrar…"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Retrying archive extraction…"
+msgstr "Reintentando la extracción…"
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "This archive requires a password."
+msgstr "Este archivo comprimido requiere una contraseña."
+
+#: src/files/app_archives.zig
+#, fuzzy
+msgid "Too many archive jobs running"
+msgstr "Hay demasiadas operaciones con archivos comprimidos en curso"
+
+#: src/files/app_audio.zig
+#, fuzzy
+msgid "Could not play the file"
+msgstr "No se pudo reproducir el archivo"
+
+#: src/files/app_audio.zig
+#, fuzzy
+msgid "Play"
+msgstr "Reproducir"
+
+#: src/files/app_audio_bar.zig
+#, fuzzy
+msgid "Collapse player"
+msgstr "Contraer reproductor"
+
+#: src/files/app_audio_bar.zig
+#, fuzzy
+msgid "Expand player"
+msgstr "Expandir reproductor"
+
+#: src/files/app_audio_bar.zig
+#, fuzzy
+msgid "Playlist"
+msgstr "Lista de reproducción"
+
+#: src/files/app_audio_bar.zig
+#, fuzzy
+msgid "Repeat all"
+msgstr "Repetir todo"
+
+#: src/files/app_audio_bar.zig
+#, fuzzy
+msgid "Repeat off"
+msgstr "Sin repetición"
+
+#: src/files/app_audio_bar.zig
+#, fuzzy
+msgid "Repeat one"
+msgstr "Repetir una"
+
+#: src/files/app_audio_playlist.zig
+#, fuzzy
+msgid "Close playlist"
+msgstr "Cerrar lista de reproducción"
+
+#: src/files/app_audio_playlist.zig
+#, fuzzy
+msgid "No audio files"
+msgstr "No hay archivos de audio"
+
+#: src/files/app_audio_playlist.zig
+#, fuzzy
+msgid "PLAYLIST"
+msgstr "LISTA"
+
+#: src/files/app_chooser_completion.zig
+#, fuzzy
+msgid "Tab to complete"
+msgstr "Tab para completar"
+
+#: src/files/app_conflict_host.zig
+#, fuzzy
+msgid "File conflict — RediWM Files"
+msgstr "Conflicto de archivos: Archivos de RediWM"
+
+#: src/files/app_dialogs.zig
+#, fuzzy
+msgid "Rename Bookmark"
+msgstr "Cambiar nombre del marcador"
+
+#: src/files/app_folder_selection.zig
+#, fuzzy
+msgid "Enter a valid folder name"
+msgstr "Introduce un nombre de carpeta válido"
+
+#: src/files/app_folder_selection.zig
+#, fuzzy
+msgid "Group in New Folder"
+msgstr "Agrupar en una carpeta nueva"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "1 changed file will move with you to {branch}."
+msgstr "1 archivo modificado pasará contigo a {branch}."
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "1 selected file"
+msgstr "1 archivo seleccionado"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "A Git operation is still running"
+msgstr "Todavía hay una operación de Git en curso"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Busy, try again"
+msgstr "Ocupado, inténtalo de nuevo"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Commit"
+msgstr "Commit"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Commit changes"
+msgstr "Confirmar cambios"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Commit message"
+msgstr "Mensaje de commit"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Committed"
+msgstr "Commit creado"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Committed {id}"
+msgstr "Commit {id} creado"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Committing…"
+msgstr "Creando commit…"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Creating a Git repository…"
+msgstr "Creando un repositorio Git…"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Describe your changes…"
+msgstr "Describe tus cambios…"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Files are committed as they are on disk. Hooks are not run."
+msgstr "Los archivos se incluyen tal como están en el disco. No se ejecutan hooks."
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Git repository created"
+msgstr "Repositorio Git creado"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Scroll for {count} more"
+msgstr "Desplázate para ver {count} más"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Select the files to commit"
+msgstr "Selecciona los archivos para el commit"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Switch branches?"
+msgstr "¿Cambiar de rama?"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Switched branches"
+msgstr "Rama cambiada"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Switched to the new branch"
+msgstr "Se cambió a la rama nueva"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Switched to {branch}"
+msgstr "Se cambió a {branch}"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "Switching branches…"
+msgstr "Cambiando de rama…"
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "{count} changed files will move with you to {branch}."
+msgstr "{count} archivos modificados pasarán contigo a {branch}."
+
+#: src/files/app_git.zig
+#, fuzzy
+msgid "{count} selected files"
+msgstr "{count} archivos seleccionados"
+
+#: src/files/app_listing.zig
+#, fuzzy
+msgid "Could not clear recent history"
+msgstr "No se pudo borrar el historial reciente"
+
+#: src/files/app_listing.zig
+#, fuzzy
+msgid "Could not remove recent entry"
+msgstr "No se pudo quitar la entrada reciente"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "All subfolders"
+msgstr "Todas las subcarpetas"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Could not queue history clearing"
+msgstr "No se pudo programar el borrado del historial"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Could not queue history removal"
+msgstr "No se pudo programar la eliminación del historial"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "File View"
+msgstr "Vista de archivos"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Grid View"
+msgstr "Vista de cuadrícula"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Initialize Git repository"
+msgstr "Inicializar repositorio Git"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Invert Selection"
+msgstr "Invertir selección"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "New Branch…"
+msgstr "Nueva rama…"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "New Torrent…"
+msgstr "Nuevo torrent…"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "New…"
+msgstr "Nuevo…"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Reset Folder View"
+msgstr "Restablecer vista de carpeta"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Select All"
+msgstr "Seleccionar todo"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "Sort…"
+msgstr "Ordenar…"
+
+#: src/files/app_menu.zig
+#, fuzzy
+msgid "This folder only"
+msgstr "Solo esta carpeta"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Clear History"
+msgstr "Borrar historial"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Commit selected files…"
+msgstr "Hacer commit de los archivos seleccionados…"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Create Archive…"
+msgstr "Crear archivo comprimido…"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Group in New Folder…"
+msgstr "Agrupar en una carpeta nueva…"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Lock Bookmarks"
+msgstr "Bloquear marcadores"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Open containing folder"
+msgstr "Abrir carpeta contenedora"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Paste into Folder"
+msgstr "Pegar en la carpeta"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Remove from History"
+msgstr "Quitar del historial"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Rename Bookmark…"
+msgstr "Cambiar nombre del marcador…"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Restore Default Bookmarks"
+msgstr "Restaurar marcadores predeterminados"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Run"
+msgstr "Ejecutar"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "Unlock Bookmarks"
+msgstr "Desbloquear marcadores"
+
+#: src/files/app_model.zig
+#, fuzzy
+msgid "View changes"
+msgstr "Ver cambios"
+
+#: src/files/app_opening.zig
+#, fuzzy
+msgid "Could not open file: {reason}"
+msgstr "No se pudo abrir el archivo: {reason}"
+
+#: src/files/app_opening.zig
+#, fuzzy
+msgid "Could not prepare archive members"
+msgstr "No se pudieron preparar los elementos del archivo comprimido"
+
+#: src/files/app_opening.zig
+#, fuzzy
+msgid "Could not run file"
+msgstr "No se pudo ejecutar el archivo"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Apply to all"
+msgstr "Aplicar a todo"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Keep running"
+msgstr "Seguir ejecutando"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Merge"
+msgstr "Combinar"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "More actions"
+msgstr "Más acciones"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Paste a magnet link"
+msgstr "Pega un enlace magnet"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Searching subfolders…"
+msgstr "Buscando en subcarpetas…"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Searching…"
+msgstr "Buscando…"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Skip"
+msgstr "Omitir"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Stop them"
+msgstr "Detenerlas"
+
+#: src/files/app_paint.zig
+#, fuzzy
+msgid "Switch"
+msgstr "Cambiar"
+
+#: src/files/app_places.zig
+#, fuzzy
+msgid "Bookmark location is unavailable"
+msgstr "La ubicación del marcador no está disponible"
+
+#: src/files/app_places.zig
+#, fuzzy
+msgid "Device operation outcome unknown"
+msgstr "Se desconoce el resultado de la operación del dispositivo"
+
+#: src/files/app_places.zig
+#, fuzzy
+msgid "Invalid bookmark label"
+msgstr "Nombre de marcador no válido"
+
+#: src/files/app_quit.zig
+#, fuzzy
+msgid "File operations are running"
+msgstr "Hay operaciones de archivos en curso"
+
+#: src/files/app_quit.zig
+#, fuzzy
+msgid "File operations are still running."
+msgstr "Todavía hay operaciones de archivos en curso."
+
+#: src/files/app_quit.zig
+#, fuzzy
+msgid "{count} file operation is still running."
+msgid_plural "{count} file operations are still running."
+msgstr[0] "{count} operación de archivos sigue en curso."
+msgstr[1] "{count} operaciones de archivos siguen en curso."
+
+#: src/files/app_requests.zig
+#, fuzzy
+msgid "Could not change permissions for {failed} of {total} items"
+msgstr "No se pudieron cambiar los permisos de {failed} de {total} elementos"
+
+#: src/files/app_requests.zig
+#, fuzzy
+msgid "Could not resolve file conflict"
+msgstr "No se pudo resolver el conflicto de archivos"
+
+#: src/files/app_search.zig
+#, fuzzy
+msgid "Could not start recursive search"
+msgstr "No se pudo iniciar la búsqueda en subcarpetas"
+
+#: src/files/app_search.zig
+#, fuzzy
+msgid "Search reached a safety limit; results may be incomplete"
+msgstr "La búsqueda alcanzó un límite de seguridad; los resultados pueden estar incompletos"
+
+#: src/files/app_search.zig
+#, fuzzy
+msgid "Some folders could not be searched"
+msgstr "No se pudo buscar en algunas carpetas"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Absolute folder path"
+msgstr "Ruta absoluta de la carpeta"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Add search filter"
+msgstr "Añadir filtro de búsqueda"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "At least"
+msgstr "Como mínimo"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "At most"
+msgstr "Como máximo"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Check the filter value"
+msgstr "Comprueba el valor del filtro"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Folder path"
+msgstr "Ruta de la carpeta"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Last 30 days"
+msgstr "Últimos 30 días"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Last 7 days"
+msgstr "Últimos 7 días"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Last day"
+msgstr "Último día"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "No maximum"
+msgstr "Sin máximo"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "No minimum"
+msgstr "Sin mínimo"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Remove filter"
+msgstr "Quitar filtro"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Use current folder"
+msgstr "Usar carpeta actual"
+
+#: src/files/app_search_filter_ui.zig
+#, fuzzy
+msgid "Use selected folder"
+msgstr "Usar carpeta seleccionada"
+
+#: src/files/app_search_footer.zig
+#, fuzzy
+msgid "Matches"
+msgstr "Coincidencias"
+
+#: src/files/app_search_footer.zig
+#, fuzzy
+msgid "More results available"
+msgstr "Hay más resultados disponibles"
+
+#: src/files/app_search_footer.zig
+#, fuzzy
+msgid "Partial results"
+msgstr "Resultados parciales"
+
+#: src/files/app_search_footer.zig
+#, fuzzy
+msgid "{count} match"
+msgid_plural "{count} matches"
+msgstr[0] "{count} coincidencia"
+msgstr[1] "{count} coincidencias"
+
+#: src/files/app_service.zig
+#, fuzzy
+msgid "Could not cancel file transfer"
+msgstr "No se pudo cancelar la transferencia"
+
+#: src/files/app_service.zig
+#, fuzzy
+msgid "Could not pause file transfer"
+msgstr "No se pudo pausar la transferencia"
+
+#: src/files/app_service.zig
+#, fuzzy
+msgid "Could not resume file transfer"
+msgstr "No se pudo reanudar la transferencia"
+
+#: src/files/app_service.zig
+#, fuzzy
+msgid "Deleting items…"
+msgstr "Eliminando elementos…"
+
+#: src/files/app_service.zig
+#, fuzzy
+msgid "Emptying Trash…"
+msgstr "Vaciando la papelera…"
+
+#: src/files/app_service.zig
+#, fuzzy
+msgid "Moving items to Trash…"
+msgstr "Moviendo elementos a la papelera…"
+
+#: src/files/app_service.zig
+#, fuzzy
+msgid "Too many deletions running"
+msgstr "Hay demasiadas eliminaciones en curso"
+
+#: src/files/app_sidebar_paint.zig
+#, fuzzy
+msgid "DRIVES"
+msgstr "UNIDADES"
+
+#: src/files/app_terminal.zig
+#, fuzzy
+msgid "Could not open link"
+msgstr "No se pudo abrir el enlace"
+
+#: src/files/app_torrent_browse.zig
+#, fuzzy
+msgid "Reading torrent…"
+msgstr "Leyendo torrent…"
+
+#: src/files/app_torrent_browse.zig
+#, fuzzy
+msgid "Starting download…"
+msgstr "Iniciando descarga…"
+
+#: src/files/app_torrent_browse.zig
+#, fuzzy
+msgid "Still downloading"
+msgstr "Aún se está descargando"
+
+#: src/files/app_torrent_browse.zig
+#, fuzzy
+msgid "This download is no longer available"
+msgstr "Esta descarga ya no está disponible"
+
+#: src/files/app_torrent_browse.zig
+#, fuzzy
+msgid "Tick the file to download it"
+msgstr "Marca el archivo para descargarlo"
+
+#: src/files/app_torrent_browse.zig
+#, fuzzy
+msgid "{count} file · {size} · tick files to download them into {path}"
+msgid_plural "{count} files · {size} · tick files to download them into {path}"
+msgstr[0] "{count} archivo · {size} · marca archivos para descargarlos en {path}"
+msgstr[1] "{count} archivos · {size} · marca archivos para descargarlos en {path}"
+
+#: src/files/app_torrent_browse.zig
+#, fuzzy
+msgid "{count} of {total} file ticked · {done} of {size} · into {path}"
+msgid_plural "{count} of {total} files ticked · {done} of {size} · into {path}"
+msgstr[0] "{count} de {total} archivo marcado · {done} de {size} · en {path}"
+msgstr[1] "{count} de {total} archivos marcados · {done} de {size} · en {path}"
+
+#: src/files/app_torrent_rows.zig
+#, fuzzy
+msgid "↓ {rate}/s    ↑ {rate2}/s"
+msgstr "↓ {rate}/s    ↑ {rate2}/s"
+
+#: src/files/app_torrents.zig
+#, fuzzy
+msgid "Adding download…"
+msgstr "Añadiendo descarga…"
+
+#: src/files/app_torrents.zig
+#, fuzzy
+msgid "New Torrent"
+msgstr "Nuevo torrent"
+
+#: src/files/app_torrents.zig
+#, fuzzy
+msgid "Paste a magnet link (magnet:?…)"
+msgstr "Pega un enlace magnet (magnet:?…)"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "A folder and its contents cannot be moved together"
+msgstr "Una carpeta y su contenido no se pueden mover a la vez"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Cannot move a mounted directory"
+msgstr "No se puede mover un directorio montado"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Copy canceled"
+msgstr "Copia cancelada"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Copy failed"
+msgstr "Error al copiar"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Copying items"
+msgstr "Copiando elementos"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Copying {name}"
+msgstr "Copiando {name}"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Could not copy all items"
+msgstr "No se pudieron copiar todos los elementos"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Could not move all items"
+msgstr "No se pudieron mover todos los elementos"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Item copied"
+msgstr "Elemento copiado"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Item moved"
+msgstr "Elemento movido"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Items copied"
+msgstr "Elementos copiados"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Items moved"
+msgstr "Elementos movidos"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Move canceled"
+msgstr "Movimiento cancelado"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Move failed"
+msgstr "Error al mover"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Moving items"
+msgstr "Moviendo elementos"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Moving items without replacing existing names is unavailable"
+msgstr "No es posible mover elementos sin reemplazar los nombres existentes"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Moving {name}"
+msgstr "Moviendo {name}"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Some items cannot be transferred"
+msgstr "Algunos elementos no se pueden transferir"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "The items are already here"
+msgstr "Los elementos ya están aquí"
+
+#: src/files/app_transfers.zig
+#, fuzzy
+msgid "Too many transfers running"
+msgstr "Hay demasiadas transferencias en curso"
+
+#: src/files/archive.zig
+#, fuzzy
+msgid "Archive requires a password"
+msgstr "El archivo comprimido requiere una contraseña"
+
+#: src/files/archive.zig
+#, fuzzy
+msgid "Incorrect archive password"
+msgstr "Contraseña del archivo comprimido incorrecta"
+
+#: src/files/archive.zig
+#, fuzzy
+msgid "Not enough free disk space to safely extract this archive"
+msgstr "No hay espacio libre suficiente para extraer este archivo comprimido con seguridad"
+
+#: src/files/archive_password_dialog.zig
+#, fuzzy
+msgid "Archive Password"
+msgstr "Contraseña del archivo comprimido"
+
+#: src/files/archive_password_dialog.zig
+#, fuzzy
+msgid "Could not open password prompt"
+msgstr "No se pudo abrir la petición de contraseña"
+
+#: src/files/archive_password_dialog.zig
+#, fuzzy
+msgid "Enter a password or cancel"
+msgstr "Introduce una contraseña o cancela"
+
+#: src/files/archive_password_dialog.zig
+#, fuzzy
+msgid "Enter archive password"
+msgstr "Introduce la contraseña del archivo comprimido"
+
+#: src/files/archive_password_dialog.zig
+#, fuzzy
+msgid "Retry"
+msgstr "Reintentar"
+
+#: src/files/archive_password_dialog.zig
+#, fuzzy
+msgid "That password did not work. Try again."
+msgstr "Esa contraseña no funcionó. Inténtalo de nuevo."
+
+#: src/files/archive_password_dialog.zig
+#, fuzzy
+msgid "This archive is password-protected."
+msgstr "Este archivo comprimido está protegido con contraseña."
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git could not read it"
+msgstr "Git no pudo leerlo"
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git is not installed"
+msgstr "Git no está instalado"
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git status is not shown: Git could not read this repository."
+msgstr "No se muestra el estado de Git: Git no pudo leer este repositorio."
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git status is not shown: Git took too long. It is tried again when the folder changes."
+msgstr "No se muestra el estado de Git: Git tardó demasiado. Se volverá a intentar cuando cambie la carpeta."
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git status is not shown: install Git to see it."
+msgstr "No se muestra el estado de Git: instala Git para verlo."
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git status is not shown: the repository belongs to another user. Add it to safe.directory to trust it."
+msgstr "No se muestra el estado de Git: el repositorio pertenece a otro usuario. Añádelo a safe.directory para confiar en él."
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git status is not shown: the repository has more changes than Files can list."
+msgstr "No se muestra el estado de Git: el repositorio tiene más cambios de los que Archivos puede mostrar."
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Git status is not shown: this repository's own settings run programs. Use Git in a terminal."
+msgstr "No se muestra el estado de Git: los ajustes de este repositorio ejecutan programas. Usa Git en un terminal."
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Owned by another user"
+msgstr "Pertenece a otro usuario"
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Runs its own programs"
+msgstr "Ejecuta sus propios programas"
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Too many changes"
+msgstr "Demasiados cambios"
+
+#: src/files/git.zig
+#, fuzzy
+msgid "Too slow to read"
+msgstr "Demasiado lento de leer"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "A branch with that name already exists"
+msgstr "Ya existe una rama con ese nombre"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "A selected file belongs to a submodule or another repository"
+msgstr "Un archivo seleccionado pertenece a un submódulo o a otro repositorio"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "A selected file is behind a symbolic link"
+msgstr "Un archivo seleccionado está tras un enlace simbólico"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "A selected file is outside the repository"
+msgstr "Un archivo seleccionado está fuera del repositorio"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Another Git operation is running in this repository"
+msgstr "Hay otra operación de Git en curso en este repositorio"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Another Git program is working in this repository; try again when it is done"
+msgstr "Otro programa de Git está trabajando en este repositorio; vuelve a intentarlo cuando termine"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Binary files cannot be compared"
+msgstr "No se pueden comparar archivos binarios"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Committed, but the index could not be updated"
+msgstr "Commit creado, pero no se pudo actualizar el índice"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not create a temporary file"
+msgstr "No se pudo crear un archivo temporal"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not create a temporary index"
+msgstr "No se pudo crear un índice temporal"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not create the commit"
+msgstr "No se pudo crear el commit"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not read the committed version"
+msgstr "No se pudo leer la versión del commit"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not read the current commit"
+msgstr "No se pudo leer el commit actual"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not read the repository status"
+msgstr "No se pudo leer el estado del repositorio"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not stage the selected files"
+msgstr "No se pudieron preparar los archivos seleccionados"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Could not write the commit tree"
+msgstr "No se pudo escribir el árbol del commit"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "No files selected"
+msgstr "No hay archivos seleccionados"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Set your Git name and email first (git config --global user.name / user.email)"
+msgstr "Configura primero tu nombre y correo de Git (git config --global user.name / user.email)"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "That branch no longer exists"
+msgstr "Esa rama ya no existe"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "The branch changed since this window was opened; nothing was committed"
+msgstr "La rama cambió desde que se abrió esta ventana; no se creó ningún commit"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "The commit message is too long"
+msgstr "El mensaje de commit es demasiado largo"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "The file is too large to compare"
+msgstr "El archivo es demasiado grande para compararlo"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "The folder is unavailable"
+msgstr "La carpeta no está disponible"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "The repository changed meanwhile; nothing was committed"
+msgstr "El repositorio cambió entretanto; no se creó ningún commit"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "The repository is no longer there"
+msgstr "El repositorio ya no está ahí"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "The selected files have no changes to commit"
+msgstr "Los archivos seleccionados no tienen cambios para el commit"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "This folder is already in a Git repository"
+msgstr "Esta carpeta ya está en un repositorio Git"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "This repository belongs to another user; add it to safe.directory to use it"
+msgstr "Este repositorio pertenece a otro usuario; añádelo a safe.directory para usarlo"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "This repository runs its own programs; use a terminal for it"
+msgstr "Este repositorio ejecuta sus propios programas; usa un terminal para trabajar con él"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Too many files selected"
+msgstr "Demasiados archivos seleccionados"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "Write a commit message"
+msgstr "Escribe un mensaje de commit"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "You do not have permission to change this repository"
+msgstr "No tienes permiso para cambiar este repositorio"
+
+#: src/files/git_ops.zig
+#, fuzzy
+msgid "git init failed"
+msgstr "Error de git init"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "Copy finished"
+msgstr "Copia terminada"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "Download finished"
+msgstr "Descarga terminada"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "Extraction finished"
+msgstr "Extracción terminada"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "File operation canceled"
+msgstr "Operación de archivos cancelada"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "File operation finished"
+msgstr "Operación de archivos terminada"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "File operation finished with errors"
+msgstr "Operación de archivos terminada con errores"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "Items deleted"
+msgstr "Elementos eliminados"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "Move finished"
+msgstr "Movimiento terminado"
+
+#: src/files/io_coordinator_notify.zig
+#, fuzzy
+msgid "{name} and {count} more"
+msgstr "{name} y {count} más"
+
+#: src/files/open_with.zig
+#, fuzzy
+msgid "Could not prepare this application launch."
+msgstr "No se pudo preparar el inicio de esta aplicación."
+
+#: src/files/open_with.zig
+#, fuzzy
+msgid "Enlarge the window to choose an app"
+msgstr "Amplía la ventana para elegir una aplicación"
+
+#: src/files/open_with.zig
+#, fuzzy
+msgid "No matching applications"
+msgstr "Ninguna aplicación coincide"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Could not apply permission changes"
+msgstr "No se pudieron aplicar los cambios de permisos"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Could not open file to change permissions"
+msgstr "No se pudo abrir el archivo para cambiar los permisos"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Could not read file permissions"
+msgstr "No se pudieron leer los permisos del archivo"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Folders"
+msgstr "Carpetas"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Permissions cannot be changed for this selection"
+msgstr "No se pueden cambiar los permisos de esta selección"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Symbolic link permissions cannot be changed"
+msgstr "No se pueden cambiar los permisos de los enlaces simbólicos"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Trash is read-only"
+msgstr "La papelera es de solo lectura"
+
+#: src/files/properties.zig
+#, fuzzy
+msgid "Updating permissions…"
+msgstr "Actualizando permisos…"
+
+#: src/files/search_filters.zig
+#, fuzzy
+msgid "Last {count} day"
+msgid_plural "Last {count} days"
+msgstr[0] "Último {count} día"
+msgstr[1] "Últimos {count} días"
+
+#: src/files/torrents.zig
+#, fuzzy
+msgid "Downloads are not reachable right now. Try again in a moment."
+msgstr "Ahora mismo no se puede acceder a las descargas. Vuelve a intentarlo en un momento."
+
+#: src/files/torrents.zig
+#, fuzzy
+msgid "Downloads stopped answering. Open the folder again to reconnect."
+msgstr "Las descargas dejaron de responder. Vuelve a abrir la carpeta para reconectar."
+
+#: src/files/trash_properties.zig
+#, fuzzy
+msgid "At least {size}"
+msgstr "Al menos {size}"
+
+#: src/files/trash_properties.zig
+#, fuzzy
+msgid "Deleted files and folders"
+msgstr "Archivos y carpetas eliminados"
+
+#: src/files/trash_properties.zig
+#, fuzzy
+msgid "{count} item"
+msgid_plural "{count} items"
+msgstr[0] "{count} elemento"
+msgstr[1] "{count} elementos"
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Connection forgotten."
+msgstr "Conexión olvidada."
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Could not forget the connection."
+msgstr "No se pudo olvidar la conexión."
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Could not read the connection settings."
+msgstr "No se pudieron leer los ajustes de conexión."
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Could not save the connection settings."
+msgstr "No se pudieron guardar los ajustes de conexión."
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Could not start the connection."
+msgstr "No se pudo iniciar la conexión."
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Could not stop the connection."
+msgstr "No se pudo detener la conexión."
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Forgetting…"
+msgstr "Olvidando…"
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "Saved."
+msgstr "Guardado."
+
+#: src/network/manager_edit.zig
+#, fuzzy
+msgid "The connection request was refused."
+msgstr "La solicitud de conexión fue rechazada."
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Canvas pan undone"
+msgstr "Desplazamiento del lienzo deshecho"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Canvas zoom undone"
+msgstr "Zoom del lienzo deshecho"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Focus restored"
+msgstr "Foco restaurado"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Layout restored"
+msgstr "Disposición restaurada"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Nothing to undo"
+msgstr "Nada que deshacer"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Saved choice removed"
+msgstr "Elección guardada eliminada"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Window move undone"
+msgstr "Movimiento de ventana deshecho"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Window resize undone"
+msgstr "Cambio de tamaño de ventana deshecho"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "Window zoom undone"
+msgstr "Zoom de ventana deshecho"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "{app} will open floating"
+msgstr "{app} se abrirá flotando"
+
+#: src/osd_paint.zig
+#, fuzzy
+msgid "{app} will open tiled"
+msgstr "{app} se abrirá en mosaico"
+
+#: src/polkit/dialog.zig
+#, fuzzy
+msgid "Authenticate as {name}"
+msgstr "Autenticarse como {name}"
+
+#: src/polkit/dialog.zig
+#, fuzzy
+msgid "Change firewall settings"
+msgstr "Cambiar los ajustes del cortafuegos"
+
+#: src/polkit/dialog.zig
+#, fuzzy
+msgid "Request"
+msgstr "Solicitud"
+
+#: src/polkit/dialog.zig
+#, fuzzy
+msgid "User ID"
+msgstr "ID de usuario"
+
+#: src/power_profiles.zig
+#, fuzzy
+msgid "Power mode change was refused by the system."
+msgstr "El sistema rechazó el cambio de modo de energía."
+
+#: src/power_profiles.zig
+#, fuzzy
+msgid "Power mode could not be changed."
+msgstr "No se pudo cambiar el modo de energía."
+
+#: src/rediterm/command_notice.zig
+#, fuzzy
+msgid "Command failed"
+msgstr "El comando falló"
+
+#: src/rediterm/command_notice.zig
+#, fuzzy
+msgid "Command finished"
+msgstr "Comando terminado"
+
+#: src/rediterm/command_notice.zig
+#, fuzzy
+msgid "Tab {tab} · {seconds} s"
+msgstr "Pestaña {tab} · {seconds} s"
+
+#: src/rediterm/command_notice.zig
+#, fuzzy
+msgid "Tab {tab} · {seconds} s · Exit status {status}"
+msgstr "Pestaña {tab} · {seconds} s · Estado de salida {status}"
+
+#: src/rediterm/find.zig
+#, fuzzy
+msgid "Next match"
+msgstr "Coincidencia siguiente"
+
+#: src/rediterm/find.zig
+#, fuzzy
+msgid "Previous match"
+msgstr "Coincidencia anterior"
+
+#: src/rediterm/menus.zig
+#, fuzzy
+msgid "Auto copy selection"
+msgstr "Copiar la selección automáticamente"
+
+#: src/rediterm/menus.zig
+#, fuzzy
+msgid "Color Scheme"
+msgstr "Esquema de colores"
+
+#: src/rediterm/menus.zig
+#, fuzzy
+msgid "Copy link"
+msgstr "Copiar enlace"
+
+#: src/rediterm/menus.zig
+#, fuzzy
+msgid "Options"
+msgstr "Opciones"
+
+#: src/rediterm/menus.zig
+#, fuzzy
+msgid "Paste with Ctrl+V"
+msgstr "Pegar con Ctrl+V"
+
+#: src/screenshot/selector.zig
+#, fuzzy
+msgid "Drag to record a region · Esc to cancel"
+msgstr "Arrastra para grabar una región · Esc para cancelar"
+
+#: src/screenshot/selector.zig
+#, fuzzy
+msgid "Video"
+msgstr "Vídeo"
+
+#: src/server/session.zig
+#, fuzzy
+msgid "OpenGL ES 2.0 is in use."
+msgstr "Se está usando OpenGL ES 2.0."
+
+#: src/server/session.zig
+#, fuzzy
+msgid "Vulkan didn't start"
+msgstr "Vulkan no se inició"
+
+#: src/server/wakeups.zig
+#, fuzzy
+msgid "Battery is at {percent}%. Plug in your charger."
+msgstr "La batería está al {percent}%. Conecta el cargador."
+
+#: src/server/wakeups.zig
+#, fuzzy
+msgid "Low battery"
+msgstr "Batería baja"
+
+#: src/server/wakeups.zig
+#, fuzzy
+msgid "Plug in your charger."
+msgstr "Conecta el cargador."
+
+#: src/session/power_policy.zig
+#, fuzzy
+msgid "Battery is critically low. Plug in your charger."
+msgstr "El nivel de batería es crítico. Conecta el cargador."
+
+#: src/session/power_policy.zig
+#, fuzzy
+msgid "Charging limit could not be changed. Check hardware support, permissions and the start threshold."
+msgstr "No se pudo cambiar el límite de carga. Comprueba la compatibilidad del hardware, los permisos y el umbral de inicio."
+
+#: src/session/power_policy.zig
+#, fuzzy
+msgid "The configured power mode is unavailable."
+msgstr "El modo de energía configurado no está disponible."
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Blank text"
+msgstr "Texto en blanco"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Clipboard"
+msgstr "Portapapeles"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Copy again"
+msgstr "Copiar de nuevo"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Copy text, files or an image to get started."
+msgstr "Copia texto, archivos o una imagen para empezar."
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Navigate"
+msgstr "Navegar"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "PNG image"
+msgstr "Imagen PNG"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Pin / unpin"
+msgstr "Fijar / quitar"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Pinned"
+msgstr "Fijados"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Search clipboard history…"
+msgstr "Buscar en el historial del portapapeles…"
+
+#: src/start_menu/clipboard_view.zig
+#, fuzzy
+msgid "Today"
+msgstr "Hoy"
+
+#: src/start_menu/menu_list.zig
+#, fuzzy
+msgid "WS {number}"
+msgstr "ET {number}"
+
+#: src/start_menu/menu_list.zig
+#, fuzzy
+msgid "Window · {app}"
+msgstr "Ventana · {app}"
+
+#: src/start_menu/menu_list.zig
+#, fuzzy
+msgid "Window · {app} · {workspace}"
+msgstr "Ventana · {app} · {workspace}"
+
+#: src/start_menu/menu_start.zig
+#, fuzzy
+msgid "Search apps, open windows, or > commands…"
+msgstr "Busca aplicaciones, ventanas abiertas o > comandos…"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Development"
+msgstr "Desarrollo"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Education"
+msgstr "Educación"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Games"
+msgstr "Juegos"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Graphics"
+msgstr "Gráficos"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Multimedia"
+msgstr "Multimedia"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "No applications installed"
+msgstr "No hay aplicaciones instaladas"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Office"
+msgstr "Oficina"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Open New Window"
+msgstr "Abrir ventana nueva"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Pin apps from All or Recent to keep them here."
+msgstr "Fija aplicaciones desde Todas o Recientes para tenerlas aquí."
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Remove from Pinned"
+msgstr "Quitar de Fijadas"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Remove from Recent"
+msgstr "Quitar de Recientes"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Science"
+msgstr "Ciencia"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Search apps…"
+msgstr "Buscar aplicaciones…"
+
+#: src/start_menu/menu_view.zig
+#, fuzzy
+msgid "Utilities"
+msgstr "Utilidades"
+
+#: src/start_menu/menu_view_windows.zig
+#, fuzzy
+msgid "Float window"
+msgstr "Hacer flotar la ventana"
+
+#: src/start_menu/menu_view_windows.zig
+#, fuzzy
+msgid "Focused"
+msgstr "Enfocada"
+
+#: src/start_menu/menu_view_windows.zig
+#, fuzzy
+msgid "Minimized"
+msgstr "Minimizada"
+
+#: src/start_menu/menu_view_windows.zig
+#, fuzzy
+msgid "Open Windows"
+msgstr "Ventanas abiertas"
+
+#: src/start_menu/menu_view_windows.zig
+#, fuzzy
+msgid "Tile window"
+msgstr "Poner la ventana en mosaico"
+
+#: src/start_menu/menu_view_windows.zig
+#, fuzzy
+msgid "Tiled"
+msgstr "En mosaico"
+
+#: src/start_menu/menu_view_windows.zig
+#, fuzzy
+msgid "{count} window"
+msgid_plural "{count} windows"
+msgstr[0] "{count} ventana"
+msgstr[1] "{count} ventanas"
+
+#: src/start_menu/menu_windows.zig
+#, fuzzy
+msgid "Close All Windows"
+msgstr "Cerrar todas las ventanas"
+
+#: src/start_menu/menu_windows.zig
+#, fuzzy
+msgid "Move to Workspace {number}"
+msgstr "Mover al espacio de trabajo {number}"
+
+#: src/switcher/circular.zig
+#, fuzzy
+msgid "Window"
+msgstr "Ventana"
+
+#: src/system_monitor/app.zig
+#, fuzzy
+msgid "Collapse"
+msgstr "Contraer"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "CPU"
+msgstr "CPU"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "NET"
+msgstr "RED"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "RAM"
+msgstr "RAM"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "SWAP"
+msgstr "SWAP"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "TEMP"
+msgstr "TEMP"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "UPTIME"
+msgstr "ACTIVO"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "{hours}h {minutes}m"
+msgstr "{hours} h {minutes} min"
+
+#: src/system_monitor/app_footer.zig
+#, fuzzy
+msgid "{n} CPU"
+msgid_plural "{n} CPUs"
+msgstr[0] "{n} CPU"
+msgstr[1] "{n} CPU"
+
+#: src/system_monitor/app_summary_cpu.zig
+#, fuzzy
+msgid "Load"
+msgstr "Carga"
+
+#: src/system_monitor/app_summary_cpu.zig
+#, fuzzy
+msgid "Per-core load is unavailable"
+msgstr "La carga por núcleo no está disponible"
+
+#: src/system_monitor/app_summary_cpu.zig
+#, fuzzy
+msgid "{n} thread"
+msgid_plural "{n} threads"
+msgstr[0] "{n} hilo"
+msgstr[1] "{n} hilos"
+
+#: src/system_monitor/app_summary_ram.zig
+#, fuzzy
+msgid "Cached"
+msgstr "En caché"
+
+#: src/system_monitor/app_summary_ram.zig
+#, fuzzy
+msgid "Free"
+msgstr "Libre"
+
+#: src/system_monitor/app_summary_ram.zig
+#, fuzzy
+msgid "Most memory"
+msgstr "Más memoria"
+
+#: src/system_monitor/app_summary_ram.zig
+#, fuzzy
+msgid "Swap"
+msgstr "Swap"
+
+#: src/taskbar/battery.zig
+#, fuzzy
+msgid "{hours}h {minutes}min"
+msgstr "{hours} h {minutes} min"
+
+#: src/taskbar/battery.zig
+#, fuzzy
+msgid "{minutes}min"
+msgstr "{minutes} min"
+
+#: src/taskbar/battery.zig
+#, fuzzy
+msgid "~{time} left"
+msgstr "Quedan ~{time}"
+
+#: src/taskbar/chip_text.zig
+#, fuzzy
+msgid "Saving recording"
+msgstr "Guardando grabación"
+
+#: src/taskbar/window_menu.zig
+#, fuzzy
+msgid "Always float this app"
+msgstr "Hacer flotar siempre esta aplicación"
+
+#: src/taskbar/window_menu.zig
+#, fuzzy
+msgid "Always tile this app"
+msgstr "Poner siempre en mosaico esta aplicación"
+
+#: src/taskbar/window_menu.zig
+#, fuzzy
+msgid "Float"
+msgstr "Hacer flotar"
+
+#: src/taskbar/window_menu.zig
+#, fuzzy
+msgid "Forget choice for this app"
+msgstr "Olvidar la elección para esta aplicación"
+
+#: src/taskbar/window_menu.zig
+#, fuzzy
+msgid "Input settings…"
+msgstr "Ajustes de entrada…"
+
+#: src/taskbar/window_menu.zig
+#, fuzzy
+msgid "Tile"
+msgstr "Poner en mosaico"
+
+#: src/theme_editor/app.zig
+#, fuzzy
+msgid "Theme Editor"
+msgstr "Editor de temas"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "A theme with this ID exists"
+msgstr "Ya existe un tema con este ID"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Applied"
+msgstr "Aplicado"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Could not delete"
+msgstr "No se pudo eliminar"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Could not save"
+msgstr "No se pudo guardar"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Could not start the preview session"
+msgstr "No se pudo iniciar la sesión de vista previa"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Could not update the preview session"
+msgstr "No se pudo actualizar la sesión de vista previa"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Line"
+msgstr "Línea"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Preview session ended"
+msgstr "Sesión de vista previa finalizada"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Preview session running: edits show there as you make them"
+msgstr "Sesión de vista previa en curso: los cambios se ven allí al hacerlos"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Saved to"
+msgstr "Guardado en"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Starting the preview session…"
+msgstr "Iniciando la sesión de vista previa…"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "The name cannot hold quotes or backslashes"
+msgstr "El nombre no puede contener comillas ni barras invertidas"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "The text is not a valid theme"
+msgstr "El texto no es un tema válido"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Theme deleted"
+msgstr "Tema eliminado"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Type a name"
+msgstr "Escribe un nombre"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "Use letters or digits in the name"
+msgstr "Usa letras o dígitos en el nombre"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "copy"
+msgstr "copia"
+
+#: src/theme_editor/app_model.zig
+#, fuzzy
+msgid "yours"
+msgstr "tuyo"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "All tokens"
+msgstr "Todos los tokens"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Close without saving the changes to this theme?"
+msgstr "¿Cerrar sin guardar los cambios de este tema?"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Derive from surface"
+msgstr "Derivar de la superficie"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Discard the changes to this theme?"
+msgstr "¿Descartar los cambios de este tema?"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Fewer"
+msgstr "Menos"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Finishing"
+msgstr "Acabado"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Flat keeps each item's shape, so switching back restores the relief."
+msgstr "Plano conserva la forma de cada elemento, así que al volver se recupera el relieve."
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Item"
+msgstr "Elemento"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Light from"
+msgstr "Luz desde"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Material"
+msgstr "Material"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "More…"
+msgstr "Más…"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Neumorphic"
+msgstr "Neumórfico"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "No token matches the search."
+msgstr "Ningún token coincide con la búsqueda."
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Preview"
+msgstr "Vista previa"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Preview session"
+msgstr "Sesión de vista previa"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Redo"
+msgstr "Rehacer"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Revert"
+msgstr "Revertir"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Save As…"
+msgstr "Guardar como…"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Save…"
+msgstr "Guardar…"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Search tokens"
+msgstr "Buscar tokens"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Shadow colors"
+msgstr "Colores de sombra"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Stop preview"
+msgstr "Detener vista previa"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Style"
+msgstr "Estilo"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "TOML"
+msgstr "TOML"
+
+#: src/theme_editor/app_view.zig
+#, fuzzy
+msgid "Turn the knob; the samples below follow."
+msgstr "Gira el mando; las muestras de abajo lo siguen."
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "East"
+msgstr "Este"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "Near"
+msgstr "Cerca de"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "North"
+msgstr "Norte"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "North-East"
+msgstr "Noreste"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "North-West"
+msgstr "Noroeste"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "South"
+msgstr "Sur"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "South-East"
+msgstr "Sureste"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "South-West"
+msgstr "Suroeste"
+
+#: src/theme_editor/dial.zig
+#, fuzzy
+msgid "West"
+msgstr "Oeste"
+
+#: src/theme_editor/panel.zig
+#, fuzzy
+msgid "Inset"
+msgstr "Hundido"
+
+#: src/theme_editor/panel.zig
+#, fuzzy
+msgid "Raised"
+msgstr "Elevado"
+
+#: src/theme_editor/panel.zig
+#, fuzzy
+msgid "inherit"
+msgstr "heredar"
+
+#: src/transfers/popup.zig
+#, fuzzy
+msgid "Clear finished ({count})"
+msgstr "Borrar terminadas ({count})"
+
+#: src/transfers/popup.zig
+#, fuzzy
+msgid "Open Files"
+msgstr "Abrir Archivos"
+
+#: src/transfers/popup.zig
+#, fuzzy
+msgid "Pause all"
+msgstr "Pausar todo"
+
+#: src/transfers/popup.zig
+#, fuzzy
+msgid "Resume all"
+msgstr "Reanudar todo"
+
+#: src/transfers/popup.zig
+#, fuzzy
+msgid "{count} active"
+msgstr "{count} activas"
+
+#: src/transfers/popup.zig
+#, fuzzy
+msgid "{count} seeding"
+msgstr "{count} compartiendo"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "A file already exists"
+msgstr "Ya existe un archivo"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Avg {average} · Peak {peak}"
+msgstr "Media {average} · Pico {peak}"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Canceling…"
+msgstr "Cancelando…"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Choose files…"
+msgstr "Elegir archivos…"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Choose the files to download"
+msgstr "Elige los archivos que descargar"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Copies, moves and extractions in Files appear here."
+msgstr "Aquí aparecen las copias, movimientos y extracciones de Archivos."
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Counting…"
+msgstr "Contando…"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Finished"
+msgstr "Terminada"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Finished with errors"
+msgstr "Terminada con errores"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Finishing…"
+msgstr "Finalizando…"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Last minute"
+msgstr "Último minuto"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "No transfers"
+msgstr "No hay transferencias"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Peak {speed}"
+msgstr "Pico {speed}"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Queued"
+msgstr "En cola"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Resolve…"
+msgstr "Resolver…"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Seeding · ratio {ratio}"
+msgstr "Compartiendo · proporción {ratio}"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Seeding · ratio {ratio} of {limit}"
+msgstr "Compartiendo · proporción {ratio} de {limit}"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Sharing"
+msgstr "Compartiendo"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Stop seeding"
+msgstr "Dejar de compartir"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "Waiting for {place}…"
+msgstr "Esperando a {place}…"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "{count} peers"
+msgstr "{count} pares"
+
+#: src/transfers/popup_rows.zig
+#, fuzzy
+msgid "{done} of {total} items"
+msgstr "{done} de {total} elementos"
+
+#: src/video/chooser.zig
+#, fuzzy
+msgid "Open subtitles"
+msgstr "Abrir subtítulos"
+
+#: src/video/chooser.zig
+#, fuzzy
+msgid "SRT subtitles"
+msgstr "Subtítulos SRT"
+
+#: src/video/chooser.zig
+#, fuzzy
+msgid "Videos and SRT subtitles"
+msgstr "Vídeos y subtítulos SRT"
+
+#: src/video/osd.zig
+#, fuzzy
+msgid "Audio track"
+msgstr "Pista de audio"
+
+#: src/video/osd.zig
+#, fuzzy
+msgid "Fullscreen"
+msgstr "Pantalla completa"
+
+#: src/video/osd.zig
+#, fuzzy
+msgid "Mute"
+msgstr "Silenciar"
+
+#: src/video/osd.zig
+#, fuzzy
+msgid "Subtitles"
+msgstr "Subtítulos"
+
+#: src/video/player.zig
+#, fuzzy
+msgid "Could not load subtitles"
+msgstr "No se pudieron cargar los subtítulos"
+
+#: src/video/player.zig
+#, fuzzy
+msgid "Open a video before loading subtitles"
+msgstr "Abre un vídeo antes de cargar subtítulos"
+
+#: src/video/player.zig
+#, fuzzy
+msgid "Subtitles off"
+msgstr "Subtítulos desactivados"
+
+#: src/video/player.zig
+#, fuzzy
+msgid "Subtitles on"
+msgstr "Subtítulos activados"
+
+#: src/video/subtitle_menu.zig
+#, fuzzy
+msgid "Load subtitle file…"
+msgstr "Cargar archivo de subtítulos…"
+
+#: src/video/subtitle_menu.zig
+#, fuzzy
+msgid "No audio"
+msgstr "Sin audio"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "Audio server unavailable"
+msgstr "Servidor de audio no disponible"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "Mute output"
+msgstr "Silenciar salida"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "No active playback streams"
+msgstr "No hay flujos de reproducción activos"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "No input device"
+msgstr "No hay dispositivo de entrada"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "No output device"
+msgstr "No hay dispositivo de salida"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "Now Playing"
+msgstr "En reproducción"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "Playback stream"
+msgstr "Flujo de reproducción"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "Unmute output"
+msgstr "Activar sonido de la salida"
+
+#: src/volume_popup.zig
+#, fuzzy
+msgid "{count} playing"
+msgstr "{count} en reproducción"
+
+#: src/widget_factory/app.zig
+#, fuzzy
+msgid "Widget Factory"
+msgstr "Galería de controles"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Avatar"
+msgstr "Avatar"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Battery"
+msgstr "Batería"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Button"
+msgstr "Botón"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Checkbox"
+msgstr "Casilla"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Choice"
+msgstr "Elección"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Choosing"
+msgstr "Selección"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Click a swatch to select it."
+msgstr "Haz clic en una muestra para seleccionarla."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Color swatches"
+msgstr "Muestras de color"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Destructive"
+msgstr "Destructivo"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Dropdown"
+msgstr "Lista desplegable"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Each control's relief keys set to raised, inset or flat, lit from relief_light_angle."
+msgstr "Las claves de relieve de cada control en elevado, hundido o plano, con luz desde relief_light_angle."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Each variant in every state; the first column takes real input."
+msgstr "Cada variante en todos los estados; la primera columna responde a la entrada real."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Empty"
+msgstr "Vacío"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Ghost"
+msgstr "Fantasma"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Hover"
+msgstr "Puntero encima"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Hovered row"
+msgstr "Fila con el puntero encima"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "List row"
+msgstr "Fila de lista"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Lists"
+msgstr "Listas"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Miscellaneous"
+msgstr "Varios"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "More"
+msgstr "Más"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Pressed"
+msgstr "Pulsado"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Pressed button"
+msgstr "Botón pulsado"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Pressed is a drag in progress."
+msgstr "Pulsado es un arrastre en curso."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Primary"
+msgstr "Principal"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Radio row"
+msgstr "Fila de opción"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Ranges"
+msgstr "Rangos"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Relief"
+msgstr "Relieve"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Report"
+msgstr "Informe"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Rows and scrolling"
+msgstr "Filas y desplazamiento"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Scroll area"
+msgstr "Área de desplazamiento"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Search"
+msgstr "Buscar"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Secondary"
+msgstr "Secundario"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Segmented"
+msgstr "Segmentado"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Selected"
+msgstr "Seleccionado"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Selected is a focused field with its text selected."
+msgstr "Seleccionado es un campo enfocado con su texto seleccionado."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Selected is checked or on. Pressed opens a dropdown."
+msgstr "Seleccionado significa marcado o activado. Pulsado abre una lista desplegable."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Selected row"
+msgstr "Fila seleccionada"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Selected rows carry the accent marker. For the scrollbar, Selected is just after a scroll."
+msgstr "Las filas seleccionadas llevan la marca de énfasis. En la barra de desplazamiento, Seleccionado es justo después de desplazarse."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Settings slider"
+msgstr "Deslizador de Ajustes"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Settings switch"
+msgstr "Interruptor de Ajustes"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Shapes"
+msgstr "Formas"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Slider"
+msgstr "Deslizador"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Sliders and steppers"
+msgstr "Deslizadores e incrementadores"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Stepper"
+msgstr "Incrementador"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Swatch"
+msgstr "Muestra"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Swatches"
+msgstr "Muestras"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Text"
+msgstr "Texto"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Text field"
+msgstr "Campo de texto"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Text fields"
+msgstr "Campos de texto"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "This theme has no relief (relief_depth is 0), so it is shown at depth 2."
+msgstr "Este tema no tiene relieve (relief_depth es 0), así que se muestra con profundidad 2."
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Try it"
+msgstr "Pruébalo"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Type here"
+msgstr "Escribe aquí"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Variants"
+msgstr "Variantes"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "With icon"
+msgstr "Con icono"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "With text"
+msgstr "Con texto"
+
+#: src/widget_factory/pages.zig
+#, fuzzy
+msgid "Wrap"
+msgstr "Ajustar líneas"
+
+#: src/window_grid.zig
+#, fuzzy
+msgid "Always float"
+msgstr "Flotante siempre"
+
+#: src/window_grid.zig
+#, fuzzy
+msgid "Always tile"
+msgstr "Mosaico siempre"
+
+#: src/window_grid.zig
+#, fuzzy
+msgid "Leave full"
+msgstr "Quitar pantalla completa"
+
+#: src/window_grid.zig
+#, fuzzy
+msgid "Maximize"
+msgstr "Maximizar"
+
+#: src/window_grid.zig
+#, fuzzy
+msgid "Minimize"
+msgstr "Minimizar"
+
+#: src/window_grid.zig
+#, fuzzy
+msgid "Not on top"
+msgstr "No encima"
+
+#: src/window_grid.zig
+#, fuzzy
+msgid "On top"
+msgstr "Encima"
+
+#: src/zone_headers.zig
+#, fuzzy
+msgid "Master–stack"
+msgstr "Principal–pila"
+
+#: src/zone_headers.zig
+#, fuzzy
+msgid "Zone settings"
+msgstr "Ajustes de zona"

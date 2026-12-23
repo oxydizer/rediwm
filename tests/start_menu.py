@@ -240,7 +240,11 @@ def run():
 
     with tempfile.TemporaryDirectory(prefix="rediwm-start-scale-") as directory:
         tmp = Path(directory)
-        process, log = spawn_compositor(tmp, scale="1.5", outputs="2")
+        # The light around the focused search field repaints the panel for as
+        # long as the menu is open. Turn it off to count only the paints that
+        # opening and closing cause.
+        process, log = spawn_compositor(tmp, scale="1.5", outputs="2",
+                                        config_content="[compositor]\ntext_field_focus_trace = false\n")
         try:
             with IPCClient(socket_path=tmp, timeout=15) as client:
                 outputs = client.get_outputs()

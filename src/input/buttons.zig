@@ -531,7 +531,8 @@ pub fn processClientButton(
                 .taskbar => |res| res.bar.hitTest(res.sx, res.sy) == .start_button,
                 else => false,
             };
-            if (!clicked_start_btn) {
+            // Choosing a candidate for the search box is not a click away.
+            if (!clicked_start_btn and hit_test != .input_popup) {
                 if (Output.fromWlr(menu.wlr_output)) |output| output.closeStartMenu();
                 return;
             }

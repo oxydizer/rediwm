@@ -370,7 +370,7 @@ pub fn overview(cc: *panel.ControlCenter, a: Allocator) !W {
         }
         if (current.needs_anchor and !current.running) try items.append(a, text(i18n.tr("Turning on adds RediWM's anchor to pf.conf (a backup is kept)."), 12, true));
         if (current.revert_in != 0) {
-            var buffer: [128]u8 = undefined;
+            var buffer: [256]u8 = undefined;
             const line = try a.dupe(u8, i18n.fmt(&buffer, i18n.tr("The last change is undone in about {seconds} s unless you keep it."), .{ .seconds = current.revert_in }) catch "");
             try items.append(a, try noticeRow(cc, a, line, i18n.tr("Keep change"), .keep, "firewall_keep"));
         }

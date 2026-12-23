@@ -9,8 +9,10 @@ fall back to their language. English and unknown languages use the source text.
 ## Status and review
 
 All five initial catalogs are **machine drafts that have not had native-speaker
-review**. The maintainer removed the `fuzzy` flags on 2026-10-22, so every
-translated entry now reaches the UI, installed desktop files and polkit policy.
+review**. The maintainer removed the `fuzzy` flags on 2026-10-22, so the entries
+translated by then reach the UI, installed desktop files and polkit policy.
+Every template message has a draft since 2026-12-22; entries added after the
+October batch are still `fuzzy` and show English until their flags are removed.
 The picker lists each catalog language by name with no status suffix, and
 choosing one applies it immediately. Untranslated messages still show English.
 
