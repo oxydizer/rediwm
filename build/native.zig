@@ -222,6 +222,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const group_tests = b.addTest(.{ .root_module = module, .filters = &.{"native keyboard group"} });
     const run_group_tests = b.addRunArtifact(group_tests);
     b.step("test-native-keyboard-group", "Exercise actual XKB group switching and modifier retention").dependOn(&run_group_tests.step);
+    const source_tests = b.addTest(.{ .root_module = module, .filters = &.{"native input source model"} });
+    const run_source_tests = b.addRunArtifact(source_tests);
+    b.step("test-native-input-sources", "Exercise shared source labels and actual keymap observation").dependOn(&run_source_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",
