@@ -961,7 +961,7 @@ pub fn build(out: *Section, input: *Input) void {
         buildToggle(out, pointer, 4, "disable_while_typing", i18n.tr("Disable while typing"), libinput.getDisableWhileTyping, libinput.setDisableWhileTyping),
         buildToggle(out, pointer, 5, "click_lock", i18n.tr("Click Lock"), libinput.getClickLock, libinput.setClickLock),
         buildDeviceChoice(out, pointer, 0, "tap_button_map", i18n.tr("Tap button mapping"), .{ i18n.tr("Left, right, middle"), i18n.tr("Left, middle, right"), i18n.tr("Left, right, none") }, .{ .lrm, .lmr, .lrn }, libinput.getTapButtonMap, libinput.setTapButtonMap),
-        buildDeviceChoice(out, pointer, 1, "tap_drag_fingers", i18n.tr("Tap and drag fingers"), .{ i18n.tr("One finger"), i18n.tr("One or two fingers"), i18n.tr("One, two, or three fingers") }, .{ .single, .single_two, .single_two_three }, libinput.getTapDragFingers, libinput.setTapDragFingers),
+        buildDeviceChoice(out, pointer, 1, "tap_drag_fingers", i18n.tr("Tap and drag fingers"), .{ i18n.tr("1 finger"), i18n.tr("1 or 2 fingers"), i18n.tr("1, 2, or 3 fingers") }, .{ .single, .single_two, .single_two_three }, libinput.getTapDragFingers, libinput.setTapDragFingers),
     };
     layout.appendRow(&out.row_storage, &row_count, .{ .kind = .container, .direction = .column, .gap = 10, .children = &out.bool_rows });
     out.titlebar_scroll_row_children = .{

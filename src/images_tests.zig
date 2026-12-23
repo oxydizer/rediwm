@@ -36,7 +36,7 @@ test "decoder handles alpha and rejects corrupt images" {
 
 test "decoder worker replaces pending navigation and wakes without polling" {
     const paths = [_][:0]const u8{ "/nonexistent/rediwm-image-a", "/nonexistent/rediwm-image-b" };
-    const worker = try loader.Loader.init(&paths);
+    const worker = try loader.Loader.init(std.testing.io, &paths);
     defer worker.deinit();
     _ = worker.request(&.{.{ .index = 0 }});
     const generation = worker.request(&.{.{ .index = 1 }});

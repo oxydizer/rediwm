@@ -323,6 +323,7 @@ pub fn tick(output: *Output, now_ms: i64) bool {
     self.paintFrame(window);
     popup_style.configureGlass(&self.glass_effect, server.glass_engine, self.frame, 1, self.surface());
     const moving = self.projector.present(self.frame, self.final, now_ms);
+    self.projector.restack(self.frame, null);
     self.placeContent();
     if (self.closing and !moving) {
         self.destroy();

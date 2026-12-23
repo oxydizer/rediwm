@@ -97,6 +97,9 @@ pub var chains: [font_count]std.ArrayListUnmanaged(u32) = @splat(.empty);
 pub const font_count = @typeInfo(Font).@"enum".field_names.len;
 pub var coverage: std.AutoHashMapUnmanaged(u64, u32) = .empty;
 pub const no_face = std.math.maxInt(u32);
+/// The face that drew each font's last Han character. Asking Fontconfig again
+/// for every one of the thousands in use would stall the first paint.
+pub var han_faces: [font_count]u32 = @splat(no_face);
 
 var sans_name_buf: [128]u8 = undefined;
 var sans_name_len: usize = 0;
@@ -129,8 +132,9 @@ pub fn size26(size_px: f32, scale: f32) c.FT_F26Dot6 {
     return @intFromFloat(@max(64, @round(size_px * scale * 64)));
 }
 
-pub fn coverageKey(codepoint: u32, color: bool) u64 {
-    return @as(u64, codepoint) | (@as(u64, @intFromBool(color)) << 32);
+/// A fallback font has a file per weight, so each of our fonts looks for its own.
+pub fn coverageKey(font: Font, codepoint: u32, color: bool) u64 {
+    return @as(u64, codepoint) | (@as(u64, @intFromBool(color)) << 32) | (@as(u64, @intFromEnum(font)) << 33);
 }
 
 /// Bumped whenever the preferred families or rendering policy change, so callers caching a
@@ -168,6 +172,15 @@ pub fn setPreferredFamilies(sans: []const u8, mono: []const u8) void {
     font_generation +%= 1;
 }
 
+/// Call after the interface language changed: it decides which font draws the
+/// characters Chinese, Japanese and Korean share.
+pub fn languageChanged() void {
+    coverage.clearRetainingCapacity();
+    han_faces = @splat(no_face);
+    clearRunCache();
+    font_generation +%= 1;
+}
+
 /// Releases every face and cache at compositor exit, so a Debug build's leak
 /// report shows only real leaks. Text still works afterwards: it reloads lazily.
 pub fn deinit() void {
@@ -179,6 +192,7 @@ pub fn deinit() void {
     glyph_cache = .empty;
     coverage.deinit(gpa);
     coverage = .empty;
+    han_faces = @splat(no_face);
     for (&chains) |*chain| {
         chain.deinit(gpa);
         chain.* = .empty;

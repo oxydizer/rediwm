@@ -64,8 +64,8 @@ pub const Panel = struct {
         const data = self.saved_field orelse ui.layout.TextInputData{
             .owner = owner,
             .on_change = edited,
-            .field = .{ .size = .md, .leading_icon = if (search) .search else null },
-            .placeholder = if (search) tr("Add a city, country, or time zone…") else tr("Label (optional)"),
+            .field = if (search) search_field else .{ .size = .md },
+            .placeholder = if (search) searchPrompt() else tr("Label (optional)"),
             .value = a.dupe(u8, initial) catch &.{},
             .cursor_pos = initial.len,
         };
@@ -80,6 +80,20 @@ pub const Panel = struct {
         _ = self.add(area, .{ .stepper = .{ .owner = owner, .id = index, .on_change = stepped, .min = 0, .max = @floatFromInt(max), .step = 1, .value = @floatFromInt(value) } });
     }
 };
+
+const search_field: ui.widgets.field.Options = .{ .size = .md, .leading_icon = .search };
+
+fn searchPrompt() []const u8 {
+    return tr("Add a city, country, or time zone…");
+}
+
+/// Width the search field needs to show its whole prompt.
+pub fn searchWidth(scale: f32) f32 {
+    const tokens = ui.theme.global;
+    const size = ui.widgets.field.metrics(search_field.size, tokens).font_size;
+    const prompt = ui.measure.textNaturalAtScale(searchPrompt(), .sans, 400, size, scale);
+    return @ceil(ui.widgets.field.naturalSize(search_field, tokens, prompt.w).w);
+}
 
 pub fn from(owner: ?*anyopaque) *App {
     return @ptrCast(@alignCast(owner.?));

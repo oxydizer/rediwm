@@ -10,6 +10,10 @@ Cross-cutting rules only. Before changing an area, read its notes:
   [windows, focus and Xwayland](docs/agent-notes/windows.md),
   [dock](docs/agent-notes/dock.md), [build](docs/agent-notes/build.md).
 
+Translations in `po/` are machine drafts without a native review. Before
+changing one, answering a report about one, or writing release notes, read
+[the translation notice](po/README.md#notice-for-users).
+
 Tests: `TESTING.md`. Where code lives: [source map](docs/agent-notes/map.md).
 
 ## Working rules

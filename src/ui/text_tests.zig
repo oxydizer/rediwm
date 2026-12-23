@@ -243,7 +243,7 @@ test "preferred family becomes primary when installed" {
 
 test "color emoji fallback paints its own colors" {
     setPreferredFamilies("", "");
-    const cand = font_fallback.findCovering(std.testing.allocator, "sans-serif", 400, 0x1F44B, true) orelse return error.SkipZigTest;
+    const cand = font_fallback.findCovering(std.testing.allocator, "sans-serif", 400, 0x1F44B, true, null) orelse return error.SkipZigTest;
     cand.deinit(std.testing.allocator);
 
     var pixels: [200 * 40]u32 = @splat(0);
@@ -267,7 +267,7 @@ test "color emoji fallback paints its own colors" {
 
 test "Arabic fallback produces ink when a covering font is installed" {
     setPreferredFamilies("", "");
-    const cand = font_fallback.findCovering(std.testing.allocator, "sans-serif", 400, 0x0645, false) orelse return error.SkipZigTest;
+    const cand = font_fallback.findCovering(std.testing.allocator, "sans-serif", 400, 0x0645, false, null) orelse return error.SkipZigTest;
     cand.deinit(std.testing.allocator);
 
     const latin = try measureWidth("Hi", .manrope, 16, 1);
@@ -373,4 +373,17 @@ test "quarter-pixel masks repeat across integer translations, clips and cache hi
             };
         }
     }
+}
+
+test "fallback characters keep the weight of the text around them" {
+    const text_faces = @import("text_faces.zig");
+    const named = font_fallback.matchFamily(std.testing.allocator, "Noto Sans CJK SC", 700) orelse return error.SkipZigTest;
+    named.deinit(std.testing.allocator);
+    text.languageChanged();
+    // Bold first: the regular text after it must not inherit the bold face.
+    const bold = text_faces.resolveChar(.manrope_bold, 0x91CD, false);
+    const regular = text_faces.resolveChar(.manrope, 0x91CD, false);
+    try std.testing.expect(bold != regular);
+    try std.testing.expectEqual(regular, text_faces.resolveChar(.manrope, 0x8BD5, false));
+    try std.testing.expectEqual(bold, text_faces.resolveChar(.manrope_bold, 0x8BD5, false));
 }

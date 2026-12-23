@@ -65,10 +65,11 @@ pub fn syncMaterial(material: *material_scene.Material, output: *Output, node: *
         .final = final,
         .radius = tokens.popup_radius,
         .reveal = projector.reveal,
+        .projected = true,
         .fill = tokens.popup_bg orelse tokens.window_bg,
     });
     material.cutOutSmoke(node, &projector.cutouts);
-    projector.restack(node);
+    projector.restack(node, material);
 }
 
 pub fn configureGlass(effect: *?*glass.Effect, engine: ?*glass.Engine, node: *sn.Buffer, factor: f32, surface: Surface) void {

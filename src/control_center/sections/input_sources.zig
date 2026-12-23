@@ -43,7 +43,7 @@ const fallback = [_]struct { layout: []const u8, variant: []const u8 = "", name:
 
 /// XKB's own layout switch keys, kept in `xkb_options`.
 const switch_options = [_]struct { option: []const u8, label: i18n.Message }{
-    .{ .option = "", .label = i18n.msg("Only the shortcut (Super+Shift+Space)") },
+    .{ .option = "", .label = i18n.msg("Only Super+Shift+Space") },
     .{ .option = "grp:alt_shift_toggle", .label = i18n.msg("Alt+Shift") },
     .{ .option = "grp:ctrl_shift_toggle", .label = i18n.msg("Ctrl+Shift") },
     .{ .option = "grp:caps_toggle", .label = i18n.msg("Caps Lock") },

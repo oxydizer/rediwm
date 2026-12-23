@@ -17,7 +17,8 @@ pub const Box = struct {
     }
 };
 
-const max_width = 400;
+const min_width = 400;
+pub const hint_inset = 12;
 const button_height = 42;
 pub const bar_height = 58;
 pub const height = 88;
@@ -27,12 +28,18 @@ modes: [2]Box,
 monitor: Box,
 cancel: Box,
 
-pub fn layout(output_width: i32) Toolbar {
-    const width = @min(max_width, output_width);
+/// Widths the current language's texts need, logical px.
+pub const Room = struct { mode: i32 = 0, monitor: i32 = 0, hint: i32 = 0 };
+
+/// Longer translations widen the bar as far as the output allows.
+pub fn layout(output_width: i32, room: Room) Toolbar {
+    const preferred_mode = @max(97, room.mode);
+    const preferred = @max(min_width, 5 * 8 + 36 + 2 * preferred_mode + room.monitor, room.hint + 2 * hint_inset);
+    const width = @min(preferred, output_width);
     const gap: i32 = @min(8, @divTrunc(width, 12));
     const usable = width - 5 * gap;
     const close_width = @min(36, @divTrunc(usable, 5));
-    const mode_width = @divTrunc((usable - close_width) * 3, 10);
+    const mode_width = if (width == preferred) preferred_mode else @divTrunc((usable - close_width) * 3, 10);
     const monitor_width = usable - close_width - 2 * mode_width;
     return .{
         .box = .{ .x = @divTrunc(output_width - width, 2), .y = 20, .width = width, .height = bar_height },
@@ -65,8 +72,12 @@ pub fn controlAt(toolbar: Toolbar, output_x: f64, output_y: f64) ?Control {
 }
 
 test "capture toolbar input follows the same boxes on wide and narrow outputs" {
-    for ([_]i32{ 1920, 320 }) |output_width| {
-        const toolbar = layout(output_width);
+    for ([_]i32{ 1920, 320, 1920, 320 }, [_]Room{ .{}, .{}, .{ .mode = 150, .monitor = 170, .hint = 460 }, .{ .mode = 150, .monitor = 170, .hint = 460 } }) |output_width, room| {
+        const toolbar = layout(output_width, room);
+        if (output_width == 1920) {
+            try std.testing.expect(toolbar.modes[0].width >= room.mode and toolbar.monitor.width >= room.monitor);
+            try std.testing.expect(toolbar.box.width >= room.hint + 2 * hint_inset);
+        }
         try std.testing.expect(toolbar.box.x >= 0);
         try std.testing.expect(toolbar.box.x + toolbar.box.width <= output_width);
         for (controls) |control| {

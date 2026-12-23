@@ -502,6 +502,12 @@ fn text(value: []const u8, dim: bool) W {
     const palette = panel.palette();
     return .{ .kind = .{ .text = .{ .content = value, .font_size = if (dim) 12 else 13, .weight = if (dim) 400 else 600, .color = if (dim) palette.dim else palette.fg } } };
 }
+/// An action's title over its description, which wraps beside the row's buttons.
+fn rowText(a: std.mem.Allocator, title: []const u8, description: []const u8) !W {
+    var caption = text(description, true);
+    caption.kind.text.wrap = true;
+    return .{ .kind = .container, .direction = .column, .@"align" = .stretch, .width = .{ .flex = 1 }, .gap = 3, .children = try children(a, &.{ text(title, false), caption }) };
+}
 fn button(cc: *panel.ControlCenter, id: usize, value: []const u8, icon: ?ui.layout.IconId, callback: *const fn (?*anyopaque, usize) void) W {
     return .{ .kind = .{ .button = .{ .label = value, .icon = icon, .owner = cc, .id = id, .on_click = callback } }, .height = .{ .fixed = 32 }, .width = if (icon != null) .{ .fixed = 32 } else .auto };
 }
@@ -778,16 +784,7 @@ fn appendSlotRow(
             .children = fields.items,
         });
     } else {
-        try controls.append(a, .{
-            .kind = .container,
-            .direction = .column,
-            .width = .{ .flex = 1 },
-            .gap = 3,
-            .children = try children(a, &.{
-                text(title, false),
-                text(description, true),
-            }),
-        });
+        try controls.append(a, try rowText(a, title, description));
     }
 
     for ([_]slots.Slot{ .primary, .alternate }) |slot| {
@@ -850,9 +847,9 @@ fn appendSlotRow(
     try rows.append(a, .{
         .kind = .container,
         .direction = .row,
-        .height = .{ .fixed = 60 },
+        .min_height = 60,
         .width = .{ .percent = 1 },
-        .padding = ui.layout.Edges.xy(12, 0),
+        .padding = ui.layout.Edges.xy(12, 6),
         .gap = 8,
         .@"align" = .center,
         .children = controls.items,
@@ -933,7 +930,7 @@ fn appendRow(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, 
     else
         label;
     var controls: std.ArrayList(W) = .empty;
-    try controls.append(a, .{ .kind = .container, .direction = .column, .width = .{ .flex = 1 }, .gap = 3, .children = try children(a, &.{ text(title, false), text(caption, true) }) });
+    try controls.append(a, try rowText(a, title, caption));
     var chip = button(cc, id, shortcut, null, edit);
     if (target.action == .noop) chip.kind.button.state = .disabled;
     chip.name = "shortcut";
@@ -963,7 +960,7 @@ fn appendRow(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, 
         }
     }
     try rows.append(a, .{ .kind = .{ .rect = .{ .color = palette.window_divider } }, .height = .{ .fixed = 1 }, .width = .{ .percent = 1 } });
-    try rows.append(a, .{ .kind = .container, .direction = .row, .height = .{ .fixed = 60 }, .width = .{ .percent = 1 }, .padding = ui.layout.Edges.xy(12, 0), .gap = 8, .@"align" = .center, .children = controls.items });
+    try rows.append(a, .{ .kind = .container, .direction = .row, .min_height = 60, .width = .{ .percent = 1 }, .padding = ui.layout.Edges.xy(12, 6), .gap = 8, .@"align" = .center, .children = controls.items });
 }
 
 fn owner(context: ?*anyopaque) *panel.ControlCenter {

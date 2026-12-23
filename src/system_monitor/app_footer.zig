@@ -11,8 +11,13 @@ const App = app.App;
 const Rect = cairo.Rect;
 const proc = @import("proc.zig");
 
+/// The two action buttons, with room for longer translated labels.
+fn buttonWidth(self: *const App, minimum: f32) f32 {
+    return self.buttonWidth(&.{ tr("End process"), tr("Force quit…") }, minimum);
+}
+/// Actions sit beside the readouts, which keep the room they have in English.
 fn wide(self: *const App) bool {
-    return self.w >= 1200;
+    return @as(f32, @floatFromInt(self.w)) >= 1200 + 2 * (buttonWidth(self, 140) - 140);
 }
 fn columns(self: *const App) usize {
     return if (self.w < 900) 3 else 6;
@@ -29,7 +34,7 @@ fn frame(self: *const App) Rect {
 pub fn layout(self: *App) void {
     const box = frame(self);
     const y = if (wide(self)) box.y + (box.h - 38) / 2 else box.y + box.h - 44;
-    const width: f32 = if (wide(self)) 140 else 124;
+    const width = buttonWidth(self, if (wide(self)) 140 else 124);
     for (self.footer[1..], 0..) |*control, index| {
         const x = box.x + box.w - 12 - (width + 10) * @as(f32, @floatFromInt(2 - index)) + 10;
         ui.measure.measure(control, width, 38);
@@ -50,7 +55,7 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
         layer.finish();
     }
     const count = columns(self);
-    const available = box.w - (if (wide(self)) @as(f32, 316) else 0);
+    const available = box.w - (if (wide(self)) 2 * buttonWidth(self, 140) + 36 else 0);
     const cell_w = available / @as(f32, @floatFromInt(count));
     for (0..6) |index| {
         const cell: Rect = .{
