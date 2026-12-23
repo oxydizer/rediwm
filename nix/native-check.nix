@@ -1,6 +1,9 @@
 {
   stdenv,
   zig_0_17,
+  cargo,
+  rustc,
+  rustPlatform,
   python3,
   pkg-config,
   wayland-scanner,
@@ -14,9 +17,6 @@
   freetype,
   harfbuzz,
   fontconfig,
-  librsvg,
-  gdk-pixbuf,
-  glib,
   libjpeg,
   libpng,
   libwebp,
@@ -40,8 +40,17 @@ stdenv.mkDerivation {
   inherit version;
   src = source;
   strictDeps = true;
+  # The native compositor uses the same offline, lockfile-pinned SVG
+  # renderer as next. Do not pull the previous librsvg stack back in.
+  cargoRoot = "src/svg";
+  cargoDeps = rustPlatform.importCargoLock {
+    lockFile = ../src/svg/Cargo.lock;
+  };
   nativeBuildInputs = [
     zig_0_17
+    cargo
+    rustc
+    rustPlatform.cargoSetupHook
     (python3.withPackages (ps: [ ps.pillow ]))
     pkg-config
     wayland-scanner
@@ -58,9 +67,6 @@ stdenv.mkDerivation {
     freetype
     harfbuzz
     fontconfig
-    librsvg
-    gdk-pixbuf
-    glib
     libjpeg
     libpng
     libwebp
