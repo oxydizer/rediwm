@@ -30,6 +30,28 @@ after the whole catalog, screenshots, and the manual security-dialog checklist
 have been reviewed, and record the reviewer's name, date and revision here. No
 such review has happened yet.
 
+### Notice for users
+
+Native speakers are asked to report wrong translations. Put this notice in the
+notes of the release that first shows all drafts. Repeat it in later releases
+while any catalog in the table above is still a draft, without announcing the
+languages as new again:
+
+> **RediWM now speaks Spanish, Brazilian Portuguese, German, French and
+> Russian.** Choose yours in Settings → Region & Language. These are machine
+> translations that no native speaker has checked yet, so some wording may be
+> wrong or awkward. If you spot something, please
+> [open an issue](https://github.com/oxydizer/rediwm/issues) with your language,
+> where you saw it, and what it should say. A screenshot helps.
+
+When a report comes in:
+
+* Fix texts about deleting files, passwords, permissions and power first.
+* Look for the same term elsewhere in the catalog, and keep a message that
+  names a button in step with that button's label.
+* Check that the new text still fits its space.
+* One corrected text is not a review: leave `X-RediWM-Reviewed` unset.
+
 The UI catalog needs no installed glibc locale. Dates, sorting and other apps
 may need one: enable the suggested `xx_XX.UTF-8` locale in the distribution's
 locale settings. RediWM does not edit system locale files or run privileged
