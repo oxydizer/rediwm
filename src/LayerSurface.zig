@@ -105,6 +105,7 @@ fn layoutChanged(layer: *wlr.LayerSurfaceV1) void {
     if (!arrangeOutput(output)) return;
     output.server.world.workspaces.syncOutputs(output.server);
     if (output.server.desktop) |desktop| desktop.syncLayout();
+    if (output.server.notifications) |notifications| notifications.syncLayout();
 }
 
 // A preceding panel can leave less space than a stretched surface's margins.
