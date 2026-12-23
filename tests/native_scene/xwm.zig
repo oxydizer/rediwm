@@ -51,7 +51,27 @@ export fn free(memory: ?*anyopaque) void {
 }
 
 // The X server.
-const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0" };
+const legacy_names = 7;
+const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "UTF8_STRING" };
+const fullscreen_atom = first_atom + legacy_names;
+const horizontal_atom = fullscreen_atom + 1;
+const vertical_atom = fullscreen_atom + 2;
+const supported_atom = fullscreen_atom + 3;
+const supporting_atom = fullscreen_atom + 4;
+const name_atom = fullscreen_atom + 5;
+const utf8_atom = fullscreen_atom + 6;
+var mode_fixture = false;
+var mode_values: [16]u32 = undefined;
+var mode_count: usize = 0;
+var fixture_config: c.xcb_configure_window_value_list_t = .{};
+var fixture_sequence: u32 = 0;
+var fixture_configures: usize = 0;
+var fixture_synthetic: usize = 0;
+var fixture_synthetic_event: c.xcb_configure_notify_event_t = .{};
+var fixture_supported: [7]u32 = undefined;
+var fixture_support_count: usize = 0;
+var fixture_check_count: usize = 0;
+var fixture_named = false;
 const first_atom = 100;
 const serial_atom = first_atom;
 const state_atom = first_atom + 3;
@@ -60,7 +80,7 @@ const root = 30;
 const window_count = 6;
 var missing_atom: usize = 99;
 var broken = false;
-var pending: [4][32]u8 align(8) = undefined;
+var pending: [4][36]u8 align(8) = undefined;
 var pending_count: usize = 0;
 var asked: struct { atom: u32, window: u32 } = undefined;
 const cookie_only = std.mem.zeroes(c.xcb_void_cookie_t);
@@ -69,7 +89,7 @@ const Connection = ?*c.xcb_connection_t;
 export fn xcb_connect_to_fd(fd: c_int, auth: ?*anyopaque) Connection {
     log(.client, .{ fd >= 0, auth != null });
     _ = std.c.close(fd);
-    broken = chance(20);
+    broken = !mode_fixture and chance(20);
     return @ptrCast(&word);
 }
 export fn xcb_disconnect(_: Connection) void {
@@ -97,7 +117,9 @@ export fn xcb_generate_id(_: Connection) u32 {
 }
 export fn xcb_intern_atom(_: Connection, only: u8, length: u16, name: [*]const u8) c.xcb_intern_atom_cookie_t {
     for (names, 0..) |known, i| if (std.mem.eql(u8, known, name[0..length])) {
-        trace.mix("intern", .{ i, only });
+        // Keep the C-port replay hash for original traffic. The new EWMH
+        // atom registration is independently asserted in the mode fixture.
+        if (i < legacy_names or mode_fixture) trace.mix("intern", .{ i, only });
         return .{ .sequence = @intCast(i) };
     };
     unreachable;
@@ -134,6 +156,12 @@ export fn xcb_configure_window(_: Connection, window: u32, mask: u16, values: *c
 }
 export fn xcb_configure_window_aux(_: Connection, window: u32, mask: u16, values: *const c.xcb_configure_window_value_list_t) c.xcb_void_cookie_t {
     log(.configure, .{ window, mask, values.x, values.y, values.width, values.height, values.stack_mode });
+    if (mode_fixture) {
+        fixture_configures += 1;
+        fixture_sequence +%= 1;
+        fixture_config = values.*;
+        return .{ .sequence = fixture_sequence };
+    }
     return cookie_only;
 }
 export fn xcb_set_input_focus(_: Connection, revert: u8, window: u32, time: u32) c.xcb_void_cookie_t {
@@ -142,9 +170,29 @@ export fn xcb_set_input_focus(_: Connection, revert: u8, window: u32, time: u32)
 }
 export fn xcb_send_event(_: Connection, propagate: u8, target: u32, mask: u32, event: *const [32]u8) c.xcb_void_cookie_t {
     log(.close, .{ propagate, target, mask, digest(event) });
+    if (mode_fixture and mask == c.XCB_EVENT_MASK_STRUCTURE_NOTIFY and event[0] == c.XCB_CONFIGURE_NOTIFY) {
+        fixture_synthetic += 1;
+        fixture_synthetic_event = std.mem.bytesToValue(c.xcb_configure_notify_event_t, event[0..@sizeOf(c.xcb_configure_notify_event_t)]);
+    }
     return cookie_only;
 }
 export fn xcb_change_property(_: Connection, mode: u8, window: u32, property: u32, kind: u32, format: u8, count: u32, data: ?*const anyopaque) c.xcb_void_cookie_t {
+    if (property == supported_atom or property == supporting_atom or property == name_atom) {
+        if (mode_fixture) {
+            if (property == supported_atom and window == root and kind == c.XCB_ATOM_ATOM and format == 32 and count == fixture_supported.len) {
+                @memcpy(&fixture_supported, @as([*]const u32, @ptrCast(@alignCast(data.?)))[0..count]);
+                fixture_support_count = count;
+            }
+            if (property == supporting_atom and (window == root or window == 900) and kind == c.XCB_ATOM_WINDOW and format == 32 and count == 1 and @as(*const u32, @ptrCast(@alignCast(data.?))).* == 900) fixture_check_count += 1;
+            if (property == name_atom and window == 900 and kind == utf8_atom and format == 8 and count == 6 and std.mem.eql(u8, @as([*]const u8, @ptrCast(data.?))[0..count], "RediWM")) fixture_named = true;
+        }
+        return cookie_only;
+    }
+    if (mode_fixture and property == state_atom and format == 32) {
+        if (mode == c.XCB_PROP_MODE_REPLACE) mode_count = 0;
+        @memcpy(mode_values[mode_count..][0..count], @as([*]const u32, @ptrCast(@alignCast(data.?)))[0..count]);
+        mode_count += count;
+    }
     log(.change, .{ mode, window, property, kind, format, count });
     if (count != 0) trace.mix("data", .{digest(@as([*]const u8, @ptrCast(data.?))[0 .. count * format / 8])});
     return cookie_only;
@@ -161,7 +209,11 @@ export fn xcb_get_property_reply(_: Connection, _: c.xcb_get_property_cookie_t, 
     var bytes: []const u8 = undefined;
     var kind: u32 = c.XCB_ATOM_STRING;
     var format: u8 = 8;
-    if (asked.atom == state_atom) {
+    if (mode_fixture) {
+        bytes = if (asked.atom == state_atom) std.mem.sliceAsBytes(mode_values[0..mode_count]) else "";
+        kind = if (asked.atom == state_atom) c.XCB_ATOM_ATOM else c.XCB_NONE;
+        format = if (asked.atom == state_atom) 32 else 0;
+    } else if (asked.atom == state_atom) {
         for (&words) |*value| value.* = if (chance(3)) modal_atom else 300 + below(4);
         bytes = std.mem.sliceAsBytes(words[0..below(5)]);
         kind = c.XCB_ATOM_ATOM;
@@ -172,17 +224,17 @@ export fn xcb_get_property_reply(_: Connection, _: c.xcb_get_property_cookie_t, 
         kind = c.XCB_ATOM_WINDOW;
         format = 32;
     } else bytes = texts[below(texts.len)];
-    if (chance(4)) {
+    if (!mode_fixture and chance(4)) {
         bytes = "";
         kind = 0;
         format = 0;
     }
-    if (chance(20)) kind = 7;
-    if (chance(20) and asked.atom != state_atom) format = 16;
+    if (!mode_fixture and chance(20)) kind = 7;
+    if (!mode_fixture and chance(20) and asked.atom != state_atom) format = 16;
     const size = @sizeOf(c.xcb_get_property_reply_t);
     const memory: [*]align(16) u8 = @ptrCast(@alignCast(malloc(size + bytes.len + 4).?));
     const reply: *c.xcb_get_property_reply_t = @ptrCast(memory);
-    reply.* = .{ .bytes_after = @intFromBool(chance(20)), .format = format, .type = kind, .value_len = if (format == 0) 0 else @intCast(bytes.len * 8 / format) };
+    reply.* = .{ .bytes_after = @intFromBool(!mode_fixture and chance(20)), .format = format, .type = kind, .value_len = if (format == 0) 0 else @intCast(bytes.len * 8 / format) };
     @memcpy(memory[size..][0..bytes.len], bytes);
     return reply;
 }
@@ -194,10 +246,10 @@ export fn xcb_get_property_value_length(reply: *const c.xcb_get_property_reply_t
 }
 export fn xcb_poll_for_event(_: Connection) ?*anyopaque {
     if (pending_count == 0) return null;
-    const event: *[32]u8 = @ptrCast(malloc(36).?);
+    const event: *[36]u8 = @ptrCast(malloc(36).?);
     event.* = pending[0];
     pending_count -= 1;
-    std.mem.copyForwards([32]u8, pending[0..3], pending[1..4]);
+    std.mem.copyForwards([36]u8, pending[0..3], pending[1..4]);
     return event;
 }
 fn push(event: anytype) void {
@@ -205,7 +257,7 @@ fn push(event: anytype) void {
     pending[pending_count] = @splat(0);
     const wire = bytes[0..@min(bytes.len, 32)];
     @memcpy(pending[pending_count][0..wire.len], wire);
-    if (chance(4)) pending[pending_count][0] |= 0x80;
+    if (!mode_fixture and chance(4)) pending[pending_count][0] |= 0x80;
     pending_count += 1;
 }
 
@@ -305,10 +357,23 @@ export fn rediwm_node_set_enabled(node: *c.struct_rediwm_node, enabled: bool) vo
 }
 export fn rediwm_node_set_position(node: *c.struct_rediwm_node, x: c_int, y: c_int) void {
     log(.position, .{ numberOf(@ptrCast(@alignCast(node.data))), x, y });
+    if (mode_fixture) {
+        node.x = x;
+        node.y = y;
+    }
 }
 export fn native_x11_geometry(box: *c.struct_rediwm_snap, factor: f64, to_x: bool) void {
     trace.mix("geometry", .{ box.x, box.y, factor, to_x });
-    box.x = @divFloor(box.x, 2);
+    if (mode_fixture) {
+        std.debug.assert(!to_x);
+        box.x = @intFromFloat(@floor(@as(f64, @floatFromInt(box.x)) / factor + 1e-9));
+        box.y = @intFromFloat(@floor(@as(f64, @floatFromInt(box.y)) / factor + 1e-9));
+    } else box.x = @divFloor(box.x, 2);
+}
+
+export fn output_area(surface: *Surface, whole: bool) c.struct_rediwm_snap {
+    std.debug.assert(mode_fixture);
+    return if (whole) surface.server.*.heads[0].box else surface.server.*.heads[0].usable;
 }
 export fn repaint(_: *c.struct_server) void {
     log(.repaint, .{});
@@ -400,10 +465,10 @@ const World = struct {
         tree.* = .{};
         tree.node.type = c.REDIWM_NODE_TREE;
         tree.node.enabled = !chance(5);
-        tree.node.data = if (chance(12)) null else surface;
+        tree.node.data = if (!mode_fixture and chance(12)) null else surface;
         c.wl_list_insert(&self.scene.tree.children, &tree.node.link);
         slots[i + 1] = .{ .data = surface };
-        surface.* = .{ .server = &self.server, .base = &slots[i + 1].resource, .tree = tree, .was_child = chance(20) };
+        surface.* = .{ .server = &self.server, .base = &slots[i + 1].resource, .tree = tree, .was_child = !mode_fixture and chance(20) };
         c.wl_list_insert(&self.server.surfaces, &surface.link);
         // The real node keeps its surface, only this list entry may be bare.
         const shell = &slots[shell_slot];
@@ -523,7 +588,7 @@ test "the window manager drives X11 and the scene like the recording" {
     const descriptor = nextDescriptor();
     for (0..400) |session| {
         trouble = ([_]u32{ 12, 300, 1_000_000_000 })[below(3)];
-        missing_atom = if (chance(12)) below(names.len) else 99;
+        missing_atom = if (chance(12)) below(legacy_names) else 99;
         broken = false;
         pending_count = 0;
         client_socket = -1;
@@ -563,4 +628,169 @@ test "the window manager drives X11 and the scene like the recording" {
     }
     try calls.expectComplete();
     try std.testing.expectEqual(recorded, trace.hash);
+}
+
+fn modeEvent(action: u32, first: u32, second: u32) void {
+    push(c.xcb_client_message_event_t{ .response_type = c.XCB_CLIENT_MESSAGE, .format = 32, .window = 1, .type = state_atom, .data = .{ .data32 = .{ action, first, second, 0, 0 } } });
+    World.fire(false);
+}
+
+fn notifyGeometry(sequence: u32, synthetic: bool) void {
+    const value = fixture_config;
+    push(c.xcb_configure_notify_event_t{ .response_type = @as(u8, c.XCB_CONFIGURE_NOTIFY) | @as(u8, if (synthetic) 0x80 else 0), .window = 1, .x = @intCast(value.x), .y = @intCast(value.y), .width = @intCast(value.width), .height = @intCast(value.height) });
+    @memcpy(pending[pending_count - 1][32..36], std.mem.asBytes(&sequence));
+    World.fire(false);
+}
+
+fn commitGeometry(surface: *Surface) void {
+    surface.client_width = @intCast(fixture_config.width);
+    surface.client_height = @intCast(fixture_config.height);
+    c.xwm_commit_mode(surface);
+}
+
+test "native XWM advertises and applies real EWMH cover geometry only after X and content confirm" {
+    const t = std.testing;
+    trace.reset();
+    mode_fixture = true;
+    defer mode_fixture = false;
+    prng = .init(45);
+    trouble = 1_000_000_000;
+    missing_atom = 99;
+    broken = false;
+    pending_count = 0;
+    fixture_configures = 0;
+    fixture_sequence = 1000;
+    fixture_synthetic = 0;
+    fixture_support_count = 0;
+    fixture_check_count = 0;
+    fixture_named = false;
+    mode_count = 1;
+    mode_values[0] = 300; // unrelated state must survive all requests
+    const before = allocations;
+    var state: World = .{};
+    world = &state;
+    const server = &state.server;
+    server.desktop_input = &state.host;
+    server.scene = &state.scene;
+    server.head_count = 1;
+    server.heads[0].mode.scale = 180;
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    server.heads[0].usable = .{ .width = 800, .height = 570 };
+    server.logical = server.heads[0].box;
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&state.scene.tree.children);
+    state.host.x11_settings = World.settings;
+    var pipes: [2]c_int = undefined;
+    try expect(std.c.pipe(&pipes) == 0);
+    try expect(std.c.write(pipes[1], "42\n", 3) == 3);
+    _ = std.c.close(pipes[1]);
+    ready_pipe = pipes[0];
+    handed_over = false;
+    const fds = state.sockets();
+    state.host.xwayland_fd = fds[0];
+    state.host.wm_fd = fds[1];
+    state.host.ready_fd = fds[2];
+    try expect(c.xwm_init(server));
+    defer {
+        if (server.xwayland) |client| wl_client_destroy(client);
+        c.xwm_finish(server);
+        if (client_socket >= 0) _ = std.c.close(client_socket);
+        trace.dropGlobals();
+        std.debug.assert(allocations == before);
+    }
+    World.fire(false);
+    try expect(server.xwayland != null);
+    try t.expectEqual(@as(usize, 7), fixture_support_count);
+    try t.expectEqualSlices(u32, &.{ supporting_atom, name_atom, state_atom, modal_atom, fullscreen_atom, horizontal_atom, vertical_atom }, &fixture_supported);
+    try t.expectEqual(@as(usize, 2), fixture_check_count);
+    try expect(fixture_named);
+    trace.bindGlobal(&c.xwayland_shell_v1_interface, server.xwayland, server, 1, shell_slot);
+    push(c.xcb_create_notify_event_t{ .response_type = c.XCB_CREATE_NOTIFY, .window = 1, .x = 75, .y = 90, .width = 300, .height = 240 });
+    push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY, .window = 1 });
+    push(c.xcb_client_message_event_t{ .response_type = c.XCB_CLIENT_MESSAGE, .format = 32, .window = 1, .type = serial_atom, .data = .{ .data32 = .{ 1, 0, 0, 0, 0 } } });
+    World.fire(false);
+    state.createSurface(0);
+    const surface = &state.surfaces[0];
+    const role = &slots[role_slot];
+    role.as(c.struct_xwayland_surface_v1_interface).set_serial.?(server.xwayland, surface.xrole, 1, 0);
+    var buffer: c.struct_rediwm_buffer = .{};
+    buffer.image = @ptrCast(&word);
+    surface.visual.buffer = &buffer;
+    surface.client_width = 300;
+    surface.client_height = 240;
+    state.commit(0);
+    try expect(surface.xwindow != null);
+    try t.expectEqual(@as(i32, 50), surface.tree.*.node.x);
+    try t.expectEqual(@as(i32, 60), surface.tree.*.node.y);
+
+    modeEvent(1, fullscreen_atom, fullscreen_atom);
+    try t.expectEqualSlices(u32, &.{ 300, fullscreen_atom }, mode_values[0..mode_count]);
+    try t.expectEqual(@as(u32, 1200), fixture_config.width);
+    try t.expectEqual(@as(u32, 900), fixture_config.height);
+    try expect(surface.fullscreen and surface.window.ack.state == 0);
+    notifyGeometry(fixture_sequence, true);
+    commitGeometry(surface);
+    try expect(surface.window.ack.state == 0);
+    notifyGeometry(fixture_sequence - 1, false);
+    try expect(surface.window.ack.state == 0);
+    notifyGeometry(fixture_sequence, false);
+    try t.expectEqual(@as(u32, c.XDG_TOPLEVEL_STATE_FULLSCREEN), surface.window.ack.state);
+    try t.expectEqual(@as(i32, 0), surface.tree.*.node.x);
+    try t.expectEqual(@as(i32, 0), surface.tree.*.node.y);
+    const initial_configures = fixture_configures;
+    push(c.xcb_configure_request_event_t{ .response_type = c.XCB_CONFIGURE_REQUEST, .window = 1, .width = 12, .height = 20, .value_mask = c.XCB_CONFIG_WINDOW_WIDTH | c.XCB_CONFIG_WINDOW_HEIGHT });
+    World.fire(false);
+    try t.expectEqual(initial_configures, fixture_configures);
+    try t.expectEqual(@as(usize, 1), fixture_synthetic);
+    try t.expectEqual(@as(u16, 1200), fixture_synthetic_event.width);
+
+    try expect(c.xwm_toggle_mode(surface, false));
+    try expect(surface.fullscreen and surface.maximized);
+    try t.expectEqual(initial_configures, fixture_configures);
+    try expect(c.xwm_toggle_mode(surface, true));
+    try expect(!surface.fullscreen and surface.maximized);
+    try t.expectEqual(@as(u32, 855), fixture_config.height);
+    notifyGeometry(fixture_sequence, false);
+    try t.expectEqual(@as(u32, c.XDG_TOPLEVEL_STATE_FULLSCREEN), surface.window.ack.state);
+    commitGeometry(surface);
+    try t.expectEqual(@as(u32, c.XDG_TOPLEVEL_STATE_MAXIMIZED), surface.window.ack.state);
+    server.heads[0].usable.height = 560;
+    c.xwm_reconfigure(surface);
+    try t.expectEqual(@as(u32, 840), fixture_config.height);
+    notifyGeometry(fixture_sequence, false);
+    commitGeometry(surface);
+    try t.expectEqual(@as(u32, c.XDG_TOPLEVEL_STATE_MAXIMIZED), surface.window.ack.state);
+    try expect(c.xwm_toggle_mode(surface, false));
+    try t.expectEqual(@as(u32, 300), fixture_config.width);
+    try t.expectEqual(@as(u32, 240), fixture_config.height);
+    commitGeometry(surface);
+    notifyGeometry(fixture_sequence, false);
+    try expect(!surface.fullscreen and !surface.maximized and surface.window.ack.state == 0);
+    try t.expectEqualSlices(u32, &.{300}, mode_values[0..mode_count]);
+    try t.expectEqual(@as(i32, 50), surface.tree.*.node.x);
+    try t.expectEqual(@as(i32, 60), surface.tree.*.node.y);
+
+    modeEvent(1, horizontal_atom, 0);
+    notifyGeometry(fixture_sequence, false);
+    commitGeometry(surface);
+    try t.expectEqual(@as(u32, 1200), fixture_config.width);
+    try t.expectEqual(@as(u32, 240), fixture_config.height);
+    push(c.xcb_configure_request_event_t{ .response_type = c.XCB_CONFIGURE_REQUEST, .window = 1, .x = 80, .y = 120, .width = 45, .height = 320, .value_mask = c.XCB_CONFIG_WINDOW_X | c.XCB_CONFIG_WINDOW_Y | c.XCB_CONFIG_WINDOW_WIDTH | c.XCB_CONFIG_WINDOW_HEIGHT });
+    World.fire(false);
+    try t.expectEqual(@as(i32, 0), fixture_config.x);
+    try t.expectEqual(@as(i32, 120), fixture_config.y);
+    try t.expectEqual(@as(u32, 1200), fixture_config.width);
+    try t.expectEqual(@as(u32, 320), fixture_config.height);
+    notifyGeometry(fixture_sequence, false);
+    commitGeometry(surface);
+    modeEvent(0, horizontal_atom, 0);
+    try t.expectEqual(@as(i32, 75), fixture_config.x);
+    try t.expectEqual(@as(i32, 120), fixture_config.y);
+    try t.expectEqual(@as(u32, 300), fixture_config.width);
+    try t.expectEqual(@as(u32, 320), fixture_config.height);
+    notifyGeometry(fixture_sequence, false);
+    commitGeometry(surface);
+    state.destroySurface(0);
+    // Window and manager allocations remain until the normal cleanup.
+    try expect(allocations >= before);
 }

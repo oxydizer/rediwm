@@ -312,7 +312,9 @@ fn mode(s: *Surface, full: bool, enabled: bool) void {
 // client xdg requests. A second shortcut may precede the first client ack.
 export fn window_toggle_mode(target: ?*Surface, full: bool) bool {
     const s = target orelse return false;
-    if (s.top == null or s.root == null or s.minimized or s.server.*.locker != null) return false;
+    if (s.root == null or s.minimized or s.server.*.locker != null) return false;
+    if (xwayland and s.xwindow != null) return c.xwm_toggle_mode(s, full);
+    if (s.top == null) return false;
     if (full) {
         if (s.fullscreen) s.fullscreen_head = null;
         mode(s, true, !s.fullscreen);

@@ -204,6 +204,7 @@ $(out)/x11.zig: $(out)/seat.zig xselection.h $(out)/xwayland-shell-server.h
 test-xwm: $(out)/x11.zig $(out)/xwayland-shell.o
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_xwm.zig -Mnative_scene=$< -femit-bin=$(out)/xwm-test.o
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/xwm.zig -Mnative_scene=$< $(out)/xwm-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server)
+	zig test $(ZIG_FLAGS) ../native_xwm_mode.zig
 
 .PHONY: test-xselection
 test-xselection: $(out)/x11.zig

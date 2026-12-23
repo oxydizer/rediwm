@@ -143,6 +143,7 @@ fn applyContent(surface: *Surface, update: *Update) bool {
             surface.xserial = update.xserial;
             c.xwm_associate(surface);
         }
+        if (surface.xwindow != null) c.xwm_commit_mode(surface);
     }
     if (surface.layer != null) {
         c.layer_apply(surface, update);

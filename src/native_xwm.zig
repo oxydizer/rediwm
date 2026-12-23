@@ -14,7 +14,20 @@ const Connection = ?*c.xcb_connection_t;
 
 const startup_timeout_ms = 10_000;
 
-pub const Atoms = struct { serial: Atom = 0, protocols: Atom = 0, delete_window: Atom = 0, net_state: Atom = 0, modal: Atom = 0 };
+pub const Atoms = struct {
+    serial: Atom = 0,
+    protocols: Atom = 0,
+    delete_window: Atom = 0,
+    net_state: Atom = 0,
+    modal: Atom = 0,
+    fullscreen: Atom = 0,
+    horizontal: Atom = 0,
+    vertical: Atom = 0,
+
+    pub fn modeAtoms(self: Atoms) @import("native_xwm_mode.zig").Atoms {
+        return .{ .fullscreen = self.fullscreen, .horizontal = self.horizontal, .vertical = self.vertical, .modal = self.modal };
+    }
+};
 
 pub const Manager = struct {
     server: *Server,
@@ -79,7 +92,24 @@ pub const Manager = struct {
             .net_state = xwm_atom(self.connection, "_NET_WM_STATE"),
             .modal = xwm_atom(self.connection, "_NET_WM_STATE_MODAL"),
         };
-        inline for (@typeInfo(Atoms).@"struct".field_names) |name| if (@field(self.atoms, name) == 0) return error.Failed;
+        for ([_]Atom{ self.atoms.serial, self.atoms.protocols, self.atoms.delete_window, self.atoms.net_state, self.atoms.modal }) |atom| if (atom == 0) return error.Failed;
+    }
+
+    fn publishModes(self: *Manager, owner: c.xcb_window_t) void {
+        self.atoms.fullscreen = xwm_atom(self.connection, "_NET_WM_STATE_FULLSCREEN");
+        self.atoms.horizontal = xwm_atom(self.connection, "_NET_WM_STATE_MAXIMIZED_HORZ");
+        self.atoms.vertical = xwm_atom(self.connection, "_NET_WM_STATE_MAXIMIZED_VERT");
+        const supported = xwm_atom(self.connection, "_NET_SUPPORTED");
+        const wm_check = xwm_atom(self.connection, "_NET_SUPPORTING_WM_CHECK");
+        const name = xwm_atom(self.connection, "_NET_WM_NAME");
+        const utf8 = xwm_atom(self.connection, "UTF8_STRING");
+        if (self.atoms.fullscreen == 0 or self.atoms.horizontal == 0 or self.atoms.vertical == 0 or supported == 0 or wm_check == 0 or name == 0 or utf8 == 0) return;
+        // Advertise only implemented state atoms, not the rest of EWMH.
+        const list = [_]Atom{ wm_check, name, self.atoms.net_state, self.atoms.modal, self.atoms.fullscreen, self.atoms.horizontal, self.atoms.vertical };
+        _ = c.xcb_change_property(self.connection, c.XCB_PROP_MODE_REPLACE, self.root, supported, c.XCB_ATOM_ATOM, 32, list.len, &list);
+        _ = c.xcb_change_property(self.connection, c.XCB_PROP_MODE_REPLACE, self.root, wm_check, c.XCB_ATOM_WINDOW, 32, 1, &owner);
+        _ = c.xcb_change_property(self.connection, c.XCB_PROP_MODE_REPLACE, owner, wm_check, c.XCB_ATOM_WINDOW, 32, 1, &owner);
+        _ = c.xcb_change_property(self.connection, c.XCB_PROP_MODE_REPLACE, owner, name, utf8, 8, "RediWM".len, "RediWM");
     }
 
     // Become the window manager of a server that reported its display.
@@ -102,6 +132,7 @@ pub const Manager = struct {
         for ([_][*:0]const u8{ "WM_S0", "_NET_WM_CM_S0" }) |role| {
             _ = c.xcb_set_selection_owner(connection, owner, xwm_atom(connection, role), c.XCB_CURRENT_TIME);
         }
+        self.publishModes(owner);
         self.source = c.wl_event_loop_add_fd(self.loop(), c.xcb_get_file_descriptor(connection), c.WL_EVENT_READABLE, dispatch, self);
         if (self.source == null) return error.Failed;
         if (server.awaiting_x11) {

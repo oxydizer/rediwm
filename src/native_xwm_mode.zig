@@ -51,8 +51,8 @@ pub const Rect = struct {
             y < std.math.minInt(i16) or y > std.math.maxInt(i16) or
             w > std.math.maxInt(u16) or h > std.math.maxInt(u16)) return null;
         const result: Rect = .{
-            .x = scale.surfacePosition(@intCast(@as(i64, box.x) - origin_x), factor),
-            .y = scale.surfacePosition(@intCast(@as(i64, box.y) - origin_y), factor),
+            .x = @intFromFloat(@ceil(x - 1e-9)),
+            .y = @intFromFloat(@ceil(y - 1e-9)),
             .width = scale.surfaceLength(box.width, factor),
             .height = scale.surfaceLength(box.height, factor),
         };
@@ -259,6 +259,9 @@ test "X11 mode logical geometry rounds dimensions without growth and bounds X pr
     const result = Rect.fromLogical(box, -500, 0, 1.25).?;
     try t.expectEqual(@as(i32, 125), result.x);
     try t.expectEqual(box.width, scale.worldLength(result.width, 1.25));
+    const odd = Rect.fromLogical(Rect{ .x = 3, .y = -3, .width = 11, .height = 9 }, 0, 0, 1.1).?;
+    try t.expectEqual(@as(i32, 3), scale.worldFloor(odd.x, 1.1));
+    try t.expectEqual(@as(i32, -3), scale.worldFloor(odd.y, 1.1));
     try t.expectEqual(box.height, scale.worldLength(result.height, 1.25));
     try t.expect(Rect.fromLogical(box, -40000, 0, 2) == null);
     try t.expect(Rect.fromLogical(box, 0, 0, std.math.nan(f64)) == null);

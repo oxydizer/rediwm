@@ -65,6 +65,7 @@ export fn layer_arrange(server: *Server, resizing: bool) void {
         var it = wl.Surfaces.init(&server.surfaces);
         while (it.next()) |s| {
             if (s.top != null and (s.maximized or s.tile != 0) and !s.fullscreen and s.phase != c.INITIAL and s.visual.primary == i) c.window_configure(s);
+            if (@hasDecl(c, "xwm_reconfigure")) if (s.xwindow != null and s.visual.primary == i) c.xwm_reconfigure(s);
         }
     }
 }

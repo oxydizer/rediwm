@@ -36,6 +36,7 @@ export fn output_resized(server: *Server) void {
     while (surfaces.next()) |surface| {
         if (surface.top != null and surface.phase != c.INITIAL and (surface.maximized or surface.fullscreen or surface.tile != 0))
             c.window_configure(surface);
+        if (@hasDecl(c, "xwm_reconfigure")) if (surface.xwindow != null) c.xwm_reconfigure(surface);
     }
 }
 
