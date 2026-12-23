@@ -4,12 +4,6 @@ const c = @import("native_scene");
 const h = @import("protocols.zig");
 const R = [*c]c.struct_wl_resource;
 
-export fn start_drag(_: ?*c.struct_wl_client, _: R, _: R, _: R, _: R, _: u32) void {
-    unreachable;
-}
-export fn drag_device_gone(_: *c.struct_clipboard, _: R) void {}
-export fn drag_source_gone(_: *c.struct_data_source) void {}
-
 test "selection offers lose authority permanently and serial reuse is scoped to primary ownership" {
     inline for (.{ false, true }) |primary| {
         var seat: c.struct_seat = .{};
@@ -74,4 +68,60 @@ test "foreign transfer takes only advertised descriptors and rejected transfers 
     try expect(close(fds[0]) == -1 and received == -1);
     c.source_send(&source, "a", fds[1]);
     try expect(received == fds[1] and close(fds[1]) == 0);
+}
+
+export fn seat_begin_drag(_: *c.struct_seat) void {}
+test "drop outlives grab only for an accepted offer and matching enter serial" {
+    const touch = @import("touch.zig");
+    defer touch.hit = null;
+    for (0..4) |scenario| {
+        var server: c.struct_server = .{};
+        var seat: c.struct_seat = .{ .server = &server, .buttons = 1, .press_serial = 55 };
+        const client: *c.struct_wl_client = @ptrCast(&seat);
+        var surface: c.struct_surface = .{ .base = h.entries[7].handle() };
+        surface.root = &surface;
+        surface.base.*.client = client;
+        seat.focus = &surface;
+        seat.hover = &surface;
+        touch.hit = &surface;
+        h.globals = 0;
+        h.errors = 0;
+        c.wl_list_init(&h.notifications);
+        try expect(c.clipboard_init(&seat, null));
+        h.bindings[0].?(client, &seat.clipboard, 3, 1);
+        const m = h.entries[1].handle();
+        const manager = h.entries[1].requests(c.struct_wl_data_device_manager_interface);
+        manager.get_data_device.?(client, m, 2, null);
+        manager.create_data_source.?(client, m, 3);
+        const d = h.entries[2].handle();
+        const s = h.entries[3].handle();
+        h.entries[3].requests(c.struct_wl_data_source_interface).offer.?(client, s, "text/plain");
+        c.remember_input(&seat, d, 55);
+        if (scenario == 3) server.locker = @ptrCast(@alignCast(&server));
+        c.start_drag(client, d, s, surface.base, null, 55);
+        if (scenario == 3) {
+            try expect(seat.transfer == null);
+        } else {
+            try expect(seat.transfer != null and h.entries[0].data != null);
+            const offer = h.entries[0].handle();
+            const ops = h.entries[0].requests(c.struct_wl_data_offer_interface);
+            ops.set_actions.?(client, offer, 3, 3);
+            try expect(h.errors == 1 and h.last_error == c.WL_DATA_OFFER_ERROR_INVALID_ACTION);
+            ops.set_actions.?(client, offer, 1, 1);
+            ops.accept.?(client, offer, if (scenario == 1) touch.serial +% 1 else touch.serial, "text/plain");
+            if (scenario == 2) {
+                surface.root = null;
+                c.drag_sync(&seat);
+            } else c.drag_release(&seat);
+            try expect(seat.transfer == null and c.wl_list_empty(&h.notifications) != 0);
+            if (scenario == 0) {
+                try expect(h.entries[0].data != null);
+                ops.finish.?(client, offer);
+            }
+            try expect(h.entries[0].data == null);
+            c.wl_resource_destroy(offer);
+        }
+        for ([_]usize{ 3, 2, 1 }) |index| c.wl_resource_destroy(h.entries[index].handle());
+        h.entries[7] = .{};
+    }
 }

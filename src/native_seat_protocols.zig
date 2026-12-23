@@ -3,6 +3,7 @@ comptime {
     _ = @import("native_touch.zig");
     _ = @import("native_text.zig");
     _ = @import("native_clipboard.zig");
+    _ = @import("native_drag.zig");
     _ = @import("native_cursor.zig");
     _ = @import("native_idle.zig");
     _ = @import("native_protocols.zig");
