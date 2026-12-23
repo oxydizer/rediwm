@@ -123,6 +123,8 @@ struct desktop_host {
   bool (*menu_open)(void *context);
   /* Optional nonmodal presentation (notification preview). */
   bool (*menu_visible)(void *context);
+  /* A trusted capture picker may cover a fullscreen window. */
+  bool (*capture_picker_open)(void *context);
   /* Optional premultiplied ARGB scrim behind a modal menu. */
   uint32_t (*menu_scrim)(void *context);
   bool (*menu_paint)(void *context, uint32_t *pixels);
@@ -174,6 +176,8 @@ struct desktop_capture_output {
   int pixel_width, pixel_height;
   char name[48];
 };
+struct desktop_capture_window { uint64_t id; int x, y, width, height; };
+bool desktop_capture_window_at(void *server, uint32_t head, uint64_t layout_revision, int x, int y, struct desktop_capture_window *out);
 struct desktop_capture_request {
   uint64_t id, layout_revision, window;
   uint32_t head;

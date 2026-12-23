@@ -110,13 +110,14 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         with rules.open("a") as settings:
             settings.write(f'[taskbar_theme]\ndanger = "#{palette[0]}"\nwindow_close_fg = "#{palette[1]}"\n')
         env["REDIWM_CONFIG"] = str(rules)
-    screenshot = "--native-screenshot-output" in sys.argv or "--native-screenshot-clipboard-only" in sys.argv
+    picker = "--native-screenshot-picker" in sys.argv
+    screenshot = picker or "--native-screenshot-output" in sys.argv or "--native-screenshot-clipboard-only" in sys.argv
     disk = "--native-screenshot-output" in sys.argv
     if screenshot:
         assert desktop_binary
         native_config = root / "native.toml"
         native_config.write_text(f"[compositor]\nscreenshot_save_to_disk = {str(disk).lower()}\n"
-                                 '[keybinds]\n"Print" = "screenshot_output"\n')
+                                 '[keybinds]\n"Print" = "screenshot_output"\n"Ctrl+Shift+s" = "screenshot_region"\n')
         env["REDIWM_CONFIG"] = str(native_config)
     command = [desktop_binary or out / app, parent, child]
     if "--supervised" in sys.argv and "--owned-xwayland" not in sys.argv:
@@ -200,6 +201,57 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
             assert saved.read_bytes() == clipboard.read_bytes(), "clipboard differs from saved PNG"
         else:
             assert not (root / "Pictures").exists(), "clipboard-only created a destination"
+        if picker:
+            # Capture the settled scene before modal overlay, and find a
+            # green pixel of the real SHM peer for isolated window picking.
+            box = ipc.get_window_debug(identity)["client_box"]
+            with Image.open(clipboard) as reference:
+                rgb = reference.convert("RGB")
+                green = next(((x, y) for y in range(110, rgb.height)
+                              for x in range(rgb.width) if rgb.getpixel((x, y)) == (0, 255, 0)), None)
+                if green is None:
+                    green = next(((x, y) for y in range(rgb.height)
+                                  for x in range(rgb.width) if rgb.getpixel((x, y)) == (0, 255, 0)), None)
+            assert green, "real window content missing"
+            def open_picker():
+                ipc.key(29, True)
+                ipc.key(42, True)
+                ipc.key_down_up(31)
+                ipc.key(42, False)
+                ipc.key(29, False)
+                wait_for(lambda: (ui.client_snapshot(identity).get("menu") or {}).get("kind") == "capture",
+                         "capture picker did not open")
+            def changed_size(pred):
+                try:
+                    with Image.open(clipboard) as image:
+                        return pred(image.size)
+                except (OSError, FileNotFoundError):
+                    return False
+            open_picker()
+            ipc.key_down_up(1)
+            wait_for(lambda: (ui.client_snapshot(identity).get("menu") or {}).get("kind") != "capture", "Escape did not dismiss picker")
+            before = clipboard.read_bytes()
+            open_picker()
+            x, y = box["x"] + 40, box["y"] + 130
+            ipc.move_cursor(x, y)
+            ipc.pointer_button(0x110, True)
+            ipc.move_cursor(x + 64, y + 48)
+            ipc.pointer_button(0x110, False)
+            wait_for(lambda: changed_size(lambda s: s == (64, 48)), "region PNG missing", timeout=10)
+            assert clipboard.read_bytes() != before
+            open_picker()
+            ui.client_click(identity, {"menu": "capture/window"})
+            ipc.click_at(box["x"] + green[0], box["y"] + green[1])
+            wait_for(lambda: changed_size(lambda s: s[0] <= 18 and s[1] <= 14),
+                     "isolated window PNG missing", timeout=10)
+            with Image.open(clipboard) as image:
+                assert (0, 255, 0) in list(image.convert("RGB").getdata()), "window capture lost green content"
+            open_picker()
+            ui.client_click(identity, {"menu": "capture/monitor"})
+            wait_for(lambda: changed_size(lambda s: s[0] > 320 and s[1] > 100),
+                     "picker fullscreen PNG missing", timeout=10)
+            assert not (root / "Pictures").exists()
+            print("PASS: native screenshot picker cancellation, region, isolated window and fullscreen")
         peer.terminate()
         peer.wait(timeout=5)
         ipc.close_window(identity)

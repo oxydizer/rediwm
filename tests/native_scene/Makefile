@@ -291,3 +291,7 @@ power:
 native-screenshot-output: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --native-screenshot-output
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --native-screenshot-clipboard-only
+
+.PHONY: native-screenshot-picker
+native-screenshot-picker: desktop
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --native-screenshot-picker

@@ -60,6 +60,7 @@ power_menu: @import("native_power_menu.zig") = .{},
 emoji: @import("native_emoji.zig") = .{},
 notices: @import("native_notifications.zig") = .{},
 capturing: bool = false,
+picker: @import("native_capture_picker.zig") = .{},
 capture_box: Box = .{},
 icon_service: ?*icons.IconService = null,
 catalog: []const applications.AppEntry = &.{},
@@ -310,7 +311,7 @@ pub fn layoutMenu(self: *Bar) void {
     var notice_anchor = self.notice_box;
     notice_anchor.x += self.box.x;
     notice_anchor.y += self.box.y;
-    if (self.start.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.settings.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
+    if (self.picker.open or self.start.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.settings.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
     self.power_menu.layout(self.output);
     self.emoji.layout(self.output);
     var clock_anchor = self.clock_box;
@@ -322,6 +323,7 @@ pub fn layoutMenu(self: *Bar) void {
     volume_anchor.y += self.box.y;
     self.volume.layout(self.work, volume_anchor, self.position);
     self.settings.layout(self.work);
+    self.picker.layout(self.output);
 }
 
 pub fn dismiss(self: *Bar) void {
@@ -333,21 +335,23 @@ pub fn dismiss(self: *Bar) void {
     self.calendar.dismiss();
     self.volume.dismiss();
     self.settings.dismiss();
+    self.picker.dismiss();
     self.dirty = true;
 }
 
 pub fn menuOpen(self: *const Bar) bool {
-    return self.start.open or self.notices.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.settings.open;
+    return self.picker.open or self.start.open or self.notices.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.settings.open;
 }
 
 pub fn menuVisible(self: *const Bar) bool {
+    if (self.picker.retiring) return false;
     if (self.menuOpen()) return true;
     const m = self.notices.manager orelse return false;
     return !m.locked and m.preview.id != null and self.notices.visible();
 }
 
 pub fn menuPaint(self: *Bar, pixels: [*c]u32) bool {
-    return if (self.settings.open) self.settings.paint(pixels) else if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.volume.open) self.volume.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
+    return if (self.picker.open) self.picker.paint(pixels) else if (self.settings.open) self.settings.paint(pixels) else if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.volume.open) self.volume.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
 }
 
 pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u64, result: *native.struct_panel_box, delay: *c_int) bool {
@@ -375,7 +379,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     }
     if (self.dirty) self.arrange();
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
-    const menu = if (self.settings.open) self.settings.box else if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.volume.open) self.volume.box else if (self.calendar.open) self.calendar.box else if (self.start.open) self.start.box else self.notices.box;
+    const menu = if (self.picker.open) self.picker.box else if (self.settings.open) self.settings.box else if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.volume.open) self.volume.box else if (self.calendar.open) self.calendar.box else if (self.start.open) self.start.box else self.notices.box;
     result.menu_x = menu.x;
     result.menu_y = menu.y;
     result.menu_width = menu.width;
@@ -513,7 +517,12 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
     self.dirty = false;
 }
 
-pub fn motion(self: *Bar, x: f64, y: f64, inside: bool, changed: *bool) bool {
+pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
+    if (self.picker.open) {
+        changed.* = self.picker.motion(x, y, inside, server);
+        self.dirty = self.dirty or changed.*;
+        return inside;
+    }
     const hit = inside and self.box.contains(x, y);
     const local_x = x - @as(f64, @floatFromInt(self.box.x));
     const local_y = y - @as(f64, @floatFromInt(self.box.y));
@@ -544,6 +553,13 @@ pub fn motion(self: *Bar, x: f64, y: f64, inside: bool, changed: *bool) bool {
 }
 
 pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@import("../desktop/app.zig").App) u64 {
+    if (self.picker.open) {
+        if (self.picker.pointer) |p| _ = self.picker.motion(@floatFromInt(p.x), @floatFromInt(p.y), true, server);
+        self.picker.button(code, pressed);
+        self.layoutMenu();
+        self.dirty = true;
+        return 0;
+    }
     if (self.emoji.open) {
         self.emoji.button(code, pressed);
         self.layoutMenu();
@@ -724,7 +740,7 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         .list_view = false,
         .location_field = empty,
         .toolbar = controls.items,
-        .menu = if (self.settings.open) self.settings.snapshot(mem) else if (self.emoji.open) self.emoji.snapshot(mem) else if (self.power_menu.open) self.power_menu.snapshot(mem) else if (self.volume.open) self.volume.inspection(mem) else if (self.calendar.open) self.calendar.snapshot(mem) else if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
+        .menu = if (self.picker.open) self.picker.snapshot(mem) else if (self.settings.open) self.settings.snapshot(mem) else if (self.emoji.open) self.emoji.snapshot(mem) else if (self.power_menu.open) self.power_menu.snapshot(mem) else if (self.volume.open) self.volume.inspection(mem) else if (self.calendar.open) self.calendar.snapshot(mem) else if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
         .breadcrumbs = &.{},
         .sidebar_rows = &.{},
         .viewport = if (self.visible) self.work.rect() else self.output.rect(),

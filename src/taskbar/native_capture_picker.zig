@@ -1,0 +1,285 @@
+//! Modal screenshot picker using the common capture geometry and theme.
+//! Only real screenshot actions are exposed; recording is not wired here.
+const std = @import("std");
+const ui = @import("ui");
+const native = @import("c_native");
+const i18n = @import("i18n");
+const gfx = @import("c_gfx");
+const Capture = @import("../native_screenshot_host.zig");
+const Toolbar = @import("../screenshot/toolbar.zig");
+const Box = @import("native.zig").Box;
+const Inspection = ui.client_inspection;
+const Picker = @This();
+
+const Point = struct { x: i32, y: i32 };
+const Hit = struct { id: u64 = 0, x: i32 = 0, y: i32 = 0, width: i32 = 0, height: i32 = 0 };
+open: bool = false,
+retiring: bool = false,
+box: Box = .{},
+output: ?Capture.Output = null,
+save_to_disk: bool = true,
+toolbar: Toolbar = undefined,
+window_mode: bool = false,
+pointer: ?Point = null,
+anchor: ?Point = null,
+press: ?Toolbar.Control = null,
+window_press: u64 = 0,
+window_hover: Hit = .{},
+pending: ?Capture.Target = null,
+
+pub fn show(self: *Picker, output: Capture.Output, save: bool) void {
+    self.* = .{ .open = true, .output = output, .save_to_disk = save };
+    self.layout(.{ .width = output.width, .height = output.height });
+}
+
+pub fn dismiss(self: *Picker) void {
+    self.* = .{};
+}
+
+fn labelRoom(label: []const u8) i32 {
+    const tokens = ui.theme.shellPalette();
+    const size = ui.widgets.button.metrics(.md, tokens).font_size;
+    const text = ui.measure.textNaturalAtScale(label, .sans, 600, size, 1);
+    return @intFromFloat(@ceil(ui.widgets.button.naturalSize(.{ .label = label, .horizontal_padding = 8 }, tokens, text.w).w));
+}
+
+fn hint(self: *const Picker) []const u8 {
+    return if (self.window_mode) i18n.tr("Click a window · Esc to cancel") else if (self.save_to_disk) i18n.tr("Drag to save and copy · Esc to cancel") else i18n.tr("Drag to copy · Esc to cancel");
+}
+
+pub fn layout(self: *Picker, output: Box) void {
+    if (!self.open) return;
+    const chosen = self.output orelse return self.dismiss();
+    if (chosen.width != output.width or chosen.height != output.height or output.width < 100 or output.height < 110) return self.dismiss();
+    self.box = output;
+    self.toolbar = Toolbar.layoutScreenshot(output.width, .{
+        .window = labelRoom(i18n.tr("Window")),
+        .monitor = labelRoom(i18n.tr("Full Screen")),
+        .hint = @intFromFloat(@ceil(ui.measure.textNaturalAtScale(self.hint(), .sans, 400, 13, 1).w)),
+    });
+}
+
+fn point(self: *const Picker, x: f64, y: f64) Point {
+    return .{ .x = @intFromFloat(std.math.clamp(x, 0, @as(f64, @floatFromInt(self.box.width)))), .y = @intFromFloat(std.math.clamp(y, 0, @as(f64, @floatFromInt(self.box.height)))) };
+}
+
+fn control(self: *const Picker, p: Point) ?Toolbar.Control {
+    return self.toolbar.controlAt(@floatFromInt(p.x), @floatFromInt(p.y));
+}
+
+fn inToolbar(self: *const Picker, p: Point) bool {
+    return self.toolbar.box.containsPoint(@floatFromInt(p.x), @floatFromInt(p.y));
+}
+
+pub fn motion(self: *Picker, x: f64, y: f64, inside: bool, server: ?*anyopaque) bool {
+    if (!self.open) return false;
+    // A primary-output picker consumes clicks on other heads, but they
+    // cannot start a selection or choose a window on the primary head.
+    const on_output = x >= 0 and y >= 0 and x < f(self.box.width) and y < f(self.box.height);
+    const p = if (inside and (on_output or self.anchor != null)) self.point(x, y) else null;
+    var hit: Hit = .{};
+    if (p) |pos| {
+        if (self.window_mode and !self.inToolbar(pos)) if (server) |s| {
+            var raw: native.struct_desktop_capture_window = .{};
+            const output = self.output.?;
+            if (native.desktop_capture_window_at(s, output.head, output.layout_revision, pos.x, pos.y, &raw))
+                hit = .{ .id = raw.id, .x = raw.x, .y = raw.y, .width = raw.width, .height = raw.height };
+        };
+    }
+    const before = if (self.pointer) |pos| self.control(pos) else null;
+    const after = if (p) |pos| self.control(pos) else null;
+    const changed = before != after or (self.anchor != null and !std.meta.eql(p, self.pointer)) or !std.meta.eql(hit, self.window_hover);
+    self.pointer = p;
+    self.window_hover = hit;
+    if (p == null) {
+        self.anchor = null;
+        self.press = null;
+        self.window_press = 0;
+    }
+    return changed;
+}
+
+fn region(self: *const Picker) ?Capture.Region {
+    const first = self.anchor orelse return null;
+    const last = self.pointer orelse return null;
+    const x = @min(first.x, last.x);
+    const y = @min(first.y, last.y);
+    return .{ .x = x, .y = y, .width = @max(first.x, last.x) - x, .height = @max(first.y, last.y) - y };
+}
+
+fn complete(self: *Picker, target: Capture.Target) void {
+    self.open = false;
+    self.retiring = true;
+    self.box = .{};
+    self.pending = target;
+}
+
+pub fn take(self: *Picker) ?Capture.Target {
+    const target = self.pending orelse return null;
+    self.pending = null;
+    return target;
+}
+
+pub fn button(self: *Picker, code: u32, down: bool) void {
+    if (!self.open) return;
+    if (code == 0x111 and down) return self.dismiss();
+    if (code != 0x110) return;
+    const pos = self.pointer orelse return;
+    if (down) {
+        if (self.inToolbar(pos)) self.press = self.control(pos) else if (self.window_mode) {
+            self.window_press = self.window_hover.id;
+        } else self.anchor = pos;
+        return;
+    }
+    if (self.press) |pressed| {
+        self.press = null;
+        if (self.control(pos) != pressed) return;
+        switch (pressed) {
+            .screenshot => self.window_mode = false,
+            .window => self.window_mode = true,
+            .monitor => self.complete(.{ .output = self.output.? }),
+            .cancel => self.dismiss(),
+            else => {},
+        }
+        return;
+    }
+    if (self.window_mode) {
+        const id = self.window_press;
+        self.window_press = 0;
+        if (id != 0 and id == self.window_hover.id and !self.inToolbar(pos)) self.complete(.{ .window = .{ .output = self.output.?, .id = id } });
+    } else if (self.region()) |area| {
+        self.anchor = null;
+        if (area.width >= 2 and area.height >= 2) self.complete(.{ .region = .{ .output = self.output.?, .box = area } });
+    }
+}
+
+pub fn key(self: *Picker, sym: u32) void {
+    if (sym == gfx.XKB_KEY_Escape) self.dismiss();
+}
+
+fn f(value: i32) f32 {
+    return @floatFromInt(value);
+}
+fn rect(box: Toolbar.Box, toolbar: Toolbar.Box) ui.widgets.button.Rect {
+    return .{ .x = f(box.x + toolbar.x), .y = f(box.y + toolbar.y), .w = f(box.width), .h = f(box.height) };
+}
+
+fn outline(renderer: *ui.paint.Renderer, bounds: Capture.Region, width: i32, height: i32) void {
+    const x = std.math.clamp(bounds.x, 0, width);
+    const y = std.math.clamp(bounds.y, 0, height);
+    const right = std.math.clamp(bounds.x + bounds.width, x, width);
+    const bottom = std.math.clamp(bounds.y + bounds.height, y, height);
+    const shade = ui.theme.global.screenshot_shade;
+    renderer.fillRect(0, 0, f(width), f(y), .{ .color = shade });
+    renderer.fillRect(0, f(bottom), f(width), f(height - bottom), .{ .color = shade });
+    renderer.fillRect(0, f(y), f(x), f(bottom - y), .{ .color = shade });
+    renderer.fillRect(f(right), f(y), f(width - right), f(bottom - y), .{ .color = shade });
+    renderer.fillRect(f(x), f(y), f(right - x), f(bottom - y), .{ .color = .{ 0, 0, 0, 0 }, .border_width = 2, .border_color = ui.theme.global.screenshot_border });
+}
+
+fn state(self: *const Picker, item: Toolbar.Control) ui.widgets.button.State {
+    const p = self.pointer orelse return .{};
+    if (self.control(p) != item) return .{};
+    return .{ .pointer = if (self.press == item) .press else .hover };
+}
+
+pub fn paint(self: *Picker, ptr: [*c]u32) bool {
+    if (!self.open or self.box.width <= 0 or self.box.height <= 0) return false;
+    const pixels = ptr[0..@intCast(self.box.width * self.box.height)];
+    @memset(pixels, 0);
+    var renderer = ui.paint.Renderer.init(pixels, self.box.width, self.box.height, 1);
+    const palette = ui.theme.shellPalette();
+    renderer.palette = palette;
+    const selection = if (self.window_mode and self.window_hover.id != 0) Capture.Region{
+        .x = self.window_hover.x,
+        .y = self.window_hover.y,
+        .width = self.window_hover.width,
+        .height = self.window_hover.height,
+    } else self.region() orelse Capture.Region{ .x = 0, .y = 0, .width = 0, .height = 0 };
+    outline(&renderer, selection, self.box.width, self.box.height);
+    const t = self.toolbar;
+    renderer.fillRect(f(t.box.x), f(t.box.y), f(t.box.width), Toolbar.bar_height, .{ .color = palette.window_bg, .radius = 9, .border_width = 1, .border_color = palette.border_hover });
+    const buttons = ui.widgets.button;
+    buttons.paint(&renderer, rect(t.modes[0], t.box), .{ .variant = if (self.window_mode) .ghost else .primary, .icon = .camera, .label = i18n.tr("Screenshot") }, self.state(.screenshot));
+    buttons.paint(&renderer, rect(t.window, t.box), .{ .variant = if (self.window_mode) .primary else .secondary, .label = i18n.tr("Window"), .horizontal_padding = 8 }, self.state(.window));
+    buttons.paint(&renderer, rect(t.monitor, t.box), .{ .variant = .secondary, .label = i18n.tr("Full Screen"), .horizontal_padding = 8 }, self.state(.monitor));
+    buttons.paint(&renderer, rect(t.cancel, t.box), .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Cancel") }, self.state(.cancel));
+    renderer.drawTextCentered(f(t.box.x), f(t.box.y + Toolbar.bar_height + 6), f(t.box.width), 22, .{ .content = self.hint(), .font_size = 13, .color = ui.theme.global.screenshot_fg });
+    return true;
+}
+
+pub fn snapshot(self: *const Picker, a: std.mem.Allocator) ?Inspection.MenuState {
+    if (!self.open) return null;
+    const controls = [_]Toolbar.Control{ .screenshot, .window, .monitor, .cancel };
+    const rows = a.alloc(Inspection.MenuRow, controls.len) catch return null;
+    for (controls, rows) |item, *row| {
+        const r = rect(self.toolbar.controlBox(item), self.toolbar.box);
+        row.* = .{ .id = std.fmt.allocPrint(a, "capture/{s}", .{@tagName(item)}) catch return null, .enabled = true, .rect = .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h } };
+    }
+    return .{ .kind = "capture", .rows = rows };
+}
+
+test "native screenshot picker region clamps, reverses, ignores toolbar and cancels" {
+    var picker: Picker = .{};
+    picker.show(.{ .width = 800, .height = 600, .layout_revision = 12 }, true);
+    _ = picker.motion(500, 400, true, null);
+    picker.button(0x110, true);
+    _ = picker.motion(50, 150, true, null);
+    picker.button(0x110, false);
+    const selected = picker.take().?.region;
+    try std.testing.expectEqual(Capture.Region{ .x = 50, .y = 150, .width = 450, .height = 250 }, selected.box);
+    try std.testing.expect(!picker.open and picker.retiring);
+    picker.show(.{ .width = 800, .height = 600 }, false);
+    _ = picker.motion(200, 200, true, null);
+    picker.button(0x110, true);
+    _ = picker.motion(900, 999, true, null);
+    picker.button(0x110, false);
+    try std.testing.expectEqual(Capture.Region{ .x = 200, .y = 200, .width = 600, .height = 400 }, picker.take().?.region.box);
+    picker.show(.{ .width = 800, .height = 600 }, true);
+    picker.key(gfx.XKB_KEY_Escape);
+    try std.testing.expect(!picker.open and picker.take() == null);
+}
+
+test "native screenshot picker stable window token and monitor controls" {
+    var picker: Picker = .{};
+    picker.show(.{ .width = 800, .height = 600 }, false);
+    const button_rect = picker.toolbar.window;
+    _ = picker.motion(f(picker.toolbar.box.x + button_rect.x + 5), f(picker.toolbar.box.y + button_rect.y + 5), true, null);
+    picker.button(0x110, true);
+    picker.button(0x110, false);
+    try std.testing.expect(picker.window_mode);
+    _ = picker.motion(200, 200, true, null);
+    picker.window_hover.id = 5;
+    picker.button(0x110, true);
+    picker.window_hover.id = 6;
+    picker.button(0x110, false);
+    try std.testing.expect(picker.take() == null);
+    picker.button(0x110, true);
+    picker.button(0x110, false);
+    try std.testing.expectEqual(@as(u64, 6), picker.take().?.window.id);
+    picker.show(.{ .width = 800, .height = 600, .head = 0, .layout_revision = 7 }, false);
+    const monitor = picker.toolbar.monitor;
+    _ = picker.motion(f(picker.toolbar.box.x + monitor.x + 5), f(picker.toolbar.box.y + monitor.y + 5), true, null);
+    picker.button(0x110, true);
+    picker.button(0x110, false);
+    try std.testing.expectEqual(@as(u64, 7), picker.take().?.output.layout_revision);
+}
+
+test "native screenshot picker paints transparent selection and ignores idle pointer motion" {
+    var picker: Picker = .{};
+    picker.show(.{ .width = 400, .height = 300 }, false);
+    try std.testing.expect(!picker.motion(40, 150, true, null));
+    try std.testing.expect(!picker.motion(50, 160, true, null));
+    picker.button(0x110, true);
+    try std.testing.expect(picker.motion(100, 220, true, null));
+    const pixels = try std.testing.allocator.alloc(u32, 400 * 300);
+    defer std.testing.allocator.free(pixels);
+    try std.testing.expect(picker.paint(pixels.ptr));
+    try std.testing.expectEqual(@as(u32, 0), pixels[190 * 400 + 75]);
+    try std.testing.expect(pixels[190 * 400 + 20] != 0);
+    picker.button(0x110, false);
+    picker.show(.{ .width = 400, .height = 300 }, true);
+    _ = picker.motion(410, 160, true, null);
+    picker.button(0x110, true);
+    try std.testing.expect(picker.anchor == null);
+}

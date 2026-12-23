@@ -188,6 +188,10 @@ const Shell = struct {
         show(nodeOf(&self.scrim), true);
     }
 
+    fn capturePickerOpen(self: *const Shell) bool {
+        return if (self.host.capture_picker_open) |get| get(self.host.context) else false;
+    }
+
     fn order(self: *Shell) void {
         self.orderPrompt();
         if (self.server.layer_count != 0) c.rediwm_node_lower_to_bottom(nodeOf(&self.view));
@@ -197,7 +201,7 @@ const Shell = struct {
         show(nodeOf(&self.panel), visible);
         self.orderScrim(visible);
         const menu_visible = if (self.host.menu_visible) |present| present(self.host.context) else self.host.menu_open.?(self.host.context);
-        show(nodeOf(&self.menu), visible and menu_visible);
+        show(nodeOf(&self.menu), self.server.locker == null and (visible or self.capturePickerOpen()) and menu_visible);
         if (self.server.locker != null) self.osd_visible = false;
         if (self.osd.buffer != null) show(nodeOf(&self.osd), self.osd_visible and self.server.locker == null);
     }
@@ -338,7 +342,31 @@ export fn desktop_panel_motion(server: *Server, x: f64, y: f64, inside: bool) bo
     const shell = of(server).?;
     const primary = server.heads[0].box;
     var changed = false;
-    const hit = shell.host.panel_motion.?(shell.host.context, x - @as(f64, @floatFromInt(primary.x)), y - @as(f64, @floatFromInt(primary.y)), inside and nodeOf(&shell.panel).enabled, &changed);
+    const hit = shell.host.panel_motion.?(shell.host.context, x - @as(f64, @floatFromInt(primary.x)), y - @as(f64, @floatFromInt(primary.y)), inside and (nodeOf(&shell.panel).enabled or shell.capturePickerOpen()), &changed);
     if (changed) desktop_changed(server);
     return hit;
+}
+
+// Select a visible window beneath the trusted picker, not beneath unrelated
+// panels, layers or windows. Return only a stable map token and logical bounds.
+export fn desktop_capture_window_at(server: *Server, head: u32, revision: u64, x: c_int, y: c_int, out: *c.struct_desktop_capture_window) bool {
+    const shell = of(server) orelse return false;
+    if (!shell.capturePickerOpen() or server.locker != null or revision != server.capture_layout_revision or head >= server.head_count) return false;
+    const area = server.heads[head].box;
+    if (x < 0 or y < 0 or x >= area.width or y >= area.height) return false;
+    const px: f64 = @floatFromInt(area.x + x);
+    const py: f64 = @floatFromInt(area.y + y);
+    var link: *c.struct_wl_list = server.stack.prev;
+    while (link != &server.stack) : (link = link.prev) {
+        const view: *View = @fieldParentPtr("link", link);
+        if (view.outputs == 0 or view == &shell.menu or view == &shell.scrim or view == &shell.osd) continue;
+        if (!c.rediwm_snap_contains(view.box, px, py)) continue;
+        const surface: *c.struct_surface = view.surface orelse return false;
+        const root: *c.struct_surface = surface.root orelse return false;
+        if (!isWindow(root) or !c.window_visible(root) or root.map_id == 0) return false;
+        const bounds = c.window_bounds(root);
+        out.* = .{ .id = root.map_id, .x = bounds.x - area.x, .y = bounds.y - area.y, .width = bounds.width, .height = bounds.height };
+        return true;
+    }
+    return false;
 }

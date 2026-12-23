@@ -41,6 +41,12 @@ const KeyTarget = struct {
     alt: bool = false,
 
     pub fn handleKey(self: *KeyTarget, sym: u32, text: []const u8) void {
+        if (self.bar.picker.open) {
+            self.bar.picker.key(sym);
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
         if (self.bar.emoji.open) {
             if (self.ctrl and !self.alt and sym == c.XKB_KEY_period) self.bar.emoji.dismiss() else self.bar.emoji.key(sym, if (self.alt or self.ctrl) "" else text, self.ctrl, self.shift);
             self.host.runEmojiSelection();
@@ -97,7 +103,7 @@ const KeyTarget = struct {
     }
 
     pub fn keyRepeats(self: *KeyTarget, sym: u32, text: []const u8) bool {
-        if (self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open or self.bar.calendar.open or self.bar.volume.open or self.bar.settings.open) return false;
+        if (self.bar.picker.open or self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open or self.bar.calendar.open or self.bar.volume.open or self.bar.settings.open) return false;
         if (self.bar.start.open) return !self.ctrl and !self.alt and switch (sym) {
             c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => true,
             else => text.len > 0 and text[0] >= ' ' and text[0] != 127,
@@ -945,12 +951,30 @@ const Host = struct {
 
     fn captureOpen(context: ?*anyopaque, head: u32, picker: bool) callconv(.c) bool {
         const self = from(context);
-        if (picker or !self.screenshot.active()) return false;
+        if (!self.screenshot.active()) return false;
+        if (self.bar.picker.open) {
+            self.bar.dismiss();
+            return true;
+        }
         const output = self.screenshot.currentOutput(head) orelse {
             captureReport(self, @import("i18n").tr("Screenshot failed"), "");
             return true;
         };
         const save = if (self.preferences) |*prefs| prefs.compositor.screenshot_save_to_disk else true;
+        if (picker) {
+            // The retained panel overlay is currently primary-output only.
+            // Do not silently capture another monitor.
+            if (head != 0 or output.width < 100 or output.height < 110) {
+                captureReport(self, @import("i18n").tr("Screenshot failed"), "");
+                return true;
+            }
+            self.text_paste.cancel();
+            self.bar.dismiss();
+            self.bar.picker.show(output, save);
+            self.bar.dirty = true;
+            self.keys.reset();
+            return true;
+        }
         self.screenshot.request(.{ .output = output }, save) catch |err|
             captureReport(self, @import("i18n").tr("Screenshot failed"), @errorName(err));
         return true;
@@ -966,11 +990,13 @@ const Host = struct {
             if (prefs.lookupKeybind(mods, @fromBackingInt(sym))) |action| {
                 if (auth_enabled and action == .lock_screen) return native.SHORTCUT_LOCK;
                 if (action == .toggle_emoji) return native.SHORTCUT_EMOJI;
+                if (action == .screenshot_region) return native.SHORTCUT_SCREENSHOT_REGION;
                 if (action == .screenshot_output) return native.SHORTCUT_SCREENSHOT_OUTPUT;
             }
         } else {
             if (auth_enabled and logo and !mods.ctrl and !mods.alt and !mods.shift and sym == c.XKB_KEY_l) return native.SHORTCUT_LOCK;
             if (mods.ctrl and !logo and !mods.alt and !mods.shift and sym == c.XKB_KEY_period) return native.SHORTCUT_EMOJI;
+            if (mods.ctrl and mods.shift and !mods.alt and !logo and (sym == c.XKB_KEY_s or sym == c.XKB_KEY_S)) return native.SHORTCUT_SCREENSHOT_REGION;
             if (!mods.ctrl and !mods.alt and !mods.shift and (sym == c.XKB_KEY_Print or sym == c.XKB_KEY_Sys_Req)) return native.SHORTCUT_SCREENSHOT_OUTPUT;
         }
         if (!self.target.alt or self.target.ctrl) return native.SHORTCUT_NONE;
@@ -1001,6 +1027,11 @@ const Host = struct {
 
     fn panelStep(context: ?*anyopaque, width: c_int, height: c_int, revision: u64, box: [*c]native.struct_panel_box, delay: [*c]c_int) callconv(.c) bool {
         const self = from(context);
+        if (self.bar.picker.open) {
+            const original = self.bar.picker.output.?;
+            const current = self.screenshot.currentOutput(original.head);
+            if (current == null or !std.meta.eql(current.?, original)) self.bar.dismiss();
+        }
         return self.bar.step(self.server, width, height, revision, @ptrCast(box), @ptrCast(delay));
     }
 
@@ -1023,7 +1054,7 @@ const Host = struct {
         const changed = bar.visible != visible;
         bar.visible = visible;
         if (!visible) {
-            bar.dismiss();
+            if (!bar.picker.open) bar.dismiss();
             bar.notices.box = .{};
             bar.notices.pointer = null;
             bar.notices.pressed = null;
@@ -1041,6 +1072,10 @@ const Host = struct {
         return from(context).bar.menuOpen();
     }
 
+    fn capturePickerOpen(context: ?*anyopaque) callconv(.c) bool {
+        return from(context).bar.picker.open;
+    }
+
     fn menuVisible(context: ?*anyopaque) callconv(.c) bool {
         return from(context).bar.menuVisible();
     }
@@ -1056,11 +1091,13 @@ const Host = struct {
     }
 
     fn panelMotion(context: ?*anyopaque, x: f64, y: f64, inside: bool, changed: [*c]bool) callconv(.c) bool {
-        return from(context).bar.motion(x, y, inside, @ptrCast(changed));
+        const self = from(context);
+        return self.bar.motion(self.server, x, y, inside, @ptrCast(changed));
     }
 
     fn panelScroll(context: ?*anyopaque, delta: f64, discrete: i32) callconv(.c) bool {
         const self = from(context);
+        if (self.bar.picker.open) return true;
         const pixels = ui.widgets.scroll_container.axisDeltaPx(delta, discrete);
         const changed = if (self.bar.settings.open) self.bar.settings.scroll(pixels) else if (self.bar.volume.open) self.bar.volume.scroll(delta, discrete, self.target.shift) else if (self.bar.emoji.open) self.bar.emoji.wheel(pixels) else if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
         if (!changed) return false;
@@ -1077,6 +1114,14 @@ const Host = struct {
             self.bar.audio_feedback = false;
             if (@import("taskbar/native_osd.zig").audioState(&self.audio.snapshot, false)) |feedback|
                 self.osd.show(feedback, ui.anim.nowMs());
+        }
+        if (self.bar.picker.take()) |target| {
+            // Keep the retired picker invisible during capture submission.
+            // repaint() reorders the scene before the capture ticket stages.
+            self.screenshot.request(target, self.bar.picker.save_to_disk) catch |err|
+                captureReport(self, @import("i18n").tr("Screenshot failed"), @errorName(err));
+            self.bar.picker.dismiss();
+            self.bar.dirty = true;
         }
         self.runPowerSelection();
         self.runEmojiSelection();
@@ -1335,6 +1380,7 @@ pub fn main(init: std.process.Init) u8 {
         .panel_paint = Host.panelPaint,
         .menu_open = Host.menuOpen,
         .menu_visible = Host.menuVisible,
+        .capture_picker_open = Host.capturePickerOpen,
         .menu_scrim = Host.menuScrim,
         .menu_paint = Host.menuPaint,
         .osd_step = Host.osdStep,
@@ -1379,6 +1425,7 @@ test {
     _ = @import("capture/clipboard_grant.zig");
     _ = @import("screenshot/worker.zig");
     _ = @import("native_screenshot_host.zig");
+    _ = @import("taskbar/native_capture_picker.zig");
     _ = @import("brightness.zig");
     _ = @import("taskbar/native_osd.zig");
     _ = @import("media/native_service.zig");
