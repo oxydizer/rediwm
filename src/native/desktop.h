@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI };
+enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION };
 
 struct emoji_target { uint64_t map_id, generation; bool terminal, desktop; };
 
@@ -113,6 +113,7 @@ struct desktop_host {
   bool (*audio_key)(void *context, uint32_t key);
   bool (*media_key)(void *context, uint32_t key);
   bool (*emoji_open)(void *context, const struct emoji_target *target);
+  bool (*capture_open)(void *context, uint32_t head, bool picker);
   void (*key)(void *context, uint32_t key, bool pressed);
   void (*blur)(void *context);
   bool (*panel_step)(void *context, int width, int height, uint64_t revision,

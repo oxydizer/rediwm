@@ -201,6 +201,7 @@ const Host = struct {
     brightness: NativeBrightness = .{},
     osd: @import("taskbar/native_osd.zig") = .{},
     media: @import("media/native_service.zig") = .{},
+    screenshot: @import("native_screenshot_host.zig").Manager = .{},
     emoji_target: native.struct_emoji_target = .{},
     emoji_note: ?u64 = null,
     readiness: session_activation.Readiness = .{},
@@ -410,6 +411,7 @@ const Host = struct {
     fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
         const self = from(context);
         if (locked) {
+            self.screenshot.retire();
             self.text_paste.cancel();
             self.clipboard_writers.cancel();
             self.bar.dismiss();
@@ -648,6 +650,7 @@ const Host = struct {
 
     fn init(self: *Host) !void {
         @import("i18n").init(self.env);
+        self.screenshot.port = .{ .server = self.server, .loop = self.loop, .io = self.io, .env = self.env, .context = self, .changed = captureChanged, .report = captureReport };
         settings.loadTheme(a, self.io, self.env);
         if (auth_enabled) self.guard = try Guard.create(self.server, self.loop, ui.compose.localeFromEnviron(self.env));
         errdefer if (auth_enabled) self.guard.?.destroy();
@@ -745,6 +748,7 @@ const Host = struct {
     fn step(context: ?*anyopaque, width: c_int, height: c_int, wake: bool, delay: [*c]c_int) callconv(.c) bool {
         const self = from(context);
         const app = &self.app.?;
+        self.screenshot.retireIdle();
         if (wake) {
             watcher.Worker.drain(app.worker.wake_main);
             desktop_host.takeChildren(app.worker, self, self.loop);
@@ -930,6 +934,28 @@ const Host = struct {
             self.power != null and self.power.?.loginSessionId() != null;
     }
 
+    fn captureChanged(context: *anyopaque) void {
+        notificationChanged(context);
+    }
+
+    fn captureReport(context: *anyopaque, title: []const u8, body: []const u8) void {
+        const self = from(context);
+        _ = self.notifications.postNotification(@import("i18n").tr("Screenshot"), 0, "", title, body, &.{}, 1, false, true, 3500, "", null) catch return;
+    }
+
+    fn captureOpen(context: ?*anyopaque, head: u32, picker: bool) callconv(.c) bool {
+        const self = from(context);
+        if (picker or !self.screenshot.active()) return false;
+        const output = self.screenshot.currentOutput(head) orelse {
+            captureReport(self, @import("i18n").tr("Screenshot failed"), "");
+            return true;
+        };
+        const save = if (self.preferences) |*prefs| prefs.compositor.screenshot_save_to_disk else true;
+        self.screenshot.request(.{ .output = output }, save) catch |err|
+            captureReport(self, @import("i18n").tr("Screenshot failed"), @errorName(err));
+        return true;
+    }
+
     fn shortcut(context: ?*anyopaque, code: u32) callconv(.c) c_int {
         const self = from(context);
         const state = self.keys.xkb_state orelse return native.SHORTCUT_NONE;
@@ -940,10 +966,12 @@ const Host = struct {
             if (prefs.lookupKeybind(mods, @fromBackingInt(sym))) |action| {
                 if (auth_enabled and action == .lock_screen) return native.SHORTCUT_LOCK;
                 if (action == .toggle_emoji) return native.SHORTCUT_EMOJI;
+                if (action == .screenshot_output) return native.SHORTCUT_SCREENSHOT_OUTPUT;
             }
         } else {
             if (auth_enabled and logo and !mods.ctrl and !mods.alt and !mods.shift and sym == c.XKB_KEY_l) return native.SHORTCUT_LOCK;
             if (mods.ctrl and !logo and !mods.alt and !mods.shift and sym == c.XKB_KEY_period) return native.SHORTCUT_EMOJI;
+            if (!mods.ctrl and !mods.alt and !mods.shift and (sym == c.XKB_KEY_Print or sym == c.XKB_KEY_Sys_Req)) return native.SHORTCUT_SCREENSHOT_OUTPUT;
         }
         if (!self.target.alt or self.target.ctrl) return native.SHORTCUT_NONE;
         return switch (c.xkb_state_key_get_one_sym(state, code + 8)) {
@@ -1181,6 +1209,7 @@ const Host = struct {
         const app = &self.app.?;
         self.text_paste.cancel();
         self.clipboard_writers.cancel();
+        self.screenshot.deinit();
         self.readiness.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
@@ -1298,6 +1327,7 @@ pub fn main(init: std.process.Init) u8 {
         .audio_key = Host.audioKey,
         .media_key = Host.mediaKey,
         .emoji_open = Host.emojiOpen,
+        .capture_open = Host.captureOpen,
         .key = Host.key,
         .blur = Host.blur,
         .panel_step = Host.panelStep,
@@ -1347,6 +1377,8 @@ test {
     _ = @import("taskbar/native.zig");
     _ = @import("taskbar/native_settings.zig");
     _ = @import("capture/clipboard_grant.zig");
+    _ = @import("screenshot/worker.zig");
+    _ = @import("native_screenshot_host.zig");
     _ = @import("brightness.zig");
     _ = @import("taskbar/native_osd.zig");
     _ = @import("media/native_service.zig");

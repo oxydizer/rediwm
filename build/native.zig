@@ -176,6 +176,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const capture_grant_tests = b.addTest(.{ .root_module = module, .filters = &.{"native capture clipboard"} });
     const run_capture_grant_tests = b.addRunArtifact(capture_grant_tests);
     b.step("test-native-capture-clipboard", "Exercise capture clipboard grant retirement").dependOn(&run_capture_grant_tests.step);
+    const capture_worker_tests = b.addTest(.{ .root_module = module, .filters = &.{"native screenshot worker"} });
+    const run_capture_worker_tests = b.addRunArtifact(capture_worker_tests);
+    b.step("test-native-screenshot-worker", "Exercise shared screenshot worker publication and callback lifetime").dependOn(&run_capture_worker_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

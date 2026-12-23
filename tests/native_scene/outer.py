@@ -110,6 +110,14 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         with rules.open("a") as settings:
             settings.write(f'[taskbar_theme]\ndanger = "#{palette[0]}"\nwindow_close_fg = "#{palette[1]}"\n')
         env["REDIWM_CONFIG"] = str(rules)
+    screenshot = "--native-screenshot-output" in sys.argv or "--native-screenshot-clipboard-only" in sys.argv
+    disk = "--native-screenshot-output" in sys.argv
+    if screenshot:
+        assert desktop_binary
+        native_config = root / "native.toml"
+        native_config.write_text(f"[compositor]\nscreenshot_save_to_disk = {str(disk).lower()}\n"
+                                 '[keybinds]\n"Print" = "screenshot_output"\n')
+        env["REDIWM_CONFIG"] = str(native_config)
     command = [desktop_binary or out / app, parent, child]
     if "--supervised" in sys.argv and "--owned-xwayland" not in sys.argv:
         import supervised
@@ -165,6 +173,39 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     ipc.wait_for("window_mapped", app_id=app)
     window, = [item for item in ipc.get_windows() if item["app_id"] == app]
     identity = window["id"]
+
+    if screenshot:
+        import desktop
+        from PIL import Image
+        from ui_driver import UIDriver
+        ui = UIDriver(ipc)
+        ipc.maximize(identity)
+        wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320,
+                 "screenshot test needs a larger nested viewport")
+        clipboard = root / "captured-clipboard.png"
+        peer = launch([out / "client", "interactive"], WAYLAND_DISPLAY=child,
+                      REDIWM_TEST_CLIPBOARD_PNG=str(clipboard))
+        wait_for(lambda: len(desktop.window_ids(ui, identity)) == 1, "clipboard peer did not map")
+        ipc.key_down_up(99)  # Print
+        wait_for(clipboard.exists, "PNG selection did not reach focused Wayland client", timeout=10)
+        with Image.open(clipboard) as image:
+            assert image.format == "PNG" and image.width > 320 and image.height > 100
+            image.load()
+            assert image.getbbox()
+        folder = root / "Pictures/Screenshots"
+        if disk:
+            wait_for(lambda: len(list(folder.glob("*.png"))) == 1,
+                     "screenshot file not published", timeout=5)
+            saved, = folder.glob("*.png")
+            assert saved.read_bytes() == clipboard.read_bytes(), "clipboard differs from saved PNG"
+        else:
+            assert not (root / "Pictures").exists(), "clipboard-only created a destination"
+        peer.terminate()
+        peer.wait(timeout=5)
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        print("PASS: native Print screenshot and " + ("file plus clipboard" if disk else "clipboard-only"))
+        sys.exit(0)
 
     if "--emoji-picker" in sys.argv:
         assert desktop_binary

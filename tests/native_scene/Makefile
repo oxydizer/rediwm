@@ -286,3 +286,8 @@ power:
 	cd ../.. && zig build -Dnative-desktop=gles -Dnative-auth=true -Dnative-kms=true --prefix zig-out/native-power-gles
 	python3 kms.py --power ../../zig-out/native-power-pixman/bin/rediwm-native-desktop \
 		../../zig-out/native-power-gles/bin/rediwm-native-desktop
+
+.PHONY: native-screenshot-output
+native-screenshot-output: desktop
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --native-screenshot-output
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --native-screenshot-clipboard-only

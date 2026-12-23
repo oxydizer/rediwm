@@ -29,7 +29,8 @@ void observe_membership(struct wl_surface *surface, struct wl_output *output);
 struct drop_target {
   struct wl_display *display;
   struct wl_data_offer *offer;
-  bool uris;
+  bool uris, png;
+  const char *png_path;
 };
 
 void observe_drop(struct drop_target *, struct wl_display *, struct wl_seat *, struct wl_data_device_manager *);

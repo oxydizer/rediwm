@@ -432,6 +432,7 @@ int main(int argc, char **argv) {
   }
   if (interactive) {
     assert(client.viewporter && client.window.seat && client.devices);
+    client.target.png_path = getenv("REDIWM_TEST_CLIPBOARD_PNG");
     observe_drop(&client.target, display, client.window.seat, client.devices);
     client.window.surface = surface;
     client.window.top = top;

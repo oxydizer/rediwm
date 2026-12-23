@@ -2,6 +2,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <stdio.h>
+#include <poll.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -237,6 +239,7 @@ void observe_membership(struct wl_surface *surface, struct wl_output *output) {
 static void drop_type(void *data, struct wl_data_offer *offer, const char *name) {
   struct drop_target *target = data;
   if (!strcmp(name, "text/uri-list")) target->uris = true;
+  if (!strcmp(name, "image/png")) target->png = true;
 }
 
 static void drop_actions(void *data, struct wl_data_offer *offer, uint32_t actions) {
@@ -252,6 +255,7 @@ static void offered(void *data, struct wl_data_device *device, struct wl_data_of
       .offer = drop_type, .source_actions = drop_actions, .action = drop_action};
   struct drop_target *target = data;
   target->uris = false;
+  target->png = false;
   wl_data_offer_add_listener(offer, &listener, data);
 }
 
@@ -294,6 +298,37 @@ static void drop(void *data, struct wl_data_device *device) {
 }
 
 static void selection(void *data, struct wl_data_device *device, struct wl_data_offer *offer) {
+  struct drop_target *target = data;
+  if (offer && target->png && target->png_path) {
+    int fds[2];
+    assert(pipe(fds) == 0);
+    wl_data_offer_receive(offer, "image/png", fds[1]);
+    close(fds[1]);
+    assert(wl_display_flush(target->display) >= 0);
+    size_t path_len = strlen(target->png_path);
+    char *staging = malloc(path_len + 5);
+    assert(staging);
+    snprintf(staging, path_len + 5, "%s.tmp", target->png_path);
+    FILE *file = fopen(staging, "wb");
+    assert(file);
+    size_t total = 0;
+    char buffer[16384];
+    for (;;) {
+      struct pollfd ready = {.fd = fds[0], .events = POLLIN};
+      assert(poll(&ready, 1, 5000) > 0);
+      ssize_t count = read(fds[0], buffer, sizeof buffer);
+      assert(count >= 0);
+      if (!count) break;
+      total += (size_t)count;
+      assert(total <= 64 * 1024 * 1024);
+      assert(fwrite(buffer, 1, (size_t)count, file) == (size_t)count);
+    }
+    assert(total > 8);
+    close(fds[0]);
+    assert(fclose(file) == 0);
+    assert(rename(staging, target->png_path) == 0);
+    free(staging);
+  }
   if (offer) wl_data_offer_destroy(offer);
 }
 
