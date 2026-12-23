@@ -134,7 +134,7 @@ pub fn deinit(server: *Server) void {
         screenshot_mgr.deinit();
         server.screenshot_mgr = null;
     }
-    if (server.tray) |tray| tray.closing = true;
+    if (server.tray) |tray| tray.service.closing = true;
     if (server.polkit_dialog) |dialog| dialog.cancel();
     if (server.polkit) |agent| {
         agent.destroy();

@@ -169,7 +169,7 @@ pub fn processButton(
         return;
     }
     if (input.server.tray) |tray| {
-        if (tray.menu_item != 0) {
+        if (tray.service.menu_item != 0) {
             if (state == .pressed) {
                 input.tray_buttons |= screenshot_bit;
                 tray.menuClick(input.cursor.x, input.cursor.y, button);

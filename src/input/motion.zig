@@ -284,7 +284,7 @@ fn processMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) void 
         return;
     }
     if (input.server.tray) |tray| {
-        if (tray.menu_item != 0) {
+        if (tray.service.menu_item != 0) {
             tray.menuMotion(input.cursor.x, input.cursor.y);
             input.seat.pointerClearFocus();
             return;

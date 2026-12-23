@@ -193,7 +193,7 @@ pub fn relayout(bar: *Taskbar, output_box: wlr.Box) void {
 pub fn notifyToplevelsChanged(bar: *Taskbar) void {
     bar.refreshStartLogo();
     if (bar.server.tray) |tray_mgr| {
-        if (bar.app_tray_generation != tray_mgr.generation) bar.markDirty(paint_tray);
+        if (bar.app_tray_generation != tray_mgr.service.generation) bar.markDirty(paint_tray);
     }
     const chips_changed = bar.reconcile(nowMs());
     if (chips_changed) bar.markDirty(paint_chips);

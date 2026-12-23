@@ -379,7 +379,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         return;
     }
     if (keyboard.server.tray) |tray| {
-        if (tray.menu_item != 0 and state == .pressed and keyboard.server.screenshot_selector.output == null) {
+        if (tray.service.menu_item != 0 and state == .pressed and keyboard.server.screenshot_selector.output == null) {
             if (event_keycode < keyboard.menu_consumed.len) keyboard.menu_consumed[event_keycode] = true;
             for (xkb_state.keyGetSyms(keycode)) |sym| tray.key(@backingInt(sym));
             return;
