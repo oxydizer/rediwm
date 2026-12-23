@@ -1336,6 +1336,10 @@ msgstr ""
 msgid "Buttons"
 msgstr ""
 
+#: src/notifications/center_view.zig
+msgid "By app"
+msgstr ""
+
 #: src/control_center/sections/network_proxy.zig
 msgid "Bypass the proxy for"
 msgstr ""
@@ -1894,6 +1898,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_materials.zig
 msgid "Clear air"
+msgstr ""
+
+#: src/notifications/center_view.zig
+msgid "Clear all"
 msgstr ""
 
 #: src/transfers/popup.zig
@@ -3546,6 +3554,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Dissolve the window into smoke that sweeps downward"
+msgstr ""
+
+#: src/notifications/center_view.zig
+msgid "Do Not Disturb"
 msgstr ""
 
 #: src/control_center/sections/display.zig
@@ -5782,6 +5794,10 @@ msgstr ""
 msgid "Margins (mm): left {left}, right {right}, top {top}, bottom {bottom}"
 msgstr ""
 
+#: src/notifications/center_view.zig
+msgid "Mark all read"
+msgstr ""
+
 #: src/control_center/tree.zig
 msgid "Master volume"
 msgstr ""
@@ -6562,6 +6578,10 @@ msgstr ""
 msgid "No networks found. Try reopening to scan again."
 msgstr ""
 
+#: src/notifications/center_view.zig
+msgid "No notifications"
+msgstr ""
+
 #: src/pdf/app_paint.zig
 msgid "No outline in document"
 msgstr ""
@@ -6820,6 +6840,10 @@ msgstr ""
 
 #: src/notifications/toast.zig
 msgid "Notification"
+msgstr ""
+
+#: src/notifications/center_view.zig
+msgid "Notifications"
 msgstr ""
 
 #: src/control_center/sections/services.zig
@@ -9312,6 +9336,10 @@ msgstr ""
 
 #: src/control_center/sections/desktop.zig
 msgid "Single"
+msgstr ""
+
+#: src/notifications/center_view.zig
+msgid "Single deck"
 msgstr ""
 
 #: src/control_center/tree.zig
@@ -12831,6 +12859,10 @@ msgstr[1] ""
 
 #: src/files/app_archive_create.zig
 msgid "{count} selected items"
+msgstr ""
+
+#: src/notifications/center_view.zig
+msgid "{count} unread"
 msgstr ""
 
 #: src/start_menu/menu_view_windows.zig

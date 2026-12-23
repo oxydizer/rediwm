@@ -105,6 +105,53 @@ def check_follows_taskbar(ipc, config_path):
     wait_for(lambda: not ipc.get_notifications()["toasts"], "toast cleared", timeout=3.0)
 
 
+def check_notification_center(ipc):
+    """The tray panel retains quiet notifications and unfolds older cards."""
+    ipc.clear_notifications("all")
+    ipc.set_dnd(True)
+    try:
+        for summary in ("Old", "Middle", "Newest"):
+            bus_call("Notify", "susssasa{sv}i", "chat_app", 0, "", summary, "Retained in center", 0, 0, 5000)
+        assert len(ipc.get_notifications()["history"]) == 3
+        assert not ipc.get_notifications()["toasts"]
+        bell = UIDriver(ipc).panel_target("taskbar", "tray_notifications")["global_box"]
+        x = bell["x"] + bell["width"] // 2
+        by = bell["y"]
+        ipc.click_at(x, by + bell["height"] // 2)
+        def pane():
+            h = ipc.hit_test(x, by - 40)
+            return h if h["target_type"] == "notification_center" else None
+        hit = wait_for(pane, "notification center opens above bell")
+        time.sleep(0.3)
+        def find(widget):
+            h = pane()
+            if not h:
+                return None
+            left = int(x - h["local_x"])
+            top = int(by - 40 - h["local_y"])
+            for yy in range(max(0, top + 4), by - 12, 8):
+                for xx in range(max(0, left + 10), left + 390, 18):
+                    target = ipc.hit_test(xx, yy)
+                    if target["target_type"] == "notification_center" and target.get("widget") == widget:
+                        return xx, yy
+            return None
+        fold = wait_for(lambda: find("deck_toggle"), "collapsed deck")
+        ipc.click_at(*fold)
+        older = wait_for(lambda: find("notification_read"), "unfolded older card")
+        ipc.click_at(*older)
+        dismiss = wait_for(lambda: find("notification_dismiss"), "dismiss control")
+        ipc.click_at(*dismiss)
+        wait_for(lambda: len(ipc.get_notifications()["history"]) == 2, "individual dismissal")
+        clear = wait_for(lambda: find("notifications_clear"), "clear all")
+        ipc.click_at(*clear)
+        wait_for(lambda: not ipc.get_notifications()["history"], "notification center cleared")
+        ipc.click_at(x, by + bell["height"] // 2)
+        wait_for(lambda: pane() is None, "center closed by tray bell")
+    finally:
+        ipc.set_dnd(False)
+        ipc.clear_notifications("all")
+
+
 def test_notifications(tmp_dir: Path):
     config = """
 [notifications]
@@ -484,6 +531,8 @@ dnd_bypass = true
             time.sleep(1.1)
             assert not ipc.get_notifications()["toasts"], "idle notification did not expire"
 
+            print("14. Testing notification center decks and dismissal...")
+            check_notification_center(ipc)
             print("All notifications integration tests passed successfully!")
 
     finally:

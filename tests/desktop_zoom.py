@@ -50,7 +50,7 @@ camera_zoom_min = 0.25
 inactive_dim = false
 xwayland = false
 wallpaper = "{wallpaper}"
-taskbar_items = ["left:start", "left:windows", "-right:capture", "-right:tray", "-right:transfers", "-right:battery", "-right:wifi", "-right:wired", "-right:desktop_mode", "-right:input_source", "-right:volume", "-right:clock", "-right:power"]
+taskbar_items = ["left:start", "left:windows", "-right:capture", "-right:tray", "-right:transfers", "-right:notifications", "-right:battery", "-right:wifi", "-right:wired", "-right:desktop_mode", "-right:input_source", "-right:volume", "-right:clock", "-right:power"]
 taskbar_material_enabled = false
 popup_material_animated = false
 [desktop]

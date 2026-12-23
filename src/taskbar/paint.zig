@@ -354,6 +354,7 @@ fn trayGlyph(bar: *Taskbar, i: usize) glyph_layers.Glyph {
             const summary = client.model.summary();
             break :busy summary.active != 0 or summary.attention or summary.failed > 0;
         } else false },
+        .notifications => .{ .busy = bar.notification_unread != 0 or bar.notification_dnd },
         .power, .input_source, .desktop_mode => .{},
     };
 }
@@ -383,6 +384,8 @@ fn trayGlyphKey(bar: *Taskbar, now_ms: i64, i: usize, x: i32, y: i32, width: i32
         .volume = @import("ui").layout.volumeIcon(bar.audio_volume, bar.audio_muted),
         .mode = bar.server.world.workspaces.mode,
         .seeding = seeding,
+        .unread = if (kind == .notifications) bar.notification_unread else 0,
+        .dnd = kind == .notifications and bar.notification_dnd,
         .label = label,
     });
 }
@@ -539,7 +542,7 @@ fn paintPreparedPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
         const alert = switch (kind) {
             .volume => bar.audio_muted,
             .wifi, .wired => bar.network_offline,
-            .power, .input_source, .desktop_mode, .transfers => false,
+            .power, .input_source, .desktop_mode, .transfers, .notifications => false,
         };
         const color = if (alert) blk: {
             var danger = Color.fromRgba(ui_theme.taskbar(.danger));
@@ -553,6 +556,22 @@ fn paintPreparedPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
             const size = 24 * press;
             const icon: [4]f32 = .{ color.r, color.g, color.b, color.a };
             @import("../transfers/icon.zig").paint(&renderer, bar.server, tray_x + hit / 2 - size / 2, @as(f32, @floatFromInt(band_h)) / 2 - size / 2 - @as(f32, @floatFromInt(band_y)), size, icon);
+        } else if (kind == .notifications) {
+            var renderer = @import("ui").paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
+            const size = 20 * press;
+            const y = @as(f32, @floatFromInt(band_h)) / 2 - size / 2 - @as(f32, @floatFromInt(band_y));
+            var icon_color: [4]f32 = .{ color.r, color.g, color.b, color.a };
+            if (bar.notification_dnd) icon_color[3] *= 0.55;
+            renderer.drawIcon(tray_x + hit / 2 - size / 2, y, size, size, .{ .id = .notification, .color = icon_color });
+            if (bar.notification_unread != 0) {
+                var count_buf: [8]u8 = undefined;
+                const label = std.fmt.bufPrint(&count_buf, "{d}", .{bar.notification_unread}) catch "";
+                const badge_w: f32 = if (bar.notification_unread > 9) 18 else 13;
+                const badge_x = tray_x + hit - badge_w - 2;
+                const badge_y = y - 3;
+                renderer.fillRect(badge_x, badge_y, badge_w, 12, .{ .color = ui_theme.taskbar(.danger), .radius = 6 });
+                renderer.drawTextCentered(badge_x, badge_y, badge_w, 12, .{ .content = label, .font_size = 9, .weight = 700, .color = .{ 1, 1, 1, 1 } });
+            }
         } else if (kind == .input_source) {
             paintSourceLabel(bar, buf, tray_x, @as(f32, @floatFromInt(@divTrunc(band_h - trayHit(), 2) - band_y)), hit, press, color, scale);
         } else {
@@ -569,7 +588,7 @@ fn paintPreparedPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
                     .tiling => .desktop_tiles,
                     .scrolling => .desktop_scroll,
                 },
-                .input_source, .transfers => unreachable,
+                .input_source, .transfers, .notifications => unreachable,
             }, .color = .{ color.r, color.g, color.b, color.a } });
         }
     }

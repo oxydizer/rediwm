@@ -477,6 +477,7 @@ pub const Manager = struct {
 
     pub fn setDnd(self: *Manager, enabled: bool) void {
         self.dnd = enabled;
+        self.refreshTray();
         if (enabled) {
             // Dismiss all non-critical visible toasts
             const now_ms = anim.nowMs();
@@ -546,7 +547,7 @@ pub const Manager = struct {
             self.history.orderedRemove(0).deinit(self.allocator);
         }
         self.history.appendAssumeCapacity(record);
-        self.history_revision +%= 1;
+        self.historyChanged();
     }
 
     fn addHistory(self: *Manager, id: u32, content: toast_mod.Content, urgency: u8, time_ms: i64, desktop_entry: []const u8) !void {
@@ -561,14 +562,14 @@ pub const Manager = struct {
         if (rec.closed and rec.close_reason == reason) return;
         rec.closed = true;
         rec.close_reason = reason;
-        self.history_revision +%= 1;
+        self.historyChanged();
     }
 
     pub fn markHistoryRead(self: *Manager, id: u32) void {
         const i = self.historyIndex(id) orelse return;
         if (!self.history.items[i].unread) return;
         self.history.items[i].unread = false;
-        self.history_revision +%= 1;
+        self.historyChanged();
     }
 
     pub fn markAllHistoryRead(self: *Manager) void {
@@ -577,14 +578,34 @@ pub const Manager = struct {
             changed = changed or record.unread;
             record.unread = false;
         }
-        if (changed) self.history_revision +%= 1;
+        if (changed) self.historyChanged();
     }
 
     pub fn dismissHistory(self: *Manager, id: u32) void {
         const i = self.historyIndex(id) orelse return;
         self.closeNotification(id, 2);
         self.history.orderedRemove(i).deinit(self.allocator);
+        self.historyChanged();
+    }
+
+    pub fn unreadCount(self: *const Manager) usize {
+        var unread: usize = 0;
+        for (self.history.items) |record| unread += @intFromBool(record.unread);
+        return unread;
+    }
+
+    fn refreshTray(self: *Manager) void {
+        const unread = self.unreadCount();
+        var iterator = self.server.outputs.iterator(.forward);
+        while (iterator.next()) |output| {
+            if (output.taskbar) |bar| bar.applyNotifications(unread, self.dnd);
+        }
+        self.server.scheduleFrames();
+    }
+
+    fn historyChanged(self: *Manager) void {
         self.history_revision +%= 1;
+        self.refreshTray();
     }
 
     pub fn centerProjection(self: *const Manager, grouping: @import("center_model.zig").Grouping) @import("center_model.zig").Projection {
@@ -678,7 +699,7 @@ pub const Manager = struct {
         if (self.history.items.len == 0) return;
         for (self.history.items) |rec| rec.deinit(self.allocator);
         self.history.clearRetainingCapacity();
-        self.history_revision +%= 1;
+        self.historyChanged();
     }
 };
 

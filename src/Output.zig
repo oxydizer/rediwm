@@ -533,6 +533,7 @@ pub const closeWifi = output_panels.closeWifi;
 pub const toggleWifi = output_panels.toggleWifi;
 pub const closeTransfers = output_panels.closeTransfers;
 pub const toggleTransfers = output_panels.toggleTransfers;
+pub const toggleNotifications = output_panels.toggleNotifications;
 
 pub fn syncTaskbar(output: *Output) void {
     if (output.calendar) |calendar| calendar.refresh();

@@ -245,7 +245,7 @@ def popup_anchors():
                 'taskbar_items = ["left:start", "-left:windows", "-right:tray", '
                 '"-right:battery", "-right:wifi", "-right:volume", "right:clock", '
                 '"-right:power", "-right:capture", "-right:wired", '
-                '"-right:input_source", "-right:desktop_mode", "-right:transfers"]\n'
+                '"-right:input_source", "-right:desktop_mode", "-right:transfers", "-right:notifications"]\n'
                 '[desktop]\nenabled = false\n[animations]\nenabled = false\n'
                 f'[theme]\ntaskbar_edge_gap = {gap}\n'
             )

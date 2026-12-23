@@ -188,7 +188,7 @@ chips: std.ArrayList(ChipState) = .empty,
 // Stable window IDs in taskbar presentation order. This is deliberately
 // independent of `world.toplevels`, which remains the focus/raise stack.
 chip_order: std.ArrayList(u64) = .empty,
-tray: [tray_count]TrayState = .{ .{ .kind = .volume }, .{ .kind = .wifi }, .{ .kind = .power }, .{ .kind = .wired }, .{ .kind = .input_source }, .{ .kind = .desktop_mode }, .{ .kind = .transfers } },
+tray: [tray_count]TrayState = .{ .{ .kind = .volume }, .{ .kind = .wifi }, .{ .kind = .power }, .{ .kind = .wired }, .{ .kind = .input_source }, .{ .kind = .desktop_mode }, .{ .kind = .transfers }, .{ .kind = .notifications } },
 // Touchpad scrolling over the input source item, gathered into steps.
 source_scroll: f32 = 0,
 capture_hover: Anim = .{},
@@ -230,6 +230,8 @@ network_offline: bool = false,
 // automatic Wi-Fi and Ethernet items. Pushed by `network.Manager`; its
 // `input_sources` part comes from `input_sources.Manager`.
 network_presence: taskbar_items.Presence = .{},
+notification_unread: usize = 0,
+notification_dnd: bool = false,
 // While offline the wifi icon also blinks (one cycle a second) so a dropped
 // connection stands out. A real deadline only while offline: the timer is
 // created on first need, disarmed on reconnect, and each tick repaints just
@@ -264,7 +266,7 @@ pub const TitleBackground = taskbar_types.TitleBackground;
 pub const ChipPaint = taskbar_types.ChipPaint;
 
 // New kinds come last so the IPC tray indices of the others stay put.
-pub const TrayKind = enum { volume, wifi, power, wired, input_source, desktop_mode, transfers };
+pub const TrayKind = enum { volume, wifi, power, wired, input_source, desktop_mode, transfers, notifications };
 pub const tray_count = @typeInfo(TrayKind).@"enum".field_names.len;
 
 pub const AppKind = enum { file_explorer, notes, terminal, settings, text_doc, browser, other };
@@ -330,6 +332,8 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
         .glass_effect = glass_effect,
         .battery_state = server.power_policy.state,
         .network_offline = if (server.network) |network| network.offline() else false,
+        .notification_unread = if (server.notifications) |mgr| mgr.unreadCount() else 0,
+        .notification_dnd = if (server.notifications) |mgr| mgr.dnd else false,
         .network_presence = presence: {
             var presence: taskbar_items.Presence = if (server.network) |network| network.presence() else .{};
             presence.input_sources = if (server.input_sources) |sources| sources.switchable() else false;
@@ -471,6 +475,15 @@ pub fn applyTransfers(bar: *Taskbar, present: bool) void {
         bar.tray_dirty[@backingInt(TrayKind.transfers)] = true;
         bar.markDirty(paint_tray);
     }
+    bar.wlr_output.scheduleFrame();
+}
+
+pub fn applyNotifications(bar: *Taskbar, unread: usize, dnd: bool) void {
+    if (bar.notification_unread == unread and bar.notification_dnd == dnd) return;
+    bar.notification_unread = unread;
+    bar.notification_dnd = dnd;
+    bar.tray_dirty[@backingInt(TrayKind.notifications)] = true;
+    bar.markDirty(paint_tray);
     bar.wlr_output.scheduleFrame();
 }
 
