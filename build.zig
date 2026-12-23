@@ -284,6 +284,7 @@ pub fn build(b: *std.Build) void {
                 const launch_test = b.addSystemCommand(&.{"python3"});
                 launch_test.addFileArg(b.path("tests/native_scene/supervised_launch.py"));
                 launch_test.addArtifactArg(native_session);
+                if (xwayland) launch_test.addArg("--with-xwayland");
                 b.step("test-native-supervisor-launch", "Test native physical and nested supervisor selectors, readiness, and locked restart").dependOn(&launch_test.step);
             }
         }

@@ -100,6 +100,11 @@ def main():
     supervisor = Path(sys.argv[1]).resolve()
     run(supervisor, ["wayland-7"], parent="wayland-7")
     run(supervisor, ["--seat-card", "/dev/dri/card1"], card="/dev/dri/card1")
+    if "--with-xwayland" in sys.argv[2:]:
+        # The fake compositor observes the explicitly chosen private X mode;
+        # no host X server or GPU is opened by this check.
+        run(supervisor, ["--xwayland", "wayland-7"], parent="wayland-7", x11="1")
+        run(supervisor, ["--xwayland-gl", "--seat-card", "/dev/dri/card1"], card="/dev/dri/card1", x11="gl")
     # Invalid targets must fail before starting either a child or login query.
     rejected = subprocess.run([supervisor, "--seat-card", "/dev/dri/renderD128"],
                               text=True, capture_output=True, timeout=5)
