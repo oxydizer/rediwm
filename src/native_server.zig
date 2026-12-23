@@ -128,6 +128,7 @@ fn serve(server: *Server, backend: ?*const Backend) void {
     c.wl_display_destroy_clients(server.display);
     c.desktop_capture_cancel(server, 0);
     c.desktop_finish(server);
+    c.desktop_layout_finish(server);
     if (backend) |output| output.finish.?(server) else _ = std.c.unlink(@ptrCast(&server.path));
     renderer.finish(server.graphics);
 }

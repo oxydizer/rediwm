@@ -58,7 +58,8 @@ struct server {
   struct scene_view *tooltip_view; // noninteractive, never a pointer target
   const struct desktop_host *desktop_input;
   bool desktop_selected;
-  bool workspace_enabled;
+  bool workspace_enabled, automatic_layout;
+  void *automatic_layout_state;
   uint32_t workspace_id, workspace_existing;
   uint64_t workspace_focus[NATIVE_WORKSPACE_COUNT];
   bool workspace_desktop[NATIVE_WORKSPACE_COUNT];
@@ -100,6 +101,8 @@ bool compose_window(struct surface *, pixman_image_t *, struct rediwm_snap);
 uint32_t frame_time_ms(void);
 void ready(struct server *server);
 void repaint(struct server *server);
+void desktop_layout_finish(struct server *server);
+void desktop_layout_sync(struct server *server);
 void software_frame(struct server *server);
 int run_server(const char *socket, const struct native_output *backend);
 
@@ -227,7 +230,7 @@ struct surface {
   struct wl_array serials;
   struct window_state pending_window, window;
   struct rediwm_snap restore, automatic_box;
-  uint32_t automatic_edges;
+  uint32_t automatic_edges, automatic_output;
   bool automatic_floating;
   bool maximized, fullscreen, minimized;
   uint32_t tile; /* 0 is floating; otherwise snap_model.Tile + 1 */

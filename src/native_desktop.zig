@@ -889,6 +889,11 @@ const Host = struct {
             std.log.err("starting native desktop: {s}", .{@errorName(err)});
             return -1;
         };
+        if (self.preferences) |*prefs| {
+            // Native automatic split layout is available; scrolling and
+            // canvas remain separate, not aliases for a different policy.
+            native.desktop_layout_set(self.server, prefs.compositor.desktop_mode == .tiling);
+        }
         return self.app.?.worker.wake_main;
     }
 

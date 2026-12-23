@@ -184,6 +184,7 @@ export fn repaint(server: *Server) void {
     if (server.drag_icon != null) c.rediwm_node_raise_to_top(&server.drag_icon.*.tree.*.node);
     c.tree_stack(server);
     if (!layoutScene(server)) return c.desktop_session_failed(server);
+    @import("native_auto_layout.zig").desktop_layout_sync(server);
     c.cull_covered(server);
     if (server.ime_order == null) c.capture_sync(server);
     if (server.sync_focus) |sync| sync(server.seat);

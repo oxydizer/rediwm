@@ -10,3 +10,7 @@ comptime {
     _ = @import("native_serial.zig");
     _ = @import("native_activation.zig");
 }
+
+comptime {
+    _ = @import("native_auto_layout.zig");
+}

@@ -249,3 +249,70 @@ test "automatic placement preserves floating bounds across configure, cover and 
     c.window_apply(&s, &update);
     try expect(s.restore.width == 0 and tree.node.x == 90 and tree.node.y == 70);
 }
+
+test "native split policy places real XDG windows per workspace and head, with stable quiet reflow" {
+    var server: c.struct_server = .{ .head_count = 2, .workspace_enabled = true, .workspace_id = 1 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].mode.identity = 11;
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    server.heads[0].usable = .{ .width = 800, .height = 552 };
+    server.heads[1].mode.identity = 12;
+    server.heads[1].box = .{ .x = 800, .width = 640, .height = 480 };
+    var trees: [3]c.struct_rediwm_tree = @splat(.{});
+    var windows: [3]c.struct_surface = @splat(.{});
+    for (&windows, &trees, 0..) |*s, *tree, i| {
+        s.* = .{ .server = &server, .tree = tree, .base = h.entries[1 + i * 2].handle(), .role = h.entries[1 + i * 2].handle(), .top = h.entries[2 + i * 2].handle(), .map_id = i + 1, .workspace_id = 1, .phase = c.ACKED };
+        s.root = s;
+        s.window.geometry = .{ .width = 320, .height = 240 };
+        tree.node.x = @intCast(i * 80 + 30);
+        if (i == 2) {
+            tree.node.x = 820;
+            s.visual.primary = 1;
+        }
+        c.wl_list_insert(&server.surfaces, &s.link);
+    }
+    defer for (&windows) |*s| {
+        c.wl_array_release(&s.serials);
+    };
+    defer c.desktop_layout_finish(&server);
+
+    c.desktop_layout_set(&server, true);
+    try expect(c.desktop_layout_enabled(&server));
+    c.desktop_layout_sync(&server);
+    const first = windows[0].automatic_box;
+    const second = windows[1].automatic_box;
+    try expect(first.x == 8 and first.width == 388 and first.height == 536);
+    try expect(second.x == first.x + first.width + 8 and second.width == 388);
+    try expect(windows[2].automatic_box.x == 808 and windows[2].automatic_box.width == 624);
+    for (&windows) |*s| try expect(entries(s).len == 1);
+    c.desktop_layout_sync(&server);
+    for (&windows) |*s| try expect(entries(s).len == 1);
+
+    windows[1].minimized = true;
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 784 and entries(&windows[1]).len == 1);
+    windows[1].minimized = false;
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, first) and std.meta.eql(windows[1].automatic_box, second));
+    // Moving one window to another workspace removes it from the split;
+    // switching workspaces reconciles the moved window independently.
+    windows[1].workspace_id = 2;
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 784);
+    server.workspace_id = 2;
+    c.desktop_layout_sync(&server);
+    try expect(windows[1].automatic_box.width == 784);
+    server.locker = @ptrCast(@alignCast(&server));
+    c.desktop_layout_set(&server, false);
+    c.desktop_layout_sync(&server);
+    try expect(windows[1].automatic_box.width == 784);
+    server.locker = null;
+    c.desktop_layout_sync(&server);
+    for (&windows) |*s| {
+        try expect(s.automatic_box.width == 0);
+        const queued = entries(s);
+        try expect(queued[queued.len - 1].box.width == 320 and queued[queued.len - 1].tiled_edges == 0);
+    }
+    try expect(server.automatic_layout_state == null);
+}

@@ -33,6 +33,7 @@ fn resetRole(surface: *Surface) void {
     surface.tile = 0;
     surface.automatic_box = .{};
     surface.automatic_edges = 0;
+    surface.automatic_output = 0;
     surface.automatic_floating = false;
     surface.fullscreen = false;
     surface.minimized = false;

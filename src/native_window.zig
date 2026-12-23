@@ -252,13 +252,13 @@ fn tiledEdges(tile: snap.Tile) u32 {
 }
 
 fn rememberFloating(s: *Surface) void {
-    if (!s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0 and s.restore.width == 0 and s.root != null) s.restore = window_bounds(s);
+    if (!s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0 and s.restore.width == 0 and (s.root != null or (s.map_id != 0 and s.tree != null))) s.restore = window_bounds(s);
 }
 
 // Split policy owns the requested rectangle, not the applied surface geometry.
 // Preserve the first untiled geometry and use the normal configure/ack queue.
 export fn window_auto_place(s: *Surface, requested: Box, requested_edges: u32) bool {
-    if (s.top == null or s.root == null or s.map_id == 0 or s.tile != 0) return false;
+    if (s.top == null or s.tree == null or s.map_id == 0 or s.tile != 0) return false;
     const box: Box = if (requested.width > 0 and requested.height > 0) requested else .{};
     const edges = if (box.width != 0) requested_edges else 0;
     if (std.meta.eql(s.automatic_box, box) and s.automatic_edges == edges) return false;
@@ -288,7 +288,8 @@ export fn window_tile_step(target: ?*Surface, action: c_int) bool {
     rememberFloating(s);
     s.automatic_box = .{};
     s.automatic_edges = 0;
-    s.automatic_floating = true;
+    s.automatic_output = 0;
+    s.automatic_floating = s.server.*.automatic_layout;
     s.maximized = next == .maximized;
     s.tile = if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0;
     window_configure(s);

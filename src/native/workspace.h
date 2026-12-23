@@ -11,3 +11,7 @@ bool desktop_workspace_select(void *server, uint32_t id);
 bool desktop_workspace_move(void *server, uint32_t id);
 bool desktop_workspace_cycle(void *server, bool forward);
 void desktop_workspace_state(void *server, struct desktop_workspace_state *state);
+
+// Experimental split layout; stacking remains the default.
+bool desktop_layout_enabled(void *server);
+void desktop_layout_set(void *server, bool enabled);

@@ -1,0 +1,184 @@
+//! Automatic split placement for the opt-in desktop. Policy is shared with
+//! the wlroots compositor; only membership and XDG configure transport differ.
+const std = @import("std");
+const c = @import("native_scene");
+const layout = @import("auto_layout.zig");
+const workspace = @import("native_workspace.zig");
+const wl = @import("native_resource.zig");
+const Server = c.struct_server;
+const Surface = c.struct_surface;
+const alloc = std.heap.c_allocator;
+const max_members = 256;
+const all_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT | c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT |
+    c.XDG_TOPLEVEL_RESIZE_EDGE_TOP | c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+
+const Entry = struct {
+    tree: layout.Tree = .{},
+    members: std.ArrayList(layout.Member) = .empty,
+    usable: layout.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+    gap: u32 = 0,
+    identity: u32 = 0,
+    valid: bool = false,
+
+    fn deinit(self: *Entry) void {
+        self.tree.deinit(alloc);
+        self.members.deinit(alloc);
+        self.* = .{};
+    }
+
+    fn sync(self: *Entry, members: []const layout.Member, usable: layout.Box, gap: u32, identity: u32) bool {
+        // A replacement connector must not inherit another display's tree.
+        if (self.identity != identity) self.deinit();
+        if (self.valid and std.meta.eql(self.usable, usable) and self.gap == gap and self.members.items.len == members.len) {
+            var equal = true;
+            for (self.members.items, members) |a, b| if (!std.meta.eql(a, b)) {
+                equal = false;
+                break;
+            };
+            if (equal) return true;
+        }
+        self.valid = false;
+        self.members.ensureTotalCapacity(alloc, members.len) catch return false;
+        self.tree.sync(alloc, members, usable, gap) catch return false;
+        self.members.clearRetainingCapacity();
+        self.members.appendSliceAssumeCapacity(members);
+        self.usable = usable;
+        self.gap = gap;
+        self.identity = identity;
+        self.valid = true;
+        return true;
+    }
+};
+
+const State = struct {
+    trees: [workspace.count][c.MAX_HEADS]Entry = @splat(@splat(.{})),
+};
+
+fn state(server: *Server) ?*State {
+    if (server.automatic_layout_state) |raw| return @ptrCast(@alignCast(raw));
+    const new = alloc.create(State) catch return null;
+    new.* = .{};
+    server.automatic_layout_state = new;
+    return new;
+}
+
+pub export fn desktop_layout_finish(server: *Server) void {
+    const raw = server.automatic_layout_state orelse return;
+    const current: *State = @ptrCast(@alignCast(raw));
+    for (&current.trees) |*group| for (group) |*entry| entry.deinit();
+    alloc.destroy(current);
+    server.automatic_layout_state = null;
+}
+
+pub export fn desktop_layout_enabled(raw: *anyopaque) bool {
+    const server: *Server = @ptrCast(@alignCast(raw));
+    return server.automatic_layout;
+}
+
+pub export fn desktop_layout_set(raw: *anyopaque, enabled: bool) void {
+    const server: *Server = @ptrCast(@alignCast(raw));
+    server.automatic_layout = enabled;
+    // Reconciliation happens in the next real scene pass, not a private
+    // renderer timer or a second recursive repaint.
+}
+
+fn mapped(surface: *const Surface) bool {
+    return surface.base != null and surface.top != null and surface.map_id != 0 and surface.tree != null;
+}
+
+fn eligible(surface: *const Surface) bool {
+    return mapped(surface) and surface.owner == null and surface.tile == 0 and !surface.automatic_floating;
+}
+
+fn headFor(server: *Server, surface: *Surface) usize {
+    if (surface.automatic_output != 0) for (server.heads[0..server.head_count], 0..) |head, index| {
+        if (head.mode.identity == surface.automatic_output) return index;
+    };
+    return if (surface.visual.primary < server.head_count) surface.visual.primary else 0;
+}
+
+fn clear(surface: *Surface) void {
+    if (surface.automatic_box.width != 0) _ = c.window_auto_place(surface, .{}, 0);
+    surface.automatic_output = 0;
+}
+
+fn member(surface: *Surface) layout.Member {
+    const limits = surface.window.limits;
+    return .{
+        .key = .{ .id = surface.map_id },
+        .order = surface.map_id,
+        .active = !surface.minimized and !surface.maximized and !surface.fullscreen,
+        .min_width = @max(1, limits.min_width),
+        .min_height = @max(1, limits.min_height),
+        .max_width = limits.max_width,
+        .max_height = limits.max_height,
+    };
+}
+
+fn before(_: void, a: layout.Member, b: layout.Member) bool {
+    return a.order < b.order;
+}
+
+pub export fn desktop_layout_sync(server: *Server) void {
+    if (server.locker != null) return;
+    if (!server.automatic_layout) {
+        if (server.automatic_layout_state == null) return;
+        var surfaces = wl.Surfaces.init(&server.surfaces);
+        while (surfaces.next()) |surface| if (mapped(surface)) {
+            clear(surface);
+            surface.automatic_floating = false;
+        };
+        desktop_layout_finish(server);
+        return;
+    }
+    if (server.head_count == 0 or server.head_count > c.MAX_HEADS) return;
+    const current = state(server) orelse return;
+    const active = workspace.active(server);
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| {
+        if (!mapped(surface) or !workspace.visible(surface)) continue;
+        if (!eligible(surface)) clear(surface);
+    }
+    const host = server.desktop_input;
+    const gap = if (host != null and host.*.window_gap != null) host.*.window_gap.?(host.*.context) else 8;
+    for (0..server.head_count) |index| {
+        const head = &server.heads[index];
+        const area = if (head.usable.width > 0) head.usable else if (index == 0 and server.work_area.width > 0) server.work_area else head.box;
+        if (area.width <= 0 or area.height <= 0) continue;
+        const usable: layout.Box = .{ .x = area.x, .y = area.y, .width = area.width, .height = area.height };
+        var members: [max_members]layout.Member = undefined;
+        var count: usize = 0;
+        surfaces = wl.Surfaces.init(&server.surfaces);
+        while (surfaces.next()) |surface| {
+            if (!eligible(surface) or !workspace.visible(surface) or headFor(server, surface) != index) continue;
+            const candidate = member(surface);
+            // Keep the oldest bounded set even if the surface list is in a
+            // different creation order. Overflow remains a floating window.
+            if (count == members.len) {
+                var newest: usize = 0;
+                for (members[1..count], 1..) |item, i| if (item.order > members[newest].order) {
+                    newest = i;
+                };
+                if (candidate.order < members[newest].order) members[newest] = candidate;
+            } else {
+                members[count] = candidate;
+                count += 1;
+            }
+        }
+        std.mem.sort(layout.Member, members[0..count], {}, before);
+        const entry = &current.trees[active - 1][index];
+        if (!entry.sync(members[0..count], usable, gap, head.mode.identity)) continue;
+        surfaces = wl.Surfaces.init(&server.surfaces);
+        while (surfaces.next()) |surface| {
+            if (!eligible(surface) or !workspace.visible(surface) or headFor(server, surface) != index) continue;
+            const rect = entry.tree.rectangle(.{ .id = surface.map_id }) orelse {
+                // Preserve the last tile intent during temporary covers;
+                // the covered window does not occupy a split rectangle.
+                if (!surface.minimized and !surface.maximized and !surface.fullscreen) clear(surface);
+                continue;
+            };
+            surface.automatic_output = head.mode.identity;
+            _ = c.window_auto_place(surface, .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height }, all_edges);
+        }
+    }
+}
