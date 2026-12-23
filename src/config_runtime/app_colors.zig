@@ -98,7 +98,7 @@ pub fn restoreGtkWindowControls(server: *Server) void {
     const allocator = std.heap.c_allocator;
     const home = app.configHome(allocator, server.environ) catch return;
     defer allocator.free(home);
-    @import("gtk_window_controls.zig").apply(server.io, home, false) catch |err|
+    @import("../settings_bridge.zig").apply(server.io, home, false) catch |err|
         std.log.warn("GTK window controls restore failed: {}", .{err});
 }
 

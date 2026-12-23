@@ -196,6 +196,10 @@ pub fn sync(server: *Server, id: u8, members: []const scroll.Member) !bool {
 /// so the view still rests on a column edge. True when the view changed;
 /// the caller places the windows.
 fn showColumn(server: *Server, id: u8, key: scroll.Key) bool {
+    return showColumnWith(server, id, key, center(server));
+}
+
+fn showColumnWith(server: *Server, id: u8, key: scroll.Key, centering: scroll.Center) bool {
     if (scroll_motion.holdsView(server, id)) return false;
     const strip = &server.world.workspaces.tiler.strips[id - 1];
     const at = strip.locate(key) orelse return false;
@@ -207,7 +211,7 @@ fn showColumn(server: *Server, id: u8, key: scroll.Key) bool {
         strip.view = std.math.clamp(target, 0, strip.maxView());
         changed = true;
     }
-    const view = strip.revealView(key, center(server));
+    const view = strip.revealView(key, centering);
     if (view != strip.view) {
         strip.view = view;
         changed = true;
@@ -264,6 +268,17 @@ pub fn reveal(top: *Top) void {
     const manager = &server.world.workspaces.tiler;
     if (manager.applying) return;
     if (!showColumn(server, id, tiling.key(member))) return;
+    manager.strips[id - 1].place();
+    place(server, id, !@import("ui").anim.reducedMotion());
+}
+
+/// Reveal a completed window command without focusing its window or
+/// recentering a column that already fits in the viewport.
+pub fn revealWindowCommand(top: *Top) void {
+    const server = top.server;
+    const id = top.workspace_id;
+    const manager = &server.world.workspaces.tiler;
+    if (manager.applying or !showColumnWith(server, id, tiling.key(top), .never)) return;
     manager.strips[id - 1].place();
     place(server, id, !@import("ui").anim.reducedMotion());
 }

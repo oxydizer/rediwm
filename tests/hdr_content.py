@@ -11,7 +11,7 @@ import tempfile
 
 from desktop_zoom import wait_for
 from ipc_client import IPCClient, stop_process
-from wlr_protocols import Session, compile_fixture, expect_line
+from wlr_protocols import Session, compile_fixture, expect_line, read_line
 
 BARS = [(0, 0, 0), (96, 96, 96), (148, 148, 148), (192, 192, 192), (136, 112, 96)]
 SIGNAL_BARS = BARS + [(8, 8, 8), (192, 0, 0), (0, 192, 0), (0, 0, 192), (255, 255, 255)]
@@ -53,7 +53,7 @@ def expected(bar, description, white, hdr):
     return tuple(round(255 * min(1, max(0, v)) ** (1/2.2)) for v in c)
 
 
-def check_bars(ipc, output, description, white, bars):
+def check_bars(ipc, output, description, white, bars, *, lower=False):
     for raw in (True, False):
         signal = "raw output buffer" if raw else "SDR capture"
         pq = output["hdr_active"] and raw
@@ -61,7 +61,8 @@ def check_bars(ipc, output, description, white, bars):
             want = expected(bar, description, white, pq)
             px = ipc.action("sample_pixels", {
                 "output": output["name"], "raw": raw,
-                "x": (2*i+1)*output["buffer_width"]//(2*len(bars)), "y": output["buffer_height"]//3,
+                "x": (2*i+1)*output["buffer_width"]//(2*len(bars)),
+                "y": output["buffer_height"] * 5 // 6 if lower else output["buffer_height"] // 3,
             })["pixels"][0]
             got = tuple((px >> bit) & 255 for bit in (16, 8, 0))
             # Rounding in the linear BT.2020 FP16 buffer can leave a tiny
@@ -103,7 +104,7 @@ def mpv_probe(tmp, session):
         stop_process(player)
 
 
-def probe(tmp, ipc, env, name, live, effective_white):
+def probe(tmp, ipc, env, name, live, effective_white, check_covered_scale=False):
     output = next(o for o in ipc.get_outputs() if o["name"] == name)
     assert output["transform"] == "normal", output
     if live:
@@ -114,7 +115,8 @@ def probe(tmp, ipc, env, name, live, effective_white):
               f"Night Light {color['temperature']} K, hardware gamma {color['status']}", flush=True)
         if color["temperature"] != 6500:
             raise SystemExit("Turn off Night Light before measuring the display signal.")
-    client = subprocess.Popen([str(tmp / "fixture"), "hdr-pattern", name], env=env,
+    mode = "hdr-covered-scale" if check_covered_scale else "hdr-pattern"
+    client = subprocess.Popen([str(tmp / "fixture"), mode, name], env=env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
         expect_line(client, "pattern-ready")
@@ -125,6 +127,17 @@ def probe(tmp, ipc, env, name, live, effective_white):
             client.stdin.write(value + "\n")
             client.stdin.flush()
             expect_line(client, reply)
+        if check_covered_scale:
+            ipc.wait_for_frame(output=name)
+            client.stdin.write("parent-scale\n")
+            client.stdin.flush()
+            reported = read_line(client)
+            want = round(output["scale"] * 120)
+            assert reported == f"parent-scale {want}", (
+                f"{name}: opaque HDR child covers mapped parent; "
+                f"expected preferred_scale {want}, got {reported!r}")
+            print(f"PASS: covered fullscreen parent received preferred_scale {want}")
+            return
         states = [(output["hdr"], effective_white or output["sdr_white"])] if live else [
             ("off", 203), ("on", 203), ("on", 400), ("off", 400)]
         for mode, white in states:
@@ -149,12 +162,19 @@ def probe(tmp, ipc, env, name, live, effective_white):
                 check_bars(ipc, out, desc, white, SIGNAL_BARS)
             print(f"PASS: {name} hdr={mode}, PQ signal={hdr}, white={white} nits, "
                   f"preferred description and {len(SIGNAL_BARS)} raw output and SDR capture samples per description")
-        command("pq-child", "pq-child")
+        width, height = out["buffer_width"], out["buffer_height"]
+        scaled = (width, height) != (out["logical_width"], out["logical_height"])
+        child_command = f"pq-scaled-child {width} {height}" if scaled else "pq-child"
+        command(child_command, child_command)
         ipc.wait_for_frame(output=name)
         colors = ipc.query("get_window_debug", {"id": window["id"]})["surface_colors"]
         assert [(c["root"], c["transfer"], c["primaries"]) for c in colors] == [
             (True, None, None), (False, "st2084_pq", "bt2020")], colors
         check_bars(ipc, out, "pq", white, SIGNAL_BARS)
+        if scaled:
+            assert (colors[1]["buffer_width"], colors[1]["buffer_height"]) == (width, height), colors
+            check_bars(ipc, out, "pq", white, SIGNAL_BARS[::-1], lower=True)
+            print(f"PASS: {width}x{height} PQ child fits the logical fullscreen box")
     finally:
         if client.poll() is None:
             client.stdin.write("exit\n")
@@ -168,13 +188,14 @@ if __name__ == "__main__":
     group.add_argument("--live-output")
     group.add_argument("--mpv", action="store_true", help="also play HDR10 bars with mpv, Vulkan and FFmpeg in the private session")
     parser.add_argument("--effective-white", type=float, help="actual white in nits if the EDID caps the configured value")
+    parser.add_argument("--covered-scale", action="store_true", help="check fractional scale of a parent covered from its first frame")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="rediwm-hdr-content-") as directory:
         tmp = Path(directory)
         compile_fixture(tmp)
         if args.live_output:
             with IPCClient(os.environ.get("REDIWM_SOCKET")) as ipc:
-                probe(tmp, ipc, os.environ, args.live_output, True, args.effective_white)
+                probe(tmp, ipc, os.environ, args.live_output, True, args.effective_white, args.covered_scale)
         else:
             s = Session(tmp, scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
                         # The fullscreen, untagged pattern can bypass the pass this test measures.
@@ -182,7 +203,7 @@ if __name__ == "__main__":
                         config='[compositor]\nxwayland = false\n[animations]\nenabled = false\n'
                                '[night_light]\nenabled = false\n')
             try:
-                probe(tmp, s.ipc, s.env, "HEADLESS-1", False, None)
+                probe(tmp, s.ipc, s.env, "HEADLESS-1", False, None, args.covered_scale)
                 if args.mpv:
                     mpv_probe(tmp, s)
             finally:

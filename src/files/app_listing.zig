@@ -689,6 +689,7 @@ pub fn rebuildView(self: *App) void {
                     break :prev if (std.meta.eql(item.entry_key, result.entry_key)) item else null;
                 } else null;
                 self.items.append(allocator, .{
+                    .entry_key = result.entry_key,
                     .name = mem.dupe(u8, result.name) catch continue,
                     .label = mem.dupe(u8, result.label) catch continue,
                     .path = mem.dupe(u8, result.path) catch continue,

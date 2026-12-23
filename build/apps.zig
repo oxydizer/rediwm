@@ -6,7 +6,6 @@ const support = @import("support.zig");
 const addThumbCodec = support.addThumbCodec;
 const addFilesTerminal = support.addFilesTerminal;
 const addVolumes = support.addVolumes;
-const addPlayerLink = support.addPlayerLink;
 const localizedData = support.localizedData;
 
 pub const Apps = struct {
@@ -41,12 +40,11 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     });
     files.root_module.addImport("wayland", wayland);
     files.root_module.addImport("dbus", ctx.dbus_mod);
-    inline for (.{ "wayland-client", "xkbcommon", "gio-2.0", "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| files.root_module.linkSystemLibrary(lib, .{});
+    inline for (.{ "wayland-client", "xkbcommon", "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| files.root_module.linkSystemLibrary(lib, .{});
     files.root_module.linkSystemLibrary("libarchive", .{});
     files.root_module.addImport("c_archive", ctx.c.archive);
     addThumbCodec(b, files.root_module);
-    addVolumes(b, files.root_module);
-    addPlayerLink(b, files.root_module);
+    addVolumes(b, files.root_module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     addFilesTerminal(b, files.root_module, false);
     const terminal_license = b.addInstallFileWithDir(b.dependency("vterm", .{}).path("LICENSE"), .prefix, "share/licenses/rediwm/libvterm-LICENSE");
     b.getInstallStep().dependOn(&terminal_license.step);
@@ -113,12 +111,30 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     }
     files_step.dependOn(&install_files_desktop_entry.step);
     files_step.dependOn(&terminal_license.step);
+    const terminal_scope = b.addLibrary(.{
+        .name = "terminal-scope",
+        .linkage = .static,
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/terminal_scope.zig"), .target = target, .optimize = optimize, .link_libc = true }),
+    });
+    terminal_scope.root_module.addImport("dbus", ctx.dbus_mod);
+    terminal_scope.root_module.addImport("wayland", wayland);
     const terminal_child = b.addExecutable(.{
         .name = "rediwm-files-terminal",
         .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
     });
+    terminal_child.root_module.linkLibrary(terminal_scope);
     terminal_child.root_module.addCSourceFile(.{ .file = b.path("src/files/terminal/child.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    terminal_child.root_module.linkSystemLibrary("gio-2.0", .{});
+    b.step("build-terminal-child", "Build the terminal child helper without its GUI").dependOn(&terminal_child.step);
+    const scope_bus_fixture = b.addExecutable(.{
+        .name = "terminal-scope-bus-fixture",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+    });
+    scope_bus_fixture.root_module.addCSourceFile(.{ .file = b.path("tests/terminal_scope_bus.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    scope_bus_fixture.root_module.linkSystemLibrary("gio-2.0", .{});
+    const scope_bus_test = b.addRunArtifact(scope_bus_fixture);
+    scope_bus_test.addArtifactArg(terminal_child);
+    b.step("test-terminal-scope-bus", "Test native terminal scope placement against a private fake user manager").dependOn(&scope_bus_test.step);
+    b.step("build-terminal-scope-bus", "Compile the terminal scope private-bus fixture").dependOn(&scope_bus_fixture.step);
     const install_terminal = b.addInstallArtifact(terminal_child, .{});
     b.getInstallStep().dependOn(&install_terminal.step);
     files_step.dependOn(&install_terminal.step);

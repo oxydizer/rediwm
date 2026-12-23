@@ -177,19 +177,18 @@ fn patchVterm(build: *std.Build, dependency: *std.Build.Dependency, comptime ste
     return source;
 }
 
-pub fn addVolumes(build: *std.Build, module: *std.Build.Module) void {
+pub fn addVolumes(build: *std.Build, module: *std.Build.Module, dbus: *std.Build.Module, wayland: *std.Build.Module, platform: *std.Build.Module) void {
     module.addIncludePath(build.path("src/storage"));
-    module.addCSourceFile(.{ .file = build.path("src/storage/volumes.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    module.addImport("c_volumes", cHeader(build, module.resolved_target.?, module.optimize.?, build.path("src/storage/volumes.h"), &.{}));
-    inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| module.linkSystemLibrary(lib, .{});
-}
-
-/// Files' link to rediwm-player (src/files/player_link.c).
-pub fn addPlayerLink(build: *std.Build, module: *std.Build.Module) void {
-    module.addIncludePath(build.path("src/files"));
-    module.addCSourceFile(.{ .file = build.path("src/files/player_link.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    module.addImport("c_player_link", cHeader(build, module.resolved_target.?, module.optimize.?, build.path("src/files/player_link.h"), &.{}));
-    inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| module.linkSystemLibrary(lib, .{});
+    const header = cHeader(build, module.resolved_target.?, module.optimize.?, build.path("src/storage/volumes.h"), &.{});
+    module.addImport("c_volumes", header);
+    const worker = build.createModule(.{ .root_source_file = build.path("src/storage/volume_bus.zig"), .target = module.resolved_target, .optimize = module.optimize, .link_libc = true });
+    worker.addImport("c_volumes", header);
+    worker.addImport("dbus", dbus);
+    worker.addImport("wayland", wayland);
+    worker.addImport("platform", platform);
+    worker.addCSourceFile(.{ .file = build.path("src/storage/volumes.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    module.addImport("volume_bus", worker);
+    module.linkSystemLibrary("wayland-server", .{});
 }
 
 /// Share one locked Cargo build between the host generators and native UI.
