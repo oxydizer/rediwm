@@ -588,3 +588,48 @@ test "native hardware and media keys are consumed once and never forwarded to th
     events.key.?(seat, null, 4, 8, 164, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     try expect(Helper.count_media == 1 and seat.keys.size == 0);
 }
+
+test "capture shortcut selects the physical output containing the pointer" {
+    const Helper = struct {
+        var head: ?u32 = null;
+        var picker: bool = false;
+        fn open(_: ?*anyopaque, selected: u32, is_picker: bool) callconv(.c) bool {
+            head = selected;
+            picker = is_picker;
+            return true;
+        }
+    };
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    var host = Host.table;
+    host.capture_open = Helper.open;
+    seat.server.*.desktop_input = &host;
+    seat.server.*.head_count = 2;
+    seat.server.*.heads[0].index = 0;
+    seat.server.*.heads[0].box = .{ .width = 1200, .height = 800 };
+    seat.server.*.heads[1].index = 1;
+    seat.server.*.heads[1].box = .{ .x = -800, .y = -120, .width = 800, .height = 900 };
+    seat.x = c.wl_fixed_from_int(-100);
+    seat.y = c.wl_fixed_from_int(20);
+    seat.active = true;
+    seat.desktop_focus = false;
+    locks_key = false;
+    seat.server.*.locker = null;
+    popup = null;
+    menu = false;
+    seat.buttons = 0;
+    seat.grab.target = null;
+    seat.transfer = null;
+    seat.focus = null;
+    shortcut = c.SHORTCUT_SCREENSHOT_REGION;
+    const events = &c.seat_keyboard_events;
+    events.key.?(seat, null, 1, 5, 31, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(Helper.head == 1 and Helper.picker and seat.keys.size == 0);
+    events.key.?(seat, null, 2, 6, 31, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    seat.x = c.wl_fixed_from_int(500);
+    seat.y = c.wl_fixed_from_int(400);
+    shortcut = c.SHORTCUT_SCREENSHOT_OUTPUT;
+    events.key.?(seat, null, 3, 7, 99, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(Helper.head == 0 and !Helper.picker and seat.keys.size == 0);
+    events.key.?(seat, null, 4, 8, 99, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+}

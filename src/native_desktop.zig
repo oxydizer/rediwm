@@ -995,9 +995,7 @@ const Host = struct {
         if (self.capture_save_pending) return true;
         const save = self.captureSaveValue();
         if (picker) {
-            // The retained panel overlay is currently primary-output only.
-            // Do not silently capture another monitor.
-            if (head != 0 or output.width < 100 or output.height < 110) {
+            if (output.width < 100 or output.height < 110) {
                 captureReport(self, @import("i18n").tr("Screenshot failed"), "");
                 return true;
             }
@@ -1060,16 +1058,12 @@ const Host = struct {
 
     fn panelStep(context: ?*anyopaque, width: c_int, height: c_int, revision: u64, box: [*c]native.struct_panel_box, delay: [*c]c_int) callconv(.c) bool {
         const self = from(context);
-        if (self.bar.picker.open) {
-            const original = self.bar.picker.output.?;
-            const current = self.screenshot.currentOutput(original.head);
-            if (current == null or !std.meta.eql(current.?, original)) self.bar.dismiss();
-        }
+        if (self.bar.picker.open and !self.pickerStillValid()) self.bar.dismiss();
         return self.bar.step(self.server, width, height, revision, @ptrCast(box), @ptrCast(delay));
     }
 
     fn tooltipTarget(self: *Host) ?@import("taskbar/native_tooltip.zig").Target {
-        if (!self.screenshot.active()) return null;
+        if (!self.screenshot.active() or (self.bar.picker.open and !self.pickerStillValid())) return null;
         return self.bar.captureTooltip();
     }
 
@@ -1128,12 +1122,26 @@ const Host = struct {
         return from(context).bar.menuOpen();
     }
 
+    fn pickerStillValid(self: *Host) bool {
+        if (!self.bar.picker.open) return false;
+        const original = self.bar.picker.output orelse return false;
+        const current = self.screenshot.currentOutput(original.head) orelse return false;
+        return std.meta.eql(current, original);
+    }
+
     fn capturePickerOpen(context: ?*anyopaque) callconv(.c) bool {
-        return from(context).bar.picker.open;
+        return from(context).pickerStillValid();
+    }
+
+    fn capturePickerHead(context: ?*anyopaque) callconv(.c) u32 {
+        const self = from(context);
+        return if (self.pickerStillValid()) self.bar.picker.output.?.head else 0;
     }
 
     fn menuVisible(context: ?*anyopaque) callconv(.c) bool {
-        return from(context).bar.menuVisible();
+        const self = from(context);
+        if (self.bar.picker.open and !self.pickerStillValid()) return false;
+        return self.bar.menuVisible();
     }
 
     fn menuScrim(context: ?*anyopaque) callconv(.c) u32 {
@@ -1164,6 +1172,10 @@ const Host = struct {
     fn panelButton(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) u64 {
         const self = from(context);
         if (pressed) self.text_paste.cancel();
+        if (self.bar.picker.open and !self.pickerStillValid()) {
+            self.bar.dismiss();
+            return 0;
+        }
         const open = self.bar.menuOpen();
         const id = self.bar.button(self.server, code, pressed, &self.app.?);
         if (self.bar.audio_feedback) {
@@ -1440,6 +1452,7 @@ pub fn main(init: std.process.Init) u8 {
         .menu_open = Host.menuOpen,
         .menu_visible = Host.menuVisible,
         .capture_picker_open = Host.capturePickerOpen,
+        .capture_picker_head = Host.capturePickerHead,
         .menu_scrim = Host.menuScrim,
         .menu_paint = Host.menuPaint,
         .osd_step = Host.osdStep,

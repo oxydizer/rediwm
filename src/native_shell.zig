@@ -128,7 +128,7 @@ const Shell = struct {
         if (c.wl_event_source_timer_update(self.timer, delay) < 0) return error.Failed;
 
         const bar = within(primary, panel.x, panel.y, panel.width, panel.height);
-        const menu = within(primary, panel.menu_x, panel.menu_y, panel.menu_width, panel.menu_height);
+        const menu = within(self.menuHead().box, panel.menu_x, panel.menu_y, panel.menu_width, panel.menu_height);
         if (bar_dirty) {
             try paintView(&self.panel, bar, host.panel_paint.?, host.context);
             try paintView(&self.menu, menu, host.menu_paint.?, host.context);
@@ -211,6 +211,12 @@ const Shell = struct {
 
     fn capturePickerOpen(self: *const Shell) bool {
         return if (self.host.capture_picker_open) |get| get(self.host.context) else false;
+    }
+
+    fn menuHead(self: *const Shell) *const c.struct_output_head {
+        const server = self.server;
+        const head = if (self.capturePickerOpen()) if (self.host.capture_picker_head) |get| get(self.host.context) else 0 else 0;
+        return &server.heads[if (head < server.head_count and server.heads[head].global != null) head else 0];
     }
 
     fn order(self: *Shell) void {
@@ -363,9 +369,9 @@ export fn desktop_order(server: *Server) void {
 export fn desktop_panel_motion(server: *Server, x: f64, y: f64, inside: bool) bool {
     if (server.desktop_input == null or server.locker != null) return false;
     const shell = of(server).?;
-    const primary = server.heads[0].box;
+    const area = shell.menuHead().box;
     var changed = false;
-    const hit = shell.host.panel_motion.?(shell.host.context, x - @as(f64, @floatFromInt(primary.x)), y - @as(f64, @floatFromInt(primary.y)), inside and (nodeOf(&shell.panel).enabled or shell.capturePickerOpen()), &changed);
+    const hit = shell.host.panel_motion.?(shell.host.context, x - @as(f64, @floatFromInt(area.x)), y - @as(f64, @floatFromInt(area.y)), inside and (nodeOf(&shell.panel).enabled or shell.capturePickerOpen()), &changed);
     if (changed) desktop_changed(server);
     return hit;
 }
@@ -374,7 +380,7 @@ export fn desktop_panel_motion(server: *Server, x: f64, y: f64, inside: bool) bo
 // panels, layers or windows. Return only a stable map token and logical bounds.
 export fn desktop_capture_window_at(server: *Server, head: u32, revision: u64, x: c_int, y: c_int, out: *c.struct_desktop_capture_window) bool {
     const shell = of(server) orelse return false;
-    if (!shell.capturePickerOpen() or server.locker != null or revision != server.capture_layout_revision or head >= server.head_count) return false;
+    if (!shell.capturePickerOpen() or server.locker != null or revision != server.capture_layout_revision or head >= server.head_count or shell.menuHead().index != head) return false;
     const area = server.heads[head].box;
     if (x < 0 or y < 0 or x >= area.width or y >= area.height) return false;
     const px: f64 = @floatFromInt(area.x + x);

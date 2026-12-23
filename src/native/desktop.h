@@ -125,6 +125,8 @@ struct desktop_host {
   bool (*menu_visible)(void *context);
   /* A trusted capture picker may cover a fullscreen window. */
   bool (*capture_picker_open)(void *context);
+  /* Active capture picker output; ordinary panel menus stay on head zero. */
+  uint32_t (*capture_picker_head)(void *context);
   /* Optional premultiplied ARGB scrim behind a modal menu. */
   uint32_t (*menu_scrim)(void *context);
   bool (*menu_paint)(void *context, uint32_t *pixels);

@@ -84,8 +84,8 @@ fn inToolbar(self: *const Picker, p: Point) bool {
 
 pub fn motion(self: *Picker, x: f64, y: f64, inside: bool, server: ?*anyopaque) bool {
     if (!self.open) return false;
-    // A primary-output picker consumes clicks on other heads, but they
-    // cannot start a selection or choose a window on the primary head.
+    // The picker consumes clicks on other heads, but they cannot start a
+    // selection or choose a window on the selected head.
     const on_output = x >= 0 and y >= 0 and x < f(self.box.width) and y < f(self.box.height);
     const p = if (inside and (on_output or self.anchor != null)) self.point(x, y) else null;
     var hit: Hit = .{};

@@ -394,3 +394,58 @@ test "trusted picker selects a visible stable window, never an obscured or stale
     server.locker = &guard;
     try expect(!c.desktop_capture_window_at(&server, 0, 5, 7, 7, &selected));
 }
+
+test "capture picker scene and pointer use the chosen output origin independently of taskbar" {
+    const Helper = struct {
+        var active = false;
+        var x: f64 = 0;
+        var y: f64 = 0;
+        var inside = false;
+        fn open(_: ?*anyopaque) callconv(.c) bool {
+            return active;
+        }
+        fn head(_: ?*anyopaque) callconv(.c) u32 {
+            return 1;
+        }
+        fn motion(_: ?*anyopaque, px: f64, py: f64, on_output: bool, changed: [*c]bool) callconv(.c) bool {
+            x = px;
+            y = py;
+            inside = on_output;
+            changed.* = false;
+            return true;
+        }
+    };
+    var host = App.host;
+    host.capture_picker_open = Helper.open;
+    host.capture_picker_head = Helper.head;
+    host.panel_motion = Helper.motion;
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = true;
+    selection_retired = false;
+    menu_open = true;
+    fullscreen = false;
+    panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 24, .work_width = 32, .work_height = 18 };
+    try setupWithHost(&host);
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    server.head_count = 2;
+    server.heads[1].global = @ptrCast(&word);
+    server.heads[1].index = 1;
+    server.heads[1].box = .{ .x = -50, .y = -20, .width = 50, .height = 40 };
+    panel.menu_width = 50;
+    panel.menu_height = 40;
+    Helper.active = true;
+    try expect(c.desktop_configure(&server, &host));
+    c.desktop_order(&server);
+    const menu_node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, server.scene.*.tree.children.prev));
+    try expect(menu_node.enabled and menu_node.x == -50 and menu_node.y == -20);
+    try expect(c.desktop_panel_motion(&server, -40, -13, true));
+    try expect(Helper.inside and Helper.x == 10 and Helper.y == 7);
+    Helper.active = false;
+    menu_open = false;
+    c.desktop_order(&server);
+    try expect(!menu_node.enabled);
+    try expect(c.desktop_panel_motion(&server, 10, 7, true));
+    try expect(Helper.x == 10 and Helper.y == 7);
+}

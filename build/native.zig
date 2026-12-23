@@ -191,6 +191,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const tip_tests = b.addTest(.{ .root_module = module, .filters = &.{"native capture tooltip"} });
     const run_tip_tests = b.addRunArtifact(tip_tests);
     b.step("test-native-capture-tooltip", "Exercise delayed noninteractive native capture tooltips").dependOn(&run_tip_tests.step);
+    const multihead_capture_tests = b.addTest(.{ .root_module = module, .filters = &.{"native capture multihead"} });
+    const run_multihead_capture_tests = b.addRunArtifact(multihead_capture_tests);
+    b.step("test-native-capture-multihead", "Exercise secondary-output picker geometry").dependOn(&run_multihead_capture_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

@@ -338,7 +338,11 @@ pub fn layoutMenu(self: *Bar) void {
     volume_anchor.y += self.box.y;
     self.volume.layout(self.work, volume_anchor, self.position);
     self.settings.layout(self.work);
-    self.picker.layout(self.output);
+    // Retained taskbar is primary-output only, but the picker belongs to the
+    // selected output and keeps its own dimensions even when they differ.
+    if (self.picker.open) if (self.picker.output) |chosen| {
+        self.picker.layout(.{ .width = chosen.width, .height = chosen.height });
+    };
 }
 
 pub fn dismiss(self: *Bar) void {
@@ -902,4 +906,25 @@ test "native capture tooltip follows actual symbolic controls and dismisses with
     }
     try std.testing.expect(history.dismiss());
     try std.testing.expect(bar.captureTooltip() == null);
+}
+
+test "native capture multihead picker stays sized to the selected secondary output" {
+    var bar: Bar = .{ .output = .{ .width = 1000, .height = 600 } };
+    defer bar.deinit();
+    bar.picker.show(.{ .head = 1, .x = -800, .y = -120, .width = 800, .height = 900, .layout_revision = 32 }, true);
+    bar.arrange();
+    try std.testing.expect(bar.picker.open);
+    try std.testing.expectEqual(@as(i32, 800), bar.picker.box.width);
+    try std.testing.expectEqual(@as(i32, 900), bar.picker.box.height);
+    try std.testing.expectEqual(@as(u32, 1), bar.picker.output.?.head);
+    try std.testing.expectEqual(@as(i32, 1000), bar.output.width);
+    _ = bar.picker.motion(100, 200, true, null);
+    bar.picker.button(0x110, true);
+    _ = bar.picker.motion(900, 920, true, null);
+    bar.picker.button(0x110, false);
+    const request = bar.picker.take().?.region;
+    try std.testing.expectEqual(@as(u32, 1), request.output.head);
+    try std.testing.expectEqual(@as(i32, -800), request.output.x);
+    try std.testing.expectEqual(@as(i32, 700), request.box.width);
+    try std.testing.expectEqual(@as(i32, 700), request.box.height);
 }
