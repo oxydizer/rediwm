@@ -292,6 +292,20 @@ pub fn paint(self: *Picker, ptr: [*c]u32) bool {
     return true;
 }
 
+pub fn tooltipTarget(self: *const Picker) ?@import("native_tooltip.zig").Target {
+    if (!self.open or self.retiring or self.destination_menu != null or self.save_pending or self.press != null or self.anchor != null) return null;
+    const pos = self.pointer orelse return null;
+    const item = self.control(pos) orelse return null;
+    const label = switch (item) {
+        .screenshot => i18n.tr("Screenshot"),
+        .destination => i18n.tr("Screenshot destination"),
+        .cancel => i18n.tr("Cancel"),
+        else => return null,
+    };
+    const r = self.toolbar.controlBox(item);
+    return .{ .label = label, .anchor = .{ .x = self.toolbar.box.x + r.x, .y = self.toolbar.box.y + r.y, .width = r.width, .height = r.height }, .bounds = self.box, .side = .bottom, .head = self.output.?.head };
+}
+
 pub fn snapshot(self: *const Picker, a: std.mem.Allocator) ?Inspection.MenuState {
     if (!self.open) return null;
     const controls = [_]Toolbar.Control{ .screenshot, .destination, .window, .monitor, .cancel };
@@ -392,4 +406,20 @@ test "native screenshot picker destination remains unchanged until save confirma
     try std.testing.expect(picker.save_to_disk and !picker.save_pending);
     picker.preferenceSaved(false, null);
     try std.testing.expect(!picker.save_to_disk);
+}
+
+test "native capture tooltip follows picker split segments and never survives retirement" {
+    var picker: Picker = .{};
+    picker.show(.{ .width = 800, .height = 600, .head = 3 }, true);
+    const split = picker.toolbar.destination;
+    _ = picker.motion(f(picker.toolbar.box.x + split.x + 2), f(picker.toolbar.box.y + split.y + 2), true, null);
+    const target = picker.tooltipTarget().?;
+    try std.testing.expectEqual(@as(u32, 3), target.head);
+    try std.testing.expectEqualStrings(i18n.tr("Screenshot destination"), target.label);
+    picker.button(0x110, true);
+    try std.testing.expect(picker.tooltipTarget() == null);
+    picker.button(0x110, false);
+    try std.testing.expect(picker.tooltipTarget() == null);
+    picker.dismiss();
+    try std.testing.expect(picker.tooltipTarget() == null);
 }

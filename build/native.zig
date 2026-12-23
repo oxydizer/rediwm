@@ -188,6 +188,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const receipt_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native capture receipt", "only the latest actual publication" } });
     const run_receipt_tests = b.addRunArtifact(receipt_tests);
     b.step("test-native-capture-receipt", "Exercise native capture history and taskbar geometry").dependOn(&run_receipt_tests.step);
+    const tip_tests = b.addTest(.{ .root_module = module, .filters = &.{"native capture tooltip"} });
+    const run_tip_tests = b.addRunArtifact(tip_tests);
+    b.step("test-native-capture-tooltip", "Exercise delayed noninteractive native capture tooltips").dependOn(&run_tip_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

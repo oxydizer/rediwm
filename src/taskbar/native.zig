@@ -358,6 +358,39 @@ pub fn menuOpen(self: *const Bar) bool {
     return self.picker.open or self.start.open or self.notices.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.settings.open;
 }
 
+pub fn captureTooltip(self: *const Bar) ?@import("native_tooltip.zig").Target {
+    const i18n = @import("i18n");
+    if (self.picker.open) return self.picker.tooltipTarget();
+    if (!self.visible or self.picker.retiring or self.menuOpen() or self.pressed != 0) return null;
+    if (self.hover == capture_folder_id or self.hover == capture_dismiss_id) {
+        const history = self.capture_history orelse return null;
+        if (!history.present() or self.capturing) return null;
+    }
+    const info: struct { label: []const u8, bounds: Box } = switch (self.hover) {
+        capture_id => .{ .label = i18n.tr("Stop sharing"), .bounds = self.capture_box },
+        capture_folder_id => .{ .label = if (self.capture_history) |history| if (history.kind == .recordings) i18n.tr("Open recordings folder") else i18n.tr("Open screenshots folder") else return null, .bounds = self.capture_folder_box },
+        capture_dismiss_id => .{ .label = i18n.tr("Close"), .bounds = self.capture_dismiss_box },
+        else => return null,
+    };
+    var anchor = info.bounds;
+    if (anchor.width <= 0 or anchor.height <= 0) return null;
+    anchor.x += self.box.x;
+    anchor.y += self.box.y;
+    if (self.position.vertical()) {
+        anchor.x = self.box.x;
+        anchor.width = self.box.width;
+    } else {
+        anchor.y = self.box.y;
+        anchor.height = self.box.height;
+    }
+    return .{ .label = info.label, .bounds = self.output, .anchor = anchor, .side = switch (self.position) {
+        .top => .bottom,
+        .bottom => .top,
+        .left => .right,
+        .right => .left,
+    } };
+}
+
 pub fn menuVisible(self: *const Bar) bool {
     if (self.picker.retiring) return false;
     if (self.menuOpen()) return true;
@@ -844,4 +877,29 @@ test "native capture receipt fits each bar edge and does not replace active capt
     bar.arrange();
     try std.testing.expectEqual(@as(i32, 0), bar.capture_folder_box.width);
     try std.testing.expectEqual(@as(i32, 0), bar.capture_dismiss_box.width);
+}
+
+test "native capture tooltip follows actual symbolic controls and dismisses with the receipt" {
+    var history: @import("../capture/folder_history.zig").History = .{};
+    try std.testing.expect(history.remember(.screenshots, "/tmp/capture.png"));
+    var bar: Bar = .{
+        .output = .{ .width = 1000, .height = 800 },
+        .capture_history = &history,
+        .capture_completed = true,
+        .visible = true,
+    };
+    defer bar.deinit();
+    for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.position = position;
+        bar.arrange();
+        bar.hover = capture_folder_id;
+        const target = bar.captureTooltip().?;
+        try std.testing.expectEqualStrings(@import("i18n").tr("Open screenshots folder"), target.label);
+        try std.testing.expect(target.anchor.contains(@floatFromInt(bar.box.x + bar.capture_folder_box.x + 1), @floatFromInt(bar.box.y + bar.capture_folder_box.y + 1)));
+        bar.pressed = capture_folder_id;
+        try std.testing.expect(bar.captureTooltip() == null);
+        bar.pressed = 0;
+    }
+    try std.testing.expect(history.dismiss());
+    try std.testing.expect(bar.captureTooltip() == null);
 }

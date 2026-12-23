@@ -26,6 +26,8 @@ const Shell = struct {
     menu: View = .{},
     osd: View = .{},
     osd_visible: bool = false,
+    tooltip: View = .{},
+    tooltip_visible: bool = false,
     scrim: View = .{},
     scrim_color: u32 = 0,
     prompt: View = .{},
@@ -54,6 +56,7 @@ const Shell = struct {
         c.rediwm_node_lower_to_bottom(nodeOf(&self.view));
         if (!self.addView(&self.panel) or !self.addView(&self.menu)) return false;
         if (host.osd_step != null and host.osd_paint != null and self.addView(&self.osd)) server.osd_view = &self.osd;
+        if (host.tooltip_step != null and host.tooltip_paint != null and host.tooltip_visible != null and self.addView(&self.tooltip)) server.tooltip_view = &self.tooltip;
         const loop = c.wl_display_get_event_loop(server.display);
         const fd = host.start.?(host.context, loop, server);
         if (fd < 0) return false;
@@ -104,6 +107,24 @@ const Shell = struct {
                 c.rediwm_node_set_position(nodeOf(&self.osd), area_osd.x, area_osd.y);
             }
         }
+        var tooltip_dirty = false;
+        if (self.tooltip.buffer != null) {
+            var tip: c.struct_osd_box = .{};
+            var tip_delay: c_int = 0;
+            var head: u32 = 0;
+            tooltip_dirty = host.tooltip_step.?(host.context, &tip, &head, &tip_delay);
+            if (tip_delay > 0 and (delay == 0 or delay > tip_delay)) delay = tip_delay;
+            if (head < server.head_count) {
+                const tip_area = within(server.heads[head].box, tip.x, tip.y, tip.width, tip.height);
+                if (tooltip_dirty) {
+                    self.tooltip_visible = tip.width > 0 and tip.height > 0;
+                    paintView(&self.tooltip, tip_area, host.tooltip_paint.?, host.context) catch {
+                        self.tooltip_visible = false;
+                        show(nodeOf(&self.tooltip), false);
+                    };
+                } else c.rediwm_node_set_position(nodeOf(&self.tooltip), tip_area.x, tip_area.y);
+            } else self.tooltip_visible = false;
+        }
         if (c.wl_event_source_timer_update(self.timer, delay) < 0) return error.Failed;
 
         const bar = within(primary, panel.x, panel.y, panel.width, panel.height);
@@ -119,7 +140,7 @@ const Shell = struct {
         if (dirty) {
             try paintView(&self.view, server.logical, host.paint.?, host.context);
         } else c.rediwm_node_set_position(nodeOf(&self.view), server.logical.x, server.logical.y);
-        return dirty or bar_dirty or osd_dirty;
+        return dirty or bar_dirty or osd_dirty or tooltip_dirty;
     }
 
     fn dispatch(self: *Shell, wake: bool) void {
@@ -204,6 +225,7 @@ const Shell = struct {
         show(nodeOf(&self.menu), self.server.locker == null and (visible or self.capturePickerOpen()) and menu_visible);
         if (self.server.locker != null) self.osd_visible = false;
         if (self.osd.buffer != null) show(nodeOf(&self.osd), self.osd_visible and self.server.locker == null);
+        if (self.tooltip.buffer != null) show(nodeOf(&self.tooltip), self.tooltip_visible and self.server.locker == null and self.host.tooltip_visible.?(self.host.context));
     }
 
     fn destroy(self: *Shell) void {
@@ -221,7 +243,8 @@ const Shell = struct {
             server.desktop_input = null;
         }
         server.osd_view = null;
-        for ([_]*View{ &self.prompt, &self.osd, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
+        server.tooltip_view = null;
+        for ([_]*View{ &self.prompt, &self.tooltip, &self.osd, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
             if (view.buffer != null) c.rediwm_node_destroy(nodeOf(view));
         }
         alloc.destroy(self);
@@ -359,7 +382,7 @@ export fn desktop_capture_window_at(server: *Server, head: u32, revision: u64, x
     var link: *c.struct_wl_list = server.stack.prev;
     while (link != &server.stack) : (link = link.prev) {
         const view: *View = @fieldParentPtr("link", link);
-        if (view.outputs == 0 or view == &shell.menu or view == &shell.scrim or view == &shell.osd) continue;
+        if (view.outputs == 0 or view == &shell.menu or view == &shell.scrim or view == &shell.osd or view == &shell.tooltip) continue;
         if (!c.rediwm_snap_contains(view.box, px, py)) continue;
         const surface: *c.struct_surface = view.surface orelse return false;
         const root: *c.struct_surface = surface.root orelse return false;

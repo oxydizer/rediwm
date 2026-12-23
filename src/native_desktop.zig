@@ -206,6 +206,7 @@ const Host = struct {
     audio: @import("audio/native_service.zig") = .{},
     brightness: NativeBrightness = .{},
     osd: @import("taskbar/native_osd.zig") = .{},
+    tooltip: @import("taskbar/native_tooltip.zig") = .{},
     media: @import("media/native_service.zig") = .{},
     screenshot: @import("native_screenshot_host.zig").Manager = .{},
     capture_disk: ?*@import("config_runtime/disk_lane.zig").For(Host) = null,
@@ -1067,6 +1068,29 @@ const Host = struct {
         return self.bar.step(self.server, width, height, revision, @ptrCast(box), @ptrCast(delay));
     }
 
+    fn tooltipTarget(self: *Host) ?@import("taskbar/native_tooltip.zig").Target {
+        if (!self.screenshot.active()) return null;
+        return self.bar.captureTooltip();
+    }
+
+    fn tooltipStep(context: ?*anyopaque, box: [*c]native.struct_osd_box, head: [*c]u32, delay: [*c]c_int) callconv(.c) bool {
+        const self = from(context);
+        const changed = self.tooltip.step(self.tooltipTarget(), ui.anim.nowMs(), @ptrCast(delay));
+        const bounds = self.tooltip.box;
+        box.* = .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height };
+        head.* = if (self.tooltip.target) |target| target.head else 0;
+        return changed;
+    }
+
+    fn tooltipPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
+        return from(context).tooltip.paint(pixels);
+    }
+
+    fn tooltipVisible(context: ?*anyopaque) callconv(.c) bool {
+        const self = from(context);
+        return self.tooltip.visibleFor(self.tooltipTarget());
+    }
+
     fn osdStep(context: ?*anyopaque, box: [*c]native.struct_osd_box, delay: [*c]c_int) callconv(.c) bool {
         const self = from(context);
         const room = if (self.bar.visible) self.bar.work else self.bar.output;
@@ -1420,6 +1444,9 @@ pub fn main(init: std.process.Init) u8 {
         .menu_paint = Host.menuPaint,
         .osd_step = Host.osdStep,
         .osd_paint = Host.osdPaint,
+        .tooltip_step = Host.tooltipStep,
+        .tooltip_paint = Host.tooltipPaint,
+        .tooltip_visible = Host.tooltipVisible,
         .panel_motion = Host.panelMotion,
         .panel_button = Host.panelButton,
         .panel_scroll = Host.panelScroll,
@@ -1463,6 +1490,7 @@ test {
     _ = @import("taskbar/native_capture_picker.zig");
     _ = @import("native_capture_preference.zig");
     _ = @import("capture/folder_history.zig");
+    _ = @import("taskbar/native_tooltip.zig");
     _ = @import("brightness.zig");
     _ = @import("taskbar/native_osd.zig");
     _ = @import("media/native_service.zig");
