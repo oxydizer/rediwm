@@ -6,6 +6,7 @@ test {
     _ = @import("effects/laser.zig");
     _ = @import("effects/idle_clock.zig");
     _ = @import("start_menu/menu_previews.zig");
+    _ = @import("emoji/model.zig");
     _ = @import("start_menu/menu_preview_band.zig");
     _ = @import("start_menu/menu_windows.zig");
     _ = @import("effects/minimize_mesh.zig");

@@ -244,6 +244,7 @@ start_menu_catalog: *applications.Catalog,
 desktop_state_writes: @import("compositor_state_writes.zig").Writer = .{},
 window_sizes: @import("window_sizes.zig").Cache = .{},
 clipboard_history: @import("clipboard_history.zig").History = .{},
+emoji_history: @import("emoji/model.zig").History = .{},
 launcher_history: @import("start_menu/history.zig").History = .{},
 /// Memoizes `iconNameForAppId`, which is three linear scans over the whole
 /// desktop-entry catalog (~400 entries here). `syncChrome` calls `iconLookup`
