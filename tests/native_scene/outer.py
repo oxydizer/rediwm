@@ -73,6 +73,20 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
                              f'Exec="{binary}"\n')
         env.update(REDIWM_DESKTOP_BUILTINS="0", XDG_DATA_HOME=str(root / "data"),
                    XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
+    if "--media-fixture" in sys.argv:
+        assert desktop_binary
+        from media_bus_restart import start_bus, stop
+        from media_keyboard import PlayerLog
+        address = "unix:path=" + str(root / "mpris-bus")
+        daemon = start_bus(address)
+        stack.callback(stop, daemon)
+        binary = Path(sys.argv[sys.argv.index("--media-fixture") + 1]).resolve(strict=True)
+        fixture = launch([binary], stderr=subprocess.STDOUT,
+                         DBUS_SESSION_BUS_ADDRESS=address, REDIWM_TEST_MEDIA_FIXTURE="1")
+        reader = PlayerLog(fixture)
+        stack.callback(reader.close)
+        reader.wait_ready()
+        env.update(DBUS_SESSION_BUS_ADDRESS=address, REDIWM_FORCE_DBUS="1")
     if "--volume" in sys.argv:
         assert desktop_binary
         from hardware_keys import private_audio
@@ -241,6 +255,59 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         ui.client_click(identity, {"menu": "power/logout"})
         assert server.wait(timeout=5) == 0
         print("PASS: native Start Power, nested global power refusal, Escape and clean logout")
+        sys.exit(0)
+
+    if "--media-fixture" in sys.argv:
+        from ui_driver import UIDriver
+        ui = UIDriver(ipc)
+        ipc.maximize(identity)
+        wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320,
+                 "media test needs a larger nested viewport", timeout=5)
+        ui.client_click(identity, "taskbar/volume")
+
+        def rows():
+            menu = ui.client_snapshot(identity).get("menu")
+            return {r["id"]: r for r in menu["rows"]} if menu and menu["kind"] == "volume" else {}
+
+        wait_for(lambda: rows().get("volume/media_seek", {}).get("enabled", False),
+                 "private MPRIS player did not appear", timeout=10)
+        ui.client_click(identity, {"menu": "volume/media_play_pause"})
+        assert reader.wait_count(1), "Pause did not reach the private player"
+        reader.expect(["Pause"])
+        ui.client_click(identity, {"menu": "volume/media_next"})
+        assert reader.wait_count(2), "Next did not reach the private player"
+        reader.expect(["Pause", "Next"])
+
+        seek = rows()["volume/media_seek"]
+        first = ui.client_point(identity, seek, at={"x": .3})
+        second = ui.client_point(identity, seek, at={"x": .7})
+        ipc.move_cursor(*first)
+        ipc.pointer_button(0x110, True)
+        ipc.move_cursor(*second)
+        reader.expect(["Pause", "Next"])
+        ipc.pointer_button(0x110, False)
+        assert reader.wait_count(3), "seek release did not reach the private player"
+        reader.expect(["Pause", "Next", "SetPosition"])
+
+        seek = rows()["volume/media_seek"]
+        ipc.move_cursor(*ui.client_point(identity, seek, at={"x": .2}))
+        ipc.pointer_button(0x110, True)
+        ipc.key_down_up(1)
+        ipc.pointer_button(0x110, False)
+        wait_for(lambda: not ui.client_snapshot(identity).get("menu"), "Escape did not dismiss mixer")
+        reader.expect(["Pause", "Next", "SetPosition"])
+        ipc.key_down_up(164)
+        assert reader.wait_count(4), "playback key did not reach private player"
+        reader.expect(["Pause", "Next", "SetPosition", "PlayPause"])
+
+        ui.client_click(identity, "taskbar/volume")
+        wait_for(lambda: "volume/media_seek" in rows(), "media section did not reopen")
+        reader.close()
+        stop(fixture)
+        wait_for(lambda: "volume/media_seek" not in rows(), "lost MPRIS owner left stale seek row")
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        print("PASS: native MPRIS mixer controls, single seek release, cancellation, hardware playback and player retirement")
         sys.exit(0)
 
     if "--volume" in sys.argv:

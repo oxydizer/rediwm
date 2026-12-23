@@ -172,6 +172,8 @@ pub fn build(b: *std.Build) void {
     media_bus_module.addImport("dbus", dbus_mod);
     media_bus_module.addImport("wayland", wayland);
     const media_bus_test = b.addExecutable(.{ .name = "media-bus-test", .root_module = media_bus_module });
+    const install_media_fixture = b.addInstallArtifact(media_bus_test, .{});
+    b.step("build-media-fixture", "Build the disposable MPRIS integration-test player").dependOn(&install_media_fixture.step);
     const run_media_bus = b.addSystemCommand(&.{ "dbus-run-session", "--" });
     run_media_bus.addArtifactArg(media_bus_test);
     b.step("test-media-bus", "Qualify media discovery on a private D-Bus session").dependOn(&run_media_bus.step);

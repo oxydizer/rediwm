@@ -678,6 +678,7 @@ const Host = struct {
         if (self.bar.sections.shown(.notifications)) self.notifications.connect(self.loop, self.env, external_daemon) catch |err|
             std.log.warn("native notification service unavailable: {t}", .{err});
         self.bar.volume.service = &self.audio;
+        self.bar.volume.media_service = &self.media;
         self.audio.context = self;
         self.audio.changed = audioChanged;
         self.audio.start(a, self.loop, self.env, self.managed_seat, session_activation.shouldPublish(session_activation.viewFromEnviron(self.env))) catch |err|

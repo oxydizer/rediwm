@@ -135,6 +135,11 @@ native-emoji: desktop
 native-volume: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --volume
 
+.PHONY: native-media-popup
+native-media-popup: desktop
+	cd ../.. && zig build -Dnative-desktop=pixman --prefix zig-out/native-media-fixture build-media-fixture
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --media-fixture ../../zig-out/native-media-fixture/bin/media-bus-test
+
 .PHONY: native-calendar
 native-calendar: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --calendar

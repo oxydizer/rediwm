@@ -14,8 +14,42 @@ const Inspection = ui.client_inspection;
 const Widget = ui.layout.Widget;
 const a = std.heap.c_allocator;
 const Popup = @This();
+const media_module = @import("media");
+const media_presentation = media_module.presentation;
+const MediaService = @import("../media/native_service.zig");
+const volume_media = @import("../volume_media.zig");
+const Media = volume_media.For(Popup, MediaHooks);
+const MediaHooks = struct {
+    pub fn tree(popup: *Popup) *Tree {
+        return popup.tree.?;
+    }
+    pub fn client(popup: *Popup) ?*media_module.Client {
+        return if (popup.media_service) |service| service.client() else null;
+    }
+    pub fn rebuild(popup: *Popup) void {
+        popup.rebuild(null);
+    }
+    pub fn dirty(popup: *Popup) void {
+        popup.media_dirty = true;
+    }
+    pub fn requestPaint(popup: *Popup) void {
+        popup.media_dirty = true;
+    }
+};
 const Tree = view.Tree(Popup, struct {
-    pub const media = false;
+    pub const media = true;
+    pub const MediaAction = media_module.Action;
+    pub const MediaPresentation = media_presentation;
+    pub const mediaPrevious = Media.mediaPrevious;
+    pub const mediaPlayPause = Media.mediaPlayPause;
+    pub const mediaNext = Media.mediaNext;
+    pub const mediaPlayerChanged = Media.mediaPlayerChanged;
+    pub const paintMediaTitle = Media.paintMediaTitle;
+    pub const mediaSeekChanged = Media.mediaSeekChanged;
+    pub const paintMediaTime = Media.paintMediaTime;
+    pub const paintMediaProgress = Media.paintMediaProgress;
+    pub const resetRoleInput = volume_media.resetRoleInput;
+    pub const updateMediaProgress = Media.updateMediaProgress;
     pub const settings = false;
     pub const deviceChanged = Popup.deviceChanged;
     pub const volumeChanged = Popup.volumeChanged;
@@ -27,6 +61,15 @@ const Tree = view.Tree(Popup, struct {
 
 open: bool = false,
 service: ?*Service = null,
+media_service: ?*MediaService = null,
+media_view: media_presentation.View = .{},
+media_revision: ?u64 = null,
+media_progress_refresh: bool = true,
+media_choices: [128]volume_media.MediaChoice = undefined,
+media_choice_count: usize = 0,
+seek_target: ?media_presentation.SeekTarget = null,
+seek_fraction: ?f32 = null,
+media_dirty: bool = false,
 icon_service: ?*icons.IconService = null,
 tree: ?*Tree = null,
 snapshot: audio.Snapshot = .{},
@@ -44,6 +87,7 @@ pub fn show(self: *Popup) void {
     self.tree = a.create(Tree) catch return;
     self.tree.?.* = .{};
     self.open = true;
+    self.syncMedia();
     self.rebuild(if (self.service) |service| &service.snapshot else null);
 }
 
@@ -57,12 +101,22 @@ pub fn dismiss(self: *Popup) void {
     self.pointer_down = false;
     self.snapshot = .{};
     self.needs_sync = false;
+    self.media_view = .{};
+    self.media_revision = null;
+    self.media_progress_refresh = true;
+    self.media_choice_count = 0;
+    self.seek_target = null;
+    self.seek_fraction = null;
+    self.media_dirty = false;
 }
 
 fn rebuild(self: *Popup, snapshot: ?*const audio.Snapshot) void {
     const tree = self.tree orelse return;
+    const media_focus = Media.transportFocus(self);
     var saved: ui.widgets.select.Saved = .{};
     ui.widgets.select.capture(&tree.root, &saved, self.dispatcher.focused);
+    self.seek_target = null;
+    self.seek_fraction = null;
     self.dispatcher.reset();
     if (snapshot) |latest| self.snapshot = latest.*;
     tree.rebuild(self);
@@ -71,7 +125,15 @@ fn rebuild(self: *Popup, snapshot: ?*const audio.Snapshot) void {
         self.dispatcher.bindTree(&tree.root);
         self.dispatcher.setFocused(focused);
     }
+    Media.restoreTransportFocus(self, media_focus);
     self.layout_dirty = true;
+}
+
+fn syncMedia(self: *Popup) void {
+    const service = self.media_service orelse return;
+    const client = service.client();
+    const registry = if (client) |current| current.playerRegistry() else null;
+    Media.syncRegistry(self, service.serial, registry);
 }
 
 fn active(self: *Popup) bool {
@@ -88,6 +150,10 @@ fn sameTargets(left: *const audio.Snapshot, right: *const audio.Snapshot) bool {
 pub fn tick(self: *Popup, delay: *c_int) bool {
     const tree = self.tree orelse return false;
     var changed = false;
+    self.syncMedia();
+    if (Media.updateMediaProgress(self) and !ui.anim.clockOverridden()) {
+        delay.* = if (delay.* <= 0) 250 else @min(delay.*, 250);
+    }
     if (!self.active()) if (self.service) |service| {
         const snapshot = &service.snapshot;
         if (self.needs_sync or snapshot.generation != self.snapshot.generation) {
@@ -104,6 +170,8 @@ pub fn tick(self: *Popup, delay: *c_int) bool {
         delay.* = if (delay.* <= 0) 16 else @min(delay.*, 16);
         changed = true;
     }
+    changed = changed or self.media_dirty;
+    self.media_dirty = false;
     return changed;
 }
 
@@ -112,7 +180,7 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: Position) void {
     if (work.width <= 0 or work.height <= 0 or anchor.width <= 0) return self.dismiss();
     const old = self.box;
     const prior_factor = self.factor;
-    self.height = view.logicalHeight(self.snapshot.stream_count, false, false);
+    self.height = view.logicalHeight(self.snapshot.stream_count, self.media_view.player != null, false);
     self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, work.width - 24))) / view.width, @as(f32, @floatFromInt(@max(1, work.height - 24))) / self.height));
     const w: i32 = @max(1, @as(i32, @intFromFloat(@round(view.width * self.factor))));
     const h: i32 = @max(1, @as(i32, @intFromFloat(@round(self.height * self.factor))));
@@ -133,6 +201,9 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: Position) void {
         self.dispatcher.reset();
         self.pointer = null;
         self.pointer_down = false;
+        self.seek_target = null;
+        self.seek_fraction = null;
+        self.media_progress_refresh = true;
         self.layout_dirty = true;
     }
     if (self.layout_dirty) {
@@ -171,15 +242,31 @@ pub fn button(self: *Popup, down: bool) void {
             if (!self.closeDropdown()) self.dismiss();
             return;
         };
+        if (self.pointer_down) return;
         self.pointer_down = true;
+        self.seek_target = null;
+        self.seek_fraction = null;
+        if (ui.input.hitTest(&tree.root, p[0], p[1])) |target| {
+            if (target == &tree.media_rows[5] and self.media_view.player != null)
+                self.seek_target = media_presentation.SeekTarget.capture(&self.media_view.player.?);
+        }
         self.dispatcher.pointerButtonDown(&tree.root, p[0], p[1]);
         if (self.dispatcher.slider_drag) |target| self.dispatcher.setFocused(target);
         return;
     }
     if (!self.pointer_down) return;
-    self.pointer_down = false;
     const p = self.pointer orelse [2]f32{ -1, -1 };
     self.dispatcher.pointerButtonUp(&tree.root, p[0], p[1]);
+    self.pointer_down = false;
+    if (self.seek_target) |target| {
+        if (self.seek_fraction) |fraction| Media.submitSeek(self, &target, fraction);
+    }
+    self.seek_target = null;
+    self.seek_fraction = null;
+    if (!self.active()) {
+        self.syncMedia();
+        tree.syncMedia(self);
+    }
 }
 
 fn setLevel(target: *Widget, value: f32) void {
@@ -430,4 +517,89 @@ test "native volume view opens, paints, expires stale topology and dismisses" {
     try std.testing.expectEqual(@as(u32, 7), popup.snapshot.sinks[0].index);
     popup.key(c.XKB_KEY_Escape, false);
     try std.testing.expect(!popup.open and popup.tree == null);
+}
+
+test "native volume view media owns player choices and retires stale seeks" {
+    const registry = try std.testing.allocator.create(media_module.Registry);
+    defer std.testing.allocator.destroy(registry);
+    registry.* = .{};
+    const first = (try registry.observe("org.mpris.MediaPlayer2.first", ":1.12")).?;
+    const second = (try registry.observe("org.mpris.MediaPlayer2.second", ":1.13")).?;
+    const live = registry.find(first).?;
+    live.state.playback = .playing;
+    live.state.can_control = true;
+    live.state.can_pause = true;
+    live.state.can_next = true;
+    live.snapshot.can_seek = true;
+    live.snapshot.position_us = 15_000_000;
+    live.snapshot.metadata.duration_us = 60_000_000;
+    try std.testing.expect(live.snapshot.metadata.track_id.set("/track/first"));
+    try std.testing.expect(live.snapshot.metadata.title.set("A long UTF-8 title — 音楽"));
+    try std.testing.expect(live.identity.set("Player"));
+    registry.find(second).?.state.playback = .paused;
+    registry.find(second).?.state.can_control = true;
+    registry.find(second).?.state.can_play = true;
+    try std.testing.expect(registry.find(second).?.identity.set("Player"));
+
+    var popup: Popup = .{};
+    defer popup.dismiss();
+    popup.show();
+    const work: Box = .{ .width = 800, .height = 800 };
+    const anchor: Box = .{ .x = 700, .y = 800, .width = 36, .height = 40 };
+    Media.syncRegistry(&popup, 1, registry);
+    popup.layout(work, anchor, .bottom);
+    const tree = popup.tree.?;
+    try std.testing.expectEqual(first, popup.media_view.player.?.token);
+    try std.testing.expectEqual(@as(usize, 2), tree.media_rows[1].kind.select.labels.len);
+    try std.testing.expect(tree.media_rows[5].kind == .slider);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.25), tree.media_progress, 0.0001);
+    try std.testing.expectEqualStrings("Pause", tree.media_buttons[1].kind.button.label);
+    try std.testing.expectEqual(ui.layout.ButtonState.disabled, tree.media_buttons[0].kind.button.state);
+
+    const pixels = try std.testing.allocator.alloc(u32, @intCast(popup.box.width * popup.box.height));
+    defer std.testing.allocator.free(pixels);
+    try std.testing.expect(popup.paint(pixels.ptr));
+    try std.testing.expect(pixels[0] != 0 or pixels[pixels.len / 2] != 0);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const state = popup.inspection(arena.allocator()).?;
+    var found_seek = false;
+    for (state.rows) |row| if (std.mem.eql(u8, row.id, "volume/media_seek")) {
+        found_seek = row.enabled;
+    };
+    try std.testing.expect(found_seek);
+
+    // A real pointer gesture captures the displayed identity. Changing the
+    // registry during the gesture freezes the presentation, not the transport.
+    const seek = &tree.media_rows[5];
+    _ = popup.motion(@as(f64, @floatFromInt(popup.box.x)) + @as(f64, seek.computed_x + seek.computed_width * 0.75) * popup.factor, @as(f64, @floatFromInt(popup.box.y)) + @as(f64, seek.computed_y + seek.computed_height * 0.5) * popup.factor, true);
+    popup.button(true);
+    const target = popup.seek_target orelse return error.SeekTargetNotCaptured;
+    try std.testing.expectEqual(first, target.token);
+    try std.testing.expect(live.snapshot.metadata.track_id.set("/track/replacement"));
+    Media.syncRegistry(&popup, 2, registry);
+    try std.testing.expectEqualStrings("/track/first", popup.media_view.player.?.track_id.slice());
+    popup.button(false);
+    Media.syncRegistry(&popup, 2, registry);
+    try std.testing.expectEqualStrings("/track/replacement", popup.media_view.player.?.track_id.slice());
+    try std.testing.expect(target.position(&popup.media_view.player.?, 0.75) == null);
+
+    // Identical player labels cannot preserve a focus/selection against a
+    // replaced unique owner, even when the well-known name is the same.
+    popup.dispatcher.focus(&tree.root, &tree.media_rows[1]);
+    const replacement = (try registry.observe("org.mpris.MediaPlayer2.first", ":1.14")).?;
+    registry.find(replacement).?.state.playback = .stopped;
+    registry.find(replacement).?.state.can_control = true;
+    try std.testing.expect(registry.find(replacement).?.identity.set("Player"));
+    Media.syncRegistry(&popup, 3, registry);
+    try std.testing.expectEqual(second, popup.media_view.player.?.token);
+    try std.testing.expect(popup.dispatcher.focused != &tree.media_rows[1]);
+    try std.testing.expect(tree.media_rows[5].kind == .container);
+    try std.testing.expect(!Media.updateMediaProgress(&popup));
+
+    registry.clear();
+    Media.syncRegistry(&popup, 4, registry);
+    popup.layout(work, anchor, .bottom);
+    try std.testing.expect(popup.media_view.player == null);
+    try std.testing.expectEqual(view.logicalHeight(0, false, false), popup.height);
 }

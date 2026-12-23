@@ -184,13 +184,7 @@ pub const Popup = struct {
     }
 
     fn rebuild(self: *Popup, next: ?*const audio.Snapshot) void {
-        const media_focus = if (self.dispatcher.focused) |focused| blk: {
-            if (self.media_view.player == null) break :blk null;
-            for (&self.tree.media_buttons, 0..) |*button_widget, index| {
-                if (focused == button_widget) break :blk @as(?usize, index);
-            }
-            break :blk if (focused == &self.tree.media_rows[5]) @as(?usize, 3) else null;
-        } else null;
+        const media_focus = Media.transportFocus(self);
         var select_state: widgets.select.Saved = .{};
         widgets.select.capture(&self.tree.root, &select_state, self.dispatcher.focused);
         self.seek_target = null;
@@ -204,15 +198,7 @@ pub const Popup = struct {
             self.dispatcher.bindTree(&self.tree.root);
             self.dispatcher.setFocused(focused);
         }
-        if (media_focus) |index| {
-            if (self.media_view.player != null) {
-                const focused = if (index == 3) &self.tree.media_rows[5] else &self.tree.media_buttons[index];
-                if (ui.input.isTabFocusable(focused)) {
-                    self.dispatcher.bindTree(&self.tree.root);
-                    self.dispatcher.setFocused(focused);
-                }
-            }
-        }
+        Media.restoreTransportFocus(self, media_focus);
         self.layout_dirty = true;
     }
 
@@ -235,62 +221,10 @@ pub const Popup = struct {
         self.dirty = true;
     }
 
-    /// Consume at most one owned player snapshot per backend generation.
-    /// No borrowed registry data survives this event-loop iteration.
     fn syncMedia(self: *Popup) void {
-        // Freeze the displayed authorization and option mapping during input.
-        if (self.inputActive()) return;
-        const server = self.output.server;
-        if (self.media_revision) |revision| {
-            if (revision == server.media_change_serial) return;
-        }
-        const previous = if (self.media_view.player) |*player| player.token else null;
-        self.media_revision = server.media_change_serial;
-        self.media_progress_refresh = true;
-        const client = if (server.media_lifecycle) |lifecycle| lifecycle.active() else null;
+        const client = MediaHooks.client(self);
         const registry = if (client) |active| active.playerRegistry() else null;
-        const previous_choice_count = self.media_choice_count;
-        var choices_changed = false;
-        self.media_choice_count = 0;
-        if (registry) |live| {
-            for (live.entries[0..live.count]) |*entry| {
-                if (!entry.state.can_control or entry.state.playback == .unknown) continue;
-                const choice = &self.media_choices[self.media_choice_count];
-                if (self.media_choice_count >= previous_choice_count or choice.token != entry.state.token)
-                    choices_changed = true;
-                choice.* = .{ .token = entry.state.token };
-                const name = if (entry.identity.len != 0) entry.identity.slice() else entry.busName();
-                @memcpy(choice.bytes[0..name.len], name);
-                choice.len = name.len;
-                self.media_choice_count += 1;
-            }
-        }
-        self.media_view.refreshBest(registry);
-        const current = if (self.media_view.player) |*player| player.token else null;
-        if (self.tree.root.children.len != 0) {
-            // Identical labels do not establish identical player identities.
-            // Invalidate selector focus before capture can restore it against
-            // a different ordered token mapping.
-            if (choices_changed or previous_choice_count != self.media_choice_count or previous != current) {
-                if (self.dispatcher.focused == &self.tree.media_rows[1]) {
-                    self.dispatcher.setFocused(null);
-                    self.dispatcher.type_select = .{};
-                }
-            }
-            if (previous != current) {
-                // Focus on a transport control belongs to the old player.
-                if (self.dispatcher.focused) |focused| {
-                    for (&self.tree.media_buttons) |*control| {
-                        if (focused == control) self.dispatcher.setFocused(null);
-                    }
-                    if (focused == &self.tree.media_rows[5]) self.dispatcher.setFocused(null);
-                }
-                self.rebuild(null);
-            } else {
-                self.tree.syncMedia(self);
-            }
-        }
-        self.dirty = true;
+        Media.syncRegistry(self, self.output.server.media_change_serial, registry);
     }
 
     pub fn tick(self: *Popup, now_ms: i64) bool {
@@ -394,39 +328,7 @@ pub const Popup = struct {
     }
 
     fn updateMediaProgress(self: *Popup) bool {
-        if (self.pointer_down or ui.input.openSelect(&self.tree.root) != null) return false;
-        const player = if (self.media_view.player) |*value| value else return false;
-        const now = @import("media").nowMs();
-        const position = player.estimatedPosition(now);
-        const duration = player.duration_us;
-        const fraction = player.progress(now) orelse 0;
-        const seek = &self.tree.media_rows[5];
-        const previous = self.tree.media_progress;
-        const refresh = self.media_progress_refresh;
-        self.media_progress_refresh = false;
-        if (refresh or @abs(previous - fraction) >= 0.002 or (previous != fraction and (fraction == 0 or fraction == 1))) {
-            self.tree.media_progress = fraction;
-            self.dirty = true;
-        }
-        if (seek.kind == .slider and seek.kind.slider.value != self.tree.media_progress) {
-            seek.kind.slider.value = self.tree.media_progress;
-            self.dirty = true;
-        }
-        var elapsed_buffer: [32]u8 = undefined;
-        var duration_buffer: [32]u8 = undefined;
-        var combined: [72]u8 = undefined;
-        const elapsed = media_presentation.formatTime(&elapsed_buffer, position) catch unreachable;
-        const total = media_presentation.formatTime(&duration_buffer, if (duration != null and duration.? > 0) duration else null) catch unreachable;
-        const display = if (duration != null and duration.? > 0)
-            std.fmt.bufPrint(&combined, "{s} / {s}", .{ elapsed, total }) catch unreachable
-        else
-            std.fmt.bufPrint(&combined, "{s} / — ({s})", .{ elapsed, i18n.tr("Unknown") }) catch std.fmt.bufPrint(&combined, "{s} / —", .{elapsed}) catch unreachable;
-        if (!std.mem.eql(u8, self.tree.media_time[0..self.tree.media_time_len], display)) {
-            @memcpy(self.tree.media_time[0..display.len], display);
-            self.tree.media_time_len = display.len;
-            self.dirty = true;
-        }
-        return player.advancing(now);
+        return Media.updateMediaProgress(self);
     }
 
     fn render(self: *Popup) void {
@@ -528,7 +430,7 @@ pub const Popup = struct {
             self.dispatcher.pointerButtonUp(&self.tree.root, x, y);
             self.pointer_down = false;
             if (self.seek_target) |target| {
-                if (self.seek_fraction) |fraction| submitSeek(self, &target, fraction);
+                if (self.seek_fraction) |fraction| Media.submitSeek(self, &target, fraction);
             }
             self.seek_target = null;
             self.seek_fraction = null;
@@ -694,21 +596,8 @@ pub fn routeMotion(input: *Input) bool {
     return true;
 }
 
-const MediaChoice = struct {
-    token: u64,
-    bytes: [512]u8 = undefined,
-    len: usize = 0,
-};
-
-// Clear interaction state before replacing a widget's tagged union.
-fn resetRoleInput(dispatcher: *ui.input.Dispatcher, root: *Widget, widget: *Widget) void {
-    const focused = dispatcher.focused;
-    dispatcher.setHovered(null);
-    if (focused == widget) dispatcher.setFocused(null);
-    dispatcher.reset();
-    dispatcher.bindTree(root);
-    if (focused != widget) dispatcher.setFocused(focused);
-}
+const MediaChoice = volume_media.MediaChoice;
+const resetRoleInput = volume_media.resetRoleInput;
 
 test "media role replacement discards selector focus and open state" {
     var children = [_]Widget{
@@ -819,6 +708,26 @@ test "popup input accepts presented content during opening and tracks active ges
 
 const view = @import("volume_view.zig");
 const Self = @This();
+const volume_media = @import("volume_media.zig");
+const Media = volume_media.For(Popup, MediaHooks);
+const MediaHooks = struct {
+    pub fn tree(popup: *Popup) *Tree {
+        return &popup.tree;
+    }
+    pub fn client(popup: *Popup) ?*@import("media").Client {
+        const lifecycle = popup.output.server.media_lifecycle orelse return null;
+        return lifecycle.active();
+    }
+    pub fn rebuild(popup: *Popup) void {
+        popup.rebuild(null);
+    }
+    pub fn dirty(popup: *Popup) void {
+        popup.dirty = true;
+    }
+    pub fn requestPaint(popup: *Popup) void {
+        popup.requestPaint();
+    }
+};
 const Tree = view.Tree(Popup, struct {
     pub const media = true;
     pub const settings = true;
@@ -829,14 +738,14 @@ const Tree = view.Tree(Popup, struct {
     pub const volumeChanged = Self.volumeChanged;
     pub const muteStream = Self.muteStream;
     pub const streamVolumeChanged = Self.streamVolumeChanged;
-    pub const mediaPrevious = Self.mediaPrevious;
-    pub const mediaPlayPause = Self.mediaPlayPause;
-    pub const mediaNext = Self.mediaNext;
-    pub const mediaPlayerChanged = Self.mediaPlayerChanged;
-    pub const paintMediaTitle = Self.paintMediaTitle;
-    pub const mediaSeekChanged = Self.mediaSeekChanged;
-    pub const paintMediaTime = Self.paintMediaTime;
-    pub const paintMediaProgress = Self.paintMediaProgress;
+    pub const mediaPrevious = Media.mediaPrevious;
+    pub const mediaPlayPause = Media.mediaPlayPause;
+    pub const mediaNext = Media.mediaNext;
+    pub const mediaPlayerChanged = Media.mediaPlayerChanged;
+    pub const paintMediaTitle = Media.paintMediaTitle;
+    pub const mediaSeekChanged = Media.mediaSeekChanged;
+    pub const paintMediaTime = Media.paintMediaTime;
+    pub const paintMediaProgress = Media.paintMediaProgress;
     pub const resetRoleInput = Self.resetRoleInput;
     pub const updateMediaProgress = Self.Popup.updateMediaProgress;
     pub const openSettings = Self.openSettings;
@@ -862,113 +771,6 @@ fn paintStreamIcon(popup: *Popup, app_id: []const u8, widget: *const Widget, ren
         .id = .music,
         .color = renderer.palette.?.window_dim,
     });
-}
-
-// Align the time fields to opposite edges. Each numeric field uses
-// the widest digit advance, with a shared font-metric baseline.
-// Return a UTF-8 boundary at or before the requested byte offset.
-fn titleBoundary(title: []const u8, offset: usize) usize {
-    var end = @min(offset, title.len);
-    while (end > 0 and end < title.len and title[end] & 0xc0 == 0x80) end -= 1;
-    return end;
-}
-
-test "media title split preserves UTF-8 boundaries" {
-    try std.testing.expectEqual(@as(usize, 1), titleBoundary("aé中", 2));
-    try std.testing.expectEqual(@as(usize, 3), titleBoundary("aé中", 5));
-    try std.testing.expectEqual(@as(usize, 6), titleBoundary("aé中", 6));
-}
-
-fn paintMediaTitle(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint.Renderer) void {
-    const popup = fromOwner(owner);
-    const player = if (popup.media_view.player) |*value| value else return;
-    const title = if (player.title.len != 0) player.title.slice() else if (player.identity.len != 0) player.identity.slice() else player.bus_name.slice();
-    const palette = renderer.palette.?;
-    var style: ui.layout.TextStyle = .{ .content = title, .font_size = palette.font_size + 1, .color = palette.window_fg, .weight = 600 };
-    const line_height = widget.computed_height / 2;
-    if (renderer.textWidth(style) <= widget.computed_width) {
-        renderer.drawText(widget.computed_x, widget.computed_y, widget.computed_width, line_height, style);
-        return;
-    }
-    // Binary search the bounded metadata buffer, measuring shaped prefixes.
-    var low: usize = 0;
-    var high: usize = title.len;
-    while (low < high) {
-        const mid = low + (high - low + 1) / 2;
-        style.content = title[0..titleBoundary(title, mid)];
-        if (renderer.textWidth(style) <= widget.computed_width) low = mid else high = mid - 1;
-    }
-    var split = titleBoundary(title, low);
-    if (split == 0) {
-        style.content = title;
-        renderer.drawText(widget.computed_x, widget.computed_y, widget.computed_width, line_height, style);
-        return;
-    }
-    if (std.mem.lastIndexOfScalar(u8, title[0..split], ' ')) |space| {
-        if (space > split / 2) split = space;
-    }
-    style.content = title[0..split];
-    renderer.drawText(widget.computed_x, widget.computed_y, widget.computed_width, line_height, style);
-    style.content = std.mem.trimStart(u8, title[split..], " ");
-    renderer.drawText(widget.computed_x, widget.computed_y + line_height, widget.computed_width, line_height, style);
-}
-
-fn paintMediaTime(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint.Renderer) void {
-    const popup = fromOwner(owner);
-    const display = popup.tree.media_time[0..popup.tree.media_time_len];
-    const split = std.mem.indexOf(u8, display, " / ") orelse return;
-    const palette = renderer.palette.?;
-    var style: ui.layout.TextStyle = .{ .content = "", .font_size = palette.font_size, .color = palette.window_fg, .weight = 400 };
-    var digit_width: f32 = 0;
-    for ("0123456789", 0..) |_, index| {
-        style.content = "0123456789"[index..][0..1];
-        digit_width = @max(digit_width, renderer.textWidth(style));
-    }
-    style.content = ":";
-    const colon_width = renderer.textWidth(style);
-    const left = display[0..split];
-    const right = display[split + 3 ..];
-    const start = widget.computed_x;
-    const edge = start + widget.computed_width;
-    if (std.mem.eql(u8, left, "—")) {
-        style.content = left;
-        renderer.drawText(start, widget.computed_y, renderer.textWidth(style) + 2, widget.computed_height, style);
-    } else {
-        paintTimeDigits(renderer, widget, style, left, start, digit_width, colon_width);
-    }
-    if (right.len > 0 and right[0] >= '0' and right[0] <= '9') {
-        var right_width: f32 = 0;
-        for (right) |ch| right_width += if (ch == ':') colon_width else digit_width;
-        paintTimeDigits(renderer, widget, style, right, edge - right_width, digit_width, colon_width);
-    } else {
-        style.content = right;
-        const text_width = @min(widget.computed_width / 2, renderer.textWidth(style) + 2);
-        renderer.drawText(edge - text_width, widget.computed_y, text_width, widget.computed_height, style);
-    }
-}
-
-fn paintTimeDigits(renderer: *ui.paint.Renderer, widget: *const Widget, base: ui.layout.TextStyle, digits: []const u8, start: f32, digit_width: f32, colon_width: f32) void {
-    var x = start;
-    var style = base;
-    for (digits, 0..) |ch, index| {
-        style.content = digits[index..][0..1];
-        const cell = if (ch == ':') colon_width else digit_width;
-        const inset = @max(0, (cell - renderer.textWidth(style)) / 2);
-        renderer.drawText(x + inset, widget.computed_y, cell - inset + 2, widget.computed_height, style);
-        x += cell;
-    }
-}
-
-fn paintMediaProgress(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint.Renderer) void {
-    const popup = fromOwner(owner);
-    const player = if (popup.media_view.player) |*value| value else return;
-    if (player.duration_us == null or player.duration_us.? <= 0 or player.position_us == null) return;
-    const palette = renderer.palette.?;
-    const h: f32 = 4;
-    const y = widget.computed_y + (widget.computed_height - h) / 2;
-    renderer.fillRect(widget.computed_x, y, widget.computed_width, h, .{ .color = palette.slider_track, .radius = 2 });
-    const filled = widget.computed_width * popup.tree.media_progress;
-    if (filled > 0) renderer.fillRect(widget.computed_x, y, filled, h, .{ .color = palette.accent, .radius = 2 });
 }
 
 fn fromOwner(owner: ?*anyopaque) *Popup {
@@ -1037,80 +839,6 @@ fn muteStream(owner: ?*anyopaque, id: usize) void {
         manager.setSinkInputMute(stream.index, !stream.muted);
         return;
     }
-}
-
-fn mediaPlayerChanged(owner: ?*anyopaque, _: usize, index: usize) void {
-    const popup = fromOwner(owner);
-    if (index >= popup.media_choice_count) return;
-    const lifecycle = popup.output.server.media_lifecycle orelse return;
-    const client = lifecycle.active() orelse return;
-    client.selectPlayer(popup.media_choices[index].token) catch |err| {
-        std.log.scoped(.volume_popup).debug("media selection rejected: {}", .{err});
-    };
-    popup.media_revision = null;
-    popup.requestPaint();
-}
-
-fn submitSeek(popup: *Popup, target: *const media_presentation.SeekTarget, fraction: f32) void {
-    // A gesture changes the widget locally, not the authoritative position.
-    // Reconcile even when submission fails or the backend revision is unchanged.
-    popup.media_progress_refresh = true;
-    const player = if (popup.media_view.player) |*value| value else return;
-    _ = target.position(player, fraction) orelse return;
-    const lifecycle = popup.output.server.media_lifecycle orelse return;
-    const client = lifecycle.active() orelse return;
-    const live = client.playerRegistry();
-    const index = live.index(player.bus_name.slice()) orelse return;
-    const current = media_presentation.Player.fromEntry(&live.entries[index]);
-    const position = target.position(&current, fraction) orelse return;
-    client.command(target.token, .{ .set_position = .{ .track = target.track.slice(), .position = position } }, null, mediaCompleted) catch |err| {
-        std.log.scoped(.volume_popup).debug("media seek not submitted: {}", .{err});
-    };
-}
-
-fn mediaSeekChanged(owner: ?*anyopaque, _: usize, fraction: f32) void {
-    const popup = fromOwner(owner);
-    if (popup.pointer_down) {
-        if (popup.seek_target != null) popup.seek_fraction = fraction;
-        return;
-    }
-    popup.media_progress_refresh = true;
-    const player = if (popup.media_view.player) |*value| value else return;
-    const target = media_presentation.SeekTarget.capture(player) orelse return;
-    submitSeek(popup, &target, fraction);
-    popup.tree.syncMedia(popup);
-}
-
-fn mediaTransport(owner: ?*anyopaque, action: @import("media").Action) void {
-    const popup = fromOwner(owner);
-    const player = if (popup.media_view.player) |*presented| presented else return;
-    if (!player.eligible(action)) return;
-    const lifecycle = popup.output.server.media_lifecycle orelse return;
-    const client = lifecycle.active() orelse return;
-    // Explicit owner token: never redirect a stale popup action to a new
-    // player. Completion intentionally owns no popup pointer.
-    client.command(player.token, .{ .playback = action }, null, mediaCompleted) catch |err| {
-        std.log.scoped(.volume_popup).debug("media command not submitted: {}", .{err});
-    };
-}
-
-fn mediaCompleted(_: ?*anyopaque, result: @import("media").Client.CommandResult) void {
-    // A successful D-Bus reply is not playback state; await registry changes.
-    if (result != .accepted) std.log.scoped(.volume_popup).debug("media command completion: {}", .{result});
-}
-
-fn mediaPrevious(owner: ?*anyopaque, _: usize) void {
-    mediaTransport(owner, .previous);
-}
-
-fn mediaPlayPause(owner: ?*anyopaque, _: usize) void {
-    const popup = fromOwner(owner);
-    const player = if (popup.media_view.player) |*presented| presented else return;
-    mediaTransport(owner, if (player.playback == .playing) .pause else .play);
-}
-
-fn mediaNext(owner: ?*anyopaque, _: usize) void {
-    mediaTransport(owner, .next);
 }
 
 fn openSettings(owner: ?*anyopaque, _: usize) void {
