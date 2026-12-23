@@ -8,7 +8,9 @@ const allocator = std.heap.c_allocator;
 const full = std.math.maxInt(u32);
 
 // Identity of this table distinguishes our pixels from SHM resources.
-const pixel_requests: c.struct_wl_buffer_interface = .{ .destroy = wl.destroy_request };
+// Its address identifies our buffers. Identical constants may be merged, and
+// every wl_buffer table looks the same, so this one has to be a variable.
+var pixel_requests: c.struct_wl_buffer_interface = .{ .destroy = wl.destroy_request };
 
 fn pixelGone(resource: Resource) callconv(.c) void {
     allocator.destroy(wl.owner(u32, resource).?);

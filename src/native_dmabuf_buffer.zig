@@ -34,7 +34,9 @@ const Buffer = struct {
 
 const Params = struct { formats: *Formats, layout: Layout = no_planes, used: bool = false };
 
-const buffer_requests: c.struct_wl_buffer_interface = .{ .destroy = wl.destroy_request };
+// Its address identifies our buffers. Identical constants may be merged, and
+// every wl_buffer table looks the same, so this one has to be a variable.
+var buffer_requests: c.struct_wl_buffer_interface = .{ .destroy = wl.destroy_request };
 
 fn bufferGone(resource: Resource) callconv(.c) void {
     const buffer = wl.owner(Buffer, resource).?;
