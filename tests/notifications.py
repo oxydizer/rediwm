@@ -63,6 +63,7 @@ def check_live_icon_reload(ipc, tmp_dir):
         ipc.action("theme.apply", {"id": theme_id})
         wait_for(lambda: has_icon(color), f"notification icon refreshed for {theme_id}")
         assert ipc.get_notifications()["toasts"][0]["id"] == live_id
+    return live_id
 
 
 def check_follows_taskbar(ipc, config_path):
@@ -633,8 +634,15 @@ dnd_bypass = true
 
             # Exercise the actual card and close hit target, plus expiry on an idle output.
             print("13. Testing card rendering, pointer dismissal and idle expiry...")
-            check_live_icon_reload(ipc, tmp_dir)
-            time.sleep(0.35)  # the taskbar edge change also reflows the card
+            live_id = check_live_icon_reload(ipc, tmp_dir)
+            # Theme and icon qualification may consume the temporary preview's
+            # five-second hold, especially at fractional scale. Re-present the
+            # same live record before testing its pointer close target.
+            replacement = bus_call("Notify", "susssasa{sv}i", "Downloads", live_id,
+                                   tmp_dir / "notification-icon.png", "Download Complete",
+                                   "ubuntu-24.04.iso has finished downloading.", 0, 0, 0)
+            assert int(replacement.stdout.split()[1]) == live_id
+            wait_for(lambda: UIDriver(ipc).widgets("toast"), "re-presented live card")
             preview = os.environ.get("REDIWM_NOTIFICATION_PREVIEW")
             if preview:
                 ipc.screenshot(path=str(Path(preview).resolve()))
