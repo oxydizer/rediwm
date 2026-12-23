@@ -28,8 +28,7 @@ ifneq ($(renderer),pixman)
 libs += libdrm gbm
 scene_flags += -DREDIWM_NATIVE_GPU=1
 protocol_objects += $(out)/linux-dmabuf.o $(out)/syncobj.o
-$(out)/nested.o: override CPPFLAGS += -DREDIWM_NATIVE_GPU
-$(out)/nested.o $(out)/gles.o: gles.h dmabuf.h sync.h
+$(out)/gles.o: gles.h dmabuf.h sync.h
 endif
 ifeq ($(renderer),gles)
 libs += egl glesv2
@@ -66,7 +65,6 @@ $(server): $(scene_sources) $(if $(gpu_headers),../native_dmabuf.zig ../native_d
 
 scene_protocols := capture-source capture-copy color-management layer-shell security-context session-lock xdg xdg-dialog ext-foreign-list fifo commit-timing presentation-protocol viewporter single-pixel-buffer alpha-modifier fractional-scale xdg-output
 scene_headers := $(foreach name,$(scene_protocols),$(out)/$(name)-server.h)
-$(out)/nested.o: desktop.h
 $(out)/gles.o: ../surface_transform.h ../scene_quad.h texture_mapping.h
 $(native_objects): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I.. -I$(out) $(shell pkg-config --cflags $(libs)) -c $< -o $@
@@ -121,24 +119,15 @@ $(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-
 gles:
 	$(MAKE) renderer=gles all nested
 
-nested_sources := $(out)/nested.o
 seat_protocols := primary-selection text-input cursor-shape xdg-activation ext-idle-notify idle-inhibit
 seat_headers := $(foreach name,$(pointer_protocols),$(out)/$(name)-client.h $(out)/$(name)-server.h) $(out)/text-input-client.h $(out)/cursor-shape-client.h $(foreach name,$(seat_protocols),$(out)/$(name)-server.h)
-ifneq ($(renderer),pixman)
-nested_sources += $(out)/nested_dma.o
-$(out)/nested_dma.o $(out)/nested.o: nested_dma.h gles.h dmabuf.h $(out)/linux-dmabuf-client.h
-endif
-nested_objects := $(nested_sources) $(pointer_objects) $(idle_objects) $(out)/primary-selection.o $(out)/text-input.o $(out)/xdg-activation.o $(out)/cursor-shape.o $(out)/tablet.o
+seat_headers += $(foreach name,xdg viewporter fractional-scale presentation-protocol $(if $(gpu_headers),linux-dmabuf),$(out)/$(name)-client.h)
+nested_objects := $(pointer_objects) $(idle_objects) $(out)/primary-selection.o $(out)/text-input.o $(out)/xdg-activation.o $(out)/cursor-shape.o $(out)/tablet.o
 .PHONY: nested
 nested: $(out)/rediwm-native-nested
 
-$(out)/rediwm-native-nested: ../native_seat.zig ../native_seat_focus.zig ../native_pointer.zig ../native_pointer_constraints.zig ../native_seat_grab.zig ../native_seat_input.zig ../native_seat_windows.zig ../native_drag.zig ../native_clipboard.zig ../native_text.zig ../native_seat_protocols.zig ../native_activation.zig ../native_idle.zig ../native_cursor.zig ../native_touch.zig ../native_scroll.zig ../native_serial.zig $(out)/seat.zig ../native_nested.zig ../platform/login_io.zig $(scene_sources) ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
+$(out)/rediwm-native-nested: ../native_nested_output.zig ../native_nested_frame.zig ../native_nested_shm.zig ../native_nested_dma.zig ../native_seat.zig ../native_seat_focus.zig ../native_pointer.zig ../native_pointer_constraints.zig ../native_seat_grab.zig ../native_seat_input.zig ../native_seat_windows.zig ../native_drag.zig ../native_clipboard.zig ../native_text.zig ../native_seat_protocols.zig ../native_activation.zig ../native_idle.zig ../native_cursor.zig ../native_touch.zig ../native_scroll.zig ../native_serial.zig $(out)/seat.zig ../native_nested.zig ../platform/login_io.zig $(scene_sources) ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
 	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/seat.zig $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
-
-$(out)/nested.o: $(out)/xdg-client.h
-$(out)/nested.o: $(out)/presentation-protocol-client.h $(out)/fractional-scale-client.h $(out)/viewporter-client.h
-$(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h Makefile
-	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
 
 .PHONY: archive
 archive: $(gpu_headers) $(scene_headers) $(seat_headers) $(out)/librediwm-native.a
@@ -166,7 +155,7 @@ $(out)/direct-%-test.o: ../native_direct_%.zig ../native_resource.zig $(out)/dir
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=$< -Mnative_scene=$(out)/direct.zig -femit-bin=$@
 
 # The fixture replaces libdrm. No device node is opened.
-$(out)/kms.zig: $(out)/direct.zig $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h $(wildcard ../platform/*.h)
+$(out)/kms.zig: $(out)/direct.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h $(wildcard ../platform/*.h)
 	zig translate-c -lc -DREDIWM_NATIVE_GPU=1 -DREDIWM_NATIVE_KMS=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 $(direct_libs)) -I$(out) bindings.h > $@
 
 .PHONY: test-kms
@@ -183,6 +172,14 @@ test-transactions: $(out)/seat.zig $(out)/node.o $(foreach name,$(scene_protocol
 test-shell test-server: test-%: $(out)/seat.zig $(out)/node.o $(out)/xdg.o
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_$*.zig -Mnative_scene=$< -femit-bin=$(out)/$*-test.o
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/$*.zig -Mnative_scene=$< $(out)/$*-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1)
+
+nested_test_protocols := $(addprefix $(out)/,$(addsuffix .o,xdg viewporter fractional-scale presentation-protocol linux-dmabuf))
+.PHONY: test-nested test-nested-gpu
+test-nested: $(out)/seat.zig
+test-nested-gpu: $(out)/kms.zig
+test-nested test-nested-gpu: $(nested_test_protocols)
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_nested_output.zig -Mnative_scene=$(filter %.zig,$^) -femit-bin=$(out)/$@.o
+	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/nested.zig -Mnative_scene=$(filter %.zig,$^) $(out)/$@.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1)
 
 .PHONY: test-capture
 test-capture: $(out)/seat.zig $(out)/ext-foreign-list.o $(out)/capture-source.o $(out)/capture-copy.o

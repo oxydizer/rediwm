@@ -171,13 +171,27 @@ export fn wl_display_next_serial(_: ?*c.struct_wl_display) u32 {
 
 /// Parent objects by index. Creating an object of `interfaces[i]` returns proxy i.
 pub var interfaces: [16]Interface = @splat(null);
-pub var proxies: [16]struct { word: u64 = 0, alive: bool = false, events: ?*const anyopaque = null, data: ?*anyopaque = null } = @splat(.{});
+pub var proxies: [64]struct { word: u64 = 0, alive: bool = false, interface: Interface = null, events: ?*const anyopaque = null, data: ?*anyopaque = null } = @splat(.{});
+/// Give every created object its own proxy instead of one for each interface.
+pub var instances = false;
+/// Creating an object of this interface fails.
+pub var refused: Interface = null;
+/// Sees each request with its arguments, after any new object exists.
+pub var observe: ?*const fn (index: usize, opcode: u32, created: ?usize, arguments: [7]usize) void = null;
 pub var proxy_version: u32 = 9;
 
+/// The parent side creates an object, or a request does.
+pub fn create(interface: Interface) ?usize {
+    for (proxies[1..], 1..) |*object, i| if (!object.alive) {
+        object.* = .{ .alive = true, .interface = interface };
+        return i;
+    };
+    unreachable;
+}
 pub fn proxy(comptime T: type, index: usize) *T {
     return @ptrCast(&proxies[index]);
 }
-fn indexOf(object: Proxy) usize {
+pub fn indexOf(object: Proxy) usize {
     return (@intFromPtr(object) - @intFromPtr(&proxies)) / @sizeOf(@TypeOf(proxies[0]));
 }
 export fn wl_proxy_marshal_flags(object: Proxy, opcode: u32, interface: Interface, version: u32, flags: u32, ...) Proxy {
@@ -185,6 +199,15 @@ export fn wl_proxy_marshal_flags(object: Proxy, opcode: u32, interface: Interfac
     var arguments = @cVaStart();
     defer @cVaEnd(&arguments);
     for (0..request_arguments(indexOf(object), opcode)) |_| mix("argument", .{@cVaArg(&arguments, c_int)});
+    if (instances) {
+        const created = if (interface == null or interface == refused) null else create(interface);
+        // Words past the last argument are arbitrary. The observer knows the count.
+        var words: [7]usize = undefined;
+        for (&words) |*word| word.* = @cVaArg(&arguments, usize);
+        if (observe) |see| see(indexOf(object), opcode, created, words);
+        if (flags & c.WL_MARSHAL_FLAG_DESTROY != 0) proxies[indexOf(object)].alive = false;
+        return if (created) |i| @ptrCast(&proxies[i]) else null;
+    }
     if (flags & c.WL_MARSHAL_FLAG_DESTROY != 0) proxies[indexOf(object)].alive = false;
     if (interface) |wanted| for (interfaces, 0..) |known, i| if (known == wanted) {
         proxies[i].alive = true;

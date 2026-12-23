@@ -17,6 +17,14 @@
 #include "text-input-server.h"
 #include "primary-selection-server.h"
 #include "drag.h"
+#include "xdg-client.h"
+#include "viewporter-client.h"
+#include "fractional-scale-client.h"
+#include "presentation-protocol-client.h"
+#ifdef REDIWM_NATIVE_GPU
+#include <gbm.h>
+#include "linux-dmabuf-client.h"
+#endif
 #ifdef REDIWM_NATIVE_KMS
 #include <fcntl.h>
 #include <stdio.h>
@@ -37,7 +45,6 @@
 #include "direct_touch.h"
 #include "kms_connectors.h"
 #ifdef REDIWM_NATIVE_GPU
-#include <gbm.h>
 #include "kms_gpu.h"
 #include "kms_hdr.h"
 #endif

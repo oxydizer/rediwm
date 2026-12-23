@@ -1,6 +1,7 @@
 const std = @import("std");
 
 comptime {
+    _ = @import("native_nested_output.zig");
     _ = @import("native_pointer.zig");
     _ = @import("native_seat.zig");
     _ = @import("native_seat_protocols.zig");
@@ -10,15 +11,13 @@ comptime {
     _ = @import("native_headless.zig").native_wake_fd;
 }
 
-extern fn run_nested(parent: [*:0]const u8, socket: [*:0]const u8, host: ?*const anyopaque) c_int;
-
 pub fn main(init: std.process.Init) u8 {
     const args = init.minimal.args.vector;
     if (args.len != 3) {
         std.debug.print("usage: rediwm-native-nested PARENT native-NAME\n", .{});
         return 2;
     }
-    return @intCast(run_nested(args[1], args[2], null));
+    return @intCast(@import("native_nested_output.zig").run_nested(args[1], args[2], null));
 }
 
 pub export fn native_activation_token(name: [*]u8, capacity: usize) bool {

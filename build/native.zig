@@ -44,7 +44,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         "native/Makefile",
         "native/server.h",
         "native/capture.h",
-        "native/nested.c",
         "native/bindings.h",
         "native/activation.h",
         "native/cursor.h",
@@ -87,7 +86,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     if (renderer != .pixman) {
         for ([_][]const u8{
             "native/dmabuf.h",        "native/sync.h",
-            "native/nested_dma.c",    "native/nested_dma.h",
             "platform/dmabuf_sync.h",
         }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
         inline for (.{ "libdrm", "gbm" }) |lib| module.linkSystemLibrary(lib, .{});
