@@ -482,6 +482,22 @@ pub fn buildTaskbarWidgetTree(
         });
     }
 
+    if (bar.itemBox(.notifications)) |nbox| {
+        try widgets.append(allocator, .{
+            .id = widgets.items.len + 1,
+            .parent_index = 0,
+            .role = "button",
+            .name = "notifications",
+            .path = "taskbar/notifications",
+            .semantic_id = "tray_notifications",
+            .label = "Notifications",
+            .box = .{ .x = nbox.x - bar.box.x, .y = nbox.y - bar.box.y, .width = nbox.width, .height = nbox.height },
+            .global_box = .{ .x = nbox.x, .y = nbox.y, .width = nbox.width, .height = nbox.height },
+            .visible = true,
+            .is_disabled = false,
+        });
+    }
+
     if (bar.itemBox(.power)) |pbox| {
         try widgets.append(allocator, .{
             .id = widgets.items.len + 1,

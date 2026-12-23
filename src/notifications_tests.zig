@@ -61,12 +61,7 @@ test "notifications unit: replaces_id, urgency, DND, lock suppression" {
     defer {
         for (mgr.toasts.items) |t| t.deinit(allocator);
         mgr.toasts.deinit(allocator);
-        for (mgr.history.items) |rec| {
-            allocator.free(rec.app_name);
-            allocator.free(rec.summary);
-            allocator.free(rec.body);
-            allocator.free(rec.app_icon);
-        }
+        for (mgr.history.items) |rec| rec.deinit(allocator);
         mgr.history.deinit(allocator);
         allocator.destroy(mgr);
     }
@@ -135,6 +130,19 @@ test "notifications unit: replaces_id, urgency, DND, lock suppression" {
     try std.testing.expectEqual(@as(usize, 2), mgr.toasts.items.len);
     try std.testing.expectEqualStrings("Updated Notification", mgr.toasts.items[0].content.summary);
     try std.testing.expectEqual(@as(i64, 4000), mgr.toasts.items[0].expire_at_ms.?);
+    try std.testing.expectEqual(@as(usize, 2), mgr.history.items.len);
+    try std.testing.expectEqual(id1, mgr.history.items[1].id);
+    try std.testing.expectEqualStrings("Updated Notification", mgr.history.items[1].summary);
+    try std.testing.expectEqualStrings("test_app", mgr.history.items[1].app_key);
+    const revision = mgr.history_revision;
+    mgr.markHistoryRead(id1);
+    try std.testing.expect(!mgr.history.items[1].unread);
+    try std.testing.expectEqual(revision + 1, mgr.history_revision);
+    mgr.markHistoryRead(id1);
+    try std.testing.expectEqual(revision + 1, mgr.history_revision);
+    const projection = mgr.centerProjection(.by_app);
+    try std.testing.expectEqual(@as(usize, 1), projection.unread);
+    try std.testing.expectEqualSlices(u32, &.{id1}, projection.decks[0].items());
 
     // 4. DND mode: non-critical is suppressed from toast stack but added to history
     mgr.setDnd(true);
@@ -287,9 +295,11 @@ fn toastAllocationFailures(allocator: std.mem.Allocator) !void {
         try std.testing.expectEqual(original_widget, toast.icon_widget);
         try std.testing.expectEqual(original_color, toast.icon_widget.kind.image.pixels.?[0]);
         try std.testing.expectEqual(@as(usize, 1), mgr.history.items.len);
+        try std.testing.expectEqualStrings("original", mgr.history.items[0].summary);
         return err;
     };
     try std.testing.expectEqualStrings("replacement", toast.content.summary);
+    try std.testing.expectEqualStrings("replacement", mgr.history.items[0].summary);
     try std.testing.expectEqual(replacement_color, toast.icon_widget.kind.image.pixels.?[0]);
 
     mgr.dnd = true;
@@ -310,4 +320,10 @@ fn toastAllocationFailures(allocator: std.mem.Allocator) !void {
     );
     try std.testing.expect(mgr.findToast(suppressed_id) == null);
     try std.testing.expectEqual(@as(usize, 2), mgr.history.items.len);
+    mgr.markAllHistoryRead();
+    try std.testing.expectEqual(@as(usize, 0), mgr.centerProjection(.global).unread);
+    mgr.dismissHistory(suppressed_id);
+    try std.testing.expectEqual(@as(usize, 1), mgr.history.items.len);
+    mgr.clearHistory();
+    try std.testing.expectEqual(@as(usize, 0), mgr.history.items.len);
 }

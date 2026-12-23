@@ -114,7 +114,7 @@ pub fn handleInspectRequest(
                     result.local_y = popup.sy;
                 },
                 .transfers_popup => |popup| {
-                    result.target_type = "transfers_popup";
+                    result.target_type = if (popup.popup.mode == .notifications) "notification_center" else "transfers_popup";
                     result.widget = popup.popup.widgetAt(popup.sx, popup.sy);
                     result.local_x = popup.sx;
                     result.local_y = popup.sy;

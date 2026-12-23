@@ -174,7 +174,7 @@ pub fn relayout(bar: *Taskbar, output_box: wlr.Box) void {
         if (bar.itemBox(.wifi) == null) output.closeWifi() else popup.refresh();
     };
     if (Output.fromWlr(bar.wlr_output)) |output| if (output.transfers_popup) |popup| {
-        if (bar.itemBox(.transfers) == null) output.closeTransfers() else popup.refresh();
+        if (bar.itemBox(popup.anchorItem()) == null) output.closeTransfers() else popup.refresh();
     };
     if (Output.fromWlr(bar.wlr_output)) |output| if (output.volume_popup) |popup| {
         if (bar.itemBox(.volume) == null) popup.close() else popup.requestPaint();
@@ -217,7 +217,7 @@ pub fn calculateLayout(bar: *Taskbar, window_count: usize) taskbar_items.Layout 
     const capture_width: f32 = if (bar.capturing()) @floatFromInt(bar.captureWidth()) else 0;
     const windows_width = if (window_count == 0) 0 else @as(f32, @floatFromInt(window_count)) * preferredChipWidth(bar) +
         @as(f32, @floatFromInt(window_count - 1)) * @as(f32, @floatFromInt(chipGap()));
-    return taskbar_items.arrange(items, @floatFromInt(startButtonLeft()), @floatFromInt(bar.box.width - rightPad()), @as(f32, @floatFromInt(bar.box.width)) / 2, .{ if (bar.battery_state.percent != null) battery_width else 0, @floatFromInt(trayHit()), @floatFromInt(trayHit()), bar.clockColumnWidth(), @floatFromInt(buttonSize()), windows_width, app_width, @floatFromInt(trayHit()), capture_width, @floatFromInt(trayHit()), @floatFromInt(trayHit()), @floatFromInt(trayHit()), @floatFromInt(trayHit()) }, tray_gap, clock_gap);
+    return taskbar_items.arrange(items, @floatFromInt(startButtonLeft()), @floatFromInt(bar.box.width - rightPad()), @as(f32, @floatFromInt(bar.box.width)) / 2, .{ if (bar.battery_state.percent != null) battery_width else 0, @floatFromInt(trayHit()), @floatFromInt(trayHit()), bar.clockColumnWidth(), @floatFromInt(buttonSize()), windows_width, app_width, @floatFromInt(trayHit()), capture_width, @floatFromInt(trayHit()), @floatFromInt(trayHit()), @floatFromInt(trayHit()), @floatFromInt(trayHit()), @floatFromInt(trayHit()) }, tray_gap, clock_gap);
 }
 
 pub fn itemBox(bar: *Taskbar, item: taskbar_items.Item) ?wlr.Box {
@@ -246,6 +246,7 @@ pub fn trayItem(index: usize) taskbar_items.Item {
         .input_source => .input_source,
         .desktop_mode => .desktop_mode,
         .transfers => .transfers,
+        .notifications => .notifications,
     };
 }
 
@@ -399,10 +400,12 @@ fn verticalLayout(bar: *Taskbar, items: taskbar_items.Config, window_count: usiz
     const battery_height = if (bar.battery_state.percent == null) 0 else status_row;
     const capture_height = if (bar.captureCompleted() or bar.server.recording.elapsed_seconds != null) 2 * status_row else if (bar.capturing()) status_row else 0;
     const end: f32 = @floatFromInt(@max(side_item_inset, bar.box.height - side_item_inset));
-    return taskbar_items.arrange(items, side_item_inset, end, @as(f32, @floatFromInt(bar.box.height)) / 2, .{ battery_height, status_row, status_row, row, row, windows_height, tray_height, status_row, capture_height, status_row, status_row, status_row, status_row }, 0, side_section_gap);
+    return taskbar_items.arrange(items, side_item_inset, end, @as(f32, @floatFromInt(bar.box.height)) / 2,
+        .{ battery_height, status_row, status_row, row, row, windows_height, tray_height, status_row, capture_height, status_row, status_row, status_row, status_row, status_row },
+        0, side_section_gap);
 }
 
-pub const side_status_items = [_]taskbar_items.Item{ .volume, .wifi, .power, .wired, .input_source, .desktop_mode, .transfers, .battery };
+pub const side_status_items = [_]taskbar_items.Item{ .volume, .wifi, .power, .wired, .input_source, .desktop_mode, .transfers, .notifications, .battery };
 
 fn sideStatusCount(bar: *Taskbar) i32 {
     var count: i32 = if (bar.captureCompleted() or bar.server.recording.elapsed_seconds != null) 2 else @intFromBool(bar.capturing());

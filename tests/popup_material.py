@@ -14,7 +14,7 @@ from ipc_client import IPCClient, spawn_compositor, stop_process
 BASE = """[compositor]
 xwayland = false
 taskbar_previews = false
-taskbar_items = ["left:start", "-left:windows", "-right:capture", "-right:tray", "-right:transfers", "-right:battery", "-right:wifi", "-right:wired", "-right:desktop_mode", "-right:input_source", "-right:volume", "-right:clock", "-right:power"]
+taskbar_items = ["left:start", "-left:windows", "-right:capture", "-right:tray", "-right:transfers", "-right:notifications", "-right:battery", "-right:wifi", "-right:wired", "-right:desktop_mode", "-right:input_source", "-right:volume", "-right:clock", "-right:power"]
 popup_projection = false
 projection_beams = false
 projection_haze = 0
