@@ -31,13 +31,13 @@ native_objects += $(out)/dmabuf.o $(out)/sync.o
 protocol_objects += $(out)/linux-dmabuf.o $(out)/syncobj.o
 $(out)/sync.o: $(out)/syncobj-server.h
 $(out)/dmabuf.o: ../platform/dmabuf_sync.h $(out)/linux-dmabuf-server.h
-$(out)/kms.o $(out)/server.o $(out)/nested.o: override CPPFLAGS += -DREDIWM_NATIVE_GPU
+$(out)/server.o $(out)/nested.o: override CPPFLAGS += -DREDIWM_NATIVE_GPU
 $(out)/server.o $(out)/nested.o $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o: gles.h dmabuf.h sync.h
 endif
 ifeq ($(renderer),gles)
 libs += egl glesv2
 native_objects += $(out)/gles.o
-$(out)/server.o $(out)/kms.o: override CPPFLAGS += -DREDIWM_NATIVE_GLES
+$(out)/server.o: override CPPFLAGS += -DREDIWM_NATIVE_GLES
 $(out)/gles.o: ../scene_dma_image.h ../scene_program_build.h ../scene_pass_uniform.h $(out)/gles_sources.h $(out)/draw_uniforms.h
 endif
 ifeq ($(renderer),vulkan)
@@ -146,19 +146,9 @@ $(out)/nested.o: $(out)/presentation-protocol-client.h $(out)/fractional-scale-c
 $(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
 
-ifeq ($(kms),1)
-kms_objects := $(out)/kms.o
-ifneq ($(renderer),pixman)
-$(out)/kms.o: kms_hdr.h
-$(out)/kms.o: kms_gpu.h dmabuf.h
-endif
-$(kms_objects): $(out)/%.o: %.c kms_connectors.h direct_input.h direct_pointer.h direct_motion.h direct_touch.h server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h desktop.h $(out)/presentation-protocol-server.h Makefile
-	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) libdrm libseat libinput libudev xkbcommon wayland-client) -c $< -o $@
-endif
-
 .PHONY: archive
 archive: $(scene_headers) $(seat_headers) $(out)/librediwm-native.a
-$(out)/librediwm-native.a: $(nested_objects) $(common) $(kms_objects)
+$(out)/librediwm-native.a: $(nested_objects) $(common)
 	$(RM) $@
 	$(AR) rcs $@ $^
 

@@ -116,17 +116,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         module.linkSystemLibrary("xcb-composite", .{});
     }
     if (kms) {
-        archive.addArg("kms=1");
-        if (renderer != .pixman) {
-            archive.addFileInput(b.path("src/native/kms_hdr.h"));
-            archive.addFileInput(b.path("src/native/kms_gpu.h"));
-        }
-        archive.addFileInput(b.path("src/native/kms.c"));
-        archive.addFileInput(b.path("src/native/kms_connectors.h"));
-        archive.addFileInput(b.path("src/native/direct_input.h"));
-        archive.addFileInput(b.path("src/native/direct_pointer.h"));
-        archive.addFileInput(b.path("src/native/direct_motion.h"));
-        archive.addFileInput(b.path("src/native/direct_touch.h"));
         module.addImport("c_libinput", support.cHeader(b, target, module.optimize.?, b.path("src/c/libinput.h"), &.{ "libinput", "libudev" }));
         if (renderer == .pixman) module.linkSystemLibrary("drm", .{});
         inline for (.{ "libseat", "libinput", "libudev" }) |lib| module.linkSystemLibrary(lib, .{});
