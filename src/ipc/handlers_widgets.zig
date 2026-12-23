@@ -170,6 +170,7 @@ pub fn buildCapturePickerWidgetTree(
             .selected = switch (control) {
                 .screenshot => picker.mode == .screenshot,
                 .video => picker.mode == .recording,
+                .window => picker.window_pick,
                 .monitor, .cancel => null,
             },
         });

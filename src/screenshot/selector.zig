@@ -19,6 +19,8 @@ fn paintRect(box: Toolbar.Box) ui.widgets.button.Rect {
 
 output: ?*Output = null,
 mode: Mode = .screenshot,
+window_pick: bool = false,
+window_hover_id: ?u64 = null,
 tree: ?*sn.Tree = null,
 toolbar: *sn.Buffer = undefined,
 toolbar_layout: Toolbar = undefined,
@@ -69,6 +71,9 @@ pub fn openMode(self: *Self, server: *Server, mode: Mode) !void {
     errdefer self.cancel();
     server.output_layout.getBox(output.wlr_output, &self.box);
     self.tree = try server.overlay_tree.createSceneTree();
+    // The modal input route owns picker controls; normal scene picking must
+    // see the window below our full-screen tint and preview outline.
+    if (!@import("../projection.zig").setTreeInert(&self.tree.?.node, true)) return error.OutOfMemory;
     stats.global_stats.screenshot_selection.scene_nodes_created += 1;
     self.tree.?.node.setPosition(self.box.x, self.box.y);
     self.tree.?.node.raiseToTop();
@@ -126,8 +131,9 @@ fn createSelection(self: *Self) !void {
 
 fn setBorder(self: *Self, index: usize, x: i32, y: i32, length: i32) void {
     const node = self.borders[index].?;
-    node.node.setEnabled(length > 0 and self.dragging);
-    if (length <= 0 or !self.dragging) return;
+    const selected = self.dragging or self.window_hover_id != null;
+    node.node.setEnabled(length > 0 and selected);
+    if (length <= 0 or !selected) return;
     const horizontal = index < 2;
     const size = self.strip_sizes[index / 2];
     const span = @as(f64, @floatFromInt(length)) * self.output.?.wlr_output.scale;
@@ -165,7 +171,8 @@ fn updateSelection(self: *Self) !void {
     const h: i32 = @intCast(@abs(self.end_y - self.start_y));
     const right = x + w;
     const bottom = y + h;
-    if (self.dragging) {
+    const selected = self.dragging or self.window_hover_id != null;
+    if (selected) {
         setRect(self.shades[0].?, 0, 0, self.box.width, y);
         setRect(self.shades[1].?, 0, bottom, self.box.width, self.box.height - bottom);
         setRect(self.shades[2].?, 0, y, x, h);
@@ -181,8 +188,8 @@ fn updateSelection(self: *Self) !void {
     for ([_]i32{ x, right }, 0..) |cx, ix| for ([_]i32{ y, bottom }, 0..) |cy, iy| {
         const outer = self.corners[(ix * 2 + iy) * 2].?;
         const inner = self.corners[(ix * 2 + iy) * 2 + 1].?;
-        outer.node.setEnabled(self.dragging);
-        inner.node.setEnabled(self.dragging);
+        outer.node.setEnabled(selected);
+        inner.node.setEnabled(selected);
         outer.node.setPosition(cx - 6, cy - 6);
         inner.node.setPosition(cx - 4, cy - 4);
     };
@@ -226,27 +233,101 @@ fn paintToolbar(self: *Self, mode: Mode) !void {
             .horizontal_padding = 8,
         }, .{});
     }
+    buttons.paint(&renderer, paintRect(layout.window), .{
+        .variant = if (self.window_pick) .primary else .secondary,
+        .label = i18n.tr("Window"),
+        .horizontal_padding = 8,
+    }, .{});
     buttons.paint(&renderer, paintRect(layout.monitor), .{
         .variant = .secondary,
         .label = if (mode == .recording) i18n.tr("Record Screen") else i18n.tr("Full Screen"),
         .horizontal_padding = 8,
     }, .{});
     buttons.paint(&renderer, paintRect(layout.cancel), .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Cancel") }, .{});
-    renderer.drawText(12, 64, @max(0, width - 24), 22, .{ .content = if (mode == .recording) i18n.tr("Drag to record a region · Esc to cancel") else i18n.tr("Drag to save and copy · Esc to cancel"), .font_size = 13, .color = selectionWhite().toRgba() });
+    renderer.drawText(12, 64, @max(0, width - 24), 22, .{ .content = if (self.window_pick) i18n.tr("Click a window · Esc to cancel") else if (mode == .recording) i18n.tr("Drag to record a region · Esc to cancel") else i18n.tr("Drag to save and copy · Esc to cancel"), .font_size = 13, .color = selectionWhite().toRgba() });
     self.toolbar.setBuffer(&image.base);
     stats.global_stats.screenshot_selection.toolbar_paints += 1;
 }
 
 fn selectMode(self: *Self, mode: Mode) void {
-    if (self.mode == mode) return;
+    self.selectPickerMode(mode, false);
+}
+
+fn selectPickerMode(self: *Self, mode: Mode, window_pick: bool) void {
+    if (self.mode == mode and self.window_pick == window_pick) return;
+    const previous = self.window_pick;
+    self.window_pick = window_pick;
     self.paintToolbar(mode) catch |err| {
+        self.window_pick = previous;
         std.log.warn("could not repaint screen capture controls: {}", .{err});
         return;
     };
     self.mode = mode;
+    self.dragging = false;
+    self.window_hover_id = null;
+    self.invalidate();
+}
+
+fn windowAt(self: *Self, x: f64, y: f64) ?*@import("../Toplevel.zig") {
+    const output = self.output orelse return null;
+    const local_x = x - @as(f64, @floatFromInt(self.box.x));
+    const local_y = y - @as(f64, @floatFromInt(self.box.y));
+    if (local_x < 0 or local_y < 0 or local_x >= @as(f64, @floatFromInt(self.box.width)) or local_y >= @as(f64, @floatFromInt(self.box.height))) return null;
+    if (self.toolbar_layout.box.containsPoint(local_x, local_y)) return null;
+    const server = output.server;
+    if (server.locker != null or server.polkit_dialog != null) return null;
+    server.world.syncPresentationForInput();
+    const hit = server.world.projection.nodeAt(x, y) orelse return null;
+    const data = @import("../scene_data.zig").SceneData.fromNodeOrParents(hit.own) orelse return null;
+    const top = switch (data.role) {
+        .toplevel => |top| top,
+        .chrome => |top| top,
+        else => return null,
+    };
+    if (!@import("capture.zig").selectableWindow(top)) return null;
+    return top;
+}
+
+fn hoverWindow(self: *Self, x: f64, y: f64) void {
+    const top = self.windowAt(x, y) orelse {
+        if (self.window_hover_id != null) {
+            self.window_hover_id = null;
+            self.invalidate();
+        }
+        return;
+    };
+    const origin = top.frameWorld(0, 0);
+    const corner = top.frameWorld(@floatFromInt(top.chrome_width), @floatFromInt(top.chrome_height));
+    const pano = @import("../world/panorama.zig");
+    const hybrid = @import("../hybrid_zones.zig").forWindow(top) != null;
+    const projected_origin = top.server.world.toLayout(origin.x, origin.y);
+    const projected_corner = top.server.world.toLayout(corner.x, corner.y);
+    const first = .{ .x = if (hybrid) origin.x else projected_origin.x, .y = if (hybrid) origin.y else projected_origin.y };
+    const last = .{ .x = if (hybrid) corner.x else projected_corner.x, .y = if (hybrid) corner.y else projected_corner.y };
+    const left: i32 = @intFromFloat(@round(@min(first.x, last.x)));
+    const upper: i32 = @intFromFloat(@round(@min(first.y, last.y)));
+    const right: i32 = @intFromFloat(@round(@max(first.x, last.x)));
+    const lower: i32 = @intFromFloat(@round(@max(first.y, last.y)));
+    const bounds = pano.layoutBoxFor(top, .{ .x = left, .y = upper, .width = right - left, .height = lower - upper });
+    const start_x = std.math.clamp(bounds.x - self.box.x, 0, self.box.width);
+    const start_y = std.math.clamp(bounds.y - self.box.y, 0, self.box.height);
+    const end_x = std.math.clamp(bounds.x + bounds.width - self.box.x, 0, self.box.width);
+    const end_y = std.math.clamp(bounds.y + bounds.height - self.box.y, 0, self.box.height);
+    const id: ?u64 = if (end_x > start_x and end_y > start_y) top.id else null;
+    if (self.window_hover_id == id and self.start_x == start_x and self.start_y == start_y and self.end_x == end_x and self.end_y == end_y) return;
+    self.window_hover_id = id;
+    self.start_x = start_x;
+    self.start_y = start_y;
+    self.end_x = end_x;
+    self.end_y = end_y;
+    self.invalidate();
 }
 
 pub fn motion(self: *Self, x: f64, y: f64) void {
+    if (self.window_pick) {
+        self.hoverWindow(x, y);
+        return;
+    }
     if (!self.dragging) return;
     stats.global_stats.screenshot_selection.motion_events += 1;
     const end_x = std.math.clamp(@as(i32, @intFromFloat(x)) - self.box.x, 0, self.box.width);
@@ -278,9 +359,19 @@ pub fn button(self: *Self, button_code: u32, pressed: bool, x: f64, y: f64) void
             if (layout.controlAt(local_x, local_y)) |control| switch (control) {
                 .screenshot => self.selectMode(.screenshot),
                 .video => self.selectMode(.recording),
+                .window => self.selectPickerMode(.screenshot, !self.window_pick),
                 .monitor => self.capture(null),
                 .cancel => self.cancel(),
             };
+            return;
+        }
+        if (self.window_pick) {
+            if (self.windowAt(x, y)) |top| {
+                const id = top.id;
+                const output = self.output.?;
+                self.cancel();
+                saveWindow(output.server, output, id) catch |err| report(output.server, i18n.tr("Screenshot failed"), @errorName(err));
+            }
             return;
         }
         if (lx < 0 or ly < 0 or lx >= self.box.width or ly >= self.box.height) return;
@@ -327,6 +418,19 @@ fn saveInner(server: *Server, output: *Output, crop: ?wlr.Box) !void {
     var reply = std.heap.ArenaAllocator.init(gpa);
     defer reply.deinit();
     const result = try mgr.queueRequest(.{ .output = std.mem.span(output.wlr_output.name), .path = base, .crop = if (crop) |bounds| .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height } else null }, reply.allocator(), null, null, true);
+    if (result == .err) report(server, i18n.tr("Screenshot failed"), result.err);
+}
+
+fn saveWindow(server: *Server, output: *Output, id: u64) !void {
+    const gpa = @import("../main.zig").gpa;
+    const mgr = server.screenshot_mgr orelse return error.CaptureUnavailable;
+    const destination = @import("../capture/destination.zig");
+    const now_ns = std.Io.Clock.real.now(server.io).nanoseconds;
+    const base = try destination.defaultDestination(gpa, server.io, server.environ, destination.screenshot, @intCast(@divTrunc(now_ns, std.time.ns_per_s)));
+    defer gpa.free(base);
+    var reply = std.heap.ArenaAllocator.init(gpa);
+    defer reply.deinit();
+    const result = try mgr.queueRequest(.{ .output = std.mem.span(output.wlr_output.name), .path = base, .mode = "window-content", .window_id = id }, reply.allocator(), null, null, true);
     if (result == .err) report(server, i18n.tr("Screenshot failed"), result.err);
 }
 

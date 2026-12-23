@@ -36,6 +36,8 @@ const gpa = @import("../main.zig").gpa;
 
 const log = std.log.scoped(.capture);
 const chrome = @import("../chrome.zig");
+const raster = @import("window_raster.zig");
+const Server = @import("../Server.zig");
 
 const DRM_FORMAT_ARGB8888: u32 = 0x34325241;
 
@@ -183,6 +185,10 @@ pub const WindowCaptureSource = struct {
     /// full popup-bounds correctness.
     fn geometry(self: *WindowCaptureSource) ?Geometry {
         const toplevel = self.manager.server.findToplevelById(self.window_id) orelse return null;
+        return geometryFor(toplevel);
+    }
+
+    fn geometryFor(toplevel: *Toplevel) ?Geometry {
         const box = toplevel.clientSurfaceGeometry();
         if (box.width <= 0 or box.height <= 0) return null;
         return .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height };
@@ -205,25 +211,21 @@ pub const WindowCaptureSource = struct {
 
     /// The frame's shape relative to the capture: the frame's origin lies up and
     /// left of the content by the content's own offset in it.
-    fn frameShape(self: *WindowCaptureSource, off_x: i32, off_y: i32) ?PassShape {
+    fn frameShape(toplevel: *Toplevel, off_x: i32, off_y: i32, scale: f64) ?PassShape {
         if (!chrome.shapes) return null;
-        const toplevel = self.manager.server.findToplevelById(self.window_id) orelse return null;
         const radius = toplevel.cornerRadius();
         const polygon = toplevel.shapePolygon(toplevel.chrome_width, toplevel.chrome_height);
         if (!toplevel.hasServerDecorations() or (radius <= 0 and polygon == null) or toplevel.chrome_width <= 0 or toplevel.chrome_height <= 0) return null;
+        const content = &toplevel.content_tree.node;
+        const box = raster.scaledBox(-@as(f64, @floatFromInt(content.x)) - @as(f64, @floatFromInt(off_x)), -@as(f64, @floatFromInt(content.y)) - @as(f64, @floatFromInt(off_y)), toplevel.chrome_width, toplevel.chrome_height, scale) orelse return null;
         var shape: PassShape = .{
-            .box = .{
-                .x = -self.content_node.x - off_x,
-                .y = -self.content_node.y - off_y,
-                .width = toplevel.chrome_width,
-                .height = toplevel.chrome_height,
-            },
-            .radii = @splat(radius),
+            .box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
+            .radii = @splat(radius * @as(f32, @floatCast(scale))),
         };
         if (polygon) |outline| {
             shape.radii = @splat(0);
             shape.poly_count = @intCast(outline.count);
-            for (outline.points[0..outline.count], 0..) |point, i| shape.poly[i] = .{ @floatCast(point[0]), @floatCast(point[1]) };
+            for (outline.points[0..outline.count], 0..) |point, i| shape.poly[i] = .{ @floatCast(point[0] * scale), @floatCast(point[1] * scale) };
         }
         return shape;
     }
@@ -236,6 +238,7 @@ pub const WindowCaptureSource = struct {
         off_x: i32,
         off_y: i32,
         shape: ?PassShape,
+        scale: f64,
     };
 
     fn prepareSwapchain(self: *WindowCaptureSource, geom: Geometry) !void {
@@ -254,11 +257,21 @@ pub const WindowCaptureSource = struct {
     }
 
     fn renderFrame(self: *WindowCaptureSource) !void {
-        const geom = self.geometry() orelse return error.NoGeometry;
         const server = self.manager.server;
+        const toplevel = server.findToplevelById(self.window_id) orelse return error.NoGeometry;
+        const geom = geometryFor(toplevel) orelse return error.NoGeometry;
         try self.prepareSwapchain(geom);
         const buffer = try self.swapchain.?.acquire();
         defer buffer.unlock();
+        try renderContent(server, toplevel, buffer, geom, .{ .x = 0, .y = 0, .width = geom.width, .height = geom.height }, 1);
+        self.frame_buffer = buffer;
+        defer self.frame_buffer = null;
+        self.emitFrame(@intCast(geom.width), @intCast(geom.height));
+    }
+
+    /// The screenshot and protocol paths share the exact same subtree and
+    /// explicit-sync handling. Only the destination raster density differs.
+    fn renderContent(server: *Server, toplevel: *Toplevel, buffer: *wlr.Buffer, geom: Geometry, box: raster.Box, scale: f64) !void {
         // The window may be hidden or culled, so no output render covers
         // explicit-sync buffers this pass reads; it signals its own release.
         var pass_options: wlr.Renderer.BufferPassOptions = .{};
@@ -272,7 +285,7 @@ pub const WindowCaptureSource = struct {
         // cover (e.g. while resizing) must not show stale content from a
         // previous, differently-shaped render into a reused swapchain slot.
         pass.addRect(&.{
-            .box = .{ .x = 0, .y = 0, .width = geom.width, .height = geom.height },
+            .box = .{ .x = 0, .y = 0, .width = box.width, .height = box.height },
             .color = col.Premul.transparent.renderColor(),
             .clip = null,
             .blend_mode = .none,
@@ -287,19 +300,16 @@ pub const WindowCaptureSource = struct {
             .primaries = &primaries,
             .off_x = geom.x,
             .off_y = geom.y,
-            .shape = self.frameShape(geom.x, geom.y),
+            .shape = frameShape(toplevel, geom.x, geom.y, scale),
+            .scale = scale,
         };
         // Every buffer of the subtree, bottom to top: a shell window's own, then the
         // clients' surfaces.
-        self.content_node.forEachBuffer(*RenderCtx, renderOwnBuffer, &ctx);
+        toplevel.content_tree.node.forEachBuffer(*RenderCtx, renderOwnBuffer, &ctx);
 
         const submitted = pass.submit();
         explicit_sync.ReadFence.end(server.read_fence, submitted);
         if (!submitted) return error.RenderFailed;
-
-        self.frame_buffer = buffer;
-        defer self.frame_buffer = null;
-        self.emitFrame(@intCast(geom.width), @intCast(geom.height));
     }
 
     fn emitFrame(self: *WindowCaptureSource, width: u32, height: u32) void {
@@ -322,6 +332,7 @@ pub const WindowCaptureSource = struct {
     }
 
     fn renderNodeBuffer(scene_buffer: *sn.Buffer, surface: ?*wlr.Surface, sx: c_int, sy: c_int, ctx: *RenderCtx) void {
+        const box = raster.scaledBox(@as(f64, @floatFromInt(sx)) - @as(f64, @floatFromInt(ctx.off_x)), @as(f64, @floatFromInt(sy)) - @as(f64, @floatFromInt(ctx.off_y)), scene_buffer.dst_width, scene_buffer.dst_height, ctx.scale) orelse return;
         const texture = ctx.renderer.bufferTexture(scene_buffer) orelse return;
         if (surface) |client| explicit_sync.ReadFence.note(ctx.read_fence, client);
 
@@ -331,10 +342,10 @@ pub const WindowCaptureSource = struct {
             .texture = texture,
             .src_box = scene_buffer.src_box,
             .dst_box = .{
-                .x = sx - ctx.off_x,
-                .y = sy - ctx.off_y,
-                .width = scene_buffer.dst_width,
-                .height = scene_buffer.dst_height,
+                .x = box.x,
+                .y = box.y,
+                .width = box.width,
+                .height = box.height,
             },
             .alpha = &alpha,
             .clip = null,
@@ -372,6 +383,39 @@ pub const WindowCaptureSource = struct {
         dst_frame.ready(.normal, &now);
     }
 };
+
+/// A one-shot raster of only the chosen client's content (no compositor
+/// chrome, shadow, glass or other windows). Owned by the PNG worker after
+/// return; no displayed output frames or protocol sessions are changed.
+pub const ScreenshotPixels = struct { pixels: []u32, width: u32, height: u32 };
+
+pub fn screenshotPixels(allocator: std.mem.Allocator, server: *Server, toplevel: *Toplevel, scale: f64) !ScreenshotPixels {
+    const geom = WindowCaptureSource.geometryFor(toplevel) orelse return error.NoGeometry;
+    const box = raster.dimensions(geom.width, geom.height, scale) orelse return error.InvalidDimensions;
+    const format = try pickFormat(server.renderer);
+    const swapchain = try wlr.Swapchain.create(server.allocator, box.width, box.height, @constCast(format));
+    defer swapchain.destroy();
+    const buffer = try swapchain.acquire();
+    defer buffer.unlock();
+    try WindowCaptureSource.renderContent(server, toplevel, buffer, geom, box, scale);
+
+    const texture = wlr.Texture.fromBuffer(server.renderer, buffer) orelse return error.NoTexture;
+    defer texture.destroy();
+    const width: u32 = @intCast(box.width);
+    const height: u32 = @intCast(box.height);
+    const pixels = try allocator.alloc(u32, @as(usize, width) * height);
+    errdefer allocator.free(pixels);
+    var options: wlr.Texture.ReadPixelsOptions = .{
+        .data = pixels.ptr,
+        .format = DRM_FORMAT_ARGB8888,
+        .stride = width * 4,
+        .dst_x = 0,
+        .dst_y = 0,
+        .src_box = .{ .x = 0, .y = 0, .width = box.width, .height = box.height },
+    };
+    if (!texture.readPixels(&options)) return error.ReadFailed;
+    return .{ .pixels = pixels, .width = width, .height = height };
+}
 
 fn pickFormat(renderer: *wlr.Renderer) !*const wlr.DrmFormat {
     const set = renderer.getTextureFormats(renderer.render_buffer_caps) orelse return error.NoTextureFormats;

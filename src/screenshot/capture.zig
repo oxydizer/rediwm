@@ -111,7 +111,8 @@ pub const Manager = struct {
 
         if (!std.mem.eql(u8, mode_str, "output") and
             !std.mem.eql(u8, mode_str, "visible-region") and
-            !std.mem.eql(u8, mode_str, "isolated-window"))
+            !std.mem.eql(u8, mode_str, "isolated-window") and
+            !std.mem.eql(u8, mode_str, "window-content"))
         {
             const msg = try std.fmt.allocPrint(reply_allocator, "InvalidMode: unknown mode {s}", .{mode_str});
             return .{ .err = msg };
@@ -228,6 +229,13 @@ pub const Manager = struct {
             };
         }
 
+        if (std.mem.eql(u8, mode_str, "window-content")) {
+            const id = params.window_id orelse return .{ .err = "InvalidRequest: window-content mode requires window_id" };
+            const top = mgr.server.findToplevelById(id) orelse return .{ .err = "UnknownWindow" };
+            if (!selectableWindow(top)) return .{ .err = "WindowNotVisible" };
+            if (params.crop != null or params.include_cursor) return .{ .err = "InvalidRequest: window-content mode captures only the window" };
+        }
+
         // Validate an explicitly chosen path. The shared default destination
         // (auto_path) has no final name until the worker publishes past
         // collisions, so it is not checked here.
@@ -282,6 +290,7 @@ pub const Manager = struct {
         while (idx < mgr.pending_jobs.items.len) {
             if (mgr.pending_jobs.items[idx].output == output) {
                 var job = mgr.pending_jobs.orderedRemove(idx);
+                const offscreen = std.mem.eql(u8, job.capture_mode, "window-content");
                 mgr.processPendingJob(&job);
                 // Requests for the same output can coalesce into one frame.
                 // Only one readback runs per frame, including on a quiet desktop.
@@ -291,7 +300,10 @@ pub const Manager = struct {
                         break;
                     }
                 }
-                return true;
+                // A client-content screenshot never commits an output frame.
+                // Let the normal presenter draw this output, including the
+                // freshly dismissed picker, even if offscreen capture fails.
+                return !offscreen;
             } else {
                 idx += 1;
             }
@@ -349,6 +361,41 @@ pub const Manager = struct {
         return pixels;
     }
 
+    fn processWindowJob(mgr: *Manager, job: *PendingJob) void {
+        // The picker stored an ID, not a Toplevel pointer; a close, minimize,
+        // workspace change or lock between click and frame must not capture a
+        // replacement or unrelated surface.
+        const top = mgr.server.findToplevelById(job.window_id.?) orelse {
+            failJob(job, "WindowNotVisible");
+            return;
+        };
+        if (!selectableWindow(top)) {
+            failJob(job, "WindowNotVisible");
+            return;
+        }
+        const all = @import("../capture/window_source.zig").screenshotPixels(mgr.allocator, mgr.server, top, job.output.wlr_output.scale) catch |err| {
+            failJob(job, @errorName(err));
+            return;
+        };
+        mgr.worker_pool.enqueue(.{
+            .job_id = job.job_id,
+            .client_id = job.client_id,
+            .request_id = job.request_id,
+            .width = all.width,
+            .height = all.height,
+            .output_name = job.output_name,
+            .capture_mode = job.capture_mode,
+            .frame_seq = job.output.frame_seq,
+            .path = job.path,
+            .auto_path = job.auto_path,
+            .pixels = all.pixels,
+            .crop_applied = null,
+        }) catch {
+            mgr.allocator.free(all.pixels);
+            failJob(job, "CaptureFailed: worker queue full");
+        };
+    }
+
     fn processPendingJob(mgr: *Manager, job: *PendingJob) void {
         if (mgr.server.polkit_dialog != null) {
             failJob(job, "AuthenticationActive");
@@ -356,6 +403,10 @@ pub const Manager = struct {
         }
         if (mgr.server.locker != null) {
             failJob(job, "SessionLocked");
+            return;
+        }
+        if (std.mem.eql(u8, job.capture_mode, "window-content")) {
+            mgr.processWindowJob(job);
             return;
         }
         const scene_output = mgr.server.scene_outputs.get(job.output.wlr_output) orelse {
@@ -483,6 +534,14 @@ pub const Manager = struct {
         };
     }
 };
+
+/// Only mapped, current, visible windows are targets for the screenshot
+/// picker. The protocol capture's longer-lived hidden sources are separate.
+pub fn selectableWindow(top: *Toplevel) bool {
+    return !top.closing and top.in_world and top.isMapped() and
+        @import("../window_visibility.zig").visible(top) and
+        top.frame_tree.node.visible() and top.content_tree.node.visible();
+}
 
 var global_mgr: ?*Manager = null;
 
