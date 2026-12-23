@@ -131,7 +131,8 @@ pub fn matchFamily(allocator: Allocator, family: []const u8, ot_weight: u32) ?Ca
 /// only color fonts, which is what emoji presentation needs so a B&W
 /// symbol font cannot win over Noto Color Emoji. `language` picks between fonts
 /// that draw one character differently, as Chinese and Japanese do; without it
-/// Fontconfig goes by the environment's locale.
+/// Fontconfig goes by the environment's locale. Fontconfig alone cannot choose
+/// between the faces of a pan-CJK family, see `regionalSibling`.
 pub fn findCovering(
     allocator: Allocator,
     family: [*:0]const u8,
@@ -157,34 +158,99 @@ pub fn findCovering(
     c.FcDefaultSubstitute(pat);
 
     var result: c.FcResult = undefined;
-    const set = c.FcFontSort(null, pat, c.FcTrue, null, &result) orelse return null;
+    // Trimming drops a face that adds no characters, such as a regional sibling.
+    const trim: c.FcBool = if (language == null) c.FcTrue else c.FcFalse;
+    const set = c.FcFontSort(null, pat, trim, null, &result) orelse return null;
     defer c.FcFontSetDestroy(set);
 
     var i: c_int = 0;
     while (i < set.*.nfont) : (i += 1) {
         const font = set.*.fonts[@intCast(i)] orelse continue;
-        var fcs: ?*c.FcCharSet = null;
-        if (c.FcPatternGetCharSet(font, c.FC_CHARSET, 0, &fcs) != c.FcResultMatch) continue;
-        const charset = fcs orelse continue;
-        if (c.FcCharSetHasChar(charset, codepoint) == 0) continue;
-        if (color) {
-            var is_color: c.FcBool = 0;
-            if (c.FcPatternGetBool(font, c.FC_COLOR, 0, &is_color) != c.FcResultMatch or is_color == 0)
-                continue;
+        if (!covers(font, codepoint, color)) continue;
+        if (language) |tag| {
+            if (regionalSibling(set, font, std.mem.span(tag), codepoint, color)) |sibling| {
+                if (candidateFromPattern(allocator, sibling)) |cand| return cand;
+            }
         }
         if (candidateFromPattern(allocator, font)) |cand| return cand;
     }
     return null;
 }
 
+fn covers(font: *c.FcPattern, codepoint: u32, color: bool) bool {
+    var charset: ?*c.FcCharSet = null;
+    if (c.FcPatternGetCharSet(font, c.FC_CHARSET, 0, &charset) != c.FcResultMatch) return false;
+    if (c.FcCharSetHasChar(charset orelse return false, codepoint) == 0) return false;
+    if (!color) return true;
+    var is_color: c.FcBool = 0;
+    return c.FcPatternGetBool(font, c.FC_COLOR, 0, &is_color) == c.FcResultMatch and is_color != 0;
+}
+
+/// The face of `font`'s family drawn for `language`, or null to keep `font`.
+/// Every regional face of a pan-CJK family (Noto Sans CJK, Source Han Sans)
+/// covers the same characters and so claims the same languages. Unless the
+/// system configuration has a rule for the language, Fontconfig ranks them by
+/// its generic family order, which can put the Japanese face first for Chinese.
+/// Only the family name tells them apart. `set` is in Fontconfig's order, so
+/// the first match has the closest weight.
+fn regionalSibling(set: *c.FcFontSet, font: *c.FcPattern, language: []const u8, codepoint: u32, color: bool) ?*c.FcPattern {
+    const wanted = regionsFor(language);
+    for (wanted) |region| {
+        if (sharesFamily(font, font, region)) return null;
+    }
+    for (wanted) |region| {
+        for (0..@intCast(set.nfont)) |i| {
+            const other = set.fonts[i] orelse continue;
+            if (sharesFamily(font, other, region) and covers(other, codepoint, color)) return other;
+        }
+    }
+    return null;
+}
+
+/// Family name endings that suit a language, best first.
+fn regionsFor(language: []const u8) []const []const u8 {
+    if (std.mem.eql(u8, language, "zh-cn")) return &.{ "SC", "CN" };
+    if (std.mem.eql(u8, language, "zh-tw")) return &.{ "TC", "TW" };
+    if (std.mem.eql(u8, language, "zh-hk")) return &.{ "HK", "TC" };
+    if (std.mem.eql(u8, language, "ja")) return &.{"JP"};
+    if (std.mem.eql(u8, language, "ko")) return &.{"KR"};
+    return &.{};
+}
+
+const RegionalName = struct { stem: []const u8, region: []const u8 };
+
+fn splitRegion(family: []const u8) RegionalName {
+    const space = std.mem.lastIndexOfScalar(u8, family, ' ') orelse return .{ .stem = family, .region = "" };
+    for ([_][]const u8{ "SC", "CN", "TC", "TW", "HK", "JP", "KR" }) |region| {
+        if (std.mem.eql(u8, family[space + 1 ..], region)) return .{ .stem = family[0..space], .region = region };
+    }
+    return .{ .stem = family, .region = "" };
+}
+
+/// Whether `other` is the `region` face of a family that `font` belongs to.
+fn sharesFamily(font: *c.FcPattern, other: *c.FcPattern, region: []const u8) bool {
+    var i: c_int = 0;
+    while (familyName(other, i)) |other_family| : (i += 1) {
+        const name = splitRegion(other_family);
+        if (!std.mem.eql(u8, name.region, region)) continue;
+        var j: c_int = 0;
+        while (familyName(font, j)) |family| : (j += 1) {
+            if (std.ascii.eqlIgnoreCase(splitRegion(family).stem, name.stem)) return true;
+        }
+    }
+    return false;
+}
+
+fn familyName(pat: *c.FcPattern, i: c_int) ?[]const u8 {
+    var family: [*c]c.FcChar8 = null;
+    if (c.FcPatternGetString(pat, c.FC_FAMILY, i, &family) != c.FcResultMatch or family == null) return null;
+    return std.mem.span(@as([*:0]const u8, @ptrCast(family)));
+}
+
 fn patternHasFamily(pat: *c.FcPattern, name: []const u8) bool {
     const trimmed = std.mem.trim(u8, name, " \t");
-    var count: c_int = 0;
-    while (true) : (count += 1) {
-        var fam: [*c]c.FcChar8 = undefined;
-        if (c.FcPatternGetString(pat, c.FC_FAMILY, count, &fam) != c.FcResultMatch) break;
-        if (fam == null) break;
-        const family = std.mem.span(@as([*:0]const u8, @ptrCast(fam)));
+    var i: c_int = 0;
+    while (familyName(pat, i)) |family| : (i += 1) {
         if (std.ascii.eqlIgnoreCase(family, trimmed)) return true;
     }
     return false;
@@ -269,5 +335,38 @@ test "findCovering follows the interface language for shared Han characters" {
         defer found.deinit(a);
         // Another installed Chinese font may win; these two must not swap.
         if (std.mem.eql(u8, named.path, found.path)) try std.testing.expectEqual(named.index, found.index);
+    }
+}
+
+test "a pan-CJK family gives the face of the interface language in any order" {
+    const zhi = 0x76F4;
+    const charset = c.FcCharSetCreate() orelse return error.OutOfMemory;
+    defer c.FcCharSetDestroy(charset);
+    _ = c.FcCharSetAddChar(charset, zhi);
+    const set = c.FcFontSetCreate() orelse return error.OutOfMemory;
+    defer c.FcFontSetDestroy(set);
+    const families = [_][:0]const u8{ "Noto Sans CJK JP", "Noto Serif CJK SC", "Noto Sans CJK KR", "Noto Sans CJK SC", "Noto Sans CJK TC", "WenQuanYi Zen Hei" };
+    for (families) |family| {
+        const pat = c.FcPatternCreate() orelse return error.OutOfMemory;
+        _ = c.FcPatternAddString(pat, c.FC_FAMILY, family.ptr);
+        _ = c.FcPatternAddCharSet(pat, c.FC_CHARSET, charset);
+        if (c.FcFontSetAdd(set, pat) == 0) return error.OutOfMemory;
+    }
+    const Case = struct { first: usize, language: []const u8, expected: ?usize };
+    for ([_]Case{
+        .{ .first = 0, .language = "zh-cn", .expected = 3 },
+        .{ .first = 0, .language = "zh-tw", .expected = 4 },
+        .{ .first = 0, .language = "zh-hk", .expected = 4 }, // no HK face here
+        .{ .first = 0, .language = "ko", .expected = 2 },
+        .{ .first = 3, .language = "ja", .expected = 0 },
+        // Already right, no such face, or another family: Fontconfig's choice stays.
+        .{ .first = 0, .language = "ja", .expected = null },
+        .{ .first = 1, .language = "ja", .expected = null },
+        .{ .first = 5, .language = "zh-cn", .expected = null },
+    }) |case| {
+        const expected = if (case.expected) |i| set.*.fonts[i] else null;
+        try std.testing.expectEqual(expected, regionalSibling(set, set.*.fonts[case.first].?, case.language, zhi, false));
+        // A face without the character is no replacement.
+        try std.testing.expectEqual(null, regionalSibling(set, set.*.fonts[case.first].?, case.language, 'A', false));
     }
 }
