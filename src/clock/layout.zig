@@ -46,7 +46,11 @@ pub fn build(self: *App) void {
     const space = width - left - inset;
     const title_width = @min(275, space * 0.42);
     const subtitle_width = ui.text.measureWidthF(subtitle(self.page), .manrope, ui.cairo.textSize() * 1.07, density) catch 0;
-    const stacked = self.page == .world and (space < 564 or subtitle_width + 12 > title_width or ui.cairo.textSize() > 15);
+    const add_width = buttonWidth(tr("Add"), 78, density);
+    // The undo button comes and goes, so its room does not count here: the
+    // page would change its layout with it.
+    const search_room = space - title_width - add_width - 8;
+    const stacked = self.page == .world and (space < 564 or controls.searchWidth(density) > search_room or subtitle_width + 12 > title_width or ui.cairo.textSize() > 15);
     const top: f32 = if (stacked) 130 else 96;
     self.geometry = .{
         .sidebar = sidebar,
@@ -69,7 +73,7 @@ pub fn build(self: *App) void {
         .world => {
             const right = width - inset;
             const undo = self.places.canUndo();
-            const button_w = buttonWidth(tr("Add"), 78, density);
+            const button_w = add_width;
             const undo_width: f32 = if (undo) 46 else 0;
             const field_x = if (stacked) left else left + title_width;
             const y: f32 = if (stacked) 78 else 26;
