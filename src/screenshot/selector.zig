@@ -544,6 +544,21 @@ fn tipExpired(owner: *anyopaque) void {
 }
 
 pub fn motion(self: *Self, x: f64, y: f64) void {
+    if (self.destination_menu) |menu| {
+        const local_x = x - @as(f64, @floatFromInt(self.box.x));
+        const local_y = y - @as(f64, @floatFromInt(self.box.y));
+        const hover = menu.optionAt(local_x, local_y);
+        if (hover != self.destination_hover) {
+            self.destination_hover = hover;
+            self.paintDestinationMenu() catch {};
+        }
+        return;
+    }
+    self.updateTip(x, y);
+    if (self.window_pick) {
+        self.hoverWindow(x, y);
+        return;
+    }
     if (!self.dragging) return;
     stats.global_stats.screenshot_selection.motion_events += 1;
     const end_x = std.math.clamp(@as(i32, @intFromFloat(x)) - self.box.x, 0, self.box.width);
