@@ -48,6 +48,98 @@ pub const Composed = struct {
     }
 };
 
+/// What one text-input-v3 batch does to a field's own text. Only committed text
+/// replaces the selection: a batch that just composes, or deletes around the
+/// selection, leaves the selected text alone.
+pub const Batch = struct {
+    /// Replaced by the committed text.
+    first: Range,
+    /// Deleted after `first`; empty unless the selection stays between them.
+    second: Range = .{ .start = 0, .end = 0 },
+    /// The selection survives, moved back by `shift`.
+    keeps_selection: bool = false,
+    shift: usize = 0,
+
+    /// Null when the batch asks for more text than there is, or part of a
+    /// character. `before` and `after` are bytes around `selected`.
+    pub fn init(text: []const u8, selected: [2]usize, before: usize, after: usize, committed: usize) ?Batch {
+        if (before > selected[0] or after > text.len - selected[1]) return null;
+        const start = selected[0] - before;
+        const end = selected[1] + after;
+        for ([_]usize{ start, end }) |at| if (at < text.len and text[at] & 0xc0 == 0x80) return null;
+        if (committed > 0 or selected[0] == selected[1]) return .{ .first = .{ .start = start, .end = end } };
+        // The later range first, so the earlier offsets still hold.
+        return .{
+            .first = .{ .start = selected[1], .end = end },
+            .second = .{ .start = start, .end = selected[0] },
+            .keeps_selection = true,
+            .shift = before,
+        };
+    }
+
+    /// Applies the batch to an editor with `anchor`, `cursor` and `insert`.
+    /// `insert(context, bytes)` replaces its selection. True if text changed.
+    /// A refused insertion leaves the selection where it was.
+    pub fn apply(self: Batch, editor: anytype, bytes: []const u8, context: anytype, comptime insert: anytype) !bool {
+        const anchor = editor.anchor;
+        const cursor = editor.cursor;
+        errdefer {
+            editor.anchor = @min(anchor, editor.text.items.len);
+            editor.cursor = @min(cursor, editor.text.items.len);
+        }
+        var changed = false;
+        for ([_]Range{ self.first, self.second }, 0..) |range, i| {
+            if (range.start == range.end and (i > 0 or bytes.len == 0)) continue;
+            editor.anchor = range.start;
+            editor.cursor = range.end;
+            try insert(context, if (i == 0) bytes else "");
+            changed = true;
+        }
+        if (self.keeps_selection and changed) {
+            editor.anchor = anchor - self.shift;
+            editor.cursor = cursor - self.shift;
+        }
+        return changed;
+    }
+};
+
+test "only committed text replaces the selection in a text-input batch" {
+    const Field = struct {
+        text: std.ArrayList(u8) = .empty,
+        anchor: usize = 0,
+        cursor: usize = 0,
+
+        fn insert(self: *@This(), bytes: []const u8) !void {
+            const start = @min(self.anchor, self.cursor);
+            try self.text.replaceRange(std.testing.allocator, start, @max(self.anchor, self.cursor) - start, bytes);
+            self.anchor = start + bytes.len;
+            self.cursor = self.anchor;
+        }
+    };
+    const Case = struct { before: usize = 0, after: usize = 0, commit: []const u8 = "", text: []const u8, selected: [2]usize };
+    for ([_]Case{
+        .{ .text = "ab 漢 cd", .selected = .{ 6, 3 } },
+        .{ .commit = "字x", .text = "ab 字x cd", .selected = .{ 7, 7 } },
+        .{ .before = 1, .after = 2, .text = "ab漢d", .selected = .{ 5, 2 } },
+        .{ .before = 1, .after = 2, .commit = "x", .text = "abxd", .selected = .{ 3, 3 } },
+    }) |case| {
+        var field: Field = .{};
+        defer field.text.deinit(std.testing.allocator);
+        try field.text.appendSlice(std.testing.allocator, "ab 漢 cd");
+        // Selected backward: the caret keeps its end.
+        field.anchor = 6;
+        field.cursor = 3;
+        const batch = Batch.init(field.text.items, .{ 3, 6 }, case.before, case.after, case.commit.len).?;
+        const changed = try batch.apply(&field, case.commit, &field, Field.insert);
+        try std.testing.expectEqualStrings(case.text, field.text.items);
+        try std.testing.expectEqual(case.selected, [2]usize{ field.anchor, field.cursor });
+        try std.testing.expectEqual(!std.mem.eql(u8, case.text, "ab 漢 cd"), changed);
+    }
+    try std.testing.expect(Batch.init("ab", .{ 1, 1 }, 2, 0, 0) == null);
+    try std.testing.expect(Batch.init("ab", .{ 1, 1 }, 0, 2, 0) == null);
+    try std.testing.expect(Batch.init("漢b", .{ 3, 3 }, 1, 0, 0) == null);
+}
+
 test "a composition stands in for the selection and maps back around it" {
     var buffer: [32]u8 = undefined;
     const value = "one two three";

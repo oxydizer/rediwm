@@ -324,6 +324,30 @@ fn relayout(self: *App, dialog_state: *commit_dialog.State, area: header.Rect, m
     dialog_state.layout.update(self.allocator, dialog_state.message.text.items, dialog_state.message.text_revision, area.w, measure) catch {};
 }
 
+/// What the message field shows: the message, or that with a composition in
+/// place of its selection. `layout` holds its lines.
+const Shown = struct {
+    text: []const u8,
+    layout: *text_area.Layout,
+    composed: ?ui.composition.Composed = null,
+
+    fn init(self: *App, dialog_state: *commit_dialog.State, area: header.Rect, measure: text_area.Measure) Shown {
+        relayout(self, dialog_state, area, measure);
+        dialog_state.message.normalize();
+        const text = dialog_state.message.text.items;
+        const plain: Shown = .{ .text = text, .layout = &dialog_state.layout };
+        if (self.preedit_editor != &dialog_state.message or self.preedit.items.len == 0) return plain;
+        const buffer = &dialog_state.composed_text;
+        buffer.resize(self.allocator, text.len + self.preedit.items.len) catch return plain;
+        const selected = dialog_state.message.selection();
+        const composed = ui.composition.Composed.init(text, .{ .start = selected[0], .end = selected[1] }, self.preedit.items, self.preedit.items.len, buffer.items) orelse return plain;
+        const layout = &dialog_state.composed_layout;
+        layout.width = -1;
+        layout.update(self.allocator, composed.text, 0, area.w, measure) catch return plain;
+        return .{ .text = composed.text, .layout = layout, .composed = composed };
+    }
+};
+
 pub fn renderCommitDialog(self: *App, cr: *c.cairo_t) void {
     const dialog_state = state(self) orelse return;
     const geometry = commit_dialog.geometry(self.w, self.h, dialog_state.files.len, dialog_state.placement);
@@ -407,15 +431,15 @@ pub fn renderCommitDialog(self: *App, cr: *c.cairo_t) void {
     }
     const area = fieldText(self, geometry);
     var measurer: Measure = .{ .size = size, .scale = dialog_state.scale };
-    relayout(self, dialog_state, area, measurer.get());
-    const preedit: []const u8 = if (self.preedit_editor == &dialog_state.message) self.preedit.items else "";
-    dialog_state.message.normalize();
-    text_area_paint.paint(cr, .{ .x = area.x, .y = area.y, .w = area.w, .h = area.h }, dialog_state.message.text.items, &dialog_state.layout, .{
+    const shown = Shown.init(self, dialog_state, area, measurer.get());
+    if (shown.composed) |view|
+        dialog_state.message_scroll = text_area.scrollToLine(dialog_state.message_scroll, shown.layout.lineOf(view.cursor), lineHeight(dialog_state), area.h, shown.layout.lines.items.len);
+    text_area_paint.paint(cr, .{ .x = area.x, .y = area.y, .w = area.w, .h = area.h }, shown.text, shown.layout, .{
         .size = size,
         .focused = !dialog_state.busy,
-        .selection = dialog_state.message.selection(),
-        .cursor = dialog_state.message.cursor,
-        .preedit = preedit,
+        .selection = if (shown.composed == null) dialog_state.message.selection() else .{ 0, 0 },
+        .cursor = if (shown.composed) |view| view.cursor else dialog_state.message.cursor,
+        .composition = if (shown.composed) |view| .{ view.range.start, view.range.end } else .{ 0, 0 },
         .placeholder = tr("Describe your changes…"),
         .scroll = dialog_state.message_scroll,
         .fg = colors.fg,
@@ -438,7 +462,6 @@ pub fn renderCommitDialog(self: *App, cr: *c.cairo_t) void {
     self.renderButton(cr, geometry.commit, tr("Commit"), 1);
 }
 
-/// The message caret in window coordinates, for the input method.
 pub fn traceRect(self: *App) ?header.Rect {
     const dialog_state = state(self) orelse return null;
     if (dialog_state.busy) return null;
@@ -446,6 +469,7 @@ pub fn traceRect(self: *App) ?header.Rect {
     return if (rect.w > 0 and rect.h > 0) rect else null;
 }
 
+/// Where a composition starts, in window coordinates, for the input method.
 pub fn caretRect(self: *App) ?header.Rect {
     const dialog_state = state(self) orelse return null;
     const geometry = commit_dialog.geometry(self.w, self.h, dialog_state.files.len, dialog_state.placement);
@@ -453,7 +477,7 @@ pub fn caretRect(self: *App) ?header.Rect {
     var measurer: Measure = .{ .size = shell_ui.textSize(), .scale = dialog_state.scale };
     const measure = measurer.get();
     relayout(self, dialog_state, area, measure);
-    const caret = dialog_state.layout.caret(dialog_state.message.text.items, dialog_state.message.cursor, measure);
+    const caret = dialog_state.layout.caret(dialog_state.message.text.items, dialog_state.message.selection()[0], measure);
     const line_h = lineHeight(dialog_state);
     return .{ .x = area.x + caret.x, .y = area.y + @as(f64, @floatFromInt(caret.line)) * line_h - dialog_state.message_scroll, .w = 2, .h = line_h };
 }
@@ -474,9 +498,17 @@ pub fn commitDialogClick(self: *App, x: f64, y: f64) void {
         const area = fieldText(self, geometry);
         var measurer: Measure = .{ .size = shell_ui.textSize(), .scale = dialog_state.scale };
         const measure = measurer.get();
-        relayout(self, dialog_state, area, measure);
+        const shown = Shown.init(self, dialog_state, area, measure);
         const line_h = lineHeight(dialog_state);
-        const pos = dialog_state.layout.positionAt(dialog_state.message.text.items, x - area.x, y - area.y + dialog_state.message_scroll, line_h, measure);
+        var pos = shown.layout.positionAt(shown.text, x - area.x, y - area.y + dialog_state.message_scroll, line_h, measure);
+        if (shown.composed) |view| {
+            // The press lands on the text shown, and ends the composition.
+            pos = view.valueOffset(pos);
+            self.preedit.clearRetainingCapacity();
+            self.preedit_editor = null;
+            self.ime_reset_requested = true;
+            self.edit_revision +%= 1;
+        }
         dialog_state.message.move(pos, self.shift);
         dialog_state.goal_x = null;
         self.invalidate();

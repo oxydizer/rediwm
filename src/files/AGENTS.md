@@ -305,7 +305,10 @@ single-line field (`activeEditor`: search, location bar, dialog fields, chooser
 name). It enables only while one is focused, advertises the text around the
 selection and the caret rectangle, applies delete + commit to the active
 `Editor`, and leaves preedit in `App.preedit`/`preedit_editor` for
-`renderEditor` to draw. Re-enable and drop preedit when the target field
+`renderEditor` to draw in place of the selection. Only committed text replaces
+the selection (`ui.composition.Batch`, shared with the editor): composing,
+canceling and losing focus never edit the field. A press during a composition
+hit-tests the text shown and asks for `ime_reset_requested`. Re-enable and drop preedit when the target field
 changes; a `done` applies only when its serial and the advertised field
 (cursor, anchor, text revision) still match. Terminal commits go to the PTY
 through `ft_key`, never through paste. The `enable` belongs to the surface
