@@ -231,6 +231,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const shortcut_tests = b.addTest(.{ .root_module = module, .filters = &.{"native shortcut mapping"} });
     const run_shortcut_tests = b.addRunArtifact(shortcut_tests);
     b.step("test-native-shortcuts", "Exercise configured native compositor shortcut policy").dependOn(&run_shortcut_tests.step);
+    const snap_model_tests = b.addTest(.{ .root_module = module, .filters = &.{"shared snap model"} });
+    const run_snap_model_tests = b.addRunArtifact(snap_model_tests);
+    b.step("test-native-snap-model", "Exercise shared window geometry and keyboard transitions").dependOn(&run_snap_model_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

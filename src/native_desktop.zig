@@ -1819,6 +1819,7 @@ pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.s
 }
 
 test {
+    _ = @import("snap_model.zig");
     _ = @import("native_shortcut.zig");
     _ = @import("tray_service.zig");
     _ = @import("taskbar/native_app_tray.zig");
