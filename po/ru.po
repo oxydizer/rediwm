@@ -7619,7 +7619,7 @@ msgid "One third"
 msgstr "Одна треть"
 
 #: src/control_center/sections/input.zig
-msgid "One, two, or three fingers"
+msgid "1, 2, or 3 fingers"
 msgstr "1, 2 или 3 пальца"
 
 #: src/control_center/sections/desktop.zig
@@ -8031,11 +8031,11 @@ msgid "Once · Select days to repeat"
 msgstr "Один раз · Выберите дни для повтора"
 
 #: src/control_center/sections/input.zig
-msgid "One finger"
+msgid "1 finger"
 msgstr "1 палец"
 
 #: src/control_center/sections/input.zig
-msgid "One or two fingers"
+msgid "1 or 2 fingers"
 msgstr "1 или 2 пальца"
 
 #: src/clock/dialog.zig

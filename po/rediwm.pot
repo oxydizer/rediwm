@@ -35,6 +35,14 @@ msgstr ""
 msgid "1 changed file will move with you to {branch}."
 msgstr ""
 
+#: src/control_center/sections/input.zig
+msgid "1 finger"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "1 or 2 fingers"
+msgstr ""
+
 #: src/control_center/sections/desktop.zig
 msgid "1 second"
 msgstr ""
@@ -45,6 +53,10 @@ msgstr ""
 
 #: src/files/app_archive_create.zig
 msgid "1 selected item"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "1, 2, or 3 fingers"
 msgstr ""
 
 #: src/control_center/sections/network_editor.zig
@@ -6902,33 +6914,21 @@ msgstr ""
 msgid "Once · Select days to repeat"
 msgstr ""
 
-#: src/control_center/sections/input.zig
-msgid "One finger"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "One or two fingers"
-msgstr ""
-
 #: src/control_center/sections/desktop.zig
 msgid "One third"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "One, two, or three fingers"
 msgstr ""
 
 #: src/printing/options.zig
 msgid "One-sided"
 msgstr ""
 
-#: src/files/properties.zig
-msgid "Only the owner can change permissions"
-msgstr ""
-
 #: src/control_center/sections/input_sources.zig
 #.  raw
 msgid "Only Super+Shift+Space"
+msgstr ""
+
+#: src/files/properties.zig
+msgid "Only the owner can change permissions"
 msgstr ""
 
 #: src/files/appimage.zig

@@ -8636,12 +8636,12 @@ msgstr "一次 · 选择星期以重复"
 
 #: src/control_center/sections/input.zig
 #, fuzzy
-msgid "One finger"
+msgid "1 finger"
 msgstr "1 指"
 
 #: src/control_center/sections/input.zig
 #, fuzzy
-msgid "One or two fingers"
+msgid "1 or 2 fingers"
 msgstr "1 或 2 指"
 
 #: src/control_center/sections/desktop.zig
@@ -8651,7 +8651,7 @@ msgstr "三分之一"
 
 #: src/control_center/sections/input.zig
 #, fuzzy
-msgid "One, two, or three fingers"
+msgid "1, 2, or 3 fingers"
 msgstr "1、2 或 3 指"
 
 #: src/printing/options.zig

@@ -7607,7 +7607,7 @@ msgid "One third"
 msgstr "Ein Drittel"
 
 #: src/control_center/sections/input.zig
-msgid "One, two, or three fingers"
+msgid "1, 2, or 3 fingers"
 msgstr "1, 2 oder 3 Finger"
 
 #: src/control_center/sections/desktop.zig
@@ -8019,11 +8019,11 @@ msgid "Once · Select days to repeat"
 msgstr "Einmalig · Tage zum Wiederholen auswählen"
 
 #: src/control_center/sections/input.zig
-msgid "One finger"
+msgid "1 finger"
 msgstr "1 Finger"
 
 #: src/control_center/sections/input.zig
-msgid "One or two fingers"
+msgid "1 or 2 fingers"
 msgstr "1 oder 2 Finger"
 
 #: src/clock/dialog.zig
