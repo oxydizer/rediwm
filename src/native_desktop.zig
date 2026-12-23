@@ -209,6 +209,7 @@ const Host = struct {
     tooltip: @import("taskbar/native_tooltip.zig") = .{},
     media: @import("media/native_service.zig") = .{},
     screenshot: @import("native_screenshot_host.zig").Manager = .{},
+    recording: @import("native_recording.zig") = .{},
     capture_disk: ?*@import("config_runtime/disk_lane.zig").For(Host) = null,
     capture_save_pending: bool = false,
     capture_save_override: ?bool = null,
@@ -422,6 +423,7 @@ const Host = struct {
         const self = from(context);
         if (locked) {
             self.screenshot.retire();
+            self.recording.retire();
             self.text_paste.cancel();
             self.clipboard_writers.cancel();
             self.bar.dismiss();
@@ -661,6 +663,7 @@ const Host = struct {
     fn init(self: *Host) !void {
         @import("i18n").init(self.env);
         self.screenshot.port = .{ .server = self.server, .loop = self.loop, .io = self.io, .env = self.env, .context = self, .changed = captureChanged, .report = captureReport };
+        self.recording.port = .{ .server = self.server, .loop = self.loop, .io = self.io, .env = self.env, .context = self, .history = &self.screenshot.history, .changed = captureChanged, .report = recordingReport, .scope = recordingScope };
         settings.loadTheme(a, self.io, self.env);
         if (auth_enabled) self.guard = try Guard.create(self.server, self.loop, ui.compose.localeFromEnviron(self.env));
         errdefer if (auth_enabled) self.guard.?.destroy();
@@ -954,6 +957,36 @@ const Host = struct {
         _ = self.notifications.postNotification(@import("i18n").tr("Screenshot"), 0, "", title, body, &.{}, 1, false, true, 3500, "", null) catch return;
     }
 
+    fn recordingReport(context: *anyopaque, title: []const u8, body: []const u8) void {
+        const self = from(context);
+        _ = self.notifications.postNotification(@import("i18n").tr("Screen recording"), 0, "", title, body, &.{}, 1, false, true, 5500, "", null) catch return;
+    }
+
+    fn recordingScope(context: *anyopaque, pid: i32) void {
+        const self = from(context);
+        if (self.app_scopes) |scope| scope.place(pid, "rediwm-recorder");
+    }
+
+    fn ensureCaptureDisk(self: *Host) !void {
+        if (self.capture_disk == null) self.capture_disk = try @import("config_runtime/disk_lane.zig").For(Host).createWith(self, self.io, self.loop);
+    }
+
+    fn queueRecording(self: *Host, target: @import("native_screenshot_host.zig").Target) !void {
+        if (!@import("native_options").recorder) return error.CaptureUnavailable;
+        const token = try self.recording.begin(target);
+        errdefer self.recording.stop();
+        try self.ensureCaptureDisk();
+        try self.capture_disk.?.submit(@import("native_recording.zig").PrepareTask(Host), .{
+            .token = token,
+            .env = self.env,
+            .epoch_sec = @intCast(@divTrunc(std.Io.Clock.real.now(self.io).nanoseconds, std.time.ns_per_s)),
+        });
+    }
+
+    pub fn recordingPrepared(self: *Host, token: u64, path: ?[]const u8, failure: ?anyerror) void {
+        self.recording.prepared(token, path, failure);
+    }
+
     fn captureSaveValue(self: *Host) bool {
         return self.capture_save_override orelse if (self.preferences) |*prefs| prefs.compositor.screenshot_save_to_disk else true;
     }
@@ -966,7 +999,7 @@ const Host = struct {
         }
         const path = try config.path.resolvePath(self.env, a);
         errdefer a.free(path);
-        if (self.capture_disk == null) self.capture_disk = try @import("config_runtime/disk_lane.zig").For(Host).createWith(self, self.io, self.loop);
+        try self.ensureCaptureDisk();
         try self.capture_disk.?.submit(@import("native_capture_preference.zig").Task(Host), .{ .path = path, .enabled = desired });
         self.capture_save_pending = true;
     }
@@ -1059,7 +1092,11 @@ const Host = struct {
     fn panelStep(context: ?*anyopaque, width: c_int, height: c_int, revision: u64, box: [*c]native.struct_panel_box, delay: [*c]c_int) callconv(.c) bool {
         const self = from(context);
         if (self.bar.picker.open and !self.pickerStillValid()) self.bar.dismiss();
-        return self.bar.step(self.server, width, height, revision, @ptrCast(box), @ptrCast(delay));
+        var recording_delay: c_int = 0;
+        if (self.recording.step(@import("platform").clock.monotonicMs(), &recording_delay)) self.bar.dirty = true;
+        const changed = self.bar.step(self.server, width, height, revision, @ptrCast(box), @ptrCast(delay));
+        if (recording_delay > 0 and (delay.* == 0 or recording_delay < delay.*)) delay.* = recording_delay;
+        return changed;
     }
 
     fn tooltipTarget(self: *Host) ?@import("taskbar/native_tooltip.zig").Target {
@@ -1323,6 +1360,7 @@ const Host = struct {
         const app = &self.app.?;
         self.text_paste.cancel();
         self.clipboard_writers.cancel();
+        self.recording.deinit();
         self.screenshot.deinit();
         if (self.capture_disk) |disk| disk.destroy();
         self.capture_disk = null;
@@ -1504,6 +1542,7 @@ test {
     _ = @import("native_capture_preference.zig");
     _ = @import("capture/folder_history.zig");
     _ = @import("capture/recording_receipt.zig");
+    _ = @import("native_recording.zig");
     _ = @import("taskbar/native_tooltip.zig");
     _ = @import("brightness.zig");
     _ = @import("taskbar/native_osd.zig");

@@ -16,6 +16,28 @@ pub const Target = union(enum) {
     window: struct { output: Output, id: u64 },
 };
 
+/// Both the one-shot screenshot and managed recorder pin precisely the
+/// source that the picker selected.
+pub fn rawRequest(target: Target, id: u64) native.struct_desktop_capture_request {
+    const output = switch (target) {
+        .output => |value| value,
+        .region => |region| region.output,
+        .window => |window| window.output,
+    };
+    var raw: native.struct_desktop_capture_request = .{ .id = id, .layout_revision = output.layout_revision, .head = output.head };
+    switch (target) {
+        .output => {},
+        .region => |region| {
+            raw.x = region.box.x;
+            raw.y = region.box.y;
+            raw.width = region.box.width;
+            raw.height = region.box.height;
+        },
+        .window => |window| raw.window = window.id,
+    }
+    return raw;
+}
+
 pub const Port = struct {
     server: *anyopaque,
     loop: *wl.EventLoop,
@@ -77,21 +99,7 @@ pub const Manager = struct {
         if (!native.desktop_clipboard_capture_grant(port.server, &grant)) return error.CaptureUnavailable;
         self.next_id +%= 1;
         if (self.next_id == 0) self.next_id = 1;
-        var raw: native.struct_desktop_capture_request = .{
-            .id = self.next_id,
-            .layout_revision = output.layout_revision,
-            .head = output.head,
-        };
-        switch (target) {
-            .output => {},
-            .region => |region| {
-                raw.x = region.box.x;
-                raw.y = region.box.y;
-                raw.width = region.box.width;
-                raw.height = region.box.height;
-            },
-            .window => |window| raw.window = window.id,
-        }
+        const raw = rawRequest(target, self.next_id);
         self.pending = .{
             .id = raw.id,
             .grant = grant,
