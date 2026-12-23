@@ -20,7 +20,7 @@ const Entry = struct {
         return @ptrCast(@alignCast(self.implementation.?));
     }
 };
-pub var entries: [8]Entry = @splat(.{});
+pub var entries: [12]Entry = @splat(.{});
 pub var bindings: [8]c.wl_global_bind_func_t = @splat(null);
 pub var globals: usize = 0;
 pub var errors: usize = 0;
@@ -329,6 +329,7 @@ pub var late_events: usize = 0;
 pub var events: [8]u32 = @splat(0);
 pub var method_events: [8]u32 = @splat(0);
 pub var grab_events: [8]u32 = @splat(0);
+pub var keyboard_events: [8]u32 = @splat(0);
 
 export fn wl_resource_get_version(r: [*c]const c.struct_wl_resource) c_int {
     return entry(@constCast(r)).version;
@@ -354,6 +355,7 @@ export fn wl_resource_post_event(r: R, opcode: u32, ...) void {
         if (opcode < method_events.len) method_events[opcode] += 1;
     }
     if (r == entries[7].handle() and opcode < grab_events.len) grab_events[opcode] += 1;
+    if (r == entries[10].handle() and opcode < keyboard_events.len) keyboard_events[opcode] += 1;
     if (r == entries[2].handle() and opcode == c.WL_OUTPUT_DONE) output_done += 1;
 }
 

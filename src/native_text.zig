@@ -322,6 +322,7 @@ const Method = struct {
     seat: *c.struct_seat,
     resource: R,
     grab: R = null,
+    virtual: ?*Virtual = null,
     serial: u32 = 0,
     enabled: bool = false,
     pending: Pending = .{},
@@ -361,6 +362,7 @@ const Method = struct {
         self.pending.reset();
         if (!self.enabled) return;
         self.releaseHeld();
+        if (self.virtual) |keyboard| keyboard.retire();
         self.enabled = false;
         c.zwp_input_method_v2_send_deactivate(self.resource);
         self.done();
@@ -457,6 +459,7 @@ fn grabGone(resource: R) callconv(.c) void {
     if (method.grab == resource) {
         method.grab = null;
         method.held = @splat(false);
+        if (method.virtual) |keyboard| keyboard.retire();
     }
 }
 const grab_requests = c.struct_zwp_input_method_keyboard_grab_v2_interface{ .release = wl.destroy_request };
@@ -489,6 +492,11 @@ fn clearComposition(input: *Input) void {
 fn methodGone(resource: R) callconv(.c) void {
     const method = wl.owner(Method, resource) orelse return;
     const seat = method.seat;
+    if (method.virtual) |keyboard| {
+        keyboard.retire();
+        keyboard.method = null;
+        method.virtual = null;
+    }
     if (method.grab != null) c.wl_resource_destroy(method.grab);
     method.pending.reset();
     if (directMethod(&seat.text) == method) {
@@ -546,7 +554,13 @@ fn directModifiers(raw: [*c]c.struct_seat) callconv(.c) bool {
 }
 fn directKeymap(raw: [*c]c.struct_seat) callconv(.c) void {
     const seat: *c.struct_seat = raw;
-    if (directMethod(&seat.text)) |method| method.sendKeymap();
+    if (directMethod(&seat.text)) |method| {
+        if (method.virtual) |keyboard| {
+            keyboard.retire();
+            keyboard.ready = false;
+        }
+        method.sendKeymap();
+    }
 }
 fn directRepeat(raw: [*c]c.struct_seat) callconv(.c) void {
     const seat: *c.struct_seat = raw;
@@ -559,10 +573,154 @@ export fn text_init_direct(seat: *c.struct_seat) bool {
     const display = seat.server.*.display;
     if (c.wl_global_create(display, &c.zwp_text_input_manager_v3_interface, 1, seat, bind) == null) return false;
     if (c.wl_global_create(display, &c.zwp_input_method_manager_v2_interface, 1, seat, bindMethod) == null) return false;
+    if (c.wl_global_create(display, &c.zwp_virtual_keyboard_manager_v1_interface, 1, seat, bindVirtual) == null) return false;
     seat.text.direct = true;
     seat.text.key_event = directKey;
     seat.text.modifiers_event = directModifiers;
     seat.text.keymap_event = directKeymap;
     seat.text.repeat_event = directRepeat;
     return true;
+}
+
+const Virtual = struct {
+    method: ?*Method,
+    resource: R,
+    ready: bool = false,
+    submitted: bool = false,
+    target: ?*c.struct_surface = null,
+    held: [768]bool = @splat(false),
+    modifiers_sent: bool = false,
+
+    fn live(self: *Virtual) ?*Method {
+        const method = self.method orelse return null;
+        if (!self.ready or method.grab == null or method.virtual != self or method.liveInput() == null) return null;
+        return method;
+    }
+    fn ensureTarget(self: *Virtual, method: *Method) void {
+        if (self.target == method.seat.focus) return;
+        self.retire();
+        self.target = method.seat.focus;
+    }
+
+    fn sendKey(self: *Virtual, method: *Method, time: u32, code: u32, state: u32) void {
+        const seat = method.seat;
+        const target = self.target orelse return;
+        const serial = nextSerial(seat);
+        var keyboards = wl.Resources.init(&seat.keyboards);
+        while (keyboards.next()) |resource| {
+            if (!wl.owns(resource, target)) continue;
+            // Virtual events must never mint physical-input action tokens,
+            // activate shell shortcuts, enter a lock screen or loop into IME.
+            c.wl_keyboard_send_key(resource, serial, time, code, state);
+        }
+    }
+
+    fn sendModifiers(self: *Virtual, method: *Method, depressed: u32, latched: u32, locked: u32, group: u32) void {
+        const target = self.target orelse return;
+        const serial = nextSerial(method.seat);
+        var keyboards = wl.Resources.init(&method.seat.keyboards);
+        while (keyboards.next()) |resource| {
+            if (wl.owns(resource, target)) c.wl_keyboard_send_modifiers(resource, serial, depressed, latched, locked, group);
+        }
+    }
+
+    fn retire(self: *Virtual) void {
+        if (self.method) |method| {
+            const seat = method.seat;
+            // A keyboard leave resets the former client's keys. Never send
+            // synthetic retirement events to the new target or lock surface.
+            if (self.target != null and self.target == seat.focus and seat.active and seat.server.*.locker == null) {
+                for (&self.held, 0..) |*held, code| if (held.*) {
+                    self.sendKey(method, 0, @intCast(code), c.WL_KEYBOARD_KEY_STATE_RELEASED);
+                };
+                if (self.modifiers_sent) self.sendModifiers(method, seat.depressed, seat.latched, seat.locked, seat.group);
+            }
+        }
+        self.held = @splat(false);
+        self.target = null;
+        self.modifiers_sent = false;
+    }
+};
+
+// The direct IME may echo the current physical map; it cannot substitute
+// untrusted keyboard descriptions into another application's wl_keyboard.
+// Both maps must be bounded regular files, with identical bytes. We never
+// retain the client's file descriptor or read from a pipe/socket.
+fn sameKeymap(seat: *const c.struct_seat, format: u32, fd: c_int, size: u32) bool {
+    if (fd < 0 or seat.keymap < 0 or size == 0 or size > 1024 * 1024 or size != seat.size or format != c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 or format != seat.format) return false;
+    var incoming: c.struct_stat = undefined;
+    var physical: c.struct_stat = undefined;
+    if (c.fstat(fd, &incoming) != 0 or c.fstat(seat.keymap, &physical) != 0 or
+        incoming.st_mode & c.S_IFMT != c.S_IFREG or physical.st_mode & c.S_IFMT != c.S_IFREG or
+        incoming.st_size < size or physical.st_size < size) return false;
+    var a: [4096]u8 = undefined;
+    var b: [4096]u8 = undefined;
+    var offset: usize = 0;
+    while (offset < size) {
+        const count = @min(a.len, size - offset);
+        if (!readMap(fd, a[0..count], offset) or !readMap(seat.keymap, b[0..count], offset) or !std.mem.eql(u8, a[0..count], b[0..count])) return false;
+        offset += count;
+    }
+    return true;
+}
+fn readMap(fd: c_int, bytes: []u8, offset: usize) bool {
+    var cursor: usize = 0;
+    while (cursor < bytes.len) {
+        const n = std.c.pread(fd, bytes[cursor..].ptr, bytes.len - cursor, @intCast(offset + cursor));
+        if (n <= 0) return false;
+        cursor += @intCast(n);
+    }
+    return true;
+}
+
+fn virtualKeymap(_: Client, resource: R, format: u32, fd: c_int, size: u32) callconv(.c) void {
+    defer _ = std.c.close(fd);
+    const keyboard = wl.owner(Virtual, resource) orelse return;
+    keyboard.retire();
+    keyboard.submitted = true;
+    keyboard.ready = if (keyboard.method) |method| sameKeymap(method.seat, format, fd, size) else false;
+}
+fn virtualKey(_: Client, resource: R, time: u32, code: u32, state: u32) callconv(.c) void {
+    const keyboard = wl.owner(Virtual, resource) orelse return;
+    if (!keyboard.submitted) return c.wl_resource_post_error(resource, c.ZWP_VIRTUAL_KEYBOARD_V1_ERROR_NO_KEYMAP, "keymap required");
+    const method = keyboard.live() orelse return;
+    if (code >= keyboard.held.len or (state != c.WL_KEYBOARD_KEY_STATE_PRESSED and state != c.WL_KEYBOARD_KEY_STATE_RELEASED)) return;
+    keyboard.ensureTarget(method);
+    const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
+    if (keyboard.held[code] == pressed) return;
+    keyboard.held[code] = pressed;
+    keyboard.sendKey(method, time, code, state);
+}
+fn virtualModifiers(_: Client, resource: R, depressed: u32, latched: u32, locked: u32, group: u32) callconv(.c) void {
+    const keyboard = wl.owner(Virtual, resource) orelse return;
+    if (!keyboard.submitted) return c.wl_resource_post_error(resource, c.ZWP_VIRTUAL_KEYBOARD_V1_ERROR_NO_KEYMAP, "keymap required");
+    const method = keyboard.live() orelse return;
+    if (group != method.seat.group) return;
+    keyboard.ensureTarget(method);
+    keyboard.modifiers_sent = true;
+    keyboard.sendModifiers(method, depressed, latched, locked, group);
+}
+fn virtualGone(resource: R) callconv(.c) void {
+    const keyboard = wl.owner(Virtual, resource) orelse return;
+    keyboard.retire();
+    if (keyboard.method) |method| if (method.virtual == keyboard) {
+        method.virtual = null;
+    };
+    alloc.destroy(keyboard);
+}
+const virtual_requests = c.struct_zwp_virtual_keyboard_v1_interface{ .keymap = virtualKeymap, .key = virtualKey, .modifiers = virtualModifiers, .destroy = wl.destroy_request };
+fn createVirtual(client: Client, resource: R, binding: R, id: u32) callconv(.c) void {
+    const seat = wl.owner(c.struct_seat, resource) orelse return;
+    const method = directMethod(&seat.text) orelse return c.wl_resource_post_error(resource, c.ZWP_VIRTUAL_KEYBOARD_MANAGER_V1_ERROR_UNAUTHORIZED, "input method required");
+    if (wl.owner(c.struct_seat, binding) != seat or c.wl_resource_get_client(method.resource) != client or method.virtual != null)
+        return c.wl_resource_post_error(resource, c.ZWP_VIRTUAL_KEYBOARD_MANAGER_V1_ERROR_UNAUTHORIZED, "not the active input method owner");
+    const keyboard = alloc.create(Virtual) catch return c.wl_client_post_no_memory(client);
+    const vk = wl.create_resource(client, id, &c.zwp_virtual_keyboard_v1_interface, &virtual_requests, keyboard, virtualGone);
+    if (vk == null) return alloc.destroy(keyboard);
+    keyboard.* = .{ .method = method, .resource = vk };
+    method.virtual = keyboard;
+}
+const virtual_manager = c.struct_zwp_virtual_keyboard_manager_v1_interface{ .create_virtual_keyboard = createVirtual };
+fn bindVirtual(client: Client, data: ?*anyopaque, _: u32, id: u32) callconv(.c) void {
+    _ = wl.create_resource(client, id, &c.zwp_virtual_keyboard_manager_v1_interface, &virtual_manager, data, null);
 }

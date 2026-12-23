@@ -78,7 +78,7 @@ test "direct IME replays real requests and rejects stale focus, locked and sensi
     seat.focus = &surface;
     h.entries[1].data = &seat;
     try expect(c.text_init_direct(&seat));
-    try expect(h.globals == 2);
+    try expect(h.globals == 3);
     h.bindings[0].?(app_client, &seat, 1, 2);
     h.entries[2].requests(c.struct_zwp_text_input_manager_v3_interface).get_text_input.?(app_client, h.entries[2].handle(), 3, h.entries[1].handle());
     const input = h.entries[3].handle();
@@ -215,6 +215,121 @@ test "direct IME newest enabled field wins and sensitive newest never falls back
     c.text_finish(&seat);
     c.wl_resource_destroy(h.entries[5].handle());
     c.wl_resource_destroy(h.entries[2].handle());
+    h.entries[1] = .{};
+    h.entries[4] = .{};
+}
+
+extern "c" fn mkstemp([*:0]u8) c_int;
+fn mapFile(text: []const u8) !c_int {
+    const std = @import("std");
+    var name = "/tmp/rediwm-native-ime-map-XXXXXX".*;
+    const fd = mkstemp(&name);
+    if (fd < 0) return error.TempFile;
+    _ = std.c.unlink(&name);
+    errdefer _ = std.c.close(fd);
+    if (std.c.write(fd, text.ptr, text.len) != @as(isize, @intCast(text.len))) return error.ShortWrite;
+    return fd;
+}
+
+test "direct IME virtual keyboard accepts only owner and physical map, never leaks to lock or new focus" {
+    const std = @import("std");
+    h.globals = 0;
+    h.events = @splat(0);
+    h.method_events = @splat(0);
+    h.grab_events = @splat(0);
+    h.keyboard_events = @splat(0);
+    h.errors = 0;
+    const map = "physical-xkb-map\x00";
+    const physical = try mapFile(map);
+    defer _ = std.c.close(physical);
+    var server: c.struct_server = .{ .publish = publish };
+    var seat: c.struct_seat = .{ .server = &server, .active = true, .keymap = physical, .size = map.len, .format = c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 };
+    c.wl_list_init(&seat.text.inputs);
+    c.wl_list_init(&seat.keyboards);
+    const app: *c.struct_wl_client = @ptrCast(&seat);
+    const ime: *c.struct_wl_client = @ptrCast(&server);
+    var surface: c.struct_surface = .{ .base = h.entries[4].handle() };
+    surface.base.*.client = app;
+    seat.focus = &surface;
+    h.entries[1].data = &seat;
+    h.entries[10].resource.client = app;
+    c.wl_list_insert(&seat.keyboards, &h.entries[10].resource.link);
+    try expect(c.text_init_direct(&seat));
+    h.bindings[0].?(app, &seat, 1, 2);
+    h.entries[2].requests(c.struct_zwp_text_input_manager_v3_interface).get_text_input.?(app, h.entries[2].handle(), 3, h.entries[1].handle());
+    const input = h.entries[3].handle();
+    const ir = h.entries[3].requests(c.struct_zwp_text_input_v3_interface);
+    h.bindings[1].?(ime, &seat, 1, 5);
+    h.entries[5].requests(c.struct_zwp_input_method_manager_v2_interface).get_input_method.?(ime, h.entries[5].handle(), h.entries[1].handle(), 6);
+    const method = h.entries[6].handle();
+    const mr = h.entries[6].requests(c.struct_zwp_input_method_v2_interface);
+    ir.enable.?(app, input);
+    ir.commit.?(app, input);
+    mr.grab_keyboard.?(ime, method, 7);
+    try expect(h.grab_events[c.ZWP_INPUT_METHOD_KEYBOARD_GRAB_V2_KEYMAP] == 1);
+    h.bindings[2].?(ime, &seat, 1, 8);
+    const manager = h.entries[8].handle();
+    const create = h.entries[8].requests(c.struct_zwp_virtual_keyboard_manager_v1_interface).create_virtual_keyboard.?;
+    create(app, manager, h.entries[1].handle(), 9);
+    try expect(h.errors == 1 and h.last_error == c.ZWP_VIRTUAL_KEYBOARD_MANAGER_V1_ERROR_UNAUTHORIZED);
+    create(ime, manager, h.entries[1].handle(), 9);
+    const keyboard = h.entries[9].handle();
+    const kr = h.entries[9].requests(c.struct_zwp_virtual_keyboard_v1_interface);
+    kr.key.?(ime, keyboard, 1, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(h.errors == 2 and h.last_error == c.ZWP_VIRTUAL_KEYBOARD_V1_ERROR_NO_KEYMAP);
+    var other: [map.len]u8 = undefined;
+    @memcpy(&other, map);
+    other[0] = 'x';
+    const wrong = try mapFile(&other);
+    kr.keymap.?(ime, keyboard, c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, wrong, map.len);
+    kr.key.?(ime, keyboard, 2, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(h.keyboard_events[c.WL_KEYBOARD_KEY] == 0);
+    const matching = std.c.dup(physical);
+    if (matching < 0) return error.Dup;
+    kr.keymap.?(ime, keyboard, c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, matching, map.len);
+    kr.modifiers.?(ime, keyboard, 1, 0, 0, 0);
+    kr.key.?(ime, keyboard, 3, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    kr.key.?(ime, keyboard, 4, 30, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(h.keyboard_events[c.WL_KEYBOARD_KEY] == 2);
+    try expect(h.keyboard_events[c.WL_KEYBOARD_MODIFIERS] == 1);
+    try expect(h.grab_events[c.ZWP_INPUT_METHOD_KEYBOARD_GRAB_V2_KEY] == 0);
+    kr.key.?(ime, keyboard, 5, 31, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    // Focus moves: a previously held virtual key must not be released or
+    // activated on a different surface (the old app received keyboard leave).
+    seat.focus = null;
+    c.text_sync(&seat);
+    kr.key.?(ime, keyboard, 6, 31, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(h.keyboard_events[c.WL_KEYBOARD_KEY] == 3);
+    seat.focus = &surface;
+    c.text_sync(&seat);
+    ir.enable.?(app, input);
+    ir.commit.?(app, input);
+    kr.key.?(ime, keyboard, 7, 32, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(h.keyboard_events[c.WL_KEYBOARD_KEY] == 4);
+    server.locker = @ptrCast(@alignCast(&server));
+    c.text_sync(&seat);
+    kr.key.?(ime, keyboard, 8, 33, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    kr.modifiers.?(ime, keyboard, 1, 0, 0, 0);
+    try expect(h.keyboard_events[c.WL_KEYBOARD_KEY] == 4);
+    try expect(h.keyboard_events[c.WL_KEYBOARD_MODIFIERS] == 1);
+    server.locker = null;
+    c.text_sync(&seat);
+    ir.enable.?(app, input);
+    ir.commit.?(app, input);
+    seat.text.keymap_event.?(&seat);
+    kr.key.?(ime, keyboard, 9, 34, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(h.keyboard_events[c.WL_KEYBOARD_KEY] == 4); // physical map change invalidates old registration
+    mr.destroy.?(ime, method);
+    kr.key.?(ime, keyboard, 10, 34, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(h.keyboard_events[c.WL_KEYBOARD_KEY] == 4); // inert after method death
+    kr.destroy.?(ime, keyboard);
+    ir.destroy.?(app, input);
+    c.text_finish(&seat);
+    c.wl_resource_destroy(h.entries[8].handle());
+    c.wl_resource_destroy(h.entries[5].handle());
+    c.wl_resource_destroy(h.entries[2].handle());
+    c.wl_list_remove(&h.entries[10].resource.link);
+    h.entries[10] = .{};
     h.entries[1] = .{};
     h.entries[4] = .{};
 }
