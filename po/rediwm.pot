@@ -768,12 +768,20 @@ msgstr ""
 msgid "Apply to all"
 msgstr ""
 
+#: src/taskbar/native_settings.zig
+msgid "Apply to supported devices without custom settings."
+msgstr ""
+
 #: src/control_center/sections/printers_details.zig
 msgid "Apply value"
 msgstr ""
 
 #: src/control_center/sections/appearance_colors.zig
 msgid "Applying app colors…"
+msgstr ""
+
+#: src/taskbar/native_settings.zig
+msgid "Applying pointer settings…"
 msgstr ""
 
 #: src/printing/admin.zig
@@ -1916,7 +1924,7 @@ msgstr ""
 msgid "Clear all"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "Clear finished ({count})"
 msgstr ""
 
@@ -6090,6 +6098,10 @@ msgstr ""
 msgid "Mounting…"
 msgstr ""
 
+#: src/taskbar/native_settings.zig
+msgid "Mouse pointer speed"
+msgstr ""
+
 #: src/control_center/sections/shortcut_catalog.zig
 msgid "Move To Workspace"
 msgstr ""
@@ -7039,7 +7051,7 @@ msgstr ""
 msgid "Open File Manager"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "Open Files"
 msgstr ""
 
@@ -7427,7 +7439,7 @@ msgstr ""
 msgid "Pause"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "Pause all"
 msgstr ""
 
@@ -7578,6 +7590,10 @@ msgstr ""
 
 #: src/control_center/sections/power.zig
 msgid "Plugged in"
+msgstr ""
+
+#: src/taskbar/native_settings.zig
+msgid "Pointer defaults"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -8630,7 +8646,7 @@ msgstr ""
 msgid "Resume"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "Resume all"
 msgstr ""
 
@@ -10998,6 +11014,10 @@ msgstr ""
 msgid "Touch input spans the whole desktop."
 msgstr ""
 
+#: src/taskbar/native_settings.zig
+msgid "Touchpad pointer speed"
+msgstr ""
+
 #: src/control_center/sections/input.zig
 msgid "Touchscreen"
 msgstr ""
@@ -11014,7 +11034,7 @@ msgstr ""
 msgid "Transfer request could not be sent. Please retry."
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "Transfers"
 msgstr ""
 
@@ -12927,7 +12947,7 @@ msgstr ""
 msgid "{band} · channel {channel}"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "{count} active"
 msgstr ""
 
@@ -12997,7 +13017,7 @@ msgstr ""
 msgid "{count} rules"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "{count} seeding"
 msgstr ""
 

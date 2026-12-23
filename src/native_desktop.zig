@@ -294,6 +294,10 @@ const Host = struct {
     capture_disk: ?*@import("config_runtime/disk_lane.zig").For(Host) = null,
     capture_save_pending: bool = false,
     capture_save_override: ?bool = null,
+    pointer_override: ?@import("native_pointer_preference.zig").Snapshot = null,
+    pointer_pref_pending: bool = false,
+    pointer_refresh_pending: bool = false,
+    pointer_pref_failed: bool = false,
     emoji_target: native.struct_emoji_target = .{},
     emoji_note: ?u64 = null,
     readiness: session_activation.Readiness = .{},
@@ -668,7 +672,7 @@ const Host = struct {
 
     fn pointerSettings(context: ?*anyopaque, id: [*c]const u8, touchpad: bool, result: [*c]native.struct_pointer_settings) callconv(.c) void {
         const self = from(context);
-        const input = if (self.preferences) |*prefs| prefs.input else config.loader.InputConfig{};
+        const input = self.pointerInput();
         const records: []const config.input_device.Record = if (self.preferences) |*prefs| prefs.input_devices else &.{};
         const effective = config.input_device.resolve(input, records, if (id == null) null else std.mem.span(id), touchpad);
         result.* = .{
@@ -857,6 +861,7 @@ const Host = struct {
         self.bar.volume.service = &self.audio;
         self.bar.settings.service = &self.audio;
         self.bar.settings.brightness = .{ .context = self, .read = settingsBrightness, .query = querySettingsBrightness, .set = setSettingsBrightness };
+        self.bar.settings.pointer_port = .{ .context = self, .read = settingsPointer, .set = setSettingsPointer };
         self.bar.volume.media_service = &self.media;
         self.audio.context = self;
         self.audio.changed = audioChanged;
@@ -920,6 +925,10 @@ const Host = struct {
         const self = from(context);
         const app = &self.app.?;
         self.screenshot.retireIdle();
+        if (self.pointer_refresh_pending and native.desktop_refresh_pointer_settings(self.server)) {
+            self.pointer_refresh_pending = false;
+            notificationChanged(self);
+        }
         if (wake) {
             watcher.Worker.drain(app.worker.wake_main);
             desktop_host.takeChildren(app.worker, self, self.loop);
@@ -1250,6 +1259,56 @@ const Host = struct {
     fn setSettingsBrightness(context: *anyopaque, level: f32) void {
         const self = from(context);
         if (self.brightnessAllowed()) self.brightness.set(self, level);
+    }
+
+    fn pointerInput(self: *Host) config.loader.InputConfig {
+        var input = if (self.preferences) |*prefs| prefs.input else config.loader.InputConfig{};
+        if (self.pointer_override) |saved| saved.apply(&input);
+        return input;
+    }
+
+    fn settingsPointer(context: *anyopaque) @import("taskbar/native_settings.zig").PointerState {
+        const self = from(context);
+        return .{
+            .values = @import("native_pointer_preference.zig").Snapshot.fromInput(self.pointerInput()),
+            .available = self.managed_seat and native.desktop_pointer_settings_available(self.server),
+            .pending = self.pointer_pref_pending,
+            .applying = self.pointer_refresh_pending,
+            .failed = self.pointer_pref_failed,
+        };
+    }
+
+    fn setSettingsPointer(context: *anyopaque, change: @import("native_pointer_preference.zig").Change) void {
+        const self = from(context);
+        self.queuePointerPreference(change) catch {
+            self.pointer_pref_failed = true;
+            notificationChanged(self);
+        };
+    }
+
+    fn queuePointerPreference(self: *Host, change: @import("native_pointer_preference.zig").Change) !void {
+        if (self.pointer_pref_pending or !settingsPointer(self).available) return error.Unavailable;
+        if (!change.valid()) return error.InvalidPreference;
+        self.pointer_pref_failed = false;
+        if (change.matches(&self.pointerInput())) return;
+        const path = try config.path.resolvePath(self.env, a);
+        errdefer a.free(path);
+        try self.ensureCaptureDisk();
+        try self.capture_disk.?.submit(@import("native_pointer_preference.zig").Task(Host), .{ .path = path, .change = change });
+        self.pointer_pref_pending = true;
+        notificationChanged(self);
+    }
+
+    pub fn pointerPreferenceSaved(self: *Host, change: @import("native_pointer_preference.zig").Change, failure: ?anyerror) void {
+        self.pointer_pref_pending = false;
+        self.pointer_pref_failed = failure != null;
+        if (failure == null) {
+            const pref = @import("native_pointer_preference.zig");
+            self.pointer_override = pref.Snapshot.fromInput(self.pointerInput()).changed(change);
+            if (self.preferences) |*prefs| change.apply(&prefs.input);
+            self.pointer_refresh_pending = true;
+        } else std.log.warn("native pointer defaults: {t}", .{failure.?});
+        notificationChanged(self);
     }
 
     fn verifiedLogin(self: *const Host) bool {

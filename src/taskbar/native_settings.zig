@@ -8,6 +8,8 @@ const c = @import("c_gfx");
 const i18n = @import("i18n");
 const view = @import("../control_center/presentation.zig");
 const sound_section = @import("../control_center/sections/sound.zig");
+const pointer_pref = @import("../native_pointer_preference.zig");
+const Input = @import("config").loader.InputConfig;
 const audio = @import("../audio/native_service.zig");
 const snapshots = @import("../volume_snapshot.zig");
 const Box = @import("native.zig").Box;
@@ -16,8 +18,8 @@ const Inspection = ui.client_inspection;
 const a = std.heap.c_allocator;
 const Settings = @This();
 
-pub const Page = enum { general, audio };
-const Choice = enum { general, audio, close };
+pub const Page = enum { general, audio, input };
+const Choice = enum { general, audio, input, close };
 pub const BrightnessState = struct {
     level: ?f32 = null,
     failed: bool = true,
@@ -29,6 +31,23 @@ pub const BrightnessPort = struct {
     set: *const fn (*anyopaque, f32) void,
 };
 
+pub const PointerState = struct {
+    values: pointer_pref.Snapshot = pointer_pref.Snapshot.fromInput(.{}),
+    available: bool = false,
+    pending: bool = false,
+    applying: bool = false,
+    failed: bool = false,
+};
+pub const PointerPort = struct {
+    context: *anyopaque,
+    read: *const fn (*anyopaque) PointerState,
+    set: *const fn (*anyopaque, pointer_pref.Change) void,
+};
+const BoolSetting = enum { natural_scroll, left_handed, tap_to_click, tap_drag, disable_while_typing_touchpad, click_lock };
+const bool_names = [_][]const u8{ "natural_scroll", "left_handed", "tap_to_click", "tap_drag", "disable_while_typing_touchpad", "click_lock" };
+const map_names = [_][]const u8{ "tap_map_default", "tap_map_lrm", "tap_map_lmr", "tap_map_lrn" };
+const drag_names = [_][]const u8{ "tap_drag_default", "tap_drag_single", "tap_drag_single_two", "tap_drag_single_two_three" };
+
 const width: f32 = 840;
 const height: f32 = 540;
 const Tree = struct {
@@ -36,12 +55,20 @@ const Tree = struct {
     root_children: [2]Widget = undefined,
     header: [2]Widget = undefined,
     body: [2]Widget = undefined,
-    nav: [2]Widget = undefined,
+    nav: [3]Widget = undefined,
     content: [3]Widget = undefined,
     general_volume: [2]Widget = undefined,
     brightness_children: [2]Widget = undefined,
     brightness_row: [3]Widget = undefined,
     brightness_percent: [8]u8 = undefined,
+    input_card: [12]Widget = undefined,
+    input_speed_rows: [2][2]Widget = undefined,
+    input_speed_controls: [2][2]Widget = undefined,
+    input_speed_values: [2][16]u8 = undefined,
+    input_bool_rows: [6][2]Widget = undefined,
+    input_choices: [2][3]Widget = undefined,
+    input_drag_card: [1]Widget = undefined,
+    input_choice_buttons: [2][2][2]Widget = undefined,
     audio_card: [1]Widget = undefined,
     sound: sound_section.Section = .{ .guard_targets = true },
 };
@@ -49,12 +76,16 @@ const Tree = struct {
 open: bool = false,
 service: ?*audio = null,
 brightness: ?BrightnessPort = null,
+pointer_port: ?PointerPort = null,
 tree: ?*Tree = null,
 page: Page = .general,
 pending: ?Choice = null,
 audio_generation: ?u32 = null,
 brightness_state: BrightnessState = .{},
 brightness_refresh: bool = false,
+pointer_state: PointerState = .{},
+pointer_refresh: bool = false,
+pointer_change: ?pointer_pref.Change = null,
 box: Box = .{},
 factor: f32 = 1,
 pointer: ?[2]f32 = null,
@@ -83,6 +114,8 @@ pub fn dismiss(self: *Settings) void {
     self.pointer_down = false;
     self.box = .{};
     self.brightness_refresh = false;
+    self.pointer_refresh = false;
+    self.pointer_change = null;
 }
 
 fn queryBrightness(self: *Settings) void {
@@ -111,19 +144,133 @@ fn brightnessChanged(ctx: ?*anyopaque, _: usize, level: f32) void {
 
 fn choose(ctx: ?*anyopaque, id: usize) void {
     const self: *Settings = @ptrCast(@alignCast(ctx orelse return));
-    if (!self.open or id >= 3) return;
+    if (!self.open or id >= 4) return;
     self.pending = @fromBackingInt(@intCast(id));
 }
 
 fn apply(self: *Settings) void {
+    if (!self.pointer_down) if (self.pointer_change) |change| {
+        self.pointer_change = null;
+        self.pointer_refresh = true;
+        const state = self.pointerState();
+        if (self.open and self.page == .input and state.available and !state.pending and change.valid())
+            if (self.pointer_port) |port| port.set(port.context, change);
+    };
     const choice = self.pending orelse return;
     self.pending = null;
     if (choice == .close) return self.dismiss();
-    const page: Page = if (choice == .audio) .audio else .general;
+    const page: Page = switch (choice) {
+        .general => .general,
+        .audio => .audio,
+        .input => .input,
+        .close => unreachable,
+    };
     if (self.page == page) return;
     self.page = page;
     if (page == .general) self.queryBrightness();
     self.rebuild(false, false);
+}
+
+fn pointerState(self: *const Settings) PointerState {
+    return if (self.pointer_port) |port| port.read(port.context) else .{};
+}
+
+fn stagePointerChange(self: *Settings, change: pointer_pref.Change) void {
+    if (!self.open or self.page != .input) return;
+    const state = self.pointerState();
+    if (!state.available or state.pending or !change.valid()) {
+        self.pointer_change = null;
+        self.pointer_refresh = true;
+        return;
+    }
+    self.pointer_change = change;
+}
+
+fn speedChanged(ctx: ?*anyopaque, id: usize, value: f32) void {
+    const self: *Settings = @ptrCast(@alignCast(ctx orelse return));
+    if (id >= 2) return;
+    self.stagePointerChange(if (id == 0) .{ .pointer_speed = value } else .{ .pointer_speed_touchpad = value });
+    if (self.pointer_change == null) return;
+    const tree = self.tree orelse return;
+    tree.input_speed_controls[id][1].kind.text.content = std.fmt.bufPrint(&tree.input_speed_values[id], "{d:.2}", .{value}) catch "";
+    tree.input_speed_controls[id][1].markDirty();
+}
+
+fn boolChanged(ctx: ?*anyopaque, id: usize, value: bool) void {
+    const self: *Settings = @ptrCast(@alignCast(ctx orelse return));
+    if (id >= bool_names.len) return;
+    const change: pointer_pref.Change = switch (@as(BoolSetting, @fromBackingInt(@intCast(id)))) {
+        inline else => |tag| @unionInit(pointer_pref.Change, @tagName(tag), value),
+    };
+    self.stagePointerChange(change);
+}
+
+fn choiceChanged(ctx: ?*anyopaque, id: usize) void {
+    const self: *Settings = @ptrCast(@alignCast(ctx orelse return));
+    if (id >= 8) return;
+    self.stagePointerChange(if (id < 4)
+        .{ .tap_button_map = @as(Input.TapButtonMap, @fromBackingInt(@intCast(id))) }
+    else
+        .{ .tap_drag_fingers = @as(Input.TapDragFingers, @fromBackingInt(@intCast(id - 4))) });
+}
+
+fn buildInput(self: *Settings, tree: *Tree) Widget {
+    const state = self.pointer_state;
+    const v = state.values;
+    tree.input_card[0] = view.sectionTitle(i18n.tr("Pointer defaults"));
+    // These are persisted defaults, not an assertion of device capability or
+    // the effective value of a device with its own override.
+    var description = view.settingLabel(i18n.tr("Apply to supported devices without custom settings."));
+    description.kind.text.color = view.palette().dim;
+    tree.input_card[1] = description;
+    const usable = state.available and !state.pending;
+    const status = if (!state.available) i18n.tr("This setting is unavailable on this device or in the current mode.") else if (state.pending) i18n.tr("Saving…") else if (state.failed) i18n.tr("Could not save. Check the configuration file and try again.") else if (state.applying) i18n.tr("Applying pointer settings…") else "";
+    tree.input_card[2] = view.settingLabel(status);
+    if (!state.available) return view.card(tree.input_card[0..3]);
+    const speeds = [_]f32{ v.pointer_speed, v.pointer_speed_touchpad };
+    const speed_labels = [_][]const u8{ i18n.tr("Mouse pointer speed"), i18n.tr("Touchpad pointer speed") };
+    const speed_names = [_][]const u8{ "pointer_speed", "pointer_speed_touchpad" };
+    for (speeds, 0..) |speed, i| {
+        tree.input_card[3 + i] = view.sliderRow(&tree.input_speed_rows[i], &tree.input_speed_controls[i], speed_labels[i], .{
+            .name = speed_names[i],
+            .kind = .{ .slider = .{ .value = speed, .min = -1, .max = 1, .step = 0.05, .disabled = !usable, .owner = self, .id = i, .on_change = speedChanged } },
+        }, std.fmt.bufPrint(&tree.input_speed_values[i], "{d:.2}", .{speed}) catch "");
+    }
+    const bool_labels = [_][]const u8{ i18n.tr("Natural scroll"), i18n.tr("Left-handed mode"), i18n.tr("Tap to click"), i18n.tr("Tap and drag"), i18n.tr("Disable while typing"), i18n.tr("Click Lock") };
+    inline for (bool_names, 0..) |name, i| {
+        tree.input_bool_rows[i] = .{ view.settingLabel(bool_labels[i]), .{
+            .name = name,
+            .kind = .{ .toggle = .{ .on = @field(v, name), .disabled = !usable, .owner = self, .id = i, .on_change = boolChanged } },
+        } };
+        tree.input_card[5 + i] = view.settingRow(&tree.input_bool_rows[i]);
+    }
+    const choices = [2][4][]const u8{
+        .{ i18n.tr("Default"), i18n.tr("Left, right, middle"), i18n.tr("Left, middle, right"), i18n.tr("Left, right, none") },
+        .{ i18n.tr("Default"), i18n.tr("1 finger"), i18n.tr("1 or 2 fingers"), i18n.tr("1, 2, or 3 fingers") },
+    };
+    const titles = [_][]const u8{ i18n.tr("Tap button mapping"), i18n.tr("Tap and drag fingers") };
+    const selected = [_]usize{ @backingInt(v.tap_button_map), @backingInt(v.tap_drag_fingers) };
+    for (choices, 0..) |labels, group| {
+        tree.input_choices[group][0] = view.settingLabel(titles[group]);
+        for (labels, 0..) |label, i| {
+            tree.input_choice_buttons[group][i / 2][i % 2] = .{
+                .name = if (group == 0) map_names[i] else drag_names[i],
+                .kind = .{ .button = .{ .label = label, .selected = i == selected[group], .state = if (usable) .idle else .disabled, .owner = self, .id = group * 4 + i, .on_click = choiceChanged } },
+                .width = .{ .flex = 1 },
+                .height = .{ .fixed = view.metrics.control_height },
+            };
+        }
+        for (0..2) |row| tree.input_choices[group][1 + row] = .{
+            .kind = .container,
+            .direction = .row,
+            .gap = view.metrics.row_gap,
+            .width = .{ .percent = 1 },
+            .children = &tree.input_choice_buttons[group][row],
+        };
+    }
+    tree.input_card[11] = .{ .kind = .container, .direction = .column, .gap = view.metrics.row_gap, .children = &tree.input_choices[0] };
+    tree.input_drag_card[0] = .{ .kind = .container, .direction = .column, .gap = view.metrics.row_gap, .children = &tree.input_choices[1] };
+    return view.card(&tree.input_card);
 }
 
 fn find(widget: *Widget, name: []const u8) ?*Widget {
@@ -148,7 +295,10 @@ fn rebuild(self: *Settings, preserve_scroll: bool, preserve_focus: bool) void {
     self.audio_generation = if (self.service) |svc| svc.snapshot.generation else null;
     self.brightness_state = self.brightnessState();
     self.brightness_refresh = false;
-    const page_ids = [_]view.Page{ .general, .audio };
+    self.pointer_state = self.pointerState();
+    self.pointer_refresh = false;
+    self.pointer_change = null;
+    const page_ids = [_]view.Page{ .general, .audio, .input };
     for (page_ids, 0..) |page, i| {
         const id = @backingInt(page);
         tree.nav[i] = .{
@@ -174,6 +324,13 @@ fn rebuild(self: *Settings, preserve_scroll: bool, preserve_focus: bool) void {
             tree.content[1] = view.card(&tree.general_volume);
             tree.content[2] = view.brightnessCard(&tree.brightness_children, &tree.brightness_row, &tree.brightness_percent, self.brightness_state.level, self.brightness_state.failed, self, brightnessChanged);
             count = 3;
+        },
+        .input => {
+            tree.content[1] = self.buildInput(tree);
+            if (self.pointer_state.available) {
+                tree.content[2] = view.card(&tree.input_drag_card);
+                count = 3;
+            }
         },
         .audio => {
             tree.audio_card[0] = tree.sound.root;
@@ -203,7 +360,8 @@ pub fn tick(self: *Settings, delay: *c_int) bool {
     var changed = false;
     const generation = if (self.service) |svc| svc.snapshot.generation else null;
     if (!self.pointer_down and (self.brightness_refresh or tree.sound.refresh_requested or generation != self.audio_generation or
-        (self.page == .general and !std.meta.eql(self.brightness_state, self.brightnessState()))))
+        (self.page == .general and !std.meta.eql(self.brightness_state, self.brightnessState())) or
+        (self.page == .input and (self.pointer_refresh or !std.meta.eql(self.pointer_state, self.pointerState())))))
     {
         const preserve = if (self.service) |svc| tree.sound.displayed.sameTargets(&svc.snapshot) else true;
         self.rebuild(true, preserve);
@@ -229,6 +387,10 @@ pub fn layout(self: *Settings, work: Box) void {
         self.dispatcher.reset();
         self.pointer = null;
         self.pointer_down = false;
+        if (self.pointer_change != null) {
+            self.pointer_change = null;
+            self.pointer_refresh = true;
+        }
         self.layout_dirty = true;
     }
     self.box = next;
@@ -290,6 +452,7 @@ pub fn key(self: *Settings, sym: u32, shift: bool) void {
         .row => |row| if (activate and row.state != .disabled) {
             if (row.on_click) |callback| callback(row.owner, row.id);
         },
+        .toggle => if (activate) ui.widgets.toggle.toggle(target),
         .slider => |slider| setLevel(target, switch (sym) {
             c.XKB_KEY_Left, c.XKB_KEY_Down => slider.value - slider.step,
             c.XKB_KEY_Right, c.XKB_KEY_Up => slider.value + slider.step,
@@ -331,7 +494,7 @@ fn appendRows(self: *const Settings, widget: *const Widget, mem: std.mem.Allocat
         @min(clip[2], widget.computed_x + widget.computed_width), @min(clip[3], widget.computed_y + widget.computed_height),
     } else clip;
     const interactive = switch (widget.kind) {
-        .button, .row, .slider => true,
+        .button, .row, .slider, .toggle => true,
         else => false,
     };
     if (interactive) if (widget.name) |name| {
@@ -402,4 +565,85 @@ test "native settings paints real brightness, navigates and retires controls whe
     try std.testing.expect(!shell.tree.?.sound.available);
     shell.key(c.XKB_KEY_Escape, false);
     try std.testing.expect(!shell.open and shell.tree == null);
+}
+
+test "native settings input defaults stage pointer drag, await readback and reject unavailable controls" {
+    const Fake = struct {
+        state: PointerState = .{ .available = true },
+        writes: usize = 0,
+        last: ?pointer_pref.Change = null,
+        fn read(ctx: *anyopaque) PointerState {
+            const fake: *@This() = @ptrCast(@alignCast(ctx));
+            return fake.state;
+        }
+        fn set(ctx: *anyopaque, change: pointer_pref.Change) void {
+            const fake: *@This() = @ptrCast(@alignCast(ctx));
+            fake.writes += 1;
+            fake.last = change;
+            fake.state.pending = true;
+        }
+        fn complete(fake: *@This(), success: bool) void {
+            fake.state.pending = false;
+            fake.state.failed = !success;
+            if (success) fake.state.values = fake.state.values.changed(fake.last.?);
+        }
+    };
+    var fake: Fake = .{};
+    var shell: Settings = .{ .pointer_port = .{ .context = &fake, .read = Fake.read, .set = Fake.set } };
+    defer shell.dismiss();
+    shell.show(.general);
+    shell.layout(.{ .width = 960, .height = 700 });
+    shell.dispatcher.focus(&shell.tree.?.root, find(&shell.tree.?.root, "input").?);
+    shell.key(c.XKB_KEY_Return, false);
+    try std.testing.expectEqual(Page.input, shell.page);
+    shell.layout(.{ .width = 960, .height = 700 });
+    var delay: c_int = 0;
+    const pixels = try std.testing.allocator.alloc(u32, @intCast(shell.box.width * shell.box.height));
+    defer std.testing.allocator.free(pixels);
+    try std.testing.expect(shell.paint(pixels.ptr));
+    const slider = find(&shell.tree.?.root, "pointer_speed").?;
+    const x = @as(f64, @floatFromInt(shell.box.x)) + slider.computed_x * shell.factor;
+    const y = @as(f64, @floatFromInt(shell.box.y)) + (slider.computed_y + slider.computed_height / 2) * shell.factor;
+    _ = shell.motion(x + slider.computed_width * shell.factor * 0.35, y, true);
+    shell.button(true);
+    _ = shell.motion(x + slider.computed_width * shell.factor * 0.65, y, true);
+    _ = shell.motion(x + slider.computed_width * shell.factor * 0.85, y, true);
+    try std.testing.expectEqual(@as(usize, 0), fake.writes);
+    shell.button(false);
+    try std.testing.expectEqual(@as(usize, 1), fake.writes);
+    try std.testing.expect(fake.last.? == .pointer_speed);
+    try std.testing.expect(fake.last.?.pointer_speed > 0);
+    try std.testing.expect(shell.tick(&delay));
+    shell.layout(.{ .width = 960, .height = 700 });
+    try std.testing.expect(find(&shell.tree.?.root, "pointer_speed").?.kind.slider.disabled);
+    try std.testing.expectEqual(fake.state.values.pointer_speed, find(&shell.tree.?.root, "pointer_speed").?.kind.slider.value);
+    fake.complete(true);
+    try std.testing.expect(shell.tick(&delay));
+    shell.layout(.{ .width = 960, .height = 700 });
+    try std.testing.expectEqual(fake.last.?.pointer_speed, find(&shell.tree.?.root, "pointer_speed").?.kind.slider.value);
+    const toggle = find(&shell.tree.?.root, "tap_drag").?;
+    const was = toggle.kind.toggle.on;
+    shell.dispatcher.focus(&shell.tree.?.root, toggle);
+    shell.key(c.XKB_KEY_space, false);
+    try std.testing.expectEqual(@as(usize, 2), fake.writes);
+    try std.testing.expectEqual(!was, fake.last.?.tap_drag);
+    fake.complete(false);
+    try std.testing.expect(shell.tick(&delay));
+    try std.testing.expectEqual(was, find(&shell.tree.?.root, "tap_drag").?.kind.toggle.on);
+    shell.layout(.{ .width = 640, .height = 420 });
+    try std.testing.expect(shell.factor < 1);
+    shell.dispatcher.focus(&shell.tree.?.root, find(&shell.tree.?.root, "tap_map_lrn").?);
+    shell.key(c.XKB_KEY_Return, false);
+    try std.testing.expectEqual(Input.TapButtonMap.lrn, fake.last.?.tap_button_map);
+    fake.complete(true);
+    _ = shell.tick(&delay);
+    shell.layout(.{ .width = 640, .height = 420 });
+    try std.testing.expect(find(&shell.tree.?.root, "tap_map_lrn").?.kind.button.selected);
+    fake.state.available = false;
+    // The live state rejects callbacks even before the next layout pass.
+    boolChanged(&shell, @backingInt(BoolSetting.click_lock), true);
+    shell.apply();
+    try std.testing.expectEqual(@as(usize, 3), fake.writes);
+    try std.testing.expect(shell.tick(&delay));
+    try std.testing.expect(find(&shell.tree.?.root, "pointer_speed") == null);
 }
