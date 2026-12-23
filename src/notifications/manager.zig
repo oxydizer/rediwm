@@ -26,6 +26,32 @@ pub const bus_name = "org.freedesktop.Notifications";
 pub const bus_path = "/org/freedesktop/Notifications";
 pub const bus_interface = "org.freedesktop.Notifications";
 
+/// Quiet notifications have no scene node. Their application-owned lifetime
+/// still exists just like a presented notification, until close or expiry.
+const Quiet = struct {
+    arena: std.heap.ArenaAllocator,
+    actions: []const ActionPair,
+    resident: bool,
+    expire_at_ms: ?i64,
+
+    fn init(allocator: std.mem.Allocator, actions: []const ActionPair, resident: bool, expire_at_ms: ?i64) !Quiet {
+        var arena: std.heap.ArenaAllocator = .init(allocator);
+        errdefer arena.deinit();
+        const a = arena.allocator();
+        const owned = try a.alloc(ActionPair, actions.len);
+        for (actions, 0..) |action, i| owned[i] = .{
+            .key = try a.dupe(u8, action.key),
+            .label = try a.dupe(u8, action.label),
+        };
+        return .{ .arena = arena, .actions = owned, .resident = resident, .expire_at_ms = expire_at_ms };
+    }
+
+    fn deinit(self: Quiet) void {
+        var arena = self.arena;
+        arena.deinit();
+    }
+};
+
 pub const NotificationRecord = struct {
     id: u32,
     app_name: []const u8,
@@ -38,6 +64,7 @@ pub const NotificationRecord = struct {
     close_reason: ?u32 = null,
     app_key: []const u8 = "",
     unread: bool = true,
+    quiet: ?Quiet = null,
 
     pub fn deinit(self: NotificationRecord, allocator: std.mem.Allocator) void {
         allocator.free(self.app_name);
@@ -45,6 +72,7 @@ pub const NotificationRecord = struct {
         allocator.free(self.body);
         allocator.free(self.app_icon);
         allocator.free(self.app_key);
+        if (self.quiet) |quiet| quiet.deinit();
     }
 };
 
@@ -225,12 +253,21 @@ pub const Manager = struct {
             }
         }
 
-        const id = self.next_id;
-        self.next_id +%= 1;
-        if (self.next_id == 0) self.next_id = 1;
+        // Replacing a still-live quiet notification retains the same id.
+        // A closed history record cannot be resurrected by a foreign id.
+        const quiet_replacement = if (self.historyIndex(replaces_id)) |i| self.history.items[i].quiet != null else false;
+        const id = if (quiet_replacement) replaces_id else self.next_id;
+        if (!quiet_replacement) {
+            self.next_id +%= 1;
+            if (self.next_id == 0) self.next_id = 1;
+        }
 
         if (!should_show_toast) {
-            try self.addHistory(id, content, urgency, now_ms, desktop_entry);
+            try self.reserveHistory(id);
+            var record = try self.prepareHistory(id, content, urgency, now_ms, desktop_entry);
+            errdefer record.deinit(self.allocator);
+            record.quiet = try Quiet.init(self.allocator, actions, resident, Toast.expiry(urgency, expire_timeout, now_ms));
+            self.commitHistory(record);
             return id;
         }
 
@@ -322,7 +359,28 @@ pub const Manager = struct {
             toast.beginClose(now_ms, reason);
             self.updateHistoryClosed(id, reason);
             self.server.scheduleFrames();
+            return;
         }
+        if (self.historyIndex(id)) |i| {
+            const record = &self.history.items[i];
+            const quiet = record.quiet orelse return;
+            record.quiet = null;
+            quiet.deinit();
+            self.updateHistoryClosed(id, reason);
+            self.emitNotificationClosed(id, reason);
+            self.broadcastClosed(id, reason);
+        }
+    }
+
+    // History contains closed records too; their old actions aren't usable.
+    pub fn liveActions(self: *Manager, id: u32) []const ActionPair {
+        if (self.findToast(id)) |toast| {
+            return if (toast.closing) &.{} else toast.content.actions;
+        }
+        if (self.historyIndex(id)) |i| {
+            if (self.history.items[i].quiet) |quiet| return quiet.actions;
+        }
+        return &.{};
     }
 
     pub fn invokeAction(self: *Manager, id: u32, action_key: []const u8) void {
@@ -335,6 +393,10 @@ pub const Manager = struct {
         if (self.findToast(id)) |toast| {
             if (!toast.resident) {
                 self.closeNotification(id, 2); // 2 = dismissed by user
+            }
+        } else if (self.historyIndex(id)) |i| {
+            if (self.history.items[i].quiet) |quiet| {
+                if (!quiet.resident) self.closeNotification(id, 2);
             }
         }
     }
@@ -417,6 +479,10 @@ pub const Manager = struct {
         _ = output;
         var animating = false;
 
+        // Quiet notifications never need a scene, but their timers still
+        // expire while the center is hidden or the screen is locked.
+        self.expireQuiet(now_ms);
+
         // Lock screen suppression
         const is_locked = self.server.locker != null;
         if (is_locked) {
@@ -424,6 +490,10 @@ pub const Manager = struct {
             self.clearPreview();
             for (self.toasts.items) |toast| {
                 toast.buffer_node.node.setEnabled(false);
+            }
+            if (self.timer) |timer| {
+                const delay = self.quietWake(now_ms) orelse 0;
+                timer.timerUpdate(@intCast(delay)) catch {};
             }
             return false;
         }
@@ -528,8 +598,30 @@ pub const Manager = struct {
                 }
             }
         }
-        if (self.timer) |timer| timer.timerUpdate(if (self.toasts.items.len == 0) 0 else @intCast(next_wake)) catch {};
+        const quiet_wake = self.quietWake(now_ms);
+        if (quiet_wake) |delay| next_wake = @min(next_wake, delay);
+        if (self.timer) |timer| timer.timerUpdate(if (self.toasts.items.len == 0 and quiet_wake == null) 0 else @intCast(next_wake)) catch {};
         return animating;
+    }
+
+    fn expireQuiet(self: *Manager, now_ms: i64) void {
+        for (self.history.items) |record| {
+            if (record.quiet) |quiet| {
+                if (quiet.expire_at_ms) |at| {
+                    if (now_ms >= at) self.closeNotification(record.id, 1);
+                }
+            }
+        }
+    }
+
+    fn quietWake(self: *const Manager, now_ms: i64) ?i64 {
+        var delay: ?i64 = null;
+        for (self.history.items) |record| {
+            if (record.quiet) |quiet| {
+                if (quiet.expire_at_ms) |at| delay = @min(delay orelse 60000, @max(1, at - now_ms));
+            }
+        }
+        return delay;
     }
 
     fn onTimer(self: *Manager) c_int {
@@ -541,12 +633,9 @@ pub const Manager = struct {
         self.dnd = enabled;
         self.refreshTray();
         if (enabled) {
-            // Dismiss all non-critical visible toasts
-            const now_ms = anim.nowMs();
-            for (self.toasts.items) |toast| {
-                if (toast.urgency != 2) {
-                    toast.beginClose(now_ms, 2);
-                }
+            // DND retires the presentation, not the application action.
+            if (self.visiblePreview()) |toast| {
+                if (toast.urgency != 2) self.clearPreview();
             }
             self.server.scheduleFrames();
         }
@@ -557,6 +646,9 @@ pub const Manager = struct {
         if (std.mem.eql(u8, which, "active") or std.mem.eql(u8, which, "all")) {
             for (self.toasts.items) |toast| {
                 toast.beginClose(now_ms, 2);
+            }
+            for (self.history.items) |record| {
+                if (record.quiet != null) self.closeNotification(record.id, 2);
             }
             self.server.scheduleFrames();
         }
@@ -606,6 +698,8 @@ pub const Manager = struct {
         if (self.historyIndex(record.id)) |i| {
             self.history.orderedRemove(i).deinit(self.allocator);
         } else if (self.history.items.len >= @import("center_model.zig").capacity) {
+            const oldest = self.history.items[0];
+            if (oldest.quiet != null) self.closeNotification(oldest.id, 1);
             self.history.orderedRemove(0).deinit(self.allocator);
         }
         self.history.appendAssumeCapacity(record);
@@ -759,6 +853,9 @@ pub const Manager = struct {
 
     pub fn clearHistory(self: *Manager) void {
         if (self.history.items.len == 0) return;
+        for (self.history.items) |rec| {
+            if (rec.quiet != null) self.closeNotification(rec.id, 2);
+        }
         for (self.history.items) |rec| rec.deinit(self.allocator);
         self.history.clearRetainingCapacity();
         self.historyChanged();

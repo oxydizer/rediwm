@@ -111,11 +111,10 @@ pub const State = struct {
             .notification_action => {
                 const id: u32 = @truncate(h.id >> 32);
                 const index: usize = @intCast(h.id & 0xffffffff);
-                if (m.findToast(id)) |toast| {
-                    if (!toast.closing and index < toast.content.actions.len and index < max_actions) {
-                        m.markHistoryRead(id);
-                        m.invokeAction(id, toast.content.actions[index].key);
-                    }
+                const actions = m.liveActions(id);
+                if (index < actions.len and index < max_actions) {
+                    m.markHistoryRead(id);
+                    m.invokeAction(id, actions[index].key);
                 }
             },
             .notification_dismiss => m.dismissHistory(@intCast(h.id)),
@@ -159,8 +158,7 @@ pub fn paintFooter(popup: *Popup, renderer: *ui.paint.Renderer) void {
 }
 
 fn actionCount(m: *manager.Manager, id: u32) usize {
-    const toast = m.findToast(id) orelse return 0;
-    return if (toast.closing) 0 else @min(toast.content.actions.len, max_actions);
+    return @min(m.liveActions(id).len, max_actions);
 }
 
 fn cardHeight(m: *manager.Manager, id: u32) f32 {
@@ -247,10 +245,11 @@ fn paintCard(popup: *Popup, renderer: *ui.paint.Renderer, record: *const manager
     // Actions remain on the live notification after its temporary card folds.
     // Index and notification id are checked again immediately before dispatch.
     if (popup.output.server.notifications) |m| {
-        if (m.findToast(record.id)) |toast| {
+        const actions = m.liveActions(record.id);
+        if (actions.len != 0) {
             const n = actionCount(m, record.id);
             const action_w = (card.w - 80 - action_gap) / 2;
-            for (toast.content.actions[0..n], 0..) |action, index| {
+            for (actions[0..n], 0..) |action, index| {
                 const col: f32 = @floatFromInt(index % 2);
                 const row: f32 = @floatFromInt(index / 2);
                 const action_box: Rect = .{ .x = card.x + 40 + col * (action_w + action_gap), .y = y + card_height - 3 + row * (action_height + action_gap), .w = action_w, .h = action_height };

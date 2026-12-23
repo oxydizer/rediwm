@@ -139,12 +139,16 @@ def check_preview_retirement(ipc):
     wait_for(lambda: not ipc.get_notifications()["toasts"], "active records cleared")
     
 
-def check_center_actions(ipc, tmp_dir):
+def check_center_actions(ipc, tmp_dir, quiet=False):
     """Invoke a current application action from the history deck, not from a toast."""
     ipc.clear_notifications("all")
+    ipc.set_dnd(quiet)
     bus = bus_call("Notify", "susssasa{sv}i", "Action app", 0, "", "Ready", "Open the job",
                    2, "old", "Old action", 0, 0)
     uid = int(bus.stdout.split()[1])
+    if quiet:
+        assert not ipc.get_notifications()["toasts"]
+        assert not UIDriver(ipc).widgets("toast")
     bell = UIDriver(ipc).panel_target("taskbar", "tray_notifications")["global_box"]
     x = bell["x"] + bell["width"] // 2
     by = bell["y"]
@@ -187,7 +191,32 @@ def check_center_actions(ipc, tmp_dir):
     wait_for(lambda: not ipc.get_notifications()["toasts"], "nonresident action retired")
     assert any(h["id"] == uid and h["closed"] for h in ipc.get_notifications()["history"])
     assert find_action() is None, "retired action was still present"
+    if quiet:
+        timed = bus_call("Notify", "susssasa{sv}i", "Action app", 0, "", "Quiet timeout", "Expires silently",
+                         2, "review", "Review", 0, 650)
+        timed_id = int(timed.stdout.split()[1])
+        wait_for(lambda: any(h["id"] == timed_id and h["closed"] and h["close_reason"] == 1
+                             for h in ipc.get_notifications()["history"]), "quiet notification expiry")
+        assert find_action() is None, "expired quiet action was still present"
     ipc.click_at(x, by + bell["height"] // 2)
+    ipc.clear_notifications("all")
+    ipc.set_dnd(False)
+
+
+def check_quiet_promotion(ipc):
+    ipc.set_dnd(True)
+    quiet = bus_call("Notify", "susssasa{sv}i", "Quiet", 0, "", "Quiet first", "No preview",
+                     2, "default", "Open", 0, 0)
+    uid = int(quiet.stdout.split()[1])
+    assert not ipc.get_notifications()["toasts"]
+    ipc.set_dnd(False)
+    promoted = bus_call("Notify", "susssasa{sv}i", "Quiet", uid, "", "Promoted", "Preview allowed",
+                        2, "default", "Open", 0, 0)
+    assert int(promoted.stdout.split()[1]) == uid
+    assert [h["id"] for h in ipc.get_notifications()["history"]] == [uid]
+    assert [t["id"] for t in ipc.get_notifications()["toasts"]] == [uid]
+    bus_call("CloseNotification", "u", uid)
+    wait_for(lambda: not ipc.get_notifications()["toasts"], "promoted notification closed")
     ipc.clear_notifications("all")
 
 
@@ -623,6 +652,9 @@ dnd_bypass = true
             check_preview_retirement(ipc)
             print("16. Testing application actions inside the notification center...")
             check_center_actions(ipc, tmp_dir)
+            print("17. Testing quiet application actions and silent expiry...")
+            check_center_actions(ipc, tmp_dir, quiet=True)
+            check_quiet_promotion(ipc)
             print("All notifications integration tests passed successfully!")
 
     finally:
