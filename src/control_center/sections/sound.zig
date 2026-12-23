@@ -5,7 +5,7 @@ const std = @import("std");
 const layout = @import("ui").layout;
 const ui_slider = @import("ui").widgets.slider;
 const theme = @import("ui").theme;
-const panel = @import("../panel.zig");
+const panel = @import("../presentation.zig");
 const Widget = layout.Widget;
 const audio = @import("../../audio/pipewire.zig");
 
