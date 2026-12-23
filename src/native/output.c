@@ -53,44 +53,6 @@ static void bind_output(struct wl_client *client, void *data, uint32_t version, 
         wl_resource_get_client(surface->base) == client) wl_surface_send_enter(surface->base, resource);
 }
 
-void output_membership(struct scene_view *view, uint32_t mask) {
-  uint32_t changed = view->outputs ^ mask;
-  view->outputs = mask;
-  struct surface *surface = view->surface;
-  scale_membership(surface, mask);
-  if (!surface || !surface->base) return;
-  color_membership(surface);
-  if (!changed) return;
-  struct wl_resource *resource;
-  wl_resource_for_each(resource, &surface->server->output_bindings) {
-    struct output_head *head = wl_resource_get_user_data(resource);
-    if (!head || !(changed & (1u << head->index)) ||
-        wl_resource_get_client(resource) != wl_resource_get_client(surface->base)) continue;
-    if (mask & (1u << head->index)) wl_surface_send_enter(surface->base, resource);
-    else wl_surface_send_leave(surface->base, resource);
-  }
-}
-
-static void remove_head(struct output_head *head) {
-  struct server *server = head->server;
-  logical_outputs_remove(head);
-  color_output_gone(head);
-  layer_output_gone(head);
-  lock_output_gone(head);
-  struct surface *surface;
-  wl_list_for_each(surface, &server->surfaces, link) {
-    output_membership(&surface->visual, surface->visual.outputs & ~(1u << head->index));
-    if (surface->fullscreen_head == head) surface->fullscreen_head = NULL;
-  }
-  // Clients can hold an output resource beyond global removal. It must
-  // never become a reference to a new monitor reusing this slot.
-  struct wl_resource *resource;
-  wl_resource_for_each(resource, &server->output_bindings)
-    if (wl_resource_get_user_data(resource) == head) wl_resource_set_user_data(resource, NULL);
-  wl_global_destroy(head->global);
-  head->global = NULL;
-}
-
 static int logical_extent(int pixels, uint32_t scale) {
   if (!scale) return pixels;
   int size = (pixels * SCALE_UNIT + scale / 2) / scale;
@@ -161,7 +123,7 @@ static bool arrange(const struct output_mode *modes, unsigned count, const struc
 bool output_layout(struct server *server, const struct output_mode *modes, unsigned count) {
   if (count > MAX_HEADS) return false;
   if (!count) {
-    while (server->head_count) remove_head(&server->heads[--server->head_count]);
+    while (server->head_count) output_remove_head(&server->heads[--server->head_count]);
     return true;
   }
   struct rediwm_snap pixels[MAX_HEADS];
@@ -190,12 +152,12 @@ bool output_layout(struct server *server, const struct output_mode *modes, unsig
     server->output = image;
   }
   if (modes[0].identity) relocate(server, modes, boxes, count);
-  while (server->head_count > count) remove_head(&server->heads[--server->head_count]);
+  while (server->head_count > count) output_remove_head(&server->heads[--server->head_count]);
   server->logical = bounds;
   server->full_repaint = true;
   for (unsigned i = 0; i < count; i++) {
     struct output_head *head = &server->heads[i];
-    if (head->global && head->mode.identity != modes[i].identity) remove_head(head);
+    if (head->global && head->mode.identity != modes[i].identity) output_remove_head(head);
     head->server = server;
     head->index = i;
     head->mode = modes[i];

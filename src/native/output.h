@@ -47,6 +47,7 @@ bool output_blit(pixman_image_t *image, pixman_image_t *mask, pixman_image_t *ta
 bool output_layout(struct server *, const struct output_mode *modes, unsigned count);
 void output_resized(struct server *);
 void output_membership(struct scene_view *, uint32_t mask);
+void output_remove_head(struct output_head *head);
 uint32_t output_intersections(struct server *, struct scene_view *);
 struct rediwm_snap output_area(struct surface *, bool whole);
 bool output_contains(const struct server *, double x, double y);

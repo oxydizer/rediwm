@@ -731,4 +731,5 @@ test {
     _ = @import("popup.zig");
     _ = @import("window.zig");
     _ = @import("output_geometry.zig");
+    _ = @import("output_membership.zig");
 }
