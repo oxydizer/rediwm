@@ -2131,6 +2131,7 @@ test {
     _ = @import("taskbar/native_transfers.zig");
     _ = @import("taskbar/native_workspace_menu.zig");
     _ = @import("session/autostart_policy.zig");
+    _ = @import("native_pointer_preference.zig");
     _ = @import("desktop/shortcut_launch.zig");
     _ = @import("desktop/watcher_commands.zig");
     _ = @import("tray_service.zig");

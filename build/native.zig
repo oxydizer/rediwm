@@ -227,6 +227,8 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const tray_service_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native tray service", "native app tray", "SNI " } });
     const run_tray_service_tests = b.addRunArtifact(tray_service_tests);
     b.step("test-native-tray-service", "Exercise the shared StatusNotifier and D-Bus menu protocol").dependOn(&run_tray_service_tests.step);
+    const pointer_preference_tests = b.addTest(.{ .root_module = module, .filters = &.{"native pointer preference"} });
+    b.step("test-native-pointer-preferences", "Test native scalar pointer defaults and checked async persistence").dependOn(&b.addRunArtifact(pointer_preference_tests).step);
     const autostart_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native autostart", "native shortcut launch" } });
     b.step("test-native-autostart", "Exercise verified native session autostart and shared launcher policy").dependOn(&b.addRunArtifact(autostart_tests).step);
     const shortcut_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native shortcut mapping", "native shortcut launch" } });

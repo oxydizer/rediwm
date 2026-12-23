@@ -21,6 +21,27 @@ pub fn saveInput(allocator: std.mem.Allocator, io: Io, path: []const u8, comptim
     try save(allocator, io, path, "input", key, value);
 }
 
+/// Native Settings can be the first config writer. Create only if the path is
+/// still absent, and retry the ordinary checked edit if another writer wins.
+pub fn saveInputOrCreate(a: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, value: @FieldType(loader.InputConfig, key)) !void {
+    if (saveInput(a, io, path, key, value)) {
+        return;
+    } else |err| if (err != error.FileNotFound) return err;
+    const text = try patch(a, "", "input", key, value);
+    defer a.free(text);
+    var checked = try loader.parse(a, text, path);
+    defer checked.deinit();
+    if (std.fs.path.dirname(path)) |dir| try Io.Dir.cwd().createDirPath(io, dir);
+    var file = try Io.Dir.cwd().createFileAtomic(io, path, .{});
+    defer file.deinit(io);
+    try file.file.writeStreamingAll(io, text);
+    try file.file.sync(io);
+    file.link(io) catch |err| switch (err) {
+        error.PathAlreadyExists => return saveInput(a, io, path, key, value),
+        else => return err,
+    };
+}
+
 /// Xcursor choice and clearing `hyprcursor_theme` land in one write, so a
 /// reload never applies one without the other.
 pub fn saveCursorThemes(allocator: std.mem.Allocator, io: Io, path: []const u8, xcursor: []const u8, hyprcursor: []const u8) !void {
