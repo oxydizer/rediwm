@@ -21,6 +21,7 @@ input: ui.widgets.secret_input.Input = .{ .storage = &.{} },
 auth: ?*authentication.Auth = null,
 auth_source: ?*wl.EventSource = null,
 status: []const u8 = "",
+layout_label: @import("../input_sources/labels.zig").Text = .{},
 retry_at: i64 = 0,
 
 pub fn create(server: *anyopaque, loop: *wl.EventLoop, locale: []const u8) !*Guard {
@@ -88,6 +89,13 @@ pub fn key(self: *Guard, state: *gfx.xkb_state, modified: bool, code: u32) void 
     self.changed();
 }
 
+pub fn setLayoutLabel(self: *Guard, label: []const u8) void {
+    if (std.mem.eql(u8, self.layout_label.slice(), label)) return;
+    self.layout_label.set(label);
+    self.compose.reset();
+    self.changed();
+}
+
 pub fn paint(self: *Guard, pixels: [*]u32, width: i32, height: i32) void {
     var renderer = ui.paint.Renderer.init(pixels[0..@intCast(width * height)], width, height, 1);
     renderer.palette = ui.theme.shellPalette();
@@ -101,6 +109,11 @@ pub fn paint(self: *Guard, pixels: [*]u32, width: i32, height: i32) void {
     const field_width = @min(360, w - 32);
     const field_height = field.metrics(.lg, renderer.palette.?).height;
     if (field_width < 48 or h < field_height) return;
+    if (self.layout_label.len > 0 and h >= field_height + 56) renderer.drawTextCentered(0, (h - field_height) / 2 - 28, w, 24, .{
+        .content = self.layout_label.slice(),
+        .font_size = theme.app_text_size,
+        .color = theme.lock_fg,
+    });
     _ = field.paintSecret(&renderer, .{
         .x = (w - field_width) / 2,
         .y = (h - field_height) / 2,

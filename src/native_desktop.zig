@@ -67,6 +67,13 @@ const KeyTarget = struct {
             self.bar.dirty = true;
             return;
         }
+        if (self.bar.sources.open) {
+            self.host.updateSourceAuthorization();
+            self.bar.sources.key(sym, self.shift);
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
         if (self.bar.network.open) {
             self.host.updateNetworkAuthorization();
             self.bar.network.key(sym, text, self.ctrl, self.shift, self.alt);
@@ -118,7 +125,7 @@ const KeyTarget = struct {
 
     pub fn keyRepeats(self: *KeyTarget, sym: u32, text: []const u8) bool {
         if (self.bar.network.open) return self.bar.network.keyRepeats(sym, text, self.ctrl, self.alt);
-        if (self.bar.picker.open or self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open or self.bar.calendar.open or self.bar.volume.open or self.bar.battery.open or self.bar.settings.open) return false;
+        if (self.bar.picker.open or self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open or self.bar.calendar.open or self.bar.volume.open or self.bar.battery.open or self.bar.sources.open or self.bar.settings.open) return false;
         if (self.bar.start.open) return !self.ctrl and !self.alt and switch (sym) {
             c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => true,
             else => text.len > 0 and text[0] >= ' ' and text[0] != 127,
@@ -224,6 +231,7 @@ const Host = struct {
     battery_warning: @import("taskbar/battery.zig").Warning = .{},
     battery_warning_id: ?u32 = null,
     network: ?*@import("network/manager.zig").Manager = null,
+    sources: @import("input_sources/native.zig") = .{},
     network_private: bool = false,
     network_last_available: bool = false,
     brightness: NativeBrightness = .{},
@@ -713,6 +721,8 @@ const Host = struct {
         self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
         self.target = .{ .model = &self.app.?, .bar = &self.bar, .host = self };
         self.keys = .{ .app = &self.target, .locale = ui.compose.localeFromEnviron(self.env) };
+        self.sources.init(self.loop, .{ .context = self, .changed = sourceChanged, .change_group = sourceSelect });
+        self.bar.sources.model = &self.sources;
         self.notifications.context = self;
         self.notifications.changed = notificationChanged;
         self.bar.notices.manager = &self.notifications;
@@ -888,17 +898,27 @@ const Host = struct {
     }
 
     fn keymap(context: ?*anyopaque, fd: c_int, size: u32) callconv(.c) void {
-        const keys = &from(context).keys;
+        const self = from(context);
+        const keys = &self.keys;
         keys.reset();
         if (keys.xkb_state) |state| c.xkb_state_unref(state);
         keys.xkb_state = null;
         if (fd >= 0) Keys.keyboard.loadKeymap(keys, fd, size);
+        const input = if (self.preferences) |*prefs| prefs.input else config.loader.InputConfig{};
+        var configured = config.input_sources.split(input);
+        if (configured.len == 0 and self.managed_seat) configured = config.input_sources.split(.{
+            .xkb_layout = self.env.getPosix("XKB_DEFAULT_LAYOUT") orelse "us",
+            .xkb_variant = self.env.getPosix("XKB_DEFAULT_VARIANT") orelse "",
+        });
+        self.sources.setKeymap(if (keys.xkb_state) |state| c.xkb_state_get_keymap(state) else null, self.managed_seat, configured);
     }
 
     fn modifiers(context: ?*anyopaque, depressed: u32, latched: u32, locked: u32, group: u32) callconv(.c) void {
         const self = from(context);
         const state = self.keys.xkb_state orelse return;
         _ = c.xkb_state_update_mask(state, depressed, latched, locked, 0, 0, group);
+        if (self.sources.group != group) self.keys.reset();
+        self.sources.observe(group);
         Keys.keyboard.readModifiers(&self.keys, state);
         self.app.?.ctrl = self.target.ctrl;
         self.app.?.shift = self.target.shift;
@@ -916,8 +936,23 @@ const Host = struct {
     }
 
     fn guardKey(context: ?*anyopaque, code: u32) callconv(.c) void {
+        if (code > std.math.maxInt(u32) - 8) return;
         const self = from(context);
         const state = self.keys.xkb_state orelse return;
+        // While locked, only a configured plain XKB layout action is allowed.
+        // No input-method or other shell action receives these password keys.
+        if (self.preferences) |*prefs| {
+            const logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+            const mods = .{ .ctrl = self.target.ctrl, .alt = self.target.alt, .shift = self.target.shift, .logo = logo };
+            const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+            if (prefs.lookupKeybind(mods, @fromBackingInt(sym))) |action| {
+                if (action == .input_source_next or action == .input_source_prev) {
+                    self.updateSourceAuthorization();
+                    _ = self.sources.cycle(action == .input_source_next);
+                    return;
+                }
+            }
+        }
         self.guard.?.key(state, self.target.ctrl or self.target.alt, code);
     }
 
@@ -933,9 +968,29 @@ const Host = struct {
         if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
     }
 
+    fn sourceSelect(context: *anyopaque, group: u32) bool {
+        const self = from(context);
+        return self.managed_seat and native.desktop_set_keyboard_group(self.server, group);
+    }
+
+    fn sourceChanged(context: *anyopaque) void {
+        const self = from(context);
+        self.bar.network_presence.input_sources = self.sources.list.len > 1;
+        self.bar.sources.changed();
+        if (self.guard) |guard| guard.setLayoutLabel(self.sources.activeLayoutLabel());
+        notificationChanged(context);
+    }
+
+    fn updateSourceAuthorization(self: *Host) void {
+        self.sources.authorize(self.managed_seat and native.desktop_keyboard_group_available(self.server));
+    }
+
     fn networkPresence(context: *anyopaque, presence: config.taskbar_items.Presence) void {
         const self = from(context);
-        self.bar.network_presence = presence;
+        var next = presence;
+        next.input_sources = self.bar.network_presence.input_sources;
+        next.transfers = self.bar.network_presence.transfers;
+        self.bar.network_presence = next;
         notificationChanged(context);
     }
 
@@ -1052,6 +1107,10 @@ const Host = struct {
                 else => return false,
             };
         };
+        if (action == .input_source_next or action == .input_source_prev) {
+            self.updateSourceAuthorization();
+            return self.sources.cycle(action == .input_source_next);
+        }
         if (action == .power_profile_cycle) {
             self.updateNetworkAuthorization();
             const manager = self.power_profiles orelse return false;
@@ -1275,6 +1334,7 @@ const Host = struct {
         const self = from(context);
         if (self.bar.picker.open and !self.pickerStillValid()) self.bar.dismiss();
         self.updateNetworkAuthorization();
+        self.updateSourceAuthorization();
         var recording_delay: c_int = 0;
         if (self.recording.step(@import("platform").clock.monotonicMs(), &recording_delay)) self.bar.dirty = true;
         const changed = self.bar.step(self.server, width, height, revision, @ptrCast(box), @ptrCast(delay));
@@ -1383,7 +1443,7 @@ const Host = struct {
         const self = from(context);
         if (self.bar.picker.open) return true;
         const pixels = ui.widgets.scroll_container.axisDeltaPx(delta, discrete);
-        const changed = if (self.bar.settings.open) self.bar.settings.scroll(pixels) else if (self.bar.volume.open) self.bar.volume.scroll(delta, discrete, self.target.shift) else if (self.bar.network.open) self.bar.network.scroll(pixels) else if (self.bar.emoji.open) self.bar.emoji.wheel(pixels) else if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
+        const changed = if (self.bar.settings.open) self.bar.settings.scroll(pixels) else if (self.bar.volume.open) self.bar.volume.scroll(delta, discrete, self.target.shift) else if (self.bar.network.open) self.bar.network.scroll(pixels) else if (self.bar.sources.open) self.bar.sources.scroll(pixels) else if (self.bar.emoji.open) self.bar.emoji.wheel(pixels) else if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
         if (!changed) return false;
         self.bar.dirty = true;
         return true;
@@ -1393,6 +1453,7 @@ const Host = struct {
         const self = from(context);
         if (pressed) self.text_paste.cancel();
         self.updateNetworkAuthorization();
+        self.updateSourceAuthorization();
         if (self.bar.picker.open and !self.pickerStillValid()) {
             self.bar.dismiss();
             return 0;
@@ -1560,6 +1621,9 @@ const Host = struct {
         if (self.power) |*power| power.deinit();
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
+        self.bar.sources.dismiss();
+        self.bar.sources.model = null;
+        self.sources.deinit();
         self.battery.deinit();
         self.bar.battery.dismiss();
         self.bar.battery.manager = null;
@@ -1750,6 +1814,7 @@ test {
     _ = @import("native_keyboard_group.zig");
     _ = @import("input_sources/native.zig");
     _ = @import("input_sources/model.zig");
+    _ = @import("taskbar/native_input_source.zig");
     _ = @import("network/native_host_test.zig");
     _ = @import("taskbar/native_network.zig");
     _ = @import("media/native_service.zig");

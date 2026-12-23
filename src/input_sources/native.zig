@@ -138,6 +138,11 @@ pub fn activeLabel(self: *const Self) []const u8 {
     return self.list[self.activeIndex() orelse return ""].label;
 }
 
+pub fn activeLayoutLabel(self: *const Self) []const u8 {
+    const group = self.group orelse return "";
+    return if (group < self.layout_count and group < self.list.len) self.list[group].label else "";
+}
+
 pub fn enabled(self: *const Self, index: usize) bool {
     return self.managed and self.can_change and index < self.layout_count;
 }

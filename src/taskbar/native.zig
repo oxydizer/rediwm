@@ -34,6 +34,7 @@ const capture_dismiss_id = start_id - 7;
 const battery_id = start_id - 8;
 const wifi_id = start_id - 9;
 const wired_id = start_id - 10;
+const source_id = start_id - 11;
 pub const Box = struct {
     x: i32 = 0,
     y: i32 = 0,
@@ -114,6 +115,8 @@ network_presence: items.Presence = .{},
 network_offline: bool = false,
 wifi_box: Box = .{},
 wired_box: Box = .{},
+sources: @import("native_input_source.zig") = .{},
+source_box: Box = .{},
 audio_feedback: bool = false,
 next_tick: i64 = 0,
 visible: bool = false,
@@ -173,6 +176,7 @@ pub fn deinit(self: *Bar) void {
     self.volume.dismiss();
     self.battery.dismiss();
     self.network.dismiss();
+    self.sources.dismiss();
     self.settings.dismiss();
     self.windows.deinit(a);
     self.chips.deinit(a);
@@ -281,6 +285,10 @@ fn arrange(self: *Bar) void {
         widths[wifi] = @floatFromInt(button_size);
         widths[wired] = @floatFromInt(button_size);
     }
+    const source = @backingInt(items.Item.input_source);
+    if (self.sources.model) |model| if (model.activeLabel().len != 0) {
+        widths[source] = @floatFromInt(button_size);
+    };
     const vid = @backingInt(items.Item.volume);
     widths[vid] = @floatFromInt(button_size);
     const pid = @backingInt(items.Item.power);
@@ -344,6 +352,13 @@ fn arrange(self: *Bar) void {
         }
     }
     if (self.network.open and (if (self.network.mode == .wifi) self.wifi_box.width <= 0 else self.wired_box.width <= 0)) self.network.dismiss();
+    self.source_box = .{};
+    if (arranged.x[source]) |offset| {
+        const pos: i32 = @intFromFloat(@round(offset));
+        const center = @divTrunc(box.height - button_size, 2);
+        self.source_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
+    }
+    if (self.sources.open and self.source_box.width <= 0) self.sources.dismiss();
     self.volume_box = .{};
     if (arranged.x[vid]) |offset| {
         const pos: i32 = @intFromFloat(@round(offset));
@@ -387,7 +402,7 @@ pub fn layoutMenu(self: *Bar) void {
     var notice_anchor = self.notice_box;
     notice_anchor.x += self.box.x;
     notice_anchor.y += self.box.y;
-    if (self.picker.open or self.start.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.network.open or self.settings.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
+    if (self.picker.open or self.start.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.network.open or self.sources.open or self.settings.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
     self.power_menu.layout(self.output);
     self.emoji.layout(self.output);
     var clock_anchor = self.clock_box;
@@ -406,6 +421,10 @@ pub fn layoutMenu(self: *Bar) void {
     network_anchor.x += self.box.x;
     network_anchor.y += self.box.y;
     self.network.layout(self.work, network_anchor, self.position);
+    var source_anchor = self.source_box;
+    source_anchor.x += self.box.x;
+    source_anchor.y += self.box.y;
+    self.sources.layout(self.work, source_anchor, self.position);
     self.settings.layout(self.work);
     // Retained taskbar is primary-output only, but the picker belongs to the
     // selected output and keeps its own dimensions even when they differ.
@@ -432,13 +451,14 @@ pub fn dismiss(self: *Bar) void {
     self.volume.dismiss();
     self.battery.dismiss();
     self.network.dismiss();
+    self.sources.dismiss();
     self.settings.dismiss();
     self.picker.dismiss();
     self.dirty = true;
 }
 
 pub fn menuOpen(self: *const Bar) bool {
-    return self.picker.open or self.start.open or self.notices.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.network.open or self.settings.open;
+    return self.picker.open or self.start.open or self.notices.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.network.open or self.sources.open or self.settings.open;
 }
 
 pub fn captureTooltip(self: *const Bar) ?@import("native_tooltip.zig").Target {
@@ -460,6 +480,7 @@ pub fn captureTooltip(self: *const Bar) ?@import("native_tooltip.zig").Target {
         battery_id => .{ .label = i18n.tr("Battery"), .bounds = self.battery_box },
         wifi_id => .{ .label = i18n.tr("Wi-Fi"), .bounds = self.wifi_box },
         wired_id => .{ .label = i18n.tr("Ethernet"), .bounds = self.wired_box },
+        source_id => .{ .label = i18n.tr("Input sources"), .bounds = self.source_box },
         else => return null,
     };
     var anchor = info.bounds;
@@ -489,7 +510,7 @@ pub fn menuVisible(self: *const Bar) bool {
 }
 
 pub fn menuPaint(self: *Bar, pixels: [*c]u32) bool {
-    return if (self.picker.open) self.picker.paint(pixels) else if (self.settings.open) self.settings.paint(pixels) else if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.volume.open) self.volume.paint(pixels) else if (self.battery.open) self.battery.paint(pixels) else if (self.network.open) self.network.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
+    return if (self.picker.open) self.picker.paint(pixels) else if (self.settings.open) self.settings.paint(pixels) else if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.volume.open) self.volume.paint(pixels) else if (self.battery.open) self.battery.paint(pixels) else if (self.network.open) self.network.paint(pixels) else if (self.sources.open) self.sources.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
 }
 
 fn syncRecording(self: *Bar, now: i64, delay: *c_int) void {
@@ -556,7 +577,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     }
     if (self.dirty) self.arrange();
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
-    const menu = if (self.picker.open) self.picker.box else if (self.settings.open) self.settings.box else if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.volume.open) self.volume.box else if (self.battery.open) self.battery.box else if (self.network.open) self.network.box else if (self.calendar.open) self.calendar.box else if (self.start.open) self.start.box else self.notices.box;
+    const menu = if (self.picker.open) self.picker.box else if (self.settings.open) self.settings.box else if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.volume.open) self.volume.box else if (self.battery.open) self.battery.box else if (self.network.open) self.network.box else if (self.sources.open) self.sources.box else if (self.calendar.open) self.calendar.box else if (self.start.open) self.start.box else self.notices.box;
     result.menu_x = menu.x;
     result.menu_y = menu.y;
     result.menu_width = menu.width;
@@ -720,6 +741,22 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
             r.fillRect(x, y, w, h, .{ .color = palette.surface_hover, .radius = 8 });
         r.drawIcon(x + (w - 22) / 2, y + (h - 22) / 2, 22, 22, .{ .id = icon, .color = if (!available) palette.window_dim else if (self.network_offline) palette.danger else palette.window_fg });
     }
+    if (self.source_box.width > 0) if (self.sources.model) |model| {
+        const source_box = self.source_box;
+        const palette = ui.theme.shellPalette();
+        var r = ui.paint.Renderer.init(pixels, width, height, 1);
+        r.palette = palette;
+        const x: f32 = @floatFromInt(source_box.x);
+        const y: f32 = @floatFromInt(source_box.y);
+        const w: f32 = @floatFromInt(source_box.width);
+        const h: f32 = @floatFromInt(source_box.height);
+        if (self.hover == source_id or self.sources.open) r.fillRect(x, y, w, h, .{ .color = palette.surface_hover, .radius = 8 });
+        const label = model.activeLabel();
+        var size: f32 = 13;
+        const measured: f32 = @floatFromInt(ui.text.measureWidth(label, .manrope_heavy, size, 1) catch 0);
+        if (measured > w - 4) size = @max(6, size * (w - 4) / measured);
+        r.drawTextCentered(x, y, w, h, .{ .content = label, .font_size = size, .weight = 700, .color = palette.window_fg });
+    };
     if (self.volume_box.width > 0) {
         const v = self.volume_box;
         const palette = ui.theme.shellPalette();
@@ -781,13 +818,15 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
     if (hit and self.wifi_box.contains(local_x, local_y)) id = wifi_id;
     if (hit and self.wired_box.contains(local_x, local_y)) id = wired_id;
     const network_changed = self.network.motion(x, y, inside);
-    const center_changed = self.notices.motion(x, y, inside and !self.start.open and !self.power_menu.open and !self.emoji.open and !self.calendar.open and !self.volume.open and !self.battery.open and !self.network.open and !self.settings.open);
+    if (hit and self.source_box.contains(local_x, local_y)) id = source_id;
+    const source_changed = self.sources.motion(x, y, inside);
+    const center_changed = self.notices.motion(x, y, inside and !self.start.open and !self.power_menu.open and !self.emoji.open and !self.calendar.open and !self.volume.open and !self.battery.open and !self.network.open and !self.sources.open and !self.settings.open);
     const power_changed = self.power_menu.motion(x, y, inside);
     const emoji_changed = self.emoji.motion(x, y, inside);
     const calendar_changed = self.calendar.motion(x, y, inside);
     const volume_changed = self.volume.motion(x, y, inside);
     const settings_changed = self.settings.motion(x, y, inside);
-    changed.* = self.start.motion(x, y, inside) or center_changed or power_changed or emoji_changed or calendar_changed or volume_changed or network_changed or battery_changed or settings_changed or id != self.hover or (!inside and self.pressed != 0);
+    changed.* = self.start.motion(x, y, inside) or center_changed or power_changed or emoji_changed or calendar_changed or volume_changed or network_changed or battery_changed or source_changed or settings_changed or id != self.hover or (!inside and self.pressed != 0);
     if (!inside) self.pressed = 0;
     self.hover = id;
     self.dirty = self.dirty or changed.*;
@@ -826,6 +865,12 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
     if (self.volume.open) {
         self.volume.button(pressed);
         self.runMenuRequests();
+        self.layoutMenu();
+        self.dirty = true;
+        return 0;
+    }
+    if (self.sources.open) {
+        self.sources.button(pressed);
         self.layoutMenu();
         self.dirty = true;
         return 0;
@@ -896,6 +941,11 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         self.layoutMenu();
         return 0;
     }
+    if (last == source_id) {
+        self.sources.show();
+        self.layoutMenu();
+        return 0;
+    }
     if (last == wifi_id or last == wired_id) {
         self.network.show(if (last == wifi_id) .wifi else .wired);
         self.layoutMenu();
@@ -953,6 +1003,7 @@ pub fn openPower(self: *Bar) void {
     self.volume.dismiss();
     self.battery.dismiss();
     self.network.dismiss();
+    self.sources.dismiss();
     self.settings.dismiss();
     self.power_menu.show();
     self.layoutMenu();
@@ -1019,6 +1070,12 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         b.y += self.box.y;
         controls.append(mem, .{ .id = "taskbar/battery", .rect = b.rect() }) catch return;
     }
+    if (self.visible and self.source_box.width > 0) {
+        var b = self.source_box;
+        b.x += self.box.x;
+        b.y += self.box.y;
+        controls.append(mem, .{ .id = "taskbar/input_source", .rect = b.rect() }) catch return;
+    }
     if (self.visible and self.volume_box.width > 0) {
         var b = self.volume_box;
         b.x += self.box.x;
@@ -1049,7 +1106,7 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         .list_view = false,
         .location_field = empty,
         .toolbar = controls.items,
-        .menu = if (self.picker.open) self.picker.snapshot(mem) else if (self.settings.open) self.settings.snapshot(mem) else if (self.emoji.open) self.emoji.snapshot(mem) else if (self.power_menu.open) self.power_menu.snapshot(mem) else if (self.volume.open) self.volume.inspection(mem) else if (self.battery.open) self.battery.snapshot() else if (self.network.open) self.network.snapshot(mem) else if (self.calendar.open) self.calendar.snapshot(mem) else if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
+        .menu = if (self.picker.open) self.picker.snapshot(mem) else if (self.settings.open) self.settings.snapshot(mem) else if (self.emoji.open) self.emoji.snapshot(mem) else if (self.power_menu.open) self.power_menu.snapshot(mem) else if (self.volume.open) self.volume.inspection(mem) else if (self.battery.open) self.battery.snapshot() else if (self.network.open) self.network.snapshot(mem) else if (self.sources.open) self.sources.snapshot(mem) else if (self.calendar.open) self.calendar.snapshot(mem) else if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
         .breadcrumbs = &.{},
         .sidebar_rows = &.{},
         .viewport = if (self.visible) self.work.rect() else self.output.rect(),
@@ -1243,4 +1300,34 @@ test "native network view automatic tray presence and removal close the correct 
     try t.expect(!bar.network.open);
     try t.expectEqual(@as(i32, 0), bar.wired_box.width);
     try t.expect(bar.wifi_box.width > 0);
+}
+
+test "native input source model tray is automatic and its selector fits all taskbar edges" {
+    const t = std.testing;
+    const Model = @import("../input_sources/native.zig");
+    const Source = @import("../input_sources/model.zig").Source;
+    const source_list = [_]Source{
+        .{ .kind = .xkb, .id = "us", .name = "English (US)", .label = "EN", .group = 0 },
+        .{ .kind = .xkb, .id = "de", .name = "German", .label = "DE", .group = 1 },
+    };
+    var model: Model = .{ .list = &source_list, .layout_count = 2, .group = 0, .managed = true, .can_change = true };
+    defer model.deinit();
+    var bar: Bar = .{ .output = .{ .width = 900, .height = 650 } };
+    defer bar.deinit();
+    bar.sources.model = &model;
+    bar.network_presence.input_sources = true;
+    for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.position = position;
+        bar.arrange();
+        try t.expect(bar.source_box.width > 0);
+        bar.sources.show();
+        bar.arrange();
+        const popup = bar.sources.box;
+        try t.expect(popup.width > 0 and popup.height > 0);
+        try t.expect(popup.x >= bar.work.x and popup.y >= bar.work.y and popup.x + popup.width <= bar.work.x + bar.work.width and popup.y + popup.height <= bar.work.y + bar.work.height);
+        bar.dismiss();
+    }
+    bar.network_presence.input_sources = false;
+    bar.arrange();
+    try t.expectEqual(@as(i32, 0), bar.source_box.width);
 }
