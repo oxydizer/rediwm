@@ -128,6 +128,42 @@ const Guard = @import("session/native_guard.zig");
 const PowerLink = @import("session/power_link.zig");
 const NativePower = @import("session/native_power_actions.zig").Manager;
 const Bar = @import("taskbar/native.zig");
+const backlight = @import("brightness.zig");
+const NativeBrightness = backlight.For(Host, struct {
+    pub fn allowed(host: *Host) bool {
+        return host.brightnessAllowed();
+    }
+    pub fn active(host: *Host) bool {
+        return allowed(host);
+    }
+    pub fn allowHelper(host: *Host) bool {
+        // Never invoke a helper on a nested or unverified session. On a
+        // verified active login the existing fallback has the same bounds.
+        return allowed(host);
+    }
+    pub fn link(host: *Host) ?*PowerLink {
+        return if (host.power) |*power| power else null;
+    }
+    pub fn closing(host: *Host) bool {
+        return if (link(host)) |power| power.closing else true;
+    }
+    pub fn io(host: *Host) std.Io {
+        return host.io;
+    }
+    pub fn loop(host: *Host) *wl.EventLoop {
+        return host.loop;
+    }
+    pub fn allocator(_: *Host) std.mem.Allocator {
+        return a;
+    }
+    pub fn manual(_: *Host) void {}
+    pub fn changed(host: *Host, _: backlight.Kind, request: backlight.Request, level: ?f32) void {
+        if (request != .query and level == null and allowed(host)) {
+            _ = host.notifications.postNotification(@import("i18n").tr("Power"), 0, "", @import("i18n").tr("Brightness could not be changed. Check backlight support and permissions."), "", &.{}, 1, false, true, 4000, "", null) catch return;
+        }
+        Host.notificationChanged(host);
+    }
+});
 
 const Host = struct {
     bar: Bar = .{},
@@ -151,6 +187,7 @@ const Host = struct {
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
     audio: @import("audio/native_service.zig") = .{},
+    brightness: NativeBrightness = .{},
     emoji_target: native.struct_emoji_target = .{},
     emoji_note: ?u64 = null,
     readiness: session_activation.Readiness = .{},
@@ -391,6 +428,11 @@ const Host = struct {
 
     fn powerUnavailable(context: *anyopaque, err: @import("dbus").Connection.Failure) void {
         if (from(context).power_actions) |*actions| actions.unavailable(err);
+    }
+
+    fn powerSessionResolved(context: *anyopaque) void {
+        from(context).brightness.sessionResolved();
+        powerChanged(context);
     }
 
     fn powerChanged(context: *anyopaque) void {
@@ -649,7 +691,7 @@ const Host = struct {
                 .inspect = powerInspect,
                 .reset = powerReset,
                 .unavailable = powerUnavailable,
-                .session_resolved = powerChanged,
+                .session_resolved = powerSessionResolved,
             };
             self.power_actions = .{
                 .allocator = a,
@@ -795,14 +837,12 @@ const Host = struct {
 
     fn audioKey(context: ?*anyopaque, code: u32) callconv(.c) bool {
         const self = from(context);
-        if (self.audio.manager == null) return false;
         const state = self.keys.xkb_state orelse return false;
         const logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
         const sym = c.xkb_state_key_get_one_sym(state, code + 8);
         const mods = .{ .ctrl = self.target.ctrl, .alt = self.target.alt, .shift = self.target.shift, .logo = logo };
-        const action: @import("audio/pipewire.zig").AudioManager.HardwareAction = if (self.preferences) |*prefs| blk: {
-            const configured = prefs.lookupKeybind(mods, @fromBackingInt(sym)) orelse return false;
-            break :blk @import("audio/native_service.zig").keyAction(configured) orelse return false;
+        const action: config.keybinds.Action = if (self.preferences) |*prefs| blk: {
+            break :blk prefs.lookupKeybind(mods, @fromBackingInt(sym)) orelse return false;
         } else blk: {
             if (mods.ctrl or mods.alt or mods.shift or mods.logo) return false;
             break :blk switch (sym) {
@@ -810,10 +850,23 @@ const Host = struct {
                 c.XKB_KEY_XF86AudioLowerVolume => .volume_down,
                 c.XKB_KEY_XF86AudioMute => .volume_mute,
                 c.XKB_KEY_XF86AudioMicMute => .mic_mute,
+                c.XKB_KEY_XF86MonBrightnessUp => .brightness_up,
+                c.XKB_KEY_XF86MonBrightnessDown => .brightness_down,
                 else => return false,
             };
         };
-        return self.audio.hardware(action);
+        if (action == .brightness_up or action == .brightness_down) {
+            if (!self.brightnessAllowed()) return false;
+            self.brightness.adjust(self, if (action == .brightness_up) 1 else -1);
+            return true;
+        }
+        return self.audio.hardware(@import("audio/native_service.zig").keyAction(action) orelse return false);
+    }
+
+    fn brightnessAllowed(self: *Host) bool {
+        return self.managed_seat and native.desktop_hardware_active(self.server) and
+            session_activation.shouldPublish(session_activation.viewFromEnviron(self.env)) and
+            self.power != null and self.power.?.loginSessionId() != null;
     }
 
     fn shortcut(context: ?*anyopaque, code: u32) callconv(.c) c_int {
@@ -1051,6 +1104,7 @@ const Host = struct {
         self.readiness.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
+        self.brightness.deinit(self);
         if (self.power) |*power| power.deinit();
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
@@ -1205,4 +1259,15 @@ test {
     _ = @import("audio/native_service.zig");
     _ = @import("volume_view.zig");
     _ = @import("taskbar/native_volume.zig");
+    _ = @import("brightness.zig");
+}
+
+test "native brightness refuses a nested host before any backend call" {
+    var host: Host = .{ .io = undefined, .env = undefined, .socket = "", .managed_seat = false };
+    try std.testing.expect(!host.brightnessAllowed());
+    host.brightness.adjust(&host, 1);
+    try std.testing.expect(host.brightness.active == null);
+    try std.testing.expect(host.brightness.pending == null);
+    try std.testing.expect(host.brightness.reader == null);
+    try std.testing.expect(host.brightness.child == null);
 }
