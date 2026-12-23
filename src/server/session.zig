@@ -7,7 +7,6 @@ const wlr = @import("wlroots");
 const audio_mod = @import("../audio/pipewire.zig");
 const launch_policy = @import("../session/launch_policy.zig");
 const Output = @import("../Output.zig");
-const power_profiles_mod = @import("../power_profiles.zig");
 const notifications_mod = @import("../notifications/mod.zig");
 const log = std.log.scoped(.compositor);
 const createAudioWakeFd = Server.createAudioWakeFd;
@@ -156,7 +155,7 @@ pub fn startDesktopService(server: *Server, step: usize) bool {
             server.network = @import("network_host.zig").create(server) catch null;
         },
         3 => {
-            server.power_profiles = power_profiles_mod.Manager.create(server, @import("../main.zig").gpa) catch |err| blk: {
+            server.power_profiles = @import("power_profiles_host.zig").create(server) catch |err| blk: {
                 log.warn("init: could not create power profiles manager: {}", .{err});
                 break :blk null;
             };

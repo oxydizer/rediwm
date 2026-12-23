@@ -216,6 +216,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const network_view_tests = b.addTest(.{ .root_module = module, .filters = &.{"native network view"} });
     const run_network_view_tests = b.addRunArtifact(network_view_tests);
     b.step("test-native-network-view", "Exercise retained native Wi-Fi and Ethernet controls").dependOn(&run_network_view_tests.step);
+    const profile_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native power profile host", "profiles round-trip", "cycling wraps", "properties parse the active profile" } });
+    const run_profile_tests = b.addRunArtifact(profile_tests);
+    b.step("test-native-power-profiles", "Exercise power profile wire protocol and host boundary").dependOn(&run_profile_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",
