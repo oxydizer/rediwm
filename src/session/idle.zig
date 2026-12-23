@@ -300,8 +300,11 @@ pub const IdleManager = struct {
     }
 
     pub fn notifyActivity(self: *IdleManager, source: ActivitySource) void {
-        _ = source;
         self.dimmed = false;
+        if (self.server) |server| switch (source) {
+            .keyboard, .pointer, .touch, .tablet => server.laser.noteInput(server, @import("ui").anim.nowMs()),
+            .virtual, .lid => {},
+        };
         if (self.server) |server| server.power_policy.undim();
         const now = self.clock.nowMs();
         self.last_activity_ms = now;

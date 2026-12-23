@@ -74,6 +74,7 @@ pub fn openMenu(output: *Output, mode: StartMenu.Mode) void {
     }
     output.server.input.open_start_menu = output.start_menu;
     if (output.start_menu) |start_menu| {
+        output.server.laser.noteInput(output.server, anim.nowMs());
         @import("../taskbar/preview.zig").closeAll(output.server);
         start_menu.buffer_node.node.raiseToTop();
     }
