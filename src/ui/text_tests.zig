@@ -374,3 +374,16 @@ test "quarter-pixel masks repeat across integer translations, clips and cache hi
         }
     }
 }
+
+test "fallback characters keep the weight of the text around them" {
+    const text_faces = @import("text_faces.zig");
+    const named = font_fallback.matchFamily(std.testing.allocator, "Noto Sans CJK SC", 700) orelse return error.SkipZigTest;
+    named.deinit(std.testing.allocator);
+    text.languageChanged();
+    // Bold first: the regular text after it must not inherit the bold face.
+    const bold = text_faces.resolveChar(.manrope_bold, 0x91CD, false);
+    const regular = text_faces.resolveChar(.manrope, 0x91CD, false);
+    try std.testing.expect(bold != regular);
+    try std.testing.expectEqual(regular, text_faces.resolveChar(.manrope, 0x8BD5, false));
+    try std.testing.expectEqual(bold, text_faces.resolveChar(.manrope_bold, 0x8BD5, false));
+}
