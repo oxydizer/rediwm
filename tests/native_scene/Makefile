@@ -28,9 +28,9 @@ gpu-frame-guard:
 # No device, compositor, or private seat is required.
 .PHONY: input-preferences
 input-preferences:
-	mkdir -p $(out)
+	$(MAKE) -C ../../src/native $(out)/direct-pointer-test.o
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native \
-		input_preferences.c ../../src/native/direct_pointer.c \
+		input_preferences.c $(out)/direct-pointer-test.o \
 		$(shell pkg-config --cflags libinput wayland-server) $(shell pkg-config --libs wayland-server) -o $(out)/input-preferences-test
 	$(out)/input-preferences-test
 
@@ -43,9 +43,9 @@ motion-precision:
 
 .PHONY: touch-mapping
 touch-mapping:
-	mkdir -p $(out)
+	$(MAKE) -C ../../src/native $(out)/direct-touch-test.o
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native \
-		touch_mapping.c ../../src/native/direct_touch.c \
+		touch_mapping.c $(out)/direct-touch-test.o \
 		$(shell pkg-config --cflags libinput pixman-1 wayland-server) $(shell pkg-config --libs wayland-server) -lm -o $(out)/touch-mapping-test
 	$(out)/touch-mapping-test
 

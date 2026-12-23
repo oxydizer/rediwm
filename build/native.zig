@@ -128,10 +128,8 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         archive.addFileInput(b.path("src/native/kms_connectors.h"));
         archive.addFileInput(b.path("src/native/direct_input.c"));
         archive.addFileInput(b.path("src/native/direct_input.h"));
-        archive.addFileInput(b.path("src/native/direct_pointer.c"));
         archive.addFileInput(b.path("src/native/direct_pointer.h"));
         archive.addFileInput(b.path("src/native/direct_motion.h"));
-        archive.addFileInput(b.path("src/native/direct_touch.c"));
         archive.addFileInput(b.path("src/native/direct_touch.h"));
         module.addImport("c_libinput", support.cHeader(b, target, module.optimize.?, b.path("src/c/libinput.h"), &.{ "libinput", "libudev" }));
         if (renderer == .pixman) module.linkSystemLibrary("drm", .{});
@@ -141,6 +139,10 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     const scene = support.cTranslation(b, target, module.optimize.?, b.path("src/native/bindings.h"), &.{ "wayland-client", "wayland-server", "pixman-1" });
     scene.addIncludePath(objects);
     if (xwayland) scene.defineCMacro("REDIWM_NATIVE_XWAYLAND", "1");
+    if (kms) {
+        scene.defineCMacro("REDIWM_NATIVE_KMS", "1");
+        scene.linkSystemLibrary("libinput", .{});
+    }
     if (renderer != .pixman) scene.defineCMacro("REDIWM_NATIVE_GPU", "1");
     module.addImport("native_scene", b.createModule(.{ .root_source_file = scene.getOutput() }));
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));

@@ -22,6 +22,10 @@ comptime {
     _ = @import("native_headless.zig").native_wake_fd;
     _ = @import("native_nested.zig").native_resize;
     _ = @import("native_nested.zig").native_activation_token;
+    if (@import("native_options").kms) {
+        _ = @import("native_direct_pointer.zig");
+        _ = @import("native_direct_touch.zig");
+    }
 }
 
 // Use the existing app-kit XKB, Compose and repeat handling. The desktop

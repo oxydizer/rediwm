@@ -147,7 +147,7 @@ $(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h 
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
 
 ifeq ($(kms),1)
-kms_objects := $(out)/kms.o $(out)/kms_connectors.o $(out)/direct_input.o $(out)/direct_pointer.o $(out)/direct_touch.o
+kms_objects := $(out)/kms.o $(out)/kms_connectors.o $(out)/direct_input.o
 ifneq ($(renderer),pixman)
 kms_objects += $(out)/kms_gpu.o $(out)/kms_hdr.o
 $(out)/kms_hdr.o $(out)/kms.o: kms_hdr.h
@@ -173,6 +173,13 @@ frame-test-object: $(out)/scene.zig
 
 $(out)/seat.zig: $(wildcard *.h) $(scene_headers) $(seat_headers) ../surface_transform.h $(node_headers) ../surface_layout.h Makefile | $(out)
 	zig translate-c -lc $(scene_flags) $(shell pkg-config --cflags wayland-server wayland-client pixman-1) -I$(out) bindings.h > $@
+
+# Managed-seat modules see the libinput and DRM types as well.
+$(out)/direct.zig: $(wildcard *.h) $(scene_headers) $(seat_headers) ../surface_transform.h $(node_headers) ../surface_layout.h Makefile | $(out)
+	zig translate-c -lc $(scene_flags) -DREDIWM_NATIVE_KMS=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 libinput) -I$(out) bindings.h > $@
+
+$(out)/direct-%-test.o: ../native_direct_%.zig ../native_resource.zig $(out)/direct.zig
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=$< -Mnative_scene=$(out)/direct.zig -femit-bin=$@
 
 .PHONY: test-serial test-scroll
 test-serial test-scroll: test-%: $(out)/seat.zig
