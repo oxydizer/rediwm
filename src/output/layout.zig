@@ -317,6 +317,7 @@ pub fn syncLayout(server: *Server) void {
     server.world.workspaces.syncOutputs(server);
     server.world.panorama.sync(server);
     if (server.desktop) |desktop| desktop.syncLayout();
+    if (server.notifications) |notifications| notifications.syncLayout();
     if (server.output_management) |output_management| output_management.publish();
     server.input.touch.remap();
 }

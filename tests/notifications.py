@@ -64,6 +64,46 @@ def check_live_icon_reload(ipc, tmp_dir):
         assert ipc.get_notifications()["toasts"][0]["id"] == live_id
 
 
+def check_follows_taskbar(ipc, config_path):
+    """A toast on screen keeps its place in the space the taskbar leaves."""
+    bus_call("Notify", "susssasa{sv}i", "Mail", 0, "", "Stays", "until closed", 0, 0, 0)
+
+    def taskbar():
+        return next(p for p in ipc.list_panels()["panels"] if p["name"] == "taskbar")["box"]
+
+    def placed(edge):
+        """Whether the bar is on `edge` and the toast 20 px inside the rest."""
+        out, bar = ipc.get_outputs()[0], taskbar()
+        right, top = out["x"] + out["logical_width"], out["y"]
+        beside = bar["height"] > bar["width"]
+        actual = (("left" if bar["x"] == out["x"] else "right") if beside
+                  else "top" if bar["y"] == out["y"] else "bottom")
+        right -= bar["width"] if actual == "right" else 0
+        top += bar["height"] if actual == "top" else 0
+
+        def toast_at(x, y):
+            return ipc.hit_test(x, y)["target_type"] == "toast"
+
+        return (actual == edge and toast_at(right - 25, top + 25)
+                and not toast_at(right - 25, top + 15) and not toast_at(right - 15, top + 25))
+
+    wait_for(lambda: placed("bottom"), "toast placed above a bottom taskbar")
+    config = config_path.read_text()
+    assert config.count("[compositor]\n") == 1 and "taskbar_position" not in config, config
+    for edge in ("top", "right", "left", "bottom"):
+        config_path.write_text(config.replace("[compositor]\n", f'[compositor]\ntaskbar_position = "{edge}"\n'))
+        ipc.reload_config()
+        wait_for(lambda: placed(edge), f"toast follows the taskbar to the {edge} edge")
+    config_path.write_text(config)
+    ipc.reload_config()
+    # A theme can move the bar too: gold puts it at the top.
+    for theme_id, edge in (("gold", "top"), ("rediwm-dark", "bottom")):
+        ipc.action("theme.apply", {"id": theme_id})
+        wait_for(lambda: placed(edge), f"toast follows the taskbar with the {theme_id} theme")
+    ipc.clear_notifications("all")
+    wait_for(lambda: not ipc.get_notifications()["toasts"], "toast cleared", timeout=3.0)
+
+
 def test_notifications(tmp_dir: Path):
     config = """
 [notifications]
@@ -348,6 +388,9 @@ dnd_bypass = true
                 "Toasts stack empty after clear_notifications",
                 timeout=3.0,
             )
+
+            print("12a. Testing that a visible toast follows the taskbar...")
+            check_follows_taskbar(ipc, tmp_dir / "rediwm-config.toml")
 
             # A focused fullscreen window (a game) holds normal toasts like
             # DND; critical ones still show, and leaving fullscreen ends it.

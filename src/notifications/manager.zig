@@ -324,6 +324,14 @@ pub const Manager = struct {
         return null;
     }
 
+    /// The space toasts are placed in may have changed: the taskbar, the dock,
+    /// a layer-shell panel or the output itself moved.
+    pub fn syncLayout(self: *Manager) void {
+        if (self.toasts.items.len == 0) return;
+        self.relayoutStack(anim.nowMs());
+        self.server.scheduleFrames();
+    }
+
     pub fn relayoutStack(self: *Manager, now_ms: i64) void {
         const output = self.server.getDefaultOutput() orelse return;
         const box = output.usableBox();
