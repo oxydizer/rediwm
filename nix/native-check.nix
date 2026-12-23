@@ -106,7 +106,7 @@ stdenv.mkDerivation {
     make -j"$NIX_BUILD_CORES" -C tests/native_scene nested input-preferences motion-precision touch-mapping
     zig test src/config/types.zig
     for mode in Debug ReleaseSafe; do
-      zig build -Dnative-desktop=pixman -Doptimize="$mode" -Dcpu=baseline test-clipboard-pipe test-native-start-view test-native-notification-model test-native-notification-center test-native-power-actions test-native-power-menu test-native-emoji test-native-calendar test-native-audio-service test-native-volume test-native-brightness test-native-osd test-native-media test-native-settings test-native-capture-clipboard test-native-screenshot-worker test-native-screenshot-picker
+      zig build -Dnative-desktop=pixman -Doptimize="$mode" -Dcpu=baseline test-clipboard-pipe test-native-start-view test-native-notification-model test-native-notification-center test-native-power-actions test-native-power-menu test-native-emoji test-native-calendar test-native-audio-service test-native-volume test-native-brightness test-native-osd test-native-media test-native-settings test-native-capture-clipboard test-native-screenshot-worker test-native-screenshot-picker test-native-screenshot-preference
       prefix="zig-out/native-ci-$mode"
       zig build -Dnative-desktop=pixman -Dnative-kms=true -Doptimize="$mode" -Dcpu=baseline \
         -j"$NIX_BUILD_CORES" --prefix "$prefix"

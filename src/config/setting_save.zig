@@ -74,19 +74,27 @@ pub fn saveDesktop(allocator: std.mem.Allocator, io: Io, path: []const u8, compt
 /// Files can run before RediWM creates its config. Publish a minimal file
 /// only if the path is still absent, preserving any competing first save.
 pub fn saveFilesAutoFolderSizes(a: std.mem.Allocator, io: Io, path: []const u8, on: bool) !void {
-    if (saveCompositor(a, io, path, "files_auto_folder_sizes", on)) {
+    try saveCompositorBoolOrCreate(a, io, path, "files_auto_folder_sizes", on);
+}
+
+pub fn saveScreenshotDestination(a: std.mem.Allocator, io: Io, path: []const u8, on: bool) !void {
+    try saveCompositorBoolOrCreate(a, io, path, "screenshot_save_to_disk", on);
+}
+
+fn saveCompositorBoolOrCreate(a: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, on: bool) !void {
+    if (saveCompositor(a, io, path, key, on)) {
         return;
     } else |err| if (err != error.FileNotFound) return err;
     if (std.fs.path.dirname(path)) |dir| try Io.Dir.cwd().createDirPath(io, dir);
     var file = try Io.Dir.cwd().createFileAtomic(io, path, .{});
     defer file.deinit(io);
     try file.file.writeStreamingAll(io, if (on)
-        "[compositor]\nfiles_auto_folder_sizes = true\n"
+        "[compositor]\n" ++ key ++ " = true\n"
     else
-        "[compositor]\nfiles_auto_folder_sizes = false\n");
+        "[compositor]\n" ++ key ++ " = false\n");
     try file.file.sync(io);
     file.link(io) catch |err| switch (err) {
-        error.PathAlreadyExists => return saveCompositor(a, io, path, "files_auto_folder_sizes", on),
+        error.PathAlreadyExists => return saveCompositor(a, io, path, key, on),
         else => return err,
     };
 }

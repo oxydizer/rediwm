@@ -208,6 +208,9 @@ const Host = struct {
     osd: @import("taskbar/native_osd.zig") = .{},
     media: @import("media/native_service.zig") = .{},
     screenshot: @import("native_screenshot_host.zig").Manager = .{},
+    capture_disk: ?*@import("config_runtime/disk_lane.zig").For(Host) = null,
+    capture_save_pending: bool = false,
+    capture_save_override: ?bool = null,
     emoji_target: native.struct_emoji_target = .{},
     emoji_note: ?u64 = null,
     readiness: session_activation.Readiness = .{},
@@ -949,6 +952,33 @@ const Host = struct {
         _ = self.notifications.postNotification(@import("i18n").tr("Screenshot"), 0, "", title, body, &.{}, 1, false, true, 3500, "", null) catch return;
     }
 
+    fn captureSaveValue(self: *Host) bool {
+        return self.capture_save_override orelse if (self.preferences) |*prefs| prefs.compositor.screenshot_save_to_disk else true;
+    }
+
+    fn queueCapturePreference(self: *Host, desired: bool) !void {
+        if (self.capture_save_pending) return error.Busy;
+        if (desired == self.captureSaveValue()) {
+            self.bar.picker.preferenceSaved(desired, null);
+            return;
+        }
+        const path = try config.path.resolvePath(self.env, a);
+        errdefer a.free(path);
+        if (self.capture_disk == null) self.capture_disk = try @import("config_runtime/disk_lane.zig").For(Host).createWith(self, self.io, self.loop);
+        try self.capture_disk.?.submit(@import("native_capture_preference.zig").Task(Host), .{ .path = path, .enabled = desired });
+        self.capture_save_pending = true;
+    }
+
+    pub fn capturePreferenceSaved(self: *Host, enabled: bool, failure: ?anyerror) void {
+        self.capture_save_pending = false;
+        if (failure == null) {
+            self.capture_save_override = enabled;
+            if (self.preferences) |*prefs| prefs.compositor.screenshot_save_to_disk = enabled;
+        } else if (self.screenshot.active()) captureReport(self, @import("i18n").tr("Screenshot failed"), @errorName(failure.?));
+        if (self.bar.picker.open) self.bar.picker.preferenceSaved(enabled, failure);
+        captureChanged(self);
+    }
+
     fn captureOpen(context: ?*anyopaque, head: u32, picker: bool) callconv(.c) bool {
         const self = from(context);
         if (!self.screenshot.active()) return false;
@@ -960,7 +990,8 @@ const Host = struct {
             captureReport(self, @import("i18n").tr("Screenshot failed"), "");
             return true;
         };
-        const save = if (self.preferences) |*prefs| prefs.compositor.screenshot_save_to_disk else true;
+        if (self.capture_save_pending) return true;
+        const save = self.captureSaveValue();
         if (picker) {
             // The retained panel overlay is currently primary-output only.
             // Do not silently capture another monitor.
@@ -1115,6 +1146,7 @@ const Host = struct {
             if (@import("taskbar/native_osd.zig").audioState(&self.audio.snapshot, false)) |feedback|
                 self.osd.show(feedback, ui.anim.nowMs());
         }
+        if (self.bar.picker.takePreference()) |desired| self.queueCapturePreference(desired) catch |err| self.capturePreferenceSaved(desired, err);
         if (self.bar.picker.take()) |target| {
             // Keep the retired picker invisible during capture submission.
             // repaint() reorders the scene before the capture ticket stages.
@@ -1255,6 +1287,8 @@ const Host = struct {
         self.text_paste.cancel();
         self.clipboard_writers.cancel();
         self.screenshot.deinit();
+        if (self.capture_disk) |disk| disk.destroy();
+        self.capture_disk = null;
         self.readiness.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
@@ -1426,6 +1460,7 @@ test {
     _ = @import("screenshot/worker.zig");
     _ = @import("native_screenshot_host.zig");
     _ = @import("taskbar/native_capture_picker.zig");
+    _ = @import("native_capture_preference.zig");
     _ = @import("brightness.zig");
     _ = @import("taskbar/native_osd.zig");
     _ = @import("media/native_service.zig");

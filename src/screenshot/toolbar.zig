@@ -63,23 +63,24 @@ pub fn layout(output_width: i32, room: Room) Toolbar {
     };
 }
 
-/// Screenshot-only host: no recording or destination button until its
-/// host implements those actions. The existing full toolbar is unchanged.
+/// Screenshot-only host: no recording button until its
+/// host implements that action. The existing full toolbar is unchanged.
 pub fn layoutScreenshot(output_width: i32, room: Room) Toolbar {
     const desired_window = @max(100, room.window);
     const desired_monitor = @max(100, room.monitor);
-    const width = @min(output_width, @max(310, desired_window + desired_monitor + 2 * 42 + 5 * 8, room.hint + 2 * hint_inset));
+    const width = @min(output_width, @max(310, desired_window + desired_monitor + 2 * 42 + 22 + 5 * 8, room.hint + 2 * hint_inset));
     const gap = @min(8, @divTrunc(width, 12));
     const available = width - 5 * gap;
     const icon = @min(42, @divTrunc(available, 5));
-    const labels = available - 2 * icon;
+    const chevron = @min(24, @divTrunc(icon, 2) + 1);
+    const labels = available - 2 * icon - chevron;
     const window_width = @divTrunc(labels * desired_window, desired_window + desired_monitor);
     const monitor_width = labels - window_width;
-    const window_x = icon + 2 * gap;
+    const window_x = icon + chevron + 2 * gap;
     return .{
         .box = .{ .x = @divTrunc(output_width - width, 2), .y = 20, .width = width, .height = height },
         .modes = .{ buttonBox(gap, icon), buttonBox(0, 0) },
-        .destination = buttonBox(0, 0),
+        .destination = buttonBox(gap + icon, chevron),
         .window = buttonBox(window_x, window_width),
         .monitor = buttonBox(window_x + window_width + gap, monitor_width),
         .cancel = buttonBox(width - gap - icon, icon),

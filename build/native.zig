@@ -182,6 +182,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const picker_tests = b.addTest(.{ .root_module = module, .filters = &.{"native screenshot picker"} });
     const run_picker_tests = b.addRunArtifact(picker_tests);
     b.step("test-native-screenshot-picker", "Exercise native screenshot selection geometry and stable window tokens").dependOn(&run_picker_tests.step);
+    const preference_tests = b.addTest(.{ .root_module = module, .filters = &.{"native screenshot preference"} });
+    const run_preference_tests = b.addRunArtifact(preference_tests);
+    b.step("test-native-screenshot-preference", "Exercise atomic native screenshot setting and readback").dependOn(&run_preference_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

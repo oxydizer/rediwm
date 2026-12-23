@@ -252,10 +252,50 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
                      "picker fullscreen PNG missing", timeout=10)
             assert not (root / "Pictures").exists()
             print("PASS: native screenshot picker cancellation, region, isolated window and fullscreen")
+
+            def destination(option, text):
+                open_picker()
+                ui.client_click(identity, {"menu": "capture/destination"})
+                ui.client_click(identity, {"menu": "capture/" + option})
+                wait_for(lambda: f"screenshot_save_to_disk = {text}" in native_config.read_text(),
+                         "destination did not persist", timeout=5)
+                wait_for(lambda: any(row["id"] == "capture/monitor" and row["enabled"]
+                                     for row in ui.client_snapshot(identity)["menu"]["rows"]),
+                         "destination write not acknowledged", timeout=5)
+            destination("save_to_disk", "true")
+            ui.client_click(identity, {"menu": "capture/monitor"})
+            wait_for(lambda: len(list(folder.glob("*.png"))) == 1, "saved screenshot missing", timeout=10)
+            destination("clipboard_only", "false")
+            ipc.key_down_up(1)
+            print("PASS: native screenshot split control publishes both preferences")
         peer.terminate()
         peer.wait(timeout=5)
         ipc.close_window(identity)
         assert server.wait(timeout=5) == 0
+        if picker:
+            # Reopen a fresh desktop with the same config and prove Print
+            # follows the saved clipboard-only choice, not an in-memory flag.
+            clipboard.unlink()
+            server = launch(command, WAYLAND_DISPLAY="unused")
+            assert select.select([server.stdout], [], [], 5)[0]
+            assert server.stdout.readline().strip() == "ready " + child
+            ipc.wait_for("window_mapped", app_id=app)
+            window, = [item for item in ipc.get_windows() if item["app_id"] == app]
+            identity = window["id"]
+            ipc.maximize(identity)
+            wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320,
+                     "restarted desktop did not settle")
+            peer = launch([out / "client", "interactive"], WAYLAND_DISPLAY=child,
+                          REDIWM_TEST_CLIPBOARD_PNG=str(clipboard))
+            wait_for(lambda: len(desktop.window_ids(ui, identity)) == 1, "restarted peer did not map")
+            ipc.key_down_up(99)
+            wait_for(clipboard.exists, "restarted screenshot not copied", timeout=10)
+            assert len(list(folder.glob("*.png"))) == 1, "clipboard-only restart wrote a second file"
+            peer.terminate()
+            peer.wait(timeout=5)
+            ipc.close_window(identity)
+            assert server.wait(timeout=5) == 0
+            print("PASS: native screenshot destination survives a real desktop restart")
         print("PASS: native Print screenshot and " + ("file plus clipboard" if disk else "clipboard-only"))
         sys.exit(0)
 
