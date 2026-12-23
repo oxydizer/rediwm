@@ -10,6 +10,8 @@ var connectors: []const Connector = &.{};
 var modes: []const c.drmModeModeInfo = &.{};
 var crtcs: usize = 2;
 var busy: ?u32 = null;
+var busy_fb: ?u32 = null;
+var master: bool = false;
 var missing_connector: ?u32 = null;
 var wanted: c.struct_monitor_settings = .{};
 var live: usize = 0;
@@ -36,8 +38,12 @@ export fn drmModeGetResources(_: c_int) ?*c.drmModeRes {
 export fn drmModeFreeResources(value: ?*c.drmModeRes) void {
     take(c.drmModeRes, value);
 }
+export fn drmIsMaster(fd: c_int) c_int {
+    std.debug.assert(fd == 3);
+    return @intFromBool(master);
+}
 export fn drmModeGetCrtc(_: c_int, id: u32) ?*c.drmModeCrtc {
-    return give(c.drmModeCrtc, .{ .crtc_id = id, .mode_valid = @intFromBool(busy == id) });
+    return give(c.drmModeCrtc, .{ .crtc_id = id, .mode_valid = @intFromBool(busy == id), .buffer_id = if (busy_fb == id) 99 else 0 });
 }
 export fn drmModeFreeCrtc(value: ?*c.drmModeCrtc) void {
     take(c.drmModeCrtc, value);
@@ -133,6 +139,42 @@ test "connectors yield controllers, the primary leads and every failure releases
     crtcs = 0;
     try expect(try discover(&paths) == -1);
     crtcs = 2;
+}
+
+test "managed takeover requires master and covers existing scanout" {
+    var paths: [c.MAX_HEADS]c.struct_kms_path = undefined;
+    defer {
+        busy = null;
+        busy_fb = null;
+        master = false;
+        crtcs = 2;
+    }
+    crtcs = 2;
+    wanted = .{};
+    modes = &.{mode(640, 480, 120_000, 0, 0)};
+    connectors = &.{.{ .possible = 3 }};
+    busy = crtc_base + 1;
+    master = false;
+    try expect(c.kms_discover_managed(3, &host, &paths) == -1 and live == 0);
+    master = true;
+    // Preserve the inherited-FD refusal even if the caller has master.
+    try expect(try discover(&paths) == -1);
+    try expect(c.kms_discover_managed(3, &host, &paths) == 1 and live == 0);
+    try expect(paths[0].crtc == crtc_base + 1);
+    // A framebuffer alone also counts as active.
+    busy = null;
+    busy_fb = crtc_base;
+    try expect(c.kms_discover_managed(3, &host, &paths) == 1 and live == 0);
+    try expect(paths[0].crtc == crtc_base);
+    // An active controller that cannot be covered must fail before modeset.
+    connectors = &.{.{ .possible = 2 }};
+    try expect(c.kms_discover_managed(3, &host, &paths) == -1 and live == 0);
+    // Two currently active controllers cannot be covered by one output.
+    connectors = &.{.{ .possible = 3 }};
+    busy = crtc_base + 1;
+    try expect(c.kms_discover_managed(3, &host, &paths) == -1 and live == 0);
+    connectors = &.{ .{ .possible = 3 }, .{ .possible = 1 } };
+    try expect(c.kms_discover_managed(3, &host, &paths) == 2 and live == 0);
 }
 
 test "mode selection prefers an exact request, then the fastest match, then the preferred timing" {

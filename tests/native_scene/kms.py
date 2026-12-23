@@ -679,7 +679,7 @@ def run(binary, directory, scenario, driver, editor):
             arrow_color = 0xffdd7755
             (theme / "default").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", arrow_color))]))
             driver_env["XCURSOR_PATH"] = str(icons)
-        if rotation or scenario in ("seat", "input", "acceleration", "hotplug", "stacked", "capture", "sleep", "login", "plane"):
+        if rotation or scenario in ("seat", "seat-active", "seat-unowned", "input", "acceleration", "hotplug", "stacked", "capture", "sleep", "login", "plane"):
             monitor, notifications = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(monitor)
             stack.enter_context(notifications)
@@ -714,9 +714,9 @@ def run(binary, directory, scenario, driver, editor):
         device.close()
 
         display = Scanout(control, storage, server, scenario)
-        if scenario in ("active", "allocation", "modeset"):
+        if scenario in ("active", "seat-unowned", "allocation", "modeset"):
             assert server.wait(timeout=6) == 1 and not server.stdout.read()
-            if scenario != "active":
+            if scenario not in ("active", "seat-unowned"):
                 assert display.event("released") == 0
             assert not (root / child).exists()
             return
@@ -839,13 +839,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--editor", type=Path)
     parser.add_argument("--power", action="store_true")
+    parser.add_argument("--takeover-only", action="store_true", help="Run managed active scanout and ownership refusal cases")
     parser.add_argument("--mixed-scale-only", action="store_true", help="Run the two simulated mixed-scale layouts")
     parser.add_argument("--input-only", action="store_true", help="Run the simulated input preference and input delivery lane")
     parser.add_argument("--rotations-only", action="store_true", help="Run all simulated output orientation and touch mapping cases")
     parser.add_argument("--gpu", type=Path, help="Allocate scanout on a render node in the simulated KMS fixture")
     parser.add_argument("binaries", nargs="+", type=Path)
     args = parser.parse_args()
-    if sum(bool(flag) for flag in (args.mixed_scale_only, args.input_only, args.gpu, args.power)) > 1:
+    if sum(bool(flag) for flag in (args.mixed_scale_only, args.input_only, args.gpu, args.power, args.takeover_only)) > 1:
         parser.error("Select one qualification mode")
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as directory:
@@ -881,6 +882,11 @@ if __name__ == "__main__":
                     run(binary, suite, scenario, driver, None)
                 print(f"{binary}: GPU-backed delayed page flips and pixel checks passed")
                 continue
+            if args.takeover_only:
+                for scenario in ("active", "seat-unowned", "seat-active"):
+                    run(binary, suite, scenario, driver, None)
+                print(f"{binary}: inherited active scanout refused; managed seat without master refused; active managed takeover and pause/resume passed")
+                continue
             if args.power:
                 for scenario in ("sleep", "login"):
                     run(binary, suite, scenario, driver, None)
@@ -900,6 +906,6 @@ if __name__ == "__main__":
             print(f"{binary}: all output rotations, reflections, cursor pixels and input passed")
             if args.rotations_only:
                 continue
-            for scenario in ("active", "allocation", "modeset", "scanout", "flip", "seat", "input", "acceleration", "dual", "settings", "hotplug", "stacked", "lock", "capture"):
+            for scenario in ("active", "seat-unowned", "allocation", "modeset", "scanout", "flip", "seat", "seat-active", "input", "acceleration", "dual", "settings", "hotplug", "stacked", "lock", "capture"):
                 run(binary, suite, scenario, driver, args.editor)
             print(f"{binary}: simulated modeset, delayed flips, busy buffers, pause, resume, input, display settings, mixed density, hotplug and unwind passed")

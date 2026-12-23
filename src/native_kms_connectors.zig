@@ -1,4 +1,4 @@
-// Map each connected output to a distinct inactive display controller.
+// Map each connected output to a distinct display controller.
 // possible_crtcs bits refer to the indices in drmModeRes, not object IDs.
 const std = @import("std");
 const c = @import("native_scene");
@@ -11,16 +11,21 @@ const max_crtcs = @bitSizeOf(u32);
 const Routing = struct {
     possible: [c.MAX_HEADS]u32 = @splat(0),
     owner: [max_crtcs]?usize = @splat(null),
+    preferred: u32 = 0,
 
     // Move earlier outputs to another free controller when one can yield.
     fn assign(self: *Routing, output: usize, seen: *u32) bool {
-        for (&self.owner, 0..) |*owner, i| {
-            const bit = @as(u32, 1) << @intCast(i);
-            if (self.possible[output] & bit == 0 or seen.* & bit != 0) continue;
-            seen.* |= bit;
-            if (owner.*) |previous| if (!self.assign(previous, seen)) continue;
-            owner.* = output;
-            return true;
+        // Cover controllers already driving a display before choosing idle
+        // ones. An augmenting path can move an earlier output to another head.
+        for ([_]u32{ self.preferred, ~self.preferred }) |group| {
+            for (&self.owner, 0..) |*owner, i| {
+                const bit = @as(u32, 1) << @intCast(i);
+                if (group & bit == 0 or self.possible[output] & bit == 0 or seen.* & bit != 0) continue;
+                seen.* |= bit;
+                if (owner.*) |previous| if (!self.assign(previous, seen)) continue;
+                owner.* = output;
+                return true;
+            }
         }
         return false;
     }
@@ -91,19 +96,26 @@ fn describe(connector: *const c.drmModeConnector, index: usize, host: *const Hos
     return path;
 }
 
-fn discover(fd: c_int, require_idle: bool, host: *const Host, paths: *[c.MAX_HEADS]Path) Error!usize {
+const DiscoveryPolicy = enum { idle_only, probe, managed_takeover };
+
+fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MAX_HEADS]Path) Error!usize {
     const resources: *c.drmModeRes = c.drmModeGetResources(fd) orelse return error.Unavailable;
     defer c.drmModeFreeResources(resources);
     if (resources.count_crtcs <= 0 or resources.count_crtcs > max_crtcs) return error.Unavailable;
     const crtcs = resources.crtcs[0..@intCast(resources.count_crtcs)];
     var available: u32 = 0;
+    var active: u32 = 0;
     for (crtcs, 0..) |id, i| {
         const crtc: *c.drmModeCrtc = c.drmModeGetCrtc(fd, id) orelse return error.Unavailable;
         defer c.drmModeFreeCrtc(crtc);
-        if (require_idle and (crtc.mode_valid != 0 or crtc.buffer_id != 0)) return error.Unavailable;
-        available |= @as(u32, 1) << @intCast(i);
+        const bit = @as(u32, 1) << @intCast(i);
+        if (crtc.mode_valid != 0 or crtc.buffer_id != 0) {
+            if (policy == .idle_only) return error.Unavailable;
+            active |= bit;
+        }
+        available |= bit;
     }
-    var routing: Routing = .{};
+    var routing: Routing = .{ .preferred = if (policy != .idle_only) active else 0 };
     var count: usize = 0;
     var primary: ?usize = null;
     for (0..@intCast(@max(0, resources.count_connectors))) |i| {
@@ -119,6 +131,14 @@ fn discover(fd: c_int, require_idle: bool, host: *const Host, paths: *[c.MAX_HEA
         if (!routing.assign(count, &seen)) return error.Unavailable;
         count += 1;
     }
+    // Never leave a previous session's scanout on an unmanaged head.
+    // Refuse before any modeset if an active controller is not covered by
+    // the new layout. Clearing unrelated outputs needs a separate transaction.
+    if (policy == .managed_takeover) {
+        for (routing.owner[0..crtcs.len], 0..) |owner, i| {
+            if (active & (@as(u32, 1) << @intCast(i)) != 0 and owner == null) return error.Unavailable;
+        }
+    }
     for (crtcs, routing.owner[0..crtcs.len], 0..) |id, owner, i| {
         const path = &paths[owner orelse continue];
         path.crtc = id;
@@ -131,5 +151,15 @@ fn discover(fd: c_int, require_idle: bool, host: *const Host, paths: *[c.MAX_HEA
 }
 
 export fn kms_discover(fd: c_int, require_idle: bool, host: *const Host, paths: *[c.MAX_HEADS]Path) c_int {
-    return @intCast(discover(fd, require_idle, host, paths) catch return -1);
+    return @intCast(discover(fd, if (require_idle) .idle_only else .probe, host, paths) catch return -1);
+}
+
+// Only the libseat-enabled path calls this entry point. Read-only DRM
+// discovery is not proof of authority to replace a previous scanout.
+export fn kms_discover_managed(fd: c_int, host: *const Host, paths: *[c.MAX_HEADS]Path) c_int {
+    if (c.drmIsMaster(fd) != 1) {
+        std.debug.print("KMS managed seat has no DRM master authority\n", .{});
+        return -1;
+    }
+    return @intCast(discover(fd, .managed_takeover, host, paths) catch return -1);
 }

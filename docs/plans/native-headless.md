@@ -436,9 +436,14 @@ descriptor mode provides output only.
 
 Run `make -C tests/native_scene kms` for a simulated device. Reserve real
 modesets for a dedicated test seat with an independent recovery session.
-The backend requires inactive CRTCs. It assigns a distinct compatible
-controller to each connected monitor, preferring the panel's advertised
-mode. A flexible connector can move to a different controller to leave a
+The inherited-descriptor backend requires inactive CRTCs. The managed
+backend can replace existing scanout only while libseat enables the seat
+and the card descriptor is DRM master. It prefers routing to the active
+controllers and refuses the whole takeover before modesetting if any
+active controller would be left outside the selected layout. New buffers
+are allocated before the first modeset; foreign framebuffer IDs are never
+reused. A distinct compatible controller is assigned to each connected
+monitor, preferring the panel's advertised mode. A flexible connector can move to a different controller to leave a
 required one free. Named `[[outputs]]` entries can disable a connector,
 select a primary, pin its logical `x` and `y` coordinates, and request
 a resolution and refresh in millihertz. A missing coordinate on a pinned

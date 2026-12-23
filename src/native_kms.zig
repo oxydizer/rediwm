@@ -1,5 +1,5 @@
 // Scanout on an inherited descriptor or a libseat device.
-// Never replace an active CRTC.
+// Only an enabled libseat session with DRM master may replace an active CRTC.
 const std = @import("std");
 const c = @import("native_scene");
 const outputs = @import("native_kms_output.zig");
@@ -60,7 +60,12 @@ pub const Kms = struct {
         const server = self.server;
         if (c.fcntl(self.fd, c.F_SETFD, c.FD_CLOEXEC) < 0) return false;
         var paths: Paths = undefined;
-        const found = c.kms_discover(self.fd, true, self.host, &paths);
+        const managed = self.session != null;
+        if (managed and !self.requested) return false;
+        const found = if (managed)
+            c.kms_discover_managed(self.fd, self.host, &paths)
+        else
+            c.kms_discover(self.fd, true, self.host, &paths);
         if (found == 0 and self.started and self.session != null) {
             _ = c.output_layout(server, null, 0);
             c.lock_presented(server, c.lock_ticket(server));
@@ -68,7 +73,10 @@ pub const Kms = struct {
             return true;
         }
         if (found <= 0) {
-            std.debug.print("KMS needs connected outputs with compatible inactive CRTCs\n", .{});
+            if (managed)
+                std.debug.print("KMS managed seat needs compatible outputs covering every active CRTC\n", .{})
+            else
+                std.debug.print("KMS needs connected outputs with compatible inactive CRTCs\n", .{});
             return false;
         }
         var monotonic: u64 = 0;

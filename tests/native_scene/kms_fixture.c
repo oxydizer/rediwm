@@ -23,7 +23,7 @@
 
 enum { CRTC = 41, CONNECTOR = 59, WIDTH = 320, HEIGHT = 240, PITCH = WIDTH * 4 + 64,
        BUFFER_SIZE = PITCH * HEIGHT, SEGMENT = 1 << 20, FIRST_FB = 100 };
-static int card = -1, storage;
+static int card = -1, storage, managed_card = -1;
 static unsigned handles, live, registered, front[2], queued[2];
 static void *cookie[2];
 static bool dual, watch_seat, configured;
@@ -47,7 +47,14 @@ static void event(const char *action, unsigned value) {
   assert(send(card, text, count, MSG_NOSIGNAL) == count);
 }
 
+int drmIsMaster(int fd) {
+  if (fd == managed_card) return strcmp(getenv("REDIWM_TEST_KMS_CASE"), "seat-unowned") != 0;
+  int (*query)(int) = dlsym(RTLD_NEXT, "drmIsMaster");
+  return query(fd);
+}
+
 drmModeResPtr drmModeGetResources(int fd) {
+  assert(strcmp(getenv("REDIWM_TEST_KMS_CASE"), "seat-unowned"));
   struct stat info;
   assert(fstat(fd, &info) == 0 && S_ISSOCK(info.st_mode));
   card = fd;
@@ -74,7 +81,8 @@ drmModeCrtcPtr drmModeGetCrtc(int fd, uint32_t id) {
   assert(fd == card && (id == CRTC || id == CRTC + 1));
   drmModeCrtcPtr crtc = calloc(1, sizeof *crtc);
   crtc->crtc_id = id;
-  crtc->mode_valid = !strcmp(scenario, "active");
+  crtc->mode_valid = !strcmp(scenario, "active") || !strcmp(scenario, "seat-active");
+  if (!strcmp(scenario, "seat-active")) crtc->buffer_id = 99; /* Previous owner's buffer, never reused. */
   return crtc;
 }
 
@@ -399,6 +407,7 @@ int libseat_open_device(struct libseat *seat, const char *path, int *fd) {
   handles = 0;
   *fd = dup(atoi(getenv("REDIWM_TEST_DRM_FD")));
   assert(*fd > 2);
+  managed_card = *fd;
   return seat->device = *fd;
 }
 
@@ -410,7 +419,7 @@ int libseat_close_device(struct libseat *seat, int id) {
   }
   assert(seat->active && id == seat->device && !live && !registered && !front[0] && !front[1]);
   seat->device = 0;
-  card = -1;
+  card = managed_card = -1;
   return 0;
 }
 
