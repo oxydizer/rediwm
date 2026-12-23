@@ -56,6 +56,76 @@ def popup_input(ipc, identity, send, observer, listener, owner_id, factor=1, sca
     print("Native X11 popup passed: pixels, XCB click, owner keyboard focus and taskbar isolation")
 
 
+def check_modes(ipc, identity, send, observer, factor=1, scale=1):
+    """Verify the X server's actual geometry, properties and composed pixels."""
+    def mode_info():
+        send("mode-info")
+        _, *fields = observer.expect("modes").split()
+        return tuple(map(int, fields))
+
+    def expect_modes(bits, geometry=None, predicate=None):
+        def observed():
+            state = mode_info()
+            assert state[5] & 7 == 7, f"EWMH modes not advertised: {state}"
+            if (state[4] != bits or (geometry is not None and state[:4] != geometry) or
+                    (predicate is not None and not predicate(state[:4]))):
+                return None
+            return state
+        return wait_for(observed, f"X11 state {bits}, geometry {geometry}", timeout=5)
+
+    initial = mode_info()
+    assert initial[4] == 0 and initial[5] & 7 == 7, initial
+    floating = initial[:4]
+    send("display-info")
+    _, width, height, _, _ = observer.expect("root").split()
+    full = (0, 0, int(width), int(height))
+    send("mode-foreign")
+    expect_modes(8, floating)
+    send("mode-change 1 1")  # Add fullscreen
+    expect_modes(9, full)
+
+    def covers_output():
+        ipc.wait_for_frame()
+        box = ipc.get_window_debug(identity)["client_box"]
+        # The fullscreen image must reach an old desktop/taskbar edge, not
+        # merely report a new size from XCB.
+        x = round((box["x"] + box["width"] - 5) * scale)
+        y = round((box["y"] + box["height"] - 5) * scale)
+        return ipc.sample_pixels(x, y)["pixels"] == [0xffffffff]
+
+    wait_for(covers_output, "X11 fullscreen did not present through the scene", timeout=5)
+    send("resize 10 10")
+    observer.expect("synthetic-configure 0 0 " + width + " " + height)
+    expect_modes(9, full)
+    send("mode-change 1 6")  # Add both maximize states under fullscreen
+    expect_modes(15, full)
+    send("mode-change 0 1")
+    # The default bottom taskbar reserves real space. Wait for the X
+    # geometry too; the property update precedes the X configure request.
+    expect_modes(14, predicate=lambda box: box[0] == 0 and box[2] == full[2] and
+                 0 < box[3] < full[3])
+    send("mode-change 0 6")
+    expect_modes(8, floating)
+
+    send("mode-change 2 2")  # Toggle horizontal only
+    expect_modes(10, (0, floating[1], full[2], floating[3]))
+    send("mode-change 2 2")
+    expect_modes(8, floating)
+
+    def restored():
+        ipc.wait_for_frame()
+        box = ipc.get_window_debug(identity)["client_box"]
+        inside_x = round((box["x"] + (floating[0] + floating[2] / 2) / factor) * scale)
+        inside_y = round((box["y"] + (floating[1] + floating[3] / 2) / factor) * scale)
+        outside_x = round((box["x"] + box["width"] - 5) * scale)
+        outside_y = round((box["y"] + box["height"] - 5) * scale)
+        return (ipc.sample_pixels(inside_x, inside_y)["pixels"] == [0xffffffff] and
+                ipc.sample_pixels(outside_x, outside_y)["pixels"] != [0xffffffff])
+
+    wait_for(restored, "X11 cover exit did not restore the painted geometry", timeout=5)
+    print("Native X11 EWMH passed: wire states, fullscreen composed pixels, rejected resize, maximize and restore")
+
+
 def check_scale(ipc, identity, send, observer, listener, owner_id, selection, child, launch):
     output, = ipc.get_outputs()
     scale = output["scale"]
@@ -85,6 +155,7 @@ def check_scale(ipc, identity, send, observer, listener, owner_id, selection, ch
     ipc.click()
     observer.expect(f"button-press 1 {dx} {dy}")
     observer.expect(f"button-release 1 {dx} {dy}")
+    check_modes(ipc, identity, send, observer, factor, scale)
     if scale == factor:
         send("stripes")
         def sharp():
@@ -177,6 +248,7 @@ def exercise(root, launch, command, ipc, app, child, out, selection=None):
         assert server.wait(timeout=5) == 0
         return
     click_window()
+    check_modes(ipc, identity, send, observer)
     send("title Updated")
     listener.expect(f"mapped XwaylandFixture {initial} Updated")
     send("unmap")

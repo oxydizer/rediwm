@@ -66,6 +66,8 @@ static void handle_event(xcb_generic_event_t *event) {
             win_y = cfg->y;
         }
         printf("configure %d %d %u %u\n", cfg->x, cfg->y, cfg->width, cfg->height);
+        if (event->response_type & 0x80)
+            printf("synthetic-configure %d %d %u %u\n", cfg->x, cfg->y, cfg->width, cfg->height);
         fflush(stdout);
         break;
     }
@@ -175,8 +177,74 @@ static void stripes(xcb_screen_t *screen) {
     xcb_flush(conn);
 }
 
+static const char *const mode_names[] = {
+    "_NET_WM_STATE_FULLSCREEN",
+    "_NET_WM_STATE_MAXIMIZED_HORZ",
+    "_NET_WM_STATE_MAXIMIZED_VERT",
+    "_REDIWM_FIXTURE_UNRELATED_STATE",
+};
+
+static unsigned mode_bits(xcb_window_t window, xcb_atom_t property) {
+    unsigned bits = 0;
+    xcb_get_property_reply_t *reply = xcb_get_property_reply(conn,
+        xcb_get_property(conn, 0, window, property, XCB_ATOM_ATOM, 0, 1024), NULL);
+    if (!reply) return 0;
+    if (reply->type == XCB_ATOM_ATOM && reply->format == 32 && !reply->bytes_after) {
+        xcb_atom_t *atoms = xcb_get_property_value(reply);
+        for (unsigned i = 0; i < sizeof(mode_names) / sizeof(mode_names[0]); i++) {
+            xcb_atom_t wanted = intern(mode_names[i]);
+            for (unsigned j = 0; j < reply->value_len; j++)
+                if (atoms[j] == wanted) bits |= 1u << i;
+        }
+    }
+    free(reply);
+    return bits;
+}
+
+static int mode_info(xcb_screen_t *screen) {
+    xcb_get_geometry_reply_t *box = xcb_get_geometry_reply(conn, xcb_get_geometry(conn, win), NULL);
+    if (!box) return 1;
+    unsigned modes = mode_bits(win, intern("_NET_WM_STATE"));
+    unsigned supported = mode_bits(screen->root, intern("_NET_SUPPORTED"));
+    printf("modes %d %d %u %u %u %u\n", box->x, box->y, box->width, box->height, modes, supported);
+    fflush(stdout);
+    free(box);
+    return 0;
+}
+
+static int mode_change(xcb_screen_t *screen, const char *line) {
+    unsigned action = 0, selection = 0;
+    if (sscanf(line, "%u %u", &action, &selection) != 2 || action > 2 ||
+        (selection != 1 && selection != 2 && selection != 4 && selection != 6)) return 1;
+    xcb_client_message_event_t event = {0};
+    event.response_type = XCB_CLIENT_MESSAGE;
+    event.format = 32;
+    event.window = win;
+    event.type = intern("_NET_WM_STATE");
+    event.data.data32[0] = action;
+    unsigned slot = 1;
+    for (unsigned i = 0; i < 3; i++)
+        if (selection & (1u << i)) event.data.data32[slot++] = intern(mode_names[i]);
+    event.data.data32[3] = 1; // application request
+    xcb_send_event(conn, 0, screen->root,
+        XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+        (const char *)&event);
+    xcb_flush(conn);
+    return 0;
+}
+
 static int handle_command(xcb_screen_t *screen, const char *line) {
     if (strcmp(line, "display-info") == 0) return display_info(screen);
+    if (strcmp(line, "mode-info") == 0) return mode_info(screen);
+    if (strncmp(line, "mode-change ", 12) == 0) return mode_change(screen, line + 12);
+    if (strcmp(line, "mode-foreign") == 0) {
+        // This atom is deliberately unknown to the WM; it must survive
+        // every supported state change.
+        xcb_atom_t atom = intern(mode_names[3]);
+        xcb_change_property(conn, XCB_PROP_MODE_APPEND, win, intern("_NET_WM_STATE"), XCB_ATOM_ATOM, 32, 1, &atom);
+        xcb_flush(conn);
+        return 0;
+    }
     if (strcmp(line, "stripes") == 0) {
         stripes(screen);
     } else if (strncmp(line, "keys ", 5) == 0) {
