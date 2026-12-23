@@ -16,3 +16,5 @@
 #ifdef REDIWM_NATIVE_GPU
 #include "dmabuf.h"
 #endif
+#include "desktop.h"
+#include "session-lock-server.h"

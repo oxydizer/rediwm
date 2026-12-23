@@ -47,7 +47,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         "native/Makefile",     "native/server.c",
         "native/server.h",     "native/tree.c",
         "native/capture.c",    "native/capture.h",
-        "native/lock.c",       "native/lock.h",
         "native/security.c",   "native/protocols.h",
         "native/desktop.h",    "native/nested.c",
         "native/bindings.h",   "native/activation.h",
@@ -59,6 +58,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         "node_attachment.h",   "scene_graph.h",
         "scene_sector.h",      "surface_layout.h",
     }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
+    archive.addFileInput(b.path("src/native/lock.h"));
     archive.addFileInput(b.path("src/native/drag.h"));
     archive.addFileInput(b.path("src/native/clipboard.h"));
     archive.addFileInput(b.path("src/native/text_input.h"));
