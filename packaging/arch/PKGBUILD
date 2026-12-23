@@ -54,6 +54,7 @@ optdepends=(
   'xdg-desktop-portal-wlr: screen sharing and portal integration'
   'brightnessctl: brightness controls'
   'noto-fonts-cjk: Chinese, Japanese and Korean text'
+  'noto-fonts-emoji: color emoji in the desktop and applications'
 )
 provides=('rediwm')
 conflicts=('rediwm')

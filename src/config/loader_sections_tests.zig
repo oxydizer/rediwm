@@ -371,6 +371,8 @@ test "workspace preset is independent, overrides include noop, and mode preserve
     try std.testing.expectEqualStrings("default-terminal", cfg.lookupKeybind(q.modifiers, q.sym).?.spawn);
     try std.testing.expectEqual(Action.noop, cfg.lookupKeybind(c.modifiers, c.sym).?);
     try std.testing.expectEqual(@as(u8, 2), cfg.lookupKeybind(two.modifiers, two.sym).?.workspace);
+    const emoji = try keybinds.parseKeybind("Ctrl+period");
+    try std.testing.expectEqual(Action.toggle_emoji, cfg.lookupKeybind(emoji.modifiers, emoji.sym).?);
     const v = try keybinds.parseKeybind("Super+v");
     const floating = try keybinds.parseKeybind("Super+Ctrl+v");
     const rotate = try keybinds.parseKeybind("Super+j");
@@ -382,9 +384,20 @@ test "workspace preset is independent, overrides include noop, and mode preserve
     try std.testing.expectEqual(Action.swap_right, cfg.lookupKeybind(swap.modifiers, swap.sym).?);
     try std.testing.expectEqual(Action.resize_split_right, cfg.lookupKeybind(split.modifiers, split.sym).?);
     cfg.compositor.desktop_mode = .canvas;
+    try std.testing.expectEqual(Action.toggle_emoji, cfg.lookupKeybind(emoji.modifiers, emoji.sym).?);
     try std.testing.expectEqual(Action.toggle_clipboard, cfg.lookupKeybind(v.modifiers, v.sym).?);
     try std.testing.expectEqualStrings("custom-canvas", cfg.lookupKeybind(q.modifiers, q.sym).?.spawn);
     try std.testing.expectEqual(@as(?Action, null), cfg.lookupKeybind(two.modifiers, two.sym));
+}
+
+test "emoji default follows both desktop modes and explicit noop wins" {
+    var cfg = try parse(std.testing.allocator, "[keybinds]\n\"Ctrl+period\" = \"noop\"\n", "test");
+    defer cfg.deinit();
+    const emoji = try keybinds.parseKeybind("Ctrl+period");
+    try std.testing.expectEqual(Action.noop, cfg.lookupKeybind(emoji.modifiers, emoji.sym).?);
+    cfg.compositor.desktop_mode = .tiling;
+    // Workspace bindings intentionally remain a separate preset.
+    try std.testing.expectEqual(Action.toggle_emoji, cfg.lookupKeybind(emoji.modifiers, emoji.sym).?);
 }
 
 test "no base preserves legacy themes and embedded base layers config overrides" {

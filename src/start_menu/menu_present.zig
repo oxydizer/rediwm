@@ -34,6 +34,7 @@ const Widget = ui.layout.Widget;
 pub fn wantedSize(menu: *StartMenu) size_mod.Size {
     var box: wlr.Box = undefined;
     menu.server.output_layout.getBox(menu.wlr_output, &box);
+    if (menu.mode == .emoji) return .{ .width = 520, .height = 550 };
     if (menu.mode == .clipboard) return .{ .width = 680, .height = 628 };
     if (menu.mode == .launcher) return .{
         .width = if (theme.global.start_menu_width > 0) theme.global.start_menu_width else 768,
@@ -137,7 +138,7 @@ pub fn iconsReady(menu: *StartMenu) void {
 }
 
 pub fn loadVisibleIcons(menu: *StartMenu) bool {
-    return menu.mode != .clipboard and loadStartIcons(menu);
+    return menu.mode != .clipboard and menu.mode != .emoji and loadStartIcons(menu);
 }
 
 /// The tiles, list rows and an open app's icon. An item's id is its slot in
