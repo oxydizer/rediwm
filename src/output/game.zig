@@ -9,13 +9,25 @@ const Server = @import("../Server.zig");
 const workspaces = @import("../workspaces.zig");
 
 pub fn window(output: *Output) ?*Toplevel {
+    const top = focusedOn(output) orelse return null;
+    return if (top.isFullscreen() or coversOutput(top, output)) top else null;
+}
+
+/// Like `window`, but fullscreen starts and ends when it is asked for, not
+/// when the client commits it. For decisions that do not depend on the frame
+/// being shown, such as holding a notification.
+pub fn requestedWindow(output: *Output) ?*Toplevel {
+    const top = focusedOn(output) orelse return null;
+    return if (top.fullscreen or coversOutput(top, output)) top else null;
+}
+
+fn focusedOn(output: *Output) ?*Toplevel {
     const server = output.server;
     if (server.world.panorama.output == output) return null;
     const focused = server.input.seat.keyboard_state.focused_surface orelse return null;
     const top = Toplevel.fromSurface(server, focused) orelse return null;
     if (!top.in_world or top.minimized or top.currentOutput() != output) return null;
-    if (top.isFullscreen() or coversOutput(top, output)) return top;
-    return null;
+    return top;
 }
 
 /// The focused window while it is a game in front of the user: fullscreen (as
