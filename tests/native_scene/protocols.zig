@@ -734,4 +734,5 @@ test {
     _ = @import("text.zig");
     _ = @import("selection.zig");
     _ = @import("lock.zig");
+    _ = @import("security.zig");
 }

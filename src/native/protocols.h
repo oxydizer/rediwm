@@ -18,3 +18,8 @@
 #endif
 #include "desktop.h"
 #include "session-lock-server.h"
+#include "security-context-server.h"
+#include <sys/socket.h>
+#include <poll.h>
+#include <fcntl.h>
+#include <errno.h>
