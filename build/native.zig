@@ -225,7 +225,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const source_tests = b.addTest(.{ .root_module = module, .filters = &.{"native input source model"} });
     const run_source_tests = b.addRunArtifact(source_tests);
     b.step("test-native-input-sources", "Exercise shared source labels and actual keymap observation").dependOn(&run_source_tests.step);
-    const tray_service_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native tray service", "SNI " } });
+    const tray_service_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native tray service", "native app tray", "SNI " } });
     const run_tray_service_tests = b.addRunArtifact(tray_service_tests);
     b.step("test-native-tray-service", "Exercise the shared StatusNotifier and D-Bus menu protocol").dependOn(&run_tray_service_tests.step);
     if (auth) addLockTest(b, module, use_llvm);

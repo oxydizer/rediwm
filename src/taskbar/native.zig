@@ -116,6 +116,7 @@ network_offline: bool = false,
 wifi_box: Box = .{},
 wired_box: Box = .{},
 sources: @import("native_input_source.zig") = .{},
+tray: @import("native_app_tray.zig") = .{},
 source_box: Box = .{},
 audio_feedback: bool = false,
 next_tick: i64 = 0,
@@ -177,6 +178,7 @@ pub fn deinit(self: *Bar) void {
     self.battery.dismiss();
     self.network.dismiss();
     self.sources.dismiss();
+    self.tray.dismiss();
     self.settings.dismiss();
     self.windows.deinit(a);
     self.chips.deinit(a);
@@ -295,7 +297,19 @@ fn arrange(self: *Bar) void {
     widths[pid] = @floatFromInt(button_size);
     const inset: f32 = @floatFromInt(metrics.startButtonGap());
     const end: f32 = @floatFromInt(Taskbar.edge_pad);
-    const arranged = items.arrange(self.sections.effective(self.network_presence), inset, @max(inset, length - end), length / 2, widths, Taskbar.tray_gap, Taskbar.clock_gap);
+    const effective = self.sections.effective(self.network_presence);
+    const tid = @backingInt(items.Item.tray);
+    const tray_cell = metrics.trayHit();
+    const tray_pitch = tray_cell + Taskbar.tray_gap;
+    var occupied: f32 = inset + end + min_width + 2 * Taskbar.clock_gap;
+    for (effective.order) |item| {
+        if (item == .tray or item == .windows or !effective.shown(item)) continue;
+        const size = widths[@backingInt(item)];
+        if (size > 0) occupied += size + @max(Taskbar.tray_gap, Taskbar.clock_gap);
+    }
+    if (effective.shown(.tray)) widths[tid] = @floatFromInt(self.tray.preferred(side, box.height, @intFromFloat(@max(0, length - occupied)), tray_pitch, tray_cell));
+    const arranged = items.arrange(effective, inset, @max(inset, length - end), length / 2, widths, Taskbar.tray_gap, Taskbar.clock_gap);
+    self.tray.arrange(side, box.height, arranged.x[tid], arranged.widths[tid], tray_pitch, tray_cell);
     self.capture_box = .{};
     self.recording_duration_box = .{};
     if (self.capturing) if (arranged.x[share]) |offset| {
@@ -402,7 +416,7 @@ pub fn layoutMenu(self: *Bar) void {
     var notice_anchor = self.notice_box;
     notice_anchor.x += self.box.x;
     notice_anchor.y += self.box.y;
-    if (self.picker.open or self.start.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.network.open or self.sources.open or self.settings.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
+    if (self.picker.open or self.start.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.network.open or self.sources.open or self.tray.open() or self.settings.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
     self.power_menu.layout(self.output);
     self.emoji.layout(self.output);
     var clock_anchor = self.clock_box;
@@ -425,6 +439,7 @@ pub fn layoutMenu(self: *Bar) void {
     source_anchor.x += self.box.x;
     source_anchor.y += self.box.y;
     self.sources.layout(self.work, source_anchor, self.position);
+    self.tray.layoutMenu(self.work, self.box, self.position);
     self.settings.layout(self.work);
     // Retained taskbar is primary-output only, but the picker belongs to the
     // selected output and keeps its own dimensions even when they differ.
@@ -452,13 +467,14 @@ pub fn dismiss(self: *Bar) void {
     self.battery.dismiss();
     self.network.dismiss();
     self.sources.dismiss();
+    self.tray.dismiss();
     self.settings.dismiss();
     self.picker.dismiss();
     self.dirty = true;
 }
 
 pub fn menuOpen(self: *const Bar) bool {
-    return self.picker.open or self.start.open or self.notices.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.network.open or self.sources.open or self.settings.open;
+    return self.picker.open or self.start.open or self.notices.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.network.open or self.sources.open or self.tray.open() or self.settings.open;
 }
 
 pub fn captureTooltip(self: *const Bar) ?@import("native_tooltip.zig").Target {
@@ -510,7 +526,7 @@ pub fn menuVisible(self: *const Bar) bool {
 }
 
 pub fn menuPaint(self: *Bar, pixels: [*c]u32) bool {
-    return if (self.picker.open) self.picker.paint(pixels) else if (self.settings.open) self.settings.paint(pixels) else if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.volume.open) self.volume.paint(pixels) else if (self.battery.open) self.battery.paint(pixels) else if (self.network.open) self.network.paint(pixels) else if (self.sources.open) self.sources.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
+    return if (self.picker.open) self.picker.paint(pixels) else if (self.settings.open) self.settings.paint(pixels) else if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.volume.open) self.volume.paint(pixels) else if (self.battery.open) self.battery.paint(pixels) else if (self.network.open) self.network.paint(pixels) else if (self.tray.open()) self.tray.paintMenu(pixels) else if (self.sources.open) self.sources.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
 }
 
 fn syncRecording(self: *Bar, now: i64, delay: *c_int) void {
@@ -577,7 +593,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     }
     if (self.dirty) self.arrange();
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
-    const menu = if (self.picker.open) self.picker.box else if (self.settings.open) self.settings.box else if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.volume.open) self.volume.box else if (self.battery.open) self.battery.box else if (self.network.open) self.network.box else if (self.sources.open) self.sources.box else if (self.calendar.open) self.calendar.box else if (self.start.open) self.start.box else self.notices.box;
+    const menu = if (self.picker.open) self.picker.box else if (self.settings.open) self.settings.box else if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.volume.open) self.volume.box else if (self.battery.open) self.battery.box else if (self.network.open) self.network.box else if (self.tray.open()) self.tray.menu_box else if (self.sources.open) self.sources.box else if (self.calendar.open) self.calendar.box else if (self.start.open) self.start.box else self.notices.box;
     result.menu_x = menu.x;
     result.menu_y = menu.y;
     result.menu_width = menu.width;
@@ -786,6 +802,8 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
         if (self.hover == power_id or self.power_menu.open) r.fillRect(x, y, w, h, .{ .color = palette.surface_hover, .radius = 8 });
         r.drawIcon(x + (w - 22) / 2, y + (h - 22) / 2, 22, 22, .{ .id = .power, .color = palette.window_fg });
     }
+    var tray_renderer = ui.paint.Renderer.init(pixels, width, height, 1);
+    self.tray.paintIcons(&tray_renderer, self.icon_service);
     self.dirty = false;
 }
 
@@ -820,13 +838,14 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
     const network_changed = self.network.motion(x, y, inside);
     if (hit and self.source_box.contains(local_x, local_y)) id = source_id;
     const source_changed = self.sources.motion(x, y, inside);
-    const center_changed = self.notices.motion(x, y, inside and !self.start.open and !self.power_menu.open and !self.emoji.open and !self.calendar.open and !self.volume.open and !self.battery.open and !self.network.open and !self.sources.open and !self.settings.open);
+    const tray_changed = self.tray.motion(x, y, self.box, inside and (!self.menuOpen() or self.tray.open()));
+    const center_changed = self.notices.motion(x, y, inside and !self.start.open and !self.power_menu.open and !self.emoji.open and !self.calendar.open and !self.volume.open and !self.battery.open and !self.network.open and !self.sources.open and !self.tray.open() and !self.settings.open);
     const power_changed = self.power_menu.motion(x, y, inside);
     const emoji_changed = self.emoji.motion(x, y, inside);
     const calendar_changed = self.calendar.motion(x, y, inside);
     const volume_changed = self.volume.motion(x, y, inside);
     const settings_changed = self.settings.motion(x, y, inside);
-    changed.* = self.start.motion(x, y, inside) or center_changed or power_changed or emoji_changed or calendar_changed or volume_changed or network_changed or battery_changed or source_changed or settings_changed or id != self.hover or (!inside and self.pressed != 0);
+    changed.* = self.start.motion(x, y, inside) or center_changed or power_changed or emoji_changed or calendar_changed or volume_changed or network_changed or battery_changed or source_changed or tray_changed or settings_changed or id != self.hover or (!inside and self.pressed != 0);
     if (!inside) self.pressed = 0;
     self.hover = id;
     self.dirty = self.dirty or changed.*;
@@ -843,6 +862,12 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
     }
     if (self.emoji.open) {
         self.emoji.button(code, pressed);
+        self.layoutMenu();
+        self.dirty = true;
+        return 0;
+    }
+    if ((self.tray.open() or !self.menuOpen()) and self.tray.button(code, pressed)) {
+        self.pressed = 0;
         self.layoutMenu();
         self.dirty = true;
         return 0;
@@ -1004,6 +1029,7 @@ pub fn openPower(self: *Bar) void {
     self.battery.dismiss();
     self.network.dismiss();
     self.sources.dismiss();
+    self.tray.dismiss();
     self.settings.dismiss();
     self.power_menu.show();
     self.layoutMenu();
@@ -1097,6 +1123,7 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         const id = std.fmt.allocPrint(mem, "taskbar/window/{d}", .{chip.id}) catch return;
         controls.append(mem, .{ .id = id, .rect = box.rect() }) catch return;
     }
+    if (self.visible) self.tray.appendControls(mem, &controls, self.box) catch return;
     self.start.appendFooterControls(mem, &controls) catch return;
     _ = self.inspection.answer(serial, &.{
         .width = self.output.width,
@@ -1106,7 +1133,7 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         .list_view = false,
         .location_field = empty,
         .toolbar = controls.items,
-        .menu = if (self.picker.open) self.picker.snapshot(mem) else if (self.settings.open) self.settings.snapshot(mem) else if (self.emoji.open) self.emoji.snapshot(mem) else if (self.power_menu.open) self.power_menu.snapshot(mem) else if (self.volume.open) self.volume.inspection(mem) else if (self.battery.open) self.battery.snapshot() else if (self.network.open) self.network.snapshot(mem) else if (self.sources.open) self.sources.snapshot(mem) else if (self.calendar.open) self.calendar.snapshot(mem) else if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
+        .menu = if (self.picker.open) self.picker.snapshot(mem) else if (self.settings.open) self.settings.snapshot(mem) else if (self.emoji.open) self.emoji.snapshot(mem) else if (self.power_menu.open) self.power_menu.snapshot(mem) else if (self.volume.open) self.volume.inspection(mem) else if (self.battery.open) self.battery.snapshot() else if (self.network.open) self.network.snapshot(mem) else if (self.tray.open()) self.tray.snapshot(mem) else if (self.sources.open) self.sources.snapshot(mem) else if (self.calendar.open) self.calendar.snapshot(mem) else if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
         .breadcrumbs = &.{},
         .sidebar_rows = &.{},
         .viewport = if (self.visible) self.work.rect() else self.output.rect(),

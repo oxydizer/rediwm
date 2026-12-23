@@ -229,7 +229,7 @@ pub const Service = struct {
         if (self.menu_item != 0) self.closeMenu();
         self.menu_item = id;
         self.showLevel(0);
-        return true;
+        return self.menu_item == id;
     }
 
     fn invoke(self: *Service, item: *Item, member: []const u8, x: i32, y: i32) void {
@@ -274,11 +274,11 @@ pub const Service = struct {
         self.menu_again = false;
         self.clearRows();
         if (self.port) |port| port.reset_menu(port.context, false);
-        const item = self.find(self.menu_item) orelse return;
+        const item = self.find(self.menu_item) orelse return self.closeMenu();
         var body: wire.Writer = .{ .allocator = self.allocator };
         defer body.deinit();
-        body.int(i32, parent) catch return;
-        const req = self.request(item.id) catch return;
+        body.int(i32, parent) catch return self.closeMenu();
+        const req = self.request(item.id) catch return self.closeMenu();
         _ = self.conn.call(item.owner, item.menu, menu_iface, "AboutToShow", "i", &body, req, aboutToShow, 3000) catch {
             self.allocator.destroy(req);
             self.fetchMenu();
@@ -292,16 +292,17 @@ pub const Service = struct {
             self.menu_again = true;
             return;
         }
-        const item = self.find(self.menu_item) orelse return;
+        const item = self.find(self.menu_item) orelse return self.closeMenu();
         var body: wire.Writer = .{ .allocator = self.allocator };
         defer body.deinit();
-        body.int(i32, self.menu_parent) catch return;
-        body.int(i32, 1) catch return;
-        const array = body.beginArray(4) catch return;
-        body.endArray(array) catch return;
-        const req = self.request(item.id) catch return;
+        body.int(i32, self.menu_parent) catch return self.closeMenu();
+        body.int(i32, 1) catch return self.closeMenu();
+        const array = body.beginArray(4) catch return self.closeMenu();
+        body.endArray(array) catch return self.closeMenu();
+        const req = self.request(item.id) catch return self.closeMenu();
         _ = self.conn.call(item.owner, item.menu, menu_iface, "GetLayout", "iias", &body, req, gotMenu, 3000) catch {
             self.allocator.destroy(req);
+            self.closeMenu();
             return;
         };
         self.menu_fetching = true;

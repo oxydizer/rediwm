@@ -67,6 +67,13 @@ const KeyTarget = struct {
             self.bar.dirty = true;
             return;
         }
+        if (self.bar.tray.open()) {
+            self.bar.tray.authorize(native.desktop_hardware_active(self.host.server));
+            self.bar.tray.key(sym);
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
         if (self.bar.sources.open) {
             self.host.updateSourceAuthorization();
             self.bar.sources.key(sym, self.shift);
@@ -125,7 +132,7 @@ const KeyTarget = struct {
 
     pub fn keyRepeats(self: *KeyTarget, sym: u32, text: []const u8) bool {
         if (self.bar.network.open) return self.bar.network.keyRepeats(sym, text, self.ctrl, self.alt);
-        if (self.bar.picker.open or self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open or self.bar.calendar.open or self.bar.volume.open or self.bar.battery.open or self.bar.sources.open or self.bar.settings.open) return false;
+        if (self.bar.picker.open or self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open or self.bar.calendar.open or self.bar.volume.open or self.bar.battery.open or self.bar.sources.open or self.bar.tray.open() or self.bar.settings.open) return false;
         if (self.bar.start.open) return !self.ctrl and !self.alt and switch (sym) {
             c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => true,
             else => text.len > 0 and text[0] >= ' ' and text[0] != 127,
@@ -724,6 +731,9 @@ const Host = struct {
         self.sources.init(self.loop, .{ .context = self, .changed = sourceChanged, .change_group = sourceSelect });
         self.bar.sources.model = &self.sources;
         self.sources.startMethods(self.env, self.managed_seat);
+        self.bar.tray.context = self;
+        self.bar.tray.changed = notificationChanged;
+        if (self.bar.sections.shown(.tray)) self.bar.tray.start(self.loop, self.env, self.managed_seat);
         self.notifications.context = self;
         self.notifications.changed = notificationChanged;
         self.bar.notices.manager = &self.notifications;
@@ -1337,6 +1347,7 @@ const Host = struct {
         if (self.bar.picker.open and !self.pickerStillValid()) self.bar.dismiss();
         self.updateNetworkAuthorization();
         self.updateSourceAuthorization();
+        self.bar.tray.authorize(native.desktop_hardware_active(self.server));
         var recording_delay: c_int = 0;
         if (self.recording.step(@import("platform").clock.monotonicMs(), &recording_delay)) self.bar.dirty = true;
         const changed = self.bar.step(self.server, width, height, revision, @ptrCast(box), @ptrCast(delay));
@@ -1445,6 +1456,12 @@ const Host = struct {
         const self = from(context);
         if (self.bar.picker.open) return true;
         const pixels = ui.widgets.scroll_container.axisDeltaPx(delta, discrete);
+        self.bar.tray.authorize(native.desktop_hardware_active(self.server));
+        if ((self.bar.tray.open() or !self.bar.menuOpen()) and self.bar.tray.scroll(pixels, discrete)) {
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return true;
+        }
         const changed = if (self.bar.settings.open) self.bar.settings.scroll(pixels) else if (self.bar.volume.open) self.bar.volume.scroll(delta, discrete, self.target.shift) else if (self.bar.network.open) self.bar.network.scroll(pixels) else if (self.bar.sources.open) self.bar.sources.scroll(pixels) else if (self.bar.emoji.open) self.bar.emoji.wheel(pixels) else if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
         if (!changed) return false;
         self.bar.dirty = true;
@@ -1456,6 +1473,7 @@ const Host = struct {
         if (pressed) self.text_paste.cancel();
         self.updateNetworkAuthorization();
         self.updateSourceAuthorization();
+        self.bar.tray.authorize(native.desktop_hardware_active(self.server));
         if (self.bar.picker.open and !self.pickerStillValid()) {
             self.bar.dismiss();
             return 0;
@@ -1623,6 +1641,7 @@ const Host = struct {
         if (self.power) |*power| power.deinit();
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
+        self.bar.tray.stop();
         self.bar.sources.dismiss();
         self.bar.sources.model = null;
         self.sources.deinit();
@@ -1789,6 +1808,7 @@ pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.s
 
 test {
     _ = @import("tray_service.zig");
+    _ = @import("taskbar/native_app_tray.zig");
     _ = @import("taskbar/native_start.zig");
     _ = @import("notifications/native_manager.zig");
     _ = @import("taskbar/native_notifications.zig");
