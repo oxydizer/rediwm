@@ -60,6 +60,8 @@ pub fn patch(a: std.mem.Allocator, original: []const u8, id: []const u8, comptim
     defer old.deinit();
     const serialized = if (@TypeOf(value) == bool)
         try std.fmt.allocPrint(a, "{}", .{value})
+    else if (@typeInfo(@TypeOf(value)) == .@"enum")
+        try std.fmt.allocPrint(a, "\"{s}\"", .{@tagName(value)})
     else
         try std.fmt.allocPrint(a, "{d}", .{value});
     defer a.free(serialized);

@@ -114,6 +114,9 @@ pub const source =
     \\left_handed      = false     # true swaps left/right mouse buttons (touchpad: tap and click too)
     \\tap_to_click      = true
     \\tap_drag          = true
+    \\click_lock        = false    # libinput 1.33: supported mouse and trackpoint devices
+    \\tap_button_map    = "device_default" # lrm, lmr, lrn (left/right/none)
+    \\tap_drag_fingers  = "device_default" # single, single_two, single_two_three
     \\disable_while_typing = true
     \\disable_while_typing_touchpad = true
     \\# Empty XKB names use XKB_DEFAULT_* or system defaults.
@@ -136,7 +139,8 @@ pub const source =
     \\# values in [[input_device]] records keyed by a stable generated id.
     \\# Omitted device fields inherit these defaults; delete a field to reset it.
     \\# Device fields: pointer_speed, natural_scroll, left_handed, tap_to_click,
-    \\# tap_drag, disable_while_typing. The latter and speed inherit the *_touchpad
+    \\# tap_drag, click_lock, tap_button_map, tap_drag_fingers, disable_while_typing.
+    \\# Disable while typing and pointer speed inherit the *_touchpad
     \\# defaults on touchpads. Scroll direction is controlled per device.
     \\# Touchscreens use the same record table with a generated touch-v1: id.
     \\# Set output = "DP-1" to assign a touchscreen to a display.

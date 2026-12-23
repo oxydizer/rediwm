@@ -304,7 +304,7 @@ def verify_trackball_profile(fixture, ui, ipc):
 
 
 
-def run_session(fixture, restart):
+def run_session(fixture, restart, modern):
     with IPCClient(fixture.directory, timeout=15) as ipc:
         ipc.wait_for("wallpaper_presented", timeout_ms=10000)
         fixture.command(1, 0)  # mouse
@@ -317,6 +317,15 @@ def run_session(fixture, restart):
         fixture.select(ui, ipc, 0)
         state = fixture.state()
         if restart:
+            if modern:
+                assert state[0]["click_lock"]
+                assert ui.find("click_lock")["on"]
+                fixture.select(ui, ipc, 1)
+                assert ui.find("tap_button_map")["selected_index"] == 2
+                assert ui.find("tap_drag_fingers")["selected_index"] == 0
+                assert ui.find("click_lock")["is_disabled"]
+                fixture.select(ui, ipc, 0)
+                print("PASS: libinput 1.33 preferences survive restart")
             assert state[0]["natural"] is False and state[1]["natural"] is True, state
             assert state[0]["speed"] > .4 and math.isclose(state[1]["speed"], .6, abs_tol=1e-6), state
             assert state[0]["left"] is True and state[1]["left"] is False, state
@@ -332,6 +341,19 @@ def run_session(fixture, restart):
             assert fixture.state()[5]["natural"] and not fixture.state()[5]["left"]
             assert ui.find("pointer_reset")["is_disabled"]
             assert_origins(ui, {"pointer_speed": "Default", "natural_scroll": "Default", "left_handed": "Default"})
+            if modern:
+                fixture.select(ui, ipc, 1)
+                fixture.click(ui, "pointer_reset")
+                assert ui.find("tap_button_map")["selected_index"] == 0
+                assert ui.find("tap_drag_fingers")["selected_index"] == 2
+                assert_origins(ui, {"tap_button_map": "Default", "tap_drag_fingers": "Default"})
+                fixture.select(ui, ipc, 0)
+                fixture.click(ui, "pointer_reset")
+                assert not fixture.state()[0]["click_lock"]
+                assert_origins(ui, {"click_lock": "Default"})
+                assert not any("click_lock" in r or "tap_button_map" in r or "tap_drag_fingers" in r
+                               for r in fixture.saved()["input_device"])
+                print("PASS: libinput 1.33 reset restores device defaults")
             print("PASS: per-device settings and reset-to-default inheritance restored after compositor restart")
             return
 
@@ -351,6 +373,15 @@ def run_session(fixture, restart):
         fixture.click(ui, "natural_scroll")
         fixture.click(ui, "pointer_speed", .85)
         fixture.click(ui, "left_handed")
+        if modern:
+            assert ui.find("tap_button_map")["is_disabled"]
+            assert ui.find("tap_drag_fingers")["is_disabled"]
+            fixture.click(ui, "click_lock")
+            assert fixture.state()[0]["click_lock"]
+        else:
+            assert ui.find("click_lock")["is_disabled"]
+            assert ui.find("tap_button_map")["is_disabled"]
+            assert ui.find("tap_drag_fingers")["is_disabled"]
         state = fixture.state()
         assert state[0]["natural"] is False and state[0]["speed"] > .4 and state[0]["left"] is True, state
         assert state[1] == untouched, (state[1], untouched)
@@ -364,6 +395,23 @@ def run_session(fixture, restart):
         state = fixture.state()
         assert not state[1]["tap"] and state[1]["drag"] and not state[1]["dwt"], state
         assert_origins(ui, {"pointer_speed": "Default", "natural_scroll": "Default", "tap_to_click": "Custom", "tap_drag": "Custom", "disable_while_typing": "Custom"})
+        if modern:
+            assert ui.find("click_lock")["is_disabled"]
+            for name, index in (("tap_button_map", 2), ("tap_drag_fingers", 0)):
+                assert not ui.find(name)["is_disabled"]
+                ui.click(ui.scroll_into_view(name), panel="control_center")
+                ui.wait_settled("control_center")
+                ipc.key_down_up(102)  # Home
+                for _ in range(index):
+                    ipc.key_down_up(108)  # Down
+                ipc.key_down_up(28)  # Return
+                wait(lambda: ui.find("pointer_settings_status")["label"] != "Saving…"
+                     and ui.find(name)["selected_index"] == index, "libinput configuration saved")
+                ui.wait_settled("control_center")
+            assert any(r.get("click_lock") is True for r in fixture.saved()["input_device"])
+            assert any(r.get("tap_button_map") == "lrn" and r.get("tap_drag_fingers") == "single"
+                       for r in fixture.saved()["input_device"])
+            print("PASS: libinput 1.33 controls and per-device persistence")
         capture_input(ui, ipc, "touchpad")
         saved = fixture.saved()
         records = saved["input_device"]
@@ -455,6 +503,9 @@ def run():
         root = Path(directory)
         flags = shlex.split(subprocess.check_output(
             ["pkg-config", "--cflags", "--libs", "wlroots-0.20", "wayland-server", "libinput", "libudev"], text=True))
+        modern = subprocess.run(["pkg-config", "--atleast-version=1.33", "libinput"]).returncode == 0
+        if modern:
+            flags.append("-DREDIWM_TEST_LIBINPUT_133")
         hook = root / "pointer-settings.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
                         str(ROOT / "tests/pointer_settings_hook.c"), "-o", str(hook), *flags, "-ldl"], check=True)
@@ -464,7 +515,7 @@ def run():
             runtime.mkdir(mode=0o700)
             fixture = Fixture(runtime, hook, config)
             try:
-                run_session(fixture, restart)
+                run_session(fixture, restart, modern)
                 config = fixture.config_file.read_text()
             except Exception:
                 fixture.log.flush()

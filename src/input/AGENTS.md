@@ -9,6 +9,14 @@
   defaults and stay ambiguous for their remaining connection lifetimes.
   `tests/input_persistence.py` uses a noninstalled backend fixture; physical
   touchpad/mouse scroll feel and libinput DWT pairing still need manual checks.
+  Libinput 1.33 adds Click Lock, tap button mapping (LRN), and tap-and-drag
+  finger limits. The wrappers omit unavailable symbols with header checks
+  and check the selected device's capabilities before applying the setting.
+  Click Lock defaults off; both tap choices inherit the device defaults.
+  The same per-device save/reset transaction covers them, including rollback.
+  Test with 1.33.1 or later; the fixture also supports older libinput headers.
+  Real hardware must qualify holding and releasing a locked button and
+  changing tap mappings while the touchpad is active.
 
 * **Text input/IME** (`text_input.zig`, `text_input_v1.zig`): `syncFocus` is the only enter path.
   A v1 field names its seat and surface in `activate`. Its setters work

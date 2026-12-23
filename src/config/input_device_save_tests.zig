@@ -217,3 +217,32 @@ test "restoring automatic mapping strips only the output assignment" {
     try std.testing.expectEqual(@as(?[]const u8, null), restarted.input_devices[0].output);
     try std.testing.expectEqual(@as(?bool, null), restarted.input_devices[0].natural_scroll);
 }
+
+test "libinput 1.33 preferences round-trip independently and reset to device defaults" {
+    const a = std.testing.allocator;
+    const original = "[[input_device]]\nid = \"pad\"\n[[input_device]]\nid = \"mouse\"\n";
+    const mapping = try save.patch(a, original, "pad", "tap_button_map", .lrn);
+    defer a.free(mapping);
+    const fingers = try save.patch(a, mapping, "pad", "tap_drag_fingers", .single);
+    defer a.free(fingers);
+    const lock = try save.patch(a, fingers, "mouse", "click_lock", true);
+    defer a.free(lock);
+    var cfg = try loader.parse(a, lock, "new-input");
+    defer cfg.deinit();
+    const pad = device.resolve(cfg.input, cfg.input_devices, "pad", true);
+    const mouse = device.resolve(cfg.input, cfg.input_devices, "mouse", false);
+    try std.testing.expectEqual(loader.InputConfig.TapButtonMap.lrn, pad.tap_button_map);
+    try std.testing.expectEqual(loader.InputConfig.TapDragFingers.single, pad.tap_drag_fingers);
+    try std.testing.expect(!pad.click_lock and mouse.click_lock);
+    try std.testing.expectEqual(loader.InputConfig.TapButtonMap.device_default, mouse.tap_button_map);
+    try std.testing.expectEqual(loader.InputConfig.TapDragFingers.device_default, mouse.tap_drag_fingers);
+    const reset = try save.resetPatch(a, lock, "pad");
+    defer a.free(reset);
+    var restored = try loader.parse(a, reset, "reset");
+    defer restored.deinit();
+    const reset_pad = device.resolve(restored.input, restored.input_devices, "pad", true);
+    try std.testing.expectEqual(loader.InputConfig.TapButtonMap.device_default, reset_pad.tap_button_map);
+    try std.testing.expectEqual(loader.InputConfig.TapDragFingers.device_default, reset_pad.tap_drag_fingers);
+    try std.testing.expect(device.resolve(restored.input, restored.input_devices, "mouse", false).click_lock);
+    try std.testing.expectError(error.InvalidConfig, loader.parse(a, "[[input_device]]\nid = \"pad\"\ntap_button_map = \"invalid\"\n", "invalid-map"));
+}

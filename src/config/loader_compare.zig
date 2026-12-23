@@ -75,7 +75,7 @@ pub fn inputEql(first: InputConfig, second: InputConfig) bool {
                 for (left, right) |first_item, second_item| if (!std.mem.eql(u8, first_item, second_item)) return false;
             },
             bool, u32, f32 => if (left != right) return false,
-            AccelProfile, PanModifier => if (left != right) return false,
+            AccelProfile, PanModifier, InputConfig.TapButtonMap, InputConfig.TapDragFingers => if (left != right) return false,
             [2]f32 => if (left[0] != right[0] or left[1] != right[1]) return false,
             else => @compileError("no input equality for " ++ field_name),
         }

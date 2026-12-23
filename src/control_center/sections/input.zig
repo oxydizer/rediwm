@@ -21,7 +21,8 @@ const libinput = @import("../../libinput.zig");
 
 var next_touch_save_generation: u64 = 0;
 
-const bool_keys = [_][]const u8{ "natural_scroll", "left_handed", "tap_to_click", "tap_drag", "disable_while_typing" };
+const bool_keys = [_][]const u8{ "natural_scroll", "left_handed", "tap_to_click", "tap_drag", "disable_while_typing", "click_lock" };
+const choice_keys = [_][]const u8{ "tap_button_map", "tap_drag_fingers" };
 
 const default_speed_step: f32 = 0.1;
 const default_delay_step: f32 = 50;
@@ -42,9 +43,12 @@ pub const Section = struct {
     speed_group_children: [2]Widget = undefined,
     speed_header_children: [2]Widget = undefined,
     speed_label_children: [2]Widget = undefined,
-    bool_rows: [bool_keys.len]Widget = undefined,
+    bool_rows: [bool_keys.len + choice_keys.len]Widget = undefined,
     bool_row_children: [bool_keys.len][2]Widget = undefined,
     bool_label_children: [bool_keys.len][2]Widget = undefined,
+    choice_row_children: [choice_keys.len][2]Widget = undefined,
+    choice_label_children: [choice_keys.len][2]Widget = undefined,
+    choice_labels: [choice_keys.len][3][]const u8 = undefined,
     speed_value_buf: [16]u8 = undefined,
     pan_speed_row_children: [2]Widget = undefined,
     canvas_three_finger_pan_row_children: [2]Widget = undefined,
@@ -281,6 +285,9 @@ fn markCustom(section: *Section, comptime key: []const u8) void {
         inline for (bool_keys, 0..) |candidate, i| {
             if (comptime std.mem.eql(u8, candidate, key)) break :blk &section.bool_label_children[i][1];
         }
+        inline for (choice_keys, 0..) |candidate, i| {
+            if (comptime std.mem.eql(u8, candidate, key)) break :blk &section.choice_label_children[i][1];
+        }
         unreachable;
     };
     label.kind.text.content = i18n.tr("Custom");
@@ -345,6 +352,48 @@ fn buildToggle(self: *Section, pointer: ?*Pointer, index: usize, comptime key: [
         },
     };
     return row(&self.bool_row_children[index]);
+}
+
+fn buildDeviceChoice(
+    section: *Section,
+    pointer: ?*Pointer,
+    index: usize,
+    comptime key: []const u8,
+    title: []const u8,
+    labels: [3][]const u8,
+    comptime values: [3]config.input_device.Value(key),
+    comptime getter: anytype,
+    comptime setter: anytype,
+) Widget {
+    const actual = if (pointer) |target| getter(target.device) else null;
+    const editable = if (pointer) |target| target.persistentId() != null else false;
+    const choice = if (actual) |value| std.mem.indexOfScalar(config.input_device.Value(key), &values, value) else null;
+    section.choice_labels[index] = labels;
+    section.choice_label_children[index] = .{ fgLabel(title), originLabel(section, pointer, key, choice != null) };
+    section.choice_row_children[index] = .{
+        .{ .kind = .container, .direction = .column, .gap = 4, .children = &section.choice_label_children[index] },
+        .{
+            .name = key,
+            .kind = .{ .select = .{
+                .labels = &section.choice_labels[index],
+                .selected = choice,
+                .disabled = choice == null or !editable,
+                .owner = section,
+                .id = if (pointer) |target| @intCast(target.id) else 0,
+                .on_change = &struct {
+                    fn changed(owner: ?*anyopaque, id: usize, selected_index: usize) void {
+                        const live: *Section = @ptrCast(@alignCast(owner orelse return));
+                        if (selected_index >= values.len) return refresh(live);
+                        _ = changeDevice(live, id, key, values[selected_index], getter, setter);
+                        if (live.status != .none) refresh(live);
+                    }
+                }.changed,
+            } },
+            .width = .{ .fixed = panel.metrics.select_width },
+            .height = .{ .fixed = panel.metrics.control_height },
+        },
+    };
+    return row(&section.choice_row_children[index]);
 }
 
 /// Prepare memory before touching hardware or disk. Only publish the new
@@ -482,6 +531,9 @@ const reset_fields = .{
     .{ "left_handed", libinput.getLeftHanded, libinput.setLeftHanded },
     .{ "tap_to_click", libinput.getTapToClick, libinput.setTapToClick },
     .{ "tap_drag", libinput.getTapDrag, libinput.setTapDrag },
+    .{ "click_lock", libinput.getClickLock, libinput.setClickLock },
+    .{ "tap_button_map", libinput.getTapButtonMap, libinput.setTapButtonMap },
+    .{ "tap_drag_fingers", libinput.getTapDragFingers, libinput.setTapDragFingers },
     .{ "disable_while_typing", libinput.getDisableWhileTyping, libinput.setDisableWhileTyping },
 };
 
@@ -491,13 +543,16 @@ const DeviceSnapshot = struct {
     left_handed: ?bool = null,
     tap_to_click: ?bool = null,
     tap_drag: ?bool = null,
+    click_lock: ?bool = null,
+    tap_button_map: ?libinput.TapButtonMap = null,
+    tap_drag_fingers: ?libinput.TapDragFingers = null,
     disable_while_typing: ?bool = null,
 };
 
-fn restoreDevice(pointer: *Pointer, previous: DeviceSnapshot, changed: u8) bool {
+fn restoreDevice(pointer: *Pointer, previous: DeviceSnapshot, changed: u16) bool {
     var restored = true;
     inline for (reset_fields, 0..) |field, i| {
-        if (changed & (@as(u8, 1) << i) != 0) {
+        if (changed & (@as(u16, 1) << i) != 0) {
             if (field[2](pointer.device, @field(previous, field[0]).?) != .applied) restored = false;
         }
     }
@@ -528,7 +583,7 @@ fn onResetDevice(owner: ?*anyopaque, id: usize) void {
     var previous: DeviceSnapshot = .{};
     inline for (reset_fields) |field| @field(previous, field[0]) = field[1](pointer.device);
     const defaults = config.input_device.resolve(server.config.input, &.{}, null, libinput.isTouchpad(pointer.device));
-    var changed: u8 = 0;
+    var changed: u16 = 0;
     inline for (reset_fields, 0..) |field, i| {
         if (@field(previous, field[0])) |before| {
             const value = @field(defaults, field[0]);
@@ -537,7 +592,7 @@ fn onResetDevice(owner: ?*anyopaque, id: usize) void {
                     section.status = if (restoreDevice(pointer, previous, changed)) .reset_failed else .reset_restore_failed;
                     return refresh(section);
                 }
-                changed |= @as(u8, 1) << i;
+                changed |= @as(u16, 1) << i;
             }
         }
     }
@@ -578,7 +633,7 @@ const ResetDevice = struct {
     pointer_id: u64,
     generation: u64,
     previous: DeviceSnapshot,
-    changed: u8,
+    changed: u16,
     lease: u64,
     result: anyerror!void = error.NotFinished,
 
@@ -904,6 +959,9 @@ pub fn build(out: *Section, input: *Input) void {
         buildToggle(out, pointer, 2, "tap_to_click", i18n.tr("Tap to click"), libinput.getTapToClick, libinput.setTapToClick),
         buildToggle(out, pointer, 3, "tap_drag", i18n.tr("Tap and drag"), libinput.getTapDrag, libinput.setTapDrag),
         buildToggle(out, pointer, 4, "disable_while_typing", i18n.tr("Disable while typing"), libinput.getDisableWhileTyping, libinput.setDisableWhileTyping),
+        buildToggle(out, pointer, 5, "click_lock", i18n.tr("Click Lock"), libinput.getClickLock, libinput.setClickLock),
+        buildDeviceChoice(out, pointer, 0, "tap_button_map", i18n.tr("Tap button mapping"), .{ i18n.tr("Left, right, middle"), i18n.tr("Left, middle, right"), i18n.tr("Left, right, none") }, .{ .lrm, .lmr, .lrn }, libinput.getTapButtonMap, libinput.setTapButtonMap),
+        buildDeviceChoice(out, pointer, 1, "tap_drag_fingers", i18n.tr("Tap and drag fingers"), .{ i18n.tr("One finger"), i18n.tr("One or two fingers"), i18n.tr("One, two, or three fingers") }, .{ .single, .single_two, .single_two_three }, libinput.getTapDragFingers, libinput.setTapDragFingers),
     };
     layout.appendRow(&out.row_storage, &row_count, .{ .kind = .container, .direction = .column, .gap = 10, .children = &out.bool_rows });
     out.titlebar_scroll_row_children = .{

@@ -79,6 +79,9 @@ pub const input_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(InputConfig)
     .left_handed = .boolean,
     .tap_to_click = .boolean,
     .tap_drag = .boolean,
+    .click_lock = .boolean,
+    .tap_button_map = .enumeration,
+    .tap_drag_fingers = .enumeration,
     .disable_while_typing = .boolean,
     .disable_while_typing_touchpad = .boolean,
     .key_repeat_delay = .{ .uint = .{ .min = 1, .max = 5000 } },
@@ -100,6 +103,9 @@ pub const input_device_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(@impo
     .left_handed = input_rules.left_handed,
     .tap_to_click = input_rules.tap_to_click,
     .tap_drag = input_rules.tap_drag,
+    .click_lock = input_rules.click_lock,
+    .tap_button_map = input_rules.tap_button_map,
+    .tap_drag_fingers = input_rules.tap_drag_fingers,
     .disable_while_typing = input_rules.disable_while_typing,
     .output = .string,
 };
@@ -312,7 +318,7 @@ pub fn ruleHint(comptime rule: FieldRule) []const u8 {
 }
 
 pub fn enumHint(comptime T: type) []const u8 {
-    const names = std.meta.fieldNames(T);
+    const names = std.meta.fieldNames(if (@typeInfo(T) == .optional) @typeInfo(T).optional.child else T);
     var hint: []const u8 = "";
     for (names, 0..) |name, i| {
         const separator = if (i == 0) "" else if (i + 1 == names.len) " or " else ", ";
@@ -507,6 +513,7 @@ pub fn parseColumnWidths(compositor_config: *CompositorConfig, value: []const u8
 }
 
 pub fn parseEnum(comptime T: type, value: []const u8) !T {
+    if (@typeInfo(T) == .optional) return try parseEnum(@typeInfo(T).optional.child, value);
     const trimmed = std.mem.trim(u8, value, " \t");
     const text = if (trimmed.len >= 2 and trimmed[0] == '"' and trimmed[trimmed.len - 1] == '"')
         trimmed[1 .. trimmed.len - 1]

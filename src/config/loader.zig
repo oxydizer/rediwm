@@ -93,6 +93,9 @@ pub const default_smooth_scroll_exclude = [_][]const u8{
 };
 
 pub const InputConfig = struct {
+    pub const TapButtonMap = enum { device_default, lrm, lmr, lrn };
+    pub const TapDragFingers = enum { device_default, single, single_two, single_two_three };
+
     xkb_layout: []const u8 = "",
     xkb_variant: []const u8 = "",
     xkb_options: []const u8 = "",
@@ -138,6 +141,9 @@ pub const InputConfig = struct {
     left_handed: bool = false,
     tap_to_click: bool = true,
     tap_drag: bool = true,
+    click_lock: bool = false,
+    tap_button_map: TapButtonMap = .device_default,
+    tap_drag_fingers: TapDragFingers = .device_default,
     disable_while_typing: bool = true,
     disable_while_typing_touchpad: bool = true,
     key_repeat_delay: u32 = 400,

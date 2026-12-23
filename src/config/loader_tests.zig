@@ -371,6 +371,8 @@ test "input and theme reload detect every field and compare strings by content" 
                 .super => .super_alt,
                 .super_alt => .super,
             },
+            InputConfig.TapButtonMap => .lrn,
+            InputConfig.TapDragFingers => .single,
             [2]f32 => .{ @field(original, field_name)[0] + 0.1, @field(original, field_name)[1] + 0.1 },
             else => @compileError("add an input change fixture for " ++ field_name),
         };
