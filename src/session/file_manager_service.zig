@@ -93,6 +93,14 @@ fn show(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     try conn.reply(msg, "", &empty);
 }
 
+/// Open a directory in the user's preferred file manager.
+pub fn openFolder(server: *Server, folder: []const u8) void {
+    if (server.greeter_mode or server.locker != null or server.polkit_dialog != null) return;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    open(server, arena.allocator(), folder, &.{});
+}
+
 fn open(server: *Server, a: std.mem.Allocator, folder: []const u8, items: []const []const u8) void {
     const snapshot = server.start_menu_catalog.retainSnapshot();
     defer snapshot.release();

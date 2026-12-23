@@ -516,6 +516,7 @@ fn onWorkerComplete(res: worker.Result) void {
             return;
         }
         if (mgr.server.locker != null or mgr.server.shutting_down) return;
+        if (res.path) |published_path| @import("../capture/folders.zig").remember(mgr.server, .screenshots, published_path);
         if (res.png) |png| {
             @import("../clipboard.zig").copyPng(mgr.server, png) catch {
                 picker.report(mgr.server, i18n.tr("Screenshot saved; clipboard failed"), res.path orelse "");

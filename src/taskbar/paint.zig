@@ -117,7 +117,7 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
         // Going between one raster and two repaints the item.
         if (split != bar.tray_split[i]) dirty.* = true;
         if (renderTray(bar, now_ms, i, split, dirty) and
-            i == @intFromEnum(TrayKind.volume) and (causes & paint_audio) != 0) stats.recordTaskbarAudioPaint();
+            i == @backingInt(TrayKind.volume) and (causes & paint_audio) != 0) stats.recordTaskbarAudioPaint();
     }
     _ = renderItem(bar, now_ms, .clock, .clock, 0, bar.clock_node, &bar.clock_dirty);
     _ = renderItem(bar, now_ms, .battery, .battery, 0, bar.battery_node, &bar.battery_dirty);
@@ -193,7 +193,8 @@ fn renderSplitTitle(bar: *Taskbar, now_ms: i64, chip: *Taskbar.ChipState, memo: 
             if (body) |buf| buf.base.drop();
             return false;
         }
-    else null;
+    else
+        null;
     defer if (replacement) |buf| buf.base.drop();
     const started = stats.nowNs();
     if (body) |buf| paintPreparedPart(bar, now_ms, .{ .chip = chip }, key.left, 0, key.width, height, buf, .body);
@@ -212,7 +213,7 @@ fn renderSplitTitle(bar: *Taskbar, now_ms: i64, chip: *Taskbar.ChipState, memo: 
         if (titleContrastTrace()) {
             const sample = key.sample;
             std.log.info("D3_TRACE fill ms={d} chip={d} rgba={any} rect={d},{d},{d},{d} scale={d} active={any} attention={any} hover={d} press={d} proximity={any}", .{
-                now_ms, chip.toplevel.id, under, rect.x, rect.y, rect.w, rect.h, scale,
+                now_ms,        chip.toplevel.id, under,        rect.x,       rect.y,           rect.w, rect.h, scale,
                 sample.active, sample.attention, sample.hover, sample.press, sample.proximity,
             });
         }
@@ -260,8 +261,7 @@ fn rasterLeft(bar: *Taskbar, part: Part, area_x: i32) i32 {
 /// Whether this bar paints glyph layers (`glyph_layers.wanted`).
 pub fn glyphLayersWanted(bar: *Taskbar) bool {
     const look = @import("../effects/material_scene.zig").currentTaskbar(bar.server);
-    return glyph_layers.wanted(bar.server.config.compositor.taskbar_material_enabled,
-        look != null and look.?.preset == .clear, bar.glass_effect != null);
+    return glyph_layers.wanted(bar.server.config.compositor.taskbar_material_enabled, look != null and look.?.preset == .clear, bar.glass_effect != null);
 }
 
 pub fn startSplitWanted(bar: *Taskbar, layers: bool) bool {
@@ -309,7 +309,8 @@ fn renderStart(bar: *Taskbar, now_ms: i64, split: bool) void {
         defer body.base.drop();
         const replacement: ?*BarBuffer = if (!bar.start_split or key != bar.start_glyph_key)
             BarBuffer.forPart(bar, x, area.y, width, area.height) catch return
-        else null;
+        else
+            null;
         defer if (replacement) |buf| buf.base.drop();
         const started = stats.nowNs();
         paintPreparedPart(bar, now_ms, .start, x, area.y, width, area.height, body, .body);
@@ -346,7 +347,7 @@ pub fn traySplitWanted(bar: *Taskbar, i: usize, layers: bool) bool {
 /// What tray item `i` shows now, as far as adaptation goes: alerts keep their
 /// danger color, busy transfers their accent arc and dots.
 fn trayGlyph(bar: *Taskbar, i: usize) glyph_layers.Glyph {
-    const kind: TrayKind = @enumFromInt(i);
+    const kind: TrayKind = @fromBackingInt(@intCast(i));
     return switch (kind) {
         .volume => .{ .alert = bar.audio_muted },
         .wifi, .wired => .{ .alert = bar.network_offline },
@@ -354,13 +355,13 @@ fn trayGlyph(bar: *Taskbar, i: usize) glyph_layers.Glyph {
             const summary = client.model.summary();
             break :busy summary.active != 0 or summary.attention or summary.failed > 0;
         } else false },
-        .power, .input_source, .desktop_mode => .{},
+        .power, .input_source, .desktop_mode, .capture_folders => .{},
     };
 }
 
 /// Everything that draws tray item `i`'s glyph raster (`glyph_layers.key`).
 fn trayGlyphKey(bar: *Taskbar, now_ms: i64, i: usize, x: i32, y: i32, width: i32, height: i32) u64 {
-    const kind: TrayKind = @enumFromInt(i);
+    const kind: TrayKind = @fromBackingInt(@intCast(i));
     const color = Color.lerp(Color.tray_icon(), Color.tray_icon_hover(), bar.tray[i].hover.value(now_ms));
     const part_x: f32 = if (bar.position.vertical())
         @floatFromInt(@divTrunc(bar.box.width - trayHit(), 2))
@@ -535,11 +536,11 @@ fn paintPreparedPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
     }
     if (part == .tray and layers != .body) {
         const i = part.tray;
-        const kind: TrayKind = @enumFromInt(i);
+        const kind: TrayKind = @fromBackingInt(@intCast(i));
         const alert = switch (kind) {
             .volume => bar.audio_muted,
             .wifi, .wired => bar.network_offline,
-            .power, .input_source, .desktop_mode, .transfers => false,
+            .power, .input_source, .desktop_mode, .transfers, .capture_folders => false,
         };
         const color = if (alert) blk: {
             var danger = Color.fromRgba(ui_theme.taskbar(.danger));
@@ -563,6 +564,7 @@ fn paintPreparedPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
                 .wired => .ethernet,
                 .volume => @import("ui").layout.volumeIcon(bar.audio_volume, bar.audio_muted),
                 .power => .power,
+                .capture_folders => .folder,
                 .desktop_mode => switch (bar.server.world.workspaces.mode) {
                     .classic => .display,
                     .canvas => .desktop_canvas,
@@ -775,14 +777,14 @@ pub fn paintTrayPixel(band_h: i32, hover: f32, press: f32, tray_x: f32, px: f32,
 
 fn backgroundPixel(bar: *Taskbar, px: f32, py: f32, scale: f32, fill: Color) Color {
     return shape.background(Color, .{
-            .width = @floatFromInt(bar.box.width),
-            .height = @floatFromInt(bar.box.height),
-            .radius = shape.effectiveRadius(barRadius(), @min(bar.box.width, bar.box.height)),
-            .outline = ui_theme.global.taskbar_outline_width,
-            .flush = bar.flush,
-            .top = bar.position == .top,
-            .side = if (bar.position.vertical()) bar.position else null,
-        }, px, py, scale, fill, Color.outline());
+        .width = @floatFromInt(bar.box.width),
+        .height = @floatFromInt(bar.box.height),
+        .radius = shape.effectiveRadius(barRadius(), @min(bar.box.width, bar.box.height)),
+        .outline = ui_theme.global.taskbar_outline_width,
+        .flush = bar.flush,
+        .top = bar.position == .top,
+        .side = if (bar.position.vertical()) bar.position else null,
+    }, px, py, scale, fill, Color.outline());
 }
 
 /// The glass effect whose blur colors the clock and the tray glyph layers
@@ -876,7 +878,7 @@ fn traceTitleEffect(bar: *Taskbar, chip: *Taskbar.ChipState, serial: u64) void {
     if (chip.title_trace_serial == serial) return;
     chip.title_trace_serial = serial;
     std.log.info("D3_TRACE effect chip={d} serial={d} split={any} bar={d},{d},{d},{d} scale={d} parked={any} fullscreen_hidden={any}", .{
-        chip.toplevel.id, serial, chip.title_split, bar.box.x, bar.box.y, bar.box.width, bar.box.height,
+        chip.toplevel.id,     serial,     chip.title_split,      bar.box.x, bar.box.y, bar.box.width, bar.box.height,
         bar.wlr_output.scale, bar.parked, bar.fullscreen_hidden,
     });
 }

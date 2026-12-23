@@ -41,13 +41,14 @@ pub fn appTrayCount(bar: *Taskbar) usize {
     if (bar.itemShown(.volume)) fixed += @floatFromInt(trayHit());
     if (bar.itemShown(.clock)) fixed += bar.clockColumnWidth();
     if (bar.itemShown(.power)) fixed += @floatFromInt(trayHit() + tray_gap);
+    if (bar.itemShown(.capture_folders)) fixed += @floatFromInt(trayHit() + tray_gap);
     if (bar.capturing()) fixed += @floatFromInt(bar.captureWidth());
     const room = @max(0, @as(f32, @floatFromInt(bar.box.width)) - fixed);
     return @min(mgr.visibleCount(), @as(usize, @intFromFloat(room / @as(f32, @floatFromInt(trayHit() + tray_gap)))));
 }
 
 pub fn appTrayLeft(bar: *Taskbar) f32 {
-    return bar.item_layout.x[@intFromEnum(taskbar_items.Item.tray)] orelse 0;
+    return bar.item_layout.x[@backingInt(taskbar_items.Item.tray)] orelse 0;
 }
 
 pub fn appTrayBox(bar: *Taskbar, index: usize) wlr.Box {

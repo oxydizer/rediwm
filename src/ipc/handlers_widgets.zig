@@ -384,6 +384,22 @@ pub fn buildTaskbarWidgetTree(
         });
     }
 
+    if (bar.itemBox(.capture_folders)) |box| {
+        try widgets.append(allocator, .{
+            .id = widgets.items.len + 1,
+            .parent_index = 0,
+            .role = "button",
+            .name = "capture_folders",
+            .path = "taskbar/capture_folders",
+            .semantic_id = "tray_capture_folders",
+            .label = "Capture folders",
+            .box = .{ .x = box.x - bar.box.x, .y = box.y - bar.box.y, .width = box.width, .height = box.height },
+            .global_box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
+            .visible = true,
+            .is_disabled = false,
+        });
+    }
+
     if (bar.itemBox(.power)) |pbox| {
         try widgets.append(allocator, .{
             .id = widgets.items.len + 1,

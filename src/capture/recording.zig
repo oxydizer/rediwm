@@ -197,6 +197,7 @@ fn exited(owner: ?*anyopaque, _: *Child, status: ?u32) void {
             // overwritten.
             if (readPublished(result_fd, base)) |published_path| {
                 defer gpa.free(published_path);
+                @import("folders.zig").remember(server, .recordings, published_path);
                 report(server, i18n.tr("Recording saved"), published_path);
                 return;
             }

@@ -282,6 +282,7 @@ screenshot_mgr: ?*screenshot.Manager = null,
 screenshot_selector: @import("screenshot/selector.zig") = .{},
 capture_mgr: ?*capture.Manager = null,
 recording: @import("capture/recording.zig") = .{},
+capture_folders: @import("capture/folder_history.zig").History = .{},
 /// wlr-foreign-toplevel-management; not advertised by the greeter.
 foreign_toplevels: ?*wlr.ForeignToplevelManagerV1 = null,
 /// wlr-output-management; not advertised by the greeter.
