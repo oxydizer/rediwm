@@ -1341,6 +1341,8 @@ test {
     _ = @import("audio/native_service.zig");
     _ = @import("volume_view.zig");
     _ = @import("taskbar/native_volume.zig");
+    _ = @import("taskbar/native.zig");
+    _ = @import("taskbar/native_settings.zig");
     _ = @import("brightness.zig");
     _ = @import("taskbar/native_osd.zig");
     _ = @import("media/native_service.zig");
