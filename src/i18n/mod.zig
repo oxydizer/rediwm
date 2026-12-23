@@ -64,8 +64,8 @@ pub fn language() []const u8 {
 /// The Fontconfig language for interface text whose characters are drawn
 /// differently by language, or null where the environment's locale should
 /// decide, such as for a Chinese file name in an English interface.
-pub fn fontLanguage() ?[:0]const u8 {
-    return fontLanguageOf(language());
+pub fn fontLanguage() ?[*:0]const u8 {
+    return if (fontLanguageOf(language())) |tag| tag.ptr else null;
 }
 
 fn fontLanguageOf(tag: []const u8) ?[:0]const u8 {
