@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION, SHORTCUT_RECORD_SCREEN, SHORTCUT_NOOP, SHORTCUT_START, SHORTCUT_POWER, SHORTCUT_MAXIMIZE, SHORTCUT_FULLSCREEN, SHORTCUT_TILE_LEFT, SHORTCUT_TILE_RIGHT, SHORTCUT_TILE_UP, SHORTCUT_TILE_DOWN, SHORTCUT_FOCUS_LEFT, SHORTCUT_FOCUS_RIGHT, SHORTCUT_FOCUS_UP, SHORTCUT_FOCUS_DOWN };
+enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION, SHORTCUT_RECORD_SCREEN, SHORTCUT_NOOP, SHORTCUT_START, SHORTCUT_POWER, SHORTCUT_MAXIMIZE, SHORTCUT_FULLSCREEN, SHORTCUT_TILE_LEFT, SHORTCUT_TILE_RIGHT, SHORTCUT_TILE_UP, SHORTCUT_TILE_DOWN, SHORTCUT_FOCUS_LEFT, SHORTCUT_FOCUS_RIGHT, SHORTCUT_FOCUS_UP, SHORTCUT_FOCUS_DOWN, SHORTCUT_SPAWN, SHORTCUT_CUSTOM_COMMAND, SHORTCUT_MONITOR };
 
 struct emoji_target { uint64_t map_id, generation; bool terminal, desktop; };
 
@@ -111,6 +111,7 @@ struct desktop_host {
   uint32_t (*window_gap)(void *context);
   int (*shortcut)(void *context, uint32_t key);
   bool (*shell_shortcut)(void *context, int action);
+  bool (*launch_shortcut)(void *context, uint32_t key, int action);
   /* Hardware audio and backlight keys may be handled even while a shell menu has focus. */
   bool (*audio_key)(void *context, uint32_t key);
   bool (*media_key)(void *context, uint32_t key);
@@ -217,6 +218,7 @@ void *desktop_recording_client_create(void *server, int fd);
 bool desktop_capturing(void *server);
 void desktop_stop_capture(void *server);
 uint64_t desktop_newest_window(void *server);
+bool desktop_activate_app(void *server, const uint8_t *app_id, size_t length);
 bool desktop_window_appeared(void *server, int32_t pid, const uint8_t *app_id, size_t length, uint64_t after);
 
 // Window strings are borrowed for the duration of the synchronous layout pass.

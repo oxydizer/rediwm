@@ -228,7 +228,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const tray_service_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native tray service", "native app tray", "SNI " } });
     const run_tray_service_tests = b.addRunArtifact(tray_service_tests);
     b.step("test-native-tray-service", "Exercise the shared StatusNotifier and D-Bus menu protocol").dependOn(&run_tray_service_tests.step);
-    const shortcut_tests = b.addTest(.{ .root_module = module, .filters = &.{"native shortcut mapping"} });
+    const shortcut_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native shortcut mapping", "native shortcut launch" } });
     const run_shortcut_tests = b.addRunArtifact(shortcut_tests);
     b.step("test-native-shortcuts", "Exercise configured native compositor shortcut policy").dependOn(&run_shortcut_tests.step);
     const snap_model_tests = b.addTest(.{ .root_module = module, .filters = &.{"shared snap model"} });

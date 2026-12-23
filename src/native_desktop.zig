@@ -256,6 +256,7 @@ const Host = struct {
     file_paste_pending: bool = false,
     text_paste: @import("clipboard_pipe.zig").Reader = .{},
     clipboard_writers: @import("clipboard_pipe.zig").WriterSet = .{},
+    monitor_pending_until: i64 = 0,
     text_paste_note: u64 = 0,
     text_paste_target: enum { note, start } = .note,
     icon_arena: std.heap.ArenaAllocator = .init(a),
@@ -1315,6 +1316,44 @@ const Host = struct {
         return mapping.fallback(mods, sym, auth_enabled, @import("native_options").recorder);
     }
 
+    fn launchShortcut(context: ?*anyopaque, code: u32, action: c_int) callconv(.c) bool {
+        const self = from(context);
+        if (!native.desktop_hardware_active(self.server) or code > std.math.maxInt(u32) - 8) return false;
+        const app = if (self.app) |*value| value else return false;
+        const prefs = if (self.preferences) |*value| value else null;
+        const state = self.keys.xkb_state orelse return false;
+        const logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+        const mods: config.keybinds.ModifierMask = .{ .ctrl = self.target.ctrl, .alt = self.target.alt, .shift = self.target.shift, .logo = logo };
+        const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+        const bound = (if (prefs) |cfg| cfg.lookupKeybind(mods, @fromBackingInt(sym)) else @import("native_shortcut.zig").fallbackLaunch(mods, sym)) orelse return false;
+        if (@import("native_shortcut.zig").configured(bound, auth_enabled, @import("native_options").recorder) != action) return false;
+        const shortcuts = @import("desktop/shortcut_launch.zig");
+        const kind: shortcuts.Kind, const command: []const u8 = switch (bound) {
+            .spawn => |cmd| .{ shortcuts.classify(cmd), cmd },
+            .custom_command => |id| .{ .custom, (prefs orelse return false).shortcut_commands.get(id) orelse return false },
+            .open_system_monitor => .{ .monitor, "rediwm-monitor" },
+            else => return false,
+        };
+        self.text_paste.cancel();
+        self.bar.dismiss();
+        self.bar.layoutMenu();
+        self.bar.dirty = true;
+        if (kind == .monitor) {
+            if (native.desktop_activate_app(self.server, command.ptr, command.len)) {
+                self.monitor_pending_until = 0;
+                return true;
+            }
+            if (desktop.nowMs() < self.monitor_pending_until) return true;
+        }
+        const token = app.beginLaunch();
+        if (!app.worker.launchShortcut(kind, command, token)) {
+            app.endLaunch();
+            return true;
+        }
+        if (kind == .monitor) self.monitor_pending_until = desktop.nowMs() + 3000;
+        return true;
+    }
+
     fn shellShortcut(context: ?*anyopaque, action: c_int) callconv(.c) bool {
         const self = from(context);
         if (!native.desktop_hardware_active(self.server)) return false;
@@ -1778,6 +1817,7 @@ pub fn main(init: std.process.Init) u8 {
         .window_gap = Host.windowGap,
         .shortcut = Host.shortcut,
         .shell_shortcut = Host.shellShortcut,
+        .launch_shortcut = Host.launchShortcut,
         .audio_key = Host.audioKey,
         .media_key = Host.mediaKey,
         .emoji_open = Host.emojiOpen,
@@ -1826,6 +1866,8 @@ pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.s
 test {
     _ = @import("snap_model.zig");
     _ = @import("native_shortcut.zig");
+    _ = @import("desktop/shortcut_launch.zig");
+    _ = @import("desktop/watcher_commands.zig");
     _ = @import("tray_service.zig");
     _ = @import("taskbar/native_app_tray.zig");
     _ = @import("taskbar/native_start.zig");

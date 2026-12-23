@@ -835,3 +835,58 @@ test "directional and tile shortcuts select visible real windows and consume pai
     events.key.?(seat, null, 8, 8, 35, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     try expect(seat.selected == &surfaces[0] and seat.keys.size == 0);
 }
+
+test "native launch shortcut is guarded and restores singleton app without a duplicate" {
+    const Fixture = struct {
+        var calls_count: usize = 0;
+        var last_key: u32 = 0;
+        fn launch(_: ?*anyopaque, key: u32, action: c_int) callconv(.c) bool {
+            if (action != c.SHORTCUT_SPAWN and action != c.SHORTCUT_MONITOR and action != c.SHORTCUT_CUSTOM_COMMAND) return false;
+            calls_count += 1;
+            last_key = key;
+            return true;
+        }
+    };
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    var host = Host.table;
+    host.launch_shortcut = Fixture.launch;
+    seat.server.*.desktop_input = &host;
+    seat.active = true;
+    seat.desktop_focus = false;
+    seat.server.*.locker = null;
+    locks_key = false;
+    popup = null;
+    modal = null;
+    menu = false;
+    seat.buttons = 0;
+    seat.grab.target = null;
+    seat.transfer = null;
+    Fixture.calls_count = 0;
+    const events = &c.seat_keyboard_events;
+    shortcut = c.SHORTCUT_SPAWN;
+    events.key.?(seat, null, 1, 1, 31, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 2, 2, 31, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(Fixture.calls_count == 1 and Fixture.last_key == 31 and seat.keys.size == 0);
+    shortcut = c.SHORTCUT_CUSTOM_COMMAND;
+    events.key.?(seat, null, 3, 3, 32, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 4, 4, 32, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(Fixture.calls_count == 2 and Fixture.last_key == 32 and seat.keys.size == 0);
+    seat.buttons = 1;
+    events.key.?(seat, null, 5, 5, 33, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 6, 6, 33, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(Fixture.calls_count == 2);
+    seat.buttons = 0;
+    surfaces[0].app_id = @constCast("rediwm-monitor");
+    surfaces[0].minimized = true;
+    seat.selected = null;
+    try expect(c.desktop_activate_app(seat.server, "rediwm-monitor", "rediwm-monitor".len));
+    try expect(!surfaces[0].minimized and seat.selected == &surfaces[1]);
+    try expect(!c.desktop_activate_app(seat.server, "rediwm", "rediwm".len));
+    seat.server.*.locker = &seat.server.*.guard;
+    locks_key = true;
+    try expect(!c.desktop_activate_app(seat.server, "rediwm-monitor", "rediwm-monitor".len));
+    events.key.?(seat, null, 7, 7, 34, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(Fixture.calls_count == 2);
+    locks_key = false;
+}

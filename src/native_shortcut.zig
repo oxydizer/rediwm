@@ -8,6 +8,9 @@ const keybinds = @import("config").keybinds;
 pub fn configured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
     return switch (action orelse return native.SHORTCUT_NONE) {
         .noop => native.SHORTCUT_NOOP,
+        .spawn => native.SHORTCUT_SPAWN,
+        .custom_command => native.SHORTCUT_CUSTOM_COMMAND,
+        .open_system_monitor => native.SHORTCUT_MONITOR,
         .focus_next => native.SHORTCUT_NEXT,
         .focus_prev => native.SHORTCUT_PREVIOUS,
         .close_window => native.SHORTCUT_CLOSE,
@@ -32,7 +35,18 @@ pub fn configured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
     };
 }
 
+pub fn fallbackLaunch(mods: keybinds.ModifierMask, sym: u32) ?keybinds.Action {
+    if (mods.logo and !mods.ctrl and !mods.alt and !mods.shift) return switch (sym) {
+        c.XKB_KEY_t => .{ .spawn = "default-terminal" },
+        c.XKB_KEY_e => .{ .spawn = "default-file-manager" },
+        else => null,
+    };
+    if (mods.ctrl and mods.alt and !mods.logo and !mods.shift and sym == c.XKB_KEY_Delete) return .open_system_monitor;
+    return null;
+}
+
 pub fn fallback(mods: keybinds.ModifierMask, sym: u32, auth: bool, recorder: bool) c_int {
+    if (fallbackLaunch(mods, sym)) |action| return configured(action, auth, recorder);
     if (mods.logo and !mods.alt and mods.shift != mods.ctrl) {
         return switch (sym) {
             c.XKB_KEY_Left => if (mods.shift) native.SHORTCUT_TILE_LEFT else native.SHORTCUT_FOCUS_LEFT,
@@ -65,6 +79,11 @@ test "native shortcut mapping honors configured actions, noop and unsupported mo
     const t = std.testing;
     try t.expectEqual(native.SHORTCUT_NONE, configured(null, true, true));
     try t.expectEqual(native.SHORTCUT_NOOP, configured(.noop, true, true));
+    try t.expectEqual(native.SHORTCUT_SPAWN, configured(.{ .spawn = "default-terminal" }, true, true));
+    try t.expectEqual(native.SHORTCUT_CUSTOM_COMMAND, configured(.{ .custom_command = "command-1" }, true, true));
+    try t.expectEqual(native.SHORTCUT_MONITOR, configured(.open_system_monitor, true, true));
+    try t.expectEqual(native.SHORTCUT_SPAWN, fallback(.{ .logo = true }, c.XKB_KEY_t, true, true));
+    try t.expectEqual(native.SHORTCUT_MONITOR, fallback(.{ .ctrl = true, .alt = true }, c.XKB_KEY_Delete, true, true));
     try t.expectEqual(native.SHORTCUT_NEXT, configured(.focus_next, true, true));
     try t.expectEqual(native.SHORTCUT_PREVIOUS, configured(.focus_prev, true, true));
     try t.expectEqual(native.SHORTCUT_CLOSE, configured(.close_window, true, true));

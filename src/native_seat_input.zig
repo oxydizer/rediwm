@@ -297,6 +297,15 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, code: u32) bool {
     {
         if (host.media_key) |media_key| if (media_key(host.context, code)) return true;
     }
+    if (shortcut == c.SHORTCUT_SPAWN or shortcut == c.SHORTCUT_CUSTOM_COMMAND or shortcut == c.SHORTCUT_MONITOR) {
+        if (seat.buttons != 0 or seat.grab.target != null or seat.transfer != null or c.popup_grab(seat.server) != null or
+            (seat.focus != null and seat.focus.*.root.*.layer != null)) return false;
+        const launch = host.launch_shortcut orelse return false;
+        if (!launch(host.context, code, shortcut)) return false;
+        focus.sync(seat);
+        c.desktop_changed(seat.server);
+        return true;
+    }
     if (shortcut == c.SHORTCUT_START or shortcut == c.SHORTCUT_POWER) {
         if (seat.buttons != 0 or seat.grab.target != null or seat.transfer != null or c.popup_grab(seat.server) != null or
             (seat.focus != null and seat.focus.*.root.*.layer != null)) return false;

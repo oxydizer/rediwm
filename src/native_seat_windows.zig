@@ -1,5 +1,6 @@
 // Keyboard and taskbar window switching.
 const c = @import("native_scene");
+const std = @import("std");
 const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
 const snap = @import("snap_model.zig");
@@ -98,5 +99,27 @@ pub fn directional(seat: *Seat, direction: snap.Direction) bool {
         }
     }
     if (best) |target| seat_activate_window(seat, target);
+    return true;
+}
+
+// A user-invoked singleton shortcut may restore an existing mapped app,
+// including its most recent modal member. The same exact app identity is
+// already used for the native launcher's taskbar entries.
+export fn desktop_activate_app(server: *c.struct_server, app_id: [*c]const u8, length: usize) bool {
+    const seat: *Seat = server.seat orelse return false;
+    if (!seat.active or server.locker != null or length == 0 or app_id == null) return false;
+    var newest: ?*Surface = null;
+    var windows = wl.Surfaces.init(&server.surfaces);
+    while (windows.next()) |surface| {
+        if (!present(surface) or surface.owner != null or surface.app_id == null or
+            !std.mem.eql(u8, std.mem.span(surface.app_id), app_id[0..length])) continue;
+        if (seat.selected == surface) {
+            newest = surface;
+            break;
+        }
+        if (newest == null or surface.map_id > newest.?.map_id) newest = surface;
+    }
+    const target = newest orelse return false;
+    seat_activate_window(seat, lastActive(seat, target));
     return true;
 }

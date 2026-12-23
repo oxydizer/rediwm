@@ -118,7 +118,7 @@ pub fn execute(self: *Worker, cmd: Command) !void {
             try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = temp, .data = data });
             try std.Io.Dir.renameAbsolute(temp, self.layout, self.io);
         },
-        .launch, .catalog_launch, .reveal_capture => try launchApp(self, cmd),
+        .launch, .shortcut_launch, .catalog_launch, .reveal_capture => try launchApp(self, cmd),
         .folder => {
             if (cmd.file_cell) |cell| {
                 const path = try a.dupeSentinel(u8, cmd.path, 0);
@@ -358,7 +358,7 @@ fn launchApp(self: *Worker, cmd: Command) !void {
     defer arena.deinit();
     const mem = arena.allocator();
     var bundled: ?[]const u8 = null;
-    if (cmd.volume == null and !cmd.folder and cmd.value.len == 0) {
+    if (cmd.kind != .shortcut_launch and cmd.volume == null and !cmd.folder and cmd.value.len == 0) {
         const choices = try handlers.preferred(self, mem, cmd.path);
         const app = choices.first();
         if (@import("../editor/formats.zig").opensByDefault(cmd.path) and
@@ -375,14 +375,24 @@ fn launchApp(self: *Worker, cmd: Command) !void {
     var args: std.ArrayList([]const u8) = .empty;
     const defaults = @import("../config_runtime/default_apps.zig");
     const preferences = defaults.load(mem, self.io, self.environ);
-    const entries = if ((cmd.folder and preferences.file_manager.len > 0) or (cmd.terminal and preferences.terminal.len > 0))
+    const preferred: []const u8 = if (cmd.kind == .shortcut_launch) switch (cmd.shortcut_kind) {
+        .terminal => preferences.terminal,
+        .file_manager => preferences.file_manager,
+        else => "",
+    } else "";
+    const entries = if (preferred.len > 0 or (cmd.folder and preferences.file_manager.len > 0) or (cmd.terminal and preferences.terminal.len > 0))
         (try applications.scanAll(mem, self.io, self.environ)).entries
     else
         &.{};
     var cwd: std.process.Child.Cwd = .inherit;
-    if (cmd.kind == .catalog_launch) {
+    const selected = if (cmd.kind == .catalog_launch)
+        defaults.find(self.catalog, cmd.value) orelse return error.EntryNoLongerAvailable
+    else if (preferred.len != 0)
+        defaults.find(entries, preferred)
+    else
+        null;
+    if (selected) |cached| {
         const launch = @import("../start_menu/launch.zig");
-        const cached = defaults.find(self.catalog, cmd.value) orelse return error.EntryNoLongerAvailable;
         const entry = try launch.revalidate(mem, self.io, self.environ, "", cached);
         if (entry.dbus_activatable and try @import("../start_menu/open_files.zig").activate(mem, self.environ, entry.id, &.{})) {
             if (cmd.token != 0) {
@@ -401,6 +411,15 @@ fn launchApp(self: *Worker, cmd: Command) !void {
         try args.appendSlice(mem, parsed);
         if (entry.path) |path| {
             if (path.len > 0) cwd = .{ .path = path };
+        }
+    } else if (cmd.kind == .shortcut_launch) {
+        const shortcuts = @import("shortcut_launch.zig");
+        if (cmd.shortcut_kind == .terminal and defaults.terminalOverride(self.environ) != null) {
+            try args.appendSlice(mem, try defaults.terminalArgv(mem, null, self.environ));
+        } else if (shortcuts.builtin(cmd.shortcut_kind)) |program| {
+            try args.append(mem, platform.exe.siblingOrName(&sibling, program));
+        } else {
+            try args.appendSlice(mem, try shortcuts.commandArgs(mem, cmd.shortcut_kind, cmd.value, &self.child_env));
         }
     } else if (cmd.kind == .reveal_capture) {
         // The native Files app accepts an absolute file path and selects it
@@ -444,10 +463,13 @@ fn launchApp(self: *Worker, cmd: Command) !void {
     }
     var child = try std.process.spawn(self.io, .{ .argv = themed, .cwd = cwd, .environ_map = &self.child_env });
     var launched = Launched{ .token = cmd.token, .pid = child.id orelse 0 };
-    launched.setApp(std.fs.path.stem(std.fs.path.basename(cmd.path)));
+    launched.setApp(if (cmd.kind == .shortcut_launch)
+        if (selected) |entry| std.fs.path.stem(entry.id) else std.fs.path.basename(args.items[0])
+    else
+        std.fs.path.stem(std.fs.path.basename(cmd.path)));
     // A launcher names its scope; an opened file names it after the program.
     var started = launched;
-    if (!std.mem.endsWith(u8, cmd.path, ".desktop")) started.setApp(std.fs.path.basename(args.items[0]));
+    if (cmd.kind != .shortcut_launch and !std.mem.endsWith(u8, cmd.path, ".desktop")) started.setApp(std.fs.path.basename(args.items[0]));
     _ = c.pthread_mutex_lock(&self.mutex);
     // Ownership must reach the main loop even for launches without
     // feedback tokens. Never leave an untracked child on overflow.
@@ -517,4 +539,57 @@ fn volumeDrop(self: *Worker, cmd: Command) !void {
     }
     const destination = try a.dupe(u8, cmd.path);
     self.transfers.submit(.{ .operation = operation, .sources = list, .destination = destination });
+}
+
+test "native shortcut launch worker owns command and tracks real child in session environment" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const home = try tmp.dir.realPathFileAlloc(t.io, ".", mem);
+    const home_var = try std.fmt.allocPrintSentinel(mem, "HOME={s}", .{home}, 0);
+    var worker: Worker = .{
+        .io = t.io,
+        .environ = .{ .block = .{ .slice = &.{home_var.ptr} } },
+        .child_env = .init(mem),
+        .dir = home,
+        .layout = home,
+        .theme_cfg = .{ .theme_name = "", .generation = 1, .base_dirs = &.{} },
+    };
+    defer worker.child_env.deinit();
+    try worker.child_env.put("REDIWM_TEST_VALUE", "two words");
+    try t.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&worker.mutex, null));
+    defer _ = c.pthread_mutex_destroy(&worker.mutex);
+    defer {
+        for (worker.commands.items) |cmd| {
+            a.free(cmd.path);
+            a.free(cmd.value);
+        }
+        worker.commands.deinit(a);
+    }
+    var command = "/usr/bin/test \"$REDIWM_TEST_VALUE\" = 'two words'".*;
+    try t.expect(worker.launchShortcut(.custom, &command, 71));
+    @memset(&command, 'x');
+    const queued = worker.commands.items[0];
+    try t.expectEqualStrings("/usr/bin/test \"$REDIWM_TEST_VALUE\" = 'two words'", queued.value);
+    try execute(&worker, queued);
+    var children: [8]Launched = undefined;
+    const started = worker.takeStarted(&children);
+    try t.expectEqual(@as(usize, 1), started.len);
+    const child = started[0];
+    var status: c_int = 0;
+    while (true) {
+        const result = std.c.waitpid(child.pid, &status, 0);
+        if (result == child.pid) break;
+        if (std.posix.errno(result) == .INTR) continue;
+        return error.WaitFailed;
+    }
+    try t.expect(std.posix.W.IFEXITED(@bitCast(status)));
+    try t.expectEqual(@as(u32, 0), std.posix.W.EXITSTATUS(@bitCast(status)));
+    try t.expectEqualStrings("test", child.app());
+    const receipt = worker.takeLaunched().?;
+    try t.expectEqual(@as(u64, 71), receipt.token);
+    try t.expectEqual(child.pid, receipt.pid);
 }
