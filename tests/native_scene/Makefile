@@ -127,6 +127,10 @@ desktop: nested
 	cd ../.. && zig build -Dnative-desktop=gles --prefix zig-out/native-desktop-gles
 	python3 smoke.py $(out) --nested --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop
 
+.PHONY: native-notifications
+native-notifications: desktop
+	dbus-run-session -- env REDIWM_NATIVE_NOTIFICATION_TEST_PRIVATE=1 python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --notifications
+
 .PHONY: desktop-input
 desktop-input: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --density

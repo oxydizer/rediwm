@@ -25,6 +25,7 @@ const Bar = @This();
 const start_button = @import("start_button.zig");
 const start_id = std.math.maxInt(u64);
 const capture_id = start_id - 1;
+const notice_id = start_id - 2;
 pub const Box = struct {
     x: i32 = 0,
     y: i32 = 0,
@@ -50,6 +51,8 @@ const Chip = struct {
 
 start: @import("native_start.zig") = .{},
 start_box: Box = .{},
+notice_box: Box = .{},
+notices: @import("native_notifications.zig") = .{},
 capturing: bool = false,
 capture_box: Box = .{},
 icon_service: ?*icons.IconService = null,
@@ -100,6 +103,7 @@ pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const con
 pub fn attachIcons(self: *Bar, service: *icons.IconService) void {
     self.icon_service = service;
     self.start.icon_service = service;
+    self.notices.icon_service = service;
 }
 
 pub fn updateCatalog(self: *Bar, catalog: []const applications.AppEntry) bool {
@@ -212,6 +216,9 @@ fn arrange(self: *Bar) void {
     const capture_width = layout.captureWidthFor(label_width, if (side) box.height else null);
     if (self.capturing) widths[share] = @floatFromInt(if (side) band else capture_width);
     widths[cid] = if (side) @floatFromInt(band) else clock_width;
+    const nid = @backingInt(items.Item.notifications);
+    self.notices.enabled = self.sections.shown(.notifications);
+    if (self.notices.enabled) widths[nid] = @floatFromInt(button_size);
     const inset: f32 = @floatFromInt(metrics.startButtonGap());
     const end: f32 = @floatFromInt(Taskbar.edge_pad);
     const arranged = items.arrange(self.sections, inset, @max(inset, length - end), length / 2, widths, Taskbar.tray_gap, Taskbar.clock_gap);
@@ -228,6 +235,12 @@ fn arrange(self: *Bar) void {
         const pos: i32 = @intFromFloat(@round(offset));
         const center = @divTrunc(box.height - button_size, 2);
         self.start_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
+    }
+    self.notice_box = .{};
+    if (arranged.x[nid]) |offset| {
+        const pos: i32 = @intFromFloat(@round(offset));
+        const center = @divTrunc(box.height - button_size, 2);
+        self.notice_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
     }
     self.layoutMenu();
     self.clock_box = .{};
@@ -256,12 +269,32 @@ pub fn layoutMenu(self: *Bar) void {
     anchor.x += self.box.x;
     anchor.y += self.box.y;
     self.start.layout(self.work, anchor, self.output);
+    if (self.notices.manager) |m| m.setPresentation(m.locked, self.start.open or self.notices.open, m.game_dnd);
+    var notice_anchor = self.notice_box;
+    notice_anchor.x += self.box.x;
+    notice_anchor.y += self.box.y;
+    if (self.start.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
 }
 
 pub fn dismiss(self: *Bar) void {
-    if (!self.start.open) return;
+    if (!self.menuOpen()) return;
     self.start.dismiss();
+    self.notices.dismiss();
     self.dirty = true;
+}
+
+pub fn menuOpen(self: *const Bar) bool {
+    return self.start.open or self.notices.open;
+}
+
+pub fn menuVisible(self: *const Bar) bool {
+    if (self.start.open or self.notices.open) return true;
+    const m = self.notices.manager orelse return false;
+    return !m.locked and m.preview.id != null and self.notices.visible();
+}
+
+pub fn menuPaint(self: *Bar, pixels: [*c]u32) bool {
+    return if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
 }
 
 pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u64, result: *native.struct_panel_box, delay: *c_int) bool {
@@ -277,16 +310,18 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     }
     self.tick(delay);
     if (self.start.tick(delay)) self.dirty = true;
+    if (self.notices.tick(delay)) self.dirty = true;
     if (self.output.width != width or self.output.height != height) {
         self.output = .{ .width = width, .height = height };
         self.dirty = true;
     }
     if (self.dirty) self.arrange();
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
-    result.menu_x = self.start.box.x;
-    result.menu_y = self.start.box.y;
-    result.menu_width = self.start.box.width;
-    result.menu_height = self.start.box.height;
+    const menu = if (self.start.open) self.start.box else self.notices.box;
+    result.menu_x = menu.x;
+    result.menu_y = menu.y;
+    result.menu_width = menu.width;
+    result.menu_height = menu.height;
     return self.dirty;
 }
 
@@ -363,6 +398,27 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
         const date = std.mem.sliceTo(&self.clock_date, 0);
         chip_text.drawClock(pixels, width, height, 1, date, clock.makeLine(time, 1, self.clock_cell) catch null, area.x, area.width, area.height, 0, -area.y, !self.position.vertical() and self.region.clock_date_position == .beside);
     }
+    if (self.notice_box.width > 0) {
+        const area_n = self.notice_box;
+        const palette = ui.theme.shellPalette();
+        var r = ui.paint.Renderer.init(pixels, width, height, 1);
+        r.palette = palette;
+        const x: f32 = @floatFromInt(area_n.x);
+        const y: f32 = @floatFromInt(area_n.y);
+        const w: f32 = @floatFromInt(area_n.width);
+        const h: f32 = @floatFromInt(area_n.height);
+        const m = self.notices.manager;
+        const dnd = if (m) |mgr| mgr.dnd else false;
+        const unread = if (m) |mgr| mgr.unreadCount() else 0;
+        if (self.hover == notice_id or self.notices.open) r.fillRect(x, y, w, h, .{ .color = palette.surface_hover, .radius = 8 });
+        r.drawIcon(x + (w - 22) / 2, y + (h - 22) / 2, 22, 22, .{ .id = .notification, .color = if (dnd) palette.window_dim else palette.window_fg });
+        if (unread > 0) {
+            var buf: [8]u8 = undefined;
+            const count_label = std.fmt.bufPrint(&buf, "{d}", .{unread}) catch "";
+            r.fillRect(x + w - 17, y + 1, 16, 16, .{ .color = palette.accent, .radius = 8 });
+            r.drawTextCentered(x + w - 17, y + 1, 16, 16, .{ .content = count_label, .font_size = 9, .color = palette.window_fg, .weight = 700 });
+        }
+    }
     self.dirty = false;
 }
 
@@ -379,11 +435,13 @@ pub fn motion(self: *Bar, x: f64, y: f64, inside: bool, changed: *bool) bool {
     };
     if (hit and self.start_box.width > 0 and start_button.hitTest(local_x, local_y - @as(f64, @floatFromInt(self.start_box.y)), self.start_box.height, self.start_box.x, self.start_box.width)) id = start_id;
     if (hit and self.capture_box.contains(local_x, local_y)) id = capture_id;
-    changed.* = self.start.motion(x, y, inside) or id != self.hover or (!inside and self.pressed != 0);
+    if (hit and self.notice_box.contains(local_x, local_y)) id = notice_id;
+    const center_changed = self.notices.motion(x, y, inside and !self.start.open);
+    changed.* = self.start.motion(x, y, inside) or center_changed or id != self.hover or (!inside and self.pressed != 0);
     if (!inside) self.pressed = 0;
     self.hover = id;
     self.dirty = self.dirty or changed.*;
-    return hit or (inside and self.start.open);
+    return hit or (inside and (self.menuOpen() or self.notices.pointer != null));
 }
 
 pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@import("../desktop/app.zig").App) u64 {
@@ -395,12 +453,25 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         self.dirty = true;
         return 0;
     }
+    if (self.notices.open or self.notices.pointer != null or self.notices.pressed != null) {
+        if (self.notices.click(pressed)) {
+            self.pressed = 0;
+            self.layoutMenu();
+            self.dirty = true;
+            return 0;
+        }
+    }
     const last = self.pressed;
     self.pressed = if (pressed) self.hover else 0;
     self.dirty = true;
     if (pressed or last != self.hover) return 0;
     if (last == capture_id) {
         native.desktop_stop_capture(server);
+        return 0;
+    }
+    if (last == notice_id) {
+        self.notices.show();
+        self.layoutMenu();
         return 0;
     }
     if (last != start_id) return last;
@@ -428,6 +499,12 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         start.y += self.box.y;
         controls.append(mem, .{ .id = "taskbar/start", .rect = start.rect() }) catch return;
     }
+    if (self.visible and self.notice_box.width > 0) {
+        var b = self.notice_box;
+        b.x += self.box.x;
+        b.y += self.box.y;
+        controls.append(mem, .{ .id = "taskbar/notifications", .rect = b.rect() }) catch return;
+    }
     for (self.chips.items) |chip| {
         if (!self.visible) break;
         if (chip.box.width <= 0) continue;
@@ -445,7 +522,7 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         .list_view = false,
         .location_field = empty,
         .toolbar = controls.items,
-        .menu = self.start.snapshot(mem),
+        .menu = if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
         .breadcrumbs = &.{},
         .sidebar_rows = &.{},
         .viewport = if (self.visible) self.work.rect() else self.output.rect(),

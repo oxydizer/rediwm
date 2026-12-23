@@ -136,6 +136,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const notification_tests = b.addTest(.{ .root_module = module, .filters = &.{"native notification model"} });
     const run_notification_tests = b.addRunArtifact(notification_tests);
     b.step("test-native-notification-model", "Exercise notification history and lifetime on the native host").dependOn(&run_notification_tests.step);
+    const center_tests = b.addTest(.{ .root_module = module, .filters = &.{"native notification center"} });
+    const run_center_tests = b.addRunArtifact(center_tests);
+    b.step("test-native-notification-center", "Paint and operate the native notification center").dependOn(&run_center_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

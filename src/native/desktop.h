@@ -110,6 +110,8 @@ struct desktop_host {
   void (*panel_visibility)(void *context, bool visible);
   bool (*panel_paint)(void *context, uint32_t *pixels);
   bool (*menu_open)(void *context);
+  /* Optional nonmodal presentation (notification preview). */
+  bool (*menu_visible)(void *context);
   bool (*menu_paint)(void *context, uint32_t *pixels);
   bool (*panel_motion)(void *context, double x, double y, bool inside, bool *changed);
   uint64_t (*panel_button)(void *context, uint32_t code, bool pressed);

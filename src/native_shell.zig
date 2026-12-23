@@ -152,7 +152,8 @@ const Shell = struct {
         const visible = self.panel_visible and self.server.locker == null and !covered;
         self.host.panel_visibility.?(self.host.context, visible);
         show(nodeOf(&self.panel), visible);
-        show(nodeOf(&self.menu), visible and self.host.menu_open.?(self.host.context));
+        const menu_visible = if (self.host.menu_visible) |present| present(self.host.context) else self.host.menu_open.?(self.host.context);
+        show(nodeOf(&self.menu), visible and menu_visible);
     }
 
     fn destroy(self: *Shell) void {

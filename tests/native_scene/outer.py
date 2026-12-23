@@ -73,6 +73,13 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
                              f'Exec="{binary}"\n')
         env.update(REDIWM_DESKTOP_BUILTINS="0", XDG_DATA_HOME=str(root / "data"),
                    XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
+    if "--notifications" in sys.argv:
+        assert desktop_binary and os.environ.get("REDIWM_NATIVE_NOTIFICATION_TEST_PRIVATE") == "1", \
+            "run this test with dbus-run-session and REDIWM_NATIVE_NOTIFICATION_TEST_PRIVATE=1"
+        # The already-running outer compositor was started without this
+        # address. Only the nested desktop may claim the private bus name.
+        env.update(DBUS_SESSION_BUS_ADDRESS=os.environ["DBUS_SESSION_BUS_ADDRESS"],
+                   REDIWM_FORCE_DBUS="1")
     if "--security" in sys.argv:
         assert desktop_binary
         rules = root / "security.toml"
@@ -136,6 +143,16 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     ipc.wait_for("window_mapped", app_id=app)
     window, = [item for item in ipc.get_windows() if item["app_id"] == app]
     identity = window["id"]
+
+    if "--notifications" in sys.argv:
+        from notification_center import exercise_notifications
+        ipc.maximize(identity)
+        wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320,
+                 "notification test needs a larger nested viewport", timeout=5)
+        exercise_notifications(ipc, identity, env)
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        sys.exit(0)
 
     if "--render-node" in sys.argv:
         import interop

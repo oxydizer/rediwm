@@ -41,6 +41,12 @@ const KeyTarget = struct {
     alt: bool = false,
 
     pub fn handleKey(self: *KeyTarget, sym: u32, text: []const u8) void {
+        if (self.bar.notices.open) {
+            _ = self.bar.notices.key(sym, self.shift);
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
         if (self.bar.start.open) {
             if (self.ctrl and !self.alt) switch (sym) {
                 c.XKB_KEY_c, c.XKB_KEY_C => return self.host.copyStart(false),
@@ -57,6 +63,7 @@ const KeyTarget = struct {
     }
 
     pub fn keyRepeats(self: *KeyTarget, sym: u32, text: []const u8) bool {
+        if (self.bar.notices.open) return false;
         if (self.bar.start.open) return !self.ctrl and !self.alt and switch (sym) {
             c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => true,
             else => text.len > 0 and text[0] >= ' ' and text[0] != 127,
@@ -97,6 +104,7 @@ const Bar = @import("taskbar/native.zig");
 
 const Host = struct {
     bar: Bar = .{},
+    notifications: @import("notifications/native_manager.zig").Manager = .{ .allocator = a, .locked = true },
     preferences: ?config.loader.Config = null,
     accel_profile: config.types.AccelProfile = .flat,
     accel_curve: config.types.AccelCurve = undefined,
@@ -155,8 +163,17 @@ const Host = struct {
         return bar.output.height - bar.work.y - bar.work.height;
     }
 
-    fn notify(_: ?*anyopaque, message: []const u8) void {
-        std.log.info("desktop: {s}", .{message});
+    fn notificationChanged(context: ?*anyopaque) void {
+        const self = from(context);
+        self.bar.dirty = true;
+        if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
+    }
+
+    fn notify(context: ?*anyopaque, message: []const u8) void {
+        const self = from(context);
+        _ = self.notifications.postNotification("RediWM", 0, "", @import("i18n").tr("Desktop"), message, &.{}, 1, false, false, -1, "rediwm", null) catch |err| {
+            std.log.warn("desktop notification: {t}: {s}", .{ err, message });
+        };
     }
 
     fn publishSelection(context: ?*anyopaque, paths: []const []const u8, cut: bool) void {
@@ -307,7 +324,11 @@ const Host = struct {
 
     fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
         const self = from(context);
-        if (locked) self.text_paste.cancel();
+        if (locked) {
+            self.text_paste.cancel();
+            self.bar.dismiss();
+            self.notifications.setPresentation(true, false, false);
+        }
         session_activation.reportLocked(self.env, locked);
         if (self.power) |*power| power.lockChanged(locked);
     }
@@ -538,6 +559,19 @@ const Host = struct {
         self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
         self.target = .{ .model = &self.app.?, .bar = &self.bar, .host = self };
         self.keys = .{ .app = &self.target, .locale = ui.compose.localeFromEnviron(self.env) };
+        self.notifications.context = self;
+        self.notifications.changed = notificationChanged;
+        self.bar.notices.manager = &self.notifications;
+        var external_daemon = false;
+        if (self.preferences) |*prefs| {
+            self.notifications.rules = prefs.notification_rules;
+            self.notifications.dnd = prefs.notifications.dnd;
+            external_daemon = prefs.notifications.daemon.len != 0;
+        }
+        // If the user hid the only entrance to retained notifications, do
+        // not take ownership of the desktop-wide name.
+        if (self.bar.sections.shown(.notifications)) self.notifications.connect(self.loop, self.env, external_daemon) catch |err|
+            std.log.warn("native notification service unavailable: {t}", .{err});
         // Only an authenticated, seat-managed backend participates in
         // system sleep. Never claim inhibitors from a nested desktop.
         if (auth_enabled and self.managed_seat) {
@@ -608,7 +642,7 @@ const Host = struct {
     }
 
     fn menuPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
-        return from(context).bar.start.paint(pixels);
+        return from(context).bar.menuPaint(pixels);
     }
 
     fn paintLayer(self: *Host, pixels: [*c]u32) bool {
@@ -722,13 +756,31 @@ const Host = struct {
     }
 
     fn panelVisibility(context: ?*anyopaque, visible: bool) callconv(.c) void {
-        const bar = &from(context).bar;
+        const self = from(context);
+        const bar = &self.bar;
+        const changed = bar.visible != visible;
         bar.visible = visible;
-        if (!visible) bar.dismiss();
+        if (!visible) {
+            bar.dismiss();
+            bar.notices.box = .{};
+            bar.notices.pointer = null;
+            bar.notices.pressed = null;
+        }
+        // Locked and fullscreen-covered scenes never publish a stale
+        // anchored preview, even if a D-Bus notification arrives mid-frame.
+        self.notifications.setPresentation(!visible, bar.menuOpen(), !visible);
+        if (changed) {
+            bar.dirty = true;
+            if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
+        }
     }
 
     fn menuOpen(context: ?*anyopaque) callconv(.c) bool {
-        return from(context).bar.start.open;
+        return from(context).bar.menuOpen();
+    }
+
+    fn menuVisible(context: ?*anyopaque) callconv(.c) bool {
+        return from(context).bar.menuVisible();
     }
 
     fn panelPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
@@ -743,7 +795,8 @@ const Host = struct {
     fn panelScroll(context: ?*anyopaque, delta: f64, discrete: i32) callconv(.c) bool {
         const self = from(context);
         const pixels = ui.widgets.scroll_container.axisDeltaPx(delta, discrete);
-        if (!self.bar.start.scroll(pixels)) return false;
+        const changed = if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
+        if (!changed) return false;
         self.bar.dirty = true;
         return true;
     }
@@ -751,9 +804,9 @@ const Host = struct {
     fn panelButton(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) u64 {
         const self = from(context);
         if (pressed) self.text_paste.cancel();
-        const open = self.bar.start.open;
+        const open = self.bar.menuOpen();
         const id = self.bar.button(self.server, code, pressed, &self.app.?);
-        if (open != self.bar.start.open) self.keys.reset();
+        if (open != self.bar.menuOpen()) self.keys.reset();
         return id;
     }
 
@@ -779,6 +832,7 @@ const Host = struct {
         if (self.power) |*power| power.deinit();
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
+        self.notifications.deinit();
         self.bar.deinit();
         self.stopIcons();
         if (self.cursor_theme) |*theme| theme.deinit();
@@ -887,6 +941,7 @@ pub fn main(init: std.process.Init) u8 {
         .panel_visibility = Host.panelVisibility,
         .panel_paint = Host.panelPaint,
         .menu_open = Host.menuOpen,
+        .menu_visible = Host.menuVisible,
         .menu_paint = Host.menuPaint,
         .panel_motion = Host.panelMotion,
         .panel_button = Host.panelButton,
@@ -915,4 +970,5 @@ pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.s
 test {
     _ = @import("taskbar/native_start.zig");
     _ = @import("notifications/native_manager.zig");
+    _ = @import("taskbar/native_notifications.zig");
 }
