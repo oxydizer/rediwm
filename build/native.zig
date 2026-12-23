@@ -126,7 +126,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         archive.addFileInput(b.path("src/native/kms.c"));
         archive.addFileInput(b.path("src/native/kms_connectors.c"));
         archive.addFileInput(b.path("src/native/kms_connectors.h"));
-        archive.addFileInput(b.path("src/native/direct_input.c"));
         archive.addFileInput(b.path("src/native/direct_input.h"));
         archive.addFileInput(b.path("src/native/direct_pointer.h"));
         archive.addFileInput(b.path("src/native/direct_motion.h"));
@@ -141,7 +140,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     if (xwayland) scene.defineCMacro("REDIWM_NATIVE_XWAYLAND", "1");
     if (kms) {
         scene.defineCMacro("REDIWM_NATIVE_KMS", "1");
-        scene.linkSystemLibrary("libinput", .{});
+        inline for (.{ "libinput", "libseat", "libudev", "xkbcommon" }) |lib| scene.linkSystemLibrary(lib, .{});
     }
     if (renderer != .pixman) scene.defineCMacro("REDIWM_NATIVE_GPU", "1");
     module.addImport("native_scene", b.createModule(.{ .root_source_file = scene.getOutput() }));

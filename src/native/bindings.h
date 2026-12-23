@@ -11,8 +11,15 @@
 #include "primary-selection-server.h"
 #include "drag.h"
 #ifdef REDIWM_NATIVE_KMS
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <libinput.h>
+#include <libseat.h>
+#include <libudev.h>
+#include <xkbcommon/xkbcommon.h>
+#include "direct_input.h"
+#include "direct_motion.h"
 #include "direct_pointer.h"
 #include "direct_touch.h"
 #endif

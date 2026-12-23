@@ -31,7 +31,7 @@ native_objects += $(out)/dmabuf.o $(out)/sync.o
 protocol_objects += $(out)/linux-dmabuf.o $(out)/syncobj.o
 $(out)/sync.o: $(out)/syncobj-server.h
 $(out)/dmabuf.o: ../platform/dmabuf_sync.h $(out)/linux-dmabuf-server.h
-$(out)/kms.o $(out)/server.o $(out)/nested.o $(out)/direct_input.o: override CPPFLAGS += -DREDIWM_NATIVE_GPU
+$(out)/kms.o $(out)/server.o $(out)/nested.o: override CPPFLAGS += -DREDIWM_NATIVE_GPU
 $(out)/server.o $(out)/nested.o $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o: gles.h dmabuf.h sync.h
 endif
 ifeq ($(renderer),gles)
@@ -147,7 +147,7 @@ $(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h 
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
 
 ifeq ($(kms),1)
-kms_objects := $(out)/kms.o $(out)/kms_connectors.o $(out)/direct_input.o
+kms_objects := $(out)/kms.o $(out)/kms_connectors.o
 ifneq ($(renderer),pixman)
 kms_objects += $(out)/kms_gpu.o $(out)/kms_hdr.o
 $(out)/kms_hdr.o $(out)/kms.o: kms_hdr.h
@@ -175,8 +175,9 @@ $(out)/seat.zig: $(wildcard *.h) $(scene_headers) $(seat_headers) ../surface_tra
 	zig translate-c -lc $(scene_flags) $(shell pkg-config --cflags wayland-server wayland-client pixman-1) -I$(out) bindings.h > $@
 
 # Managed-seat modules see the libinput and DRM types as well.
+direct_libs := libinput libseat libudev xkbcommon
 $(out)/direct.zig: $(wildcard *.h) $(scene_headers) $(seat_headers) ../surface_transform.h $(node_headers) ../surface_layout.h Makefile | $(out)
-	zig translate-c -lc $(scene_flags) -DREDIWM_NATIVE_KMS=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 libinput) -I$(out) bindings.h > $@
+	zig translate-c -lc $(scene_flags) -DREDIWM_NATIVE_KMS=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 $(direct_libs)) -I$(out) bindings.h > $@
 
 $(out)/direct-%-test.o: ../native_direct_%.zig ../native_resource.zig $(out)/direct.zig
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=$< -Mnative_scene=$(out)/direct.zig -femit-bin=$@
