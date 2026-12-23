@@ -107,7 +107,10 @@ def cuts(folder, report, scale):
                 continue
             seen.update({key, (text, capture.get("app") or capture.get("panel"), key[2])})
             result.append({"text": text, "capture": where, "box": box})
-    return result
+    # A page's last repaint can land in the next capture, where it has no
+    # position. Such an entry only repeats one that was found in its place.
+    placed = {cut["text"] for cut in result if cut["box"]}
+    return [cut for cut in result if cut["box"] or cut["text"] not in placed]
 
 
 def tree(folder, name, cache={}):
