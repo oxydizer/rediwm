@@ -1,14 +1,20 @@
 out := ../../zig-out/native-scene
 
+# The replay objects use the renderer-independent Pixman bindings. The
+# DMA-BUF fixture generates its own GPU bindings and replaces the DRM calls.
+# Keep this lane separate from the real GLES/Vulkan smoke executables.
+.PHONY: replay-fixtures
+replay-fixtures:
+	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-protocols
+	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-transactions
+	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-seat
+	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-pointer
+	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-dmabuf
+	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-capture
+	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-shell
+
 .PHONY: smoke
-smoke:
-	$(MAKE) -C ../../src/native test-protocols
-	$(MAKE) -C ../../src/native test-transactions
-	$(MAKE) -C ../../src/native test-seat
-	$(MAKE) -C ../../src/native test-pointer
-	$(MAKE) -C ../../src/native test-dmabuf
-	$(MAKE) -C ../../src/native test-capture
-	$(MAKE) -C ../../src/native test-shell
+smoke: replay-fixtures
 	$(MAKE) -C ../../src/native all $(out)/fractional-scale-client.h $(out)/xdg-output-client.h $(out)/xdg-client.h $(out)/viewporter-client.h $(out)/ext-foreign-list-client.h $(out)/cursor-shape-client.h $(out)/cursor-shape.c $(out)/tablet.c
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -Wno-unused-parameter -I$(out) client.c input.c tree.c $(out)/fractional-scale.c $(out)/xdg-output.c $(out)/xdg.c $(out)/viewporter.c $(out)/cursor-shape.c $(out)/tablet.c \
 		$(shell pkg-config --cflags --libs wayland-client) -o $(out)/client
