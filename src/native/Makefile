@@ -12,7 +12,7 @@ xdg := $(stable)/xdg-shell/xdg-shell.xml
 viewporter := $(stable)/viewporter/viewporter.xml
 libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
-native_objects := $(addprefix $(out)/,server.o desktop.o)
+native_objects := $(addprefix $(out)/,server.o)
 protocol_objects := $(addprefix $(out)/,xdg.o fractional-scale.o xdg-output.o color-management.o layer-shell.o xdg-dialog.o capture-source.o capture-copy.o session-lock.o security-context.o ext-foreign-list.o presentation-protocol.o fifo.o commit-timing.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
 ifeq ($(xwayland),1)
 CPPFLAGS += -DREDIWM_NATIVE_XWAYLAND
@@ -60,14 +60,14 @@ $(out)/node.o: ../node.c $(node_headers) Makefile | $(out)
 .PHONY: all
 all: $(server)
 
-scene_sources := ../native_capture.zig ../native_capture_session.zig ../native_core.zig ../native_tree.zig ../native_transaction.zig ../native_subsurface.zig ../native_color.zig ../native_output_layout.zig ../native_output_membership.zig ../native_output_geometry.zig ../native_window.zig ../native_popup.zig ../native_layer.zig ../native_security.zig ../native_lock.zig ../native_conversion.zig ../shaders/matrices.glsl ../native_damage.zig ../native_frame.zig ../native_dialog.zig ../native_foreign.zig ../native_headless.zig ../native_visibility.zig ../native_protocols.zig ../native_pacing.zig ../native_feedback.zig ../native_pixels.zig ../native_resource.zig ../native_viewport.zig ../native_scale.zig
+scene_sources := ../native_shell.zig ../native_shell_windows.zig ../native_capture.zig ../native_capture_session.zig ../native_core.zig ../native_tree.zig ../native_transaction.zig ../native_subsurface.zig ../native_color.zig ../native_output_layout.zig ../native_output_membership.zig ../native_output_geometry.zig ../native_window.zig ../native_popup.zig ../native_layer.zig ../native_security.zig ../native_lock.zig ../native_conversion.zig ../shaders/matrices.glsl ../native_damage.zig ../native_frame.zig ../native_dialog.zig ../native_foreign.zig ../native_headless.zig ../native_visibility.zig ../native_protocols.zig ../native_pacing.zig ../native_feedback.zig ../native_pixels.zig ../native_resource.zig ../native_viewport.zig ../native_scale.zig
 $(server): $(scene_sources) $(if $(gpu_headers),../native_dmabuf.zig ../native_dmabuf_buffer.zig ../native_timeline.zig) $(out)/scene.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
 	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/scene.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
 scene_protocols := capture-source capture-copy color-management layer-shell security-context session-lock xdg xdg-dialog ext-foreign-list fifo commit-timing presentation-protocol viewporter single-pixel-buffer alpha-modifier fractional-scale xdg-output
 scene_headers := $(foreach name,$(scene_protocols),$(out)/$(name)-server.h)
 $(out)/server.o: $(out)/xdg-server.h
-$(out)/nested.o $(out)/desktop.o $(out)/server.o: desktop.h
+$(out)/nested.o $(out)/server.o: desktop.h
 $(out)/gles.o: ../surface_transform.h ../scene_quad.h texture_mapping.h
 $(native_objects): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I.. -I$(out) $(shell pkg-config --cflags $(libs)) -c $< -o $@
@@ -179,6 +179,11 @@ test-kms: $(out)/kms.zig
 test-transactions: $(out)/seat.zig $(out)/node.o $(foreach name,$(scene_protocols),$(out)/$(name).o)
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_transactions_test.zig -Mnative_scene=$< -femit-bin=$(out)/transactions-test.o
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/transactions.zig -Mnative_scene=$< $(out)/transactions-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1)
+
+.PHONY: test-shell
+test-shell: $(out)/seat.zig $(out)/node.o
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_shell.zig -Mnative_scene=$< -femit-bin=$(out)/shell-test.o
+	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/shell.zig -Mnative_scene=$< $(out)/shell-test.o $(out)/node.o $(shell pkg-config --libs wayland-server pixman-1)
 
 .PHONY: test-capture
 test-capture: $(out)/seat.zig $(out)/ext-foreign-list.o $(out)/capture-source.o $(out)/capture-copy.o

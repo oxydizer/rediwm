@@ -2,6 +2,7 @@ comptime {
     _ = @import("native_capture.zig");
     _ = @import("native_core.zig");
     _ = @import("native_protocols.zig");
+    _ = @import("native_shell.zig");
 }
 
 const std = @import("std");
