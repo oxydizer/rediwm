@@ -48,14 +48,17 @@ Personal clock and calendar preferences apply immediately and are saved in
 clock_24h = false
 clock_show_seconds = false
 clock_show_day = true
+clock_date_position = "below"
 first_day_of_week = "sunday"
 ```
 
 `clock_24h` applies to the taskbar, calendar and built-in lock screen.
 `clock_show_seconds` adds seconds to the taskbar time. `clock_show_day` shows
-the date line beneath it, using the selected regional format (`formats`, or
-the inherited locale). Both lines are centered; hiding the date centers the
-time vertically. These two options apply only to the taskbar clock.
+the date using the selected regional format (`formats`, or the inherited
+locale). `clock_date_position` defaults to `"below"`; `"beside"` puts the date
+after the time on horizontal taskbars. Side taskbars keep the stacked layout
+where it fits. Hiding the date centers the time vertically. These three
+options apply only to the taskbar clock.
 `first_day_of_week` accepts any lowercase weekday name, and changes both the
 weekday headings and date positions in the taskbar calendar. Existing configs
 keep 12-hour time and Sunday first until changed.
@@ -88,7 +91,10 @@ for `fcitx5 -d`), the input methods of its current group follow the layouts
 in the list (its `keyboard-*` entries are left out: layouts are RediWM's).
 RediWM switches between them and follows switches made in Fcitx, but never
 changes Fcitx's own configuration; use `fcitx5-configtool` (Settings has a
-button) to add or remove methods. Input methods never reach the lock screen.
+button) to add or remove methods. Input methods also work in RediWM's own
+fields: the start menu, launcher and clipboard search, Settings, desktop
+rename, sticky notes and Open With. They never reach the lock screen, password
+fields or the shortcut recorder.
 
 ## Handy `[compositor]` keys
 
@@ -389,8 +395,17 @@ points of recovery hysteresis. Recovery restores the prior/configured mode only
 while the automatic change still owns it. Critical actions are opt-in, trigger
 once per episode, and respect system authorization and sleep inhibitors.
 
-Keyboard lighting uses `brightnessctl`'s keyboard-backlight device. Charging
-limits appear only when firmware exposes `charge_control_end_threshold`; changing
+In a verified Linux login session, RediWM reads the display and keyboard
+backlights from sysfs and requests changes through logind. It prefers firmware
+display controls, then platform controls, then raw controls. Keyboard lighting
+uses only LEDs whose names end in `::kbd_backlight`. Display brightness stays
+at or above one hardware step. Keyboard lighting can turn off.
+
+Install `brightnessctl` for direct starts or systems without support for
+logind brightness changes. If logind denies permission or a write times out,
+RediWM does not retry that write through the helper.
+
+Charging limits appear only when firmware exposes `charge_control_end_threshold`; changing
 them requires existing write permission. RediWM never elevates for sysfs writes.
 A start threshold at or above the requested end threshold is rejected. The UI
 shows the firmware's readback, including any hardware rounding. Charging limits

@@ -344,6 +344,8 @@ pub const TextInputResult = struct {
         pending: bool,
     } = null,
     popups: []const struct { mapped: bool, visible: bool, x: i32, y: i32, width: i32, height: i32, output: ?[]const u8 } = &.{},
+    /// The panel whose own text field the method serves instead of `focused`.
+    shell_field: ?[]const u8 = null,
 };
 
 pub const ResponsePayload = union(enum) {

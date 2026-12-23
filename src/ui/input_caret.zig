@@ -37,6 +37,49 @@ pub const multi_click_slop: f32 = 4;
 /// lag rather than as motion, so they snap.
 pub const caret_snap_distance: f32 = 120;
 
+/// Text an input method is composing at the focused field's caret. Shown there
+/// but never part of the field's value. Lives beside the caret, for the same
+/// reason: the tree is rebuilt under it.
+pub const Preedit = struct {
+    buffer: [256]u8 = @splat(0),
+    len: usize = 0,
+    /// Byte offset of the method's own caret within the composition.
+    cursor: usize = 0,
+    /// The pointer moved the caret out from under the composition. The method
+    /// still has to be told, and what it commits until then is refused.
+    interrupted: bool = false,
+
+    pub fn text(self: *const Preedit) []const u8 {
+        return self.buffer[0..self.len];
+    }
+
+    /// Returns whether anything changed. A negative or misplaced `cursor`
+    /// goes to the end; text past the buffer is not shown.
+    pub fn set(self: *Preedit, composing: []const u8, cursor: i32) bool {
+        self.interrupted = false;
+        const next = if (std.unicode.utf8ValidateSlice(composing)) composing else "";
+        var len = @min(next.len, self.buffer.len);
+        while (len < next.len and len > 0 and next[len] & 0xc0 == 0x80) len -= 1;
+        var at = if (cursor < 0) len else @min(len, @as(usize, @intCast(cursor)));
+        if (at < len and next[at] & 0xc0 == 0x80) at = len;
+        if (at == self.cursor and std.mem.eql(u8, self.text(), next[0..len])) return false;
+        @memcpy(self.buffer[0..len], next[0..len]);
+        self.len = len;
+        self.cursor = at;
+        return true;
+    }
+
+    /// Drops the composition because a press is placing the caret. False when
+    /// there is none.
+    pub fn interrupt(self: *Preedit) bool {
+        if (self.len == 0) return false;
+        self.len = 0;
+        self.cursor = 0;
+        self.interrupted = true;
+        return true;
+    }
+};
+
 /// Animation state for the one focused text caret. It lives on the
 /// `Dispatcher` rather than in `TextInputData` because widget kinds are
 /// copied by value and whole trees are rebuilt on every keystroke (see
@@ -78,6 +121,11 @@ pub const Caret = struct {
     /// is the only place that resolves the palette and the renderer's scale.
     /// Null until the field has been painted once.
     field: ?FieldMetrics = null,
+    /// The settled caret as last painted, in the tree's coordinates. The input
+    /// method's candidate window goes beside it.
+    place: ?Place = null,
+
+    pub const Place = struct { x: f32, y: f32, h: f32 };
 
     pub const FieldMetrics = struct {
         owner: ?*const anyopaque = null,
@@ -195,3 +243,20 @@ pub const Caret = struct {
         return input.caret_config.blink_ms != 0 and !self.blinkExpired(now_ms);
     }
 };
+
+test "a composition is cut and pointed at between characters only" {
+    var preedit: Preedit = .{};
+    try std.testing.expect(preedit.set("zhong", 5));
+    try std.testing.expect(!preedit.set("zhong", 5));
+    try std.testing.expect(preedit.set("漢字", 1));
+    try std.testing.expectEqual(@as(usize, 6), preedit.cursor);
+    _ = preedit.set("漢字", -1);
+    try std.testing.expectEqual(@as(usize, 6), preedit.cursor);
+    _ = preedit.set("漢" ++ "字", 3);
+    try std.testing.expectEqual(@as(usize, 3), preedit.cursor);
+    const long: [300]u8 = @splat('a');
+    _ = preedit.set(long[0..254] ++ "漢", -1);
+    try std.testing.expectEqual(@as(usize, 254), preedit.len);
+    try std.testing.expect(preedit.set("\xff", 0));
+    try std.testing.expectEqualStrings("", preedit.text());
+}

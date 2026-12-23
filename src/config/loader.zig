@@ -162,6 +162,7 @@ pub const RegionConfig = struct {
     clock_24h: bool = false,
     clock_show_seconds: bool = false,
     clock_show_day: bool = true,
+    clock_date_position: enum { below, beside } = .below,
     first_day_of_week: enum { sunday, monday, tuesday, wednesday, thursday, friday, saturday } = .sunday,
 
     pub fn timeFormat(self: RegionConfig) [:0]const u8 {

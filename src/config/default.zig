@@ -298,7 +298,8 @@ pub const source =
     \\formats = ""               # installed locale for regional date/number/currency formats
     \\clock_24h = false           # taskbar, calendar and lock screen
     \\clock_show_seconds = false # taskbar clock only
-    \\clock_show_day = true      # taskbar date line, in regional format
+    \\clock_show_day = true      # taskbar date, in regional format
+    \\clock_date_position = "below" # "below" or "beside" on horizontal taskbars
     \\first_day_of_week = "sunday" # any lowercase weekday name
     \\
     \\# ───────────────────────────────────────────────

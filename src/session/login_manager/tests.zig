@@ -83,6 +83,29 @@ test "session and inhibitor calls remain pinned to the selected service owner" {
     try testing.expect(try body.boolean());
 }
 
+test "brightness writes target the selected session and device without a prompt" {
+    var fake: Recording = .{};
+    defer fake.deinit();
+    _ = try login.call(&fake, .{ .brightness = .{
+        .path = "/session/ours",
+        .subsystem = "backlight",
+        .device = "intel_backlight",
+        .value = 937,
+    } }, ":1.42", null, null, 2000);
+    const target = fake.target.?;
+    try testing.expectEqualStrings(":1.42", target.destination);
+    try testing.expectEqualStrings("/session/ours", target.path);
+    try testing.expectEqualStrings("org.freedesktop.login1.Session", target.interface);
+    try testing.expectEqualStrings("SetBrightness", target.member);
+    try testing.expectEqualStrings("ssu", target.signature);
+    try testing.expectEqual(@as(u8, 0), target.flags);
+    var body = fake.reader();
+    try testing.expectEqualStrings("backlight", try body.string());
+    try testing.expectEqualStrings("intel_backlight", try body.string());
+    try testing.expectEqual(@as(u32, 937), try body.uint32());
+    try body.done();
+}
+
 test "session identity rejects error replies and wrong property types" {
     var body: wire.Writer = .{ .allocator = testing.allocator };
     defer body.deinit();

@@ -151,6 +151,7 @@ pub const Manager = struct {
 
     // ---- lock before sleep, logind Lock and LockedHint --------------------
 
+    pub const loginSessionId = power_session.loginSessionId;
     pub const watchSession = power_session.watchSession;
     pub const forgetSession = power_session.forgetSession;
     pub const syncLockedHint = power_session.syncLockedHint;

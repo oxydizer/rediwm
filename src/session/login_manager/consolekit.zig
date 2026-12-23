@@ -20,6 +20,7 @@ pub const owner_match = "type='signal',sender='org.freedesktop.DBus',path='/org/
 pub fn encode(request: types.Request, body: *wire.Writer) !types.Target {
     var target: types.Target = .{ .destination = name, .path = path, .interface = manager, .member = "" };
     switch (request) {
+        .brightness => return error.Unsupported,
         .session_for_pid => |pid| {
             target.member = "GetSessionForUnixProcess";
             target.signature = "u";

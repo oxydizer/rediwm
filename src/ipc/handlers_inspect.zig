@@ -264,7 +264,7 @@ pub fn handleInspectRequest(
                     .widgets = try widgets.toOwnedSlice(allocator),
                 } } };
             }
-            return .{ .err = "InvalidPanel: expected start_menu, control_center, power_menu, dock, taskbar, calendar, capture_picker, volume_popup, or window" };
+            return .{ .err = "InvalidPanel: expected start_menu, control_center, power_menu, dock, taskbar, calendar, capture_picker, volume_popup, toast, or window" };
         },
         .get_client_tree => |args| {
             // Automation-gated (CommandSpec.automation), window-scoped and

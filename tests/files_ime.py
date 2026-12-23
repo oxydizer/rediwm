@@ -128,7 +128,15 @@ def run():
                 key(60)  # F2
                 wait_for(lambda: ime_surrounds() > before, "rename field was not advertised to the IME")
                 wait_surround("中文.txt")
-                ime_send("preedit-text 新")  # Replacing the selected stem drops it first.
+                # Composing over the selected stem deletes nothing: canceled,
+                # the name is whole again, and only the commit replaces it.
+                ime_send("preedit-text 新")
+                time.sleep(.2)
+                ime_send("preedit-text ")
+                time.sleep(.2)
+                assert not any(line.startswith("surround .txt") for line in ime_text().splitlines()), \
+                    "composing deleted the selected stem"
+                ime_send("preedit-text 新")
                 time.sleep(.2)
                 ime_send("commit-text 中文文件")
                 wait_surround("中文文件.txt")

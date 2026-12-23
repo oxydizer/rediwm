@@ -11,12 +11,16 @@ const Manager = power_mod.Manager;
 const call_timeout_ms = power_mod.call_timeout_ms;
 const OwnerRequest = Manager.OwnerRequest;
 
-/// Resolves REDIWM_LOGIN_SESSION, set only for a login rediwm-session
+/// REDIWM_LOGIN_SESSION, set only for a login rediwm-session
 /// verified with logind; nested and test sessions have none.
+pub fn loginSessionId(self: *Manager) ?[]const u8 {
+    const id = self.server.environ.getPosix("REDIWM_LOGIN_SESSION") orelse return null;
+    return if (id.len == 0) null else id;
+}
+
 pub fn watchSession(self: *Manager, conn: *dbus.Connection) void {
     if (self.server.greeter_mode or self.session_path != null or self.session_pending) return;
-    const id = self.server.environ.getPosix("REDIWM_LOGIN_SESSION") orelse return;
-    if (id.len == 0) return;
+    const id = self.loginSessionId() orelse return;
     const sender = self.signal_sender orelse return;
     const ctx = self.allocator.create(OwnerRequest) catch return;
     ctx.* = .{ .manager = self, .generation = self.owner_generation };
@@ -35,6 +39,10 @@ pub fn onSession(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connec
     if (ctx.generation != self.owner_generation) return;
     self.session_pending = false;
     if (self.closing) return;
+    defer {
+        self.server.brightness.sessionResolved();
+        self.server.keyboard_brightness.sessionResolved();
+    }
     const msg = result catch |err| {
         log.warn("could not look up the logind session: {}", .{err});
         return;

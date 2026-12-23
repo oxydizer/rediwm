@@ -40,6 +40,10 @@ static int fixture_open(int dir, const char *path, int flags, mode_t mode) {
     if (!real_open) real_open = dlsym(RTLD_NEXT, "openat64");
     const char *fixture = getenv("REDIWM_TEST_BATTERY_DIR");
     if (fixture && strcmp(path, "/sys/class/power_supply") == 0) path = fixture;
+    const char *screen = getenv("REDIWM_TEST_BACKLIGHT_DIR");
+    const char *leds = getenv("REDIWM_TEST_LEDS_DIR");
+    if (screen && strcmp(path, "/sys/class/backlight") == 0) path = screen;
+    if (leds && strcmp(path, "/sys/class/leds") == 0) path = leds;
     return real_open(dir, path, flags, mode);
 }
 

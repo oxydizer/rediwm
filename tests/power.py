@@ -76,6 +76,8 @@ XML = XML.replace("</interface>", "<method name='Inhibit'>"
                   "</interface>")
 SESSION_XML = ("<node><interface name='org.freedesktop.login1.Session'>"
                "<method name='SetLockedHint'><arg type='b' direction='in'/></method>"
+               "<method name='SetBrightness'><arg type='s' direction='in'/>"
+               "<arg type='s' direction='in'/><arg type='u' direction='in'/></method>"
                "<signal name='Lock'/><signal name='Unlock'/>"
                "</interface></node>")
 SESSION_PATH = "/org/freedesktop/login1/session/_31"
@@ -111,6 +113,31 @@ def call(c, sender, path, iface, method, params, invocation):
     elif method == "GetSession":
         print(json.dumps({"method": method, "id": params.unpack()[0]}), flush=True)
         invocation.return_value(GLib.Variant("(o)", (SESSION_PATH,)))
+    elif method == "SetBrightness":
+        from pathlib import Path
+        subsystem, name, value = params.unpack()
+        print(json.dumps(dict(method=method, subsystem=subsystem, device=name, value=value)), flush=True)
+        if "FAKE_BACKLIGHT_ROOT" not in os.environ:
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+            return
+        root = Path(os.environ["FAKE_BACKLIGHT_ROOT"])
+        mode = (root / "mode").read_text()
+        if mode in ("UnknownMethod", "AccessDenied"):
+            invocation.return_dbus_error("org.freedesktop.DBus.Error." + mode, mode)
+            return
+        def write():
+            actual = value - 18 if mode == "round" else value
+            if mode == "unplug":
+                (root / subsystem / name).rename(root / "unplugged")
+            else:
+                (root / subsystem / name / "brightness").write_text(str(actual))
+            if mode != "timeout":
+                invocation.return_value(None)
+            return False
+        if mode == "delay":
+            GLib.timeout_add(160, write)
+        else:
+            write()
     elif method == "SetLockedHint":
         print(json.dumps({"method": method, "locked": params.unpack()[0]}), flush=True)
         invocation.return_value(None)

@@ -336,6 +336,12 @@ pub const TextInputData = struct {
     selection_anchor: ?usize = null,
     on_change: *const fn (?*anyopaque, usize, []const u8) void,
 
+    /// The value as shown while `preedit` is composed in it, null without one.
+    pub fn composed(data: TextInputData, preedit: *const @import("input_caret.zig").Preedit, buffer: []u8) ?@import("composition.zig").Composed {
+        const range = data.selection() orelse Range{ .start = data.cursor_pos, .end = data.cursor_pos };
+        return .init(data.value, .{ .start = range.start, .end = range.end }, preedit.text(), preedit.cursor, buffer);
+    }
+
     pub const Range = struct { start: usize, end: usize };
 
     /// The selected byte range, ordered, or null when nothing is selected.

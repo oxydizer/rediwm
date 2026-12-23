@@ -1,7 +1,7 @@
 //! text-input-v3 batches are applied only to the document state advertised to the IM.
 const std = @import("std");
-const wl = @import("wayland").client.wl;
-const zwp = @import("wayland").client.zwp;
+const wl = @import("app_kit").wayland.client.wl;
+const zwp = @import("app_kit").wayland.client.zwp;
 const App = @import("app.zig").App;
 const a = std.heap.c_allocator;
 pub const Ime = struct {
@@ -98,28 +98,27 @@ pub const Ime = struct {
                 defer self.clear();
                 self.waiting_for_done = args.serial != self.serial;
                 if (!self.enabled or self.app.closed or self.app.tabId() != self.tab or self.app.editRevision() != self.revision or self.app.document().cursor != self.cursor or self.app.document().anchor != self.anchor) return;
-                if (self.has_commit or self.before > 0 or self.after > 0 or self.has_preedit) @import("app_paste.zig").invalidate(self.app);
-                self.app.preedit.clearRetainingCapacity();
-                self.app.dirty = true;
-                self.method_change = true;
-                const doc = self.app.document();
-                if (self.before > 0 or self.after > 0) {
-                    const selected = doc.selection();
-                    if (self.before > selected[0] or self.after > doc.text.items.len - selected[1]) return;
-                    const start = selected[0] - self.before;
-                    const end = selected[1] + self.after;
-                    if ((start < doc.text.items.len and doc.text.items[start] & 0xc0 == 0x80) or (end < doc.text.items.len and doc.text.items[end] & 0xc0 == 0x80)) return;
-                    doc.anchor = start;
-                    doc.cursor = end;
-                }
-                if (self.has_commit or self.before > 0 or self.after > 0 or (self.has_preedit and self.preedit.items.len > 0 and doc.cursor != doc.anchor)) @import("app_input.zig").insertText(self.app, self.commit.items);
-                if (self.has_preedit) {
-                    self.app.preedit.clearRetainingCapacity();
-                    self.app.preedit.appendSlice(a, self.preedit.items) catch {};
-                    self.app.dirty = true;
-                }
+                self.apply();
             },
         }
+    }
+    /// Applies a batch to the document. The composition is drawn under the
+    /// caret; only committed text replaces the selection.
+    pub fn apply(self: *Ime) void {
+        if (self.has_commit or self.before > 0 or self.after > 0 or self.has_preedit) @import("app_paste.zig").invalidate(self.app);
+        self.app.preedit.clearRetainingCapacity();
+        self.app.dirty = true;
+        self.method_change = true;
+        const doc = self.app.document();
+        const batch = @import("ui").composition.Batch.init(doc.text.items, doc.selection(), self.before, self.after, self.commit.items.len) orelse return;
+        _ = batch.apply(doc, self.commit.items, self.app, insert) catch {};
+        if (self.has_preedit) {
+            self.app.preedit.clearRetainingCapacity();
+            self.app.preedit.appendSlice(a, self.preedit.items) catch {};
+        }
+    }
+    fn insert(app: *App, bytes: []const u8) !void {
+        @import("app_input.zig").insertText(app, bytes);
     }
     pub fn sync(self: *Ime, titlebar: i32) void {
         const input = self.input orelse return;

@@ -32,6 +32,9 @@ pub const State = struct {
     paths: [][]u8,
     message: Editor = .{ .multiline = true, .limit = @import("git_ops.zig").max_message },
     layout: text_area.Layout = .{},
+    /// The message with a composition in it, and its lines. `Shown` fills both.
+    composed_text: std.ArrayList(u8) = .empty,
+    composed_layout: text_area.Layout = .{},
     /// Pixels the message is scrolled down.
     message_scroll: f64 = 0,
     /// Column kept by a run of Up/Down presses.
@@ -55,6 +58,8 @@ pub const State = struct {
         a.free(self.branch);
         self.message.deinit(a);
         self.layout.deinit(a);
+        self.composed_text.deinit(a);
+        self.composed_layout.deinit(a);
     }
 
     pub fn errorText(self: *const State) ?[]const u8 {

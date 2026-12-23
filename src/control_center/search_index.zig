@@ -205,6 +205,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .region, .title = i18n.msg("24-hour clock"), .target = "clock_24h", .keywords = i18n.msg("time am pm") },
     .{ .page = .region, .title = i18n.msg("Clock seconds"), .target = "clock_show_seconds", .keywords = i18n.msg("time") },
     .{ .page = .region, .title = i18n.msg("Clock day"), .target = "clock_show_day", .keywords = i18n.msg("date weekday") },
+    .{ .page = .region, .title = i18n.msg("Date position"), .target = "clock_date_position", .keywords = i18n.msg("clock date layout") },
     .{ .page = .region, .title = i18n.msg("First day of week"), .target = "first_day_of_week", .keywords = i18n.msg("calendar monday sunday") },
     .{ .page = .users, .title = i18n.msg("Accounts"), .target = "@Accounts", .heading = i18n.msg("Accounts"), .keywords = i18n.msg("users login password administrator groups") },
     .{ .page = .users, .title = i18n.msg("Automatic login"), .target = "@Automatic login", .heading = i18n.msg("Automatic login"), .keywords = i18n.msg("autologin boot") },

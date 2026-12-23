@@ -175,7 +175,7 @@ fn paintPages(self: *App, cr: *c.api.cairo_t, canvas: app_mod.Rect) void {
             } else {
                 // Placeholder while page is rendering
                 shell_ui.setSource(cr, ui_theme.global.pdf_loading);
-                var buf: [32]u8 = undefined;
+                var buf: [96]u8 = undefined;
                 const loading_msg = i18n.fmt(&buf, tr("Rendering page {value}..."), .{ .value = i + 1 }) catch "";
                 shell_ui.drawText(cr, loading_msg, page_x + @max(20.0, (pages.logical_width - shell_ui.measureText(cr, loading_msg, shell_ui.textSize(), false)) / 2.0), page_y + pages.logical_height / 2.0, shell_ui.textSize(), false);
             }

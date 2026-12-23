@@ -237,6 +237,7 @@ pub fn runFrame(output: *Output) void {
     if (output.server.gpu_timer) |timer| timer.collect(&output.server.gpu_recent);
 
     output.server.screenshot_selector.flush(output);
+    if (output.server.text_input) |relay| @import("../input/shell_text_input.zig").sync(relay);
     const now_ms = Taskbar.nowMs();
     // Shell windows apply sizes synchronously. Flush before painting their
     // content so the body and chrome reach this frame at the same size.
@@ -292,6 +293,11 @@ pub fn runFrame(output: *Output) void {
     if (output.calendar) |calendar| taskbar_popup_animating = calendar.tick(now_ms) or taskbar_popup_animating;
     if (@import("../taskbar/preview.zig").tick(output, now_ms)) taskbar_popup_animating = true;
     if (@import("../effects/laser_scene.zig").tick(output, now_ms)) taskbar_popup_animating = true;
+
+    // The candidate window follows the caret the panels above just painted.
+    if (output.server.text_input) |relay| if (relay.active) |active| {
+        if (active == .shell) relay.updatePopups();
+    };
 
     var notif_animating = false;
     if (output.server.notifications) |mgr| {
