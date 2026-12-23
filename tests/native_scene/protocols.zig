@@ -731,4 +731,5 @@ test {
     _ = @import("cursor.zig");
     _ = @import("touch.zig");
     _ = @import("conversion.zig");
+    _ = @import("text.zig");
 }

@@ -7,3 +7,5 @@
 #include "cursor-shape-server.h"
 #include "cursor-shape-client.h"
 #include "desktop.h"
+#include "text-input-client.h"
+#include "text-input-server.h"
