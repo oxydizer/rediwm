@@ -6,6 +6,7 @@
 #include "color.h"
 #include "lock.h"
 #include "capture.h"
+#include "workspace.h"
 #include <stdbool.h>
 #include <wayland-server-core.h>
 
@@ -57,6 +58,10 @@ struct server {
   struct scene_view *tooltip_view; // noninteractive, never a pointer target
   const struct desktop_host *desktop_input;
   bool desktop_selected;
+  bool workspace_enabled;
+  uint32_t workspace_id, workspace_existing;
+  uint64_t workspace_focus[NATIVE_WORKSPACE_COUNT];
+  bool workspace_desktop[NATIVE_WORKSPACE_COUNT];
   uint64_t newest_window, windows_revision, focused_window, pending_focus;
   struct rediwm_snap work_area;
   struct lock guard, *locker;
@@ -194,6 +199,7 @@ struct surface {
   struct wl_listener buffer_destroy;
   char *app_id, *title;
   uint64_t map_id, last_active;
+  uint32_t workspace_id;
   struct layer *layer;
   bool layer_role;
   struct color_signal color, pending_color;

@@ -2,6 +2,7 @@
 // its owner. X11 and xdg toplevels share the same ownership rules.
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
+const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
 const Surface = c.struct_surface;
 const Server = c.struct_server;
@@ -14,6 +15,7 @@ pub export fn window_owner(surface: *Surface) *Surface {
 }
 
 pub export fn window_visible(surface: ?*Surface) bool {
+    if (surface) |member| if (!workspace.visible(member)) return false;
     var cursor = surface;
     while (cursor) |s| : (cursor = s.owner) {
         if (s.minimized or s.base == null or !isWindow(s) or s.visual.buffer.*.image == null) return false;
@@ -83,7 +85,9 @@ pub export fn window_set_owner(surface: *Surface, requested: ?*Surface) bool {
     }
     const owner = if (requested != null and requested.?.map_id != 0) requested else null;
     if (surface.owner == owner) return true;
+    const old_workspace = workspace.slot(surface);
     surface.owner = owner;
+    surface.workspace_id = if (owner) |parent| workspace.slot(parent) else old_workspace;
     if (surface.map_id != 0) {
         if (surface.server.*.focused_window == surface.map_id) window_owner(surface).last_active = surface.map_id;
         orderOwners(surface);
@@ -106,10 +110,15 @@ pub export fn window_unparent(surface: *Surface) void {
     const server: *Server = surface.server;
     if (surface.map_id != 0 and surface.owner != null and server.focused_window == surface.map_id)
         server.pending_focus = surface.owner.*.map_id;
+    const slot = workspace.slot(surface);
     var children = wl.Surfaces.init(&server.surfaces);
     while (children.next()) |child| {
-        if (child.owner == surface) child.owner = surface.owner;
+        if (child.owner == surface) {
+            child.workspace_id = slot;
+            child.owner = surface.owner;
+        }
     }
+    surface.workspace_id = slot;
     surface.owner = null;
     window_refresh(server);
 }

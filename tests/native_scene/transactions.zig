@@ -344,3 +344,58 @@ test "locked stacking shows only the guard and lock surfaces, and icons pass hit
     server.head_count = 0;
     try fixture.deinit();
 }
+
+test "workspace membership hides owner groups and hidden commits cannot revive scene hits" {
+    var fixture: Fixture = .{};
+    try fixture.init();
+    const server = &fixture.server;
+    const surfaces = &fixture.surfaces;
+    c.wl_list_init(&server.popups);
+    server.head_count = 1;
+    server.heads[0].box = .{ .width = 100, .height = 100 };
+    server.logical = server.heads[0].box;
+    for ([_]usize{ 0, 3 }) |i| {
+        _ = fixture.attach(i);
+        c.tree_commit(&surfaces[i], true);
+        surfaces[i].visual.outputs = 1;
+    }
+    try expect(surfaces[0].workspace_id == 1 and surfaces[3].workspace_id == 1);
+    server.workspace_enabled = true;
+    server.workspace_id = 2;
+    // A second workspace owns the other surface.
+    surfaces[3].workspace_id = 2;
+    c.window_refresh(server);
+    c.tree_stack(server);
+    try expect(!surfaces[0].tree.*.node.enabled and surfaces[0].root == null);
+    try expect(surfaces[3].tree.*.node.enabled and c.wl_list_length(&server.stack) == 1);
+    var sx: c.wl_fixed_t = undefined;
+    var sy: c.wl_fixed_t = undefined;
+    try expect(c.surface_at(server, 3 * 256, 3 * 256, &sx, &sy) == @as([*c]Surface, &surfaces[3]));
+    _ = fixture.attach(0);
+    c.tree_commit(&surfaces[0], true);
+    c.tree_stack(server);
+    try expect(!surfaces[0].tree.*.node.enabled and surfaces[0].root == null);
+    // A transient follows its owner across the switch, even if mapped on
+    // the currently active workspace and then detached.
+    try expect(c.window_set_owner(&surfaces[3], &surfaces[0]));
+    c.tree_stack(server);
+    try expect(!surfaces[3].tree.*.node.enabled and c.wl_list_empty(&server.stack) != 0);
+    try expect(c.window_set_owner(&surfaces[3], null));
+    try expect(surfaces[3].workspace_id == 1);
+    server.workspace_id = 1;
+    c.window_refresh(server);
+    c.tree_stack(server);
+    try expect(surfaces[0].tree.*.node.enabled and surfaces[3].tree.*.node.enabled);
+    try expect(c.wl_list_length(&server.stack) == 2);
+    // New maps belong to the requested workspace, not pointer/old focus.
+    surfaces[1].top = surfaces[1].base;
+    server.workspace_id = 7;
+    _ = fixture.attach(1);
+    c.tree_commit(&surfaces[1], true);
+    c.window_refresh(server);
+    c.tree_stack(server);
+    try expect(surfaces[1].workspace_id == 7 and surfaces[1].tree.*.node.enabled);
+    try expect(!surfaces[0].tree.*.node.enabled and !surfaces[3].tree.*.node.enabled);
+    server.head_count = 0;
+    try fixture.deinit();
+}

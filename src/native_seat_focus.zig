@@ -3,6 +3,7 @@
 const std = @import("std");
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
+const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
 const Seat = c.struct_seat;
 const Server = c.struct_server;
@@ -21,7 +22,7 @@ pub fn nextSerial(seat: *const Seat) u32 {
 
 pub fn mapped(candidate: ?*const Surface) bool {
     const surface = candidate orelse return false;
-    return surface.root != null and surface.base != null and (!surface.root.*.ime_role or surface.root.*.ime_visible);
+    return surface.root != null and surface.base != null and workspace.visible(surface.root) and (!surface.root.*.ime_role or surface.root.*.ime_visible);
 }
 
 pub fn sendFrame(resource: Resource) void {

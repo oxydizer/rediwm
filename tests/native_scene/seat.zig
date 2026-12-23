@@ -916,3 +916,42 @@ test "shell IME candidate wins pointer hit over the open panel and retirement re
     menu = false;
     under = null;
 }
+
+test "native workspace moves owner group, restores per-workspace selection and fences lock" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.desktop_focus = false;
+    seat.server.*.locker = null;
+    locks_key = false;
+    menu = false;
+    popup = null;
+    modal = null;
+    seat.buttons = 0;
+    seat.grab.target = null;
+    seat.transfer = null;
+    seat.focus = &surfaces[0];
+    seat.selected = &surfaces[1];
+    // The second window is a transient child of the owner.
+    try expect(surfaces[1].owner == &surfaces[0]);
+    try expect(c.desktop_workspace_move(seat.server, 4));
+    try expect(seat.server.*.workspace_enabled and seat.server.*.workspace_id == 1);
+    try expect(surfaces[0].workspace_id == 4 and seat.selected == null);
+    try expect(seat.server.*.workspace_focus[3] == surfaces[1].map_id);
+    var state: c.struct_desktop_workspace_state = .{};
+    c.desktop_workspace_state(seat.server, &state);
+    try expect(state.enabled and state.current == 1 and state.existing & 9 == 9 and state.occupied & 8 != 0);
+    try expect(c.desktop_workspace_select(seat.server, 4));
+    try expect(seat.selected == &surfaces[1]);
+    try expect(c.desktop_workspace_cycle(seat.server, false));
+    try expect(seat.server.*.workspace_id == 1 and seat.selected == null);
+    try expect(c.desktop_workspace_cycle(seat.server, true));
+    try expect(seat.server.*.workspace_id == 4 and seat.selected == &surfaces[1]);
+    const old_epoch = seat.selection_generation;
+    seat.buttons = 1;
+    try expect(!c.desktop_workspace_select(seat.server, 1));
+    seat.buttons = 0;
+    seat.server.*.locker = &seat.server.*.guard;
+    try expect(!c.desktop_workspace_move(seat.server, 2) and !c.desktop_workspace_select(seat.server, 1));
+    try expect(seat.selection_generation == old_epoch and seat.server.*.workspace_id == 4);
+}

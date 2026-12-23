@@ -1,0 +1,13 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+enum { NATIVE_WORKSPACE_COUNT = 32 };
+struct desktop_workspace_state {
+  bool enabled;
+  uint32_t current, existing, occupied;
+};
+bool desktop_workspace_select(void *server, uint32_t id);
+bool desktop_workspace_move(void *server, uint32_t id);
+bool desktop_workspace_cycle(void *server, bool forward);
+void desktop_workspace_state(void *server, struct desktop_workspace_state *state);

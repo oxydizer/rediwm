@@ -35,6 +35,7 @@ fn resetRole(surface: *Surface) void {
     surface.minimized = false;
     if (surface.map_id != 0) c.desktop_windows_changed(surface.server);
     surface.map_id = 0;
+    surface.workspace_id = 0;
     surface.last_active = 0;
     // The Xwayland window manager still allocates these with strdup.
     std.c.free(surface.title);

@@ -2,6 +2,7 @@
 const std = @import("std");
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
+const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
 const Server = c.struct_server;
 const Surface = c.struct_surface;
@@ -21,13 +22,16 @@ export fn desktop_window_appeared(server: *Server, pid: i32, app_id: [*c]const u
     var app_match = false;
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
-        if (surface.base == null or !isWindow(surface) or surface.root == null or surface.map_id <= after) continue;
+        if (surface.base == null or !isWindow(surface) or surface.map_id <= after) continue;
+        // An invisible workspace still owns a real mapped image. A window
+        // hidden by any other reason keeps the previous completion policy.
+        if (surface.root == null and (workspace.visible(surface) or surface.visual.buffer.*.image == null)) continue;
         var owner: c.pid_t = undefined;
         c.wl_client_get_credentials(c.wl_resource_get_client(surface.base), &owner, null, null);
         // Only a direct child can take focus from a running client. App IDs
         // are self-reported and only complete launch feedback.
         if (pid > 0 and owner == pid) {
-            server.pending_focus = surface.map_id;
+            if (workspace.visible(surface)) server.pending_focus = surface.map_id;
             return true;
         }
         if (length != 0 and surface.app_id != null and std.mem.eql(u8, std.mem.span(surface.app_id), app_id[0..length])) app_match = true;
@@ -47,7 +51,7 @@ fn activeWindow(server: *Server) u64 {
 }
 
 fn listed(surface: *const Surface) bool {
-    return surface.base != null and isWindow(surface) and surface.owner == null and
+    return surface.base != null and isWindow(surface) and workspace.visible(surface) and surface.owner == null and
         surface.map_id != 0 and surface.visual.buffer.*.image != null;
 }
 

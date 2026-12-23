@@ -2,6 +2,7 @@
 // input. Unmapped or unattached surfaces keep a disabled node.
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
+const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
 const Surface = c.struct_surface;
 const Server = c.struct_server;
@@ -65,7 +66,7 @@ fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaqu
         while (root.node.parent != &server.scene.*.tree) root = root.node.parent;
         const owner: ?*Surface = @ptrCast(@alignCast(root.node.data));
         if (locked and (owner == null or owner.?.lock_head == null)) return;
-        if (!locked and owner != null and owner.?.lock_role) return;
+        if (!locked and owner != null and (owner.?.lock_role or !workspace.visible(owner.?))) return;
         surface.*.root = owner;
     } else if (locked and view != @as(?*View, server.guard_view)) return;
     const item = &view.item;
@@ -109,7 +110,7 @@ pub export fn surface_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy: *F
             continue;
         };
         if (server.drag_icon != null and surface.root == server.drag_icon) continue;
-        if (surface.root != null and surface.root.*.ime_role and !surface.root.*.ime_visible) continue;
+        if (surface.root != null and (!workspace.visible(surface.root) or (surface.root.*.ime_role and !surface.root.*.ime_visible))) continue;
         if (surface_local(surface, x, y, false, sx, sy)) return surface;
     }
     return null;
@@ -128,13 +129,17 @@ pub export fn map_content(surface: *Surface) void {
     if (enabled and surface.map_id == 0 and isWindow(surface)) {
         server.newest_window += 1;
         surface.map_id = server.newest_window;
+        surface.workspace_id = if (surface.owner != null) workspace.slot(surface.owner) else workspace.active(server);
+        server.workspace_existing |= workspace.bit(surface.workspace_id);
         if (@hasDecl(c, "xwm_mapped")) {
             if (surface.xwindow != null) c.xwm_mapped(surface);
         }
         if (surface.owner != null) c.window_place_dialog(surface);
         c.desktop_windows_changed(server);
-        server.desktop_selected = false;
+        if (workspace.visible(surface)) server.desktop_selected = false;
     }
+    if (surface.x_unmanaged and surface.workspace_id == 0) surface.workspace_id = if (surface.owner != null) workspace.slot(surface.owner) else workspace.active(server);
+    if (!workspace.visible(surface)) enabled = false;
     if (surface.owner != null and !c.window_visible(surface.owner)) enabled = false;
     c.rediwm_node_set_enabled(&surface.tree.*.node, enabled);
 }

@@ -40,6 +40,7 @@ const Window = struct {
         surface.xwindow = null;
         surface.x_unmanaged = false;
         surface.map_id = 0;
+        surface.workspace_id = 0;
         surface.last_active = 0;
         surface.minimized = false;
         c.rediwm_node_set_enabled(&surface.tree.*.node, false);
