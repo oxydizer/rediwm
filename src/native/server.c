@@ -443,25 +443,6 @@ void resource_gone(struct wl_resource *resource) {
   }
 }
 
-struct wl_resource *create_version(struct wl_client *client, uint32_t id, uint32_t version,
-                                  const struct wl_interface *interface,
-                                  const void *requests, void *data, wl_resource_destroy_func_t gone) {
-  struct wl_resource *resource = wl_resource_create(client, interface, version, id);
-  if (resource) wl_resource_set_implementation(resource, requests, data, gone);
-  else wl_client_post_no_memory(client);
-  return resource;
-}
-
-struct wl_resource *create_resource(struct wl_client *client, uint32_t id,
-                                  const struct wl_interface *interface,
-                                  const void *requests, void *data, wl_resource_destroy_func_t gone) {
-  return create_version(client, id, 1, interface, requests, data, gone);
-}
-
-void destroy_request(struct wl_client *client, struct wl_resource *resource) {
-  wl_resource_destroy(resource);
-}
-
 static void destroy_surface(struct wl_client *client, struct wl_resource *resource) {
   struct surface *surface = wl_resource_get_user_data(resource);
   if ((resource == surface->base && surface->role) || (resource == surface->role && (surface->top || surface->popup.resource)))

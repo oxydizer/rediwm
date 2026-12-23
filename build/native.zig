@@ -46,7 +46,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         "native/window.c",       "native/window.h",
         "native/Makefile",       "native/server.c",
         "native/server.h",       "native/tree.c",
-        "native/pixels.c",       "native/viewport.c",
+        "native/protocols.h",    "native/viewport.c",
         "native/presentation.c", "native/desktop.c",
         "native/capture.c",      "native/capture.h",
         "native/lock.c",         "native/lock.h",
@@ -132,7 +132,9 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         inline for (.{ "libseat", "libinput", "libudev" }) |lib| module.linkSystemLibrary(lib, .{});
     }
     module.addObjectFile(objects.path(b, "librediwm-native.a"));
-    module.addImport("native_scene", support.cHeader(b, target, module.optimize.?, b.path("src/native/server.h"), &.{ "wayland-server", "pixman-1" }));
+    const scene = support.cTranslation(b, target, module.optimize.?, b.path("src/native/protocols.h"), &.{ "wayland-server", "pixman-1" });
+    scene.addIncludePath(objects);
+    module.addImport("native_scene", b.createModule(.{ .root_source_file = scene.getOutput() }));
     module.addImport("native_seat", support.cHeader(b, target, module.optimize.?, b.path("src/native/seat_internal.h"), &.{ "wayland-client", "wayland-server", "pixman-1" }));
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));
     support.addWallpaperCodec(b, module);
