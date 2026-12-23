@@ -18,7 +18,9 @@ fn allow(_: [*c]Surface, _: R, serial: u32) callconv(.c) bool {
 
 test "positioner placement matches C across anchors, gravity, constraints and queued parent geometry" {
     var tree: c.struct_rediwm_tree = .{};
-    var parent: Surface = .{ .tree = &tree, .top = h.entries[1].handle() };
+    var server: c.struct_server = .{};
+    server.heads[0].box = .{ .width = 100, .height = 80 };
+    var parent: Surface = .{ .server = &server, .tree = &tree, .top = h.entries[1].handle() };
     var child: Surface = .{};
     child.popup.parent = &parent;
     const rules = &child.popup.rules;

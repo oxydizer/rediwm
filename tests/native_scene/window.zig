@@ -41,6 +41,7 @@ test "focus preserves latest resize, ack consumes a prefix and commit anchors th
 
 test "floating bounds survive maximize and fullscreen until restore commits" {
     var server: c.struct_server = .{};
+    server.heads[0].box = .{ .width = 100, .height = 80 };
     c.wl_list_init(&server.popups);
     var tree: c.struct_rediwm_tree = .{};
     tree.node.x = 11;

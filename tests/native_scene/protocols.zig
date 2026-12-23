@@ -526,18 +526,15 @@ test "locked sessions hide new mappings and reuse never revives a closed handle"
 }
 
 const Surface = c.struct_surface;
-const Box = c.struct_rediwm_snap;
 export fn map_content(_: *Surface) void {}
 export fn desktop_windows_changed(_: *c.struct_server) void {}
 export fn repaint(_: *c.struct_server) void {}
-export fn output_area(_: *Surface, _: bool) Box {
-    return .{ .width = 100, .height = 80 };
-}
 
 test "modal ownership rejects cycles, orders transients and restores focus" {
     globals = 0;
     errors = 0;
     var server: c.struct_server = .{ .focused_window = 1 };
+    server.heads[0].box = .{ .width = 100, .height = 80 };
     c.wl_list_init(&server.popups);
     c.wl_list_init(&server.surfaces);
     const scene = c.rediwm_scene_create(null, null);
@@ -733,4 +730,5 @@ test {
     _ = @import("layer.zig");
     _ = @import("popup.zig");
     _ = @import("window.zig");
+    _ = @import("output_geometry.zig");
 }
