@@ -232,7 +232,7 @@ fn paintToolbar(self: *Self, mode: Mode) !void {
         .horizontal_padding = 8,
     }, .{});
     buttons.paint(&renderer, paintRect(layout.cancel), .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Cancel") }, .{});
-    renderer.drawText(12, 64, @max(0, width - 24), 22, .{ .content = if (mode == .recording) i18n.tr("Drag to record a region · Esc to cancel") else i18n.tr("Drag to save and copy · Esc to cancel"), .font_size = 13, .color = selectionWhite().toRgba() });
+    renderer.drawText(12, 64, @max(0, width - 24), 22, .{ .content = if (mode == .recording) i18n.tr("Drag to record a region · Esc to cancel") else if (self.output.?.server.config.compositor.screenshot_save_to_disk) i18n.tr("Drag to save and copy · Esc to cancel") else i18n.tr("Drag to copy · Esc to cancel"), .font_size = 13, .color = selectionWhite().toRgba() });
     self.toolbar.setBuffer(&image.base);
     stats.global_stats.screenshot_selection.toolbar_paints += 1;
 }
@@ -317,16 +317,9 @@ pub fn save(server: *Server, output: *Output, crop: ?wlr.Box) void {
 fn saveInner(server: *Server, output: *Output, crop: ?wlr.Box) !void {
     const gpa = @import("../main.zig").gpa;
     const mgr = server.screenshot_mgr orelse return error.CaptureUnavailable;
-    // The shared default destination: XDG_PICTURES_DIR (~/Pictures without
-    // configuration) plus Screenshots, named with the local timestamp. The
-    // worker publishes past collisions and reports the actual path.
-    const destination = @import("../capture/destination.zig");
-    const now_ns = std.Io.Clock.real.now(server.io).nanoseconds;
-    const base = try destination.defaultDestination(gpa, server.io, server.environ, destination.screenshot, @intCast(@divTrunc(now_ns, std.time.ns_per_s)));
-    defer gpa.free(base);
     var reply = std.heap.ArenaAllocator.init(gpa);
     defer reply.deinit();
-    const result = try mgr.queueRequest(.{ .output = std.mem.span(output.wlr_output.name), .path = base, .crop = if (crop) |bounds| .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height } else null }, reply.allocator(), null, null, true);
+    const result = try mgr.queuePickerRequest(.{ .output = std.mem.span(output.wlr_output.name), .crop = if (crop) |bounds| .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height } else null }, reply.allocator());
     if (result == .err) report(server, i18n.tr("Screenshot failed"), result.err);
 }
 

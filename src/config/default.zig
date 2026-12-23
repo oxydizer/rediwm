@@ -231,6 +231,7 @@ pub const source =
     \\files_audio_player    = true # Files: play audio files in the built-in player, with a play button on each row
     \\files_folders_first   = true # Files: folders before files, unless changed for a folder in Files
     \\files_auto_folder_sizes = true # Files: calculate sizes for visible folders on local drives
+    \\screenshot_save_to_disk = true # Save interactive screenshots to disk as well as copying them
     \\dialog_button_order   = "trailing" # dialogs: "trailing" puts the main action last (Cancel, OK), "leading" first (OK, Cancel)
     \\window_controls       = "buttons" # "buttons": minimize, maximize, close in the titlebar; "border": a control band round each window (click an edge to tile, maximize or minimize, drag it to move)
     \\# window_grid         = true    # Super+click on a window opens a 3x3 grid: tile, maximize, minimize, close (unset: on with window_controls = "border")

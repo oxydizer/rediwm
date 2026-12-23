@@ -198,6 +198,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .desktop, .title = i18n.msg("Mini map position"), .target = "mini_map_position", .keywords = i18n.msg("overview location") },
     .{ .page = .desktop, .title = i18n.msg("Mini map hide delay"), .target = "mini_map_hide_ms", .keywords = i18n.msg("overview timeout") },
     .{ .page = .desktop, .title = i18n.msg("Clipboard history"), .target = "clipboard_history", .keywords = i18n.msg("copy paste pins Super+V") },
+    .{ .page = .desktop, .title = i18n.msg("Save screenshots to disk"), .target = "screenshot_save_to_disk", .keywords = i18n.msg("screenshot capture clipboard PNG") },
     .{ .page = .desktop, .title = i18n.msg("Fixed desktop icons"), .target = "desktop_icons_fixed", .keywords = i18n.msg("keep icons in place") },
     .{ .page = .desktop, .title = i18n.msg("Workspace layout"), .target = "@Workspace layout", .heading = i18n.msg("Workspace layout"), .keywords = i18n.msg("tiling master stack") },
     .{ .page = .desktop, .title = i18n.msg("Window spacing"), .target = "@Window spacing", .heading = i18n.msg("Window spacing"), .keywords = i18n.msg("gaps tiling") },

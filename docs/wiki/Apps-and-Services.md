@@ -202,8 +202,12 @@ FFmpeg libraries. Recordings are saved under the XDG videos directory
 `Recordings` subdirectory, named `Recording-YYYY-MM-DD_HH-MM-SS.mp4` in local
 time; a name that is already taken gets a numeric suffix. Screenshots follow
 the same policy under `XDG_PICTURES_DIR` (`~/Pictures`) in `Screenshots`, named
-`Screenshot-YYYY-MM-DD_HH-MM-SS.png`. An explicit path given to the IPC
-screenshot command is used exactly as supplied.
+`Screenshot-YYYY-MM-DD_HH-MM-SS.png` and are also copied to the clipboard.
+Turn **Save screenshots to disk** off in **Settings → Desktop** (or set
+`screenshot_save_to_disk = false` under `[compositor]`) to copy interactive
+screenshots without creating a file or directory. An explicit path given to
+the IPC screenshot command is still used exactly as supplied; an IPC capture
+without a path still returns its PNG data. The preference defaults to on.
 
 `wlr-screencopy` and `ext-image-copy-capture` work (grim, wf-recorder, OBS,
 the portal). Other streams use the taskbar **Stop sharing** indicator. Capture

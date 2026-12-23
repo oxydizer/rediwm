@@ -292,6 +292,8 @@ pub const CompositorConfig = struct {
     files_folders_first: bool = true,
     /// Files measures visible folders on supported local drives.
     files_auto_folder_sizes: bool = true,
+    /// Save interactive screenshots to the XDG screenshots folder, in addition to the clipboard.
+    screenshot_save_to_disk: bool = true,
     /// Dialog footers: the primary action last (Cancel · OK) or first
     /// (OK · Cancel), for compositor and app dialogs alike. An interaction
     /// preference, not a theme property.

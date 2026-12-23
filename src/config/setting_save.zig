@@ -657,6 +657,30 @@ test "Files auto folder sizes saves to a new and an existing configuration" {
     try std.testing.expect(cfg.compositor.files_single_click_open);
 }
 
+test "interactive screenshot disk preference defaults on and survives a save and reload" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(path);
+    const config_path = try std.fs.path.join(a, &.{ path, "config.toml" });
+    defer a.free(config_path);
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = "[compositor]\nfiles_folders_first = false\n" });
+    var default_cfg = try loader.parse(a, "[compositor]\n", "test");
+    defer default_cfg.deinit();
+    try std.testing.expect(default_cfg.compositor.screenshot_save_to_disk);
+    for ([_]bool{ false, true }) |enabled| {
+        try saveCompositor(a, io, config_path, "screenshot_save_to_disk", enabled);
+        const bytes = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+        defer a.free(bytes);
+        var cfg = try loader.parse(a, bytes, config_path);
+        defer cfg.deinit();
+        try std.testing.expectEqual(enabled, cfg.compositor.screenshot_save_to_disk);
+        try std.testing.expect(!cfg.compositor.files_folders_first);
+    }
+}
+
 test "desktop visibility saves independently and survives reloading the config" {
     const a = std.testing.allocator;
     const io = std.testing.io;

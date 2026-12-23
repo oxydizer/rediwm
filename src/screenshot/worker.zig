@@ -231,7 +231,8 @@ pub const WorkerPool = struct {
                 .err_msg = msg,
             };
         };
-        defer allocator.free(png_bytes);
+        var owns_png = true;
+        defer if (owns_png) allocator.free(png_bytes);
 
         if (png_bytes.len > 64 * 1024 * 1024) {
             const msg = std.fmt.allocPrint(allocator, "CaptureFailed: encoded PNG exceeds 64 MiB limit", .{}) catch null;
@@ -314,6 +315,21 @@ pub const WorkerPool = struct {
                 .png = if (job.client_id == null) allocator.dupe(u8, png_bytes) catch null else null,
             };
         } else {
+            if (job.client_id == null) {
+                // Clipboard-only interactive capture: publish the owned PNG
+                // directly, without allocating IPC base64 or touching disk.
+                owns_png = false;
+                return .{
+                    .job_id = job.job_id,
+                    .width = job.width,
+                    .height = job.height,
+                    .output_name = job.output_name,
+                    .capture_mode = job.capture_mode,
+                    .frame_seq = job.frame_seq,
+                    .crop_applied = job.crop_applied,
+                    .png = png_bytes,
+                };
+            }
             // Encode base64
             const base64_str = encode.encodeBase64(allocator, png_bytes) catch |err| {
                 const msg = std.fmt.allocPrint(allocator, "CaptureFailed: base64 encoding failed ({s})", .{@errorName(err)}) catch null;

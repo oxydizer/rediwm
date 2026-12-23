@@ -92,6 +92,21 @@ pub const Manager = struct {
         }
     }
 
+    /// Interactive captures snapshot the destination preference at request time.
+    /// In clipboard-only mode this never resolves or creates a screenshot folder.
+    /// IPC requests keep their explicit path or base64 result independently.
+    pub fn queuePickerRequest(mgr: *Manager, params: protocol.ScreenshotParams, reply_allocator: std.mem.Allocator) !protocol.Response {
+        var request = params;
+        const base = if (mgr.server.config.compositor.screenshot_save_to_disk) blk: {
+            const destination = @import("../capture/destination.zig");
+            const now_ns = std.Io.Clock.real.now(mgr.server.io).nanoseconds;
+            break :blk try destination.defaultDestination(mgr.allocator, mgr.server.io, mgr.server.environ, destination.screenshot, @intCast(@divTrunc(now_ns, std.time.ns_per_s)));
+        } else null;
+        defer if (base) |path| mgr.allocator.free(path);
+        request.path = base;
+        return mgr.queueRequest(request, reply_allocator, null, null, base != null);
+    }
+
     pub fn queueRequest(
         mgr: *Manager,
         params: protocol.ScreenshotParams,
@@ -484,6 +499,15 @@ pub const Manager = struct {
     }
 };
 
+/// Commit the remembered preference through the shared config disk lane.
+/// A failed write leaves the running preference unchanged. The optional
+/// completion callback lets the calling UI repaint after success or failure.
+pub fn setSaveToDisk(server: *Server, enabled: bool, done: ?*const fn (*Server, anyerror!void) void) !void {
+    const save = @import("config").setting_save;
+    const jobs = @import("../config_runtime/save_jobs.zig");
+    try jobs.queue(server, save.saveCompositor, .{ "screenshot_save_to_disk", enabled }, .{ .reload = true, .done = done });
+}
+
 var global_mgr: ?*Manager = null;
 
 fn failJob(job: *PendingJob, err_msg: []const u8) void {
@@ -516,13 +540,17 @@ fn onWorkerComplete(res: worker.Result) void {
             return;
         }
         if (mgr.server.locker != null or mgr.server.shutting_down) return;
-        if (res.png) |png| {
-            @import("../clipboard.zig").copyPng(mgr.server, png) catch {
-                picker.report(mgr.server, i18n.tr("Screenshot saved; clipboard failed"), res.path orelse "");
-                return;
-            };
-            picker.report(mgr.server, i18n.tr("Screenshot saved and copied"), res.path orelse "");
-        } else picker.report(mgr.server, i18n.tr("Screenshot saved; clipboard failed"), res.path orelse "");
+        const clipboard_ok = if (res.png) |png| blk: {
+            @import("../clipboard.zig").copyPng(mgr.server, png) catch break :blk false;
+            break :blk true;
+        } else false;
+        if (res.path) |path| {
+            picker.report(mgr.server, if (clipboard_ok) i18n.tr("Screenshot saved and copied") else i18n.tr("Screenshot saved; clipboard failed"), path);
+        } else if (clipboard_ok) {
+            picker.report(mgr.server, i18n.tr("Screenshot copied"), "");
+        } else {
+            picker.report(mgr.server, i18n.tr("Screenshot failed"), i18n.tr("Could not copy screenshot to clipboard"));
+        }
         return;
     }
     const ipc = mgr.server.ipc orelse return;
