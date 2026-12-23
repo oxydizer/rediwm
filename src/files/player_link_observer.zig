@@ -53,6 +53,12 @@ pub const Observer = struct {
     owner_events: u64 = 0,
     discovery_generation: u64 = 0,
     subscribed: bool = false,
+    discovery_ready: bool = false,
+    playlist_revision: u64 = 0,
+    batch_ids: ?[]codec.TrackId = null,
+    batch_tracks: std.ArrayList(codec.Track) = .empty,
+    batch_offset: usize = 0,
+    batch_end: usize = 0,
     state_lane: Lane = .{},
     track_lane: Lane = .{},
     state: codec.State = .{},
@@ -64,6 +70,7 @@ pub const Observer = struct {
     on_change: ?*const fn (?*anyopaque, *const Observer) void = null,
 
     pub fn deinit(self: *Observer) void {
+        self.clearBatch();
         if (self.playlist) |list| self.allocator.free(list);
         self.playlist = null;
     }
@@ -81,6 +88,7 @@ pub const Observer = struct {
         self.state = .{};
         if (self.playlist) |list| self.allocator.free(list);
         self.playlist = null;
+        self.playlist_revision +%= 1;
     }
 
     fn updateOwner(self: *Observer, next: []const u8) bool {
@@ -130,23 +138,33 @@ pub const Observer = struct {
         body.string(service) catch return conn.close();
         _ = conn.call(bus, bus_path, bus, "GetNameOwner", "s", &body, self, discovered, timeout) catch return conn.close();
         // A NameOwnerChanged may have arrived while AddMatch was pending.
-        if (self.name().len != 0) self.refreshBoth(conn);
+        if (self.name().len != 0) {
+            self.discovery_ready = true;
+            self.refreshBoth(conn);
+        }
     }
 
     fn discovered(ptr: ?*anyopaque, conn: *Connection, result: Connection.Failure!wire.Message) void {
         const self = from(ptr);
         if (conn.closed or self.discovery_generation != self.owner_events) return;
         // NameHasNoOwner is ordinary idle startup, not a retry timer.
-        const msg = busReturn(result, "s") orelse return;
+        const raw = result catch return conn.close();
+        if (raw.kind == .error_reply and equal(raw.headers.sender orelse "", bus) and equal(raw.headers.error_name orelse "", "org.freedesktop.DBus.Error.NameHasNoOwner")) {
+            self.discovery_ready = true;
+            return;
+        }
+        const msg = busReturn(result, "s") orelse return conn.close();
         var reader = msg.body;
-        const value = reader.string() catch return;
-        reader.done() catch return;
+        const value = reader.string() catch return conn.close();
+        reader.done() catch return conn.close();
+        self.discovery_ready = true;
         if (self.updateOwner(value)) self.refreshBoth(conn);
     }
 
     fn disconnected(ptr: ?*anyopaque) void {
         const self = from(ptr);
         self.subscribed = false;
+        self.discovery_ready = false;
         _ = self.updateOwner("");
     }
 
@@ -163,6 +181,7 @@ pub const Observer = struct {
             const value = try reader.string();
             try reader.done();
             self.owner_events +%= 1;
+            if (self.subscribed) self.discovery_ready = true;
             if (self.updateOwner(value) and self.subscribed) self.refreshBoth(conn);
             return;
         }
@@ -209,6 +228,7 @@ pub const Observer = struct {
     }
 
     fn complete(self: *Observer, conn: *Connection, kind: Kind) void {
+        if (kind == .playlist) self.clearBatch();
         if (self.lane(kind).finish()) self.refresh(conn, kind);
     }
 
@@ -232,21 +252,66 @@ pub const Observer = struct {
         self.sendMetadata(conn, result) catch self.complete(conn, .playlist);
     }
 
+    fn clearBatch(self: *Observer) void {
+        if (self.batch_ids) |ids| self.allocator.free(ids);
+        self.batch_ids = null;
+        self.batch_tracks.deinit(self.allocator);
+        self.batch_tracks = .empty;
+        self.batch_offset = 0;
+        self.batch_end = 0;
+    }
+
+    fn publishBatch(self: *Observer) !void {
+        const list = try self.batch_tracks.toOwnedSlice(self.allocator);
+        if (self.playlist) |old| self.allocator.free(old);
+        self.playlist = list;
+        self.playlist_revision +%= 1;
+        self.changed();
+    }
+
     fn sendMetadata(self: *Observer, conn: *Connection, result: Connection.Failure!wire.Message) !void {
         const msg = self.accepted(conn, .playlist, result, "v") orelse return error.Stale;
-        var body = try codec.metadataRequest(self.allocator, msg.body);
+        self.batch_ids = try codec.decodeTrackIds(self.allocator, msg.body);
+        if (self.batch_ids.?.len == 0) {
+            try self.publishBatch();
+            self.complete(conn, .playlist);
+            return;
+        }
+        try self.nextMetadata(conn);
+    }
+
+    fn nextMetadata(self: *Observer, conn: *Connection) !void {
+        const ids = self.batch_ids orelse return error.Stale;
+        self.batch_end = @min(ids.len, self.batch_offset + codec.metadata_batch);
+        var body = try codec.batchRequest(self.allocator, ids[self.batch_offset..self.batch_end]);
         defer body.deinit();
         _ = try conn.callWithFlags(self.name(), path, tracks, "GetTracksMetadata", "ao", &body, self, metadataReply, timeout, wire.flag_no_auto_start);
     }
 
+    fn acceptMetadata(self: *Observer, conn: *Connection, result: Connection.Failure!wire.Message) !void {
+        const msg = self.accepted(conn, .playlist, result, "aa{sv}") orelse return error.Stale;
+        const list = try codec.decodePlaylist(self.allocator, msg.body);
+        defer self.allocator.free(list);
+        const ids = self.batch_ids orelse return error.Stale;
+        var index = self.batch_offset;
+        for (list) |*entry| {
+            while (index < self.batch_end and !equal(ids[index].text(), entry.trackId())) index += 1;
+            if (index >= self.batch_end) return error.InvalidMetadataOrder;
+            index += 1;
+        }
+        try self.batch_tracks.appendSlice(self.allocator, list);
+        self.batch_offset = self.batch_end;
+        if (self.batch_offset < ids.len) {
+            try self.nextMetadata(conn);
+        } else {
+            try self.publishBatch();
+            self.complete(conn, .playlist);
+        }
+    }
+
     fn metadataReply(ptr: ?*anyopaque, conn: *Connection, result: Connection.Failure!wire.Message) void {
         const self = from(ptr);
-        defer self.complete(conn, .playlist);
-        const msg = self.accepted(conn, .playlist, result, "aa{sv}") orelse return;
-        const list = codec.decodePlaylist(self.allocator, msg.body) catch return;
-        if (self.playlist) |old| self.allocator.free(old);
-        self.playlist = list;
-        self.changed();
+        self.acceptMetadata(conn, result) catch self.complete(conn, .playlist);
     }
 };
 

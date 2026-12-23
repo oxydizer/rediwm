@@ -9,7 +9,6 @@ const addGlass = support.addGlass;
 const addThumbCodec = support.addThumbCodec;
 const addFilesTerminal = support.addFilesTerminal;
 const addVolumes = support.addVolumes;
-const addPlayerLink = support.addPlayerLink;
 
 pub const ZigTests = struct {
     test_step: *std.Build.Step,
@@ -684,7 +683,6 @@ pub fn addZig(ctx: Context, session: Session, settings_helper: *std.Build.Step.C
 
     const files_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/files_tests.zig"), .target = target, .optimize = optimize, .link_libc = true }) });
     files_tests.root_module.linkSystemLibrary("xkbcommon", .{});
-    files_tests.root_module.linkSystemLibrary("gio-2.0", .{});
     inline for (.{ "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| files_tests.root_module.linkSystemLibrary(lib, .{});
     files_tests.root_module.linkSystemLibrary("libarchive", .{});
     files_tests.root_module.addImport("c_archive", ctx.c.archive);
@@ -692,7 +690,6 @@ pub fn addZig(ctx: Context, session: Session, settings_helper: *std.Build.Step.C
     files_tests.root_module.addImport("wayland", ctx.wayland);
     addThumbCodec(b, files_tests.root_module);
     addVolumes(b, files_tests.root_module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
-    addPlayerLink(b, files_tests.root_module);
     addFilesTerminal(b, files_tests.root_module, true);
     const run_files_tests = b.addSystemCommand(&.{"env"});
     run_files_tests.addArtifactArg(files_tests);
@@ -765,6 +762,7 @@ pub fn addZig(ctx: Context, session: Session, settings_helper: *std.Build.Step.C
     const mpris_integration = b.addSystemCommand(&.{"python3"});
     mpris_integration.addFileArg(b.path("tests/player_mpris.py"));
     mpris_integration.addArtifactArg(audio_fixture);
+    mpris_integration.addArg("--native-runtime");
     b.step("test-player-mpris", "Test rediwm-player's MPRIS and TrackList interfaces from an independent client").dependOn(&mpris_integration.step);
     const share_picker_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/share_picker_tests.zig"),

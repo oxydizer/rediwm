@@ -191,14 +191,6 @@ pub fn addVolumes(build: *std.Build, module: *std.Build.Module, dbus: *std.Build
     module.linkSystemLibrary("wayland-server", .{});
 }
 
-/// Files' link to rediwm-player (src/files/player_link.c).
-pub fn addPlayerLink(build: *std.Build, module: *std.Build.Module) void {
-    module.addIncludePath(build.path("src/files"));
-    module.addCSourceFile(.{ .file = build.path("src/files/player_link.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    module.addImport("c_player_link", cHeader(build, module.resolved_target.?, module.optimize.?, build.path("src/files/player_link.h"), &.{}));
-    inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| module.linkSystemLibrary(lib, .{});
-}
-
 /// Share one locked Cargo build between the host generators and native UI.
 pub fn svgLibrary(b: *std.Build, target: std.Build.ResolvedTarget) std.Build.LazyPath {
     const cargo = b.addSystemCommand(&.{ "cargo", "build", "--locked", "--release", "--quiet", "--manifest-path" });

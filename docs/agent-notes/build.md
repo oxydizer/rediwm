@@ -90,3 +90,10 @@ preferences and GTK button layout backup and restore. Use `-Dgsettings=false`
 with a fresh prefix to omit the helper. Proxy configuration is unavailable
 without it. External tools such as `gio trash` and `gsettings` for GTK theme
 notifications, bundled apps and test fixtures have their own dependencies.
+
+The native player and Files MPRIS link do not use GIO. Test direct ELF
+dependencies after a normal Linux build with
+`python3 tests/native_player_dependencies.py`. Files still uses GdkPixbuf,
+GLib and GObject for its image fallback; a distro library can load GIO
+transitively. This is not a claim that the full install lacks GIO: the
+optional transfer and GSettings helpers and PDF printing retain it.
