@@ -153,7 +153,7 @@ pub fn startDesktopService(server: *Server, step: usize) bool {
             server.configurePolkit(server.config.polkit);
         },
         2 => {
-            server.network = @import("../network/manager.zig").Manager.create(server) catch null;
+            server.network = @import("network_host.zig").create(server) catch null;
         },
         3 => {
             server.power_profiles = power_profiles_mod.Manager.create(server, @import("../main.zig").gpa) catch |err| blk: {

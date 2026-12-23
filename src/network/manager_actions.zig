@@ -4,7 +4,7 @@ const i18n = @import("i18n");
 const std = @import("std");
 const dbus = @import("dbus");
 const wire = dbus.wire;
-const gpa = @import("../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const secure = @import("secure_allocator.zig").allocator;
 const eq = std.mem.eql;
 const manager_mod = @import("manager.zig");
@@ -61,7 +61,7 @@ pub fn scan(self: *Manager) void {
     defer writer.deinit();
     const array = writer.beginArray(8) catch return;
     writer.endArray(array) catch return;
-    if (self.scan_timer == null) self.scan_timer = self.server.wl_server.getEventLoop().addTimer(*Manager, scanTimeout, self) catch return;
+    if (self.scan_timer == null) self.scan_timer = self.port.loop.addTimer(*Manager, scanTimeout, self) catch return;
     const req = gpa.create(Request) catch return;
     req.* = .{ .manager = self, .epoch = self.epoch, .path = self.device };
     _ = self.conn.?.call(self.owner.slice(), self.device.slice(), wireless, "RequestScan", "a{sv}", &writer, req, scanRequested, 5000) catch {
@@ -103,7 +103,7 @@ pub fn setEthernet(self: *Manager, path: Path, on: bool) void {
         writer.objectPath(path.slice()) catch return;
         writer.objectPath("/") catch return;
     }
-    if (self.wired_timer == null) self.wired_timer = self.server.wl_server.getEventLoop().addTimer(*Manager, wiredTimeout, self) catch return;
+    if (self.wired_timer == null) self.wired_timer = self.port.loop.addTimer(*Manager, wiredTimeout, self) catch return;
     const req = gpa.create(Request) catch return;
     self.wired_generation +%= 1;
     req.* = .{ .manager = self, .epoch = self.epoch, .path = path, .wired_generation = self.wired_generation };
@@ -191,7 +191,7 @@ pub fn join(self: *Manager, net: Network, password: []const u8, autojoin: bool, 
     }
     if (self.busy) {
         self.joining = net;
-        if (self.join_timer == null) self.join_timer = self.server.wl_server.getEventLoop().addTimer(*Manager, joinTimeout, self) catch null;
+        if (self.join_timer == null) self.join_timer = self.port.loop.addTimer(*Manager, joinTimeout, self) catch null;
         if (self.join_timer) |timer| timer.timerUpdate(45000) catch {};
         self.message = i18n.tr("Connecting…");
         self.refresh();
