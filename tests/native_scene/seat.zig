@@ -500,3 +500,42 @@ test "seat replays the recorded event order, focus and grab state" {
     try trace.wire.expectComplete();
     try std.testing.expectEqual(recorded, trace.hash);
 }
+
+test "emoji paste is fenced to the original mapped window and selection generation" {
+    popup = null;
+    exclusive = null;
+    var isolated_server: Server = .{};
+    var first: Surface = .{ .map_id = 7 };
+    var second: Surface = .{ .map_id = 8 };
+    // The validity check only reads the mapping/role markers, never sends
+    // any keys or calls methods on these sentinel resources.
+    first.root = &first;
+    first.top = @ptrCast(&opaque_slot);
+    first.base = @ptrCast(&opaque_slot);
+    second.root = &second;
+    second.top = @ptrCast(&opaque_slot);
+    second.base = @ptrCast(&opaque_slot);
+    var seat: Seat = .{ .server = &isolated_server, .selected = &first, .active = true, .keymap = 0 };
+    isolated_server.seat = &seat;
+    const target: c.struct_emoji_target = .{ .map_id = 7, .generation = 1 };
+    try expect(c.desktop_emoji_valid(&isolated_server, &target));
+    isolated_server.pending_focus = 8;
+    try expect(!c.desktop_emoji_valid(&isolated_server, &target));
+    isolated_server.pending_focus = 0;
+    seat.selected = &second;
+    try expect(!c.desktop_emoji_valid(&isolated_server, &target));
+    seat.selected = &first;
+    try expect(!c.desktop_emoji_valid(&isolated_server, &target));
+    try expect(!c.desktop_emoji_paste(&isolated_server, &target, 47, 1, 0));
+    const current: c.struct_emoji_target = .{ .map_id = 7, .generation = seat.selection_generation };
+    try expect(c.desktop_emoji_valid(&isolated_server, &current));
+    isolated_server.locker = @ptrCast(&opaque_slot);
+    try expect(!c.desktop_emoji_valid(&isolated_server, &current));
+    try expect(!c.desktop_emoji_paste(&isolated_server, &current, 47, 1, 0));
+    isolated_server.locker = null;
+    seat.inhibited = true;
+    try expect(!c.desktop_emoji_valid(&isolated_server, &current));
+    seat.inhibited = false;
+    seat.active = false;
+    try expect(!c.desktop_emoji_valid(&isolated_server, &current));
+}

@@ -127,6 +127,10 @@ desktop: nested
 	cd ../.. && zig build -Dnative-desktop=gles --prefix zig-out/native-desktop-gles
 	python3 smoke.py $(out) --nested --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop
 
+.PHONY: native-emoji
+native-emoji: desktop
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --emoji-picker
+
 .PHONY: native-power-menu
 native-power-menu: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --power-menu

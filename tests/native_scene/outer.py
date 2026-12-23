@@ -144,6 +144,41 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     window, = [item for item in ipc.get_windows() if item["app_id"] == app]
     identity = window["id"]
 
+    if "--emoji-picker" in sys.argv:
+        assert desktop_binary
+        import time
+        import desktop
+        from ui_driver import UIDriver
+        from emoji_picker import catalog_id
+        ui = UIDriver(ipc)
+        ipc.maximize(identity)
+        wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320,
+                 "emoji test needs a larger nested viewport", timeout=5)
+        path = root / "emoji.txt"
+        path.write_bytes(b"")
+        editor = launch([binaries / "rediwm-editor", path], WAYLAND_DISPLAY=child)
+        wait_for(lambda: len(desktop.window_ids(ui, identity)) == 1, "Editor did not map")
+        desktop.control(ipc, 52)  # Ctrl+period
+        def emoji_menu():
+            menu = ui.client_snapshot(identity).get("menu")
+            return menu if menu and menu["kind"] == "emoji" else None
+        wait_for(emoji_menu, "native emoji picker did not open")
+        target = f"emoji/{catalog_id('😀')}"
+        wait_for(lambda: any(row["id"] == target for row in emoji_menu()["rows"]),
+                 "catalog emoji missing")
+        ui.client_click(identity, {"menu": target})
+        wait_for(lambda: not ui.client_snapshot(identity).get("menu"), "Emoji selection did not close picker")
+        # Allow the actual Wayland clipboard transfer to finish before save.
+        time.sleep(.6)
+        desktop.control(ipc, 31)
+        wait_for(lambda: path.read_text() == "😀", "native emoji paste did not reach the original Editor", timeout=5)
+        editor.terminate()
+        editor.wait(timeout=5)
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        print("PASS: native emoji hotkey, shared picker, focused Editor insertion and saved UTF-8")
+        sys.exit(0)
+
     if "--power-menu" in sys.argv:
         assert desktop_binary
         from ui_driver import UIDriver

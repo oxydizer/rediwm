@@ -30,6 +30,7 @@ choice: ?Choice = null,
 rebuild: bool = true,
 reset_scroll: bool = true,
 reveal: bool = false,
+caret_shown: bool = true,
 
 pub fn show(self: *Menu) void {
     self.open = true;
@@ -303,6 +304,54 @@ fn navigate(self: *Menu, delta: isize) void {
     self.emoji_picker.move(&self.history, delta);
     self.rebuild = true;
     self.reveal = true;
+}
+
+pub fn tick(self: *Menu, delay: *c_int) bool {
+    if (!self.open) return false;
+    const now = ui.anim.nowMs();
+    const caret = &self.dispatch.caret;
+    const shown = caret.visible(now);
+    const changed = shown != self.caret_shown or caret.moving(now);
+    self.caret_shown = shown;
+    if (caret.animating(now)) {
+        const next: c_int = if (caret.moving(now)) 16 else 250;
+        delay.* = if (delay.* == 0) next else @min(delay.*, next);
+    }
+    return changed;
+}
+
+fn appendRows(self: *Menu, r: *const Widget, mem: std.mem.Allocator, rows: *std.ArrayList(Inspection.MenuRow)) !void {
+    const name = r.name orelse "";
+    if (r.kind == .button or (r.kind == .row and std.mem.eql(u8, name, "emoji_cell"))) {
+        var x = r.computed_x;
+        var y = r.computed_y;
+        var right = x + r.computed_width;
+        var bottom = y + r.computed_height;
+        if (r.kind == .row) if (find(&self.root.?, "emoji_grid", null)) |grid| {
+            x = @max(x, grid.computed_x);
+            y = @max(y, grid.computed_y);
+            right = @min(right, grid.computed_x + grid.computed_width);
+            bottom = @min(bottom, grid.computed_y + grid.computed_height);
+        };
+        if (right <= x or bottom <= y) return;
+        const id = if (r.kind == .row) try std.fmt.allocPrint(mem, "emoji/{d}", .{r.kind.row.id}) else try std.fmt.allocPrint(mem, "emoji/control/{s}", .{name});
+        try rows.append(mem, .{ .id = id, .enabled = if (r.kind == .button) r.kind.button.state != .disabled else true, .rect = .{
+            .x = @as(f64, @floatFromInt(self.box.x)) + x * self.factor,
+            .y = @as(f64, @floatFromInt(self.box.y)) + y * self.factor,
+            .w = (right - x) * self.factor,
+            .h = (bottom - y) * self.factor,
+        } });
+        return;
+    }
+    for (r.children) |*child| try self.appendRows(child, mem, rows);
+}
+
+pub fn snapshot(self: *Menu, mem: std.mem.Allocator) ?Inspection.MenuState {
+    if (!self.open) return null;
+    const root = if (self.root) |*r| r else return null;
+    var rows: std.ArrayList(Inspection.MenuRow) = .empty;
+    self.appendRows(root, mem, &rows) catch return null;
+    return .{ .kind = "emoji", .rows = rows.items };
 }
 
 pub fn paint(self: *Menu, pixels: [*c]u32) bool {

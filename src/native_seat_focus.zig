@@ -1,5 +1,6 @@
 // Pointer and keyboard focus follow the displayed scene. Shell panels, the
 // desktop, popup grabs, modal owners and the session lock may redirect them.
+const std = @import("std");
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
@@ -197,6 +198,7 @@ pub fn sync(seat: *Seat) void {
     if (!mapped(seat.selected) or !selectable(seat.selected)) seat.selected = null;
     if (!seat.active or seat.keymap < 0) return;
     chooseSelection(seat);
+    trackSelection(seat);
     const exclusive: ?*Surface = if (server.layer_count != 0) c.layer_keyboard(server) else null;
     var target: ?*Surface = exclusive orelse seat.selected;
     if (mapped(popup) and (exclusive == null or popup.?.root == @as([*c]Surface, exclusive))) target = popup;
@@ -228,4 +230,77 @@ export fn seat_touch_focus(seat: *Seat, touched: ?*Surface) bool {
     seat.selected = target.root;
     sync(seat);
     return true;
+}
+
+fn trackSelection(seat: *Seat) void {
+    const id = if (seat.selected) |selected| selected.*.map_id else 0;
+    if (seat.selection_id != id) {
+        seat.selection_id = id;
+        seat.selection_generation +%= 1;
+    }
+}
+
+fn emojiAllowed(seat: *Seat) bool {
+    const server: *Server = seat.server;
+    return server.locker == null and seat.active and seat.keymap >= 0 and !seat.inhibited and
+        seat.transfer == null and seat.grab.target == null and c.popup_grab(server) == null and
+        (server.layer_count == 0 or c.layer_keyboard(server) == null);
+}
+
+pub fn emojiTarget(seat: *Seat) ?c.struct_emoji_target {
+    if (!emojiAllowed(seat) or seat.buttons != 0) return null;
+    trackSelection(seat);
+    const selection = seat.selected;
+    if (seat.focus != selection) return null;
+    if (selection) |selected| {
+        if (!mapped(selected) or !isWindow(selected) or selected.*.map_id == 0) return null;
+        return .{ .map_id = selected.*.map_id, .generation = seat.selection_generation, .terminal = selected.*.app_id != null and std.mem.eql(u8, std.mem.span(selected.*.app_id), "rediwm-terminal"), .desktop = false };
+    }
+    return .{ .map_id = 0, .generation = seat.selection_generation, .terminal = false, .desktop = seat.server.*.desktop_selected };
+}
+
+pub fn emojiMatches(seat: *Seat, target: *const c.struct_emoji_target) bool {
+    if (!emojiAllowed(seat)) return false;
+    trackSelection(seat);
+    if (target.generation != seat.selection_generation or target.map_id != seat.selection_id) return false;
+    if (seat.server.*.pending_focus != 0 and seat.server.*.pending_focus != target.map_id) return false;
+    if (target.map_id == 0) return seat.selected == null and target.desktop == seat.server.*.desktop_selected;
+    const selected = seat.selected orelse return false;
+    return mapped(selected) and selected.*.map_id == target.map_id and isWindow(selected);
+}
+
+export fn desktop_emoji_valid(server_raw: ?*anyopaque, target_raw: [*c]const c.struct_emoji_target) bool {
+    const server: *Server = @ptrCast(@alignCast(server_raw orelse return false));
+    const seat: *Seat = server.seat orelse return false;
+    const target: *const c.struct_emoji_target = target_raw orelse return false;
+    return emojiMatches(seat, target);
+}
+
+export fn desktop_emoji_paste(server_raw: ?*anyopaque, target_raw: [*c]const c.struct_emoji_target, code: u32, modifiers: u32, group: u32) bool {
+    const server: *Server = @ptrCast(@alignCast(server_raw orelse return false));
+    const seat: *Seat = server.seat orelse return false;
+    const target: *const c.struct_emoji_target = target_raw orelse return false;
+    if (target.map_id == 0 or modifiers == 0 or code > 767 or seat.keys.size != 0 or seat.buttons != 0 or !emojiMatches(seat, target)) return false;
+    // The host has already dismissed its modal picker and published the
+    // owned clipboard source. Restore focus normally before sending keys.
+    sync(seat);
+    if (!emojiMatches(seat, target) or seat.focus == null or seat.focus != seat.selected or seat.focus.*.map_id != target.map_id) return false;
+    const modifier_serial = nextSerial(seat);
+    const down_serial = nextSerial(seat);
+    const up_serial = nextSerial(seat);
+    const restore_serial = nextSerial(seat);
+    const now = c.frame_time_ms();
+    var sent = false;
+    var keyboards = Devices.init(&seat.keyboards);
+    while (keyboards.next()) |resource| {
+        if (!wl.owns(resource, seat.focus)) continue;
+        // Send only to the original focused client's keyboard resources.
+        // Do not modify physical held keys or mint a privileged input serial.
+        c.wl_keyboard_send_modifiers(resource, modifier_serial, modifiers, 0, seat.locked, group);
+        c.wl_keyboard_send_key(resource, down_serial, now, code, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+        c.wl_keyboard_send_key(resource, up_serial, now, code, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+        sendModifiers(seat, resource, restore_serial);
+        sent = true;
+    }
+    return sent;
 }

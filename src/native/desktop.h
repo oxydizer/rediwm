@@ -3,7 +3,9 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK };
+enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI };
+
+struct emoji_target { uint64_t map_id, generation; bool terminal, desktop; };
 
 struct panel_box {
   int x, y, width, height;
@@ -105,6 +107,7 @@ struct desktop_host {
   void (*modifiers)(void *context, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
   void (*repeat)(void *context, int rate, int delay);
   int (*shortcut)(void *context, uint32_t key);
+  bool (*emoji_open)(void *context, const struct emoji_target *target);
   void (*key)(void *context, uint32_t key, bool pressed);
   void (*blur)(void *context);
   bool (*panel_step)(void *context, int width, int height, uint64_t revision,
@@ -130,6 +133,8 @@ int run_nested(const char *parent, const char *socket, const struct desktop_host
 
 void desktop_session_failed(void *server);
 void desktop_session_quit(void *server);
+bool desktop_emoji_valid(void *server, const struct emoji_target *target);
+bool desktop_emoji_paste(void *server, const struct emoji_target *target, uint32_t code, uint32_t modifiers, uint32_t group);
 bool desktop_lock_pending(void *server);
 void desktop_request_cover(void *server);
 void desktop_guard_changed(void *server);

@@ -261,6 +261,13 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, code: u32) bool {
     if (seat.buttons != 0 or c.popup_grab(seat.server) != null or
         (seat.focus != null and seat.focus.*.root.*.layer != null)) return false;
     switch (shortcut) {
+        c.SHORTCUT_EMOJI => {
+            const target = focus.emojiTarget(seat) orelse return false;
+            const open = host.emoji_open orelse return false;
+            if (!open(host.context, &target)) return false;
+            focus.sync(seat);
+            c.desktop_changed(seat.server);
+        },
         c.SHORTCUT_NEXT => windows.cycle(seat, .forward),
         c.SHORTCUT_PREVIOUS => windows.cycle(seat, .backward),
         c.SHORTCUT_CLOSE => c.window_close(seat.selected),

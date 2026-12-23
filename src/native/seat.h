@@ -49,6 +49,7 @@ struct seat {
   bool dismiss_grab, scrolling;
   int32_t wheel_remainder[2];
   int32_t panel_v120;
+  uint64_t selection_id, selection_generation;
 };
 
 extern const struct wl_pointer_listener seat_pointer_events;

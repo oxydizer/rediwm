@@ -41,6 +41,13 @@ const KeyTarget = struct {
     alt: bool = false,
 
     pub fn handleKey(self: *KeyTarget, sym: u32, text: []const u8) void {
+        if (self.bar.emoji.open) {
+            if (self.ctrl and !self.alt and sym == c.XKB_KEY_period) self.bar.emoji.dismiss() else self.bar.emoji.key(sym, if (self.alt or self.ctrl) "" else text, self.ctrl, self.shift);
+            self.host.runEmojiSelection();
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
         if (self.bar.power_menu.open) {
             _ = self.bar.power_menu.key(sym, self.shift);
             self.host.runPowerSelection();
@@ -70,7 +77,7 @@ const KeyTarget = struct {
     }
 
     pub fn keyRepeats(self: *KeyTarget, sym: u32, text: []const u8) bool {
-        if (self.bar.notices.open or self.bar.power_menu.open) return false;
+        if (self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open) return false;
         if (self.bar.start.open) return !self.ctrl and !self.alt and switch (sym) {
             c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => true,
             else => text.len > 0 and text[0] >= ' ' and text[0] != 127,
@@ -131,6 +138,8 @@ const Host = struct {
     xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
+    emoji_target: native.struct_emoji_target = .{},
+    emoji_note: ?u64 = null,
     readiness: session_activation.Readiness = .{},
     file_paste_pending: bool = false,
     text_paste: @import("clipboard_pipe.zig").Reader = .{},
@@ -763,15 +772,17 @@ const Host = struct {
     fn shortcut(context: ?*anyopaque, code: u32) callconv(.c) c_int {
         const self = from(context);
         const state = self.keys.xkb_state orelse return native.SHORTCUT_NONE;
-        if (auth_enabled) {
-            const logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
-            const sym = c.xkb_state_key_get_one_sym(state, code + 8);
-            const mods = .{ .ctrl = self.target.ctrl, .alt = self.target.alt, .shift = self.target.shift, .logo = logo };
-            if (self.preferences) |*prefs| {
-                if (prefs.lookupKeybind(mods, @fromBackingInt(sym))) |action| {
-                    if (action == .lock_screen) return native.SHORTCUT_LOCK;
-                }
-            } else if (logo and !mods.ctrl and !mods.alt and !mods.shift and sym == c.XKB_KEY_l) return native.SHORTCUT_LOCK;
+        const logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+        const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+        const mods = .{ .ctrl = self.target.ctrl, .alt = self.target.alt, .shift = self.target.shift, .logo = logo };
+        if (self.preferences) |*prefs| {
+            if (prefs.lookupKeybind(mods, @fromBackingInt(sym))) |action| {
+                if (auth_enabled and action == .lock_screen) return native.SHORTCUT_LOCK;
+                if (action == .toggle_emoji) return native.SHORTCUT_EMOJI;
+            }
+        } else {
+            if (auth_enabled and logo and !mods.ctrl and !mods.alt and !mods.shift and sym == c.XKB_KEY_l) return native.SHORTCUT_LOCK;
+            if (mods.ctrl and !logo and !mods.alt and !mods.shift and sym == c.XKB_KEY_period) return native.SHORTCUT_EMOJI;
         }
         if (!self.target.alt or self.target.ctrl) return native.SHORTCUT_NONE;
         return switch (c.xkb_state_key_get_one_sym(state, code + 8)) {
@@ -849,7 +860,7 @@ const Host = struct {
     fn panelScroll(context: ?*anyopaque, delta: f64, discrete: i32) callconv(.c) bool {
         const self = from(context);
         const pixels = ui.widgets.scroll_container.axisDeltaPx(delta, discrete);
-        const changed = if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
+        const changed = if (self.bar.emoji.open) self.bar.emoji.wheel(pixels) else if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
         if (!changed) return false;
         self.bar.dirty = true;
         return true;
@@ -861,8 +872,90 @@ const Host = struct {
         const open = self.bar.menuOpen();
         const id = self.bar.button(self.server, code, pressed, &self.app.?);
         self.runPowerSelection();
+        self.runEmojiSelection();
         if (open != self.bar.menuOpen()) self.keys.reset();
         return id;
+    }
+
+    fn emojiOpen(context: ?*anyopaque, target: [*c]const native.struct_emoji_target) callconv(.c) bool {
+        const self = from(context);
+        if (self.bar.menuOpen() or target == null or !native.desktop_emoji_valid(self.server, target)) return false;
+        self.emoji_target = target.*;
+        self.emoji_note = null;
+        const app = &self.app.?;
+        if (target.*.desktop and app.notes.focus != null and app.notes.items.items.len != 0 and !app.menu and app.edit == .none)
+            self.emoji_note = app.notes.front().id;
+        self.text_paste.cancel();
+        self.bar.emoji.show();
+        self.bar.layoutMenu();
+        self.bar.dirty = true;
+        self.keys.reset();
+        return true;
+    }
+
+    const PasteKeys = struct { code: u32, modifiers: u32, group: u32 };
+    fn pasteCode(map: *c.xkb_keymap, group: u32) ?u32 {
+        var keycode = @max(@as(u32, 8), c.xkb_keymap_min_keycode(map));
+        const end = c.xkb_keymap_max_keycode(map);
+        while (keycode <= end) : (keycode += 1) {
+            var syms: [*c]const c.xkb_keysym_t = null;
+            const count = c.xkb_keymap_key_get_syms_by_level(map, keycode, group, 0, &syms);
+            if (count > 0) for (syms[0..@intCast(count)]) |sym| {
+                if (c.xkb_keysym_to_lower(sym) == c.XKB_KEY_v) return keycode - 8;
+            };
+        }
+        return null;
+    }
+
+    fn pasteKeys(self: *Host, terminal: bool) ?PasteKeys {
+        const state = self.keys.xkb_state orelse return null;
+        const map = c.xkb_state_get_keymap(state) orelse return null;
+        const ctrl = c.xkb_keymap_mod_get_index(map, "Control");
+        const shift = c.xkb_keymap_mod_get_index(map, "Shift");
+        if (ctrl >= 32 or (terminal and shift >= 32)) return null;
+        const mods = (@as(u32, 1) << @intCast(ctrl)) | (if (terminal) @as(u32, 1) << @intCast(shift) else 0);
+        var group = c.xkb_state_serialize_layout(state, c.XKB_STATE_LAYOUT_EFFECTIVE);
+        const code = pasteCode(map, group) orelse blk: {
+            group = 0;
+            break :blk pasteCode(map, 0) orelse return null;
+        };
+        return .{ .code = code, .modifiers = mods, .group = group };
+    }
+
+    fn runEmojiSelection(self: *Host) void {
+        const choice = self.bar.emoji.take() orelse return;
+        const entry = @import("emoji/model.zig").get(choice.id) orelse return;
+        const target = self.emoji_target;
+        if (!native.desktop_emoji_valid(self.server, &target)) {
+            self.bar.emoji.dismiss();
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
+        if (choice.insert and self.emoji_note != null) {
+            const app = &self.app.?;
+            if (target.desktop and app.notes.focus != null and app.notes.items.items.len != 0 and app.notes.front().id == self.emoji_note.? and !app.menu and app.edit == .none) {
+                if (@import("desktop/note_input.zig").tryPaste(app, entry.glyph)) {
+                    self.bar.emoji.accepted(entry.id);
+                    app.invalidate();
+                } else self.bar.emoji.dismiss();
+            } else self.bar.emoji.dismiss();
+        } else {
+            // Publish while the picker has authorized keyboard focus. The
+            // seat then validates the original window and selection epoch
+            // again after the modal has closed, before sending any keys.
+            if (!native.desktop_clipboard_text(self.server, entry.glyph.ptr, entry.glyph.len)) {
+                self.bar.emoji.dismiss();
+            } else {
+                self.bar.emoji.accepted(entry.id);
+                if (choice.insert and target.map_id != 0) if (self.pasteKeys(target.terminal)) |keys| {
+                    _ = native.desktop_emoji_paste(self.server, &target, keys.code, keys.modifiers, keys.group);
+                };
+            }
+        }
+        self.emoji_note = null;
+        self.bar.layoutMenu();
+        self.bar.dirty = true;
     }
 
     fn runPowerSelection(self: *Host) void {
@@ -1018,6 +1111,7 @@ pub fn main(init: std.process.Init) u8 {
         .modifiers = Host.modifiers,
         .repeat = Host.repeatInfo,
         .shortcut = Host.shortcut,
+        .emoji_open = Host.emojiOpen,
         .key = Host.key,
         .blur = Host.blur,
         .panel_step = Host.panelStep,

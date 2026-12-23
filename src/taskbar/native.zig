@@ -55,6 +55,7 @@ start_box: Box = .{},
 notice_box: Box = .{},
 power_box: Box = .{},
 power_menu: @import("native_power_menu.zig") = .{},
+emoji: @import("native_emoji.zig") = .{},
 notices: @import("native_notifications.zig") = .{},
 capturing: bool = false,
 capture_box: Box = .{},
@@ -129,6 +130,7 @@ fn lookup(self: *Bar, name: []const u8, pixels: i32) ?icons.Entry {
 pub fn deinit(self: *Bar) void {
     if (self.clock_locale) |locale| c.freelocale(locale);
     self.start.deinit();
+    self.emoji.deinit();
     self.windows.deinit(a);
     self.chips.deinit(a);
     self.scratch.deinit(a);
@@ -285,8 +287,9 @@ pub fn layoutMenu(self: *Bar) void {
     var notice_anchor = self.notice_box;
     notice_anchor.x += self.box.x;
     notice_anchor.y += self.box.y;
-    if (self.start.open or self.power_menu.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
+    if (self.start.open or self.power_menu.open or self.emoji.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
     self.power_menu.layout(self.output);
+    self.emoji.layout(self.output);
 }
 
 pub fn dismiss(self: *Bar) void {
@@ -294,11 +297,12 @@ pub fn dismiss(self: *Bar) void {
     self.start.dismiss();
     self.notices.dismiss();
     self.power_menu.dismiss();
+    self.emoji.dismiss();
     self.dirty = true;
 }
 
 pub fn menuOpen(self: *const Bar) bool {
-    return self.start.open or self.notices.open or self.power_menu.open;
+    return self.start.open or self.notices.open or self.power_menu.open or self.emoji.open;
 }
 
 pub fn menuVisible(self: *const Bar) bool {
@@ -308,7 +312,7 @@ pub fn menuVisible(self: *const Bar) bool {
 }
 
 pub fn menuPaint(self: *Bar, pixels: [*c]u32) bool {
-    return if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
+    return if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
 }
 
 pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u64, result: *native.struct_panel_box, delay: *c_int) bool {
@@ -326,13 +330,14 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     if (self.start.tick(delay)) self.dirty = true;
     if (self.notices.tick(delay)) self.dirty = true;
     if (self.power_menu.tick(delay)) self.dirty = true;
+    if (self.emoji.tick(delay)) self.dirty = true;
     if (self.output.width != width or self.output.height != height) {
         self.output = .{ .width = width, .height = height };
         self.dirty = true;
     }
     if (self.dirty) self.arrange();
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
-    const menu = if (self.power_menu.open) self.power_menu.box else if (self.start.open) self.start.box else self.notices.box;
+    const menu = if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.start.open) self.start.box else self.notices.box;
     result.menu_x = menu.x;
     result.menu_y = menu.y;
     result.menu_width = menu.width;
@@ -464,9 +469,10 @@ pub fn motion(self: *Bar, x: f64, y: f64, inside: bool, changed: *bool) bool {
     if (hit and self.capture_box.contains(local_x, local_y)) id = capture_id;
     if (hit and self.notice_box.contains(local_x, local_y)) id = notice_id;
     if (hit and self.power_box.contains(local_x, local_y)) id = power_id;
-    const center_changed = self.notices.motion(x, y, inside and !self.start.open and !self.power_menu.open);
+    const center_changed = self.notices.motion(x, y, inside and !self.start.open and !self.power_menu.open and !self.emoji.open);
     const power_changed = self.power_menu.motion(x, y, inside);
-    changed.* = self.start.motion(x, y, inside) or center_changed or power_changed or id != self.hover or (!inside and self.pressed != 0);
+    const emoji_changed = self.emoji.motion(x, y, inside);
+    changed.* = self.start.motion(x, y, inside) or center_changed or power_changed or emoji_changed or id != self.hover or (!inside and self.pressed != 0);
     if (!inside) self.pressed = 0;
     self.hover = id;
     self.dirty = self.dirty or changed.*;
@@ -474,6 +480,12 @@ pub fn motion(self: *Bar, x: f64, y: f64, inside: bool, changed: *bool) bool {
 }
 
 pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@import("../desktop/app.zig").App) u64 {
+    if (self.emoji.open) {
+        self.emoji.button(code, pressed);
+        self.layoutMenu();
+        self.dirty = true;
+        return 0;
+    }
     const primary = 0x110;
     if (code != primary) return 0;
     if (self.power_menu.open) {
@@ -580,7 +592,7 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         .list_view = false,
         .location_field = empty,
         .toolbar = controls.items,
-        .menu = if (self.power_menu.open) self.power_menu.snapshot(mem) else if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
+        .menu = if (self.emoji.open) self.emoji.snapshot(mem) else if (self.power_menu.open) self.power_menu.snapshot(mem) else if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
         .breadcrumbs = &.{},
         .sidebar_rows = &.{},
         .viewport = if (self.visible) self.work.rect() else self.output.rect(),
