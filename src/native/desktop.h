@@ -13,6 +13,8 @@ struct panel_box {
   int work_x, work_y, work_width, work_height;
 };
 
+struct osd_box { int x, y, width, height; };
+
 struct desktop_window {
   uint64_t id;
   const char *title, *app_id;
@@ -122,6 +124,9 @@ struct desktop_host {
   /* Optional premultiplied ARGB scrim behind a modal menu. */
   uint32_t (*menu_scrim)(void *context);
   bool (*menu_paint)(void *context, uint32_t *pixels);
+  /* Optional independent noninteractive on-screen feedback. */
+  bool (*osd_step)(void *context, struct osd_box *box, int *delay);
+  bool (*osd_paint)(void *context, uint32_t *pixels);
   bool (*panel_motion)(void *context, double x, double y, bool inside, bool *changed);
   uint64_t (*panel_button)(void *context, uint32_t code, bool pressed);
   bool (*panel_scroll)(void *context, double delta, int32_t discrete);

@@ -164,6 +164,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const brightness_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native brightness", "brightness result", "backlight steps" } });
     const run_brightness_tests = b.addRunArtifact(brightness_tests);
     b.step("test-native-brightness", "Exercise shared brightness request and native authorization policy").dependOn(&run_brightness_tests.step);
+    const osd_tests = b.addTest(.{ .root_module = module, .filters = &.{"native OSD"} });
+    const run_osd_tests = b.addRunArtifact(osd_tests);
+    b.step("test-native-osd", "Exercise native confirmed hardware feedback and idle deadlines").dependOn(&run_osd_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

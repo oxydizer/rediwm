@@ -51,6 +51,7 @@ struct server {
   struct graphics *graphics;
   struct desktop *desktop;
   struct scene_view *guard_view;
+  struct scene_view *osd_view; // noninteractive, never a pointer target
   const struct desktop_host *desktop_input;
   bool desktop_selected;
   uint64_t newest_window, windows_revision, focused_window, pending_focus;

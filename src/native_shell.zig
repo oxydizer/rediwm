@@ -24,6 +24,8 @@ const Shell = struct {
     view: View = .{},
     panel: View = .{},
     menu: View = .{},
+    osd: View = .{},
+    osd_visible: bool = false,
     scrim: View = .{},
     scrim_color: u32 = 0,
     prompt: View = .{},
@@ -51,6 +53,7 @@ const Shell = struct {
         if (!self.addView(&self.view)) return false;
         c.rediwm_node_lower_to_bottom(nodeOf(&self.view));
         if (!self.addView(&self.panel) or !self.addView(&self.menu)) return false;
+        if (host.osd_step != null and host.osd_paint != null and self.addView(&self.osd)) server.osd_view = &self.osd;
         const loop = c.wl_display_get_event_loop(server.display);
         const fd = host.start.?(host.context, loop, server);
         if (fd < 0) return false;
@@ -84,6 +87,23 @@ const Shell = struct {
         var delay: c_int = 0;
         const dirty = host.step.?(host.context, server.logical.width, server.logical.height, wake, &delay);
         if (panel_delay > 0 and (delay == 0 or delay > panel_delay)) delay = panel_delay;
+        var osd_dirty = false;
+        if (self.osd.buffer != null) {
+            var osd: c.struct_osd_box = .{};
+            var osd_delay: c_int = 0;
+            osd_dirty = host.osd_step.?(host.context, &osd, &osd_delay);
+            if (osd_delay > 0 and (delay == 0 or delay > osd_delay)) delay = osd_delay;
+            const area_osd = within(primary, osd.x, osd.y, osd.width, osd.height);
+            if (osd_dirty) {
+                self.osd_visible = osd.width > 0 and osd.height > 0;
+                paintView(&self.osd, area_osd, host.osd_paint.?, host.context) catch {
+                    self.osd_visible = false;
+                    show(nodeOf(&self.osd), false);
+                };
+            } else {
+                c.rediwm_node_set_position(nodeOf(&self.osd), area_osd.x, area_osd.y);
+            }
+        }
         if (c.wl_event_source_timer_update(self.timer, delay) < 0) return error.Failed;
 
         const bar = within(primary, panel.x, panel.y, panel.width, panel.height);
@@ -99,7 +119,7 @@ const Shell = struct {
         if (dirty) {
             try paintView(&self.view, server.logical, host.paint.?, host.context);
         } else c.rediwm_node_set_position(nodeOf(&self.view), server.logical.x, server.logical.y);
-        return dirty or bar_dirty;
+        return dirty or bar_dirty or osd_dirty;
     }
 
     fn dispatch(self: *Shell, wake: bool) void {
@@ -178,6 +198,8 @@ const Shell = struct {
         self.orderScrim(visible);
         const menu_visible = if (self.host.menu_visible) |present| present(self.host.context) else self.host.menu_open.?(self.host.context);
         show(nodeOf(&self.menu), visible and menu_visible);
+        if (self.server.locker != null) self.osd_visible = false;
+        if (self.osd.buffer != null) show(nodeOf(&self.osd), self.osd_visible and self.server.locker == null);
     }
 
     fn destroy(self: *Shell) void {
@@ -194,7 +216,8 @@ const Shell = struct {
             self.host.stop.?(self.host.context);
             server.desktop_input = null;
         }
-        for ([_]*View{ &self.prompt, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
+        server.osd_view = null;
+        for ([_]*View{ &self.prompt, &self.osd, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
             if (view.buffer != null) c.rediwm_node_destroy(nodeOf(view));
         }
         alloc.destroy(self);

@@ -158,6 +158,9 @@ const NativeBrightness = backlight.For(Host, struct {
     }
     pub fn manual(_: *Host) void {}
     pub fn changed(host: *Host, _: backlight.Kind, request: backlight.Request, level: ?f32) void {
+        if (level) |confirmed| {
+            if (request == .steps and allowed(host)) host.osd.show(.{ .kind = .brightness, .level = confirmed }, ui.anim.nowMs());
+        }
         if (request != .query and level == null and allowed(host)) {
             _ = host.notifications.postNotification(@import("i18n").tr("Power"), 0, "", @import("i18n").tr("Brightness could not be changed. Check backlight support and permissions."), "", &.{}, 1, false, true, 4000, "", null) catch return;
         }
@@ -188,6 +191,7 @@ const Host = struct {
     power_actions: ?NativePower = null,
     audio: @import("audio/native_service.zig") = .{},
     brightness: NativeBrightness = .{},
+    osd: @import("taskbar/native_osd.zig") = .{},
     emoji_target: native.struct_emoji_target = .{},
     emoji_note: ?u64 = null,
     readiness: session_activation.Readiness = .{},
@@ -399,6 +403,7 @@ const Host = struct {
         if (locked) {
             self.text_paste.cancel();
             self.bar.dismiss();
+            self.osd.cancel();
             self.notifications.setPresentation(true, false, false);
         }
         session_activation.reportLocked(self.env, locked);
@@ -831,6 +836,7 @@ const Host = struct {
 
     fn audioChanged(context: ?*anyopaque) void {
         const self = from(context);
+        self.osd.refreshAudio(&self.audio.snapshot);
         self.bar.dirty = true;
         if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
     }
@@ -860,7 +866,11 @@ const Host = struct {
             self.brightness.adjust(self, if (action == .brightness_up) 1 else -1);
             return true;
         }
-        return self.audio.hardware(@import("audio/native_service.zig").keyAction(action) orelse return false);
+        const hardware = @import("audio/native_service.zig").keyAction(action) orelse return false;
+        if (!self.audio.hardware(hardware)) return false;
+        if (@import("taskbar/native_osd.zig").audioState(&self.audio.snapshot, hardware == .mic_mute)) |feedback|
+            self.osd.show(feedback, ui.anim.nowMs());
+        return true;
     }
 
     fn brightnessAllowed(self: *Host) bool {
@@ -913,6 +923,19 @@ const Host = struct {
     fn panelStep(context: ?*anyopaque, width: c_int, height: c_int, revision: u64, box: [*c]native.struct_panel_box, delay: [*c]c_int) callconv(.c) bool {
         const self = from(context);
         return self.bar.step(self.server, width, height, revision, @ptrCast(box), @ptrCast(delay));
+    }
+
+    fn osdStep(context: ?*anyopaque, box: [*c]native.struct_osd_box, delay: [*c]c_int) callconv(.c) bool {
+        const self = from(context);
+        const room = if (self.bar.visible) self.bar.work else self.bar.output;
+        const changed = self.osd.step(room, ui.anim.nowMs(), @ptrCast(delay));
+        const bounds = self.osd.box;
+        box.* = .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height };
+        return changed;
+    }
+
+    fn osdPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
+        return from(context).osd.paint(pixels);
     }
 
     fn panelVisibility(context: ?*anyopaque, visible: bool) callconv(.c) void {
@@ -971,6 +994,11 @@ const Host = struct {
         if (pressed) self.text_paste.cancel();
         const open = self.bar.menuOpen();
         const id = self.bar.button(self.server, code, pressed, &self.app.?);
+        if (self.bar.audio_feedback) {
+            self.bar.audio_feedback = false;
+            if (@import("taskbar/native_osd.zig").audioState(&self.audio.snapshot, false)) |feedback|
+                self.osd.show(feedback, ui.anim.nowMs());
+        }
         self.runPowerSelection();
         self.runEmojiSelection();
         if (open != self.bar.menuOpen()) self.keys.reset();
@@ -1224,6 +1252,8 @@ pub fn main(init: std.process.Init) u8 {
         .menu_visible = Host.menuVisible,
         .menu_scrim = Host.menuScrim,
         .menu_paint = Host.menuPaint,
+        .osd_step = Host.osdStep,
+        .osd_paint = Host.osdPaint,
         .panel_motion = Host.panelMotion,
         .panel_button = Host.panelButton,
         .panel_scroll = Host.panelScroll,
@@ -1260,6 +1290,7 @@ test {
     _ = @import("volume_view.zig");
     _ = @import("taskbar/native_volume.zig");
     _ = @import("brightness.zig");
+    _ = @import("taskbar/native_osd.zig");
 }
 
 test "native brightness refuses a nested host before any backend call" {

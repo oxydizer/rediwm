@@ -289,13 +289,23 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         wait_for(lambda: target not in rows(), "retired stream remained in the mixer")
         ipc.key_down_up(1)
         wait_for(lambda: not ui.client_snapshot(identity).get("menu"), "Escape did not close mixer")
+        # The OSD has its own noninteractive surface inside the work area.
+        # desktop.picture excludes the taskbar, so a changed tray icon cannot
+        # satisfy this check. Its visible pixels must also retire.
+        import desktop
+        from PIL import ImageChops
+        before = desktop.picture(ipc, identity, root)
         ui.client_click(identity, "taskbar/volume", button=0x112)
         wait_for(lambda: "yes" in pactl("get-sink-mute", "osd_test"), "middle-click did not mute")
+        assert ImageChops.difference(before, desktop.picture(ipc, identity, root)).getbbox(), \
+            "confirmed hardware OSD did not paint"
+        wait_for(lambda: ImageChops.difference(before, desktop.picture(ipc, identity, root)).getbbox() is None,
+                 "hardware OSD failed to retire", timeout=5)
         ui.client_click(identity, "taskbar/volume", button=0x112)
         wait_for(lambda: "no" in pactl("get-sink-mute", "osd_test"), "middle-click did not unmute")
         ipc.close_window(identity)
         assert server.wait(timeout=5) == 0
-        print("PASS: native volume tray, output slider/mute, input mute, live stream and retirement, Escape and middle-click")
+        print("PASS: native volume tray, output slider/mute, input mute, live stream and retirement, Escape, middle-click and OSD expiry")
         sys.exit(0)
 
     if "--notifications" in sys.argv:

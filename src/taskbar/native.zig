@@ -87,6 +87,7 @@ clock_box: Box = .{},
 calendar: @import("native_calendar.zig") = .{},
 volume: @import("native_volume.zig") = .{},
 volume_box: Box = .{},
+audio_feedback: bool = false,
 next_tick: i64 = 0,
 visible: bool = false,
 inspection: Inspection = .{},
@@ -545,7 +546,7 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
     const primary = 0x110;
     if (code == 0x112 and self.hover == volume_id and (!self.menuOpen() or self.volume.open)) {
         if (pressed) if (self.volume.service) |service| {
-            _ = service.hardware(.volume_mute);
+            self.audio_feedback = service.hardware(.volume_mute);
         };
         self.dirty = true;
         return 0;

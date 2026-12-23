@@ -308,6 +308,17 @@ test "locked stacking shows only the guard and lock surfaces, and icons pass hit
     var sy: c.wl_fixed_t = undefined;
     const at = 3 * 256;
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, &surfaces[3]) and sx == at and sy == at);
+    // Ordinary shell buffers block picking; a registered OSD must not.
+    var feedback: c.struct_scene_view = .{
+        .outputs = 1,
+        .box = .{ .width = 8, .height = 8 },
+    };
+    c.wl_list_insert(server.stack.prev, &feedback.link);
+    try expect(c.surface_at(server, at, at, &sx, &sy) == null);
+    server.osd_view = &feedback;
+    try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, &surfaces[3]));
+    server.osd_view = null;
+    c.wl_list_remove(&feedback.link);
     server.drag_icon = &surfaces[3];
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, &surfaces[0]));
     server.drag_icon = null;
