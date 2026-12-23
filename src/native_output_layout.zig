@@ -140,6 +140,7 @@ fn truncate(server: *Server, count: usize) void {
 export fn output_layout(server: *Server, requested: [*c]const Mode, count: c_uint) bool {
     if (count > c.MAX_HEADS) return false;
     if (count == 0) {
+        server.capture_layout_revision +%= 1;
         truncate(server, 0);
         return true;
     }
@@ -165,6 +166,9 @@ export fn output_layout(server: *Server, requested: [*c]const Mode, count: c_uin
         if (server.output != null) _ = c.pixman_image_unref(server.output);
         server.output = image;
     }
+    // A one-shot screenshot is pinned to the layout selected by the user.
+    // Retire it if any head slot/geometry is replaced before presentation.
+    server.capture_layout_revision +%= 1;
     if (modes[0].identity != 0) relocate(server, modes, boxes[0..count]);
     truncate(server, count);
     server.logical = bounds;

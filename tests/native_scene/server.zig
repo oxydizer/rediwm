@@ -169,6 +169,7 @@ export fn desktop_order(_: *Server) void {
 export fn layer_order(_: *Server) void {
     log(.order, .{1});
 }
+export fn desktop_capture_cancel(_: *Server, _: u64) void {}
 export fn desktop_finish(_: *Server) void {
     log(.order, .{2});
 }

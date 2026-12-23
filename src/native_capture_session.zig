@@ -10,10 +10,23 @@ const Resource = wl.Resource;
 const Server = c.struct_server;
 const Surface = c.struct_surface;
 const Box = c.struct_rediwm_snap;
-const View = struct { box: Box, head: c_uint, window: ?*Surface = null };
+pub const View = struct { box: Box, head: c_uint, window: ?*Surface = null };
 
 pub fn allowed(server: *const Server) bool {
     return server.publish != null and server.desktop_input != null and server.locker == null and !server.capture_suspended;
+}
+
+/// Shared composition for the external capture protocol and the native
+/// shell's owned one-shot capture. Cursors remain an explicit opt-in.
+pub fn stageInto(server: *Server, view: View, image: ?*c.pixman_image_t, paint_cursor: bool) bool {
+    const box = view.box;
+    if (view.window) |window| {
+        if (!c.compose_window(window, image, box)) return false;
+    } else c.pixman_image_composite32(c.PIXMAN_OP_SRC, server.output, null, image, box.x, box.y, 0, 0, 0, 0, @intCast(box.width), @intCast(box.height));
+    if (!paint_cursor) return true;
+    const backend = server.backend orelse return false;
+    const paint = backend.*.paint_cursor orelse return false;
+    return paint(server, view.head, view.window, image);
 }
 
 pub const Source = struct {
@@ -125,13 +138,9 @@ pub const Session = struct {
     }
 
     pub fn stage(self: *Session, view: View) bool {
-        const server = self.source.server;
         const box = view.box;
         self.image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, @intCast(box.width), @intCast(box.height), null, 0) orelse return false;
-        if (view.window) |window| {
-            if (!c.compose_window(window, self.image, box)) return false;
-        } else c.pixman_image_composite32(c.PIXMAN_OP_SRC, server.output, null, self.image, box.x, box.y, 0, 0, 0, 0, @intCast(box.width), @intCast(box.height));
-        return !self.paint_cursor or server.backend.*.paint_cursor.?(server, view.head, view.window, self.image);
+        return stageInto(self.source.server, view, self.image, self.paint_cursor);
     }
 
     fn validBuffer(self: *const Session) ?*c.struct_wl_shm_buffer {

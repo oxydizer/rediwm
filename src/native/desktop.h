@@ -163,6 +163,30 @@ bool desktop_clipboard_capture_png(void *server, const struct capture_clipboard_
                                    const uint8_t *bytes, size_t length);
 // Returns a close-on-exec read descriptor or -1; caller owns the descriptor.
 int desktop_clipboard_paste_text(void *server);
+// Trusted shell capture selection data. Coordinates are output-relative
+// logical pixels for a region; zero width/height selects the full output.
+// A window token is the monotonically assigned map_id, never a raw pointer.
+struct desktop_capture_output {
+  uint64_t layout_revision;
+  uint32_t head;
+  int x, y, width, height;
+  int pixel_width, pixel_height;
+  char name[48];
+};
+struct desktop_capture_request {
+  uint64_t id, layout_revision, window;
+  uint32_t head;
+  int x, y, width, height;
+};
+// A non-null pixel array belongs to the receiver (C allocator). Pixels are
+// tightly packed premultiplied ARGB. Null reports cancellation or failure.
+// A rejected request never calls complete; an accepted request calls it once.
+typedef void (*desktop_capture_complete_fn)(void *context, uint64_t id,
+                                             uint32_t *pixels, uint32_t width, uint32_t height);
+size_t desktop_capture_outputs(void *server, struct desktop_capture_output *out, size_t capacity);
+bool desktop_capture_request(void *server, const struct desktop_capture_request *request,
+                             void *context, desktop_capture_complete_fn complete);
+void desktop_capture_cancel(void *server, uint64_t id);
 bool desktop_capturing(void *server);
 void desktop_stop_capture(void *server);
 uint64_t desktop_newest_window(void *server);

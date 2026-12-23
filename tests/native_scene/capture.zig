@@ -69,6 +69,38 @@ fn publish(_: [*c]Server) callconv(.c) bool {
     return true;
 }
 
+// Shell-only acquisition fixtures. The protocol replay does not use these
+// callbacks, so its recorded event stream remains unchanged.
+var shot_timer: c.wl_event_loop_timer_func_t = null;
+var shot_data: ?*anyopaque = null;
+var timer_word: u64 align(16) = 0;
+export fn wl_display_get_event_loop(_: ?*c.struct_wl_display) ?*c.struct_wl_event_loop {
+    return @ptrCast(&timer_word);
+}
+export fn wl_event_loop_add_timer(_: ?*c.struct_wl_event_loop, callback: c.wl_event_loop_timer_func_t, data: ?*anyopaque) ?*c.struct_wl_event_source {
+    shot_timer = callback;
+    shot_data = data;
+    return @ptrCast(&timer_word);
+}
+export fn wl_event_source_timer_update(_: ?*c.struct_wl_event_source, milliseconds: c_int) c_int {
+    std.debug.assert(milliseconds == 3000);
+    return 0;
+}
+export fn wl_event_source_remove(_: ?*c.struct_wl_event_source) c_int {
+    shot_timer = null;
+    shot_data = null;
+    return 0;
+}
+export fn window_visible(surface: ?*Surface) bool {
+    const live_surface = surface orelse return false;
+    return live_surface.base != null and !live_surface.minimized;
+}
+export fn output_pixels(head: *const c.struct_output_head, logical: c.struct_rediwm_snap) c.struct_rediwm_snap {
+    const sx = @divExact(head.pixels.width, head.box.width);
+    const sy = @divExact(head.pixels.height, head.box.height);
+    return .{ .x = head.pixels.x + (logical.x - head.box.x) * sx, .y = head.pixels.y + (logical.y - head.box.y) * sy, .width = logical.width * sx, .height = logical.height * sy };
+}
+
 fn shmOf(buffer: ?*c.struct_wl_shm_buffer) *Shm {
     return @ptrCast(@alignCast(buffer.?));
 }
@@ -278,4 +310,139 @@ test "capture sessions replay the recorded events and pixels" {
     try expect(c.pixman_image_unref(server.output) != 0);
     try calls.expectComplete();
     try std.testing.expectEqual(recorded, trace.hash);
+}
+
+const CaptureResult = struct {
+    count: usize = 0,
+    id: u64 = 0,
+    width: u32 = 0,
+    height: u32 = 0,
+    first: ?u32 = null,
+    last: ?u32 = null,
+
+    fn receive(raw: ?*anyopaque, id: u64, pixels: [*c]u32, width: u32, height: u32) callconv(.c) void {
+        const self: *@This() = @ptrCast(@alignCast(raw.?));
+        self.* = .{ .count = self.count + 1, .id = id, .width = width, .height = height };
+        if (pixels != null) {
+            const owned = pixels[0 .. @as(usize, width) * height];
+            self.first = owned[0];
+            self.last = owned[owned.len - 1];
+            std.heap.c_allocator.free(owned);
+        }
+    }
+};
+
+fn setupShot() !void {
+    backend = .{ .paint_cursor = paintCursor };
+    server = .{ .publish = publish, .desktop_input = @ptrCast(@alignCast(&word)), .backend = &backend, .presentation_available = true };
+    server.output = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 96, 48, null, 0) orelse return error.OutOfMemory;
+    fill(server.output, 77);
+    c.wl_list_init(&server.captures);
+    c.wl_list_init(&server.surfaces);
+    server.head_count = 2;
+    server.capture_layout_revision = 9;
+    for (0..2) |i| server.heads[i] = .{ .index = @intCast(i), .global = @ptrCast(&word), .pixels = .{ .x = @intCast(i * 48), .width = 48, .height = 48 } };
+    server.heads[0].box = .{ .width = 48, .height = 48 };
+    server.heads[1].box = .{ .x = -24, .y = 5, .width = 24, .height = 24 };
+    for (&surfaces, &bounds, 0..) |*surface, *box, i| {
+        surface.* = .{ .server = &server, .root = surface, .top = @ptrCast(@alignCast(&word)), .map_id = i + 1, .base = &slots[head_slot + i].resource };
+        surface.visual.primary = @intCast(i);
+        surface.visual.outputs = @as(u32, 1) << @intCast(i);
+        box.* = .{ .x = 5, .y = 6, .width = 20, .height = @intCast(10 + i) };
+        c.wl_list_insert(&server.surfaces, &surface.link);
+    }
+}
+
+test "native screenshot publishes only the selected head region after presentation" {
+    try setupShot();
+    defer _ = c.pixman_image_unref(server.output);
+    defer c.desktop_capture_cancel(&server, 0);
+    var outputs: [2]c.struct_desktop_capture_output = undefined;
+    try std.testing.expectEqual(@as(usize, 2), c.desktop_capture_outputs(&server, &outputs, outputs.len));
+    try std.testing.expectEqual(@as(i32, -24), outputs[1].x);
+    try std.testing.expectEqual(@as(i32, 48), outputs[1].pixel_width);
+    var result: CaptureResult = .{};
+    var request: c.struct_desktop_capture_request = .{ .id = 7, .layout_revision = 9, .head = 1, .x = 2, .y = 3, .width = 4, .height = 5 };
+    try expect(c.desktop_capture_request(&server, &request, &result, CaptureResult.receive));
+    try expect(!c.desktop_capture_request(&server, &request, &result, CaptureResult.receive));
+    try expect(!c.desktop_capturing(&server)); // a screenshot is not a recording
+    try expect(!c.capture_requested(&server, 0) and c.capture_requested(&server, 1));
+    try std.testing.expectEqual(@as(u64, 0), c.capture_submit(&server, 0));
+    const expected_first = c.pixman_image_get_data(server.output)[6 * 96 + 52];
+    const expected_last = c.pixman_image_get_data(server.output)[15 * 96 + 59];
+    const staged = c.capture_submit(&server, 1);
+    try expect(staged != 0 and !c.capture_requested(&server, 1));
+    try std.testing.expectEqual(@as(usize, 0), result.count);
+    c.capture_presented(&server, staged + 1, 0, 0, 0);
+    try std.testing.expectEqual(@as(usize, 0), result.count);
+    fill(server.output, 99); // later rendered frame must not replace staged pixels
+    c.capture_presented(&server, staged, 0, 0, 0);
+    try std.testing.expectEqual(@as(usize, 1), result.count);
+    try std.testing.expectEqual(@as(u64, 7), result.id);
+    try std.testing.expectEqual(@as(u32, 8), result.width);
+    try std.testing.expectEqual(@as(u32, 10), result.height);
+    try std.testing.expectEqual(expected_first, result.first.?);
+    try std.testing.expectEqual(expected_last, result.last.?);
+    try expect(shot_timer == null);
+    c.capture_presented(&server, staged, 0, 0, 0);
+    try std.testing.expectEqual(@as(usize, 1), result.count);
+    request.x = 23;
+    try expect(!c.desktop_capture_request(&server, &request, &result, CaptureResult.receive));
+    request.x = 2;
+    request.layout_revision = 8;
+    try expect(!c.desktop_capture_request(&server, &request, &result, CaptureResult.receive));
+}
+
+test "native screenshot retries discarded isolated frames and retires stale sources" {
+    try setupShot();
+    defer _ = c.pixman_image_unref(server.output);
+    defer c.desktop_capture_cancel(&server, 0);
+    var result: CaptureResult = .{};
+    compose_fails = false;
+    var request: c.struct_desktop_capture_request = .{ .id = 11, .layout_revision = 9, .window = 1 };
+    try expect(c.desktop_capture_request(&server, &request, &result, CaptureResult.receive));
+    const dropped = c.capture_submit(&server, 0);
+    try expect(dropped != 0);
+    c.capture_discarded(&server, dropped);
+    try expect(c.capture_requested(&server, 0));
+    const staged = c.capture_submit(&server, 0);
+    try expect(staged > dropped);
+    c.capture_presented(&server, dropped, 0, 0, 0);
+    try std.testing.expectEqual(@as(usize, 0), result.count);
+    c.capture_presented(&server, staged, 0, 0, 0);
+    try std.testing.expectEqual(@as(usize, 1), result.count);
+    try std.testing.expectEqual(@as(u32, 20), result.width);
+    try std.testing.expectEqual(@as(u32, 10), result.height);
+    try std.testing.expectEqual(@as(u32, 0x01000193), result.first.?);
+
+    request.id = 12;
+    try expect(c.desktop_capture_request(&server, &request, &result, CaptureResult.receive));
+    const hidden = c.capture_submit(&server, 0);
+    surfaces[0].minimized = true;
+    c.capture_presented(&server, hidden, 0, 0, 0);
+    try std.testing.expectEqual(@as(usize, 2), result.count);
+    try expect(result.first == null and !c.capture_requested(&server, 0));
+    try expect(!c.desktop_capture_request(&server, &request, &result, CaptureResult.receive));
+    surfaces[0].minimized = false;
+    request.id = 13;
+    try expect(c.desktop_capture_request(&server, &request, &result, CaptureResult.receive));
+    const locked = c.capture_submit(&server, 0);
+    server.locker = &server.guard;
+    c.desktop_stop_capture(&server);
+    c.capture_presented(&server, locked, 0, 0, 0);
+    try std.testing.expectEqual(@as(usize, 3), result.count);
+    try expect(result.first == null and !c.desktop_capture_request(&server, &request, &result, CaptureResult.receive));
+    server.locker = null;
+    request.id = 14;
+    try expect(c.desktop_capture_request(&server, &request, &result, CaptureResult.receive));
+    server.capture_layout_revision += 1;
+    c.capture_sync(&server);
+    try std.testing.expectEqual(@as(usize, 4), result.count);
+    try expect(result.first == null);
+    request.layout_revision = server.capture_layout_revision;
+    request.id = 15;
+    try expect(c.desktop_capture_request(&server, &request, &result, CaptureResult.receive));
+    _ = shot_timer.?(shot_data);
+    try std.testing.expectEqual(@as(usize, 5), result.count);
+    try expect(result.first == null and shot_timer == null);
 }

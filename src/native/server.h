@@ -41,6 +41,8 @@ struct server {
   struct wl_list captures;
   uint64_t capture_epoch, capture_ticket, capture_clipboard_sequence;
   bool capture_suspended;
+  uint64_t capture_layout_revision;
+  void *desktop_capture_pending;
   pixman_image_t *output;
   const char *socket;
   char path[128], temporary[128];

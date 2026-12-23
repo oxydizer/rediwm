@@ -126,6 +126,7 @@ fn serve(server: *Server, backend: ?*const Backend) void {
     if (server.failed == 0) c.wl_display_run(server.display);
     server.publish = null; // Suppress repaints while destroying clients.
     c.wl_display_destroy_clients(server.display);
+    c.desktop_capture_cancel(server, 0);
     c.desktop_finish(server);
     if (backend) |output| output.finish.?(server) else _ = std.c.unlink(@ptrCast(&server.path));
     renderer.finish(server.graphics);

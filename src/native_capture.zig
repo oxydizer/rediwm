@@ -8,6 +8,12 @@ const Source = @import("native_capture_session.zig").Source;
 const allowed = @import("native_capture_session.zig").allowed;
 const Server = c.struct_server;
 const Sessions = wl.Iterator(Session, "link");
+const screenshot = @import("native_screenshot.zig");
+comptime {
+    _ = screenshot.desktop_capture_request;
+    _ = screenshot.desktop_capture_outputs;
+    _ = screenshot.desktop_capture_cancel;
+}
 
 export fn desktop_capturing(server: *Server) bool {
     return c.wl_list_empty(&server.captures) == 0;
@@ -15,11 +21,13 @@ export fn desktop_capturing(server: *Server) bool {
 
 export fn desktop_stop_capture(server: *Server) void {
     server.capture_epoch += 1;
+    screenshot.desktop_capture_cancel(server, 0);
     var sessions = Sessions.init(&server.captures);
     while (sessions.next()) |session| session.stop();
 }
 
 export fn capture_sync(server: *Server) void {
+    screenshot.sync(server);
     var sessions = Sessions.init(&server.captures);
     while (sessions.next()) |session| {
         const view = session.source.locate() orelse {
@@ -33,6 +41,7 @@ export fn capture_sync(server: *Server) void {
 }
 
 export fn capture_requested(server: *Server, head: c_uint) bool {
+    if (screenshot.requested(server, head)) return true;
     var sessions = Sessions.init(&server.captures);
     while (sessions.next()) |session| {
         if (!session.waiting()) continue;
@@ -62,12 +71,13 @@ export fn capture_submit(server: *Server, head: c_uint) u64 {
         }
         session.ticket = ticket;
     }
+    screenshot.submit(server, head, &ticket);
     return ticket;
 }
 
 export fn capture_discarded(server: *Server, ticket: u64) void {
     if (ticket == 0) return;
-    var retry = false;
+    var retry = screenshot.discarded(server, ticket);
     var sessions = Sessions.init(&server.captures);
     while (sessions.next()) |session| {
         if (session.ticket != ticket) continue;
@@ -78,12 +88,15 @@ export fn capture_discarded(server: *Server, ticket: u64) void {
 }
 
 export fn capture_presented(server: *Server, ticket: u64, hi: u32, lo: u32, ns: u32) void {
-    if (ticket == 0 or !allowed(server)) return;
+    if (ticket == 0) return;
+    screenshot.sync(server);
+    if (!allowed(server)) return;
     capture_sync(server);
     var sessions = Sessions.init(&server.captures);
     while (sessions.next()) |session| {
         if (session.ticket == ticket) session.present(hi, lo, ns);
     }
+    screenshot.presented(server, ticket);
 }
 
 fn newSource(client: wl.Client, manager: wl.Resource, id: u32, head: ?*c.struct_output_head, window: u64) void {
