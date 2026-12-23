@@ -19,8 +19,7 @@ pub fn tick(menu: *StartMenu, now_ms: i64) bool {
     // Before the caret check: this is what promotes `.opening` to `.open`
     // once the slide settles, and the caret only blinks while open.
     menu.applyPresentation(now_ms);
-    const field_trace = menu.dispatcher.stepFieldTrace(now_ms, menu.state == .open and
-        @import("../effects/laser_scene.zig").fieldTraceEnabled(menu.server));
+    const field_trace = @import("../effects/laser_scene.zig").stepFieldTrace(menu.server, &menu.dispatcher, now_ms, menu.state == .open);
     if (field_trace.changed) menu.dirty = true;
     const caret = menu.caretState(now_ms);
     // Both terms are edge-triggered on what would actually be drawn: a

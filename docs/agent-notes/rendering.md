@@ -485,7 +485,12 @@ chrome, capture, or retained panel painting. General rules remain in
   Every beam vertex is clipped to the inward side of the trigger's emitting
   edge. The drift is an angle the shader is periodic in, advanced at most
   every 33 ms by the hub's timer while a beam shows, never with reduced
-  motion; settled, nothing else asks for frames. A popup whose owner closes
+  motion; settled, nothing else asks for frames. The drift, the rim light and
+  the light around Start's and Settings' focused field read the hub's
+  `clock` (`effects/idle_clock.zig`), not the time: it stops 2.5 s after the
+  last input and goes on from there at the next (`Hub.noteInput`, called by
+  `IdleManager.notifyActivity`), so an open, idle surface asks for no frames.
+  A new decorative loop reads it too. The caret's blink does not. A popup whose owner closes
   hands its node to the hub (`retire`): it loses its scene data and input and
   runs back into the trigger, then the hub destroys it; `outputGone` and
   shutdown finish those at once. With projection on, `popup_style` draws the
@@ -516,7 +521,8 @@ chrome, capture, or retained panel painting. General rules remain in
   to `Projector.focusWidget` on pointer events and every frame, null during
   a press or drag; the projector ignores it while opening or closing (not
   while the outline traces). A faint, ray-free cone goes below the surface
-  (`Projector.restack` after the material), and a thin outline goes above.
+  (`Projector.restack`, after the material, orders every mesh there; nothing
+  else moves them, or two would swap places every frame), and a thin outline goes above.
   Both work with emitter smoke and popup materials off. The cone uses the
   haze and drift settings. They move meshes only. Start is the first host;
   a popup with a widget tree needs only the same two calls.

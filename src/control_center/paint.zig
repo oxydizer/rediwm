@@ -46,7 +46,7 @@ pub fn tick(cc: *ControlCenter, now_ms: i64) bool {
         if (revision != ui.layout.paint_revision) cc.dirty = true;
     }
     const field_trace: ui.input.Dispatcher.FieldTraceStep = if (ui.input.current.tree == &cc.root)
-        ui.input.current.stepFieldTrace(now_ms, cc.hasKeyboardFocus() and @import("../effects/laser_scene.zig").fieldTraceEnabled(cc.server))
+        @import("../effects/laser_scene.zig").stepFieldTrace(cc.server, &ui.input.current, now_ms, cc.hasKeyboardFocus())
     else
         .{};
     const nav_changed = cc.stepNavHighlights(now_ms);

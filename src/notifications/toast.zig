@@ -255,7 +255,7 @@ pub const Toast = struct {
         };
         header[1] = .{
             .kind = .{ .text = .{ .content = i18n.tr("now"), .font_size = 11, .color = tokens.notification_dim orelse tokens.window_dim } },
-            .width = .{ .fixed = 52 },
+            .width = .{ .fixed = ageWidth() },
         };
         header[2] = .{
             .kind = .{ .button = .{
@@ -344,6 +344,17 @@ pub const Toast = struct {
             .children = root_children,
         };
         return .{ .arena = arena, .root = root, .age = &header[1], .icon = &tile_children[0] };
+    }
+
+    /// Room for the longest age, so a passing minute does not move the header.
+    fn ageWidth() f32 {
+        var width: f32 = 52;
+        for ([_][]const u8{ i18n.tr("now"), i18n.tr("{count}m ago"), i18n.tr("{count}h ago") }) |format| {
+            var buffer: [64]u8 = undefined;
+            const text = i18n.fmt(&buffer, format, .{ .count = @as(i64, 59) }) catch continue;
+            width = @max(width, @ceil(ui.measure.textNatural(text, .sans, 400, 11).w));
+        }
+        return width;
     }
 
     pub fn updateAge(toast: *Toast, now_ms: i64) void {

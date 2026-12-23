@@ -6928,7 +6928,7 @@ msgstr ""
 
 #: src/control_center/sections/input_sources.zig
 #.  raw
-msgid "Only the shortcut (Super+Shift+Space)"
+msgid "Only Super+Shift+Space"
 msgstr ""
 
 #: src/files/appimage.zig
