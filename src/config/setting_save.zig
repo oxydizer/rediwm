@@ -58,6 +58,11 @@ pub fn saveSecretService(allocator: std.mem.Allocator, io: Io, path: []const u8,
     try save(allocator, io, path, "services", "secret_service_enabled", enabled);
 }
 
+/// Stores the independent preference only; never invokes authentication.
+pub fn saveSecretServiceLoginUnlock(allocator: std.mem.Allocator, io: Io, path: []const u8, enabled: bool) !void {
+    try save(allocator, io, path, "services", "secret_service_login_unlock", enabled);
+}
+
 pub fn saveAutomount(allocator: std.mem.Allocator, io: Io, path: []const u8, value: bool) !void {
     try save(allocator, io, path, "storage", "automount_removable", value);
 }
@@ -717,6 +722,7 @@ test "Secret Service preference defaults on and persists independently" {
     var initial = try loader.parse(a, original, path);
     defer initial.deinit();
     try std.testing.expect(initial.secret_service_enabled);
+    try std.testing.expect(!initial.secret_service_login_unlock);
     for ([_]bool{ false, true }) |enabled| {
         try saveSecretService(a, io, path, enabled);
         const contents = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
@@ -725,7 +731,39 @@ test "Secret Service preference defaults on and persists independently" {
         var reloaded = try loader.parse(a, contents, path);
         defer reloaded.deinit();
         try std.testing.expectEqual(enabled, reloaded.secret_service_enabled);
+        try std.testing.expect(!reloaded.secret_service_login_unlock);
         try std.testing.expect(!reloaded.automount_removable);
     }
     try std.testing.expectError(error.InvalidConfig, loader.parse(a, "[services]\nsecret_service_enabled = maybe\n", path));
+}
+
+test "login unlock preference defaults off and persists independently of service startup" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const original = "[services]\nsecret_service_enabled = false # keep\n[storage]\nautomount_removable = false\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = original });
+    const path = try tmp.dir.realPathFileAlloc(io, "config.toml", a);
+    defer a.free(path);
+
+    for ([_]bool{ true, false, true }) |enabled| {
+        try saveSecretServiceLoginUnlock(a, io, path, enabled);
+        const contents = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+        defer a.free(contents);
+        try std.testing.expect(std.mem.indexOf(u8, contents, "secret_service_enabled = false # keep") != null);
+        var reloaded = try loader.parse(a, contents, path);
+        defer reloaded.deinit();
+        try std.testing.expectEqual(enabled, reloaded.secret_service_login_unlock);
+        try std.testing.expect(!reloaded.secret_service_enabled);
+        try std.testing.expect(!reloaded.automount_removable);
+    }
+    try saveSecretService(a, io, path, true);
+    const contents = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+    defer a.free(contents);
+    var reloaded = try loader.parse(a, contents, path);
+    defer reloaded.deinit();
+    try std.testing.expect(reloaded.secret_service_enabled);
+    try std.testing.expect(reloaded.secret_service_login_unlock);
+    try std.testing.expectError(error.InvalidConfig, loader.parse(a, "[services]\nsecret_service_login_unlock = maybe\n", path));
 }
