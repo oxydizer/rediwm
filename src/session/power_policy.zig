@@ -78,16 +78,13 @@ pub fn refresh(self: *Self) void {
 /// A snapshot's state with the remaining time measured over recent snapshots
 /// instead of one reading of the firmware's present rate.
 fn estimate(self: *Self, snapshot: battery.Snapshot) battery.State {
-    var state = snapshot.state();
-    if (snapshot.count == 1 and snapshot.driver_time) {
-        self.rate.reset();
-        return state;
-    }
     var timespec: std.posix.timespec = undefined;
-    if (std.posix.errno(std.posix.system.clock_gettime(@import("platform").system.boot_clock, &timespec)) != .SUCCESS) return state;
+    if (std.posix.errno(std.posix.system.clock_gettime(@import("platform").system.boot_clock, &timespec)) != .SUCCESS) {
+        if (snapshot.count == 1 and snapshot.driver_time) self.rate.reset();
+        return snapshot.state();
+    }
     const seconds = @as(f64, @floatFromInt(timespec.sec)) + @as(f64, @floatFromInt(timespec.nsec)) / std.time.ns_per_s;
-    state.remaining_minutes = self.rate.feed(seconds, snapshot.level(), BatteryRate.directionOf(state)) orelse state.remaining_minutes;
-    return state;
+    return self.rate.estimateSnapshot(snapshot, seconds);
 }
 
 pub fn update(self: *Self, state: battery.State) void {

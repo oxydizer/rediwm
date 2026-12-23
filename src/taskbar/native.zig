@@ -31,6 +31,7 @@ const clock_id = start_id - 4;
 const volume_id = start_id - 5;
 const capture_folder_id = start_id - 6;
 const capture_dismiss_id = start_id - 7;
+const battery_id = start_id - 8;
 pub const Box = struct {
     x: i32 = 0,
     y: i32 = 0,
@@ -103,6 +104,9 @@ calendar: @import("native_calendar.zig") = .{},
 volume: @import("native_volume.zig") = .{},
 settings: @import("native_settings.zig") = .{},
 volume_box: Box = .{},
+battery: @import("native_battery.zig") = .{},
+battery_box: Box = .{},
+battery_shimmer: @import("battery_highlight.zig").Highlight = .{},
 audio_feedback: bool = false,
 next_tick: i64 = 0,
 visible: bool = false,
@@ -160,6 +164,7 @@ pub fn deinit(self: *Bar) void {
     self.emoji.deinit();
     self.calendar.dismiss();
     self.volume.dismiss();
+    self.battery.dismiss();
     self.settings.dismiss();
     self.windows.deinit(a);
     self.chips.deinit(a);
@@ -259,6 +264,9 @@ fn arrange(self: *Bar) void {
     const nid = @backingInt(items.Item.notifications);
     self.notices.enabled = self.sections.shown(.notifications);
     if (self.notices.enabled) widths[nid] = @floatFromInt(button_size);
+    const bid = @backingInt(items.Item.battery);
+    const badge_width = @min(Taskbar.battery_width, box.height);
+    if (self.battery.state.percent != null) widths[bid] = @floatFromInt(if (side) band else Taskbar.battery_width);
     const vid = @backingInt(items.Item.volume);
     widths[vid] = @floatFromInt(button_size);
     const pid = @backingInt(items.Item.power);
@@ -304,6 +312,14 @@ fn arrange(self: *Bar) void {
         const center = @divTrunc(box.height - button_size, 2);
         self.notice_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
     }
+    self.battery_box = .{};
+    if (arranged.x[bid]) |offset| {
+        const pos: i32 = @intFromFloat(@round(offset));
+        self.battery_box = if (side)
+            .{ .x = @divTrunc(box.height - badge_width, 2), .y = pos, .width = badge_width, .height = band }
+        else
+            .{ .x = pos, .width = Taskbar.battery_width, .height = box.height };
+    }
     self.volume_box = .{};
     if (arranged.x[vid]) |offset| {
         const pos: i32 = @intFromFloat(@round(offset));
@@ -347,7 +363,7 @@ pub fn layoutMenu(self: *Bar) void {
     var notice_anchor = self.notice_box;
     notice_anchor.x += self.box.x;
     notice_anchor.y += self.box.y;
-    if (self.picker.open or self.start.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.settings.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
+    if (self.picker.open or self.start.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.settings.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
     self.power_menu.layout(self.output);
     self.emoji.layout(self.output);
     var clock_anchor = self.clock_box;
@@ -358,12 +374,24 @@ pub fn layoutMenu(self: *Bar) void {
     volume_anchor.x += self.box.x;
     volume_anchor.y += self.box.y;
     self.volume.layout(self.work, volume_anchor, self.position);
+    var battery_anchor = self.battery_box;
+    battery_anchor.x += self.box.x;
+    battery_anchor.y += self.box.y;
+    self.battery.layout(self.work, battery_anchor, self.position);
     self.settings.layout(self.work);
     // Retained taskbar is primary-output only, but the picker belongs to the
     // selected output and keeps its own dimensions even when they differ.
     if (self.picker.open) if (self.picker.output) |chosen| {
         self.picker.layout(.{ .width = chosen.width, .height = chosen.height });
     };
+}
+
+pub fn applyBattery(self: *Bar, state: @import("battery.zig").State) bool {
+    const prior = self.battery.state;
+    if (!self.battery.update(state)) return false;
+    self.battery_shimmer.update(prior, state, ui.anim.nowMs());
+    self.dirty = true;
+    return true;
 }
 
 pub fn dismiss(self: *Bar) void {
@@ -374,13 +402,14 @@ pub fn dismiss(self: *Bar) void {
     self.emoji.dismiss();
     self.calendar.dismiss();
     self.volume.dismiss();
+    self.battery.dismiss();
     self.settings.dismiss();
     self.picker.dismiss();
     self.dirty = true;
 }
 
 pub fn menuOpen(self: *const Bar) bool {
-    return self.picker.open or self.start.open or self.notices.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.settings.open;
+    return self.picker.open or self.start.open or self.notices.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.settings.open;
 }
 
 pub fn captureTooltip(self: *const Bar) ?@import("native_tooltip.zig").Target {
@@ -399,6 +428,7 @@ pub fn captureTooltip(self: *const Bar) ?@import("native_tooltip.zig").Target {
         }, .bounds = self.capture_box },
         capture_folder_id => .{ .label = if (self.capture_history) |history| if (history.kind == .recordings) i18n.tr("Open recordings folder") else i18n.tr("Open screenshots folder") else return null, .bounds = self.capture_folder_box },
         capture_dismiss_id => .{ .label = i18n.tr("Close"), .bounds = self.capture_dismiss_box },
+        battery_id => .{ .label = i18n.tr("Battery"), .bounds = self.battery_box },
         else => return null,
     };
     var anchor = info.bounds;
@@ -428,7 +458,7 @@ pub fn menuVisible(self: *const Bar) bool {
 }
 
 pub fn menuPaint(self: *Bar, pixels: [*c]u32) bool {
-    return if (self.picker.open) self.picker.paint(pixels) else if (self.settings.open) self.settings.paint(pixels) else if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.volume.open) self.volume.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
+    return if (self.picker.open) self.picker.paint(pixels) else if (self.settings.open) self.settings.paint(pixels) else if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.volume.open) self.volume.paint(pixels) else if (self.battery.open) self.battery.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
 }
 
 fn syncRecording(self: *Bar, now: i64, delay: *c_int) void {
@@ -485,6 +515,9 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     if (self.emoji.tick(delay)) self.dirty = true;
     if (self.calendar.tick(delay)) self.dirty = true;
     if (self.volume.tick(delay)) self.dirty = true;
+    const now = ui.anim.nowMs();
+    if (self.battery_shimmer.sweep.sampleChanged(now, ui.anim.quantum_alpha)) self.dirty = true;
+    if (!self.battery_shimmer.sweep.settled(now)) delay.* = if (delay.* <= 0) 16 else @min(delay.*, 16);
     if (self.settings.tick(delay)) self.dirty = true;
     if (self.output.width != width or self.output.height != height) {
         self.output = .{ .width = width, .height = height };
@@ -492,7 +525,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     }
     if (self.dirty) self.arrange();
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
-    const menu = if (self.picker.open) self.picker.box else if (self.settings.open) self.settings.box else if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.volume.open) self.volume.box else if (self.calendar.open) self.calendar.box else if (self.start.open) self.start.box else self.notices.box;
+    const menu = if (self.picker.open) self.picker.box else if (self.settings.open) self.settings.box else if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.volume.open) self.volume.box else if (self.battery.open) self.battery.box else if (self.calendar.open) self.calendar.box else if (self.start.open) self.start.box else self.notices.box;
     result.menu_x = menu.x;
     result.menu_y = menu.y;
     result.menu_width = menu.width;
@@ -625,6 +658,23 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
             r.drawTextCentered(x + w - 17, y + 1, 16, 16, .{ .content = count_label, .font_size = 9, .color = palette.window_fg, .weight = 700 });
         }
     }
+    if (self.battery_box.width > 0) if (self.battery.state.percent) |percent| {
+        const b = self.battery_box;
+        const badge = ui.widgets.battery;
+        const scale = @min(1, @min(@as(f32, @floatFromInt(b.width)) / badge.width, @as(f32, @floatFromInt(b.height)) / badge.default_height));
+        const x = @as(f32, @floatFromInt(b.x));
+        const y = @as(f32, @floatFromInt(b.y));
+        const bh = @as(f32, @floatFromInt(b.height));
+        var r = ui.paint.Renderer.init(pixels, width, height, 1);
+        if (self.hover == battery_id or self.battery.open) r.fillRect(x, y, @floatFromInt(b.width), bh, .{ .color = ui.theme.taskbar(.surface_hover), .radius = 8 });
+        r.scale = scale;
+        r.palette = ui.theme.taskbar_override orelse ui.theme.global;
+        badge.paint(&r, x / scale, (y + (bh - badge.default_height * scale) / 2) / scale, .{
+            .percent = percent,
+            .plugged = self.battery.state.plugged,
+            .shimmer = self.battery_shimmer.sweep.value(ui.anim.nowMs()),
+        });
+    };
     if (self.volume_box.width > 0) {
         const v = self.volume_box;
         const palette = ui.theme.shellPalette();
@@ -681,7 +731,9 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
     if (hit and self.power_box.contains(local_x, local_y)) id = power_id;
     if (hit and self.clock_box.contains(local_x, local_y)) id = clock_id;
     if (hit and self.volume_box.contains(local_x, local_y)) id = volume_id;
-    const center_changed = self.notices.motion(x, y, inside and !self.start.open and !self.power_menu.open and !self.emoji.open and !self.calendar.open and !self.volume.open and !self.settings.open);
+    if (hit and self.battery_box.contains(local_x, local_y)) id = battery_id;
+    self.battery.motion(x, y, inside);
+    const center_changed = self.notices.motion(x, y, inside and !self.start.open and !self.power_menu.open and !self.emoji.open and !self.calendar.open and !self.volume.open and !self.battery.open and !self.settings.open);
     const power_changed = self.power_menu.motion(x, y, inside);
     const emoji_changed = self.emoji.motion(x, y, inside);
     const calendar_changed = self.calendar.motion(x, y, inside);
@@ -726,6 +778,12 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
     if (self.volume.open) {
         self.volume.button(pressed);
         self.runMenuRequests();
+        self.layoutMenu();
+        self.dirty = true;
+        return 0;
+    }
+    if (self.battery.open) {
+        self.battery.button(pressed);
         self.layoutMenu();
         self.dirty = true;
         return 0;
@@ -784,6 +842,11 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         self.layoutMenu();
         return 0;
     }
+    if (last == battery_id) {
+        self.battery.show();
+        self.layoutMenu();
+        return 0;
+    }
     if (last == clock_id) {
         self.calendar.show();
         self.layoutMenu();
@@ -829,6 +892,7 @@ pub fn openPower(self: *Bar) void {
     self.notices.dismiss();
     self.calendar.dismiss();
     self.volume.dismiss();
+    self.battery.dismiss();
     self.settings.dismiss();
     self.power_menu.show();
     self.layoutMenu();
@@ -882,6 +946,12 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         b.y += self.box.y;
         controls.append(mem, .{ .id = "taskbar/notifications", .rect = b.rect() }) catch return;
     }
+    if (self.visible and self.battery_box.width > 0) {
+        var b = self.battery_box;
+        b.x += self.box.x;
+        b.y += self.box.y;
+        controls.append(mem, .{ .id = "taskbar/battery", .rect = b.rect() }) catch return;
+    }
     if (self.visible and self.volume_box.width > 0) {
         var b = self.volume_box;
         b.x += self.box.x;
@@ -912,7 +982,7 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         .list_view = false,
         .location_field = empty,
         .toolbar = controls.items,
-        .menu = if (self.picker.open) self.picker.snapshot(mem) else if (self.settings.open) self.settings.snapshot(mem) else if (self.emoji.open) self.emoji.snapshot(mem) else if (self.power_menu.open) self.power_menu.snapshot(mem) else if (self.volume.open) self.volume.inspection(mem) else if (self.calendar.open) self.calendar.snapshot(mem) else if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
+        .menu = if (self.picker.open) self.picker.snapshot(mem) else if (self.settings.open) self.settings.snapshot(mem) else if (self.emoji.open) self.emoji.snapshot(mem) else if (self.power_menu.open) self.power_menu.snapshot(mem) else if (self.volume.open) self.volume.inspection(mem) else if (self.battery.open) self.battery.snapshot() else if (self.calendar.open) self.calendar.snapshot(mem) else if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
         .breadcrumbs = &.{},
         .sidebar_rows = &.{},
         .viewport = if (self.visible) self.work.rect() else self.output.rect(),
@@ -1032,4 +1102,47 @@ test "native recording controls keep duration and stop separate, then collapse r
     bar.arrange();
     try std.testing.expect(bar.capture_folder_box.width < large);
     try std.testing.expect(bar.capture_folder_box.x + bar.capture_folder_box.width <= bar.capture_dismiss_box.x);
+}
+
+test "native battery badge follows hardware presence and paints the shared details at all edges" {
+    var bar: Bar = .{ .output = .{ .width = 900, .height = 650 } };
+    defer bar.deinit();
+    bar.arrange();
+    try std.testing.expectEqual(@as(i32, 0), bar.battery_box.width);
+    const state: @import("battery.zig").State = .{ .valid = true, .present = true, .percent = 42, .discharging = true, .health = 90, .full_wh = 49.2, .cycles = 30, .remaining_minutes = 75 };
+    try std.testing.expect(bar.applyBattery(state));
+    try std.testing.expect(!bar.applyBattery(state));
+    for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.position = position;
+        bar.arrange();
+        const badge = bar.battery_box;
+        try std.testing.expect(badge.width > 0 and badge.height > 0);
+        try std.testing.expect(badge.x >= 0 and badge.y >= 0 and badge.x + badge.width <= bar.box.width and badge.y + badge.height <= bar.box.height);
+        const pixels = try std.testing.allocator.alloc(u32, @intCast(bar.box.width * bar.box.height));
+        defer std.testing.allocator.free(pixels);
+        try bar.paint(pixels.ptr);
+        try std.testing.expect(pixels[@intCast((badge.y + @divTrunc(badge.height, 2)) * bar.box.width + badge.x + @divTrunc(badge.width, 2))] != 0);
+        bar.battery.show();
+        bar.layoutMenu();
+        try std.testing.expect(bar.menuOpen());
+        const popup = bar.battery.box;
+        try std.testing.expect(popup.width > 0 and popup.height > 0);
+        try std.testing.expect(popup.x >= bar.work.x and popup.y >= bar.work.y and popup.x + popup.width <= bar.work.x + bar.work.width and popup.y + popup.height <= bar.work.y + bar.work.height);
+        const menu_pixels = try std.testing.allocator.alloc(u32, @intCast(popup.width * popup.height));
+        defer std.testing.allocator.free(menu_pixels);
+        try std.testing.expect(bar.menuPaint(menu_pixels.ptr));
+        try std.testing.expect(menu_pixels[menu_pixels.len / 2 + @as(usize, @intCast(@divTrunc(popup.width, 2)))] != 0);
+        bar.battery.motion(-1, -1, false);
+        bar.battery.button(true);
+        try std.testing.expect(!bar.menuOpen());
+    }
+    bar.battery.show();
+    try std.testing.expect(bar.applyBattery(.{ .valid = true }));
+    try std.testing.expect(!bar.menuOpen());
+    bar.arrange();
+    try std.testing.expectEqual(@as(i32, 0), bar.battery_box.width);
+    _ = bar.applyBattery(state);
+    bar.sections.setVisible(.battery, false);
+    bar.arrange();
+    try std.testing.expectEqual(@as(i32, 0), bar.battery_box.width);
 }

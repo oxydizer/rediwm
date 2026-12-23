@@ -67,6 +67,12 @@ const KeyTarget = struct {
             self.bar.dirty = true;
             return;
         }
+        if (self.bar.battery.open) {
+            if (sym == c.XKB_KEY_Escape) self.bar.battery.dismiss();
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
         if (self.bar.calendar.open) {
             self.bar.calendar.key(sym);
             self.bar.layoutMenu();
@@ -204,6 +210,9 @@ const Host = struct {
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
     audio: @import("audio/native_service.zig") = .{},
+    battery: @import("session/native_battery.zig") = .{},
+    battery_warning: @import("taskbar/battery.zig").Warning = .{},
+    battery_warning_id: ?u32 = null,
     brightness: NativeBrightness = .{},
     osd: @import("taskbar/native_osd.zig") = .{},
     tooltip: @import("taskbar/native_tooltip.zig") = .{},
@@ -704,6 +713,9 @@ const Host = struct {
         // not take ownership of the desktop-wide name.
         if (self.bar.sections.shown(.notifications)) self.notifications.connect(self.loop, self.env, external_daemon) catch |err|
             std.log.warn("native notification service unavailable: {t}", .{err});
+        if (self.preferences) |*prefs| self.battery_warning.threshold = prefs.power.low_battery_percent;
+        self.battery.start(self.io, self.loop, self.managed_seat, .{ .context = self, .changed = batteryChanged }) catch |err|
+            std.log.warn("native battery observation unavailable: {t}", .{err});
         self.bar.volume.service = &self.audio;
         self.bar.settings.service = &self.audio;
         self.bar.settings.brightness = .{ .context = self, .read = settingsBrightness, .query = querySettingsBrightness, .set = setSettingsBrightness };
@@ -873,6 +885,28 @@ const Host = struct {
     fn mediaChanged(context: ?*anyopaque) void {
         const self = from(context);
         self.bar.dirty = true;
+        if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
+    }
+
+    fn batteryChanged(context: *anyopaque, state: @import("taskbar/battery.zig").State) void {
+        const self = from(context);
+        _ = self.bar.applyBattery(state);
+        const i18n = @import("i18n");
+        switch (self.battery_warning.update(state)) {
+            .none => {},
+            .clear => {
+                if (self.battery_warning_id) |id| self.notifications.closeNotification(id, 3);
+                self.battery_warning_id = null;
+            },
+            .show => {
+                var buf: [256]u8 = undefined;
+                const body = i18n.fmt(&buf, i18n.tr("Battery is at {percent}%. Plug in your charger."), .{ .percent = state.percent.? }) catch i18n.tr("Plug in your charger.");
+                self.battery_warning_id = self.notifications.postNotification("RediWM", 0, "battery-caution", i18n.tr("Low battery"), body, &.{}, 2, false, false, 0, "", null) catch blk: {
+                    self.battery_warning.notified = false;
+                    break :blk null;
+                };
+            },
+        }
         if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
     }
 
@@ -1398,6 +1432,7 @@ const Host = struct {
         if (self.power) |*power| power.deinit();
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
+        self.battery.deinit();
         self.notifications.deinit();
         self.media.deinit();
         self.audio.deinit();
@@ -1574,6 +1609,7 @@ test {
     _ = @import("taskbar/native_tooltip.zig");
     _ = @import("brightness.zig");
     _ = @import("taskbar/native_osd.zig");
+    _ = @import("session/native_battery.zig");
     _ = @import("media/native_service.zig");
 }
 

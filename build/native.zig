@@ -207,6 +207,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const real_recording_tests = b.addTest(.{ .root_module = module, .filters = &.{"native recording real private protocol"} });
     const run_real_recording_tests = b.addRunArtifact(real_recording_tests);
     b.step("test-native-recording-real", "Exercise the actual installed recorder over a private Wayland connection").dependOn(&run_real_recording_tests.step);
+    const battery_tests = b.addTest(.{ .root_module = module, .filters = &.{"native battery"} });
+    const run_battery_tests = b.addRunArtifact(battery_tests);
+    b.step("test-native-battery", "Exercise native power-supply snapshots and taskbar state").dependOn(&run_battery_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",
