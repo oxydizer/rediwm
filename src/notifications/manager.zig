@@ -11,6 +11,7 @@ const Server = @import("../Server.zig");
 const Output = @import("../Output.zig");
 const game = @import("../output/game.zig");
 const toast_mod = @import("toast.zig");
+const center_model = @import("center_model.zig");
 const image_mod = @import("image.zig");
 const dbus_handlers = @import("dbus_handlers.zig");
 const window_rules = @import("config").window_rules;
@@ -67,8 +68,12 @@ pub const Manager = struct {
     dnd: bool = false,
     default_timeout_ms: u32 = 5000,
     max_visible: usize = 5,
+    // A presentation is independent of the active D-Bus notification.
+    preview: center_model.Preview = .{},
     was_locked: bool = false,
     timer: ?*wl.EventSource = null,
+
+    const preview_hold_ms: u32 = 5000;
 
     pub fn create(server: *Server, allocator: std.mem.Allocator) !*Manager {
         const mgr = try allocator.create(Manager);
@@ -210,6 +215,9 @@ pub const Manager = struct {
                 self.commitHistory(record);
                 if (old_icon) |entry| self.server.iconRelease(entry.id);
                 self.resolveIcon(existing);
+                if (should_show_toast) {
+                    self.showPreview(existing.id, now_ms);
+                } else if (self.preview.id == existing.id) self.clearPreview();
                 self.relayoutStack(now_ms);
                 self.broadcastShown(existing.id, existing.content.app_name, existing.content.summary, urgency);
                 self.server.scheduleFrames();
@@ -243,7 +251,8 @@ pub const Manager = struct {
         self.toasts.appendAssumeCapacity(toast);
         self.resolveIcon(toast);
 
-        if (self.server.locker != null) toast.buffer_node.node.setEnabled(false);
+        toast.buffer_node.node.setEnabled(false);
+        self.showPreview(id, now_ms);
         self.relayoutStack(now_ms);
         self.broadcastShown(id, app_name, summary, urgency);
         self.server.scheduleFrames();
@@ -345,31 +354,63 @@ pub const Manager = struct {
         self.server.scheduleFrames();
     }
 
-    pub fn relayoutStack(self: *Manager, now_ms: i64) void {
-        const output = self.server.getDefaultOutput() orelse return;
-        const box = output.usableBox();
-        const toast_width: f32 = @min(480, @max(120, @as(f32, @floatFromInt(box.width)) - 40));
-        const margin: f32 = 20;
-        const gap: f32 = 10;
+    fn centerOpen(self: *Manager) bool {
+        return if (self.server.input.open_transfers) |popup| popup.mode == .notifications else false;
+    }
 
-        const right = @as(f32, @floatFromInt(box.x + box.width)) - margin;
-        var cur_y = @as(f32, @floatFromInt(box.y)) + margin;
+    pub fn visiblePreview(self: *Manager) ?*Toast {
+        const id = self.preview.id orelse return null;
+        return self.findToast(id);
+    }
 
-        for (self.toasts.items) |toast| {
-            if (toast.width != toast_width) toast.buildTree(toast_width) catch {};
-            toast.target_x = right - toast.width;
-            toast.relayout(toast.width);
-
-            const old_render_y = toast.renderY(now_ms);
-            toast.target_y = cur_y;
-            const delta = old_render_y - toast.target_y;
-            if (@abs(delta) >= 0.5) {
-                toast.flip = .initCurve(delta, 0, now_ms, anim.curveFor(.toast_flip));
-            }
-
-            cur_y += toast.height + gap;
-            toast.dirty = true;
+    fn clearPreview(self: *Manager) void {
+        if (self.visiblePreview()) |toast| {
+            if (self.server.input.hovered_toast == toast) self.server.input.clearToastHover();
+            toast.buffer_node.node.setEnabled(false);
         }
+        self.preview.clear();
+    }
+
+    fn showPreview(self: *Manager, id: u32, now_ms: i64) void {
+        self.clearPreview();
+        const output = self.server.getDefaultOutput() orelse return;
+        const bar = output.taskbar orelse return;
+        if (bar.itemBox(.notifications) == null or self.centerOpen() or self.server.locker != null) return;
+        self.preview.show(id, now_ms, preview_hold_ms, true);
+        if (self.visiblePreview()) |toast| {
+            toast.slide = .initCurve(0, 1, now_ms, anim.curveFor(.toast_slide));
+            toast.flip.cancel(0);
+        }
+    }
+
+    pub fn relayoutStack(self: *Manager, now_ms: i64) void {
+        _ = now_ms;
+        const toast = self.visiblePreview() orelse return;
+        const output = self.server.getDefaultOutput() orelse {
+            self.clearPreview();
+            return;
+        };
+        const bar = output.taskbar orelse {
+            self.clearPreview();
+            return;
+        };
+        const anchor = bar.itemBox(.notifications) orelse {
+            self.clearPreview();
+            return;
+        };
+        const bounds = output.taskbarPopupBounds();
+        const width: f32 = @min(480, @max(120, @as(f32, @floatFromInt(bounds.width)) - 24));
+        if (toast.width != width) toast.buildTree(width) catch {};
+        toast.relayout(toast.width);
+        const w: i32 = @intFromFloat(@round(toast.width));
+        const h: i32 = @intFromFloat(@round(toast.height));
+        const center_x = anchor.x + @divTrunc(anchor.width, 2);
+        const center_y = anchor.y + @divTrunc(anchor.height, 2);
+        const x = std.math.clamp(center_x - @divTrunc(w, 2), bounds.x, @max(bounds.x, bounds.x + bounds.width - w));
+        const placement = output.sideTaskbarPopup(center_y, w, h, 12);
+        toast.target_x = @floatFromInt(if (placement) |box| box.x else x);
+        toast.target_y = @floatFromInt(if (placement) |box| box.y else output.taskbarPopupY(h, 12));
+        toast.dirty = true;
     }
 
     pub fn tick(self: *Manager, output: *Output, now_ms: i64) bool {
@@ -380,6 +421,7 @@ pub const Manager = struct {
         const is_locked = self.server.locker != null;
         if (is_locked) {
             self.was_locked = true;
+            self.clearPreview();
             for (self.toasts.items) |toast| {
                 toast.buffer_node.node.setEnabled(false);
             }
@@ -388,9 +430,8 @@ pub const Manager = struct {
 
         if (self.was_locked and !is_locked) {
             self.was_locked = false;
-            // Unlock: restore visibility and reset timeouts
+            // Unlock: reset pending timeouts without replaying previews.
             for (self.toasts.items) |toast| {
-                toast.buffer_node.node.setEnabled(true);
                 if (toast.expire_timeout_ms > 0 and toast.urgency != 2) {
                     toast.expire_at_ms = now_ms + toast.expire_timeout_ms;
                 }
@@ -398,9 +439,26 @@ pub const Manager = struct {
             self.relayoutStack(now_ms);
         }
 
+        // Opening the full center consumes the temporary presentation only.
+        if (self.preview.id != null and self.centerOpen()) self.clearPreview();
+        const reduced = anim.reducedMotion() or !anim.enabled();
+        if (self.visiblePreview()) |toast| {
+            if (toast.hovered and self.preview.phase == .showing) {
+                self.preview.deadline_ms = now_ms + preview_hold_ms;
+            }
+        }
+        if (self.preview.phase == .folding and (reduced or now_ms -| self.preview.fold_started_ms >= center_model.Preview.fold_ms)) {
+            self.clearPreview();
+        } else if (self.preview.phase == .showing and now_ms >= self.preview.deadline_ms) {
+            if (reduced) self.clearPreview() else self.preview.beginFold(now_ms, false);
+        }
+
         // Check auto-expiry
         for (self.toasts.items) |toast| {
             if (!toast.paused and !toast.closing and toast.expire_at_ms != null and now_ms >= toast.expire_at_ms.?) {
+                if (self.preview.id == toast.id and self.preview.phase == .showing) {
+                    if (reduced) self.clearPreview() else self.preview.beginFold(now_ms, false);
+                }
                 toast.beginClose(now_ms, 1); // 1 = expired
             }
         }
@@ -410,7 +468,9 @@ pub const Manager = struct {
         var removed_any = false;
         while (i < self.toasts.items.len) {
             const toast = self.toasts.items[i];
-            if (toast.finishedClosing(now_ms)) {
+            if (toast.closing and (self.preview.id != toast.id or
+                (self.preview.phase != .folding and toast.finishedClosing(now_ms)))) {
+                if (self.preview.id == toast.id) self.clearPreview();
                 _ = self.toasts.orderedRemove(i);
                 removed_any = true;
 
@@ -430,37 +490,39 @@ pub const Manager = struct {
             if (self.server.ipc) |ipc| ipc.wait_mgr.checkAll();
         }
 
-        // Render and position visible toasts
+        // Only the selected preview is presented. The other active records
+        // keep their own timeout, actions and close signals.
         const def_out = self.server.getDefaultOutput();
         const scale = if (def_out) |out| out.wlr_output.scale else 1.0;
-
-        for (self.toasts.items) |toast| {
-            toast.updateAge(now_ms);
-            if (toast.dirty) {
-                toast.paintContent(scale, self.allocator);
-            }
-
-            const rx = toast.renderX(now_ms);
-            const ry = toast.renderY(now_ms);
-            const alpha = toast.opacity(now_ms);
-            toast.configureGlass(self.server.glass_engine, if (is_locked) 0 else alpha);
-
-            toast.buffer_node.node.setPosition(@intFromFloat(@round(rx)), @intFromFloat(@round(ry)));
-            toast.buffer_node.setOpacity(alpha);
-            toast.buffer_node.node.setEnabled(alpha > 0 and !is_locked);
-
-            _ = toast.slide.sampleChanged(now_ms, anim.quantum_alpha);
-            _ = toast.flip.sampleChanged(now_ms, anim.quantum_px);
-            if (!toast.slide.settled(now_ms) or !toast.flip.settled(now_ms)) {
-                animating = true;
-            }
+        if (self.visiblePreview()) |toast| {
+            if (def_out) |out| {
+                if (out.taskbar) |bar| {
+                    if (bar.itemBox(.notifications)) |anchor| {
+                        toast.updateAge(now_ms);
+                        if (toast.dirty) toast.paintContent(scale, self.allocator);
+                        const fold = self.preview.foldProgress(now_ms);
+                        const alpha = toast.opacity(now_ms) * (1 - fold);
+                        const cx: f32 = @floatFromInt(anchor.x + @divTrunc(anchor.width, 2));
+                        const cy: f32 = @floatFromInt(anchor.y + @divTrunc(anchor.height, 2));
+                        const rx = toast.target_x + (cx - (toast.target_x + toast.width / 2)) * fold;
+                        const ry = toast.target_y + (cy - (toast.target_y + toast.height / 2)) * fold;
+                        toast.configureGlass(self.server.glass_engine, alpha);
+                        toast.buffer_node.node.setPosition(@intFromFloat(@round(rx)), @intFromFloat(@round(ry)));
+                        toast.buffer_node.setOpacity(alpha);
+                        toast.buffer_node.node.setEnabled(alpha > 0);
+                        _ = toast.slide.sampleChanged(now_ms, anim.quantum_alpha);
+                        animating = self.preview.needsAnimation() or !toast.slide.settled(now_ms);
+                    } else self.clearPreview();
+                } else self.clearPreview();
+            } else self.clearPreview();
         }
 
         // Wake idle outputs for expiration and relative timestamps without continuous frames.
         var next_wake: i64 = 60000;
+        if (self.preview.phase == .showing) next_wake = @min(next_wake, @max(1, self.preview.deadline_ms - now_ms));
         for (self.toasts.items) |toast| {
             if (!toast.closing) {
-                next_wake = @min(next_wake, 60000 - @mod(@max(0, now_ms - toast.created_at_ms), 60000));
+                if (self.preview.id == toast.id) next_wake = @min(next_wake, 60000 - @mod(@max(0, now_ms - toast.created_at_ms), 60000));
                 if (!toast.paused) {
                     if (toast.expire_at_ms) |deadline| next_wake = @min(next_wake, @max(1, deadline - now_ms));
                 }
