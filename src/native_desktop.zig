@@ -664,6 +664,7 @@ const Host = struct {
         if (auth_enabled) self.guard = try Guard.create(self.server, self.loop, ui.compose.localeFromEnviron(self.env));
         errdefer if (auth_enabled) self.guard.?.destroy();
         self.bar.init(self.io, self.env, if (self.preferences) |*prefs| prefs else null);
+        self.bar.capture_history = &self.screenshot.history;
         self.bar.power_menu.allow_lock = auth_enabled;
         errdefer self.bar.deinit();
         self.startIcons() catch |err| std.log.warn("native icon service unavailable: {t}", .{err});
@@ -1461,6 +1462,7 @@ test {
     _ = @import("native_screenshot_host.zig");
     _ = @import("taskbar/native_capture_picker.zig");
     _ = @import("native_capture_preference.zig");
+    _ = @import("capture/folder_history.zig");
     _ = @import("brightness.zig");
     _ = @import("taskbar/native_osd.zig");
     _ = @import("media/native_service.zig");

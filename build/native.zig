@@ -185,6 +185,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const preference_tests = b.addTest(.{ .root_module = module, .filters = &.{"native screenshot preference"} });
     const run_preference_tests = b.addRunArtifact(preference_tests);
     b.step("test-native-screenshot-preference", "Exercise atomic native screenshot setting and readback").dependOn(&run_preference_tests.step);
+    const receipt_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native capture receipt", "only the latest actual publication" } });
+    const run_receipt_tests = b.addRunArtifact(receipt_tests);
+    b.step("test-native-capture-receipt", "Exercise native capture history and taskbar geometry").dependOn(&run_receipt_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

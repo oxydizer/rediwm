@@ -29,6 +29,8 @@ const notice_id = start_id - 2;
 const power_id = start_id - 3;
 const clock_id = start_id - 4;
 const volume_id = start_id - 5;
+const capture_folder_id = start_id - 6;
+const capture_dismiss_id = start_id - 7;
 pub const Box = struct {
     x: i32 = 0,
     y: i32 = 0,
@@ -62,6 +64,10 @@ notices: @import("native_notifications.zig") = .{},
 capturing: bool = false,
 picker: @import("native_capture_picker.zig") = .{},
 capture_box: Box = .{},
+capture_history: ?*@import("../capture/folder_history.zig").History = null,
+capture_completed: bool = false,
+capture_folder_box: Box = .{},
+capture_dismiss_box: Box = .{},
 icon_service: ?*icons.IconService = null,
 catalog: []const applications.AppEntry = &.{},
 windows: std.ArrayList(native.struct_desktop_window) = .empty,
@@ -236,7 +242,8 @@ fn arrange(self: *Bar) void {
     const share = @backingInt(items.Item.capture);
     const label_width = ui.text.measureWidth(Taskbar.capture_label, .manrope, chip_text.capture_text_size, 1) catch 0;
     const capture_width = layout.captureWidthFor(label_width, if (side) box.height else null);
-    if (self.capturing) widths[share] = @floatFromInt(if (side) band else capture_width);
+    const completion_width = @import("../capture/controls_geometry.zig").completionWidth(button_size, button_size, 4, 1);
+    if (self.capturing) widths[share] = @floatFromInt(if (side) band else capture_width) else if (self.capture_completed) widths[share] = @floatFromInt(if (side) 2 * band else completion_width);
     widths[cid] = if (side) @floatFromInt(band) else clock_width;
     const nid = @backingInt(items.Item.notifications);
     self.notices.enabled = self.sections.shown(.notifications);
@@ -255,6 +262,14 @@ fn arrange(self: *Bar) void {
             .{ .x = @divTrunc(box.height - capture_width, 2), .y = pos, .width = capture_width, .height = band }
         else
             .{ .x = pos, .width = capture_width, .height = box.height };
+    };
+    self.capture_folder_box = .{};
+    self.capture_dismiss_box = .{};
+    if (self.capture_completed and !self.capturing) if (arranged.x[share]) |offset| {
+        const pos: i32 = @intFromFloat(@round(offset));
+        const center = @divTrunc(box.height - button_size, 2);
+        self.capture_folder_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
+        self.capture_dismiss_box = .{ .x = if (side) center else pos + button_size + 4, .y = if (side) pos + band else center, .width = button_size, .height = button_size };
     };
     self.start_box = .{};
     if (arranged.x[sid]) |offset| {
@@ -360,6 +375,11 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         self.capturing = capturing;
         self.dirty = true;
     }
+    const completed = if (self.capture_history) |history| history.present() else false;
+    if (self.capture_completed != completed) {
+        self.capture_completed = completed;
+        self.dirty = true;
+    }
     if (self.revision != revision) {
         self.refreshWindows(server) catch return false;
         self.revision = revision;
@@ -454,6 +474,14 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
     }
     for (self.chips.items) |chip| try self.drawChip(chip, pixels);
     if (capture.width > 0) chip_text.drawCaptureLabel(pixels, width, height, Taskbar.capture_label, capture.x, capture.width, capture.height, 0, -capture.y, 1);
+    if (self.capture_folder_box.width > 0) {
+        var renderer = ui.paint.Renderer.init(pixels, width, height, 1);
+        renderer.palette = ui.theme.shellPalette();
+        const buttons = ui.widgets.button;
+        for ([_]Box{ self.capture_folder_box, self.capture_dismiss_box }, [_]u64{ capture_folder_id, capture_dismiss_id }, [_]@FieldType(ui.widgets.button.Options, "icon"){ .folder, .close }) |bounds, id, icon| {
+            buttons.paint(&renderer, .{ .x = @floatFromInt(bounds.x), .y = @floatFromInt(bounds.y), .w = @floatFromInt(bounds.width), .h = @floatFromInt(bounds.height) }, .{ .variant = .secondary, .size = .sm, .icon = icon, .icon_scale = 0.5 }, .{ .pointer = if (self.pressed == id and self.hover == id) .press else if (self.hover == id) .hover else .idle });
+        }
+    }
     const area = self.clock_box;
     if (area.width > 0) {
         if (self.hover == clock_id or self.calendar.open) {
@@ -535,6 +563,8 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
     };
     if (hit and self.start_box.width > 0 and start_button.hitTest(local_x, local_y - @as(f64, @floatFromInt(self.start_box.y)), self.start_box.height, self.start_box.x, self.start_box.width)) id = start_id;
     if (hit and self.capture_box.contains(local_x, local_y)) id = capture_id;
+    if (hit and self.capture_folder_box.contains(local_x, local_y)) id = capture_folder_id;
+    if (hit and self.capture_dismiss_box.contains(local_x, local_y)) id = capture_dismiss_id;
     if (hit and self.notice_box.contains(local_x, local_y)) id = notice_id;
     if (hit and self.power_box.contains(local_x, local_y)) id = power_id;
     if (hit and self.clock_box.contains(local_x, local_y)) id = clock_id;
@@ -619,6 +649,18 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
     self.pressed = if (pressed) self.hover else 0;
     self.dirty = true;
     if (pressed or last != self.hover) return 0;
+    if (last == capture_folder_id) {
+        if (self.capture_history) |history| if (history.path()) |path| {
+            _ = app.worker.revealCapture(path);
+        };
+        return 0;
+    }
+    if (last == capture_dismiss_id) {
+        if (self.capture_history) |history| {
+            _ = history.dismiss();
+        }
+        return 0;
+    }
     if (last == capture_id) {
         native.desktop_stop_capture(server);
         return 0;
@@ -691,6 +733,16 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         capture.x += self.box.x;
         capture.y += self.box.y;
         controls.append(mem, .{ .id = "taskbar/capture", .rect = capture.rect() }) catch return;
+    }
+    if (self.visible and self.capture_folder_box.width > 0) {
+        var folder = self.capture_folder_box;
+        folder.x += self.box.x;
+        folder.y += self.box.y;
+        controls.append(mem, .{ .id = "taskbar/capture_folder", .rect = folder.rect() }) catch return;
+        var dismiss_box = self.capture_dismiss_box;
+        dismiss_box.x += self.box.x;
+        dismiss_box.y += self.box.y;
+        controls.append(mem, .{ .id = "taskbar/capture_dismiss", .rect = dismiss_box.rect() }) catch return;
     }
     if (self.visible and self.start_box.width > 0) {
         var start = self.start_box;
@@ -767,4 +819,29 @@ test "native settings entry requests switch retained hosts after dispatch" {
     try std.testing.expectEqual(@import("native_settings.zig").Page.audio, bar.settings.page);
     bar.dismiss();
     try std.testing.expect(!bar.menuOpen());
+}
+
+test "native capture receipt fits each bar edge and does not replace active capture control" {
+    var bar: Bar = .{ .output = .{ .width = 1000, .height = 800 }, .capture_completed = true };
+    defer bar.deinit();
+    for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.position = position;
+        bar.arrange();
+        const folder = bar.capture_folder_box;
+        const dismiss_box = bar.capture_dismiss_box;
+        try std.testing.expect(folder.width > 0 and dismiss_box.width > 0);
+        try std.testing.expect(folder.x >= 0 and folder.y >= 0 and folder.x + folder.width <= bar.box.width and folder.y + folder.height <= bar.box.height);
+        try std.testing.expect(dismiss_box.x >= 0 and dismiss_box.y >= 0 and dismiss_box.x + dismiss_box.width <= bar.box.width and dismiss_box.y + dismiss_box.height <= bar.box.height);
+        if (position.vertical()) try std.testing.expect(folder.y + folder.height <= dismiss_box.y) else try std.testing.expect(folder.x + folder.width <= dismiss_box.x);
+        try std.testing.expectEqual(@as(i32, 0), bar.capture_box.width);
+    }
+    bar.capturing = true;
+    bar.arrange();
+    try std.testing.expect(bar.capture_box.width > 0);
+    try std.testing.expectEqual(@as(i32, 0), bar.capture_folder_box.width);
+    bar.capturing = false;
+    bar.capture_completed = false;
+    bar.arrange();
+    try std.testing.expectEqual(@as(i32, 0), bar.capture_folder_box.width);
+    try std.testing.expectEqual(@as(i32, 0), bar.capture_dismiss_box.width);
 }

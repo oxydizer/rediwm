@@ -118,7 +118,7 @@ pub fn execute(self: *Worker, cmd: Command) !void {
             try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = temp, .data = data });
             try std.Io.Dir.renameAbsolute(temp, self.layout, self.io);
         },
-        .launch, .catalog_launch => try launchApp(self, cmd),
+        .launch, .catalog_launch, .reveal_capture => try launchApp(self, cmd),
         .folder => {
             if (cmd.file_cell) |cell| {
                 const path = try a.dupeSentinel(u8, cmd.path, 0);
@@ -402,6 +402,18 @@ fn launchApp(self: *Worker, cmd: Command) !void {
         if (entry.path) |path| {
             if (path.len > 0) cwd = .{ .path = path };
         }
+    } else if (cmd.kind == .reveal_capture) {
+        // The native Files app accepts an absolute file path and selects it
+        // in its parent. Other configured managers get the parent directory.
+        const parent = std.fs.path.dirname(cmd.path) orelse return error.InvalidPath;
+        if (preferences.file_manager.len != 0 and !std.mem.eql(u8, preferences.file_manager, "rediwm-files.desktop")) {
+            if (defaults.find(entries, preferences.file_manager)) |entry| {
+                var folder_command = cmd;
+                folder_command.path = parent;
+                return self.launchAssociated(folder_command, mem, entry);
+            }
+        }
+        try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, "rediwm-files"), cmd.path });
     } else if (cmd.volume != null) {
         try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, "rediwm-files"), cmd.path });
     } else if (bundled) |program| {

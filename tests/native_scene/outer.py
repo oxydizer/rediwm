@@ -199,6 +199,19 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
                      "screenshot file not published", timeout=5)
             saved, = folder.glob("*.png")
             assert saved.read_bytes() == clipboard.read_bytes(), "clipboard differs from saved PNG"
+            if "--native-capture-receipt" in sys.argv:
+                wait_for(lambda: any(item["id"] == "taskbar/capture_folder" for item in ui.client_snapshot(identity)["toolbar"]),
+                         "successful capture did not produce folder control")
+                before_ids = desktop.window_ids(ui, identity)
+                ui.client_click(identity, "taskbar/capture_folder")
+                wait_for(lambda: bool(desktop.window_ids(ui, identity) - before_ids),
+                         "capture folder did not open a real window", timeout=10)
+                ui.client_click(identity, "taskbar/capture_dismiss")
+                wait_for(lambda: not any(item["id"] in ("taskbar/capture_folder", "taskbar/capture_dismiss")
+                                         for item in ui.client_snapshot(identity)["toolbar"]),
+                         "capture receipt was not dismissed")
+                assert saved.exists(), "dismissal removed the screenshot"
+                print("PASS: native capture folder launches Files and dismissal retains saved screenshot")
         else:
             assert not (root / "Pictures").exists(), "clipboard-only created a destination"
         if picker:

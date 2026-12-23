@@ -295,3 +295,7 @@ native-screenshot-output: desktop
 .PHONY: native-screenshot-picker
 native-screenshot-picker: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --native-screenshot-picker
+
+.PHONY: native-capture-receipt
+native-capture-receipt: desktop apps-build
+	python3 outer.py $(out) --desktop ../../zig-out/native-suite/bin/rediwm-native-desktop --bundled --native-screenshot-output --native-capture-receipt

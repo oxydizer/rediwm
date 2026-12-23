@@ -121,7 +121,7 @@ pub const VolumeCapacityResult = struct {
 };
 
 pub const Command = struct {
-    kind: enum { launch, launch_intent, open_with_discover, volume_capacity, volume_eject, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, volume_drop, catalog, catalog_launch, settings, send, trust },
+    kind: enum { launch, reveal_capture, launch_intent, open_with_discover, volume_capacity, volume_eject, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, volume_drop, catalog, catalog_launch, settings, send, trust },
     path: []const u8,
     value: []const u8 = "",
     terminal: bool = false,
@@ -496,6 +496,10 @@ pub const Worker = struct {
     }
     pub fn enqueue(self: *Worker, cmd: Command) void {
         _ = self.enqueueOwned(cmd);
+    }
+
+    pub fn revealCapture(self: *Worker, path: []const u8) bool {
+        return self.enqueueOwned(.{ .kind = .reveal_capture, .path = path, .folder = true });
     }
 
     pub fn enqueueFile(self: *Worker, path: []const u8, cell: grid.Cell) bool {
