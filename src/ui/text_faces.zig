@@ -162,27 +162,38 @@ pub fn findAndIntern(font: Font, codepoint: u32, color: bool) ?u32 {
     return internFileFace(cand, bundledWeight(font));
 }
 
+/// The common blocks; a rarer character simply asks Fontconfig.
+fn isHan(codepoint: u32) bool {
+    return (codepoint >= 0x3400 and codepoint <= 0x4DBF) or (codepoint >= 0x4E00 and codepoint <= 0x9FFF);
+}
+
 pub fn resolveChar(font: Font, codepoint: u32, want_color: bool) u32 {
     const primary = primaryId(font);
     if (want_color) {
-        if (text.coverage.get(coverageKey(codepoint, true))) |id| {
+        if (text.coverage.get(coverageKey(font, codepoint, true))) |id| {
             if (id != no_face) return id;
         } else if (findAndIntern(font, codepoint, true)) |id| {
-            text.coverage.put(gpa, coverageKey(codepoint, true), id) catch {};
+            text.coverage.put(gpa, coverageKey(font, codepoint, true), id) catch {};
             return id;
         } else {
-            text.coverage.put(gpa, coverageKey(codepoint, true), no_face) catch {};
+            text.coverage.put(gpa, coverageKey(font, codepoint, true), no_face) catch {};
         }
     }
     if (faceHasChar(primary, codepoint)) return primary;
-    if (text.coverage.get(coverageKey(codepoint, false))) |id| {
+    if (text.coverage.get(coverageKey(font, codepoint, false))) |id| {
         return if (id == no_face) primary else id;
     }
+    const han_face = &text.han_faces[@intFromEnum(font)];
+    if (isHan(codepoint) and han_face.* != no_face and faceHasChar(han_face.*, codepoint)) {
+        text.coverage.put(gpa, coverageKey(font, codepoint, false), han_face.*) catch {};
+        return han_face.*;
+    }
     if (findAndIntern(font, codepoint, false)) |id| {
-        text.coverage.put(gpa, coverageKey(codepoint, false), id) catch {};
+        if (isHan(codepoint)) han_face.* = id;
+        text.coverage.put(gpa, coverageKey(font, codepoint, false), id) catch {};
         return id;
     }
-    text.coverage.put(gpa, coverageKey(codepoint, false), no_face) catch {};
+    text.coverage.put(gpa, coverageKey(font, codepoint, false), no_face) catch {};
     return primary;
 }
 
