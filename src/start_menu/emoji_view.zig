@@ -51,19 +51,31 @@ fn heading(a: Allocator, menu: *StartMenu, theme: Theme) !Widget {
     };
 }
 
-fn categories(a: Allocator, menu: *StartMenu, width: f32) !Widget {
-    const count = catalog.categories.len;
-    const columns: usize = @min(6, @max(1, @as(usize, @intFromFloat(@max(1, width - 28) / 86))));
-    const rows = try a.alloc(Widget, (count + columns - 1) / columns);
-    for (rows, 0..) |*row, i| {
-        const first = i * columns;
-        const children = try a.alloc(Widget, @min(columns, count - first));
-        for (children, first..) |*child, id| {
-            const category = catalog.categories[id];
-            child.* = button(menu, @tagName(category), label(category), id, menu.emoji_picker.length == 0 and menu.emoji_picker.category == category, actions.category);
-        }
+fn categoryButton(menu: *StartMenu, id: usize) Widget {
+    const category = catalog.categories[id];
+    return button(menu, @tagName(category), label(category), id, menu.emoji_picker.length == 0 and menu.emoji_picker.category == category, actions.category);
+}
+
+fn categories(a: Allocator, menu: *StartMenu) !Widget {
+    // Nine Unicode groups in a fixed three-by-three grid. Recent and
+    // Favorites are personal collections, not Unicode groups.
+    const columns = 3;
+    const first_group = 2;
+    const group_rows = (catalog.categories.len - first_group) / columns;
+    const rows = try a.alloc(Widget, group_rows + 1);
+    for (rows[0..group_rows], 0..) |*row, i| {
+        const first = first_group + i * columns;
+        const children = try a.alloc(Widget, columns);
+        for (children, first..) |*child, id| child.* = categoryButton(menu, id);
         row.* = .{ .kind = .container, .width = .{ .percent = 1 }, .gap = 3, .children = children };
     }
+    rows[group_rows] = .{
+        .kind = .container,
+        .width = .{ .percent = 1 },
+        .padding = .{ .top = 4 },
+        .gap = 3,
+        .children = try a.dupe(Widget, &.{ categoryButton(menu, 0), categoryButton(menu, 1) }),
+    };
     return .{ .kind = .container, .direction = .column, .width = .{ .percent = 1 }, .padding = .{ .left = 14, .right = 14, .bottom = 6 }, .gap = 2, .children = rows };
 }
 
@@ -145,7 +157,7 @@ pub fn build(menu: *StartMenu, a: Allocator, theme: Theme) !Widget {
     return view.panel(try a.dupe(Widget, &.{
         try heading(a, menu, theme),
         try view.searchField(a, picker.text(), menu.query_cursor, menu.query_anchor, tr("Search emoji…"), StartMenu.onQueryChanged, theme),
-        try categories(a, menu, width),
+        try categories(a, menu),
         try grid(a, menu, theme, width),
         view.hairline(theme),
         try footer(a, menu, theme),

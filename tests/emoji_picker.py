@@ -76,6 +76,24 @@ def run(scale):
                 # Check selection with history collection disabled, so the
                 # picker is independent of clipboard history.
                 picker()
+                # Unicode categories form three aligned rows. The personal
+                # collections have their own row immediately above the grid.
+                category_rows = [
+                    ["smileys", "people", "animals"],
+                    ["food", "travel", "activities"],
+                    ["objects", "symbols", "flags"],
+                ]
+                category_boxes = [
+                    [ui.panel_target(PANEL, f"start_menu/{name}")["global_box"] for name in row]
+                    for row in category_rows
+                ]
+                assert all(len({box["y"] for box in row}) == 1 for row in category_boxes)
+                assert all(len({box["x"] for box in row}) == 3 for row in category_boxes)
+                assert category_boxes[0][0]["y"] < category_boxes[1][0]["y"] < category_boxes[2][0]["y"]
+                recent_box = ui.panel_target(PANEL, "start_menu/recent")["global_box"]
+                favorite_box = ui.panel_target(PANEL, "start_menu/favorites")["global_box"]
+                assert recent_box["y"] == favorite_box["y"] > category_boxes[2][0]["y"]
+                assert recent_box["x"] != favorite_box["x"]
                 assert any(node.get("semantic_id") == f"emoji_{catalog_id('😀')}" for node in cells())
                 search("grinning face")
                 first = next(node for node in cells() if node.get("semantic_id") == f"emoji_{catalog_id('😀')}")
