@@ -77,6 +77,8 @@ struct desktop_host {
   size_t clipboard_limit;
   // Takes ownership of fd and copies bytes before returning.
   void (*clipboard_send)(void *context, const uint8_t *bytes, size_t length, int fd);
+  /* Retire seat-owned desktop sources before the host is destroyed. */
+  void (*clipboard_retire)(void *context);
   bool startup_locked;
   bool (*session_ready)(void *context);
   void (*guard_key)(void *context, uint32_t code);

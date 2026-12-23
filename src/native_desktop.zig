@@ -264,6 +264,10 @@ const Host = struct {
         }
     }
 
+    fn clipboardRetire(context: ?*anyopaque) callconv(.c) void {
+        native.desktop_clipboard_clear_owned(from(context).server);
+    }
+
     fn clipboardSend(context: ?*anyopaque, bytes: [*c]const u8, len: usize, fd: c_int) callconv(.c) void {
         const self = from(context);
         if (self.app) |*app| {
@@ -903,6 +907,7 @@ pub fn main(init: std.process.Init) u8 {
         .context = &host,
         .clipboard_limit = kit.window.clipboard_limit,
         .clipboard_send = Host.clipboardSend,
+        .clipboard_retire = Host.clipboardRetire,
         .x11_settings = if (@import("native_options").xwayland) Host.x11Settings else null,
         .start_x11 = if (@import("native_options").xwayland and x11 != .off) Host.startX11 else null,
         .x11_display = if (@import("native_options").xwayland and x11 != .off) Host.x11Display else null,
