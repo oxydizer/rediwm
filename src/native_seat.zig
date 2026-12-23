@@ -19,6 +19,13 @@ fn from(data: ?*anyopaque) *Seat {
     return @ptrCast(@alignCast(data.?));
 }
 
+// Only the seat-aware compositor has the complete seat layout. The
+// stand-alone headless scene deliberately has an opaque seat declaration.
+export fn desktop_hardware_active(server: *Server) bool {
+    const seat: *Seat = server.seat orelse return false;
+    return seat.active and server.locker == null;
+}
+
 export fn seat_begin_drag(seat: *Seat) void {
     seat.press_serial = 0;
     focus.hover(seat, null);

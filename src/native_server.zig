@@ -58,11 +58,6 @@ fn stop(_: c_int, data: ?*anyopaque) callconv(.c) c_int {
     return 0;
 }
 
-export fn desktop_hardware_active(server: *Server) bool {
-    const seat = server.seat orelse return false;
-    return seat.*.active and server.locker == null;
-}
-
 export fn desktop_session_quit(server: *Server) void {
     c.wl_display_terminate(server.display);
 }
