@@ -2,6 +2,7 @@ comptime {
     _ = @import("native_capture.zig");
     _ = @import("native_core.zig");
     _ = @import("native_protocols.zig");
+    _ = @import("native_server.zig");
     _ = @import("native_shell.zig");
 }
 
@@ -34,13 +35,11 @@ pub export fn native_x11_geometry(box: *layers.Box, factor: f64, to_x: bool) voi
     }
 }
 
-extern fn run_headless(socket: [*:0]const u8) c_int;
-
 pub fn main(init: std.process.Init) u8 {
     const args = init.minimal.args.vector;
     if (args.len != 2) {
         std.debug.print("usage: rediwm-native-headless native-NAME\n", .{});
         return 2;
     }
-    return @intCast(run_headless(args[1]));
+    return @intCast(@import("native_server.zig").run_server(args[1], null));
 }

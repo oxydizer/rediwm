@@ -42,7 +42,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         "native/color.h",
         "native/output.h",
         "native/Makefile",
-        "native/server.c",
         "native/server.h",
         "native/capture.h",
         "native/nested.c",
@@ -125,6 +124,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     }
     if (renderer != .pixman) {
         scene.defineCMacro("REDIWM_NATIVE_GPU", "1");
+        scene.defineCMacro(if (renderer == .gles) "REDIWM_NATIVE_GLES" else "REDIWM_NATIVE_VULKAN", "1");
         inline for (.{ "libdrm", "gbm" }) |lib| scene.linkSystemLibrary(lib, .{});
     }
     module.addImport("native_scene", b.createModule(.{ .root_source_file = scene.getOutput() }));

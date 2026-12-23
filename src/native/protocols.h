@@ -19,8 +19,6 @@
 #ifdef REDIWM_NATIVE_GPU
 #include <drm_fourcc.h>
 #include <gbm.h>
-#include <stdlib.h>
-#include <sys/stat.h>
 #include <xf86drm.h>
 #include "dmabuf.h"
 #include "linux-dmabuf-server.h"
@@ -32,7 +30,14 @@ static const uint64_t NATIVE_MOD_INVALID = DRM_FORMAT_MOD_INVALID, NATIVE_MOD_LI
 #include "desktop.h"
 #include "session-lock-server.h"
 #include "security-context-server.h"
+#include <stdlib.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#ifdef REDIWM_NATIVE_GLES
+#include "gles.h"
+#elif defined(REDIWM_NATIVE_VULKAN)
+#include "vulkan.h"
+#endif
 #include <poll.h>
 #include <fcntl.h>
 #include <errno.h>
