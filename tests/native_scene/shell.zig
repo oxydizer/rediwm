@@ -140,6 +140,18 @@ export fn capture_init(_: *Server) bool {
 export fn window_owner(surface: *Surface) *Surface {
     return if (surface.owner != null) surface.owner else surface;
 }
+// Other native window collaborators are normally linked from native_window
+// and native_dialog. The isolated shell object also queries them for picking.
+export fn window_visible(surface: ?*Surface) bool {
+    const s = surface orelse return false;
+    return !s.minimized and s.base != null and s.top != null and s.visual.buffer.*.image != null;
+}
+export fn window_bounds(surface: *Surface) Box {
+    var box = surface.window.geometry;
+    box.x += @intCast(surface.tree.*.node.x);
+    box.y += @intCast(surface.tree.*.node.y);
+    return box;
+}
 export fn window_fullscreen(_: *const Surface) bool {
     return fullscreen;
 }
@@ -191,6 +203,10 @@ fn publish(_: [*c]Server) callconv(.c) bool {
 }
 
 fn setup() !void {
+    try setupWithHost(&App.host);
+}
+
+fn setupWithHost(host: *const c.struct_desktop_host) !void {
     trace.reset();
     idle = null;
     server = .{ .publish = publish, .head_count = 1, .scene = c.rediwm_scene_create(null, null) };
@@ -198,6 +214,7 @@ fn setup() !void {
     server.heads[0].box = .{ .width = 32, .height = 24 };
     server.logical = .{ .width = 40, .height = 24 };
     c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.stack);
     layer = .{};
     for (&surfaces, &images, 0..) |*surface, *image, i| {
         surface.* = .{ .server = &server, .root = surface, .map_id = i + 1 };
@@ -218,7 +235,7 @@ fn setup() !void {
     try expect(c.desktop_configure(&server, null) and server.desktop == null);
     c.desktop_changed(&server);
     c.desktop_motion(&server, 1, 1, true);
-    try expect(c.desktop_configure(&server, &App.host));
+    try expect(c.desktop_configure(&server, host));
 }
 
 fn record() void {
@@ -334,4 +351,46 @@ test "the desktop adapter replays the recorded steps, painting and stacking" {
     c.rediwm_node_destroy(&server.scene.*.tree.node);
     try calls.expectComplete();
     try std.testing.expectEqual(recorded, trace.hash);
+}
+
+test "trusted picker selects a visible stable window, never an obscured or stale source" {
+    const Helper = struct {
+        fn open(_: ?*anyopaque) callconv(.c) bool {
+            return true;
+        }
+    };
+    var host = App.host;
+    host.capture_picker_open = Helper.open;
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = true;
+    selection_retired = false;
+    panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 24, .work_width = 32, .work_height = 18 };
+    try setupWithHost(&host);
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    server.capture_layout_revision = 5;
+    for (surfaces[0..2]) |*surface| {
+        surface.window.geometry = .{ .x = 4, .y = 5, .width = 16, .height = 12 };
+        surface.visual.box = surface.window.geometry;
+        surface.visual.surface = surface;
+        surface.visual.outputs = 1;
+        c.wl_list_insert(server.stack.prev, &surface.visual.link);
+    }
+    var selected: c.struct_desktop_capture_window = .{};
+    try expect(c.desktop_capture_window_at(&server, 0, 5, 7, 7, &selected));
+    try expect(selected.id == 2 and selected.width == 16 and selected.height == 12);
+    try expect(!c.desktop_capture_window_at(&server, 0, 4, 7, 7, &selected));
+    surfaces[1].minimized = true;
+    try expect(!c.desktop_capture_window_at(&server, 0, 5, 7, 7, &selected));
+    surfaces[1].visual.outputs = 0;
+    try expect(c.desktop_capture_window_at(&server, 0, 5, 7, 7, &selected));
+    try expect(selected.id == 1);
+    var blocker: c.struct_scene_view = .{ .box = .{ .x = 5, .y = 6, .width = 8, .height = 8 }, .outputs = 1 };
+    c.wl_list_insert(server.stack.prev, &blocker.link);
+    try expect(!c.desktop_capture_window_at(&server, 0, 5, 7, 7, &selected));
+    c.wl_list_remove(&blocker.link);
+    guard = .{};
+    server.locker = &guard;
+    try expect(!c.desktop_capture_window_at(&server, 0, 5, 7, 7, &selected));
 }
