@@ -914,4 +914,5 @@ pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.s
 
 test {
     _ = @import("taskbar/native_start.zig");
+    _ = @import("notifications/native_manager.zig");
 }

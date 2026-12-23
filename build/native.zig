@@ -133,6 +133,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const native_start_tests = b.addTest(.{ .root_module = module, .filters = &.{"native Start view"} });
     const run_native_start_tests = b.addRunArtifact(native_start_tests);
     b.step("test-native-start-view", "Exercise the shared Start view on the native host").dependOn(&run_native_start_tests.step);
+    const notification_tests = b.addTest(.{ .root_module = module, .filters = &.{"native notification model"} });
+    const run_notification_tests = b.addRunArtifact(notification_tests);
+    b.step("test-native-notification-model", "Exercise notification history and lifetime on the native host").dependOn(&run_notification_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",
