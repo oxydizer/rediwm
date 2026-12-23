@@ -48,8 +48,7 @@ static void hover(struct seat *seat, struct surface *target) {
     wl_pointer_send_leave(resource, leave, seat->hover->base);
     frame(resource);
   }
-  seat->scrolling = false;
-  memset(seat->wheel_remainder, 0, sizeof seat->wheel_remainder);
+  seat_reset_scroll(seat);
   seat->hover = target;
   cursor_focus(&seat->cursor, target, enter);
   wl_resource_for_each(resource, &seat->pointers)

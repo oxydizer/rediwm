@@ -39,7 +39,7 @@ touch-mapping:
 
 .PHONY: nested
 nested: smoke
-	$(MAKE) -C ../../src/native test-serial
+	$(MAKE) -C ../../src/native test-serial test-scroll
 	$(MAKE) -C ../../src/native nested
 	python3 smoke.py $(out) --nested
 
