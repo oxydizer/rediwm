@@ -42,7 +42,10 @@
   goes. A new panel with text fields adds its cases there and calls `offer`
   in `keyboard/process.zig` after its binding checks. Never add a secret, a
   number editor or a key recorder. Super is never offered. A method repeats
-  the keys it holds, so its echo never arms the shell's repeat.
+  the keys it holds, so its echo never arms the shell's repeat. Only `edit`
+  with committed text changes a field. `Preedit.interrupted` marks one whose
+  composition a press ended: `sync` resets the method, and `deliver` refuses
+  what it sent before that.
   `tests/shell_ime.py`.
 * **Layouts:** layout-zero fallback is for binding lookup only; text uses the
   active XKB state.

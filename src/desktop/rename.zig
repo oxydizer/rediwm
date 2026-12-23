@@ -10,6 +10,8 @@ const ui_field = @import("ui").widgets.field;
 const ui_button = @import("ui").widgets.button;
 const ui_theme = @import("ui").theme;
 const a = std.heap.c_allocator;
+const Preedit = @import("ui").input.Preedit;
+const Composed = @import("ui").composition.Composed;
 
 pub const Geometry = struct {
     panel: grid.Rect,
@@ -83,17 +85,30 @@ pub const Editor = struct {
         self.clicks.reset();
         self.selecting = false;
     }
-    pub fn press(self: *Editor, geometry: Geometry, x: f64, y: f64, now: i64, shift: bool) void {
+    /// The name as `preedit` is composed in it, null without a composition.
+    fn composedView(self: *const Editor, preedit: *const Preedit, buffer: *[512]u8) ?Composed {
+        return self.field.kind.text_input.composed(preedit, buffer);
+    }
+    /// `preedit` is what the field shows: the press lands on the composed
+    /// text, and starts no drag, because that text goes away with it.
+    pub fn press(self: *Editor, geometry: Geometry, x: f64, y: f64, now: i64, shift: bool, preedit: *const Preedit) void {
+        var buffer: [512]u8 = undefined;
+        const composed = self.composedView(preedit, &buffer);
+        const shown = if (composed) |view| view.text else self.value();
         const target: f32 = @floatCast(x - (textArea(geometry).x - self.scroll));
-        const pos = text.offsetAtX(self.value(), .manrope, font_size, self.raster_scale, target) catch return;
+        var pos = text.offsetAtX(shown, .manrope, font_size, self.raster_scale, target) catch return;
         const count = self.clicks.press(now, x, y, shift, selection.multi_click_ms, selection.multi_click_slop);
         const mode = self.field.kind.text_input.selection_mode;
-        const hit = if (mode == .filename and count == 2)
-            text.characterAtX(self.value(), .manrope, font_size, self.raster_scale, target) catch pos
+        var hit = if (mode == .filename and count == 2)
+            text.characterAtX(shown, .manrope, font_size, self.raster_scale, target) catch pos
         else pos;
+        if (composed) |view| {
+            pos = view.valueOffset(pos);
+            hit = view.valueOffset(hit);
+        }
         const decision = selection.decide(self.value(), mode, count, pos, hit, shift);
         input.applySelection(&self.field, decision);
-        self.selecting = decision.startsDrag();
+        self.selecting = decision.startsDrag() and composed == null;
     }
     pub fn point(self: *Editor, geometry: Geometry, x: f64, extend: bool) void {
         const target = x - (textArea(geometry).x - self.scroll);
@@ -113,16 +128,20 @@ pub const Editor = struct {
     }
 
     /// A popover card holding the shared field and ✓ / ✕ buttons.
-    /// The caret as last scrolled, in desktop coordinates.
-    pub fn caretRect(self: *const Editor, geometry: Geometry) shell_ui.Rect {
+    /// The caret as last scrolled, in desktop coordinates; where a composition
+    /// starts while there is one.
+    pub fn caretRect(self: *const Editor, geometry: Geometry, preedit: *const Preedit) shell_ui.Rect {
         const area = textArea(geometry);
         const data = self.field.kind.text_input;
-        const at = self.measure(data.value[0..data.cursor_pos]);
+        const composing = preedit.len > 0;
+        const start = if (composing) (if (data.selection()) |range| range.start else data.cursor_pos) else data.cursor_pos;
+        const at = self.measure(data.value[0..start]);
         return .{ .x = @floatCast(area.x + at - self.scroll), .y = area.y, .w = 1, .h = area.h };
     }
 
-    /// `preedit` is an input method's composition, drawn at the caret.
-    pub fn draw(self: *Editor, cr: *c.cairo_t, g: Geometry, creating: bool, preedit: []const u8) void {
+    /// `preedit` is an input method's composition, shown in place of
+    /// the selection.
+    pub fn draw(self: *Editor, cr: *c.cairo_t, g: Geometry, creating: bool, preedit: *const Preedit) void {
         const palette = ui_theme.shellPalette();
         const panel = g.panel;
         if (shell_ui.Layer.begin(cr, rectOf(panel))) |begun| {
@@ -141,12 +160,14 @@ pub const Editor = struct {
         self.raster_scale = shell_ui.scaleOf(cr);
         const area = textArea(g);
         const data = self.field.kind.text_input;
-        const before = self.measure(data.value[0..data.cursor_pos]);
-        const composed = if (preedit.len > 0) self.measure(preedit) else 0;
-        const caret = before + composed;
+        var buffer: [512]u8 = undefined;
+        const composed = self.composedView(preedit, &buffer);
+        const shown = if (composed) |view| view.text else data.value;
+        const selected = if (composed == null) data.selection() else null;
+        const caret = self.measure(shown[0..if (composed) |view| view.cursor else data.cursor_pos]);
         const visible = area.w - 2;
         self.scroll = std.math.clamp(self.scroll, @max(0, caret - visible + 1), caret);
-        self.scroll = @min(self.scroll, @max(0, self.measure(data.value) + composed - visible + 1));
+        self.scroll = @min(self.scroll, @max(0, self.measure(shown) - visible + 1));
         self.scroll = @round(self.scroll * self.raster_scale) / self.raster_scale;
         const origin = area.x - self.scroll;
         const metrics = shell_ui.fontMetrics(cr, font_size);
@@ -156,23 +177,20 @@ pub const Editor = struct {
         defer c.cairo_restore(cr);
         c.cairo_rectangle(cr, area.x, area.y, area.w, area.h);
         c.cairo_clip(cr);
-        if (data.selection()) |range| {
+        if (selected) |range| {
             setSource(cr, palette.selectionColor());
             c.cairo_rectangle(cr, origin + self.measure(data.value[0..range.start]), top, self.measure(data.value[0..range.end]) - self.measure(data.value[0..range.start]), ink);
             c.cairo_fill(cr);
         }
         setSource(cr, palette.fg);
-        if (preedit.len == 0) {
-            shell_ui.drawText(cr, data.value, origin, top + metrics.ascent, font_size, false);
-        } else {
-            shell_ui.drawText(cr, data.value[0..data.cursor_pos], origin, top + metrics.ascent, font_size, false);
-            shell_ui.drawText(cr, data.value[data.cursor_pos..], origin + caret, top + metrics.ascent, font_size, false);
+        shell_ui.drawText(cr, shown, origin, top + metrics.ascent, font_size, false);
+        if (composed) |view| {
+            const start = self.measure(shown[0..view.range.start]);
             setSource(cr, palette.accent);
-            shell_ui.drawText(cr, preedit, origin + before, top + metrics.ascent, font_size, false);
-            c.cairo_rectangle(cr, origin + before, top + ink - 1, composed, 1);
+            c.cairo_rectangle(cr, origin + start, top + ink - 1, self.measure(shown[0..view.range.end]) - start, 1);
             c.cairo_fill(cr);
         }
-        if (data.selection() == null) {
+        if (selected == null) {
             setSource(cr, palette.caretColor());
             c.cairo_rectangle(cr, origin + caret, top, palette.caret_width, ink);
             c.cairo_fill(cr);

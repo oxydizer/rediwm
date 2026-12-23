@@ -222,6 +222,17 @@ Differences from the design:
 * The candidate window for "Open with" sits at the start of its field, not at
   the caret: that field measures its text only while painting.
 * A click on a candidate no longer counts as a click outside the start menu.
+* A composition is shown in place of the selection, and the selection is
+  deleted only by the commit, in one edit. Canceling or losing focus leaves the
+  text, the selection and a note's save state untouched (review of #500). The
+  first version deleted it when composing began.
+* A press in the field ends the composition: it is discarded, the caret goes to
+  the character that was clicked in the text as shown, and the method is reset.
+  That press starts no drag, because the text moves under the pointer when the
+  composition goes. Composing while dragging ends the drag.
+* A note wraps the composition with its text instead of running off the line,
+  and its composition is drawn in the text color with an accent underline, like
+  every other shell field.
 * `shell_ime.py` covers the start menu and Settings search. Rename and
   notes were checked by hand; "Open with", secrets and the lock screen are
   covered by the code only.

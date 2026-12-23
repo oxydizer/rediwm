@@ -747,7 +747,7 @@ test "sticky notes focus dot runs on the outer rail for title and body" {
             defer c.cairo_surface_destroy(surface);
             const cr = c.cairo_create(surface).?;
             defer c.cairo_destroy(cr);
-            card.paint(cr, width, height, 1, focus, .none, .none, false, phase, "");
+            card.paint(cr, width, height, 1, focus, .none, .none, false, phase, null);
             c.cairo_surface_flush(surface);
             const stride: usize = @intCast(c.cairo_image_surface_get_stride(surface));
             const data = c.cairo_image_surface_get_data(surface);
@@ -773,4 +773,170 @@ test "sticky notes focus dot runs on the outer rail for title and body" {
     try std.testing.expectEqual(title.get(.spot), body.get(.spot));
     try std.testing.expect(body.get(.spot) != half_lap.get(.spot));
     try std.testing.expectEqual(half_lap.get(.inside), disabled.get(.inside));
+}
+
+/// A note under the keyboard, saved, with `selected` selected in `field`.
+fn noteWith(app: *App, field: @import("note_card.zig").Field, value: []const u8, selected: [2]usize) !*@import("notes.zig").Note {
+    const rect = @import("grid.zig").Rect{ .x = 20, .y = 20, .w = 360, .h = 180 };
+    try app.notes.items.append(a, .{ .id = 1, .card = @import("note_card.zig").Card.init(), .output = try a.dupe(u8, ""), .rect = rect, .preferred = rect });
+    app.notes.focus = field;
+    const note = app.notes.front();
+    const edit = note.card.editor(field);
+    try edit.set(a, value);
+    edit.anchor = selected[0];
+    edit.cursor = selected[1];
+    app.notes.needs_snapshot = false;
+    app.notes.save_at = null;
+    return note;
+}
+
+fn noteText(note: *@import("notes.zig").Note, field: @import("note_card.zig").Field) []const u8 {
+    const record = note.record();
+    return if (field == .title) record.title else record.body;
+}
+
+test "composing over a note's selection changes and saves nothing until it is committed" {
+    const Field = @import("note_card.zig").Field;
+    for ([_]Field{ .title, .body }) |field| {
+        var app = App{ .worker = undefined, .icon_only = true };
+        defer app.deinit();
+        const note = try noteWith(&app, field, "keep this text", .{ 5, 9 });
+        const edit = note.card.editor(field);
+        const revision = edit.text_revision;
+
+        // Canceled: the selection is back, and nothing asks for a save.
+        try std.testing.expect(app.setPreedit("zh", 2));
+        try std.testing.expect(app.setPreedit("zhe", 3));
+        try std.testing.expectEqualStrings("keep this text", noteText(note, field));
+        try std.testing.expect(app.setPreedit("", 0));
+        try std.testing.expectEqual([2]usize{ 5, 9 }, edit.selection());
+        try std.testing.expectEqualStrings("keep this text", noteText(note, field));
+        try std.testing.expectEqual(revision, edit.text_revision);
+        try std.testing.expect(!app.notes.needs_snapshot and app.notes.save_at == null);
+
+        // Committed: the text replaces the selection in one edit, and is saved.
+        try std.testing.expect(app.setPreedit("zhe", 3));
+        app.insertComposed("这");
+        _ = app.setPreedit("", 0);
+        try std.testing.expectEqualStrings("keep 这 text", noteText(note, field));
+        try std.testing.expectEqual(revision + 1, edit.text_revision);
+        try std.testing.expect(app.notes.needs_snapshot and app.notes.save_at != null);
+        app.notes.needs_snapshot = false;
+        app.notes.save_at = null;
+
+        // Focus loss mid-composition keeps the selected text too.
+        edit.anchor = 0;
+        edit.cursor = 4;
+        try std.testing.expect(app.setPreedit("bao", 3));
+        @import("note_input.zig").blur(&app);
+        _ = app.setPreedit("", 0);
+        try std.testing.expectEqualStrings("keep 这 text", noteText(note, field));
+        try std.testing.expect(!app.notes.needs_snapshot and app.notes.save_at == null);
+        try std.testing.expect(!app.setPreedit("bao", 3));
+    }
+}
+
+test "a press in a note's composition lands on the text shown and drags nothing" {
+    const Field = @import("note_card.zig").Field;
+    const Card = @import("note_card.zig").Card;
+    const w = 360;
+    const h = 180;
+    for ([_]Field{ .title, .body }) |field| {
+        var app = App{ .worker = undefined, .icon_only = true };
+        defer app.deinit();
+        const note = try noteWith(&app, field, "ab cd", .{ 2, 2 });
+        const edit = note.card.editor(field);
+        // The same spot in a card that really holds the composed text.
+        var plain = Card.init();
+        defer plain.deinit();
+        try plain.editor(field).set(a, "abcompose cd");
+        plain.editor(field).cursor = 10;
+        const spot = plain.caretRect(field, w, h, note.scale, null);
+        const x = spot.x + 20;
+        const y = spot.y + 20 + spot.h / 2;
+
+        try std.testing.expect(app.setPreedit("compose", 7));
+        app.motion(x, y);
+        app.button(272, true);
+        try std.testing.expectEqual([2]usize{ 3, 3 }, edit.selection());
+        try std.testing.expect(app.preedit.interrupted and app.preedit.len == 0);
+        app.motion(21, y);
+        try std.testing.expectEqual([2]usize{ 3, 3 }, edit.selection());
+        app.button(272, false);
+        try std.testing.expectEqualStrings("ab cd", noteText(note, field));
+
+        // The next press drags as usual.
+        _ = app.setPreedit("", 0);
+        app.motion(x, y);
+        app.button(272, true);
+        app.motion(21, y);
+        try std.testing.expect(edit.selection()[0] != edit.selection()[1]);
+        app.button(272, false);
+    }
+}
+
+test "composing over the selected name keeps it until it is committed" {
+    const Preedit = @import("ui").input.Preedit;
+    var editor = rename.Editor{};
+    defer editor.deinit();
+    try editor.begin("Report.txt", false);
+    const icon = @import("grid.zig").Rect{ .x = 100, .y = 40, .w = 90, .h = 100 };
+    const geometry = rename.Geometry.init(icon, .{ .w = 400, .h = 300 });
+    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 400, 300).?;
+    defer c.cairo_surface_destroy(surface);
+    const cr = c.cairo_create(surface).?;
+    defer c.cairo_destroy(cr);
+    var preedit: Preedit = .{};
+    _ = preedit.set("baogao", 6);
+    editor.draw(cr, geometry, false, &preedit);
+    try std.testing.expectEqualStrings("Report", editor.field.kind.text_input.selectedText());
+
+    // The dot now follows the composition, not the hidden "Report".
+    const start = editor.caretRect(geometry, &preedit).x;
+    const width = try text.measureWidthF("baogao.", .manrope, 13, 1);
+    const y: f64 = @floatFromInt(geometry.field.y + 10);
+    editor.press(geometry, start + width, y, 0, false, &preedit);
+    try std.testing.expectEqual(@as(usize, 7), editor.field.kind.text_input.cursor_pos);
+    try std.testing.expect(!editor.selecting);
+    try std.testing.expectEqualStrings("Report.txt", editor.value());
+
+    editor.field.kind.text_input.selection_anchor = 0;
+    editor.field.kind.text_input.cursor_pos = 6;
+    editor.key(0, "报告", false, false);
+    try std.testing.expectEqualStrings("报告.txt", editor.value());
+}
+
+test "Open With search keeps its selection while composing and maps a press" {
+    const picker = @import("../files/open_with.zig");
+    const editor_field = @import("../files/editor_field.zig");
+    var app = App{
+        .worker = undefined,
+        .edit = .open_with,
+        .geometry = .{ .w = 360, .h = picker.minimumContentHeight(), .bottom = 0 },
+        .applications = picker.State.fromApplications(.{ .arena = std.heap.ArenaAllocator.init(a) }),
+    };
+    defer app.closePicker();
+    const edit = &app.applications.?.search_edit;
+    app.key(0, "abcd");
+    edit.anchor = 1;
+    edit.cursor = 3;
+    try std.testing.expect(app.setPreedit("xyz", 3));
+    try std.testing.expectEqualStrings("abcd", edit.text.items);
+    try std.testing.expect(app.setPreedit("", 0));
+    try std.testing.expectEqual([2]usize{ 1, 3 }, edit.selection());
+
+    try std.testing.expect(app.setPreedit("xyz", 3));
+    const rect = app.applications.?.searchRect(app.geometry.w, app.geometry.h);
+    const area = editor_field.textArea(rect, true, false);
+    app.motion(area.x + area.w - 2, rect.y + rect.h / 2);
+    app.button(272, true);
+    try std.testing.expectEqual([2]usize{ 4, 4 }, edit.selection());
+    app.motion(area.x + 1, rect.y + rect.h / 2);
+    try std.testing.expectEqual([2]usize{ 4, 4 }, edit.selection());
+    app.button(272, false);
+
+    edit.anchor = 1;
+    edit.cursor = 3;
+    app.insertComposed("字");
+    try std.testing.expectEqualStrings("a字d", edit.text.items);
 }

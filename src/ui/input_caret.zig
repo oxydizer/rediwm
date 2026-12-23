@@ -45,6 +45,9 @@ pub const Preedit = struct {
     len: usize = 0,
     /// Byte offset of the method's own caret within the composition.
     cursor: usize = 0,
+    /// The pointer moved the caret out from under the composition. The method
+    /// still has to be told, and what it commits until then is refused.
+    interrupted: bool = false,
 
     pub fn text(self: *const Preedit) []const u8 {
         return self.buffer[0..self.len];
@@ -53,6 +56,7 @@ pub const Preedit = struct {
     /// Returns whether anything changed. A negative or misplaced `cursor`
     /// goes to the end; text past the buffer is not shown.
     pub fn set(self: *Preedit, composing: []const u8, cursor: i32) bool {
+        self.interrupted = false;
         const next = if (std.unicode.utf8ValidateSlice(composing)) composing else "";
         var len = @min(next.len, self.buffer.len);
         while (len < next.len and len > 0 and next[len] & 0xc0 == 0x80) len -= 1;
@@ -62,6 +66,16 @@ pub const Preedit = struct {
         @memcpy(self.buffer[0..len], next[0..len]);
         self.len = len;
         self.cursor = at;
+        return true;
+    }
+
+    /// Drops the composition because a press is placing the caret. False when
+    /// there is none.
+    pub fn interrupt(self: *Preedit) bool {
+        if (self.len == 0) return false;
+        self.len = 0;
+        self.cursor = 0;
+        self.interrupted = true;
         return true;
     }
 };

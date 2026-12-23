@@ -352,7 +352,7 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, _: i64) void {
         c.cairo_rectangle(cr, @floatFromInt(bounds.x), @floatFromInt(bounds.y), @floatFromInt(bounds.w), @floatFromInt(bounds.h));
         c.cairo_clip(cr);
         c.cairo_push_group(cr);
-        self.rename_editor.draw(cr, placed, self.edit != .rename, self.preedit.text());
+        self.rename_editor.draw(cr, placed, self.edit != .rename, &self.preedit);
         const overlay = c.cairo_pop_group(cr);
         c.cairo_restore(cr);
         c.cairo_set_source(cr, overlay);

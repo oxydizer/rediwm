@@ -83,6 +83,9 @@ pub const Options = struct {
     glide: ?*CaretGlide = null,
     /// Composition in progress, drawn at the caret and underlined.
     preedit: []const u8 = "",
+    /// Byte range of a composition already in the text, underlined; equal for
+    /// none. For callers that lay out the composed text themselves.
+    composition: [2]usize = .{ 0, 0 },
     /// Shown dimmed while the text is empty.
     placeholder: ?[]const u8 = null,
     /// Vertical scroll in pixels, from `text_area.scrollToLine`.
@@ -143,6 +146,14 @@ pub fn paint(cr_any: *anyopaque, area: Rect, text: []const u8, layout: *const te
         const preedit_here = options.focused and options.preedit.len > 0 and i == caret.line;
         if (!preedit_here) {
             cairo.drawTextFont(cr_any, text[line.start..line.end], area.x, baseline, options.size, options.font);
+            const from = std.math.clamp(options.composition[0], line.start, line.end);
+            const to = std.math.clamp(options.composition[1], line.start, line.end);
+            if (options.focused and to > from) {
+                const left = measure.of(text[line.start..from]);
+                cairo.setSource(cr_any, options.accent);
+                c.cairo_rectangle(cr, area.x + left, top + pad + ink_h - 1, measure.of(text[line.start..to]) - left, 1);
+                c.cairo_fill(cr);
+            }
             continue;
         }
         // The composition sits at the caret; what follows moves right of it.

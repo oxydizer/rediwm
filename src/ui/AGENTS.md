@@ -184,8 +184,11 @@ the malformed files in `tests/theme_packs.py`.
   `line_break.zig`. Never split at spaces yourself: Chinese and Japanese have
   none, and a line may not start with their closing punctuation.
 * **Composition:** `Dispatcher.preedit` holds what an input method is
-  composing in the focused `.text_input`; the painter draws it at the caret.
-  It is never part of `value`.
+  composing in the focused `.text_input`. `composition.Composed` is what the
+  field then shows, in place of the selection; paint and hit-test through it,
+  and map a hit back with `valueOffset`. `value` and the selection change only
+  on commit. A press ends the composition (`Preedit.interrupt`) without
+  starting a drag, and composing ends a drag.
 
 For any code that turns key presses into text, here or in an app client.
 

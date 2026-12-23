@@ -80,12 +80,14 @@ fn widgetId(widget: *const Widget) u64 {
 }
 
 /// Gives the method to the field that has the keyboard now, or back to the
-/// client behind it. Runs before each press and each output frame.
+/// client behind it. Runs before each press and each output frame. A field
+/// whose composition a press ended is handed over afresh, which resets the
+/// method.
 pub fn sync(relay: *Relay) void {
     const method = relay.method orelse return;
     const wanted = if (relay.blocked()) null else current(relay.server);
     if (relay.active) |active| if (active == .shell) {
-        if (wanted) |field| if (field.eql(active.shell)) return;
+        if (wanted) |field| if (field.eql(active.shell) and !interrupted(relay.server, field)) return;
         relay.deactivate();
         // The client under the panel stayed entered and enabled.
         if (wanted == null) relay.syncFocus();
@@ -123,18 +125,18 @@ pub fn offer(keyboard: *Keyboard, target: keyboard_shell.ShellTarget, time_msec:
     return true;
 }
 
-/// Applies one commit of the method to `field`.
+/// Applies one commit of the method to `field`. Only committed text edits it,
+/// replacing the selection; a composition is shown in place of the selection
+/// and leaves no trace when it is canceled.
 pub fn deliver(relay: *Relay, field: Field, state: *const wlr.InputMethodV2.State) void {
     const server = relay.server;
     if (!isCurrent(server, field)) return;
+    // Composed for where the caret was, not for where a press has put it.
+    if (interrupted(server, field)) return sync(relay);
     const composing: []const u8 = if (state.preedit.text) |text| std.mem.span(text) else "";
     if (state.commit_text) |text| {
         const committed = std.mem.span(text);
         if (typable(committed)) edit(server, field, .{ .char = committed });
-    } else if (composing.len > 0 and field.target != .desktop) {
-        // Composing replaces the selection, as typing does.
-        const widget = focusedWidget(field.target) orelse return;
-        if (widget.kind.text_input.selection() != null) edit(server, field, .backspace);
     }
     // The edit may have rebuilt the tree, moved focus or closed the panel.
     if (!isCurrent(server, field)) return;
@@ -152,6 +154,15 @@ pub fn clearPreedit(server: *Server, field: Field) void {
     if (alive) setPreedit(server, field, "", 0);
 }
 
+fn interrupted(server: *Server, field: Field) bool {
+    return switch (field.target) {
+        .start_menu => |menu| menu.dispatcher.preedit.interrupted,
+        .control_center => ui.input.current.preedit.interrupted,
+        .desktop => if (server.desktop) |desktop| desktop.app.preedit.interrupted else false,
+        else => false,
+    };
+}
+
 fn isCurrent(server: *Server, field: Field) bool {
     return field.eql(current(server) orelse return false);
 }
@@ -167,7 +178,6 @@ fn edit(server: *Server, field: Field, key: ui.input.Key) void {
     switch (field.target) {
         .start_menu => |menu| _ = menu.editKey(key, .{}),
         .control_center => |cc| _ = cc.selectKey(key, false),
-        // Its own `setPreedit` replaces the selection, so only text comes here.
         .desktop => if (server.desktop) |desktop| {
             desktop.app.insertComposed(key.char);
             desktop.schedule();

@@ -2,7 +2,6 @@
 //! keyboard, where its caret is, and applying composed text to it. Typing goes
 //! through `App.key`, so committed text meets the same limits and saves.
 
-const c = @import("c_gfx");
 const ui = @import("ui");
 const App = @import("app.zig").App;
 const editor_field = @import("../files/editor_field.zig");
@@ -47,35 +46,28 @@ pub fn insertComposed(self: *App, text: []const u8) void {
 }
 
 /// Shows a composition in the focused field; true when that changed anything.
-/// Composing replaces the selection, as typing does.
+/// It stands in for the selection, and the field's text changes only when the
+/// method commits. Composing ends a selection drag.
 pub fn setPreedit(self: *App, text: []const u8, cursor: i32) bool {
     const field = self.focusedTextField();
-    if (text.len > 0) if (field) |current| if (selected(self, current)) {
-        self.ctrl = false;
-        self.key(c.XKB_KEY_BackSpace, "");
-    };
     if (!self.preedit.set(if (field == null) "" else text, cursor)) return false;
+    if (self.preedit.len > 0) switch (field.?) {
+        .name => self.rename_editor.interrupt(),
+        .application_search => self.applications.?.search_dragging = false,
+        .note_title => {},
+        .note_body => self.notes.front().card.reveal_cursor = true,
+    };
     // The rest repaint with the overlay; a note keeps a raster of its own.
     if (self.notes.focus != null) self.notes.damageFront();
     self.invalidate();
     return true;
 }
 
-fn selected(self: *App, field: TextField) bool {
-    const range = switch (field) {
-        .name => return self.rename_editor.field.kind.text_input.selection() != null,
-        .application_search => self.applications.?.search_edit.selection(),
-        .note_title => self.notes.front().card.title.selection(),
-        .note_body => self.notes.front().card.body.selection(),
-    };
-    return range[0] != range[1];
-}
-
 /// Where the candidate window belongs, in desktop coordinates.
 pub fn textFieldCaret(self: *App) ?ui.text_area_paint.Rect {
     switch (self.focusedTextField() orelse return null) {
         .name => {
-            const caret = self.rename_editor.caretRect(self.renameGeometry().?);
+            const caret = self.rename_editor.caretRect(self.renameGeometry().?, &self.preedit);
             return .{ .x = caret.x, .y = caret.y, .w = caret.w, .h = caret.h };
         },
         .application_search => {
@@ -86,7 +78,7 @@ pub fn textFieldCaret(self: *App) ?ui.text_area_paint.Rect {
         },
         .note_title, .note_body => {
             const note = self.notes.front();
-            var caret = note.card.caretRect(self.notes.focus.?, note.rect.w, note.rect.h, note.scale);
+            var caret = note.card.caretRect(self.notes.focus.?, note.rect.w, note.rect.h, note.scale, &self.preedit);
             caret.x += @floatFromInt(note.rect.x);
             caret.y += @floatFromInt(note.rect.y);
             return caret;

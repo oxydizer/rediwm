@@ -223,11 +223,12 @@ pub const State = struct {
         return rect.w > 0 and rect.h > 0;
     }
 
-    pub fn placeSearchCaret(self: *State, w: i32, h: i32, scale: f32, x: f64, extend: bool) void {
+    pub fn placeSearchCaret(self: *State, w: i32, h: i32, scale: f32, x: f64, extend: bool, preedit: []const u8) void {
         const rect = self.searchRect(w, h);
         if (rect.w <= 0 or rect.h <= 0) return;
         const area = editor_field.textArea(rect, true, false);
-        editor_field.placeCaret(&self.search_edit, area, ui.textSize(), scale, x, extend, self.search_dragging);
+        const place = editor_field.hitAtWithPreedit(&self.search_edit, area, ui.textSize(), scale, x, self.search_dragging, preedit) orelse return;
+        self.search_edit.move(place.caret, extend);
     }
 
     pub fn pointerButton(self: *State, w: i32, h: i32, x: f64, y: f64, pressed: bool) bool {

@@ -82,6 +82,33 @@ def run(scale):
             ipc.key_down_up(KEY_A)
             wait_for(lambda: search_text() == "微a", lambda: f"passed-back key: {search_text()!r}")
 
+            # Composing over a selection edits nothing until it commits.
+            search = next(w["path"] for w in ipc.get_widget_tree("start_menu")["widgets"]
+                          if w.get("semantic_id") == "text_input" and w.get("is_focused"))
+            ipc.click_widget(search)
+            ipc.click_widget(search)  # a double click selects the word
+            ime.send("preedit-text huan")
+            ime.send("sync")
+            assert search_text() == "微a", f"composing deleted the selection: {search_text()!r}"
+            ime.send("preedit-text ")
+            ime.send("sync")
+            assert search_text() == "微a", f"canceling lost the selection: {search_text()!r}"
+            ime.send("preedit-text huan")
+            ime.send("commit-text 换")
+            wait_for(lambda: search_text() == "换", lambda: f"commit kept the selection: {search_text()!r}")
+
+            # A press in the field ends the composition and resets the method.
+            resets = ime.text().count("deactivate\n")
+            ime.send("preedit-text zhong")
+            ime.send("sync")
+            ipc.click_widget(search)
+            wait_for(lambda: ime.text().count("deactivate\n") > resets, "the press did not reset the method")
+            wait_field("start_menu")
+            assert search_text() == "换", f"the press typed the composition: {search_text()!r}"
+            ime.send("commit-text 国")
+            wait_for(lambda: sorted(search_text()) == sorted("换国"),
+                     lambda: f"the method is dead after a press: {search_text()!r}")
+
             # The candidate window shows beside the search box.
             ime.send("popup")
             wait_for(lambda: any(p["visible"] for p in text_input()["popups"]),
