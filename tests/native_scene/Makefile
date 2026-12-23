@@ -166,6 +166,7 @@ toolkits: desktop
 
 .PHONY: kms
 kms: smoke
+	$(MAKE) -C ../../src/native test-kms
 	cd ../.. && zig build -Dnative-desktop=pixman -Dnative-kms=true --prefix zig-out/native-kms-pixman
 	cd ../.. && zig build -Dnative-desktop=gles -Dnative-kms=true --prefix zig-out/native-kms-gles
 	python3 kms.py $(if $(editor),--editor $(editor)) ../../zig-out/native-kms-pixman/bin/rediwm-native-desktop \

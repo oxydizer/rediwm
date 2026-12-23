@@ -1,0 +1,135 @@
+// Map each connected output to a distinct inactive display controller.
+// possible_crtcs bits refer to the indices in drmModeRes, not object IDs.
+const std = @import("std");
+const c = @import("native_scene");
+const Path = c.struct_kms_path;
+const Host = c.struct_desktop_host;
+const Mode = c.drmModeModeInfo;
+const Settings = c.struct_monitor_settings;
+const max_crtcs = @bitSizeOf(u32);
+
+const Routing = struct {
+    possible: [c.MAX_HEADS]u32 = @splat(0),
+    owner: [max_crtcs]?usize = @splat(null),
+
+    // Move earlier outputs to another free controller when one can yield.
+    fn assign(self: *Routing, output: usize, seen: *u32) bool {
+        for (&self.owner, 0..) |*owner, i| {
+            const bit = @as(u32, 1) << @intCast(i);
+            if (self.possible[output] & bit == 0 or seen.* & bit != 0) continue;
+            seen.* |= bit;
+            if (owner.*) |previous| if (!self.assign(previous, seen)) continue;
+            owner.* = output;
+            return true;
+        }
+        return false;
+    }
+};
+
+fn refresh(mode: *const Mode) i32 {
+    var numerator = @as(u64, mode.clock) * 1_000_000;
+    var denominator = @as(u64, mode.htotal) * mode.vtotal;
+    if (mode.flags & c.DRM_MODE_FLAG_INTERLACE != 0) numerator *= 2;
+    if (mode.flags & c.DRM_MODE_FLAG_DBLSCAN != 0) denominator *= 2;
+    if (mode.vscan > 1) denominator *= mode.vscan;
+    return std.math.cast(i32, (numerator + denominator / 2) / denominator) orelse 0;
+}
+
+fn usable(mode: *const Mode) bool {
+    return mode.hdisplay != 0 and mode.hdisplay <= c.MAX_SIDE and mode.vdisplay != 0 and mode.vdisplay <= c.MAX_SIDE and
+        mode.clock != 0 and mode.htotal != 0 and mode.vtotal != 0;
+}
+
+// Match only timings the connector advertised. Without an explicit rate
+// prefer the fastest matching mode, as in output/modes.zig.
+fn choose(path: *Path, connector: *const c.drmModeConnector, settings: *const Settings) bool {
+    var fallback: ?*const Mode = null;
+    var requested: ?*const Mode = null;
+    if (connector.count_modes <= 0) return false;
+    for (connector.modes[0..@intCast(connector.count_modes)]) |*mode| {
+        if (!usable(mode)) continue;
+        const preferred = mode.type & c.DRM_MODE_TYPE_PREFERRED != 0;
+        if (fallback == null or (preferred and fallback.?.type & c.DRM_MODE_TYPE_PREFERRED == 0)) fallback = mode;
+        if (mode.hdisplay != settings.width or mode.vdisplay != settings.height) continue;
+        const rate = refresh(mode);
+        if (settings.refresh_mhz != 0 and settings.refresh_mhz != rate) continue;
+        if (requested == null or rate > refresh(requested.?)) requested = mode;
+    }
+    const mode = requested orelse fallback orelse return false;
+    path.timing = mode.*;
+    path.mode.width = mode.hdisplay;
+    path.mode.height = mode.vdisplay;
+    path.mode.refresh_mhz = refresh(mode);
+    return true;
+}
+
+const Error = error{Unavailable};
+
+// Null when the connector is disconnected or disabled in the settings.
+fn describe(connector: *const c.drmModeConnector, index: usize, host: *const Host, primary: *bool) Error!?Path {
+    if (connector.connection != c.DRM_MODE_CONNECTED) return null;
+    var path: Path = .{ .connector = connector.connector_id };
+    const mode = &path.mode;
+    mode.identity = connector.connector_id;
+    mode.physical_width = @intCast(connector.mmWidth);
+    mode.physical_height = @intCast(connector.mmHeight);
+    const kind = c.drmModeGetConnectorTypeName(connector.connector_type);
+    if (kind != null and connector.connector_type_id != 0)
+        _ = c.snprintf(&mode.name, mode.name.len, "%s-%u", kind, connector.connector_type_id);
+    c.output_name(mode, @intCast(index));
+    var settings: Settings = undefined;
+    host.monitor_settings.?(host.context, &mode.name, &settings);
+    if (!settings.enabled) return null;
+    mode.transform = settings.transform;
+    mode.positioned = settings.positioned;
+    mode.x = settings.x;
+    mode.y = settings.y;
+    path.hdr_white = settings.hdr_white;
+    if (!choose(&path, connector, &settings)) return error.Unavailable;
+    mode.scale = host.output_scale.?(host.context, &mode.name, mode.width, mode.height, mode.physical_width, mode.physical_height);
+    primary.* = settings.primary;
+    return path;
+}
+
+fn discover(fd: c_int, require_idle: bool, host: *const Host, paths: *[c.MAX_HEADS]Path) Error!usize {
+    const resources: *c.drmModeRes = c.drmModeGetResources(fd) orelse return error.Unavailable;
+    defer c.drmModeFreeResources(resources);
+    if (resources.count_crtcs <= 0 or resources.count_crtcs > max_crtcs) return error.Unavailable;
+    const crtcs = resources.crtcs[0..@intCast(resources.count_crtcs)];
+    var available: u32 = 0;
+    for (crtcs, 0..) |id, i| {
+        const crtc: *c.drmModeCrtc = c.drmModeGetCrtc(fd, id) orelse return error.Unavailable;
+        defer c.drmModeFreeCrtc(crtc);
+        if (require_idle and (crtc.mode_valid != 0 or crtc.buffer_id != 0)) return error.Unavailable;
+        available |= @as(u32, 1) << @intCast(i);
+    }
+    var routing: Routing = .{};
+    var count: usize = 0;
+    var primary: ?usize = null;
+    for (0..@intCast(@max(0, resources.count_connectors))) |i| {
+        const connector: *c.drmModeConnector = c.drmModeGetConnector(fd, resources.connectors[i]) orelse return error.Unavailable;
+        defer c.drmModeFreeConnector(connector);
+        var first = false;
+        const path = try describe(connector, i, host, &first) orelse continue;
+        if (count == c.MAX_HEADS) return error.Unavailable;
+        if (first and primary == null) primary = count;
+        paths[count] = path;
+        routing.possible[count] = c.drmModeConnectorGetPossibleCrtcs(fd, connector) & available;
+        var seen: u32 = 0;
+        if (!routing.assign(count, &seen)) return error.Unavailable;
+        count += 1;
+    }
+    for (crtcs, routing.owner[0..crtcs.len], 0..) |id, owner, i| {
+        const path = &paths[owner orelse continue];
+        path.crtc = id;
+        path.crtc_index = @intCast(i);
+    }
+    // Keep the matching graph indexed by connector until assignment is
+    // complete. The first head owns the native taskbar and local prompt.
+    if (primary) |index| std.mem.rotate(Path, paths[0 .. index + 1], index);
+    return count;
+}
+
+export fn kms_discover(fd: c_int, require_idle: bool, host: *const Host, paths: *[c.MAX_HEADS]Path) c_int {
+    return @intCast(discover(fd, require_idle, host, paths) catch return -1);
+}

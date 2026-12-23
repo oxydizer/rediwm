@@ -147,10 +147,10 @@ $(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h 
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
 
 ifeq ($(kms),1)
-kms_objects := $(out)/kms.o $(out)/kms_connectors.o
+kms_objects := $(out)/kms.o
 ifneq ($(renderer),pixman)
-kms_objects += $(out)/kms_gpu.o $(out)/kms_hdr.o
-$(out)/kms_hdr.o $(out)/kms.o: kms_hdr.h
+kms_objects += $(out)/kms_gpu.o
+$(out)/kms.o: kms_hdr.h
 $(out)/kms_gpu.o $(out)/kms.o: kms_gpu.h dmabuf.h
 endif
 $(kms_objects): $(out)/%.o: %.c kms_connectors.h direct_input.h direct_pointer.h direct_motion.h direct_touch.h server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h desktop.h $(out)/presentation-protocol-server.h Makefile
@@ -175,12 +175,21 @@ $(out)/seat.zig: $(wildcard *.h) $(scene_headers) $(seat_headers) ../surface_tra
 	zig translate-c -lc $(scene_flags) $(shell pkg-config --cflags wayland-server wayland-client pixman-1) -I$(out) bindings.h > $@
 
 # Managed-seat modules see the libinput and DRM types as well.
-direct_libs := libinput libseat libudev xkbcommon
+direct_libs := libdrm libinput libseat libudev xkbcommon
 $(out)/direct.zig: $(wildcard *.h) $(scene_headers) $(seat_headers) ../surface_transform.h $(node_headers) ../surface_layout.h Makefile | $(out)
 	zig translate-c -lc $(scene_flags) -DREDIWM_NATIVE_KMS=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 $(direct_libs)) -I$(out) bindings.h > $@
 
 $(out)/direct-%-test.o: ../native_direct_%.zig ../native_resource.zig $(out)/direct.zig
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=$< -Mnative_scene=$(out)/direct.zig -femit-bin=$@
+
+# The fixture replaces libdrm. No device node is opened.
+$(out)/kms.zig: $(out)/direct.zig $(wildcard ../platform/*.h)
+	zig translate-c -lc -DREDIWM_NATIVE_GPU=1 -DREDIWM_NATIVE_KMS=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 $(direct_libs)) -I$(out) bindings.h > $@
+
+.PHONY: test-kms
+test-kms: $(out)/kms.zig
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_kms_modules.zig -Mnative_scene=$< -femit-bin=$(out)/kms-modules-test.o
+	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/kms_outputs.zig -Mnative_scene=$< $(out)/kms-modules-test.o
 
 .PHONY: test-serial test-scroll
 test-serial test-scroll: test-%: $(out)/seat.zig

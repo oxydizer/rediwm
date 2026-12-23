@@ -26,6 +26,7 @@ comptime {
         _ = @import("native_direct_input.zig");
         _ = @import("native_direct_pointer.zig");
         _ = @import("native_direct_touch.zig");
+        _ = @import("native_kms_modules.zig");
     }
 }
 

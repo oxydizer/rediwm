@@ -11,6 +11,7 @@
 #include "primary-selection-server.h"
 #include "drag.h"
 #ifdef REDIWM_NATIVE_KMS
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -22,4 +23,10 @@
 #include "direct_motion.h"
 #include "direct_pointer.h"
 #include "direct_touch.h"
+#include "kms_connectors.h"
+#ifdef REDIWM_NATIVE_GPU
+#include <drm_fourcc.h>
+#include <xf86drm.h>
+#include "kms_hdr.h"
+#endif
 #endif
