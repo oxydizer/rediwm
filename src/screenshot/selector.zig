@@ -26,6 +26,9 @@ toolbar: *sn.Buffer = undefined,
 toolbar_layout: Toolbar = undefined,
 tip: @import("../ui_tooltip.zig") = .{},
 tip_target: ?Toolbar.Control = null,
+destination_menu: ?Toolbar.DestinationMenu = null,
+destination_node: ?*sn.Buffer = null,
+destination_hover: ?Toolbar.Destination = null,
 shades: [4]?*sn.Rect = @splat(null),
 borders: [4]?*sn.Buffer = @splat(null),
 // GLES can release SceneBuffer.buffer after uploading its pixels. Keep the
@@ -233,16 +236,27 @@ fn paintToolbar(self: *Self, mode: Mode) !void {
     renderer.palette = palette;
     renderer.fillRect(0, 0, width, Toolbar.bar_height, .{ .color = palette.window_bg, .radius = 9, .border_width = 1, .border_color = palette.border_hover });
     const buttons = ui.widgets.button;
-    for (layout.modes, std.enums.values(Mode)) |box, choice| {
-        buttons.paint(&renderer, paintRect(box), .{
-            .variant = if (mode == choice) .primary else .ghost,
-            .label = switch (choice) {
-                .screenshot => i18n.tr("Screenshot"),
-                .recording => i18n.tr("Video"),
-            },
-            .horizontal_padding = 8,
-        }, .{});
-    }
+    const server = self.output.?.server;
+    const screenshot_variant: buttons.Variant = if (mode == .screenshot) .primary else .ghost;
+    // Match Files' Search split control: one connected background, separate
+    // primary glyph and chevron hit targets.
+    buttons.paintBackground(&renderer, paintRect(layout.screenshotSplit()), .{ .variant = screenshot_variant }, .{});
+    buttons.paintContent(&renderer, paintRect(layout.modes[0]), .{
+        .variant = screenshot_variant,
+        .icon = .camera,
+        .label = i18n.tr("Screenshot"),
+    }, .{});
+    buttons.paintContent(&renderer, paintRect(layout.destination), .{
+        .variant = screenshot_variant,
+        .icon = .chevron_down,
+        .icon_scale = 0.5,
+        .label = i18n.tr("Screenshot destination"),
+    }, .{ .pointer = if (mode != .screenshot or server.screenshot_save_pending) .disabled else .idle });
+    buttons.paint(&renderer, paintRect(layout.modes[1]), .{
+        .variant = if (mode == .recording) .primary else .ghost,
+        .icon = .video_camera,
+        .label = i18n.tr("Video"),
+    }, .{});
     buttons.paint(&renderer, paintRect(layout.window), .{
         .variant = if (self.window_pick) .primary else .secondary,
         .label = i18n.tr("Window"),
@@ -254,15 +268,6 @@ fn paintToolbar(self: *Self, mode: Mode) !void {
         .horizontal_padding = 8,
     }, .{});
     buttons.paint(&renderer, paintRect(layout.cancel), .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Cancel") }, .{});
-    const server = self.output.?.server;
-    buttons.paint(&renderer, paintRect(layout.save_to_disk), .{
-        .variant = .secondary,
-        .icon = .save,
-        .label = i18n.tr("Save screenshots to disk"),
-    }, .{
-        .selected = mode == .screenshot and server.config.compositor.screenshot_save_to_disk,
-        .pointer = if (mode != .screenshot or server.screenshot_save_pending) .disabled else .idle,
-    });
     renderer.drawText(12, Toolbar.bar_height + 6, @max(0, width - 24), 22, .{ .content = if (self.window_pick) i18n.tr("Click a window · Esc to cancel") else if (mode == .recording) i18n.tr("Drag to record a region · Esc to cancel") else if (self.output.?.server.config.compositor.screenshot_save_to_disk) i18n.tr("Drag to save and copy · Esc to cancel") else i18n.tr("Drag to copy · Esc to cancel"), .font_size = 13, .color = selectionWhite().toRgba() });
     self.toolbar.setBuffer(&image.base);
     stats.global_stats.screenshot_selection.toolbar_paints += 1;
@@ -273,6 +278,7 @@ fn paintToolbar(self: *Self, mode: Mode) !void {
 pub fn preferenceChanged(self: *Self) void {
     const output = self.output orelse return;
     self.hideTip();
+    self.closeDestinationMenu();
     self.paintToolbar(self.mode) catch |err| {
         std.log.warn("could not repaint screenshot destination preference: {}", .{err});
         return;
@@ -284,14 +290,95 @@ fn pickerSaveDone(server: *Server, result: anyerror!void) void {
     if (result) |_| {} else |_| report(server, i18n.tr("Screenshot failed"), i18n.tr("Could not save. Check the configuration file and try again."));
 }
 
-fn toggleSaveToDisk(self: *Self) void {
+pub fn destinationLabel(option: Toolbar.Destination) []const u8 {
+    return switch (option) {
+        .save_to_disk => i18n.tr("Save to disk"),
+        .clipboard_only => i18n.tr("Clipboard only"),
+    };
+}
+
+fn chooseDestination(self: *Self, desired: bool) void {
     const server = (self.output orelse return).server;
-    if (self.mode != .screenshot or server.screenshot_save_pending) return;
-    @import("capture.zig").setSaveToDisk(server, !server.config.compositor.screenshot_save_to_disk, pickerSaveDone) catch |err| {
+    if (self.mode != .screenshot or server.screenshot_save_pending or
+        server.config.compositor.screenshot_save_to_disk == desired) return;
+    @import("capture.zig").setSaveToDisk(server, desired, pickerSaveDone) catch |err| {
         pickerSaveDone(server, err);
         return;
     };
     self.preferenceChanged();
+}
+
+fn openDestinationMenu(self: *Self) void {
+    const output = self.output orelse return;
+    if (self.mode != .screenshot or output.server.screenshot_save_pending) return;
+    if (self.destination_menu != null) {
+        self.closeDestinationMenu();
+        return;
+    }
+    const menu = Toolbar.DestinationMenu.layout(self.toolbar_layout, self.box.width, self.box.height) orelse return;
+    if (self.destination_node == null) {
+        self.destination_node = self.tree.?.createSceneBuffer(null) catch return;
+        stats.global_stats.screenshot_selection.scene_nodes_created += 1;
+        self.destination_node.?.node.setEnabled(false);
+    }
+    self.hideTip();
+    self.destination_menu = menu;
+    self.destination_hover = null;
+    self.window_hover_id = null;
+    self.dragging = false;
+    self.paintDestinationMenu() catch {
+        self.closeDestinationMenu();
+        return;
+    };
+    self.invalidate();
+}
+
+fn closeDestinationMenu(self: *Self) void {
+    if (self.destination_menu == null) return;
+    self.destination_menu = null;
+    self.destination_hover = null;
+    if (self.destination_node) |node| node.node.setEnabled(false);
+    if (self.output) |output| output.wlr_output.scheduleFrame();
+}
+
+/// Escape closes the dropdown first, retaining the picker.
+pub fn escape(self: *Self) void {
+    if (self.destination_menu != null) self.closeDestinationMenu() else self.cancel();
+}
+
+fn paintDestinationMenu(self: *Self) !void {
+    const menu = self.destination_menu orelse return;
+    const output = self.output orelse return;
+    const node = self.destination_node orelse return;
+    const scale = output.wlr_output.scale;
+    const image = try PanelBuffer.create(menu.box.width, menu.box.height, scale);
+    defer image.base.drop();
+    var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, scale);
+    const palette = ui.theme.shellPalette();
+    renderer.palette = palette;
+    renderer.fillRect(0, 0, @floatFromInt(menu.box.width), @floatFromInt(menu.box.height), .{ .color = palette.window_bg, .radius = 8, .border_width = 1, .border_color = palette.border_hover });
+    for (Toolbar.destinations) |option| {
+        var row = menu.optionBox(option);
+        row.x -= menu.box.x;
+        row.y -= menu.box.y;
+        const selected = output.server.config.compositor.screenshot_save_to_disk == (option == .save_to_disk);
+        ui.widgets.button.paint(&renderer, paintRect(row), .{
+            .variant = .ghost,
+            .label = destinationLabel(option),
+            .trailing_icon = if (selected) .checkmark else null,
+            .alignment = .left,
+            .horizontal_padding = 10,
+        }, .{
+            .selected = selected,
+            .pointer = if (self.destination_hover == option) .hover else .idle,
+        });
+    }
+    node.setBuffer(&image.base);
+    node.setDestSize(menu.box.width, menu.box.height);
+    node.node.setPosition(menu.box.x, menu.box.y);
+    node.node.raiseToTop();
+    node.node.setEnabled(true);
+    output.wlr_output.scheduleFrame();
 }
 
 fn selectMode(self: *Self, mode: Mode) void {
@@ -371,8 +458,10 @@ fn hoverWindow(self: *Self, x: f64, y: f64) void {
 
 pub fn tipLabel(self: *const Self, control: Toolbar.Control) ?[]const u8 {
     return switch (control) {
+        .screenshot => i18n.tr("Screenshot"),
+        .video => i18n.tr("Video"),
         .cancel => i18n.tr("Cancel"),
-        .save_to_disk => if (self.mode == .recording)
+        .destination => if (self.mode == .recording)
             i18n.tr("Save screenshots to disk (unavailable while recording)")
         else if (self.output.?.server.config.compositor.screenshot_save_to_disk)
             i18n.tr("Save screenshots to disk: On")
@@ -416,6 +505,16 @@ fn tipExpired(owner: *anyopaque) void {
 }
 
 pub fn motion(self: *Self, x: f64, y: f64) void {
+    if (self.destination_menu) |menu| {
+        const local_x = x - @as(f64, @floatFromInt(self.box.x));
+        const local_y = y - @as(f64, @floatFromInt(self.box.y));
+        const hover = menu.optionAt(local_x, local_y);
+        if (hover != self.destination_hover) {
+            self.destination_hover = hover;
+            self.paintDestinationMenu() catch {};
+        }
+        return;
+    }
     self.updateTip(x, y);
     if (self.window_pick) {
         self.hoverWindow(x, y);
@@ -438,7 +537,7 @@ fn invalidate(self: *Self) void {
 
 pub fn button(self: *Self, button_code: u32, pressed: bool, x: f64, y: f64) void {
     if (button_code == 273 and pressed) {
-        self.cancel();
+        self.escape();
         return;
     }
     if (button_code != 272) return;
@@ -449,13 +548,25 @@ pub fn button(self: *Self, button_code: u32, pressed: bool, x: f64, y: f64) void
         const layout = self.toolbar_layout;
         const local_x = x - @as(f64, @floatFromInt(self.box.x));
         const local_y = y - @as(f64, @floatFromInt(self.box.y));
+        if (self.destination_menu) |menu| {
+            if (menu.optionAt(local_x, local_y)) |option| {
+                self.closeDestinationMenu();
+                self.chooseDestination(option == .save_to_disk);
+                return;
+            }
+            if (menu.box.containsPoint(local_x, local_y)) return;
+            self.closeDestinationMenu();
+            // Outside clicks close the menu but never start a capture behind it.
+            const target = layout.controlAt(local_x, local_y) orelse return;
+            if (target == .destination) return;
+        }
         if (layout.box.containsPoint(local_x, local_y)) {
             if (layout.controlAt(local_x, local_y)) |control| switch (control) {
                 .screenshot => self.selectMode(.screenshot),
                 .video => self.selectMode(.recording),
                 .window => self.selectPickerMode(self.mode, !self.window_pick),
                 .monitor => self.capture(null),
-                .save_to_disk => self.toggleSaveToDisk(),
+                .destination => self.openDestinationMenu(),
                 .cancel => self.cancel(),
             };
             return;

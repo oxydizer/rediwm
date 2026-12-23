@@ -47,6 +47,17 @@ pub fn iconDistance(id: IconId, px: f32, py: f32, cx: f32, cy: f32, half: f32, t
             sdSegment(px, py, cx + half * 0.3, cy - half, cx - half * 0.5, cy, half_width),
             sdSegment(px, py, cx - half * 0.5, cy, cx + half * 0.3, cy + half, half_width),
         ),
+        .camera => blk: {
+            const body = sdRoundedBoxCentered(px, py, cx, cy + half * 0.08, half * 1.08, half * 0.78, half * 0.16);
+            const finder = sdRoundedBoxCentered(px, py, cx, cy - half * 0.74, half * 0.40, half * 0.23, half * 0.10);
+            const lens = sdCircle(px, py, cx, cy + half * 0.08, half * 0.43);
+            break :blk @max(@min(body, finder), -lens);
+        },
+        .video_camera => blk: {
+            const body = sdRoundedBoxCentered(px, py, cx - half * 0.30, cy, half * 0.80, half * 0.72, half * 0.16);
+            const lens = sdf.sdQuad(px, py, cx + half * 0.27, cy - half * 0.28, cx + half * 1.08, cy - half * 0.74, cx + half * 1.08, cy + half * 0.74, cx + half * 0.27, cy + half * 0.28);
+            break :blk @min(body, lens);
+        },
         .region => blk: {
             // Corner brackets a third of the side long.
             const arm = half * 0.66;

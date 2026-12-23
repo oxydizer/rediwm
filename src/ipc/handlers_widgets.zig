@@ -164,19 +164,47 @@ pub fn buildCapturePickerWidgetTree(
             .name = name,
             .path = try std.fmt.allocPrint(allocator, "capture_picker/{s}", .{name}),
             .semantic_id = name,
-            .label = if (control == .save_to_disk) i18n.tr("Save screenshots to disk") else if (control == .cancel) i18n.tr("Cancel") else null,
+            .label = switch (control) {
+                .screenshot => i18n.tr("Screenshot"),
+                .destination => i18n.tr("Screenshot destination"),
+                .video => i18n.tr("Video"),
+                .window => i18n.tr("Window"),
+                .monitor => if (picker.mode == .recording) i18n.tr("Record Screen") else i18n.tr("Full Screen"),
+                .cancel => i18n.tr("Cancel"),
+            },
             .box = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height },
             .global_box = .{ .x = box.x + rect.x, .y = box.y + rect.y, .width = rect.width, .height = rect.height },
             .visible = rect.width > 0 and rect.height > 0,
-            .is_disabled = picker.dragging or (control == .save_to_disk and (picker.mode != .screenshot or picker.output.?.server.screenshot_save_pending)),
+            .is_disabled = picker.dragging or (control == .destination and (picker.mode != .screenshot or picker.output.?.server.screenshot_save_pending)),
             .selected = switch (control) {
                 .screenshot => picker.mode == .screenshot,
                 .video => picker.mode == .recording,
                 .window => picker.window_pick,
-                .save_to_disk => picker.output.?.server.config.compositor.screenshot_save_to_disk,
+                .destination => picker.destination_menu != null,
                 .monitor, .cancel => null,
             },
         });
+    }
+    if (picker.destination_menu) |menu| {
+        for (CaptureToolbar.destinations) |option| {
+            const row = menu.optionBox(option);
+            const name = @tagName(option);
+            const gx = picker.box.x + row.x;
+            const gy = picker.box.y + row.y;
+            try widgets.append(allocator, .{
+                .id = widgets.items.len + 1,
+                .parent_index = 0,
+                .role = "button",
+                .name = name,
+                .path = try std.fmt.allocPrint(allocator, "capture_picker/{s}", .{name}),
+                .semantic_id = name,
+                .label = CapturePicker.destinationLabel(option),
+                .box = .{ .x = gx - box.x, .y = gy - box.y, .width = row.width, .height = row.height },
+                .global_box = .{ .x = gx, .y = gy, .width = row.width, .height = row.height },
+                .visible = true,
+                .selected = picker.output.?.server.config.compositor.screenshot_save_to_disk == (option == .save_to_disk),
+            });
+        }
     }
     if (picker.tip.box) |tip_box| if (picker.tip_target) |target| {
         try widgets.append(allocator, .{

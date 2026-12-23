@@ -208,8 +208,8 @@ time; a name that is already taken gets a numeric suffix. Screenshots follow
 the same policy under `XDG_PICTURES_DIR` (`~/Pictures`) in `Screenshots`, named
 `Screenshot-YYYY-MM-DD_HH-MM-SS.png` and are also copied to the clipboard.
 Press **Ctrl+Shift+S** for a region, **Window** to select a single visible
-window’s client content, or **Full Screen** to capture the output. Turn
-the disk-shaped **Save screenshots to disk** toggle off directly in the picker or in
+window’s client content, or **Full Screen** to capture the output. Use the chevron next to the camera icon to select **Save to disk** or
+**Clipboard only**. The same preference is available in
 **Settings → Desktop** (or set
 `screenshot_save_to_disk = false` under `[compositor]`) to copy interactive
 screenshots without creating a file or directory. An explicit path given to

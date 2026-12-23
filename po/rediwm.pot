@@ -13306,3 +13306,15 @@ msgctxt "polkit"
 msgid "Authentication is required to manage login accounts"
 msgstr ""
 
+
+#: src/screenshot/selector.zig
+msgid "Clipboard only"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Save to disk"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Screenshot destination"
+msgstr ""

@@ -58,30 +58,58 @@ def session(runtime, home, config, expected, toggle):
             # The picker shows the same persisted preference and can change it.
             screenshot_shortcut(ipc)
             ipc.wait_for_frame()
-            save = ui.panel_target("capture_picker", "save_to_disk")
-            assert save["selected"] is expected and save["role"] == "button"
-            assert save["box"]["y"] == ui.panel_target("capture_picker", "cancel")["box"]["y"], "Save toggle grew a second row"
+            camera = ui.panel_target("capture_picker", "screenshot")
+            destination = ui.panel_target("capture_picker", "destination")
+            video = ui.panel_target("capture_picker", "video")
+            assert camera["label"] == "Screenshot" and video["label"] == "Video"
+            assert destination["role"] == "button" and not destination["selected"]
+            assert camera["box"]["y"] == destination["box"]["y"] == video["box"]["y"]
+            assert camera["box"]["x"] + camera["box"]["width"] == destination["box"]["x"], "split segments do not adjoin"
+            assert destination["box"]["x"] + destination["box"]["width"] < video["box"]["x"]
+            assert not any(w.get("semantic_id") in ("save_to_disk", "clipboard_only")
+                           for w in ui.widgets("capture_picker")), "destination menu visible before click"
 
             def picker_tip():
                 return next((w["label"] for w in ui.widgets("capture_picker")
                              if w.get("semantic_id") == "capture_picker_tooltip" and w.get("visible")), None)
 
-            ui.panel_hover("capture_picker", "save_to_disk")
+            ui.panel_hover("capture_picker", "screenshot")
             assert picker_tip() is None, "tooltip appeared without its delay"
-            wait_for(lambda: picker_tip() == ("Save screenshots to disk: On" if expected else "Save screenshots to disk: Off"),
-                     "Save toggle tooltip missing")
-            ui.panel_hover("capture_picker", "cancel")
+            wait_for(lambda: picker_tip() == "Screenshot", "Screenshot tooltip missing")
+            ui.panel_hover("capture_picker", "destination")
             assert picker_tip() is None, "old tooltip survived a target change"
+            wait_for(lambda: picker_tip() == ("Save screenshots to disk: On" if expected else "Save screenshots to disk: Off"),
+                     "Screenshot destination tooltip missing")
+            ui.panel_hover("capture_picker", "video")
+            wait_for(lambda: picker_tip() == "Video", "Video tooltip missing")
+            ui.panel_hover("capture_picker", "cancel")
             wait_for(lambda: picker_tip() == "Cancel", "Cancel tooltip missing")
+
+            def open_destinations(wanted):
+                ui.panel_click("capture_picker", "destination")
+                on = ui.panel_target("capture_picker", "save_to_disk")
+                off = ui.panel_target("capture_picker", "clipboard_only")
+                assert on["selected"] is wanted and off["selected"] is not wanted, (on, off)
+                assert on["label"] == "Save to disk" and off["label"] == "Clipboard only"
+                assert on["box"]["y"] < off["box"]["y"]
+
+            open_destinations(expected)
+            ipc.key_press("Escape")
+            ipc.wait_for_frame()
+            assert ui.panel_target("capture_picker", "destination")["selected"] is False
+            assert not any(w.get("semantic_id") in ("save_to_disk", "clipboard_only")
+                           for w in ui.widgets("capture_picker")), "Escape did not close only the menu"
             if expected:
-                for wanted in (False, True):
-                    ui.panel_click("capture_picker", "save_to_disk")
+                for prior, wanted in ((True, False), (False, True)):
+                    open_destinations(prior)
+                    ui.panel_click("capture_picker", "save_to_disk" if wanted else "clipboard_only")
                     wait_for(lambda: tomllib.loads(config_path.read_text())["compositor"].get(SETTING) is wanted,
                              "Picker preference was not saved")
-                    wait_for(lambda: any(w.get("path") == "capture_picker/save_to_disk" and
-                                         w.get("selected") is wanted and not w.get("is_disabled")
-                                         for w in ui.widgets("capture_picker")),
+                    wait_for(lambda: not ui.panel_target("capture_picker", "destination").get("is_disabled"),
                              "Picker preference did not settle")
+                    open_destinations(wanted)
+                    ipc.key_press("Escape")
+                    ipc.wait_for_frame()
             ui.panel_click("capture_picker", "cancel")
             ipc.wait_for_frame()
 
