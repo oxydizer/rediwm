@@ -19,17 +19,6 @@ pub export fn native_wake_fd() c_int {
 
 const layers = @import("layer_layout.zig");
 
-pub export fn native_output_positions(boxes: [*]layers.Box, count: usize, pinned: u32) void {
-    var row: @import("output/auto_row.zig") = .{};
-    for (boxes[0..count], 0..) |box, index| {
-        if (pinned & (@as(u32, 1) << @intCast(index)) != 0) row.include(box.x, box.y, box.width);
-    }
-    for (boxes[0..count], 0..) |*box, index| {
-        if (pinned & (@as(u32, 1) << @intCast(index)) == 0)
-            box.x, box.y = row.take(box.width);
-    }
-}
-
 pub export fn native_x11_geometry(box: *layers.Box, factor: f64, to_x: bool) void {
     const scale = @import("xwayland_scale.zig");
     if (to_x) {
