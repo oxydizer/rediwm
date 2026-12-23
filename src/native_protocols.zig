@@ -18,4 +18,5 @@ comptime {
     _ = @import("native_pixels.zig");
     _ = @import("native_conversion.zig");
     _ = @import("native_viewport.zig");
+    if (@hasDecl(@import("native_scene"), "REDIWM_NATIVE_GPU")) _ = @import("native_dmabuf.zig");
 }

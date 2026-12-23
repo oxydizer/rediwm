@@ -6,6 +6,7 @@ smoke:
 	$(MAKE) -C ../../src/native test-transactions
 	$(MAKE) -C ../../src/native test-seat
 	$(MAKE) -C ../../src/native test-pointer
+	$(MAKE) -C ../../src/native test-dmabuf
 	$(MAKE) -C ../../src/native all $(out)/fractional-scale-client.h $(out)/xdg-output-client.h $(out)/xdg-client.h $(out)/viewporter-client.h $(out)/ext-foreign-list-client.h $(out)/cursor-shape-client.h $(out)/cursor-shape.c $(out)/tablet.c
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -Wno-unused-parameter -I$(out) client.c input.c tree.c $(out)/fractional-scale.c $(out)/xdg-output.c $(out)/xdg.c $(out)/viewporter.c $(out)/cursor-shape.c $(out)/tablet.c \
 		$(shell pkg-config --cflags --libs wayland-client) -o $(out)/client
@@ -23,9 +24,10 @@ frames:
 	$(out)/scale-test
 
 # Simulate imported storage metadata without a graphics device.
+gpu_flags := -DREDIWM_NATIVE_GPU=1 $(shell pkg-config --cflags libdrm gbm)
 .PHONY: gpu-frame-guard
 gpu-frame-guard:
-	$(MAKE) frames out=$(out)/gpu-frame-guard scene_flags=-DREDIWM_NATIVE_GPU=1 FRAME_FLAGS=-DREDIWM_NATIVE_GPU=1
+	$(MAKE) frames out=$(out)/gpu-frame-guard scene_flags="$(gpu_flags)" FRAME_FLAGS="$(gpu_flags)"
 
 
 # No device, compositor, or private seat is required.

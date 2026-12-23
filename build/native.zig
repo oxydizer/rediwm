@@ -89,8 +89,9 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     }
     if (renderer != .pixman) {
         for ([_][]const u8{
-            "native/dmabuf.c",     "native/dmabuf.h",     "native/sync.c",          "native/sync.h",
-            "native/nested_dma.c", "native/nested_dma.h", "platform/dmabuf_sync.h",
+            "native/dmabuf.h",        "native/sync.h",
+            "native/nested_dma.c",    "native/nested_dma.h",
+            "platform/dmabuf_sync.h",
         }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
         inline for (.{ "libdrm", "gbm" }) |lib| module.linkSystemLibrary(lib, .{});
     }
@@ -124,7 +125,10 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         scene.defineCMacro("REDIWM_NATIVE_KMS", "1");
         inline for (.{ "libdrm", "libinput", "libseat", "libudev", "xkbcommon" }) |lib| scene.linkSystemLibrary(lib, .{});
     }
-    if (renderer != .pixman) scene.defineCMacro("REDIWM_NATIVE_GPU", "1");
+    if (renderer != .pixman) {
+        scene.defineCMacro("REDIWM_NATIVE_GPU", "1");
+        inline for (.{ "libdrm", "gbm" }) |lib| scene.linkSystemLibrary(lib, .{});
+    }
     module.addImport("native_scene", b.createModule(.{ .root_source_file = scene.getOutput() }));
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));
     support.addWallpaperCodec(b, module);

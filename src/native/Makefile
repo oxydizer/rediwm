@@ -27,12 +27,10 @@ endif
 ifneq ($(renderer),pixman)
 libs += libdrm gbm
 scene_flags += -DREDIWM_NATIVE_GPU=1
-native_objects += $(out)/dmabuf.o $(out)/sync.o
 protocol_objects += $(out)/linux-dmabuf.o $(out)/syncobj.o
-$(out)/sync.o: $(out)/syncobj-server.h
-$(out)/dmabuf.o: ../platform/dmabuf_sync.h $(out)/linux-dmabuf-server.h
 $(out)/server.o $(out)/nested.o: override CPPFLAGS += -DREDIWM_NATIVE_GPU
-$(out)/server.o $(out)/nested.o $(out)/gles.o $(out)/dmabuf.o $(out)/sync.o: gles.h dmabuf.h sync.h
+$(out)/server.o $(out)/nested.o $(out)/gles.o: gles.h dmabuf.h sync.h
+gpu_headers := $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h
 endif
 ifeq ($(renderer),gles)
 libs += egl glesv2
@@ -61,7 +59,7 @@ $(out)/node.o: ../node.c $(node_headers) Makefile | $(out)
 all: $(server)
 
 scene_sources := ../native_core.zig ../native_tree.zig ../native_transaction.zig ../native_subsurface.zig ../native_color.zig ../native_output_layout.zig ../native_output_membership.zig ../native_output_geometry.zig ../native_window.zig ../native_popup.zig ../native_layer.zig ../native_security.zig ../native_lock.zig ../native_conversion.zig ../shaders/matrices.glsl ../native_damage.zig ../native_frame.zig ../native_dialog.zig ../native_foreign.zig ../native_headless.zig ../native_visibility.zig ../native_protocols.zig ../native_pacing.zig ../native_feedback.zig ../native_pixels.zig ../native_resource.zig ../native_viewport.zig ../native_scale.zig
-$(server): $(scene_sources) $(out)/scene.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
+$(server): $(scene_sources) $(if $(gpu_headers),../native_dmabuf.zig ../native_dmabuf_buffer.zig ../native_timeline.zig) $(out)/scene.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
 	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/scene.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
 $(out)/capture.o: $(out)/capture-source-server.h $(out)/capture-copy-server.h desktop.h
@@ -143,21 +141,21 @@ $(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h 
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
 
 .PHONY: archive
-archive: $(scene_headers) $(seat_headers) $(out)/librediwm-native.a
+archive: $(gpu_headers) $(scene_headers) $(seat_headers) $(out)/librediwm-native.a
 $(out)/librediwm-native.a: $(nested_objects) $(common)
 	$(RM) $@
 	$(AR) rcs $@ $^
 
 .DELETE_ON_ERROR:
-$(out)/scene.zig: protocols.h dmabuf.h ../surface_transform.h $(scene_headers) server.h $(node_headers) ../surface_layout.h Makefile | $(out)
-	zig translate-c -lc $(scene_flags) $(shell pkg-config --cflags wayland-server pixman-1) -I$(out) protocols.h > $@
+$(out)/scene.zig: $(gpu_headers) protocols.h dmabuf.h ../surface_transform.h $(scene_headers) server.h $(node_headers) ../surface_layout.h Makefile | $(out)
+	zig translate-c -lc $(scene_flags) $(shell pkg-config --cflags $(libs)) -I$(out) protocols.h > $@
 
 .PHONY: frame-test-object
 frame-test-object: $(out)/scene.zig
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_frame.zig -Mnative_scene=$< -femit-bin=$(out)/frame-test.o
 
-$(out)/seat.zig: $(wildcard *.h) $(scene_headers) $(seat_headers) ../surface_transform.h $(node_headers) ../surface_layout.h Makefile | $(out)
-	zig translate-c -lc $(scene_flags) $(shell pkg-config --cflags wayland-server wayland-client pixman-1) -I$(out) bindings.h > $@
+$(out)/seat.zig: $(gpu_headers) $(wildcard *.h) $(scene_headers) $(seat_headers) ../surface_transform.h $(node_headers) ../surface_layout.h Makefile | $(out)
+	zig translate-c -lc $(scene_flags) $(shell pkg-config --cflags $(libs) wayland-client) -I$(out) bindings.h > $@
 
 # Managed-seat modules see the libinput and DRM types as well.
 direct_libs := libdrm gbm libinput libseat libudev xkbcommon
@@ -168,7 +166,7 @@ $(out)/direct-%-test.o: ../native_direct_%.zig ../native_resource.zig $(out)/dir
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=$< -Mnative_scene=$(out)/direct.zig -femit-bin=$@
 
 # The fixture replaces libdrm. No device node is opened.
-$(out)/kms.zig: $(out)/direct.zig $(wildcard ../platform/*.h)
+$(out)/kms.zig: $(out)/direct.zig $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h $(wildcard ../platform/*.h)
 	zig translate-c -lc -DREDIWM_NATIVE_GPU=1 -DREDIWM_NATIVE_KMS=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 $(direct_libs)) -I$(out) bindings.h > $@
 
 .PHONY: test-kms
@@ -185,6 +183,12 @@ test-transactions: $(out)/seat.zig $(out)/node.o $(foreach name,$(scene_protocol
 test-seat test-pointer: test-%: $(out)/seat.zig $(pointer_objects)
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_$*.zig -Mnative_scene=$< -femit-bin=$(out)/$*-test.o
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/$*.zig -Mnative_scene=$< $(out)/$*-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1)
+
+# Fake syncobj and renderer calls, real descriptors. No device node is opened.
+.PHONY: test-dmabuf
+test-dmabuf: $(out)/kms.zig $(out)/linux-dmabuf.o $(out)/syncobj.o
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep platform -Mroot=../native_dmabuf.zig -Mnative_scene=$< -Mplatform=../platform/mod.zig -femit-bin=$(out)/dmabuf-test.o
+	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/dmabuf.zig -Mnative_scene=$< $(out)/dmabuf-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1)
 
 .PHONY: test-serial test-scroll
 test-serial test-scroll: test-%: $(out)/seat.zig

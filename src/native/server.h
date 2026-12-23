@@ -9,6 +9,8 @@
 #include <stdbool.h>
 #include <wayland-server-core.h>
 
+struct graphics;
+
 enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
 struct server;
 struct surface;

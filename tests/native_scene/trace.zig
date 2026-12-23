@@ -57,6 +57,7 @@ fn none(_: usize, _: u32) usize {
 
 pub const Slot = struct {
     resource: c.struct_wl_resource = .{},
+    interface: Interface = null,
     requests: ?*const anyopaque = null,
     data: ?*anyopaque = null,
     gone: c.wl_resource_destroy_func_t = null,
@@ -77,6 +78,7 @@ pub const Slot = struct {
     }
 };
 pub var slots: [32]Slot = @splat(.{});
+pub const server_slot = slots.len - 1;
 
 fn slotOf(resource: Resource) *Slot {
     const inner: *c.struct_wl_resource = resource;
@@ -86,10 +88,12 @@ pub fn number(resource: Resource) usize {
     return (@intFromPtr(slotOf(resource)) - @intFromPtr(&slots)) / @sizeOf(Slot);
 }
 
-export fn wl_resource_create(client: ?*c.struct_wl_client, _: [*c]const c.struct_wl_interface, version: c_int, id: u32) Resource {
-    slots[id] = .{ .version = version };
-    slots[id].resource.client = client;
-    return &slots[id].resource;
+export fn wl_resource_create(client: ?*c.struct_wl_client, interface: Interface, version: c_int, id: u32) Resource {
+    // The server picks an id for objects that it creates itself.
+    const slot = &slots[if (id == 0) server_slot else id];
+    slot.* = .{ .interface = interface, .version = version };
+    slot.resource.client = client;
+    return &slot.resource;
 }
 export fn wl_resource_set_implementation(resource: Resource, requests: ?*const anyopaque, data: ?*anyopaque, gone: c.wl_resource_destroy_func_t) void {
     const slot = slotOf(resource);
@@ -99,6 +103,9 @@ export fn wl_resource_set_implementation(resource: Resource, requests: ?*const a
 }
 export fn wl_resource_get_user_data(resource: Resource) ?*anyopaque {
     return slotOf(resource).data;
+}
+export fn wl_resource_instance_of(resource: Resource, interface: Interface, requests: ?*const anyopaque) c_int {
+    return @intFromBool(slotOf(resource).interface == interface and slotOf(resource).requests == requests);
 }
 export fn wl_resource_get_version(resource: Resource) c_int {
     return slotOf(resource).version;
@@ -135,14 +142,18 @@ export fn wl_resource_post_error(resource: Resource, code: u32, _: [*c]const u8,
     log(.post_error, .{ number(resource), code });
 }
 
-const Global = struct { interface: Interface, bind: c.wl_global_bind_func_t };
+const Global = struct { interface: Interface, bind: c.wl_global_bind_func_t, data: ?*anyopaque };
 var globals: [8]Global = undefined;
 var global_count: usize = 0;
-export fn wl_global_create(_: ?*c.struct_wl_display, interface: Interface, version: c_int, _: ?*anyopaque, bind: c.wl_global_bind_func_t) ?*c.struct_wl_global {
+export fn wl_global_create(_: ?*c.struct_wl_display, interface: Interface, version: c_int, data: ?*anyopaque, bind: c.wl_global_bind_func_t) ?*c.struct_wl_global {
     log(.global, .{version});
-    globals[global_count] = .{ .interface = interface, .bind = bind };
+    globals[global_count] = .{ .interface = interface, .bind = bind, .data = data };
     global_count += 1;
     return @ptrCast(&global_count);
+}
+pub fn globalData(interface: Interface) ?*anyopaque {
+    for (globals[0..global_count]) |global| if (global.interface == interface) return global.data;
+    unreachable;
 }
 pub fn bindGlobal(interface: Interface, client: ?*anyopaque, data: ?*anyopaque, version: u32, id: u32) void {
     for (globals[0..global_count]) |global| {
