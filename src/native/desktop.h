@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION, SHORTCUT_RECORD_SCREEN };
+enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION, SHORTCUT_RECORD_SCREEN, SHORTCUT_NOOP, SHORTCUT_START, SHORTCUT_POWER, SHORTCUT_MAXIMIZE, SHORTCUT_FULLSCREEN };
 
 struct emoji_target { uint64_t map_id, generation; bool terminal, desktop; };
 
@@ -109,6 +109,7 @@ struct desktop_host {
   void (*modifiers)(void *context, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
   void (*repeat)(void *context, int rate, int delay);
   int (*shortcut)(void *context, uint32_t key);
+  bool (*shell_shortcut)(void *context, int action);
   /* Hardware audio and backlight keys may be handled even while a shell menu has focus. */
   bool (*audio_key)(void *context, uint32_t key);
   bool (*media_key)(void *context, uint32_t key);

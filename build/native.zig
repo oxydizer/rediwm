@@ -228,6 +228,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const tray_service_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native tray service", "native app tray", "SNI " } });
     const run_tray_service_tests = b.addRunArtifact(tray_service_tests);
     b.step("test-native-tray-service", "Exercise the shared StatusNotifier and D-Bus menu protocol").dependOn(&run_tray_service_tests.step);
+    const shortcut_tests = b.addTest(.{ .root_module = module, .filters = &.{"native shortcut mapping"} });
+    const run_shortcut_tests = b.addRunArtifact(shortcut_tests);
+    b.step("test-native-shortcuts", "Exercise configured native compositor shortcut policy").dependOn(&run_shortcut_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

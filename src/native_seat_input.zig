@@ -255,6 +255,7 @@ fn escape(seat: *Seat, pressed: bool) bool {
 fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, code: u32) bool {
     if (host.audio_key) |audio_key| if (audio_key(host.context, code)) return true;
     const shortcut = host.shortcut.?(host.context, code);
+    if (shortcut == c.SHORTCUT_NOOP) return true;
     if (shortcut == c.SHORTCUT_LOCK) {
         c.lock_local(seat.server);
         return true;
@@ -296,6 +297,15 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, code: u32) bool {
     {
         if (host.media_key) |media_key| if (media_key(host.context, code)) return true;
     }
+    if (shortcut == c.SHORTCUT_START or shortcut == c.SHORTCUT_POWER) {
+        if (seat.buttons != 0 or seat.grab.target != null or seat.transfer != null or c.popup_grab(seat.server) != null or
+            (seat.focus != null and seat.focus.*.root.*.layer != null)) return false;
+        const action = host.shell_shortcut orelse return false;
+        if (!action(host.context, shortcut)) return false;
+        focus.sync(seat);
+        c.desktop_changed(seat.server);
+        return true;
+    }
     if (host.menu_open.?(host.context)) {
         host.key.?(host.context, code, true);
         c.desktop_changed(seat.server);
@@ -314,6 +324,8 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, code: u32) bool {
         c.SHORTCUT_NEXT => windows.cycle(seat, .forward),
         c.SHORTCUT_PREVIOUS => windows.cycle(seat, .backward),
         c.SHORTCUT_CLOSE => c.window_close(seat.selected),
+        c.SHORTCUT_MAXIMIZE => return c.window_toggle_mode(seat.selected, false),
+        c.SHORTCUT_FULLSCREEN => return c.window_toggle_mode(seat.selected, true),
         else => return false,
     }
     return true;

@@ -100,3 +100,35 @@ test "Xwayland hooks follow the build option, root focus and close" {
     c.window_focus(&server, null);
     try expect(focused == null);
 }
+
+test "native compositor mode shortcut shares configure intent and preserves floating restore" {
+    var server: c.struct_server = .{ .head_count = 1 };
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    server.heads[0].usable = .{ .width = 800, .height = 552 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    var tree: c.struct_rediwm_tree = .{};
+    const role = h.entries[1].handle();
+    var s: c.struct_surface = .{ .server = &server, .tree = &tree, .base = role, .role = role, .top = h.entries[2].handle(), .map_id = 44, .phase = c.ACKED };
+    s.root = &s;
+    s.window.geometry = .{ .x = 2, .y = 3, .width = 320, .height = 240 };
+    tree.node.x = 100;
+    tree.node.y = 50;
+    h.entries[1].data = &s;
+    defer h.entries[1] = .{};
+    defer c.wl_array_release(&s.serials);
+    try expect(c.window_toggle_mode(&s, false));
+    try expect(s.maximized and !s.fullscreen and entries(&s)[0].state == c.XDG_TOPLEVEL_STATE_MAXIMIZED);
+    try expect(entries(&s)[0].box.height == 552 and s.restore.x == 102 and s.restore.y == 53);
+    // Enter and leave fullscreen before any client ack; preserve pending
+    // maximize intent and the original floating geometry.
+    try expect(c.window_toggle_mode(&s, true));
+    try expect(s.fullscreen and entries(&s)[1].state == c.XDG_TOPLEVEL_STATE_FULLSCREEN and entries(&s)[1].box.height == 600);
+    try expect(c.window_toggle_mode(&s, true));
+    try expect(!s.fullscreen and entries(&s)[2].state == c.XDG_TOPLEVEL_STATE_MAXIMIZED);
+    try expect(c.window_toggle_mode(&s, false));
+    try expect(!s.maximized and entries(&s)[3].state == 0 and entries(&s)[3].box.width == 320);
+    try expect(entries(&s)[3].box.x == 102 and entries(&s)[3].box.y == 53);
+    server.locker = @ptrCast(@alignCast(&server));
+    try expect(!c.window_toggle_mode(&s, false) and entries(&s).len == 4);
+}

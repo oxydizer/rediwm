@@ -257,6 +257,14 @@ export fn window_owner(surface: [*c]Surface) [*c]Surface {
 export fn window_close(surface: [*c]Surface) void {
     log(.window_close, .{index(surface)});
 }
+var toggle_modes: usize = 0;
+var last_fullscreen: bool = false;
+export fn window_toggle_mode(surface: [*c]Surface, fullscreen: bool) bool {
+    if (surface == null) return false;
+    toggle_modes += 1;
+    last_fullscreen = fullscreen;
+    return true;
+}
 export fn window_focus(_: *Server, surface: [*c]Surface) void {
     log(.window_focus, .{index(surface)});
 }
@@ -722,4 +730,58 @@ test "native IME candidate receives pointer targeting without stealing window se
     candidate.ime_visible = false;
     try expect(c.seat_touch_focus(&seat, &candidate));
     try expect(seat.selected == &application and seat.focus == &application);
+}
+
+test "native configured menu and mode shortcuts consume presses and matching releases" {
+    const Fixture = struct {
+        var calls_count: usize = 0;
+        fn action(_: ?*anyopaque, code: c_int) callconv(.c) bool {
+            if (code != c.SHORTCUT_START and code != c.SHORTCUT_POWER) return false;
+            calls_count += 1;
+            menu = !menu;
+            return true;
+        }
+    };
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    var host = Host.table;
+    host.shell_shortcut = Fixture.action;
+    seat.server.*.desktop_input = &host;
+    seat.active = true;
+    seat.desktop_focus = false;
+    seat.server.*.locker = null;
+    locks_key = false;
+    popup = null;
+    menu = false;
+    seat.buttons = 0;
+    seat.grab.target = null;
+    seat.transfer = null;
+    Fixture.calls_count = 0;
+    toggle_modes = 0;
+    const events = &c.seat_keyboard_events;
+    shortcut = c.SHORTCUT_NOOP;
+    events.key.?(seat, null, 1, 1, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 2, 2, 30, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.keys.size == 0);
+    shortcut = c.SHORTCUT_START;
+    events.key.?(seat, null, 3, 3, 31, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(Fixture.calls_count == 1 and menu and seat.keys.size == 0);
+    events.key.?(seat, null, 4, 4, 31, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    events.key.?(seat, null, 5, 5, 31, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(Fixture.calls_count == 2 and !menu and seat.keys.size == 0);
+    events.key.?(seat, null, 6, 6, 31, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    seat.selected = &surfaces[0];
+    shortcut = c.SHORTCUT_FULLSCREEN;
+    events.key.?(seat, null, 7, 7, 32, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 8, 8, 32, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(toggle_modes == 1 and last_fullscreen and seat.keys.size == 0);
+    shortcut = c.SHORTCUT_MAXIMIZE;
+    events.key.?(seat, null, 9, 9, 33, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 10, 10, 33, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(toggle_modes == 2 and !last_fullscreen and seat.keys.size == 0);
+    seat.server.*.locker = &seat.server.*.guard;
+    locks_key = true;
+    events.key.?(seat, null, 11, 11, 33, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(toggle_modes == 2 and Fixture.calls_count == 2);
+    locks_key = false;
 }

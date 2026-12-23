@@ -1297,32 +1297,42 @@ const Host = struct {
     }
 
     fn shortcut(context: ?*anyopaque, code: u32) callconv(.c) c_int {
+        if (code > std.math.maxInt(u32) - 8) return native.SHORTCUT_NONE;
         const self = from(context);
         const state = self.keys.xkb_state orelse return native.SHORTCUT_NONE;
         const logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
         const sym = c.xkb_state_key_get_one_sym(state, code + 8);
-        const mods = .{ .ctrl = self.target.ctrl, .alt = self.target.alt, .shift = self.target.shift, .logo = logo };
-        if (self.preferences) |*prefs| {
-            if (prefs.lookupKeybind(mods, @fromBackingInt(sym))) |action| {
-                if (auth_enabled and action == .lock_screen) return native.SHORTCUT_LOCK;
-                if (action == .toggle_emoji) return native.SHORTCUT_EMOJI;
-                if (@import("native_options").recorder and action == .record_screen) return native.SHORTCUT_RECORD_SCREEN;
-                if (action == .screenshot_region) return native.SHORTCUT_SCREENSHOT_REGION;
-                if (action == .screenshot_output) return native.SHORTCUT_SCREENSHOT_OUTPUT;
-            }
-        } else {
-            if (auth_enabled and logo and !mods.ctrl and !mods.alt and !mods.shift and sym == c.XKB_KEY_l) return native.SHORTCUT_LOCK;
-            if (mods.ctrl and !logo and !mods.alt and !mods.shift and sym == c.XKB_KEY_period) return native.SHORTCUT_EMOJI;
-            if (@import("native_options").recorder and mods.ctrl and mods.shift and !mods.alt and !logo and (sym == c.XKB_KEY_r or sym == c.XKB_KEY_R)) return native.SHORTCUT_RECORD_SCREEN;
-            if (mods.ctrl and mods.shift and !mods.alt and !logo and (sym == c.XKB_KEY_s or sym == c.XKB_KEY_S)) return native.SHORTCUT_SCREENSHOT_REGION;
-            if (!mods.ctrl and !mods.alt and !mods.shift and (sym == c.XKB_KEY_Print or sym == c.XKB_KEY_Sys_Req)) return native.SHORTCUT_SCREENSHOT_OUTPUT;
+        const mods: config.keybinds.ModifierMask = .{ .ctrl = self.target.ctrl, .alt = self.target.alt, .shift = self.target.shift, .logo = logo };
+        const mapping = @import("native_shortcut.zig");
+        // A loaded configuration is authoritative, including unbound and
+        // explicitly disabled shortcuts. Hard-coded defaults are only for
+        // the no-configuration recovery path.
+        if (self.preferences) |*prefs| return mapping.configured(prefs.lookupKeybind(mods, @fromBackingInt(sym)), auth_enabled, @import("native_options").recorder);
+        return mapping.fallback(mods, sym, auth_enabled, @import("native_options").recorder);
+    }
+
+    fn shellShortcut(context: ?*anyopaque, action: c_int) callconv(.c) bool {
+        const self = from(context);
+        if (!native.desktop_hardware_active(self.server)) return false;
+        if (self.app == null) return false;
+        self.text_paste.cancel();
+        switch (action) {
+            native.SHORTCUT_START => {
+                const was_open = self.bar.start.open;
+                self.bar.dismiss();
+                if (!was_open) self.bar.start.show(&self.app.?);
+            },
+            native.SHORTCUT_POWER => {
+                const was_open = self.bar.power_menu.open;
+                self.bar.dismiss();
+                if (!was_open) self.bar.openPower();
+            },
+            else => return false,
         }
-        if (!self.target.alt or self.target.ctrl) return native.SHORTCUT_NONE;
-        return switch (c.xkb_state_key_get_one_sym(state, code + 8)) {
-            c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab => if (self.target.shift) native.SHORTCUT_PREVIOUS else native.SHORTCUT_NEXT,
-            c.XKB_KEY_F4 => native.SHORTCUT_CLOSE,
-            else => native.SHORTCUT_NONE,
-        };
+        self.bar.layoutMenu();
+        self.bar.dirty = true;
+        self.keys.reset();
+        return true;
     }
 
     fn key(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
@@ -1762,6 +1772,7 @@ pub fn main(init: std.process.Init) u8 {
         .modifiers = Host.modifiers,
         .repeat = Host.repeatInfo,
         .shortcut = Host.shortcut,
+        .shell_shortcut = Host.shellShortcut,
         .audio_key = Host.audioKey,
         .media_key = Host.mediaKey,
         .emoji_open = Host.emojiOpen,
@@ -1808,6 +1819,7 @@ pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.s
 }
 
 test {
+    _ = @import("native_shortcut.zig");
     _ = @import("tray_service.zig");
     _ = @import("taskbar/native_app_tray.zig");
     _ = @import("taskbar/native_start.zig");
