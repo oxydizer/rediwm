@@ -43,6 +43,12 @@ def run(scale):
                       if w.get("semantic_id") == "text_input" and w.get("is_focused")]
             return fields[0] if fields else None
 
+        def click_search():
+            # The menu has its own dispatcher, so `is_focused` is Settings only.
+            box = next(w["global_box"] for w in ipc.get_widget_tree("start_menu")["widgets"]
+                       if w.get("semantic_id") == "text_input")
+            ipc.click_at(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
+
         try:
             app = peer("app", APP_ID)
             ime = peer("ime", "ime")
@@ -83,10 +89,8 @@ def run(scale):
             wait_for(lambda: search_text() == "微a", lambda: f"passed-back key: {search_text()!r}")
 
             # Composing over a selection edits nothing until it commits.
-            search = next(w["path"] for w in ipc.get_widget_tree("start_menu")["widgets"]
-                          if w.get("semantic_id") == "text_input" and w.get("is_focused"))
-            ipc.click_widget(search)
-            ipc.click_widget(search)  # a double click selects the word
+            click_search()
+            click_search()  # a double click selects the word
             ime.send("preedit-text huan")
             ime.send("sync")
             assert search_text() == "微a", f"composing deleted the selection: {search_text()!r}"
@@ -101,12 +105,12 @@ def run(scale):
             resets = ime.text().count("deactivate\n")
             ime.send("preedit-text zhong")
             ime.send("sync")
-            ipc.click_widget(search)
+            click_search()
             wait_for(lambda: ime.text().count("deactivate\n") > resets, "the press did not reset the method")
             wait_field("start_menu")
             assert search_text() == "换", f"the press typed the composition: {search_text()!r}"
             ime.send("commit-text 国")
-            wait_for(lambda: sorted(search_text()) == sorted("换国"),
+            wait_for(lambda: search_text() == "换国",
                      lambda: f"the method is dead after a press: {search_text()!r}")
 
             # The candidate window shows beside the search box.
