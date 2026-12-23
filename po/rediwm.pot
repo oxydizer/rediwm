@@ -1900,6 +1900,10 @@ msgstr ""
 msgid "Clear shortcut search"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Click Lock"
+msgstr ""
+
 #: src/widget_factory/pages.zig
 msgid "Click a swatch to select it."
 msgstr ""
@@ -5446,6 +5450,18 @@ msgstr ""
 msgid "Left / right"
 msgstr ""
 
+#: src/control_center/sections/input.zig
+msgid "Left, middle, right"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "Left, right, middle"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "Left, right, none"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Left-handed mode"
 msgstr ""
@@ -6886,8 +6902,20 @@ msgstr ""
 msgid "Once · Select days to repeat"
 msgstr ""
 
+#: src/control_center/sections/input.zig
+msgid "One finger"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "One or two fingers"
+msgstr ""
+
 #: src/control_center/sections/desktop.zig
 msgid "One third"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "One, two, or three fingers"
 msgstr ""
 
 #: src/printing/options.zig
@@ -9919,6 +9947,14 @@ msgid "Tap and drag"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "Tap and drag fingers"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Tap button mapping"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "Tap to click"
 msgstr ""
 
@@ -12157,6 +12193,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "mouse buttons swap primary"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "mouse drag accessibility"
 msgstr ""
 
 #: src/control_center/search_index.zig

@@ -400,6 +400,9 @@ pub fn applyPointerDevice(pointer: *Pointer) void {
         .{ "left_handed", libinput.setLeftHanded },
         .{ "tap_to_click", libinput.setTapToClick },
         .{ "tap_drag", libinput.setTapDrag },
+        .{ "click_lock", libinput.setClickLock },
+        .{ "tap_button_map", libinput.setTapButtonMap },
+        .{ "tap_drag_fingers", libinput.setTapDragFingers },
         .{ "disable_while_typing", libinput.setDisableWhileTyping },
     }) |setting| {
         // Unsupported settings inherit harmlessly; rejected supported values

@@ -11,6 +11,9 @@ pub const Record = struct {
     left_handed: ?bool = null,
     tap_to_click: ?bool = null,
     tap_drag: ?bool = null,
+    click_lock: ?bool = null,
+    tap_button_map: ?loader.InputConfig.TapButtonMap = null,
+    tap_drag_fingers: ?loader.InputConfig.TapDragFingers = null,
     disable_while_typing: ?bool = null,
     /// Touchscreen mapping: a connector name. Omitted (or reset) selects
     /// automatic mapping. String fields need arena ownership and
@@ -24,6 +27,9 @@ pub const Effective = struct {
     left_handed: bool,
     tap_to_click: bool,
     tap_drag: bool,
+    click_lock: bool,
+    tap_button_map: loader.InputConfig.TapButtonMap,
+    tap_drag_fingers: loader.InputConfig.TapDragFingers,
     disable_while_typing: bool,
 };
 
@@ -49,6 +55,9 @@ pub fn resolve(defaults: loader.InputConfig, records: []const Record, id: ?[]con
         .left_handed = defaults.left_handed,
         .tap_to_click = defaults.tap_to_click,
         .tap_drag = defaults.tap_drag,
+        .click_lock = defaults.click_lock,
+        .tap_button_map = defaults.tap_button_map,
+        .tap_drag_fingers = defaults.tap_drag_fingers,
         .disable_while_typing = if (touchpad) defaults.disable_while_typing_touchpad else defaults.disable_while_typing,
     };
     const identity = id orelse return effective;
