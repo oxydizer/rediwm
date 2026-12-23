@@ -976,8 +976,17 @@ test "native workspace moves owner group, restores per-workspace selection and f
     var state: c.struct_desktop_workspace_state = .{};
     c.desktop_workspace_state(seat.server, &state);
     try expect(state.enabled and state.current == 1 and state.existing & 9 == 9 and state.occupied & 8 != 0);
+    try expect(!state.split_mode and !state.split_active);
+    seat.server.*.automatic_layout = true;
+    seat.server.*.automatic_suspended = 8;
+    c.desktop_workspace_state(seat.server, &state);
+    try expect(state.split_mode and state.split_active);
     try expect(c.desktop_workspace_select(seat.server, 4));
     try expect(seat.selected == &surfaces[1]);
+    c.desktop_workspace_state(seat.server, &state);
+    try expect(state.split_mode and !state.split_active);
+    seat.server.*.automatic_layout = false;
+    seat.server.*.automatic_suspended = 0;
     try expect(c.desktop_workspace_cycle(seat.server, false));
     try expect(seat.server.*.workspace_id == 1 and seat.selected == null);
     try expect(c.desktop_workspace_cycle(seat.server, true));

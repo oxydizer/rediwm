@@ -222,7 +222,7 @@ export fn desktop_workspace_cycle(server: *c.struct_server, forward: bool) bool 
 
 export fn desktop_workspace_state(server: *c.struct_server, state: *c.struct_desktop_workspace_state) void {
     const id = workspace.active(server);
-    state.* = .{ .enabled = server.workspace_enabled, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0 };
+    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0 };
     var windows = wl.Surfaces.init(&server.surfaces);
     while (windows.next()) |surface| {
         if (surface.owner != null or !presentAny(surface)) continue;

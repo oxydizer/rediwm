@@ -51,7 +51,6 @@ const Entry = struct {
 };
 
 const State = struct {
-    suspended: [workspace.count]bool = @splat(false),
     trees: [workspace.count][c.MAX_HEADS]Entry = @splat(@splat(.{})),
 };
 
@@ -69,6 +68,7 @@ pub export fn desktop_layout_finish(server: *Server) void {
     for (&current.trees) |*group| for (group) |*entry| entry.deinit();
     alloc.destroy(current);
     server.automatic_layout_state = null;
+    server.automatic_suspended = 0;
 }
 
 pub export fn desktop_layout_enabled(raw: *anyopaque) bool {
@@ -118,9 +118,8 @@ pub export fn window_toggle_floating(target: ?*Surface) bool {
 pub export fn desktop_layout_workspace_toggle(raw: *anyopaque) bool {
     const server: *Server = @ptrCast(@alignCast(raw));
     if (!server.automatic_layout or server.locker != null) return false;
-    const current = state(server) orelse return false;
-    const index = workspace.active(server) - 1;
-    current.suspended[index] = !current.suspended[index];
+    _ = state(server) orelse return false;
+    server.automatic_suspended ^= workspace.bit(workspace.active(server));
     c.repaint(server);
     return true;
 }
@@ -133,7 +132,7 @@ pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
     desktop_layout_sync(server);
     const current = state(server) orelse return false;
     const slot = workspace.active(server) - 1;
-    if (current.suspended[slot]) return false;
+    if (server.automatic_suspended & workspace.bit(slot + 1) != 0) return false;
     const entry = &current.trees[slot][headFor(server, surface)];
     if (!entry.valid) return false;
     const key: layout.Key = .{ .id = surface.map_id };
@@ -212,7 +211,7 @@ pub export fn desktop_layout_sync(server: *Server) void {
     if (server.head_count == 0 or server.head_count > c.MAX_HEADS) return;
     const current = state(server) orelse return;
     const active = workspace.active(server);
-    if (current.suspended[active - 1]) {
+    if (server.automatic_suspended & workspace.bit(active) != 0) {
         var visible = wl.Surfaces.init(&server.surfaces);
         while (visible.next()) |surface| {
             if (mapped(surface) and workspace.visible(surface)) clear(surface);

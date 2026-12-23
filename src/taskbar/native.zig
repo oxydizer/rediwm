@@ -1196,6 +1196,10 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
             const id = std.fmt.allocPrint(mem, "workspaces/{d}", .{number}) catch return;
             controls.append(mem, .{ .id = id, .rect = self.workspace_menu.cellGlobal(@intCast(number)).rect() }) catch return;
         }
+        const menu = @import("native_workspace_menu.zig");
+        controls.append(mem, .{ .id = "workspaces/classic", .rect = self.workspace_menu.cellGlobal(menu.classic_id).rect() }) catch return;
+        controls.append(mem, .{ .id = "workspaces/tiling", .rect = self.workspace_menu.cellGlobal(menu.tiling_id).rect() }) catch return;
+        if (self.workspace_state.split_mode) controls.append(mem, .{ .id = "workspaces/floating", .rect = self.workspace_menu.cellGlobal(menu.floating_id).rect() }) catch return;
     }
     if (self.visible and self.transfer_box.width > 0) {
         var b = self.transfer_box;

@@ -1439,10 +1439,7 @@ const Host = struct {
                 const enabled = !native.desktop_layout_enabled(self.server);
                 self.bar.dismiss();
                 self.shell_ime.retire(&self.bar, &self.app.?);
-                native.desktop_layout_set(self.server, enabled);
-                // Choose the configured profile while this opt-in session is
-                // running. Do not rewrite the user's default desktop config.
-                if (self.preferences) |*prefs| prefs.compositor.desktop_mode = if (enabled) .tiling else .classic;
+                self.setNativeLayout(enabled);
             },
             native.SHORTCUT_POWER => {
                 const was_open = self.bar.power_menu.open;
@@ -1790,6 +1787,13 @@ const Host = struct {
         self.bar.dirty = true;
     }
 
+    fn setNativeLayout(self: *Host, enabled: bool) void {
+        native.desktop_layout_set(self.server, enabled);
+        // Choose the configured profile for this session without changing
+        // the user's installed default desktop preferences.
+        if (self.preferences) |*prefs| prefs.compositor.desktop_mode = if (enabled) .tiling else .classic;
+    }
+
     fn runWorkspaceSelection(self: *Host) void {
         const id = self.bar.workspace_selection orelse return;
         self.bar.workspace_selection = null;
@@ -1797,7 +1801,13 @@ const Host = struct {
         self.text_paste.cancel();
         self.bar.dismiss();
         if (self.app) |*app| self.shell_ime.retire(&self.bar, app);
-        _ = native.desktop_workspace_select(self.server, id);
+        const menu = @import("taskbar/native_workspace_menu.zig");
+        switch (id) {
+            menu.classic_id => self.setNativeLayout(false),
+            menu.tiling_id => self.setNativeLayout(true),
+            menu.floating_id => _ = native.desktop_layout_workspace_toggle(self.server),
+            else => _ = native.desktop_workspace_select(self.server, id),
+        }
         native.desktop_workspace_state(self.server, &self.bar.workspace_state);
         self.bar.layoutMenu();
         self.bar.dirty = true;

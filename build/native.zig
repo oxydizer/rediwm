@@ -238,7 +238,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     b.step("test-native-shell-ime", "Exercise native shell text-field composition and lifetime").dependOn(&b.addRunArtifact(shell_ime_tests).step);
     const transfer_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native transfer subscriber", "native transfer panel" } });
     b.step("test-native-transfer-subscriber", "Exercise shared Files subscription over a private stream").dependOn(&b.addRunArtifact(transfer_tests).step);
-    const workspace_tests = b.addTest(.{ .root_module = module, .filters = &.{"native workspace selector"} });
+    const workspace_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native workspace selector", "native workspace layout controls" } });
     b.step("test-native-workspaces", "Exercise native workspace indicator and selector").dependOn(&b.addRunArtifact(workspace_tests).step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
