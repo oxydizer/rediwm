@@ -23,3 +23,4 @@
 #include <poll.h>
 #include <fcntl.h>
 #include <errno.h>
+#include "layer-shell-server.h"

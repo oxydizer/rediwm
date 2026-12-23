@@ -40,7 +40,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     const objects = archive.addOutputDirectoryArg2("native", .{ .prefix = "out=", .make_absolute = true });
     for ([_][]const u8{
         "native/color.c",      "native/color.h",
-        "native/layer.c",      "native/layer.h",
         "native/popup.c",      "native/popup.h",
         "native/output.c",     "native/output.h",
         "native/window.c",     "native/window.h",
@@ -58,6 +57,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         "scene_sector.h",      "surface_layout.h",
     }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
     archive.addFileInput(b.path("src/native/protocols.h"));
+    archive.addFileInput(b.path("src/native/layer.h"));
     archive.addFileInput(b.path("src/native/lock.h"));
     archive.addFileInput(b.path("src/native/drag.h"));
     archive.addFileInput(b.path("src/native/clipboard.h"));

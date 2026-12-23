@@ -735,4 +735,5 @@ test {
     _ = @import("selection.zig");
     _ = @import("lock.zig");
     _ = @import("security.zig");
+    _ = @import("layer.zig");
 }

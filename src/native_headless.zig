@@ -19,10 +19,6 @@ pub export fn native_wake_fd() c_int {
 
 const layers = @import("layer_layout.zig");
 
-pub export fn native_layer_layout(full: *const layers.Box, usable: *layers.Box, request: *const layers.Request, mapped: bool, box: *layers.Box) void {
-    box.* = layers.place(full.*, usable, request.*, mapped);
-}
-
 pub export fn native_output_positions(boxes: [*]layers.Box, count: usize, pinned: u32) void {
     var row: @import("output/auto_row.zig") = .{};
     for (boxes[0..count], 0..) |box, index| {
