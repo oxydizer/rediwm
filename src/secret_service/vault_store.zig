@@ -408,3 +408,70 @@ test "busy saves preserve the snapshot, but stale saves lock the vault" {
     try vault.unlock(password);
     try std.testing.expectEqualStrings("new", try vault.snapshot());
 }
+
+test "orphaned backup is never treated as an empty vault" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const store = try testStore(tmp.dir);
+    defer store.deinit();
+    const password = "synthetic orphan recovery password";
+    var writer = try store.create(password, "first");
+    defer writer.deinit();
+    try writer.save(store, "second");
+    const backup = try store.read(previous_name);
+    defer store.allocator.free(backup);
+
+    // Model an incomplete on-disk state using only the disposable directory.
+    try store.dir.deleteFile(store.io, current_name);
+    try std.testing.expectEqual(Presence.recovery_required, try store.presence());
+    var vault = try LockedVault.init(store.dir, store.io, store.allocator);
+    defer vault.deinit();
+    try std.testing.expectError(error.FileNotFound, vault.unlock(password));
+    try std.testing.expectError(error.VaultAlreadyExists, vault.initialize(password));
+    try std.testing.expect(vault.isLocked());
+    try std.testing.expectError(error.VaultLocked, vault.snapshot());
+    try std.testing.expect(!try store.exists(current_name));
+    try std.testing.expectError(error.AuthenticationFailed, store.readPrevious("wrong synthetic password"));
+    var recovered = try store.readPrevious(password);
+    defer recovered.deinit();
+    try std.testing.expectEqualStrings("first", recovered.plaintext);
+    const after = try store.read(previous_name);
+    defer store.allocator.free(after);
+    try std.testing.expectEqualSlices(u8, backup, after);
+    try std.testing.expect(!try store.exists(current_name));
+}
+
+test "restart after publishing predecessor but before new primary preserves current snapshot" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const store = try testStore(tmp.dir);
+    defer store.deinit();
+    const password = "synthetic interrupted publication password";
+    {
+        var writer = try store.create(password, "first");
+        defer writer.deinit();
+        try writer.save(store, "second");
+        // Model the durable intermediate publication state, not a power-cut test.
+        try store.publish(previous_name, writer.expected, true);
+    }
+    const before = try store.read(current_name);
+    defer store.allocator.free(before);
+    const backup = try store.read(previous_name);
+    defer store.allocator.free(backup);
+    try std.testing.expectEqualSlices(u8, before, backup);
+
+    var reopened = try LockedVault.init(store.dir, store.io, store.allocator);
+    defer reopened.deinit();
+    try reopened.unlock(password);
+    try std.testing.expectEqualStrings("second", try reopened.snapshot());
+    try reopened.save("third");
+    reopened.lock();
+    try reopened.unlock(password);
+    try std.testing.expectEqualStrings("third", try reopened.snapshot());
+    var previous = try store.readPrevious(password);
+    defer previous.deinit();
+    try std.testing.expectEqualStrings("second", previous.plaintext);
+    const after = try store.read(previous_name);
+    defer store.allocator.free(after);
+    try std.testing.expectEqualSlices(u8, before, after);
+}
