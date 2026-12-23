@@ -109,6 +109,7 @@ pub export fn surface_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy: *F
             continue;
         };
         if (server.drag_icon != null and surface.root == server.drag_icon) continue;
+        if (surface.root != null and surface.root.*.ime_role and !surface.root.*.ime_visible) continue;
         if (surface_local(surface, x, y, false, sx, sy)) return surface;
     }
     return null;
@@ -121,7 +122,7 @@ pub export fn map_content(surface: *Surface) void {
     // even when its own buffer has already been applied in desync mode.
     const attached = (layer != null and layer.*.head != null and layer.*.current.initialized) or
         surface.top != null or surface.xwindow != null or surface.lock_head != null or
-        server.drag_icon == @as([*c]Surface, surface) or
+        server.drag_icon == @as([*c]Surface, surface) or (surface.ime_role and surface.ime_visible and surface.ime_popup != null) or
         surface.tree.*.node.parent != &server.scene.*.tree;
     var enabled = surface.base != null and surface.visual.buffer.*.image != null and attached and !surface.minimized;
     if (enabled and surface.map_id == 0 and isWindow(surface)) {

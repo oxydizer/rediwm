@@ -152,6 +152,7 @@ fn orphan(resource: Resource) void {
 }
 
 fn baseGone(surface: *Surface) void {
+    if (surface.ime_popup_gone) |gone| gone(surface);
     if (@hasDecl(c, "xwm_forget")) {
         if (surface.xwayland) c.xwm_forget(surface);
     }
@@ -207,7 +208,7 @@ export fn resource_gone(resource: Resource) void {
 
 fn destroySurface(client: Client, resource: Resource) callconv(.c) void {
     const surface = from(resource);
-    if ((resource == surface.base and surface.role != null) or
+    if ((resource == surface.base and (surface.role != null or surface.ime_popup != null)) or
         (resource == surface.role and (surface.top != null or surface.popup.resource != null)))
         return c.wl_client_post_implementation_error(client, "destroy role objects first");
     c.wl_resource_destroy(resource);
@@ -314,7 +315,7 @@ const role_requests: c.struct_xdg_surface_interface = .{
 
 fn inUse(surface: *const Surface) bool {
     return surface.layer_role or surface.xwayland or surface.role != null or surface.lock_role or surface.cursor_role or
-        surface.drag_role or surface.was_child or surface.visual.buffer.*.image != null or surface.pending != null;
+        surface.drag_role or surface.ime_role or surface.was_child or surface.visual.buffer.*.image != null or surface.pending != null;
 }
 
 fn getRole(client: Client, resource: Resource, id: u32, base: Resource) callconv(.c) void {

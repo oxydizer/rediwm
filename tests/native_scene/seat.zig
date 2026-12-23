@@ -707,3 +707,19 @@ test "native keyboard group bridge accepts only live direct keyboards, including
     try expect(!c.desktop_set_keyboard_group(&local_server, 1));
     try expect(fixture.requested == 0);
 }
+
+test "native IME candidate receives pointer targeting without stealing window selection" {
+    popup = null;
+    exclusive = null;
+    var fixture_server: Server = .{};
+    var application: Surface = .{ .map_id = 33 };
+    var candidate: Surface = .{ .ime_role = true, .ime_visible = true };
+    application.root = &application;
+    candidate.root = &candidate;
+    var seat: Seat = .{ .server = &fixture_server, .selected = &application, .focus = &application, .active = true };
+    try expect(c.seat_touch_focus(&seat, &candidate));
+    try expect(seat.selected == &application and seat.focus == &application);
+    candidate.ime_visible = false;
+    try expect(c.seat_touch_focus(&seat, &candidate));
+    try expect(seat.selected == &application and seat.focus == &application);
+}

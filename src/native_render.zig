@@ -185,8 +185,22 @@ export fn repaint(server: *Server) void {
     c.tree_stack(server);
     if (!layoutScene(server)) return c.desktop_session_failed(server);
     c.cull_covered(server);
-    c.capture_sync(server);
+    if (server.ime_order == null) c.capture_sync(server);
     if (server.sync_focus) |sync| sync(server.seat);
+    // IME candidates belong to the *confirmed* focused text field. Resolve
+    // them after focus and surface geometry, before rendering or capture.
+    // The second bounded pass also retires a popup hidden by focus sync.
+    if (server.ime_order) |order| {
+        for (0..2) |pass| {
+            if (!order(server)) break;
+            if (server.drag_icon != null) c.rediwm_node_raise_to_top(&server.drag_icon.*.tree.*.node);
+            c.tree_stack(server);
+            if (!layoutScene(server)) return c.desktop_session_failed(server);
+            c.cull_covered(server);
+            if (pass == 0) if (server.sync_focus) |sync| sync(server.seat);
+        }
+        c.capture_sync(server);
+    }
     // Input and output membership follow every applied commit. Only the
     // final visible state in this dispatch needs an output buffer.
     if (!server.batch_frames) return render(server);

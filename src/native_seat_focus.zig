@@ -21,7 +21,7 @@ pub fn nextSerial(seat: *const Seat) u32 {
 
 pub fn mapped(candidate: ?*const Surface) bool {
     const surface = candidate orelse return false;
-    return surface.root != null and surface.base != null;
+    return surface.root != null and surface.base != null and (!surface.root.*.ime_role or surface.root.*.ime_visible);
 }
 
 pub fn sendFrame(resource: Resource) void {
@@ -141,7 +141,7 @@ fn syncLock(seat: *Seat) void {
 // The X server handles keyboard grabs for its menus. Pointer delivery
 // to an override-redirect window must not replace the managed selection.
 pub fn selectable(surface: *Surface) bool {
-    return !surface.x_unmanaged and c.layer_accepts_focus(surface);
+    return !surface.x_unmanaged and !surface.ime_role and c.layer_accepts_focus(surface);
 }
 
 fn syncPointer(seat: *Seat, popup: ?*Surface) void {

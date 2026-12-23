@@ -333,3 +333,106 @@ test "direct IME virtual keyboard accepts only owner and physical map, never lea
     h.entries[1] = .{};
     h.entries[4] = .{};
 }
+
+test "direct IME candidate popup follows real scene geometry and retires on lock, role and owner loss" {
+    h.globals = 0;
+    h.errors = 0;
+    h.events = @splat(0);
+    h.method_events = @splat(0);
+    h.grab_events = @splat(0);
+    const scene = c.rediwm_scene_create(null, null) orelse return error.Scene;
+    defer c.rediwm_scene_destroy(scene);
+    var server: c.struct_server = .{ .publish = publish, .scene = scene, .head_count = 2 };
+    server.heads[0].box = .{ .x = 0, .y = 0, .width = 800, .height = 600 };
+    server.heads[0].usable = server.heads[0].box;
+    server.heads[1].box = .{ .x = 800, .y = 0, .width = 640, .height = 600 };
+    server.heads[1].usable = server.heads[1].box;
+    var seat: c.struct_seat = .{ .server = &server, .active = true };
+    server.seat = &seat;
+    c.wl_list_init(&seat.text.inputs);
+    const app: *c.struct_wl_client = @ptrCast(&seat);
+    const ime: *c.struct_wl_client = @ptrCast(&server);
+    var field: c.struct_surface = .{
+        .server = &server,
+        .base = h.entries[4].handle(),
+        .client_width = 300,
+        .client_height = 100,
+    };
+    field.base.*.client = app;
+    field.root = &field;
+    field.visual.box = .{ .x = 100, .y = 520, .width = 300, .height = 100 };
+    field.visual.outputs = 1;
+    seat.focus = &field;
+    h.entries[1].data = &seat;
+    try expect(c.text_init_direct(&seat));
+    h.bindings[0].?(app, &seat, 1, 2);
+    h.entries[2].requests(c.struct_zwp_text_input_manager_v3_interface).get_text_input.?(app, h.entries[2].handle(), 3, h.entries[1].handle());
+    const input = h.entries[3].handle();
+    const ir = h.entries[3].requests(c.struct_zwp_text_input_v3_interface);
+    h.bindings[1].?(ime, &seat, 1, 5);
+    h.entries[5].requests(c.struct_zwp_input_method_manager_v2_interface).get_input_method.?(ime, h.entries[5].handle(), h.entries[1].handle(), 6);
+    const method = h.entries[6].handle();
+    const mr = h.entries[6].requests(c.struct_zwp_input_method_v2_interface);
+    ir.enable.?(app, input);
+    ir.set_cursor_rectangle.?(app, input, 30, 60, 4, 16);
+    ir.commit.?(app, input);
+    var candidate: c.struct_surface = .{ .server = &server, .base = h.entries[11].handle() };
+    candidate.base.*.client = ime;
+    h.entries[11].data = &candidate;
+    candidate.tree = c.rediwm_tree_create(&scene.*.tree) orelse return error.Tree;
+    candidate.visual.buffer = c.rediwm_buffer_create_bound(candidate.tree, null, null) orelse return error.Buffer;
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 220, 90, null, 0) orelse return error.Image;
+    defer _ = c.pixman_image_unref(image);
+    c.rediwm_buffer_set_image(candidate.visual.buffer, image);
+    c.rediwm_buffer_set_dest_size(candidate.visual.buffer, 220, 90);
+    mr.get_input_popup_surface.?(ime, method, 7, candidate.base);
+    try expect(candidate.ime_role and candidate.ime_popup != null);
+    try expect(server.ime_order.?(&server));
+    try expect(candidate.ime_visible and candidate.tree.*.node.enabled);
+    try expect(candidate.tree.*.node.x == 130 and candidate.tree.*.node.y == 490);
+    try expect(h.grab_events[c.ZWP_INPUT_POPUP_SURFACE_V2_TEXT_INPUT_RECTANGLE] == 1);
+    try expect(!server.ime_order.?(&server)); // unchanged caret is quiet
+    field.visual.box = .{ .x = 780, .y = 130, .width = 300, .height = 100 };
+    ir.set_cursor_rectangle.?(app, input, 80, 20, 4, 16);
+    ir.commit.?(app, input);
+    try expect(server.ime_order.?(&server));
+    try expect(candidate.tree.*.node.x == 860 and candidate.tree.*.node.y == 166);
+    try expect(candidate.ime_visible);
+    // The popup role is exclusive, even for the same method.
+    mr.get_input_popup_surface.?(ime, method, 9, candidate.base);
+    try expect(h.errors == 1 and h.last_error == c.ZWP_INPUT_METHOD_V2_ERROR_ROLE);
+    // Hide instead of spilling an oversized candidate across output edges.
+    c.rediwm_buffer_set_dest_size(candidate.visual.buffer, 1000, 90);
+    try expect(server.ime_order.?(&server));
+    try expect(!candidate.ime_visible and !candidate.tree.*.node.enabled);
+    c.rediwm_buffer_set_dest_size(candidate.visual.buffer, 220, 90);
+    try expect(server.ime_order.?(&server));
+    try expect(candidate.ime_visible);
+    server.locker = @ptrCast(@alignCast(&server));
+    c.text_sync(&seat);
+    try expect(server.ime_order.?(&server));
+    try expect(!candidate.ime_visible and !candidate.tree.*.node.enabled);
+    server.locker = null;
+    c.text_sync(&seat);
+    _ = server.ime_order.?(&server);
+    try expect(!candidate.ime_visible);
+    ir.enable.?(app, input);
+    ir.set_cursor_rectangle.?(app, input, 80, 20, 4, 16);
+    ir.commit.?(app, input);
+    try expect(server.ime_order.?(&server));
+    try expect(candidate.ime_visible);
+    // Surface destruction orphans the role; destroying the method afterward
+    // cannot dereference the retired surface.
+    candidate.ime_popup_gone.?(&candidate);
+    try expect(candidate.ime_popup == null and !candidate.ime_visible);
+    mr.destroy.?(ime, method);
+    try expect(seat.text.method == null and seat.text.active == null);
+    ir.destroy.?(app, input);
+    c.text_finish(&seat);
+    try expect(server.ime_order == null);
+    c.wl_resource_destroy(h.entries[5].handle());
+    c.wl_resource_destroy(h.entries[2].handle());
+    h.entries[1] = .{};
+    h.entries[4] = .{};
+    h.entries[11] = .{};
+}

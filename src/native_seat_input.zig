@@ -153,6 +153,9 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     const seat = from(data);
     c.idle_activity(seat);
     interruptTouch(seat, pointer);
+    // An IME role may retire between pointer motion and the next button.
+    // Drop its stale hit before accepting a new press or any held release.
+    if (seat.hover != null and seat.hover.*.root != null and seat.hover.*.root.*.ime_role and !seat.hover.*.root.*.ime_visible) focus.sync(seat);
     const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
     if (shellButton(seat, code, pressed)) return;
     if (pressed) {

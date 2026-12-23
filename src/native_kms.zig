@@ -94,6 +94,7 @@ pub const Kms = struct {
         for (self.active()) |*output| if (!output.prepare()) return false;
         self.events = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.display), self.fd, c.WL_EVENT_READABLE, dispatch, self);
         if (self.events == null or (!self.started and !c.seat_init(server))) return false;
+        if (!self.started and !c.text_init_direct(server.seat orelse return false)) return false;
         server.publish = publish;
         server.request_frame = requestFrame;
         if (!c.desktop_configure(server, self.host)) return false;

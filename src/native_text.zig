@@ -285,6 +285,11 @@ export fn text_bind_parent(seat: *c.struct_seat, registry: ?*c.struct_wl_registr
 }
 export fn text_finish(seat: *c.struct_seat) void {
     deactivate(&seat.text);
+    if (seat.text.direct) {
+        if (seat.server.*.ime_refresh_idle) |idle| _ = c.wl_event_source_remove(idle);
+        seat.server.*.ime_refresh_idle = null;
+        seat.server.*.ime_order = null;
+    }
     if (seat.text.manager != null) c.zwp_text_input_manager_v3_destroy(seat.text.manager);
 }
 
@@ -323,6 +328,7 @@ const Method = struct {
     resource: R,
     grab: R = null,
     virtual: ?*Virtual = null,
+    popups: std.ArrayList(*ImePopup) = .empty,
     serial: u32 = 0,
     enabled: bool = false,
     pending: Pending = .{},
@@ -337,6 +343,7 @@ const Method = struct {
         self.pending.reset();
         self.enabled = true;
         c.zwp_input_method_v2_send_activate(self.resource);
+        if (self.popups.items.len != 0) schedulePopup(self.seat.server);
         if (self.grab != null) self.sendModifiers();
     }
 
@@ -347,6 +354,7 @@ const Method = struct {
         c.zwp_input_method_v2_send_text_change_cause(self.resource, field.cause);
         field.cause = 0;
         self.done();
+        if (self.popups.items.len != 0) schedulePopup(self.seat.server);
     }
 
     fn releaseHeld(self: *Method) void {
@@ -364,6 +372,8 @@ const Method = struct {
         self.releaseHeld();
         if (self.virtual) |keyboard| keyboard.retire();
         self.enabled = false;
+        for (self.popups.items) |popup| popup.hide();
+        if (self.popups.items.len != 0) schedulePopup(self.seat.server);
         c.zwp_input_method_v2_send_deactivate(self.resource);
         self.done();
     }
@@ -477,11 +487,149 @@ fn grabKeyboard(client: Client, resource: R, id: u32) callconv(.c) void {
     if (method.liveInput() != null) method.sendModifiers();
 }
 
-// Popup and virtual-keyboard role publication follow in the next increment.
-// No managed production seat enables the direct globals until that is ready.
+const ImePopup = struct {
+    method: *Method,
+    resource: R,
+    surface: ?*c.struct_surface,
+    last_rectangle: ?c.struct_rediwm_snap = null,
+
+    fn hide(self: *ImePopup) void {
+        self.last_rectangle = null;
+        const surface = self.surface orelse return;
+        if (surface.ime_visible or surface.tree.*.node.enabled) {
+            surface.ime_visible = false;
+            c.rediwm_node_set_enabled(&surface.tree.*.node, false);
+            surface.server.*.ime_dirty = true;
+        }
+    }
+
+    fn order(self: *ImePopup) void {
+        const surface = self.surface orelse return;
+        const server: *c.struct_server = surface.server;
+        const field = self.method.liveInput() orelse return self.hide();
+        if (server.head_count == 0 or field.entered == null or field.entered.*.root == null or
+            field.entered.*.visual.outputs == 0 or surface.base == null or surface.visual.buffer == null) return self.hide();
+        const source = field.entered;
+        const visual = &source.*.visual;
+        const rect = field.current.rect orelse c.struct_rediwm_snap{ .width = source.*.client_width, .height = source.*.client_height };
+        const anchor: @import("input/ime_placement.zig").Box = .{
+            .x = @as(i64, visual.box.x) + rect.x,
+            .y = @as(i64, visual.box.y) + rect.y,
+            .width = @max(0, rect.width),
+            .height = @max(0, rect.height),
+        };
+        const root = source.*.root;
+        var head = &server.*.heads[@min(root.*.visual.primary, server.head_count - 1)];
+        // Keep the candidate on the same output as its actual caret when a
+        // window spans multiple monitors, without touching the other heads.
+        for (server.*.heads[0..server.head_count]) |*candidate| {
+            const box = candidate.box;
+            if (anchor.x >= box.x and anchor.x < @as(i64, box.x) + box.width and anchor.y >= box.y and anchor.y < @as(i64, box.y) + box.height) {
+                head = candidate;
+                break;
+            }
+        }
+        const bounds = if (root.*.fullscreen) head.box else if (head.usable.width > 0 and head.usable.height > 0) head.usable else head.box;
+        if (bounds.width <= 0 or bounds.height <= 0) return self.hide();
+        const width = @max(1, surface.visual.buffer.*.dst_width);
+        const height = @max(1, surface.visual.buffer.*.dst_height);
+        const place = @import("input/ime_placement.zig").place(anchor, .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height }, width, height);
+        const x = c.rediwm_node_coordinate(place.x);
+        const y = c.rediwm_node_coordinate(place.y);
+        const relative: c.struct_rediwm_snap = .{
+            .x = c.rediwm_node_coordinate(anchor.x - x),
+            .y = c.rediwm_node_coordinate(anchor.y - y),
+            .width = c.rediwm_node_coordinate(anchor.width),
+            .height = c.rediwm_node_coordinate(anchor.height),
+        };
+        if (self.last_rectangle == null or !std.meta.eql(self.last_rectangle.?, relative)) {
+            c.zwp_input_popup_surface_v2_send_text_input_rectangle(self.resource, relative.x, relative.y, relative.width, relative.height);
+            self.last_rectangle = relative;
+        }
+        // Oversized/unmapped candidates never spill onto a neighboring head.
+        const visible = surface.visual.buffer.*.image != null and width <= bounds.width and height <= bounds.height;
+        const node = &surface.tree.*.node;
+        if (node.enabled != visible or surface.ime_visible != visible) {
+            surface.ime_visible = visible;
+            c.rediwm_node_set_enabled(node, visible);
+            server.*.ime_dirty = true;
+        }
+        if (!visible) return;
+        if (node.x != x or node.y != y) {
+            c.rediwm_node_set_position(node, x, y);
+            server.*.ime_dirty = true;
+        }
+        if (node.link.next != &server.*.scene.*.tree.children) {
+            c.rediwm_node_raise_to_top(node);
+            server.*.ime_dirty = true;
+        }
+    }
+};
+
+fn refreshPopup(ctx: ?*anyopaque) callconv(.c) void {
+    const server: *c.struct_server = @ptrCast(@alignCast(ctx.?));
+    server.ime_refresh_idle = null;
+    c.repaint(server);
+}
+fn schedulePopup(server: *c.struct_server) void {
+    if (server.scene == null or server.display == null or server.publish == null or server.ime_refresh_idle != null) return;
+    server.ime_refresh_idle = c.wl_event_loop_add_idle(c.wl_display_get_event_loop(server.display), refreshPopup, server);
+}
+fn orderIme(raw: [*c]c.struct_server) callconv(.c) bool {
+    const server: *c.struct_server = raw;
+    if (server.seat) |seat| if (directMethod(&seat.*.text)) |method| {
+        for (method.popups.items) |popup| popup.order();
+    };
+    const dirty = server.ime_dirty;
+    server.ime_dirty = false;
+    return dirty;
+}
+fn popupSurfaceGone(raw: [*c]c.struct_surface) callconv(.c) void {
+    const surface: *c.struct_surface = raw;
+    const popup: *ImePopup = @ptrCast(@alignCast(surface.ime_popup orelse return));
+    popup.hide();
+    popup.surface = null;
+    surface.ime_popup = null;
+    surface.ime_popup_gone = null;
+    schedulePopup(surface.server);
+}
+fn popupGone(resource: R) callconv(.c) void {
+    const popup = wl.owner(ImePopup, resource) orelse return;
+    const method = popup.method;
+    if (popup.surface) |surface| popupSurfaceGone(surface);
+    for (method.popups.items, 0..) |item, i| if (item == popup) {
+        _ = method.popups.orderedRemove(i);
+        break;
+    };
+    alloc.destroy(popup);
+}
 const popup_requests = c.struct_zwp_input_popup_surface_v2_interface{ .destroy = wl.destroy_request };
-fn getPopup(client: Client, _: R, id: u32, _: R) callconv(.c) void {
-    _ = wl.create_resource(client, id, &c.zwp_input_popup_surface_v2_interface, &popup_requests, null, null);
+fn getPopup(client: Client, resource: R, id: u32, base: R) callconv(.c) void {
+    const method = wl.owner(Method, resource) orelse {
+        _ = wl.create_resource(client, id, &c.zwp_input_popup_surface_v2_interface, &popup_requests, null, null);
+        return;
+    };
+    const surface = wl.owner(c.struct_surface, base) orelse return;
+    if (c.wl_resource_get_client(base) != client or surface.server != method.seat.server or surface.constructed or surface.role != null or surface.was_child or surface.layer_role or surface.xwayland or surface.lock_role or surface.cursor_role or surface.drag_role or surface.ime_role)
+        return c.wl_resource_post_error(resource, c.ZWP_INPUT_METHOD_V2_ERROR_ROLE, "surface already has a role");
+    if (method.popups.items.len >= 16) return c.wl_client_post_no_memory(client);
+    const popup = alloc.create(ImePopup) catch return c.wl_client_post_no_memory(client);
+    method.popups.append(alloc, popup) catch {
+        alloc.destroy(popup);
+        return c.wl_client_post_no_memory(client);
+    };
+    const created = wl.create_resource(client, id, &c.zwp_input_popup_surface_v2_interface, &popup_requests, popup, popupGone);
+    if (created == null) {
+        _ = method.popups.pop();
+        alloc.destroy(popup);
+        return;
+    }
+    popup.* = .{ .method = method, .resource = created, .surface = surface };
+    surface.ime_role = true;
+    surface.constructed = true;
+    surface.ime_popup = popup;
+    surface.ime_popup_gone = popupSurfaceGone;
+    schedulePopup(surface.server);
 }
 fn clearComposition(input: *Input) void {
     if (input.entered == null or input.entered != input.seat.focus or input.seat.server.*.locker != null or !input.seat.active) return;
@@ -498,6 +646,8 @@ fn methodGone(resource: R) callconv(.c) void {
         method.virtual = null;
     }
     if (method.grab != null) c.wl_resource_destroy(method.grab);
+    while (method.popups.items.len > 0) c.wl_resource_destroy(method.popups.items[method.popups.items.len - 1].resource);
+    method.popups.deinit(alloc);
     method.pending.reset();
     if (directMethod(&seat.text) == method) {
         if (active(&seat.text)) |input| clearComposition(input);
@@ -554,7 +704,7 @@ fn directModifiers(raw: [*c]c.struct_seat) callconv(.c) bool {
 }
 fn directKeymap(raw: [*c]c.struct_seat) callconv(.c) void {
     const seat: *c.struct_seat = raw;
-    if (directMethod(&seat.text)) |method| {
+    if (directMethod(&seat.*.text)) |method| {
         if (method.virtual) |keyboard| {
             keyboard.retire();
             keyboard.ready = false;
@@ -579,6 +729,7 @@ export fn text_init_direct(seat: *c.struct_seat) bool {
     seat.text.modifiers_event = directModifiers;
     seat.text.keymap_event = directKeymap;
     seat.text.repeat_event = directRepeat;
+    seat.server.*.ime_order = orderIme;
     return true;
 }
 

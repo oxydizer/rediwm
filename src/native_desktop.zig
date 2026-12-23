@@ -718,6 +718,7 @@ const Host = struct {
         errdefer child_env.deinit();
         try @import("child_env.zig").apply(&child_env, .{
             .wayland_display = self.socket,
+            .input_method = if (self.managed_seat) if (self.preferences) |*prefs| prefs.input_method.env else .none else .none,
             .app_scopes = self.app_scopes != null,
         });
         _ = child_env.swapRemove("REDIWM_SOCKET");

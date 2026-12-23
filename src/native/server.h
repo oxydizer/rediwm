@@ -70,6 +70,10 @@ struct server {
   uint32_t direct_keyboard_group; // confirmed locked layout across seat pauses
   struct surface *drag_icon;
   void (*sync_focus)(struct seat *);
+  // Seat-owned IME overlay ordering, absent from headless/nested backends.
+  bool (*ime_order)(struct server *);
+  struct wl_event_source *ime_refresh_idle;
+  bool ime_dirty;
   bool (*allow_popup)(struct surface *, struct wl_resource *, uint32_t);
   void (*begin_grab)(struct surface *, struct wl_resource *, uint32_t serial, uint32_t edges);
   bool (*publish)(struct server *);
@@ -206,6 +210,9 @@ struct surface {
   bool xwayland, x_unmanaged;
   int client_width, client_height;
   bool attached, constructed, blocked, cursor_role, drag_role, lock_role, committed;
+  bool ime_role, ime_visible;
+  void *ime_popup;
+  void (*ime_popup_gone)(struct surface *);
   struct wl_resource *lock_surface;
   struct output_head *lock_head;
   struct rediwm_snap lock_size;

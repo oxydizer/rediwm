@@ -179,7 +179,7 @@ const Shell = struct {
             const node: *Node = @fieldParentPtr("link", @as(*c.struct_wl_list, link));
             if (node.type != c.REDIWM_NODE_TREE or !node.enabled) continue;
             const surface: *c.struct_surface = @ptrCast(@alignCast(node.data orelse return false));
-            if (surface.drag_role or surface.layer != null or surface.x_unmanaged) continue;
+            if (surface.drag_role or surface.ime_role or surface.layer != null or surface.x_unmanaged) continue;
             if (!isWindow(surface)) return false;
             const owner = c.window_owner(surface);
             const area = c.output_area(owner, true);
