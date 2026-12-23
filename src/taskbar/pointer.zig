@@ -182,7 +182,7 @@ pub fn hitTest(bar: *Taskbar, sx: f64, sy: f64) Target {
         if (bar.capturing()) {
             const capture_x = bar.captureX();
             const capture_width: f64 = @floatFromInt(bar.captureWidth());
-            if (sx >= capture_x and sx < capture_x + capture_width) return .capture_indicator;
+            if (sx >= capture_x and sx < capture_x + capture_width) return if (bar.captureCompleted()) completionHit(bar, sx, sy) else .capture_indicator;
         }
         for (positions, 0..) |tx, i| {
             if (!bar.itemShown(trayItem(i))) continue;
@@ -197,6 +197,15 @@ fn inBox(area: wlr.Box, sx: f64, sy: f64) bool {
         sy >= @as(f64, @floatFromInt(area.y)) and sy < @as(f64, @floatFromInt(area.y + area.height));
 }
 
+fn completionHit(bar: *Taskbar, sx: f64, sy: f64) Target {
+    const controls = bar.captureCompletionBoxes() orelse return .none;
+    const x = sx + @as(f64, @floatFromInt(bar.box.x));
+    const y = sy + @as(f64, @floatFromInt(bar.box.y));
+    if (inBox(controls.folder, x, y)) return .capture_folder;
+    if (inBox(controls.dismiss, x, y)) return .capture_dismiss;
+    return .none;
+}
+
 fn hitVertical(bar: *Taskbar, sx: f64, sy: f64) Target {
     for ([_]taskbar_items.Item{ .clock, .battery, .start, .capture }) |item| {
         const area = bar.itemLocalBox(item) orelse continue;
@@ -205,7 +214,7 @@ fn hitVertical(bar: *Taskbar, sx: f64, sy: f64) Target {
             .clock => .clock,
             .battery => .battery,
             .start => .start_button,
-            .capture => .capture_indicator,
+            .capture => if (bar.captureCompleted()) completionHit(bar, sx, sy) else .capture_indicator,
             else => unreachable,
         };
     }
@@ -296,8 +305,12 @@ pub fn setHover(bar: *Taskbar, target: Target, to: f32, now_ms: i64) void {
             bar.tray[i].hover.retargetTo(now_ms, to, anim.curveFor(.taskbar_hover));
             bar.tray_dirty[i] = true;
         },
-        .capture_indicator => {
+        .capture_indicator, .capture_folder => {
             bar.capture_hover.retargetTo(now_ms, to, anim.curveFor(.taskbar_hover));
+            bar.capture_dirty = true;
+        },
+        .capture_dismiss => {
+            bar.capture_dismiss_hover.retargetTo(now_ms, to, anim.curveFor(.taskbar_hover));
             bar.capture_dirty = true;
         },
     }
@@ -382,6 +395,17 @@ pub fn pointerPress(bar: *Taskbar, sx: f64, sy: f64) void {
             if (@as(TrayKind, @fromBackingInt(@intCast(i))) == .volume) {
                 if (Output.fromWlr(bar.wlr_output)) |out| @import("../volume_popup.zig").toggle(out);
             }
+        },
+        .capture_folder => {
+            bar.markDirty(paint_capture | paint_press);
+            bar.capture_dirty = true;
+            did_mutate = true;
+            bar.capture_press.pulseTo(now_ms, press_scale, 1, anim.curveFor(.taskbar_press));
+            bar.server.recording.openCompletedFolder(bar.server);
+        },
+        .capture_dismiss => {
+            bar.server.recording.dismissCompletion(bar.server);
+            did_mutate = true;
         },
         .capture_indicator => {
             bar.markDirty(paint_capture | paint_press);

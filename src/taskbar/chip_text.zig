@@ -233,6 +233,37 @@ fn drawPartTextImpl(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
         },
         .tray => {},
         .capture => {
+            if (bar.captureCompletionBoxes()) |controls| {
+                const buttons = @import("ui").widgets.button;
+                const vertical = bar.position.vertical();
+                const item_y = if (vertical) (bar.itemLocalBox(.capture) orelse return).y else 0;
+                var renderer = @import("ui").paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
+                const hover = bar.capture_hover.value(now_ms);
+                const dismiss_hover = bar.capture_dismiss_hover.value(now_ms);
+                buttons.paint(&renderer, .{
+                    .x = @floatFromInt(controls.folder.x - bar.box.x - ox),
+                    .y = @floatFromInt(controls.folder.y - bar.box.y - item_y - oy),
+                    .w = @floatFromInt(controls.folder.width),
+                    .h = @floatFromInt(controls.folder.height),
+                }, .{
+                    .variant = .secondary,
+                    .size = .sm,
+                    .label = @import("../capture/recording.zig").openFolderLabel(),
+                    .font_size = 12,
+                    .icon = if (vertical) .folder else null,
+                }, .{ .pointer = if (hover > 0) .hover else .idle, .hover_amount = hover });
+                buttons.paint(&renderer, .{
+                    .x = @floatFromInt(controls.dismiss.x - bar.box.x - ox),
+                    .y = @floatFromInt(controls.dismiss.y - bar.box.y - item_y - oy),
+                    .w = @floatFromInt(controls.dismiss.width),
+                    .h = @floatFromInt(controls.dismiss.height),
+                }, .{
+                    .variant = .chrome,
+                    .size = .sm,
+                    .icon = .close,
+                }, .{ .pointer = if (dismiss_hover > 0) .hover else .idle, .hover_amount = dismiss_hover });
+                return;
+            }
             const capture_x: i32 = @intFromFloat(@round(bar.captureX()));
             const capture_width = bar.captureWidth();
             var storage: [128]u8 = undefined;

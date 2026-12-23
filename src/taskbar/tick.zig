@@ -60,12 +60,15 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
     const sessions = if (bar.server.capture_mgr) |capture_mgr| capture_mgr.activeCount() else 0;
     const recording = bar.server.recording.elapsed_seconds;
     const saving = bar.server.recording.saving();
-    const recording_changed = recording != bar.recording_seconds or saving != bar.recording_saving;
+    const completed = bar.captureCompleted();
+    const completion_changed = completed != bar.recording_completed;
+    const recording_changed = recording != bar.recording_seconds or saving != bar.recording_saving or completion_changed;
     if (sessions != bar.capture_sessions or recording_changed) {
-        const layout_changed = sessions != bar.capture_sessions or (recording == null) != (bar.recording_seconds == null);
+        const layout_changed = sessions != bar.capture_sessions or (recording == null) != (bar.recording_seconds == null) or completion_changed;
         bar.capture_sessions = sessions;
         bar.recording_seconds = recording;
         bar.recording_saving = saving;
+        bar.recording_completed = completed;
         bar.capture_dirty = true;
         causes |= paint_capture;
         bar.dirty = true;
@@ -143,13 +146,14 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
     }
     const cap_hover = bar.capture_hover.sampleChanged(now_ms, anim.rasterAlphaQuantum());
     const cap_press = bar.capture_press.sampleChanged(now_ms, press_quantum / @as(f32, @floatFromInt(@max(bar.captureWidth(), trayHit()))));
-    if (cap_hover or cap_press) {
+    const dismiss_hover = bar.capture_dismiss_hover.sampleChanged(now_ms, anim.rasterAlphaQuantum());
+    if (cap_hover or cap_press or dismiss_hover) {
         causes |= paint_capture;
-        if (cap_hover) causes |= paint_hover;
+        if (cap_hover or dismiss_hover) causes |= paint_hover;
         if (cap_press) causes |= paint_press;
         bar.capture_dirty = true;
     }
-    if (!bar.capture_hover.settled(now_ms) or !bar.capture_press.settled(now_ms)) animating = true;
+    if (!bar.capture_hover.settled(now_ms) or !bar.capture_press.settled(now_ms) or !bar.capture_dismiss_hover.settled(now_ms)) animating = true;
     // Items painted as glyph layers follow the material policy, which changes
     // with no other reason to repaint the bar (a reload back to Clear Air
     // leaves the rasters as the last material painted them). Reconcile before
@@ -203,6 +207,7 @@ pub fn captureAnimations(
     try anim.captureIfLive(allocator, list, &bar.start.open_amt, .start_button, now_ms);
     try anim.captureIfLive(allocator, list, &bar.capture_hover, .taskbar_hover, now_ms);
     try anim.captureIfLive(allocator, list, &bar.capture_press, .taskbar_press, now_ms);
+    try anim.captureIfLive(allocator, list, &bar.capture_dismiss_hover, .taskbar_hover, now_ms);
     for (bar.chips.items) |*chip| {
         try anim.captureIfLive(allocator, list, &chip.hover, .taskbar_hover, now_ms);
         try anim.captureIfLive(allocator, list, &chip.press, .taskbar_press, now_ms);
@@ -225,6 +230,7 @@ pub fn appendAnimations(
     try appendLive(allocator, list, "taskbar.start.open", bar.start.open_amt, now_ms);
     try appendLive(allocator, list, "taskbar.capture.hover", bar.capture_hover, now_ms);
     try appendLive(allocator, list, "taskbar.capture.press", bar.capture_press, now_ms);
+    try appendLive(allocator, list, "taskbar.capture.dismiss_hover", bar.capture_dismiss_hover, now_ms);
     for (bar.chips.items) |chip| {
         const id = chip.toplevel.id;
         const hover_site = try std.fmt.allocPrint(allocator, "taskbar.chip.{d}.hover", .{id});

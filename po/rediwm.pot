@@ -7019,6 +7019,10 @@ msgstr ""
 msgid "Open or close the application launcher."
 msgstr ""
 
+#: src/capture/recording.zig
+msgid "Open recordings folder"
+msgstr ""
+
 #: src/video/chooser.zig
 msgid "Open subtitles"
 msgstr ""

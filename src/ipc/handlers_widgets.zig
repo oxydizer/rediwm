@@ -239,7 +239,26 @@ pub fn buildTaskbarWidgetTree(
     }
 
     if (bar.itemShown(.capture)) {
-        if (bar.captureIndicatorBox()) |box| {
+        if (bar.captureCompletionBoxes()) |controls| {
+            inline for (.{
+                .{ "capture_folder", "taskbar/capture_folder", @import("../capture/recording.zig").openFolderLabel(), controls.folder },
+                .{ "capture_dismiss", "taskbar/capture_dismiss", "Close", controls.dismiss },
+            }) |item| {
+                const box = item[3];
+                try widgets.append(allocator, .{
+                    .id = widgets.items.len + 1,
+                    .parent_index = 0,
+                    .role = "button",
+                    .name = item[0],
+                    .path = item[1],
+                    .semantic_id = item[0],
+                    .label = item[2],
+                    .box = .{ .x = box.x - bar.box.x, .y = box.y - bar.box.y, .width = box.width, .height = box.height },
+                    .global_box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
+                    .visible = bar.tree.node.visible(),
+                });
+            }
+        } else if (bar.captureIndicatorBox()) |box| {
             try widgets.append(allocator, .{
                 .id = widgets.items.len + 1,
                 .parent_index = 0,

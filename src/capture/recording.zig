@@ -23,6 +23,8 @@ path: ?[]const u8 = null,
 publish_fd: c_int = -1,
 started_ms: i64 = 0,
 elapsed_seconds: ?u64 = null,
+/// The verified final publication receipt; owned until dismissal or a new attempt.
+completed_path: ?[]const u8 = null,
 
 pub fn start(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box) void {
     self.launch(server, output, crop) catch |err| {
@@ -35,6 +37,7 @@ fn launch(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box) !void {
     if (server.greeter_mode or server.locker != null or server.polkit_dialog != null or
         server.capture_mgr == null or !output.isAvailable()) return error.CaptureUnavailable;
     if (self.child != null) return error.RecordingInProgress;
+    self.dismissCompletion(server);
 
     // The shared default destination, frozen at recording start: the
     // XDG_VIDEOS_DIR user directory (~/Videos without configuration) plus
@@ -134,6 +137,28 @@ pub fn deinit(self: *Self) void {
     }
     if (self.path) |path| gpa.free(path);
     self.path = null;
+    self.clearCompletion();
+}
+
+fn clearCompletion(self: *Self) void {
+    if (self.completed_path) |path| gpa.free(path);
+    self.completed_path = null;
+}
+
+pub fn dismissCompletion(self: *Self, server: *Server) void {
+    if (self.completed_path == null) return;
+    self.clearCompletion();
+    server.scheduleFrames();
+}
+
+pub fn openCompletedFolder(self: *const Self, server: *Server) void {
+    const path = self.completed_path orelse return;
+    const folder = std.fs.path.dirname(path) orelse return;
+    @import("../session/file_manager_service.zig").openFolder(server, folder);
+}
+
+pub fn openFolderLabel() []const u8 {
+    return i18n.tr("Open recordings folder");
 }
 
 pub fn toggle(server: *Server) void {
@@ -196,7 +221,8 @@ fn exited(owner: ?*anyopaque, _: *Child, status: ?u32) void {
             // a name taken mid-recording was suffixed around, never
             // overwritten.
             if (readPublished(result_fd, base)) |published_path| {
-                defer gpa.free(published_path);
+                self.clearCompletion();
+                self.completed_path = published_path;
                 report(server, i18n.tr("Recording saved"), published_path);
                 return;
             }
