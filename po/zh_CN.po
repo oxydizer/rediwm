@@ -1949,7 +1949,7 @@ msgstr "Caps Lock"
 #: src/session/lock_view.zig
 #, fuzzy
 msgid "Caps Lock is on"
-msgstr "Caps Lock 已开启"
+msgstr "大写锁定已开启"
 
 #: src/control_center/sections/shortcut_catalog.zig
 #, fuzzy
@@ -15131,7 +15131,7 @@ msgstr "图标 固定 位置"
 #: src/control_center/search_index.zig
 #, fuzzy
 msgid "keyboard layout alt shift caps lock toggle"
-msgstr "键盘 布局 alt shift caps lock 切换"
+msgstr "键盘 布局 alt shift caps lock 大写锁定 切换"
 
 #: src/control_center/search_index.zig
 #, fuzzy
