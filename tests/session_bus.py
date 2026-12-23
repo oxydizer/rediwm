@@ -29,13 +29,18 @@ ARGS = [arg for arg in sys.argv[1:] if arg not in ('--private', '--native')]
 SUPERVISOR = Path(ARGS[0] if ARGS else Path(__file__).resolve().parents[1] / 'zig-out/bin/rediwm-session')
 OWNER = 'REDIWM_ACTIVATION_OWNER'
 ORIGINAL = {'DISPLAY': ':prior', 'PATH': '/usr/bin', 'OTHER': 'untouched'}
+if NATIVE:
+    ORIGINAL['XAUTHORITY'] = '/old/authority'
 
 # Reports the environment it was given, then holds the session open until the
 # test closes the report socket.
 FAKE = '''#!/usr/bin/env python3
 import json, os, socket, sys
 s = socket.socket(fileno=int(os.environ['REDIWM_SESSION_FD']))
-s.send(json.dumps({'WAYLAND_DISPLAY': 'wayland-fixture', 'DISPLAY': ':14'}).encode())
+payload = {'WAYLAND_DISPLAY': 'wayland-fixture', 'DISPLAY': ':14'}
+if 'REDIWM_NATIVE_CARD' in os.environ:
+    payload['XAUTHORITY'] = '/private/native-authority'
+s.send(json.dumps(payload).encode())
 acked = s.recv(32) == b'ready'
 report = socket.socket(socket.AF_UNIX)
 report.connect(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'report.sock'))
@@ -161,6 +166,8 @@ def check_publication(fixture):
         assert published['WAYLAND_DISPLAY'] == 'wayland-fixture' and published['DISPLAY'] == ':14', published
         assert len(published[OWNER]) == 32, published
         assert published['OTHER'] == 'untouched'
+        if NATIVE:
+            assert published['XAUTHORITY'] == '/private/native-authority'
     _, log = fixture.run_session(running)
     assert fixture.environment == ORIGINAL, (fixture.environment, log)
 

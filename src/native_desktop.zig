@@ -493,7 +493,7 @@ const Host = struct {
         const self = from(context);
         var map = self.app.?.worker.cloneChildEnv() catch return false;
         defer map.deinit();
-        self.readiness.start(a, self.io, self.env, &map, self.loop, self, acknowledged, false) catch return false;
+        self.readiness.start(a, self.io, self.env, &map, self.loop, self, acknowledged, .native) catch return false;
         return true;
     }
 

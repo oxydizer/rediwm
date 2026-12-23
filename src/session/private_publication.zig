@@ -9,6 +9,7 @@ pub fn Publication(comptime Bus: type) type {
         allocator: std.mem.Allocator,
         session: []const u8,
         published: bool = false,
+        published_xauthority: bool = false,
         const Self = @This();
         pub fn init(allocator: std.mem.Allocator, bus: *Bus, _: []const u8, session: []const u8) !Self {
             return .{ .bus = bus, .allocator = allocator, .session = session };
@@ -34,6 +35,9 @@ pub fn Publication(comptime Bus: type) type {
             }
             try self.acquire();
             self.published = true;
+            for (values) |pair| {
+                if (std.mem.eql(u8, pair.key, "XAUTHORITY")) self.published_xauthority = true;
+            }
             try self.bus.activation(values);
         }
         pub fn restore(self: *Self) !void {
@@ -42,15 +46,19 @@ pub fn Publication(comptime Bus: type) type {
             // readable activation environment with which to verify ownership.
             if (!self.bus.owns_user_bus) {
                 self.published = false;
+                self.published_xauthority = false;
                 return;
             }
             // Do not activate an app onto a dead display between compositor runs.
-            try self.bus.activation(&.{
+            const retired = [_]publication.Pair{
                 .{ .key = "WAYLAND_DISPLAY", .value = "" },
                 .{ .key = "DISPLAY", .value = "" },
                 .{ .key = "REDIWM_SOCKET", .value = "" },
-            });
+                .{ .key = "XAUTHORITY", .value = "" },
+            };
+            try self.bus.activation(retired[0..if (self.published_xauthority) retired.len else retired.len - 1]);
             self.published = false;
+            self.published_xauthority = false;
         }
     };
 }
