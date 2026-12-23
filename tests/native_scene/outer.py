@@ -73,6 +73,14 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
                              f'Exec="{binary}"\n')
         env.update(REDIWM_DESKTOP_BUILTINS="0", XDG_DATA_HOME=str(root / "data"),
                    XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
+    if "--volume" in sys.argv:
+        assert desktop_binary
+        from hardware_keys import private_audio
+        audio_env, pactl = stack.enter_context(private_audio(root))
+        # Only the inner compositor sees the private PipeWire socket.
+        env.update(PIPEWIRE_RUNTIME_DIR=audio_env["PIPEWIRE_RUNTIME_DIR"],
+                   PULSE_SERVER=audio_env["PULSE_SERVER"],
+                   REDIWM_NATIVE_AUDIO_TEST_PRIVATE="1")
     if "--notifications" in sys.argv:
         assert desktop_binary and os.environ.get("REDIWM_NATIVE_NOTIFICATION_TEST_PRIVATE") == "1", \
             "run this test with dbus-run-session and REDIWM_NATIVE_NOTIFICATION_TEST_PRIVATE=1"
@@ -233,6 +241,61 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         ui.client_click(identity, {"menu": "power/logout"})
         assert server.wait(timeout=5) == 0
         print("PASS: native Start Power, nested global power refusal, Escape and clean logout")
+        sys.exit(0)
+
+    if "--volume" in sys.argv:
+        import json
+        import re
+        from ui_driver import UIDriver
+        ui = UIDriver(ipc)
+        ipc.maximize(identity)
+        wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320,
+                 "volume test needs a larger nested viewport", timeout=5)
+        ui.client_click(identity, "taskbar/volume")
+
+        def rows():
+            menu = ui.client_snapshot(identity).get("menu")
+            return {r["id"]: r for r in menu["rows"]} if menu and menu["kind"] == "volume" else {}
+
+        def live_control(name):
+            return rows().get(name, {}).get("enabled", False)
+
+        wait_for(lambda: live_control("volume/output_mute") and live_control("volume/input_mute"),
+                 "private audio defaults not available", timeout=10)
+        ui.client_click(identity, {"menu": "volume/output_mute"})
+        wait_for(lambda: "yes" in pactl("get-sink-mute", "osd_test"), "output mute not confirmed")
+        ui.client_click(identity, {"menu": "volume/output_volume"}, at={"x": .75})
+        def output_level():
+            values = [int(v) for v in re.findall(r"(\d+)%", pactl("get-sink-volume", "osd_test"))]
+            return values and all(65 <= v <= 85 for v in values)
+        wait_for(lambda: output_level() and "no" in pactl("get-sink-mute", "osd_test"),
+                 "output slider did not set level and unmute")
+        ui.client_click(identity, {"menu": "volume/input_mute"})
+        wait_for(lambda: "yes" in pactl("get-source-mute", "osd_mic"), "microphone mute not confirmed")
+
+        # Continuous silence creates a real playback stream only on the
+        # private server. The inspected control must retain the stream index.
+        player = launch(["paplay", "--raw", "--format=s16le", "--rate=48000", "--channels=2", "/dev/zero"])
+        def playback():
+            streams = json.loads(pactl("-f", "json", "list", "sink-inputs"))
+            return streams[0] if len(streams) == 1 else None
+        stream = wait_for(playback, "private playback stream did not appear", timeout=10)
+        target = f"volume/stream_mute_{stream['index']}"
+        wait_for(lambda: live_control(target), "stream mixer row missing")
+        ui.client_click(identity, {"menu": target})
+        wait_for(lambda: playback() and playback()["mute"], "stream mute not confirmed")
+        player.terminate()
+        player.wait(timeout=5)
+        wait_for(lambda: target not in rows(), "retired stream remained in the mixer")
+        ipc.key_down_up(1)
+        wait_for(lambda: not ui.client_snapshot(identity).get("menu"), "Escape did not close mixer")
+        ui.client_click(identity, "taskbar/volume", button=0x112)
+        wait_for(lambda: "yes" in pactl("get-sink-mute", "osd_test"), "middle-click did not mute")
+        ui.client_click(identity, "taskbar/volume", button=0x112)
+        wait_for(lambda: "no" in pactl("get-sink-mute", "osd_test"), "middle-click did not unmute")
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        print("PASS: native volume tray, output slider/mute, input mute, live stream and retirement, Escape and middle-click")
         sys.exit(0)
 
     if "--notifications" in sys.argv:

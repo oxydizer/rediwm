@@ -131,6 +131,10 @@ desktop: nested
 native-emoji: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --emoji-picker
 
+.PHONY: native-volume
+native-volume: desktop
+	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --volume
+
 .PHONY: native-calendar
 native-calendar: desktop
 	python3 outer.py $(out) --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --calendar

@@ -48,6 +48,12 @@ const KeyTarget = struct {
             self.bar.dirty = true;
             return;
         }
+        if (self.bar.volume.open) {
+            self.bar.volume.key(sym, self.shift);
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
         if (self.bar.calendar.open) {
             self.bar.calendar.key(sym);
             self.bar.layoutMenu();
@@ -83,7 +89,7 @@ const KeyTarget = struct {
     }
 
     pub fn keyRepeats(self: *KeyTarget, sym: u32, text: []const u8) bool {
-        if (self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open or self.bar.calendar.open) return false;
+        if (self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open or self.bar.calendar.open or self.bar.volume.open) return false;
         if (self.bar.start.open) return !self.ctrl and !self.alt and switch (sym) {
             c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => true,
             else => text.len > 0 and text[0] >= ' ' and text[0] != 127,
@@ -623,6 +629,7 @@ const Host = struct {
         // not take ownership of the desktop-wide name.
         if (self.bar.sections.shown(.notifications)) self.notifications.connect(self.loop, self.env, external_daemon) catch |err|
             std.log.warn("native notification service unavailable: {t}", .{err});
+        self.bar.volume.service = &self.audio;
         self.audio.context = self;
         self.audio.changed = audioChanged;
         self.audio.start(a, self.loop, self.env, self.managed_seat, session_activation.shouldPublish(session_activation.viewFromEnviron(self.env))) catch |err|
@@ -900,7 +907,7 @@ const Host = struct {
     fn panelScroll(context: ?*anyopaque, delta: f64, discrete: i32) callconv(.c) bool {
         const self = from(context);
         const pixels = ui.widgets.scroll_container.axisDeltaPx(delta, discrete);
-        const changed = if (self.bar.emoji.open) self.bar.emoji.wheel(pixels) else if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
+        const changed = if (self.bar.volume.open) self.bar.volume.scroll(delta, discrete, self.target.shift) else if (self.bar.emoji.open) self.bar.emoji.wheel(pixels) else if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
         if (!changed) return false;
         self.bar.dirty = true;
         return true;
@@ -1197,4 +1204,5 @@ test {
     _ = @import("taskbar/native_calendar.zig");
     _ = @import("audio/native_service.zig");
     _ = @import("volume_view.zig");
+    _ = @import("taskbar/native_volume.zig");
 }
