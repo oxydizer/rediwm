@@ -496,13 +496,13 @@ static inline bool rediwm_content_equal(const struct rediwm_content *a,
   return a->liquid.frame.width == b->liquid.frame.width &&
          (!a->liquid.frame.width || (a->liquid.vertical == b->liquid.vertical &&
           !memcmp(&a->liquid.frame, &b->liquid.frame, sizeof(a->liquid.frame)) &&
-          !memcmp(a->liquid.upper, b->liquid.upper, sizeof(a->liquid.upper)) &&
-          !memcmp(a->liquid.lower, b->liquid.lower, sizeof(a->liquid.lower)) &&
-          !memcmp(a->liquid.bow, b->liquid.bow, sizeof(a->liquid.bow)) &&
-          !memcmp(a->liquid.lift, b->liquid.lift, sizeof(a->liquid.lift)))) &&
+          !memcmp(&a->liquid.upper, &b->liquid.upper, sizeof(a->liquid.upper)) &&
+          !memcmp(&a->liquid.lower, &b->liquid.lower, sizeof(a->liquid.lower)) &&
+          !memcmp(&a->liquid.bow, &b->liquid.bow, sizeof(a->liquid.bow)) &&
+          !memcmp(&a->liquid.lift, &b->liquid.lift, sizeof(a->liquid.lift)))) &&
          a->bend.span == b->bend.span && (!a->bend.span ||
          (a->bend.pin == b->bend.pin && a->bend.vertical == b->bend.vertical &&
-          !memcmp(a->bend.offsets, b->bend.offsets, sizeof(a->bend.offsets)))) &&
+          !memcmp(&a->bend.offsets, &b->bend.offsets, sizeof(a->bend.offsets)))) &&
          a->opacity == b->opacity && a->dim_brightness == b->dim_brightness &&
          a->dim_saturation == b->dim_saturation && a->color[0] == b->color[0] &&
          a->color[1] == b->color[1] && a->color[2] == b->color[2] &&

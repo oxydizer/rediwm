@@ -75,7 +75,58 @@ static void coverage(void) {
   rediwm_scene_destroy(server.scene);
 }
 
+// Compare every pair of changes in a small padded head against the
+// exact bounding rectangle. Neither edge has to occur on the first row.
+static void compare_bounds(void) {
+  const struct rediwm_snap head = {2, 1, 7, 5}, dirty = {0, 0, 7, 5};
+  uint32_t previous[35] = {0}, pixels[12 * 7] = {0};
+  pixman_image_t *image = pixman_image_create_bits(PIXMAN_a8r8g8b8, 11, 7, pixels, 12 * 4);
+  assert(image);
+  for (int first = 0; first < 35; first++) {
+    for (int second = 0; second < 35; second++) {
+      int x = first % 7, y = first / 7, u = second % 7, v = second / 7;
+      pixels[(1 + y) * 12 + x + 2] = pixels[(1 + v) * 12 + u + 2] = 1;
+      struct rediwm_snap box = output_damage(previous, image, head, dirty);
+      assert(box.x == (x < u ? x : u) && box.y == (y < v ? y : v));
+      assert(box.width == abs(x - u) + 1 && box.height == abs(y - v) + 1);
+      pixels[(1 + y) * 12 + x + 2] = pixels[(1 + v) * 12 + u + 2] = 0;
+    }
+  }
+  pixman_image_unref(image);
+}
+
+#ifdef REDIWM_NATIVE_GPU
+#include "dmabuf.h"
+
+static void imported_storage(void) {
+  struct server server = {0};
+  server.scene = rediwm_scene_create(NULL, &server);
+  assert(server.scene);
+  server.scene->buffer_damaged = image_changed;
+  struct scene_view view = {0};
+  bind_view(&server, &view, (struct rediwm_snap){0, 0, 4, 4}, PIXMAN_a8r8g8b8);
+  struct texture imported = {.buffer = (struct dma_buffer *)&view};
+  pixman_image_t *image = pixman_image_create_bits(PIXMAN_a8r8g8b8, 4, 4, NULL, 0);
+  assert(image);
+  pixman_image_set_destroy_function(image, NULL, &imported);
+  view.changed_pixels.width = 99;
+  replace_image(&view, image);
+  assert(!view.compared_serial && view.changed_pixels.width == 99);
+  pixman_image_unref(image);
+  image = pixman_image_create_bits(PIXMAN_a8r8g8b8, 4, 4, NULL, 0);
+  assert(image);
+  replace_image(&view, image);
+  assert(!view.compared_serial && view.changed_pixels.width == 99);
+  pixman_image_unref(image);
+  rediwm_scene_destroy(server.scene);
+}
+#endif
+
 int main(void) {
+  compare_bounds();
+#ifdef REDIWM_NATIVE_GPU
+  imported_storage();
+#endif
   coverage();
   struct server server = {.full_repaint = true};
   server.scene = rediwm_scene_create(NULL, &server);

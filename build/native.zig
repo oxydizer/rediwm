@@ -18,6 +18,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     const make = if (host.os.tag == .freebsd) "gmake" else "make";
     const archive = b.addSystemCommand(&.{ make, "-C" });
     archive.addDirectoryArg(b.path("src/native"));
+    archive.addFileInput(b.path("src/native/desktop.c"));
     // Keep the C flags in the archive cache key and emit machine code even
     // if the host package builder enables GCC link-time optimization.
     const flags = b.graph.environ_map.get("CFLAGS") orelse "";
@@ -46,7 +47,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         "native/window.c",       "native/window.h",
         "native/Makefile",       "native/server.c",
         "native/server.h",       "native/tree.c",
-        "native/damage.c",       "native/desktop.c",
         "native/capture.c",      "native/capture.h",
         "native/lock.c",         "native/lock.h",
         "native/security.c",     "native/protocols.h",
@@ -128,6 +128,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     module.addObjectFile(objects.path(b, "librediwm-native.a"));
     const scene = support.cTranslation(b, target, module.optimize.?, b.path("src/native/bindings.h"), &.{ "wayland-client", "wayland-server", "pixman-1" });
     scene.addIncludePath(objects);
+    if (renderer != .pixman) scene.defineCMacro("REDIWM_NATIVE_GPU", "1");
     module.addImport("native_scene", b.createModule(.{ .root_source_file = scene.getOutput() }));
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));
     support.addWallpaperCodec(b, module);

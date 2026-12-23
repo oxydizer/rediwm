@@ -13,3 +13,6 @@
 #include "ext-foreign-list-server.h"
 #include "xdg-server.h"
 #include "xdg-dialog-server.h"
+#ifdef REDIWM_NATIVE_GPU
+#include "dmabuf.h"
+#endif

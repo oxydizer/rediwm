@@ -5,7 +5,7 @@ comptime {
     _ = @import("native_scale.zig");
     _ = @import("native_feedback.zig");
     _ = @import("native_pacing.zig");
-    _ = @import("native_visibility.zig");
+    _ = @import("native_frame.zig");
     _ = @import("native_pixels.zig");
     _ = @import("native_viewport.zig");
 }
