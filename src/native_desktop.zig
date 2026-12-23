@@ -723,6 +723,7 @@ const Host = struct {
         self.keys = .{ .app = &self.target, .locale = ui.compose.localeFromEnviron(self.env) };
         self.sources.init(self.loop, .{ .context = self, .changed = sourceChanged, .change_group = sourceSelect });
         self.bar.sources.model = &self.sources;
+        self.sources.startMethods(self.env, self.managed_seat);
         self.notifications.context = self;
         self.notifications.changed = notificationChanged;
         self.bar.notices.manager = &self.notifications;
@@ -948,7 +949,7 @@ const Host = struct {
             if (prefs.lookupKeybind(mods, @fromBackingInt(sym))) |action| {
                 if (action == .input_source_next or action == .input_source_prev) {
                     self.updateSourceAuthorization();
-                    _ = self.sources.cycle(action == .input_source_next);
+                    _ = self.sources.cycleLayouts(action == .input_source_next);
                     return;
                 }
             }
@@ -983,6 +984,7 @@ const Host = struct {
 
     fn updateSourceAuthorization(self: *Host) void {
         self.sources.authorize(self.managed_seat and native.desktop_keyboard_group_available(self.server));
+        self.sources.authorizeMethods(native.desktop_hardware_active(self.server));
     }
 
     fn networkPresence(context: *anyopaque, presence: config.taskbar_items.Presence) void {
