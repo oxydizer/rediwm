@@ -530,12 +530,6 @@ const Box = c.struct_rediwm_snap;
 export fn map_content(_: *Surface) void {}
 export fn desktop_windows_changed(_: *c.struct_server) void {}
 export fn repaint(_: *c.struct_server) void {}
-export fn window_bounds(surface: *Surface) Box {
-    return surface.window.geometry;
-}
-export fn window_fullscreen(surface: *const Surface) bool {
-    return surface.fullscreen;
-}
 export fn output_area(_: *Surface, _: bool) Box {
     return .{ .width = 100, .height = 80 };
 }
@@ -738,4 +732,5 @@ test {
     _ = @import("security.zig");
     _ = @import("layer.zig");
     _ = @import("popup.zig");
+    _ = @import("window.zig");
 }

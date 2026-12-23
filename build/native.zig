@@ -41,7 +41,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     for ([_][]const u8{
         "native/color.c",      "native/color.h",
         "native/output.c",     "native/output.h",
-        "native/window.c",     "native/window.h",
         "native/Makefile",     "native/server.c",
         "native/server.h",     "native/tree.c",
         "native/capture.c",    "native/capture.h",
@@ -58,6 +57,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     archive.addFileInput(b.path("src/native/protocols.h"));
     archive.addFileInput(b.path("src/native/layer.h"));
     archive.addFileInput(b.path("src/native/popup.h"));
+    archive.addFileInput(b.path("src/native/window.h"));
     archive.addFileInput(b.path("src/native/lock.h"));
     archive.addFileInput(b.path("src/native/drag.h"));
     archive.addFileInput(b.path("src/native/clipboard.h"));
@@ -127,6 +127,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     module.addObjectFile(objects.path(b, "librediwm-native.a"));
     const scene = support.cTranslation(b, target, module.optimize.?, b.path("src/native/bindings.h"), &.{ "wayland-client", "wayland-server", "pixman-1" });
     scene.addIncludePath(objects);
+    if (xwayland) scene.defineCMacro("REDIWM_NATIVE_XWAYLAND", "1");
     if (renderer != .pixman) scene.defineCMacro("REDIWM_NATIVE_GPU", "1");
     module.addImport("native_scene", b.createModule(.{ .root_source_file = scene.getOutput() }));
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));

@@ -1,0 +1,101 @@
+const std = @import("std");
+const expect = std.testing.expect;
+const c = @import("native_scene");
+const h = @import("protocols.zig");
+const Entry = c.struct_window_configure;
+fn entries(s: *c.struct_surface) []const Entry {
+    const data: [*]const Entry = @ptrCast(@alignCast(s.serials.data.?));
+    return data[0 .. s.serials.size / @sizeOf(Entry)];
+}
+
+test "focus preserves latest resize, ack consumes a prefix and commit anchors the opposite corner" {
+    var server: c.struct_server = .{};
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    var tree: c.struct_rediwm_tree = .{};
+    const role = h.entries[1].handle();
+    var s: c.struct_surface = .{ .server = &server, .tree = &tree, .base = role, .role = role, .top = h.entries[2].handle(), .map_id = 44 };
+    s.root = &s;
+    h.entries[1].data = &s;
+    defer h.entries[1] = .{};
+    c.wl_list_insert(&server.surfaces, &s.link);
+    defer c.wl_array_release(&s.serials);
+    c.window_resize(&s, .{ .width = 90, .height = 70 }, 0, true);
+    const first = entries(&s)[0].serial;
+    c.window_resize(&s, .{ .x = 5, .y = 10, .width = 80, .height = 60 }, 5, true);
+    const second = entries(&s)[1].serial;
+    c.window_focus(&server, &s);
+    try expect(server.focused_window == 44 and s.last_active == 44);
+    try expect(entries(&s).len == 3 and entries(&s)[2].edges == 5 and entries(&s)[2].box.width == 80);
+    const third = entries(&s)[2].serial;
+    c.window_ack(null, role, second);
+    try expect(s.phase == c.ACKED and entries(&s).len == 1 and entries(&s)[0].serial == third);
+    c.window_ack(null, role, first);
+    try expect(h.last_error == c.XDG_SURFACE_ERROR_INVALID_SERIAL and s.pending_window.ack.serial == second);
+    c.window_geometry(null, role, 2, 3, 70, 51);
+    var update: c.struct_update = .{ .window = s.pending_window, .image = @ptrCast(&tree) };
+    c.window_apply(&s, &update);
+    try expect(tree.node.x == 13 and tree.node.y == 16);
+    try expect(c.window_take_configure(&s, third) and s.serials.size == 0);
+}
+
+test "floating bounds survive maximize and fullscreen until restore commits" {
+    var server: c.struct_server = .{};
+    c.wl_list_init(&server.popups);
+    var tree: c.struct_rediwm_tree = .{};
+    tree.node.x = 11;
+    tree.node.y = 14;
+    const top = h.entries[1].handle();
+    var s: c.struct_surface = .{ .server = &server, .tree = &tree, .top = top, .role = h.entries[2].handle() };
+    s.root = &s;
+    s.window.geometry = .{ .x = 1, .y = 2, .width = 40, .height = 30 };
+    h.entries[1].data = &s;
+    defer h.entries[1] = .{};
+    defer c.wl_array_release(&s.serials);
+    const ops = &c.window_requests;
+    ops.set_maximized.?(null, top);
+    ops.set_fullscreen.?(null, top, null);
+    try expect(s.restore.x == 12 and s.restore.y == 16 and s.serials.size == 0);
+    c.window_configure(&s);
+    try expect(!c.window_fullscreen(&s) and c.window_take_configure(&s, entries(&s)[0].serial));
+    var update: c.struct_update = .{ .window = s.pending_window, .image = @ptrCast(&tree) };
+    update.window.geometry = .{ .width = 100, .height = 80 };
+    c.window_apply(&s, &update);
+    try expect(c.window_fullscreen(&s));
+    update.window.ack = .{};
+    c.window_apply(&s, &update);
+    try expect(c.window_fullscreen(&s));
+    ops.unset_fullscreen.?(null, top);
+    ops.unset_maximized.?(null, top);
+    try expect(entries(&s).len == 2 and entries(&s)[1].box.width == 40);
+    try expect(c.window_take_configure(&s, entries(&s)[1].serial));
+    update.window.ack = s.pending_window.ack;
+    update.window.geometry = .{ .x = 1, .y = 2, .width = 40, .height = 30 };
+    c.window_apply(&s, &update);
+    try expect(!c.window_fullscreen(&s) and s.restore.width == 0 and tree.node.x == 11 and tree.node.y == 14);
+}
+
+var focused: ?*c.struct_surface = null;
+var closed: ?*c.struct_surface = null;
+export fn xwm_focus(_: *c.struct_server, target: ?*c.struct_surface) void {
+    focused = target;
+}
+export fn xwm_close(target: *c.struct_surface) void {
+    closed = target;
+}
+test "Xwayland hooks follow the build option, root focus and close" {
+    var server: c.struct_server = .{};
+    c.wl_list_init(&server.surfaces);
+    server.xwm = @ptrCast(&server);
+    var root: c.struct_surface = .{ .server = &server, .map_id = 45, .xwindow = @ptrCast(&server) };
+    root.root = &root;
+    var child: c.struct_surface = .{ .server = &server, .root = &root };
+    focused = null;
+    closed = null;
+    c.window_focus(&server, &child);
+    c.window_close(&root);
+    const enabled = @hasDecl(c, "REDIWM_NATIVE_XWAYLAND");
+    try expect((focused == &root) == enabled and (closed == &root) == enabled);
+    c.window_focus(&server, null);
+    try expect(focused == null);
+}

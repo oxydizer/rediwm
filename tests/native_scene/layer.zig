@@ -3,7 +3,6 @@ const expect = std.testing.expect;
 const c = @import("native_scene");
 const h = @import("protocols.zig");
 const Surface = c.struct_surface;
-export fn window_configure(_: *Surface) void {}
 export fn tree_cancel(_: *Surface) void {}
 fn publish(_: [*c]c.struct_server) callconv(.c) bool {
     return true;

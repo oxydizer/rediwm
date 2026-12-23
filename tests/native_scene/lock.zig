@@ -22,9 +22,6 @@ fn reset(_: [*c]c.struct_seat) callconv(.c) void {
 fn publish(_: [*c]c.struct_server) callconv(.c) bool {
     return true;
 }
-export fn window_take_configure(_: *c.struct_surface, _: u32) bool {
-    return false;
-}
 export fn desktop_stop_capture(data: ?*anyopaque) void {
     const server: *c.struct_server = @ptrCast(@alignCast(data.?));
     stopped = locked and server.locker != null;
