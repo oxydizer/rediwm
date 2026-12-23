@@ -56,6 +56,8 @@ pub const Surface = struct {
     fill: [4]f32,
     forced_frosted: bool = false,
     taskbar: bool = false,
+    /// `Projector.restack` keeps the mesh in order, not the material.
+    projected: bool = false,
 };
 
 pub const Material = struct {
@@ -122,7 +124,7 @@ pub const Material = struct {
         };
         if (self.node) |existing| if (self.drawn) |last| if (std.meta.eql(last, drawn)) {
             if (!applyReveal(existing, node, surface.reveal)) return self.fallback();
-            existing.node.placeBelow(&node.node);
+            if (!surface.projected) existing.node.placeBelow(&node.node);
             return .material;
         };
         const g = popup_material.geometry(drawn.rect, drawn.radius, look, drawn.fill[0..3].*, drawn.smoke, drawn.drift, drawn.opacity) orelse return self.fallback();
@@ -137,7 +139,7 @@ pub const Material = struct {
         // Right below the controls: above the beam the projector placed
         // there this frame, and above the glass, so drifting smoke never
         // re-blurs the backdrop.
-        mesh.node.placeBelow(&node.node);
+        if (!surface.projected or self.drawn == null) mesh.node.placeBelow(&node.node);
         self.drawn = drawn;
         return .material;
     }
