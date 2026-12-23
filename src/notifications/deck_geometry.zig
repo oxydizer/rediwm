@@ -16,7 +16,7 @@ pub const DeckGeometry = struct {
 
     pub fn olderHeight(self: DeckGeometry) f32 {
         var h: f32 = 0;
-        for (self.older_heights) |height| h += row_gap + height;
+        for (self.older_heights) |row_height| h += row_gap + row_height;
         return h;
     }
 
