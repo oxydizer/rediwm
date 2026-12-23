@@ -84,6 +84,8 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
         }, 12, true),
         panel.settingRow(history_row),
         text(i18n.tr("Automatically reads copies and keeps them in memory for this session. This can save sensitive data and consume one-time pastes. Turning this off clears history and pins."), 12, true),
+        try panel.allocatedRow(a, i18n.tr("Save screenshots to disk"), .{ .name = "screenshot_save_to_disk", .kind = .{ .toggle = .{ .on = cfg.screenshot_save_to_disk, .owner = cc, .on_change = screenshotSaveChanged } } }),
+        text(i18n.tr("Screenshots are always copied. Turn this off to keep screenshots only in the clipboard."), 12, true),
         .{ .name = "workspace_window_chrome", .kind = .{ .checkbox = .{ .label = i18n.tr("Show window chrome"), .checked = cfg.workspace_window_chrome, .owner = cc, .on_change = windowChromeChanged } }, .width = .{ .percent = 1 } },
     };
     const mode_card = try card(a, mode_items[0..if (cfg.desktop_mode.tiled()) mode_items.len else mode_items.len - 1]);
@@ -256,6 +258,12 @@ fn mapDelayChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 
 fn historyChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     saveDesktopSetting(owner, "clipboard_history", on);
+}
+
+fn screenshotSaveChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
+    @import("../../screenshot/capture.zig").setSaveToDisk(cc.server, on, desktopSaved) catch |err|
+        desktopSaved(cc.server, err);
 }
 
 fn fixedChanged(owner: ?*anyopaque, _: usize, on: bool) void {

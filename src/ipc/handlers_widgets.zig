@@ -159,17 +159,19 @@ pub fn buildCapturePickerWidgetTree(
         try widgets.append(allocator, .{
             .id = index + 2,
             .parent_index = 0,
-            .role = "button",
+            .role = if (control == .save_to_disk) "checkbox" else "button",
             .name = name,
             .path = try std.fmt.allocPrint(allocator, "capture_picker/{s}", .{name}),
             .semantic_id = name,
             .box = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height },
             .global_box = .{ .x = box.x + rect.x, .y = box.y + rect.y, .width = rect.width, .height = rect.height },
             .visible = rect.width > 0 and rect.height > 0,
-            .is_disabled = picker.dragging,
+            .is_disabled = picker.dragging or (control == .save_to_disk and (picker.mode != .screenshot or picker.output.?.server.screenshot_save_pending)),
             .selected = switch (control) {
-                .screenshot => picker.mode == .screenshot,
+                .screenshot => picker.mode == .screenshot and !picker.window_pick,
                 .video => picker.mode == .recording,
+                .window => picker.window_pick,
+                .save_to_disk => picker.output.?.server.config.compositor.screenshot_save_to_disk,
                 .monitor, .cancel => null,
             },
         });
@@ -239,7 +241,26 @@ pub fn buildTaskbarWidgetTree(
     }
 
     if (bar.itemShown(.capture)) {
-        if (bar.captureIndicatorBox()) |box| {
+        if (bar.captureCompletionBoxes()) |controls| {
+            inline for (.{
+                .{ "capture_folder", "taskbar/capture_folder", @import("../capture/recording.zig").openFolderLabel(), controls.folder },
+                .{ "capture_dismiss", "taskbar/capture_dismiss", "Close", controls.dismiss },
+            }) |item| {
+                const box = item[3];
+                try widgets.append(allocator, .{
+                    .id = widgets.items.len + 1,
+                    .parent_index = 0,
+                    .role = "button",
+                    .name = item[0],
+                    .path = item[1],
+                    .semantic_id = item[0],
+                    .label = item[2],
+                    .box = .{ .x = box.x - bar.box.x, .y = box.y - bar.box.y, .width = box.width, .height = box.height },
+                    .global_box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
+                    .visible = bar.tree.node.visible(),
+                });
+            }
+        } else if (bar.captureIndicatorBox()) |box| {
             try widgets.append(allocator, .{
                 .id = widgets.items.len + 1,
                 .parent_index = 0,
@@ -379,6 +400,22 @@ pub fn buildTaskbarWidgetTree(
             .label = if (summary.active == 0) "Idle" else if (summary.all_paused) "Paused" else "Active",
             .box = .{ .x = transfers_box.x - bar.box.x, .y = transfers_box.y - bar.box.y, .width = transfers_box.width, .height = transfers_box.height },
             .global_box = .{ .x = transfers_box.x, .y = transfers_box.y, .width = transfers_box.width, .height = transfers_box.height },
+            .visible = true,
+            .is_disabled = false,
+        });
+    }
+
+    if (bar.itemBox(.capture_folders)) |box| {
+        try widgets.append(allocator, .{
+            .id = widgets.items.len + 1,
+            .parent_index = 0,
+            .role = "button",
+            .name = "capture_folders",
+            .path = "taskbar/capture_folders",
+            .semantic_id = "tray_capture_folders",
+            .label = "Capture folders",
+            .box = .{ .x = box.x - bar.box.x, .y = box.y - bar.box.y, .width = box.width, .height = box.height },
+            .global_box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
             .visible = true,
             .is_disabled = false,
         });

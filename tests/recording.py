@@ -614,9 +614,18 @@ def run_custom_dirs():
         config = tmp / ".config"
         config.mkdir()
         (config / "user-dirs.dirs").write_text('XDG_VIDEOS_DIR="$HOME/My Films"\n')
+        data = tmp / "data"
+        apps = data / "applications"
+        apps.mkdir(parents=True)
+        opener = tmp / "open-folder"
+        marker = tmp / "opened-recordings"
+        opener.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/opened-recordings"\n')
+        opener.chmod(0o755)
+        (apps / "recording-test-files.desktop").write_text(
+            f"[Desktop Entry]\nName=Recording Test Files\nType=Application\nExec={opener} %U\nMimeType=inode/directory;\n")
         process, log = spawn_compositor(
-            tmp, scale="1", config_content="[compositor]\nxwayland = false\n",
-            env_extra={"HOME": str(tmp), "WLR_RENDERER_ALLOW_SOFTWARE": "1"},
+            tmp, scale="1", config_content='[compositor]\nxwayland = false\ndefault_file_manager = "recording-test-files.desktop"\n',
+            env_extra={"HOME": str(tmp), "XDG_DATA_HOME": str(data), "WLR_RENDERER_ALLOW_SOFTWARE": "1"},
         )
         try:
             with IPCClient(tmp, timeout=15) as ipc:
@@ -638,8 +647,17 @@ def run_custom_dirs():
                 assert RECORDING_NAME.match(region.name), region.name
                 assert probe(region) == clean.size, "configured-destination recording has the wrong dimensions"
                 wait_for_capture_sessions(ipc, 0, "recording did not stop")
+                ui = UIDriver(ipc)
+                wait_for(lambda: any(w.get("semantic_id") == "capture_folder" and w.get("visible") for w in ui.widgets("taskbar")), "completed recording controls not visible")
+                assert not marker.exists(), "recording completion launched Files without a click"
+                ui.panel_click("taskbar", "capture_folder")
+                wait_for(marker.exists, "Open recordings folder did not launch the configured file manager")
+                assert marker.read_text().strip() == shots.as_uri(), marker.read_text()
+                ui.panel_click("taskbar", "capture_dismiss")
+                wait_for(lambda: not any(w.get("semantic_id") in ("capture_folder", "capture_dismiss") and w.get("visible") for w in ui.widgets("taskbar")), "dismissed controls still visible")
+                assert region.exists(), "dismiss removed the published recording"
                 assert process.poll() is None
-                print("screen recording: configured XDG destination passed")
+                print("screen recording: configured XDG destination and completion controls passed")
         except Exception:
             log.flush()
             print(Path(log.name).read_text()[-10000:])

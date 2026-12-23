@@ -180,6 +180,7 @@ capture_dirty: bool = true,
 capture_sessions: usize = 0,
 recording_seconds: ?u64 = null,
 recording_saving: bool = false,
+recording_completed: bool = false,
 
 start: start_button.State = .{},
 start_logo: ?icon_service.Entry = null,
@@ -188,10 +189,11 @@ chips: std.ArrayList(ChipState) = .empty,
 // Stable window IDs in taskbar presentation order. This is deliberately
 // independent of `world.toplevels`, which remains the focus/raise stack.
 chip_order: std.ArrayList(u64) = .empty,
-tray: [tray_count]TrayState = .{ .{ .kind = .volume }, .{ .kind = .wifi }, .{ .kind = .power }, .{ .kind = .wired }, .{ .kind = .input_source }, .{ .kind = .desktop_mode }, .{ .kind = .transfers } },
+tray: [tray_count]TrayState = .{ .{ .kind = .volume }, .{ .kind = .wifi }, .{ .kind = .power }, .{ .kind = .wired }, .{ .kind = .input_source }, .{ .kind = .desktop_mode }, .{ .kind = .transfers }, .{ .kind = .capture_folders } },
 // Touchpad scrolling over the input source item, gathered into steps.
 source_scroll: f32 = 0,
 capture_hover: Anim = .{},
+capture_dismiss_hover: Anim = .{},
 capture_press: Anim = .{ .to = 1 },
 hover_target: Target = .none,
 // Where the pointer is over the bar (bar-local logical px), null when it is
@@ -249,6 +251,7 @@ clock_digit: MeasuredWidth = .{},
 clock_style: u8 = 0,
 capture_width: MeasuredWidth = .{},
 recording_width: MeasuredWidth = .{},
+recording_completed_width: MeasuredWidth = .{},
 
 const taskbar_types = @import("taskbar/types.zig");
 pub const MeasuredWidth = taskbar_types.MeasuredWidth;
@@ -264,12 +267,12 @@ pub const TitleBackground = taskbar_types.TitleBackground;
 pub const ChipPaint = taskbar_types.ChipPaint;
 
 // New kinds come last so the IPC tray indices of the others stay put.
-pub const TrayKind = enum { volume, wifi, power, wired, input_source, desktop_mode, transfers };
+pub const TrayKind = enum { volume, wifi, power, wired, input_source, desktop_mode, transfers, capture_folders };
 pub const tray_count = @typeInfo(TrayKind).@"enum".field_names.len;
 
 pub const AppKind = enum { file_explorer, notes, terminal, settings, text_doc, browser, other };
 
-pub const Target = union(enum) { none, clock, battery, start_button, chip: *Toplevel, tray: usize, capture_indicator };
+pub const Target = union(enum) { none, clock, battery, start_button, chip: *Toplevel, tray: usize, capture_indicator, capture_folder, capture_dismiss };
 
 pub fn targetEql(first: Target, second: Target) bool {
     return switch (first) {
@@ -286,6 +289,8 @@ pub fn targetEql(first: Target, second: Target) bool {
             else => false,
         },
         .capture_indicator => second == .capture_indicator,
+        .capture_folder => second == .capture_folder,
+        .capture_dismiss => second == .capture_dismiss,
     };
 }
 
@@ -457,6 +462,16 @@ pub fn applyInputSource(bar: *Taskbar, presence_changed: bool) void {
     bar.wlr_output.scheduleFrame();
 }
 
+/// A published capture makes its actual folder available on every bar.
+pub fn applyCaptureFolders(bar: *Taskbar) void {
+    _ = bar.reconcile(nowMs());
+    bar.tray_dirty = @splat(true);
+    bar.clock_dirty = true;
+    bar.capture_dirty = true;
+    bar.markDirty(paint_tray | paint_clock | paint_capture);
+    bar.wlr_output.scheduleFrame();
+}
+
 /// Files' transfers changed (`transfers/hooks.zig`). Only the icon repaints
 /// unless the item appears or goes, which moves its neighbors.
 pub fn applyTransfers(bar: *Taskbar, present: bool) void {
@@ -544,7 +559,7 @@ pub fn markPaintCauseFromTarget(target: Target) u8 {
         .start_button => paint_start,
         .chip => paint_chips,
         .tray => paint_tray,
-        .capture_indicator => paint_capture,
+        .capture_indicator, .capture_folder, .capture_dismiss => paint_capture,
     };
 }
 
@@ -600,6 +615,8 @@ pub const clockX = taskbar_layout.clockX;
 pub const trayItem = taskbar_layout.trayItem;
 pub const itemShown = taskbar_layout.itemShown;
 pub const capturing = taskbar_layout.capturing;
+pub const captureCompleted = taskbar_layout.captureCompleted;
+pub const captureCompletionBoxes = taskbar_layout.captureCompletionBoxes;
 pub const captureWidth = taskbar_layout.captureWidth;
 pub const captureLabelWidth = taskbar_layout.captureLabelWidth;
 pub const captureX = taskbar_layout.captureX;

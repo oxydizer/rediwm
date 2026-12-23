@@ -204,7 +204,7 @@ pub const source =
     \\taskbar_auto_hide = false # show the taskbar only when the pointer reaches its edge; false reserves its space
     \\desktop_mode_cube = true # rotate the desktop when switching modes from the taskbar
     \\taskbar_alignment = "center" # left, center or right; visible below 100% length
-    \\taskbar_items = ["left:start", "left:windows", "right:capture", "right:tray", "~right:transfers", "right:battery", "~right:wifi", "~right:wired", "-right:desktop_mode", "~right:input_source", "right:volume", "right:clock", "-right:power"]
+    \\taskbar_items = ["left:start", "left:windows", "right:capture", "right:tray", "~right:transfers", "right:battery", "~right:wifi", "~right:wired", "-right:desktop_mode", "~right:input_source", "right:volume", "right:clock", "-right:power", "right:capture_folders"]
     \\# A ~ prefix (~right:wifi, ~right:wired) shows the item only while a wireless adapter
     \\# exists, or a cable is connected, and ~right:input_source while there is more than
     \\# one keyboard layout or input method; a plain or - entry always shows or hides it.
@@ -231,6 +231,7 @@ pub const source =
     \\files_audio_player    = true # Files: play audio files in the built-in player, with a play button on each row
     \\files_folders_first   = true # Files: folders before files, unless changed for a folder in Files
     \\files_auto_folder_sizes = true # Files: calculate sizes for visible folders on local drives
+    \\screenshot_save_to_disk = true # Save interactive screenshots to disk as well as copying them
     \\dialog_button_order   = "trailing" # dialogs: "trailing" puts the main action last (Cancel, OK), "leading" first (OK, Cancel)
     \\window_controls       = "buttons" # "buttons": minimize, maximize, close in the titlebar; "border": a control band round each window (click an edge to tile, maximize or minimize, drag it to move)
     \\# window_grid         = true    # Super+click on a window opens a 3x3 grid: tile, maximize, minimize, close (unset: on with window_controls = "border")

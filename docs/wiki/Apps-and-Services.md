@@ -196,14 +196,26 @@ Press **Ctrl+Shift+S** and select **Video**, or press **Ctrl+Shift+R** to open
 the picker in Video mode. Drag a region or select **Record Screen** to record
 that monitor. Select **Stop recording** in the taskbar or press **Ctrl+Shift+R**
 again to save a silent MP4. The taskbar shows elapsed time
-while recording. RediWM uses its bundled `rediwm-recorder` with the system
+while recording. After a successful stop, **Open recordings folder** and
+**Close** remain in the taskbar until you dismiss them or start another recording.
+RediWM uses its bundled `rediwm-recorder` with the system
 FFmpeg libraries. Recordings are saved under the XDG videos directory
 (`XDG_VIDEOS_DIR` from `~/.config/user-dirs.dirs`, `~/Videos` without one) in a
 `Recordings` subdirectory, named `Recording-YYYY-MM-DD_HH-MM-SS.mp4` in local
 time; a name that is already taken gets a numeric suffix. Screenshots follow
 the same policy under `XDG_PICTURES_DIR` (`~/Pictures`) in `Screenshots`, named
-`Screenshot-YYYY-MM-DD_HH-MM-SS.png`. An explicit path given to the IPC
-screenshot command is used exactly as supplied.
+`Screenshot-YYYY-MM-DD_HH-MM-SS.png` and are also copied to the clipboard.
+Press **Ctrl+Shift+S** for a region, **Window** to select a single visible
+window’s client content, or **Full Screen** to capture the output. Turn
+**Save screenshots to disk** off directly in the picker or in
+**Settings → Desktop** (or set
+`screenshot_save_to_disk = false` under `[compositor]`) to copy interactive
+screenshots without creating a file or directory. An explicit path given to
+the IPC screenshot command is still used exactly as supplied; an IPC capture
+without a path still returns its PNG data. The preference defaults to on.
+After successful capture publication, the **Capture folders** taskbar tray
+item opens the actual Screenshots or Recordings directory in the preferred
+file manager. Clipboard-only captures do not add a new folder.
 
 `wlr-screencopy` and `ext-image-copy-capture` work (grim, wf-recorder, OBS,
 the portal). Other streams use the taskbar **Stop sharing** indicator. Capture

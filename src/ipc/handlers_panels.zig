@@ -111,6 +111,12 @@ pub fn resolveInputSources(output: *Output) ?PanelRoot {
     return .{ .root = &menu.picker_root, .box = menu.box };
 }
 
+pub fn resolveCaptureFolders(output: *Output) ?PanelRoot {
+    const menu = &output.server.input.window_menu;
+    if (menu.output != output or menu.node == null or menu.tray_menu != .capture_folders) return null;
+    return .{ .root = &menu.picker_root, .box = menu.box };
+}
+
 fn asFloat(value: i32) f32 {
     return @floatFromInt(value);
 }
@@ -166,6 +172,7 @@ pub const panel_registry = [_]PanelRegistryEntry{
     .{ .name = "dock", .resolve = resolveDock },
     .{ .name = "window_picker", .resolve = resolveWindowPicker },
     .{ .name = "input_sources", .resolve = resolveInputSources },
+    .{ .name = "capture_folders", .resolve = resolveCaptureFolders },
     .{ .name = "start_menu", .resolve = resolveStartMenu },
     .{ .name = "control_center", .resolve = resolveControlCenter },
     .{ .name = "power_menu", .resolve = resolvePowerMenu },

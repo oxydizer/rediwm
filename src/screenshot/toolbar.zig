@@ -3,7 +3,7 @@ const std = @import("std");
 const Toolbar = @This();
 
 pub const Mode = enum { screenshot, recording };
-pub const Control = enum { screenshot, video, monitor, cancel };
+pub const Control = enum { screenshot, video, window, monitor, cancel, save_to_disk };
 pub const controls = std.enums.values(Control);
 pub const Box = struct {
     x: i32,
@@ -17,41 +17,48 @@ pub const Box = struct {
     }
 };
 
-const max_width = 400;
+const max_width = 510;
 const button_height = 42;
-pub const bar_height = 58;
-pub const height = 88;
+const primary_height = 58;
+pub const bar_height = 92;
+pub const height = 122;
 
 box: Box,
 modes: [2]Box,
+window: Box,
 monitor: Box,
 cancel: Box,
+save_to_disk: Box,
 
 pub fn layout(output_width: i32) Toolbar {
     const width = @min(max_width, output_width);
     const gap: i32 = @min(8, @divTrunc(width, 12));
-    const usable = width - 5 * gap;
+    const usable = width - 6 * gap;
     const close_width = @min(36, @divTrunc(usable, 5));
-    const mode_width = @divTrunc((usable - close_width) * 3, 10);
-    const monitor_width = usable - close_width - 2 * mode_width;
+    const mode_width = @divTrunc(usable - close_width, 4);
+    const monitor_width = usable - close_width - 3 * mode_width;
     return .{
-        .box = .{ .x = @divTrunc(output_width - width, 2), .y = 20, .width = width, .height = bar_height },
+        .box = .{ .x = @divTrunc(output_width - width, 2), .y = 20, .width = width, .height = height },
         .modes = .{ buttonBox(gap, mode_width), buttonBox(2 * gap + mode_width, mode_width) },
-        .monitor = buttonBox(3 * gap + 2 * mode_width, monitor_width),
+        .window = buttonBox(3 * gap + 2 * mode_width, mode_width),
+        .monitor = buttonBox(4 * gap + 3 * mode_width, monitor_width),
         .cancel = buttonBox(width - gap - close_width, close_width),
+        .save_to_disk = .{ .x = gap * 2, .y = primary_height, .width = width - gap * 4, .height = bar_height - primary_height - 4 },
     };
 }
 
 fn buttonBox(x: i32, width: i32) Box {
-    return .{ .x = x, .y = @divTrunc(bar_height - button_height, 2), .width = width, .height = button_height };
+    return .{ .x = x, .y = @divTrunc(primary_height - button_height, 2), .width = width, .height = button_height };
 }
 
 pub fn controlBox(toolbar: Toolbar, control: Control) Box {
     return switch (control) {
         .screenshot => toolbar.modes[0],
         .video => toolbar.modes[1],
+        .window => toolbar.window,
         .monitor => toolbar.monitor,
         .cancel => toolbar.cancel,
+        .save_to_disk => toolbar.save_to_disk,
     };
 }
 

@@ -291,7 +291,7 @@ def run_window_occlusion_case(client_binary):
         compositor, log = spawn_compositor(
             tmp, scale="1", outputs="1", renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
             config_content="[compositor]\nxwayland = false\n[animations]\nenabled = false\n",
-            env_extra={"XDG_CACHE_HOME": str(tmp / "cache"), "WLR_RENDERER_ALLOW_SOFTWARE": "1"})
+            env_extra={"HOME": str(tmp), "XDG_CACHE_HOME": str(tmp / "cache"), "WLR_RENDERER_ALLOW_SOFTWARE": "1"})
         bottom = top = None
         bottom_log = tmp / "bottom.log"
         top_log = tmp / "top.log"
@@ -326,6 +326,36 @@ def run_window_occlusion_case(client_binary):
                 # trusting the result below (both fixtures are 200x150).
                 assert 0 < top_win["x"] - bottom_win["x"] < 200, (bottom_win, top_win)
                 assert 0 < top_win["y"] - bottom_win["y"] < 150, (bottom_win, top_win)
+
+                # The screenshot pipeline must share the same isolated render,
+                # including exactly the covered red pixels, not the green window.
+                png = tmp / "isolated-screenshot.png"
+                ipc.screenshot(path=str(png), window_id=bottom_win["id"], mode="window-content")
+                with Image.open(png) as shot:
+                    assert shot.size == (200, 150), shot.size
+                    assert shot.convert("RGB").getpixel((50, 50)) == (255, 0, 0)
+
+                # Exercise the actual screenshot picker on an exposed part of
+                # the lower window. This intentionally captures the covered
+                # part as well. Leave the client source session untouched.
+                from screenshot_tool import screenshot_shortcut, click_picker_button
+                box = ipc.get_window_debug(bottom_win["id"])["client_box"]
+                output = ipc.get_outputs()[0]
+                x, y = box["x"] + 10 - output["x"], box["y"] + 10 - output["y"]
+                ipc.move_cursor(x, y, output=output["name"])
+                screenshot_shortcut(ipc)
+                ipc.wait_for_frame()
+                click_picker_button(ipc, "window")
+                ipc.move_cursor(x, y, output=output["name"])
+                ipc.wait_for_frame()
+                ipc.pointer_button(272, True)
+                ipc.pointer_button(272, False)
+                saved = wait_for(lambda: next((tmp / "Pictures" / "Screenshots").glob("*.png"), None),
+                                 "Window picker did not save a screenshot")
+                with Image.open(saved) as shot:
+                    assert shot.size == (200, 150), shot.size
+                    assert shot.convert("RGB").getpixel((50, 50)) == (255, 0, 0)
+                print("capture: Window picker and screenshot IPC isolate occluded client pixels")
 
                 before = bottom_log.read_text()
 

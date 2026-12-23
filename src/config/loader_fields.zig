@@ -185,6 +185,7 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .files_audio_player = .boolean,
     .files_folders_first = .boolean,
     .files_auto_folder_sizes = .boolean,
+    .screenshot_save_to_disk = .boolean,
     .dialog_button_order = .enumeration,
     .window_controls = .enumeration,
     .window_grid = .boolean,

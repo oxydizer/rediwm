@@ -1904,6 +1904,10 @@ msgstr ""
 msgid "Click Lock"
 msgstr ""
 
+#: src/screenshot/selector.zig
+msgid "Click a window · Esc to cancel"
+msgstr ""
+
 #: src/widget_factory/pages.zig
 msgid "Click a swatch to select it."
 msgstr ""
@@ -2404,6 +2408,10 @@ msgstr ""
 
 #: src/files/app_archives.zig
 msgid "Could not copy archive members"
+msgstr ""
+
+#: src/screenshot/capture.zig
+msgid "Could not copy screenshot to clipboard"
 msgstr ""
 
 #: src/files/git_ops.zig
@@ -3666,6 +3674,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Drag smoke color"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Drag to copy · Esc to cancel"
 msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
@@ -7019,6 +7031,15 @@ msgstr ""
 msgid "Open or close the application launcher."
 msgstr ""
 
+#: src/capture/recording.zig
+#: src/taskbar/window_menu.zig
+msgid "Open recordings folder"
+msgstr ""
+
+#: src/taskbar/window_menu.zig
+msgid "Open screenshots folder"
+msgstr ""
+
 #: src/video/chooser.zig
 msgid "Open subtitles"
 msgstr ""
@@ -8646,6 +8667,10 @@ msgstr ""
 msgid "Saturday"
 msgstr ""
 
+#: src/control_center/sections/desktop.zig
+msgid "Save screenshots to disk"
+msgstr ""
+
 #: src/clock/dialog.zig
 msgid "Save"
 msgstr ""
@@ -8818,6 +8843,10 @@ msgstr ""
 msgid "Screen, sleep and power-source preferences."
 msgstr ""
 
+#: src/screenshot/capture.zig
+msgid "Screenshot copied"
+msgstr ""
+
 #: src/screenshot/selector.zig
 msgid "Screenshot"
 msgstr ""
@@ -8840,6 +8869,10 @@ msgstr ""
 
 #: src/screenshot/capture.zig
 msgid "Screenshot saved; clipboard failed"
+msgstr ""
+
+#: src/control_center/sections/desktop.zig
+msgid "Screenshots are always copied. Turn this off to keep screenshots only in the clipboard."
 msgstr ""
 
 #: src/control_center/sections/shortcuts.zig
@@ -12397,6 +12430,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "screen size pixels"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "screenshot capture clipboard PNG"
 msgstr ""
 
 #: src/control_center/search_index.zig
