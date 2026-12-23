@@ -75,6 +75,8 @@ struct desktop_host {
   bool (*start_x11)(void *context, int *sockets);
   bool (*x11_display)(void *context, const char *number);
   size_t clipboard_limit;
+  // Takes ownership of fd and copies bytes before returning.
+  void (*clipboard_send)(void *context, const uint8_t *bytes, size_t length, int fd);
   bool startup_locked;
   bool (*session_ready)(void *context);
   void (*guard_key)(void *context, uint32_t code);
@@ -124,6 +126,11 @@ bool desktop_lock_pending(void *server);
 void desktop_request_cover(void *server);
 void desktop_guard_changed(void *server);
 void desktop_guard_authenticated(void *server);
+bool desktop_clipboard_files(void *server, const uint8_t *uris, size_t length, bool cut);
+// -2: the desktop's own file list (or no source); -1: unavailable;
+// otherwise a close-on-exec read descriptor owned by the caller.
+int desktop_clipboard_paste_files(void *server);
+void desktop_clipboard_clear_owned(void *server);
 bool desktop_capturing(void *server);
 void desktop_stop_capture(void *server);
 uint64_t desktop_newest_window(void *server);

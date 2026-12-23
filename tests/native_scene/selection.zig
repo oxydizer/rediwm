@@ -125,3 +125,72 @@ test "drop outlives grab only for an accepted offer and matching enter serial" {
         h.entries[7] = .{};
     }
 }
+
+var sent_local: [256]u8 = undefined;
+var sent_len: usize = 0;
+var local_sends: usize = 0;
+fn sendLocal(_: ?*anyopaque, bytes: [*c]const u8, len: usize, fd: c_int) callconv(.c) void {
+    // The host must copy the payload before returning and take the FD.
+    @memcpy(sent_local[0..len], bytes[0..len]);
+    sent_len = len;
+    local_sends += 1;
+    _ = close(fd);
+}
+
+test "desktop file selection publishes both copied-files formats and retires on replacement" {
+    const host: c.struct_desktop_host = .{ .clipboard_limit = 1024, .clipboard_send = sendLocal };
+    var server: c.struct_server = .{ .desktop_input = &host, .desktop_selected = true };
+    var seat: c.struct_seat = .{ .server = &server };
+    server.seat = &seat;
+    h.globals = 0;
+    try expect(c.clipboard_init(&seat, null));
+    defer c.desktop_clipboard_clear_owned(&server);
+    var uris = "file:///tmp/a%20b\r\n".*;
+    try expect(c.desktop_clipboard_files(&server, &uris, uris.len, true));
+    uris[8] = 'x'; // The source owns its contents.
+    try expect(c.desktop_clipboard_paste_files(&server) == -2);
+
+    var pipes: [2]c_int = undefined;
+    try expect(pipe(&pipes) == 0);
+    defer _ = close(pipes[0]);
+    sent_len = 0;
+    local_sends = 0;
+    c.source_send(seat.clipboard.source, "x-special/gnome-copied-files", pipes[1]);
+    try std.testing.expectEqualStrings("cut\nfile:///tmp/a%20b\r\n", sent_local[0..sent_len]);
+    try expect(local_sends == 1 and close(pipes[1]) == -1);
+    var uri_pipe: [2]c_int = undefined;
+    try expect(pipe(&uri_pipe) == 0);
+    defer _ = close(uri_pipe[0]);
+    c.source_send(seat.clipboard.source, "text/uri-list", uri_pipe[1]);
+    try std.testing.expectEqualStrings("file:///tmp/a%20b\r\n", sent_local[0..sent_len]);
+
+    // Lock and unfocused desktop reject new selection publication/paste.
+    server.desktop_selected = false;
+    try expect(!c.desktop_clipboard_files(&server, &uris, uris.len, false));
+    try expect(c.desktop_clipboard_paste_files(&server) == -1);
+    server.desktop_selected = true;
+    server.locker = @ptrCast(@alignCast(&server));
+    try expect(!c.desktop_clipboard_files(&server, &uris, uris.len, false));
+    try expect(c.desktop_clipboard_paste_files(&server) == -1);
+    var locked_pipe: [2]c_int = undefined;
+    try expect(pipe(&locked_pipe) == 0);
+    defer _ = close(locked_pipe[0]);
+    c.source_send(seat.clipboard.source, "text/uri-list", locked_pipe[1]);
+    try expect(local_sends == 2 and close(locked_pipe[1]) == -1);
+    server.locker = null;
+
+    // Replacing with an external source must no longer route to the desktop's
+    // cached paths, and requesting that source owns a new read descriptor.
+    var mime = "text/uri-list".*;
+    var ptr: [*c]u8 = &mime;
+    var foreign: c.struct_data_source = .{ .clipboard = &seat.clipboard, .receive = forward, .types = .{ .data = @ptrCast(&ptr), .size = @sizeOf(@TypeOf(ptr)) } };
+    c.clipboard_replace(&seat.clipboard, &foreign);
+    received = -1;
+    const fd = c.desktop_clipboard_paste_files(&server);
+    try expect(fd >= 0 and received >= 0 and received != fd);
+    _ = close(fd);
+    _ = close(received);
+    c.desktop_clipboard_clear_owned(&server);
+    try expect(seat.clipboard.source == &foreign);
+    c.clipboard_replace(&seat.clipboard, null);
+}

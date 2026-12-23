@@ -105,6 +105,7 @@ const Host = struct {
     xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
     readiness: session_activation.Readiness = .{},
+    file_paste_pending: bool = false,
 
     fn from(context: ?*anyopaque) *Host {
         return @ptrCast(@alignCast(context.?));
@@ -116,6 +117,8 @@ const Host = struct {
         table.windowAppeared = appeared;
         table.bottomExclusion = bottom;
         table.notify = notify;
+        table.publishSelection = publishSelection;
+        table.paste = pasteFiles;
         break :blk table;
     };
 
@@ -134,6 +137,36 @@ const Host = struct {
 
     fn notify(_: ?*anyopaque, message: []const u8) void {
         std.log.info("desktop: {s}", .{message});
+    }
+
+    fn publishSelection(context: ?*anyopaque, paths: []const []const u8, cut: bool) void {
+        const self = from(context);
+        if (paths.len == 0) return native.desktop_clipboard_clear_owned(self.server);
+        const uris = @import("desktop/dnd.zig").uriList(a, paths) catch return;
+        defer a.free(uris);
+        if (!native.desktop_clipboard_files(self.server, uris.ptr, uris.len, cut))
+            std.log.warn("native desktop clipboard: could not publish file selection", .{});
+    }
+
+    fn pasteFiles(context: ?*anyopaque, dir: []const u8) desktop_host.Paste {
+        const self = from(context);
+        if (self.file_paste_pending) return .ignored;
+        const fd = native.desktop_clipboard_paste_files(self.server);
+        if (fd == -2) return .local;
+        if (fd < 0) return .ignored;
+        const app = &self.app.?;
+        app.worker.drop_done.store(false, .release);
+        app.worker.enqueue(.{ .kind = .drop, .path = dir, .value = "paste", .fd = fd, .file_cell = app.geometry.snap(app.x, app.y) });
+        self.file_paste_pending = true;
+        return .transfer;
+    }
+
+    fn clipboardSend(context: ?*anyopaque, bytes: [*c]const u8, len: usize, fd: c_int) callconv(.c) void {
+        const self = from(context);
+        if (self.app) |*app| {
+            // enqueue owns the FD even on allocation failure and copies payload.
+            app.worker.enqueue(.{ .kind = .send, .path = "", .value = bytes[0..len], .fd = fd });
+        } else _ = std.c.close(fd);
     }
 
     fn loadPreferences(self: *Host) ?config.loader.Config {
@@ -419,6 +452,8 @@ const Host = struct {
         if (wake) {
             watcher.Worker.drain(app.worker.wake_main);
             desktop_host.takeChildren(app.worker, self, self.loop);
+            if (self.file_paste_pending and app.worker.drop_done.load(.acquire))
+                self.file_paste_pending = false;
         }
         Keys.keyboard.repeatDue(&self.keys);
         if (app.geometry.w != width or app.geometry.h != height) {
@@ -673,6 +708,7 @@ pub fn main(init: std.process.Init) u8 {
     const callbacks = native.struct_desktop_host{
         .context = &host,
         .clipboard_limit = kit.window.clipboard_limit,
+        .clipboard_send = Host.clipboardSend,
         .x11_settings = if (@import("native_options").xwayland) Host.x11Settings else null,
         .start_x11 = if (@import("native_options").xwayland and x11 != .off) Host.startX11 else null,
         .x11_display = if (@import("native_options").xwayland and x11 != .off) Host.x11Display else null,

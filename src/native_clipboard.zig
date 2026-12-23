@@ -23,6 +23,7 @@ export fn source_advertised(source: *Source, mime: Mime) bool {
 export fn source_send(source: ?*Source, mime: Mime, fd: i32) void {
     if (source) |s| {
         if (source_advertised(s, mime)) {
+            if (s.send_local) |send_local| return send_local(s, mime, fd);
             if (s.receive) |forward| return forward(s, fd);
             if (s.clipboard.*.primary) c.zwp_primary_selection_source_v1_send_send(s.resource, mime, fd) else c.wl_data_source_send_send(s.resource, mime, fd);
         }
@@ -156,9 +157,11 @@ fn cancel(source: *Source) void {
     if (source.clipboard.*.primary) c.zwp_primary_selection_source_v1_send_cancelled(source.resource) else c.wl_data_source_send_cancelled(source.resource);
 }
 export fn clipboard_replace(clip: *Clip, source: [*c]Source) void {
-    if (clip.source != null and clip.source.*.resource != null) cancel(clip.source);
+    const old: ?*Source = clip.source;
+    if (old) |previous| if (previous.resource != null) cancel(previous);
     clip.source = source;
     changed(clip);
+    if (old != source) if (old) |previous| if (previous.retire_local) |retire| retire(previous);
 }
 fn select(client: Client, device: R, r: R, serial: u32) callconv(.c) void {
     const clip = wl.owner(Clip, device).?;
@@ -212,4 +215,91 @@ export fn clipboard_init(seat: *c.struct_seat, display: ?*c.struct_wl_display) b
         c.wl_list_init(&clip.offers);
     }
     return c.wl_global_create(display, &c.wl_data_device_manager_interface, 3, &seat.clipboard, bind) != null and c.wl_global_create(display, &c.zwp_primary_selection_device_manager_v1_interface, 1, &seat.primary, bind) != null;
+}
+
+const Server = c.struct_server;
+var file_mimes = [_][*:0]const u8{ "text/uri-list", "x-special/gnome-copied-files" };
+const FileSelection = struct {
+    source: Source,
+    uris: []u8,
+    gnome: []u8,
+
+    fn from(source: [*c]Source) *FileSelection {
+        return @fieldParentPtr("source", @as(*Source, @ptrCast(source)));
+    }
+
+    fn send(source: [*c]Source, mime: Mime, fd: c_int) callconv(.c) void {
+        const self = from(source);
+        const server: *Server = source.*.clipboard.*.seat.*.server;
+        // The shell is an internal recipient/source, never an external client.
+        // A session lock or teardown must not disclose selection contents.
+        if (server.locker == null) if (server.desktop_input) |host| {
+            if (host.*.clipboard_send) |deliver| {
+                const bytes = if (c.strcmp(mime, file_mimes[0]) == 0) self.uris else self.gnome;
+                return deliver(host.*.context, bytes.ptr, bytes.len, fd);
+            }
+        };
+        _ = close(fd);
+    }
+
+    fn retire(source: [*c]Source) callconv(.c) void {
+        const self = from(source);
+        alloc.free(self.uris);
+        alloc.free(self.gnome);
+        alloc.destroy(self);
+    }
+
+    fn create(clip: *Clip, uris: []const u8, cut: bool) !*FileSelection {
+        const instance = try alloc.create(FileSelection);
+        errdefer alloc.destroy(instance);
+        const owned = try alloc.dupe(u8, uris);
+        errdefer alloc.free(owned);
+        const gnome = try std.fmt.allocPrint(alloc, "{s}\n{s}", .{ if (cut) "cut" else "copy", uris });
+        instance.* = .{
+            .source = .{
+                .clipboard = clip,
+                .types = .{ .size = @sizeOf(@TypeOf(file_mimes)), .data = &file_mimes },
+                .send_local = FileSelection.send,
+                .retire_local = retire,
+                .used = true,
+            },
+            .uris = owned,
+            .gnome = gnome,
+        };
+        return instance;
+    }
+};
+
+fn ownFiles(source: *const Source) bool {
+    return source.send_local == FileSelection.send;
+}
+
+export fn desktop_clipboard_files(server_ptr: ?*anyopaque, bytes: [*c]const u8, len: usize, cut: bool) bool {
+    const server: *Server = @ptrCast(@alignCast(server_ptr orelse return false));
+    if (server.locker != null or server.seat == null or server.desktop_input == null or !server.desktop_selected) return false;
+    const host = server.desktop_input;
+    if (len == 0 or len > host.*.clipboard_limit -| 5 or host.*.clipboard_send == null or bytes == null) return false;
+    const instance = FileSelection.create(&server.seat.*.clipboard, bytes[0..len], cut) catch return false;
+    clipboard_replace(&server.seat.*.clipboard, &instance.source);
+    return true;
+}
+
+export fn desktop_clipboard_paste_files(server_ptr: ?*anyopaque) c_int {
+    const server: *Server = @ptrCast(@alignCast(server_ptr orelse return -1));
+    if (server.locker != null or server.seat == null or !server.desktop_selected) return -1;
+    const source: *Source = server.seat.*.clipboard.source orelse return -2;
+    if (ownFiles(source)) return -2;
+    const mime = if (source_advertised(source, file_mimes[1])) file_mimes[1] else if (source_advertised(source, file_mimes[0])) file_mimes[0] else return -1;
+    var pipes: [2]c_int = undefined;
+    if (std.c.pipe2(&pipes, .{ .CLOEXEC = true }) < 0) return -1;
+    source_send(source, mime, pipes[1]);
+    return pipes[0];
+}
+
+export fn desktop_clipboard_clear_owned(server_ptr: ?*anyopaque) void {
+    const server: *Server = @ptrCast(@alignCast(server_ptr orelse return));
+    if (server.seat) |seat| {
+        const source: *Source = seat.*.clipboard.source orelse return;
+        if (ownFiles(source)) clipboard_replace(&seat.*.clipboard, null);
+    }
 }

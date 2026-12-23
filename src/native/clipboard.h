@@ -21,6 +21,9 @@ struct data_source {
   struct wl_array types;
   struct data_drag *transfer;
   void (*receive)(struct data_source *, int fd);
+  // Internal desktop selections own their bytes. Transfer takes the descriptor.
+  void (*send_local)(struct data_source *, const char *mime, int fd);
+  void (*retire_local)(struct data_source *);
   uint32_t actions;
   bool used, actions_set;
 };
