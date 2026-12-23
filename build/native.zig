@@ -234,6 +234,8 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const snap_model_tests = b.addTest(.{ .root_module = module, .filters = &.{"shared snap model"} });
     const run_snap_model_tests = b.addRunArtifact(snap_model_tests);
     b.step("test-native-snap-model", "Exercise shared window geometry and keyboard transitions").dependOn(&run_snap_model_tests.step);
+    const shell_ime_tests = b.addTest(.{ .root_module = module, .filters = &.{"native shell IME"} });
+    b.step("test-native-shell-ime", "Exercise native shell text-field composition and lifetime").dependOn(&b.addRunArtifact(shell_ime_tests).step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

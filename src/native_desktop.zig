@@ -257,6 +257,7 @@ const Host = struct {
     text_paste: @import("clipboard_pipe.zig").Reader = .{},
     clipboard_writers: @import("clipboard_pipe.zig").WriterSet = .{},
     monitor_pending_until: i64 = 0,
+    shell_ime: @import("native_shell_ime.zig").State = .{},
     text_paste_note: u64 = 0,
     text_paste_target: enum { note, start } = .note,
     icon_arena: std.heap.ArenaAllocator = .init(a),
@@ -1378,11 +1379,75 @@ const Host = struct {
         return true;
     }
 
+    fn imeField(context: ?*anyopaque, field: [*c]native.struct_desktop_ime_field) callconv(.c) bool {
+        const self = from(context);
+        if (!native.desktop_hardware_active(self.server)) return false;
+        const app = if (self.app) |*value| value else return false;
+        field.* = self.shell_ime.query(&self.bar, app) orelse return false;
+        return true;
+    }
+
+    fn imeClear(context: ?*anyopaque, token: u64) callconv(.c) void {
+        const self = from(context);
+        if (self.app) |*app| self.shell_ime.clear(&self.bar, app, token);
+    }
+
+    fn imeApply(context: ?*anyopaque, token: u64, pre: [*c]const u8, pre_len: usize, cursor: i32, commit: [*c]const u8, commit_len: usize) callconv(.c) void {
+        const self = from(context);
+        if (!native.desktop_hardware_active(self.server) or pre_len > 16384 or commit_len > 16384) return;
+        const app = if (self.app) |*value| value else return;
+        const composing = if (pre == null) "" else pre[0..pre_len];
+        const committed = if (commit == null) "" else commit[0..commit_len];
+        self.text_paste.cancel();
+        _ = self.shell_ime.apply(&self.bar, app, token, composing, cursor, committed);
+    }
+
+    fn imeOffer(context: ?*anyopaque, token: u64, code: u32) callconv(.c) bool {
+        const self = from(context);
+        const app = if (self.app) |*value| value else return false;
+        const state = self.keys.xkb_state orelse return false;
+        if (code > std.math.maxInt(u32) - 8) return false;
+        if (c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0) return false;
+        const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+        if (sym == c.XKB_KEY_Super_L or sym == c.XKB_KEY_Super_R) return false;
+        if (self.target.ctrl and !self.target.alt) switch (sym) {
+            c.XKB_KEY_a, c.XKB_KEY_A, c.XKB_KEY_c, c.XKB_KEY_C, c.XKB_KEY_x, c.XKB_KEY_X, c.XKB_KEY_v, c.XKB_KEY_V => return false,
+            else => {},
+        };
+        if (!self.shell_ime.composing(&self.bar, app, token)) switch (sym) {
+            c.XKB_KEY_Escape, c.XKB_KEY_Return, c.XKB_KEY_KP_Enter, c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab, c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => return false,
+            else => {},
+        };
+        return true;
+    }
+
+    fn imeKey(context: ?*anyopaque, token: u64, code: u32, depressed: u32, latched: u32, locked: u32, group: u32) callconv(.c) void {
+        const self = from(context);
+        if (!native.desktop_hardware_active(self.server) or code > std.math.maxInt(u32) - 8) return;
+        const app = if (self.app) |*value| value else return;
+        const physical = self.keys.xkb_state orelse return;
+        // The virtual keymap is already byte-matched by the direct relay.
+        // Use a separate state for its modifiers; do not alter real input.
+        const state = c.xkb_state_new(c.xkb_state_get_keymap(physical)) orelse return;
+        defer c.xkb_state_unref(state);
+        _ = c.xkb_state_update_mask(state, depressed, latched, locked, 0, 0, group);
+        const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+        var buf: [64]u8 = undefined;
+        const len = c.xkb_state_key_get_utf8(state, code + 8, &buf, buf.len);
+        const ctrl = c.xkb_state_mod_name_is_active(state, "Control", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+        const shift = c.xkb_state_mod_name_is_active(state, "Shift", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+        const alt = c.xkb_state_mod_name_is_active(state, "Mod1", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+        const logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+        self.text_paste.cancel();
+        _ = self.shell_ime.editKey(&self.bar, app, token, sym, buf[0..@intCast(std.math.clamp(len, 0, 63))], ctrl, shift, alt, logo);
+    }
+
     fn key(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
         const self = from(context);
         const keys = &self.keys;
         if (!pressed) return keys.key_repeat.release(code);
         self.text_paste.cancel();
+        if (self.app) |*app| self.shell_ime.interrupt(&self.bar, app);
         const state = keys.xkb_state orelse return;
         keys.deliverKey(code);
         Keys.keyboard.armRepeat(keys, state, code);
@@ -1392,6 +1457,7 @@ const Host = struct {
         const self = from(context);
         self.text_paste.cancel();
         self.keys.reset();
+        self.shell_ime.retire(&self.bar, &self.app.?);
         self.bar.dismiss();
         self.app.?.keyboardLeft(false);
     }
@@ -1818,6 +1884,11 @@ pub fn main(init: std.process.Init) u8 {
         .shortcut = Host.shortcut,
         .shell_shortcut = Host.shellShortcut,
         .launch_shortcut = Host.launchShortcut,
+        .ime_field = Host.imeField,
+        .ime_clear = Host.imeClear,
+        .ime_apply = Host.imeApply,
+        .ime_offer = Host.imeOffer,
+        .ime_key = Host.imeKey,
         .audio_key = Host.audioKey,
         .media_key = Host.mediaKey,
         .emoji_open = Host.emojiOpen,
@@ -1866,6 +1937,7 @@ pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.s
 test {
     _ = @import("snap_model.zig");
     _ = @import("native_shortcut.zig");
+    _ = @import("native_shell_ime.zig");
     _ = @import("desktop/shortcut_launch.zig");
     _ = @import("desktop/watcher_commands.zig");
     _ = @import("tray_service.zig");

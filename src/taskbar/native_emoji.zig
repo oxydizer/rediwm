@@ -15,6 +15,7 @@ pub const Choice = struct { id: usize, insert: bool };
 const Action = union(enum) { close, category: usize, tones, next: bool, favorite: usize, choose: Choice };
 
 open: bool = false,
+ime_epoch: u64 = 0,
 box: Box = .{},
 factor: f32 = 1,
 emoji_picker: model.Picker(void) = .{},
@@ -33,6 +34,9 @@ reveal: bool = false,
 caret_shown: bool = true,
 
 pub fn show(self: *Menu) void {
+    self.ime_epoch +%= 1;
+    _ = self.dispatch.setPreedit("", 0);
+    self.dispatch.caret.place = null;
     self.open = true;
     self.emoji_picker = .{};
     if (self.history.recent[0] != 0) self.emoji_picker.category = .recent;
@@ -49,6 +53,9 @@ pub fn show(self: *Menu) void {
 }
 
 pub fn dismiss(self: *Menu) void {
+    if (self.open) self.ime_epoch +%= 1;
+    _ = self.dispatch.setPreedit("", 0);
+    self.dispatch.caret.place = null;
     self.open = false;
     self.box = .{};
     self.pending = null;
@@ -167,6 +174,8 @@ fn apply(self: *Menu) void {
         .close => self.dismiss(),
         .category => |id| {
             if (id >= model.categories.len) return;
+            self.ime_epoch +%= 1;
+            _ = self.dispatch.setPreedit("", 0);
             picker.category = model.categories[id];
             picker.setQuery("");
             self.query_cursor = 0;

@@ -21,6 +21,7 @@ const icons = @import("../icon_service.zig");
 const Action = union(enum) { launch: usize, pin: usize, forget: usize, show: view.View, power, settings };
 
 open: bool = false,
+ime_epoch: u64 = 0,
 power_available: bool = false,
 power_requested: bool = false,
 settings_available: bool = false,
@@ -95,6 +96,9 @@ pub fn show(self: *Start, app: *App) void {
     self.rememberCatalog(app);
     if (app.catalog.len == 0) app.worker.enqueue(.{ .kind = .catalog, .path = "" });
     self.view_mode = if (self.history.isEmpty()) .all else .home;
+    self.ime_epoch +%= 1;
+    _ = self.dispatcher.setPreedit("", 0);
+    self.dispatcher.caret.place = null;
     self.open = true;
     self.cursor = 0;
     self.anchor_pos = null;
@@ -110,6 +114,9 @@ pub fn show(self: *Start, app: *App) void {
 }
 
 pub fn dismiss(self: *Start) void {
+    if (self.open) self.ime_epoch +%= 1;
+    _ = self.dispatcher.setPreedit("", 0);
+    self.dispatcher.caret.place = null;
     self.open = false;
     self.box = .{};
     self.pointer = null;

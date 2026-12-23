@@ -535,6 +535,7 @@ fn grabGone(resource: R) callconv(.c) void {
     if (method.grab == resource) {
         method.grab = null;
         method.held = @splat(false);
+        method.shell_forward = @splat(false);
         if (method.virtual) |keyboard| keyboard.retire();
     }
 }
@@ -787,6 +788,7 @@ fn directModifiers(raw: [*c]c.struct_seat) callconv(.c) bool {
 fn directKeymap(raw: [*c]c.struct_seat) callconv(.c) void {
     const seat: *c.struct_seat = raw;
     if (directMethod(&seat.*.text)) |method| {
+        method.shell_forward = @splat(false);
         if (method.virtual) |keyboard| {
             keyboard.retire();
             keyboard.ready = false;
