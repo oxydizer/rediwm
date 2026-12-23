@@ -51,6 +51,7 @@ optdepends=(
   'xorg-xwayland: run X11 applications'
   'xdg-desktop-portal-wlr: screen sharing and portal integration'
   'brightnessctl: brightness controls'
+  'noto-fonts-cjk: Chinese, Japanese and Korean text'
 )
 provides=('rediwm')
 conflicts=('rediwm')

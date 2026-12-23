@@ -129,13 +129,16 @@ pub fn matchFamily(allocator: Allocator, family: []const u8, ot_weight: u32) ?Ca
 
 /// First installed font covering `codepoint` for `family`. `color` keeps
 /// only color fonts, which is what emoji presentation needs so a B&W
-/// symbol font cannot win over Noto Color Emoji.
+/// symbol font cannot win over Noto Color Emoji. `language` picks between fonts
+/// that draw one character differently, as Chinese and Japanese do; without it
+/// Fontconfig goes by the environment's locale.
 pub fn findCovering(
     allocator: Allocator,
     family: [*:0]const u8,
     ot_weight: u32,
     codepoint: u32,
     color: bool,
+    language: ?[*:0]const u8,
 ) ?Candidate {
     if (!ensureInit()) return null;
     const wanted = c.FcCharSetCreate() orelse return null;
@@ -149,6 +152,7 @@ pub fn findCovering(
     _ = c.FcPatternAddInteger(pat, c.FC_SLANT, c.FC_SLANT_ROMAN);
     _ = c.FcPatternAddCharSet(pat, c.FC_CHARSET, wanted);
     if (color) _ = c.FcPatternAddBool(pat, c.FC_COLOR, c.FcTrue);
+    if (language) |tag| _ = c.FcPatternAddString(pat, c.FC_LANG, tag);
     _ = c.FcConfigSubstitute(null, pat, c.FcMatchPattern);
     c.FcDefaultSubstitute(pat);
 
@@ -243,14 +247,27 @@ test "matchFamily is null for a family fontconfig would substitute" {
 }
 
 test "findCovering locates a color emoji font when one is installed" {
-    const cand = findCovering(std.testing.allocator, "sans-serif", 400, 0x1F44B, true) orelse return error.SkipZigTest;
+    const cand = findCovering(std.testing.allocator, "sans-serif", 400, 0x1F44B, true, null) orelse return error.SkipZigTest;
     defer cand.deinit(std.testing.allocator);
     try std.testing.expect(cand.color);
     try std.testing.expect(cand.hasChar(0x1F44B));
 }
 
 test "findCovering locates Arabic when a covering font is installed" {
-    const cand = findCovering(std.testing.allocator, "sans-serif", 400, 0x0645, false) orelse return error.SkipZigTest;
+    const cand = findCovering(std.testing.allocator, "sans-serif", 400, 0x0645, false, null) orelse return error.SkipZigTest;
     defer cand.deinit(std.testing.allocator);
     try std.testing.expect(cand.hasChar(0x0645));
+}
+
+test "findCovering follows the interface language for shared Han characters" {
+    const a = std.testing.allocator;
+    // 直 is one code point with a Chinese and a Japanese shape.
+    for ([_][2][:0]const u8{ .{ "zh-cn", "Noto Sans CJK SC" }, .{ "ja", "Noto Sans CJK JP" } }) |case| {
+        const named = matchFamily(a, case[1], 400) orelse return error.SkipZigTest;
+        defer named.deinit(a);
+        const found = findCovering(a, "sans-serif", 400, 0x76F4, false, case[0]) orelse return error.TestUnexpectedResult;
+        defer found.deinit(a);
+        // Another installed Chinese font may win; these two must not swap.
+        if (std.mem.eql(u8, named.path, found.path)) try std.testing.expectEqual(named.index, found.index);
+    }
 }

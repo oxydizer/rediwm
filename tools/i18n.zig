@@ -270,6 +270,9 @@ fn sameSources(source: []const Entry, pot: []const Entry) bool {
     return count == source.len;
 }
 fn countPlural(tag: []const u8) usize {
+    // One form for every count; the same rule as src/i18n/mod.zig.
+    const base = tag[0 .. std.mem.indexOfScalar(u8, tag, '_') orelse tag.len];
+    for ([_][]const u8{ "zh", "ja", "ko" }) |single| if (std.mem.eql(u8, base, single)) return 1;
     return if (std.mem.eql(u8, tag, "ru")) 3 else 2;
 }
 fn placeholders(text: []const u8) ![]const []const u8 {
@@ -614,6 +617,7 @@ test "validation rejects stale ids, placeholders, plural families and unsupporte
     const source = [_]Entry{ .{ .id = "{n} file", .plural = "{n} files" }, .{ .id = "Open" } };
     const plural = [_]Entry{.{ .id = "{n} file", .plural = "{n} files", .count = 2, .forms = .{ "{n} файл", "{n} файлов", "" } }};
     try std.testing.expectError(error.WrongPluralCount, validate("ru", &plural, &source));
+    try std.testing.expectError(error.WrongPluralCount, validate("zh_CN", &plural, &source));
     const stale = [_]Entry{.{ .id = "Missing", .count = 1 }};
     try std.testing.expectError(error.StaleTranslation, validate("de", &stale, &source));
     const bad = [_]Entry{.{ .id = "Open", .count = 1, .forms = .{ "{name}", "", "" } }};
