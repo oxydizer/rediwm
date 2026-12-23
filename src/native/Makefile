@@ -149,9 +149,8 @@ $(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h 
 ifeq ($(kms),1)
 kms_objects := $(out)/kms.o
 ifneq ($(renderer),pixman)
-kms_objects += $(out)/kms_gpu.o
 $(out)/kms.o: kms_hdr.h
-$(out)/kms_gpu.o $(out)/kms.o: kms_gpu.h dmabuf.h
+$(out)/kms.o: kms_gpu.h dmabuf.h
 endif
 $(kms_objects): $(out)/%.o: %.c kms_connectors.h direct_input.h direct_pointer.h direct_motion.h direct_touch.h server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h desktop.h $(out)/presentation-protocol-server.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) libdrm libseat libinput libudev xkbcommon wayland-client) -c $< -o $@
@@ -175,7 +174,7 @@ $(out)/seat.zig: $(wildcard *.h) $(scene_headers) $(seat_headers) ../surface_tra
 	zig translate-c -lc $(scene_flags) $(shell pkg-config --cflags wayland-server wayland-client pixman-1) -I$(out) bindings.h > $@
 
 # Managed-seat modules see the libinput and DRM types as well.
-direct_libs := libdrm libinput libseat libudev xkbcommon
+direct_libs := libdrm gbm libinput libseat libudev xkbcommon
 $(out)/direct.zig: $(wildcard *.h) $(scene_headers) $(seat_headers) ../surface_transform.h $(node_headers) ../surface_layout.h Makefile | $(out)
 	zig translate-c -lc $(scene_flags) -DREDIWM_NATIVE_KMS=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 $(direct_libs)) -I$(out) bindings.h > $@
 
@@ -188,8 +187,8 @@ $(out)/kms.zig: $(out)/direct.zig $(wildcard ../platform/*.h)
 
 .PHONY: test-kms
 test-kms: $(out)/kms.zig
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_kms_modules.zig -Mnative_scene=$< -femit-bin=$(out)/kms-modules-test.o
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/kms_outputs.zig -Mnative_scene=$< $(out)/kms-modules-test.o
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_kms_modules.zig -Mnative_scene=$< -femit-bin=$(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1)
+	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/kms_outputs.zig -Mnative_scene=$< $(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1)
 
 .PHONY: test-serial test-scroll
 test-serial test-scroll: test-%: $(out)/seat.zig

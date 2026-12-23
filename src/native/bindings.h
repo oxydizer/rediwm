@@ -27,6 +27,10 @@
 #ifdef REDIWM_NATIVE_GPU
 #include <drm_fourcc.h>
 #include <xf86drm.h>
+#include <gbm.h>
+#include "kms_gpu.h"
 #include "kms_hdr.h"
+// The token-pasting macro has no direct Zig translation.
+static const uint64_t NATIVE_MOD_INVALID = DRM_FORMAT_MOD_INVALID;
 #endif
 #endif

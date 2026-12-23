@@ -119,7 +119,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         archive.addArg("kms=1");
         if (renderer != .pixman) {
             archive.addFileInput(b.path("src/native/kms_hdr.h"));
-            archive.addFileInput(b.path("src/native/kms_gpu.c"));
             archive.addFileInput(b.path("src/native/kms_gpu.h"));
         }
         archive.addFileInput(b.path("src/native/kms.c"));

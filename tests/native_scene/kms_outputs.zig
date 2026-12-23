@@ -320,3 +320,7 @@ test "HDR transactions test first, keep state on refusal and restore the previou
     c.kms_hdr_destroy(null);
     try expect(live == 0);
 }
+
+test {
+    _ = @import("kms_scanout.zig");
+}
