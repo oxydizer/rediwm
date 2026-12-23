@@ -217,8 +217,23 @@ pub const App = struct {
         self.modal.linkParents();
         self.layout();
     }
+    /// Buttons grow for a translation longer than the English label. A button
+    /// whose label changes takes the wider of the two, so it does not jump.
+    pub fn buttonWidth(self: *const App, labels: []const []const u8, minimum: f32) f32 {
+        var width = minimum;
+        for (labels) |label| width = ui.measure.buttonWidth(.{ .label = label }, width, @floatCast(self.density));
+        return width;
+    }
     fn layout(self: *App) void {
         if (!self.initialized) return;
+        self.toolbar[1].width = .{ .fixed = self.buttonWidth(&.{ tr("My processes"), tr("All processes") }, 148) };
+        self.toolbar[2].width = .{ .fixed = self.buttonWidth(&.{ tr("Pause updates"), tr("Resume updates") }, 130) };
+        var modal_width = self.modal.gap;
+        for (&self.modal_buttons) |*widget| {
+            const width = self.buttonWidth(&.{widget.kind.button.label}, 120);
+            widget.width = .{ .fixed = width };
+            modal_width += width;
+        }
         self.sections[2].padding.right = scrollbar.gutter(theme.global.scrollbar_width) + 16;
         self.sections[4].height = .{ .fixed = footer_view.height(self) };
         ui.measure.measure(&self.root, @floatFromInt(self.w), @floatFromInt(self.h));
@@ -226,8 +241,8 @@ pub const App = struct {
         self.layoutFooter();
         summary.layout(self);
         const box = self.dialogBox();
-        ui.measure.measure(&self.modal, 252, 34);
-        ui.arrange.arrange(&self.modal, box.x + box.w - 276, box.y + box.h - 50, 252, 34);
+        ui.measure.measure(&self.modal, modal_width, 34);
+        ui.arrange.arrange(&self.modal, box.x + box.w - 24 - modal_width, box.y + box.h - 50, modal_width, 34);
         self.clampScroll();
     }
     pub fn resize(self: *App, width: i32, height: i32) void {

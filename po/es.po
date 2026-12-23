@@ -487,7 +487,7 @@ msgstr "Autorizar la administración de impresoras"
 
 #: src/control_center/sections/appearance.zig
 msgid "Auto"
-msgstr "Automático"
+msgstr "Auto"
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "Auto-hide dock"
@@ -5436,7 +5436,7 @@ msgstr "El bus del sistema se desconectó durante la administración de impresor
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "System default"
-msgstr "Predeterminado del sistema"
+msgstr "Según el sistema"
 
 #: src/control_center/sections/services.zig
 msgid "Systemd is unavailable."
@@ -8033,7 +8033,7 @@ msgstr "Temporizador"
 #: src/clock/controls.zig
 #, fuzzy
 msgid "Add a city, country, or time zone…"
-msgstr "Añade una ciudad, un país o una zona horaria…"
+msgstr "Ciudad, país o zona horaria…"
 
 #: src/clock/controls.zig
 #, fuzzy
@@ -10537,8 +10537,8 @@ msgstr "Ninguna distribución coincide."
 
 #: src/control_center/sections/input_sources.zig
 #, fuzzy
-msgid "Only the shortcut (Super+Shift+Space)"
-msgstr "Solo el atajo (Super+Mayús+Espacio)"
+msgid "Only Super+Shift+Space"
+msgstr "Solo Super+Mayús+Espacio"
 
 #: src/control_center/sections/input_sources.zig
 #, fuzzy

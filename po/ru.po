@@ -490,7 +490,7 @@ msgstr "Разрешить управление принтерами"
 
 #: src/control_center/sections/appearance.zig
 msgid "Auto"
-msgstr "Автоматически"
+msgstr "Авто"
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "Auto-hide dock"
@@ -5442,7 +5442,7 @@ msgstr "Системная шина отключилась во время уп�
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "System default"
-msgstr "Системный по умолчанию"
+msgstr "Как в системе"
 
 #: src/control_center/sections/services.zig
 msgid "Systemd is unavailable."
@@ -8048,7 +8048,7 @@ msgstr "Таймер"
 #: src/clock/controls.zig
 #, fuzzy
 msgid "Add a city, country, or time zone…"
-msgstr "Добавьте город, страну или часовой пояс…"
+msgstr "Город или часовой пояс…"
 
 #: src/clock/controls.zig
 #, fuzzy
@@ -10552,8 +10552,8 @@ msgstr "Подходящих раскладок нет."
 
 #: src/control_center/sections/input_sources.zig
 #, fuzzy
-msgid "Only the shortcut (Super+Shift+Space)"
-msgstr "Только сочетание клавиш (Super+Shift+Пробел)"
+msgid "Only Super+Shift+Space"
+msgstr "Только Super+Shift+Пробел"
 
 #: src/control_center/sections/input_sources.zig
 #, fuzzy
@@ -14216,7 +14216,7 @@ msgstr "Опасное действие"
 #: src/widget_factory/pages.zig
 #, fuzzy
 msgid "Dropdown"
-msgstr "Раскрывающийся список"
+msgstr "Список"
 
 #: src/widget_factory/pages.zig
 #, fuzzy
@@ -14426,7 +14426,7 @@ msgstr "Попробуйте"
 #: src/widget_factory/pages.zig
 #, fuzzy
 msgid "Type here"
-msgstr "Введите текст"
+msgstr "Введите…"
 
 #: src/widget_factory/pages.zig
 #, fuzzy

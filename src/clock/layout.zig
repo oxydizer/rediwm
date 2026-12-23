@@ -69,7 +69,7 @@ pub fn build(self: *App) void {
         .world => {
             const right = width - inset;
             const undo = self.places.canUndo();
-            const button_w: f32 = 78;
+            const button_w = buttonWidth(tr("Add"), 78, density);
             const undo_width: f32 = if (undo) 46 else 0;
             const field_x = if (stacked) left else left + title_width;
             const y: f32 = if (stacked) 78 else 26;
@@ -84,9 +84,10 @@ pub fn build(self: *App) void {
             makeList(self, self.places.rows().len, @max(86, ui.cairo.textSize() * 4.5 + 24), 8);
         },
         .alarms => {
-            const x = width - inset - 124;
+            const button_w = buttonWidth(tr("Add alarm"), 124, density);
+            const x = width - inset - button_w;
             self.geometry.heading.w = x - left - 12;
-            const button = panel.button(self, box(x, 26, 124, 40), .add_alarm, tr("Add alarm"), .plus, true);
+            const button = panel.button(self, box(x, 26, button_w, 40), .add_alarm, tr("Add alarm"), .plus, true);
             if (self.client.state.count == self.client.state.alarms.len) button.kind.button.state = .disabled;
             addChime(self);
             makeList(self, self.client.state.count, 98, 10);
@@ -98,6 +99,11 @@ pub fn build(self: *App) void {
         .stopwatch => stopwatch(self),
     }
     panel.finish();
+}
+
+/// Width of a header button with a plus sign.
+fn buttonWidth(label: []const u8, minimum: f32, density: f32) f32 {
+    return ui.measure.buttonWidth(.{ .label = label, .leading_icon = .plus }, minimum, density);
 }
 
 fn addChime(self: *App) void {

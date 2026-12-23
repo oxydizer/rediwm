@@ -490,7 +490,7 @@ msgstr "Druckerverwaltung erlauben"
 
 #: src/control_center/sections/appearance.zig
 msgid "Auto"
-msgstr "Automatisch"
+msgstr "Auto"
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "Auto-hide dock"
@@ -8036,7 +8036,7 @@ msgstr "Timer"
 #: src/clock/controls.zig
 #, fuzzy
 msgid "Add a city, country, or time zone…"
-msgstr "Stadt, Land oder Zeitzone hinzufügen…"
+msgstr "Stadt, Land oder Zeitzone…"
 
 #: src/clock/controls.zig
 #, fuzzy
@@ -10540,8 +10540,8 @@ msgstr "Keine passende Belegung."
 
 #: src/control_center/sections/input_sources.zig
 #, fuzzy
-msgid "Only the shortcut (Super+Shift+Space)"
-msgstr "Nur mit Tastenkürzel (Super+Umschalt+Leertaste)"
+msgid "Only Super+Shift+Space"
+msgstr "Nur Super+Umschalt+Leertaste"
 
 #: src/control_center/sections/input_sources.zig
 #, fuzzy
@@ -14253,7 +14253,7 @@ msgstr "Gedrückt"
 #: src/widget_factory/pages.zig
 #, fuzzy
 msgid "Pressed button"
-msgstr "Gedrückte Schaltfläche"
+msgstr "Schaltfl. gedrückt"
 
 #: src/widget_factory/pages.zig
 #, fuzzy
