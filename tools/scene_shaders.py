@@ -189,8 +189,10 @@ def headers(directory, binaries):
     (directory / "draw_uniforms.h").write_text("\n".join(layouts) + "\n")
 
     modules = ["/* Generated SPIR-V words, in host byte order. */"]
+    # Every slot in order. Zig's C translation misplaces designated entries.
     table = []
     for program in PROGRAMS:
+        slots = ["{0, 0, 0, 0}"] * 8
         for flags in variants(program, "vulkan"):
             name = variant_name(program, flags)
             for stage in STAGES:
@@ -200,8 +202,9 @@ def headers(directory, binaries):
                 modules.extend(",".join(words[i:i + 8]) + "," for i in range(0, len(words), 8))
                 modules.append("};")
             index = sum(FLAG_BITS[f] for f in flags)
-            table.append(f"    [SHADER_{program.upper()}][{index}] = {{spv_{name}_vert, sizeof(spv_{name}_vert), "
-                         f"spv_{name}_frag, sizeof(spv_{name}_frag)}},")
+            slots[index] = (f"{{spv_{name}_vert, sizeof(spv_{name}_vert), "
+                            f"spv_{name}_frag, sizeof(spv_{name}_frag)}}")
+        table.extend([f"    {{  // SHADER_{program.upper()}", *(f"        {slot}," for slot in slots), "    },"])
     modules.extend(["static const struct shader_pair { const uint32_t *vert; size_t vert_bytes;",
                     "    const uint32_t *frag; size_t frag_bytes; } shader_modules[][8] = {", *table, "};"])
     (directory / "shader_modules.h").write_text("\n".join(modules) + "\n")

@@ -4,6 +4,7 @@ comptime {
     _ = @import("native_protocols.zig");
     _ = @import("native_server.zig");
     if (@hasDecl(@import("native_scene"), "gles_start")) _ = @import("native_gles.zig");
+    if (@hasDecl(@import("native_scene"), "vulkan_start")) _ = @import("native_vulkan.zig");
     _ = @import("native_shell.zig");
 }
 

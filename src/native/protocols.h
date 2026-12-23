@@ -46,6 +46,9 @@ static const uint64_t NATIVE_MOD_INVALID = DRM_FORMAT_MOD_INVALID, NATIVE_MOD_LI
 #include "texture_mapping.h"
 #elif defined(REDIWM_NATIVE_VULKAN)
 #include "vulkan.h"
+#include "../vk/dma_layout.h"
+#include "../vk/pipeline_build.h"
+#include "texture_mapping.h"
 #endif
 #include <poll.h>
 #include <fcntl.h>

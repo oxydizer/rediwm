@@ -77,10 +77,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     if (renderer == .vulkan) {
         archive.addFileInput(b.path("src/vk/pipeline_build.h"));
         archive.addFileInput(b.path("src/vk/dma_layout.h"));
-        archive.addFileInput(b.path("src/native/vulkan.c"));
         archive.addFileInput(b.path("src/native/vulkan.h"));
-        archive.addFileInput(b.path("src/native/vulkan_dma.h"));
-        archive.addFileInput(b.path("src/native/vulkan_dma.c"));
         module.linkSystemLibrary("vulkan", .{});
     }
     if (renderer != .pixman) {
@@ -125,6 +122,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         scene.defineCMacro(if (renderer == .gles) "REDIWM_NATIVE_GLES" else "REDIWM_NATIVE_VULKAN", "1");
         inline for (.{ "libdrm", "gbm" }) |lib| scene.linkSystemLibrary(lib, .{});
         if (renderer == .gles) inline for (.{ "egl", "glesv2" }) |lib| scene.linkSystemLibrary(lib, .{});
+        if (renderer == .vulkan) scene.linkSystemLibrary("vulkan", .{});
     }
     module.addImport("native_scene", b.createModule(.{ .root_source_file = scene.getOutput() }));
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));
