@@ -18,6 +18,8 @@ pub fn configured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
         .focus_next => native.SHORTCUT_NEXT,
         .focus_prev => native.SHORTCUT_PREVIOUS,
         .close_window => native.SHORTCUT_CLOSE,
+        .toggle_desktop_mode => native.SHORTCUT_LAYOUT_MODE,
+        .toggle_floating => native.SHORTCUT_LAYOUT_FLOAT,
         .toggle_maximize => native.SHORTCUT_MAXIMIZE,
         .toggle_fullscreen => native.SHORTCUT_FULLSCREEN,
         .tile_left => native.SHORTCUT_TILE_LEFT,
@@ -65,6 +67,8 @@ pub fn fallback(mods: keybinds.ModifierMask, sym: u32, auth: bool, recorder: boo
     if (mods.logo and !mods.ctrl and !mods.alt and sym >= c.XKB_KEY_0 and sym <= c.XKB_KEY_9) {
         return workspaceCode(if (sym == c.XKB_KEY_0) 10 else @intCast(sym - c.XKB_KEY_0), mods.shift);
     }
+    if (mods.logo and mods.shift and !mods.alt and !mods.ctrl and (sym == c.XKB_KEY_w or sym == c.XKB_KEY_W)) return native.SHORTCUT_LAYOUT_MODE;
+    if (mods.logo and mods.ctrl and !mods.alt and !mods.shift and (sym == c.XKB_KEY_v or sym == c.XKB_KEY_V)) return native.SHORTCUT_LAYOUT_FLOAT;
     if (mods.logo and !mods.alt and mods.shift != mods.ctrl) {
         return switch (sym) {
             c.XKB_KEY_Left => if (mods.shift) native.SHORTCUT_TILE_LEFT else native.SHORTCUT_FOCUS_LEFT,
@@ -117,6 +121,9 @@ test "native shortcut mapping honors configured actions, noop and unsupported mo
     try t.expectEqual(@as(c_int, native.SHORTCUT_WORKSPACE_MOVE_BASE + 31), configured(.{ .move_to_workspace = 32 }, true, true));
     try t.expectEqual(native.SHORTCUT_NONE, configured(.{ .workspace = 33 }, true, true));
     try t.expectEqual(native.SHORTCUT_NONE, configured(.{ .workspace = 0 }, true, true));
+    try t.expectEqual(native.SHORTCUT_LAYOUT_MODE, configured(.toggle_desktop_mode, true, true));
+    try t.expectEqual(native.SHORTCUT_LAYOUT_FLOAT, configured(.toggle_floating, true, true));
+    try t.expectEqual(native.SHORTCUT_LAYOUT_MODE, fallback(.{ .logo = true, .shift = true }, c.XKB_KEY_W, true, true));
     try t.expectEqual(native.SHORTCUT_WORKSPACE_NEXT, configured(.workspace_next, true, true));
     try t.expect(isWorkspace(fallback(.{ .logo = true, .shift = true }, c.XKB_KEY_0, true, true)));
     try t.expect(!isWorkspace(native.SHORTCUT_NOOP));

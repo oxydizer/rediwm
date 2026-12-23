@@ -328,7 +328,7 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
         // a shell-only press, with a paired swallowed release.
         return true;
     }
-    if (shortcut == c.SHORTCUT_START or shortcut == c.SHORTCUT_POWER) {
+    if (shortcut == c.SHORTCUT_START or shortcut == c.SHORTCUT_POWER or shortcut == c.SHORTCUT_LAYOUT_MODE) {
         if (seat.buttons != 0 or seat.grab.target != null or seat.transfer != null or c.popup_grab(seat.server) != null or
             (seat.focus != null and seat.focus.*.root.*.layer != null)) return false;
         const action = host.shell_shortcut orelse return false;
@@ -356,6 +356,7 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
         c.SHORTCUT_NEXT => windows.cycle(seat, .forward),
         c.SHORTCUT_PREVIOUS => windows.cycle(seat, .backward),
         c.SHORTCUT_CLOSE => c.window_close(seat.selected),
+        c.SHORTCUT_LAYOUT_FLOAT => return c.window_toggle_floating(seat.selected),
         c.SHORTCUT_MAXIMIZE => return c.window_toggle_mode(seat.selected, false),
         c.SHORTCUT_FULLSCREEN => return c.window_toggle_mode(seat.selected, true),
         c.SHORTCUT_TILE_LEFT, c.SHORTCUT_TILE_RIGHT, c.SHORTCUT_TILE_UP, c.SHORTCUT_TILE_DOWN => return c.window_tile_step(seat.selected, shortcut),

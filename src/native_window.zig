@@ -289,7 +289,8 @@ export fn window_tile_step(target: ?*Surface, action: c_int) bool {
     s.automatic_box = .{};
     s.automatic_edges = 0;
     s.automatic_output = 0;
-    s.automatic_floating = s.server.*.automatic_layout;
+    s.automatic_override = s.server.*.automatic_layout;
+    s.automatic_floating = s.automatic_override;
     s.maximized = next == .maximized;
     s.tile = if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0;
     window_configure(s);

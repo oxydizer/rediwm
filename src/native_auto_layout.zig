@@ -86,8 +86,31 @@ fn mapped(surface: *const Surface) bool {
     return surface.base != null and surface.top != null and surface.map_id != 0 and surface.tree != null;
 }
 
+fn floating(surface: *const Surface) bool {
+    if (surface.automatic_override) return surface.automatic_floating;
+    const host = surface.server.*.desktop_input;
+    if (host != null and surface.app_id != null) if (host.*.float_app) |rule| return rule(host.*.context, surface.app_id);
+    return false;
+}
+
 fn eligible(surface: *const Surface) bool {
-    return mapped(surface) and surface.owner == null and surface.tile == 0 and !surface.automatic_floating;
+    return mapped(surface) and surface.owner == null and surface.tile == 0 and !floating(surface);
+}
+
+pub export fn window_toggle_floating(target: ?*Surface) bool {
+    const requested = target orelse return false;
+    const surface: *Surface = c.window_owner(requested);
+    const server: *Server = surface.server;
+    if (!server.automatic_layout or server.locker != null or !mapped(surface) or !workspace.visible(surface) or surface.minimized) return false;
+    const was_floating = floating(surface) or surface.tile != 0;
+    surface.automatic_floating = !was_floating;
+    surface.automatic_override = true;
+    if (surface.tile != 0) {
+        surface.tile = 0;
+        c.window_configure(surface);
+    }
+    c.repaint(server);
+    return true;
 }
 
 fn headFor(server: *Server, surface: *Surface) usize {
@@ -127,6 +150,7 @@ pub export fn desktop_layout_sync(server: *Server) void {
         while (surfaces.next()) |surface| if (mapped(surface)) {
             clear(surface);
             surface.automatic_floating = false;
+            surface.automatic_override = false;
         };
         desktop_layout_finish(server);
         return;

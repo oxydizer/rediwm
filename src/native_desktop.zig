@@ -893,6 +893,7 @@ const Host = struct {
             // Native automatic split layout is available; scrolling and
             // canvas remain separate, not aliases for a different policy.
             native.desktop_layout_set(self.server, prefs.compositor.desktop_mode == .tiling);
+            if (prefs.compositor.desktop_mode == .scrolling) prefs.compositor.desktop_mode = .classic;
         }
         return self.app.?.worker.wake_main;
     }
@@ -1355,7 +1356,19 @@ const Host = struct {
     }
 
     fn windowGap(context: ?*anyopaque) callconv(.c) u32 {
-        return if (from(context).preferences) |*prefs| prefs.compositor.windowGap() else 0;
+        const self = from(context);
+        return if (self.preferences) |*prefs| prefs.compositor.windowGap() else if (native.desktop_layout_enabled(self.server)) 8 else 0;
+    }
+
+    fn floatApp(context: ?*anyopaque, app_id: [*c]const u8) callconv(.c) bool {
+        const self = from(context);
+        const prefs = if (self.preferences) |*value| value else return false;
+        if (app_id == null) return false;
+        const id = std.mem.span(app_id);
+        for (prefs.compositor.floating_apps) |pattern| {
+            if (config.window_rules.matchGlob(pattern, id)) return true;
+        }
+        return false;
     }
 
     fn shortcut(context: ?*anyopaque, code: u32) callconv(.c) c_int {
@@ -1421,6 +1434,15 @@ const Host = struct {
                 const was_open = self.bar.start.open;
                 self.bar.dismiss();
                 if (!was_open) self.bar.start.show(&self.app.?);
+            },
+            native.SHORTCUT_LAYOUT_MODE => {
+                const enabled = !native.desktop_layout_enabled(self.server);
+                self.bar.dismiss();
+                self.shell_ime.retire(&self.bar, &self.app.?);
+                native.desktop_layout_set(self.server, enabled);
+                // Choose the configured profile while this opt-in session is
+                // running. Do not rewrite the user's default desktop config.
+                if (self.preferences) |*prefs| prefs.compositor.desktop_mode = if (enabled) .tiling else .classic;
             },
             native.SHORTCUT_POWER => {
                 const was_open = self.bar.power_menu.open;
@@ -2002,6 +2024,7 @@ pub fn main(init: std.process.Init) u8 {
         .modifiers = Host.modifiers,
         .repeat = Host.repeatInfo,
         .window_gap = Host.windowGap,
+        .float_app = Host.floatApp,
         .shortcut = Host.shortcut,
         .shell_shortcut = Host.shellShortcut,
         .launch_shortcut = Host.launchShortcut,

@@ -316,3 +316,40 @@ test "native split policy places real XDG windows per workspace and head, with s
     }
     try expect(server.automatic_layout_state == null);
 }
+
+test "configured floating rules and explicit native window override share actual split policy" {
+    const Rules = struct {
+        fn floating(_: ?*anyopaque, id: [*c]const u8) callconv(.c) bool {
+            return std.mem.eql(u8, std.mem.span(id), "dialog");
+        }
+    };
+    const host: c.struct_desktop_host = .{ .float_app = Rules.floating };
+    var server: c.struct_server = .{ .head_count = 1, .desktop_input = &host, .workspace_enabled = true, .workspace_id = 1 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    var tree: c.struct_rediwm_tree = .{};
+    var surface: c.struct_surface = .{ .server = &server, .tree = &tree, .base = h.entries[1].handle(), .role = h.entries[1].handle(), .top = h.entries[2].handle(), .map_id = 1, .workspace_id = 1, .phase = c.ACKED };
+    var app_id = "dialog".*;
+    surface.app_id = &app_id;
+    surface.root = &surface;
+    surface.window.geometry = .{ .width = 320, .height = 240 };
+    c.wl_list_insert(&server.surfaces, &surface.link);
+    defer c.wl_array_release(&surface.serials);
+    defer c.desktop_layout_finish(&server);
+    c.desktop_layout_set(&server, true);
+    c.desktop_layout_sync(&server);
+    try expect(surface.automatic_box.width == 0 and surface.serials.size == 0);
+    try expect(c.window_toggle_floating(&surface));
+    c.desktop_layout_sync(&server);
+    try expect(surface.automatic_override and !surface.automatic_floating and surface.automatic_box.width == 784);
+    try expect(c.window_toggle_floating(&surface));
+    c.desktop_layout_sync(&server);
+    try expect(surface.automatic_floating and surface.automatic_box.width == 0);
+    server.locker = @ptrCast(@alignCast(&server));
+    try expect(!c.window_toggle_floating(&surface) and surface.automatic_floating);
+    server.locker = null;
+    c.desktop_layout_set(&server, false);
+    c.desktop_layout_sync(&server);
+    try expect(!surface.automatic_override and !surface.automatic_floating);
+}

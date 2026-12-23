@@ -270,6 +270,12 @@ export fn window_visible(surface: [*c]Surface) bool {
     }
     return true;
 }
+var float_toggles: usize = 0;
+export fn window_toggle_floating(surface: [*c]Surface) bool {
+    if (surface == null) return false;
+    float_toggles += 1;
+    return true;
+}
 var toggle_modes: usize = 0;
 var last_fullscreen: bool = false;
 export fn window_toggle_mode(surface: [*c]Surface, fullscreen: bool) bool {
@@ -749,7 +755,7 @@ test "native configured menu and mode shortcuts consume presses and matching rel
     const Fixture = struct {
         var calls_count: usize = 0;
         fn action(_: ?*anyopaque, code: c_int) callconv(.c) bool {
-            if (code != c.SHORTCUT_START and code != c.SHORTCUT_POWER) return false;
+            if (code != c.SHORTCUT_START and code != c.SHORTCUT_POWER and code != c.SHORTCUT_LAYOUT_MODE) return false;
             calls_count += 1;
             menu = !menu;
             return true;
@@ -788,6 +794,17 @@ test "native configured menu and mode shortcuts consume presses and matching rel
     events.key.?(seat, null, 7, 7, 32, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     events.key.?(seat, null, 8, 8, 32, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     try expect(toggle_modes == 1 and last_fullscreen and seat.keys.size == 0);
+    shortcut = c.SHORTCUT_LAYOUT_FLOAT;
+    float_toggles = 0;
+    events.key.?(seat, null, 9, 9, 33, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 10, 10, 33, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(float_toggles == 1 and seat.keys.size == 0);
+    shortcut = c.SHORTCUT_LAYOUT_MODE;
+    events.key.?(seat, null, 11, 11, 34, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 12, 12, 34, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(Fixture.calls_count == 3 and menu and seat.keys.size == 0);
+    menu = false;
+
     shortcut = c.SHORTCUT_MAXIMIZE;
     events.key.?(seat, null, 9, 9, 33, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     events.key.?(seat, null, 10, 10, 33, c.WL_KEYBOARD_KEY_STATE_RELEASED);
@@ -795,7 +812,7 @@ test "native configured menu and mode shortcuts consume presses and matching rel
     seat.server.*.locker = &seat.server.*.guard;
     locks_key = true;
     events.key.?(seat, null, 11, 11, 33, c.WL_KEYBOARD_KEY_STATE_PRESSED);
-    try expect(toggle_modes == 2 and Fixture.calls_count == 2);
+    try expect(toggle_modes == 2 and Fixture.calls_count == 3);
     locks_key = false;
 }
 
