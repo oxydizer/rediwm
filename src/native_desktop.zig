@@ -1415,7 +1415,11 @@ const Host = struct {
                 self.bar.dismiss();
                 if (!was_open) self.bar.openPower();
             },
-            else => return false,
+            else => {
+                if (!@import("native_shortcut.zig").isWorkspace(action)) return false;
+                self.bar.dismiss();
+                self.shell_ime.retire(&self.bar, &self.app.?);
+            },
         }
         self.bar.layoutMenu();
         self.bar.dirty = true;

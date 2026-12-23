@@ -11,6 +11,10 @@ pub fn configured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
         .spawn => native.SHORTCUT_SPAWN,
         .custom_command => native.SHORTCUT_CUSTOM_COMMAND,
         .open_system_monitor => native.SHORTCUT_MONITOR,
+        .workspace => |id| workspaceCode(id, false),
+        .move_to_workspace => |id| workspaceCode(id, true),
+        .workspace_next => native.SHORTCUT_WORKSPACE_NEXT,
+        .workspace_prev => native.SHORTCUT_WORKSPACE_PREV,
         .focus_next => native.SHORTCUT_NEXT,
         .focus_prev => native.SHORTCUT_PREVIOUS,
         .close_window => native.SHORTCUT_CLOSE,
@@ -35,6 +39,17 @@ pub fn configured(action: ?keybinds.Action, auth: bool, recorder: bool) c_int {
     };
 }
 
+fn workspaceCode(id: u8, move: bool) c_int {
+    if (id == 0 or id > native.NATIVE_WORKSPACE_COUNT) return native.SHORTCUT_NONE;
+    return (if (move) native.SHORTCUT_WORKSPACE_MOVE_BASE else native.SHORTCUT_WORKSPACE_SELECT_BASE) + @as(c_int, id) - 1;
+}
+
+pub fn isWorkspace(action: c_int) bool {
+    return action == native.SHORTCUT_WORKSPACE_NEXT or action == native.SHORTCUT_WORKSPACE_PREV or
+        (action >= native.SHORTCUT_WORKSPACE_SELECT_BASE and action < native.SHORTCUT_WORKSPACE_SELECT_BASE + native.NATIVE_WORKSPACE_COUNT) or
+        (action >= native.SHORTCUT_WORKSPACE_MOVE_BASE and action < native.SHORTCUT_WORKSPACE_MOVE_BASE + native.NATIVE_WORKSPACE_COUNT);
+}
+
 pub fn fallbackLaunch(mods: keybinds.ModifierMask, sym: u32) ?keybinds.Action {
     if (mods.logo and !mods.ctrl and !mods.alt and !mods.shift) return switch (sym) {
         c.XKB_KEY_t => .{ .spawn = "default-terminal" },
@@ -47,6 +62,9 @@ pub fn fallbackLaunch(mods: keybinds.ModifierMask, sym: u32) ?keybinds.Action {
 
 pub fn fallback(mods: keybinds.ModifierMask, sym: u32, auth: bool, recorder: bool) c_int {
     if (fallbackLaunch(mods, sym)) |action| return configured(action, auth, recorder);
+    if (mods.logo and !mods.ctrl and !mods.alt and sym >= c.XKB_KEY_0 and sym <= c.XKB_KEY_9) {
+        return workspaceCode(if (sym == c.XKB_KEY_0) 10 else @intCast(sym - c.XKB_KEY_0), mods.shift);
+    }
     if (mods.logo and !mods.alt and mods.shift != mods.ctrl) {
         return switch (sym) {
             c.XKB_KEY_Left => if (mods.shift) native.SHORTCUT_TILE_LEFT else native.SHORTCUT_FOCUS_LEFT,
@@ -95,7 +113,14 @@ test "native shortcut mapping honors configured actions, noop and unsupported mo
     try t.expectEqual(native.SHORTCUT_FOCUS_DOWN, configured(.focus_down, true, true));
     try t.expectEqual(native.SHORTCUT_TILE_UP, fallback(.{ .logo = true, .shift = true }, c.XKB_KEY_Up, true, true));
     try t.expectEqual(native.SHORTCUT_FOCUS_RIGHT, fallback(.{ .logo = true, .ctrl = true }, c.XKB_KEY_Right, true, true));
-    try t.expectEqual(native.SHORTCUT_NONE, configured(.{ .workspace = 2 }, true, true));
+    try t.expectEqual(@as(c_int, native.SHORTCUT_WORKSPACE_SELECT_BASE + 1), configured(.{ .workspace = 2 }, true, true));
+    try t.expectEqual(@as(c_int, native.SHORTCUT_WORKSPACE_MOVE_BASE + 31), configured(.{ .move_to_workspace = 32 }, true, true));
+    try t.expectEqual(native.SHORTCUT_NONE, configured(.{ .workspace = 33 }, true, true));
+    try t.expectEqual(native.SHORTCUT_NONE, configured(.{ .workspace = 0 }, true, true));
+    try t.expectEqual(native.SHORTCUT_WORKSPACE_NEXT, configured(.workspace_next, true, true));
+    try t.expect(isWorkspace(fallback(.{ .logo = true, .shift = true }, c.XKB_KEY_0, true, true)));
+    try t.expect(!isWorkspace(native.SHORTCUT_NOOP));
+    try t.expectEqual(@as(u32, @import("config").workspace_layout.workspace_count), @as(u32, native.NATIVE_WORKSPACE_COUNT));
     try t.expectEqual(native.SHORTCUT_NONE, configured(.lock_screen, false, true));
     try t.expectEqual(native.SHORTCUT_NONE, configured(.record_screen, true, false));
     try t.expectEqual(native.SHORTCUT_NEXT, fallback(.{ .alt = true }, c.XKB_KEY_Tab, true, true));

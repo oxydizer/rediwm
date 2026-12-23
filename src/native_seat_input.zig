@@ -306,6 +306,28 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
         c.desktop_changed(seat.server);
         return true;
     }
+    const select_ws = shortcut >= c.SHORTCUT_WORKSPACE_SELECT_BASE and shortcut < c.SHORTCUT_WORKSPACE_SELECT_BASE + c.NATIVE_WORKSPACE_COUNT;
+    const move_ws = shortcut >= c.SHORTCUT_WORKSPACE_MOVE_BASE and shortcut < c.SHORTCUT_WORKSPACE_MOVE_BASE + c.NATIVE_WORKSPACE_COUNT;
+    if (select_ws or move_ws or shortcut == c.SHORTCUT_WORKSPACE_NEXT or shortcut == c.SHORTCUT_WORKSPACE_PREV) {
+        if (seat.buttons != 0 or seat.grab.target != null or seat.transfer != null or c.popup_grab(seat.server) != null or
+            (seat.focus != null and seat.focus.*.root.*.layer != null)) return false;
+        // The shell clears its menus and pending text paste. The seat alone
+        // changes workspace/window state, never a stored UI pointer.
+        if (host.shell_shortcut) |prepare| {
+            if (!prepare(host.context, shortcut)) return false;
+        } else if (host.menu_open.?(host.context)) return false;
+        _ = if (select_ws)
+            c.desktop_workspace_select(seat.server, @intCast(shortcut - c.SHORTCUT_WORKSPACE_SELECT_BASE + 1))
+        else if (move_ws)
+            c.desktop_workspace_move(seat.server, @intCast(shortcut - c.SHORTCUT_WORKSPACE_MOVE_BASE + 1))
+        else
+            c.desktop_workspace_cycle(seat.server, shortcut == c.SHORTCUT_WORKSPACE_NEXT);
+        focus.sync(seat);
+        c.desktop_changed(seat.server);
+        // A valid configured workspace key with no selected window is still
+        // a shell-only press, with a paired swallowed release.
+        return true;
+    }
     if (shortcut == c.SHORTCUT_START or shortcut == c.SHORTCUT_POWER) {
         if (seat.buttons != 0 or seat.grab.target != null or seat.transfer != null or c.popup_grab(seat.server) != null or
             (seat.focus != null and seat.focus.*.root.*.layer != null)) return false;

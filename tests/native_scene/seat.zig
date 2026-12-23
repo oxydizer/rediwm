@@ -955,3 +955,44 @@ test "native workspace moves owner group, restores per-workspace selection and f
     try expect(!c.desktop_workspace_move(seat.server, 2) and !c.desktop_workspace_select(seat.server, 1));
     try expect(seat.selection_generation == old_epoch and seat.server.*.workspace_id == 4);
 }
+
+test "configured numbered workspace keys consume paired presses only after physical guards" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.desktop_focus = false;
+    seat.server.*.locker = null;
+    locks_key = false;
+    menu = false;
+    popup = null;
+    modal = null;
+    seat.buttons = 0;
+    seat.grab.target = null;
+    seat.transfer = null;
+    seat.focus = &surfaces[0];
+    seat.selected = &surfaces[0];
+    const events = &c.seat_keyboard_events;
+    shortcut = c.SHORTCUT_WORKSPACE_MOVE_BASE + 2;
+    events.key.?(seat, null, 1, 1, 31, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 2, 2, 31, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(surfaces[0].workspace_id == 3 and seat.keys.size == 0 and seat.server.*.workspace_id == 1);
+    shortcut = c.SHORTCUT_WORKSPACE_SELECT_BASE + 2;
+    events.key.?(seat, null, 3, 3, 32, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 4, 4, 32, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.server.*.workspace_id == 3 and seat.keys.size == 0);
+    shortcut = c.SHORTCUT_WORKSPACE_PREV;
+    seat.buttons = 1;
+    events.key.?(seat, null, 5, 5, 33, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 6, 6, 33, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.server.*.workspace_id == 3);
+    seat.buttons = 0;
+    events.key.?(seat, null, 7, 7, 34, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 8, 8, 34, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.server.*.workspace_id == 1 and seat.keys.size == 0);
+    seat.server.*.locker = &seat.server.*.guard;
+    locks_key = true;
+    shortcut = c.SHORTCUT_WORKSPACE_NEXT;
+    events.key.?(seat, null, 9, 9, 35, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(seat.server.*.workspace_id == 1);
+    locks_key = false;
+}
