@@ -30,7 +30,6 @@ scene_flags += -DREDIWM_NATIVE_GPU=1
 protocol_objects += $(out)/linux-dmabuf.o $(out)/syncobj.o
 $(out)/server.o $(out)/nested.o: override CPPFLAGS += -DREDIWM_NATIVE_GPU
 $(out)/server.o $(out)/nested.o $(out)/gles.o: gles.h dmabuf.h sync.h
-gpu_headers := $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h
 endif
 ifeq ($(renderer),gles)
 libs += egl glesv2
@@ -50,6 +49,9 @@ ifneq ($(renderer),pixman)
 shader_dir ?= ../shaders
 $(out)/gles_sources.h $(out)/draw_uniforms.h $(out)/shader_modules.h &: ../../tools/scene_shaders.py $(wildcard $(shader_dir)/*.glsl $(shader_dir)/*.def $(shader_dir)/spirv/*.spv) | $(out)
 	python3 ../../tools/scene_shaders.py embed $(out)
+endif
+ifneq (,$(findstring REDIWM_NATIVE_GPU,$(scene_flags)))
+gpu_headers := $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h
 endif
 common := $(native_objects) $(protocol_objects) $(out)/node.o
 node_headers := color.h layer.h capture.h lock.h output.h window.h popup.h ../node_core.h ../node_attachment.h ../scene_graph.h ../scene_sector.h
