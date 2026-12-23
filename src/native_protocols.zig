@@ -2,6 +2,7 @@
 comptime {
     _ = @import("native_dialog.zig");
     _ = @import("native_lock.zig");
+    _ = @import("native_popup.zig");
     _ = @import("native_layer.zig");
     _ = @import("native_security.zig");
     _ = @import("native_foreign.zig");

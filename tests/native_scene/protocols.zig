@@ -528,7 +528,6 @@ test "locked sessions hide new mappings and reuse never revives a closed handle"
 const Surface = c.struct_surface;
 const Box = c.struct_rediwm_snap;
 export fn map_content(_: *Surface) void {}
-export fn popup_close_children(_: *Surface) void {}
 export fn desktop_windows_changed(_: *c.struct_server) void {}
 export fn repaint(_: *c.struct_server) void {}
 export fn window_bounds(surface: *Surface) Box {
@@ -545,6 +544,7 @@ test "modal ownership rejects cycles, orders transients and restores focus" {
     globals = 0;
     errors = 0;
     var server: c.struct_server = .{ .focused_window = 1 };
+    c.wl_list_init(&server.popups);
     c.wl_list_init(&server.surfaces);
     const scene = c.rediwm_scene_create(null, null);
     defer c.rediwm_scene_destroy(scene);
@@ -599,8 +599,6 @@ test "modal ownership rejects cycles, orders transients and restores focus" {
 }
 
 var activations: usize = 0;
-var grabbing = false;
-var grab_surface: Surface = .{};
 const fake_name = "00000000000000000000000000000001";
 export fn native_activation_token(name: [*]u8, capacity: usize) bool {
     if (capacity != fake_name.len + 1) return false;
@@ -611,12 +609,15 @@ export fn native_activation_token(name: [*]u8, capacity: usize) bool {
 export fn seat_activate_window(_: *c.struct_seat, _: *Surface) void {
     activations += 1;
 }
-export fn popup_grab(_: *c.struct_server) [*c]Surface {
-    return if (grabbing) &grab_surface else null;
-}
 
 test "activation requires a focused serial and consumes even denied tokens" {
     var server: c.struct_server = .{ .focused_window = 42 };
+    c.wl_list_init(&server.popups);
+    var grab_surface: Surface = .{};
+    grab_surface.popup.resource = entries[7].handle();
+    entries[7].data = &grab_surface;
+    defer entries[7] = .{};
+    c.wl_list_insert(&server.popups, &grab_surface.popup.link);
     var seat: c.struct_seat = .{ .server = &server };
     var source: Surface = .{ .base = entries[1].handle(), .map_id = 42 };
     var target: Surface = .{ .base = entries[2].handle(), .map_id = 43, .top = entries[2].handle() };
@@ -658,12 +659,12 @@ test "activation requires a focused serial and consumes even denied tokens" {
         token.destroy.?(client, t);
         server.focused_window = 42;
         server.locker = if (scenario == .locked_target) &lock else null;
-        grabbing = scenario == .grabbed;
+        grab_surface.popup.grabbed = scenario == .grabbed;
         seat.buttons = @intFromBool(scenario == .buttons);
         if (scenario == .expired) now += 10_000_000_000;
         manager.activate.?(other, r, fake_name, target.base);
         server.locker = null;
-        grabbing = false;
+        grab_surface.popup.grabbed = false;
         seat.buttons = 0;
         manager.activate.?(other, r, fake_name, target.base);
         try expect(activations == @intFromBool(scenario == .allowed));
@@ -736,4 +737,5 @@ test {
     _ = @import("lock.zig");
     _ = @import("security.zig");
     _ = @import("layer.zig");
+    _ = @import("popup.zig");
 }

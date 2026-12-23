@@ -5,7 +5,6 @@ const h = @import("protocols.zig");
 const Surface = c.struct_surface;
 export fn window_configure(_: *Surface) void {}
 export fn tree_cancel(_: *Surface) void {}
-export fn popup_attach(_: *Surface, _: *Surface) void {}
 fn publish(_: [*c]c.struct_server) callconv(.c) bool {
     return true;
 }
@@ -15,6 +14,7 @@ test "layer stretch and exclusive edge validation, focus, work area and output r
     h.errors = 0;
     var server: c.struct_server = .{ .publish = publish, .head_count = 1 };
     c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
     c.wl_list_init(&server.stack);
     const head = &server.heads[0];
     head.server = &server;
