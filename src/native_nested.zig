@@ -6,6 +6,7 @@ comptime {
     _ = @import("native_seat.zig");
     _ = @import("native_seat_protocols.zig");
     _ = @import("native_scroll.zig");
+    if (@hasDecl(@import("native_scene"), "xselections_start")) _ = @import("native_xselection.zig");
     _ = @import("native_headless.zig").frame_time_ms;
     _ = @import("native_headless.zig").frame_time_ns;
     _ = @import("native_headless.zig").native_wake_fd;

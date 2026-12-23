@@ -28,6 +28,12 @@
 static const uint64_t NATIVE_MOD_INVALID = DRM_FORMAT_MOD_INVALID, NATIVE_MOD_LINEAR = DRM_FORMAT_MOD_LINEAR;
 #endif
 #include "desktop.h"
+#ifdef REDIWM_NATIVE_XWAYLAND
+#include <xcb/composite.h>
+#include <xcb/xfixes.h>
+#include "xselection.h"
+#include "xwayland-shell-server.h"
+#endif
 #include "session-lock-server.h"
 #include "security-context-server.h"
 #include <stdlib.h>

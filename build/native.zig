@@ -98,7 +98,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         archive.addFileInput(b.path("src/native/xwm.c"));
         module.addImport("c_xserver", support.cHeader(b, target, module.optimize.?, b.path("src/native/xserver.h"), &.{"xau"}));
         module.linkSystemLibrary("xau", .{});
-        archive.addFileInput(b.path("src/native/xselection.c"));
         archive.addFileInput(b.path("src/native/xselection.h"));
         module.linkSystemLibrary("xcb-xfixes", .{});
         module.linkSystemLibrary("xcb", .{});
@@ -112,7 +111,10 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     module.addObjectFile(objects.path(b, "librediwm-native.a"));
     const scene = support.cTranslation(b, target, module.optimize.?, b.path("src/native/bindings.h"), &.{ "wayland-client", "wayland-server", "pixman-1" });
     scene.addIncludePath(objects);
-    if (xwayland) scene.defineCMacro("REDIWM_NATIVE_XWAYLAND", "1");
+    if (xwayland) {
+        scene.defineCMacro("REDIWM_NATIVE_XWAYLAND", "1");
+        inline for (.{ "xcb", "xcb-composite", "xcb-xfixes" }) |lib| scene.linkSystemLibrary(lib, .{});
+    }
     if (kms) {
         scene.defineCMacro("REDIWM_NATIVE_KMS", "1");
         inline for (.{ "libdrm", "libinput", "libseat", "libudev", "xkbcommon" }) |lib| scene.linkSystemLibrary(lib, .{});
