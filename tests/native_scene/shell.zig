@@ -28,6 +28,8 @@ var paint_fails = false;
 var menu_open = false;
 var fullscreen = false;
 var other_output = false;
+var selection_retired = false;
+var retirement_calls: usize = 0;
 
 const App = struct {
     fn start(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.c) c_int {
@@ -35,6 +37,9 @@ const App = struct {
         return 0;
     }
     fn stop(_: ?*anyopaque) callconv(.c) void {
+        // The selection callback still has a live desktop owner here.
+        std.debug.assert(selection_retired);
+        selection_retired = false;
         log(.stop, .{});
     }
     fn step(_: ?*anyopaque, width: c_int, height: c_int, wake: bool, delay: [*c]c_int) callconv(.c) bool {
@@ -115,6 +120,13 @@ export fn security_init(_: *Server) bool {
 }
 export fn security_finish(_: *Server) void {
     log(.security, .{});
+}
+export fn desktop_clipboard_clear_owned(owner: ?*anyopaque) void {
+    std.debug.assert(owner == @as(?*anyopaque, &server));
+    std.debug.assert(server.desktop_input != null);
+    std.debug.assert(!selection_retired);
+    selection_retired = true;
+    retirement_calls += 1;
 }
 export fn foreign_init(_: *Server) bool {
     return true;
@@ -316,6 +328,7 @@ test "the desktop adapter replays the recorded steps, painting and stacking" {
     c.desktop_finish(&server);
     c.desktop_finish(&server);
     try expect(server.desktop == null and server.desktop_input == null);
+    try expect(retirement_calls > 0 and !selection_retired);
     // Only the client trees remain in the scene.
     try expect(c.wl_list_length(&server.scene.*.tree.children) == surfaces.len);
     c.rediwm_node_destroy(&server.scene.*.tree.node);
