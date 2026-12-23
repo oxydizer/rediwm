@@ -4106,7 +4106,7 @@ msgstr "Apagar"
 
 #: src/session/lock_input.zig
 msgid "Power off? Activate Power again to confirm."
-msgstr "¿Apagar? Activa Apagar otra vez para confirmar."
+msgstr "¿Apagar? Activa Energía otra vez para confirmar."
 
 #: src/session/lock_events.zig
 msgid "Power request accepted"

@@ -466,7 +466,7 @@ msgstr "Проверка подлинности не удалась."
 
 #: src/polkit/agent.zig
 msgid "Authentication failed. Please try again."
-msgstr "Проверка подлинности не удалась. Попробуйте ещё раз."
+msgstr "Проверка не удалась. Попробуйте ещё раз."
 
 #: src/polkit/dialog.zig
 msgid "Authentication service unavailable."
@@ -4631,7 +4631,7 @@ msgstr "Ответ"
 
 #: src/control_center/sections/services.zig
 msgid "Restart"
-msgstr "Перезапустить"
+msgstr "Перезапуск"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Restart Shell"
@@ -4647,7 +4647,7 @@ msgstr "Перезапустить оболочку рабочего стола.
 
 #: src/session/lock_input.zig
 msgid "Restart? Activate Restart again to confirm."
-msgstr "Перезапустить? Нажмите «Перезапустить» ещё раз для подтверждения."
+msgstr "Перезапустить? Нажмите «Перезапуск» ещё раз для подтверждения."
 
 #: src/files/app_model.zig
 msgid "Restore"
@@ -12044,7 +12044,7 @@ msgstr "Запрос"
 
 #: src/polkit/dialog.zig
 msgid "User ID"
-msgstr "ID пользователя"
+msgstr "UID"
 
 #: src/power_profiles.zig
 msgid "Power mode change was refused by the system."

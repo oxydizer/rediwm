@@ -12024,7 +12024,7 @@ msgstr "Demande"
 
 #: src/polkit/dialog.zig
 msgid "User ID"
-msgstr "Identifiant utilisateur"
+msgstr "ID utilisateur"
 
 #: src/power_profiles.zig
 msgid "Power mode change was refused by the system."

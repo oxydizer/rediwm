@@ -466,7 +466,7 @@ msgstr "Authentifizierung fehlgeschlagen."
 
 #: src/polkit/agent.zig
 msgid "Authentication failed. Please try again."
-msgstr "Authentifizierung fehlgeschlagen. Versuche es erneut."
+msgstr "Fehlgeschlagen. Versuche es erneut."
 
 #: src/polkit/dialog.zig
 msgid "Authentication service unavailable."
@@ -1579,7 +1579,7 @@ msgstr "Anfrage zur Druckerverwaltung konnte nicht gesendet werden."
 
 #: src/polkit/dialog.zig
 msgid "Could not send response. Please try again."
-msgstr "Antwort konnte nicht gesendet werden. Versuche es erneut."
+msgstr "Antwort nicht gesendet. Versuche es erneut."
 
 #: src/network/manager_actions.zig
 msgid "Could not send the Ethernet request."
@@ -4109,7 +4109,7 @@ msgstr "Ausschalten"
 
 #: src/session/lock_input.zig
 msgid "Power off? Activate Power again to confirm."
-msgstr "Ausschalten? Aktiviere Energie erneut zum Bestätigen."
+msgstr "Ausschalten? Zum Bestätigen erneut „Energie“ wählen."
 
 #: src/session/lock_events.zig
 msgid "Power request accepted"
@@ -4645,7 +4645,7 @@ msgstr "Die Schreibtisch-Shell neu starten."
 
 #: src/session/lock_input.zig
 msgid "Restart? Activate Restart again to confirm."
-msgstr "Neu starten? Aktiviere Neustart erneut zum Bestätigen."
+msgstr "Neu starten? Zum Bestätigen erneut „Neu starten“ wählen."
 
 #: src/files/app_model.zig
 msgid "Restore"

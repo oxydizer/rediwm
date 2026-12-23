@@ -1576,7 +1576,7 @@ msgstr "Não foi possível enviar a solicitação de administração de impresso
 
 #: src/polkit/dialog.zig
 msgid "Could not send response. Please try again."
-msgstr "Não foi possível enviar a resposta. Tente novamente."
+msgstr "A resposta não foi enviada. Tente novamente."
 
 #: src/network/manager_actions.zig
 msgid "Could not send the Ethernet request."
@@ -4106,7 +4106,7 @@ msgstr "Desligar"
 
 #: src/session/lock_input.zig
 msgid "Power off? Activate Power again to confirm."
-msgstr "Desligar? Ative Desligar novamente para confirmar."
+msgstr "Desligar? Ative Energia novamente para confirmar."
 
 #: src/session/lock_events.zig
 msgid "Power request accepted"
