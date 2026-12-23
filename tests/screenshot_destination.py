@@ -113,11 +113,19 @@ def session(runtime, home, config, expected, toggle):
                 ipc.pointer_button(272, True)
                 ipc.move_cursor(240, 180, output=output["name"])
                 ipc.pointer_button(272, False)
-                wait_for(lambda: clipboard((140, 80)), "Selection did not replace the clipboard PNG")
+                selected = wait_for(lambda: clipboard((140, 80)), "Selection did not replace the clipboard PNG")
                 assert not shots.exists(), "Clipboard-only selection created a capture destination"
                 # No-path IPC screenshots still return base64 rather than copying.
-                data = ipc.screenshot(output=output["name"])["data"]
-                assert base64.b64decode(data).startswith(b"\x89PNG\r\n\x1a\n")
+                # Use a bounded device-pixel crop so any wallpaper fits the IPC reply limit.
+                data = ipc.screenshot(
+                    output=output["name"],
+                    crop={"x": 0, "y": 0, "width": 32, "height": 32},
+                    crop_space="device",
+                )["data"]
+                with Image.open(BytesIO(base64.b64decode(data))) as image:
+                    assert image.format == "PNG" and image.size == (32, 32)
+                    image.load()
+                assert clipboard((140, 80)) == selected, "Explicit IPC capture changed the clipboard"
                 assert not shots.exists()
             return config_path.read_text()
     except Exception:
