@@ -7,5 +7,6 @@ comptime {
     _ = @import("native_pacing.zig");
     _ = @import("native_frame.zig");
     _ = @import("native_pixels.zig");
+    _ = @import("native_conversion.zig");
     _ = @import("native_viewport.zig");
 }

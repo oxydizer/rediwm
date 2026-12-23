@@ -730,4 +730,5 @@ test "idle inhibition follows visibility and lock input stays private" {
 test {
     _ = @import("cursor.zig");
     _ = @import("touch.zig");
+    _ = @import("conversion.zig");
 }
