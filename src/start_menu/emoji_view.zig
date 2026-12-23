@@ -52,7 +52,7 @@ fn heading(a: Allocator, menu: *StartMenu, theme: Theme) !Widget {
 }
 
 fn categories(a: Allocator, menu: *StartMenu, width: f32) !Widget {
-    const count = std.meta.fields(catalog.Category).len;
+    const count = @typeInfo(catalog.Category).@"enum".fields.len;
     const columns: usize = @min(6, @max(1, @as(usize, @intFromFloat(@max(1, width - 28) / 86))));
     const rows = try a.alloc(Widget, (count + columns - 1) / columns);
     for (rows, 0..) |*row, i| {

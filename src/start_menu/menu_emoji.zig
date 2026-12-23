@@ -134,7 +134,7 @@ pub fn close(owner: ?*anyopaque, _: usize) void {
 
 pub fn category(owner: ?*anyopaque, id: usize) void {
     const menu = host(owner);
-    if (id >= std.meta.fields(catalog.Category).len) return;
+    if (id >= @typeInfo(catalog.Category).@"enum".fields.len) return;
     menu.emoji_picker.category = @fromBackingInt(@intCast(id));
     menu.query_cursor = 0;
     menu.query_anchor = null;
