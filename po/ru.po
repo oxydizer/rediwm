@@ -973,6 +973,10 @@ msgstr "Проверьте драйвер usblp и путь устройства
 msgid "Checking backlight…"
 msgstr "Проверка подсветки…"
 
+#: src/control_center/sections/keys_secrets.zig
+msgid "Checking for a Secret Service provider…"
+msgstr "Поиск поставщика Secret Service…"
+
 #: src/session/lock_input.zig
 msgid "Checking password…"
 msgstr "Проверка пароля…"
@@ -1236,6 +1240,10 @@ msgstr "Не удалось подключиться. Проверьте пар�
 #: src/session/lock_view.zig
 msgid "Continue"
 msgstr "Продолжить"
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Cool"
+msgstr "Холодный"
 
 #: src/files/app_fileops.zig
 msgid "Copied"
@@ -1657,6 +1665,10 @@ msgstr "Не удалось проверить существующие прин
 #: src/control_center/sections/printers_add.zig
 msgid "Could not verify existing printers. Refresh before creating a queue."
 msgstr "Не удалось проверить существующие принтеры. Обновите список перед созданием очереди."
+
+#: src/control_center/sections/keys_ssh.zig
+msgid "Could not verify the SSH agent socket."
+msgstr "Не удалось проверить сокет агента SSH."
 
 #: src/control_center/sections/printers_add.zig
 msgid "Could not verify the printer's jobs. Refresh before changing its identifier."
@@ -3493,6 +3505,14 @@ msgstr "Температура ночного света"
 msgid "No Bluetooth adapter found"
 msgstr "Адаптер Bluetooth не найден"
 
+#: src/control_center/sections/keys_ssh.zig
+msgid "No SSH agent socket is configured."
+msgstr "Сокет агента SSH не настроен."
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "No Secret Service provider is available."
+msgstr "Поставщик Secret Service недоступен."
+
 #: src/control_center/sections/network.zig
 msgid "No Wi-Fi adapter found"
 msgstr "Адаптер Wi-Fi не найден"
@@ -4405,6 +4425,10 @@ msgstr "СПРАВА"
 msgid "Radius"
 msgstr "Радиус"
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Rainbow"
+msgstr "Радуга"
+
 #: src/control_center/sections/printers_add.zig
 msgid "Raw queue (printer commands only)"
 msgstr "Очередь без драйвера (только команды принтера)"
@@ -4456,6 +4480,10 @@ msgstr "Файлы RediWM"
 #: src/control_center/sections/default_apps.zig
 msgid "RediWM Files (built-in)"
 msgstr "Файлы RediWM (встроенные)"
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "RediWM Secret Service startup is disabled."
+msgstr "Запуск Secret Service RediWM отключён."
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "RediWM dock"
@@ -5228,6 +5256,10 @@ msgstr "Сокет"
 msgid "Soft"
 msgstr "Мягкий"
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Soft White"
+msgstr "Мягкий белый"
+
 #: src/files/app_trash.zig
 msgid "Some could not be restored"
 msgstr "Некоторые не удалось восстановить"
@@ -5772,6 +5804,10 @@ msgstr "Диспетчер системных служб недоступен; �
 msgid "Theme"
 msgstr "Тема"
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Theme Accent"
+msgstr "Акцент темы"
+
 #: src/files/worker.zig
 msgid "Theme installed. Choose it in Settings → Appearance."
 msgstr "Тема установлена. Выберите её в «Настройки → Оформление»."
@@ -6075,6 +6111,14 @@ msgstr "Недоступно"
 #: src/control_center/sections/default_apps.zig
 msgid "Unavailable: {name}"
 msgstr "Недоступно: {name}"
+
+#: src/control_center/search_index.zig
+msgid "Underglow"
+msgstr "Подсветка снизу"
+
+#: src/control_center/search_index.zig
+msgid "Underglow style"
+msgstr "Стиль подсветки снизу"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Undo"
@@ -6643,6 +6687,10 @@ msgstr "расширенный динамический диапазон hdr10 s
 #: src/control_center/search_index.zig
 msgid "hotkeys keybindings bindings terminal screenshot volume brightness workspaces"
 msgstr "горячие клавиши сочетания привязки терминал снимок экрана громкость яркость рабочие пространства"
+
+#: src/control_center/search_index.zig
+msgid "hover keyboard focus light"
+msgstr "наведение клавиатура фокус свет"
 
 #: src/control_center/search_index.zig
 msgid "icons pack"
@@ -7570,6 +7618,10 @@ msgstr "Новые окна открываются в виде столбцов 
 msgid "One third"
 msgstr "Одна треть"
 
+#: src/control_center/sections/input.zig
+msgid "One, two, or three fingers"
+msgstr "1, 2 или 3 пальца"
+
 #: src/control_center/sections/desktop.zig
 msgid "Scrolling"
 msgstr "Прокрутка"
@@ -7680,6 +7732,10 @@ msgstr "Не удалось начать файловую операцию"
 
 msgid "Could not change {item}: {error}"
 msgstr "Не удалось изменить {item}: {error}"
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "Could not check the session bus."
+msgstr "Не удалось проверить сеансовую шину."
 
 msgid "Some items of {item} could not be changed"
 msgstr "Не удалось изменить некоторые элементы {item}"
@@ -7973,6 +8029,14 @@ msgstr "Следующий · {date} в {time}"
 #: src/clock/dialog.zig
 msgid "Once · Select days to repeat"
 msgstr "Один раз · Выберите дни для повтора"
+
+#: src/control_center/sections/input.zig
+msgid "One finger"
+msgstr "1 палец"
+
+#: src/control_center/sections/input.zig
+msgid "One or two fingers"
+msgstr "1 или 2 пальца"
 
 #: src/clock/dialog.zig
 msgid "Repeat on"
@@ -8463,6 +8527,14 @@ msgid "Tap and drag"
 msgstr "Касание с перетаскиванием"
 
 #: src/control_center/search_index.zig
+msgid "Tap and drag fingers"
+msgstr "Пальцы для касания с перетаскиванием"
+
+#: src/control_center/search_index.zig
+msgid "Tap button mapping"
+msgstr "Назначение кнопок касаниям"
+
+#: src/control_center/search_index.zig
 msgid "Taskbar alignment"
 msgstr "Выравнивание панели задач"
 
@@ -8563,6 +8635,10 @@ msgid "browser brave chrome firefox falkon gtk qt colors theme sync"
 msgstr "браузер brave chrome firefox falkon gtk qt цвета тема синхронизация"
 
 #: src/control_center/search_index.zig
+msgid "button glow rainbow accent warm cool soft white"
+msgstr "кнопка свечение радуга акцент тёплый холодный мягкий белый"
+
+#: src/control_center/search_index.zig
 msgid "button order cancel ok left right confirmation"
 msgstr "порядок кнопок отмена ок слева справа подтверждение"
 
@@ -8639,6 +8715,10 @@ msgid "keyboard touchpad trackpad"
 msgstr "клавиатура сенсорная панель трекпад"
 
 #: src/control_center/search_index.zig
+msgid "keyring vault passwords"
+msgstr "связка ключей хранилище пароли"
+
+#: src/control_center/search_index.zig
 msgid "laser beam hover widget button focus"
 msgstr "лазер луч наведение элемент кнопка фокус"
 
@@ -8657,6 +8737,10 @@ msgstr "низкий заряд"
 #: src/control_center/search_index.zig
 msgid "mouse buttons swap primary"
 msgstr "мышь кнопки поменять основная"
+
+#: src/control_center/search_index.zig
+msgid "mouse drag accessibility"
+msgstr "мышь перетаскивание специальные возможности"
 
 #: src/control_center/search_index.zig
 msgid "mouse touchpad trackball default custom inherit"
@@ -9118,6 +9202,18 @@ msgstr "Гибридные зоны"
 msgid "Left / right"
 msgstr "Слева / справа"
 
+#: src/control_center/sections/input.zig
+msgid "Left, middle, right"
+msgstr "Лев., средн., прав."
+
+#: src/control_center/sections/input.zig
+msgid "Left, right, middle"
+msgstr "Лев., прав., средн."
+
+#: src/control_center/sections/input.zig
+msgid "Left, right, none"
+msgstr "Лев., прав., нет"
+
 #: src/control_center/sections/desktop.zig
 msgid "Single"
 msgstr "Одна"
@@ -9361,6 +9457,10 @@ msgstr "Отклонять"
 #: src/control_center/sections/firewall.zig
 msgid "Starts at boot"
 msgstr "Запускается при загрузке"
+
+#: src/control_center/sections/services.zig
+msgid "Startup preference only. The RediWM provider is not ready yet."
+msgstr "Только настройка запуска. Поставщик RediWM ещё не готов."
 
 #: src/control_center/sections/firewall.zig
 msgid "Stop blocking"
@@ -9634,6 +9734,10 @@ msgstr "Адрес"
 msgid "Anywhere"
 msgstr "Откуда угодно"
 
+#: src/control_center/sections/keys_secrets.zig
+msgid "App Secrets"
+msgstr "Секреты приложений"
+
 #: src/control_center/sections/firewall_rules.zig
 msgid "Direction"
 msgstr "Направление"
@@ -9725,6 +9829,14 @@ msgstr "Правила"
 #: src/control_center/sections/firewall_rules.zig
 msgid "SSH (remote login)"
 msgstr "SSH (удалённый вход)"
+
+#: src/control_center/sections/keys_ssh.zig
+msgid "SSH agent"
+msgstr "Агент SSH"
+
+#: src/control_center/sections/keys_ssh.zig
+msgid "SSH agent socket found. Connection not tested."
+msgstr "Сокет агента SSH найден. Подключение не проверено."
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "Screen sharing (VNC)"
@@ -10278,6 +10390,10 @@ msgstr "Яркость при затемнении"
 msgid "Enable Power Saver below"
 msgstr "Включать энергосбережение ниже"
 
+#: src/control_center/search_index.zig
+msgid "Enable RediWM Secret Service"
+msgstr "Включить Secret Service RediWM"
+
 #: src/control_center/sections/power.zig
 msgid "Firmware charging limit: {percent}%"
 msgstr "Предел зарядки прошивки: {percent}%"
@@ -10500,6 +10616,10 @@ msgstr "Очистить сочетание"
 msgid "Clear shortcut search"
 msgstr "Очистить поиск сочетаний"
 
+#: src/control_center/search_index.zig
+msgid "Click Lock"
+msgstr "Фиксация нажатия"
+
 #: src/control_center/sections/shortcuts.zig
 msgid "Command changed externally"
 msgstr "Команда изменена извне"
@@ -10595,6 +10715,10 @@ msgstr "Использовать обои"
 #: src/control_center/sections/zone_wallpaper.zig
 msgid "Wallpaper images"
 msgstr "Изображения для обоев"
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Warm"
+msgstr "Тёплый"
 
 #: src/control_center/sidebar.zig
 msgid "Administration"
@@ -10783,6 +10907,10 @@ msgstr "Номера строк"
 #: src/editor/app.zig
 msgid "Open Recent"
 msgstr "Открыть недавние"
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "Open Services"
+msgstr "Открыть «Службы»"
 
 #: src/editor/app_files.zig
 msgid "Could not read the version to compare with."
@@ -11083,6 +11211,14 @@ msgstr "Выбран 1 файл"
 #: src/files/app_git.zig
 msgid "A Git operation is still running"
 msgstr "Операция Git ещё выполняется"
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "A Secret Service provider is available on demand."
+msgstr "Поставщик Secret Service доступен по запросу."
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "A Secret Service provider is running."
+msgstr "Поставщик Secret Service работает."
 
 #: src/files/app_git.zig
 msgid "Busy, try again"

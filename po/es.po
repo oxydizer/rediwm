@@ -970,6 +970,10 @@ msgstr "Comprueba el controlador usblp y la ruta del dispositivo de la cola; los
 msgid "Checking backlight…"
 msgstr "Comprobando iluminación…"
 
+#: src/control_center/sections/keys_secrets.zig
+msgid "Checking for a Secret Service provider…"
+msgstr "Buscando un proveedor de Secret Service…"
+
 #: src/session/lock_input.zig
 msgid "Checking password…"
 msgstr "Comprobando contraseña…"
@@ -1233,6 +1237,10 @@ msgstr "La conexión falló. Comprueba la contraseña e inténtalo de nuevo."
 #: src/session/lock_view.zig
 msgid "Continue"
 msgstr "Continuar"
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Cool"
+msgstr "Frío"
 
 #: src/files/app_fileops.zig
 msgid "Copied"
@@ -1653,6 +1661,10 @@ msgstr "No se pudieron verificar las impresoras antes de cambiar el identificado
 #: src/control_center/sections/printers_add.zig
 msgid "Could not verify existing printers. Refresh before creating a queue."
 msgstr "No se pudieron verificar las impresoras existentes. Actualiza antes de crear una cola."
+
+#: src/control_center/sections/keys_ssh.zig
+msgid "Could not verify the SSH agent socket."
+msgstr "No se pudo verificar el socket del agente SSH."
 
 #: src/control_center/sections/printers_add.zig
 msgid "Could not verify the printer's jobs. Refresh before changing its identifier."
@@ -3488,6 +3500,14 @@ msgstr "Temperatura de la luz nocturna"
 msgid "No Bluetooth adapter found"
 msgstr "No se encontró un adaptador Bluetooth"
 
+#: src/control_center/sections/keys_ssh.zig
+msgid "No SSH agent socket is configured."
+msgstr "No hay ningún socket de agente SSH configurado."
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "No Secret Service provider is available."
+msgstr "No hay ningún proveedor de Secret Service disponible."
+
 #: src/control_center/sections/network.zig
 msgid "No Wi-Fi adapter found"
 msgstr "No se encontró un adaptador Wi-Fi"
@@ -4400,6 +4420,10 @@ msgstr "DERECHA"
 msgid "Radius"
 msgstr "Radio"
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Rainbow"
+msgstr "Arcoíris"
+
 #: src/control_center/sections/printers_add.zig
 msgid "Raw queue (printer commands only)"
 msgstr "Cola sin procesar (solo comandos de impresora)"
@@ -4451,6 +4475,10 @@ msgstr "Archivos de RediWM"
 #: src/control_center/sections/default_apps.zig
 msgid "RediWM Files (built-in)"
 msgstr "Archivos de RediWM (integrado)"
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "RediWM Secret Service startup is disabled."
+msgstr "El inicio de Secret Service de RediWM está desactivado."
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "RediWM dock"
@@ -5222,6 +5250,10 @@ msgstr "Socket"
 msgid "Soft"
 msgstr "Suave"
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Soft White"
+msgstr "Blanco suave"
+
 #: src/files/app_trash.zig
 msgid "Some could not be restored"
 msgstr "Algunos no se pudieron restaurar"
@@ -5766,6 +5798,10 @@ msgstr "El gestor de servicios no está disponible; inicia CUPS con las herramie
 msgid "Theme"
 msgstr "Tema"
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Theme Accent"
+msgstr "Énfasis del tema"
+
 #: src/files/worker.zig
 msgid "Theme installed. Choose it in Settings → Appearance."
 msgstr "Tema instalado. Elígelo en Ajustes → Apariencia."
@@ -6069,6 +6105,14 @@ msgstr "No disponible"
 #: src/control_center/sections/default_apps.zig
 msgid "Unavailable: {name}"
 msgstr "No disponible: {name}"
+
+#: src/control_center/search_index.zig
+msgid "Underglow"
+msgstr "Resplandor inferior"
+
+#: src/control_center/search_index.zig
+msgid "Underglow style"
+msgstr "Estilo del resplandor inferior"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Undo"
@@ -6637,6 +6681,10 @@ msgstr "alto rango dinámico hdr10 sdr brillo nits"
 #: src/control_center/search_index.zig
 msgid "hotkeys keybindings bindings terminal screenshot volume brightness workspaces"
 msgstr "atajos teclado terminal captura volumen brillo espacios trabajo"
+
+#: src/control_center/search_index.zig
+msgid "hover keyboard focus light"
+msgstr "pasar puntero teclado foco luz"
 
 #: src/control_center/search_index.zig
 msgid "icons pack"
@@ -7555,6 +7603,10 @@ msgstr "Las ventanas nuevas se abren en columnas sobre una banda desplazable. Us
 msgid "One third"
 msgstr "Un tercio"
 
+#: src/control_center/sections/input.zig
+msgid "One, two, or three fingers"
+msgstr "1, 2 o 3 dedos"
+
 #: src/control_center/sections/desktop.zig
 msgid "Scrolling"
 msgstr "Desplazamiento"
@@ -7665,6 +7717,10 @@ msgstr "No se pudo iniciar la operación de archivos"
 
 msgid "Could not change {item}: {error}"
 msgstr "No se pudo cambiar {item}: {error}"
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "Could not check the session bus."
+msgstr "No se pudo comprobar el bus de sesión."
 
 msgid "Some items of {item} could not be changed"
 msgstr "No se pudieron cambiar algunos elementos de {item}"
@@ -7958,6 +8014,14 @@ msgstr "Próxima · {date} a las {time}"
 #: src/clock/dialog.zig
 msgid "Once · Select days to repeat"
 msgstr "Una vez · Selecciona días para repetir"
+
+#: src/control_center/sections/input.zig
+msgid "One finger"
+msgstr "1 dedo"
+
+#: src/control_center/sections/input.zig
+msgid "One or two fingers"
+msgstr "1 o 2 dedos"
 
 #: src/clock/dialog.zig
 msgid "Repeat on"
@@ -8448,6 +8512,14 @@ msgid "Tap and drag"
 msgstr "Tocar y arrastrar"
 
 #: src/control_center/search_index.zig
+msgid "Tap and drag fingers"
+msgstr "Dedos para tocar y arrastrar"
+
+#: src/control_center/search_index.zig
+msgid "Tap button mapping"
+msgstr "Asignación de botones al tocar"
+
+#: src/control_center/search_index.zig
 msgid "Taskbar alignment"
 msgstr "Alineación de la barra de tareas"
 
@@ -8548,6 +8620,10 @@ msgid "browser brave chrome firefox falkon gtk qt colors theme sync"
 msgstr "navegador brave chrome firefox falkon gtk qt colores tema sincronizar"
 
 #: src/control_center/search_index.zig
+msgid "button glow rainbow accent warm cool soft white"
+msgstr "botón resplandor arcoíris énfasis cálido frío blanco suave"
+
+#: src/control_center/search_index.zig
 msgid "button order cancel ok left right confirmation"
 msgstr "orden botones cancelar aceptar izquierda derecha confirmación"
 
@@ -8624,6 +8700,10 @@ msgid "keyboard touchpad trackpad"
 msgstr "teclado panel táctil trackpad"
 
 #: src/control_center/search_index.zig
+msgid "keyring vault passwords"
+msgstr "depósito de claves bóveda contraseñas"
+
+#: src/control_center/search_index.zig
 msgid "laser beam hover widget button focus"
 msgstr "láser haz puntero control botón foco"
 
@@ -8642,6 +8722,10 @@ msgstr "batería baja"
 #: src/control_center/search_index.zig
 msgid "mouse buttons swap primary"
 msgstr "ratón botones intercambiar principal"
+
+#: src/control_center/search_index.zig
+msgid "mouse drag accessibility"
+msgstr "ratón arrastrar accesibilidad"
 
 #: src/control_center/search_index.zig
 msgid "mouse touchpad trackball default custom inherit"
@@ -9103,6 +9187,18 @@ msgstr "Zonas híbridas"
 msgid "Left / right"
 msgstr "Izquierda / derecha"
 
+#: src/control_center/sections/input.zig
+msgid "Left, middle, right"
+msgstr "Izq., central, der."
+
+#: src/control_center/sections/input.zig
+msgid "Left, right, middle"
+msgstr "Izq., der., central"
+
+#: src/control_center/sections/input.zig
+msgid "Left, right, none"
+msgstr "Izq., der., ninguno"
+
 #: src/control_center/sections/desktop.zig
 msgid "Single"
 msgstr "Única"
@@ -9346,6 +9442,10 @@ msgstr "Rechazar"
 #: src/control_center/sections/firewall.zig
 msgid "Starts at boot"
 msgstr "Se inicia con el sistema"
+
+#: src/control_center/sections/services.zig
+msgid "Startup preference only. The RediWM provider is not ready yet."
+msgstr "Solo es una preferencia de inicio. El proveedor de RediWM aún no está listo."
 
 #: src/control_center/sections/firewall.zig
 msgid "Stop blocking"
@@ -9619,6 +9719,10 @@ msgstr "Una dirección"
 msgid "Anywhere"
 msgstr "Cualquier lugar"
 
+#: src/control_center/sections/keys_secrets.zig
+msgid "App Secrets"
+msgstr "Secretos de aplicaciones"
+
 #: src/control_center/sections/firewall_rules.zig
 msgid "Direction"
 msgstr "Dirección"
@@ -9710,6 +9814,14 @@ msgstr "Reglas"
 #: src/control_center/sections/firewall_rules.zig
 msgid "SSH (remote login)"
 msgstr "SSH (acceso remoto)"
+
+#: src/control_center/sections/keys_ssh.zig
+msgid "SSH agent"
+msgstr "Agente SSH"
+
+#: src/control_center/sections/keys_ssh.zig
+msgid "SSH agent socket found. Connection not tested."
+msgstr "Se encontró el socket del agente SSH. No se ha probado la conexión."
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "Screen sharing (VNC)"
@@ -10263,6 +10375,10 @@ msgstr "Brillo atenuado"
 msgid "Enable Power Saver below"
 msgstr "Activar ahorro de energía por debajo de"
 
+#: src/control_center/search_index.zig
+msgid "Enable RediWM Secret Service"
+msgstr "Activar Secret Service de RediWM"
+
 #: src/control_center/sections/power.zig
 msgid "Firmware charging limit: {percent}%"
 msgstr "Límite de carga del firmware: {percent}%"
@@ -10483,6 +10599,10 @@ msgstr "Borrar atajo"
 msgid "Clear shortcut search"
 msgstr "Borrar búsqueda de atajos"
 
+#: src/control_center/search_index.zig
+msgid "Click Lock"
+msgstr "Bloqueo de clic"
+
 #: src/control_center/sections/shortcuts.zig
 msgid "Command changed externally"
 msgstr "El comando cambió externamente"
@@ -10578,6 +10698,10 @@ msgstr "Usar fondo"
 #: src/control_center/sections/zone_wallpaper.zig
 msgid "Wallpaper images"
 msgstr "Imágenes de fondo"
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Warm"
+msgstr "Cálido"
 
 #: src/control_center/sidebar.zig
 msgid "Administration"
@@ -10766,6 +10890,10 @@ msgstr "Números de línea"
 #: src/editor/app.zig
 msgid "Open Recent"
 msgstr "Abrir reciente"
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "Open Services"
+msgstr "Abrir Servicios"
 
 #: src/editor/app_files.zig
 msgid "Could not read the version to compare with."
@@ -11066,6 +11194,14 @@ msgstr "1 archivo seleccionado"
 #: src/files/app_git.zig
 msgid "A Git operation is still running"
 msgstr "Todavía hay una operación de Git en curso"
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "A Secret Service provider is available on demand."
+msgstr "Hay un proveedor de Secret Service disponible bajo demanda."
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "A Secret Service provider is running."
+msgstr "Hay un proveedor de Secret Service en ejecución."
 
 #: src/files/app_git.zig
 msgid "Busy, try again"

@@ -220,6 +220,16 @@ msgstr "90°"
 msgid "A Git operation is still running"
 msgstr "仍有 Git 操作在运行"
 
+#: src/control_center/sections/keys_secrets.zig
+#, fuzzy
+msgid "A Secret Service provider is available on demand."
+msgstr "有 Secret Service 提供程序可按需启动。"
+
+#: src/control_center/sections/keys_secrets.zig
+#, fuzzy
+msgid "A Secret Service provider is running."
+msgstr "有 Secret Service 提供程序正在运行。"
+
 #: src/printing/ladder.zig
 #, fuzzy
 msgid "A USB character device is not applicable to this connection."
@@ -830,6 +840,11 @@ msgstr "任意网络"
 #, fuzzy
 msgid "Anywhere"
 msgstr "任意位置"
+
+#: src/control_center/sections/keys_secrets.zig
+#, fuzzy
+msgid "App Secrets"
+msgstr "应用机密"
 
 #: src/control_center/sections/appearance.zig
 #, fuzzy
@@ -2166,6 +2181,11 @@ msgstr "复选框"
 msgid "Checking backlight…"
 msgstr "正在检查背光…"
 
+#: src/control_center/sections/keys_secrets.zig
+#, fuzzy
+msgid "Checking for a Secret Service provider…"
+msgstr "正在检查 Secret Service 提供程序…"
+
 #: src/session/lock_input.zig
 #, fuzzy
 msgid "Checking password…"
@@ -2365,6 +2385,11 @@ msgstr "清除快捷键"
 #, fuzzy
 msgid "Clear shortcut search"
 msgstr "清除快捷键搜索"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Click Lock"
+msgstr "单击锁定"
 
 #: src/widget_factory/pages.zig
 #, fuzzy
@@ -2791,6 +2816,11 @@ msgstr "向右并入或移出列"
 msgid "Continue"
 msgstr "继续"
 
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Cool"
+msgstr "冷色"
+
 #: src/clock/world.zig
 #, fuzzy
 msgid "Coordinated Universal Time"
@@ -2951,6 +2981,11 @@ msgstr "无法更改无线设备。请检查对 /dev/rfkill 的访问权限。"
 #, fuzzy
 msgid "Could not change {item}: {error}"
 msgstr "无法更改 {item}：{error}"
+
+#: src/control_center/sections/keys_secrets.zig
+#, fuzzy
+msgid "Could not check the session bus."
+msgstr "无法检查会话总线。"
 
 #: src/files/app_listing.zig
 #, fuzzy
@@ -3731,6 +3766,11 @@ msgstr "更改标识符前无法核实现有的打印机。"
 #, fuzzy
 msgid "Could not verify existing printers. Refresh before creating a queue."
 msgstr "无法核实现有的打印机。请先刷新，再创建队列。"
+
+#: src/control_center/sections/keys_ssh.zig
+#, fuzzy
+msgid "Could not verify the SSH agent socket."
+msgstr "无法核实 SSH 代理套接字。"
 
 #: src/control_center/sections/printers_add.zig
 #, fuzzy
@@ -4737,6 +4777,11 @@ msgstr "正在清空回收站…"
 #, fuzzy
 msgid "Enable Power Saver below"
 msgstr "电量低于此值时启用节能"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Enable RediWM Secret Service"
+msgstr "启用 RediWM Secret Service"
 
 #: src/printing/ladder.zig
 #, fuzzy
@@ -6774,6 +6819,21 @@ msgstr "左"
 msgid "Left / right"
 msgstr "左 / 右"
 
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "Left, middle, right"
+msgstr "左、中、右"
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "Left, right, middle"
+msgstr "左、右、中"
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "Left, right, none"
+msgstr "左、右、无"
+
 #: src/control_center/search_index.zig
 #, fuzzy
 msgid "Left-handed mode"
@@ -7126,8 +7186,8 @@ msgstr "让鼠标和键盘用起来得心应手。"
 
 #: src/control_center/panel.zig
 #, fuzzy
-msgid "Manage and analyze systemd services."
-msgstr "管理和分析 systemd 服务。"
+msgid "Manage desktop and system services."
+msgstr "管理桌面和系统服务。"
 
 #: src/control_center/sections/keys_ssh.zig
 #, fuzzy
@@ -7924,6 +7984,16 @@ msgstr "否"
 msgid "No Bluetooth adapter found"
 msgstr "未找到蓝牙适配器"
 
+#: src/control_center/sections/keys_ssh.zig
+#, fuzzy
+msgid "No SSH agent socket is configured."
+msgstr "未配置 SSH 代理套接字。"
+
+#: src/control_center/sections/keys_secrets.zig
+#, fuzzy
+msgid "No Secret Service provider is available."
+msgstr "没有可用的 Secret Service 提供程序。"
+
 #: src/control_center/sections/network_vpn.zig
 #, fuzzy
 msgid "No VPN connections. Add one with your VPN's NetworkManager plugin or nmcli; it then appears here."
@@ -8564,10 +8634,25 @@ msgstr "一次"
 msgid "Once · Select days to repeat"
 msgstr "一次 · 选择星期以重复"
 
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "One finger"
+msgstr "1 指"
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "One or two fingers"
+msgstr "1 或 2 指"
+
 #: src/control_center/sections/desktop.zig
 #, fuzzy
 msgid "One third"
 msgstr "三分之一"
+
+#: src/control_center/sections/input.zig
+#, fuzzy
+msgid "One, two, or three fingers"
+msgstr "1、2 或 3 指"
 
 #: src/printing/options.zig
 #, fuzzy
@@ -8624,6 +8709,11 @@ msgstr "打开新窗口"
 #, fuzzy
 msgid "Open Recent"
 msgstr "打开最近的项目"
+
+#: src/control_center/sections/keys_secrets.zig
+#, fuzzy
+msgid "Open Services"
+msgstr "打开“服务”"
 
 #: src/control_center/sections/shortcut_catalog.zig
 #, fuzzy
@@ -9926,6 +10016,11 @@ msgstr "单选行"
 msgid "Radius"
 msgstr "半径"
 
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Rainbow"
+msgstr "彩虹"
+
 #: src/theme_editor/panel.zig
 #, fuzzy
 msgid "Raised"
@@ -10060,6 +10155,11 @@ msgstr "RediWM 文件"
 #, fuzzy
 msgid "RediWM Files (built-in)"
 msgstr "RediWM 文件（内置）"
+
+#: src/control_center/sections/keys_secrets.zig
+#, fuzzy
+msgid "RediWM Secret Service startup is disabled."
+msgstr "RediWM Secret Service 的启动已停用。"
 
 #: src/toplevel/info.zig
 #, fuzzy
@@ -10671,6 +10771,16 @@ msgstr "SRT 字幕"
 #, fuzzy
 msgid "SSH (remote login)"
 msgstr "SSH（远程登录）"
+
+#: src/control_center/sections/keys_ssh.zig
+#, fuzzy
+msgid "SSH agent"
+msgstr "SSH 代理"
+
+#: src/control_center/sections/keys_ssh.zig
+#, fuzzy
+msgid "SSH agent socket found. Connection not tested."
+msgstr "已找到 SSH 代理套接字。尚未测试连接。"
 
 #: src/control_center/search_index.zig
 #, fuzzy
@@ -11692,6 +11802,11 @@ msgstr "套接字"
 msgid "Soft"
 msgstr "柔和"
 
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Soft White"
+msgstr "柔和白"
+
 #: src/control_center/sections/users.zig
 #, fuzzy
 msgid "Some accounts may be missing."
@@ -11876,6 +11991,11 @@ msgstr "正在启动预览会话…"
 #, fuzzy
 msgid "Starts at boot"
 msgstr "开机时启动"
+
+#: src/control_center/sections/services.zig
+#, fuzzy
+msgid "Startup preference only. The RediWM provider is not ready yet."
+msgstr "仅为启动偏好。RediWM 提供程序尚未就绪。"
 
 #: src/systemd/requests.zig
 #, fuzzy
@@ -12316,6 +12436,16 @@ msgstr "将在下次启动时生效。密钥环不会自动解锁。"
 #, fuzzy
 msgid "Tap and drag"
 msgstr "轻触并拖动"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Tap and drag fingers"
+msgstr "轻触并拖动的手指数"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Tap button mapping"
+msgstr "轻触对应的按键"
 
 #: src/control_center/search_index.zig
 #, fuzzy
@@ -12921,6 +13051,11 @@ msgstr "最小缩放时可看到整个画布。缩放为 100% 时，将指针移
 #, fuzzy
 msgid "Theme"
 msgstr "主题"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Theme Accent"
+msgstr "主题强调色"
 
 #: src/theme_editor/app.zig
 #, fuzzy
@@ -13634,6 +13769,16 @@ msgstr "不可用：{name}"
 
 #: src/control_center/search_index.zig
 #, fuzzy
+msgid "Underglow"
+msgstr "底部辉光"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "Underglow style"
+msgstr "底部辉光样式"
+
+#: src/control_center/search_index.zig
+#, fuzzy
 msgid "Underwater"
 msgstr "水下"
 
@@ -14052,6 +14197,11 @@ msgstr "壁纸"
 #, fuzzy
 msgid "Wallpaper images"
 msgstr "壁纸图像"
+
+#: src/control_center/sections/appearance_rows.zig
+#, fuzzy
+msgid "Warm"
+msgstr "暖色"
 
 #: src/control_center/sections/power.zig
 #, fuzzy
@@ -14690,6 +14840,11 @@ msgstr "浏览器 brave chrome firefox falkon gtk qt 颜色 主题 同步"
 
 #: src/control_center/search_index.zig
 #, fuzzy
+msgid "button glow rainbow accent warm cool soft white"
+msgstr "按钮 辉光 彩虹 强调色 暖色 冷色 柔和白"
+
+#: src/control_center/search_index.zig
+#, fuzzy
 msgid "button order cancel ok left right confirmation"
 msgstr "按钮 顺序 取消 确定 左 右 确认"
 
@@ -14915,6 +15070,11 @@ msgstr "热键 按键绑定 终端 截图 音量 亮度 工作区"
 
 #: src/control_center/search_index.zig
 #, fuzzy
+msgid "hover keyboard focus light"
+msgstr "悬停 键盘 焦点 光"
+
+#: src/control_center/search_index.zig
+#, fuzzy
 msgid "http https socks pac proxy server bypass"
 msgstr "http https socks pac 代理 服务器 绕过"
 
@@ -14982,6 +15142,11 @@ msgstr "键盘 布局 语言 输入法 ime fcitx 切换 拼音"
 #, fuzzy
 msgid "keyboard touchpad trackpad"
 msgstr "键盘 触摸板"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "keyring vault passwords"
+msgstr "密钥环 保险库 密码"
 
 #: src/control_center/search_index.zig
 #, fuzzy
@@ -15082,6 +15247,11 @@ msgstr "动画 时长"
 #, fuzzy
 msgid "mouse buttons swap primary"
 msgstr "鼠标 按键 互换 主键"
+
+#: src/control_center/search_index.zig
+#, fuzzy
+msgid "mouse drag accessibility"
+msgstr "鼠标 拖动 无障碍"
 
 #: src/control_center/search_index.zig
 #, fuzzy
