@@ -32,6 +32,9 @@ static struct zxdg_toplevel_decoration_v1 *decoration;
 static int width = 400, height = 260, frames;
 static int test_min_w, test_min_h, test_max_w, test_max_h;
 static int test_unmapped;
+// Commands "hold" and "release": delay the ack and commit of a configure.
+static int hold_configure, configure_held;
+static uint32_t held_serial;
 static unsigned test_xdg_version = 2;
 static void released(void *data, struct wl_buffer *buffer) {
   (void)data;
@@ -247,6 +250,12 @@ static const struct wl_surface_listener surface_listener = {.enter = entered,
 static void configured(void *data, struct xdg_surface *xs, uint32_t serial) {
   (void)data;
   if (xs == xdg && test_unmapped) return;
+  if (xs == xdg && hold_configure) {
+    held_serial = serial;
+    configure_held = 1;
+    puts("configure held");
+    return;
+  }
   xdg_surface_ack_configure(xs, serial);
   if (xs == nested_xdg) {
     paint(nested_surface, 100, 60, 0xff00ffff);
@@ -784,6 +793,15 @@ int main(int argc, char *argv[]) {
           struct xdg_positioner *pos = popup_positioner(x, y);
           xdg_popup_reposition(popup, pos, 1);
           xdg_positioner_destroy(pos);
+        }
+        if (!strcmp(command, "hold\n")) {
+          hold_configure = 1;
+          puts("holding");
+        }
+        if (!strcmp(command, "release\n")) {
+          hold_configure = 0;
+          if (configure_held) configured(NULL, xdg, held_serial);
+          configure_held = 0;
         }
         if (!strcmp(command, "maximize\n")) xdg_toplevel_set_maximized(toplevel);
         if (!strcmp(command, "unmaximize\n")) xdg_toplevel_unset_maximized(toplevel);
