@@ -44,13 +44,30 @@ def run():
         def focused_a():
             return (ipc.get_focused_window() or {}).get("app_id") == A_ID
 
+        def commit_text(method, text):
+            # Entering a field makes the client enable it and send its state,
+            # each a new `done`. A commit for an older one is refused, as the
+            # protocol requires, so wait until a full round adds none.
+            def dones():
+                return method.text().count("im-done ")
+
+            def settled():
+                before = dones()
+                a.send("sync")  # the client reads the enter and answers it
+                a.send("sync")  # the compositor has processed the answer
+                method.send("sync")
+                return dones() == before
+
+            wait_for(settled, "the input method's state never settled")
+            method.send(f"commit-text {text}")
+
         try:
             a = peer("a", A_ID)
             ime = peer("ime", "ime")
             ime.send("method")
             a.expect("text-enter\n")
             wait_for(lambda: ime_events("activate") == 1, "the IME did not activate for the enabled input")
-            ime.send("commit-text first")
+            commit_text(ime, "first")
             a.expect("commit first\n")
 
             # A stays enabled across leaves from here on.
@@ -71,7 +88,7 @@ def run():
             wait_for(lambda: ime_events("activate") == 2,
                      lambda: "the IME was not re-activated for the focused enabled input: "
                              f"{ime.text()[-1200:]}")
-            ime.send("commit-text refocused")
+            commit_text(ime, "refocused")
             a.expect("commit refocused\n")
             state = ipc.query("get_text_input")
             assert state["input_method"]["active"], state
@@ -94,7 +111,7 @@ def run():
             wait_for(focused_a, "Alt+Tab did not return to the enabled input")
             wait_for(lambda: ime_events("activate") > activations,
                      lambda: "Alt+Tab back did not re-activate the IME: " f"{ime.text()[-1200:]}")
-            ime.send("commit-text after-tab")
+            commit_text(ime, "after-tab")
             a.expect("commit after-tab\n")
             print("PASS: Alt+Tab back re-activates the IME")
 
@@ -112,7 +129,7 @@ def run():
             wait_for(lambda: ime_events("activate") > activations,
                      lambda: "a rapid switch through an enabled input did not re-activate: "
                              f"{ime.text()[-1200:]}")
-            ime.send("commit-text rapid")
+            commit_text(ime, "rapid")
             a.expect("commit rapid\n")
             assert "commit rapid\n" not in b.text(), "the commit reached the window that lost the race"
             print("PASS: a rapid switch settles the IME on the focused window")
@@ -127,7 +144,7 @@ def run():
             wait_for(lambda: "activate" in replacement.text(),
                      lambda: "a reconnect did not re-activate the focused enabled input: "
                              f"{replacement.text()[-1200:]}")
-            replacement.send("commit-text reconnected")
+            commit_text(replacement, "reconnected")
             a.expect("commit reconnected\n")
             print("PASS: a reconnecting input method re-activates the focused input")
 
@@ -147,7 +164,7 @@ def run():
                      "a focus change after the method's keyboard teardown was dropped")
             ipc.action("focus_window", {"id": session.window(A_ID)["id"]})
             wait_for(focused_a, "focus did not return after the method's keyboard teardown")
-            replacement.send("commit-text after-teardown")
+            commit_text(replacement, "after-teardown")
             a.expect("commit after-teardown\n")
             assert "commit after-teardown\n" not in b.text()
             print("PASS: focus changes survive an input method keyboard teardown")
@@ -171,7 +188,7 @@ def run():
                              f"{replacement.text()[-1200:]}")
             state = ipc.query("get_text_input")
             assert state["focused"]["surrounding_bytes"] == len("second"), state
-            replacement.send("commit-text second-field")
+            commit_text(replacement, "second-field")
             a.expect("commit2 second-field\n")
             assert "commit second-field\n" not in a.text(), \
                 "the commit reached the earlier-registered input instead"

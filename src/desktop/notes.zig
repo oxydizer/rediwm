@@ -28,7 +28,7 @@ pub const Note = struct {
         a.free(self.output);
     }
 
-    fn record(self: *const Note) store.Record {
+    pub fn record(self: *const Note) store.Record {
         return .{
             .id = self.id,
             .output = self.output,

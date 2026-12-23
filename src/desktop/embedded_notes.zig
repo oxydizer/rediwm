@@ -103,7 +103,7 @@ pub fn draw(self: *Desktop, cr: *c.cairo_t, note: *Note, trace_phase: ?f32) void
         else => .none,
     } else .none;
     c.cairo_translate(cr, @floatFromInt(note.rect.x), @floatFromInt(note.rect.y));
-    note.card.paint(cr, note.rect.w, note.rect.h, note.scale, if (front) board.focus else null, note.hover, pressed, board.save_failed, trace_phase);
+    note.card.paint(cr, note.rect.w, note.rect.h, note.scale, if (front) board.focus else null, note.hover, pressed, board.save_failed, trace_phase, if (front) &self.app.preedit else null);
 }
 
 pub fn screen(ctx: ?*anyopaque, target: host.ScreenTarget) ?host.Screen {

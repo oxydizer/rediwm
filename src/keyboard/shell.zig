@@ -10,6 +10,7 @@ const StartMenu = @import("../start_menu/panel.zig").StartMenu;
 const ui = @import("ui");
 const ui_compose = @import("ui").compose;
 const Keyboard = @import("../Keyboard.zig");
+const shell_text_input = @import("../input/shell_text_input.zig");
 
 /// Compositor-drawn UI that takes keys straight from `processKey`.
 pub const ShellTarget = union(enum) {
@@ -21,7 +22,7 @@ pub const ShellTarget = union(enum) {
     wifi: *@import("../network/popup.zig").Popup,
     desktop,
 
-    fn eql(first: ShellTarget, second: ShellTarget) bool {
+    pub fn eql(first: ShellTarget, second: ShellTarget) bool {
         return switch (first) {
             .wifi => |wifi| second == .wifi and second.wifi == wifi,
             .control_center => |cc| second == .control_center and second.control_center == cc,
@@ -89,6 +90,11 @@ pub fn currentShellTarget(keyboard: *Keyboard) ?ShellTarget {
         if (lock.client) |client| if (client.focused != null) return null;
         return .lock;
     }
+    return panelTarget(server);
+}
+
+/// The unlocked session's part of `currentShellTarget`, whichever keyboard.
+pub fn panelTarget(server: *Server) ?ShellTarget {
     if (server.screenshot_selector.output != null or server.switcher.active()) return null;
     if (server.tray) |tray| if (tray.menu_item != 0) return null;
     const input = &server.input;
@@ -134,7 +140,7 @@ fn controlCenterKey(sym: xkb.Keysym, mods: wlr.Keyboard.ModifierMask, utf8: []co
     };
 }
 
-pub fn offerControlCenterText(keyboard: *Keyboard, event_keycode: u32) bool {
+pub fn offerControlCenterText(keyboard: *Keyboard, time_msec: u32, event_keycode: u32) bool {
     const target = keyboard.currentShellTarget() orelse return false;
     if (target != .control_center or target.control_center.focusedTextField() == null) return false;
     const server = keyboard.server;
@@ -166,6 +172,7 @@ pub fn offerControlCenterText(keyboard: *Keyboard, event_keycode: u32) bool {
         if (mods.ctrl and (key == .tab or key == .enter or key == .escape)) return false;
     }
 
+    if (!find and shell_text_input.offer(keyboard, target, time_msec, event_keycode)) return true;
     const repeats = keyboard.shellKeyRepeats(event_keycode, target);
     if (event_keycode < keyboard.shortcut_consumed.len) keyboard.shortcut_consumed[event_keycode] = true;
     keyboard.deliverShell(target, event_keycode);
@@ -269,6 +276,8 @@ pub fn armShellRepeat(keyboard: *Keyboard, event_keycode: u32, target: ShellTarg
     // from the start menu); only a target still taking keys repeats.
     const current = keyboard.currentShellTarget() orelse return;
     if (!current.eql(target)) return;
+    // An input method repeats the keys it holds itself.
+    if (keyboard.server.text_input) |relay| if (relay.isMethodEcho(keyboard.device)) return;
     if (keyboard.shell_timer == null) keyboard.shell_timer = keyboard.server.wl_server.getEventLoop().addTimer(*Keyboard, repeatShell, keyboard) catch return;
     keyboard.shell_repeat = .{ .code = event_keycode, .target = target };
     keyboard.shell_timer.?.timerUpdate(@intCast(@max(1, keyboard.server.config.input.key_repeat_delay))) catch keyboard.stopShellRepeat();
@@ -278,6 +287,9 @@ pub fn armShellRepeat(keyboard: *Keyboard, event_keycode: u32, target: ShellTarg
 /// pointers, and a panel reopened at the same address is a new target that
 /// never saw the press.
 pub fn forgetShellTarget(server: *Server, panel: anytype) void {
+    if (server.text_input) |relay| if (relay.active) |active| {
+        if (active == .shell and active.shell.target.isPanel(panel)) relay.deactivate();
+    };
     var iterator = server.input.keyboards.iterator(.forward);
     while (iterator.next()) |keyboard| {
         if (keyboard.compose_target) |owner| if (owner.isPanel(panel)) {

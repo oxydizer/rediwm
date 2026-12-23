@@ -9,6 +9,7 @@ const gpa = @import("../main.zig").gpa;
 const log = std.log.scoped(.keyboard);
 const keybinds = @import("config").keybinds;
 const Keyboard = @import("../Keyboard.zig");
+const shell_text_input = @import("../input/shell_text_input.zig");
 const ShellTarget = Keyboard.ShellTarget;
 
 pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state: wl.Keyboard.KeyState) void {
@@ -147,7 +148,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
                 keyboard.hardware_consumed[event_keycode] = true;
                 return;
             }
-            if (keyboard.offerControlCenterText(event_keycode)) return;
+            if (keyboard.offerControlCenterText(time_msec, event_keycode)) return;
             for (keyboard.bindingSyms(keycode)) |sym| {
                 const action = keyboard.server.config.lookupKeybind(wlr_keyboard.getModifiers(), sym) orelse continue;
                 if (!keybinds.isHardwareAction(action) and !(keyboard.server.locker != null and keybinds.worksWhileLocked(action))) continue;
@@ -488,6 +489,8 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
                     }
                 }
             }
+            // Shift, Ctrl+Space and the like: the method's own triggers.
+            if (state == .pressed and shell_text_input.offer(keyboard, .{ .control_center = cc }, time_msec, event_keycode)) return;
             if (state == .pressed) {
                 const repeats = keyboard.shellKeyRepeats(event_keycode, .{ .control_center = cc });
                 keyboard.deliverShell(.{ .control_center = cc }, event_keycode);
@@ -532,6 +535,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
             }
             break;
         }
+        if (state == .pressed and shell_text_input.offer(keyboard, .{ .start_menu = menu }, time_msec, event_keycode)) return;
         const repeats = state == .pressed and keyboard.shellKeyRepeats(event_keycode, .{ .start_menu = menu });
         // Keys the search box doesn't understand (e.g. compositor
         // keybinds like screenshot) fall through to normal dispatch
@@ -606,6 +610,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         // The compositor-drawn desktop is shell UI: after compositor
         // bindings, ahead of input-method grabs and client delivery.
         if (keyboard.server.desktop) |desktop| if (desktop.keyboard_focused and keyboard.server.locker == null) {
+            if (state == .pressed and shell_text_input.offer(keyboard, .desktop, time_msec, event_keycode)) return;
             if (state == .pressed) {
                 const repeats = keyboard.shellKeyRepeats(event_keycode, .desktop);
                 keyboard.deliverShell(.desktop, event_keycode);

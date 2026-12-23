@@ -4,8 +4,8 @@
 //! commits edit the active `Editor`, whose preedit is drawn at the caret
 //! until the input method commits it.
 const std = @import("std");
-const wl = @import("wayland").client.wl;
-const zwp = @import("wayland").client.zwp;
+const wl = @import("app_kit").wayland.client.wl;
+const zwp = @import("app_kit").wayland.client.zwp;
 const app_mod = @import("app.zig");
 const App = app_mod.App;
 const Editor = @import("editor.zig").Editor;
@@ -156,7 +156,17 @@ pub const Ime = struct {
         if (self.has_preedit) app.terminal.preedit.appendSlice(app.allocator, self.preedit_text.items) catch {};
         app.terminalDamage();
     }
-    fn applyEditor(self: *Ime) void {
+    const Insert = struct {
+        edit: *Editor,
+        a: std.mem.Allocator,
+
+        fn call(self: Insert, bytes: []const u8) !void {
+            return self.edit.insert(self.a, bytes);
+        }
+    };
+    /// Applies a batch to the active field. The composition is shown in place
+    /// of the selection; only committed text replaces it.
+    pub fn applyEditor(self: *Ime) void {
         const app = self.app;
         const edit = app.activeEditor() orelse return;
         // Another field took focus, or the app changed the text after the
@@ -164,31 +174,22 @@ pub const Ime = struct {
         const dialog_kind: ?app_mod.DialogKind = if (app.dialog) |*dlg| dlg.kind else null;
         if (edit != self.editor or dialog_kind != self.field_dialog or app.menu != null or
             self.revision != app.edit_revision or edit.cursor != self.cursor or edit.anchor != self.anchor) return;
-        if (self.before > 0 or self.after > 0) {
-            const text = edit.text.items;
-            const selected = edit.selection();
-            if (self.before > selected[0] or self.after > text.len - selected[1]) return;
-            const start = selected[0] - self.before;
-            const end = selected[1] + self.after;
-            if ((start < text.len and text[start] & 0xc0 == 0x80) or (end < text.len and text[end] & 0xc0 == 0x80)) return;
-            edit.select_all = false;
-            edit.anchor = start;
-            edit.cursor = end;
-        }
+        const committed = self.commit_text.items;
+        const batch = @import("ui").composition.Batch.init(edit.text.items, edit.selection(), self.before, self.after, committed.len) orelse return;
         if (self.has_preedit or self.has_commit or self.before > 0 or self.after > 0) {
             edit.interruptClicks();
             app.text_dragging = false;
         }
-        const insert = self.has_commit or self.before > 0 or self.after > 0 or
-            (self.has_preedit and self.preedit_text.items.len > 0 and edit.cursor != edit.anchor);
-        if (insert) {
-            const revision = edit.text_revision;
-            edit.insert(app.allocator, self.commit_text.items) catch {
-                app.preedit.clearRetainingCapacity();
-                app.preedit_editor = null;
-                app.invalidate();
-                return;
-            };
+        const revision = edit.text_revision;
+        // Composing alone leaves the field exactly as advertised.
+        if (committed.len > 0 or self.before > 0 or self.after > 0) edit.normalize();
+        const changed = batch.apply(edit, committed, Insert{ .edit = edit, .a = app.allocator }, Insert.call) catch {
+            app.preedit.clearRetainingCapacity();
+            app.preedit_editor = null;
+            app.invalidate();
+            return;
+        };
+        if (changed) {
             app.edit_revision += 1;
             if (app.dialog) |*dlg| if (dlg.applications) |*picker| picker.queryChanged(revision);
             self.method_change = true;

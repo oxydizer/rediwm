@@ -91,7 +91,10 @@ for `fcitx5 -d`), the input methods of its current group follow the layouts
 in the list (its `keyboard-*` entries are left out: layouts are RediWM's).
 RediWM switches between them and follows switches made in Fcitx, but never
 changes Fcitx's own configuration; use `fcitx5-configtool` (Settings has a
-button) to add or remove methods. Input methods never reach the lock screen.
+button) to add or remove methods. Input methods also work in RediWM's own
+fields: the start menu, launcher and clipboard search, Settings, desktop
+rename, sticky notes and Open With. They never reach the lock screen, password
+fields or the shortcut recorder.
 
 ## Handy `[compositor]` keys
 
