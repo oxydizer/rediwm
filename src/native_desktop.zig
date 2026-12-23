@@ -1939,6 +1939,7 @@ test {
     _ = @import("native_shortcut.zig");
     _ = @import("native_shell_ime.zig");
     _ = @import("transfers/client_core.zig");
+    _ = @import("taskbar/native_transfers.zig");
     _ = @import("desktop/shortcut_launch.zig");
     _ = @import("desktop/watcher_commands.zig");
     _ = @import("tray_service.zig");
