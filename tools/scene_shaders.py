@@ -106,7 +106,10 @@ def std140_members(program):
         if f.type == "sampler2D":
             continue
         alignment = 16 if f.count > 1 else alignments[f.type]
-        offset = (offset + alignment - 1) // alignment * alignment
+        # Name the gaps. Zig's C translation misplaces members after implicit ones.
+        gap = -offset % alignment
+        padding = f"    float _pad{offset}[{gap // 4}];\n" if gap else ""
+        offset += gap
         scalar = "int32_t" if f.type in ("int", "bool") else "float"
         width = widths[f.type]
         if f.count > 1:
@@ -116,7 +119,7 @@ def std140_members(program):
             suffix = "[3][4]"
         else:
             suffix = f"[{width}]" if width > 1 else ""
-        yield f, offset, f"    _Alignas({alignment}) {scalar} {f.name}{suffix};"
+        yield f, offset, f"{padding}    _Alignas({alignment}) {scalar} {f.name}{suffix};"
         offset += 4 * width * f.count
 
 

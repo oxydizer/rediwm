@@ -92,7 +92,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     }
     if (renderer == .gles) {
         for ([_][]const u8{
-            "native/gles.c", "native/gles.h", "scene_dma_image.h", "scene_program_build.h", "scene_pass_uniform.h",
+            "native/gles.h", "scene_dma_image.h", "scene_program_build.h", "scene_pass_uniform.h",
         }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
         inline for (.{ "egl", "glesv2" }) |lib| module.linkSystemLibrary(lib, .{});
     }
@@ -124,6 +124,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         scene.defineCMacro("REDIWM_NATIVE_GPU", "1");
         scene.defineCMacro(if (renderer == .gles) "REDIWM_NATIVE_GLES" else "REDIWM_NATIVE_VULKAN", "1");
         inline for (.{ "libdrm", "gbm" }) |lib| scene.linkSystemLibrary(lib, .{});
+        if (renderer == .gles) inline for (.{ "egl", "glesv2" }) |lib| scene.linkSystemLibrary(lib, .{});
     }
     module.addImport("native_scene", b.createModule(.{ .root_source_file = scene.getOutput() }));
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));

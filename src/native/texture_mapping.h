@@ -3,7 +3,7 @@
 #pragma once
 #include "server.h"
 #include "../scene_quad.h"
-#include "surface_transform.h"
+#include "../surface_transform.h"
 
 static inline bool texture_mapping(const struct scene_draw *draw, bool inverted, float uv[8], float dst[4]) {
   const struct scene_view *view = draw->view;

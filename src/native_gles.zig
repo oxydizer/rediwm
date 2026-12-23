@@ -1,0 +1,297 @@
+// EGL owns a private offscreen context in the opt-in native executable.
+// Nested output can render into a parent-imported texture instead of
+// reading pixels back.
+const std = @import("std");
+const builtin = @import("builtin");
+const c = @import("native_scene");
+const images = @import("native_gles_image.zig");
+const readPixels = @import("native_gles_read.zig").readPixels;
+const alloc = std.heap.c_allocator;
+const Server = c.struct_server;
+const Program = c.struct_program;
+const Draw = c.struct_scene_draw;
+const Box = c.struct_rediwm_snap;
+const Head = c.struct_output_head;
+
+pub const Graphics = struct {
+    display: c.EGLDisplay = null,
+    context: c.EGLContext = null,
+    pbuffer: c.EGLSurface = null,
+    create: c.PFNEGLCREATEIMAGEKHRPROC = null,
+    destroy: c.PFNEGLDESTROYIMAGEKHRPROC = null,
+    bind: c.PFNGLEGLIMAGETARGETTEXTURE2DOESPROC = null,
+    export_fence: c.PFNEGLDUPNATIVEFENCEFDANDROIDPROC = null,
+    formats: ?*c.struct_dma_formats = null,
+    shaped: Program = .{},
+    converted: Program = .{},
+    linear: Program = .{},
+    linear_color: Program = .{},
+    encode: Program = .{},
+    linear_texture: c.GLuint = 0,
+    linear_width: c_int = 0,
+    linear_height: c_int = 0,
+    // Nonzero only while drawing an HDR frame.
+    hdr_white: f32 = 0,
+    framebuffer: c.GLuint = 0,
+    color: c.GLuint = 0,
+    width: c_int = 0,
+    height: c_int = 0,
+    readback: []u32 = &.{},
+    disabled: bool = false,
+    pack_rows: bool = false,
+    read_bgra: bool = false,
+
+    pub fn from(graphics: ?*c.struct_graphics) ?*Graphics {
+        return @ptrCast(@alignCast(graphics));
+    }
+
+    pub fn reserve(self: *Graphics, count: usize) ?[*]u32 {
+        if (count > self.readback.len) self.readback = alloc.realloc(self.readback, count) catch return null;
+        return self.readback.ptr;
+    }
+
+    fn resize(self: *Graphics, width: c_int, height: c_int) bool {
+        if (self.width == width and self.height == height) return true;
+        c.glBindTexture(c.GL_TEXTURE_2D, self.color);
+        c.glTexImage2D(c.GL_TEXTURE_2D, 0, c.GL_RGBA, width, height, 0, c.GL_RGBA, c.GL_UNSIGNED_BYTE, null);
+        if (!attach(self.color)) return false;
+        self.width = width;
+        self.height = height;
+        return true;
+    }
+
+    // Draw one view into the current target.
+    fn paint(self: *Graphics, draw: *const Draw) bool {
+        const view: *const c.struct_scene_view = draw.view;
+        var color: [4]f32 = undefined;
+        const convert = c.color_uniforms(view, &color, self.hdr_white);
+        var program = if (convert) &self.converted else &self.shaped;
+        var flags: c_uint = if (convert) c.SHADER_CLIENT_COLOR else 0;
+        if (self.hdr_white != 0) {
+            program = if (convert) &self.linear_color else &self.linear;
+            flags |= c.SHADER_LINEAR;
+        }
+        if (program.id == 0 and !c.scene_program_build(program, 0, c.SHADER_SHAPED, flags, false, report)) return false;
+        c.glUseProgram(program.id);
+        c.uniform_2f(program, program.loc.target, float(self.width), float(self.height));
+        if (convert) c.uniform_4fv(program, program.loc.source_color, 1, &color);
+        const image = view.buffer.*.image;
+        const inverted = images.bindClient(image) orelse return false;
+        var uv: [8]f32 = undefined;
+        var dst: [4]f32 = undefined;
+        if (!c.texture_mapping(draw, inverted, &uv, &dst)) return false;
+        c.uniform_4fv(program, program.loc.coords, 2, &uv);
+        c.uniform_4fv(program, program.loc.dst, 1, &dst);
+        c.uniform_1f(program, program.loc.alpha, view.item.content.opacity);
+        c.uniform_1f(program, program.loc.@"opaque", if (c.pixman_image_get_format(image) == c.PIXMAN_x8r8g8b8) 1 else 0);
+        c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
+        return true;
+    }
+
+    fn drawArea(self: *Graphics, server: *Server, area: Box, head: ?*const Head) bool {
+        c.glViewport(0, 0, self.width, self.height);
+        c.glEnable(c.GL_SCISSOR_TEST);
+        c.glScissor(area.x, area.y, area.width, area.height);
+        c.glClearColor(0, 0, 0, 1);
+        c.glClear(c.GL_COLOR_BUFFER_BIT);
+        const painted = self.paintDraws(server, area, head);
+        c.glDisable(c.GL_SCISSOR_TEST);
+        return painted and c.glGetError() == c.GL_NO_ERROR;
+    }
+
+    fn paintDraws(self: *Graphics, server: *Server, area: Box, head: ?*const Head) bool {
+        const count = server.draws.size / @sizeOf(Draw);
+        if (count == 0) return true;
+        const draws: [*]const Draw = @ptrCast(@alignCast(server.draws.data));
+        for (draws[0..count]) |draw| {
+            var local = draw;
+            if (head) |output| {
+                if (draw.head != output.index) continue;
+                local.target.x -= output.pixels.x;
+                local.target.y -= output.pixels.y;
+            }
+            if (c.draw_intersects(&local, area) and !self.paint(&local)) return false;
+        }
+        return true;
+    }
+
+    fn publishFence(self: *Graphics, server: *Server, target: *const images.Image) bool {
+        const export_fence = self.export_fence orelse return false;
+        if (target.fd < 0) return false;
+        const sync = c.eglCreateSync(self.display, c.EGL_SYNC_NATIVE_FENCE_ANDROID, null) orelse return false;
+        c.glFlush();
+        const fd = export_fence(self.display, sync);
+        _ = c.eglDestroySync(self.display, sync);
+        return c.dma_publish(server, target.fd, fd);
+    }
+
+    // Blend in the same FP16 BT.2020 space as the production pass. The
+    // separate encode pass maps one unit of linear white to the configured nits.
+    fn hdrFrame(self: *Graphics, server: *Server, head: *const Head, destination: c.GLuint) bool {
+        const encode = &self.encode;
+        if (encode.id == 0 and !c.scene_program_build(encode, 0, c.SHADER_ENCODE, 0, false, report)) return false;
+        if (!self.resizeLinear() or !attach(self.linear_texture) or
+            !self.drawArea(server, .{ .width = self.width, .height = self.height }, head) or !attach(destination)) return false;
+        const identity = [9]f32{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+        c.glDisable(c.GL_BLEND);
+        c.glUseProgram(encode.id);
+        c.glBindTexture(c.GL_TEXTURE_2D, self.linear_texture);
+        c.uniform_2f(encode, encode.loc.target, float(self.width), float(self.height));
+        c.uniform_mat3(encode, encode.loc.adjust, &identity);
+        c.uniform_1f(encode, encode.loc.mode, 1);
+        c.uniform_1f(encode, encode.loc.white, self.hdr_white / 10000);
+        c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
+        c.glEnable(c.GL_BLEND);
+        return c.glGetError() == c.GL_NO_ERROR;
+    }
+
+    fn resizeLinear(self: *Graphics) bool {
+        if (self.linear_texture == 0) c.glGenTextures(1, &self.linear_texture);
+        c.glBindTexture(c.GL_TEXTURE_2D, self.linear_texture);
+        if (self.linear_width == self.width and self.linear_height == self.height) return true;
+        images.sampling();
+        const half_float = 0x140b;
+        c.glTexImage2D(c.GL_TEXTURE_2D, 0, c.GL_RGBA16F_EXT, self.width, self.height, 0, c.GL_RGBA, half_float, null);
+        if (c.glGetError() != c.GL_NO_ERROR) return false;
+        self.linear_width = self.width;
+        self.linear_height = self.height;
+        return true;
+    }
+};
+
+fn float(value: c_int) f32 {
+    return @floatFromInt(value);
+}
+
+fn attach(texture: c.GLuint) bool {
+    c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, texture, 0);
+    return c.glCheckFramebufferStatus(c.GL_FRAMEBUFFER) == c.GL_FRAMEBUFFER_COMPLETE;
+}
+
+fn report(message: [*c]const u8) callconv(.c) void {
+    std.debug.print("native GLES: {s}\n", .{std.mem.span(message)});
+}
+
+export fn gles_finish(graphics: ?*c.struct_graphics) void {
+    const self = Graphics.from(graphics) orelse return;
+    if (self.formats != null) c.glFinish();
+    c.dma_finish(self.formats);
+    if (self.display) |display| {
+        if (self.context) |context| {
+            if (c.eglGetCurrentContext() == context) {
+                for ([_]*const Program{ &self.shaped, &self.converted, &self.linear, &self.linear_color, &self.encode }) |program| c.glDeleteProgram(program.id);
+                c.glDeleteTextures(1, &self.linear_texture);
+                c.glDeleteFramebuffers(1, &self.framebuffer);
+                c.glDeleteTextures(1, &self.color);
+                _ = c.eglMakeCurrent(display, null, null, null);
+            }
+            _ = c.eglDestroyContext(display, context);
+        }
+        if (self.pbuffer) |pbuffer| _ = c.eglDestroySurface(display, pbuffer);
+        _ = c.eglTerminate(display);
+    }
+    alloc.free(self.readback);
+    alloc.destroy(self);
+}
+
+fn createContext(self: *Graphics) bool {
+    const config_attributes = [_]c.EGLint{
+        c.EGL_SURFACE_TYPE, c.EGL_PBUFFER_BIT, c.EGL_RENDERABLE_TYPE, c.EGL_OPENGL_ES2_BIT, c.EGL_RED_SIZE,   8,
+        c.EGL_GREEN_SIZE,   8,                 c.EGL_BLUE_SIZE,       8,                    c.EGL_ALPHA_SIZE, 8,
+        c.EGL_NONE,
+    };
+    const context_attributes = [_]c.EGLint{ c.EGL_CONTEXT_CLIENT_VERSION, 2, c.EGL_NONE };
+    const size = [_]c.EGLint{ c.EGL_WIDTH, 1, c.EGL_HEIGHT, 1, c.EGL_NONE };
+    const node = std.c.getenv("REDIWM_RENDER_DRM_DEVICE");
+    const display = images.openDisplay(node) orelse {
+        if (node != null and node.?[0] != 0) report("requested DRM render node unavailable");
+        return false;
+    };
+    if (c.eglInitialize(display, null, null) == 0) return false;
+    self.display = display;
+    var config: c.EGLConfig = undefined;
+    var count: c.EGLint = undefined;
+    if (c.eglBindAPI(c.EGL_OPENGL_ES_API) == 0 or
+        c.eglChooseConfig(display, &config_attributes, &config, 1, &count) == 0 or count == 0) return false;
+    self.pbuffer = c.eglCreatePbufferSurface(display, config, &size);
+    self.context = c.eglCreateContext(display, config, null, &context_attributes);
+    return self.pbuffer != null and self.context != null and
+        c.eglMakeCurrent(display, self.pbuffer, self.pbuffer, self.context) != 0;
+}
+
+fn prepare(self: *Graphics) bool {
+    if (builtin.cpu.arch.endian() != .little or !createContext(self)) return false;
+    if (!c.scene_program_build(&self.shaped, 0, c.SHADER_SHAPED, 0, false, report)) return false;
+    c.glUseProgram(self.shaped.id);
+    c.glGenFramebuffers(1, &self.framebuffer);
+    c.glGenTextures(1, &self.color);
+    c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.framebuffer);
+    c.glBindTexture(c.GL_TEXTURE_2D, self.color);
+    images.sampling();
+    c.glEnableVertexAttribArray(0);
+    c.glVertexAttribPointer(0, 2, c.GL_FLOAT, c.GL_FALSE, 0, &c.positions);
+    c.glEnable(c.GL_BLEND);
+    c.glBlendFunc(c.GL_ONE, c.GL_ONE_MINUS_SRC_ALPHA);
+    c.glDisable(c.GL_DITHER);
+    return c.glGetError() == c.GL_NO_ERROR;
+}
+
+fn driverText(name: c.GLenum) []const u8 {
+    const text: [*:0]const u8 = c.glGetString(name) orelse return "";
+    return std.mem.span(text);
+}
+
+export fn gles_start(server: *Server) ?*c.struct_graphics {
+    const self = alloc.create(Graphics) catch return null;
+    self.* = .{};
+    const handle: *c.struct_graphics = @ptrCast(self);
+    if (!prepare(self)) {
+        std.debug.print("native GLES unavailable (EGL {x}), using Pixman\n", .{c.eglGetError()});
+        gles_finish(handle);
+        return null;
+    }
+    std.debug.print("native GLES renderer: {s}\n", .{driverText(c.GL_RENDERER)});
+    self.read_bgra = std.mem.find(u8, driverText(c.GL_EXTENSIONS), "GL_EXT_read_format_bgra") != null;
+    self.pack_rows = std.mem.startsWith(u8, driverText(c.GL_VERSION), "OpenGL ES 3.");
+    self.formats = c.dma_start(server, handle);
+    return handle;
+}
+
+export fn gpu_formats(graphics: ?*c.struct_graphics) ?*c.struct_dma_formats {
+    const self = Graphics.from(graphics) orelse return null;
+    return if (self.disabled) null else self.formats;
+}
+
+export fn gpu_render(server: *Server, image: ?*c.struct_gpu_image, index: c_uint, repair: Box, hdr_white: f32) bool {
+    const target = images.Image.from(image);
+    if (gpu_formats(server.graphics) == null) return false;
+    const self = Graphics.from(server.graphics).?;
+    const head = &server.heads[index];
+    // The private color buffer is stale after a direct frame. Reset its
+    // extent so the next CPU-backed frame recreates the attachment.
+    self.width = head.pixels.width;
+    self.height = head.pixels.height;
+    self.hdr_white = hdr_white;
+    const ok = attach(target.name) and
+        (if (hdr_white != 0) self.hdrFrame(server, head, target.name) else self.drawArea(server, repair, head));
+    self.hdr_white = 0;
+    if (!ok or !self.publishFence(server, target)) c.glFinish();
+    c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, 0, 0);
+    self.width = 0;
+    self.height = 0;
+    return c.glGetError() == c.GL_NO_ERROR and ok;
+}
+
+export fn gles_frame(server: *Server) bool {
+    const self = Graphics.from(server.graphics) orelse return false;
+    if (self.disabled) return false;
+    const output = server.output;
+    if (self.resize(c.pixman_image_get_width(output), c.pixman_image_get_height(output)) and
+        self.drawArea(server, server.damage, null) and readPixels(output, server.damage, self)) return true;
+    c.glDisable(c.GL_SCISSOR_TEST);
+    server.damage = c.full_frame(server);
+    c.glFinish();
+    report("frame failed, using Pixman");
+    self.disabled = true;
+    return false;
+}
