@@ -19,6 +19,8 @@ const Color = types.Color;
 const Taskbar = @import("../Taskbar.zig");
 const Inspection = ui.client_inspection;
 const a = std.heap.c_allocator;
+const icons = @import("../icon_service.zig");
+const applications = @import("../start_menu/applications.zig");
 const Bar = @This();
 const start_button = @import("start_button.zig");
 const start_id = std.math.maxInt(u64);
@@ -50,7 +52,8 @@ start: @import("native_start.zig") = .{},
 start_box: Box = .{},
 capturing: bool = false,
 capture_box: Box = .{},
-logo: ?@import("../icon_service.zig").Entry = null,
+icon_service: ?*icons.IconService = null,
+catalog: []const applications.AppEntry = &.{},
 windows: std.ArrayList(native.struct_desktop_window) = .empty,
 chips: std.ArrayList(Chip) = .empty,
 scratch: std.ArrayList(u32) = .empty,
@@ -78,14 +81,6 @@ inspection: Inspection = .{},
 
 pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const config.loader.Config) void {
     self.start.init(io, env);
-    var arena = std.heap.ArenaAllocator.init(a);
-    defer arena.deinit();
-    const theme = @import("../icon_theme.zig").resolveConfig(arena.allocator(), env) catch return;
-    const custom = ui.theme.global.start_button_icon;
-    const logo = if (custom.len > 0) custom else start_button.builtin_logo;
-    if (@import("../icon_cache.zig").get(theme, io, logo, metrics.startIconSize())) |icon| {
-        self.logo = .{ .id = 0, .pixels = icon.pixels, .size = icon.size };
-    }
     const loaded = prefs orelse return;
     self.sections = loaded.compositor.taskbar_items;
     self.position = loaded.compositor.taskbar_position;
@@ -100,6 +95,27 @@ pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const con
         self.clock_locale = c.newlocale(c.LC_TIME_MASK, locale, null);
     } else |_| {}
     if (loaded.taskbar_theme) |palette| ui.theme.taskbar_override = ui.theme.taskbarTokens(palette);
+}
+
+pub fn attachIcons(self: *Bar, service: *icons.IconService) void {
+    self.icon_service = service;
+    self.start.icon_service = service;
+}
+
+pub fn updateCatalog(self: *Bar, catalog: []const applications.AppEntry) bool {
+    if (self.catalog.ptr == catalog.ptr and self.catalog.len == catalog.len) return false;
+    self.catalog = catalog;
+    if (self.icon_service) |service| service.refreshInstalled();
+    self.dirty = true;
+    return true;
+}
+
+fn lookup(self: *Bar, name: []const u8, pixels: i32) ?icons.Entry {
+    const service = self.icon_service orelse return null;
+    return switch (service.request(name, pixels)) {
+        .ready => |entry| entry,
+        else => null,
+    };
 }
 
 pub fn deinit(self: *Bar) void {
@@ -284,7 +300,7 @@ fn drawChip(self: *Bar, chip: Chip, pixels: []u32) !void {
     const chip_paint = types.ChipPaint{
         .width = @floatFromInt(box.width),
         .kind = kind,
-        .icon = null,
+        .icon = self.lookup(@import("../server/icons.zig").iconNameForEntries(self.catalog, chip.app_id), metrics.tileSize()),
         .x = 0,
         .bar_height = box.height,
         .palette = chip_button.palette(),
@@ -293,7 +309,7 @@ fn drawChip(self: *Bar, chip: Chip, pixels: []u32) !void {
     };
     const layer = self.scratch.items;
     raster.paintChip(&chip_paint, layer, box.width, box.height, 0, 0, 1);
-    if (kind == .other or kind == .terminal) {
+    if (chip_paint.icon == null and (kind == .other or kind == .terminal)) {
         var storage: [4]u8 = undefined;
         const label = if (kind == .terminal) ">_" else classify.monogram(chip.app_id, chip.title, &storage);
         chip_text.drawMonogram(layer, box.width, box.height, @intFromFloat(@round(chip_paint.tileX())), @divTrunc(box.height - metrics.tileSize(), 2), label, 1);
@@ -319,6 +335,10 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
     const look = shape.Look{ .width = @floatFromInt(width), .height = @floatFromInt(height), .radius = radius, .outline = ui.theme.global.taskbar_outline_width, .flush = shape.flush(self.output, self.box, radius, false), .top = self.position == .top, .side = if (self.position.vertical()) self.position else null };
     const capture = self.capture_box;
     const start = self.start_box;
+    // Only borrow service rasters for this synchronous paint. The service
+    // publishes/evicts on the same event loop, never from its worker.
+    const custom = ui.theme.global.start_button_icon;
+    const logo = if (start.width > 0) self.lookup(if (custom.len > 0) custom else start_button.builtin_logo, metrics.startIconSize()) else null;
     const sample = start_button.Paint{ .hover = if (self.hover == start_id) 1 else 0, .open_amt = if (self.start.open or self.pressed == start_id) 1 else 0 };
     for (pixels, 0..) |*pixel, i| {
         const x: f32 = @floatFromInt(@mod(@as(i32, @intCast(i)), width));
@@ -326,7 +346,7 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
         var color = shape.background(Color, look, x + 0.5, y + 0.5, 1, Color.bar_fill(), Color.outline());
         if (start.width > 0) {
             const py = y + 0.5 - @as(f32, @floatFromInt(start.y));
-            color = raster.paintStartPixel(start.x, self.logo, sample, start.height, x + 0.5, py, 1, .all).over(color);
+            color = raster.paintStartPixel(start.x, logo, sample, start.height, x + 0.5, py, 1, .all).over(color);
         }
         if (capture.width > 0) {
             const py = y + 0.5 - @as(f32, @floatFromInt(capture.y));

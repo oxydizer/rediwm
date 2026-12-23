@@ -119,6 +119,9 @@ const Host = struct {
     text_paste: @import("clipboard_pipe.zig").Reader = .{},
     text_paste_note: u64 = 0,
     text_paste_target: enum { note, start } = .note,
+    icon_arena: std.heap.ArenaAllocator = .init(a),
+    icon_service: ?*@import("icon_service.zig").IconService = null,
+    icon_wake: ?*wl.EventSource = null,
 
     fn from(context: ?*anyopaque) *Host {
         return @ptrCast(@alignCast(context.?));
@@ -477,6 +480,38 @@ const Host = struct {
         return true;
     }
 
+    fn startIcons(self: *Host) !void {
+        var cfg = try @import("icon_theme.zig").resolveConfig(self.icon_arena.allocator(), self.env);
+        if (self.preferences) |*prefs| {
+            if (prefs.compositor.icon_theme.len != 0) cfg.theme_name = prefs.compositor.icon_theme;
+            if (prefs.theme_pack) |pack| {
+                cfg.override_root = pack.root;
+                if (pack.icon_theme.len != 0) cfg.theme_name = pack.icon_theme;
+            }
+        }
+        const service = try @import("icon_service.zig").IconService.create(a, cfg, self.io);
+        errdefer service.deinit();
+        self.icon_wake = try self.loop.addFd(*Host, service.wakeFd(), .{ .readable = true }, iconReady, self);
+        self.icon_service = service;
+        self.bar.attachIcons(service);
+    }
+
+    fn iconReady(_: c_int, _: wl.EventMask, self: *Host) c_int {
+        const service = self.icon_service orelse return 0;
+        service.drainCompletions();
+        self.bar.dirty = true;
+        if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
+        return 0;
+    }
+
+    fn stopIcons(self: *Host) void {
+        if (self.icon_wake) |source| source.remove();
+        self.icon_wake = null;
+        if (self.icon_service) |service| service.deinit();
+        self.icon_service = null;
+        self.icon_arena.deinit();
+    }
+
     fn init(self: *Host) !void {
         @import("i18n").init(self.env);
         settings.loadTheme(a, self.io, self.env);
@@ -484,6 +519,8 @@ const Host = struct {
         errdefer if (auth_enabled) self.guard.?.destroy();
         self.bar.init(self.io, self.env, if (self.preferences) |*prefs| prefs else null);
         errdefer self.bar.deinit();
+        self.startIcons() catch |err| std.log.warn("native icon service unavailable: {t}", .{err});
+        errdefer self.stopIcons();
         if (@import("session/launch_policy.zig").isTruthy(self.env.getPosix("REDIWM_APP_SCOPES")))
             self.app_scopes = try scopes.Scopes.create(a, self.loop, self.env);
         errdefer if (self.app_scopes) |scope| scope.destroy();
@@ -497,6 +534,7 @@ const Host = struct {
         _ = child_env.swapRemove("REDIWM_NATIVE_PARENT");
         _ = child_env.swapRemove("REDIWM_NATIVE_XWAYLAND");
         const worker = try watcher.Worker.init(self.io, self.env, child_env);
+        if (self.icon_service) |service| worker.updateTheme(service.cfg);
         self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
         self.target = .{ .model = &self.app.?, .bar = &self.bar, .host = self };
         self.keys = .{ .app = &self.target, .locale = ui.compose.localeFromEnviron(self.env) };
@@ -546,6 +584,7 @@ const Host = struct {
         }
         const revision = app.wallpaper_revision;
         app.sync();
+        const catalog_changed = self.bar.updateCatalog(app.catalog);
         if (revision != app.wallpaper_revision) app.invalidate();
         const active = app.tick();
         const now = desktop.nowMs();
@@ -555,6 +594,7 @@ const Host = struct {
             const timeout: c_int = @intCast(std.math.clamp(ms, 1, 60000));
             delay.* = if (delay.* == 0) timeout else @min(delay.*, timeout);
         }
+        if (catalog_changed) delay.* = 1;
         if (self.bar.start.sync(app)) {
             self.bar.layoutMenu();
             self.bar.dirty = true;
@@ -740,6 +780,7 @@ const Host = struct {
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
         self.bar.deinit();
+        self.stopIcons();
         if (self.cursor_theme) |*theme| theme.deinit();
         const worker = app.worker;
         app.deinit();

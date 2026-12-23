@@ -16,10 +16,12 @@ const Widget = ui.layout.Widget;
 const Scroll = ui.widgets.scroll_container;
 const Start = @This();
 const a = std.heap.c_allocator;
+const icons = @import("../icon_service.zig");
 
 const Action = union(enum) { launch: usize, pin: usize, forget: usize, show: view.View };
 
 open: bool = false,
+icon_service: ?*icons.IconService = null,
 model: Model = .init(a),
 history: History = .{},
 writer: @import("../compositor_state_writes.zig").Writer = .{},
@@ -339,8 +341,45 @@ fn syncQuery(self: *Start, app: *const App) void {
     self.ensure_selection = true;
 }
 
+/// Borrow pixels only within paint. The shared cache can evict them on the
+/// next event-loop completion, so no pointer is retained in our tree.
+fn prepareIcons(self: *Start, viewport: *const Widget, node: *Widget, clear: bool) void {
+    const name = node.name orelse "";
+    const is_row = node.kind == .row and std.mem.eql(u8, name, "app_row");
+    const is_tile = node.kind == .row and std.mem.eql(u8, name, "app_tile");
+    if (is_row or is_tile) {
+        const image = &node.children[if (is_row) 0 else 1];
+        const data = &image.kind.image;
+        data.pixels = null;
+        data.width = 0;
+        data.height = 0;
+        if (!clear and node.computed_y + node.computed_height > viewport.computed_y and
+            node.computed_y < viewport.computed_y + viewport.computed_height and
+            node.kind.row.id < self.model.results.len)
+        {
+            if (self.icon_service) |service| if (self.model.results[node.kind.row.id].icon) |icon| {
+                const logical = if (is_row) view.row_icon else view.tile_icon;
+                switch (service.request(icon, @intFromFloat(logical))) {
+                    .ready => |entry| {
+                        data.pixels = entry.pixels;
+                        data.width = entry.size;
+                        data.height = entry.size;
+                    },
+                    else => {},
+                }
+            };
+        }
+        image.markPaintDirty();
+        return;
+    }
+    for (node.children) |*child| self.prepareIcons(viewport, child, clear);
+}
+
 pub fn paint(self: *Start, ptr: [*c]u32) bool {
     const root = if (self.root) |*root| root else return false;
+    const viewport = self.resultsWidget();
+    if (viewport) |list| self.prepareIcons(list, list, false);
+    defer if (viewport) |list| self.prepareIcons(list, list, true);
     const pixels = ptr[0..@intCast(self.box.width * self.box.height)];
     @memset(pixels, 0);
     var renderer = ui.paint.Renderer.init(pixels, self.box.width, self.box.height, 1);
@@ -666,4 +705,48 @@ test "native Start view wheel scroll clips inspection rows and keyboard navigati
     menu.layout(work, anchor, output);
     const first = menu.snapshot(mem).?;
     try std.testing.expectEqualStrings("start/app/app-00.desktop", first.rows[0].id);
+}
+
+test "native Start view borrows only visible app artwork during paint and drops stale pixels" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    const entries = try mem.alloc(@import("../start_menu/applications.zig").AppEntry, 30);
+    for (entries, 0..) |*entry, index| {
+        const name = try std.fmt.allocPrint(mem, "App {d:0>2}", .{index});
+        entry.* = .{ .id = try std.fmt.allocPrint(mem, "app-{d:0>2}.desktop", .{index}), .desktop_file_path = "/app.desktop", .name = name, .exec = "app", .icon = if (index == 0) "first-art" else if (index == 29) "last-art" else null };
+    }
+    var app: App = .{ .worker = undefined, .catalog = entries };
+    defer app.deinit();
+    var service: icons.IconService = .{
+        .allocator = std.testing.allocator,
+        .pixel_allocator = std.testing.allocator,
+        .cfg = .{ .theme_name = "", .base_dirs = &.{} },
+        .io = undefined,
+    };
+    defer icons.IconService.testing.freeFieldsForTest(&service);
+    const cache_key = try std.testing.allocator.dupe(u8, "28:first-art");
+    const pixels = try std.testing.allocator.dupe(u32, &.{0xffaabbcc});
+    icons.IconService.testing.publish(&service, cache_key, .{ .ready = .{ .pixels = pixels, .size = 1 } }, 0);
+    var menu: Start = .{ .icon_service = &service };
+    defer menu.deinit();
+    menu.show(&app);
+    menu.layout(.{ .width = 620, .height = 360 }, .{ .x = 12, .y = 360, .width = 40, .height = 40 }, .{ .width = 620, .height = 400 });
+    const list = menu.resultsWidget().?;
+    const first = findItem(&menu.root.?, 0).?;
+    const last = findItem(&menu.root.?, 29).?;
+    menu.prepareIcons(list, list, false);
+    try std.testing.expectEqual(pixels.ptr, first.children[0].kind.image.pixels.?.ptr);
+    try std.testing.expect(last.children[0].kind.image.pixels == null);
+    try std.testing.expect(!service.in_flight.contains("28:last-art"));
+    menu.prepareIcons(list, list, true);
+    try std.testing.expect(first.children[0].kind.image.pixels == null);
+    const output = try mem.alloc(u32, @intCast(menu.box.width * menu.box.height));
+    try std.testing.expect(menu.paint(output.ptr));
+    try std.testing.expect(first.children[0].kind.image.pixels == null);
+    service.invalidateAll();
+    menu.prepareIcons(list, list, false);
+    try std.testing.expect(first.children[0].kind.image.pixels == null);
+    try std.testing.expect(service.in_flight.contains("28:first-art"));
+    menu.prepareIcons(list, list, true);
 }
