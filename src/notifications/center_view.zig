@@ -11,7 +11,7 @@ const Rect = ui.widgets.field.Rect;
 const button = ui.widgets.button;
 const width = panel.width;
 const card_height: f32 = 96;
-const older_heights = [_]f32{card_height} ** model.capacity;
+const older_heights: [model.capacity]f32 = @splat(card_height);
 const inset: f32 = 14;
 const deck_gap: f32 = 8;
 
