@@ -159,10 +159,33 @@ pub fn blendBitmap(
     // destination and doing four blends for a pixel we will overwrite.
     const is_opaque = color.a == 1;
     const solid = if (is_opaque) (0xff000000 | (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b)) else 0;
+    // Four pixels need sixteen float lanes. Splitting them across four
+    // narrow registers costs more than it saves on small UI glyphs.
+    const wide = (@import("std").simd.suggestVectorLength(f32) orelse 1) >= 8;
+    const ink = inkChannels(color);
+    const group_ink = @shuffle(f32, ink, undefined, [16]i32{
+        0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3,
+    });
     var py = y_start;
     while (py < y_end) : (py += 1) {
         const source_row: usize = @intCast((py - origin_y) * glyph.cols);
         var px = x_start;
+        while (wide and @as(u32, px) + 4 <= x_end) : (px += 4) {
+            const offset = source_row + @as(usize, @intCast(px - origin_x));
+            const mask: @Vector(4, u8) = glyph.pixels[offset..][0..4].*;
+            if (@as(u32, @bitCast(mask)) == 0) continue;
+            const dest = pixels[@intCast(py * width + px)..][0..4];
+            if (is_opaque and @as(u32, @bitCast(mask)) == 0xffffffff) {
+                @memset(dest, solid);
+                continue;
+            }
+            const coverage = @as(@Vector(4, f32), @floatFromInt(mask)) / @as(@Vector(4, f32), @splat(255));
+            const alpha = @as(@Vector(4, f32), @splat(color.a)) * coverage;
+            const opacity = @shuffle(f32, alpha, undefined, [16]i32{
+                0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
+            });
+            dest.* = @bitCast(blendChannels(16, group_ink, @bitCast(dest.*), opacity));
+        }
         while (px < x_end) : (px += 1) {
             const value = glyph.pixels[source_row + @as(usize, @intCast(px - origin_x))];
             if (value == 0) continue;
@@ -170,7 +193,8 @@ pub fn blendBitmap(
             if (is_opaque and value == 255) {
                 dst.* = solid;
             } else {
-                blendPixel(dst, color, @as(f32, @floatFromInt(value)) / 255.0);
+                const coverage = @as(f32, @floatFromInt(value)) / 255.0;
+                dst.* = @bitCast(blendChannels(4, ink, @bitCast(dst.*), @splat(color.a * coverage)));
             }
         }
     }
@@ -230,18 +254,23 @@ pub fn blendColorPixel(destination: *u32, src_r: u8, src_g: u8, src_b: u8, src_a
 }
 
 pub inline fn blendPixel(destination: *u32, color: Color, coverage_a: f32) void {
-    // Blend all four channels together, preserving the scalar premultiplied
-    // arithmetic and rounding (including for translucent ink).
-    const F = @Vector(4, f32);
-    const B = @Vector(4, u8);
+    const ink = inkChannels(color);
+    destination.* = @bitCast(blendChannels(4, ink, @bitCast(destination.*), @splat(color.a * coverage_a)));
+}
+
+inline fn inkChannels(color: Color) @Vector(4, f32) {
     const little = @import("builtin").cpu.arch.endian() == .little;
-    const ink: F = if (little) .{ color.b, color.g, color.r, 1 } else .{ 1, color.r, color.g, color.b };
-    const dst: F = @floatFromInt(@as(B, @bitCast(destination.*)));
-    const a = color.a * coverage_a;
+    return if (little) .{ color.b, color.g, color.r, 1 } else .{ 1, color.r, color.g, color.b };
+}
+
+// Use the same premultiplied arithmetic and rounding for groups and tails.
+inline fn blendChannels(comptime lanes: usize, ink: @Vector(lanes, f32), pixels: @Vector(lanes, u8), a: @Vector(lanes, f32)) @Vector(lanes, u8) {
+    const F = @Vector(lanes, f32);
+    const dst: F = @floatFromInt(pixels);
     const unit: F = @splat(255);
-    const result = ink * @as(F, @splat(a)) + (dst / unit) * @as(F, @splat(1 - a));
+    const result = ink * a + (dst / unit) * (@as(F, @splat(1)) - a);
     const bounded = @max(@as(F, @splat(0)), @min(result, @as(F, @splat(1))));
-    destination.* = @bitCast(@as(B, @intFromFloat(bounded * unit + @as(F, @splat(0.5)))));
+    return @intFromFloat(bounded * unit + @as(F, @splat(0.5)));
 }
 
 // Rounds like @round for the [0,1] inputs this takes, without the call into

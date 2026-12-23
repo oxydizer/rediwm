@@ -387,3 +387,20 @@ test "fallback characters keep the weight of the text around them" {
     try std.testing.expectEqual(regular, text_faces.resolveChar(.manrope, 0x8BD5, false));
     try std.testing.expectEqual(bold, text_faces.resolveChar(.manrope_bold, 0x8BD5, false));
 }
+
+test "clipped glyph groups and tails match individual pixel blends" {
+    const mask = [_]u8{ 0, 0, 0, 0, 255, 255, 255, 255, 1, 0, 254, 255, 67, 128, 93 };
+    const glyph = text.CachedGlyph{ .pixels = &mask, .cols = mask.len, .rows = 1, .left = 0, .top = 0 };
+    for ([_]f32{ 1, 0.6, 0 }) |alpha| {
+        const ink = Color{ .r = 0.23, .g = 0.56, .b = 0.99, .a = alpha };
+        for (0..4) |start| {
+            var actual: [mask.len + 2]u32 = @splat(0x80402010);
+            var expected = actual;
+            for (mask[start..], start..) |value, x| {
+                text.blendPixel(&expected[x + 1], ink, @as(f32, @floatFromInt(value)) / 255);
+            }
+            text.blendBitmap(&actual, actual.len, 1, @intCast(start + 1), 0, actual.len, 1, 1, 0, glyph, ink);
+            try std.testing.expectEqualSlices(u32, &expected, &actual);
+        }
+    }
+}
