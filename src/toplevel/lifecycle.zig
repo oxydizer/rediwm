@@ -385,6 +385,8 @@ pub fn handleUnmapped(toplevel: *Toplevel) void {
     // `minimize()` either — is a known, narrow limitation, not a
     // content-isolation bug like the one that motivated
     // `WindowCaptureSource` in the first place.
+    // Close only the private managed recorder, including before source negotiation.
+    toplevel.server.recording.stopForWindow(toplevel.id);
     if (toplevel.foreign_handle) |handle| {
         handle.destroy();
         toplevel.foreign_handle = null;

@@ -254,7 +254,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     if (keyboard.server.screenshot_selector.output != null and state == .pressed) {
         if (event_keycode < keyboard.screenshot_consumed.len) keyboard.screenshot_consumed[event_keycode] = true;
         for (xkb_state.keyGetSyms(keycode)) |sym| {
-            if (sym == xkb.Keysym.Escape) keyboard.server.screenshot_selector.cancel();
+            if (sym == xkb.Keysym.Escape) keyboard.server.screenshot_selector.escape();
         }
         return;
     }

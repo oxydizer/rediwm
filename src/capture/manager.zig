@@ -127,6 +127,18 @@ pub const Manager = struct {
             session.resource.getClient().postImplementationError("capture unavailable during authentication or lock");
             return;
         }
+        if (mgr.server.recording.client == session.resource.getClient()) {
+            if (mgr.server.recording.window_id) |id| {
+                const source = findWindowSource(mgr, session.source) orelse {
+                    session.resource.getClient().postImplementationError("window recording requires selected source");
+                    return;
+                };
+                if (source.window_id != id) {
+                    session.resource.getClient().postImplementationError("window recording source mismatch");
+                    return;
+                }
+            }
+        }
         const tracked = Session.create(mgr, session) catch {
             session.resource.getClient().postNoMemory();
             return;
@@ -158,10 +170,22 @@ pub const Manager = struct {
     ) void {
         const mgr: *Manager = @fieldParentPtr("new_toplevel_request", listener);
         const toplevel = mgr.server.findToplevelByForeignHandle(request.toplevel_handle) orelse {
+            if (mgr.server.recording.client == request.client and mgr.server.recording.window_id != null)
+                request.client.postImplementationError("selected window unavailable");
             log.warn("new_toplevel_request: handle has no live toplevel, leaving source unaccepted", .{});
             return;
         };
+        if (mgr.server.recording.client == request.client) {
+            if (mgr.server.recording.window_id) |id| {
+                if (id != toplevel.id or !@import("../screenshot/capture.zig").selectableWindow(toplevel)) {
+                    request.client.postImplementationError("selected window unavailable");
+                    return;
+                }
+            }
+        }
         WindowCaptureSource.create(mgr, toplevel, request) catch |err| {
+            if (mgr.server.recording.client == request.client and mgr.server.recording.window_id != null)
+                request.client.postImplementationError("selected window capture unavailable");
             log.warn("new_toplevel_request: could not create source for window {d}: {}", .{ toplevel.id, err });
         };
     }
@@ -239,6 +263,7 @@ pub const Manager = struct {
     /// a session on this window, since wlroots 0.20 still has no
     /// per-session stop.
     pub fn stopForWindow(mgr: *Manager, window_id: u64, reason: []const u8) void {
+        mgr.server.recording.stopForWindow(window_id);
         var clients: std.ArrayList(*wl.Client) = .empty;
         defer clients.deinit(gpa);
 

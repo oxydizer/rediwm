@@ -178,6 +178,8 @@ pub const IconId = enum {
     hourglass,
     stopwatch,
     sticky_note,
+    camera,
+    video_camera,
 };
 
 pub const ButtonState = enum { idle, hover, press, disabled };

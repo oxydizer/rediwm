@@ -180,6 +180,14 @@ capture_dirty: bool = true,
 capture_sessions: usize = 0,
 recording_seconds: ?u64 = null,
 recording_saving: bool = false,
+recording_completed: bool = false,
+capture_completion_anim: Anim = .{ .to = 1 },
+capture_completion_progress: f32 = 1,
+capture_completion_seconds: ?u64 = null,
+capture_tip: @import("ui_tooltip.zig") = .{},
+capture_tip_target: Target = .none,
+capture_tip_anchor: ?wlr.Box = null,
+capture_tip_label: ?[]const u8 = null,
 
 start: start_button.State = .{},
 start_logo: ?icon_service.Entry = null,
@@ -192,6 +200,7 @@ tray: [tray_count]TrayState = .{ .{ .kind = .volume }, .{ .kind = .wifi }, .{ .k
 // Touchpad scrolling over the input source item, gathered into steps.
 source_scroll: f32 = 0,
 capture_hover: Anim = .{},
+capture_dismiss_hover: Anim = .{},
 capture_press: Anim = .{ .to = 1 },
 hover_target: Target = .none,
 // Where the pointer is over the bar (bar-local logical px), null when it is
@@ -271,7 +280,7 @@ pub const tray_count = @typeInfo(TrayKind).@"enum".field_names.len;
 
 pub const AppKind = enum { file_explorer, notes, terminal, settings, text_doc, browser, other };
 
-pub const Target = union(enum) { none, clock, battery, start_button, chip: *Toplevel, tray: usize, capture_indicator };
+pub const Target = union(enum) { none, clock, battery, start_button, chip: *Toplevel, tray: usize, capture_indicator, capture_folder, capture_dismiss };
 
 pub fn targetEql(first: Target, second: Target) bool {
     return switch (first) {
@@ -288,6 +297,8 @@ pub fn targetEql(first: Target, second: Target) bool {
             else => false,
         },
         .capture_indicator => second == .capture_indicator,
+        .capture_folder => second == .capture_folder,
+        .capture_dismiss => second == .capture_dismiss,
     };
 }
 
@@ -343,6 +354,8 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
         .clock_minute = @divFloor(c_time.time(null), 60),
         .timer = undefined,
     };
+    bar.capture_tip.create(tree) catch {};
+    errdefer bar.capture_tip.deinit();
     bar.node_data = .{ .role = .{ .taskbar = bar } };
     scene_data.SceneData.attach(&bar.node_data, &buffer_node.node);
     scene_data.SceneData.attach(&bar.node_data, &start_node.node);
@@ -371,6 +384,7 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
 pub fn destroy(bar: *Taskbar) void {
     if (bar.server.tray) |tray_mgr| tray_mgr.closeMenu();
     bar.server.input.detachTaskbar(bar);
+    bar.capture_tip.deinit();
     bar.timer.remove();
     if (bar.blink_timer) |timer| timer.remove();
     if (bar.reveal_timer) |timer| timer.remove();
@@ -458,6 +472,15 @@ pub fn applyInputSource(bar: *Taskbar, presence_changed: bool) void {
         bar.tray_dirty[@backingInt(TrayKind.input_source)] = true;
         bar.markDirty(paint_tray);
     }
+    bar.wlr_output.scheduleFrame();
+}
+
+/// The frame tick reconciles completion geometry and starts its transition.
+pub fn applyCaptureFolders(bar: *Taskbar) void {
+    bar.tray_dirty = @splat(true);
+    bar.clock_dirty = true;
+    bar.capture_dirty = true;
+    bar.markDirty(paint_tray | paint_clock | paint_capture);
     bar.wlr_output.scheduleFrame();
 }
 
@@ -557,7 +580,7 @@ pub fn markPaintCauseFromTarget(target: Target) u8 {
         .start_button => paint_start,
         .chip => paint_chips,
         .tray => paint_tray,
-        .capture_indicator => paint_capture,
+        .capture_indicator, .capture_folder, .capture_dismiss => paint_capture,
     };
 }
 
@@ -613,6 +636,9 @@ pub const clockX = taskbar_layout.clockX;
 pub const trayItem = taskbar_layout.trayItem;
 pub const itemShown = taskbar_layout.itemShown;
 pub const capturing = taskbar_layout.capturing;
+pub const captureCompleted = taskbar_layout.captureCompleted;
+pub const captureCompletionBoxes = taskbar_layout.captureCompletionBoxes;
+pub const recordingBoxes = taskbar_layout.recordingBoxes;
 pub const captureWidth = taskbar_layout.captureWidth;
 pub const captureLabelWidth = taskbar_layout.captureLabelWidth;
 pub const captureX = taskbar_layout.captureX;

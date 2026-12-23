@@ -79,9 +79,9 @@ pub const Config = struct {
             return;
         }
         // The item is at its section's edge, so the order stays grouped.
-        const zone = @intFromEnum(config.section(item));
-        if (right and zone < 2) config.sections[@intFromEnum(item)] = @enumFromInt(zone + 1);
-        if (!right and zone > 0) config.sections[@intFromEnum(item)] = @enumFromInt(zone - 1);
+        const zone = @backingInt(config.section(item));
+        if (right and zone < 2) config.sections[@backingInt(item)] = @fromBackingInt(@intCast(zone + 1));
+        if (!right and zone > 0) config.sections[@backingInt(item)] = @fromBackingInt(@intCast(zone - 1));
     }
 
     /// Puts the item at `from` into `zone` as its `slot`th item, counted
@@ -92,10 +92,10 @@ pub const Config = struct {
         @memcpy(rest[0..from], config.order[0..from]);
         @memcpy(rest[from..], config.order[from + 1 ..]);
         var at: usize = 0;
-        while (at < rest.len and @intFromEnum(config.section(rest[at])) < @intFromEnum(zone)) at += 1;
+        while (at < rest.len and @backingInt(config.section(rest[at])) < @backingInt(zone)) at += 1;
         var taken: usize = 0;
         while (at < rest.len and config.section(rest[at]) == zone and taken < slot) : (taken += 1) at += 1;
-        config.sections[@intFromEnum(item)] = zone;
+        config.sections[@backingInt(item)] = zone;
         @memcpy(config.order[0..at], rest[0..at]);
         config.order[at] = item;
         @memcpy(config.order[at + 1 ..], rest[at..]);
@@ -103,7 +103,7 @@ pub const Config = struct {
     }
 
     pub fn section(config: Config, item: Item) Section {
-        return config.sections[@intFromEnum(item)];
+        return config.sections[@backingInt(item)];
     }
 
     pub fn normalize(config: *Config) void {
@@ -117,17 +117,17 @@ pub const Config = struct {
     }
 
     pub fn setSection(config: *Config, item: Item, zone: Section) void {
-        config.sections[@intFromEnum(item)] = zone;
+        config.sections[@backingInt(item)] = zone;
         config.normalize();
     }
 
     pub fn shown(config: Config, item: Item) bool {
-        return config.visible[@intFromEnum(item)];
+        return config.visible[@backingInt(item)];
     }
 
     /// `shown`, with an automatic item following the hardware.
     pub fn resolved(config: Config, item: Item, presence: Presence) bool {
-        const id = @intFromEnum(item);
+        const id = @backingInt(item);
         if (!config.auto[id]) return config.visible[id];
         return switch (item) {
             .wifi => presence.wifi,
@@ -142,15 +142,15 @@ pub const Config = struct {
     /// reads `shown` needs no idea of automatic items.
     pub fn effective(config: Config, presence: Presence) Config {
         var result = config;
-        for (std.enums.values(Item)) |item| result.visible[@intFromEnum(item)] = config.resolved(item, presence);
+        for (std.enums.values(Item)) |item| result.visible[@backingInt(item)] = config.resolved(item, presence);
         result.auto = @splat(false);
         return result;
     }
 
     /// An explicit on/off choice, which ends automatic behavior for the item.
     pub fn setVisible(config: *Config, item: Item, on: bool) void {
-        config.visible[@intFromEnum(item)] = on;
-        config.auto[@intFromEnum(item)] = false;
+        config.visible[@backingInt(item)] = on;
+        config.auto[@backingInt(item)] = false;
     }
 
     /// New lists use section:item. The original four-item lists remain valid.
@@ -164,11 +164,12 @@ pub const Config = struct {
         var order: [count]Item = undefined;
         var seen = @as([count]bool, @splat(false));
         var legacy = true;
+        var removed_capture_folders = false;
         var tokens = std.mem.splitScalar(u8, raw[1 .. raw.len - 1], ',');
         var index: usize = 0;
         while (tokens.next()) |token| {
             const entry = std.mem.trim(u8, token, " \t\r");
-            if (index >= count or entry.len < 3 or entry[0] != '"' or entry[entry.len - 1] != '"') return error.InvalidValue;
+            if (entry.len < 3 or entry[0] != '"' or entry[entry.len - 1] != '"') return error.InvalidValue;
             var name = entry[1 .. entry.len - 1];
             const visible = name[0] != '-';
             const automatic = name[0] == '~';
@@ -180,9 +181,17 @@ pub const Config = struct {
                 name = name[colon + 1 ..];
                 legacy = false;
             }
+            // The short-lived capture-folder tray item is now represented by
+            // the existing Screen capture controls. Preserve other placements.
+            if (std.mem.eql(u8, name, "capture_folders")) {
+                if (removed_capture_folders or automatic) return error.InvalidValue;
+                removed_capture_folders = true;
+                continue;
+            }
+            if (index >= count) return error.InvalidValue;
             const renamed = std.mem.eql(u8, name, "network");
             const item = if (renamed) Item.wifi else std.meta.stringToEnum(Item, name) orelse return error.InvalidValue;
-            const id = @intFromEnum(item);
+            const id = @backingInt(item);
             if (seen[id] or (automatic and !item.canAutomate())) return error.InvalidValue;
             if (id >= 4) legacy = false;
             seen[id] = true;
@@ -199,17 +208,17 @@ pub const Config = struct {
             // keyboard layout, the desktop mode and Transfers. Every other
             // item remains required, so incomplete lists still fail closed.
             for (std.enums.values(Item)) |item| {
-                if (!optional(item) and !seen[@intFromEnum(item)]) return error.InvalidValue;
+                if (!optional(item) and !seen[@backingInt(item)]) return error.InvalidValue;
             }
             @memcpy(result.order[0..index], order[0..index]);
             for ([_]Item{ .power, .capture, .wired, .input_source, .desktop_mode, .transfers, .notifications }) |item| {
-                if (seen[@intFromEnum(item)]) continue;
+                if (seen[@backingInt(item)]) continue;
                 result.order[index] = item;
                 index += 1;
             }
         }
         result.normalize();
-        if (!seen[@intFromEnum(Item.capture)]) {
+        if (!seen[@backingInt(Item.capture)]) {
             // Introduce the indicator at the start of the right section,
             // retaining the order, section and visibility of existing items.
             for (result.order, 0..) |item, i| {
@@ -219,7 +228,7 @@ pub const Config = struct {
                 }
             }
         }
-        if (!seen[@intFromEnum(Item.wired)]) {
+        if (!seen[@backingInt(Item.wired)]) {
             // Ethernet joins right after Wi-Fi, in its section, automatic.
             const zone = result.section(.wifi);
             var slot: usize = 0;
@@ -235,7 +244,7 @@ pub const Config = struct {
                 }
             }
         }
-        if (!seen[@intFromEnum(Item.input_source)]) {
+        if (!seen[@backingInt(Item.input_source)]) {
             // The keyboard layout joins right before Volume, in its section,
             // automatic: one layout shows nothing new.
             const zone = result.section(.volume);
@@ -251,10 +260,10 @@ pub const Config = struct {
                     break;
                 }
             }
-            result.visible[@intFromEnum(Item.input_source)] = true;
-            result.auto[@intFromEnum(Item.input_source)] = true;
+            result.visible[@backingInt(Item.input_source)] = true;
+            result.auto[@backingInt(Item.input_source)] = true;
         }
-        if (!seen[@intFromEnum(Item.desktop_mode)]) {
+        if (!seen[@backingInt(Item.desktop_mode)]) {
             // The desktop mode joins hidden, right before the keyboard
             // layout in its section: nothing changes until it is turned on.
             const zone = result.section(.input_source);
@@ -270,9 +279,9 @@ pub const Config = struct {
                     break;
                 }
             }
-            result.visible[@intFromEnum(Item.desktop_mode)] = false;
+            result.visible[@backingInt(Item.desktop_mode)] = false;
         }
-        if (!seen[@intFromEnum(Item.transfers)]) {
+        if (!seen[@backingInt(Item.transfers)]) {
             // Transfers joins right before the battery in its section,
             // automatic: it shows only while there is something to show.
             const zone = result.section(.battery);
@@ -288,8 +297,8 @@ pub const Config = struct {
                     break;
                 }
             }
-            result.visible[@intFromEnum(Item.transfers)] = true;
-            result.auto[@intFromEnum(Item.transfers)] = true;
+            result.visible[@backingInt(Item.transfers)] = true;
+            result.auto[@backingInt(Item.transfers)] = true;
         }
         return result;
     }
@@ -304,7 +313,7 @@ pub const Config = struct {
         try buffer.writer.writeByte('[');
         for (config.order, 0..) |item, i| {
             if (i > 0) try buffer.writer.writeAll(", ");
-            try buffer.writer.print("\"{s}{s}:{s}\"", .{ if (config.auto[@intFromEnum(item)]) "~" else if (config.shown(item)) "" else "-", @tagName(config.section(item)), @tagName(item) });
+            try buffer.writer.print("\"{s}{s}:{s}\"", .{ if (config.auto[@backingInt(item)]) "~" else if (config.shown(item)) "" else "-", @tagName(config.section(item)), @tagName(item) });
         }
         try buffer.writer.writeByte(']');
         return buffer.toOwnedSlice();
@@ -327,9 +336,9 @@ pub fn arrange(config: Config, left: f32, right: f32, center: f32, widths: [coun
     var totals: [3]f32 = @splat(0);
     var previous: [3]?Item = @splat(null);
     for (config.order) |item| {
-        const id = @intFromEnum(item);
+        const id = @backingInt(item);
         if (!config.shown(item) or widths[id] <= 0) continue;
-        const zone = @intFromEnum(config.section(item));
+        const zone = @backingInt(config.section(item));
         if (previous[zone]) |earlier| totals[zone] += spacing(earlier, item, gap, clock_gap);
         totals[zone] += widths[id];
         result.widths[id] = widths[id];
@@ -341,18 +350,18 @@ pub fn arrange(config: Config, left: f32, right: f32, center: f32, widths: [coun
     };
     const zones_gap = @as(f32, @floatFromInt(groups -| 1)) * clock_gap;
     const overflow = @max(0, totals[0] + totals[1] + totals[2] + zones_gap - (right - left));
-    const wid = @intFromEnum(Item.windows);
+    const wid = @backingInt(Item.windows);
     const shrink = @min(result.widths[wid], overflow);
     result.widths[wid] -= shrink;
-    totals[@intFromEnum(config.section(.windows))] -= shrink;
+    totals[@backingInt(config.section(.windows))] -= shrink;
     const middle_min = left + totals[0] + (if (totals[0] > 0) clock_gap else @as(f32, 0));
     const middle_max = right - totals[2] - (if (totals[2] > 0) clock_gap else @as(f32, 0)) - totals[1];
     var cursor = [3]f32{ left, std.math.clamp(center - totals[1] / 2, middle_min, @max(middle_min, middle_max)), right - totals[2] };
     previous = @splat(null);
     for (config.order) |item| {
-        const id = @intFromEnum(item);
+        const id = @backingInt(item);
         if (!config.shown(item) or widths[id] <= 0) continue;
-        const zone = @intFromEnum(config.section(item));
+        const zone = @backingInt(config.section(item));
         if (previous[zone]) |earlier| cursor[zone] += spacing(earlier, item, gap, clock_gap);
         result.x[id] = cursor[zone];
         cursor[zone] += result.widths[id];
@@ -373,8 +382,8 @@ test "taskbar sections and hidden state round trip, migrate old lists and reject
     const previous_eight = try Config.parse("[\"left:start\", \"left:windows\", \"right:tray\", \"right:battery\", \"right:network\", \"right:volume\", \"right:clock\", \"-right:power\"]");
     try std.testing.expectEqualDeep(config, previous_eight);
     try std.testing.expectEqual(Item.wired, config.order[7]);
-    config.visible[@intFromEnum(Item.power)] = true;
-    config.visible[@intFromEnum(Item.capture)] = false;
+    config.visible[@backingInt(Item.power)] = true;
+    config.visible[@backingInt(Item.capture)] = false;
     config.setSection(.capture, .center);
     config.setSection(.volume, .left);
     config.move(1, false);
@@ -390,8 +399,8 @@ test "taskbar sections and hidden state round trip, migrate old lists and reject
     try std.testing.expect(legacy.shown(.capture));
     try std.testing.expectEqual(Item.capture, legacy.order[2]);
     try std.testing.expect(!legacy.shown(.wifi));
-    try std.testing.expect(!legacy.auto[@intFromEnum(Item.wifi)]);
-    try std.testing.expect(legacy.auto[@intFromEnum(Item.wired)]);
+    try std.testing.expect(!legacy.auto[@backingInt(Item.wifi)]);
+    try std.testing.expect(legacy.auto[@backingInt(Item.wired)]);
     try std.testing.expect(!legacy.shown(.power));
     // Drops land anywhere; keyboard steps cross into the next section at an edge.
     var moved: Config = .{};
@@ -412,7 +421,7 @@ test "the keyboard layout item joins old lists before Volume and follows the sou
     const at = std.mem.indexOfScalar(Item, &old.order, .input_source).?;
     try std.testing.expectEqual(Item.volume, old.order[at + 1]);
     try std.testing.expectEqual(Section.center, old.section(.input_source));
-    try std.testing.expect(old.auto[@intFromEnum(Item.input_source)]);
+    try std.testing.expect(old.auto[@backingInt(Item.input_source)]);
     try std.testing.expect(!old.resolved(.input_source, .{}));
     try std.testing.expect(old.resolved(.input_source, .{ .input_sources = true }));
     var config: Config = .{};
@@ -473,12 +482,12 @@ test "wifi and ethernet follow the hardware until the user decides" {
     // Automatic and explicit entries survive a round trip; the old name migrates.
     const text = "[\"left:start\", \"left:windows\", \"right:tray\", \"right:battery\", \"~right:wifi\", \"-right:wired\", \"right:volume\", \"right:clock\"]";
     const parsed = try Config.parse(text);
-    try std.testing.expect(parsed.auto[@intFromEnum(Item.wifi)] and !parsed.auto[@intFromEnum(Item.wired)] and !parsed.shown(.wired));
+    try std.testing.expect(parsed.auto[@backingInt(Item.wifi)] and !parsed.auto[@backingInt(Item.wired)] and !parsed.shown(.wired));
     const encoded = try parsed.serialize(std.testing.allocator);
     defer std.testing.allocator.free(encoded);
     try std.testing.expectEqualDeep(parsed, try Config.parse(encoded));
     const old = try Config.parse("[\"left:start\", \"left:windows\", \"right:tray\", \"right:battery\", \"center:network\", \"right:volume\", \"right:clock\"]");
-    try std.testing.expect(old.auto[@intFromEnum(Item.wifi)] and old.auto[@intFromEnum(Item.wired)]);
+    try std.testing.expect(old.auto[@backingInt(Item.wifi)] and old.auto[@backingInt(Item.wired)]);
     try std.testing.expectEqual(Section.center, old.section(.wired));
     const wifi_at = std.mem.indexOfScalar(Item, &old.order, .wifi).?;
     try std.testing.expectEqual(Item.wired, old.order[wifi_at + 1]);
@@ -488,19 +497,19 @@ test "taskbar defaults windows left, supports centering and shrinks windows befo
     var config: Config = .{};
     const widths = [count]f32{ 0, 34, 34, 96, 42, 200, 0, 34, 120, 0, 0, 0, 0, 0 };
     const defaults = arrange(config, 4, 980, 500, widths, 6, 16);
-    try std.testing.expectEqual(@as(?f32, 52), defaults.x[@intFromEnum(Item.windows)]);
-    try std.testing.expect(defaults.x[@intFromEnum(Item.capture)].? + 120 <= defaults.x[@intFromEnum(Item.wifi)].?);
+    try std.testing.expectEqual(@as(?f32, 52), defaults.x[@backingInt(Item.windows)]);
+    try std.testing.expect(defaults.x[@backingInt(Item.capture)].? + 120 <= defaults.x[@backingInt(Item.wifi)].?);
     config.setSection(.windows, .center);
     const full = arrange(config, 4, 980, 500, widths, 6, 16);
-    try std.testing.expectEqual(@as(?f32, 400), full.x[@intFromEnum(Item.windows)]);
-    try std.testing.expectEqual(@as(?f32, 884), full.x[@intFromEnum(Item.clock)]);
+    try std.testing.expectEqual(@as(?f32, 400), full.x[@backingInt(Item.windows)]);
+    try std.testing.expectEqual(@as(?f32, 884), full.x[@backingInt(Item.clock)]);
     config.setSection(.clock, .center);
     config.setSection(.wifi, .left);
     const moved = arrange(config, 4, 980, 500, widths, 6, 16);
-    try std.testing.expectEqual(@as(?f32, 52), moved.x[@intFromEnum(Item.wifi)]);
+    try std.testing.expectEqual(@as(?f32, 52), moved.x[@backingInt(Item.wifi)]);
     const crowded = arrange(config, 4, 400, 200, .{ 0, 34, 34, 96, 42, 1000, 0, 34, 120, 0, 0, 0, 0, 0 }, 6, 16);
-    try std.testing.expect(crowded.widths[@intFromEnum(Item.windows)] < 1000);
-    try std.testing.expect(crowded.x[@intFromEnum(Item.clock)].? + 96 <= crowded.x[@intFromEnum(Item.volume)].? - 16);
+    try std.testing.expect(crowded.widths[@backingInt(Item.windows)] < 1000);
+    try std.testing.expect(crowded.x[@backingInt(Item.clock)].? + 96 <= crowded.x[@backingInt(Item.volume)].? - 16);
     config.visible = @splat(false);
     try std.testing.expectEqualDeep(Layout{}, arrange(config, 4, 980, 500, widths, 6, 16));
 }
@@ -514,4 +523,12 @@ test "notification center is shown on migration and can be hidden" {
     const encoded = try config.serialize(std.testing.allocator);
     defer std.testing.allocator.free(encoded);
     try std.testing.expectEqualDeep(config, try Config.parse(encoded));
+}
+
+test "obsolete capture folder item does not discard the saved layout" {
+    const old = try Config.parse("[\"left:start\", \"left:windows\", \"right:tray\", \"center:battery\", \"~right:wifi\", \"right:volume\", \"right:clock\", \"right:capture_folders\"]");
+    try std.testing.expectEqual(Section.center, old.section(.battery));
+    const encoded = try old.serialize(std.testing.allocator);
+    defer std.testing.allocator.free(encoded);
+    try std.testing.expect(std.mem.indexOf(u8, encoded, "capture_folders") == null);
 }

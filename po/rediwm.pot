@@ -1936,6 +1936,10 @@ msgstr ""
 msgid "Click Lock"
 msgstr ""
 
+#: src/screenshot/selector.zig
+msgid "Click a window · Esc to cancel"
+msgstr ""
+
 #: src/widget_factory/pages.zig
 msgid "Click a swatch to select it."
 msgstr ""
@@ -2436,6 +2440,10 @@ msgstr ""
 
 #: src/files/app_archives.zig
 msgid "Could not copy archive members"
+msgstr ""
+
+#: src/screenshot/capture.zig
+msgid "Could not copy screenshot to clipboard"
 msgstr ""
 
 #: src/files/git_ops.zig
@@ -3702,6 +3710,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Drag smoke color"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Drag to copy · Esc to cancel"
 msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
@@ -7091,6 +7103,14 @@ msgstr ""
 msgid "Open or close the application launcher."
 msgstr ""
 
+#: src/capture/folders.zig
+msgid "Open recordings folder"
+msgstr ""
+
+#: src/capture/folders.zig
+msgid "Open screenshots folder"
+msgstr ""
+
 #: src/video/chooser.zig
 msgid "Open subtitles"
 msgstr ""
@@ -8734,6 +8754,22 @@ msgstr ""
 msgid "Saturday"
 msgstr ""
 
+#: src/control_center/sections/desktop.zig
+msgid "Save screenshots to disk"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk (unavailable while recording)"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: Off"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: On"
+msgstr ""
+
 #: src/clock/dialog.zig
 msgid "Save"
 msgstr ""
@@ -8866,7 +8902,8 @@ msgstr ""
 msgid "Saving image…"
 msgstr ""
 
-#: src/taskbar/chip_text.zig
+#: src/ipc/handlers_widgets.zig
+#: src/taskbar/capture_tip.zig
 msgid "Saving recording"
 msgstr ""
 
@@ -8906,6 +8943,10 @@ msgstr ""
 msgid "Screen, sleep and power-source preferences."
 msgstr ""
 
+#: src/screenshot/capture.zig
+msgid "Screenshot copied"
+msgstr ""
+
 #: src/screenshot/selector.zig
 msgid "Screenshot"
 msgstr ""
@@ -8928,6 +8969,10 @@ msgstr ""
 
 #: src/screenshot/capture.zig
 msgid "Screenshot saved; clipboard failed"
+msgstr ""
+
+#: src/control_center/sections/desktop.zig
+msgid "Screenshots are always copied. Turn this off to keep screenshots only in the clipboard."
 msgstr ""
 
 #: src/control_center/sections/shortcuts.zig
@@ -9778,8 +9823,14 @@ msgstr ""
 msgid "Stop preview"
 msgstr ""
 
-#: src/capture/recording.zig
+#: src/ipc/handlers_widgets.zig
+#: src/taskbar/capture_tip.zig
 msgid "Stop recording"
+msgstr ""
+
+#: src/ipc/handlers_widgets.zig
+#: src/taskbar/capture_tip.zig
+msgid "Stop sharing"
 msgstr ""
 
 #: src/transfers/popup_rows.zig
@@ -12516,6 +12567,10 @@ msgid "screen size pixels"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "screenshot capture clipboard PNG"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "scrolling direction reverse invert mouse touchpad"
 msgstr ""
 
@@ -13371,3 +13426,15 @@ msgctxt "polkit"
 msgid "Authentication is required to manage login accounts"
 msgstr ""
 
+
+#: src/screenshot/selector.zig
+msgid "Clipboard only"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Save to disk"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Screenshot destination"
+msgstr ""
