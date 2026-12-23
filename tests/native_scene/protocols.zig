@@ -25,7 +25,6 @@ var bindings: [8]c.wl_global_bind_func_t = @splat(null);
 var globals: usize = 0;
 var errors: usize = 0;
 var last_error: u32 = 0;
-var alpha: f32 = 0;
 var accesses: usize = 0;
 var bytes: [22]u8 = undefined;
 var stride: i32 = 11;
@@ -76,9 +75,6 @@ export fn wl_resource_post_error(_: R, code: u32, _: [*c]const u8, ...) void {
 export fn wl_client_post_implementation_error(_: Client, _: [*c]const u8, ...) void {
     errors += 1;
 }
-export fn rediwm_buffer_set_alpha_multiplier(_: [*c]c.struct_rediwm_buffer, value: f32) void {
-    alpha = value;
-}
 const Buffer = c.struct_wl_shm_buffer;
 export fn wl_shm_buffer_get(_: R) ?*Buffer {
     return @ptrCast(&bytes);
@@ -128,6 +124,8 @@ test "modifier uniqueness, pending state, mask replacement and detached owner" {
     errors = 0;
     var server: c.struct_server = .{};
     var surface: c.struct_surface = .{};
+    var buffer: c.struct_rediwm_buffer = .{};
+    surface.visual.buffer = &buffer;
     entries[2].data = &surface;
     try expect(c.init_pixels(&server));
     bindings[1].?(null, null, 1, 0);
@@ -139,11 +137,11 @@ test "modifier uniqueness, pending state, mask replacement and detached owner" {
     set(null, surface.alpha_modifier, 0x80000000);
     try expect(surface.opacity == 0 and surface.pending_opacity == 0x80000000);
     c.apply_opacity(&surface, surface.pending_opacity);
-    try expect(surface.visual.mask != null and alpha == 128.0 / 255.0);
+    try expect(surface.visual.mask != null and buffer.alpha_multiplier == 128.0 / 255.0);
     c.destroy_request(null, surface.alpha_modifier);
     try expect(surface.alpha_modifier == null and surface.pending_opacity == 0xffffffff);
     c.apply_opacity(&surface, surface.pending_opacity);
-    try expect(surface.visual.mask == null and alpha == 1);
+    try expect(surface.visual.mask == null and buffer.alpha_multiplier == 1);
     get(null, entries[0].handle(), 1, entries[2].handle());
     entries[1].data = null;
     set(null, surface.alpha_modifier, 0);
@@ -522,4 +520,77 @@ test "locked sessions hide new mappings and reuse never revives a closed handle"
     c.destroy_request(null, entries[4].handle());
     sub.destroy.?(null, entries[0].handle());
     try expect(c.wl_list_empty(&server.subscriptions) != 0);
+}
+
+const Surface = c.struct_surface;
+const Box = c.struct_rediwm_snap;
+export fn map_content(_: *Surface) void {}
+export fn popup_close_children(_: *Surface) void {}
+export fn desktop_windows_changed(_: *c.struct_server) void {}
+export fn repaint(_: *c.struct_server) void {}
+export fn window_bounds(surface: *Surface) Box {
+    return surface.window.geometry;
+}
+export fn window_fullscreen(surface: *const Surface) bool {
+    return surface.fullscreen;
+}
+export fn output_area(_: *Surface, _: bool) Box {
+    return .{ .width = 100, .height = 80 };
+}
+
+test "modal ownership rejects cycles, orders transients and restores focus" {
+    globals = 0;
+    errors = 0;
+    var server: c.struct_server = .{ .focused_window = 1 };
+    c.wl_list_init(&server.surfaces);
+    const scene = c.rediwm_scene_create(null, null);
+    defer c.rediwm_scene_destroy(scene);
+    var buffer: c.struct_rediwm_buffer = .{ .image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0).? };
+    defer _ = c.pixman_image_unref(buffer.image);
+    var windows: [3]Surface = @splat(.{});
+    for (&windows, 0..) |*win, i| {
+        win.server = &server;
+        win.tree = c.rediwm_tree_create(&scene.*.tree);
+        win.visual.buffer = &buffer;
+        win.map_id = i + 1;
+        win.base = entries[i + 1].handle();
+        win.top = win.base;
+        entries[i + 1].data = win;
+        c.wl_list_insert(&server.surfaces, &win.link);
+    }
+    const parent = &windows[0];
+    const dialog = &windows[1];
+    const child = &windows[2];
+    try expect(c.window_set_owner(dialog, parent));
+    try expect(c.window_set_owner(child, dialog));
+    c.window_parent(null, parent.top, child.top);
+    try expect(errors == 1 and last_error == c.XDG_TOPLEVEL_ERROR_INVALID_PARENT and parent.owner == null);
+    try expect(c.window_owner(child) == parent);
+    parent.window.geometry = .{ .x = 70, .y = 10, .width = 80, .height = 60 };
+    dialog.window.geometry = .{ .x = 2, .y = 1, .width = 30, .height = 20 };
+    c.window_place_dialog(dialog);
+    try expect(dialog.tree.*.node.x == 68 and dialog.tree.*.node.y == 29 and server.pending_focus == 2);
+    c.window_raise(dialog);
+    try expect(parent.tree.*.node.link.next == &dialog.tree.*.node.link);
+    try expect(dialog.tree.*.node.link.next == &child.tree.*.node.link);
+    try expect(c.init_dialogs(&server));
+    bindings[0].?(null, &server, 1, 0);
+    const get = entries[0].requests(c.struct_xdg_wm_dialog_v1_interface).get_xdg_dialog.?;
+    get(null, entries[0].handle(), 4, dialog.top);
+    get(null, entries[0].handle(), 5, dialog.top);
+    try expect(errors == 2 and last_error == c.XDG_WM_DIALOG_V1_ERROR_ALREADY_USED);
+    const requests = entries[4].requests(c.struct_xdg_dialog_v1_interface);
+    requests.set_modal.?(null, dialog.dialog);
+    child.modal = true;
+    try expect(c.window_modal(parent) == child);
+    parent.minimized = true;
+    c.window_refresh(&server);
+    try expect(c.window_modal(parent) == parent and !child.tree.*.node.enabled);
+    parent.minimized = false;
+    requests.destroy.?(null, dialog.dialog);
+    try expect(!dialog.modal and dialog.dialog == null);
+    server.focused_window = 2;
+    c.window_unparent(dialog);
+    try expect(child.owner == parent and dialog.owner == null and server.pending_focus == 1);
+    try expect(child.tree.*.node.enabled);
 }

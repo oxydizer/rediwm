@@ -1,5 +1,6 @@
 // Common to the standalone servers, desktop and socket-free request tests.
 comptime {
+    _ = @import("native_dialog.zig");
     _ = @import("native_foreign.zig");
     _ = @import("native_scale.zig");
     _ = @import("native_feedback.zig");
