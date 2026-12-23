@@ -58,8 +58,8 @@ $(out)/node.o: ../node.c $(node_headers) Makefile | $(out)
 .PHONY: all
 all: $(server)
 
-$(server): ../native_headless.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
-	zig build-exe $(ZIG_FLAGS) --dep platform -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
+$(server): ../native_headless.zig ../native_visibility.zig $(out)/scene.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
+	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/scene.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
 $(out)/color_pixels.o: ../shaders/matrices.glsl
 $(out)/scale.o: $(out)/fractional-scale-server.h $(out)/xdg-output-server.h
@@ -145,8 +145,8 @@ $(out)/cursor.o: $(out)/cursor-shape-server.h $(out)/cursor-shape-client.h
 .PHONY: nested
 nested: $(out)/rediwm-native-nested
 
-$(out)/rediwm-native-nested: ../native_scroll.zig ../native_serial.zig $(out)/seat.zig ../native_nested.zig ../platform/login_io.zig ../native_headless.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
-	zig build-exe $(ZIG_FLAGS) --dep native_seat --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig -Mnative_seat=$(out)/seat.zig $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
+$(out)/rediwm-native-nested: ../native_scroll.zig ../native_serial.zig $(out)/seat.zig ../native_nested.zig ../platform/login_io.zig ../native_headless.zig ../native_visibility.zig $(out)/scene.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
+	zig build-exe $(ZIG_FLAGS) --dep native_seat --dep native_scene --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/scene.zig -Mnative_seat=$(out)/seat.zig $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
 
 $(out)/nested.o $(out)/seat.o: $(out)/xdg-client.h
 $(out)/seat.o: seat_internal.h
@@ -171,9 +171,16 @@ archive: $(out)/librediwm-native.a
 $(out)/librediwm-native.a: $(nested_objects) $(common) $(kms_objects)
 	$(AR) rcs $@ $^
 
+.DELETE_ON_ERROR:
+$(out)/scene.zig: server.h $(node_headers) ../surface_layout.h Makefile | $(out)
+	zig translate-c -lc $(shell pkg-config --cflags wayland-server pixman-1) server.h > $@
+
+.PHONY: visibility-test-object
+visibility-test-object: $(out)/scene.zig
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_visibility.zig -Mnative_scene=$< -femit-bin=$(out)/visibility-test.o
+
 $(out)/seat.zig: $(wildcard *.h) $(node_headers) ../surface_layout.h Makefile | $(out)
-	zig translate-c -lc $(shell pkg-config --cflags wayland-server wayland-client pixman-1) seat_internal.h > $@.tmp
-	mv $@.tmp $@
+	zig translate-c -lc $(shell pkg-config --cflags wayland-server wayland-client pixman-1) seat_internal.h > $@
 
 .PHONY: test-serial test-scroll
 test-serial test-scroll: test-%: $(out)/seat.zig

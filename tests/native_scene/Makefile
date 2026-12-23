@@ -2,13 +2,13 @@ out := ../../zig-out/native-scene
 
 .PHONY: smoke
 smoke:
-	$(MAKE) -C ../../src/native all $(out)/fractional-scale-client.h $(out)/xdg-output-client.h $(out)/xdg-client.h $(out)/viewporter-client.h $(out)/ext-foreign-list-client.h $(out)/cursor-shape-client.h $(out)/cursor-shape.c $(out)/tablet.c
+	$(MAKE) -C ../../src/native all visibility-test-object $(out)/fractional-scale-client.h $(out)/xdg-output-client.h $(out)/xdg-client.h $(out)/viewporter-client.h $(out)/ext-foreign-list-client.h $(out)/cursor-shape-client.h $(out)/cursor-shape.c $(out)/tablet.c
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -Wno-unused-parameter -I$(out) client.c input.c tree.c $(out)/fractional-scale.c $(out)/xdg-output.c $(out)/xdg.c $(out)/viewporter.c $(out)/cursor-shape.c $(out)/tablet.c \
 		$(shell pkg-config --cflags --libs wayland-client) -o $(out)/client
-	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native damage.c $(out)/damage.o $(out)/node.o \
+	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native damage.c $(out)/visibility-test.o $(out)/damage.o $(out)/node.o \
 		$(shell pkg-config --cflags --libs pixman-1 wayland-server) -lm -o $(out)/damage-test
 	$(out)/damage-test
-	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native scale.c \
+	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native scale.c $(out)/visibility-test.o \
 		$(shell pkg-config --cflags --libs pixman-1 wayland-server) -o $(out)/scale-test
 	$(out)/scale-test
 	python3 smoke.py $(out)

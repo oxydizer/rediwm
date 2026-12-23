@@ -61,6 +61,10 @@ static void coverage(void) {
   assert(server.draws.size == 3 * sizeof *draws);
   assert(draws[0].view == &spanning && draws[0].head == 1);
   assert(spanning.outputs == 3 && spanning.visible_outputs == 2 && pacing_head(&spanning) == 1);
+  struct scene_view hidden = {.primary = 2};
+  assert(pacing_head(&hidden) == 2);
+  hidden.visible_outputs = (1u << 3) | (1u << 5);
+  assert(pacing_head(&hidden) == 3);
   right.item.content.opacity = .5f;
   memcpy(draws, initial, sizeof draws);
   server.draws.size = sizeof draws;

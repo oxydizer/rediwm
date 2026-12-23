@@ -1,3 +1,7 @@
+comptime {
+    _ = @import("native_visibility.zig");
+}
+
 const std = @import("std");
 const clock = @import("platform").clock;
 

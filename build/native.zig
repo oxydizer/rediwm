@@ -132,6 +132,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         inline for (.{ "libseat", "libinput", "libudev" }) |lib| module.linkSystemLibrary(lib, .{});
     }
     module.addObjectFile(objects.path(b, "librediwm-native.a"));
+    module.addImport("native_scene", support.cHeader(b, target, module.optimize.?, b.path("src/native/server.h"), &.{ "wayland-server", "pixman-1" }));
     module.addImport("native_seat", support.cHeader(b, target, module.optimize.?, b.path("src/native/seat_internal.h"), &.{ "wayland-client", "wayland-server", "pixman-1" }));
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));
     support.addWallpaperCodec(b, module);
