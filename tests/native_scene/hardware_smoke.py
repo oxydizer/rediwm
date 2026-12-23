@@ -40,6 +40,10 @@ def private_environment(original: dict[str, str], root: Path, prefix: Path) -> d
         directory = root / name
         directory.mkdir(mode=0o700)
         env[key] = str(directory)
+    # Defense in depth: even if the supervisor recognizes a local login,
+    # this disposable smoke session must never acquire a global activation
+    # lease or start verified-primary login clients.
+    env["REDIWM_IMPORT_ACTIVATION_ENV"] = "0"
     env["XDG_DATA_DIRS"] = f"{prefix}/share:/usr/local/share:/usr/share"
     env["PATH"] = f"{prefix}/bin:{original.get('PATH', os.defpath)}"
     return env

@@ -887,3 +887,11 @@ No physical display was taken over for the nested checks above.
    Check capture policy, Xwayland, HDR and SDR transitions, GPU fallback
    and cold restart. Qualify FreeBSD separately. Preserve the production
    session until the hardware and packaging gates have explicit sign-off.
+
+## Pinned integration qualification
+
+The experimental desktop has a single repeatable qualification batch:
+[Native desktop qualification and physical smoke](native-integration-qualification.md).
+It installs only into the checkout's private prefix, records independent
+test exit codes and provides a bounded launcher for a spare local text VT.
+The installed compositor and display-manager entry remain unchanged.
