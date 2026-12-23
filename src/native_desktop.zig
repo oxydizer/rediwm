@@ -108,6 +108,13 @@ const KeyTarget = struct {
             self.bar.dirty = true;
             return;
         }
+        if (self.bar.workspace_menu.open) {
+            self.bar.workspace_selection = self.bar.workspace_menu.key(sym, self.shift);
+            self.host.runWorkspaceSelection();
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
         if (self.bar.transfers.open) {
             if (self.bar.transfer_model) |model| self.bar.transfer_intent = self.bar.transfers.key(model, sym, self.shift);
             self.host.runTransferIntent();
@@ -1622,7 +1629,7 @@ const Host = struct {
 
     fn panelScroll(context: ?*anyopaque, delta: f64, discrete: i32) callconv(.c) bool {
         const self = from(context);
-        if (self.bar.picker.open) return true;
+        if (self.bar.picker.open or self.bar.workspace_menu.open) return true;
         const pixels = ui.widgets.scroll_container.axisDeltaPx(delta, discrete);
         self.bar.tray.authorize(native.desktop_hardware_active(self.server));
         if ((self.bar.tray.open() or !self.bar.menuOpen()) and self.bar.tray.scroll(pixels, discrete)) {
@@ -1649,6 +1656,7 @@ const Host = struct {
         const open = self.bar.menuOpen();
         const id = self.bar.button(self.server, code, pressed, &self.app.?);
         self.runTransferIntent();
+        self.runWorkspaceSelection();
         if (self.bar.audio_feedback) {
             self.bar.audio_feedback = false;
             if (@import("taskbar/native_osd.zig").audioState(&self.audio.snapshot, false)) |feedback|
@@ -1751,6 +1759,19 @@ const Host = struct {
             }
         }
         self.emoji_note = null;
+        self.bar.layoutMenu();
+        self.bar.dirty = true;
+    }
+
+    fn runWorkspaceSelection(self: *Host) void {
+        const id = self.bar.workspace_selection orelse return;
+        self.bar.workspace_selection = null;
+        if (!native.desktop_hardware_active(self.server)) return;
+        self.text_paste.cancel();
+        self.bar.dismiss();
+        if (self.app) |*app| self.shell_ime.retire(&self.bar, app);
+        _ = native.desktop_workspace_select(self.server, id);
+        native.desktop_workspace_state(self.server, &self.bar.workspace_state);
         self.bar.layoutMenu();
         self.bar.dirty = true;
     }
@@ -2035,6 +2056,7 @@ test {
     _ = @import("native_shell_ime.zig");
     _ = @import("transfers/client_core.zig");
     _ = @import("taskbar/native_transfers.zig");
+    _ = @import("taskbar/native_workspace_menu.zig");
     _ = @import("desktop/shortcut_launch.zig");
     _ = @import("desktop/watcher_commands.zig");
     _ = @import("tray_service.zig");
