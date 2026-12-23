@@ -8,3 +8,5 @@
 #include "fifo-server.h"
 #include "commit-timing-server.h"
 #include "presentation-protocol-server.h"
+#include "fractional-scale-server.h"
+#include "xdg-output-server.h"

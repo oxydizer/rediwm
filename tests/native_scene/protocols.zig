@@ -320,7 +320,7 @@ test "only matching visible heads release older barriers and resume asynchronous
 
 const List = c.struct_wl_list;
 var notifications: List = undefined;
-var events: [3]u32 = @splat(0);
+var events: [5]u32 = @splat(0);
 
 export fn wl_resource_get_version(r: [*c]const c.struct_wl_resource) c_int {
     return entry(@constCast(r)).version;
@@ -341,6 +341,7 @@ export fn wl_resource_get_client(r: R) Client {
 }
 export fn wl_resource_post_event(r: R, opcode: u32, ...) void {
     if (r == entries[3].handle()) events[opcode] += 1;
+    if (r == entries[2].handle() and opcode == c.WL_OUTPUT_DONE) output_done += 1;
 }
 
 fn queueFeedback(server: *c.struct_server, surface: *c.struct_surface) void {
@@ -410,4 +411,64 @@ test "discard waits for final sample, retry survives and surface loss unlinks sa
     surface.visual.visible_outputs = 0;
     try expect(c.sample_feedback(&server, &a, 0));
     try expect(events[2] == 1 and c.wl_list_empty(&a) != 0);
+}
+
+var output_done: u32 = 0;
+export fn wl_resource_set_user_data(r: R, data: ?*anyopaque) void {
+    entry(r).data = data;
+}
+
+test "fractional scale follows highest geometric membership and suppresses repeats" {
+    globals = 0;
+    errors = 0;
+    events = @splat(0);
+    var server: c.struct_server = .{ .head_count = 2 };
+    server.heads[0].mode.scale = 120;
+    server.heads[1].mode.scale = 180;
+    server.heads[1].index = 1;
+    var surface: c.struct_surface = .{ .server = &server, .fullscreen = true, .fullscreen_head = &server.heads[1], .base = entries[2].handle() };
+    entries[2].data = &surface;
+    try expect(c.scale_init(&server));
+    bindings[0].?(null, &server, 1, 0);
+    const get = entries[0].requests(c.struct_wp_fractional_scale_manager_v1_interface).get_fractional_scale.?;
+    get(null, entries[0].handle(), 3, surface.base);
+    get(null, entries[0].handle(), 4, surface.base);
+    try expect(errors == 1 and surface.preferred_scale == 180);
+    c.scale_membership(&surface, 3);
+    try expect(events[0] == 1);
+    c.scale_membership(&surface, 1);
+    try expect(events[0] == 2 and surface.preferred_scale == 120);
+    c.destroy_request(null, surface.fractional);
+    try expect(surface.fractional == null and surface.preferred_scale == 0);
+    c.scale_membership(null, 0);
+}
+
+test "logical output completion follows negotiated version and survives hot removal" {
+    for (1..4) |version| {
+        globals = 0;
+        events = @splat(0);
+        output_done = 0;
+        var server: c.struct_server = .{};
+        const head = &server.heads[0];
+        head.server = &server;
+        c.wl_list_init(&head.logical_outputs);
+        entries[2] = .{ .version = 2, .data = head };
+        try expect(c.scale_init(&server));
+        bindings[1].?(null, &server, @intCast(version), 0);
+        const get = entries[0].requests(c.struct_zxdg_output_manager_v1_interface).get_xdg_output.?;
+        get(null, entries[0].handle(), 3, entries[2].handle());
+        try expect(events[0] == 1 and events[1] == 1);
+        try expect(events[2] == @intFromBool(version < 3) and output_done == @intFromBool(version == 3));
+        try expect(events[3] == @intFromBool(version >= 2) and events[4] == events[3]);
+        c.logical_outputs_update(head);
+        try expect(events[0] == 2 and events[1] == 2);
+        c.logical_outputs_remove(head);
+        c.logical_outputs_update(head);
+        try expect(entries[3].data == null and events[0] == 2);
+        c.destroy_request(null, entries[3].handle());
+        entries[2].data = null;
+        get(null, entries[0].handle(), 3, entries[2].handle());
+        try expect(events[0] == 2);
+        c.destroy_request(null, entries[3].handle());
+    }
 }
