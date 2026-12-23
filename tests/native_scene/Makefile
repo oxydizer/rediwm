@@ -43,6 +43,7 @@ gpu-frame-guard:
 input-preferences:
 	$(MAKE) -C ../../src/native $(out)/direct-pointer-test.o
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native \
+		$(shell pkg-config --atleast-version=1.33.0 libinput && echo -DREDIWM_LIBINPUT_133) \
 		input_preferences.c $(out)/direct-pointer-test.o \
 		$(shell pkg-config --cflags libinput wayland-server) $(shell pkg-config --libs wayland-server) -o $(out)/input-preferences-test
 	$(out)/input-preferences-test

@@ -71,6 +71,57 @@ enum libinput_config_status libinput_device_config_dwt_set_enabled(
   return LIBINPUT_CONFIG_STATUS_SUCCESS;
 }
 
+#ifdef REDIWM_LIBINPUT_133
+uint32_t libinput_device_config_click_lock_get_modes(struct libinput_device *device) {
+  return device->supported && !device->touchpad ? LIBINPUT_CONFIG_CLICK_LOCK_TIMEOUT : 0;
+}
+enum libinput_config_click_lock_mode libinput_device_config_click_lock_get_mode(struct libinput_device *device) {
+  return device->applied.click_lock ? LIBINPUT_CONFIG_CLICK_LOCK_TIMEOUT : LIBINPUT_CONFIG_CLICK_LOCK_DISABLED;
+}
+enum libinput_config_status libinput_device_config_click_lock_set_mode(
+    struct libinput_device *device, enum libinput_config_click_lock_mode mode) {
+  assert(device->supported && !device->touchpad);
+  device->applied.click_lock = mode == LIBINPUT_CONFIG_CLICK_LOCK_TIMEOUT;
+  return LIBINPUT_CONFIG_STATUS_SUCCESS;
+}
+enum libinput_config_tap_button_map libinput_device_config_tap_get_button_map(struct libinput_device *device) {
+  switch (device->applied.tap_map) {
+    case DESKTOP_TAP_MAP_LRM: return LIBINPUT_CONFIG_TAP_MAP_LRM;
+    case DESKTOP_TAP_MAP_LRN: return LIBINPUT_CONFIG_TAP_MAP_LRN;
+    default: return LIBINPUT_CONFIG_TAP_MAP_LMR;
+  }
+}
+enum libinput_config_tap_button_map libinput_device_config_tap_get_default_button_map(struct libinput_device *device) {
+  (void)device;
+  return LIBINPUT_CONFIG_TAP_MAP_LMR;
+}
+enum libinput_config_status libinput_device_config_tap_set_button_map(
+    struct libinput_device *device, enum libinput_config_tap_button_map map) {
+  assert(device->supported && device->touchpad);
+  device->applied.tap_map = map == LIBINPUT_CONFIG_TAP_MAP_LRN ? DESKTOP_TAP_MAP_LRN :
+      map == LIBINPUT_CONFIG_TAP_MAP_LRM ? DESKTOP_TAP_MAP_LRM : DESKTOP_TAP_MAP_LMR;
+  return LIBINPUT_CONFIG_STATUS_SUCCESS;
+}
+enum libinput_config_multi_finger_drag_state libinput_device_config_tap_get_multi_finger_drag_enabled(struct libinput_device *device) {
+  switch (device->applied.tap_drag_fingers) {
+    case DESKTOP_TAP_DRAG_SINGLE: return LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_FINGER_ONLY;
+    case DESKTOP_TAP_DRAG_SINGLE_TWO: return LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_AND_TWO_FINGER;
+    default: return LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_TWO_THREE_FINGER;
+  }
+}
+enum libinput_config_multi_finger_drag_state libinput_device_config_tap_get_default_multi_finger_drag_enabled(struct libinput_device *device) {
+  (void)device;
+  return LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_AND_TWO_FINGER;
+}
+enum libinput_config_status libinput_device_config_tap_set_multi_finger_drag_enabled(
+    struct libinput_device *device, enum libinput_config_multi_finger_drag_state mode) {
+  assert(device->supported && device->touchpad);
+  device->applied.tap_drag_fingers = mode == LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_FINGER_ONLY ? DESKTOP_TAP_DRAG_SINGLE :
+      mode == LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_AND_TWO_FINGER ? DESKTOP_TAP_DRAG_SINGLE_TWO : DESKTOP_TAP_DRAG_SINGLE_TWO_THREE;
+  return LIBINPUT_CONFIG_STATUS_SUCCESS;
+}
+#endif
+
 static void info(void *context, void *raw, struct pointer_info *result) {
   (void)context;
   struct libinput_device *device = raw;
@@ -81,7 +132,8 @@ static void info(void *context, void *raw, struct pointer_info *result) {
 static void settings(void *context, const char *id, bool touchpad, struct pointer_settings *result) {
   (void)context;
   *result = (struct pointer_settings){.speed = touchpad ? -.4 : .25, .natural_scroll = true,
-      .tap = true, .tap_drag = true, .disable_while_typing = true};
+      .tap = true, .tap_drag = true, .disable_while_typing = true, .click_lock = true,
+      .tap_map = DESKTOP_TAP_MAP_LRN, .tap_drag_fingers = DESKTOP_TAP_DRAG_SINGLE};
   if (id && !strcmp(id, "pointer-v1:chosen")) {
     *result = (struct pointer_settings){.speed = .8, .left_handed = true};
   }
@@ -92,6 +144,17 @@ static void expect_default(struct libinput_device *device) {
   assert(device->applied.natural_scroll && !device->applied.left_handed);
   if (device->touchpad)
     assert(device->applied.tap && device->applied.tap_drag && device->applied.disable_while_typing);
+#ifdef REDIWM_LIBINPUT_133
+  if (device->touchpad) {
+    assert(!device->applied.click_lock);
+    assert(device->applied.tap_map == DESKTOP_TAP_MAP_LRN);
+    assert(device->applied.tap_drag_fingers == DESKTOP_TAP_DRAG_SINGLE);
+  } else {
+    assert(device->applied.click_lock);
+    assert(device->applied.tap_map == DESKTOP_TAP_MAP_DEFAULT);
+    assert(device->applied.tap_drag_fingers == DESKTOP_TAP_DRAG_DEFAULT);
+  }
+#endif
 }
 
 int main(void) {
@@ -106,6 +169,10 @@ int main(void) {
   assert(chosen.refs == 1 && chosen.updates == 1);
   assert(chosen.applied.speed == .8 && chosen.applied.left_handed && !chosen.applied.natural_scroll);
   assert(!chosen.applied.tap && !chosen.applied.tap_drag && !chosen.applied.disable_while_typing);
+#ifdef REDIWM_LIBINPUT_133
+  assert(chosen.applied.tap_map == DESKTOP_TAP_MAP_LMR);
+  assert(chosen.applied.tap_drag_fingers == DESKTOP_TAP_DRAG_SINGLE_TWO);
+#endif
   assert(direct_pointer_added(&pointers, &other));
   assert(direct_pointer_added(&pointers, &anonymous));
   assert(direct_pointer_added(&pointers, &unsupported));
@@ -128,6 +195,10 @@ int main(void) {
   // A fresh connection can apply an unambiguous persisted preference again.
   assert(direct_pointer_added(&pointers, &chosen));
   assert(chosen.applied.speed == .8);
+#ifdef REDIWM_LIBINPUT_133
+  assert(chosen.applied.tap_map == DESKTOP_TAP_MAP_LMR);
+  assert(chosen.applied.tap_drag_fingers == DESKTOP_TAP_DRAG_SINGLE_TWO);
+#endif
   direct_pointers_finish(&pointers);
   assert(wl_list_empty(&pointers.devices));
   assert(chosen.refs == 0 && other.refs == 0 && anonymous.refs == 0 && unsupported.refs == 0);

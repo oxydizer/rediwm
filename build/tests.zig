@@ -138,6 +138,10 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     test_step.dependOn(&run_state_write_tests.step);
     const clock_layout_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/taskbar/clock_layout.zig"), .target = target, .optimize = optimize }) });
     test_step.dependOn(&b.addRunArtifact(clock_layout_tests).step);
+    const extended_input_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/libinput_extended.zig"), .target = target, .optimize = optimize }) });
+    const run_extended_input_tests = b.addRunArtifact(extended_input_tests);
+    b.step("test-libinput-extended", "Test optional libinput 1.33 device policy on both backends").dependOn(&run_extended_input_tests.step);
+    test_step.dependOn(&run_extended_input_tests.step);
     const hover_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/taskbar/preview_hover.zig"), .target = target, .optimize = optimize }) });
     const run_hover_tests = b.addRunArtifact(hover_tests);
     test_step.dependOn(&run_hover_tests.step);

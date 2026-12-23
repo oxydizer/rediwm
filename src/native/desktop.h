@@ -52,9 +52,13 @@ struct touch_info {
   bool reported;
 };
 
+enum desktop_tap_map { DESKTOP_TAP_MAP_DEFAULT, DESKTOP_TAP_MAP_LRM, DESKTOP_TAP_MAP_LMR, DESKTOP_TAP_MAP_LRN };
+enum desktop_tap_drag_fingers { DESKTOP_TAP_DRAG_DEFAULT, DESKTOP_TAP_DRAG_SINGLE, DESKTOP_TAP_DRAG_SINGLE_TWO, DESKTOP_TAP_DRAG_SINGLE_TWO_THREE };
 struct pointer_settings {
   double speed;
-  bool natural_scroll, left_handed, tap, tap_drag, disable_while_typing;
+  bool natural_scroll, left_handed, tap, tap_drag, disable_while_typing, click_lock;
+  enum desktop_tap_map tap_map;
+  enum desktop_tap_drag_fingers tap_drag_fingers;
 };
 
 // The host retains its App and worker until the Wayland loop returns.

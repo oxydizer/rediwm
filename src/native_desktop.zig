@@ -307,6 +307,19 @@ const Host = struct {
             .left_handed = effective.left_handed,
             .tap = effective.tap_to_click,
             .tap_drag = effective.tap_drag,
+            .click_lock = effective.click_lock,
+            .tap_map = switch (effective.tap_button_map) {
+                .device_default => native.DESKTOP_TAP_MAP_DEFAULT,
+                .lrm => native.DESKTOP_TAP_MAP_LRM,
+                .lmr => native.DESKTOP_TAP_MAP_LMR,
+                .lrn => native.DESKTOP_TAP_MAP_LRN,
+            },
+            .tap_drag_fingers = switch (effective.tap_drag_fingers) {
+                .device_default => native.DESKTOP_TAP_DRAG_DEFAULT,
+                .single => native.DESKTOP_TAP_DRAG_SINGLE,
+                .single_two => native.DESKTOP_TAP_DRAG_SINGLE_TWO,
+                .single_two_three => native.DESKTOP_TAP_DRAG_SINGLE_TWO_THREE,
+            },
             .disable_while_typing = effective.disable_while_typing,
         };
     }

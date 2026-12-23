@@ -2,6 +2,7 @@
 // Device identity is independent of the current output and connection order.
 const std = @import("std");
 const c = @import("native_scene");
+const extended = @import("libinput_extended.zig");
 const wl = @import("native_resource.zig");
 const allocator = std.heap.c_allocator;
 const Device = c.struct_libinput_device;
@@ -31,6 +32,10 @@ fn applied(status: c.enum_libinput_config_status, setting: []const u8) void {
         std.debug.print("native input: could not apply pointer setting '{s}'\n", .{setting});
 }
 
+fn appliedExtended(status: extended.SetResult, setting: []const u8) void {
+    if (status == .failed) std.debug.print("native input: could not apply pointer setting '{s}'\n", .{setting});
+}
+
 fn apply(pointers: *Pointers, pointer: *Pointer) void {
     const device = pointer.device;
     const id: [*c]const u8 = if (pointer.info.id[0] != 0 and !pointer.ambiguous) &pointer.info.id else null;
@@ -47,6 +52,19 @@ fn apply(pointers: *Pointers, pointer: *Pointer) void {
         applied(c.libinput_device_config_tap_set_enabled(device, if (settings.tap) c.LIBINPUT_CONFIG_TAP_ENABLED else c.LIBINPUT_CONFIG_TAP_DISABLED), "tap_to_click");
         applied(c.libinput_device_config_tap_set_drag_enabled(device, if (settings.tap_drag) c.LIBINPUT_CONFIG_DRAG_ENABLED else c.LIBINPUT_CONFIG_DRAG_DISABLED), "tap_drag");
     }
+    appliedExtended(extended.setClickLock(c, device, settings.click_lock), "click_lock");
+    appliedExtended(extended.setTapButtonMap(c, device, switch (settings.tap_map) {
+        c.DESKTOP_TAP_MAP_LRM => .lrm,
+        c.DESKTOP_TAP_MAP_LMR => .lmr,
+        c.DESKTOP_TAP_MAP_LRN => .lrn,
+        else => .device_default,
+    }), "tap_button_map");
+    appliedExtended(extended.setTapDragFingers(c, device, switch (settings.tap_drag_fingers) {
+        c.DESKTOP_TAP_DRAG_SINGLE => .single,
+        c.DESKTOP_TAP_DRAG_SINGLE_TWO => .single_two,
+        c.DESKTOP_TAP_DRAG_SINGLE_TWO_THREE => .single_two_three,
+        else => .device_default,
+    }), "tap_drag_fingers");
     if (c.libinput_device_config_dwt_is_available(device) != 0)
         applied(c.libinput_device_config_dwt_set_enabled(device, if (settings.disable_while_typing) c.LIBINPUT_CONFIG_DWT_ENABLED else c.LIBINPUT_CONFIG_DWT_DISABLED), "disable_while_typing");
 }

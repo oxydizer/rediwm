@@ -141,7 +141,7 @@ direct_libs := libdrm gbm libinput libseat libudev xkbcommon
 $(out)/direct.zig: $(wildcard *.h) $(scene_headers) $(seat_headers) ../surface_transform.h $(node_headers) ../surface_layout.h Makefile | $(out)
 	zig translate-c -lc $(scene_flags) -DREDIWM_NATIVE_KMS=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 $(direct_libs)) -I$(out) bindings.h > $@
 
-$(out)/direct-%-test.o: ../native_direct_%.zig ../native_resource.zig $(out)/direct.zig
+$(out)/direct-%-test.o: ../native_direct_%.zig ../native_resource.zig ../libinput_extended.zig $(out)/direct.zig
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=$< -Mnative_scene=$(out)/direct.zig -femit-bin=$@
 
 # The fixture replaces libdrm. No device node is opened.
