@@ -219,3 +219,101 @@ test "all eight output transforms preserve full-image crop and oriented axes" {
     }
     try expect(!c.pixel_mapping(8, 8, 4, .{}, 8, 4, &matrix, null));
 }
+
+var now: u64 = 0;
+var resume_count: usize = 0;
+var timeout: i32 = 0;
+var wake: c.wl_event_loop_timer_func_t = null;
+var wake_data: ?*anyopaque = null;
+
+export fn frame_time_ns() u64 {
+    return now;
+}
+export fn tree_resume(_: [*c]c.struct_server) void {
+    resume_count += 1;
+}
+export fn wl_display_get_event_loop(_: ?*c.struct_wl_display) ?*c.struct_wl_event_loop {
+    return @ptrCast(&globals);
+}
+export fn wl_event_loop_add_timer(_: ?*c.struct_wl_event_loop, callback: c.wl_event_loop_timer_func_t, data: ?*anyopaque) ?*c.struct_wl_event_source {
+    wake = callback;
+    wake_data = data;
+    return @ptrCast(&timeout);
+}
+export fn wl_event_source_timer_update(_: ?*c.struct_wl_event_source, delay: c_int) c_int {
+    timeout = delay;
+    return 0;
+}
+
+test "timing requires a monotonic clock and constraints outlive proxies" {
+    globals = 0;
+    errors = 0;
+    var server: c.struct_server = .{ .presentation_clock = c.CLOCK_REALTIME };
+    try expect(c.pacing_init(&server) and globals == 1);
+    globals = 0;
+    server.presentation_clock = c.CLOCK_MONOTONIC;
+    try expect(c.pacing_init(&server) and globals == 2);
+    var surface: c.struct_surface = .{ .base = entries[2].handle() };
+    entries[2].data = &surface;
+    bindings[0].?(null, &server, 1, 0);
+    bindings[1].?(null, &server, 1, 1);
+    const fifo = entries[0].requests(c.struct_wp_fifo_manager_v1_interface).get_fifo.?;
+    fifo(null, entries[0].handle(), 3, surface.base);
+    fifo(null, entries[0].handle(), 4, surface.base);
+    try expect(errors == 1 and last_error == c.WP_FIFO_MANAGER_V1_ERROR_ALREADY_EXISTS);
+    const requests = entries[3].requests(c.struct_wp_fifo_v1_interface);
+    requests.set_barrier.?(null, surface.fifo);
+    requests.wait_barrier.?(null, surface.fifo);
+    requests.destroy.?(null, surface.fifo);
+    try expect(surface.fifo == null and surface.pending_pacing.set and surface.pending_pacing.wait);
+    const timer = entries[1].requests(c.struct_wp_commit_timing_manager_v1_interface).get_timer.?;
+    timer(null, entries[1].handle(), 4, surface.base);
+    const stamp = entries[4].requests(c.struct_wp_commit_timer_v1_interface).set_timestamp.?;
+    stamp(null, surface.commit_timer, 0, 0, 1_000_000_000);
+    try expect(errors == 2 and last_error == c.WP_COMMIT_TIMER_V1_ERROR_INVALID_TIMESTAMP and !surface.pending_pacing.timed);
+    stamp(null, surface.commit_timer, 0xffffffff, 0xffffffff, 1);
+    stamp(null, surface.commit_timer, 0, 1, 0);
+    try expect(errors == 3 and last_error == c.WP_COMMIT_TIMER_V1_ERROR_TIMESTAMP_EXISTS);
+    c.destroy_request(null, surface.commit_timer);
+    try expect(surface.commit_timer == null and surface.pending_pacing.target == std.math.maxInt(u64));
+}
+
+test "only matching visible heads release older barriers and resume asynchronously" {
+    globals = 0;
+    now = 10;
+    resume_count = 0;
+    var server: c.struct_server = .{ .head_count = 2 };
+    try expect(c.pacing_init(&server));
+    c.wl_list_init(&server.surfaces);
+    var surface: c.struct_surface = .{ .server = &server };
+    c.wl_list_insert(&server.surfaces, &surface.link);
+    var update: c.struct_update = .{ .owner = &surface, .pacing = .{ .wait = true, .target = 20 } };
+    c.pacing_arm(&surface);
+    try expect(c.pacing_target(&update, now) == now + 50_000_000);
+    try expect(c.pacing_ticket(&server, 0) == 0);
+    surface.visual.visible_outputs = 2;
+    server.heads[1].mode.refresh_mhz = 100_000;
+    try expect(c.pacing_target(&update, now) == now + 10_000_000);
+    var backend: c.struct_native_output = .{};
+    server.backend = &backend;
+    try expect(c.pacing_target(&update, now) == now + 20_000_000);
+    const old = c.pacing_ticket(&server, 1);
+    c.pacing_arm(&surface);
+    c.pacing_latched(&server, 1, old);
+    const latest = c.pacing_ticket(&server, 1);
+    try expect(latest > old);
+    c.pacing_latched(&server, 0, latest);
+    try expect(surface.barrier == latest);
+    c.pacing_schedule(&server, std.math.maxInt(u64));
+    try expect(timeout == std.math.maxInt(c_int));
+    c.pacing_schedule(&server, now + 1_000_001);
+    try expect(timeout == 2);
+    c.pacing_latched(&server, 1, latest);
+    try expect(surface.barrier == 0 and timeout == 1 and resume_count == 0);
+    try expect(wake.?(wake_data) == 0 and resume_count == 1 and server.pacing_deadline == 0);
+    c.pacing_arm(&surface);
+    try expect(c.pacing_target(&update, now + 20_000_000) == 20 and surface.barrier == 0);
+    c.pacing_schedule(&server, now + 500);
+    c.pacing_schedule(&server, 0);
+    try expect(timeout == 0);
+}

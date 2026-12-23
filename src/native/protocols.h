@@ -4,3 +4,6 @@
 #include "alpha-modifier-server.h"
 #include "../surface_transform.h"
 #include "viewporter-server.h"
+#include <time.h>
+#include "fifo-server.h"
+#include "commit-timing-server.h"

@@ -1,6 +1,5 @@
 comptime {
     _ = @import("native_protocols.zig");
-    _ = @import("native_visibility.zig");
 }
 
 const std = @import("std");

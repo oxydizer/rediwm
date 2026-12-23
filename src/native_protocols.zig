@@ -1,5 +1,7 @@
 // Common to the standalone servers, desktop and socket-free request tests.
 comptime {
+    _ = @import("native_pacing.zig");
+    _ = @import("native_visibility.zig");
     _ = @import("native_pixels.zig");
     _ = @import("native_viewport.zig");
 }
