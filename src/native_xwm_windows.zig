@@ -5,6 +5,7 @@ const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const Manager = @import("native_xwm.zig").Manager;
 const Mode = @import("native_xwm_mode.zig");
+const snap = @import("snap_model.zig");
 const alloc = std.heap.c_allocator;
 const Server = c.struct_server;
 const Surface = c.struct_surface;
@@ -27,6 +28,7 @@ const Window = struct {
     y: c_int,
     border_width: u16 = 0,
     modes: Mode.State = .{},
+    hints: Mode.Limits = .{},
     title: CString = null,
     app: CString = null,
 
@@ -50,6 +52,13 @@ const Window = struct {
         surface.fullscreen = false;
         surface.maximized = false;
         surface.window.ack.state = 0;
+        surface.window.ack.tiled_edges = 0;
+        surface.tile = 0;
+        surface.automatic_box = .{};
+        surface.automatic_edges = 0;
+        surface.automatic_output = 0;
+        surface.automatic_override = false;
+        surface.automatic_floating = false;
         c.rediwm_node_set_enabled(&surface.tree.*.node, false);
         c.desktop_windows_changed(surface.server);
         c.repaint(surface.server);
@@ -89,6 +98,7 @@ const Window = struct {
         if (surface.x_unmanaged) _ = self.updateOwner(manager);
         surface.modal = self.modal;
         self.publishNames();
+        self.publishHints(manager);
         self.place(surface);
         if (!surface.x_unmanaged and self.modes.requested.any()) {
             // Before first content, membership has not established a primary
@@ -134,6 +144,38 @@ const Window = struct {
         }
     }
 
+    fn publishHints(self: *Window, manager: *Manager) void {
+        const surface = self.surface orelse return;
+        if (surface.x_unmanaged) return;
+        const hints = self.hints.logical(manager.server.x11_scale);
+        const limits: c.struct_size_limits = .{
+            .min_width = hints.min_width,
+            .min_height = hints.min_height,
+            .max_width = hints.max_width,
+            .max_height = hints.max_height,
+        };
+        if (std.meta.eql(surface.window.limits, limits)) return;
+        surface.window.limits = limits;
+        if (surface.map_id != 0) {
+            if (surface.tile != 0 or (self.modes.requested.any() and surface.automatic_box.width == 0)) self.planMode(manager);
+            c.desktop_windows_changed(manager.server);
+            c.repaint(manager.server);
+        }
+    }
+
+    fn readHints(self: *Window, manager: *Manager) void {
+        const reply = getProperty(manager, self.id, c.XCB_ATOM_WM_NORMAL_HINTS, c.XCB_ATOM_WM_SIZE_HINTS) orelse return;
+        defer c.free(reply);
+        if (reply.bytes_after != 0) return;
+        const hints: Mode.Limits = if (reply.type == c.XCB_NONE and reply.value_len == 0) .{} else blk: {
+            if (reply.type != c.XCB_ATOM_WM_SIZE_HINTS or reply.format != 32 or reply.value_len > 1024) return;
+            const words: [*]const u32 = @ptrCast(@alignCast(c.xcb_get_property_value(reply).?));
+            break :blk Mode.Limits.parse(words[0..reply.value_len]) orelse return;
+        };
+        self.hints = hints;
+        self.publishHints(manager);
+    }
+
     fn applyModal(self: *Window, manager: *Manager, wanted: bool) void {
         self.modal = wanted;
         const surface = self.surface orelse return;
@@ -147,6 +189,11 @@ const Window = struct {
         const flags = manager.atoms.modeAtoms().flags(atoms);
         if (self.modes.requested.eql(flags)) return;
         self.modes.requested = flags;
+        if (self.surface) |surface| {
+            // Manual snap is replaced by an explicit maximize request.
+            // An automatic split remains owned by the workspace tree.
+            if (flags.horizontal or flags.vertical) surface.tile = 0;
+        }
         self.planMode(manager);
         if (self.surface != null) c.repaint(manager.server);
     }
@@ -154,10 +201,21 @@ const Window = struct {
     fn planMode(self: *Window, manager: *Manager) void {
         const surface = self.surface orelse return;
         if (surface.x_unmanaged or manager.server.head_count == 0) return;
-        if (!self.modes.ownsGeometry() and self.modes.floating == null) return;
+        if (!self.modes.ownsGeometry() and self.modes.floating == null and surface.tile == 0 and surface.automatic_box.width == 0) return;
         const server = manager.server;
+        const logical_work = c.output_area(surface, false);
+        if (surface.tile != 0) {
+            const host = server.desktop_input;
+            const gap = if (host != null and host.*.window_gap != null) host.*.window_gap.?(host.*.context) else 0;
+            const tile: snap.Tile = @fromBackingInt(@intCast(surface.tile - 1));
+            const box = snap.tileRect(c.struct_rediwm_snap, logical_work, tile, gap);
+            self.modes.placement = self.hints.constrain(Mode.Rect.fromLogical(box, server.logical.x, server.logical.y, server.x11_scale) orelse return);
+        } else if (surface.automatic_box.width > 0) {
+            self.modes.placement = self.hints.constrain(Mode.Rect.fromLogical(surface.automatic_box, server.logical.x, server.logical.y, server.x11_scale) orelse return);
+        } else self.modes.placement = null;
+        if (!self.modes.ownsGeometry() and self.modes.floating == null) return;
         const full = Mode.Rect.fromLogical(c.output_area(surface, true), server.logical.x, server.logical.y, server.x11_scale) orelse return;
-        const work = Mode.Rect.fromLogical(c.output_area(surface, false), server.logical.x, server.logical.y, server.x11_scale) orelse return;
+        const work = self.hints.constrain(Mode.Rect.fromLogical(logical_work, server.logical.x, server.logical.y, server.x11_scale) orelse return);
         if (self.modes.plan(full, work)) |target| {
             const values: c.xcb_configure_window_value_list_t = .{ .x = target.x, .y = target.y, .width = @intCast(target.width), .height = @intCast(target.height) };
             const cookie = c.xcb_configure_window_aux(manager.connection, self.id, geometry_mask, &values);
@@ -232,7 +290,7 @@ const Window = struct {
         if (self.modes.floating) |restore| {
             var next = restore;
             const flags = self.modes.requested;
-            if (flags.any() and !flags.fullscreen) {
+            if (flags.any() and !flags.fullscreen and self.modes.placement == null) {
                 if (!flags.horizontal) {
                     if (event.value_mask & c.XCB_CONFIG_WINDOW_X != 0) next.x = event.x;
                     if (event.value_mask & c.XCB_CONFIG_WINDOW_WIDTH != 0) next.width = event.width;
@@ -284,6 +342,7 @@ const Window = struct {
     // queue further events, which that same dispatch loop will drain.
     fn readProperty(self: *Window, manager: *Manager, atom: Atom) void {
         if (atom == manager.atoms.net_state) return self.updateModal(manager, .read);
+        if (atom == c.XCB_ATOM_WM_NORMAL_HINTS) return self.readHints(manager);
         if (atom != c.XCB_ATOM_WM_NAME and atom != c.XCB_ATOM_WM_CLASS and atom != c.XCB_ATOM_WM_TRANSIENT_FOR) return;
         const reply = getProperty(manager, self.id, atom, c.XCB_GET_PROPERTY_TYPE_ANY) orelse return;
         defer c.free(reply);
@@ -378,6 +437,7 @@ fn created(manager: *Manager, event: *const c.xcb_create_notify_event_t) void {
 
 fn mapRequested(manager: *Manager, window: *Window) void {
     for ([_]Atom{ manager.atoms.net_state, c.XCB_ATOM_WM_TRANSIENT_FOR, c.XCB_ATOM_WM_NAME, c.XCB_ATOM_WM_CLASS }) |atom| window.readProperty(manager, atom);
+    window.readHints(manager);
     _ = c.xcb_map_window(manager.connection, window.id);
 }
 
@@ -507,7 +567,46 @@ export fn xwm_commit_mode(surface: *Surface) void {
 
 export fn xwm_reconfigure(surface: *Surface) void {
     const window = Window.of(surface) orelse return;
-    if (window.modes.ownsGeometry()) window.planMode(Manager.of(surface.server).?);
+    window.planMode(Manager.of(surface.server).?);
+}
+
+export fn xwm_layout_blocked(surface: *Surface) bool {
+    const window = Window.of(surface) orelse return false;
+    return window.modes.requested.any();
+}
+
+export fn xwm_apply_snap(surface: *Surface, tile: u32, maximize: bool) bool {
+    const window = Window.of(surface) orelse return false;
+    if (surface.x_unmanaged or window.modes.requested.fullscreen or tile > 6 or (maximize and tile != 0)) return false;
+    const manager = Manager.of(surface.server) orelse return false;
+    const atoms = manager.atoms;
+    if (atoms.horizontal == 0 or atoms.vertical == 0) return false;
+    const old_tile = surface.tile;
+    const old_box = surface.automatic_box;
+    const old_edges = surface.automatic_edges;
+    const old_output = surface.automatic_output;
+    const old_override = surface.automatic_override;
+    const old_floating = surface.automatic_floating;
+    surface.tile = tile;
+    surface.automatic_box = .{};
+    surface.automatic_edges = 0;
+    surface.automatic_output = 0;
+    surface.automatic_override = manager.server.automatic_layout;
+    surface.automatic_floating = surface.automatic_override;
+    if (!window.modeMessage(manager, if (maximize) .add else .remove, .{ atoms.horizontal, atoms.vertical })) {
+        surface.tile = old_tile;
+        surface.automatic_box = old_box;
+        surface.automatic_edges = old_edges;
+        surface.automatic_output = old_output;
+        surface.automatic_override = old_override;
+        surface.automatic_floating = old_floating;
+        return false;
+    }
+    window.planMode(manager);
+    _ = c.xcb_flush(manager.connection);
+    if (manager.source != null) c.wl_event_source_check(manager.source);
+    c.repaint(manager.server);
+    return true;
 }
 
 export fn xwm_toggle_mode(surface: *Surface, fullscreen: bool) bool {

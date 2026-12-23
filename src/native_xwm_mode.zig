@@ -63,6 +63,7 @@ pub const Rect = struct {
 pub const State = struct {
     requested: Flags = .{},
     committed: Flags = .{},
+    placement: ?Rect = null,
     floating: ?Rect = null,
     target: ?Rect = null,
     observed: Rect = .{},
@@ -70,13 +71,13 @@ pub const State = struct {
     sequence: u32 = 0,
 
     pub fn ownsGeometry(self: *const State) bool {
-        return self.requested.any() or self.target != null;
+        return self.requested.any() or self.placement != null or self.target != null;
     }
 
     /// On first entry capture the last real X geometry, never an unconfirmed
     /// configure. Partial maximize restores the other axis from this base.
     pub fn plan(self: *State, full: Rect, work: Rect) ?Rect {
-        if (self.floating == null and self.requested.any()) {
+        if (self.floating == null and (self.requested.any() or self.placement != null)) {
             if (!self.observed.valid()) return null;
             self.floating = self.observed;
         }
@@ -85,7 +86,7 @@ pub const State = struct {
             self.floating = null;
             return null;
         }
-        var wanted = restore;
+        var wanted = self.placement orelse restore;
         if (self.requested.fullscreen) wanted = full else {
             if (self.requested.horizontal) {
                 wanted.x = work.x;
@@ -121,7 +122,7 @@ pub const State = struct {
             self.awaiting = false;
             return true;
         }
-        return !self.requested.any();
+        return !self.requested.any() and self.placement == null;
     }
 
     pub fn confirm(self: *State, width: i32, height: i32) bool {
@@ -129,7 +130,7 @@ pub const State = struct {
         if (self.awaiting or !target.eql(self.observed) or width != target.width or height != target.height) return false;
         const changed = !self.committed.eql(self.requested);
         self.committed = self.requested;
-        if (!self.requested.any()) {
+        if (!self.requested.any() and self.placement == null) {
             self.floating = null;
             self.target = null;
         }
@@ -138,6 +139,7 @@ pub const State = struct {
 
     pub fn unmap(self: *State) void {
         self.committed = .{};
+        self.placement = null;
         self.target = null;
         self.awaiting = false;
         if (!self.requested.any()) self.floating = null;
@@ -282,4 +284,106 @@ test "X11 mode does not confirm an old matching notify after a rapid replacement
     try t.expect(state.observe(floating, 1));
     _ = state.confirm(480, 300);
     try t.expect(!state.ownsGeometry());
+}
+
+test "X11 placement shares cover priority and restores floating only on layout exit" {
+    const t = std.testing;
+    const floating: Rect = .{ .x = 80, .y = 90, .width = 400, .height = 300 };
+    const tiled: Rect = .{ .x = 20, .y = 20, .width = 590, .height = 740 };
+    const next_tile: Rect = .{ .x = 620, .y = 20, .width = 560, .height = 740 };
+    const full: Rect = .{ .width = 1200, .height = 800 };
+    const work: Rect = .{ .width = 1200, .height = 760 };
+    var state: State = .{ .observed = floating, .placement = tiled };
+    try t.expectEqual(tiled, state.plan(full, work).?);
+    try t.expect(state.observe(tiled, 0));
+    _ = state.confirm(tiled.width, tiled.height);
+    try t.expectEqual(floating, state.floating.?);
+    state.requested.fullscreen = true;
+    try t.expectEqual(full, state.plan(full, work).?);
+    try t.expect(state.observe(full, 0));
+    _ = state.confirm(full.width, full.height);
+    state.placement = next_tile;
+    try t.expect(state.plan(full, work) == null);
+    state.requested.fullscreen = false;
+    try t.expectEqual(next_tile, state.plan(full, work).?);
+    try t.expect(state.observe(next_tile, 0));
+    _ = state.confirm(next_tile.width, next_tile.height);
+    try t.expect(state.ownsGeometry());
+    state.placement = null;
+    try t.expectEqual(floating, state.plan(full, work).?);
+    try t.expect(state.observe(floating, 0));
+    _ = state.confirm(floating.width, floating.height);
+    try t.expect(!state.ownsGeometry() and state.floating == null);
+}
+
+/// The ICCCM WM_NORMAL_HINTS size constraints, in X root pixels.
+/// Ignore unrelated legacy fields. A malformed range must not replace a
+/// previously valid constraint.
+pub const Limits = struct {
+    min_width: i32 = 0,
+    min_height: i32 = 0,
+    max_width: i32 = 0,
+    max_height: i32 = 0,
+
+    pub fn parse(words: []const u32) ?Limits {
+        if (words.len == 0) return null;
+        const min_flag = (words[0] & (1 << 4)) != 0;
+        const max_flag = (words[0] & (1 << 5)) != 0;
+        if ((min_flag and words.len < 7) or (max_flag and words.len < 9)) return null;
+        var result: Limits = .{};
+        if (min_flag) {
+            result.min_width = @bitCast(words[5]);
+            result.min_height = @bitCast(words[6]);
+        }
+        if (max_flag) {
+            result.max_width = @bitCast(words[7]);
+            result.max_height = @bitCast(words[8]);
+        }
+        if (result.min_width < 0 or result.min_height < 0 or result.max_width < 0 or result.max_height < 0 or
+            result.min_width > std.math.maxInt(u16) or result.min_height > std.math.maxInt(u16) or
+            result.max_width > std.math.maxInt(u16) or result.max_height > std.math.maxInt(u16) or
+            (result.max_width != 0 and result.max_width < result.min_width) or
+            (result.max_height != 0 and result.max_height < result.min_height)) return null;
+        return result;
+    }
+
+    pub fn logical(self: Limits, factor: f64) Limits {
+        if (!std.math.isFinite(factor) or factor < 1) return .{};
+        const w = scale.worldLength(self.min_width, factor);
+        const h = scale.worldLength(self.min_height, factor);
+        return .{
+            .min_width = w,
+            .min_height = h,
+            .max_width = if (self.max_width > 0) @max(@max(w, 1), @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(self.max_width)) / factor)))) else 0,
+            .max_height = if (self.max_height > 0) @max(@max(h, 1), @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(self.max_height)) / factor)))) else 0,
+        };
+    }
+
+    pub fn constrain(self: Limits, rect: Rect) Rect {
+        var result = rect;
+        result.width = @max(rect.width, self.min_width);
+        result.height = @max(rect.height, self.min_height);
+        if (self.max_width != 0) result.width = @min(result.width, self.max_width);
+        if (self.max_height != 0) result.height = @min(result.height, self.max_height);
+        return result;
+    }
+};
+
+test "X11 normal hints validate signed min and max and convert for shared placement" {
+    const t = std.testing;
+    var words: [18]u32 = @splat(0);
+    words[0] = (1 << 4) | (1 << 5);
+    words[5] = 301;
+    words[6] = 200;
+    words[7] = 900;
+    words[8] = 600;
+    const limits = Limits.parse(&words).?;
+    try t.expectEqual(Limits{ .min_width = 201, .min_height = 134, .max_width = 600, .max_height = 400 }, limits.logical(1.5));
+    try t.expectEqual(Rect{ .width = 900, .height = 200 }, limits.constrain(.{ .width = 1200, .height = 100 }));
+    try t.expect(Limits.parse(words[0..7]) == null);
+    words[7] = 200;
+    try t.expect(Limits.parse(&words) == null);
+    words[7] = 900;
+    words[5] = 0xffff_ffff;
+    try t.expect(Limits.parse(&words) == null);
 }

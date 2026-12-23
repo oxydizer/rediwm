@@ -216,6 +216,7 @@ fn advertise(s: *Surface) void {
     }
 }
 export fn window_configure(s: *Surface) void {
+    if (xwayland and s.xwindow != null) return c.xwm_reconfigure(s);
     if (s.popup.parent != null) return configure(s, c.popup_placement(s), 0, 0, 0);
     if (s.phase == c.INITIAL) advertise(s);
     const state: u32 = if (s.fullscreen) c.XDG_TOPLEVEL_STATE_FULLSCREEN else if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0;
@@ -258,13 +259,19 @@ fn rememberFloating(s: *Surface) void {
 // Split policy owns the requested rectangle, not the applied surface geometry.
 // Preserve the first untiled geometry and use the normal configure/ack queue.
 export fn window_auto_place(s: *Surface, requested: Box, requested_edges: u32) bool {
-    if (s.top == null or s.tree == null or s.map_id == 0 or s.tile != 0) return false;
+    const x11 = xwayland and s.xwindow != null and !s.x_unmanaged;
+    if ((!x11 and s.top == null) or s.tree == null or s.map_id == 0 or s.tile != 0) return false;
     const box: Box = if (requested.width > 0 and requested.height > 0) requested else .{};
     const edges = if (box.width != 0) requested_edges else 0;
     if (std.meta.eql(s.automatic_box, box) and s.automatic_edges == edges) return false;
-    if (box.width != 0) rememberFloating(s);
+    if (box.width != 0 and !x11) rememberFloating(s);
     s.automatic_box = box;
     s.automatic_edges = edges;
+    // X11's mode model retains the placement while a cover owns geometry.
+    if (x11) {
+        window_configure(s);
+        return true;
+    }
     // A cover still owns its configure; its eventual exit reads this intent.
     if (!s.maximized and !s.fullscreen and s.phase != c.INITIAL) window_configure(s);
     return true;
@@ -272,7 +279,8 @@ export fn window_auto_place(s: *Surface, requested: Box, requested_edges: u32) b
 
 export fn window_tile_step(target: ?*Surface, action: c_int) bool {
     const s = target orelse return false;
-    if (s.top == null or s.root == null or s.minimized or s.server.*.locker != null or s.fullscreen) return false;
+    const x11 = xwayland and s.xwindow != null and !s.x_unmanaged;
+    if ((!x11 and s.top == null) or s.root == null or s.minimized or s.server.*.locker != null or s.fullscreen) return false;
     const direction: snap.Direction = switch (action) {
         c.SHORTCUT_TILE_LEFT => .left,
         c.SHORTCUT_TILE_RIGHT => .right,
@@ -285,6 +293,7 @@ export fn window_tile_step(target: ?*Surface, action: c_int) bool {
     const old: snap.Layout = if (s.maximized) .maximized else if (s.tile != 0) .{ .tiled = @fromBackingInt(@intCast(s.tile - 1)) } else .floating;
     const next = snap.step(old, direction);
     if (old.eql(next)) return true;
+    if (x11) return c.xwm_apply_snap(s, if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0, next == .maximized);
     rememberFloating(s);
     s.automatic_box = .{};
     s.automatic_edges = 0;

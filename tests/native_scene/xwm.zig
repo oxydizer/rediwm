@@ -72,6 +72,7 @@ var fixture_supported: [7]u32 = undefined;
 var fixture_support_count: usize = 0;
 var fixture_check_count: usize = 0;
 var fixture_named = false;
+var fixture_normal_hints: ?[18]u32 = null;
 const first_atom = 100;
 const serial_atom = first_atom;
 const state_atom = first_atom + 3;
@@ -198,21 +199,24 @@ export fn xcb_change_property(_: Connection, mode: u8, window: u32, property: u3
     return cookie_only;
 }
 export fn xcb_get_property(_: Connection, delete: u8, window: u32, property: u32, kind: u32, offset: u32, length: u32) c.xcb_get_property_cookie_t {
-    log(.property, .{ delete, window, property, kind, offset, length });
+    // New, independently tested normal hints request; the old replay
+    // still covers precisely its recorded XWM property traffic.
+    if (property != c.XCB_ATOM_WM_NORMAL_HINTS or mode_fixture) log(.property, .{ delete, window, property, kind, offset, length });
     asked = .{ .atom = property, .window = window };
     return .{};
 }
 const texts = [_][]const u8{ "", "Terminal", "xterm\x00XTerm\x00", "xterm\x00", "\x00Class", "\x00", "a\x00b", "no end\x00\x00" };
 export fn xcb_get_property_reply(_: Connection, _: c.xcb_get_property_cookie_t, _: ?*anyopaque) ?*c.xcb_get_property_reply_t {
+    if (asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS and !mode_fixture) return null;
     if (chance(trouble)) return null;
     var words: [4]u32 = undefined;
     var bytes: []const u8 = undefined;
     var kind: u32 = c.XCB_ATOM_STRING;
     var format: u8 = 8;
     if (mode_fixture) {
-        bytes = if (asked.atom == state_atom) std.mem.sliceAsBytes(mode_values[0..mode_count]) else "";
-        kind = if (asked.atom == state_atom) c.XCB_ATOM_ATOM else c.XCB_NONE;
-        format = if (asked.atom == state_atom) 32 else 0;
+        bytes = if (asked.atom == state_atom) std.mem.sliceAsBytes(mode_values[0..mode_count]) else if (asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS and fixture_normal_hints != null) std.mem.sliceAsBytes(&fixture_normal_hints.?) else "";
+        kind = if (asked.atom == state_atom) c.XCB_ATOM_ATOM else if (asked.atom == c.XCB_ATOM_WM_NORMAL_HINTS and fixture_normal_hints != null) c.XCB_ATOM_WM_SIZE_HINTS else c.XCB_NONE;
+        format = if (kind == c.XCB_NONE) 0 else 32;
     } else if (asked.atom == state_atom) {
         for (&words) |*value| value.* = if (chance(3)) modal_atom else 300 + below(4);
         bytes = std.mem.sliceAsBytes(words[0..below(5)]);
@@ -664,6 +668,7 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     fixture_support_count = 0;
     fixture_check_count = 0;
     fixture_named = false;
+    fixture_normal_hints = null;
     mode_count = 1;
     mode_values[0] = 300; // unrelated state must survive all requests
     const before = allocations;
@@ -786,6 +791,61 @@ test "native XWM advertises and applies real EWMH cover geometry only after X an
     modeEvent(0, horizontal_atom, 0);
     try t.expectEqual(@as(i32, 75), fixture_config.x);
     try t.expectEqual(@as(i32, 120), fixture_config.y);
+    try t.expectEqual(@as(u32, 300), fixture_config.width);
+    try t.expectEqual(@as(u32, 320), fixture_config.height);
+    notifyGeometry(fixture_sequence, false);
+    commitGeometry(surface);
+    var hints: [18]u32 = @splat(0);
+    hints[0] = (1 << 4) | (1 << 5);
+    hints[5] = 200;
+    hints[6] = 150;
+    hints[7] = 1000;
+    hints[8] = 900;
+    fixture_normal_hints = hints;
+    push(c.xcb_property_notify_event_t{ .response_type = c.XCB_PROPERTY_NOTIFY, .window = 1, .atom = c.XCB_ATOM_WM_NORMAL_HINTS });
+    World.fire(false);
+    try t.expectEqual(@as(i32, 134), surface.window.limits.min_width);
+    try t.expectEqual(@as(i32, 666), surface.window.limits.max_width);
+    // Snap is a real X configure, and fullscreen restores the snap.
+    try expect(c.xwm_apply_snap(surface, 1, false));
+    try t.expectEqual(@as(u32, 1), surface.tile);
+    try t.expectEqual(@as(u32, 600), fixture_config.width);
+    try t.expectEqual(@as(u32, 840), fixture_config.height);
+    notifyGeometry(fixture_sequence, false);
+    commitGeometry(surface);
+    try expect(c.xwm_toggle_mode(surface, true));
+    notifyGeometry(fixture_sequence, false);
+    commitGeometry(surface);
+    try expect(c.xwm_toggle_mode(surface, true));
+    try t.expectEqual(@as(u32, 600), fixture_config.width);
+    notifyGeometry(fixture_sequence, false);
+    commitGeometry(surface);
+    try expect(c.xwm_apply_snap(surface, 0, false));
+    try t.expectEqual(@as(u32, 300), fixture_config.width);
+    try t.expectEqual(@as(u32, 320), fixture_config.height);
+    notifyGeometry(fixture_sequence, false);
+    commitGeometry(surface);
+    // The shared automatic tree supplies logical rectangles; the X host
+    // observes its constraints, and retains a new split intent under cover.
+    surface.automatic_box = .{ .x = 10, .y = 10, .width = 780, .height = 540 };
+    c.xwm_reconfigure(surface);
+    try t.expectEqual(@as(u32, 1000), fixture_config.width);
+    notifyGeometry(fixture_sequence, false);
+    commitGeometry(surface);
+    try expect(c.xwm_toggle_mode(surface, true));
+    notifyGeometry(fixture_sequence, false);
+    commitGeometry(surface);
+    const cover_configures = fixture_configures;
+    surface.automatic_box = .{ .x = 410, .y = 10, .width = 380, .height = 540 };
+    c.xwm_reconfigure(surface);
+    try t.expectEqual(cover_configures, fixture_configures);
+    try expect(c.xwm_toggle_mode(surface, true));
+    try t.expectEqual(@as(i32, 615), fixture_config.x);
+    try t.expectEqual(@as(u32, 570), fixture_config.width);
+    notifyGeometry(fixture_sequence, false);
+    commitGeometry(surface);
+    surface.automatic_box = .{};
+    c.xwm_reconfigure(surface);
     try t.expectEqual(@as(u32, 300), fixture_config.width);
     try t.expectEqual(@as(u32, 320), fixture_config.height);
     notifyGeometry(fixture_sequence, false);

@@ -5,6 +5,7 @@ const c = @import("native_scene");
 const layout = @import("auto_layout.zig");
 const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
+const isWindow = @import("native_surface_role.zig").isWindow;
 const Server = c.struct_server;
 const Surface = c.struct_surface;
 const alloc = std.heap.c_allocator;
@@ -84,7 +85,15 @@ pub export fn desktop_layout_set(raw: *anyopaque, enabled: bool) void {
 }
 
 fn mapped(surface: *const Surface) bool {
-    return surface.base != null and surface.top != null and surface.map_id != 0 and surface.tree != null;
+    return surface.base != null and isWindow(surface) and surface.map_id != 0 and surface.tree != null;
+}
+
+fn covered(surface: *Surface) bool {
+    if (surface.maximized or surface.fullscreen) return true;
+    if (@hasDecl(c, "xwm_layout_blocked")) {
+        if (surface.xwindow != null) return c.xwm_layout_blocked(surface);
+    }
+    return false;
 }
 
 fn floating(surface: *const Surface) bool {
@@ -103,7 +112,7 @@ pub export fn window_toggle_floating(target: ?*Surface) bool {
     if (requested.owner != null) return false;
     const surface = requested;
     const server: *Server = surface.server;
-    if (!server.automatic_layout or server.locker != null or !mapped(surface) or !workspace.visible(surface) or surface.minimized or surface.maximized or surface.fullscreen) return false;
+    if (!server.automatic_layout or server.locker != null or !mapped(surface) or !workspace.visible(surface) or surface.minimized or covered(surface)) return false;
     const was_floating = floating(surface) or surface.tile != 0;
     surface.automatic_floating = !was_floating;
     surface.automatic_override = true;
@@ -128,7 +137,7 @@ pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
     const surface = target orelse return false;
     const server: *Server = surface.server;
     if (!server.automatic_layout or server.locker != null or !eligible(surface) or !workspace.visible(surface) or
-        surface.minimized or surface.maximized or surface.fullscreen or server.head_count == 0) return false;
+        surface.minimized or covered(surface) or server.head_count == 0) return false;
     desktop_layout_sync(server);
     const current = state(server) orelse return false;
     const slot = workspace.active(server) - 1;
@@ -183,7 +192,7 @@ fn member(surface: *Surface) layout.Member {
     return .{
         .key = .{ .id = surface.map_id },
         .order = surface.map_id,
-        .active = !surface.minimized and !surface.maximized and !surface.fullscreen,
+        .active = !surface.minimized and !covered(surface),
         .min_width = @max(1, limits.min_width),
         .min_height = @max(1, limits.min_height),
         .max_width = limits.max_width,
@@ -258,7 +267,7 @@ pub export fn desktop_layout_sync(server: *Server) void {
             const rect = entry.tree.rectangle(.{ .id = surface.map_id }) orelse {
                 // Preserve the last tile intent during temporary covers;
                 // the covered window does not occupy a split rectangle.
-                if (!surface.minimized and !surface.maximized and !surface.fullscreen) clear(surface);
+                if (!surface.minimized and !covered(surface)) clear(surface);
                 continue;
             };
             surface.automatic_output = head.mode.identity;

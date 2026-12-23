@@ -267,6 +267,8 @@ void xwm_mapped(struct surface *surface);
 void xwm_commit_mode(struct surface *surface);
 void xwm_reconfigure(struct surface *surface);
 bool xwm_toggle_mode(struct surface *surface, bool fullscreen);
+bool xwm_layout_blocked(struct surface *surface);
+bool xwm_apply_snap(struct surface *surface, uint32_t tile, bool maximize);
 void xwm_forget(struct surface *surface);
 void xwm_focus(struct server *server, struct surface *target);
 void xwm_close(struct surface *surface);
