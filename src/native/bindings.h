@@ -15,6 +15,7 @@
 #include "cursor-shape-client.h"
 #include "text-input-client.h"
 #include "text-input-server.h"
+#include "input-method-server.h"
 #include "primary-selection-server.h"
 #include "drag.h"
 #include "xdg-client.h"

@@ -62,3 +62,159 @@ test "text relay follows client focus, gates parent replies and recreates proxie
     h.entries[1] = .{};
     h.entries[4] = .{};
 }
+
+test "direct IME replays real requests and rejects stale focus, locked and sensitive fields" {
+    h.globals = 0;
+    h.events = @splat(0);
+    h.method_events = @splat(0);
+    h.grab_events = @splat(0);
+    var server: c.struct_server = .{ .publish = publish };
+    var seat: c.struct_seat = .{ .server = &server, .active = true, .keymap = -1 };
+    c.wl_list_init(&seat.text.inputs);
+    const app_client: *c.struct_wl_client = @ptrCast(&seat);
+    const ime_client: *c.struct_wl_client = @ptrCast(&server);
+    var surface: c.struct_surface = .{ .base = h.entries[4].handle() };
+    surface.base.*.client = app_client;
+    seat.focus = &surface;
+    h.entries[1].data = &seat;
+    try expect(c.text_init_direct(&seat));
+    try expect(h.globals == 2);
+    h.bindings[0].?(app_client, &seat, 1, 2);
+    h.entries[2].requests(c.struct_zwp_text_input_manager_v3_interface).get_text_input.?(app_client, h.entries[2].handle(), 3, h.entries[1].handle());
+    const input = h.entries[3].handle();
+    const input_requests = h.entries[3].requests(c.struct_zwp_text_input_v3_interface);
+    h.bindings[1].?(ime_client, &seat, 1, 5);
+    h.entries[5].requests(c.struct_zwp_input_method_manager_v2_interface).get_input_method.?(ime_client, h.entries[5].handle(), h.entries[1].handle(), 6);
+    const method = h.entries[6].handle();
+    const method_requests = h.entries[6].requests(c.struct_zwp_input_method_v2_interface);
+    try expect(seat.text.method != null and seat.text.active == null);
+    try expect(h.events[c.ZWP_TEXT_INPUT_V3_ENTER] == 1);
+    input_requests.enable.?(app_client, input);
+    input_requests.set_surrounding_text.?(app_client, input, "aéz", 3, 3);
+    input_requests.set_surrounding_text.?(app_client, input, "aéz", 2, 2); // invalid UTF-8 boundary
+    input_requests.commit.?(app_client, input);
+    try expect(seat.text.active != null);
+    try expect(h.method_events[c.ZWP_INPUT_METHOD_V2_ACTIVATE] == 1);
+    try expect(h.method_events[c.ZWP_INPUT_METHOD_V2_SURROUNDING_TEXT] == 1);
+    try expect(h.method_events[c.ZWP_INPUT_METHOD_V2_DONE] == 1);
+    method_requests.commit_string.?(ime_client, method, "拼");
+    method_requests.set_preedit_string.?(ime_client, method, "字", 3, 3);
+    method_requests.delete_surrounding_text.?(ime_client, method, 2, 0);
+    method_requests.commit.?(ime_client, method, 0);
+    try expect(h.events[c.ZWP_TEXT_INPUT_V3_COMMIT_STRING] == 0);
+    method_requests.commit_string.?(ime_client, method, "拼");
+    method_requests.set_preedit_string.?(ime_client, method, "字", 3, 3);
+    method_requests.delete_surrounding_text.?(ime_client, method, 2, 0);
+    method_requests.commit.?(ime_client, method, 1);
+    try expect(h.events[c.ZWP_TEXT_INPUT_V3_COMMIT_STRING] == 1 and h.events[c.ZWP_TEXT_INPUT_V3_PREEDIT_STRING] == 1);
+    try expect(h.events[c.ZWP_TEXT_INPUT_V3_DELETE_SURROUNDING_TEXT] == 1 and h.events[c.ZWP_TEXT_INPUT_V3_DONE] == 1);
+
+    // The method's keyboard grab consumes only matching, active key events.
+    method_requests.grab_keyboard.?(ime_client, method, 7);
+    try expect(h.grab_events[c.ZWP_INPUT_METHOD_KEYBOARD_GRAB_V2_REPEAT_INFO] == 1);
+    try expect(!seat.text.key_event.?(&seat, 100, 30, c.WL_KEYBOARD_KEY_STATE_RELEASED));
+    try expect(seat.text.key_event.?(&seat, 101, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED));
+    try expect(seat.text.key_event.?(&seat, 102, 30, c.WL_KEYBOARD_KEY_STATE_RELEASED));
+    try expect(h.grab_events[c.ZWP_INPUT_METHOD_KEYBOARD_GRAB_V2_KEY] == 2);
+    try expect(seat.text.key_event.?(&seat, 103, 31, c.WL_KEYBOARD_KEY_STATE_PRESSED));
+    server.locker = @ptrCast(@alignCast(&server));
+    c.text_sync(&seat);
+    try expect(seat.text.active == null and h.method_events[c.ZWP_INPUT_METHOD_V2_DEACTIVATE] == 1);
+    try expect(h.grab_events[c.ZWP_INPUT_METHOD_KEYBOARD_GRAB_V2_KEY] == 4); // synthetic retirement release
+    try expect(!seat.text.key_event.?(&seat, 104, 32, c.WL_KEYBOARD_KEY_STATE_PRESSED));
+    try expect(!seat.text.modifiers_event.?(&seat));
+    method_requests.commit_string.?(ime_client, method, "stale");
+    method_requests.commit.?(ime_client, method, 2);
+    try expect(h.events[c.ZWP_TEXT_INPUT_V3_COMMIT_STRING] == 1);
+    server.locker = null;
+    c.text_sync(&seat);
+    try expect(seat.text.active == null); // must re-enable after enter
+    input_requests.enable.?(app_client, input);
+    input_requests.set_content_type.?(app_client, input, c.ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA, c.ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PASSWORD);
+    input_requests.set_surrounding_text.?(app_client, input, "password", 8, 8);
+    input_requests.commit.?(app_client, input);
+    try expect(seat.text.active == null and h.method_events[c.ZWP_INPUT_METHOD_V2_SURROUNDING_TEXT] == 1);
+    try expect(!seat.text.key_event.?(&seat, 105, 33, c.WL_KEYBOARD_KEY_STATE_PRESSED));
+    input_requests.disable.?(app_client, input);
+    input_requests.commit.?(app_client, input);
+    input_requests.enable.?(app_client, input);
+    input_requests.set_surrounding_text.?(app_client, input, "new", 3, 3);
+    input_requests.commit.?(app_client, input);
+    try expect(seat.text.active != null and h.method_events[c.ZWP_INPUT_METHOD_V2_ACTIVATE] == 2);
+    method_requests.commit_string.?(ime_client, method, "old focus");
+    method_requests.commit.?(ime_client, method, 1);
+    try expect(h.events[c.ZWP_TEXT_INPUT_V3_COMMIT_STRING] == 1);
+    method_requests.commit_string.?(ime_client, method, "new focus");
+    method_requests.commit.?(ime_client, method, 3);
+    try expect(h.events[c.ZWP_TEXT_INPUT_V3_COMMIT_STRING] == 2);
+    // Teardown cannot keep a method or grab pointer alive.
+    method_requests.destroy.?(ime_client, method);
+    try expect(seat.text.method == null and seat.text.active == null);
+    input_requests.destroy.?(app_client, input);
+    try expect(c.wl_list_empty(&seat.text.inputs) != 0);
+    c.text_finish(&seat);
+    c.wl_resource_destroy(h.entries[5].handle());
+    c.wl_resource_destroy(h.entries[2].handle());
+    h.entries[1] = .{};
+    h.entries[4] = .{};
+}
+
+test "direct IME newest enabled field wins and sensitive newest never falls back" {
+    h.globals = 0;
+    h.events = @splat(0);
+    h.method_events = @splat(0);
+    var server: c.struct_server = .{ .publish = publish };
+    var seat: c.struct_seat = .{ .server = &server, .active = true };
+    c.wl_list_init(&seat.text.inputs);
+    const client: *c.struct_wl_client = @ptrCast(&seat);
+    const ime: *c.struct_wl_client = @ptrCast(&server);
+    var surface: c.struct_surface = .{ .base = h.entries[4].handle() };
+    surface.base.*.client = client;
+    h.entries[1].data = &seat;
+    seat.focus = &surface;
+    try expect(c.text_init_direct(&seat));
+    h.bindings[0].?(client, &seat, 1, 2);
+    const get = h.entries[2].requests(c.struct_zwp_text_input_manager_v3_interface).get_text_input.?;
+    get(client, h.entries[2].handle(), 3, h.entries[1].handle());
+    get(client, h.entries[2].handle(), 7, h.entries[1].handle());
+    const first = h.entries[3].handle();
+    const second = h.entries[7].handle();
+    const input_requests = h.entries[3].requests(c.struct_zwp_text_input_v3_interface);
+    h.bindings[1].?(ime, &seat, 1, 5);
+    h.entries[5].requests(c.struct_zwp_input_method_manager_v2_interface).get_input_method.?(ime, h.entries[5].handle(), h.entries[1].handle(), 6);
+    const method = h.entries[6].handle();
+    const method_requests = h.entries[6].requests(c.struct_zwp_input_method_v2_interface);
+    // Enable the later-created object first. Activation, not allocation order,
+    // determines the current field.
+    input_requests.enable.?(client, second);
+    input_requests.set_surrounding_text.?(client, second, "previous", 8, 8);
+    input_requests.commit.?(client, second);
+    try expect(@as(?*anyopaque, @ptrCast(seat.text.active)) == h.entries[7].data);
+    input_requests.enable.?(client, first);
+    input_requests.set_content_type.?(client, first, c.ZWP_TEXT_INPUT_V3_CONTENT_HINT_HIDDEN_TEXT, c.ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PIN);
+    input_requests.set_surrounding_text.?(client, first, "1234", 4, 4);
+    input_requests.commit.?(client, first);
+    try expect(seat.text.active == null);
+    try expect(h.method_events[c.ZWP_INPUT_METHOD_V2_SURROUNDING_TEXT] == 1);
+    method_requests.commit_string.?(ime, method, "must not reach either field");
+    method_requests.commit.?(ime, method, 2);
+    try expect(h.events[c.ZWP_TEXT_INPUT_V3_COMMIT_STRING] == 0);
+    // An explicit new enable can reselect the previous non-sensitive field.
+    input_requests.enable.?(client, second);
+    input_requests.commit.?(client, second);
+    try expect(@as(?*anyopaque, @ptrCast(seat.text.active)) == h.entries[7].data);
+    // A focus leave clears both enable generations and retained surrounding.
+    seat.focus = null;
+    c.text_sync(&seat);
+    seat.focus = &surface;
+    c.text_sync(&seat);
+    try expect(seat.text.active == null);
+    method_requests.destroy.?(ime, method);
+    input_requests.destroy.?(client, first);
+    input_requests.destroy.?(client, second);
+    c.text_finish(&seat);
+    c.wl_resource_destroy(h.entries[5].handle());
+    c.wl_resource_destroy(h.entries[2].handle());
+    h.entries[1] = .{};
+    h.entries[4] = .{};
+}

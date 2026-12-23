@@ -192,6 +192,7 @@ fn keymapChanged(data: ?*anyopaque, _: Keyboard, format: u32, fd: i32, size: u32
     seat.format = format;
     seat.size = size;
     c.seat_desktop_ready(seat);
+    if (seat.text.keymap_event) |update| update(seat);
     var keyboards = Devices.init(&seat.keyboards);
     while (keyboards.next()) |resource| c.wl_keyboard_send_keymap(resource, format, fd, size);
     focus.sync(seat);
@@ -326,9 +327,13 @@ fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, stat
     const host = if (seat.server.*.locker != null) null else focus.hostOf(seat);
     if (pressed) {
         if (host) |shell| if (shellKey(seat, shell, code)) return;
+        if (seat.text.key_event) |route| if (route(seat, time, code, state)) return;
         const held: *u32 = @ptrCast(@alignCast(c.wl_array_add(&seat.keys, @sizeOf(u32)) orelse return));
         held.* = code;
-    } else if (!release(seat, code) and !seat.desktop_focus) return;
+    } else {
+        if (seat.text.key_event) |route| if (route(seat, time, code, state)) return;
+        if (!release(seat, code) and !seat.desktop_focus) return;
+    }
     if (host) |shell| if (seat.desktop_focus) {
         shell.key.?(shell.context, code, pressed);
         return c.desktop_changed(seat.server);
@@ -349,6 +354,7 @@ fn modifiersChanged(data: ?*anyopaque, _: Keyboard, _: u32, depressed: u32, latc
     seat.locked = locked;
     seat.group = group;
     focus.desktopModifiers(seat);
+    if (seat.text.modifiers_event) |route| if (route(seat)) return;
     const event = focus.nextSerial(seat);
     var keyboards = Devices.init(&seat.keyboards);
     while (keyboards.next()) |resource| {
@@ -360,6 +366,7 @@ fn repeatChanged(data: ?*anyopaque, _: Keyboard, rate: i32, delay: i32) callconv
     const seat = from(data);
     seat.rate = rate;
     seat.delay = delay;
+    if (seat.text.repeat_event) |update| update(seat);
     if (focus.hostOf(seat)) |host| host.repeat.?(host.context, rate, delay);
     var keyboards = Devices.init(&seat.keyboards);
     while (keyboards.next()) |resource| {

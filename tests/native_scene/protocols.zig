@@ -327,6 +327,8 @@ const List = c.struct_wl_list;
 pub var notifications: List = undefined;
 pub var late_events: usize = 0;
 pub var events: [8]u32 = @splat(0);
+pub var method_events: [8]u32 = @splat(0);
+pub var grab_events: [8]u32 = @splat(0);
 
 export fn wl_resource_get_version(r: [*c]const c.struct_wl_resource) c_int {
     return entry(@constCast(r)).version;
@@ -347,7 +349,11 @@ export fn wl_resource_get_client(r: R) Client {
 }
 export fn wl_resource_post_event(r: R, opcode: u32, ...) void {
     if (r == entries[3].handle()) events[opcode] += 1;
-    if (r == entries[6].handle()) late_events += 1;
+    if (r == entries[6].handle()) {
+        late_events += 1;
+        if (opcode < method_events.len) method_events[opcode] += 1;
+    }
+    if (r == entries[7].handle() and opcode < grab_events.len) grab_events[opcode] += 1;
     if (r == entries[2].handle() and opcode == c.WL_OUTPUT_DONE) output_done += 1;
 }
 
