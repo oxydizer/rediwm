@@ -9,6 +9,7 @@ const protocol = @import("player_link_protocol.zig");
 const Observer = @import("player_link_observer.zig").Observer;
 const uri_codec = @import("../player/mpris_codec.zig");
 const session_address = @import("../player/session_address.zig");
+const player_launch = @import("player_launch.zig");
 const reaper_mod = @import("reaper.zig");
 const a = std.heap.c_allocator;
 const io = std.Io.Threaded.global_single_threaded;
@@ -100,6 +101,8 @@ fn missingOwner(reply: wire.Message) bool {
 
 const Worker = struct {
     address: []u8,
+    // Files owns this I/O context until every window worker is joined.
+    process_io: std.Io,
     mutex: std.Io.Mutex = .init,
     input: c_int,
     output: c_int,
@@ -131,7 +134,7 @@ const Worker = struct {
         return self.stopping;
     }
 
-    fn start(environ: std.process.Environ) !*Worker {
+    fn start(process_io: std.Io, environ: std.process.Environ) !*Worker {
         const address = try session_address.resolve(a, environ);
         errdefer a.free(address);
         const self = try a.create(Worker);
@@ -140,7 +143,7 @@ const Worker = struct {
         errdefer _ = std.posix.system.close(input);
         const output = platform.wake.create() orelse return error.WakeUnavailable;
         errdefer _ = std.posix.system.close(output);
-        self.* = .{ .address = address, .input = input, .output = output };
+        self.* = .{ .address = address, .process_io = process_io, .input = input, .output = output };
         self.observer.context = self;
         self.observer.on_change = publish;
         self.thread = try std.Thread.spawn(.{}, run, .{self});
@@ -285,10 +288,11 @@ const Worker = struct {
     }
 
     fn spawn(cmd: *const Command) !void {
-        const argv = [_][]const u8{ cmd.executable, if (cmd.scope) "--scope" else "--no-scope", "--", cmd.path };
-        var child = try std.process.spawn(io.io(), .{ .argv = &argv });
+        // Spawning allocates argv and inherits the Files process environment.
+        // The allocation-free global I/O context is only for synchronization.
+        var child = try player_launch.spawn(cmd.worker.process_io, cmd.executable, cmd.scope, cmd.path);
         const thread = std.Thread.spawn(.{}, reapChild, .{child}) catch |err| {
-            child.kill(io.io());
+            child.kill(cmd.worker.process_io);
             return err;
         };
         thread.detach();
@@ -296,6 +300,8 @@ const Worker = struct {
 
     fn reapChild(value: std.process.Child) void {
         var child = value;
+        // A detached child may outlive its window. POSIX wait needs no allocator
+        // or window-owned I/O context.
         _ = child.wait(io.io()) catch return;
     }
 
@@ -355,9 +361,9 @@ pub const Link = struct {
     handle: *Worker,
     reaper: ?*reaper_mod.Reaper = null,
 
-    pub fn start(environ: std.process.Environ, reaper: ?*reaper_mod.Reaper) ?Link {
+    pub fn start(process_io: std.Io, environ: std.process.Environ, reaper: ?*reaper_mod.Reaper) ?Link {
         if (reaper) |owner| owner.reserve() catch return null;
-        const worker = Worker.start(environ) catch {
+        const worker = Worker.start(process_io, environ) catch {
             if (reaper) |owner| owner.releaseReservation();
             return null;
         };
