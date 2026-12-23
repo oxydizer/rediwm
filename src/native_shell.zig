@@ -165,7 +165,7 @@ const Shell = struct {
                 if (server.xwm != null) c.xwm_finish(server);
             }
             c.security_finish(server);
-            c.desktop_clipboard_clear_owned(server);
+            if (self.host.clipboard_retire) |retire| retire(self.host.context);
             self.host.stop.?(self.host.context);
             server.desktop_input = null;
         }

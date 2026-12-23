@@ -83,7 +83,14 @@ const App = struct {
     fn menuOpen(_: ?*anyopaque) callconv(.c) bool {
         return menu_open;
     }
+    fn retireClipboard(_: ?*anyopaque) callconv(.c) void {
+        std.debug.assert(server.desktop_input != null);
+        std.debug.assert(!selection_retired);
+        selection_retired = true;
+        retirement_calls += 1;
+    }
     const host: c.struct_desktop_host = .{
+        .clipboard_retire = retireClipboard,
         .xwayland_fd = -1,
         .start = start,
         .stop = stop,
@@ -120,13 +127,6 @@ export fn security_init(_: *Server) bool {
 }
 export fn security_finish(_: *Server) void {
     log(.security, .{});
-}
-export fn desktop_clipboard_clear_owned(owner: ?*anyopaque) void {
-    std.debug.assert(owner == @as(?*anyopaque, &server));
-    std.debug.assert(server.desktop_input != null);
-    std.debug.assert(!selection_retired);
-    selection_retired = true;
-    retirement_calls += 1;
 }
 export fn foreign_init(_: *Server) bool {
     return true;
