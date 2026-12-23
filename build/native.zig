@@ -1,4 +1,4 @@
-//! Assemble the independent native C backend and the production Zig desktop.
+//! Assemble the native backend objects and the production Zig desktop.
 const std = @import("std");
 const support = @import("support.zig");
 
@@ -95,7 +95,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     }
     if (xwayland) {
         archive.addArg("xwayland=1");
-        archive.addFileInput(b.path("src/native/xwm.c"));
         module.addImport("c_xserver", support.cHeader(b, target, module.optimize.?, b.path("src/native/xserver.h"), &.{"xau"}));
         module.linkSystemLibrary("xau", .{});
         archive.addFileInput(b.path("src/native/xselection.h"));

@@ -151,6 +151,9 @@ export fn wl_global_create(_: ?*c.struct_wl_display, interface: Interface, versi
     global_count += 1;
     return @ptrCast(&global_count);
 }
+pub fn dropGlobals() void {
+    global_count = 0;
+}
 pub fn globalData(interface: Interface) ?*anyopaque {
     for (globals[0..global_count]) |global| if (global.interface == interface) return global.data;
     unreachable;

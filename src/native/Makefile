@@ -12,16 +12,11 @@ xdg := $(stable)/xdg-shell/xdg-shell.xml
 viewporter := $(stable)/viewporter/viewporter.xml
 libs := wayland-server pixman-1
 server := $(out)/rediwm-native-headless
-native_objects :=
 protocol_objects := $(addprefix $(out)/,xdg.o fractional-scale.o xdg-output.o color-management.o layer-shell.o xdg-dialog.o capture-source.o capture-copy.o session-lock.o security-context.o ext-foreign-list.o presentation-protocol.o fifo.o commit-timing.o viewporter.o single-pixel-buffer.o alpha-modifier.o)
 ifeq ($(xwayland),1)
-CPPFLAGS += -DREDIWM_NATIVE_XWAYLAND
 scene_flags += -DREDIWM_NATIVE_XWAYLAND=1
 libs += xcb xcb-composite xcb-xfixes
-native_objects += $(out)/xwm.o
-$(out)/xwm.o: xselection.h
 protocol_objects += $(out)/xwayland-shell.o
-$(out)/xwm.o $(out)/scene.zig $(out)/seat.zig: $(out)/xwayland-shell-server.h
 endif
 ifneq ($(renderer),pixman)
 libs += libdrm gbm
@@ -48,7 +43,7 @@ endif
 ifeq ($(renderer),vulkan)
 gpu_headers += ../vk/dma_layout.h ../vk/pipeline_build.h ../scene_quad.h texture_mapping.h $(out)/shader_modules.h $(out)/draw_uniforms.h
 endif
-common := $(native_objects) $(protocol_objects) $(out)/node.o
+common := $(protocol_objects) $(out)/node.o
 node_headers := color.h layer.h capture.h lock.h output.h window.h popup.h ../node_core.h ../node_attachment.h ../scene_graph.h ../scene_sector.h
 $(out)/node.o: ../node.c $(node_headers) Makefile | $(out)
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) $(shell pkg-config --cflags wayland-server pixman-1) -c $< -o $@
@@ -61,9 +56,9 @@ $(server): $(scene_sources) $(if $(gpu_headers),../native_dmabuf.zig ../native_d
 
 scene_protocols := capture-source capture-copy color-management layer-shell security-context session-lock xdg xdg-dialog ext-foreign-list fifo commit-timing presentation-protocol viewporter single-pixel-buffer alpha-modifier fractional-scale xdg-output
 scene_headers := $(foreach name,$(scene_protocols),$(out)/$(name)-server.h)
-$(native_objects): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h Makefile
-	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I.. -I$(out) $(shell pkg-config --cflags $(libs)) -c $< -o $@
-
+ifeq ($(xwayland),1)
+scene_headers += $(out)/xwayland-shell-server.h
+endif
 idle_objects := $(out)/ext-idle-notify.o $(out)/idle-inhibit.o
 pointer_protocols := pointer-constraints relative-pointer pointer-warp
 pointer_objects := $(addprefix $(out)/,$(addsuffix .o,$(pointer_protocols)))
@@ -202,6 +197,11 @@ test-xlaunch: | $(out)
 # The fixtures replace the XCB library. No X server is contacted.
 $(out)/x11.zig: $(out)/seat.zig xselection.h $(out)/xwayland-shell-server.h
 	zig translate-c -lc -DREDIWM_NATIVE_XWAYLAND=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 xcb xcb-composite xcb-xfixes) -I$(out) bindings.h > $@
+
+.PHONY: test-xwm
+test-xwm: $(out)/x11.zig $(out)/xwayland-shell.o
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_xwm.zig -Mnative_scene=$< -femit-bin=$(out)/xwm-test.o
+	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/xwm.zig -Mnative_scene=$< $(out)/xwm-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server)
 
 .PHONY: test-xselection
 test-xselection: $(out)/x11.zig
