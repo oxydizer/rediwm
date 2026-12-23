@@ -95,6 +95,7 @@ test "windows follow monitor identity, fall back to primary and keep restore bou
         win.tree = c.rediwm_tree_create(&scene.*.tree);
         win.visual.buffer = &buffer;
         win.visual.surface = win;
+        c.wl_list_init(&win.color_feedback);
         win.map_id = i + 1;
         win.top = h.entries[1].handle();
         win.visual.primary = 1;
@@ -134,6 +135,7 @@ test "output binding follows version, reports membership once and refreshes on l
     var surface: c.struct_surface = .{ .server = &server, .base = h.entries[2].handle() };
     h.entries[2] = .{};
     surface.visual.outputs = 1;
+    c.wl_list_init(&surface.color_feedback);
     c.wl_list_insert(&server.surfaces, &surface.link);
     for (1..5) |version| {
         h.events = @splat(0);

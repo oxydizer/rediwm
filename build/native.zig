@@ -39,7 +39,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     archive.addArgs(&.{ "archive", b.fmt("renderer={s}", .{@tagName(renderer)}) });
     const objects = archive.addOutputDirectoryArg2("native", .{ .prefix = "out=", .make_absolute = true });
     for ([_][]const u8{
-        "native/color.c",
         "native/color.h",
         "native/output.h",
         "native/Makefile",
