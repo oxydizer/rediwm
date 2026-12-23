@@ -27,6 +27,7 @@ const start_id = std.math.maxInt(u64);
 const capture_id = start_id - 1;
 const notice_id = start_id - 2;
 const power_id = start_id - 3;
+const clock_id = start_id - 4;
 pub const Box = struct {
     x: i32 = 0,
     y: i32 = 0,
@@ -82,18 +83,22 @@ clock_date: [128]u8 = @splat(0),
 clock_locale: c.locale_t = null,
 clock_cell: i32 = 0,
 clock_box: Box = .{},
+calendar: @import("native_calendar.zig") = .{},
 next_tick: i64 = 0,
 visible: bool = false,
 inspection: Inspection = .{},
 
 pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const config.loader.Config) void {
     self.start.init(io, env);
+    self.calendar.io = io;
+    self.calendar.env = env;
     self.start.power_available = true;
     const loaded = prefs orelse return;
     self.sections = loaded.compositor.taskbar_items;
     self.position = loaded.compositor.taskbar_position;
     self.alignment = loaded.compositor.taskbar_alignment;
     self.icons_only = loaded.compositor.taskbar_icons_only;
+    self.calendar.prefs = loaded.region;
     self.region.clock_24h = loaded.region.clock_24h;
     self.region.clock_show_seconds = loaded.region.clock_show_seconds;
     self.region.clock_show_day = loaded.region.clock_show_day;
@@ -131,6 +136,7 @@ pub fn deinit(self: *Bar) void {
     if (self.clock_locale) |locale| c.freelocale(locale);
     self.start.deinit();
     self.emoji.deinit();
+    self.calendar.dismiss();
     self.windows.deinit(a);
     self.chips.deinit(a);
     self.scratch.deinit(a);
@@ -287,9 +293,13 @@ pub fn layoutMenu(self: *Bar) void {
     var notice_anchor = self.notice_box;
     notice_anchor.x += self.box.x;
     notice_anchor.y += self.box.y;
-    if (self.start.open or self.power_menu.open or self.emoji.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
+    if (self.start.open or self.power_menu.open or self.emoji.open or self.calendar.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
     self.power_menu.layout(self.output);
     self.emoji.layout(self.output);
+    var clock_anchor = self.clock_box;
+    clock_anchor.x += self.box.x;
+    clock_anchor.y += self.box.y;
+    self.calendar.layout(self.work, clock_anchor, self.position);
 }
 
 pub fn dismiss(self: *Bar) void {
@@ -298,11 +308,12 @@ pub fn dismiss(self: *Bar) void {
     self.notices.dismiss();
     self.power_menu.dismiss();
     self.emoji.dismiss();
+    self.calendar.dismiss();
     self.dirty = true;
 }
 
 pub fn menuOpen(self: *const Bar) bool {
-    return self.start.open or self.notices.open or self.power_menu.open or self.emoji.open;
+    return self.start.open or self.notices.open or self.power_menu.open or self.emoji.open or self.calendar.open;
 }
 
 pub fn menuVisible(self: *const Bar) bool {
@@ -312,7 +323,7 @@ pub fn menuVisible(self: *const Bar) bool {
 }
 
 pub fn menuPaint(self: *Bar, pixels: [*c]u32) bool {
-    return if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
+    return if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else self.notices.paint(pixels);
 }
 
 pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u64, result: *native.struct_panel_box, delay: *c_int) bool {
@@ -331,13 +342,14 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     if (self.notices.tick(delay)) self.dirty = true;
     if (self.power_menu.tick(delay)) self.dirty = true;
     if (self.emoji.tick(delay)) self.dirty = true;
+    if (self.calendar.tick(delay)) self.dirty = true;
     if (self.output.width != width or self.output.height != height) {
         self.output = .{ .width = width, .height = height };
         self.dirty = true;
     }
     if (self.dirty) self.arrange();
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
-    const menu = if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.start.open) self.start.box else self.notices.box;
+    const menu = if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.calendar.open) self.calendar.box else if (self.start.open) self.start.box else self.notices.box;
     result.menu_x = menu.x;
     result.menu_y = menu.y;
     result.menu_width = menu.width;
@@ -414,6 +426,10 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
     if (capture.width > 0) chip_text.drawCaptureLabel(pixels, width, height, Taskbar.capture_label, capture.x, capture.width, capture.height, 0, -capture.y, 1);
     const area = self.clock_box;
     if (area.width > 0) {
+        if (self.hover == clock_id or self.calendar.open) {
+            var r = ui.paint.Renderer.init(pixels, width, height, 1);
+            r.fillRect(@floatFromInt(area.x), @floatFromInt(area.y), @floatFromInt(area.width), @floatFromInt(area.height), .{ .color = ui.theme.shellPalette().surface_hover, .radius = 8 });
+        }
         const time = std.mem.trimStart(u8, std.mem.sliceTo(&self.clock_time, 0), " ");
         const date = std.mem.sliceTo(&self.clock_date, 0);
         chip_text.drawClock(pixels, width, height, 1, date, clock.makeLine(time, 1, self.clock_cell) catch null, area.x, area.width, area.height, 0, -area.y, !self.position.vertical() and self.region.clock_date_position == .beside);
@@ -469,10 +485,12 @@ pub fn motion(self: *Bar, x: f64, y: f64, inside: bool, changed: *bool) bool {
     if (hit and self.capture_box.contains(local_x, local_y)) id = capture_id;
     if (hit and self.notice_box.contains(local_x, local_y)) id = notice_id;
     if (hit and self.power_box.contains(local_x, local_y)) id = power_id;
-    const center_changed = self.notices.motion(x, y, inside and !self.start.open and !self.power_menu.open and !self.emoji.open);
+    if (hit and self.clock_box.contains(local_x, local_y)) id = clock_id;
+    const center_changed = self.notices.motion(x, y, inside and !self.start.open and !self.power_menu.open and !self.emoji.open and !self.calendar.open);
     const power_changed = self.power_menu.motion(x, y, inside);
     const emoji_changed = self.emoji.motion(x, y, inside);
-    changed.* = self.start.motion(x, y, inside) or center_changed or power_changed or emoji_changed or id != self.hover or (!inside and self.pressed != 0);
+    const calendar_changed = self.calendar.motion(x, y, inside);
+    changed.* = self.start.motion(x, y, inside) or center_changed or power_changed or emoji_changed or calendar_changed or id != self.hover or (!inside and self.pressed != 0);
     if (!inside) self.pressed = 0;
     self.hover = id;
     self.dirty = self.dirty or changed.*;
@@ -488,6 +506,12 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
     }
     const primary = 0x110;
     if (code != primary) return 0;
+    if (self.calendar.open) {
+        self.calendar.button(pressed);
+        self.layoutMenu();
+        self.dirty = true;
+        return 0;
+    }
     if (self.power_menu.open) {
         self.power_menu.button(pressed);
         self.layoutMenu();
@@ -520,6 +544,11 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         native.desktop_stop_capture(server);
         return 0;
     }
+    if (last == clock_id) {
+        self.calendar.show();
+        self.layoutMenu();
+        return 0;
+    }
     if (last == power_id) {
         self.openPower();
         return 0;
@@ -538,6 +567,7 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
 pub fn openPower(self: *Bar) void {
     self.start.dismiss();
     self.notices.dismiss();
+    self.calendar.dismiss();
     self.power_menu.show();
     self.layoutMenu();
     self.dirty = true;
@@ -561,6 +591,12 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         start.x += self.box.x;
         start.y += self.box.y;
         controls.append(mem, .{ .id = "taskbar/start", .rect = start.rect() }) catch return;
+    }
+    if (self.visible and self.clock_box.width > 0) {
+        var b = self.clock_box;
+        b.x += self.box.x;
+        b.y += self.box.y;
+        controls.append(mem, .{ .id = "taskbar/clock", .rect = b.rect() }) catch return;
     }
     if (self.visible and self.notice_box.width > 0) {
         var b = self.notice_box;
@@ -592,7 +628,7 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         .list_view = false,
         .location_field = empty,
         .toolbar = controls.items,
-        .menu = if (self.emoji.open) self.emoji.snapshot(mem) else if (self.power_menu.open) self.power_menu.snapshot(mem) else if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
+        .menu = if (self.emoji.open) self.emoji.snapshot(mem) else if (self.power_menu.open) self.power_menu.snapshot(mem) else if (self.calendar.open) self.calendar.snapshot(mem) else if (self.start.open) self.start.snapshot(mem) else self.notices.snapshot(mem),
         .breadcrumbs = &.{},
         .sidebar_rows = &.{},
         .viewport = if (self.visible) self.work.rect() else self.output.rect(),

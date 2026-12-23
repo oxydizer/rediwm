@@ -148,6 +148,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const emoji_tests = b.addTest(.{ .root_module = module, .filters = &.{"native emoji view"} });
     const run_emoji_tests = b.addRunArtifact(emoji_tests);
     b.step("test-native-emoji", "Paint and operate the shared native emoji view").dependOn(&run_emoji_tests.step);
+    const calendar_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native calendar", "calendar leap", "calendar dates", "calendar controls" } });
+    const run_calendar_tests = b.addRunArtifact(calendar_tests);
+    b.step("test-native-calendar", "Paint and exercise the shared calendar").dependOn(&run_calendar_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

@@ -48,6 +48,12 @@ const KeyTarget = struct {
             self.bar.dirty = true;
             return;
         }
+        if (self.bar.calendar.open) {
+            self.bar.calendar.key(sym);
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
         if (self.bar.power_menu.open) {
             _ = self.bar.power_menu.key(sym, self.shift);
             self.host.runPowerSelection();
@@ -77,7 +83,7 @@ const KeyTarget = struct {
     }
 
     pub fn keyRepeats(self: *KeyTarget, sym: u32, text: []const u8) bool {
-        if (self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open) return false;
+        if (self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open or self.bar.calendar.open) return false;
         if (self.bar.start.open) return !self.ctrl and !self.alt and switch (sym) {
             c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => true,
             else => text.len > 0 and text[0] >= ' ' and text[0] != 127,
@@ -1152,4 +1158,5 @@ test {
     _ = @import("session/native_power_actions.zig");
     _ = @import("taskbar/native_power_menu.zig");
     _ = @import("taskbar/native_emoji.zig");
+    _ = @import("taskbar/native_calendar.zig");
 }

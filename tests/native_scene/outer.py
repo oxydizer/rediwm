@@ -179,6 +179,33 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         print("PASS: native emoji hotkey, shared picker, focused Editor insertion and saved UTF-8")
         sys.exit(0)
 
+    if "--calendar" in sys.argv:
+        assert desktop_binary
+        import desktop
+        from PIL import ImageChops
+        from ui_driver import UIDriver
+        ui = UIDriver(ipc)
+        ipc.maximize(identity)
+        wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320,
+                 "calendar test needs a larger nested viewport", timeout=5)
+        ui.client_click(identity, "taskbar/clock")
+        def calendar_menu():
+            menu = ui.client_snapshot(identity).get("menu")
+            return menu if menu and menu["kind"] == "calendar" else None
+        rows = wait_for(calendar_menu, "native calendar did not open")["rows"]
+        assert {r["id"] for r in rows} == {"calendar/today", "calendar/previous_month", "calendar/next_month"}
+        before = desktop.picture(ipc, identity, root)
+        ui.client_click(identity, {"menu": "calendar/next_month"})
+        wait_for(lambda: ImageChops.difference(before, desktop.picture(ipc, identity, root)).getbbox(),
+                 "next month did not repaint", timeout=5)
+        ui.client_click(identity, {"menu": "calendar/today"})
+        ipc.key_down_up(1)
+        wait_for(lambda: not ui.client_snapshot(identity).get("menu"), "Escape did not close calendar")
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        print("PASS: native clock calendar, rendered month navigation, today and Escape")
+        sys.exit(0)
+
     if "--power-menu" in sys.argv:
         assert desktop_binary
         from ui_driver import UIDriver
