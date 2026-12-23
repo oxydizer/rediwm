@@ -130,7 +130,7 @@ $(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-
 gles:
 	$(MAKE) renderer=gles all nested
 
-nested_sources := $(out)/nested.o $(out)/seat.o $(out)/seat_serial.o $(out)/idle.o $(out)/seat_scroll.o $(out)/pointer.o $(out)/clipboard.o $(out)/drag.o $(out)/cursor.o $(out)/touch.o $(out)/activation.o $(out)/text_input.o
+nested_sources := $(out)/nested.o $(out)/seat.o $(out)/idle.o $(out)/seat_scroll.o $(out)/pointer.o $(out)/clipboard.o $(out)/drag.o $(out)/cursor.o $(out)/touch.o $(out)/activation.o $(out)/text_input.o
 $(out)/activation.o: $(out)/xdg-activation-server.h
 $(out)/text_input.o: $(out)/text-input-server.h $(out)/text-input-client.h
 $(out)/pointer.o: seat_internal.h $(foreach name,$(pointer_protocols),$(out)/$(name)-client.h $(out)/$(name)-server.h)
@@ -145,11 +145,11 @@ $(out)/cursor.o: $(out)/cursor-shape-server.h $(out)/cursor-shape-client.h
 .PHONY: nested
 nested: $(out)/rediwm-native-nested
 
-$(out)/rediwm-native-nested: ../native_nested.zig ../platform/login_io.zig ../native_headless.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
-	zig build-exe $(ZIG_FLAGS) --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
+$(out)/rediwm-native-nested: ../native_serial.zig $(out)/seat.zig ../native_nested.zig ../platform/login_io.zig ../native_headless.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
+	zig build-exe $(ZIG_FLAGS) --dep native_seat --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig -Mnative_seat=$(out)/seat.zig $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
 
 $(out)/nested.o $(out)/seat.o: $(out)/xdg-client.h
-$(out)/seat.o $(out)/seat_serial.o $(out)/seat_scroll.o: seat_internal.h
+$(out)/seat.o $(out)/seat_scroll.o: seat_internal.h
 $(out)/idle.o: $(out)/ext-idle-notify-server.h $(out)/idle-inhibit-server.h
 $(out)/nested.o: $(out)/presentation-protocol-client.h $(out)/fractional-scale-client.h $(out)/viewporter-client.h
 $(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h Makefile
@@ -170,3 +170,13 @@ endif
 archive: $(out)/librediwm-native.a
 $(out)/librediwm-native.a: $(nested_objects) $(common) $(kms_objects)
 	$(AR) rcs $@ $^
+
+$(out)/seat.zig: $(wildcard *.h) $(node_headers) ../surface_layout.h Makefile | $(out)
+	zig translate-c -lc $(shell pkg-config --cflags wayland-server pixman-1) seat.h > $@.tmp
+	mv $@.tmp $@
+
+.PHONY: test-serial
+test-serial: $(out)/seat.zig
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_seat -Mroot=../native_serial.zig -Mnative_seat=$< -femit-bin=$(out)/serial-test.o
+	$(CC) -UNDEBUG -I. $(shell pkg-config --cflags wayland-server pixman-1) ../../tests/native_scene/serial.c $(out)/serial-test.o -o $(out)/serial-test
+	$(out)/serial-test

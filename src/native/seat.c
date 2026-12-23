@@ -106,7 +106,7 @@ static void focus(struct seat *seat, struct surface *target) {
   wl_resource_for_each(resource, &seat->keyboards)
     if (owns(resource, seat->focus)) wl_keyboard_send_leave(resource, leave, seat->focus->base);
   seat->focus = target;
-  seat->input_count = seat->primary_count = seat->input_next = 0;
+  seat_reset_serials(seat);
   window_focus(seat->server, target);
   wl_resource_for_each(resource, &seat->keyboards)
     if (owns(resource, target)) keyboard_enter(seat, resource, enter);

@@ -57,6 +57,7 @@ void seat_capabilities(struct seat *, uint32_t flags);
 void seat_activate_window(struct seat *, struct surface *);
 void seat_motion(void *, struct wl_pointer *, uint32_t, wl_fixed_t, wl_fixed_t);
 void seat_button(void *, struct wl_pointer *, uint32_t, uint32_t, uint32_t, uint32_t);
+void seat_reset_serials(struct seat *);
 bool seat_take_serial(struct seat *, struct wl_client *, uint32_t serial, enum serial_use);
 bool idle_init(struct seat *);
 void idle_activity(struct seat *);
