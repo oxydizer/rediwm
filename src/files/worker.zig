@@ -618,14 +618,14 @@ pub const Worker = struct {
                     _ = c.read(self.wake, &count, @sizeOf(u64));
                 }
                 if (poll_res > 0 and (fds[1].revents & c.POLLIN != 0)) {
-                    const update = dir_watch.drain(dir_watcher) catch blk: {
+                    const listing_update = dir_watch.drain(dir_watcher) catch blk: {
                         dir_watcher.deinit();
                         dir_watcher = platform.watch.Watcher.init() catch platform.watch.Watcher{};
                         dir_watch = .{};
                         break :blk platform.watch.PathWatch.Update{ .changed = true, .rearm = true };
                     };
-                    if (update.changed) self.rescan_requested.store(true, .release);
-                    if (update.rearm) rearm_listing = true;
+                    if (listing_update.changed) self.rescan_requested.store(true, .release);
+                    if (listing_update.rearm) rearm_listing = true;
                 }
                 if (poll_res > 0 and (fds[3].revents & c.POLLIN != 0)) {
                     var events: GitChanges = .{};
