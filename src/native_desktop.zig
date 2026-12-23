@@ -272,6 +272,7 @@ const Host = struct {
     guard: ?*Guard = null,
     managed_seat: bool,
     supervised_session: bool = false,
+    autostart_gate: @import("session/autostart_policy.zig").Gate = .{},
     xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
@@ -501,6 +502,23 @@ const Host = struct {
         const self = from(context);
         result catch return native.desktop_session_failed(self.server);
         std.log.info("native session ready on {s}", .{self.socket});
+        self.launchSessionClients();
+    }
+
+    fn launchSessionClients(self: *Host) void {
+        const app = if (self.app) |*value| value else return;
+        // The first physical frame and supervisor acknowledgment are already
+        // established. Enqueue work on the desktop worker, never run a
+        // configured shell or read disk on the compositor dispatch thread.
+        const policy = @import("session/autostart_policy.zig");
+        const prefs = if (self.preferences) |*value| value else null;
+        policy.dispatch(&self.autostart_gate, self.verifiedLogin(), true, if (prefs) |value| value.autostart else &.{}, if (prefs) |value| value.notifications.daemon else "", config.loader.isDesktopClient, app.worker, enqueueAutostart);
+    }
+
+    fn enqueueAutostart(context: *anyopaque, kind: @import("session/autostart_policy.zig").Launch, command: []const u8) void {
+        const worker: *watcher.Worker = @ptrCast(@alignCast(context));
+        if (!worker.launchShortcut(if (kind == .restore_alarms) .restore_alarms else .shell, command, 0))
+            std.log.warn("could not queue native session client", .{});
     }
 
     fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
@@ -2112,6 +2130,7 @@ test {
     _ = @import("transfers/client_core.zig");
     _ = @import("taskbar/native_transfers.zig");
     _ = @import("taskbar/native_workspace_menu.zig");
+    _ = @import("session/autostart_policy.zig");
     _ = @import("desktop/shortcut_launch.zig");
     _ = @import("desktop/watcher_commands.zig");
     _ = @import("tray_service.zig");

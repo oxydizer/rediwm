@@ -614,7 +614,10 @@ The supervisor verifies the login and checks contention before granting
 activation publication, as in the production session. A text-VT login that
 does not meet those checks still uses the private child environment. It does
 not replace the other desktop's activation environment. Native readiness
-does not write the wlroots portal configuration. The target selector is
+does not write the wlroots portal configuration. Once acknowledged, a
+verified primary physical native session enqueues the configured autostart
+commands and restores Clock alarms using its sibling executable. Direct,
+nested and nonprimary physical sessions do not start these login clients. The target selector is
 passed only to the compositor generation over its inherited supervisor
 authority; sibling applications do not inherit selector variables.
 

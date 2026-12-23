@@ -243,16 +243,12 @@ fn spawnTracked(server: *Server, cmd: []const u8, helper: bool, argv: []const []
 }
 
 pub fn spawnAutostartCommand(server: *Server, cmd: []const u8) void {
-    if (std.mem.eql(u8, cmd, server.config.notifications.daemon)) return;
-    if (std.mem.eql(u8, cmd, "dunst") and server.config.notifications.daemon.len == 0) {
-        log.warn("ignoring legacy dunst autostart; use [notifications] daemon to select an external daemon", .{});
-        return;
+    switch (@import("../session/autostart_policy.zig").decide(cmd, server.config.notifications.daemon, @import("config").loader.isDesktopClient(cmd))) {
+        .notification_daemon => return,
+        .legacy_dunst => log.warn("ignoring legacy dunst autostart; use [notifications] daemon to select an external daemon", .{}),
+        .retired_desktop => log.warn("ignoring rediwm-desktop autostart: the compositor draws the desktop; use [desktop] enabled", .{}),
+        .launch => spawnHelper(server, cmd),
     }
-    if (@import("config").loader.isDesktopClient(cmd)) {
-        log.warn("ignoring rediwm-desktop autostart: the compositor draws the desktop; use [desktop] enabled", .{});
-        return;
-    }
-    spawnHelper(server, cmd);
 }
 
 // Only a real login restores alarms. Clock checks its own state and exits

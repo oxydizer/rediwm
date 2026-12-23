@@ -3,7 +3,7 @@
 //! resolved at execution time, not from stale launcher UI strings.
 const std = @import("std");
 
-pub const Kind = enum { file_manager, terminal, shell, custom, monitor, files_path };
+pub const Kind = enum { file_manager, terminal, shell, custom, monitor, files_path, restore_alarms };
 
 pub fn classify(command: []const u8) Kind {
     if (std.mem.eql(u8, command, "rediwm-files") or std.mem.eql(u8, command, "default-file-manager")) return .file_manager;
@@ -16,6 +16,7 @@ pub fn builtin(kind: Kind) ?[]const u8 {
         .file_manager, .files_path => "rediwm-files",
         .terminal => "rediwm-terminal",
         .monitor => "rediwm-monitor",
+        .restore_alarms => "rediwm-clock",
         else => null,
     };
 }
@@ -41,6 +42,7 @@ test "native shortcut launch distinguishes preferences, managed argv and legacy 
     try t.expectEqual(Kind.terminal, classify("foot"));
     try t.expectEqual(Kind.shell, classify("foot -e something"));
     try t.expectEqualStrings("rediwm-monitor", builtin(.monitor).?);
+    try t.expectEqualStrings("rediwm-clock", builtin(.restore_alarms).?);
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const mem = arena.allocator();
