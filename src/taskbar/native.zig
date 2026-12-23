@@ -262,12 +262,12 @@ fn arrange(self: *Bar) void {
         const center = @divTrunc(box.height - button_size, 2);
         self.power_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
     }
-    self.layoutMenu();
     self.clock_box = .{};
     if (arranged.x[cid]) |offset| {
         const pos: i32 = @intFromFloat(@round(offset));
         self.clock_box = if (side) .{ .y = pos, .width = box.height, .height = band } else .{ .x = pos, .width = @intFromFloat(clock_width), .height = box.height };
     }
+    self.layoutMenu();
     const each = layout.fitChipWidth(preferred, count, arranged.widths[wid]);
     for (self.chips.items, 0..) |*chip, index| {
         chip.box = .{};
