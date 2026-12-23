@@ -1949,7 +1949,7 @@ msgstr "Caps Lock"
 #: src/session/lock_view.zig
 #, fuzzy
 msgid "Caps Lock is on"
-msgstr "大写锁定已开启"
+msgstr "大写锁定已启用"
 
 #: src/control_center/sections/shortcut_catalog.zig
 #, fuzzy
