@@ -37,15 +37,13 @@ pub const Item = struct {
     icon_candidates: []const []const u8 = &.{},
 };
 
-/// What a pass over the browsed folder's events found: whether anything
-/// changed, and whether its watch must be set up again.
-const DirScan = struct {
-    watch: platform.watch.Watch,
+/// Git metadata changes also request a listing refresh. Keep these watches
+/// separate from the pathname watch: inotify merges watches of one inode.
+const GitChanges = struct {
     changed: bool = false,
 
-    fn event(self: *DirScan, ev: platform.watch.Event) void {
+    fn event(self: *GitChanges, ev: platform.watch.Event) void {
         if (ev.flags.isChange()) self.changed = true;
-        if (ev.watch == self.watch and ev.flags.lost()) self.watch = platform.watch.none;
     }
 };
 
@@ -498,6 +496,11 @@ pub const Worker = struct {
         // Without file watching the watchers keep fd -1 and the loop polls.
         var dir_watcher = platform.watch.Watcher.init() catch platform.watch.Watcher{};
         defer dir_watcher.deinit();
+        var git_watcher = if (@import("install_paths").git_integration)
+            platform.watch.Watcher.init() catch platform.watch.Watcher{}
+        else
+            platform.watch.Watcher{};
+        defer git_watcher.deinit();
         // Its own watcher: the browsed folder can be the config directory,
         // and leaving it must not drop the theme watch.
         var theme_watcher = platform.watch.Watcher.init() catch platform.watch.Watcher{};
@@ -510,7 +513,9 @@ pub const Worker = struct {
 
         var archive_cache: ArchiveCache = .{};
         defer archive_cache.clear(self.allocator);
-        var dir_watch = platform.watch.none;
+        var dir_watch: platform.watch.PathWatch = .{};
+        var rearm_listing = false;
+        var listing_retry = false;
         var git_watches: [4]platform.watch.Watch = @splat(platform.watch.none);
         // The folder the window's Git result belongs to.
         var git_dir: ?[]u8 = null;
@@ -565,38 +570,44 @@ pub const Worker = struct {
 
             const dir_changed = watched_dir == null or !std.mem.eql(u8, watched_dir.?, cur_dir);
             if (dir_changed) {
-                if (dir_watcher.fd >= 0 and dir_watch >= 0) {
-                    dir_watcher.remove(dir_watch);
-                    dir_watch = platform.watch.none;
-                }
+                dir_watch.reset(dir_watcher);
                 if (watched_dir) |dir| self.allocator.free(dir);
                 watched_dir = self.allocator.dupe(u8, cur_dir) catch null;
-
+            }
+            if (dir_changed or rearm_listing or (scan_requested and dir_watch.handle == platform.watch.none)) {
+                rearm_listing = false;
+                listing_retry = false;
                 if (dir_watcher.fd >= 0 and watched_dir != null) {
                     const recent_path = if (recent.isLocation(cur_dir)) recent.path(self.allocator, self.environ) catch null else null;
                     defer if (recent_path) |path| self.allocator.free(path);
                     const watch_path = if (recent_path) |path| std.fs.path.dirname(path).? else if (cur_archive_len > 0) std.fs.path.dirname(cur_dir[0..cur_archive_len]) orelse "/" else watched_dir.?;
-                    // A first-run data directory may not exist yet. Watch
-                    // its nearest existing parent until it is created.
-                    const found = if (recent_path != null) dir_watcher.addOrParent(watch_path, .listing) else dir_watcher.add(watch_path, .listing);
-                    dir_watch = found orelse platform.watch.none;
+                    // Missing ordinary folders and first-run Recent data both
+                    // follow the nearest existing ancestor until they return.
+                    listing_retry = !dir_watch.arm(dir_watcher, watch_path);
                 }
             }
 
             if (dir_changed or scan_requested) {
-                self.publishScan(cur_dir, cur_show_hidden, cur_req_id, cur_archive_len, &archive_cache, &dir_watcher, &git_watches, &git_dir);
+                self.publishScan(cur_dir, cur_show_hidden, cur_req_id, cur_archive_len, &archive_cache, &git_watcher, &git_watches, &git_dir);
             }
-            self.takeGitWatches(&dir_watcher, &git_watches);
+            self.takeGitWatches(&git_watcher, &git_watches);
 
-            if (dir_watcher.fd >= 0) {
-                var fds = [3]c.struct_pollfd{
+            if (dir_watcher.fd >= 0 or git_watcher.fd >= 0) {
+                var fds = [4]c.struct_pollfd{
                     .{ .fd = self.wake, .events = c.POLLIN, .revents = 0 },
                     .{ .fd = dir_watcher.fd, .events = c.POLLIN, .revents = 0 },
                     .{ .fd = theme_watcher.fd, .events = c.POLLIN, .revents = 0 },
+                    .{ .fd = git_watcher.fd, .events = c.POLLIN, .revents = 0 },
                 };
-                // Requests, directory and theme changes wake the poll. Without
-                // a theme watch the timeout paces Settings.poll's once-a-second stat.
-                const poll_res = c.poll(&fds, fds.len, if (theme_watcher.fd >= 0) -1 else 1000);
+                // Normal directory recovery blocks on ancestor events. Only
+                // repeated changes during bounded registration need a retry.
+                // Without a theme watch, pace Settings.poll's stat.
+                const timeout: c_int = if (listing_retry) 250 else if (theme_watcher.fd >= 0) -1 else 1000;
+                const poll_res = c.poll(&fds, fds.len, timeout);
+                if (poll_res == 0 and listing_retry) {
+                    rearm_listing = true;
+                    self.rescan_requested.store(true, .release);
+                }
                 if (poll_res > 0 and (fds[2].revents & c.POLLIN != 0)) {
                     _ = theme_watcher.flush();
                     settings.watch(theme_watcher);
@@ -607,18 +618,19 @@ pub const Worker = struct {
                     _ = c.read(self.wake, &count, @sizeOf(u64));
                 }
                 if (poll_res > 0 and (fds[1].revents & c.POLLIN != 0)) {
-                    var events: DirScan = .{ .watch = dir_watch };
-                    dir_watcher.drain(&events, DirScan.event) catch {};
-                    dir_watch = events.watch;
-                    if (events.changed) {
-                        self.rescan_requested.store(true, .release);
-                        if (recent.isLocation(cur_dir)) {
-                            // Re-establish the watch after creation or replacement
-                            // of the data directory, without a periodic rescan.
-                            if (watched_dir) |dir| self.allocator.free(dir);
-                            watched_dir = null;
-                        }
-                    }
+                    const update = dir_watch.drain(dir_watcher) catch blk: {
+                        dir_watcher.deinit();
+                        dir_watcher = platform.watch.Watcher.init() catch platform.watch.Watcher{};
+                        dir_watch = .{};
+                        break :blk platform.watch.PathWatch.Update{ .changed = true, .rearm = true };
+                    };
+                    if (update.changed) self.rescan_requested.store(true, .release);
+                    if (update.rearm) rearm_listing = true;
+                }
+                if (poll_res > 0 and (fds[3].revents & c.POLLIN != 0)) {
+                    var events: GitChanges = .{};
+                    git_watcher.drain(&events, GitChanges.event) catch {};
+                    if (events.changed) self.rescan_requested.store(true, .release);
                 }
             } else {
                 _ = c.usleep(80 * 1000);
@@ -822,3 +834,50 @@ test "history notice preserves unread failures" {
 
 pub const max_changed_rows = @import("worker_scan.zig").max_changed_rows;
 pub const mimeIcon = @import("worker_scan.zig").mimeIcon;
+
+fn waitForRecreatedListing(worker: *Worker, missing: bool, name: ?[]const u8) !void {
+    for (0..250) |_| {
+        if (worker.takeSnapshot()) |snapshot| {
+            defer snapshot.destroy();
+            if (missing and snapshot.err_msg != null) return;
+            if (!missing and snapshot.err_msg == null) {
+                if (name) |wanted| {
+                    for (snapshot.items) |item| {
+                        if (std.mem.eql(u8, item.name, wanted)) return;
+                    }
+                } else return;
+            }
+        }
+        _ = c.usleep(20_000);
+    }
+    return error.ExpectedListingNotPublished;
+}
+
+test "listing worker recovers a deleted and recreated browsed folder without navigation" {
+    const t = std.testing;
+    var template = "/tmp/rediwm-listing-recreate-XXXXXX".*;
+    const made = c.mkdtemp(&template) orelse return error.SkipZigTest;
+    const root = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(t.io, root) catch {};
+    var dir = try std.Io.Dir.cwd().openDir(t.io, root, .{});
+    defer dir.close(t.io);
+    const path = try std.fs.path.join(t.allocator, &.{ root, "browsed" });
+    defer t.allocator.free(path);
+    try dir.createDir(t.io, "browsed", .default_dir);
+    const worker = try Worker.init(std.heap.c_allocator, t.io, t.environ, path);
+    defer worker.deinit();
+    try waitForRecreatedListing(worker, false, null);
+
+    try dir.deleteDir(t.io, "browsed");
+    try waitForRecreatedListing(worker, true, null);
+    try dir.createDir(t.io, "browsed", .default_dir);
+    try dir.writeFile(t.io, .{ .sub_path = "browsed/new.txt", .data = "a" });
+    try waitForRecreatedListing(worker, false, "new.txt");
+
+    try dir.rename("browsed", dir, "old", t.io);
+    try dir.createDir(t.io, "browsed", .default_dir);
+    try dir.writeFile(t.io, .{ .sub_path = "browsed/replacement.txt", .data = "b" });
+    try waitForRecreatedListing(worker, false, "replacement.txt");
+    try dir.writeFile(t.io, .{ .sub_path = "browsed/later.txt", .data = "c" });
+    try waitForRecreatedListing(worker, false, "later.txt");
+}
