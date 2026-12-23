@@ -168,6 +168,14 @@ pub fn setPreferredFamilies(sans: []const u8, mono: []const u8) void {
     font_generation +%= 1;
 }
 
+/// Call after the interface language changed: it decides which font draws the
+/// characters Chinese, Japanese and Korean share.
+pub fn languageChanged() void {
+    coverage.clearRetainingCapacity();
+    clearRunCache();
+    font_generation +%= 1;
+}
+
 /// Releases every face and cache at compositor exit, so a Debug build's leak
 /// report shows only real leaks. Text still works afterwards: it reloads lazily.
 pub fn deinit() void {

@@ -243,7 +243,7 @@ test "preferred family becomes primary when installed" {
 
 test "color emoji fallback paints its own colors" {
     setPreferredFamilies("", "");
-    const cand = font_fallback.findCovering(std.testing.allocator, "sans-serif", 400, 0x1F44B, true) orelse return error.SkipZigTest;
+    const cand = font_fallback.findCovering(std.testing.allocator, "sans-serif", 400, 0x1F44B, true, null) orelse return error.SkipZigTest;
     cand.deinit(std.testing.allocator);
 
     var pixels: [200 * 40]u32 = @splat(0);
@@ -267,7 +267,7 @@ test "color emoji fallback paints its own colors" {
 
 test "Arabic fallback produces ink when a covering font is installed" {
     setPreferredFamilies("", "");
-    const cand = font_fallback.findCovering(std.testing.allocator, "sans-serif", 400, 0x0645, false) orelse return error.SkipZigTest;
+    const cand = font_fallback.findCovering(std.testing.allocator, "sans-serif", 400, 0x0645, false, null) orelse return error.SkipZigTest;
     cand.deinit(std.testing.allocator);
 
     const latin = try measureWidth("Hi", .manrope, 16, 1);

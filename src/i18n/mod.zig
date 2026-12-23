@@ -61,6 +61,28 @@ pub fn language() []const u8 {
     return if (index == 0) "en" else data.catalogs[index - 1].tag;
 }
 
+/// The Fontconfig language for interface text whose characters are drawn
+/// differently by language, or null where the environment's locale should
+/// decide, such as for a Chinese file name in an English interface.
+pub fn fontLanguage() ?[:0]const u8 {
+    return fontLanguageOf(language());
+}
+
+fn fontLanguageOf(tag: []const u8) ?[:0]const u8 {
+    if (std.mem.eql(u8, tag, "ja") or std.mem.startsWith(u8, tag, "ja_")) return "ja";
+    if (std.mem.eql(u8, tag, "ko") or std.mem.startsWith(u8, tag, "ko_")) return "ko";
+    if (std.mem.eql(u8, tag, "zh_TW")) return "zh-tw";
+    if (std.mem.eql(u8, tag, "zh_HK") or std.mem.eql(u8, tag, "zh_MO")) return "zh-hk";
+    if (std.mem.eql(u8, tag, "zh") or std.mem.startsWith(u8, tag, "zh_")) return "zh-cn";
+    return null;
+}
+
+/// Chinese, Japanese and Korean have one form for every count.
+fn hasOnePluralForm(tag: []const u8) bool {
+    const base = tag[0 .. std.mem.indexOfScalar(u8, tag, '_') orelse tag.len];
+    return std.mem.eql(u8, base, "zh") or std.mem.eql(u8, base, "ja") or std.mem.eql(u8, base, "ko");
+}
+
 pub fn isTurkish() bool {
     return turkish.load(.acquire);
 }
@@ -146,10 +168,12 @@ fn lookupTable(table: []const ?data.Entry, context: []const u8, msgid: []const u
 }
 
 pub fn pluralCount(tag: []const u8) usize {
+    if (hasOnePluralForm(tag)) return 1;
     return if (std.mem.eql(u8, tag, "ru") or std.mem.eql(u8, tag, "uk") or std.mem.eql(u8, tag, "pl") or std.mem.eql(u8, tag, "cs")) 3 else 2;
 }
 
 pub fn pluralIndex(tag: []const u8, count: u64) usize {
+    if (hasOnePluralForm(tag)) return 0;
     if (std.mem.eql(u8, tag, "fr") or std.mem.eql(u8, tag, "pt_BR")) return if (count <= 1) 0 else 1;
     if (std.mem.eql(u8, tag, "ru") or std.mem.eql(u8, tag, "uk")) {
         if (count % 10 == 1 and count % 100 != 11) return 0;
@@ -231,6 +255,19 @@ test "integer CLDR families" {
         try t.expectEqual(@as(usize, 1), pluralIndex(tag, 2));
     }
     try t.expectEqual(@as(usize, 2), pluralIndex("pl", 21));
+    for ([_][]const u8{ "zh_CN", "ja", "ko" }) |tag| {
+        try t.expectEqual(@as(usize, 1), pluralCount(tag));
+        for ([_]u64{ 0, 1, 2, 21 }) |n| try t.expectEqual(@as(usize, 0), pluralIndex(tag, n));
+    }
+}
+
+test "only languages that share Han characters choose a font" {
+    const t = std.testing;
+    try t.expectEqualStrings("zh-cn", fontLanguageOf("zh_CN").?);
+    try t.expectEqualStrings("zh-tw", fontLanguageOf("zh_TW").?);
+    try t.expectEqualStrings("zh-hk", fontLanguageOf("zh_HK").?);
+    try t.expectEqualStrings("ja", fontLanguageOf("ja").?);
+    for ([_][]const u8{ "en", "de", "pt_BR" }) |tag| try t.expectEqual(null, fontLanguageOf(tag));
 }
 
 test "named formatting, braces, bounds and malformed fields" {

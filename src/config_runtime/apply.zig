@@ -528,6 +528,7 @@ pub fn applyRegion(server: *Server) void {
     if (server.greeter_mode) return;
     const locale_tag = @import("i18n").resolve(server.config.region.language, server.environ);
     const language_changed = @import("i18n").setLanguage(locale_tag);
+    if (language_changed) @import("ui").text.languageChanged();
     server.start_menu_catalog.setLocale(locale_tag) catch |err| log.warn("could not update application language: {}", .{err});
     if (server.polkit) |agent| agent.setLocale(locale_tag) catch |err| log.warn("could not update authentication language: {}", .{err});
     @import("region.zig").applyTimezone(@import("../main.zig").gpa, server.config.region.timezone, server.environ.getPosix("TZ")) catch |err| {

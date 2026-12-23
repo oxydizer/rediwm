@@ -18,6 +18,7 @@ const bundledWeight = text.bundledWeight;
 const genericFamilyZ = text.genericFamilyZ;
 const size26 = text.size26;
 const coverageKey = text.coverageKey;
+const i18n = @import("i18n");
 
 pub fn ensureLibrary() !void {
     if (text.ft_library == null and c.FT_Init_FreeType(&text.ft_library) != 0) return error.FreeTypeInitFailed;
@@ -157,7 +158,7 @@ pub fn faceHasChar(id: u32, codepoint: u32) bool {
 }
 
 pub fn findAndIntern(font: Font, codepoint: u32, color: bool) ?u32 {
-    const cand = font_fallback.findCovering(gpa, genericFamilyZ(font), bundledWeight(font), codepoint, color) orelse return null;
+    const cand = font_fallback.findCovering(gpa, genericFamilyZ(font), bundledWeight(font), codepoint, color, i18n.fontLanguage()) orelse return null;
     return internFileFace(cand, bundledWeight(font));
 }
 

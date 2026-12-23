@@ -29,6 +29,11 @@ status), `paplay` (event sounds). For screen sharing you want
 `xdg-desktop-portal`, `xdg-desktop-portal-wlr` and `xdg-desktop-portal-gtk`;
 the installer adds all three.
 
+Chinese, Japanese and Korean text, such as file names and notifications, needs
+a font that covers it. RediWM works without one and shows empty boxes instead.
+Any such font will do: Noto Sans CJK is `noto-fonts-cjk` on Arch and CachyOS and
+`fonts-noto-cjk` on Debian and Ubuntu. RediWM never installs it for you.
+
 ## Build and run
 
 Building needs Zig 0.16 and wlroots 0.20 (`scripts/install.sh --build` builds it
