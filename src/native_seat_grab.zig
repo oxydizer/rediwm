@@ -75,7 +75,7 @@ pub fn end(seat: *Seat, cancel: bool) void {
 
 fn fixedLayout(surface: *const Surface) bool {
     const state = surface.window.ack.state;
-    return surface.maximized or surface.fullscreen or surface.tile != 0 or surface.window.ack.tiled_edges != 0 or
+    return surface.maximized or surface.fullscreen or surface.tile != 0 or surface.automatic_box.width != 0 or surface.window.ack.tiled_edges != 0 or
         state == c.XDG_TOPLEVEL_STATE_MAXIMIZED or state == c.XDG_TOPLEVEL_STATE_FULLSCREEN;
 }
 

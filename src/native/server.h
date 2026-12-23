@@ -226,7 +226,9 @@ struct surface {
   enum { INITIAL, CONFIGURED, ACKED } phase;
   struct wl_array serials;
   struct window_state pending_window, window;
-  struct rediwm_snap restore;
+  struct rediwm_snap restore, automatic_box;
+  uint32_t automatic_edges;
+  bool automatic_floating;
   bool maximized, fullscreen, minimized;
   uint32_t tile; /* 0 is floating; otherwise snap_model.Tile + 1 */
   struct output_head *fullscreen_head;

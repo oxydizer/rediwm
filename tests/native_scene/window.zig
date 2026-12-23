@@ -206,3 +206,46 @@ test "native snap steps queue tiled edges, preserve activation and restore throu
     server.locker = @ptrCast(@alignCast(&server));
     try expect(!c.window_tile_step(&s, c.SHORTCUT_TILE_RIGHT));
 }
+
+test "automatic placement preserves floating bounds across configure, cover and retirement" {
+    var server: c.struct_server = .{ .head_count = 1 };
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    var tree: c.struct_rediwm_tree = .{};
+    tree.node.x = 90;
+    tree.node.y = 70;
+    var s: c.struct_surface = .{ .server = &server, .tree = &tree, .base = h.entries[1].handle(), .role = h.entries[1].handle(), .top = h.entries[2].handle(), .map_id = 7, .phase = c.ACKED };
+    s.root = &s;
+    s.window.geometry = .{ .width = 320, .height = 240 };
+    h.entries[1].data = &s;
+    defer h.entries[1] = .{};
+    defer c.wl_array_release(&s.serials);
+    c.wl_list_insert(&server.surfaces, &s.link);
+    const box: c.struct_rediwm_snap = .{ .x = 8, .y = 8, .width = 388, .height = 584 };
+    const edge = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+    try expect(c.window_auto_place(&s, box, edge));
+    try expect(!c.window_auto_place(&s, box, edge) and entries(&s).len == 1);
+    try expect(s.restore.x == 90 and s.restore.width == 320);
+    c.window_focus(&server, &s);
+    try expect(entries(&s)[1].tiled_edges == edge);
+    try expect(c.window_take_configure(&s, entries(&s)[1].serial));
+    var update: c.struct_update = .{ .window = s.pending_window, .image = @ptrCast(&tree) };
+    update.window.geometry = .{ .width = box.width, .height = box.height };
+    c.window_apply(&s, &update);
+    try expect(tree.node.x == 8 and s.restore.x == 90);
+    try expect(c.window_toggle_mode(&s, true));
+    const other: c.struct_rediwm_snap = .{ .x = 400, .y = 8, .width = 392, .height = 584 };
+    try expect(c.window_auto_place(&s, other, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT));
+    try expect(entries(&s).len == 1 and entries(&s)[0].state == c.XDG_TOPLEVEL_STATE_FULLSCREEN);
+    try expect(c.window_toggle_mode(&s, true));
+    try expect(entries(&s)[1].box.x == 400);
+    try expect(c.window_auto_place(&s, .{}, 0));
+    const restored = entries(&s)[2];
+    try expect(restored.box.x == 90 and restored.box.width == 320 and restored.tiled_edges == 0);
+    try expect(c.window_take_configure(&s, restored.serial));
+    update.window.ack = s.pending_window.ack;
+    update.window.geometry = .{ .width = 320, .height = 240 };
+    c.window_apply(&s, &update);
+    try expect(s.restore.width == 0 and tree.node.x == 90 and tree.node.y == 70);
+}
