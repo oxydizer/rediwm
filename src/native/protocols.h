@@ -1,5 +1,7 @@
 #pragma once
 #include "server.h"
+#include "capture-copy-server.h"
+#include "capture-source-server.h"
 #include "color-management-server.h"
 #include "single-pixel-buffer-server.h"
 #include "alpha-modifier-server.h"

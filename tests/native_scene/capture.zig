@@ -1,0 +1,281 @@
+// Replays image-copy capture: sources, sessions, staging, presentation, locks
+// and object loss. Copied pixels are part of the trace. The expected hash was
+// recorded from the original capture.c at 49a3a2cd.
+const std = @import("std");
+const c = @import("native_scene");
+const trace = @import("trace.zig");
+const expect = std.testing.expect;
+const Surface = c.struct_surface;
+const Server = c.struct_server;
+const Image = c.pixman_image_t;
+const Resource = trace.Resource;
+const recorded: u64 = 11414440990632133038;
+
+const calls = trace.Log(enum { repaint, changed, compose, cursor, copied, submit, requested, state });
+const log = calls.log;
+const slots = &trace.slots;
+
+// Resource slots.
+const buffer_slot = 0;
+const head_slot = 4;
+const output_manager = 6;
+const window_manager = 7;
+const copy_manager = 8;
+const source_slot = 9;
+const session_slot = 13;
+const frame_slot = 17;
+const cursor_slot = 21;
+
+const Shm = struct { width: i32, height: i32, stride: i32, format: u32, pixels: [64 * 64 * 4]u8 = @splat(0) };
+var shm: [4]Shm = undefined;
+var server: Server = undefined;
+var heads: [2]c.struct_output_head = undefined;
+var surfaces: [2]Surface = undefined;
+var bounds: [2]c.struct_rediwm_snap = undefined;
+var backend: c.struct_native_output = undefined;
+var word: u64 align(16) = 0;
+var foreign: u64 = 0;
+var compose_fails = false;
+var cursor_fails = false;
+var ticket: u64 = 0;
+
+export fn repaint(_: *Server) void {
+    log(.repaint, .{});
+}
+export fn desktop_changed(_: *Server) void {
+    log(.changed, .{});
+}
+export fn foreign_handle_id(_: Resource) u64 {
+    return foreign;
+}
+export fn window_bounds(surface: *Surface) c.struct_rediwm_snap {
+    return bounds[surface.map_id - 1];
+}
+fn fill(image: ?*Image, seed: u32) void {
+    const count: usize = @intCast(@divExact(c.pixman_image_get_stride(image), 4) * c.pixman_image_get_height(image));
+    for (c.pixman_image_get_data(image)[0..count], 0..) |*pixel, i| pixel.* = seed *% 0x01000193 +% @as(u32, @truncate(i));
+}
+export fn compose_window(surface: *Surface, image: ?*Image, box: c.struct_rediwm_snap) bool {
+    log(.compose, .{ surface.map_id, box.x, box.y, box.width, box.height });
+    fill(image, @intCast(surface.map_id));
+    return !compose_fails;
+}
+fn paintCursor(_: [*c]Server, head: c_uint, window: [*c]Surface, image: ?*Image) callconv(.c) bool {
+    log(.cursor, .{ head, window != null });
+    c.pixman_image_get_data(image)[0] = 0xffffffff;
+    return !cursor_fails;
+}
+fn publish(_: [*c]Server) callconv(.c) bool {
+    return true;
+}
+
+fn shmOf(buffer: ?*c.struct_wl_shm_buffer) *Shm {
+    return @ptrCast(@alignCast(buffer.?));
+}
+export fn wl_shm_buffer_get(resource: Resource) ?*c.struct_wl_shm_buffer {
+    // The last buffer stands for one that is not shared memory.
+    const i = trace.number(resource);
+    return if (i == 3) null else @ptrCast(&shm[i]);
+}
+export fn wl_shm_buffer_get_width(buffer: ?*c.struct_wl_shm_buffer) i32 {
+    return shmOf(buffer).width;
+}
+export fn wl_shm_buffer_get_height(buffer: ?*c.struct_wl_shm_buffer) i32 {
+    return shmOf(buffer).height;
+}
+export fn wl_shm_buffer_get_stride(buffer: ?*c.struct_wl_shm_buffer) i32 {
+    return shmOf(buffer).stride;
+}
+export fn wl_shm_buffer_get_format(buffer: ?*c.struct_wl_shm_buffer) u32 {
+    return shmOf(buffer).format;
+}
+export fn wl_shm_buffer_get_data(buffer: ?*c.struct_wl_shm_buffer) ?*anyopaque {
+    return &shmOf(buffer).pixels;
+}
+export fn wl_shm_buffer_begin_access(_: ?*c.struct_wl_shm_buffer) void {}
+export fn wl_shm_buffer_end_access(buffer: ?*c.struct_wl_shm_buffer) void {
+    const digest = std.hash.Wyhash.hash(0, &shmOf(buffer).pixels);
+    log(.copied, .{@as(u32, @truncate(digest))});
+}
+export fn wl_resource_set_user_data(resource: Resource, data: ?*anyopaque) void {
+    slots[trace.number(resource)].data = data;
+}
+
+fn eventArguments(slot: usize, opcode: u32) usize {
+    const interface = slots[slot].interface;
+    if (interface == &c.ext_image_copy_capture_session_v1_interface) return switch (opcode) {
+        c.EXT_IMAGE_COPY_CAPTURE_SESSION_V1_BUFFER_SIZE => 2,
+        c.EXT_IMAGE_COPY_CAPTURE_SESSION_V1_SHM_FORMAT => 1,
+        else => 0,
+    };
+    return switch (opcode) {
+        c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_DAMAGE => 4,
+        c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_PRESENTATION_TIME => 3,
+        c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILED, c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_TRANSFORM => 1,
+        else => 0,
+    };
+}
+
+fn live(slot: usize) bool {
+    return slots[slot].requests != null;
+}
+
+fn setup() !void {
+    trace.reset();
+    trace.event_arguments = eventArguments;
+    backend = .{ .paint_cursor = paintCursor };
+    server = .{ .publish = publish, .desktop_input = @ptrCast(@alignCast(&word)), .backend = &backend, .presentation_available = true };
+    server.output = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 96, 48, null, 0);
+    fill(server.output, 77);
+    c.wl_list_init(&server.captures);
+    c.wl_list_init(&server.surfaces);
+    for (&heads, 0..) |*head, i| {
+        head.* = .{ .index = @intCast(i), .global = @ptrCast(&word), .pixels = .{ .x = @intCast(i * 48), .width = 48, .height = 48 } };
+        slots[head_slot + i].data = head;
+    }
+    for (&surfaces, &bounds, 0..) |*surface, *box, i| {
+        surface.* = .{ .server = &server, .root = surface, .top = @ptrCast(@alignCast(&word)), .map_id = i + 1 };
+        surface.visual.primary = @intCast(i);
+        box.* = .{ .x = 5, .y = 6, .width = 20, .height = @intCast(10 + i) };
+        c.wl_list_insert(&server.surfaces, &surface.link);
+    }
+    for (&shm) |*buffer| buffer.* = .{ .width = 48, .height = 48, .stride = 192, .format = c.WL_SHM_FORMAT_XRGB8888 };
+    server.presentation_available = false;
+    try expect(c.capture_init(&server) and trace.wire.count(.global) == 0);
+    server.presentation_available = true;
+    try expect(c.capture_init(&server));
+    trace.bindGlobal(&c.ext_output_image_capture_source_manager_v1_interface, null, &server, 1, output_manager);
+    trace.bindGlobal(&c.ext_foreign_toplevel_image_capture_source_manager_v1_interface, null, &server, 1, window_manager);
+    trace.bindGlobal(&c.ext_image_copy_capture_manager_v1_interface, null, &server, 1, copy_manager);
+}
+
+fn source(random: std.Random) void {
+    const id = source_slot + random.uintLessThan(usize, 4);
+    if (live(id)) return trace.wl_resource_destroy(&slots[id].resource);
+    if (random.boolean()) {
+        const head = head_slot + random.uintLessThan(usize, 2);
+        return slots[output_manager].as(c.struct_ext_output_image_capture_source_manager_v1_interface).create_source.?(null, &slots[output_manager].resource, @intCast(id), &slots[head].resource);
+    }
+    foreign = 1 + random.uintLessThan(u64, 3);
+    slots[window_manager].as(c.struct_ext_foreign_toplevel_image_capture_source_manager_v1_interface).create_source.?(null, &slots[window_manager].resource, @intCast(id), null);
+}
+
+fn session(random: std.Random) void {
+    const id = session_slot + random.uintLessThan(usize, 4);
+    if (live(id)) {
+        if (random.uintLessThan(u32, 3) == 0) trace.wl_resource_destroy(&slots[id].resource);
+        return;
+    }
+    const manager = slots[copy_manager].as(c.struct_ext_image_copy_capture_manager_v1_interface);
+    if (random.uintLessThan(u32, 8) == 0) {
+        if (live(cursor_slot)) return trace.wl_resource_destroy(&slots[cursor_slot].resource);
+        manager.create_pointer_cursor_session.?(null, &slots[copy_manager].resource, cursor_slot, null, null);
+        const requests = slots[cursor_slot].as(c.struct_ext_image_copy_capture_cursor_session_v1_interface);
+        for (0..2) |_| requests.get_capture_session.?(null, &slots[cursor_slot].resource, @intCast(id));
+        return;
+    }
+    const from = source_slot + random.uintLessThan(usize, 4);
+    if (!live(from)) return;
+    const options: u32 = if (random.uintLessThan(u32, 8) == 0) 2 else random.int(u1);
+    manager.create_session.?(null, &slots[copy_manager].resource, @intCast(id), &slots[from].resource, options);
+}
+
+fn fitBuffer(random: std.Random, i: usize) void {
+    const window = random.uintLessThan(u32, 3) != 0;
+    const box = if (window) bounds[random.uintLessThan(usize, 2)] else heads[0].pixels;
+    const width: i32 = @intCast(box.width);
+    if (width > 60 or box.height > 60) return;
+    shm[i] = .{
+        .width = width,
+        .height = @intCast(box.height),
+        .stride = width * 4 + @as(i32, if (random.uintLessThan(u32, 9) == 0) -4 else @as(i32, random.int(u2)) * 4),
+        .format = if (window) c.WL_SHM_FORMAT_ARGB8888 else c.WL_SHM_FORMAT_XRGB8888,
+    };
+}
+
+fn frame(random: std.Random) void {
+    const i = random.uintLessThan(usize, 4);
+    const id = frame_slot + i;
+    if (!live(id)) {
+        if (live(session_slot + i))
+            slots[session_slot + i].as(c.struct_ext_image_copy_capture_session_v1_interface).create_frame.?(null, &slots[session_slot + i].resource, @intCast(id));
+        return;
+    }
+    const requests = slots[id].as(c.struct_ext_image_copy_capture_frame_v1_interface);
+    const resource = &slots[id].resource;
+    switch (random.uintLessThan(u32, 9)) {
+        0, 1 => trace.wl_resource_destroy(resource),
+        2 => if (live(session_slot + i))
+            slots[session_slot + i].as(c.struct_ext_image_copy_capture_session_v1_interface).create_frame.?(null, &slots[session_slot + i].resource, @intCast(id)),
+        3 => requests.damage_buffer.?(null, resource, random.int(i2), 0, random.int(i3), 4),
+        4, 5 => {
+            const buffer = random.uintLessThan(usize, 4);
+            requests.attach_buffer.?(null, resource, &slots[buffer].resource);
+        },
+        else => requests.capture.?(null, resource),
+    }
+}
+
+fn environment(random: std.Random) void {
+    const i = random.uintLessThan(usize, 2);
+    switch (random.uintLessThan(u32, 14)) {
+        0 => server.locker = &server.guard,
+        1 => server.capture_suspended = true,
+        2 => server.publish = null,
+        3 => heads[i].global = if (heads[i].global == null) @ptrCast(&word) else null,
+        4 => bounds[i].width = if (random.uintLessThan(u32, 5) == 0) 5000 else 10 + random.uintLessThan(u31, 30),
+        5 => surfaces[i].root = if (random.uintLessThan(u32, 4) != 0) &surfaces[i] else null,
+        6 => backend.paint_cursor = if (random.uintLessThan(u32, 3) == 0) null else paintCursor,
+        7 => compose_fails = random.uintLessThan(u32, 4) == 0,
+        8 => cursor_fails = random.uintLessThan(u32, 4) == 0,
+        9 => surfaces[i].visual.primary = random.int(u1),
+        else => {
+            server.locker = null;
+            server.capture_suspended = false;
+            server.publish = publish;
+        },
+    }
+}
+
+// A backend that disappears after a cursor session starts is out of scope.
+fn cursorSafe() void {
+    if (backend.paint_cursor != null) return;
+    if (c.desktop_capturing(&server)) backend.paint_cursor = paintCursor;
+}
+
+fn step(random: std.Random) void {
+    const head: c_uint = random.int(u1);
+    switch (random.uintLessThan(u32, 20)) {
+        0, 1 => source(random),
+        2, 3 => session(random),
+        4...9 => frame(random),
+        10 => fitBuffer(random, random.uintLessThan(usize, 4)),
+        11 => if (random.uintLessThan(u32, 3) == 0) slots[buffer_slot + random.uintLessThan(usize, 4)].destroyed(),
+        12, 13 => {
+            log(.requested, .{ c.capture_requested(&server, 0), c.capture_requested(&server, 1) });
+            const staged = c.capture_submit(&server, head);
+            log(.submit, .{staged});
+            if (staged != 0) ticket = staged;
+        },
+        14, 15 => c.capture_presented(&server, ticket, 1, random.int(u16), 3),
+        16 => c.capture_discarded(&server, ticket),
+        17 => c.capture_sync(&server),
+        18 => if (random.uintLessThan(u32, 40) == 0) c.desktop_stop_capture(&server),
+        else => environment(random),
+    }
+    cursorSafe();
+}
+
+test "capture sessions replay the recorded events and pixels" {
+    try setup();
+    var prng = std.Random.DefaultPrng.init(541);
+    for (0..60_000) |_| {
+        step(prng.random());
+        log(.state, .{ c.desktop_capturing(&server), server.capture_ticket, server.capture_epoch });
+    }
+    for (source_slot..cursor_slot + 1) |id| if (live(id)) trace.wl_resource_destroy(&slots[id].resource);
+    try expect(!c.desktop_capturing(&server));
+    try expect(c.pixman_image_unref(server.output) != 0);
+    try calls.expectComplete();
+    try std.testing.expectEqual(recorded, trace.hash);
+}
