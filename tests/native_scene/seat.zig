@@ -672,3 +672,38 @@ test "recording toggle can stop during an unrelated pointer grab without opening
     try expect(Helper.allow == true and seat.keys.size == 0);
     events.key.?(seat, null, 4, 8, 19, c.WL_KEYBOARD_KEY_STATE_RELEASED);
 }
+
+test "native keyboard group bridge accepts only live direct keyboards, including the lock screen" {
+    const Fixture = struct {
+        requested: ?u32 = null,
+
+        fn change(context: ?*anyopaque, group: u32) callconv(.c) bool {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.requested = group;
+            return group < 2;
+        }
+    };
+    var fixture: Fixture = .{};
+    var local_server = std.mem.zeroes(Server);
+    var local_seat = std.mem.zeroes(Seat);
+    local_server.seat = &local_seat;
+    local_seat.server = &local_server;
+    local_seat.active = true;
+    local_seat.capabilities = c.WL_SEAT_CAPABILITY_KEYBOARD;
+    try expect(!c.desktop_keyboard_group_available(&local_server));
+    try expect(!c.desktop_set_keyboard_group(&local_server, 1));
+    local_server.keyboard_group_owner = &fixture;
+    local_server.change_keyboard_group = Fixture.change;
+    try expect(c.desktop_keyboard_group_available(&local_server));
+    try expect(c.desktop_set_keyboard_group(&local_server, 1));
+    try expect(fixture.requested == 1);
+    local_server.locker = &local_server.guard;
+    try expect(c.desktop_set_keyboard_group(&local_server, 0));
+    try expect(fixture.requested == 0);
+    local_seat.active = false;
+    try expect(!c.desktop_set_keyboard_group(&local_server, 1));
+    local_seat.active = true;
+    local_seat.capabilities = 0;
+    try expect(!c.desktop_set_keyboard_group(&local_server, 1));
+    try expect(fixture.requested == 0);
+}

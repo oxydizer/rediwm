@@ -1747,6 +1747,7 @@ test {
     _ = @import("taskbar/native_osd.zig");
     _ = @import("session/native_battery.zig");
     _ = @import("power_profiles.zig");
+    _ = @import("native_keyboard_group.zig");
     _ = @import("network/native_host_test.zig");
     _ = @import("taskbar/native_network.zig");
     _ = @import("media/native_service.zig");

@@ -219,6 +219,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const profile_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native power profile host", "profiles round-trip", "cycling wraps", "properties parse the active profile" } });
     const run_profile_tests = b.addRunArtifact(profile_tests);
     b.step("test-native-power-profiles", "Exercise power profile wire protocol and host boundary").dependOn(&run_profile_tests.step);
+    const group_tests = b.addTest(.{ .root_module = module, .filters = &.{"native keyboard group"} });
+    const run_group_tests = b.addRunArtifact(group_tests);
+    b.step("test-native-keyboard-group", "Exercise actual XKB group switching and modifier retention").dependOn(&run_group_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

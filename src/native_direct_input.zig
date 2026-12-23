@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const motions = @import("native_direct_motion.zig");
+const keyboard_group = @import("native_keyboard_group.zig");
 const alloc = std.heap.c_allocator;
 const Seat = c.struct_seat;
 const Server = c.struct_server;
@@ -62,6 +63,9 @@ const Input = struct {
     fn startKeyboard(self: *Input) bool {
         const map: ?*c.struct_xkb_keymap = @ptrCast(self.settings.keymap);
         self.state = c.xkb_state_new(map) orelse return false;
+        // Preserve the last confirmed locked layout over VT pauses, output
+        // sleep, or removal and replacement of the physical keyboard.
+        _ = keyboard_group.change(c, self.state, self.seat.server.*.direct_keyboard_group);
         const text = c.xkb_keymap_get_as_string(map, c.XKB_KEYMAP_FORMAT_TEXT_V1);
         if (text == null) return false;
         defer c.free(text);
@@ -72,6 +76,7 @@ const Input = struct {
         handlers.repeat_info.?(self.seat, null, self.settings.rate, self.settings.delay);
         var keys: c.struct_wl_array = .{};
         handlers.enter.?(self.seat, null, 0, null, &keys);
+        self.emitModifiers();
         return true;
     }
 
@@ -145,7 +150,13 @@ const Input = struct {
         const handlers = &c.seat_keyboard_events;
         handlers.key.?(self.seat, null, 0, c.libinput_event_keyboard_get_time(event), code, @intFromBool(pressed));
         if (c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP) == 0) return;
-        handlers.modifiers.?(
+        self.emitModifiers();
+    }
+
+    fn emitModifiers(self: *Input) void {
+        const state = self.state orelse return;
+        self.seat.server.*.direct_keyboard_group = c.xkb_state_serialize_layout(state, c.XKB_STATE_LAYOUT_LOCKED);
+        c.seat_keyboard_events.modifiers.?(
             self.seat,
             null,
             0,
@@ -338,8 +349,20 @@ fn dispatch(fd: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
     return 0;
 }
 
+fn setKeyboardGroup(context: ?*anyopaque, group: u32) callconv(.c) bool {
+    const input: *Input = @ptrCast(@alignCast(context orelse return false));
+    const state = input.state orelse return false;
+    if (!keyboard_group.change(c, state, group)) return false;
+    input.emitModifiers();
+    return true;
+}
+
 export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     const input: *Input = @ptrCast(@alignCast(handle orelse return));
+    if (input.seat.server.*.keyboard_group_owner == @as(?*anyopaque, @ptrCast(input))) {
+        input.seat.server.*.keyboard_group_owner = null;
+        input.seat.server.*.change_keyboard_group = null;
+    }
     if (input.events) |events| _ = c.wl_event_source_remove(events);
     input.keyboards = 0;
     input.pointers = 0;
@@ -365,7 +388,11 @@ export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.s
     const host = server.desktop_input;
     c.direct_pointers_init(&input.pointer_settings, host);
     c.direct_touches_init(&input.touch_settings, host);
-    if (host != null and input.start(host)) return @ptrCast(input);
+    if (host != null and input.start(host)) {
+        server.keyboard_group_owner = input;
+        server.change_keyboard_group = setKeyboardGroup;
+        return @ptrCast(input);
+    }
     direct_input_stop(@ptrCast(input));
     return null;
 }

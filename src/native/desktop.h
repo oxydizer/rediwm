@@ -150,6 +150,8 @@ int run_kms(int fd, const char *path, const char *socket, const struct desktop_h
 int run_nested(const char *parent, const char *socket, const struct desktop_host *host);
 
 bool desktop_hardware_active(void *server);
+bool desktop_keyboard_group_available(void *server);
+bool desktop_set_keyboard_group(void *server, uint32_t group);
 void desktop_session_failed(void *server);
 void desktop_session_quit(void *server);
 bool desktop_emoji_valid(void *server, const struct emoji_target *target);

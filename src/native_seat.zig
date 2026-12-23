@@ -26,6 +26,18 @@ export fn desktop_hardware_active(server: *Server) bool {
     return seat.active and server.locker == null;
 }
 
+// A nested parent owns its keymap. Only a live direct keyboard can switch
+// groups; the lock screen may also choose a configured XKB layout.
+export fn desktop_keyboard_group_available(server: *Server) bool {
+    const seat: *Seat = server.seat orelse return false;
+    return seat.active and seat.capabilities & c.WL_SEAT_CAPABILITY_KEYBOARD != 0 and server.change_keyboard_group != null and server.keyboard_group_owner != null;
+}
+
+export fn desktop_set_keyboard_group(server: *Server, group: u32) bool {
+    if (!desktop_keyboard_group_available(server)) return false;
+    return server.change_keyboard_group.?(server.keyboard_group_owner, group);
+}
+
 export fn seat_begin_drag(seat: *Seat) void {
     seat.press_serial = 0;
     focus.hover(seat, null);

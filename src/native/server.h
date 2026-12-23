@@ -64,6 +64,10 @@ struct server {
   bool presentation_available;
   struct seat *seat;
   void (*reset_input)(struct seat *);
+  // Set only by the physical input backend; a nested seat observes its parent.
+  void *keyboard_group_owner;
+  bool (*change_keyboard_group)(void *, uint32_t);
+  uint32_t direct_keyboard_group; // confirmed locked layout across seat pauses
   struct surface *drag_icon;
   void (*sync_focus)(struct seat *);
   bool (*allow_popup)(struct surface *, struct wl_resource *, uint32_t);
