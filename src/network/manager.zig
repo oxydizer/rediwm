@@ -218,7 +218,11 @@ pub const Manager = struct {
         gpa.destroy(self);
     }
     pub fn opened(self: *Manager) void {
-        self.scan_pending = true;
+        self.openedFor(true);
+    }
+
+    pub fn openedFor(self: *Manager, request_scan: bool) void {
+        self.scan_pending = self.scan_pending or request_scan;
         if (self.conn == null or self.conn.?.closed) self.connect() else self.fetch();
     }
     /// NetworkManager reports no connection at all (state ASLEEP or DISCONNECTED;

@@ -67,6 +67,13 @@ const KeyTarget = struct {
             self.bar.dirty = true;
             return;
         }
+        if (self.bar.network.open) {
+            self.host.updateNetworkAuthorization();
+            self.bar.network.key(sym, text, self.ctrl, self.shift, self.alt);
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
         if (self.bar.battery.open) {
             if (sym == c.XKB_KEY_Escape) self.bar.battery.dismiss();
             self.bar.layoutMenu();
@@ -109,7 +116,8 @@ const KeyTarget = struct {
     }
 
     pub fn keyRepeats(self: *KeyTarget, sym: u32, text: []const u8) bool {
-        if (self.bar.picker.open or self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open or self.bar.calendar.open or self.bar.volume.open or self.bar.settings.open) return false;
+        if (self.bar.network.open) return self.bar.network.keyRepeats(sym, text, self.ctrl, self.alt);
+        if (self.bar.picker.open or self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open or self.bar.calendar.open or self.bar.volume.open or self.bar.battery.open or self.bar.settings.open) return false;
         if (self.bar.start.open) return !self.ctrl and !self.alt and switch (sym) {
             c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => true,
             else => text.len > 0 and text[0] >= ' ' and text[0] != 127,
@@ -213,6 +221,9 @@ const Host = struct {
     battery: @import("session/native_battery.zig") = .{},
     battery_warning: @import("taskbar/battery.zig").Warning = .{},
     battery_warning_id: ?u32 = null,
+    network: ?*@import("network/manager.zig").Manager = null,
+    network_private: bool = false,
+    network_last_available: bool = false,
     brightness: NativeBrightness = .{},
     osd: @import("taskbar/native_osd.zig") = .{},
     tooltip: @import("taskbar/native_tooltip.zig") = .{},
@@ -716,6 +727,24 @@ const Host = struct {
         if (self.preferences) |*prefs| self.battery_warning.threshold = prefs.power.low_battery_percent;
         self.battery.start(self.io, self.loop, self.managed_seat, .{ .context = self, .changed = batteryChanged }) catch |err|
             std.log.warn("native battery observation unavailable: {t}", .{err});
+        const network_view = @import("taskbar/native_network.zig");
+        const network_address = self.env.getPosix("DBUS_SYSTEM_BUS_ADDRESS");
+        const explicit_bus = @import("session/launch_policy.zig").isTruthy(self.env.getPosix("REDIWM_FORCE_DBUS"));
+        self.network_private = !self.managed_seat and network_view.allowed(false, explicit_bus, network_address, self.env.getPosix("XDG_RUNTIME_DIR"));
+        if (self.managed_seat or self.network_private) {
+            self.network = @import("network/manager.zig").Manager.create(.{
+                .loop = self.loop,
+                .env = self.env,
+                .context = self,
+                .presenceChanged = networkPresence,
+                .offlineChanged = networkOffline,
+                .refresh = networkChanged,
+                .interested = networkInterested,
+                .async_connect = true,
+            }) catch null;
+            self.bar.network.manager = self.network;
+            self.bar.network.can_change = self.network_private or (self.managed_seat and native.desktop_hardware_active(self.server));
+        }
         self.bar.volume.service = &self.audio;
         self.bar.settings.service = &self.audio;
         self.bar.settings.brightness = .{ .context = self, .read = settingsBrightness, .query = querySettingsBrightness, .set = setSettingsBrightness };
@@ -886,6 +915,40 @@ const Host = struct {
         const self = from(context);
         self.bar.dirty = true;
         if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
+    }
+
+    fn networkPresence(context: *anyopaque, presence: config.taskbar_items.Presence) void {
+        const self = from(context);
+        self.bar.network_presence = presence;
+        notificationChanged(context);
+    }
+
+    fn networkOffline(context: *anyopaque, offline: bool) void {
+        const self = from(context);
+        self.bar.network_offline = offline;
+        notificationChanged(context);
+    }
+
+    fn networkInterested(context: *anyopaque) bool {
+        return from(context).bar.network.open;
+    }
+
+    fn networkChanged(context: *anyopaque) void {
+        const self = from(context);
+        const available = if (self.network) |m| m.available else false;
+        const availability_changed = available != self.network_last_available;
+        self.network_last_available = available;
+        if (self.bar.network.open) self.bar.network.changed();
+        if (availability_changed or self.bar.network.open) notificationChanged(context);
+    }
+
+    fn updateNetworkAuthorization(self: *Host) void {
+        const allowed = self.network_private or (self.managed_seat and native.desktop_hardware_active(self.server));
+        if (self.bar.network.can_change != allowed) {
+            self.bar.network.can_change = allowed;
+            self.bar.network.changed();
+            self.bar.dirty = true;
+        }
     }
 
     fn batteryChanged(context: *anyopaque, state: @import("taskbar/battery.zig").State) void {
@@ -1148,6 +1211,7 @@ const Host = struct {
     fn panelStep(context: ?*anyopaque, width: c_int, height: c_int, revision: u64, box: [*c]native.struct_panel_box, delay: [*c]c_int) callconv(.c) bool {
         const self = from(context);
         if (self.bar.picker.open and !self.pickerStillValid()) self.bar.dismiss();
+        self.updateNetworkAuthorization();
         var recording_delay: c_int = 0;
         if (self.recording.step(@import("platform").clock.monotonicMs(), &recording_delay)) self.bar.dirty = true;
         const changed = self.bar.step(self.server, width, height, revision, @ptrCast(box), @ptrCast(delay));
@@ -1256,7 +1320,7 @@ const Host = struct {
         const self = from(context);
         if (self.bar.picker.open) return true;
         const pixels = ui.widgets.scroll_container.axisDeltaPx(delta, discrete);
-        const changed = if (self.bar.settings.open) self.bar.settings.scroll(pixels) else if (self.bar.volume.open) self.bar.volume.scroll(delta, discrete, self.target.shift) else if (self.bar.emoji.open) self.bar.emoji.wheel(pixels) else if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
+        const changed = if (self.bar.settings.open) self.bar.settings.scroll(pixels) else if (self.bar.volume.open) self.bar.volume.scroll(delta, discrete, self.target.shift) else if (self.bar.network.open) self.bar.network.scroll(pixels) else if (self.bar.emoji.open) self.bar.emoji.wheel(pixels) else if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
         if (!changed) return false;
         self.bar.dirty = true;
         return true;
@@ -1265,6 +1329,7 @@ const Host = struct {
     fn panelButton(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) u64 {
         const self = from(context);
         if (pressed) self.text_paste.cancel();
+        self.updateNetworkAuthorization();
         if (self.bar.picker.open and !self.pickerStillValid()) {
             self.bar.dismiss();
             return 0;
@@ -1433,6 +1498,10 @@ const Host = struct {
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
         self.battery.deinit();
+        self.bar.network.dismiss();
+        if (self.network) |manager| manager.destroy();
+        self.bar.network.manager = null;
+        self.network = null;
         self.notifications.deinit();
         self.media.deinit();
         self.audio.deinit();
@@ -1611,6 +1680,7 @@ test {
     _ = @import("taskbar/native_osd.zig");
     _ = @import("session/native_battery.zig");
     _ = @import("network/native_host_test.zig");
+    _ = @import("taskbar/native_network.zig");
     _ = @import("media/native_service.zig");
 }
 

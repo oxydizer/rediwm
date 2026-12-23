@@ -717,14 +717,7 @@ pub const Popup = struct {
                 const row_radius: f32 = if (carded) palette.popup_card_radius else 5;
                 const row_sample = self.addGlow(row_surface, true, row_radius, self.viewportClip());
                 interaction_surface.paintGlow(&renderer, row_surface, row_radius, row_sample);
-                var signal_color = card_t.window_fg;
-                signal_color[3] *= 0.45 + @as(f32, @floatFromInt(net.strength)) / 100 * 0.55;
-                renderer.drawIcon(30, y + 18, 28, 28, .{ .id = .wifi, .color = signal_color });
-                label(&renderer, 78, y + 8, 272, 26, network.networkName(&net), 16, card_t.window_fg, false);
-                const subtitle = network.networkSubtitle(net);
-                label(&renderer, 78, y + 34, 270, 22, subtitle, 12, card_t.window_dim, false);
-                if (net.security != .open) renderer.drawIcon(353, y + 23, 18, 18, .{ .id = .lock, .color = card_t.window_dim });
-                if (selected or net.connected) renderer.drawIcon(379, y + 25, 14, 14, .{ .id = if (selected) .chevron_up else .chevron_right, .color = card_t.window_fg });
+                @import("row_view.zig").wifi(&renderer, net, y, selected, card_t);
                 y += row_height;
                 if (selected) self.paintFormClipped(&renderer, y, extra);
                 y += extra;
@@ -816,7 +809,7 @@ pub const Popup = struct {
                     const choice: Rect = .{ .x = 28, .y = y, .w = 364, .h = 34 };
                     const hovered = self.addHit(choice, .security_option, i);
                     const option_sample = self.addGlow(choice, true, 0, self.viewportClip());
-                    button.paint(renderer, choice, .{ .variant = .ghost, .label = name }, .{ .focused = self.focused(.security_option, i), .selected = @intFromEnum(self.security) == ([_]usize{ 1, 2, 0 })[i], .pointer = if (hovered) .hover else .idle, .proximity_distance = option_sample.distance, .proximity_x = option_sample.x, .proximity_y = option_sample.y });
+                    button.paint(renderer, choice, .{ .variant = .ghost, .label = name }, .{ .focused = self.focused(.security_option, i), .selected = @backingInt(self.security) == ([_]usize{ 1, 2, 0 })[i], .pointer = if (hovered) .hover else .idle, .proximity_distance = option_sample.distance, .proximity_x = option_sample.x, .proximity_y = option_sample.y });
                     y += 34;
                 }
             }
