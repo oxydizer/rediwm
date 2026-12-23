@@ -126,8 +126,8 @@ $(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-
 gles:
 	$(MAKE) renderer=gles all nested
 
-nested_sources := $(out)/nested.o $(out)/seat.o $(out)/idle.o $(out)/pointer.o $(out)/clipboard.o $(out)/drag.o $(out)/cursor.o $(out)/touch.o $(out)/text_input.o
-seat_protocols := xdg-activation
+nested_sources := $(out)/nested.o $(out)/seat.o $(out)/pointer.o $(out)/clipboard.o $(out)/drag.o $(out)/cursor.o $(out)/touch.o $(out)/text_input.o
+seat_protocols := xdg-activation ext-idle-notify idle-inhibit
 seat_headers := $(foreach name,$(seat_protocols),$(out)/$(name)-server.h)
 $(out)/text_input.o: $(out)/text-input-server.h $(out)/text-input-client.h
 $(out)/pointer.o: seat_internal.h $(foreach name,$(pointer_protocols),$(out)/$(name)-client.h $(out)/$(name)-server.h)
@@ -142,12 +142,11 @@ $(out)/cursor.o: $(out)/cursor-shape-server.h $(out)/cursor-shape-client.h
 .PHONY: nested
 nested: $(out)/rediwm-native-nested
 
-$(out)/rediwm-native-nested: ../native_seat_protocols.zig ../native_activation.zig ../native_scroll.zig ../native_serial.zig $(out)/seat.zig ../native_nested.zig ../platform/login_io.zig $(scene_sources) ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
+$(out)/rediwm-native-nested: ../native_seat_protocols.zig ../native_activation.zig ../native_idle.zig ../native_scroll.zig ../native_serial.zig $(out)/seat.zig ../native_nested.zig ../platform/login_io.zig $(scene_sources) ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(nested_objects) $(common) Makefile
 	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform -Mroot=../native_nested.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/seat.zig $(nested_objects) $(common) -lc $(shell pkg-config --libs $(libs) wayland-client) -femit-bin=$@
 
 $(out)/nested.o $(out)/seat.o: $(out)/xdg-client.h
 $(out)/seat.o: seat_internal.h
-$(out)/idle.o: $(out)/ext-idle-notify-server.h $(out)/idle-inhibit-server.h
 $(out)/nested.o: $(out)/presentation-protocol-client.h $(out)/fractional-scale-client.h $(out)/viewporter-client.h
 $(nested_sources): $(out)/%.o: %.c server.h $(node_headers) ../surface_layout.h seat.h pointer.h text_input.h activation.h clipboard.h cursor.h touch.h Makefile
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter $(CFLAGS) -I$(out) $(shell pkg-config --cflags $(libs) wayland-client) -c $< -o $@
@@ -166,6 +165,7 @@ endif
 .PHONY: archive
 archive: $(scene_headers) $(seat_headers) $(out)/librediwm-native.a
 $(out)/librediwm-native.a: $(nested_objects) $(common) $(kms_objects)
+	$(RM) $@
 	$(AR) rcs $@ $^
 
 .DELETE_ON_ERROR:

@@ -667,3 +667,59 @@ test "activation requires a focused serial and consumes even denied tokens" {
     }
     manager.destroy.?(client, r);
 }
+
+var removed_timers: usize = 0;
+export fn wl_event_source_remove(_: ?*c.struct_wl_event_source) c_int {
+    removed_timers += 1;
+    return 0;
+}
+fn publish(_: [*c]c.struct_server) callconv(.c) bool {
+    return true;
+}
+
+test "idle inhibition follows visibility and lock input stays private" {
+    globals = 0;
+    events = @splat(0);
+    now = 10;
+    removed_timers = 0;
+    c.wl_list_init(&notifications);
+    var lock: c.struct_lock = .{};
+    var server: c.struct_server = .{ .publish = publish };
+    var seat: c.struct_seat = .{ .server = &server };
+    var surface: Surface = .{ .base = entries[4].handle(), .top = entries[4].handle() };
+    surface.root = &surface;
+    entries[4].data = &surface;
+    entries[2].data = &seat;
+    try expect(c.idle_init(&seat));
+    bindings[0].?(null, &seat, 2, 0);
+    bindings[1].?(null, &seat, 1, 1);
+    const notifier = entries[0].requests(c.struct_ext_idle_notifier_v1_interface);
+    const inhibit = entries[1].requests(c.struct_zwp_idle_inhibit_manager_v1_interface).create_inhibitor.?;
+    notifier.get_idle_notification.?(null, entries[0].handle(), 3, 3, entries[2].handle());
+    try expect(timeout == 3);
+    now += 1_500_000;
+    try expect(wake.?(wake_data) == 0 and timeout == 2 and events[0] == 0);
+    now += 1_500_000;
+    try expect(wake.?(wake_data) == 0 and events[0] == 1);
+    server.locker = &lock;
+    c.idle_activity(&seat);
+    try expect(events[1] == 0);
+    server.locker = null;
+    inhibit(null, entries[1].handle(), 5, surface.base);
+    try expect(!seat.inhibited);
+    surface.visual.visible_outputs = 1;
+    c.idle_sync(&seat);
+    try expect(seat.inhibited and events[1] == 1 and timeout == 0);
+    c.destroy_request(null, entries[3].handle());
+    notifier.get_input_idle_notification.?(null, entries[0].handle(), 3, 0, entries[2].handle());
+    try expect(timeout == 1 and wake.?(wake_data) == 0 and events[0] == 2);
+    c.idle_activity(&seat);
+    try expect(events[1] == 2);
+    const link: *List = notifications.next;
+    const listener: *c.struct_wl_listener = @fieldParentPtr("link", link);
+    listener.notify.?(listener, null);
+    try expect(!seat.inhibited and c.wl_list_empty(&notifications) != 0);
+    c.destroy_request(null, entries[5].handle());
+    c.destroy_request(null, entries[3].handle());
+    try expect(removed_timers == 2 and c.wl_list_empty(&seat.inhibitors) != 0 and c.wl_list_empty(&seat.watches) != 0);
+}
