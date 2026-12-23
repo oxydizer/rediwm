@@ -12,19 +12,19 @@ const Entry = struct {
     destroy: c.wl_resource_destroy_func_t = null,
     version: c_int = 0,
 
-    fn handle(self: *Entry) R {
+    pub fn handle(self: *Entry) R {
         return &self.resource;
     }
 
-    fn requests(self: *Entry, comptime T: type) *const T {
+    pub fn requests(self: *Entry, comptime T: type) *const T {
         return @ptrCast(@alignCast(self.implementation.?));
     }
 };
-var entries: [8]Entry = @splat(.{});
-var bindings: [8]c.wl_global_bind_func_t = @splat(null);
-var globals: usize = 0;
-var errors: usize = 0;
-var last_error: u32 = 0;
+pub var entries: [8]Entry = @splat(.{});
+pub var bindings: [8]c.wl_global_bind_func_t = @splat(null);
+pub var globals: usize = 0;
+pub var errors: usize = 0;
+pub var last_error: u32 = 0;
 var accesses: usize = 0;
 var bytes: [22]u8 = undefined;
 var stride: i32 = 11;
@@ -323,7 +323,7 @@ test "only matching visible heads release older barriers and resume asynchronous
 }
 
 const List = c.struct_wl_list;
-var notifications: List = undefined;
+pub var notifications: List = undefined;
 var events: [5]u32 = @splat(0);
 
 export fn wl_resource_get_version(r: [*c]const c.struct_wl_resource) c_int {
@@ -722,4 +722,8 @@ test "idle inhibition follows visibility and lock input stays private" {
     c.destroy_request(null, entries[5].handle());
     c.destroy_request(null, entries[3].handle());
     try expect(removed_timers == 2 and c.wl_list_empty(&seat.inhibitors) != 0 and c.wl_list_empty(&seat.watches) != 0);
+}
+
+test {
+    _ = @import("cursor.zig");
 }
