@@ -729,7 +729,7 @@ test "native keyboard group bridge accepts only live direct keyboards, including
     local_seat.capabilities = c.WL_SEAT_CAPABILITY_KEYBOARD;
     try expect(!c.desktop_keyboard_group_available(&local_server));
     try expect(!c.desktop_set_keyboard_group(&local_server, 1));
-    local_server.keyboard_group_owner = &fixture;
+    local_server.direct_input_owner = &fixture;
     local_server.change_keyboard_group = Fixture.change;
     try expect(c.desktop_keyboard_group_available(&local_server));
     try expect(c.desktop_set_keyboard_group(&local_server, 1));
@@ -1039,4 +1039,42 @@ test "configured numbered workspace keys consume paired presses only after physi
     events.key.?(seat, null, 9, 9, 35, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     try expect(seat.server.*.workspace_id == 1);
     locks_key = false;
+}
+
+test "live pointer preference refresh is fenced by actual physical seat and pointer grab" {
+    const Fixture = struct {
+        calls: usize = 0,
+        fn refresh(raw: ?*anyopaque) callconv(.c) void {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            self.calls += 1;
+        }
+    };
+    var fixture: Fixture = .{};
+    var local_server: Server = .{};
+    var local_seat: Seat = .{ .server = &local_server, .active = true };
+    local_server.seat = &local_seat;
+    popup = null;
+    try expect(!c.desktop_pointer_settings_available(&local_server));
+    try expect(!c.desktop_refresh_pointer_settings(&local_server));
+    local_server.direct_input_owner = &fixture;
+    local_server.refresh_pointer_settings = Fixture.refresh;
+    try expect(c.desktop_pointer_settings_available(&local_server));
+    try expect(c.desktop_refresh_pointer_settings(&local_server));
+    try expect(fixture.calls == 1);
+    local_seat.buttons = 1;
+    try expect(!c.desktop_refresh_pointer_settings(&local_server));
+    local_seat.buttons = 0;
+    local_seat.grab.target = &surfaces[0];
+    try expect(!c.desktop_refresh_pointer_settings(&local_server));
+    local_seat.grab.target = null;
+    local_server.locker = &local_server.guard;
+    try expect(!c.desktop_pointer_settings_available(&local_server));
+    try expect(!c.desktop_refresh_pointer_settings(&local_server));
+    local_server.locker = null;
+    local_seat.active = false;
+    try expect(!c.desktop_refresh_pointer_settings(&local_server));
+    local_seat.active = true;
+    local_server.direct_input_owner = null;
+    try expect(!c.desktop_refresh_pointer_settings(&local_server));
+    try expect(fixture.calls == 1);
 }

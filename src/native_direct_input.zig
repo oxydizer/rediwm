@@ -357,11 +357,17 @@ fn setKeyboardGroup(context: ?*anyopaque, group: u32) callconv(.c) bool {
     return true;
 }
 
+fn refreshPointerSettings(context: ?*anyopaque) callconv(.c) void {
+    const input: *Input = @ptrCast(@alignCast(context orelse return));
+    c.direct_pointers_refresh(&input.pointer_settings);
+}
+
 export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     const input: *Input = @ptrCast(@alignCast(handle orelse return));
-    if (input.seat.server.*.keyboard_group_owner == @as(?*anyopaque, @ptrCast(input))) {
-        input.seat.server.*.keyboard_group_owner = null;
+    if (input.seat.server.*.direct_input_owner == @as(?*anyopaque, @ptrCast(input))) {
+        input.seat.server.*.direct_input_owner = null;
         input.seat.server.*.change_keyboard_group = null;
+        input.seat.server.*.refresh_pointer_settings = null;
     }
     if (input.events) |events| _ = c.wl_event_source_remove(events);
     input.keyboards = 0;
@@ -389,8 +395,9 @@ export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.s
     c.direct_pointers_init(&input.pointer_settings, host);
     c.direct_touches_init(&input.touch_settings, host);
     if (host != null and input.start(host)) {
-        server.keyboard_group_owner = input;
+        server.direct_input_owner = input;
         server.change_keyboard_group = setKeyboardGroup;
+        server.refresh_pointer_settings = refreshPointerSettings;
         return @ptrCast(input);
     }
     direct_input_stop(@ptrCast(input));

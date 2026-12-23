@@ -30,12 +30,27 @@ export fn desktop_hardware_active(server: *Server) bool {
 // groups; the lock screen may also choose a configured XKB layout.
 export fn desktop_keyboard_group_available(server: *Server) bool {
     const seat: *Seat = server.seat orelse return false;
-    return seat.active and seat.capabilities & c.WL_SEAT_CAPABILITY_KEYBOARD != 0 and server.change_keyboard_group != null and server.keyboard_group_owner != null;
+    return seat.active and seat.capabilities & c.WL_SEAT_CAPABILITY_KEYBOARD != 0 and server.change_keyboard_group != null and server.direct_input_owner != null;
 }
 
 export fn desktop_set_keyboard_group(server: *Server, group: u32) bool {
     if (!desktop_keyboard_group_available(server)) return false;
-    return server.change_keyboard_group.?(server.keyboard_group_owner, group);
+    return server.change_keyboard_group.?(server.direct_input_owner, group);
+}
+
+// Runtime preference changes belong only to an active physical desktop.
+// Never reconfigure button mappings in the middle of a grab, transfer, or
+// press; the caller can retry after the trusted release or next seat resume.
+export fn desktop_pointer_settings_available(server: *Server) bool {
+    return desktop_hardware_active(server) and server.direct_input_owner != null and server.refresh_pointer_settings != null;
+}
+
+export fn desktop_refresh_pointer_settings(server: *Server) bool {
+    if (!desktop_pointer_settings_available(server)) return false;
+    const seat: *Seat = server.seat orelse return false;
+    if (seat.buttons != 0 or seat.grab.target != null or seat.transfer != null or c.popup_grab(server) != null) return false;
+    server.refresh_pointer_settings.?(server.direct_input_owner);
+    return true;
 }
 
 export fn seat_begin_drag(seat: *Seat) void {

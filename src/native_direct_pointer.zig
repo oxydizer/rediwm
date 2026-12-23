@@ -96,6 +96,13 @@ export fn direct_pointer_removed(pointers: *Pointers, device: ?*Device) void {
     while (it.next()) |pointer| if (pointer.device == device) return pointer.release();
 }
 
+// Re-resolve each device from current host preferences. This retains both
+// the device references and their collision identities across live changes.
+export fn direct_pointers_refresh(pointers: *Pointers) void {
+    var it = Iterator.init(&pointers.devices);
+    while (it.next()) |pointer| apply(pointers, pointer);
+}
+
 export fn direct_pointers_finish(pointers: *Pointers) void {
     var it = Iterator.init(&pointers.devices);
     while (it.next()) |pointer| pointer.release();

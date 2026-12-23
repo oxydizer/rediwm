@@ -129,18 +129,20 @@ static void info(void *context, void *raw, struct pointer_info *result) {
   if (device->id) snprintf(result->id, sizeof result->id, "%s", device->id);
 }
 
+static double default_touchpad_speed = -.4, default_pointer_speed = .25, chosen_speed = .8;
+
 static void settings(void *context, const char *id, bool touchpad, struct pointer_settings *result) {
   (void)context;
-  *result = (struct pointer_settings){.speed = touchpad ? -.4 : .25, .natural_scroll = true,
+  *result = (struct pointer_settings){.speed = touchpad ? default_touchpad_speed : default_pointer_speed, .natural_scroll = true,
       .tap = true, .tap_drag = true, .disable_while_typing = true, .click_lock = true,
       .tap_map = DESKTOP_TAP_MAP_LRN, .tap_drag_fingers = DESKTOP_TAP_DRAG_SINGLE};
   if (id && !strcmp(id, "pointer-v1:chosen")) {
-    *result = (struct pointer_settings){.speed = .8, .left_handed = true};
+    *result = (struct pointer_settings){.speed = chosen_speed, .left_handed = true};
   }
 }
 
 static void expect_default(struct libinput_device *device) {
-  assert(device->applied.speed == (device->touchpad ? -.4 : .25));
+  assert(device->applied.speed == (device->touchpad ? default_touchpad_speed : default_pointer_speed));
   assert(device->applied.natural_scroll && !device->applied.left_handed);
   if (device->touchpad)
     assert(device->applied.tap && device->applied.tap_drag && device->applied.disable_while_typing);
@@ -187,14 +189,24 @@ int main(void) {
   expect_default(&chosen);
   expect_default(&duplicate);
   assert(chosen.updates == 2 && other.updates == 1);
+  default_touchpad_speed = -.2;
+  default_pointer_speed = .6;
+  chosen_speed = .95;
+  direct_pointers_refresh(&pointers);
+  expect_default(&chosen);
+  expect_default(&duplicate);
+  expect_default(&anonymous);
+  expect_default(&other);
+  assert(chosen.refs == 1 && chosen.updates == 3 && other.updates == 2);
+  assert(unsupported.refs == 1 && unsupported.updates == 0);
   direct_pointer_removed(&pointers, &duplicate);
   expect_default(&chosen);
-  assert(duplicate.refs == 0 && chosen.updates == 2);
+  assert(duplicate.refs == 0 && chosen.updates == 3);
   direct_pointer_removed(&pointers, &chosen);
   assert(chosen.refs == 0);
   // A fresh connection can apply an unambiguous persisted preference again.
   assert(direct_pointer_added(&pointers, &chosen));
-  assert(chosen.applied.speed == .8);
+  assert(chosen.applied.speed == chosen_speed);
 #ifdef REDIWM_LIBINPUT_133
   assert(chosen.applied.tap_map == DESKTOP_TAP_MAP_LMR);
   assert(chosen.applied.tap_drag_fingers == DESKTOP_TAP_DRAG_SINGLE_TWO);
