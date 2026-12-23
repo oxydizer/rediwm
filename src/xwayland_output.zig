@@ -198,11 +198,7 @@ const XwaylandOutput = struct {
         const scale = self.manager.server.xwaylandScale();
         const world = &self.manager.server.world;
         const factor = scale / world.camera.zoom();
-        const lx: i32 = @intFromFloat(@round((@as(f64, @floatFromInt(box.x)) - world.bounds.origin_x) * factor));
-        const ly: i32 = @intFromFloat(@round((@as(f64, @floatFromInt(box.y)) - world.bounds.origin_y) * factor));
-        const right: i32 = @intFromFloat(@round((@as(f64, @floatFromInt(box.x + box.width)) - world.bounds.origin_x) * factor));
-        const bottom: i32 = @intFromFloat(@round((@as(f64, @floatFromInt(box.y + box.height)) - world.bounds.origin_y) * factor));
-        return .{ .x = lx, .y = ly, .width = right - lx, .height = bottom - ly };
+        return @import("xwayland_scale.zig").outputBox(box, world.bounds.origin_x, world.bounds.origin_y, factor);
     }
 
     fn sendState(self: *XwaylandOutput, output_resource: *OutputResource) void {

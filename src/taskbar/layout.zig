@@ -327,6 +327,11 @@ pub fn captureWidth(bar: *Taskbar) i32 {
     return @max(trayHit(), bar.captureLabelWidth() + 24);
 }
 
+pub fn captureWidthFor(label_width: i32, side_width: ?i32) i32 {
+    const padded = @max(trayHit(), label_width + 24);
+    return if (side_width) |width| @max(1, @min(width - 8, padded)) else padded;
+}
+
 pub fn captureLabelWidth(bar: *Taskbar) i32 {
     const scale = bar.wlr_output.scale;
     if (bar.capture_width.get(scale)) |width| return @intFromFloat(width);
@@ -365,9 +370,11 @@ pub fn sharedChipWidth(bar: *Taskbar, count: usize) f32 {
         const width: f32 = @floatFromInt(@max(1, bar.box.width - 2 * side_item_inset));
         return if (bar.icons_only) @min(width, @as(f32, @floatFromInt(chipSize()))) else width;
     }
-    const max_w = preferredChipWidth(bar);
+    return fitChipWidth(preferredChipWidth(bar), count, bar.item_layout.widths[@backingInt(taskbar_items.Item.windows)]);
+}
+
+pub fn fitChipWidth(max_w: f32, count: usize, available: f32) f32 {
     if (count == 0) return max_w;
-    const available = bar.item_layout.widths[@backingInt(taskbar_items.Item.windows)];
     const extra_gaps: usize = if (count > 1) count - 1 else 0;
     const gap_total = @as(f32, @floatFromInt(chipGap())) * @as(f32, @floatFromInt(extra_gaps));
     const each = (available - gap_total) / @as(f32, @floatFromInt(count));
@@ -400,9 +407,7 @@ fn verticalLayout(bar: *Taskbar, items: taskbar_items.Config, window_count: usiz
     const battery_height = if (bar.battery_state.percent == null) 0 else status_row;
     const capture_height = if (bar.captureCompleted() or bar.server.recording.elapsed_seconds != null) 2 * status_row else if (bar.capturing()) status_row else 0;
     const end: f32 = @floatFromInt(@max(side_item_inset, bar.box.height - side_item_inset));
-    return taskbar_items.arrange(items, side_item_inset, end, @as(f32, @floatFromInt(bar.box.height)) / 2,
-        .{ battery_height, status_row, status_row, row, row, windows_height, tray_height, status_row, capture_height, status_row, status_row, status_row, status_row, status_row },
-        0, side_section_gap);
+    return taskbar_items.arrange(items, side_item_inset, end, @as(f32, @floatFromInt(bar.box.height)) / 2, .{ battery_height, status_row, status_row, row, row, windows_height, tray_height, status_row, capture_height, status_row, status_row, status_row, status_row, status_row }, 0, side_section_gap);
 }
 
 pub const side_status_items = [_]taskbar_items.Item{ .volume, .wifi, .power, .wired, .input_source, .desktop_mode, .transfers, .notifications, .battery };

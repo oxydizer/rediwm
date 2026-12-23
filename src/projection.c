@@ -18,7 +18,7 @@
 // The compositor has one projection; setters on nodes inside a client's subtree, which
 // cannot reach it through a scene, tell it directly.
 static struct rediwm_projection *current;
-static const struct wlr_addon_interface source_lookup_impl;
+static const struct rediwm_attachment_type source_lookup_impl;
 static void apply_damage(struct rediwm_projection *p);
 static void destroy_group(struct group *g) {
   // What the window's leaves showed is damaged at once, as a node going away was
@@ -36,7 +36,7 @@ static void destroy_group(struct group *g) {
   wl_list_remove(&g->destroy.link);
   wl_list_remove(&g->link);
   if (g->source->group == g) g->source->group = NULL;
-  wlr_addon_finish(&g->source_lookup);
+  rediwm_attachment_finish(&g->source_lookup);
   free(g);
 }
 static void group_source_destroy(struct wl_listener *listener, void *data) {
@@ -45,11 +45,11 @@ static void group_source_destroy(struct wl_listener *listener, void *data) {
   schedule(g->projection, 0);
   destroy_group(g);
 }
-static void group_source_addon_destroy(struct wlr_addon *addon) {
+static void group_source_addon_destroy(struct rediwm_attachment *addon) {
   struct group *g = wl_container_of(addon, g, source_lookup);
   destroy_group(g);
 }
-const struct wlr_addon_interface projection_group_source_impl = {
+const struct rediwm_attachment_type projection_group_source_impl = {
     .name = "rediwm projection group source", .destroy = group_source_addon_destroy};
 struct group *projection_get_group(struct rediwm_projection *p,
                                struct rediwm_node *source) {
@@ -64,7 +64,7 @@ struct group *projection_get_group(struct rediwm_projection *p,
   wl_list_init(&g->paint);
   wl_list_init(&g->items);
   wl_list_insert(&p->groups, &g->link);
-  wlr_addon_init(&g->source_lookup, &source->addons, p, &projection_group_source_impl);
+  rediwm_attachment_init(&g->source_lookup, &source->attachments, p, &projection_group_source_impl);
   source->group = g;
   g->destroy.notify = group_source_destroy;
   wl_signal_add(&source->events.destroy, &g->destroy);
@@ -95,7 +95,7 @@ static void destroy_leaf(struct leaf *l) {
   wl_list_remove(&l->link);
   wl_list_remove(&l->paint);
   if (l->source->leaf == l) l->source->leaf = NULL;
-  wlr_addon_finish(&l->source_lookup);
+  rediwm_attachment_finish(&l->source_lookup);
   pixman_region32_fini(&l->damage);
   pixman_region32_fini(&l->visible);
   free(l);
@@ -106,11 +106,11 @@ static void source_destroy(struct wl_listener *listener, void *data) {
   schedule(l->projection, l->item.home_output);
   destroy_leaf(l);
 }
-static void source_addon_destroy(struct wlr_addon *addon) {
+static void source_addon_destroy(struct rediwm_attachment *addon) {
   struct leaf *l = wl_container_of(addon, l, source_lookup);
   destroy_leaf(l);
 }
-static const struct wlr_addon_interface source_lookup_impl = {
+static const struct rediwm_attachment_type source_lookup_impl = {
     .name = "rediwm projection source", .destroy = source_addon_destroy};
 bool rediwm_surface_state_remapped(const struct wlr_surface_state *state) {
   // wl_surface before v5 sets OFFSET on every attach, even attach(buffer, 0, 0),
@@ -166,7 +166,7 @@ struct leaf *projection_get_leaf(struct rediwm_projection *p, struct rediwm_node
   wl_list_init(&l->commit.link);
   wl_list_init(&l->paint);
   wl_list_insert(&p->leaves, &l->link);
-  wlr_addon_init(&l->source_lookup, &source->addons, p, &source_lookup_impl);
+  rediwm_attachment_init(&l->source_lookup, &source->attachments, p, &source_lookup_impl);
   source->leaf = l;
   if (source->type == REDIWM_NODE_BUFFER) {
     l->item.ribbon = rediwm_ribbon_get(source);

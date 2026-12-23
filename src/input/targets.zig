@@ -1,6 +1,5 @@
 //! Input targets: modifier state, pointer acceleration and which client surface an event reaches.
 
-const std = @import("std");
 const Input = @import("../Input.zig");
 const wlr = @import("wlroots");
 const Keyboard = @import("../Keyboard.zig");
@@ -75,13 +74,7 @@ pub fn updateAccel(input: *Input, profile: AccelProfile, first_point: [2]f32, se
 }
 
 pub fn accelMultiplier(input: *const Input, dx: f64, dy: f64) f64 {
-    switch (input.accel_profile) {
-        .flat => return 1.0,
-        .bezier => {
-            const speed: f32 = @floatCast(std.math.hypot(dx, dy));
-            return @floatCast(input.accel_curve.lookup(speed / input.accel_curve.max_speed));
-        },
-    }
+    return input.accel_curve.multiplier(input.accel_profile, dx, dy);
 }
 
 /// Record where a real hit-test just placed the pointer, in both

@@ -96,7 +96,7 @@ fn start(self: *Brightness, server: *Server) void {
     self.device = null;
     self.failed = false;
     if (server.power) |power| {
-        if (power.loginSessionId() != null) {
+        if (power.link.loginSessionId() != null) {
             self.readAsync(server) catch self.fallback();
             return;
         }
@@ -132,7 +132,7 @@ fn onRead(self: *Brightness) void {
     if (self.device != null) {
         // Readback after a write. Never repeat an adjustment if confirmation
         // was lost, and never publish a result from a previous login owner.
-        if (power.owner_generation != self.generation) return self.discardStale();
+        if (power.link.owner_generation != self.generation) return self.discardStale();
         return self.finish(if (self.snapshot) |device| device.level() else null);
     }
     const device = self.snapshot orelse return self.fallback();
@@ -140,9 +140,9 @@ fn onRead(self: *Brightness) void {
         return self.finish(device.level());
     self.device = device;
     // The initial power policy can run before the asynchronous GetSession.
-    const conn = power.connection() catch return self.fallback();
-    if (power.session_path != null) return self.writeNative();
-    if (power.signal_sender != null) power.watchSession(conn);
+    const conn = power.link.connection() catch return self.fallback();
+    if (power.link.session_path != null) return self.writeNative();
+    if (power.link.signal_sender != null) power.link.watchSession(conn);
     self.armTimer() catch return self.fallback();
     self.waiting_session = true;
 }
@@ -158,10 +158,10 @@ fn writeNative(self: *Brightness) void {
     const power = self.server.?.power.?;
     const device = &self.device.?;
     if (power.server.session) |session| if (!session.active) return self.finish(null);
-    const path = power.session_path orelse return self.fallback();
-    const sender = power.signal_sender orelse return self.fallback();
-    self.generation = power.owner_generation;
-    _ = login.call(power.conn.?, .{ .brightness = .{
+    const path = power.link.session_path orelse return self.fallback();
+    const sender = power.link.signal_sender orelse return self.fallback();
+    self.generation = power.link.owner_generation;
+    _ = login.call(power.link.conn.?, .{ .brightness = .{
         .path = path,
         .subsystem = self.kind.subsystem(),
         .device = device.name(),
@@ -174,7 +174,7 @@ fn onWritten(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection
     const server = self.server orelse return; // Teardown closes the shared bus last.
     const power = server.power.?;
     if (power.closing) return;
-    if (power.owner_generation != self.generation or conn != power.conn) return self.discardStale();
+    if (power.link.owner_generation != self.generation or conn != power.link.conn) return self.discardStale();
     const msg = result catch return self.finish(null);
     if (msg.kind == .error_reply) {
         const name = msg.headers.error_name orelse return self.finish(null);

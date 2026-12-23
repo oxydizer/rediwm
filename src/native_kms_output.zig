@@ -1,0 +1,365 @@
+// One controller alternates between two dumb buffers, or between GPU
+// buffers when a renderer owns them. A buffer on screen is never written.
+const std = @import("std");
+const c = @import("native_scene");
+const Kms = @import("native_kms.zig").Kms;
+const Server = c.struct_server;
+const Box = c.struct_rediwm_snap;
+const Cursor = c.struct_direct_cursor;
+const Image = ?*c.pixman_image_t;
+pub const has_gpu = @hasDecl(c, "kms_gpu_create");
+const Gpu = if (has_gpu) ?*c.struct_kms_gpu else ?*anyopaque;
+const Hdr = if (has_gpu) ?*c.struct_kms_hdr else ?*anyopaque;
+
+const Scanout = struct {
+    handle: u32 = 0,
+    pitch: u32 = 0,
+    fb: u32 = 0,
+    size: u64 = 0,
+    pixels: ?*anyopaque = null,
+    target: Image = null,
+    cursor: c.struct_cursor_stamp = .{},
+
+    // A partial allocation stays recorded; discard releases what exists.
+    fn allocate(self: *Scanout, fd: c_int, width: u32, height: u32) bool {
+        if (c.drmModeCreateDumbBuffer(fd, width, height, 32, 0, &self.handle, &self.pitch, &self.size) != 0) return false;
+        if (self.pitch < width * 4 or self.size < @as(u64, height) * self.pitch) return false;
+        var offset: u64 = undefined;
+        if (c.drmModeMapDumbBuffer(fd, self.handle, &offset) != 0) return false;
+        const pixels = c.mmap(null, self.size, c.PROT_READ | c.PROT_WRITE, c.MAP_SHARED, fd, @bitCast(offset));
+        if (@intFromPtr(pixels) == std.math.maxInt(usize)) return false;
+        self.pixels = pixels;
+        self.target = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, @intCast(width), @intCast(height), @ptrCast(@alignCast(pixels)), @intCast(self.pitch)) orelse return false;
+        const handles = [4]u32{ self.handle, 0, 0, 0 };
+        const pitches = [4]u32{ self.pitch, 0, 0, 0 };
+        const offsets: [4]u32 = @splat(0);
+        return c.drmModeAddFB2(fd, width, height, c.DRM_FORMAT_XRGB8888, &handles, &pitches, &offsets, &self.fb, 0) == 0;
+    }
+
+    fn discard(self: *Scanout, fd: c_int) void {
+        if (self.fb != 0) _ = c.drmModeRmFB(fd, self.fb);
+        if (self.target) |target| _ = c.pixman_image_unref(target);
+        if (self.pixels) |pixels| _ = c.munmap(pixels, self.size);
+        if (self.handle != 0) _ = c.drmModeDestroyDumbBuffer(fd, self.handle);
+        self.* = .{};
+    }
+};
+
+fn same(a: Box, b: Box) bool {
+    return a.width == b.width and a.height == b.height;
+}
+
+pub const Controller = struct {
+    kms: *Kms,
+    index: c_uint,
+    path: c.struct_kms_path,
+    buffers: [2]Scanout = @splat(.{}),
+    gpu: Gpu = null,
+    hdr: Hdr = null,
+    limits: c.struct_hdr_limits = .{},
+    gpu_front: bool = false,
+    gpu_pending: bool = false,
+    bypass: bool = false,
+    disabled: bool = false,
+    hardware_cursor: bool = false,
+    previous: Image = null,
+    rotated: Image = null,
+    to_device: c.pixman_transform_t = .{},
+    repair: Box = .{},
+    pending_damage: Box = .{},
+    front: u1 = 0,
+    enabled: bool = false,
+    pending: bool = false,
+    dirty: bool = false,
+    feedback: c.struct_wl_list = .{},
+    sequence: u64 = 0,
+    lock_epoch: u64 = 0,
+    covered_epoch: u64 = 0,
+    capture_ticket: u64 = 0,
+    barrier_serial: u64 = 0,
+
+    fn head(self: *Controller) *c.struct_output_head {
+        return &self.kms.server.heads[self.index];
+    }
+
+    pub fn prepare(self: *Controller) bool {
+        const fd = self.kms.fd;
+        if (has_gpu) {
+            self.hdr = c.kms_hdr_create(fd, &self.path, &self.limits);
+            self.path.hdr_white = if (self.hdr != null) self.limits.white else 0;
+            self.gpu = c.kms_gpu_create(self.kms.server, fd, &self.path, self.index);
+            if (self.gpu == null and self.hdr != null) {
+                self.dropHdr();
+                self.path.hdr_white = 0;
+                self.gpu = c.kms_gpu_create(self.kms.server, fd, &self.path, self.index);
+            }
+        }
+        const mode = &self.path.mode;
+        return self.prepareImage() and
+            self.buffers[0].allocate(fd, @intCast(mode.width), @intCast(mode.height)) and
+            self.buffers[1].allocate(fd, @intCast(mode.width), @intCast(mode.height));
+    }
+
+    // Keep the desktop and its capture upright. The rotated source aliases
+    // the same CPU pixels, with the inverse matrix used to map damage.
+    fn prepareImage(self: *Controller) bool {
+        const box = self.head().pixels;
+        self.previous = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, box.width, box.height, null, 0) orelse return false;
+        const mode = &self.path.mode;
+        if (mode.transform == 0) return true;
+        var matrix: c.pixman_transform_t = undefined;
+        const view: c.struct_rediwm_source_box = .{ .width = @floatFromInt(mode.width), .height = @floatFromInt(mode.height) };
+        if (!c.pixel_mapping(mode.transform, box.width, box.height, view, mode.width, mode.height, &matrix, null) or
+            c.pixman_transform_invert(&self.to_device, &matrix) == 0) return false;
+        self.rotated = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, box.width, box.height, c.pixman_image_get_data(self.previous), c.pixman_image_get_stride(self.previous)) orelse return false;
+        return c.pixman_image_set_transform(self.rotated, &matrix) != 0;
+    }
+
+    fn dropHdr(self: *Controller) void {
+        c.kms_hdr_destroy(self.hdr);
+        self.hdr = null;
+    }
+
+    // Leave scanout before any controller releases its buffers.
+    pub fn stop(self: *Controller) void {
+        const server = self.kms.server;
+        c.complete_frames(server, self.index, false);
+        c.discard_samples(&self.feedback, false);
+        if (has_gpu and self.hdr != null) {
+            if (self.enabled) {
+                if (!c.kms_hdr_restore(self.hdr, 0, null)) server.failed = 1;
+                c.color_output_hdr(self.head(), 0, 0);
+            }
+            return self.dropHdr();
+        }
+        if (self.enabled and c.drmModeSetCrtc(self.kms.fd, self.path.crtc, 0, 0, 0, null, 0, null) != 0) server.failed = 1;
+    }
+
+    pub fn release(self: *Controller) void {
+        if (has_gpu) c.kms_gpu_destroy(self.gpu);
+        self.gpu = null;
+        if (self.rotated) |image| _ = c.pixman_image_unref(image);
+        if (self.previous) |image| _ = c.pixman_image_unref(image);
+        self.rotated = null;
+        self.previous = null;
+        self.buffers[1].discard(self.kms.fd);
+        self.buffers[0].discard(self.kms.fd);
+    }
+
+    fn updateImage(self: *Controller, area: Box) void {
+        const box = self.head().pixels;
+        if (area.width != 0 and area.height != 0)
+            c.pixman_image_composite32(c.PIXMAN_OP_SRC, self.kms.server.output, null, self.previous, box.x + area.x, box.y + area.y, 0, 0, area.x, area.y, area.width, area.height);
+    }
+
+    fn copyArea(self: *Controller, target: Image, requested: Box) void {
+        var area = requested;
+        if (area.width == 0 or area.height == 0) return;
+        const source = self.rotated orelse self.previous;
+        if (self.rotated != null) {
+            // Cursor rectangles can extend outside this head. Clip before
+            // narrowing to Pixman's signed 16-bit bounds.
+            const w = c.pixman_image_get_width(source);
+            const h = c.pixman_image_get_height(source);
+            var box: c.pixman_box16_t = .{
+                .x1 = @intCast(std.math.clamp(area.x, 0, w)),
+                .y1 = @intCast(std.math.clamp(area.y, 0, h)),
+                .x2 = @intCast(std.math.clamp(area.x + area.width, 0, w)),
+                .y2 = @intCast(std.math.clamp(area.y + area.height, 0, h)),
+            };
+            area = if (c.pixman_transform_bounds(&self.to_device, &box) == 0)
+                .{ .width = c.pixman_image_get_width(target), .height = c.pixman_image_get_height(target) }
+            else
+                .{ .x = box.x1, .y = box.y1, .width = box.x2 - box.x1, .height = box.y2 - box.y1 };
+        }
+        c.pixman_image_composite32(c.PIXMAN_OP_SRC, source, null, target, area.x, area.y, 0, 0, area.x, area.y, area.width, area.height);
+    }
+
+    fn paint(self: *Controller, buffer: *Scanout, cursor: *const Cursor, damage: Box) bool {
+        const box = self.head().pixels;
+        const position = cursor.stamp.position;
+        self.updateImage(damage);
+        if (self.rotated != null and !c.direct_cursor_paint(cursor, self.previous)) return false;
+        if (same(damage, box)) {
+            self.copyArea(buffer.target, damage);
+        } else if (same(self.repair, box)) {
+            self.copyArea(buffer.target, self.repair);
+        } else {
+            // The other slot missed the last update and still contains its own
+            // old cursor, including any clipped edges.
+            self.copyArea(buffer.target, self.repair);
+            self.copyArea(buffer.target, buffer.cursor.position);
+            self.copyArea(buffer.target, damage);
+            if (self.rotated != null) self.copyArea(buffer.target, position);
+        }
+        if (self.rotated != null) {
+            // The next comparison must see the cursor-free desktop.
+            self.updateImage(position);
+        } else if (!c.direct_cursor_paint(cursor, buffer.target)) return false;
+        buffer.cursor = cursor.stamp;
+        self.repair = damage;
+        return true;
+    }
+
+    pub fn usesGpu(self: *const Controller) bool {
+        return self.gpu != null and !self.disabled and (self.hdr != null or self.kms.server.locker == null);
+    }
+
+    fn modeset(self: *Controller, fb: u32) bool {
+        const path = &self.path;
+        return c.drmModeSetCrtc(self.kms.fd, path.crtc, fb, 0, 0, &path.connector, 1, &path.timing) == 0;
+    }
+
+    fn pageFlip(self: *Controller, fb: u32) bool {
+        return c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self) == 0;
+    }
+
+    fn submitGpu(self: *Controller, fb: u32) bool {
+        if (fb == 0) return false;
+        if (self.hdr == null) return if (self.enabled) self.pageFlip(fb) else self.modeset(fb);
+        if (!c.kms_hdr_submit(self.hdr, fb, if (self.enabled) self else null)) return false;
+        c.color_output_hdr(self.head(), self.limits.white, self.limits.peak);
+        return true;
+    }
+
+    fn tryGpu(self: *Controller, cursor: *const Cursor) bool {
+        const kms = self.kms;
+        const server = kms.server;
+        const slot = 1 - self.front;
+        const hardware = self.hdr == null and c.kms_cursor_update(self.gpu, cursor);
+        if (!hardware and !c.kms_cursor_hide(self.gpu)) {
+            server.failed = 1;
+            return false;
+        }
+        self.hardware_cursor = hardware;
+        if (hardware and self.enabled and !c.capture_requested(server, self.index)) {
+            if (self.submitGpu(c.kms_client_frame(self.gpu, slot))) {
+                self.bypass = true;
+                return true;
+            }
+            c.kms_gpu_release(self.gpu, slot);
+        }
+        if (self.submitGpu(c.kms_gpu_frame(self.gpu, slot, if (hardware) null else cursor))) return true;
+        self.disabled = true;
+        if (self.hdr != null and !self.enabled) self.dropHdr();
+        if (kms.cpu_stale) {
+            server.damage = c.full_frame(server);
+            c.software_frame(server);
+            kms.cpu_stale = false;
+        }
+        return false;
+    }
+
+    // Protocol work that needs a frame even when no pixel changed.
+    fn hasObligations(self: *Controller) bool {
+        const server = self.kms.server;
+        const epoch = c.lock_ticket(server);
+        return c.wl_list_empty(&self.feedback) == 0 or
+            server.frame_pending & (@as(u32, 1) << @intCast(self.index)) != 0 or
+            (epoch != 0 and epoch != self.covered_epoch) or
+            c.pacing_ticket(server, self.index) != 0 or
+            c.capture_requested(server, self.index);
+    }
+
+    fn keepsFrame(self: *Controller, cursor: *const Cursor) bool {
+        const previous = &self.buffers[self.front].cursor;
+        if (std.meta.eql(previous.*, cursor.stamp)) return true;
+        // Moving a hardware cursor does not consume a primary-plane slot.
+        if (has_gpu and self.gpu_front and self.hardware_cursor and self.usesGpu() and c.kms_cursor_update(self.gpu, cursor)) {
+            previous.* = cursor.stamp;
+            return true;
+        }
+        return false;
+    }
+
+    fn submitSoftware(self: *Controller, buffer: *Scanout, cursor: *const Cursor, damage: Box) bool {
+        if (!self.paint(buffer, cursor, damage)) return false;
+        if (has_gpu and self.hdr != null and self.enabled) {
+            if (!c.kms_hdr_restore(self.hdr, buffer.fb, self)) return false;
+            c.color_output_hdr(self.head(), 0, 0);
+            self.dropHdr();
+            return true;
+        }
+        if (!self.enabled) return self.modeset(buffer.fb);
+        if (self.pageFlip(buffer.fb)) return true;
+        c.discard_samples(&self.feedback, false);
+        return false;
+    }
+
+    pub fn submit(self: *Controller) bool {
+        const kms = self.kms;
+        const server = kms.server;
+        const box = self.head().pixels;
+        const whole: Box = .{ .width = box.width, .height = box.height };
+        const buffer = &self.buffers[1 - self.front];
+        const cursor = c.direct_input_cursor(kms.input, self.head(), null);
+        var damage = whole;
+        if (self.enabled) {
+            if (!c.sample_feedback(server, &self.feedback, self.index)) return false;
+            damage = if (self.gpu_front or kms.cpu_stale)
+                self.pending_damage
+            else
+                c.output_damage(c.pixman_image_get_data(self.previous), server.output, box, self.pending_damage);
+            self.pending_damage = .{};
+            if (damage.width == 0 and !self.hasObligations() and self.keepsFrame(&cursor)) return true;
+        }
+        self.bypass = false;
+        if (has_gpu) {
+            self.gpu_pending = self.usesGpu() and self.tryGpu(&cursor);
+            if (server.failed != 0) return false;
+            if (!self.gpu_pending and !c.kms_cursor_hide(self.gpu)) return false;
+        }
+        if (self.gpu_pending) {
+            buffer.cursor = cursor.stamp;
+        } else {
+            // Neither CPU slot tracks damage while GPU buffers are on screen.
+            if (self.gpu_front) damage = whole;
+            if (!self.submitSoftware(buffer, &cursor, damage)) return false;
+        }
+        if (!self.enabled) {
+            self.pending_damage = .{};
+            self.gpu_front = self.gpu_pending;
+            self.front = 1 - self.front;
+            self.enabled = true;
+            return true;
+        }
+        c.submit_frames(server, self.index);
+        self.capture_ticket = c.capture_submit(server, self.index);
+        self.lock_epoch = c.lock_ticket(server);
+        self.barrier_serial = c.pacing_ticket(server, self.index);
+        self.pending = true;
+        return true;
+    }
+
+    fn confirmCoverage(self: *Controller) void {
+        const kms = self.kms;
+        const epoch = self.lock_epoch;
+        if (epoch == 0 or epoch != c.lock_ticket(kms.server)) return;
+        self.covered_epoch = epoch;
+        for (kms.active()) |*output| if (output.covered_epoch != epoch) return;
+        c.lock_presented(kms.server, epoch);
+    }
+
+    fn flipped(self: *Controller, sequence: u32, seconds: u32, ns: u32) void {
+        const server = self.kms.server;
+        self.front = 1 - self.front;
+        self.pending = false;
+        self.gpu_front = self.gpu_pending;
+        if (has_gpu) c.kms_gpu_release(self.gpu, 1 - self.front);
+        // Extend the kernel's wrapping 32-bit counter.
+        self.sequence += sequence -% @as(u32, @truncate(self.sequence));
+        const rate = self.path.mode.refresh_mhz;
+        const interval: u32 = if (rate > 0) @truncate(1_000_000_000_000 / @as(u64, @intCast(rate))) else 0;
+        const kind: c_int = c.WP_PRESENTATION_FEEDBACK_KIND_VSYNC | if (self.bypass) c.WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY else 0;
+        c.presented(server, &self.feedback, 0, seconds, ns, interval, @intCast(self.sequence >> 32), sequence, @intCast(kind));
+        c.capture_presented(server, self.capture_ticket, 0, seconds, ns);
+        self.confirmCoverage();
+        c.pacing_latched(server, self.index, self.barrier_serial);
+        c.complete_frames(server, self.index, true);
+    }
+
+    pub fn pageFlipped(fd: c_int, sequence: c_uint, seconds: c_uint, usec: c_uint, data: ?*anyopaque) callconv(.c) void {
+        const self: *Controller = @ptrCast(@alignCast(data.?));
+        if (fd == self.kms.fd and self.pending) self.flipped(sequence, seconds, usec *% 1000);
+    }
+};

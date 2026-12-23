@@ -1,0 +1,723 @@
+//! Opt-in nested desktop. The production App owns the model and painting.
+//! The native server owns the display, event sources and scene node.
+const std = @import("std");
+const c = @import("c_gfx");
+const native = @import("c_native");
+const ui = @import("ui");
+const kit = @import("app_kit");
+const settings = kit.settings;
+const config = @import("config");
+const session_activation = @import("session/activation.zig");
+const wl = kit.wayland.server.wl;
+const scopes = @import("session/app_scope.zig");
+const desktop = @import("desktop/app.zig");
+const watcher = @import("desktop/watcher.zig");
+const desktop_host = @import("desktop/host.zig");
+const a = std.heap.c_allocator;
+pub const gpa = @import("memory").gpa;
+
+comptime {
+    _ = @import("native_headless.zig").frame_time_ms;
+    _ = @import("native_headless.zig").frame_time_ns;
+    _ = @import("native_headless.zig").native_wake_fd;
+    _ = @import("native_nested.zig").native_activation_token;
+    if (@import("native_options").kms) {
+        _ = @import("native_direct_input.zig");
+        _ = @import("native_direct_pointer.zig");
+        _ = @import("native_direct_touch.zig");
+        _ = @import("native_kms_modules.zig");
+        _ = @import("native_kms.zig");
+    }
+}
+
+// Use the existing app-kit XKB, Compose and repeat handling. The desktop
+// model also reads its modifiers during pointer dispatch.
+const KeyTarget = struct {
+    model: *desktop.App,
+    bar: *Bar,
+    ctrl: bool = false,
+    shift: bool = false,
+    alt: bool = false,
+
+    pub fn handleKey(self: *KeyTarget, sym: u32, text: []const u8) void {
+        if (self.bar.start.open) {
+            self.bar.start.key(self.model, sym, if (self.alt or self.ctrl) "" else text);
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            return;
+        }
+        self.model.key(sym, text);
+    }
+
+    pub fn keyRepeats(self: *KeyTarget, sym: u32, text: []const u8) bool {
+        if (self.bar.start.open) return sym == c.XKB_KEY_BackSpace or sym == c.XKB_KEY_Up or sym == c.XKB_KEY_Down;
+        return self.model.keyRepeats(sym, text);
+    }
+};
+
+const Keys = struct {
+    app: *KeyTarget,
+    locale: []const u8,
+    xkb_context: ?*c.xkb_context = null,
+    xkb_state: ?*c.xkb_state = null,
+    compose: ui.compose.Compose = .{},
+    key_repeat: ui.key_repeat.KeyRepeat = .{},
+
+    const keyboard = kit.Keyboard(Keys);
+    pub const deliverKey = keyboard.deliverKey;
+    pub const appRepeats = keyboard.appRepeats;
+
+    fn reset(self: *Keys) void {
+        self.key_repeat.stop();
+        self.compose.reset();
+    }
+
+    fn deinit(self: *Keys) void {
+        if (self.xkb_state) |state| c.xkb_state_unref(state);
+        if (self.xkb_context) |context| c.xkb_context_unref(context);
+        self.compose.deinit();
+        ui.compose.flushTable();
+    }
+};
+
+const auth_enabled = @import("native_options").auth;
+const Guard = @import("session/native_guard.zig");
+const PowerLink = @import("session/power_link.zig");
+const Bar = @import("taskbar/native.zig");
+
+const Host = struct {
+    bar: Bar = .{},
+    preferences: ?config.loader.Config = null,
+    accel_profile: config.types.AccelProfile = .flat,
+    accel_curve: config.types.AccelCurve = undefined,
+    cursor_theme: ?ui.xcursor.Theme = null,
+    io: std.Io,
+    env: std.process.Environ,
+    socket: []const u8,
+    app: ?desktop.App = null,
+    loop: *wl.EventLoop = undefined,
+    server: *anyopaque = undefined,
+    app_scopes: ?*scopes.Scopes = null,
+    target: KeyTarget = undefined,
+    keys: Keys = undefined,
+    guard: ?*Guard = null,
+    managed_seat: bool,
+    xserver: @import("native_xserver.zig") = .{},
+    power: ?PowerLink = null,
+    readiness: session_activation.Readiness = .{},
+
+    fn from(context: ?*anyopaque) *Host {
+        return @ptrCast(@alignCast(context.?));
+    }
+
+    const vtable = blk: {
+        var table = desktop_host.Host.none.vtable.*;
+        table.newestWindow = newest;
+        table.windowAppeared = appeared;
+        table.bottomExclusion = bottom;
+        table.notify = notify;
+        break :blk table;
+    };
+
+    fn newest(context: ?*anyopaque) u64 {
+        return native.desktop_newest_window(from(context).server);
+    }
+
+    fn appeared(context: ?*anyopaque, pid: i32, app_id: []const u8, after: u64) bool {
+        return native.desktop_window_appeared(from(context).server, pid, app_id.ptr, app_id.len, after);
+    }
+
+    fn bottom(context: ?*anyopaque) ?i32 {
+        const bar = &from(context).bar;
+        return bar.output.height - bar.work.y - bar.work.height;
+    }
+
+    fn notify(_: ?*anyopaque, message: []const u8) void {
+        std.log.info("desktop: {s}", .{message});
+    }
+
+    fn loadPreferences(self: *Host) ?config.loader.Config {
+        const path = config.path.resolvePath(self.env, a) catch return null;
+        defer a.free(path);
+        std.Io.Dir.cwd().access(self.io, path, .{}) catch return null;
+        return config.loader.load(path, a, self.io, self.env) catch null;
+    }
+
+    fn x11Settings(context: ?*anyopaque, highest: u32, result: [*c]native.struct_x11_settings) callconv(.c) void {
+        const prefs = if (from(context).preferences) |*value| value else return;
+        const config_x = &prefs.compositor;
+        if (!config_x.xwayland_native_scaling and config_x.xwayland_scale == 0) return;
+        const scale = @import("xwayland_scale.zig");
+        result.*.scale = scale.renderFactor(config_x.xwayland_scale, config_x.xwayland_native_scaling, @as(f64, @floatFromInt(highest)) / 120);
+        const theme = @import("cursor_theme.zig").managerTheme(prefs.input.cursor_theme);
+        const hints = scale.resourceManager(&result.*.resources, result.*.scale, theme) catch return;
+        result.*.length = hints.len;
+    }
+
+    fn startX11(context: ?*anyopaque, sockets: [*c]c_int) callconv(.c) bool {
+        const self = from(context);
+        self.xserver.start(self.app.?.worker, self.loop, self.io, sockets) catch |err| {
+            std.log.err("starting Xwayland: {t}", .{err});
+            return false;
+        };
+        return true;
+    }
+
+    fn x11Display(context: ?*anyopaque, number: [*c]const u8) callconv(.c) bool {
+        const self = from(context);
+        self.xserver.publish(self.app.?.worker, number) catch |err| {
+            std.log.err("updating Xwayland display: {t}", .{err});
+            return false;
+        };
+        return true;
+    }
+
+    fn sessionReady(context: ?*anyopaque) callconv(.c) bool {
+        const self = from(context);
+        var map = self.app.?.worker.cloneChildEnv() catch return false;
+        defer map.deinit();
+        self.readiness.start(a, self.io, self.env, &map, self.loop, self, acknowledged) catch return false;
+        return true;
+    }
+
+    fn acknowledged(context: *anyopaque, result: session_activation.Readiness.Failure!void) void {
+        const self = from(context);
+        result catch return native.desktop_session_failed(self.server);
+        std.log.info("native session ready on {s}", .{self.socket});
+    }
+
+    fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
+        const self = from(context);
+        session_activation.reportLocked(self.env, locked);
+        if (self.power) |*power| power.lockChanged(locked);
+    }
+
+    fn wantsInhibitor(context: *anyopaque, which: PowerLink.Inhibitor) bool {
+        if (which != .sleep) return false;
+        return if (from(context).preferences) |*prefs| prefs.compositor.lock_on_suspend else true;
+    }
+
+    fn lockForSleep(context: *anyopaque) bool {
+        return native.desktop_lock_pending(from(context).server);
+    }
+
+    fn scheduleCover(context: *anyopaque) void {
+        native.desktop_request_cover(from(context).server);
+    }
+
+    fn lockCovered(context: ?*anyopaque) callconv(.c) void {
+        if (from(context).power) |*power| power.lockCovered();
+    }
+
+    fn allowGlobal(context: ?*anyopaque, engine: [*c]const u8, app: [*c]const u8, name: [*c]const u8) callconv(.c) bool {
+        const policy = @import("global_filter.zig");
+        const allowed = if (from(context).preferences) |*prefs|
+            prefs.sandboxAllowGroups(if (app != null) std.mem.span(app) else null, if (engine != null) std.mem.span(engine) else null)
+        else
+            policy.GroupSet.empty;
+        return policy.pureFilterDecision(null, true, allowed, std.mem.span(name));
+    }
+
+    fn monitor(self: *Host, name: [*c]const u8) ?config.loader.OutputConfig {
+        const prefs = if (self.preferences) |*value| value else return null;
+        for (prefs.outputs) |output| {
+            if (std.mem.eql(u8, output.name, std.mem.span(name))) return output;
+        }
+        return null;
+    }
+
+    fn monitorSettings(context: ?*anyopaque, name: [*c]const u8, result: [*c]native.struct_monitor_settings) callconv(.c) void {
+        const output = from(context).monitor(name) orelse config.loader.OutputConfig{};
+        result.* = .{
+            .width = output.width orelse 0,
+            .height = output.height orelse 0,
+            .refresh_mhz = output.refresh_mhz orelse 0,
+            .hdr_white = if (output.hdr == .on) output.sdr_white else 0,
+            .primary = output.primary,
+            .transform = switch (output.transform) {
+                inline else => |value| @intCast(@backingInt(@field(wl.Output.Transform, @tagName(value)))),
+            },
+            .positioned = output.x != null or output.y != null,
+            .x = output.x orelse 0,
+            .y = output.y orelse 0,
+            .enabled = output.enabled,
+        };
+    }
+
+    fn outputScale(context: ?*anyopaque, name: [*c]const u8, width: c_int, height: c_int, width_mm: c_int, height_mm: c_int) callconv(.c) u32 {
+        const output = from(context).monitor(name) orelse config.loader.OutputConfig{};
+        const scale = output.scale orelse @import("output_scale.zig").calculate(width, height, width_mm, height_mm);
+        return @intFromFloat(@round(std.math.clamp(scale, 1, 3) * 120));
+    }
+
+    fn inputSettings(context: ?*anyopaque, result: [*c]native.struct_input_settings) callconv(.c) bool {
+        const self = from(context);
+        const input = if (self.preferences) |*prefs| prefs.input else config.loader.InputConfig{};
+        self.accel_profile = input.accel_profile;
+        self.accel_curve = config.types.AccelCurve.init(input.accel_p1, input.accel_p2, input.accel_max_speed);
+        const map = if (self.preferences) |*prefs| prefs.keyboard_keymap else null;
+        const keyboard_map: *c.xkb_keymap = if (map) |loaded|
+            c.xkb_keymap_ref(@ptrCast(loaded)) orelse return false
+        else
+            @ptrCast(config.keymap.compile(a, input) catch return false);
+        if (self.cursor_theme == null) {
+            var options = ui.xcursor.Theme.Options.environment();
+            options.name = input.cursor_theme;
+            options.size = input.cursor_size;
+            self.cursor_theme = ui.xcursor.Theme.init(a, options) catch null;
+        }
+        const arrow = if (self.cursor_theme) |*theme| theme.get("default") orelse ui.client_cursor.arrow else ui.client_cursor.arrow;
+        const frame = arrow.frames[0];
+        result.* = .{
+            .keymap = @ptrCast(keyboard_map),
+            .rate = @intCast(input.key_repeat_rate),
+            .delay = @intCast(input.key_repeat_delay),
+            .arrow = frame.pixels.ptr,
+            .width = @intCast(frame.width),
+            .height = @intCast(frame.height),
+            .hotspot_x = @intCast(frame.hotspot_x),
+            .hotspot_y = @intCast(frame.hotspot_y),
+        };
+        return true;
+    }
+
+    fn pointerInfo(_: ?*anyopaque, device: ?*anyopaque, result: [*c]native.struct_pointer_info) callconv(.c) void {
+        result.* = std.mem.zeroes(native.struct_pointer_info);
+        if (comptime @import("native_options").kms) {
+            const libinput = @import("c_libinput");
+            const backend = @import("libinput_identity.zig");
+            const identity = @import("pointer_identity.zig");
+            const handle: *libinput.libinput_device = @ptrCast(device orelse return);
+            result.*.touchpad = backend.kind(handle) == .touchpad;
+            const stable_id = backend.get(handle, identity.pointer_prefix) orelse return;
+            const text = stable_id.text();
+            if (text.len >= result.*.id.len) return;
+            @memcpy(result.*.id[0..text.len], text);
+        }
+    }
+
+    fn pointerSettings(context: ?*anyopaque, id: [*c]const u8, touchpad: bool, result: [*c]native.struct_pointer_settings) callconv(.c) void {
+        const self = from(context);
+        const input = if (self.preferences) |*prefs| prefs.input else config.loader.InputConfig{};
+        const records: []const config.input_device.Record = if (self.preferences) |*prefs| prefs.input_devices else &.{};
+        const effective = config.input_device.resolve(input, records, if (id == null) null else std.mem.span(id), touchpad);
+        result.* = .{
+            .speed = effective.pointer_speed,
+            .natural_scroll = effective.natural_scroll,
+            .left_handed = effective.left_handed,
+            .tap = effective.tap_to_click,
+            .tap_drag = effective.tap_drag,
+            .disable_while_typing = effective.disable_while_typing,
+        };
+    }
+
+    fn pointerMultiplier(context: ?*anyopaque, dx: f64, dy: f64) callconv(.c) f64 {
+        const self = from(context);
+        return self.accel_curve.multiplier(self.accel_profile, dx, dy);
+    }
+
+    fn touchInfo(_: ?*anyopaque, device: ?*anyopaque, result: [*c]native.struct_touch_info) callconv(.c) void {
+        result.* = std.mem.zeroes(native.struct_touch_info);
+        if (comptime @import("native_options").kms) {
+            const libinput = @import("c_libinput");
+            const backend = @import("libinput_identity.zig");
+            const identity = @import("pointer_identity.zig");
+            const handle: *libinput.libinput_device = @ptrCast(device orelse return);
+            if (libinput.libinput_device_get_output_name(handle)) |name| {
+                const text = std.mem.span(name);
+                result.*.reported = text.len != 0;
+                if (text.len < result.*.reported_output.len) @memcpy(result.*.reported_output[0..text.len], text);
+            }
+            const stable_id = backend.get(handle, identity.touch_prefix) orelse return;
+            const text = stable_id.text();
+            if (text.len < result.*.id.len) @memcpy(result.*.id[0..text.len], text);
+        }
+    }
+
+    fn touchOutput(context: ?*anyopaque, id: [*c]const u8, name: [*c]u8, capacity: usize) callconv(.c) bool {
+        const prefs = if (from(context).preferences) |*settings_config| settings_config else return false;
+        const wanted = config.input_device.findOutput(prefs.input_devices, if (id == null) return false else std.mem.span(id)) orelse return false;
+        // A configured name that cannot fit a DRM connector name must not
+        // silently become an automatic mapping.
+        if (capacity != 0) name[0] = 0;
+        if (wanted.len < capacity) {
+            @memcpy(name[0..wanted.len], wanted);
+            name[wanted.len] = 0;
+        }
+        return true;
+    }
+
+    fn init(self: *Host) !void {
+        @import("i18n").init(self.env);
+        settings.loadTheme(a, self.io, self.env);
+        if (auth_enabled) self.guard = try Guard.create(self.server, self.loop, ui.compose.localeFromEnviron(self.env));
+        errdefer if (auth_enabled) self.guard.?.destroy();
+        self.bar.init(self.io, self.env, if (self.preferences) |*prefs| prefs else null);
+        errdefer self.bar.deinit();
+        if (@import("session/launch_policy.zig").isTruthy(self.env.getPosix("REDIWM_APP_SCOPES")))
+            self.app_scopes = try scopes.Scopes.create(a, self.loop, self.env);
+        errdefer if (self.app_scopes) |scope| scope.destroy();
+        var child_env = try self.env.createMap(a);
+        errdefer child_env.deinit();
+        try @import("child_env.zig").apply(&child_env, .{
+            .wayland_display = self.socket,
+            .app_scopes = self.app_scopes != null,
+        });
+        _ = child_env.swapRemove("REDIWM_SOCKET");
+        _ = child_env.swapRemove("REDIWM_NATIVE_PARENT");
+        _ = child_env.swapRemove("REDIWM_NATIVE_XWAYLAND");
+        const worker = try watcher.Worker.init(self.io, self.env, child_env);
+        self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
+        self.target = .{ .model = &self.app.?, .bar = &self.bar };
+        self.keys = .{ .app = &self.target, .locale = ui.compose.localeFromEnviron(self.env) };
+        // Only an authenticated, seat-managed backend participates in
+        // system sleep. Never claim inhibitors from a nested desktop.
+        if (auth_enabled and self.managed_seat) {
+            self.power = .{
+                .allocator = a,
+                .loop = self.loop,
+                .environ = self.env,
+                .session_id = self.env.getPosix("REDIWM_LOGIN_SESSION"),
+                .context = self,
+                .wants = wantsInhibitor,
+                .lock = lockForSleep,
+                .schedule = scheduleCover,
+            };
+            _ = self.power.?.connection() catch |err| {
+                std.log.warn("native login manager unavailable: {t}", .{err});
+            };
+        }
+    }
+
+    fn start(context: ?*anyopaque, loop: ?*anyopaque, server: ?*anyopaque) callconv(.c) c_int {
+        const self = from(context);
+        self.server = server.?;
+        self.loop = @ptrCast(@alignCast(loop.?));
+        self.init() catch |err| {
+            std.log.err("starting native desktop: {s}", .{@errorName(err)});
+            return -1;
+        };
+        return self.app.?.worker.wake_main;
+    }
+
+    fn step(context: ?*anyopaque, width: c_int, height: c_int, wake: bool, delay: [*c]c_int) callconv(.c) bool {
+        const self = from(context);
+        const app = &self.app.?;
+        if (wake) {
+            watcher.Worker.drain(app.worker.wake_main);
+            desktop_host.takeChildren(app.worker, self, self.loop);
+        }
+        Keys.keyboard.repeatDue(&self.keys);
+        if (app.geometry.w != width or app.geometry.h != height) {
+            app.refreshBottom();
+            app.resize(width, height);
+        }
+        const revision = app.wallpaper_revision;
+        app.sync();
+        if (revision != app.wallpaper_revision) app.invalidate();
+        const active = app.tick();
+        const now = desktop.nowMs();
+        const next = app.nextDeadline(now);
+        delay.* = if (active) 16 else if (next) |at| @intCast(std.math.clamp(at - now, 1, 60000)) else 0;
+        if (self.keys.key_repeat.timeoutMs(now)) |ms| {
+            const timeout: c_int = @intCast(std.math.clamp(ms, 1, 60000));
+            delay.* = if (delay.* == 0) timeout else @min(delay.*, timeout);
+        }
+        if (self.bar.start.sync(app)) {
+            self.bar.layoutMenu();
+            self.bar.dirty = true;
+            delay.* = 1;
+        }
+        return app.dirty;
+    }
+
+    fn paint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
+        return from(context).paintLayer(pixels, false);
+    }
+
+    fn menuPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
+        return from(context).paintLayer(pixels, true);
+    }
+
+    fn paintLayer(self: *Host, pixels: [*c]u32, menu: bool) bool {
+        const app = &self.app.?;
+        const width = if (menu) self.bar.start.box.width else app.geometry.w;
+        const height = if (menu) self.bar.start.box.height else app.geometry.h;
+        const surface = c.cairo_image_surface_create_for_data(@ptrCast(pixels), c.CAIRO_FORMAT_ARGB32, width, height, width * 4) orelse return false;
+        defer c.cairo_surface_destroy(surface);
+        const cr = c.cairo_create(surface) orelse return false;
+        defer c.cairo_destroy(cr);
+        if (menu) self.bar.start.paint(cr) else app.paint(cr, &.{ .full = true });
+        c.cairo_surface_flush(surface);
+        if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS or c.cairo_surface_status(surface) != c.CAIRO_STATUS_SUCCESS) return false;
+        if (!menu) app.presented();
+        return true;
+    }
+
+    fn motion(context: ?*anyopaque, x: f64, y: f64, inside: bool) callconv(.c) void {
+        const app = &from(context).app.?;
+        if (inside) app.motion(x, y) else app.leave();
+    }
+
+    fn button(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
+        from(context).app.?.button(code, pressed);
+    }
+
+    fn keymap(context: ?*anyopaque, fd: c_int, size: u32) callconv(.c) void {
+        const keys = &from(context).keys;
+        keys.reset();
+        if (keys.xkb_state) |state| c.xkb_state_unref(state);
+        keys.xkb_state = null;
+        if (fd >= 0) Keys.keyboard.loadKeymap(keys, fd, size);
+    }
+
+    fn modifiers(context: ?*anyopaque, depressed: u32, latched: u32, locked: u32, group: u32) callconv(.c) void {
+        const self = from(context);
+        const state = self.keys.xkb_state orelse return;
+        _ = c.xkb_state_update_mask(state, depressed, latched, locked, 0, 0, group);
+        Keys.keyboard.readModifiers(&self.keys, state);
+        self.app.?.ctrl = self.target.ctrl;
+        self.app.?.shift = self.target.shift;
+        if (self.target.ctrl or self.target.alt) self.keys.compose.reset();
+    }
+
+    fn repeatInfo(context: ?*anyopaque, rate: c_int, delay: c_int) callconv(.c) void {
+        from(context).keys.key_repeat.setInfo(rate, delay);
+    }
+
+    fn guardPaint(context: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int) callconv(.c) bool {
+        const guard = from(context).guard orelse return false;
+        guard.paint(pixels, width, height);
+        return true;
+    }
+
+    fn guardKey(context: ?*anyopaque, code: u32) callconv(.c) void {
+        const self = from(context);
+        const state = self.keys.xkb_state orelse return;
+        self.guard.?.key(state, self.target.ctrl or self.target.alt, code);
+    }
+
+    fn guardClear(context: ?*anyopaque) callconv(.c) void {
+        const guard = from(context).guard orelse return;
+        guard.clear();
+        guard.changed();
+    }
+
+    fn shortcut(context: ?*anyopaque, code: u32) callconv(.c) c_int {
+        const self = from(context);
+        const state = self.keys.xkb_state orelse return native.SHORTCUT_NONE;
+        if (auth_enabled) {
+            const logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+            const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+            const mods = .{ .ctrl = self.target.ctrl, .alt = self.target.alt, .shift = self.target.shift, .logo = logo };
+            if (self.preferences) |*prefs| {
+                if (prefs.lookupKeybind(mods, @fromBackingInt(sym))) |action| {
+                    if (action == .lock_screen) return native.SHORTCUT_LOCK;
+                }
+            } else if (logo and !mods.ctrl and !mods.alt and !mods.shift and sym == c.XKB_KEY_l) return native.SHORTCUT_LOCK;
+        }
+        if (!self.target.alt or self.target.ctrl) return native.SHORTCUT_NONE;
+        return switch (c.xkb_state_key_get_one_sym(state, code + 8)) {
+            c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab => if (self.target.shift) native.SHORTCUT_PREVIOUS else native.SHORTCUT_NEXT,
+            c.XKB_KEY_F4 => native.SHORTCUT_CLOSE,
+            else => native.SHORTCUT_NONE,
+        };
+    }
+
+    fn key(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
+        const keys = &from(context).keys;
+        if (!pressed) return keys.key_repeat.release(code);
+        const state = keys.xkb_state orelse return;
+        keys.deliverKey(code);
+        Keys.keyboard.armRepeat(keys, state, code);
+    }
+
+    fn blur(context: ?*anyopaque) callconv(.c) void {
+        const self = from(context);
+        self.keys.reset();
+        self.bar.dismiss();
+        self.app.?.keyboardLeft(false);
+    }
+
+    fn panelStep(context: ?*anyopaque, width: c_int, height: c_int, revision: u64, box: [*c]native.struct_panel_box, delay: [*c]c_int) callconv(.c) bool {
+        const self = from(context);
+        return self.bar.step(self.server, width, height, revision, @ptrCast(box), @ptrCast(delay));
+    }
+
+    fn panelVisibility(context: ?*anyopaque, visible: bool) callconv(.c) void {
+        const bar = &from(context).bar;
+        bar.visible = visible;
+        if (!visible) bar.dismiss();
+    }
+
+    fn menuOpen(context: ?*anyopaque) callconv(.c) bool {
+        return from(context).bar.start.open;
+    }
+
+    fn panelPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
+        from(context).bar.paint(pixels) catch return false;
+        return true;
+    }
+
+    fn panelMotion(context: ?*anyopaque, x: f64, y: f64, inside: bool, changed: [*c]bool) callconv(.c) bool {
+        return from(context).bar.motion(x, y, inside, @ptrCast(changed));
+    }
+
+    fn panelButton(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) u64 {
+        const self = from(context);
+        const open = self.bar.start.open;
+        const id = self.bar.button(self.server, code, pressed, &self.app.?);
+        if (open != self.bar.start.open) self.keys.reset();
+        return id;
+    }
+
+    fn bind(context: ?*anyopaque, registry: ?*anyopaque, name: u32, interface: [*c]const u8, version: u32) callconv(.c) void {
+        from(context).bar.inspection.bind(@ptrCast(@alignCast(registry.?)), name, std.mem.span(interface), version);
+    }
+
+    fn attach(context: ?*anyopaque, surface: ?*anyopaque) callconv(.c) void {
+        const bar = &from(context).bar;
+        bar.inspection.attach(@ptrCast(@alignCast(surface.?)), bar, Bar.snapshot);
+    }
+
+    fn unbind(context: ?*anyopaque) callconv(.c) void {
+        from(context).bar.inspection.deinit();
+    }
+
+    fn stop(context: ?*anyopaque) callconv(.c) void {
+        const self = from(context);
+        const app = &self.app.?;
+        self.readiness.deinit();
+        if (@import("native_options").xwayland) self.xserver.deinit();
+        if (self.power) |*power| power.deinit();
+        if (auth_enabled) self.guard.?.destroy();
+        self.keys.deinit();
+        self.bar.deinit();
+        if (self.cursor_theme) |*theme| theme.deinit();
+        const worker = app.worker;
+        app.deinit();
+        worker.stopAndJoin();
+        desktop_host.takeChildren(worker, self, self.loop);
+        worker.deinit();
+        if (self.app_scopes) |scope| scope.destroy();
+        self.app = null;
+    }
+
+    fn deinit() void {
+        watcher.deinitIcons();
+        @import("icon_cache.zig").deinit();
+        settings.deinitTheme();
+        ui.shell_icons.deinit();
+        ui.text.deinit();
+        if (@import("memory").deinit()) std.log.err("native desktop memory leaks reported above", .{});
+    }
+};
+
+pub fn main(init: std.process.Init) u8 {
+    session_activation.setSessionFdInheritance(init.minimal.environ, false);
+    if (@import("native_options").xwayland) @import("platform").process.ignoreBrokenPipes();
+    var args = init.minimal.args.vector;
+    const X11 = @import("session/native_x11.zig").Mode;
+    var x11: X11 = if (@import("native_options").xwayland and args.len >= 4) X11.fromFlag(std.mem.span(args[1])) else .off;
+    if (x11 != .off) args = args[1..];
+    var sockets = [3]c_int{ -1, -1, -1 };
+    if (x11 == .off and @import("native_options").xwayland and args.len >= 6 and std.mem.eql(u8, std.mem.span(args[1]), "--xwayland-fds")) {
+        for (&sockets, args[2..5], 0..) |*fd, arg, i| {
+            fd.* = std.fmt.parseInt(c_int, std.mem.span(arg), 10) catch return 2;
+            if (fd.* < 3 or std.mem.indexOfScalar(c_int, sockets[0..i], fd.*) != null) return 2;
+            if (std.posix.system.fcntl(fd.*, std.posix.F.SETFD, @as(c_int, std.posix.FD_CLOEXEC)) != 0) return 2;
+        }
+        args = args[4..];
+    }
+    const env = init.minimal.environ;
+    const parent = if (args.len == 1 and session_activation.sessionFd(env) != null)
+        env.getPosix("REDIWM_NATIVE_PARENT")
+    else
+        null;
+    if (parent != null) x11 = X11.fromSession(env);
+    const kms = @import("native_options").kms;
+    const inherited = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--drm-fd");
+    const managed = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--seat-card");
+    if (parent == null and !inherited and !managed and args.len != 3) {
+        std.debug.print("usage: rediwm-native-desktop PARENT native-NAME\n", .{});
+        if (@import("native_options").xwayland) std.debug.print("       prepend --xwayland, --xwayland-gl or --xwayland-fds WAYLAND WM READY\n", .{});
+        if (kms) std.debug.print("       rediwm-native-desktop (--drm-fd FD | --seat-card PATH) native-NAME\n", .{});
+        return 2;
+    }
+    if (std.c.getuid() == 0 or std.c.geteuid() == 0) return 1;
+    // A crashed process can leave its socket inode behind. Give each
+    // supervisor generation a distinct name instead of unlinking a peer.
+    var name: [48]u8 = undefined;
+    const socket = if (parent != null)
+        std.fmt.bufPrintSentinel(&name, "native-session-{d}", .{@import("c").getpid()}, 0) catch return 1
+    else
+        std.mem.span(args[args.len - 1]);
+    var host = Host{ .io = init.io, .env = env, .socket = socket, .managed_seat = managed };
+    host.xserver.launch.glamor = x11 == .gl;
+    defer Host.deinit();
+    host.preferences = host.loadPreferences();
+    defer if (host.preferences) |*prefs| prefs.deinit();
+    const callbacks = native.struct_desktop_host{
+        .context = &host,
+        .clipboard_limit = kit.window.clipboard_limit,
+        .x11_settings = if (@import("native_options").xwayland) Host.x11Settings else null,
+        .start_x11 = if (@import("native_options").xwayland and x11 != .off) Host.startX11 else null,
+        .x11_display = if (@import("native_options").xwayland and x11 != .off) Host.x11Display else null,
+        .xwayland_fd = sockets[0],
+        .wm_fd = sockets[1],
+        .ready_fd = sockets[2],
+        .startup_locked = session_activation.takeLockRequest(host.env),
+        .session_ready = if (parent != null) Host.sessionReady else null,
+        .announce_lock = Host.announceLock,
+        .guard_paint = if (auth_enabled) Host.guardPaint else null,
+        .guard_key = if (auth_enabled) Host.guardKey else null,
+        .guard_clear = if (auth_enabled) Host.guardClear else null,
+        .lock_covered = if (auth_enabled) Host.lockCovered else null,
+        .start = Host.start,
+        .stop = Host.stop,
+        .allow_global = Host.allowGlobal,
+        .monitor_settings = Host.monitorSettings,
+        .output_scale = Host.outputScale,
+        .input_settings = Host.inputSettings,
+        .pointer_info = if (kms) Host.pointerInfo else null,
+        .pointer_settings = if (kms) Host.pointerSettings else null,
+        .pointer_multiplier = if (kms) Host.pointerMultiplier else null,
+        .touch_info = if (kms) Host.touchInfo else null,
+        .touch_output = if (kms) Host.touchOutput else null,
+        .step = Host.step,
+        .paint = Host.paint,
+        .motion = Host.motion,
+        .button = Host.button,
+        .keymap = Host.keymap,
+        .modifiers = Host.modifiers,
+        .repeat = Host.repeatInfo,
+        .shortcut = Host.shortcut,
+        .key = Host.key,
+        .blur = Host.blur,
+        .panel_step = Host.panelStep,
+        .panel_visibility = Host.panelVisibility,
+        .panel_paint = Host.panelPaint,
+        .menu_open = Host.menuOpen,
+        .menu_paint = Host.menuPaint,
+        .panel_motion = Host.panelMotion,
+        .panel_button = Host.panelButton,
+        .bind = Host.bind,
+        .attach = Host.attach,
+        .unbind = Host.unbind,
+    };
+    if (kms and managed) return @intCast(native.run_kms(-1, args[2], args[3], &callbacks));
+    if (kms and inherited) {
+        const fd = std.fmt.parseInt(c_int, std.mem.span(args[2]), 10) catch return 2;
+        return @intCast(native.run_kms(fd, null, args[3], &callbacks));
+    }
+    return @intCast(native.run_nested(if (parent) |display| display.ptr else args[1], socket.ptr, &callbacks));
+}
+
+pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.struct_hdr_limits) bool {
+    const caps = @import("output/edid_hdr.zig").hdr10(data[0..len]) orelse return false;
+    if (caps.max_nits) |nits| limits.white = @min(limits.white, @as(f32, @floatCast(nits)));
+    limits.peak = @intFromFloat(@round(caps.max_nits orelse 0));
+    limits.minimum = @intFromFloat(@min(65535, @round((caps.min_nits orelse 0) * 10000)));
+    limits.average = @intFromFloat(@round(caps.max_fall_nits orelse 0));
+    return true;
+}

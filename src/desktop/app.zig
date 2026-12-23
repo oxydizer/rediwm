@@ -410,6 +410,7 @@ pub const App = struct {
     pub const button = app_pointer.button;
     pub const pointerButton = app_pointer.pointerButton;
     pub const openSelected = app_pointer.openSelected;
+    pub const beginLaunch = app_pointer.beginLaunch;
     pub const endLaunch = app_pointer.endLaunch;
     pub const wantedCursor = app_pointer.wantedCursor;
     pub const syncCursor = app_pointer.syncCursor;

@@ -310,10 +310,7 @@ fn applyScaleHints(xwayland: *Xwayland) void {
     const dpi = 96 * factor;
     // X11 clients load their own cursors; name the compositor's theme.
     const theme = @import("cursor_theme.zig").managerTheme(xwayland.server.config.input.cursor_theme);
-    const prop_str = if (theme) |name|
-        std.fmt.bufPrint(&prop_buf, "Xft.dpi:\t{d}\nXcursor.size:\t24\nXcursor.theme:\t{s}\n", .{ dpi, name }) catch return
-    else
-        std.fmt.bufPrint(&prop_buf, "Xft.dpi:\t{d}\nXcursor.size:\t24\n", .{dpi}) catch return;
+    const prop_str = xscale.resourceManager(&prop_buf, factor, theme) catch return;
 
     const xcb_prop_mode_replace: u8 = 0;
     const xcb_atom_resource_manager: u32 = 23;

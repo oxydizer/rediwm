@@ -28,7 +28,7 @@ pub const ZigTests = struct {
 
 /// The unit test binaries and the `test` step, and the integration suites
 /// (tests/*.py) with their `test-*` steps.
-pub fn addZig(ctx: Context, session: Session, settings_helper: *std.Build.Step.Compile) ZigTests {
+pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").CompositorTests, settings_helper: *std.Build.Step.Compile) ZigTests {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
@@ -37,12 +37,12 @@ pub fn addZig(ctx: Context, session: Session, settings_helper: *std.Build.Step.C
     const wayland = ctx.wayland;
     const xkbcommon = ctx.xkbcommon;
     const pixman = ctx.pixman;
-    const wlroots = ctx.wlroots;
+    const wlroots = backend.wlroots;
     const i18n_mod = ctx.i18n_mod;
     const ui_mod = ctx.ui_mod;
     const dbus_mod = ctx.dbus_mod;
     const config_mod = ctx.config_mod;
-    const protocol_mod = ctx.protocol_mod;
+    const protocol_mod = backend.protocol_mod;
     const session_supervisor = session.session_supervisor;
     const dm_ipc_mod = session.dm_ipc_mod;
     const ws_mod = session.ws_mod;
@@ -112,8 +112,8 @@ pub fn addZig(ctx: Context, session: Session, settings_helper: *std.Build.Step.C
     // Fake PAM is linked only into unit tests; the compositor always uses libpam.
     ui_tests_module.addCSourceFile(.{ .file = b.path("tests/auth_test.c"), .flags = &.{ "-std=c11", "-DREDIWM_AUTH_EMBEDDED_TEST" } });
     ui_tests_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    support.addVulkan(ui_tests_module, ctx.vulkan);
-    ui_tests_module.addIncludePath(ctx.shader_headers);
+    support.addVulkan(ui_tests_module, backend.vulkan);
+    ui_tests_module.addIncludePath(backend.shader_headers);
     addGlass(b, ui_tests_module, false);
     ui_tests_module.addCSourceFile(.{ .file = b.path("src/gpu_timing.c"), .flags = &.{"-std=c11"} });
     const ui_tests = b.addTest(.{ .root_module = ui_tests_module });
@@ -778,7 +778,7 @@ pub fn addZig(ctx: Context, session: Session, settings_helper: *std.Build.Step.C
 }
 
 /// The C fixtures for the scene graph, projection, glass and the owned GLES2 pass.
-pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
+pub fn addC(ctx: Context, test_step: *std.Build.Step, backend: @import("context.zig").CompositorTests) void {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
@@ -809,7 +809,7 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
         .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
     });
     node_tests.root_module.addCSourceFile(.{ .file = b.path("src/node_test.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    node_tests.root_module.addCSourceFile(.{ .file = b.path("src/node.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    support.addSceneNodes(node_tests.root_module);
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1" }) |lib| {
         node_tests.root_module.linkSystemLibrary(lib, .{});
     }
@@ -821,7 +821,8 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
         .name = "switcher-preview-tests",
         .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
     });
-    switcher_preview_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/switcher_preview_test.c", "src/switcher_preview.c", "src/node.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    support.addSceneNodes(switcher_preview_tests.root_module);
+    switcher_preview_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/switcher_preview_test.c", "src/switcher_preview.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1" }) |lib| {
         switcher_preview_tests.root_module.linkSystemLibrary(lib, .{});
     }
@@ -838,7 +839,7 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     projection_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_outputs.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     projection_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_output_collect.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     projection_tests.root_module.addCSourceFile(.{ .file = b.path("src/ribbon.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    projection_tests.root_module.addCSourceFile(.{ .file = b.path("src/node.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    support.addSceneNodes(projection_tests.root_module);
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1" }) |lib| {
         projection_tests.root_module.linkSystemLibrary(lib, .{});
     }
@@ -877,7 +878,7 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     glass_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_damage.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     glass_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_outputs.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     glass_tests.root_module.addCSourceFile(.{ .file = b.path("src/ribbon.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    glass_tests.root_module.addCSourceFile(.{ .file = b.path("src/node.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    support.addSceneNodes(glass_tests.root_module);
     // Adaptive contrast's association and damage, through collect and the effect decisions.
     glass_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_contrast.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const run_glass_tests = b.addRunArtifact(glass_tests);
@@ -895,13 +896,13 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     const run_pass_spike_tests = b.addRunArtifact(pass_spike_tests);
     run_pass_spike_tests.setEnvironmentVariable("WLR_RENDERER", "gles2");
     b.step("test-pass-spike", "Run the owned-pass spike's pixel gates on a headless GLES2 renderer").dependOn(&run_pass_spike_tests.step);
-    addScenePassTests(ctx, test_step);
+    addScenePassTests(ctx, test_step, backend);
     const run_glass_damage_tests = b.addRunArtifact(glass_tests);
     b.step("test-glass-damage", "Same as test-glass (kept for scripts)").dependOn(&run_glass_damage_tests.step);
     test_step.dependOn(&run_glass_damage_tests.step);
 }
 
-fn addScenePassTests(ctx: Context, test_step: *std.Build.Step) void {
+fn addScenePassTests(ctx: Context, test_step: *std.Build.Step, backend: @import("context.zig").CompositorTests) void {
     const b = ctx.b;
     const completion_tests = b.addExecutable(.{
         .name = "scene-completion-tests",
@@ -916,12 +917,13 @@ fn addScenePassTests(ctx: Context, test_step: *std.Build.Step) void {
         .root_module = b.createModule(.{ .target = ctx.target, .optimize = ctx.optimize, .link_libc = true }),
     });
     support.addRenderDevice(scene_pass_tests.root_module);
-    support.addVulkan(scene_pass_tests.root_module, ctx.vulkan);
+    support.addVulkan(scene_pass_tests.root_module, backend.vulkan);
     // The pass fixture includes the drawing backend directly. Link only the
     // additional production scene layers, not another copy of the pass.
     scene_pass_tests.root_module.addCSourceFiles(.{ .files = &support.projection_sources, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
-    scene_pass_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/node.c", "src/scene_outputs.c", "src/scene_damage.c", "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_contrast.c", "src/scene_output_draw.c", "src/scene_output_ribbon.c", "src/ribbon.c", "src/glass.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
-    scene_pass_tests.root_module.addIncludePath(ctx.shader_headers);
+    support.addSceneNodes(scene_pass_tests.root_module);
+    scene_pass_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/scene_outputs.c", "src/scene_damage.c", "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_contrast.c", "src/scene_output_draw.c", "src/scene_output_ribbon.c", "src/ribbon.c", "src/glass.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
+    scene_pass_tests.root_module.addIncludePath(backend.shader_headers);
     scene_pass_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_pass_test.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1", "egl", "glesv2" }) |lib| {
         scene_pass_tests.root_module.linkSystemLibrary(lib, .{});
@@ -933,7 +935,7 @@ fn addScenePassTests(ctx: Context, test_step: *std.Build.Step) void {
     run_owned.addArg("--owned-gles");
     b.step("test-owned-gles", "Compare the RediWM GLES renderer with wlroots GLES on the same device").dependOn(&run_owned.step);
     for ([_]bool{ false, true }) |vulkan| {
-        if (vulkan and !ctx.vulkan) continue;
+        if (vulkan and !backend.vulkan) continue;
         const lifetime = b.addRunArtifact(scene_pass_tests);
         lifetime.addArg(if (vulkan) "--owned-vulkan-lifetime" else "--owned-lifetime");
         lifetime.setEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent-rediwm-test-session-bus");
@@ -950,7 +952,7 @@ fn addScenePassTests(ctx: Context, test_step: *std.Build.Step) void {
         run_owned.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
         run_hdr_tests.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
     }
-    if (ctx.vulkan) {
+    if (backend.vulkan) {
         const owned_vk = b.addRunArtifact(scene_pass_tests);
         owned_vk.addArg("--owned-vulkan");
         if (b.graph.environ_map.get("WLR_RENDER_DRM_DEVICE")) |device| owned_vk.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);

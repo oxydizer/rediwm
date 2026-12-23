@@ -3,6 +3,7 @@
 // buffer, plane layout, modifier and acquire/release synchronization stay intact.
 #include "scene_pass_internal.h"
 #include "node.h"
+#include "gles/interop.h"
 #include <drm_fourcc.h>
 
 struct yuv_image {

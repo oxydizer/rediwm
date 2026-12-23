@@ -1,0 +1,566 @@
+// Runs the X11 window manager between a fake X server and a small model of
+// the scene. Requests, replies, map order and ownership enter the trace, and
+// each session must free everything. The expected hash was recorded from
+// xwm.c at 49a3a2cd.
+const std = @import("std");
+const c = @import("native_scene");
+const trace = @import("trace.zig");
+const expect = std.testing.expect;
+const Surface = c.struct_surface;
+const Resource = trace.Resource;
+const slots = &trace.slots;
+const recorded: u64 = 3511381950598067715;
+
+const calls = trace.Log(enum { session, init, failed, ready, client, client_error, timer, watch, check, settings, display, selections, change, attributes, property, configure, window, map, focus, close, node, owner, unparent, changed, repaint, map_content, position, association, forget, hangup, expired });
+const log = calls.log;
+
+var prng: std.Random.DefaultPrng = undefined;
+fn below(limit: u32) u32 {
+    return prng.random().uintLessThan(u32, limit);
+}
+fn chance(one_in: u32) bool {
+    return below(one_in) == 0;
+}
+fn digest(bytes: []const u8) u32 {
+    return @truncate(std.hash.Wyhash.hash(3, bytes));
+}
+var trouble: u32 = 1000;
+var word: [4]u64 align(16) = undefined;
+
+// Every allocation of the module passes here, also those of libc for it.
+var allocations: isize = 0;
+extern fn __libc_malloc(size: usize) ?*anyopaque;
+extern fn __libc_calloc(count: usize, size: usize) ?*anyopaque;
+extern fn __libc_realloc(memory: ?*anyopaque, size: usize) ?*anyopaque;
+extern fn __libc_free(memory: ?*anyopaque) void;
+export fn malloc(size: usize) ?*anyopaque {
+    allocations += 1;
+    return __libc_malloc(size);
+}
+export fn calloc(count: usize, size: usize) ?*anyopaque {
+    allocations += 1;
+    return __libc_calloc(count, size);
+}
+export fn realloc(memory: ?*anyopaque, size: usize) ?*anyopaque {
+    if (memory == null) allocations += 1;
+    return __libc_realloc(memory, size);
+}
+export fn free(memory: ?*anyopaque) void {
+    if (memory != null) allocations -= 1;
+    __libc_free(memory);
+}
+
+// The X server.
+const names = [_][]const u8{ "WL_SURFACE_SERIAL", "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_MODAL", "WM_S0", "_NET_WM_CM_S0" };
+const first_atom = 100;
+const serial_atom = first_atom;
+const state_atom = first_atom + 3;
+const modal_atom = first_atom + 4;
+const root = 30;
+const window_count = 6;
+var missing_atom: usize = 99;
+var broken = false;
+var pending: [4][32]u8 align(8) = undefined;
+var pending_count: usize = 0;
+var asked: struct { atom: u32, window: u32 } = undefined;
+const cookie_only = std.mem.zeroes(c.xcb_void_cookie_t);
+const Connection = ?*c.xcb_connection_t;
+
+export fn xcb_connect_to_fd(fd: c_int, auth: ?*anyopaque) Connection {
+    log(.client, .{ fd >= 0, auth != null });
+    _ = std.c.close(fd);
+    broken = chance(20);
+    return @ptrCast(&word);
+}
+export fn xcb_disconnect(_: Connection) void {
+    log(.client, .{});
+}
+export fn xcb_connection_has_error(_: Connection) c_int {
+    return @intFromBool(broken);
+}
+export fn xcb_get_file_descriptor(_: Connection) c_int {
+    return 7;
+}
+export fn xcb_get_setup(_: Connection) *const anyopaque {
+    return &word;
+}
+var screen: c.xcb_screen_t = .{ .root = root };
+export fn xcb_setup_roots_iterator(_: *const anyopaque) c.xcb_screen_iterator_t {
+    return .{ .data = &screen, .rem = 1 };
+}
+export fn xcb_flush(_: Connection) c_int {
+    trace.mix("flush", .{});
+    return 1;
+}
+export fn xcb_generate_id(_: Connection) u32 {
+    return 900;
+}
+export fn xcb_intern_atom(_: Connection, only: u8, length: u16, name: [*]const u8) c.xcb_intern_atom_cookie_t {
+    for (names, 0..) |known, i| if (std.mem.eql(u8, known, name[0..length])) {
+        trace.mix("intern", .{ i, only });
+        return .{ .sequence = @intCast(i) };
+    };
+    unreachable;
+}
+export fn xcb_intern_atom_reply(_: Connection, cookie: c.xcb_intern_atom_cookie_t, _: ?*anyopaque) ?*c.xcb_intern_atom_reply_t {
+    if (cookie.sequence == missing_atom) return null;
+    const reply: *c.xcb_intern_atom_reply_t = @ptrCast(@alignCast(malloc(@sizeOf(c.xcb_intern_atom_reply_t)).?));
+    reply.* = .{ .atom = first_atom + cookie.sequence };
+    return reply;
+}
+export fn xcb_change_window_attributes(_: Connection, window: u32, mask: u32, values: *const u32) c.xcb_void_cookie_t {
+    log(.attributes, .{ window, mask, values.* });
+    return cookie_only;
+}
+export fn xcb_composite_redirect_subwindows(_: Connection, window: u32, update: u8) c.xcb_void_cookie_t {
+    log(.window, .{ window, update });
+    return cookie_only;
+}
+export fn xcb_create_window(_: Connection, depth: u8, id: u32, parent: u32, x: i16, y: i16, width: u16, height: u16, border: u16, class: u16, visual: u32, mask: u32, values: ?*const u32) c.xcb_void_cookie_t {
+    log(.window, .{ depth, id, parent, x, y, width, height, border, class, visual, mask, values != null });
+    return cookie_only;
+}
+export fn xcb_set_selection_owner(_: Connection, owner: u32, selection: u32, time: u32) c.xcb_void_cookie_t {
+    log(.window, .{ owner, selection, time });
+    return cookie_only;
+}
+export fn xcb_map_window(_: Connection, window: u32) c.xcb_void_cookie_t {
+    log(.map, .{window});
+    return cookie_only;
+}
+export fn xcb_configure_window(_: Connection, window: u32, mask: u16, values: *const u32) c.xcb_void_cookie_t {
+    log(.configure, .{ window, mask, values.* });
+    return cookie_only;
+}
+export fn xcb_configure_window_aux(_: Connection, window: u32, mask: u16, values: *const c.xcb_configure_window_value_list_t) c.xcb_void_cookie_t {
+    log(.configure, .{ window, mask, values.x, values.y, values.width, values.height, values.stack_mode });
+    return cookie_only;
+}
+export fn xcb_set_input_focus(_: Connection, revert: u8, window: u32, time: u32) c.xcb_void_cookie_t {
+    log(.focus, .{ revert, window, time });
+    return cookie_only;
+}
+export fn xcb_send_event(_: Connection, propagate: u8, target: u32, mask: u32, event: *const [32]u8) c.xcb_void_cookie_t {
+    log(.close, .{ propagate, target, mask, digest(event) });
+    return cookie_only;
+}
+export fn xcb_change_property(_: Connection, mode: u8, window: u32, property: u32, kind: u32, format: u8, count: u32, data: ?*const anyopaque) c.xcb_void_cookie_t {
+    log(.change, .{ mode, window, property, kind, format, count });
+    if (count != 0) trace.mix("data", .{digest(@as([*]const u8, @ptrCast(data.?))[0 .. count * format / 8])});
+    return cookie_only;
+}
+export fn xcb_get_property(_: Connection, delete: u8, window: u32, property: u32, kind: u32, offset: u32, length: u32) c.xcb_get_property_cookie_t {
+    log(.property, .{ delete, window, property, kind, offset, length });
+    asked = .{ .atom = property, .window = window };
+    return .{};
+}
+const texts = [_][]const u8{ "", "Terminal", "xterm\x00XTerm\x00", "xterm\x00", "\x00Class", "\x00", "a\x00b", "no end\x00\x00" };
+export fn xcb_get_property_reply(_: Connection, _: c.xcb_get_property_cookie_t, _: ?*anyopaque) ?*c.xcb_get_property_reply_t {
+    if (chance(trouble)) return null;
+    var words: [4]u32 = undefined;
+    var bytes: []const u8 = undefined;
+    var kind: u32 = c.XCB_ATOM_STRING;
+    var format: u8 = 8;
+    if (asked.atom == state_atom) {
+        for (&words) |*value| value.* = if (chance(3)) modal_atom else 300 + below(4);
+        bytes = std.mem.sliceAsBytes(words[0..below(5)]);
+        kind = c.XCB_ATOM_ATOM;
+        format = 32;
+    } else if (asked.atom == c.XCB_ATOM_WM_TRANSIENT_FOR) {
+        words[0] = 1 + below(window_count);
+        bytes = std.mem.sliceAsBytes(words[0..if (chance(10)) below(3) else 1]);
+        kind = c.XCB_ATOM_WINDOW;
+        format = 32;
+    } else bytes = texts[below(texts.len)];
+    if (chance(4)) {
+        bytes = "";
+        kind = 0;
+        format = 0;
+    }
+    if (chance(20)) kind = 7;
+    if (chance(20) and asked.atom != state_atom) format = 16;
+    const size = @sizeOf(c.xcb_get_property_reply_t);
+    const memory: [*]align(16) u8 = @ptrCast(@alignCast(malloc(size + bytes.len + 4).?));
+    const reply: *c.xcb_get_property_reply_t = @ptrCast(memory);
+    reply.* = .{ .bytes_after = @intFromBool(chance(20)), .format = format, .type = kind, .value_len = if (format == 0) 0 else @intCast(bytes.len * 8 / format) };
+    @memcpy(memory[size..][0..bytes.len], bytes);
+    return reply;
+}
+export fn xcb_get_property_value(reply: [*]const c.xcb_get_property_reply_t) *const anyopaque {
+    return reply + 1;
+}
+export fn xcb_get_property_value_length(reply: *const c.xcb_get_property_reply_t) c_int {
+    return @intCast(reply.value_len * reply.format / 8);
+}
+export fn xcb_poll_for_event(_: Connection) ?*anyopaque {
+    if (pending_count == 0) return null;
+    const event: *[32]u8 = @ptrCast(malloc(36).?);
+    event.* = pending[0];
+    pending_count -= 1;
+    std.mem.copyForwards([32]u8, pending[0..3], pending[1..4]);
+    return event;
+}
+fn push(event: anytype) void {
+    const bytes = std.mem.asBytes(&event);
+    pending[pending_count] = @splat(0);
+    const wire = bytes[0..@min(bytes.len, 32)];
+    @memcpy(pending[pending_count][0..wire.len], wire);
+    if (chance(4)) pending[pending_count][0] |= 0x80;
+    pending_count += 1;
+}
+
+// The event loop. The replay fires the sources itself.
+const Event = struct { active: bool = false, timer: c.wl_event_loop_timer_func_t = null, watch: c.wl_event_loop_fd_func_t = null, fd: c_int = -1, data: ?*anyopaque = null };
+var events: [4]Event = @splat(.{});
+fn addEvent(event: Event) ?*c.struct_wl_event_source {
+    if (chance(trouble)) return null;
+    for (&events) |*slot| if (!slot.active) {
+        slot.* = event;
+        slot.active = true;
+        return @ptrCast(slot);
+    };
+    unreachable;
+}
+export fn wl_display_get_event_loop(_: ?*c.struct_wl_display) ?*c.struct_wl_event_loop {
+    return null;
+}
+export fn wl_event_loop_add_timer(_: ?*c.struct_wl_event_loop, callback: c.wl_event_loop_timer_func_t, data: ?*anyopaque) ?*c.struct_wl_event_source {
+    log(.timer, .{});
+    return addEvent(.{ .timer = callback, .data = data });
+}
+export fn wl_event_source_timer_update(_: ?*c.struct_wl_event_source, delay: c_int) c_int {
+    log(.timer, .{delay});
+    return if (chance(trouble)) -1 else 0;
+}
+export fn wl_event_loop_add_fd(_: ?*c.struct_wl_event_loop, fd: c_int, mask: u32, callback: c.wl_event_loop_fd_func_t, data: ?*anyopaque) ?*c.struct_wl_event_source {
+    log(.watch, .{ mask, fd == 7 });
+    return addEvent(.{ .watch = callback, .fd = fd, .data = data });
+}
+export fn wl_event_source_remove(raw: *c.struct_wl_event_source) c_int {
+    const event: *Event = @ptrCast(@alignCast(raw));
+    if (!event.active) std.debug.panic("event source removed twice", .{});
+    trace.mix("remove", .{event.timer != null});
+    event.active = false;
+    return 0;
+}
+export fn wl_event_source_check(_: *c.struct_wl_event_source) void {
+    log(.check, .{});
+}
+
+// The Xwayland client. Destroying it takes its surfaces along.
+var world: *World = undefined;
+var client_gone: ?*c.struct_wl_listener = null;
+var client_socket: c_int = -1;
+export fn wl_client_create(_: ?*c.struct_wl_display, fd: c_int) ?*c.struct_wl_client {
+    client_socket = fd;
+    const refused = chance(trouble);
+    log(.client, .{refused});
+    return if (refused) null else @ptrCast(&word[1]);
+}
+export fn wl_client_add_destroy_listener(_: *c.struct_wl_client, listener: *c.struct_wl_listener) void {
+    c.wl_list_init(&listener.link);
+    client_gone = listener;
+}
+export fn wl_client_destroy(_: *c.struct_wl_client) void {
+    log(.client, .{});
+    const listener = client_gone orelse std.debug.panic("client destroyed twice", .{});
+    client_gone = null;
+    listener.notify.?(listener, null);
+    for (0..surface_count) |i| world.destroySurface(i);
+}
+export fn wl_client_post_implementation_error(_: ?*c.struct_wl_client, _: [*:0]const u8, ...) void {
+    log(.client_error, .{});
+}
+
+// The scene. A surface maps once it has an image and a window.
+fn numberOf(surface: ?*const Surface) usize {
+    const found = surface orelse return 0;
+    return (@intFromPtr(found) - @intFromPtr(&world.surfaces)) / @sizeOf(Surface) + 1;
+}
+var next_map: u64 = 0;
+export fn map_content(surface: *Surface) void {
+    log(.map_content, .{ numberOf(surface), surface.x_unmanaged, surface.xwindow != null, numberOf(surface.owner) });
+    if (surface.base == null or !surface.committed or surface.map_id != 0 or (surface.top == null and (surface.xwindow == null or surface.x_unmanaged))) return;
+    next_map += 1;
+    surface.map_id = next_map;
+    if (surface.xwindow != null) c.xwm_mapped(surface);
+}
+export fn window_set_owner(surface: *Surface, owner: ?*Surface) bool {
+    log(.owner, .{ numberOf(surface), numberOf(owner) });
+    var ancestor: ?*Surface = owner;
+    while (ancestor) |item| : (ancestor = item.owner) if (item == surface) return false;
+    surface.owner = owner;
+    return true;
+}
+export fn window_unparent(surface: *Surface) void {
+    log(.unparent, .{numberOf(surface)});
+    surface.owner = null;
+    for (&world.surfaces) |*other| if (other.owner == surface) {
+        other.owner = null;
+    };
+}
+export fn rediwm_node_set_enabled(node: *c.struct_rediwm_node, enabled: bool) void {
+    log(.node, .{ numberOf(@ptrCast(@alignCast(node.data))), enabled });
+    node.enabled = enabled;
+}
+export fn rediwm_node_set_position(node: *c.struct_rediwm_node, x: c_int, y: c_int) void {
+    log(.position, .{ numberOf(@ptrCast(@alignCast(node.data))), x, y });
+}
+export fn native_x11_geometry(box: *c.struct_rediwm_snap, factor: f64, to_x: bool) void {
+    trace.mix("geometry", .{ box.x, box.y, factor, to_x });
+    box.x = @divFloor(box.x, 2);
+}
+export fn repaint(_: *c.struct_server) void {
+    log(.repaint, .{});
+}
+export fn desktop_windows_changed(_: *c.struct_server) void {
+    log(.changed, .{});
+    for (&world.surfaces) |*surface| for ([_][*c]const u8{ surface.title, surface.app_id }) |text| {
+        if (text != null) trace.mix(std.mem.span(text), .{});
+    };
+}
+export fn desktop_session_failed(_: ?*anyopaque) void {
+    log(.failed, .{});
+}
+export fn ready(server: *c.struct_server) void {
+    log(.ready, .{server.awaiting_x11});
+}
+export fn xselections_start(_: *c.struct_server, _: Connection, parent: u32, window: u32) ?*c.struct_xselections {
+    log(.selections, .{ parent, window });
+    return if (chance(4)) null else @ptrCast(&word[2]);
+}
+export fn xselections_event(selections: ?*c.struct_xselections, raw: *const c.xcb_generic_event_t) void {
+    log(.selections, .{ selections != null, raw.response_type });
+}
+export fn xselections_finish(selections: ?*c.struct_xselections) void {
+    log(.selections, .{selections != null});
+}
+
+const surface_count = 6;
+const role_slot = 10;
+const shell_slot = 20;
+const World = struct {
+    server: c.struct_server = .{},
+    host: c.struct_desktop_host = .{},
+    scene: c.struct_rediwm_scene = .{},
+    surfaces: [surface_count]Surface = @splat(.{}),
+    trees: [surface_count]c.struct_rediwm_tree = @splat(.{}),
+    next_serial: u32 = 1,
+
+    fn startX(_: ?*anyopaque, out: [*c]c_int) callconv(.c) bool {
+        const ok = !chance(trouble);
+        log(.init, .{ok});
+        if (ok) @memcpy(out[0..3], &world.sockets());
+        return ok;
+    }
+    fn sockets(_: *World) [3]c_int {
+        handed_over = true;
+        return .{ std.c.dup(2), std.c.dup(2), ready_pipe };
+    }
+    fn settings(_: ?*anyopaque, highest: u32, out: [*c]c.struct_x11_settings) callconv(.c) void {
+        log(.settings, .{ highest, out.*.scale });
+        out.*.scale = 1.5;
+        out.*.resources[0..8].* = "Xft.dpi:".*;
+        out.*.length = below(9);
+    }
+    fn display(_: ?*anyopaque, number: [*c]const u8) callconv(.c) bool {
+        log(.display, .{number != null});
+        if (number != null) trace.mix(std.mem.span(number), .{});
+        return !chance(trouble);
+    }
+
+    fn start(self: *World) bool {
+        const server = &self.server;
+        server.desktop_input = &self.host;
+        server.scene = &self.scene;
+        server.publish = if (chance(2)) publish else null;
+        server.head_count = 1 + below(3);
+        for (server.heads[0..3]) |*head| head.mode.scale = 60 + below(200);
+        server.logical = .{ .x = 5, .y = -7 };
+        c.wl_list_init(&server.surfaces);
+        c.wl_list_init(&self.scene.tree.children);
+        self.host.x11_settings = settings;
+        if (!chance(5)) self.host.x11_display = display;
+        const launched = self.host.x11_display != null and chance(2);
+        if (launched) self.host.start_x11 = startX else {
+            const fds = self.sockets();
+            self.host.xwayland_fd = fds[0];
+            self.host.wm_fd = fds[1];
+            self.host.ready_fd = fds[2];
+        }
+        const ok = c.xwm_init(server);
+        log(.init, .{ok});
+        return ok;
+    }
+
+    // A surface of the client that can hold an xwayland_surface_v1.
+    fn createSurface(self: *World, i: usize) void {
+        const surface = &self.surfaces[i];
+        const tree = &self.trees[i];
+        tree.* = .{};
+        tree.node.type = c.REDIWM_NODE_TREE;
+        tree.node.enabled = !chance(5);
+        tree.node.data = if (chance(12)) null else surface;
+        c.wl_list_insert(&self.scene.tree.children, &tree.node.link);
+        slots[i + 1] = .{ .data = surface };
+        surface.* = .{ .server = &self.server, .base = &slots[i + 1].resource, .tree = tree, .was_child = chance(20) };
+        c.wl_list_insert(&self.server.surfaces, &surface.link);
+        // The real node keeps its surface, only this list entry may be bare.
+        const shell = &slots[shell_slot];
+        shell.as(c.struct_xwayland_shell_v1_interface).get_xwayland_surface.?(self.server.xwayland, &shell.resource, @intCast(role_slot + i), surface.base);
+    }
+    fn destroySurface(self: *World, i: usize) void {
+        const surface = &self.surfaces[i];
+        if (surface.base == null) return;
+        log(.forget, .{ i, surface.xwindow != null });
+        if (surface.xwayland) c.xwm_forget(surface);
+        window_unparent(surface);
+        if (surface.xrole != null) trace.wl_resource_destroy(surface.xrole);
+        c.wl_list_remove(&surface.link);
+        c.wl_list_remove(&self.trees[i].node.link);
+        free(surface.title);
+        free(surface.app_id);
+        surface.* = .{};
+    }
+    fn commit(self: *World, i: usize) void {
+        const surface = &self.surfaces[i];
+        if (surface.base == null) return;
+        if (surface.pending_xserial != 0) {
+            surface.xserial = surface.pending_xserial;
+            surface.pending_xserial = 0;
+            log(.association, .{ i, surface.xserial });
+            c.xwm_associate(surface);
+        }
+        surface.committed = true;
+        map_content(surface);
+    }
+
+    fn pushEvent(self: *World) void {
+        const id = 1 + below(window_count);
+        switch (below(16)) {
+            0, 1 => push(c.xcb_create_notify_event_t{ .response_type = c.XCB_CREATE_NOTIFY, .window = id, .x = @intCast(below(50)), .y = -3 }),
+            2 => push(c.xcb_map_request_event_t{ .response_type = c.XCB_MAP_REQUEST, .window = id }),
+            3, 4 => push(c.xcb_map_notify_event_t{ .response_type = c.XCB_MAP_NOTIFY, .window = id, .override_redirect = @intFromBool(chance(3)) }),
+            5, 6 => push(c.xcb_property_notify_event_t{ .response_type = c.XCB_PROPERTY_NOTIFY, .window = id, .atom = ([_]u32{ state_atom, c.XCB_ATOM_WM_NAME, c.XCB_ATOM_WM_CLASS, c.XCB_ATOM_WM_TRANSIENT_FOR, c.XCB_ATOM_WM_TRANSIENT_FOR, 5 })[below(6)] }),
+            7 => push(c.xcb_configure_request_event_t{ .response_type = c.XCB_CONFIGURE_REQUEST, .window = id, .x = -4, .y = 9, .width = 20, .height = 30, .value_mask = @intCast(below(128)), .stack_mode = 1 }),
+            8, 9 => push(c.xcb_configure_notify_event_t{ .response_type = c.XCB_CONFIGURE_NOTIFY, .window = id, .x = @intCast(below(90)), .y = @intCast(below(90)) }),
+            10...12 => {
+                var message: c.xcb_client_message_event_t = .{ .response_type = c.XCB_CLIENT_MESSAGE, .format = if (chance(12)) 8 else 32, .window = id, .type = serial_atom, .data = undefined };
+                message.data.data32 = .{ if (self.next_serial > 6 and chance(3)) self.next_serial - below(6) else self.next_serial, 0, 0, 0, 0 };
+                push(message);
+            },
+            13 => {
+                var message: c.xcb_client_message_event_t = .{ .response_type = c.XCB_CLIENT_MESSAGE, .format = 32, .window = id, .type = state_atom, .data = undefined };
+                message.data.data32 = .{ below(4), if (chance(3)) 5 else modal_atom, if (chance(3)) modal_atom else 0, 0, 0 };
+                push(message);
+            },
+            14 => push(c.xcb_unmap_notify_event_t{ .response_type = c.XCB_UNMAP_NOTIFY, .window = id }),
+            else => if (chance(2)) push(c.xcb_destroy_notify_event_t{ .response_type = c.XCB_DESTROY_NOTIFY, .window = id }) else push(c.xcb_generic_event_t{ .response_type = 2 }),
+        }
+    }
+
+    fn fire(hangup: bool) void {
+        for (&events) |*event| if (event.active and event.watch != null) {
+            _ = event.watch.?(event.fd, if (hangup) c.WL_EVENT_HANGUP else c.WL_EVENT_READABLE, event.data);
+            return;
+        };
+    }
+
+    fn step(self: *World) void {
+        const i = below(surface_count);
+        const surface = &self.surfaces[i];
+        switch (below(12)) {
+            0...4 => {
+                for (0..1 + below(4)) |_| self.pushEvent();
+                fire(false);
+            },
+            5 => if (surface.base == null) self.createSurface(i),
+            6 => if (surface.xrole != null) {
+                const role: *trace.Slot = &slots[role_slot + i];
+                // Repeated and old serials are protocol errors.
+                role.as(c.struct_xwayland_surface_v1_interface).set_serial.?(self.server.xwayland, surface.xrole, self.next_serial, @intFromBool(chance(30)));
+                if (!chance(6)) self.next_serial += 1;
+            },
+            7, 8 => self.commit(i),
+            9 => if (chance(4)) self.destroySurface(i),
+            10 => {
+                c.xwm_focus(&self.server, if (surface.base != null and !chance(5)) surface else null);
+                if (surface.xwindow != null and chance(3)) c.xwm_close(surface);
+            },
+            else => switch (below(30)) {
+                0 => {
+                    broken = chance(2);
+                    log(.hangup, .{broken});
+                    fire(!broken);
+                },
+                1...4 => {
+                    const shell = &slots[shell_slot];
+                    const base = surface.base orelse return;
+                    shell.as(c.struct_xwayland_shell_v1_interface).get_xwayland_surface.?(self.server.xwayland, &shell.resource, 30, base);
+                },
+                5...7 => c.xwm_refresh_scale(&self.server),
+                8 => trace.bindGlobal(&c.xwayland_shell_v1_interface, &word[3], &self.server, 1, 29),
+                else => {},
+            },
+        }
+    }
+};
+
+fn publish(_: [*c]c.struct_server) callconv(.c) bool {
+    unreachable;
+}
+var ready_pipe: c_int = -1;
+var handed_over = false;
+fn nextDescriptor() c_int {
+    const fd = std.c.dup(2);
+    _ = std.c.close(fd);
+    return fd;
+}
+
+test "the window manager drives X11 and the scene like the recording" {
+    trace.reset();
+    prng = .init(541);
+    const descriptor = nextDescriptor();
+    for (0..400) |session| {
+        trouble = ([_]u32{ 12, 300, 1_000_000_000 })[below(3)];
+        missing_atom = if (chance(12)) below(names.len) else 99;
+        broken = false;
+        pending_count = 0;
+        client_socket = -1;
+        const before = allocations;
+        var state: World = .{};
+        world = &state;
+        const server = &state.server;
+
+        var pipes: [2]c_int = undefined;
+        try expect(std.c.pipe(&pipes) == 0);
+        const numbers = [_][]const u8{ "42\n", "42\n", "7\n", "1024\n", "42\n", "9\n", "", "\n", "12", "4x\n", "3\n4\n" };
+        const number = numbers[below(numbers.len)];
+        try expect(std.c.write(pipes[1], number.ptr, number.len) == number.len);
+        _ = std.c.close(pipes[1]);
+        ready_pipe = pipes[0];
+        handed_over = false;
+
+        const started = state.start();
+        for (&events) |*event| if (event.active and event.timer != null and chance(4)) log(.expired, .{event.timer.?(event.data)});
+        c.xwm_refresh_scale(server);
+        if (started) World.fire(false);
+        log(.session, .{ session, server.xwayland != null, server.awaiting_x11, server.x11_scale });
+        if (started and server.xwayland != null) {
+            trace.bindGlobal(&c.xwayland_shell_v1_interface, server.xwayland, server, 1, shell_slot);
+            for (0..600) |_| if (server.xwayland != null) state.step();
+        }
+        if (server.xwayland) |client| wl_client_destroy(client);
+        c.xwm_finish(server);
+
+        // libwayland would own the client socket. A refused launch gave none.
+        if (client_socket >= 0) _ = std.c.close(client_socket);
+        if (!handed_over) _ = std.c.close(ready_pipe);
+        for (events) |event| try expect(!event.active);
+        try std.testing.expectEqual(before, allocations);
+        try expect(nextDescriptor() == descriptor and server.xwm == null);
+        trace.dropGlobals();
+    }
+    try calls.expectComplete();
+    try std.testing.expectEqual(recorded, trace.hash);
+}

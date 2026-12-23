@@ -118,7 +118,7 @@ pub fn execute(self: *Worker, cmd: Command) !void {
             try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = temp, .data = data });
             try std.Io.Dir.renameAbsolute(temp, self.layout, self.io);
         },
-        .launch => try launchApp(self, cmd),
+        .launch, .catalog_launch => try launchApp(self, cmd),
         .folder => {
             if (cmd.file_cell) |cell| {
                 const path = try a.dupeSentinel(u8, cmd.path, 0);
@@ -196,7 +196,6 @@ fn executable(env: std.process.Environ, name: []const u8) bool {
     }
     return false;
 }
-
 
 fn discover(self: *Worker, cmd: Command) !void {
     const selected = cmd.paths orelse return error.MissingOpenWithPaths;
@@ -380,7 +379,20 @@ fn launchApp(self: *Worker, cmd: Command) !void {
         (try applications.scanAll(mem, self.io, self.environ)).entries
     else
         &.{};
-    if (cmd.volume != null) {
+    var cwd: std.process.Child.Cwd = .inherit;
+    if (cmd.kind == .catalog_launch) {
+        const launch = @import("../start_menu/launch.zig");
+        const cached = defaults.find(self.catalog, cmd.value) orelse return error.EntryNoLongerAvailable;
+        const entry = try launch.revalidate(mem, self.io, self.environ, "", cached);
+        if (entry.dbus_activatable and try @import("../start_menu/open_files.zig").activate(mem, self.environ, entry.id, &.{})) return;
+        if (entry.terminal) try args.appendSlice(mem, try defaults.terminalPrefix(mem, defaults.find(self.catalog, preferences.terminal), self.environ));
+        const parsed = try launch.parseExec(mem, entry.exec, &entry);
+        if (parsed.len == 0) return error.EmptyCommand;
+        try args.appendSlice(mem, parsed);
+        if (entry.path) |path| {
+            if (path.len > 0) cwd = .{ .path = path };
+        }
+    } else if (cmd.volume != null) {
         try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, "rediwm-files"), cmd.path });
     } else if (bundled) |program| {
         try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, program), "--", cmd.path });
@@ -408,7 +420,7 @@ fn launchApp(self: *Worker, cmd: Command) !void {
         if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path))
             return error.VolumeGone;
     }
-    var child = try std.process.spawn(self.io, .{ .argv = themed, .environ_map = &self.child_env });
+    var child = try std.process.spawn(self.io, .{ .argv = themed, .cwd = cwd, .environ_map = &self.child_env });
     var launched = Launched{ .token = cmd.token, .pid = child.id orelse 0 };
     launched.setApp(std.fs.path.stem(std.fs.path.basename(cmd.path)));
     // A launcher names its scope; an opened file names it after the program.

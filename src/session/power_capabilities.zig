@@ -54,8 +54,8 @@ pub fn probeCapabilities(self: *Manager) void {
 
 pub fn maybeProbe(self: *Manager) void {
     if (!self.want_probe) return;
-    const conn = self.conn orelse return;
-    if (!self.hello_done or !self.introspect_done) return;
+    const conn = self.link.conn orelse return;
+    if (!self.link.hello_done or !self.introspect_done) return;
     if (self.probing) return;
     self.want_probe = false;
     self.probing = true;
@@ -104,4 +104,27 @@ pub fn onProbeCapability(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.C
             power_menu.refreshCapabilities();
         }
     }
+}
+
+pub fn inspectApi(self: *Manager, conn: *dbus.Connection) void {
+    _ = login.call(conn, .inspect, null, self, onIntrospect, call_timeout_ms) catch {
+        // If Introspect fails immediately, proceed with legacy methods
+        self.introspect_done = true;
+        self.maybeProbe();
+        if (self.pending) |req| self.queryCapability(conn, req);
+    };
+}
+
+pub fn onIntrospect(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+    const self: *Manager = @ptrCast(@alignCast(owner orelse return));
+    if (self.closing) return;
+    self.introspect_done = true;
+    if (result) |msg| {
+        const api = login.readApi(msg);
+        self.has_with_flags = api.with_flags;
+        self.has_list_inhibitors = api.list_inhibitors;
+    } else |_| {}
+    self.maybeProbe();
+    const req = self.pending orelse return;
+    self.queryCapability(conn, req);
 }

@@ -17,23 +17,8 @@ pub fn add(ctx: Context) Session {
     const target = ctx.target;
     const optimize = ctx.optimize;
     const use_llvm = ctx.use_llvm;
-    const wlroots_prefix = ctx.wlroots_prefix;
-    const wayland = ctx.wayland;
-    const session_supervisor = b.addExecutable(.{
-        .name = "rediwm-session",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/session_main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-        .use_llvm = use_llvm,
-        .use_lld = use_llvm,
-    });
+    const session_supervisor = supervisor(ctx, false, false);
     b.step("login-session", "Build the login supervisor").dependOn(&session_supervisor.step);
-    session_supervisor.root_module.addImport("wayland", wayland);
-    session_supervisor.root_module.linkSystemLibrary("wayland-server", .{});
-    if (wlroots_prefix != null) session_supervisor.root_module.addRPathSpecial("$ORIGIN/../lib/rediwm");
     if (ctx.login_session) b.installArtifact(session_supervisor);
 
     const restart = b.addExecutable(.{
@@ -116,4 +101,29 @@ pub fn add(ctx: Context) Session {
     b.installArtifact(accounts_helper);
     b.step("accounts-helper", "Build the privileged account-management helper").dependOn(&accounts_helper.step);
     return .{ .session_supervisor = session_supervisor, .dm_ipc_mod = dm_ipc_mod, .ws_mod = ws_mod };
+}
+
+pub fn supervisor(ctx: Context, comptime native: bool, xwayland: bool) *std.Build.Step.Compile {
+    const b = ctx.b;
+    const session_supervisor = b.addExecutable(.{
+        .name = if (native) "rediwm-native-session" else "rediwm-session",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/session_main.zig"),
+            .target = ctx.target,
+            .optimize = ctx.optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = ctx.use_llvm,
+        .use_lld = ctx.use_llvm,
+    });
+    const options = b.addOptions();
+    options.addOption(bool, "native", native);
+    options.addOption(bool, "xwayland", xwayland);
+    session_supervisor.root_module.addOptions("session_options", options);
+    ctx.commonImports(session_supervisor.root_module);
+    session_supervisor.root_module.addImport("dbus", ctx.dbus_mod);
+    session_supervisor.root_module.addImport("wayland", ctx.wayland);
+    session_supervisor.root_module.linkSystemLibrary("wayland-server", .{});
+    if (!native and ctx.wlroots_prefix != null) session_supervisor.root_module.addRPathSpecial("$ORIGIN/../lib/rediwm");
+    return session_supervisor;
 }

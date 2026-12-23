@@ -116,7 +116,7 @@ static void registry_global(void *data, struct wl_registry *registry,
     wm = wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
     xdg_wm_base_add_listener(wm, &xdg_wm_base_listener, NULL);
   } else if (strcmp(interface, ext_idle_notifier_v1_interface.name) == 0) {
-    idle_notifier = wl_registry_bind(registry, name, &ext_idle_notifier_v1_interface, 1);
+    idle_notifier = wl_registry_bind(registry, name, &ext_idle_notifier_v1_interface, version >= 2 ? 2 : 1);
   } else if (strcmp(interface, zwp_idle_inhibit_manager_v1_interface.name) == 0) {
     idle_inhibit_manager = wl_registry_bind(registry, name, &zwp_idle_inhibit_manager_v1_interface, 1);
   }
@@ -210,12 +210,16 @@ int main(void) {
         wl_display_flush(display);
         printf("uninhibited\n");
         fflush(stdout);
-      } else if (strncmp(line, "watch ", 6) == 0) {
-        uint32_t timeout_ms = (uint32_t)strtoul(line + 6, NULL, 10);
+      } else if (strncmp(line, "watch ", 6) == 0 || strncmp(line, "watch-input ", 12) == 0) {
+        bool input_only = !strncmp(line, "watch-input ", 12);
+        uint32_t timeout_ms = (uint32_t)strtoul(line + (input_only ? 12 : 6), NULL, 10);
         if (notification) {
           ext_idle_notification_v1_destroy(notification);
         }
-        notification = ext_idle_notifier_v1_get_idle_notification(idle_notifier, timeout_ms, seat);
+        if (input_only) {
+          assert(ext_idle_notifier_v1_get_version(idle_notifier) >= 2);
+          notification = ext_idle_notifier_v1_get_input_idle_notification(idle_notifier, timeout_ms, seat);
+        } else notification = ext_idle_notifier_v1_get_idle_notification(idle_notifier, timeout_ms, seat);
         ext_idle_notification_v1_add_listener(notification, &notification_listener, NULL);
         wl_display_flush(display);
         printf("watching\n");

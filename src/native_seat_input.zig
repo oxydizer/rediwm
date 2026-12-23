@@ -1,0 +1,332 @@
+// Parent, libinput and emulated touch events share these handlers. Parent
+// serials never cross displays; every client event gets a child serial.
+const std = @import("std");
+const c = @import("native_scene");
+const wl = @import("native_resource.zig");
+const focus = @import("native_seat_focus.zig");
+const grab = @import("native_seat_grab.zig");
+const windows = @import("native_seat_windows.zig");
+const Seat = c.struct_seat;
+const Surface = c.struct_surface;
+const Pointer = ?*c.struct_wl_pointer;
+const Keyboard = ?*c.struct_wl_keyboard;
+const Window = ?*c.struct_wl_surface;
+const Devices = wl.Resources;
+
+fn from(data: ?*anyopaque) *Seat {
+    return @ptrCast(@alignCast(data.?));
+}
+
+// A real pointer event ends pointer emulation from touch.
+fn interruptTouch(seat: *Seat, pointer: Pointer) void {
+    if (pointer != null and seat.touch.emulating) c.touch_interrupt(&seat.touch);
+}
+
+fn count(seat: *Seat, pressed: bool) void {
+    if (pressed) seat.buttons += 1 else seat.buttons -|= 1;
+}
+
+pub export fn seat_enter(data: ?*anyopaque, pointer: Pointer, parent_serial: u32, _: Window, x: c.wl_fixed_t, y: c.wl_fixed_t) void {
+    const seat = from(data);
+    interruptTouch(seat, pointer);
+    seat.cursor.parent_serial = parent_serial;
+    seat.cursor.inside = true;
+    seat.inside = true;
+    seat.x = x;
+    seat.y = y;
+    focus.sync(seat);
+}
+
+pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window) void {
+    const seat = from(data);
+    interruptTouch(seat, pointer);
+    seat.cursor.inside = false;
+    c.drag_cancel(seat);
+    seat.inside = false;
+    grab.end(seat, true);
+    seat.press_serial = 0;
+    seat.buttons = 0;
+    seat.dismiss_grab = false;
+    seat.desktop_grab = false;
+    seat.panel_grab = false;
+    seat.panel_hover = false;
+    _ = c.desktop_panel_motion(seat.server, 0, 0, false);
+    focus.hover(seat, null);
+    c.pointer_sync(seat);
+    c.desktop_motion(seat.server, 0, 0, false);
+}
+
+fn sendMotion(seat: *Seat, time: u32) void {
+    var pointers = Devices.init(&seat.pointers);
+    while (pointers.next()) |resource| {
+        if (!wl.owns(resource, seat.hover)) continue;
+        c.wl_pointer_send_motion(resource, time, seat.sx, seat.sy);
+        focus.sendFrame(resource);
+    }
+}
+
+// A stationary pointer can move in surface coordinates after a configure.
+// The same target gets no enter event to carry those new coordinates.
+pub fn sceneChanged(raw: [*c]Seat) callconv(.c) void {
+    const seat: *Seat = raw;
+    c.idle_sync(seat);
+    const previous = seat.hover;
+    const sx = seat.sx;
+    const sy = seat.sy;
+    focus.sync(seat);
+    if (previous != null and previous == seat.hover and seat.grab.target == null and seat.transfer == null and
+        seat.protocols.active == null and (sx != seat.sx or sy != seat.sy)) sendMotion(seat, c.frame_time_ms());
+}
+
+fn moveIcon(seat: *Seat, dx: c_int, dy: c_int) void {
+    const icon: *Surface = seat.server.*.drag_icon orelse return;
+    const node = &icon.tree.*.node;
+    c.rediwm_node_set_position(node, c.rediwm_node_coordinate(@as(i64, node.x) + dx), c.rediwm_node_coordinate(@as(i64, node.y) + dy));
+    c.repaint(seat.server);
+}
+
+pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted_x: c.wl_fixed_t, wanted_y: c.wl_fixed_t) void {
+    const seat = from(data);
+    c.idle_activity(seat);
+    interruptTouch(seat, pointer);
+    var x = wanted_x;
+    var y = wanted_y;
+    if (!c.pointer_constrain(seat, &x, &y)) return;
+    const dx = c.wl_fixed_to_int(x) - c.wl_fixed_to_int(seat.x);
+    const dy = c.wl_fixed_to_int(y) - c.wl_fixed_to_int(seat.y);
+    seat.x = x;
+    seat.y = y;
+    if (seat.transfer != null) {
+        c.drag_motion(seat, time);
+        return moveIcon(seat, dx, dy);
+    }
+    if (seat.grab.target != null) return grab.update(seat);
+    const previous = seat.hover;
+    focus.sync(seat);
+    // Xwayland can otherwise apply the previous window's relative delta
+    // after the absolute enter when moving across two of its surfaces.
+    if (seat.hover == null or (previous != seat.hover and !seat.hover.*.xwayland)) return;
+    sendMotion(seat, time);
+}
+
+// Shell-owned presses: a drag, a popup dismissal or a panel.
+fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
+    if (seat.transfer != null) {
+        count(seat, pressed);
+        if (seat.buttons == 0) c.drag_release(seat);
+        focus.sync(seat);
+        return true;
+    }
+    const popup = focus.grabRoot(seat);
+    if (seat.dismiss_grab or (popup != null and pressed and seat.buttons == 0 and seat.hover == null)) {
+        count(seat, pressed);
+        seat.dismiss_grab = seat.buttons != 0;
+        if (popup) |dismissed| c.popup_dismiss(dismissed);
+        focus.sync(seat);
+        return true;
+    }
+    if (seat.panel_grab or (pressed and seat.buttons == 0 and seat.panel_hover)) {
+        count(seat, pressed);
+        seat.panel_grab = seat.buttons != 0;
+        const host = focus.hostOf(seat).?;
+        const id = host.panel_button.?(host.context, code, pressed);
+        if (id != 0) windows.toggle(seat, id);
+        c.desktop_changed(seat.server);
+        focus.sync(seat);
+        return true;
+    }
+    return false;
+}
+
+// The first press selects what is under the pointer before delivery.
+fn selectPressed(seat: *Seat) void {
+    const server = seat.server;
+    seat.desktop_grab = server.*.locker == null and server.*.desktop_input != null and seat.inside and seat.hover == null;
+    if (!seat.desktop_grab and (seat.hover == null or !focus.selectable(seat.hover.*.root))) return;
+    server.*.desktop_selected = seat.desktop_grab;
+    seat.selected = if (seat.hover) |surface| surface.*.root else null;
+    focus.sync(seat);
+}
+
+pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32, code: u32, state: u32) void {
+    const seat = from(data);
+    c.idle_activity(seat);
+    interruptTouch(seat, pointer);
+    const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
+    if (shellButton(seat, code, pressed)) return;
+    if (pressed) {
+        if (seat.buttons == 0) selectPressed(seat);
+    } else if (seat.buttons == 0) return;
+    count(seat, pressed);
+    if (seat.buttons == 0) {
+        seat.press_serial = 0;
+        grab.end(seat, false);
+    }
+    if (seat.desktop_grab) {
+        const host = focus.hostOf(seat).?;
+        host.button.?(host.context, code, pressed);
+        c.desktop_changed(seat.server);
+        if (seat.buttons == 0) seat.desktop_grab = false;
+    }
+    const event = focus.nextSerial(seat);
+    if (pressed and seat.buttons == 1 and seat.hover != null) {
+        seat.press_serial = event;
+        seat.press_x = seat.x;
+        seat.press_y = seat.y;
+    }
+    var pointers = Devices.init(&seat.pointers);
+    while (pointers.next()) |resource| {
+        if (!wl.owns(resource, seat.hover)) continue;
+        c.remember_input(seat, resource, event);
+        c.wl_pointer_send_button(resource, event, time, code, state);
+        focus.sendFrame(resource);
+    }
+    focus.sync(seat);
+}
+
+fn keymapChanged(data: ?*anyopaque, _: Keyboard, format: u32, fd: i32, size: u32) callconv(.c) void {
+    const seat = from(data);
+    if (seat.keymap >= 0) _ = std.c.close(seat.keymap);
+    seat.keymap = fd;
+    seat.format = format;
+    seat.size = size;
+    c.seat_desktop_ready(seat);
+    var keyboards = Devices.init(&seat.keyboards);
+    while (keyboards.next()) |resource| c.wl_keyboard_send_keymap(resource, format, fd, size);
+    focus.sync(seat);
+}
+
+fn keyboardIn(data: ?*anyopaque, _: Keyboard, _: u32, _: Window, held: [*c]c.struct_wl_array) callconv(.c) void {
+    const seat = from(data);
+    if (c.wl_array_copy(&seat.keys, held) < 0) return;
+    seat.active = true;
+    focus.sync(seat);
+}
+
+pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.c) void {
+    const seat = from(data);
+    seat.active = false;
+    if (seat.server.*.locker != null) if (focus.hostOf(seat)) |host| if (host.guard_clear) |clear| clear(host.context);
+    c.drag_cancel(seat);
+    if (focus.grabRoot(seat)) |popup| c.popup_dismiss(popup);
+    seat.consumed_escape = false;
+    grab.end(seat, true);
+    seat.keys.size = 0;
+    seat.depressed = 0;
+    seat.latched = 0;
+    seat.locked = 0;
+    seat.group = 0;
+    focus.focus(seat, null);
+}
+
+fn heldKeys(seat: *Seat) []u32 {
+    if (seat.keys.size == 0) return &.{};
+    const keys: [*]u32 = @ptrCast(@alignCast(seat.keys.data.?));
+    return keys[0 .. seat.keys.size / @sizeOf(u32)];
+}
+
+// False when a release has no matching press.
+fn release(seat: *Seat, code: u32) bool {
+    const keys = heldKeys(seat);
+    const index = std.mem.findScalar(u32, keys, code) orelse return false;
+    keys[index] = keys[keys.len - 1];
+    seat.keys.size -= @sizeOf(u32);
+    return true;
+}
+
+// Escape cancels a grab or drag. Its release is swallowed with it.
+fn escape(seat: *Seat, pressed: bool) bool {
+    if (seat.grab.target == null and seat.transfer == null and !seat.consumed_escape) return false;
+    seat.consumed_escape = pressed;
+    if (pressed) {
+        c.drag_cancel(seat);
+        grab.end(seat, true);
+    }
+    return true;
+}
+
+// Keep shell-only presses out of wl_keyboard.enter and suppress their
+// matching releases even when dismissal restores the child immediately.
+fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, code: u32) bool {
+    const shortcut = host.shortcut.?(host.context, code);
+    if (shortcut == c.SHORTCUT_LOCK) {
+        c.lock_local(seat.server);
+        return true;
+    }
+    if (host.menu_open.?(host.context)) {
+        host.key.?(host.context, code, true);
+        c.desktop_changed(seat.server);
+        return true;
+    }
+    if (seat.buttons != 0 or c.popup_grab(seat.server) != null or
+        (seat.focus != null and seat.focus.*.root.*.layer != null)) return false;
+    switch (shortcut) {
+        c.SHORTCUT_NEXT => windows.cycle(seat, .forward),
+        c.SHORTCUT_PREVIOUS => windows.cycle(seat, .backward),
+        c.SHORTCUT_CLOSE => c.window_close(seat.selected),
+        else => return false,
+    }
+    return true;
+}
+
+fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, state: u32) callconv(.c) void {
+    const seat = from(data);
+    c.idle_activity(seat);
+    if (!seat.active) return;
+    const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
+    if (c.lock_key(seat.server, code, pressed)) return;
+    const evdev_escape = 1;
+    if (code == evdev_escape and escape(seat, pressed)) return;
+    const host = if (seat.server.*.locker != null) null else focus.hostOf(seat);
+    if (pressed) {
+        if (host) |shell| if (shellKey(seat, shell, code)) return;
+        const held: *u32 = @ptrCast(@alignCast(c.wl_array_add(&seat.keys, @sizeOf(u32)) orelse return));
+        held.* = code;
+    } else if (!release(seat, code) and !seat.desktop_focus) return;
+    if (host) |shell| if (seat.desktop_focus) {
+        shell.key.?(shell.context, code, pressed);
+        return c.desktop_changed(seat.server);
+    };
+    const event = focus.nextSerial(seat);
+    var keyboards = Devices.init(&seat.keyboards);
+    while (keyboards.next()) |resource| {
+        if (!wl.owns(resource, seat.focus)) continue;
+        c.remember_input(seat, resource, event);
+        c.wl_keyboard_send_key(resource, event, time, code, state);
+    }
+}
+
+fn modifiersChanged(data: ?*anyopaque, _: Keyboard, _: u32, depressed: u32, latched: u32, locked: u32, group: u32) callconv(.c) void {
+    const seat = from(data);
+    seat.depressed = depressed;
+    seat.latched = latched;
+    seat.locked = locked;
+    seat.group = group;
+    focus.desktopModifiers(seat);
+    const event = focus.nextSerial(seat);
+    var keyboards = Devices.init(&seat.keyboards);
+    while (keyboards.next()) |resource| {
+        if (wl.owns(resource, seat.focus)) focus.sendModifiers(seat, resource, event);
+    }
+}
+
+fn repeatChanged(data: ?*anyopaque, _: Keyboard, rate: i32, delay: i32) callconv(.c) void {
+    const seat = from(data);
+    seat.rate = rate;
+    seat.delay = delay;
+    if (focus.hostOf(seat)) |host| host.repeat.?(host.context, rate, delay);
+    var keyboards = Devices.init(&seat.keyboards);
+    while (keyboards.next()) |resource| {
+        if (c.wl_resource_get_version(resource) >= c.WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION)
+            c.wl_keyboard_send_repeat_info(resource, rate, delay);
+    }
+}
+
+pub export const seat_keyboard_events: c.struct_wl_keyboard_listener = .{
+    .keymap = keymapChanged,
+    .enter = keyboardIn,
+    .leave = keyboardOut,
+    .key = keyChanged,
+    .modifiers = modifiersChanged,
+    .repeat_info = repeatChanged,
+};

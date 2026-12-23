@@ -21,7 +21,6 @@
 #include <wlr/types/wlr_output.h>
 #include "node_surface.h"
 #include "scene_outputs.h"
-#include <wlr/util/addon.h>
 #include <wlr/util/log.h>
 
 // Damage events: which leaf changed which layout-space box, for consumers that
@@ -89,7 +88,7 @@ struct group {
   struct rediwm_projection *projection;
   struct rediwm_node *source;
   struct wl_listener destroy;
-  struct wlr_addon source_lookup;
+  struct rediwm_attachment source_lookup;
   bool seen;
   // Covers every leaf of the group a pick can choose, as present() last snapped
   // them, so a pick passes over a window the point is outside of. Unknown
@@ -119,7 +118,7 @@ struct leaf {
   // BUFFER still follows the surface binding; tree shadows override at resolve.
   enum rediwm_item_kind intrinsic_kind;
   struct wl_listener destroy, commit;
-  struct wlr_addon source_lookup;
+  struct rediwm_attachment source_lookup;
   struct rediwm_surface *surface;
   struct feedback *feedback;
   bool dirty, seen;
@@ -190,7 +189,7 @@ struct dim {
   float brightness, saturation;
 };
 struct tree_props {
-  struct wlr_addon addon;
+  struct rediwm_attachment addon;
   // Where an own node keeps its properties (`rediwm_node.props`), cleared with them.
   void **slot;
   bool has_zoom, has_scale, has_clip, unclipped, has_shadow, inert, has_dim;
@@ -218,10 +217,10 @@ struct tree_props {
   uint64_t applied_home;
   bool has_applied;
 };
-extern const struct wlr_addon_interface projection_tree_props_impl;
-static inline struct tree_props *tree_props_find(struct wlr_addon_set *set, void **slot) {
+extern const struct rediwm_attachment_type projection_tree_props_impl;
+static inline struct tree_props *tree_props_find(struct wl_list *set, void **slot) {
   if (slot) return *slot;
-  struct wlr_addon *addon = wlr_addon_find(set, NULL, &projection_tree_props_impl);
+  struct rediwm_attachment *addon = rediwm_attachment_find(set, NULL, &projection_tree_props_impl);
   struct tree_props *props;
   return addon ? (props = wl_container_of(addon, props, addon)) : NULL;
 }
@@ -326,7 +325,7 @@ static inline void forget_shown(struct leaf *l) {
 }
 
 // Shared between the parts (projection_*.c).
-extern const struct wlr_addon_interface projection_group_source_impl;
+extern const struct rediwm_attachment_type projection_group_source_impl;
 struct group *projection_get_group(struct rediwm_projection *p, struct rediwm_node *source);
 struct leaf *projection_get_leaf(struct rediwm_projection *p, struct rediwm_node *source,
                                  struct rediwm_node *own);

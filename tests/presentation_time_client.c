@@ -367,8 +367,20 @@ static const struct xdg_toplevel_listener toplevel_listener = {
     .configure = toplevel_configure, .close = toplevel_close,
 };
 
+static void frame_done(void *data, struct wl_callback *callback, uint32_t time) {
+  (void)time;
+  wl_callback_destroy(callback);
+  *(bool *)data = true;
+}
+
 static void run_command(const char *command) {
-  if (!strcmp(command, "present")) {
+  if (!strcmp(command, "frame")) {
+    static const struct wl_callback_listener listener = {.done = frame_done};
+    bool done = false;
+    wl_callback_add_listener(wl_surface_frame(surface), &listener, &done);
+    wl_surface_commit(surface);
+    while (!done) assert(wl_display_dispatch(display) >= 0);
+  } else if (!strcmp(command, "present")) {
     // The physical probe changes fullscreen state while this client waits
     // for a command. Acknowledge the pending configure before painting it.
     if (follow_size) assert(wl_display_roundtrip(display) >= 0);
@@ -378,6 +390,10 @@ static void run_command(const char *command) {
     assert(sscanf(command, "pattern %u %u", &left_color, &right_color) == 2);
     commit_feedback("pattern");
 #endif
+  } else if (!strcmp(command, "unchanged")) {
+    request_feedback_for(surface, "unchanged", true);
+    wl_surface_commit(surface);
+    await_feedback();
   } else if (!strcmp(command, "same")) {
     request_feedback_for(surface, "same-a", true);
     request_feedback_for(surface, "same-b", true);
@@ -414,8 +430,9 @@ static void run_command(const char *command) {
 }
 
 int main(int argc, char **argv) {
-  assert(argc == 2 || (argc == 3 && !strcmp(argv[2], "--follow-size")));
-  follow_size = argc == 3;
+  bool fullscreen = argc == 4 && !strcmp(argv[2], "--fullscreen-output");
+  assert(argc == 2 || (argc == 3 && !strcmp(argv[2], "--follow-size")) || fullscreen);
+  follow_size = argc == 3 || fullscreen;
   requested_version = (unsigned)atoi(argv[1]);
   assert(requested_version == 1 || requested_version == 2);
   setbuf(stdout, NULL);
@@ -438,6 +455,13 @@ int main(int argc, char **argv) {
   xdg_toplevel_add_listener(toplevel, &toplevel_listener, NULL);
   xdg_toplevel_set_app_id(toplevel, "rediwm.presentation-fixture");
   xdg_toplevel_set_title(toplevel, "Presentation timing fixture");
+  if (fullscreen) {
+    struct wl_output *target = NULL;
+    for (unsigned i = 0; i < output_count; i++)
+      if (!strcmp(outputs[i].name, argv[3])) target = outputs[i].proxy;
+    assert(target);
+    xdg_toplevel_set_fullscreen(toplevel, target);
+  }
   wl_surface_commit(surface);
   while (!configured) assert(wl_display_dispatch(display) >= 0);
   commit_feedback("initial");

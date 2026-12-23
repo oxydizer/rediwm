@@ -27,8 +27,10 @@ pub fn matchesAny(app_id: []const u8, title: []const u8, needles: []const []cons
 // the demo suite this spec was drawn from, so there's still a themed tile
 // with a recognizable glyph rather than a bare monogram in the common case.
 pub fn classify(toplevel: *Toplevel) AppKind {
-    const app_id = toplevel.appId();
-    const title = toplevel.title();
+    return classifyText(toplevel.appId(), toplevel.title());
+}
+
+pub fn classifyText(app_id: []const u8, title: []const u8) AppKind {
     if (matchesAny(app_id, title, &.{ "term", "foot", "alacritty", "kitty", "konsole", "xterm" })) return .terminal;
     if (matchesAny(app_id, title, &.{ "file", "explorer", "nautilus", "files", "dolphin" })) return .file_explorer;
     if (matchesAny(app_id, title, &.{"note"})) return .notes;
@@ -47,8 +49,10 @@ pub fn chipTitle(toplevel: *Toplevel) []const u8 {
 }
 
 pub fn monogramOf(toplevel: *Toplevel, storage: *[4]u8) []const u8 {
-    const title = toplevel.title();
-    const app_id = toplevel.appId();
+    return monogram(toplevel.appId(), toplevel.title(), storage);
+}
+
+pub fn monogram(app_id: []const u8, title: []const u8, storage: *[4]u8) []const u8 {
     const source = if (title.len > 0) title else if (app_id.len > 0) app_id else "?";
     const first = source[0];
     if (first < 0x80) {

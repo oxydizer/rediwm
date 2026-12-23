@@ -1,0 +1,129 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+
+enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK };
+
+struct panel_box {
+  int x, y, width, height;
+  int menu_x, menu_y, menu_width, menu_height;
+  int work_x, work_y, work_width, work_height;
+};
+
+struct desktop_window {
+  uint64_t id;
+  const char *title, *app_id;
+  bool active, minimized;
+};
+
+struct hdr_limits {
+  float white;
+  uint16_t peak, minimum, average;
+};
+
+struct monitor_settings {
+  int width, height, refresh_mhz;
+  int x, y;
+  uint32_t transform;
+  bool enabled, primary, positioned;
+  float hdr_white;
+};
+
+// The input adapter receives a keymap reference and borrows the arrow pixels.
+struct input_settings {
+  void *keymap;
+  int rate, delay;
+  const uint32_t *arrow;
+  int width, height, hotspot_x, hotspot_y;
+};
+
+// Fixed-size, owned key with room for pointer-v1: and a SHA-256 hex digest.
+// An empty key deliberately inherits the global defaults.
+enum { NATIVE_POINTER_ID_CAPACITY = 80, NATIVE_OUTPUT_NAME_CAPACITY = 48 };
+struct pointer_info {
+  char id[NATIVE_POINTER_ID_CAPACITY];
+  bool touchpad;
+};
+
+struct touch_info {
+  char id[NATIVE_POINTER_ID_CAPACITY];
+  char reported_output[NATIVE_OUTPUT_NAME_CAPACITY];
+  bool reported;
+};
+
+struct pointer_settings {
+  double speed;
+  bool natural_scroll, left_handed, tap, tap_drag, disable_while_typing;
+};
+
+// The host retains its App and worker until the Wayland loop returns.
+struct x11_settings {
+  double scale;
+  char resources[256];
+  size_t length;
+};
+
+struct desktop_host {
+  void *context;
+  int xwayland_fd, wm_fd, ready_fd;
+  void (*x11_settings)(void *context, uint32_t highest, struct x11_settings *settings);
+  bool (*start_x11)(void *context, int *sockets);
+  bool (*x11_display)(void *context, const char *number);
+  size_t clipboard_limit;
+  bool startup_locked;
+  bool (*session_ready)(void *context);
+  void (*guard_key)(void *context, uint32_t code);
+  bool (*guard_paint)(void *context, uint32_t *pixels, int width, int height);
+  void (*guard_clear)(void *context);
+  void (*lock_covered)(void *context);
+  void (*announce_lock)(void *context, bool locked);
+  int (*start)(void *context, void *loop, void *server);
+  void (*stop)(void *context);
+  bool (*allow_global)(void *context, const char *engine, const char *app, const char *name);
+  void (*monitor_settings)(void *context, const char *name, struct monitor_settings *settings);
+  uint32_t (*output_scale)(void *context, const char *name, int width, int height, int width_mm, int height_mm);
+  bool (*input_settings)(void *context, struct input_settings *settings);
+  void (*pointer_info)(void *context, void *device, struct pointer_info *info);
+  void (*pointer_settings)(void *context, const char *id, bool touchpad, struct pointer_settings *settings);
+  double (*pointer_multiplier)(void *context, double dx, double dy);
+  void (*touch_info)(void *context, void *device, struct touch_info *info);
+  bool (*touch_output)(void *context, const char *id, char *name, size_t capacity);
+  bool (*step)(void *context, int width, int height, bool wake, int *delay);
+  bool (*paint)(void *context, uint32_t *pixels);
+  void (*motion)(void *context, double x, double y, bool inside);
+  void (*button)(void *context, uint32_t code, bool pressed);
+  void (*keymap)(void *context, int fd, uint32_t size);
+  void (*modifiers)(void *context, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
+  void (*repeat)(void *context, int rate, int delay);
+  int (*shortcut)(void *context, uint32_t key);
+  void (*key)(void *context, uint32_t key, bool pressed);
+  void (*blur)(void *context);
+  bool (*panel_step)(void *context, int width, int height, uint64_t revision,
+                     struct panel_box *box, int *delay);
+  void (*panel_visibility)(void *context, bool visible);
+  bool (*panel_paint)(void *context, uint32_t *pixels);
+  bool (*menu_open)(void *context);
+  bool (*menu_paint)(void *context, uint32_t *pixels);
+  bool (*panel_motion)(void *context, double x, double y, bool inside, bool *changed);
+  uint64_t (*panel_button)(void *context, uint32_t code, bool pressed);
+  void (*bind)(void *context, void *registry, uint32_t name, const char *interface, uint32_t version);
+  void (*attach)(void *context, void *surface);
+  void (*unbind)(void *context);
+};
+
+int run_kms(int fd, const char *path, const char *socket, const struct desktop_host *host);
+int run_nested(const char *parent, const char *socket, const struct desktop_host *host);
+
+void desktop_session_failed(void *server);
+bool desktop_lock_pending(void *server);
+void desktop_request_cover(void *server);
+void desktop_guard_changed(void *server);
+void desktop_guard_authenticated(void *server);
+bool desktop_capturing(void *server);
+void desktop_stop_capture(void *server);
+uint64_t desktop_newest_window(void *server);
+bool desktop_window_appeared(void *server, int32_t pid, const uint8_t *app_id, size_t length, uint64_t after);
+
+// Window strings are borrowed for the duration of the synchronous layout pass.
+size_t desktop_windows(void *server, struct desktop_window *out, size_t capacity);

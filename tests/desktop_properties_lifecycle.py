@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Real headless Desktop Properties executor/event-loop teardown and recreation.
 
-The temporary test hook is scoped to REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE.
+Only the noninstalled fixture accepts the worker controls.
 No user files or permission bits are modified; scans use a temporary fixture.
 """
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import time
 
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
 
-def run_mode(mode: str, cycles: int = 12) -> None:
+def run_mode(binary: Path, mode: str, cycles: int = 12) -> None:
     with tempfile.TemporaryDirectory(prefix=f"rediwm-properties-{mode}-") as directory:
         tmp = Path(directory)
         for name in ("home", "cache", "config", "data", "state", "Desktop"):
@@ -24,14 +26,19 @@ def run_mode(mode: str, cycles: int = 12) -> None:
             sub.mkdir()
             (sub / "payload").write_bytes(b"fixture")
 
+        wallpaper = tmp / "wallpaper.png"
+        wallpaper.symlink_to(Path(__file__).resolve().parents[1] / "assets/wallpapers/default.png")
+
         def config(enabled: bool) -> str:
             return (
                 "[compositor]\nxwayland = false\n"
+                f'wallpaper = "{wallpaper}"\n'
                 "[desktop]\nenabled = " + str(enabled).lower() + "\n"
             )
 
         process, log = spawn_compositor(
             tmp,
+            binary=binary,
             config_content=config(False),
             env_extra={
                 "HOME": str(tmp / "home"),
@@ -156,8 +163,12 @@ def run_mode(mode: str, cycles: int = 12) -> None:
 
 
 def run():
+    if len(sys.argv) == 1:
+        subprocess.run(["zig", "build", "test-desktop-properties-lifecycle"],
+                       cwd=Path(__file__).resolve().parents[1], check=True)
+        return
     for mode in ("active", "paused"):
-        run_mode(mode)
+        run_mode(Path(sys.argv[1]), mode)
     print("PASS: Desktop Properties compositor lifecycle and event-source teardown")
 
 

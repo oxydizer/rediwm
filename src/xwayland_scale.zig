@@ -1,6 +1,29 @@
 //! X11 uses integer pixels, even when its rendering factor is fractional.
 const std = @import("std");
 
+pub fn renderFactor(explicit: f64, native: bool, highest: f64) f64 {
+    if (explicit != 0) return explicit;
+    return if (native) @max(1, @ceil(highest)) else 1;
+}
+
+pub fn resourceManager(buffer: []u8, factor: f64, theme: ?[]const u8) ![]const u8 {
+    const dpi = 96 * factor;
+    return if (theme) |name|
+        std.fmt.bufPrint(buffer, "Xft.dpi:\t{d}\nXcursor.size:\t24\nXcursor.theme:\t{s}\n", .{ dpi, name })
+    else
+        std.fmt.bufPrint(buffer, "Xft.dpi:\t{d}\nXcursor.size:\t24\n", .{dpi});
+}
+
+// Round both edges against the combined origin so adjacent X outputs
+// share an edge even with a fractional rendering factor.
+pub fn outputBox(box: anytype, origin_x: f64, origin_y: f64, factor: f64) @TypeOf(box) {
+    const lx: i32 = @intFromFloat(@round((@as(f64, @floatFromInt(box.x)) - origin_x) * factor));
+    const ly: i32 = @intFromFloat(@round((@as(f64, @floatFromInt(box.y)) - origin_y) * factor));
+    const right: i32 = @intFromFloat(@round((@as(f64, @floatFromInt(box.x + box.width)) - origin_x) * factor));
+    const bottom: i32 = @intFromFloat(@round((@as(f64, @floatFromInt(box.y + box.height)) - origin_y) * factor));
+    return .{ .x = lx, .y = ly, .width = right - lx, .height = bottom - ly };
+}
+
 pub fn surfacePosition(value: i32, factor: f64) i32 {
     return @intFromFloat(@round(@as(f64, @floatFromInt(value)) * factor));
 }

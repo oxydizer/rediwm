@@ -24,7 +24,7 @@ struct rediwm_subsurface_tree {
 
   struct rediwm_subsurface_tree *parent; // NULL for the top-level surface
 
-  struct wlr_addon scene_addon;
+  struct rediwm_attachment scene_addon;
 
   struct wlr_box clip;
 
@@ -35,14 +35,14 @@ struct rediwm_subsurface_tree {
   struct wl_listener subsurface_destroy;
 };
 
-static void subsurface_tree_addon_destroy(struct wlr_addon *addon) {
+static void subsurface_tree_addon_destroy(struct rediwm_attachment *addon) {
   struct rediwm_subsurface_tree *subsurface_tree = wl_container_of(addon, subsurface_tree, scene_addon);
   // tree and scene_surface are cleaned up with the node
   if (subsurface_tree->parent) {
     wlr_addon_finish(&subsurface_tree->surface_addon);
     wl_list_remove(&subsurface_tree->subsurface_destroy.link);
   }
-  wlr_addon_finish(&subsurface_tree->scene_addon);
+  rediwm_attachment_finish(&subsurface_tree->scene_addon);
   wl_list_remove(&subsurface_tree->surface_destroy.link);
   wl_list_remove(&subsurface_tree->surface_commit.link);
   wl_list_remove(&subsurface_tree->surface_map.link);
@@ -210,7 +210,7 @@ static void subsurface_tree_handle_surface_new_subsurface(struct wl_listener *li
     wl_resource_post_no_memory(subsurface->resource);
 }
 
-static const struct wlr_addon_interface subsurface_tree_addon_impl = {
+static const struct rediwm_attachment_type subsurface_tree_addon_impl = {
     .name = "rediwm_subsurface_tree",
     .destroy = subsurface_tree_addon_destroy,
 };
@@ -238,7 +238,7 @@ static struct rediwm_subsurface_tree *scene_surface_tree_create(struct rediwm_tr
 
   subsurface_tree_reconfigure(subsurface_tree);
 
-  wlr_addon_init(&subsurface_tree->scene_addon, &subsurface_tree->tree->node.addons, NULL,
+  rediwm_attachment_init(&subsurface_tree->scene_addon, &subsurface_tree->tree->node.attachments, NULL,
                  &subsurface_tree_addon_impl);
 
   subsurface_tree->surface_destroy.notify = subsurface_tree_handle_surface_destroy;
@@ -274,7 +274,7 @@ struct rediwm_tree *rediwm_subsurface_tree_create(struct rediwm_tree *parent, st
 }
 
 static struct rediwm_subsurface_tree *get_subsurface_tree_from_node(struct rediwm_node *node) {
-  struct wlr_addon *addon = wlr_addon_find(&node->addons, NULL, &subsurface_tree_addon_impl);
+  struct rediwm_attachment *addon = rediwm_attachment_find(&node->attachments, NULL, &subsurface_tree_addon_impl);
   if (!addon) return NULL;
 
   struct rediwm_subsurface_tree *tree = wl_container_of(addon, tree, scene_addon);

@@ -54,14 +54,14 @@ pub fn beginRequest(self: *Manager, req: Request) void {
         self.startCommand(req);
         return;
     }
-    const conn = self.connection() catch |err| {
+    const conn = self.link.connection() catch |err| {
         self.pending = null;
         self.failed(req.kind, i18n.tr("Could not reach the system's power service."), err);
         return;
     };
     // A freshly opened connection queries once its Hello + Introspect
     // handshake completes (see onHello/onIntrospect); a reused one can query right away.
-    if (self.hello_done and self.introspect_done) {
+    if (self.link.hello_done and self.introspect_done) {
         self.queryCapability(conn, req);
     }
 }

@@ -1,0 +1,70 @@
+#pragma once
+#include "server.h"
+
+#include "cursor.h"
+#include "touch.h"
+#include "text_input.h"
+#include "clipboard.h"
+#include "activation.h"
+#include "pointer.h"
+
+enum { INPUT_HISTORY = 32 };
+enum serial_use { INPUT_ACTION, PRIMARY_SELECTION };
+struct grab {
+  struct surface *target;
+  struct rediwm_snap initial, requested;
+  uint32_t edges;
+};
+
+struct seat {
+  struct server *server;
+  struct wl_seat *parent;
+  struct wl_pointer *pointer;
+  struct wl_keyboard *keyboard;
+  uint32_t name, capabilities, observed;
+  struct wl_list bindings, pointers, keyboards;
+  struct surface *hover, *focus, *selected;
+  bool inside, active, desktop_grab, desktop_focus, panel_hover, panel_grab;
+  wl_fixed_t x, y, sx, sy;
+  unsigned buttons;
+  uint32_t press_serial;
+  wl_fixed_t press_x, press_y;
+  struct grab grab;
+  struct data_drag *transfer;
+  bool consumed_escape;
+  int keymap;
+  uint32_t format, size, depressed, latched, locked, group;
+  int32_t rate, delay;
+  struct wl_array keys;
+  struct clipboard clipboard, primary;
+  struct wl_list watches, inhibitors;
+  bool inhibited;
+  struct activation activation;
+  struct pointer_protocols protocols;
+  struct cursor cursor;
+  struct touch touch;
+  struct text_relay text;
+  uint32_t input_serials[INPUT_HISTORY];
+  unsigned input_next, input_count, primary_count;
+  bool dismiss_grab, scrolling;
+  int32_t wheel_remainder[2];
+};
+
+extern const struct wl_pointer_listener seat_pointer_events;
+extern const struct wl_keyboard_listener seat_keyboard_events;
+extern const struct wl_touch_listener seat_touch_events;
+void seat_capabilities(struct seat *, uint32_t flags);
+void seat_activate_window(struct seat *, struct surface *);
+void seat_motion(void *, struct wl_pointer *, uint32_t, wl_fixed_t, wl_fixed_t);
+void seat_button(void *, struct wl_pointer *, uint32_t, uint32_t, uint32_t, uint32_t);
+void seat_reset_scroll(struct seat *);
+void seat_reset_serials(struct seat *);
+bool seat_take_serial(struct seat *, struct wl_client *, uint32_t serial, enum serial_use);
+bool idle_init(struct seat *);
+void idle_activity(struct seat *);
+void idle_sync(struct seat *);
+bool seat_init(struct server *server);
+void seat_bind_parent(struct seat *seat, struct wl_registry *registry, uint32_t name, uint32_t version);
+void seat_remove_parent(struct seat *seat, uint32_t name);
+void seat_desktop_ready(struct seat *seat);
+void seat_finish(struct seat *seat);

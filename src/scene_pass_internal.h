@@ -8,7 +8,7 @@
 #define WLR_PRIVATE private
 #include "scene_pass.h"
 #include "scene_pass_backend.h"
-#include <draw_uniforms.h>
+#include "scene_pass_uniform.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
@@ -50,17 +50,6 @@ _Static_assert(PROGRAM_BIT_CLIENT > PROGRAM_BIT_RIBBON_LIN &&
     (unsigned long long)PROGRAM_BIT_CLIENT << (CLIENT_PROGRAMS - 1) <= 0xffffffffu,
     "the client programs' bits overlap another or leave the set");
 
-struct program {
-    GLuint id;
-    GLint yuv_coefficients, chroma_sampler; // GLES external samplers only
-    unsigned bit; // which bit of pass.targets_set tracks this program's target size
-    enum shader_family family;
-    unsigned flags;
-    bool packed;
-    union shader_params params;
-    struct shader_locations loc;
-    float dim_brightness, dim_saturation;
-};
 // The same storage serves blur, pane, card and retained linear targets.
 struct rediwm_linear_target {
     GLuint tex, fbo;
@@ -190,9 +179,6 @@ struct pass {
 };
 
 
-// The unit quad every draw is made of.
-static const GLfloat positions[] = {0, 0, 1, 0, 0, 1, 1, 1};
-
 // The program a draw of `shape` (NULL: none) uses: the polygon variant for an
 // outline, the linear one in a linear pass.
 static inline struct program *shaped_for(struct rediwm_scene_renderer *r,
@@ -210,7 +196,6 @@ void scene_target_finish(struct rediwm_scene_renderer *, struct rediwm_linear_ta
 void scene_pass_target(struct pass *, struct rediwm_linear_target *, int w, int h);
 void scene_pass_clear(struct pass *, float alpha);
 void scene_pass_sample_target(struct pass *, const struct rediwm_linear_target *, bool nearest);
-#include "scene_pass_uniform.h"
 #include "scene_pass_front.h"
 // The pass's dim for a draw of `g`. The uniform keeps its value, so it is set only
 // when this program last held something else (a program starts at 0, as a pass does).

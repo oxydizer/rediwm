@@ -448,14 +448,19 @@ def run_session(fixture, ipc, restart):
     ipc.action("set_touch_mapping", {"id": identity_a, "output": "HEADLESS-2"})
 
 
+def build_hook(root):
+    flags = shlex.split(subprocess.check_output(
+        ["pkg-config", "--cflags", "--libs", "wlroots-0.20", "wayland-server", "libinput", "libudev"], text=True))
+    hook = root / "touch-mapping.so"
+    subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                    str(ROOT / "tests/touch_mapping_hook.c"), "-o", str(hook), *flags, "-ldl"], check=True)
+    return hook
+
+
 def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-touch-mapping-") as directory:
         root = Path(directory)
-        flags = shlex.split(subprocess.check_output(
-            ["pkg-config", "--cflags", "--libs", "wlroots-0.20", "wayland-server", "libinput", "libudev"], text=True))
-        hook = root / "touch-mapping.so"
-        subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
-                        str(ROOT / "tests/touch_mapping_hook.c"), "-o", str(hook), *flags, "-ldl"], check=True)
+        hook = build_hook(root)
         config = INITIAL
         for restart in range(2):
             runtime = root / str(restart)

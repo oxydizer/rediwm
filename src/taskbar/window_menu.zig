@@ -331,13 +331,29 @@ pub const Menu = struct {
         return padding + @as(i32, @intCast(index - self.first_row)) * (self.rowHeight() + self.rowGap());
     }
 
+    fn rowBox(self: *const Menu, index: usize) wlr.Box {
+        return .{ .x = padding, .y = self.rowY(index), .width = @max(0, self.box.width - 2 * padding), .height = self.rowHeight() };
+    }
+
+    pub fn desktopModeBox(self: *const Menu, bar: *Taskbar, mode: DesktopMode) ?wlr.Box {
+        if (self.node == null or self.bar != bar or self.tray_menu != .desktop_mode) return null;
+        for (self.first_row..self.first_row + self.visible_rows) |index| {
+            const action = self.actions()[index];
+            if (action != .desktop_mode or action.desktop_mode != mode) continue;
+            var box = self.rowBox(index);
+            box.x += self.box.x;
+            box.y += self.box.y;
+            return box;
+        }
+        return null;
+    }
+
     fn hit(self: *const Menu, x: f64, y: f64) ?usize {
         const lx = x - @as(f64, @floatFromInt(self.box.x));
         const ly = y - @as(f64, @floatFromInt(self.box.y));
-        if (lx < padding or lx >= @as(f64, @floatFromInt(self.box.width - padding))) return null;
-        for (self.first_row..self.first_row + self.visible_rows) |i| {
-            const top: f64 = @floatFromInt(self.rowY(i));
-            if (ly >= top and ly < top + @as(f64, @floatFromInt(self.rowHeight()))) return i;
+        for (self.first_row..self.first_row + self.visible_rows) |index| {
+            const box = self.rowBox(index);
+            if (wlr.Box.containsPoint(&box, lx, ly)) return index;
         }
         return null;
     }
@@ -506,7 +522,8 @@ pub const Menu = struct {
         popup_style.background(&renderer, buf, width, @floatFromInt(self.box.height), 0, 0, false, surface);
         renderer.palette = palette;
         if (self.tray_menu == .sources) self.paintSources(&renderer) else if (self.window_ids.len > 0) self.paintWindows(&renderer) else for (self.actions(), 0..) |action, i| {
-            const y: f32 = @floatFromInt(self.rowY(i));
+            const bounds = self.rowBox(i);
+            const y: f32 = @floatFromInt(bounds.y);
             const checked = switch (action) {
                 .desktop_mode => |mode| mode == output.server.world.workspaces.mode,
                 .always_on_top => if (self.target) |window| @import("../window_stacking.zig").alwaysOnTop(window) else false,
@@ -514,19 +531,19 @@ pub const Menu = struct {
             };
             if (i > 0 and self.tray_menu == .none) renderer.fillRect(12, y - 4, @max(0, width - 24), 1, .{ .color = palette.border_soft });
             const row_rect: interaction_surface.Rect = .{
-                .x = padding,
+                .x = @floatFromInt(bounds.x),
                 .y = y,
-                .w = @max(0, width - 2 * padding),
-                .h = row_height,
+                .w = @floatFromInt(bounds.width),
+                .h = @floatFromInt(bounds.height),
             };
             const sample = self.glowSample(row_rect);
             const row: ui.layout.Widget = .{
                 // A chosen mode reads as the selected row; a toggle only shows its check.
                 .kind = .{ .row = .{ .state = if (self.selected == i) .hover else .idle, .selected = checked and action == .desktop_mode } },
-                .computed_x = padding,
-                .computed_y = y,
-                .computed_width = @max(0, width - 2 * padding),
-                .computed_height = row_height,
+                .computed_x = row_rect.x,
+                .computed_y = row_rect.y,
+                .computed_width = row_rect.w,
+                .computed_height = row_rect.h,
                 .proximity = .{
                     .rect = .{ .x = row_rect.x, .y = row_rect.y, .w = row_rect.w, .h = row_rect.h },
                     .distance = sample.distance,

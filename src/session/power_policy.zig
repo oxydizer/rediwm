@@ -114,7 +114,7 @@ pub fn reload(self: *Self) void {
     self.apply(false);
     if (!self.enabled()) {
         Output.applyLid(self.server.?);
-        if (self.server.?.power) |manager| manager.syncInhibitors();
+        if (self.server.?.power) |manager| manager.link.syncInhibitors();
     }
     self.batteryActions();
     self.serviceReady();
@@ -173,7 +173,7 @@ fn apply(self: *Self, changed: bool) void {
         self.saver_restore = null;
         self.pending_mode = mode(next.mode) orelse restore;
     }
-    if (server.power) |power| power.syncInhibitors();
+    if (server.power) |power| power.link.syncInhibitors();
     Output.applyLid(server);
 }
 
@@ -287,7 +287,7 @@ pub fn reconcileLid(self: *Self) void {
                 self.lid_action = null;
                 return;
             };
-            if (manager.lid_fd == null) {
+            if (manager.link.lid_fd == null) {
                 self.lid_action = null;
                 return;
             }
@@ -298,7 +298,7 @@ pub fn reconcileLid(self: *Self) void {
                 self.lid_action = null;
                 return;
             };
-            if (manager.lid_fd == null) {
+            if (manager.link.lid_fd == null) {
                 self.lid_action = null;
                 return;
             }

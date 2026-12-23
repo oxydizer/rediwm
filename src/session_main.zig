@@ -15,6 +15,7 @@ const supervisor = @import("session/supervisor.zig");
 const Publication = if (login.owns_session) @import("session/private_publication.zig").Publication(login_bus.Bus) else publication.Publication(login_bus.Bus);
 const user_bus = @import("session/user_bus.zig");
 const allocator = std.heap.c_allocator;
+const native = !@import("builtin").is_test and @import("session_options").native;
 
 pub fn main(init: std.process.Init) !u8 {
     // The compositor refuses root too; fail here instead of crash-restarting it.
@@ -35,6 +36,25 @@ pub fn main(init: std.process.Init) !u8 {
     var arena_state: std.heap.ArenaAllocator = .init(allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
+
+    if (native) {
+        // A nested comparison session never claims a login or publishes
+        // activation state, even when launched from a verified login.
+        const args = init.minimal.args.vector;
+        const available = @import("session_options").xwayland;
+        const X11 = @import("session/native_x11.zig").Mode;
+        const mode: X11 = if (available and args.len == 3) X11.fromFlag(std.mem.span(args[1])) else .off;
+        if ((mode == .off and args.len != 2) or environ.getPosix("WAYLAND_SOCKET") != null) {
+            sys.diagnostic("usage: rediwm-native-session {s}PARENT (unset WAYLAND_SOCKET)", .{if (available) "[--xwayland | --xwayland-gl] " else ""});
+            return 2;
+        }
+        const parent = std.mem.span(args[args.len - 1]);
+        if (X11.fromFlag(parent) != .off) return 2;
+        try mode.setSession(&env);
+        if (parent.len == 0 or std.mem.indexOfScalar(u8, parent, '/') != null) return 2;
+        try env.put("REDIWM_NATIVE_PARENT", parent);
+        return launch(init.io, arena, &env, null);
+    }
 
     const runtime_env = environ.getPosix("XDG_RUNTIME_DIR");
     const user_address = environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse
@@ -61,8 +81,12 @@ pub fn main(init: std.process.Init) !u8 {
         }
     };
 
-    const exe_dir = try std.process.executableDirPathAlloc(init.io, arena);
-    const compositor = try std.fs.path.joinZ(arena, &.{ exe_dir, "rediwm" });
+    return launch(init.io, arena, &env, if (lease) |*held| held else null);
+}
+
+fn launch(io: std.Io, arena: std.mem.Allocator, env: *std.process.Environ.Map, lease: ?*Publication) !u8 {
+    const exe_dir = try std.process.executableDirPathAlloc(io, arena);
+    const compositor = try std.fs.path.joinZ(arena, &.{ exe_dir, if (native) "rediwm-native-desktop" else "rediwm" });
     try env.put("PATH", try std.fmt.allocPrint(arena, "{s}:{s}", .{ exe_dir, env.get("PATH") orelse "/usr/bin:/bin" }));
     const prefix = std.fs.path.dirname(exe_dir) orelse "/";
     try env.put("XDG_DATA_DIRS", try dataDirs(arena, try std.fmt.allocPrint(arena, "{s}/share", .{prefix}), env.get("XDG_DATA_DIRS")));
@@ -70,10 +94,12 @@ pub fn main(init: std.process.Init) !u8 {
     try env.put("XDG_SESSION_TYPE", "wayland");
     for ([_][]const u8{ "DISPLAY", "WAYLAND_DISPLAY", "WLR_BACKENDS", "WLR_WL_OUTPUTS", "WLR_HEADLESS_OUTPUTS", "REDIWM_NESTED", "REDIWM_SCALE" }) |key| _ = env.swapRemove(key);
 
+    if (native) try env.put("REDIWM_NESTED", "1");
+    const state_dir = if (native) "rediwm-native" else "rediwm";
     const state = if (env.get("XDG_STATE_HOME")) |dir|
-        try std.fs.path.join(arena, &.{ dir, "rediwm" })
+        try std.fs.path.join(arena, &.{ dir, state_dir })
     else
-        try std.fs.path.join(arena, &.{ env.get("HOME") orelse return error.NoHome, ".local/state/rediwm" });
+        try std.fs.path.join(arena, &.{ env.get("HOME") orelse return error.NoHome, ".local/state", state_dir });
     try makePath(arena, state);
     const log_path = try std.fs.path.joinZ(arena, &.{ state, "session.log" });
     const previous_path = try std.fs.path.joinZ(arena, &.{ state, "session.previous.log" });
@@ -87,9 +113,9 @@ pub fn main(init: std.process.Init) !u8 {
     return supervisor.supervise(Publication, .{
         .allocator = allocator,
         .compositor = compositor,
-        .env = &env,
+        .env = env,
         .log_fd = log_fd,
-        .publication = if (lease) |*held| held else null,
+        .publication = lease,
     });
 }
 

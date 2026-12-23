@@ -6,7 +6,7 @@
 // reads the framebuffer, and resolve gives it the target's box (projection.c).
 #define WLR_USE_UNSTABLE
 #include <stdlib.h>
-#include <wlr/util/addon.h>
+
 #include "glass.h"
 #include "node_surface.h"
 #include "scene_graph.h"
@@ -34,7 +34,7 @@ struct glass_effect {
 	struct wl_list link;
 	struct rediwm_buffer *node, *target;
 	struct wl_listener destroy, target_destroy;
-	struct wlr_addon addon; // on the node, for rediwm_glass_effect_info
+	struct rediwm_attachment addon; // on the node, for rediwm_glass_effect_info
 	enum glass_kind kind;
 	uint64_t serial;
 	float radius, opacity;
@@ -59,7 +59,7 @@ static void handle_destroy(struct wl_listener *listener, void *data)
 		pixman_region32_fini(&effect->region.local);
 		free(effect->region.layout);
 	}
-	wlr_addon_finish(&effect->addon);
+	rediwm_attachment_finish(&effect->addon);
 	if (effect->engine->held == effect)
 		effect->engine->held = NULL;
 	wl_list_remove(&effect->destroy.link);
@@ -73,12 +73,12 @@ static void handle_target_destroy(struct wl_listener *listener, void *data)
 	struct glass_effect *effect = wl_container_of(listener, effect, target_destroy);
 	rediwm_node_destroy(&effect->node->node);
 }
-static void addon_destroy(struct wlr_addon *addon) { wlr_addon_finish(addon); }
-static const struct wlr_addon_interface effect_addon = {.name = "rediwm glass effect",
+static void addon_destroy(struct rediwm_attachment *addon) { rediwm_attachment_finish(addon); }
+static const struct rediwm_attachment_type effect_addon = {.name = "rediwm glass effect",
 							  .destroy = addon_destroy};
 static struct glass_effect *effect_of(struct rediwm_node *node)
 {
-	struct wlr_addon *addon = wlr_addon_find(&node->addons, NULL, &effect_addon);
+	struct rediwm_attachment *addon = rediwm_attachment_find(&node->attachments, NULL, &effect_addon);
 	struct glass_effect *effect;
 	return addon ? (effect = wl_container_of(addon, effect, addon)) : NULL;
 }
@@ -131,7 +131,7 @@ struct glass_effect *rediwm_glass_attach(struct glass_engine *engine,
 	effect->opacity = 1;
 	effect->serial = ++engine->next_serial;
 	effect->node->point_accepts_input = accepts_input;
-	wlr_addon_init(&effect->addon, &effect->node->node.addons, NULL, &effect_addon);
+	rediwm_attachment_init(&effect->addon, &effect->node->node.attachments, NULL, &effect_addon);
 	rediwm_node_place_below(&effect->node->node, before);
 	effect->destroy.notify = handle_destroy;
 	wl_signal_add(&effect->node->node.events.destroy, &effect->destroy);

@@ -1,0 +1,46 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include "../scene_graph.h"
+
+struct surface;
+struct server;
+struct update;
+
+struct size_limits {
+  int32_t min_width, min_height, max_width, max_height;
+};
+
+struct window_configure {
+  uint32_t serial, edges, state;
+  struct rediwm_snap box;
+};
+
+struct window_state {
+  struct rediwm_snap geometry;
+  struct size_limits limits;
+  struct window_configure ack;
+};
+
+bool init_dialogs(struct server *);
+struct surface *window_owner(struct surface *);
+struct surface *window_modal(struct surface *);
+bool window_visible(struct surface *);
+bool window_set_owner(struct surface *, struct surface *owner);
+void window_parent(struct wl_client *, struct wl_resource *, struct wl_resource *);
+void window_unparent(struct surface *);
+void window_place_dialog(struct surface *);
+void window_refresh(struct server *);
+void window_raise(struct surface *);
+void window_focus(struct server *, struct surface *);
+void window_close(struct surface *);
+bool window_fullscreen(const struct surface *surface);
+void window_configure(struct surface *surface);
+bool window_take_configure(struct surface *, uint32_t serial);
+void window_ack(struct wl_client *client, struct wl_resource *resource, uint32_t serial);
+void window_geometry(struct wl_client *client, struct wl_resource *resource,
+                     int32_t x, int32_t y, int32_t width, int32_t height);
+void window_apply(struct surface *surface, struct update *update);
+struct rediwm_snap window_bounds(struct surface *surface);
+void window_resize(struct surface *surface, struct rediwm_snap box, uint32_t edges, bool active);
+extern const struct xdg_toplevel_interface window_requests;

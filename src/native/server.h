@@ -1,0 +1,300 @@
+#pragma once
+#include "../surface_layout.h"
+#include "popup.h"
+#include "output.h"
+#include "layer.h"
+#include "color.h"
+#include "lock.h"
+#include "capture.h"
+#include <stdbool.h>
+#include <wayland-server-core.h>
+
+struct graphics;
+
+enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
+struct server;
+struct surface;
+struct native_output {
+  const char *model, *description;
+  void *data;
+  bool (*start)(struct server *);
+  void (*finish)(struct server *);
+  bool (*paint_cursor)(struct server *, unsigned head, struct surface *window, pixman_image_t *);
+};
+
+struct server {
+  struct wl_display *display;
+  struct xwm *xwm;
+  double x11_scale;
+  bool awaiting_x11;
+  struct wl_client *xwayland;
+  struct wl_global *xwayland_shell;
+  struct rediwm_scene *scene;
+  struct wl_list surfaces, popups, stack, output_bindings, transactions;
+  struct wl_array draws, draw_history;
+  uint64_t image_serial;
+  bool full_repaint;
+  struct rediwm_snap damage;
+  struct rediwm_snap logical;
+  struct wl_list contexts, subscriptions, handles;
+  uint64_t generation, description_id;
+  struct wl_list captures;
+  uint64_t capture_epoch, capture_ticket;
+  bool capture_suspended;
+  pixman_image_t *output;
+  const char *socket;
+  char path[128], temporary[128];
+  int failed;
+  const struct native_output *backend;
+  struct output_head heads[MAX_HEADS];
+  unsigned head_count, layer_count;
+  struct graphics *graphics;
+  struct desktop *desktop;
+  struct scene_view *guard_view;
+  const struct desktop_host *desktop_input;
+  bool desktop_selected;
+  uint64_t newest_window, windows_revision, focused_window, pending_focus;
+  struct rediwm_snap work_area;
+  struct lock guard, *locker;
+  uint64_t lock_epoch;
+  bool presentation_available;
+  struct seat *seat;
+  void (*reset_input)(struct seat *);
+  struct surface *drag_icon;
+  void (*sync_focus)(struct seat *);
+  bool (*allow_popup)(struct surface *, struct wl_resource *, uint32_t);
+  void (*begin_grab)(struct surface *, struct wl_resource *, uint32_t serial, uint32_t edges);
+  bool (*publish)(struct server *);
+  bool (*request_frame)(struct server *);
+  bool (*defer_render)(struct server *);
+  bool (*render_direct)(struct server *);
+  void (*gpu_ready)(struct server *);
+  bool gpu_pending;
+  struct wl_event_source *frame_timer, *render_idle;
+  bool (*sample_ready)(pixman_image_t *image);
+  uint32_t frame_pending; // Output bits awaiting callback pacing.
+  bool batch_frames;
+  uint32_t presentation_clock;
+  struct wl_event_source *pacing_timer;
+  uint64_t pacing_deadline, barrier_serial;
+};
+
+bool compose_window(struct surface *, pixman_image_t *, struct rediwm_snap);
+uint32_t frame_time_ms(void);
+void ready(struct server *server);
+void repaint(struct server *server);
+void software_frame(struct server *server);
+int run_server(const char *socket, const struct native_output *backend);
+
+// Region and position hints travel with the commit that captures them.
+struct pointer_rules {
+  unsigned refs;
+  uint64_t generation;
+  bool limited, hint;
+  wl_fixed_t x, y;
+  pixman_region32_t region;
+};
+
+struct pointer_rules *rules_ref(struct pointer_rules *);
+void rules_drop(struct pointer_rules *);
+
+// A synchronized commit owns all the state it captured, including the
+// child updates that were queued at the time of that commit.
+struct pacing {
+  uint64_t target;
+  bool timed, set, wait;
+};
+
+struct update {
+  struct pacing pacing;
+  struct wl_list frames, placements, feedback, queue;
+  struct surface *owner;
+  struct pointer_rules *rules;
+  struct window_state window;
+  struct layer_state layer;
+  struct color_signal color;
+  uint64_t xserial;
+  int32_t dx, dy;
+  bool attached;
+  pixman_image_t *image;
+  pixman_transform_t matrix;
+  struct rediwm_source_box source;
+  enum wl_output_transform transform;
+  pixman_region32_t input;
+  int width, height;
+  int client_width, client_height;
+  uint32_t opacity;
+  bool limited, dirty;
+};
+
+// Scene leaves may belong to a client or to the compositor itself.
+struct scene_view {
+  uint64_t image_serial, compared_serial;
+  struct rediwm_snap changed_pixels;
+  struct wl_list link;
+  struct surface *surface;
+  struct rediwm_buffer *buffer;
+  struct rediwm_item item;
+  struct rediwm_snap box;
+  pixman_image_t *mask;
+  uint32_t outputs, visible_outputs;
+  unsigned primary;
+};
+
+// A scene leaf contributes one clipped draw per intersected physical
+// output. Input, popup geometry and the scene itself stay logical.
+struct scene_draw {
+  struct scene_view *view;
+  unsigned head;
+  struct surface_layout source;
+  struct rediwm_snap target;
+};
+
+void cull_covered(struct server *);
+unsigned pacing_head(const struct scene_view *);
+void replace_image(struct scene_view *, pixman_image_t *);
+void image_changed(void *, struct rediwm_buffer *, const pixman_region32_t *);
+struct rediwm_snap full_frame(const struct server *);
+struct rediwm_snap frame_damage(struct server *);
+bool draw_intersects(const struct scene_draw *, struct rediwm_snap area);
+
+struct surface {
+  struct wl_resource *fifo, *commit_timer;
+  struct pacing pending_pacing;
+  uint64_t barrier, armed_ns;
+  struct server *server;
+  struct wl_list link, frames, committed_frames, submitted_frames;
+  unsigned submitted_head;
+  struct scene_view visual;
+  struct wl_list pending_feedback, feedback;
+  struct wl_list children, pending_link, placements;
+  struct rediwm_tree *tree;
+  struct surface *parent, *root, *owner;
+  struct wl_resource *dialog;
+  bool modal;
+  struct popup popup;
+  struct wl_resource *subsurface;
+  struct sync_surface *sync;
+  struct update *cached;
+  int32_t pending_x, pending_y;
+  bool synchronized, pending_above, was_child, children_dirty;
+  struct wl_resource *base, *shell, *role, *top, *pending;
+  struct wl_listener buffer_destroy;
+  char *app_id, *title;
+  uint64_t map_id, last_active;
+  struct layer *layer;
+  bool layer_role;
+  struct color_signal color, pending_color;
+  struct wl_resource *fractional;
+  uint32_t preferred_scale;
+  struct wl_resource *color_control;
+  struct wl_list color_feedback;
+  uint64_t preferred_color_id;
+  pixman_image_t *converted;
+  pixman_transform_t source_matrix;
+  struct wl_resource *xrole;
+  uint64_t pending_xserial, xserial;
+  struct xwindow *xwindow;
+  bool xwayland, x_unmanaged;
+  int client_width, client_height;
+  bool attached, constructed, blocked, cursor_role, drag_role, lock_role, committed;
+  struct wl_resource *lock_surface;
+  struct output_head *lock_head;
+  struct rediwm_snap lock_size;
+  void (*cursor_commit)(struct surface *, int32_t dx, int32_t dy);
+  enum { INITIAL, CONFIGURED, ACKED } phase;
+  struct wl_array serials;
+  struct window_state pending_window, window;
+  struct rediwm_snap restore;
+  bool maximized, fullscreen, minimized;
+  struct output_head *fullscreen_head;
+  int32_t dx, dy;
+  pixman_image_t *latest;
+  int32_t pending_scale, pending_transform;
+  struct wl_resource *viewport, *alpha_modifier;
+  uint32_t opacity, pending_opacity;
+  struct surface_layout view;
+  bool geometry_dirty;
+  struct constraint *constraint;
+  uint64_t constraint_generation;
+  struct pointer_rules *pointer_rules, *pending_rules;
+  pixman_region32_t input, pending_input;
+  bool limited, pending_limited;
+};
+
+bool init_viewporter(struct server *server);
+bool pixel_mapping(enum wl_output_transform transform, int width, int height,
+                   struct rediwm_source_box view, int dest_width, int dest_height,
+                   pixman_transform_t *matrix, struct rediwm_source_box *crop);
+bool resolve_geometry(struct surface *surface, struct update *update);
+bool init_subcompositor(struct server *server);
+
+#ifdef REDIWM_NATIVE_XWAYLAND
+extern void native_x11_geometry(struct rediwm_snap *box, double factor, bool to_x);
+void xwm_refresh_scale(struct server *server);
+bool xwm_init(struct server *server);
+void xwm_finish(struct server *server);
+void xwm_associate(struct surface *surface);
+void xwm_mapped(struct surface *surface);
+void xwm_forget(struct surface *surface);
+void xwm_focus(struct server *server, struct surface *target);
+void xwm_close(struct surface *surface);
+#endif
+void map_content(struct surface *surface);
+bool tree_init(struct surface *surface);
+void tree_resume(struct server *server);
+uint64_t frame_time_ns(void);
+bool pacing_init(struct server *);
+void pacing_arm(struct surface *);
+uint64_t pacing_target(struct update *, uint64_t now);
+void pacing_schedule(struct server *, uint64_t deadline);
+uint64_t pacing_ticket(struct server *, unsigned head);
+void pacing_latched(struct server *, unsigned head, uint64_t serial);
+void tree_cancel(struct surface *surface);
+void tree_destroy(struct surface *surface);
+void tree_commit(struct surface *surface, bool dirty);
+void tree_stack(struct server *server);
+bool surface_local(struct surface *, wl_fixed_t, wl_fixed_t, bool, wl_fixed_t *, wl_fixed_t *);
+struct surface *surface_at(struct server *, wl_fixed_t, wl_fixed_t, wl_fixed_t *, wl_fixed_t *);
+void discard_frames(struct wl_list *frames);
+void schedule_callbacks(struct server *server);
+void submit_frames(struct server *server, unsigned head);
+void complete_frames(struct server *server, unsigned head, bool presented);
+void append_list(struct wl_list *destination, struct wl_list *source);
+void frame_ready(struct server *server);
+
+void resource_gone(struct wl_resource *resource);
+struct wl_resource *create_version(struct wl_client *client, uint32_t id, uint32_t version,
+                                   const struct wl_interface *interface,
+                                   const void *requests, void *data, wl_resource_destroy_func_t gone);
+struct wl_resource *create_resource(struct wl_client *client, uint32_t id,
+                                    const struct wl_interface *interface,
+                                    const void *requests, void *data, wl_resource_destroy_func_t gone);
+void destroy_request(struct wl_client *client, struct wl_resource *resource);
+bool init_pixels(struct server *server);
+pixman_image_t *snapshot(struct wl_client *client, struct wl_resource *resource);
+void apply_opacity(struct surface *surface, uint32_t opacity);
+
+bool init_presentation(struct server *server, uint32_t clock);
+void discard_feedback(struct wl_list *list);
+void discard_samples(struct wl_list *list, bool resubmitting);
+bool sample_feedback(struct server *server, struct wl_list *list, unsigned head);
+void presented(struct server *server, struct wl_list *list, uint32_t seconds_hi, uint32_t seconds_lo,
+               uint32_t ns, uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo, uint32_t flags);
+void snapshot_presented(struct server *server);
+
+bool security_init(struct server *);
+void security_finish(struct server *);
+bool foreign_init(struct server *);
+void foreign_sync(struct server *);
+
+struct desktop_host;
+bool desktop_configure(struct server *server, const struct desktop_host *host);
+void desktop_motion(struct server *server, double x, double y, bool inside);
+void desktop_changed(struct server *server);
+void desktop_finish(struct server *server);
+
+void desktop_windows_changed(struct server *server);
+void desktop_order(struct server *server);
+bool desktop_panel_motion(struct server *server, double x, double y, bool inside);
+void window_minimize(struct surface *surface);

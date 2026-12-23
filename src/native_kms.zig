@@ -1,0 +1,326 @@
+// Scanout on an inherited descriptor or a libseat device.
+// Only an enabled libseat session with DRM master may replace an active CRTC.
+const std = @import("std");
+const c = @import("native_scene");
+const outputs = @import("native_kms_output.zig");
+const Controller = outputs.Controller;
+const Server = c.struct_server;
+const Paths = [c.MAX_HEADS]c.struct_kms_path;
+const settle_ms = 100;
+
+fn from(data: ?*anyopaque) *Kms {
+    return @ptrCast(@alignCast(data.?));
+}
+
+fn backend(server: [*c]Server) *Kms {
+    return from(server.*.backend.*.data);
+}
+
+pub const Kms = struct {
+    server: *Server = undefined,
+    host: *const c.struct_desktop_host,
+    events: ?*c.struct_wl_event_source = null,
+    seat_events: ?*c.struct_wl_event_source = null,
+    hotplug: ?*c.struct_wl_event_source = null,
+    reprobe: ?*c.struct_wl_event_source = null,
+    monitor: ?*c.struct_udev_monitor = null,
+    session: ?*c.struct_libseat = null,
+    input: ?*c.struct_direct_input = null,
+    path: ?[*:0]const u8,
+    device_id: c_int = -1,
+    requested: bool = false,
+    started: bool = false,
+    cpu_stale: bool = false,
+    fd: c_int,
+    outputs: [c.MAX_HEADS]Controller = undefined,
+    count: usize = 0,
+
+    pub fn active(self: *Kms) []Controller {
+        return self.outputs[0..self.count];
+    }
+
+    // A busy controller keeps its two buffers untouched. Coalesce its missed
+    // updates into the latest scene while the other controllers keep running.
+    fn submit(self: *Kms) bool {
+        if (self.fd < 0) return true;
+        for (self.active()) |*output| {
+            if (output.pending or !output.dirty) continue;
+            output.dirty = false;
+            if (!output.submit()) return false;
+        }
+        return true;
+    }
+
+    fn fail(self: *Kms) void {
+        self.server.failed = 1;
+        c.wl_display_terminate(self.server.display);
+    }
+
+    fn enableOutput(self: *Kms) bool {
+        const server = self.server;
+        if (c.fcntl(self.fd, c.F_SETFD, c.FD_CLOEXEC) < 0) return false;
+        var paths: Paths = undefined;
+        const managed = self.session != null;
+        if (managed and !self.requested) return false;
+        const found = if (managed)
+            c.kms_discover_managed(self.fd, self.host, &paths)
+        else
+            c.kms_discover(self.fd, true, self.host, &paths);
+        if (found == 0 and self.started and self.session != null) {
+            _ = c.output_layout(server, null, 0);
+            c.lock_presented(server, c.lock_ticket(server));
+            c.repaint(server);
+            return true;
+        }
+        if (found <= 0) {
+            if (managed)
+                std.debug.print("KMS managed seat needs compatible outputs covering every active CRTC\n", .{})
+            else
+                std.debug.print("KMS needs connected outputs with compatible inactive CRTCs\n", .{});
+            return false;
+        }
+        var monotonic: u64 = 0;
+        if (c.drmGetCap(self.fd, c.DRM_CAP_TIMESTAMP_MONOTONIC, &monotonic) != 0 or monotonic == 0 or
+            (!self.started and !c.init_presentation(server, c.CLOCK_MONOTONIC))) return false;
+        self.count = @intCast(found);
+        var modes: [c.MAX_HEADS]c.struct_output_mode = undefined;
+        for (self.active(), modes[0..self.count], paths[0..self.count], 0..) |*output, *mode, path, i| {
+            output.* = .{ .kms = self, .index = @intCast(i), .path = path };
+            c.wl_list_init(&output.feedback);
+            mode.* = path.mode;
+        }
+        if (!c.output_layout(server, &modes, @intCast(self.count))) return false;
+        if (outputs.has_gpu) server.render_direct = renderDirect;
+        for (self.active()) |*output| if (!output.prepare()) return false;
+        self.events = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.display), self.fd, c.WL_EVENT_READABLE, dispatch, self);
+        if (self.events == null or (!self.started and !c.seat_init(server))) return false;
+        server.publish = publish;
+        server.request_frame = requestFrame;
+        if (!c.desktop_configure(server, self.host)) return false;
+        if (self.started) c.output_resized(server);
+        if (self.session != null) {
+            self.input = c.direct_input_start(server, self.session) orelse return false;
+        }
+        return self.showFirstFrame();
+    }
+
+    fn showFirstFrame(self: *Kms) bool {
+        const server = self.server;
+        if (server.render_idle) |idle| {
+            _ = c.wl_event_source_remove(idle);
+            server.render_idle = null;
+        }
+        server.capture_suspended = false;
+        server.batch_frames = false;
+        c.repaint(server);
+        if (server.failed != 0 or !self.outputs[0].enabled) return false;
+        // The first frame used synchronous modesets on all heads. Subsequent
+        // coverage is confirmed by the last pending page flip instead.
+        c.lock_presented(server, c.lock_ticket(server));
+        server.batch_frames = true;
+        if (!self.started) {
+            self.started = true;
+            c.ready(server);
+            return true;
+        }
+        // The synchronous modeset may already have armed callback flips.
+        for (self.active()) |*output| {
+            if (!output.pending) output.dirty = true;
+        }
+        return self.submit();
+    }
+
+    fn disableOutput(self: *Kms) void {
+        if (self.fd < 0) return;
+        const server = self.server;
+        server.capture_suspended = true;
+        c.desktop_stop_capture(server);
+        c.direct_input_stop(self.input);
+        self.input = null;
+        if (self.events) |events| _ = c.wl_event_source_remove(events);
+        self.events = null;
+        for (self.active()) |*output| output.stop();
+        while (self.count != 0) {
+            self.count -= 1;
+            self.outputs[self.count].release();
+        }
+        server.frame_pending = 0;
+        if (self.session != null and self.device_id >= 0) {
+            if (c.libseat_close_device(self.session, self.device_id) < 0) server.failed = 1;
+            self.device_id = -1;
+        }
+        _ = c.close(self.fd);
+        self.fd = -1;
+    }
+
+    fn openCard(self: *Kms) bool {
+        if (!self.requested or self.fd >= 0) return true;
+        self.device_id = c.libseat_open_device(self.session, self.path.?, &self.fd);
+        if (self.device_id < 0) {
+            self.fd = -1;
+            return false;
+        }
+        return self.enableOutput();
+    }
+
+    fn unchanged(self: *Kms, paths: []const c.struct_kms_path) bool {
+        if (paths.len != self.count) return false;
+        for (self.active(), paths) |*output, *path| {
+            const before = &output.path;
+            if (before.connector != path.connector or before.crtc != path.crtc) return false;
+            inline for (.{ "width", "height", "refresh_mhz", "scale", "transform", "positioned", "x", "y" }) |field| {
+                if (@field(before.mode, field) != @field(path.mode, field)) return false;
+            }
+            if (c.strcmp(&before.mode.name, &path.mode.name) != 0) return false;
+        }
+        return true;
+    }
+
+    fn watchConnectors(self: *Kms) bool {
+        const udev = c.udev_new() orelse return false;
+        self.monitor = c.udev_monitor_new_from_netlink(udev, "udev");
+        _ = c.udev_unref(udev);
+        if (self.monitor == null or c.udev_monitor_filter_add_match_subsystem_devtype(self.monitor, "drm", null) < 0 or
+            c.udev_monitor_enable_receiving(self.monitor) < 0) return false;
+        const loop = c.wl_display_get_event_loop(self.server.display);
+        self.reprobe = c.wl_event_loop_add_timer(loop, probe, self);
+        self.hotplug = c.wl_event_loop_add_fd(loop, c.udev_monitor_get_fd(self.monitor), c.WL_EVENT_READABLE, changed, self);
+        return self.hotplug != null and self.reprobe != null;
+    }
+
+    // True when the pending device event announces a change on this card.
+    fn announced(self: *Kms) bool {
+        const device = c.udev_monitor_receive_device(self.monitor) orelse return false;
+        defer _ = c.udev_device_unref(device);
+        const node = c.udev_device_get_devnode(device);
+        const value = c.udev_device_get_property_value(device, "HOTPLUG");
+        return node != null and c.strcmp(node, self.path.?) == 0 and value != null and c.strcmp(value, "1") == 0;
+    }
+};
+
+fn paintCursor(server: [*c]Server, head: c_uint, window: [*c]c.struct_surface, target: ?*c.pixman_image_t) callconv(.c) bool {
+    const cursor = c.direct_input_cursor(backend(server).input, &server.*.heads[head], window);
+    return c.direct_cursor_paint(&cursor, target);
+}
+
+fn renderDirect(server: [*c]Server) callconv(.c) bool {
+    const kms = backend(server);
+    var direct = kms.count != 0 and kms.fd >= 0;
+    for (kms.active()) |*output| {
+        if (!output.usesGpu() or c.capture_requested(server, output.index)) direct = false;
+    }
+    if (kms.cpu_stale and !direct) server.*.damage = c.full_frame(server);
+    kms.cpu_stale = direct;
+    return direct;
+}
+
+fn publish(server: [*c]Server) callconv(.c) bool {
+    const kms = backend(server);
+    for (kms.active(), 0..) |*output, i| {
+        c.damage_include(&output.pending_damage, c.damage_local(server.*.heads[i].pixels, server.*.damage));
+        // Cursor and protocol obligations can still require a clean head.
+        output.dirty = true;
+    }
+    return kms.submit();
+}
+
+fn requestFrame(server: [*c]Server) callconv(.c) bool {
+    const kms = backend(server);
+    for (kms.active(), 0..) |*output, i| {
+        if (server.*.frame_pending & (@as(u32, 1) << @intCast(i)) != 0) output.dirty = true;
+    }
+    return kms.submit();
+}
+
+const broken = c.WL_EVENT_ERROR | c.WL_EVENT_HANGUP;
+
+fn dispatch(fd: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
+    const kms = from(data);
+    if (fd != kms.fd or kms.events == null) return 0;
+    var context: c.drmEventContext = .{ .version = 2, .page_flip_handler = Controller.pageFlipped };
+    if (mask & broken != 0 or c.drmHandleEvent(fd, &context) != 0 or (kms.server.render_idle == null and !kms.submit())) {
+        kms.fail();
+    } else c.schedule_callbacks(kms.server);
+    return 0;
+}
+
+const listener: c.struct_libseat_seat_listener = .{ .enable_seat = enableSeat, .disable_seat = disableSeat };
+
+fn enableSeat(_: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void {
+    from(data).requested = true;
+}
+
+fn disableSeat(session: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void {
+    const kms = from(data);
+    kms.requested = false;
+    kms.disableOutput();
+    if (c.libseat_disable_seat(session) < 0) kms.server.failed = 1;
+}
+
+fn seatEvent(fd: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
+    const kms = from(data);
+    if (fd != c.libseat_get_fd(kms.session) or mask & broken != 0 or c.libseat_dispatch(kms.session, 0) < 0 or
+        kms.server.failed != 0 or !kms.openCard()) kms.fail();
+    return 0;
+}
+
+fn probe(data: ?*anyopaque) callconv(.c) c_int {
+    const kms = from(data);
+    if (!kms.requested or kms.fd < 0) return 0;
+    // Probe without changing the active controllers. Reacquire a fresh
+    // descriptor only when the layout actually changes, so outstanding
+    // events from the previous configuration cannot target the new one.
+    var paths: Paths = undefined;
+    const count = c.kms_discover(kms.fd, false, kms.host, &paths);
+    if (count >= 0 and kms.unchanged(paths[0..@intCast(count)])) return 0;
+    kms.disableOutput();
+    if (kms.server.failed != 0 or !kms.openCard()) kms.fail();
+    return 0;
+}
+
+fn changed(fd: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
+    const kms = from(data);
+    if (fd != c.udev_monitor_get_fd(kms.monitor) or mask & broken != 0 or
+        (kms.announced() and c.wl_event_source_timer_update(kms.reprobe, settle_ms) != 0)) kms.fail();
+    return 0;
+}
+
+fn start(server: [*c]Server) callconv(.c) bool {
+    const kms = backend(server);
+    kms.server = server;
+    if (kms.path == null) return kms.enableOutput();
+    kms.session = c.libseat_open_seat(&listener, kms) orelse return false;
+    const fd = c.libseat_get_fd(kms.session);
+    if (fd < 0) return false;
+    kms.seat_events = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.*.display), fd, c.WL_EVENT_READABLE, seatEvent, kms);
+    return kms.seat_events != null and kms.watchConnectors() and c.libseat_dispatch(kms.session, 0) >= 0 and
+        server.*.failed == 0 and kms.openCard();
+}
+
+fn finish(server: [*c]Server) callconv(.c) void {
+    const kms = backend(server);
+    for ([_]?*c.struct_wl_event_source{ kms.seat_events, kms.reprobe, kms.hotplug }) |source| {
+        if (source != null) _ = c.wl_event_source_remove(source);
+    }
+    if (kms.monitor) |monitor| _ = c.udev_monitor_unref(monitor);
+    kms.disableOutput();
+    if (kms.session != null and c.libseat_close_seat(kms.session) < 0) server.*.failed = 1;
+    c.seat_finish(server.*.seat);
+}
+
+export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *const c.struct_desktop_host) c_int {
+    const valid = if (path) |device| fd == -1 and device[0] != 0 else fd >= 3;
+    if (!valid or c.getenv("WAYLAND_SOCKET") != null) return 2;
+    var kms: Kms = .{ .fd = fd, .path = path, .host = host };
+    const native: c.struct_native_output = .{
+        .model = "KMS",
+        .description = "RediWM KMS output",
+        .data = &kms,
+        .start = start,
+        .finish = finish,
+        .paint_cursor = paintCursor,
+    };
+    const result = c.run_server(socket, &native);
+    if (kms.fd >= 0) _ = c.close(kms.fd);
+    return result;
+}

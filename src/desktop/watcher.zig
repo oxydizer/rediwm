@@ -121,7 +121,7 @@ pub const VolumeCapacityResult = struct {
 };
 
 pub const Command = struct {
-    kind: enum { launch, launch_intent, open_with_discover, volume_capacity, volume_eject, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, volume_drop, catalog, settings, send, trust },
+    kind: enum { launch, launch_intent, open_with_discover, volume_capacity, volume_eject, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, volume_drop, catalog, catalog_launch, settings, send, trust },
     path: []const u8,
     value: []const u8 = "",
     terminal: bool = false,
@@ -423,7 +423,7 @@ pub const Worker = struct {
     pub fn cloneChildEnv(self: *Worker) !std.process.Environ.Map {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        return self.child_env.clone(a);
+        return (if (self.pending_child_env) |*next| next else &self.child_env).clone(a);
     }
 
     pub fn takeVolumeCapacityResult(self: *Worker) ?VolumeCapacityResult {

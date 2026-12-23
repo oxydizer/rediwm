@@ -1,0 +1,355 @@
+"""Exercise the nested executable under an isolated RediWM headless session."""
+from contextlib import ExitStack
+from seat import Observer, exercise, exercise_grabs
+import os
+from pathlib import Path
+import select
+import socket
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from desktop_zoom import wait_for
+from ipc_client import IPCClient, stop_process
+
+out = Path(sys.argv[1]).resolve()
+desktop_binary = Path(sys.argv[sys.argv.index("--desktop") + 1]).resolve() if "--desktop" in sys.argv else None
+binaries = desktop_binary.parent if "--bundled" in sys.argv else out.parent / "bin"
+app = "rediwm-native-desktop" if desktop_binary else "rediwm-native-nested"
+child = "native-inner"
+
+with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
+    root = Path(runtime)
+    config = root / "config.toml"
+    config.write_text('[compositor]\nxwayland = false\nother_app_chrome = "never"\n'
+                      '[animations]\nenabled = false\n[keybinds]\n')
+    x11_scale = sys.argv[sys.argv.index("--x11-scale") + 1] if "--x11-scale" in sys.argv else None
+    if x11_scale:
+        assert "--xwayland" in sys.argv
+        with config.open("a") as settings:
+            settings.write('[[outputs]]\nname = "HEADLESS-1"\nscale = 1.5\n')
+    # EGL drivers can contact the system bus even with no session address.
+    env = dict(PATH=os.environ["PATH"], HOME=runtime, XDG_CONFIG_HOME=runtime,
+               DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/no-system-bus",
+               XDG_RUNTIME_DIR=runtime, TMPDIR=runtime)
+
+    def launch(args, *, stderr=None, pass_fds=(), cwd=None, **extra):
+        process = stack.enter_context(subprocess.Popen(
+            args, env=dict(env, **extra), cwd=cwd, pass_fds=pass_fds, stderr=stderr, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
+        stack.callback(stop_process, process)
+        return process
+
+    outer = launch([out.parent / "bin/rediwm"], WLR_BACKENDS="headless",
+                   WLR_HEADLESS_OUTPUTS="1", WLR_RENDERER="gles2",
+                   **({} if "--density" in sys.argv or x11_scale else {"REDIWM_SCALE": "1"}),
+                   REDIWM_CONFIG=str(config), REDIWM_IPC_AUTOMATION="1")
+    ipc = stack.enter_context(IPCClient(root))
+    parent, = [path.name for path in root.glob("wayland-*") if path.is_socket()]
+    if desktop_binary:
+        (root / "Desktop").mkdir()
+        catalog = root / "data/applications"
+        catalog.mkdir(parents=True)
+        env["XDG_DATA_DIRS"] = str(root / "catalog")
+        # The private app catalog also hides Vulkan driver discovery.
+        # Expose just the ICD manifests, keeping the host launchers out.
+        drivers = Path("/usr/share/vulkan/icd.d")
+        if drivers.is_dir() and "--no-vulkan" not in sys.argv:
+            target = root / "catalog/vulkan"
+            target.mkdir(parents=True)
+            (target / "icd.d").symlink_to(drivers)
+        if "--no-vulkan" in sys.argv:
+            env["VK_DRIVER_FILES"] = str(root / "no-vulkan-driver.json")
+        elif "--vk-driver" in sys.argv:
+            env["VK_DRIVER_FILES"] = str(Path(sys.argv[sys.argv.index("--vk-driver") + 1]).resolve(strict=True))
+        binary = binaries / "rediwm-calculator"
+        entry = catalog / "rediwm-calculator.desktop"
+        if "--bundled" in sys.argv:
+            installed = binaries.parent / "share/applications" / entry.name
+            assert f"Exec={binary}" in installed.read_text().splitlines(), installed
+            entry.write_bytes(installed.read_bytes())
+        else:
+            entry.write_text('[Desktop Entry]\nType=Application\nName=Calculator\n'
+                             f'Exec="{binary}"\n')
+        env.update(REDIWM_DESKTOP_BUILTINS="0", XDG_DATA_HOME=str(root / "data"),
+                   XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
+    if "--security" in sys.argv:
+        assert desktop_binary
+        rules = root / "security.toml"
+        rules.write_text('[[sandbox_allow]]\napp_id = "org.example.List"\nengine = "org.rediwm.test"\nallow = ["windows"]\n')
+        palette = ("10284d", "f6df26") if "--contrast" in sys.argv else ("753264", "36ffad")
+        with rules.open("a") as settings:
+            settings.write(f'[taskbar_theme]\ndanger = "#{palette[0]}"\nwindow_close_fg = "#{palette[1]}"\n')
+        env["REDIWM_CONFIG"] = str(rules)
+    command = [desktop_binary or out / app, parent, child]
+    if "--supervised" in sys.argv and "--owned-xwayland" not in sys.argv:
+        import supervised
+        supervised.exercise(root, launch, desktop_binary, parent, ipc, app, out)
+        sys.exit(0)
+    if "--auth" in sys.argv:
+        import local_lock
+        local_lock.exercise(root, launch, command, ipc, app, child, out)
+        sys.exit(0)
+    if "--owned-xwayland" in sys.argv:
+        import rootless
+        render = sys.argv[sys.argv.index("--glx-render") + 1] if "--glx-render" in sys.argv else None
+        peer = sys.argv[sys.argv.index("--glx-peer") + 1] if "--glx-peer" in sys.argv else None
+        rootless.owned(root, launch, command, ipc, app, child, out, "--supervised" in sys.argv, render, peer)
+        sys.exit(0)
+    if "--xwayland" in sys.argv:
+        import rootless
+        if x11_scale:
+            native_config = root / "native.toml"
+            selection = "xwayland_native_scaling = true" if x11_scale == "auto" else f"xwayland_scale = {float(x11_scale)}"
+            native_config.write_text(f"[compositor]\n{selection}\n")
+            env["REDIWM_CONFIG"] = str(native_config)
+        rootless.exercise(root, launch, command, ipc, app, child, out, x11_scale)
+        sys.exit(0)
+    if "--isolated" in sys.argv[2:]:
+        from isolated import isolated_command
+        command = isolated_command(out / app, runtime, parent, child)
+    if "--security" in sys.argv:
+        reports, endpoint = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        stack.enter_context(reports)
+        stack.enter_context(endpoint)
+        reports.settimeout(6)
+        server = launch(command, WAYLAND_DISPLAY="unused", REDIWM_SESSION_FD=str(endpoint.fileno()),
+                        pass_fds=(endpoint.fileno(),))
+        endpoint.close()
+    elif "--build-run" in sys.argv:
+        assert "--bundled" in sys.argv and desktop_binary
+        prefix = binaries.parent
+        command = ["zig", "build", "run", "-Dnative-desktop=pixman", "-Dnative-apps=true",
+                   f"-Dinstall-prefix={prefix}", "--prefix", prefix, "--", parent, child]
+        cache = os.environ.get("ZIG_GLOBAL_CACHE_DIR", str(Path.home() / ".cache/zig"))
+        server = launch(command, WAYLAND_DISPLAY="unused", ZIG_GLOBAL_CACHE_DIR=cache,
+                        cwd=Path(__file__).resolve().parents[2])
+    elif "--render-node" in sys.argv:
+        requested = sys.argv[sys.argv.index("--render-node") + 1]
+        if not requested:
+            raise ValueError("specify a render node with render=/dev/dri/renderD...")
+        server = launch(command, WAYLAND_DISPLAY="unused", REDIWM_RENDER_DRM_DEVICE=requested)
+    else:
+        server = launch(command, WAYLAND_DISPLAY="unused")
+    assert select.select([server.stdout], [], [], 240 if "--build-run" in sys.argv else 5)[0]
+    assert server.stdout.readline().strip() == "ready " + child
+    ipc.wait_for("window_mapped", app_id=app)
+    window, = [item for item in ipc.get_windows() if item["app_id"] == app]
+    identity = window["id"]
+
+    if "--render-node" in sys.argv:
+        import interop
+        interop.render_node(launch, child, requested)
+        print(f"Native render node passed: {requested}")
+
+    if "--density" in sys.argv:
+        client = Observer(launch([out / "client", "scaled"], WAYLAND_DISPLAY=child))
+        client.expect("mapped")
+        assert "density 120" in client.events and "logical NATIVE-1 320 240" in client.events, client.events
+        output, = ipc.get_outputs()
+        for scale in (1.5, 1.25, 1):
+            before = len(client.events)
+            ipc.request(query="set_output_config", params={"output": output["name"], "scale": scale})
+            client.expect(f"density {round(120 * scale)}")
+            changes = client.events[before:]
+            assert f"mode NATIVE-1 0 {round(320 * scale)} {round(240 * scale)} 0" in changes, changes
+            assert "logical NATIVE-1 320 240" in changes, changes
+            ipc.wait_for("window_geometry_settled", window_id=identity)
+            box = ipc.get_window_debug(identity)["client_box"]
+            assert (box["width"], box["height"]) == (320, 240), box
+            # The inset fixture places its red 4x3 input region at (40,40).
+            # Derive parent coordinates again after each output change.
+            x, y = box["x"] + 42, box["y"] + 41
+            ipc.move_cursor(box["x"], box["y"])
+            def painted_at_scale():
+                ipc.wait_for_frame()
+                px = round((x - output["x"]) * scale)
+                py = round((y - output["y"]) * scale)
+                return ipc.sample_pixels(px, py)["pixels"] == [0xffff0000]
+            wait_for(painted_at_scale, f"missing red client pixel at {scale}x", timeout=4)
+            ipc.move_cursor(x, y)
+            client.expect("enter 2 1")
+            ipc.click()
+            client.expect("button 272 1")
+            client.expect("button 272 0")
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        print("Nested density passed: physical modes, logical size and pointer routing across scale changes")
+        sys.exit(0)
+
+    if "--pacing" in sys.argv:
+        import interop
+        interop.pacing(launch, root, child)
+        if "--vkcube" in sys.argv:
+            interop.vulkan_fifo(launch, root, child, ipc, identity)
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        sys.exit(0)
+
+    if "--idle" in sys.argv:
+        import inactivity
+        inactivity.exercise(root, launch, child, ipc, identity)
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        sys.exit(0)
+
+    if "--color" in sys.argv:
+        import color
+        color.exercise(root, launch, child, ipc, identity)
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        sys.exit(0)
+
+    if "--security" in sys.argv:
+        import security
+        security.exercise(root, launch, child, out)
+        security.exercise_lock(root, launch, child, out, ipc, identity, reports, palette)
+        ipc.close_window(identity)
+        assert server.wait(timeout=5) == 0
+        assert not (root / child).exists()
+        # Queue the supervisor's recovery command before the new desktop
+        # starts. An external lock client cannot take over a built-in guard.
+        reports, endpoint = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        stack.enter_context(reports)
+        stack.enter_context(endpoint)
+        reports.settimeout(6)
+        reports.sendall(b"lock")
+        recovered = launch(command, WAYLAND_DISPLAY="unused", REDIWM_SESSION_FD=str(endpoint.fileno()),
+                           pass_fds=(endpoint.fileno(),))
+        endpoint.close()
+        assert reports.recv(32) == b"locked"
+        assert recovered.stdout.readline().strip() == "ready " + child
+        ipc.wait_for("window_mapped", app_id=app)
+        window, = [item for item in ipc.get_windows() if item["app_id"] == app]
+        ipc.wait_for("window_geometry_settled", window_id=window["id"])
+        area = ipc.get_window_debug(window["id"])["client_box"]
+        refusal = Observer(launch([root / "registry/fixture", "lock"], WAYLAND_DISPLAY=child))
+        refusal.expect("finished")
+        assert refusal.process.wait(timeout=5) == 0
+        ipc.wait_for_frame()
+        assert ipc.sample_pixels(area["x"] + area["width"] // 2,
+                                 area["y"] + area["height"] // 2)["pixels"] == [0xff000000]
+        ipc.close_window(window["id"])
+        assert recovered.wait(timeout=5) == 0 and reports.recv(32) == b""
+        print("Native startup guard passed: supervisor recovery before first frame")
+        sys.exit(0)
+
+    def observe(mode):
+        observer = Observer(launch([out / "client", mode], WAYLAND_DISPLAY=child))
+        observer.expect("mode 320 240")
+        observer.expect("output-done")
+        observer.expect("output-enter")
+        observer.expect("mapped")
+        assert "keymap" in observer.events and "repeat" in observer.events, observer.events
+        return observer
+
+    client = observe("inset")
+
+    def capture():
+        ipc.wait_for("window_geometry_settled", window_id=identity)
+        box = ipc.get_window_debug(identity)["client_box"]
+        print(box)
+        def painted():
+            ipc.wait_for_frame()
+            return ipc.sample_pixels(box["x"] + 40, box["y"] + 40, 4, 3)["pixels"] == [0xffff0000] * 12
+        wait_for(painted, "inner red rectangle missing", timeout=3)
+        return box["width"], box["height"]
+
+    assert capture() == (320, 240)
+    work = None
+    if desktop_binary:
+        import desktop
+        work = desktop.exercise_taskbar(ipc, identity, client)
+        desktop.exercise_start(ipc, identity, client)
+    overlay = observe("hole")
+
+    # The first client still owns keyboard focus underneath the overlay.
+    # Taking focus out of the nested window must suspend delivery, then
+    # restore that child even though a newer surface is above it.
+    before_sibling = len(client.events)
+    sibling = launch([binaries / "rediwm-calculator"], WAYLAND_DISPLAY=parent)
+    ipc.wait_for("window_mapped", app_id="rediwm-calculator")
+    client.expect("blur")
+    ipc.key_down_up(9)
+    ipc.focus_window(identity)
+    client.expect("focus 0")
+    assert not any(line.startswith("key ") for line in client.events[before_sibling:]), client.events[before_sibling:]
+    sibling.terminate()
+    sibling.wait(timeout=5)
+    exercise(ipc, identity, client, overlay)
+    exercise_grabs(ipc, identity, observe("interactive"), root, launch, parent, child, work)
+    ipc.maximize(identity)
+    wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320, "resize missing", timeout=3)
+    width, height = capture()
+    assert (width, height) != (320, 240)
+    client.expect(f"mode {width} {height}")
+    client.expect("output-done")
+    membership = [event for event in client.events if event in ("output-enter", "output-leave")]
+    expected = ["output-enter"] + ["output-leave", "output-enter"] * 2 if desktop_binary else ["output-enter"]
+    assert membership == expected, membership
+    if desktop_binary:
+        import desktop
+        desktop.exercise_input(ipc, identity, client, root, launch, parent)
+    client.process.terminate()
+    client.process.wait(timeout=5)
+    box = ipc.get_window_debug(identity)["client_box"]
+
+    # Sample the right-aligned expression in the default 360-wide app
+    # window. Keep each read below the IPC message size limit.
+    def display():
+        ipc.wait_for_frame()
+        return [pixel for y in range(36, 132, 24)
+                for pixel in ipc.sample_pixels(box["x"] + 308, box["y"] + y, 40, 24)["pixels"]]
+
+    wait_for(lambda: len(set(display())) == 1, "client did not clear", timeout=3)
+    binary = binaries / "rediwm-calculator"
+    if desktop_binary:
+        entry = desktop.launch_calculator(ipc, identity, root)
+    else:
+        calculator = launch([binary], WAYLAND_DISPLAY=child)
+    wait_for(lambda: len(set(display())) > 1, "Calculator did not paint", timeout=4)
+    initial = display()
+    ipc.key_down_up(8)  # 7
+    wait_for(lambda: display() != initial, "Calculator did not render input", timeout=3)
+    ipc.key_down_up(1)  # Escape clears the expression.
+    wait_for(lambda: display() == initial, "Calculator did not clear input", timeout=3)
+    ipc.key(29, True)
+    ipc.key_down_up(16)  # Ctrl+Q
+    ipc.key(29, False)
+    if desktop_binary:
+        wait_for(lambda: len(set(display())) == 1, "desktop-launched Calculator did not close", timeout=5)
+        entry.unlink()
+        desktop.launch_from_start(ipc, identity)
+        wait_for(lambda: len(set(display())) > 1, "Start did not launch Calculator", timeout=5)
+        ipc.key(29, True)
+        ipc.key_down_up(16)
+        ipc.key(29, False)
+        wait_for(lambda: len(set(display())) == 1, "Start-launched Calculator did not close", timeout=5)
+        desktop.exercise_clipboard(ipc, identity, root, launch, child, binaries / "rediwm-editor")
+        desktop.exercise_activation(ipc, identity, root, launch, child, binaries)
+        desktop.exercise_ime(ipc, identity, root, launch, child, parent, binaries)
+        if "--toolkits" in sys.argv:
+            import toolkits
+            toolkits.exercise(ipc, identity, root, launch, child)
+        print("Desktop launcher passed: real Calculator focused on the child socket")
+    else:
+        assert calculator.wait(timeout=5) == 0
+    print("Calculator passed: paint, digit, clear and Ctrl+Q")
+    if "--interop" in sys.argv[2:]:
+        import interop
+        interop.pointer_protocols(launch, root, child, ipc, box)
+        interop.drop(launch, root, child, ipc, box, out)
+        interop.popups(launch, root, child, ipc, box, identity if desktop_binary else None)
+        interop.presentation(launch, root, child, out)
+        interop.pixels(launch, root, child, ipc, box)
+        interop.video(launch, root, child, ipc, box, binaries / "rediwm-video", identity if desktop_binary else None)
+    if "--dmabuf" in sys.argv[2:]:
+        import interop
+        interop.dmabuf(launch, root, child, ipc, box)
+    if "--timelines" in sys.argv[2:]:
+        import interop
+        interop.timelines(launch, root, child, out)
+    ipc.close_window(identity)
+    assert server.wait(timeout=5) == 0
+    assert not (root / child).exists()
+    print("RediWM parent passed: capture, resize and close")

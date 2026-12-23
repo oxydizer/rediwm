@@ -101,7 +101,10 @@ def run():
         layer_client = build_layer_client(tmp)
         compositor, log = spawn_compositor(
             tmp, outputs="2", scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
-            config_content="[compositor]\nxwayland = false\n[animations]\nenabled = false\n",
+            # Persist the idle policy so the output settings reload cannot
+            # replace an IPC-only timeout while the display is blanked.
+            config_content=("[compositor]\nxwayland = false\n[animations]\nenabled = false\n"
+                            "[idle]\nenabled = true\nblank_after_seconds = 10\nsuspend_after_seconds = 0\n"),
             env_extra={"XDG_CACHE_HOME": str(tmp / "cache"),
                        "XDG_DATA_HOME": str(tmp / "data"),
                        "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + str(tmp / "missing-bus"),
@@ -129,8 +132,6 @@ def run():
                 disabled, active = ipc.get_outputs()
                 ipc.action('set_output_config', {"output": disabled["name"], "enabled": False})
                 active = next(o for o in ipc.get_outputs() if o["name"] == active["name"])
-                ipc.action('set_idle_config', {"enabled": True, "blank_after_seconds": 10,
-                                               "suspend_after_seconds": 0})
                 ipc.action('advance_idle_time', {"seconds": 15})
                 wait_for(lambda: all(not o["enabled"] for o in ipc.get_outputs()), "outputs did not blank")
 
