@@ -75,7 +75,8 @@ const KeyTarget = struct {
             return;
         }
         if (self.bar.battery.open) {
-            if (sym == c.XKB_KEY_Escape) self.bar.battery.dismiss();
+            self.host.updateNetworkAuthorization();
+            self.bar.battery.key(sym, self.shift);
             self.bar.layoutMenu();
             self.bar.dirty = true;
             return;
@@ -219,6 +220,7 @@ const Host = struct {
     power_actions: ?NativePower = null,
     audio: @import("audio/native_service.zig") = .{},
     battery: @import("session/native_battery.zig") = .{},
+    power_profiles: ?*@import("power_profiles.zig").Manager = null,
     battery_warning: @import("taskbar/battery.zig").Warning = .{},
     battery_warning_id: ?u32 = null,
     network: ?*@import("network/manager.zig").Manager = null,
@@ -744,6 +746,20 @@ const Host = struct {
             }) catch null;
             self.bar.network.manager = self.network;
             self.bar.network.can_change = self.network_private or (self.managed_seat and native.desktop_hardware_active(self.server));
+            self.power_profiles = @import("power_profiles.zig").Manager.create(.{
+                .loop = self.loop,
+                .env = self.env,
+                .context = self,
+                .manual = profileManual,
+                .refresh = profileChanged,
+                .failed = profileFailed,
+                .ready = profileChanged,
+                .confirmed = profileConfirmed,
+                .announce = profileAnnounced,
+                .async_connect = true,
+            }, a) catch null;
+            self.bar.battery.manager = self.power_profiles;
+            self.bar.battery.can_change = self.bar.network.can_change;
         }
         self.bar.volume.service = &self.audio;
         self.bar.settings.service = &self.audio;
@@ -942,8 +958,44 @@ const Host = struct {
         if (availability_changed or self.bar.network.open) notificationChanged(context);
     }
 
+    fn profileManual(_: *anyopaque) void {}
+
+    fn profileChanged(context: *anyopaque) void {
+        const self = from(context);
+        self.bar.battery.changed();
+        if (self.bar.battery.open) notificationChanged(context);
+    }
+
+    fn profileConfirmed(context: *anyopaque, _: @import("power_profiles.zig").Profile) void {
+        const self = from(context);
+        self.bar.battery.failure = null;
+    }
+
+    fn profileFailed(context: *anyopaque, message: []const u8) void {
+        const self = from(context);
+        if (self.bar.battery.open) {
+            self.bar.battery.failure = message;
+            notificationChanged(context);
+        } else if (self.network_private or (self.managed_seat and native.desktop_hardware_active(self.server))) {
+            notify(context, message);
+        }
+    }
+
+    fn profileAnnounced(context: *anyopaque, profile: @import("power_profiles.zig").Profile) void {
+        const self = from(context);
+        if (self.network_private or (self.managed_seat and native.desktop_hardware_active(self.server))) {
+            self.osd.show(.{ .kind = .power_profile, .profile = profile }, ui.anim.nowMs());
+            notificationChanged(context);
+        }
+    }
+
     fn updateNetworkAuthorization(self: *Host) void {
         const allowed = self.network_private or (self.managed_seat and native.desktop_hardware_active(self.server));
+        if (self.bar.battery.can_change != allowed) {
+            self.bar.battery.can_change = allowed;
+            self.bar.battery.changed();
+            self.bar.dirty = true;
+        }
         if (self.bar.network.can_change != allowed) {
             self.bar.network.can_change = allowed;
             self.bar.network.changed();
@@ -1000,6 +1052,17 @@ const Host = struct {
                 else => return false,
             };
         };
+        if (action == .power_profile_cycle) {
+            self.updateNetworkAuthorization();
+            const manager = self.power_profiles orelse return false;
+            if (!self.bar.battery.can_change) return false;
+            if (!manager.isAvailable() or manager.available.count() == 0) {
+                manager.refreshConnection();
+                return true;
+            }
+            manager.cycle();
+            return true;
+        }
         if (action == .brightness_up or action == .brightness_down) {
             if (!self.brightnessAllowed()) return false;
             self.brightness.adjust(self, if (action == .brightness_up) 1 else -1);
@@ -1498,6 +1561,10 @@ const Host = struct {
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
         self.battery.deinit();
+        self.bar.battery.dismiss();
+        self.bar.battery.manager = null;
+        if (self.power_profiles) |manager| manager.deinit();
+        self.power_profiles = null;
         self.bar.network.dismiss();
         if (self.network) |manager| manager.destroy();
         self.bar.network.manager = null;

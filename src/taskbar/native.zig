@@ -777,7 +777,7 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
     if (hit and self.clock_box.contains(local_x, local_y)) id = clock_id;
     if (hit and self.volume_box.contains(local_x, local_y)) id = volume_id;
     if (hit and self.battery_box.contains(local_x, local_y)) id = battery_id;
-    self.battery.motion(x, y, inside);
+    const battery_changed = self.battery.motion(x, y, inside);
     if (hit and self.wifi_box.contains(local_x, local_y)) id = wifi_id;
     if (hit and self.wired_box.contains(local_x, local_y)) id = wired_id;
     const network_changed = self.network.motion(x, y, inside);
@@ -787,7 +787,7 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
     const calendar_changed = self.calendar.motion(x, y, inside);
     const volume_changed = self.volume.motion(x, y, inside);
     const settings_changed = self.settings.motion(x, y, inside);
-    changed.* = self.start.motion(x, y, inside) or center_changed or power_changed or emoji_changed or calendar_changed or volume_changed or network_changed or settings_changed or id != self.hover or (!inside and self.pressed != 0);
+    changed.* = self.start.motion(x, y, inside) or center_changed or power_changed or emoji_changed or calendar_changed or volume_changed or network_changed or battery_changed or settings_changed or id != self.hover or (!inside and self.pressed != 0);
     if (!inside) self.pressed = 0;
     self.hover = id;
     self.dirty = self.dirty or changed.*;
@@ -1199,7 +1199,7 @@ test "native battery badge follows hardware presence and paints the shared detai
         defer std.testing.allocator.free(menu_pixels);
         try std.testing.expect(bar.menuPaint(menu_pixels.ptr));
         try std.testing.expect(menu_pixels[menu_pixels.len / 2 + @as(usize, @intCast(@divTrunc(popup.width, 2)))] != 0);
-        bar.battery.motion(-1, -1, false);
+        _ = bar.battery.motion(-1, -1, false);
         bar.battery.button(true);
         try std.testing.expect(!bar.menuOpen());
     }

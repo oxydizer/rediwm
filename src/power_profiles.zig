@@ -97,6 +97,9 @@ pub const Manager = struct {
     available: std.EnumSet(Profile) = .empty,
     closing: bool = false,
     pending_sets: usize = 0,
+    owner_epoch: u64 = 0,
+
+    const SetRequest = struct { manager: *Manager, epoch: u64 };
 
     pub fn create(port: Port, allocator: std.mem.Allocator) !*Manager {
         const self = try allocator.create(Manager);
@@ -119,6 +122,11 @@ pub const Manager = struct {
 
     pub fn supports(self: *const Manager, profile: Profile) bool {
         return self.isAvailable() and self.available.contains(profile);
+    }
+
+    /// Reopen a disconnected bus without changing the selected profile.
+    pub fn refreshConnection(self: *Manager) void {
+        if (self.conn == null or self.conn.?.closed) self.connect();
     }
 
     /// Selection remains at the last confirmed value until the daemon replies.
@@ -172,15 +180,26 @@ pub const Manager = struct {
         body.string(profile.wireName()) catch return;
         // power-profiles-daemon checks the switch-profile polkit action, which
         // active local sessions normally hold without a prompt.
+        const owner = self.service_owner orelse return;
+        const pending = self.allocator.create(SetRequest) catch {
+            self.port.failed(self.port.context, i18n.tr("Power mode could not be changed."));
+            return;
+        };
+        pending.* = .{ .manager = self, .epoch = self.owner_epoch };
         self.pending_sets += 1;
-        _ = conn.callWithFlags(bus_name, object_path, properties_interface, "Set", "ssv", &body, self, onSet, call_timeout_ms, if (interactive) wire.flag_allow_interactive_authorization else 0) catch |err| {
+        _ = conn.callWithFlags(owner, object_path, properties_interface, "Set", "ssv", &body, pending, onSet, call_timeout_ms, if (interactive) wire.flag_allow_interactive_authorization else 0) catch |err| {
+            self.allocator.destroy(pending);
             self.pending_sets -= 1;
             log.warn("could not request power profile {s}: {}", .{ profile.wireName(), err });
+            self.port.failed(self.port.context, i18n.tr("Power mode could not be changed."));
         };
     }
 
     fn onSet(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
-        const self: *Manager = @ptrCast(@alignCast(owner orelse return));
+        const pending: *SetRequest = @ptrCast(@alignCast(owner orelse return));
+        const self = pending.manager;
+        defer self.allocator.destroy(pending);
+        if (pending.epoch != self.owner_epoch) return;
         self.pending_sets -|= 1;
         if (self.closing) return;
         const msg = result catch |err| {
@@ -327,6 +346,8 @@ pub const Manager = struct {
     /// a fresh baseline and shows no OSD.
     fn setOwner(self: *Manager, unique: ?[]const u8) void {
         defer self.refreshPopup();
+        self.owner_epoch +%= 1;
+        self.pending_sets = 0;
         if (self.service_owner) |old| self.allocator.free(old);
         self.service_owner = null;
         self.active = null;
@@ -569,7 +590,7 @@ test "native power profile host sends a real request and confirms only the curre
     const n = sys.recv(fds[1], &bytes, bytes.len, 0);
     try t.expect(n > 0);
     var request = try wire.decode(bytes[0..@intCast(n)]);
-    try t.expectEqualStrings(bus_name, request.headers.destination.?);
+    try t.expectEqualStrings(":1.7", request.headers.destination.?);
     try t.expectEqualStrings("Set", request.headers.member.?);
     try t.expectEqualStrings(bus_name, try request.body.string());
     try t.expectEqualStrings("ActiveProfile", try request.body.string());
