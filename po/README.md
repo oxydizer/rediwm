@@ -81,6 +81,9 @@ locale-generation commands.
    apps, and writes a review report of text wider than its widget. Inspect
    ellipsized labels, long unbroken words and dialogs at normal and fractional
    scale. Run the same walk for `qps` after UI changes.
+   `python3 scripts/i18n-cutoffs.py <tag>` does this in a private copy with the
+   drafts switched on, and marks each translation that was cut with "…" on its
+   screenshot. It does not see overlapping text or text clipped without "…".
 6. Review lock, greeter and authentication screens through the existing
    isolated lock/polkit fixtures and a test login. Production policy deliberately
    denies pixel-reading IPC while locked; the screenshot walk does not bypass

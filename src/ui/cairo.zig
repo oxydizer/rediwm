@@ -7,6 +7,7 @@ const std = @import("std");
 const row_widget = @import("widgets/row.zig");
 const tooltip = @import("widgets/tooltip.zig");
 const c = @import("c_gfx");
+const cut_text = @import("cut_text.zig");
 const paint = @import("paint.zig");
 const theme = @import("theme.zig");
 const text = @import("text.zig");
@@ -260,6 +261,14 @@ pub fn drawText(cr_any: *anyopaque, str: []const u8, x: f64, y: f64, size: f64, 
     drawTextFont(cr_any, str, x, y, size, fontOf(bold));
 }
 
+fn noteCut(cr: *c.cairo_t, str: []const u8, x: f64, y: f64, width: f64, size: f64) void {
+    var dx = x;
+    var dy = y - size;
+    c.cairo_user_to_device(cr, &dx, &dy);
+    const density: f64 = scaleOf(cr);
+    cut_text.note(str, .{ .x = dx, .y = dy, .w = width * density, .h = size * 1.3 * density });
+}
+
 /// `drawText` cut to `width`, ending in "…" when it does not all fit.
 pub fn drawEllipsis(cr_any: *anyopaque, str: []const u8, x: f64, y: f64, width: f64, size: f64, bold: bool) void {
     if (width <= 0) return;
@@ -269,6 +278,7 @@ pub fn drawEllipsis(cr_any: *anyopaque, str: []const u8, x: f64, y: f64, width: 
     c.cairo_rectangle(cr, x, y - size * 1.5, width, size * 2);
     c.cairo_clip(cr);
     if (measureText(cr, str, size, bold) <= width) return drawText(cr, str, x, y, size, bold);
+    noteCut(cr, str, x, y, width, size);
     const dots = measureText(cr, "…", size, bold);
     var end = str.len;
     while (end > 0 and measureText(cr, str[0..end], size, bold) + dots > width) {
@@ -431,6 +441,8 @@ pub const Layer = struct {
     device_y: f64,
     box: Rect,
     renderer: paint.Renderer,
+    /// `cut_text.origin` to restore: a layer can be painted inside another.
+    outer_origin: [2]f64,
 
     pub fn begin(cr_any: *anyopaque, box: Rect) ?Layer {
         const cr: *c.cairo_t = @ptrCast(cr_any);
@@ -445,7 +457,9 @@ pub const Layer = struct {
         @memset(pixels, 0);
         var renderer = paint.Renderer.init(pixels, w, h, density);
         renderer.palette = theme.shellPalette();
-        return .{ .cr = cr, .pixels = pixels, .width = w, .height = h, .device_x = @round(dx), .device_y = @round(dy), .box = box, .renderer = renderer };
+        const outer = cut_text.origin;
+        cut_text.origin = .{ @round(dx), @round(dy) };
+        return .{ .cr = cr, .pixels = pixels, .width = w, .height = h, .device_x = @round(dx), .device_y = @round(dy), .box = box, .renderer = renderer, .outer_origin = outer };
     }
 
     /// `begin`, or null when the context's clip leaves none of `box`
@@ -465,6 +479,7 @@ pub const Layer = struct {
         composite(self.cr, self.pixels, self.width, self.height, self.device_x, self.device_y);
         allocator.free(self.pixels);
         self.pixels = &.{};
+        cut_text.origin = self.outer_origin;
     }
 };
 

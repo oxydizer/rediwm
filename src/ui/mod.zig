@@ -71,6 +71,7 @@ pub const shell_icons = @import("shell_icons.zig");
 pub const text = @import("text.zig");
 pub const line_break = @import("line_break.zig");
 pub const composition = @import("composition.zig");
+pub const cut_text = @import("cut_text.zig");
 pub const text_area = @import("text_area.zig");
 pub const text_area_paint = @import("text_area_paint.zig");
 pub const theme_presets = @import("theme_presets.zig");

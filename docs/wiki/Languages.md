@@ -22,6 +22,9 @@ zig build
 python3 scripts/i18n-screens.py qps --out /tmp/rediwm-qps-review
 ```
 
+`python3 scripts/i18n-cutoffs.py ru de` screenshots the translations that were
+cut off, drafts included, without changing the checkout.
+
 The build discovers PO files automatically and generates both UI catalogs and
 localized desktop/polkit metadata. Use `qps` to stress expanded labels; review
 actual translations and security screens before removing fuzzy flags. The
