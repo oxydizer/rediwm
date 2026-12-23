@@ -261,10 +261,19 @@ pub fn closeTransfers(output: *Output) void {
 }
 
 pub fn toggleTransfers(output: *Output) void {
+    toggleTaskbarCards(output, .transfers);
+}
+
+pub fn toggleNotifications(output: *Output) void {
+    toggleTaskbarCards(output, .notifications);
+}
+
+fn toggleTaskbarCards(output: *Output, mode: @import("../transfers/popup.zig").Mode) void {
     output.server.input.window_menu.close();
-    if (output.transfers_popup != null) {
+    if (output.transfers_popup) |current| {
+        const same = current.mode == mode;
         output.closeTransfers();
-        return;
+        if (same) return;
     }
     if (output.server.input.open_transfers) |other| other.output.closeTransfers();
     if (output.server.input.open_wifi) |other| other.output.closeWifi();
@@ -273,6 +282,6 @@ pub fn toggleTransfers(output: *Output) void {
     if (output.server.input.open_start_menu) |other| if (Output.fromWlr(other.wlr_output)) |out| out.closeStartMenu();
     if (output.server.input.open_power_menu) |other| if (Output.fromWlr(other.wlr_output)) |out| out.closePowerMenu();
     if (output.server.tray) |tray| tray.closeMenu();
-    output.transfers_popup = @import("../transfers/popup.zig").Popup.create(output) catch return;
+    output.transfers_popup = @import("../transfers/popup.zig").Popup.createFor(output, mode) catch return;
     output.server.input.open_transfers = output.transfers_popup;
 }

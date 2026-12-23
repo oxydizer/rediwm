@@ -479,7 +479,7 @@ pub fn processClientButton(
             .transfers_popup => {},
             .taskbar => |res| {
                 const own_anchor = switch (res.bar.hitTest(res.sx, res.sy)) {
-                    .tray => |i| i == @intFromEnum(@import("../Taskbar.zig").TrayKind.transfers),
+                    .tray => |i| i == @intFromEnum(popup.anchorKind()),
                     else => false,
                 };
                 if (!own_anchor) popup.output.closeTransfers();

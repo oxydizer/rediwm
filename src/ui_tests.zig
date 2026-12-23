@@ -174,6 +174,8 @@ test {
     _ = @import("config").schedule;
     _ = @import("night_light/solar.zig");
     _ = @import("notifications_tests.zig");
+    _ = @import("notifications/center_model.zig");
+    _ = @import("notifications/deck_geometry.zig");
     _ = @import("notifications/image.zig");
     _ = @import("Input.zig");
     _ = @import("Pointer.zig");

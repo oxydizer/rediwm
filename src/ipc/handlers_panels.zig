@@ -148,11 +148,11 @@ pub fn resolveVolumePopup(out: *Output) ?PanelRoot {
     };
 }
 
-/// The top toast of the notification stack that is not closing.
+/// The one tray preview that is currently presented.
 pub fn resolveToast(out: *Output) ?PanelRoot {
     const manager = out.server.notifications orelse return null;
-    for (manager.toasts.items) |toast| {
-        if (toast.closing) continue;
+    if (manager.visiblePreview()) |toast| {
+        if (toast.closing or manager.preview.phase != .showing) return null;
         const node = toast.buffer_node;
         var x: i32 = 0;
         var y: i32 = 0;

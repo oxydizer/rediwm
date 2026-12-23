@@ -11,6 +11,7 @@ const Server = @import("../Server.zig");
 const Output = @import("../Output.zig");
 const game = @import("../output/game.zig");
 const toast_mod = @import("toast.zig");
+const center_model = @import("center_model.zig");
 const image_mod = @import("image.zig");
 const dbus_handlers = @import("dbus_handlers.zig");
 const window_rules = @import("config").window_rules;
@@ -25,6 +26,32 @@ pub const bus_name = "org.freedesktop.Notifications";
 pub const bus_path = "/org/freedesktop/Notifications";
 pub const bus_interface = "org.freedesktop.Notifications";
 
+/// Quiet notifications have no scene node. Their application-owned lifetime
+/// still exists just like a presented notification, until close or expiry.
+const Quiet = struct {
+    arena: std.heap.ArenaAllocator,
+    actions: []const ActionPair,
+    resident: bool,
+    expire_at_ms: ?i64,
+
+    fn init(allocator: std.mem.Allocator, actions: []const ActionPair, resident: bool, expire_at_ms: ?i64) !Quiet {
+        var arena: std.heap.ArenaAllocator = .init(allocator);
+        errdefer arena.deinit();
+        const a = arena.allocator();
+        const owned = try a.alloc(ActionPair, actions.len);
+        for (actions, 0..) |action, i| owned[i] = .{
+            .key = try a.dupe(u8, action.key),
+            .label = try a.dupe(u8, action.label),
+        };
+        return .{ .arena = arena, .actions = owned, .resident = resident, .expire_at_ms = expire_at_ms };
+    }
+
+    fn deinit(self: Quiet) void {
+        var arena = self.arena;
+        arena.deinit();
+    }
+};
+
 pub const NotificationRecord = struct {
     id: u32,
     app_name: []const u8,
@@ -35,6 +62,18 @@ pub const NotificationRecord = struct {
     time_ms: i64,
     closed: bool = false,
     close_reason: ?u32 = null,
+    app_key: []const u8 = "",
+    unread: bool = true,
+    quiet: ?Quiet = null,
+
+    pub fn deinit(self: NotificationRecord, allocator: std.mem.Allocator) void {
+        allocator.free(self.app_name);
+        allocator.free(self.summary);
+        allocator.free(self.body);
+        allocator.free(self.app_icon);
+        allocator.free(self.app_key);
+        if (self.quiet) |quiet| quiet.deinit();
+    }
 };
 
 pub const Rule = struct {
@@ -52,12 +91,17 @@ pub const Manager = struct {
     file_chooser: ?*@import("../session/file_chooser.zig").Manager = null,
     toasts: std.ArrayList(*Toast) = .empty,
     history: std.ArrayList(NotificationRecord) = .empty,
+    history_revision: u64 = 0,
     next_id: u32 = 1,
     dnd: bool = false,
     default_timeout_ms: u32 = 5000,
     max_visible: usize = 5,
+    // A presentation is independent of the active D-Bus notification.
+    preview: center_model.Preview = .{},
     was_locked: bool = false,
     timer: ?*wl.EventSource = null,
+
+    const preview_hold_ms: u32 = 5000;
 
     pub fn create(server: *Server, allocator: std.mem.Allocator) !*Manager {
         const mgr = try allocator.create(Manager);
@@ -113,12 +157,7 @@ pub const Manager = struct {
         }
         self.toasts.deinit(self.allocator);
 
-        for (self.history.items) |rec| {
-            self.allocator.free(rec.app_name);
-            self.allocator.free(rec.summary);
-            self.allocator.free(rec.body);
-            self.allocator.free(rec.app_icon);
-        }
+        for (self.history.items) |rec| rec.deinit(self.allocator);
         self.history.deinit(self.allocator);
 
         if (self.conn) |conn| {
@@ -193,11 +232,20 @@ pub const Manager = struct {
         // In-place update for replaces_id
         if (replaces_id != 0) {
             if (self.findToast(replaces_id)) |existing| {
+                // Prepare both owners before changing either published view.
+                // If allocation fails, the previous toast and history remain intact.
+                const record = try self.prepareHistory(replaces_id, content, urgency, now_ms, desktop_entry);
+                errdefer record.deinit(self.allocator);
+                try self.reserveHistory(replaces_id);
                 const old_icon = existing.icon_entry;
                 try existing.updateContent(content, urgency, resident, transient, expire_timeout, now_ms);
                 owned_image = null;
+                self.commitHistory(record);
                 if (old_icon) |entry| self.server.iconRelease(entry.id);
                 self.resolveIcon(existing);
+                if (should_show_toast) {
+                    self.showPreview(existing.id, now_ms);
+                } else if (self.preview.id == existing.id) self.clearPreview();
                 self.relayoutStack(now_ms);
                 self.broadcastShown(existing.id, existing.content.app_name, existing.content.summary, urgency);
                 self.server.scheduleFrames();
@@ -205,12 +253,21 @@ pub const Manager = struct {
             }
         }
 
-        const id = self.next_id;
-        self.next_id +%= 1;
-        if (self.next_id == 0) self.next_id = 1;
+        // Replacing a still-live quiet notification retains the same id.
+        // A closed history record cannot be resurrected by a foreign id.
+        const quiet_replacement = if (self.historyIndex(replaces_id)) |i| self.history.items[i].quiet != null else false;
+        const id = if (quiet_replacement) replaces_id else self.next_id;
+        if (!quiet_replacement) {
+            self.next_id +%= 1;
+            if (self.next_id == 0) self.next_id = 1;
+        }
 
         if (!should_show_toast) {
-            try self.addHistory(id, content, urgency, now_ms);
+            try self.reserveHistory(id);
+            var record = try self.prepareHistory(id, content, urgency, now_ms, desktop_entry);
+            errdefer record.deinit(self.allocator);
+            record.quiet = try Quiet.init(self.allocator, actions, resident, Toast.expiry(urgency, expire_timeout, now_ms));
+            self.commitHistory(record);
             return id;
         }
 
@@ -218,7 +275,7 @@ pub const Manager = struct {
         const toast = try Toast.create(self.allocator, self.server.overlay_tree, self, id, content, urgency, resident, transient, expire_timeout, now_ms);
         owned_image = null;
         errdefer self.destroyToast(toast);
-        try self.addHistory(id, content, urgency, now_ms);
+        try self.addHistory(id, content, urgency, now_ms, desktop_entry);
 
         if (self.toasts.items.len >= self.max_visible) {
             for (self.toasts.items) |other| {
@@ -231,7 +288,8 @@ pub const Manager = struct {
         self.toasts.appendAssumeCapacity(toast);
         self.resolveIcon(toast);
 
-        if (self.server.locker != null) toast.buffer_node.node.setEnabled(false);
+        toast.buffer_node.node.setEnabled(false);
+        self.showPreview(id, now_ms);
         self.relayoutStack(now_ms);
         self.broadcastShown(id, app_name, summary, urgency);
         self.server.scheduleFrames();
@@ -301,7 +359,28 @@ pub const Manager = struct {
             toast.beginClose(now_ms, reason);
             self.updateHistoryClosed(id, reason);
             self.server.scheduleFrames();
+            return;
         }
+        if (self.historyIndex(id)) |i| {
+            const record = &self.history.items[i];
+            const quiet = record.quiet orelse return;
+            record.quiet = null;
+            quiet.deinit();
+            self.updateHistoryClosed(id, reason);
+            self.emitNotificationClosed(id, reason);
+            self.broadcastClosed(id, reason);
+        }
+    }
+
+    // History contains closed records too; their old actions aren't usable.
+    pub fn liveActions(self: *Manager, id: u32) []const ActionPair {
+        if (self.findToast(id)) |toast| {
+            return if (toast.closing) &.{} else toast.content.actions;
+        }
+        if (self.historyIndex(id)) |i| {
+            if (self.history.items[i].quiet) |quiet| return quiet.actions;
+        }
+        return &.{};
     }
 
     pub fn invokeAction(self: *Manager, id: u32, action_key: []const u8) void {
@@ -314,6 +393,10 @@ pub const Manager = struct {
         if (self.findToast(id)) |toast| {
             if (!toast.resident) {
                 self.closeNotification(id, 2); // 2 = dismissed by user
+            }
+        } else if (self.historyIndex(id)) |i| {
+            if (self.history.items[i].quiet) |quiet| {
+                if (!quiet.resident) self.closeNotification(id, 2);
             }
         }
     }
@@ -333,52 +416,92 @@ pub const Manager = struct {
         self.server.scheduleFrames();
     }
 
-    pub fn relayoutStack(self: *Manager, now_ms: i64) void {
-        const output = self.server.getDefaultOutput() orelse return;
-        const box = output.usableBox();
-        const toast_width: f32 = @min(480, @max(120, @as(f32, @floatFromInt(box.width)) - 40));
-        const margin: f32 = 20;
-        const gap: f32 = 10;
+    fn centerOpen(self: *Manager) bool {
+        return if (self.server.input.open_transfers) |popup| popup.mode == .notifications else false;
+    }
 
-        const right = @as(f32, @floatFromInt(box.x + box.width)) - margin;
-        var cur_y = @as(f32, @floatFromInt(box.y)) + margin;
+    pub fn visiblePreview(self: *Manager) ?*Toast {
+        const id = self.preview.id orelse return null;
+        return self.findToast(id);
+    }
 
-        for (self.toasts.items) |toast| {
-            if (toast.width != toast_width) toast.buildTree(toast_width) catch {};
-            toast.target_x = right - toast.width;
-            toast.relayout(toast.width);
-
-            const old_render_y = toast.renderY(now_ms);
-            toast.target_y = cur_y;
-            const delta = old_render_y - toast.target_y;
-            if (@abs(delta) >= 0.5) {
-                toast.flip = .initCurve(delta, 0, now_ms, anim.curveFor(.toast_flip));
-            }
-
-            cur_y += toast.height + gap;
-            toast.dirty = true;
+    fn clearPreview(self: *Manager) void {
+        if (self.visiblePreview()) |toast| {
+            if (self.server.input.hovered_toast == toast) self.server.input.clearToastHover();
+            toast.buffer_node.node.setEnabled(false);
         }
+        self.preview.clear();
+    }
+
+    fn showPreview(self: *Manager, id: u32, now_ms: i64) void {
+        self.clearPreview();
+        const output = self.server.getDefaultOutput() orelse return;
+        const bar = output.taskbar orelse return;
+        if (bar.itemBox(.notifications) == null or self.centerOpen() or self.server.locker != null) return;
+        self.preview.show(id, now_ms, preview_hold_ms, true);
+        if (self.visiblePreview()) |toast| {
+            toast.slide = .initCurve(0, 1, now_ms, anim.curveFor(.toast_slide));
+            toast.flip.cancel(0);
+        }
+    }
+
+    pub fn relayoutStack(self: *Manager, now_ms: i64) void {
+        _ = now_ms;
+        const toast = self.visiblePreview() orelse return;
+        const output = self.server.getDefaultOutput() orelse {
+            self.clearPreview();
+            return;
+        };
+        const bar = output.taskbar orelse {
+            self.clearPreview();
+            return;
+        };
+        const anchor = bar.itemBox(.notifications) orelse {
+            self.clearPreview();
+            return;
+        };
+        const bounds = output.taskbarPopupBounds();
+        const width: f32 = @min(480, @max(120, @as(f32, @floatFromInt(bounds.width)) - 24));
+        if (toast.width != width) toast.buildTree(width) catch {};
+        toast.relayout(toast.width);
+        const w: i32 = @intFromFloat(@round(toast.width));
+        const h: i32 = @intFromFloat(@round(toast.height));
+        const center_x = anchor.x + @divTrunc(anchor.width, 2);
+        const center_y = anchor.y + @divTrunc(anchor.height, 2);
+        const x = std.math.clamp(center_x - @divTrunc(w, 2), bounds.x, @max(bounds.x, bounds.x + bounds.width - w));
+        const placement = output.sideTaskbarPopup(center_y, w, h, 12);
+        toast.target_x = @floatFromInt(if (placement) |box| box.x else x);
+        toast.target_y = @floatFromInt(if (placement) |box| box.y else output.taskbarPopupY(h, 12));
+        toast.dirty = true;
     }
 
     pub fn tick(self: *Manager, output: *Output, now_ms: i64) bool {
         _ = output;
         var animating = false;
 
+        // Quiet notifications never need a scene, but their timers still
+        // expire while the center is hidden or the screen is locked.
+        self.expireQuiet(now_ms);
+
         // Lock screen suppression
         const is_locked = self.server.locker != null;
         if (is_locked) {
             self.was_locked = true;
+            self.clearPreview();
             for (self.toasts.items) |toast| {
                 toast.buffer_node.node.setEnabled(false);
+            }
+            if (self.timer) |timer| {
+                const delay = self.quietWake(now_ms) orelse 0;
+                timer.timerUpdate(@intCast(delay)) catch {};
             }
             return false;
         }
 
         if (self.was_locked and !is_locked) {
             self.was_locked = false;
-            // Unlock: restore visibility and reset timeouts
+            // Unlock: reset pending timeouts without replaying previews.
             for (self.toasts.items) |toast| {
-                toast.buffer_node.node.setEnabled(true);
                 if (toast.expire_timeout_ms > 0 and toast.urgency != 2) {
                     toast.expire_at_ms = now_ms + toast.expire_timeout_ms;
                 }
@@ -386,9 +509,26 @@ pub const Manager = struct {
             self.relayoutStack(now_ms);
         }
 
+        // Opening the full center consumes the temporary presentation only.
+        if (self.preview.id != null and self.centerOpen()) self.clearPreview();
+        const reduced = anim.reducedMotion() or !anim.enabled();
+        if (self.visiblePreview()) |toast| {
+            if (toast.hovered and self.preview.phase == .showing) {
+                self.preview.deadline_ms = now_ms + preview_hold_ms;
+            }
+        }
+        if (self.preview.phase == .folding and (reduced or now_ms -| self.preview.fold_started_ms >= center_model.Preview.fold_ms)) {
+            self.clearPreview();
+        } else if (self.preview.phase == .showing and now_ms >= self.preview.deadline_ms) {
+            if (reduced) self.clearPreview() else self.preview.beginFold(now_ms, false);
+        }
+
         // Check auto-expiry
         for (self.toasts.items) |toast| {
             if (!toast.paused and !toast.closing and toast.expire_at_ms != null and now_ms >= toast.expire_at_ms.?) {
+                if (self.preview.id == toast.id and self.preview.phase == .showing) {
+                    if (reduced) self.clearPreview() else self.preview.beginFold(now_ms, false);
+                }
                 toast.beginClose(now_ms, 1); // 1 = expired
             }
         }
@@ -398,10 +538,13 @@ pub const Manager = struct {
         var removed_any = false;
         while (i < self.toasts.items.len) {
             const toast = self.toasts.items[i];
-            if (toast.finishedClosing(now_ms)) {
+            if (toast.closing and (self.preview.id != toast.id or
+                (self.preview.phase != .folding and toast.finishedClosing(now_ms)))) {
+                if (self.preview.id == toast.id) self.clearPreview();
                 _ = self.toasts.orderedRemove(i);
                 removed_any = true;
 
+                self.updateHistoryClosed(toast.id, toast.close_reason);
                 self.emitNotificationClosed(toast.id, toast.close_reason);
                 self.broadcastClosed(toast.id, toast.close_reason);
 
@@ -417,44 +560,68 @@ pub const Manager = struct {
             if (self.server.ipc) |ipc| ipc.wait_mgr.checkAll();
         }
 
-        // Render and position visible toasts
+        // Only the selected preview is presented. The other active records
+        // keep their own timeout, actions and close signals.
         const def_out = self.server.getDefaultOutput();
         const scale = if (def_out) |out| out.wlr_output.scale else 1.0;
-
-        for (self.toasts.items) |toast| {
-            toast.updateAge(now_ms);
-            if (toast.dirty) {
-                toast.paintContent(scale, self.allocator);
-            }
-
-            const rx = toast.renderX(now_ms);
-            const ry = toast.renderY(now_ms);
-            const alpha = toast.opacity(now_ms);
-            toast.configureGlass(self.server.glass_engine, if (is_locked) 0 else alpha);
-
-            toast.buffer_node.node.setPosition(@intFromFloat(@round(rx)), @intFromFloat(@round(ry)));
-            toast.buffer_node.setOpacity(alpha);
-            toast.buffer_node.node.setEnabled(alpha > 0 and !is_locked);
-
-            _ = toast.slide.sampleChanged(now_ms, anim.quantum_alpha);
-            _ = toast.flip.sampleChanged(now_ms, anim.quantum_px);
-            if (!toast.slide.settled(now_ms) or !toast.flip.settled(now_ms)) {
-                animating = true;
-            }
+        if (self.visiblePreview()) |toast| {
+            if (def_out) |out| {
+                if (out.taskbar) |bar| {
+                    if (bar.itemBox(.notifications)) |anchor| {
+                        toast.updateAge(now_ms);
+                        if (toast.dirty) toast.paintContent(scale, self.allocator);
+                        const fold = self.preview.foldProgress(now_ms);
+                        const alpha = toast.opacity(now_ms) * (1 - fold);
+                        const cx: f32 = @floatFromInt(anchor.x + @divTrunc(anchor.width, 2));
+                        const cy: f32 = @floatFromInt(anchor.y + @divTrunc(anchor.height, 2));
+                        const rx = toast.target_x + (cx - (toast.target_x + toast.width / 2)) * fold;
+                        const ry = toast.target_y + (cy - (toast.target_y + toast.height / 2)) * fold;
+                        toast.configureGlass(self.server.glass_engine, alpha);
+                        toast.buffer_node.node.setPosition(@intFromFloat(@round(rx)), @intFromFloat(@round(ry)));
+                        toast.buffer_node.setOpacity(alpha);
+                        toast.buffer_node.node.setEnabled(alpha > 0);
+                        _ = toast.slide.sampleChanged(now_ms, anim.quantum_alpha);
+                        animating = self.preview.needsAnimation() or !toast.slide.settled(now_ms);
+                    } else self.clearPreview();
+                } else self.clearPreview();
+            } else self.clearPreview();
         }
 
         // Wake idle outputs for expiration and relative timestamps without continuous frames.
         var next_wake: i64 = 60000;
+        if (self.preview.phase == .showing) next_wake = @min(next_wake, @max(1, self.preview.deadline_ms - now_ms));
         for (self.toasts.items) |toast| {
             if (!toast.closing) {
-                next_wake = @min(next_wake, 60000 - @mod(@max(0, now_ms - toast.created_at_ms), 60000));
+                if (self.preview.id == toast.id) next_wake = @min(next_wake, 60000 - @mod(@max(0, now_ms - toast.created_at_ms), 60000));
                 if (!toast.paused) {
                     if (toast.expire_at_ms) |deadline| next_wake = @min(next_wake, @max(1, deadline - now_ms));
                 }
             }
         }
-        if (self.timer) |timer| timer.timerUpdate(if (self.toasts.items.len == 0) 0 else @intCast(next_wake)) catch {};
+        const quiet_wake = self.quietWake(now_ms);
+        if (quiet_wake) |delay| next_wake = @min(next_wake, delay);
+        if (self.timer) |timer| timer.timerUpdate(if (self.toasts.items.len == 0 and quiet_wake == null) 0 else @intCast(next_wake)) catch {};
         return animating;
+    }
+
+    fn expireQuiet(self: *Manager, now_ms: i64) void {
+        for (self.history.items) |record| {
+            if (record.quiet) |quiet| {
+                if (quiet.expire_at_ms) |at| {
+                    if (now_ms >= at) self.closeNotification(record.id, 1);
+                }
+            }
+        }
+    }
+
+    fn quietWake(self: *const Manager, now_ms: i64) ?i64 {
+        var delay: ?i64 = null;
+        for (self.history.items) |record| {
+            if (record.quiet) |quiet| {
+                if (quiet.expire_at_ms) |at| delay = @min(delay orelse 60000, @max(1, at - now_ms));
+            }
+        }
+        return delay;
     }
 
     fn onTimer(self: *Manager) c_int {
@@ -464,13 +631,11 @@ pub const Manager = struct {
 
     pub fn setDnd(self: *Manager, enabled: bool) void {
         self.dnd = enabled;
+        self.refreshTray();
         if (enabled) {
-            // Dismiss all non-critical visible toasts
-            const now_ms = anim.nowMs();
-            for (self.toasts.items) |toast| {
-                if (toast.urgency != 2) {
-                    toast.beginClose(now_ms, 2);
-                }
+            // DND retires the presentation, not the application action.
+            if (self.visiblePreview()) |toast| {
+                if (toast.urgency != 2) self.clearPreview();
             }
             self.server.scheduleFrames();
         }
@@ -482,22 +647,29 @@ pub const Manager = struct {
             for (self.toasts.items) |toast| {
                 toast.beginClose(now_ms, 2);
             }
+            for (self.history.items) |record| {
+                if (record.quiet != null) self.closeNotification(record.id, 2);
+            }
             self.server.scheduleFrames();
         }
         if (std.mem.eql(u8, which, "history") or std.mem.eql(u8, which, "all")) {
-            for (self.history.items) |rec| {
-                self.allocator.free(rec.app_name);
-                self.allocator.free(rec.summary);
-                self.allocator.free(rec.body);
-                self.allocator.free(rec.app_icon);
-            }
-            self.history.clearRetainingCapacity();
+            self.clearHistory();
         }
     }
 
-    fn addHistory(self: *Manager, id: u32, content: toast_mod.Content, urgency: u8, time_ms: i64) !void {
-        const full = self.history.items.len >= 50;
-        if (!full) try self.history.ensureUnusedCapacity(self.allocator, 1);
+    fn historyIndex(self: *const Manager, id: u32) ?usize {
+        for (self.history.items, 0..) |record, i| {
+            if (record.id == id) return i;
+        }
+        return null;
+    }
+
+    fn reserveHistory(self: *Manager, id: u32) !void {
+        if (self.historyIndex(id) == null and self.history.items.len < @import("center_model.zig").capacity)
+            try self.history.ensureUnusedCapacity(self.allocator, 1);
+    }
+
+    fn prepareHistory(self: *Manager, id: u32, content: toast_mod.Content, urgency: u8, time_ms: i64, desktop_entry: []const u8) !NotificationRecord {
         const app_name = try self.allocator.dupe(u8, content.app_name);
         errdefer self.allocator.free(app_name);
         const summary = try self.allocator.dupe(u8, content.summary);
@@ -505,15 +677,10 @@ pub const Manager = struct {
         const body = try self.allocator.dupe(u8, content.body);
         errdefer self.allocator.free(body);
         const app_icon = try self.allocator.dupe(u8, content.app_icon);
+        errdefer self.allocator.free(app_icon);
+        const app_key = try self.allocator.dupe(u8, if (desktop_entry.len != 0) desktop_entry else content.app_name);
 
-        if (full) {
-            const old = self.history.orderedRemove(0);
-            self.allocator.free(old.app_name);
-            self.allocator.free(old.summary);
-            self.allocator.free(old.body);
-            self.allocator.free(old.app_icon);
-        }
-        self.history.appendAssumeCapacity(.{
+        return .{
             .id = id,
             .app_name = app_name,
             .summary = summary,
@@ -521,17 +688,94 @@ pub const Manager = struct {
             .app_icon = app_icon,
             .urgency = urgency,
             .time_ms = time_ms,
-        });
+            .app_key = app_key,
+        };
+    }
+
+    // The capacity check and string copies have already succeeded. Commit
+    // the new record at the end so replacements become the newest card.
+    fn commitHistory(self: *Manager, record: NotificationRecord) void {
+        if (self.historyIndex(record.id)) |i| {
+            self.history.orderedRemove(i).deinit(self.allocator);
+        } else if (self.history.items.len >= @import("center_model.zig").capacity) {
+            const oldest = self.history.items[0];
+            if (oldest.quiet != null) self.closeNotification(oldest.id, 1);
+            self.history.orderedRemove(0).deinit(self.allocator);
+        }
+        self.history.appendAssumeCapacity(record);
+        self.historyChanged();
+    }
+
+    fn addHistory(self: *Manager, id: u32, content: toast_mod.Content, urgency: u8, time_ms: i64, desktop_entry: []const u8) !void {
+        try self.reserveHistory(id);
+        const record = try self.prepareHistory(id, content, urgency, time_ms, desktop_entry);
+        self.commitHistory(record);
     }
 
     fn updateHistoryClosed(self: *Manager, id: u32, reason: u32) void {
-        for (self.history.items) |*rec| {
-            if (rec.id == id) {
-                rec.closed = true;
-                rec.close_reason = reason;
-                break;
-            }
+        const i = self.historyIndex(id) orelse return;
+        const rec = &self.history.items[i];
+        if (rec.closed and rec.close_reason == reason) return;
+        rec.closed = true;
+        rec.close_reason = reason;
+        self.historyChanged();
+    }
+
+    pub fn markHistoryRead(self: *Manager, id: u32) void {
+        const i = self.historyIndex(id) orelse return;
+        if (!self.history.items[i].unread) return;
+        self.history.items[i].unread = false;
+        self.historyChanged();
+    }
+
+    pub fn markAllHistoryRead(self: *Manager) void {
+        var changed = false;
+        for (self.history.items) |*record| {
+            changed = changed or record.unread;
+            record.unread = false;
         }
+        if (changed) self.historyChanged();
+    }
+
+    pub fn dismissHistory(self: *Manager, id: u32) void {
+        const i = self.historyIndex(id) orelse return;
+        self.closeNotification(id, 2);
+        self.history.orderedRemove(i).deinit(self.allocator);
+        self.historyChanged();
+    }
+
+    pub fn unreadCount(self: *const Manager) usize {
+        var unread: usize = 0;
+        for (self.history.items) |record| unread += @intFromBool(record.unread);
+        return unread;
+    }
+
+    fn refreshTray(self: *Manager) void {
+        const unread = self.unreadCount();
+        var iterator = self.server.outputs.iterator(.forward);
+        while (iterator.next()) |output| {
+            if (output.taskbar) |bar| bar.applyNotifications(unread, self.dnd);
+        }
+        self.server.scheduleFrames();
+    }
+
+    fn historyChanged(self: *Manager) void {
+        self.history_revision +%= 1;
+        self.refreshTray();
+    }
+
+    pub fn centerProjection(self: *const Manager, grouping: @import("center_model.zig").Grouping) @import("center_model.zig").Projection {
+        const model = @import("center_model.zig");
+        var entries: [model.capacity]model.Entry = undefined;
+        for (self.history.items, 0..) |record, i| {
+            entries[i] = .{
+                .id = record.id,
+                .app_key = record.app_key,
+                .unread = record.unread,
+                .critical = record.urgency == 2,
+            };
+        }
+        return model.Projection.build(entries[0..self.history.items.len], grouping);
     }
 
     fn emitNotificationClosed(self: *Manager, id: u32, reason: u32) void {
@@ -608,13 +852,13 @@ pub const Manager = struct {
     }
 
     pub fn clearHistory(self: *Manager) void {
+        if (self.history.items.len == 0) return;
         for (self.history.items) |rec| {
-            self.allocator.free(rec.app_name);
-            self.allocator.free(rec.summary);
-            self.allocator.free(rec.body);
-            self.allocator.free(rec.app_icon);
+            if (rec.quiet != null) self.closeNotification(rec.id, 2);
         }
+        for (self.history.items) |rec| rec.deinit(self.allocator);
         self.history.clearRetainingCapacity();
+        self.historyChanged();
     }
 };
 
