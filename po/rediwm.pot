@@ -13246,6 +13246,11 @@ msgctxt "desktop:Name"
 msgid "Widget Factory"
 msgstr ""
 
+#: src/session/lock_view.zig
+msgctxt "lock screen button"
+msgid "Power"
+msgstr ""
+
 #: data/org.rediwm.accounts.policy
 msgctxt "polkit"
 msgid "Authentication is required to manage login accounts"

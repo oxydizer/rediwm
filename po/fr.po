@@ -4133,7 +4133,7 @@ msgstr "Éteindre"
 
 #: src/session/lock_input.zig
 msgid "Power off? Activate Power again to confirm."
-msgstr "Éteindre ? Activez de nouveau Alimentation pour confirmer."
+msgstr "Éteindre ? Activez de nouveau Éteindre pour confirmer."
 
 #: src/session/lock_events.zig
 msgid "Power request accepted"
@@ -13203,3 +13203,8 @@ msgstr "Principale–pile"
 #: src/zone_headers.zig
 msgid "Zone settings"
 msgstr "Paramètres de zone"
+
+#: src/session/lock_view.zig
+msgctxt "lock screen button"
+msgid "Power"
+msgstr "Éteindre"

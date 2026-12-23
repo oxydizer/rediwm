@@ -143,7 +143,7 @@ clear label over a literal English construction.
 | Transfers | Transferencias | Transferências | Übertragungen | Transferts | Передачи | 传输 |
 | File | Archivo | Arquivo | Datei | Fichier | Файл | 文件 |
 | Folder | Carpeta | Pasta | Ordner | Dossier | Папка | 文件夹 |
-| Home | Carpeta personal | Pasta pessoal | Persönlicher Ordner | Dossier personnel | Домашняя папка | 主目录 |
+| Home | Carpeta personal | Pasta pessoal | Persönlicher Ordner | Dossier personnel | Домашняя папка | 家目录 |
 | Trash | Papelera | Lixeira | Papierkorb | Corbeille | Корзина | 回收站 |
 | Open | Abrir | Abrir | Öffnen | Ouvrir | Открыть | 打开 |
 | Close | Cerrar | Fechar | Schließen | Fermer | Закрыть | 关闭 |
@@ -173,7 +173,7 @@ clear label over a literal English construction.
 | Lock | Bloquear | Bloquear | Sperren | Verrouiller | Заблокировать | 锁定 |
 | Unlock | Desbloquear | Desbloquear | Entsperren | Déverrouiller | Разблокировать | 解锁 |
 | Log Out | Cerrar sesión | Sair da sessão | Abmelden | Fermer la session | Выйти из системы | 注销 |
-| Restart | Reiniciar | Reiniciar | Neustarten | Redémarrer | Перезагрузить | 重新启动 |
+| Restart | Reiniciar | Reiniciar | Neustarten | Redémarrer | Перезагрузить | 重启 |
 | Suspend | Suspender | Suspender | Bereitschaft | Mettre en veille | Приостановить | 睡眠 |
 | Power Off | Apagar | Desligar | Ausschalten | Éteindre | Выключить | 关机 |
 | Network | Red | Rede | Netzwerk | Réseau | Сеть | 网络 |

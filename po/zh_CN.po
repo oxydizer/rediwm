@@ -2324,7 +2324,7 @@ msgstr "选择壁纸文件夹"
 #: src/control_center/sections/users.zig
 #, fuzzy
 msgid "Choose whether to keep the home folder or remove its files."
-msgstr "选择保留主目录还是删除其中的文件。"
+msgstr "选择保留家目录还是删除其中的文件。"
 
 #: src/control_center/welcome.zig
 #, fuzzy
@@ -3970,7 +3970,7 @@ msgstr "剪切"
 #: src/control_center/sections/firewall_cards.zig
 #, fuzzy
 msgid "Cut this computer off from every network until you stop it or restart. Undone after 20 s unless you keep it."
-msgstr "断开此计算机与所有网络的连接，直到你停用此项或重新启动。如果你不确认保留，20 秒后会自动撤销。"
+msgstr "断开此计算机与所有网络的连接，直到你停用此项或重启。如果你不确认保留，20 秒后会自动撤销。"
 
 #: src/files/app_fileops.zig
 #, fuzzy
@@ -4346,12 +4346,12 @@ msgstr "已停用的快捷键。"
 #: src/editor/app_paint.zig
 #, fuzzy
 msgid "Discard"
-msgstr "放弃"
+msgstr "丢弃"
 
 #: src/theme_editor/app_view.zig
 #, fuzzy
 msgid "Discard the changes to this theme?"
-msgstr "放弃对此主题的更改？"
+msgstr "丢弃对此主题的更改？"
 
 #: src/control_center/sections/bluetooth.zig
 #, fuzzy
@@ -4996,7 +4996,7 @@ msgstr "在设备上输入此代码，然后按 Enter。"
 #: src/polkit/dialog.zig
 #, fuzzy
 msgid "Enter your response"
-msgstr "输入你的回应"
+msgstr "请输入验证信息"
 
 #: src/files/app_torrent_rows.zig
 #, fuzzy
@@ -5626,17 +5626,17 @@ msgstr "跟随合盖操作"
 #: src/control_center/sections/appearance_colors.zig
 #, fuzzy
 msgid "Following GTK colors. Install qt5ct or qt6ct to include Qt apps. Choose GTK in Brave or Chrome, or System theme in Firefox; restart apps once if needed."
-msgstr "正在跟随 GTK 颜色。要包含 Qt 应用，请安装 qt5ct 或 qt6ct。在 Brave 或 Chrome 中选择 GTK，在 Firefox 中选择系统主题；如有需要，请重新启动一次应用。"
+msgstr "正在跟随 GTK 颜色。要包含 Qt 应用，请安装 qt5ct 或 qt6ct。在 Brave 或 Chrome 中选择 GTK，在 Firefox 中选择系统主题；如有需要，请重启一次应用。"
 
 #: src/control_center/sections/appearance_colors.zig
 #, fuzzy
 msgid "Following application colors. GTK live updates are unavailable; restart GTK apps after theme changes. Choose GTK in Brave or Chrome, System theme in Firefox, or Linux in Falkon."
-msgstr "正在跟随应用颜色。GTK 实时更新不可用；更改主题后请重新启动 GTK 应用。在 Brave 或 Chrome 中选择 GTK，在 Firefox 中选择系统主题，在 Falkon 中选择 Linux。"
+msgstr "正在跟随应用颜色。GTK 实时更新不可用；更改主题后请重启 GTK 应用。在 Brave 或 Chrome 中选择 GTK，在 Firefox 中选择系统主题，在 Falkon 中选择 Linux。"
 
 #: src/control_center/sections/appearance_colors.zig
 #, fuzzy
 msgid "Following the main theme. Choose GTK in Brave or Chrome, System theme in Firefox, or Linux in Falkon. Restart apps once if needed; apps with their own styles may differ."
-msgstr "正在跟随主主题。在 Brave 或 Chrome 中选择 GTK，在 Firefox 中选择系统主题，在 Falkon 中选择 Linux。如有需要，请重新启动一次应用；自带样式的应用可能会有差异。"
+msgstr "正在跟随主主题。在 Brave 或 Chrome 中选择 GTK，在 Firefox 中选择系统主题，在 Falkon 中选择 Linux。如有需要，请重启一次应用；自带样式的应用可能会有差异。"
 
 #: src/control_center/search_index.zig
 #, fuzzy
@@ -5806,7 +5806,7 @@ msgstr "GPU"
 #: src/control_center/sections/appearance_colors.zig
 #, fuzzy
 msgid "GTK colors applied. Restart GTK apps. Apps with their own styles or sandbox settings may differ."
-msgstr "已应用 GTK 颜色。请重新启动 GTK 应用。自带样式或有沙盒设置的应用可能会有差异。"
+msgstr "已应用 GTK 颜色。请重启 GTK 应用。自带样式或有沙盒设置的应用可能会有差异。"
 
 #: src/start_menu/menu_view.zig
 #, fuzzy
@@ -6051,7 +6051,7 @@ msgstr "突出显示活动应用"
 #: src/control_center/sections/firewall_cards.zig
 #, fuzzy
 msgid "Home"
-msgstr "主目录"
+msgstr "家目录"
 
 #: src/control_center/sections/firewall_cards.zig
 #, fuzzy
@@ -6596,7 +6596,7 @@ msgstr "桌面图标固定不动"
 #: src/control_center/sections/users.zig
 #, fuzzy
 msgid "Keep home"
-msgstr "保留主目录"
+msgstr "保留家目录"
 
 #: src/control_center/sections/desktop.zig
 #, fuzzy
@@ -9454,7 +9454,7 @@ msgstr "关机"
 #: src/session/lock_input.zig
 #, fuzzy
 msgid "Power off? Activate Power again to confirm."
-msgstr "关机？再次选择“电源”以确认。"
+msgstr "关机？再次选择“关机”以确认。"
 
 #: src/battery_popup.zig
 #, fuzzy
@@ -9914,17 +9914,17 @@ msgstr "请让设备进入配对模式。附近的设备会显示在这里。"
 #: src/control_center/sections/appearance_colors.zig
 #, fuzzy
 msgid "Qt 5 and Qt 6 colors applied. Restart apps; sign in again if their colors do not change."
-msgstr "已应用 Qt 5 和 Qt 6 颜色。请重新启动应用；如果颜色没有变化，请重新登录。"
+msgstr "已应用 Qt 5 和 Qt 6 颜色。请重启应用；如果颜色没有变化，请重新登录。"
 
 #: src/control_center/sections/appearance_colors.zig
 #, fuzzy
 msgid "Qt 5 colors applied. Install qt6ct for Qt 6 apps. Restart apps; sign in again if their colors do not change."
-msgstr "已应用 Qt 5 颜色。Qt 6 应用请安装 qt6ct。请重新启动应用；如果颜色没有变化，请重新登录。"
+msgstr "已应用 Qt 5 颜色。Qt 6 应用请安装 qt6ct。请重启应用；如果颜色没有变化，请重新登录。"
 
 #: src/control_center/sections/appearance_colors.zig
 #, fuzzy
 msgid "Qt 6 colors applied. Install qt5ct for Qt 5 apps. Restart apps; sign in again if their colors do not change."
-msgstr "已应用 Qt 6 颜色。Qt 5 应用请安装 qt5ct。请重新启动应用；如果颜色没有变化，请重新登录。"
+msgstr "已应用 Qt 6 颜色。Qt 5 应用请安装 qt5ct。请重启应用；如果颜色没有变化，请重新登录。"
 
 #: src/control_center/sections/appearance_rows.zig
 #, fuzzy
@@ -9999,7 +9999,7 @@ msgstr "内存"
 #: src/control_center/sections/display.zig
 #, fuzzy
 msgid "REDIWM_SCALE sets scaling; restart to apply Xwayland changes."
-msgstr "缩放由 REDIWM_SCALE 设置；重新启动后才能应用 Xwayland 更改。"
+msgstr "缩放由 REDIWM_SCALE 设置；重启后才能应用 Xwayland 更改。"
 
 #: src/control_center/sections/appearance_sections.zig
 #, fuzzy
@@ -10079,12 +10079,12 @@ msgstr "请重新应用所需的纸张、分辨率或驱动程序选项，然后
 #: src/control_center/sections/shortcut_catalog.zig
 #, fuzzy
 msgid "Reboot"
-msgstr "重新启动"
+msgstr "重启"
 
 #: src/control_center/sections/shortcut_catalog.zig
 #, fuzzy
 msgid "Reboot Auto"
-msgstr "自动重新启动"
+msgstr "自动重启"
 
 #: src/files/app.zig
 #, fuzzy
@@ -10544,27 +10544,27 @@ msgstr "回应"
 #: src/clock/alert_notices.zig
 #, fuzzy
 msgid "Restart"
-msgstr "重新启动"
+msgstr "重启"
 
 #: src/control_center/sections/shortcut_catalog.zig
 #, fuzzy
 msgid "Restart Shell"
-msgstr "重新启动 Shell"
+msgstr "重启 Shell"
 
 #: src/control_center/sections/shortcut_catalog.zig
 #, fuzzy
 msgid "Restart the computer."
-msgstr "重新启动计算机。"
+msgstr "重启计算机。"
 
 #: src/control_center/sections/shortcut_catalog.zig
 #, fuzzy
 msgid "Restart the desktop shell."
-msgstr "重新启动桌面 shell。"
+msgstr "重启桌面 shell。"
 
 #: src/session/lock_input.zig
 #, fuzzy
 msgid "Restart? Activate Restart again to confirm."
-msgstr "重新启动？再次选择“重新启动”以确认。"
+msgstr "重启？再次选择“重启”以确认。"
 
 #: src/files/app_model.zig
 #, fuzzy
@@ -11500,7 +11500,7 @@ msgstr "显示"
 #: src/control_center/search_index.zig
 #, fuzzy
 msgid "Show Home"
-msgstr "显示主目录"
+msgstr "显示家目录"
 
 #: src/control_center/sections/bluetooth.zig
 #, fuzzy
@@ -14040,7 +14040,7 @@ msgstr "用户"
 #: src/control_center/sections/appearance_colors.zig
 #, fuzzy
 msgid "Uses the main theme. Apply again after changing it; restart apps to see the colors."
-msgstr "使用主主题。更改主题后请再次应用；重新启动应用即可看到颜色。"
+msgstr "使用主主题。更改主题后请再次应用；重启应用即可看到颜色。"
 
 #: src/start_menu/menu_view.zig
 #, fuzzy
@@ -14576,12 +14576,12 @@ msgstr "Xwayland 缩放（全局）"
 #: src/control_center/sections/display.zig
 #, fuzzy
 msgid "Xwayland: {active}× active. Changes require a compositor restart."
-msgstr "Xwayland：当前为 {active}×。更改需要重新启动合成器。"
+msgstr "Xwayland：当前为 {active}×。更改需要重启合成器。"
 
 #: src/control_center/sections/display.zig
 #, fuzzy
 msgid "Xwayland: {active}× active. Restart the compositor to apply {pending}×."
-msgstr "Xwayland：当前为 {active}×。请重新启动合成器以应用 {pending}×。"
+msgstr "Xwayland：当前为 {active}×。请重启合成器以应用 {pending}×。"
 
 #: src/desktop/app_actions.zig
 #, fuzzy
@@ -14661,7 +14661,7 @@ msgstr "你的语言、地区格式和日历偏好。"
 #: src/editor/app_paint.zig
 #, fuzzy
 msgid "Your unsaved changes will be lost if you discard them."
-msgstr "如果放弃，未保存的更改将会丢失。"
+msgstr "如果丢弃，未保存的更改将会丢失。"
 
 #: src/files/app_archive_create.zig
 #, fuzzy
@@ -16527,3 +16527,9 @@ msgstr "控件展示"
 msgctxt "polkit"
 msgid "Authentication is required to manage login accounts"
 msgstr "管理登录账户需要身份验证"
+
+#: src/session/lock_view.zig
+#, fuzzy
+msgctxt "lock screen button"
+msgid "Power"
+msgstr "关机"

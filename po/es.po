@@ -4130,7 +4130,7 @@ msgstr "Apagar"
 
 #: src/session/lock_input.zig
 msgid "Power off? Activate Power again to confirm."
-msgstr "¿Apagar? Activa Energía otra vez para confirmar."
+msgstr "¿Apagar? Activa Apagar otra vez para confirmar."
 
 #: src/session/lock_events.zig
 msgid "Power request accepted"
@@ -13200,3 +13200,8 @@ msgstr "Principal–pila"
 #: src/zone_headers.zig
 msgid "Zone settings"
 msgstr "Ajustes de zona"
+
+#: src/session/lock_view.zig
+msgctxt "lock screen button"
+msgid "Power"
+msgstr "Apagar"

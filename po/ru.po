@@ -4135,7 +4135,7 @@ msgstr "Выключить"
 
 #: src/session/lock_input.zig
 msgid "Power off? Activate Power again to confirm."
-msgstr "Выключить компьютер? Нажмите «Питание» ещё раз для подтверждения."
+msgstr "Выключить компьютер? Нажмите «Выключить» ещё раз для подтверждения."
 
 #: src/session/lock_events.zig
 msgid "Power request accepted"
@@ -13226,3 +13226,8 @@ msgstr "Главное–стопка"
 #: src/zone_headers.zig
 msgid "Zone settings"
 msgstr "Настройки зоны"
+
+#: src/session/lock_view.zig
+msgctxt "lock screen button"
+msgid "Power"
+msgstr "Выключить"

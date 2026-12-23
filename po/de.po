@@ -4133,7 +4133,7 @@ msgstr "Ausschalten"
 
 #: src/session/lock_input.zig
 msgid "Power off? Activate Power again to confirm."
-msgstr "Ausschalten? Zum Bestätigen erneut „Energie“ wählen."
+msgstr "Ausschalten? Zum Bestätigen erneut „Ausschalten“ wählen."
 
 #: src/session/lock_events.zig
 msgid "Power request accepted"
@@ -13203,3 +13203,8 @@ msgstr "Haupt–Stapel"
 #: src/zone_headers.zig
 msgid "Zone settings"
 msgstr "Zoneneinstellungen"
+
+#: src/session/lock_view.zig
+msgctxt "lock screen button"
+msgid "Power"
+msgstr "Ausschalten"

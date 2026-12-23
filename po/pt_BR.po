@@ -4130,7 +4130,7 @@ msgstr "Desligar"
 
 #: src/session/lock_input.zig
 msgid "Power off? Activate Power again to confirm."
-msgstr "Desligar? Ative Energia novamente para confirmar."
+msgstr "Desligar? Ative Desligar novamente para confirmar."
 
 #: src/session/lock_events.zig
 msgid "Power request accepted"
@@ -13200,3 +13200,8 @@ msgstr "Principal–pilha"
 #: src/zone_headers.zig
 msgid "Zone settings"
 msgstr "Configurações da zona"
+
+#: src/session/lock_view.zig
+msgctxt "lock screen button"
+msgid "Power"
+msgstr "Desligar"

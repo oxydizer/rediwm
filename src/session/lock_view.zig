@@ -333,7 +333,8 @@ pub fn paint(renderer: *ui.paint.Renderer, lock: *Lock, w: f32, h: f32, clock_24
         .size = .sm,
         .stacked = true,
         .leading_icon = if (i == 0) .power else .reboot,
-        .label = if (i == 0) i18n.tr("Power") else i18n.tr("Restart"),
+        // This button powers off, unlike the Power page in Settings.
+        .label = if (i == 0) i18n.trc("lock screen button", "Power") else i18n.tr("Restart"),
     }, .{ .focused = lock.focus == 3 + i });
     renderer.fillRect(w - 120 * scale, h - 90 * scale, scale, 34 * scale, .{ .color = ui.theme.global.lock_divider });
     if (layoutButtonShown(lock)) ui.widgets.button.paint(&zoomed, geo.layoutButton(), .{
