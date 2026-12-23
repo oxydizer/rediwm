@@ -331,7 +331,11 @@ pub fn build(b: *std.Build) void {
 
     const install_compositor = b.addInstallArtifact(compositor, .{});
     b.getInstallStep().dependOn(&install_compositor.step);
-    b.step("install-compositor", "Install only the compositor executable").dependOn(&install_compositor.step);
+    const unicode_license = b.addInstallFileWithDir(b.path("src/emoji/UNICODE-LICENSE.txt"), .prefix, "share/licenses/rediwm/UNICODE-LICENSE.txt");
+    b.getInstallStep().dependOn(&unicode_license.step);
+    const install_compositor_only = b.step("install-compositor", "Install only the compositor executable and its Unicode data license");
+    install_compositor_only.dependOn(&install_compositor.step);
+    install_compositor_only.dependOn(&unicode_license.step);
     if (b.option(bool, "private-input-text", "Look for private HarfBuzz and libinput beside the compositor") orelse false)
         compositor.root_module.addRPathSpecial("$ORIGIN/../lib/rediwm-core");
     // Real compositor input path + private native MPRIS fixture.

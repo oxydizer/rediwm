@@ -90,7 +90,7 @@ pub fn openMode(self: *Self, server: *Server, mode: Mode) !void {
     server.input.seat.pointerNotifyClearFocus();
     server.input.setNamedCursor("crosshair");
     try self.createSelection();
-    self.toolbar_layout = Toolbar.layout(self.box.width);
+    self.toolbar_layout = Toolbar.layout(self.box.width, toolbarRoom(self.output.?.wlr_output.scale));
     const toolbar_box = self.toolbar_layout.box;
     self.toolbar = try self.tree.?.createSceneBuffer(null);
     stats.global_stats.screenshot_selection.scene_nodes_created += 1;
@@ -225,6 +225,45 @@ fn updateSelection(self: *Self) !void {
     label_node.node.setPosition(std.math.clamp(right - 116, 0, @max(0, self.box.width - 116)), @min(bottom + 10, self.box.height - 30));
 }
 
+const button_padding = 8;
+const hint_size = 13;
+
+fn modeLabel(mode: Mode) []const u8 {
+    return switch (mode) {
+        .screenshot => i18n.tr("Screenshot"),
+        .recording => i18n.tr("Video"),
+    };
+}
+
+fn monitorLabel(mode: Mode) []const u8 {
+    return if (mode == .recording) i18n.tr("Record Screen") else i18n.tr("Full Screen");
+}
+
+fn hint(mode: Mode, window_pick: bool, save_to_disk: bool) []const u8 {
+    return if (window_pick) i18n.tr("Click a window · Esc to cancel") else if (mode == .recording) i18n.tr("Drag to record a region · Esc to cancel") else if (save_to_disk) i18n.tr("Drag to save and copy · Esc to cancel") else i18n.tr("Drag to copy · Esc to cancel");
+}
+
+fn labelRoom(label: []const u8, scale: f32) f32 {
+    const tokens = ui.theme.shellPalette();
+    const font_size = ui.widgets.button.metrics(.md, tokens).font_size;
+    const text = ui.measure.textNaturalAtScale(label, .sans, 600, font_size, scale);
+    return @ceil(ui.widgets.button.naturalSize(.{ .label = label, .horizontal_padding = button_padding }, tokens, text.w).w);
+}
+
+/// The bar keeps one size in both modes, so its buttons stay put.
+fn toolbarRoom(scale: f32) Toolbar.Room {
+    const window_width = labelRoom(i18n.tr("Window"), scale);
+    var monitor_width: f32 = 0;
+    var hint_width: f32 = 0;
+    for (std.enums.values(Mode)) |mode| {
+        monitor_width = @max(monitor_width, labelRoom(monitorLabel(mode), scale));
+        for ([_][]const u8{ hint(mode, false, true), hint(mode, false, false), hint(mode, true, true) }) |label| {
+            hint_width = @max(hint_width, @ceil(ui.measure.textNaturalAtScale(label, .sans, 400, hint_size, scale).w));
+        }
+    }
+    return .{ .window = @intFromFloat(window_width), .monitor = @intFromFloat(monitor_width), .hint = @intFromFloat(hint_width) };
+}
+
 fn paintToolbar(self: *Self, mode: Mode) !void {
     const layout = self.toolbar_layout;
     const width: f32 = @floatFromInt(layout.box.width);
@@ -244,7 +283,7 @@ fn paintToolbar(self: *Self, mode: Mode) !void {
     buttons.paintContent(&renderer, paintRect(layout.modes[0]), .{
         .variant = screenshot_variant,
         .icon = .camera,
-        .label = i18n.tr("Screenshot"),
+        .label = modeLabel(.screenshot),
     }, .{});
     buttons.paintContent(&renderer, paintRect(layout.destination), .{
         .variant = screenshot_variant,
@@ -255,20 +294,20 @@ fn paintToolbar(self: *Self, mode: Mode) !void {
     buttons.paint(&renderer, paintRect(layout.modes[1]), .{
         .variant = if (mode == .recording) .primary else .ghost,
         .icon = .video_camera,
-        .label = i18n.tr("Video"),
+        .label = modeLabel(.recording),
     }, .{});
     buttons.paint(&renderer, paintRect(layout.window), .{
         .variant = if (self.window_pick) .primary else .secondary,
         .label = i18n.tr("Window"),
-        .horizontal_padding = 8,
+        .horizontal_padding = button_padding,
     }, .{});
     buttons.paint(&renderer, paintRect(layout.monitor), .{
         .variant = .secondary,
-        .label = if (mode == .recording) i18n.tr("Record Screen") else i18n.tr("Full Screen"),
-        .horizontal_padding = 8,
+        .label = monitorLabel(mode),
+        .horizontal_padding = button_padding,
     }, .{});
     buttons.paint(&renderer, paintRect(layout.cancel), .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Cancel") }, .{});
-    renderer.drawText(12, Toolbar.bar_height + 6, @max(0, width - 24), 22, .{ .content = if (self.window_pick) i18n.tr("Click a window · Esc to cancel") else if (mode == .recording) i18n.tr("Drag to record a region · Esc to cancel") else if (self.output.?.server.config.compositor.screenshot_save_to_disk) i18n.tr("Drag to save and copy · Esc to cancel") else i18n.tr("Drag to copy · Esc to cancel"), .font_size = 13, .color = selectionWhite().toRgba() });
+    renderer.drawText(Toolbar.hint_inset, Toolbar.bar_height + 6, @max(0, width - 2 * Toolbar.hint_inset), 22, .{ .content = hint(mode, self.window_pick, server.config.compositor.screenshot_save_to_disk), .font_size = hint_size, .color = selectionWhite().toRgba() });
     self.toolbar.setBuffer(&image.base);
     stats.global_stats.screenshot_selection.toolbar_paints += 1;
 }
@@ -505,21 +544,6 @@ fn tipExpired(owner: *anyopaque) void {
 }
 
 pub fn motion(self: *Self, x: f64, y: f64) void {
-    if (self.destination_menu) |menu| {
-        const local_x = x - @as(f64, @floatFromInt(self.box.x));
-        const local_y = y - @as(f64, @floatFromInt(self.box.y));
-        const hover = menu.optionAt(local_x, local_y);
-        if (hover != self.destination_hover) {
-            self.destination_hover = hover;
-            self.paintDestinationMenu() catch {};
-        }
-        return;
-    }
-    self.updateTip(x, y);
-    if (self.window_pick) {
-        self.hoverWindow(x, y);
-        return;
-    }
     if (!self.dragging) return;
     stats.global_stats.screenshot_selection.motion_events += 1;
     const end_x = std.math.clamp(@as(i32, @intFromFloat(x)) - self.box.x, 0, self.box.width);

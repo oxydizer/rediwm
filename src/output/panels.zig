@@ -61,7 +61,7 @@ pub fn openMenu(output: *Output, mode: StartMenu.Mode) void {
         }
     }
     if (output.start_menu) |start_menu| {
-        if (start_menu.mode != mode or (mode == .clipboard and start_menu.state == .closing)) {
+        if (start_menu.mode != mode or ((mode == .clipboard or mode == .emoji) and start_menu.state == .closing)) {
             start_menu.changeMode(mode);
         } else if (start_menu.state != .closing) return;
         start_menu.reopen();
@@ -74,6 +74,7 @@ pub fn openMenu(output: *Output, mode: StartMenu.Mode) void {
     }
     output.server.input.open_start_menu = output.start_menu;
     if (output.start_menu) |start_menu| {
+        output.server.laser.noteInput(output.server, anim.nowMs());
         @import("../taskbar/preview.zig").closeAll(output.server);
         start_menu.buffer_node.node.raiseToTop();
     }

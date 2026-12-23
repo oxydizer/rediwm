@@ -58,6 +58,7 @@ fn focusedWidget(target: keyboard_shell.ShellTarget) ?*Widget {
         .start_menu => |menu| blk: {
             // Until its search is in use, letters are the picker's commands.
             if (menu.mode == .clipboard and !menu.clipboard_picker.searching) return null;
+            if (menu.mode == .emoji and menu.emoji_picker.navigating) return null;
             break :blk menu.dispatcher.focused orelse return null;
         },
         // A number is typed directly, never composed.
@@ -161,6 +162,14 @@ fn interrupted(server: *Server, field: Field) bool {
         .desktop => if (server.desktop) |desktop| desktop.app.preedit.interrupted else false,
         else => false,
     };
+}
+
+/// Commit trusted shell-generated text into the same field that was
+/// selected, without reading or replacing the clipboard.
+pub fn insertText(server: *Server, field: Field, text: []const u8) bool {
+    if (server.locker != null or server.polkit_dialog != null or !isCurrent(server, field) or !typable(text)) return false;
+    edit(server, field, .{ .char = text });
+    return true;
 }
 
 fn isCurrent(server: *Server, field: Field) bool {

@@ -165,8 +165,7 @@ fn sameLocale(lhs: []const u8, rhs: []const u8) bool {
 fn catalogForLocale(value: []const u8) ?[]const u8 {
     var buffer: [128]u8 = undefined;
     const tag = i18n.normalize(&buffer, value);
-    const base = tag[0 .. std.mem.indexOfScalar(u8, tag, '_') orelse tag.len];
-    for (i18n.languages) |language| if (std.mem.eql(u8, tag, language.tag) or std.mem.eql(u8, base, language.tag) or (std.mem.eql(u8, base, "pt") and std.mem.eql(u8, language.tag, "pt_BR"))) return language.locale;
+    for (i18n.languages) |language| if (std.mem.eql(u8, tag, language.tag) or i18n.covers(language.tag, tag)) return language.locale;
     return null;
 }
 fn localeHint(a: std.mem.Allocator, cc: *panel.ControlCenter) ![]const u8 {

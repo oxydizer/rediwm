@@ -35,6 +35,14 @@ msgstr ""
 msgid "1 changed file will move with you to {branch}."
 msgstr ""
 
+#: src/control_center/sections/input.zig
+msgid "1 finger"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "1 or 2 fingers"
+msgstr ""
+
 #: src/control_center/sections/desktop.zig
 msgid "1 second"
 msgstr ""
@@ -45,6 +53,10 @@ msgstr ""
 
 #: src/files/app_archive_create.zig
 msgid "1 selected item"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "1, 2, or 3 fingers"
 msgstr ""
 
 #: src/control_center/sections/network_editor.zig
@@ -311,6 +323,10 @@ msgstr ""
 msgid "Activated by: {name}"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Activities"
+msgstr ""
+
 #: src/control_center/sections/appearance_sections.zig
 msgid "Adaptive contrast for custom logo"
 msgstr ""
@@ -349,6 +365,10 @@ msgstr ""
 
 #: src/clock/dialog.zig
 msgid "Add alarm"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Add favorite"
 msgstr ""
 
 #: src/control_center/sections/input_sources.zig
@@ -614,6 +634,10 @@ msgstr ""
 
 #: src/control_center/sections/services.zig
 msgid "Analyzing…"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Animals"
 msgstr ""
 
 #: src/rediterm/menus.zig
@@ -3804,6 +3828,14 @@ msgstr ""
 msgid "Ejecting…"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Emoji"
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Emoji Picker"
+msgstr ""
+
 #: src/widget_factory/pages.zig
 msgid "Empty"
 msgstr ""
@@ -4124,6 +4156,10 @@ msgstr ""
 msgid "Fast"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Favorites"
+msgstr ""
+
 #: src/control_center/sections/input_sources.zig
 msgid "Fcitx 5 is not running. Its input methods appear here while it runs."
 msgstr ""
@@ -4268,6 +4304,10 @@ msgstr ""
 msgid "Find"
 msgstr ""
 
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Find and insert emoji in the focused application."
+msgstr ""
+
 #: src/control_center/sections/printers_add.zig
 msgid "Find available printers"
 msgstr ""
@@ -4358,6 +4398,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Fixed desktop icons"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Flags"
 msgstr ""
 
 #: src/control_center/sections/desktop_panorama.zig
@@ -4530,6 +4574,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance.zig
 msgid "Fonts & cursor"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Food"
 msgstr ""
 
 #: src/taskbar/window_menu.zig
@@ -6374,6 +6422,10 @@ msgstr ""
 msgid "Next match"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Next page"
+msgstr ""
+
 #: src/clock/dialog.zig
 msgid "Next · {date} at {time}"
 msgstr ""
@@ -6528,6 +6580,10 @@ msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
 msgid "No matching devices"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "No matching emoji"
 msgstr ""
 
 #: src/files/app_paint.zig
@@ -6858,6 +6914,10 @@ msgstr ""
 msgid "OK"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Objects"
+msgstr ""
+
 #: src/clock/dialog.zig
 msgid "Off"
 msgstr ""
@@ -6914,33 +6974,21 @@ msgstr ""
 msgid "Once · Select days to repeat"
 msgstr ""
 
-#: src/control_center/sections/input.zig
-msgid "One finger"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "One or two fingers"
-msgstr ""
-
 #: src/control_center/sections/desktop.zig
 msgid "One third"
-msgstr ""
-
-#: src/control_center/sections/input.zig
-msgid "One, two, or three fingers"
 msgstr ""
 
 #: src/printing/options.zig
 msgid "One-sided"
 msgstr ""
 
-#: src/files/properties.zig
-msgid "Only the owner can change permissions"
-msgstr ""
-
 #: src/control_center/sections/input_sources.zig
 #.  raw
-msgid "Only the shortcut (Super+Shift+Space)"
+msgid "Only Super+Shift+Space"
+msgstr ""
+
+#: src/files/properties.zig
+msgid "Only the owner can change permissions"
 msgstr ""
 
 #: src/files/appimage.zig
@@ -7367,6 +7415,10 @@ msgstr ""
 msgid "Pending"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "People"
+msgstr ""
+
 #: src/system_monitor/app_summary_cpu.zig
 msgid "Per-core load is unavailable"
 msgstr ""
@@ -7706,6 +7758,10 @@ msgstr ""
 
 #: src/rediterm/find.zig
 msgid "Previous match"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Previous page"
 msgstr ""
 
 #: src/widget_factory/pages.zig
@@ -8092,6 +8148,10 @@ msgstr ""
 msgid "Recent blocks"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Recently used emoji appear here."
+msgstr ""
+
 #: src/control_center/sections/display_rendering.zig
 msgid "Recommended"
 msgstr ""
@@ -8214,6 +8274,10 @@ msgstr ""
 
 #: src/clock/menus.zig
 msgid "Remove a city before adding another"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Remove favorite"
 msgstr ""
 
 #: src/files/app_search_filter_ui.zig
@@ -8971,6 +9035,10 @@ msgstr ""
 msgid "Search domains"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Search emoji…"
+msgstr ""
+
 #: src/control_center/sections/input_sources.zig
 msgid "Search layouts or languages…"
 msgstr ""
@@ -9077,6 +9145,10 @@ msgstr ""
 
 #: src/system_monitor/app.zig
 msgid "Select a process first"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Select an emoji and add it to favorites."
 msgstr ""
 
 #: src/printing/ladder.zig
@@ -9375,6 +9447,10 @@ msgstr ""
 msgid "Sized to fit your screen · move a slider to set your own"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Skin tones"
+msgstr ""
+
 #: src/files/app_paint.zig
 msgid "Skip"
 msgstr ""
@@ -9421,6 +9497,10 @@ msgstr ""
 
 #: src/files/app_menu.zig
 msgid "Smallest first"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Smileys"
 msgstr ""
 
 #: src/control_center/sections/appearance_materials.zig
@@ -9911,6 +9991,10 @@ msgstr ""
 
 #: src/files/properties.zig
 msgid "Symbolic link permissions cannot be changed"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Symbols"
 msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
@@ -10919,6 +11003,10 @@ msgstr ""
 
 #: src/files/app_service.zig
 msgid "Trash unavailable (gio not installed)"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Travel"
 msgstr ""
 
 #: src/control_center/search_index.zig

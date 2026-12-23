@@ -19,7 +19,8 @@ pub const Box = struct {
     }
 };
 
-const max_width = 410;
+const min_width = 410;
+pub const hint_inset = 12;
 const button_height = 42;
 pub const bar_height = 58;
 pub const height = 88;
@@ -31,14 +32,24 @@ monitor: Box,
 cancel: Box,
 destination: Box,
 
-pub fn layout(output_width: i32) Toolbar {
-    const width = @min(max_width, output_width);
+/// Only the remaining textual controls and hint need translated room.
+pub const Room = struct { window: i32 = 0, monitor: i32 = 0, hint: i32 = 0 };
+
+pub fn layout(output_width: i32, room: Room) Toolbar {
+    const desired_window = @max(100, room.window);
+    const desired_monitor = @max(100, room.monitor);
+    const preferred = @max(min_width, 6 * 8 + 3 * 42 + 22 + desired_window + desired_monitor, room.hint + 2 * hint_inset);
+    const width = @min(preferred, output_width);
     const gap: i32 = @min(8, @divTrunc(width, 14));
     const usable = width - 6 * gap;
     const icon_width = @min(42, @divTrunc(usable, 6));
     const chevron_width = @min(24, @divTrunc(icon_width, 2) + 1);
-    const window_width = @divTrunc(usable - 3 * icon_width - chevron_width, 2);
-    const monitor_width = usable - 3 * icon_width - chevron_width - window_width;
+    const label_width = usable - 3 * icon_width - chevron_width;
+    const window_width = if (label_width >= desired_window + desired_monitor)
+        desired_window + @divTrunc(label_width - desired_window - desired_monitor, 2)
+    else
+        @divTrunc(label_width * desired_window, desired_window + desired_monitor);
+    const monitor_width = label_width - window_width;
     const video_x = 2 * gap + icon_width + chevron_width;
     const window_x = video_x + icon_width + gap;
     const monitor_x = window_x + window_width + gap;
@@ -115,8 +126,12 @@ pub fn controlAt(toolbar: Toolbar, output_x: f64, output_y: f64) ?Control {
 }
 
 test "capture toolbar input follows the same boxes on wide and narrow outputs" {
-    for ([_]i32{ 1920, 320 }) |output_width| {
-        const toolbar = layout(output_width);
+    for ([_]i32{ 1920, 320, 1920, 320 }, [_]Room{ .{}, .{}, .{ .window = 150, .monitor = 170, .hint = 460 }, .{ .window = 150, .monitor = 170, .hint = 460 } }) |output_width, room| {
+        const toolbar = layout(output_width, room);
+        if (output_width == 1920) {
+            try std.testing.expect(toolbar.window.width >= room.window and toolbar.monitor.width >= room.monitor);
+            try std.testing.expect(toolbar.box.width >= room.hint + 2 * hint_inset);
+        }
         try std.testing.expect(toolbar.box.x >= 0);
         try std.testing.expect(toolbar.box.x + toolbar.box.width <= output_width);
         try std.testing.expectEqual(toolbar.modes[0].x + toolbar.modes[0].width, toolbar.destination.x);
@@ -143,7 +158,7 @@ test "capture toolbar input follows the same boxes on wide and narrow outputs" {
 
 test "destination menu anchors under screenshot and keeps its two choices distinct" {
     for ([_]i32{ 320, 1920 }) |width| {
-        const toolbar = layout(width);
+        const toolbar = layout(width, .{});
         const menu = DestinationMenu.layout(toolbar, width, 600).?;
         try std.testing.expect(menu.box.x >= 0 and menu.box.x + menu.box.width <= width);
         try std.testing.expect(menu.box.y >= toolbar.box.y + bar_height);

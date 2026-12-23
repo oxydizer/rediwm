@@ -38,7 +38,7 @@ pub const Section = struct {
 
 fn text(value: []const u8, size: f32, dim: bool) W {
     const palette = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = value, .font_size = size, .weight = if (dim) 400 else 600, .color = if (dim) palette.dim else palette.fg } } };
+    return .{ .kind = .{ .text = .{ .content = value, .font_size = size, .weight = if (dim) 400 else 600, .color = if (dim) palette.dim else palette.fg, .wrap = dim } } };
 }
 
 fn container(a: std.mem.Allocator, direction: ui.layout.Direction, items: []const W) !W {

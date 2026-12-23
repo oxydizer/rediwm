@@ -167,7 +167,7 @@ pub fn paste(owner: ?*anyopaque, id: usize) void {
 
 /// Send only to the focused client, leaving the physical keyboard, shortcut
 /// dispatcher and the user's held modifiers untouched.
-fn sendPaste(seat: *wlr.Seat, terminal: bool) void {
+pub fn sendPaste(seat: *wlr.Seat, terminal: bool) void {
     const keyboard = seat.getKeyboard() orelse return;
     const map = keyboard.keymap orelse return;
     const ctrl = map.modGetIndex("Control");

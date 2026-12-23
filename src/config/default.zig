@@ -513,6 +513,7 @@ pub const source =
     \\"super+e"           = "spawn default-file-manager"
     \\"super+space"       = "toggle_start_menu"
     \\"super+v"           = "toggle_clipboard"
+    \\"ctrl+period"       = "toggle_emoji"
     \\"super+shift+space" = "input_source_next"
     \\
     \\# Window management

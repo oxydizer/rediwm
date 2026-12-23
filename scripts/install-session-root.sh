@@ -64,6 +64,7 @@ install -Dm644 "$release_dir/share/applications/rediwm-mimeapps.list" "${datadir
 install -Dm644 "$release_dir/share/icons/hicolor/256x256/apps/redi-video-icon.png" "${datadir}/icons/hicolor/256x256/apps/redi-video-icon.png"
 install -Dm644 "$release_dir/share/icons/hicolor/512x512/apps/redi-video-icon.png" "${datadir}/icons/hicolor/512x512/apps/redi-video-icon.png"
 install -Dm644 "$release_dir/share/licenses/rediwm/miniaudio-LICENSE" "${datadir}/licenses/rediwm/miniaudio-LICENSE"
+install -Dm644 "$release_dir/share/licenses/rediwm/UNICODE-LICENSE.txt" "${datadir}/licenses/rediwm/UNICODE-LICENSE.txt"
 if [ -z "$dest" ] && command -v update-mime-database >/dev/null 2>&1; then update-mime-database "${datadir}/mime"; fi
 if [ -z "$dest" ] && command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "${datadir}/applications"; fi
 install -Dm644 "$repo_dir/data/rediwm-portals.conf" "${datadir}/xdg-desktop-portal/rediwm-portals.conf"

@@ -16,12 +16,13 @@ pub const Section = struct {
         section.children[1] = content;
         if (search.matchesDestination(cc, &section.children[1])) cc.disclosed.insert(id);
         const open = cc.disclosed.contains(id);
+        const data: ui.layout.ButtonData = .{ .variant = .ghost, .trailing_icon = if (open) .chevron_down else .chevron_right, .alignment = .left, .label = title, .owner = cc, .id = @backingInt(id), .on_click = toggle };
         section.children = .{
             .{
                 .name = @tagName(id),
-                .kind = .{ .button = .{ .variant = .ghost, .trailing_icon = if (open) .chevron_down else .chevron_right, .alignment = .left, .label = title, .owner = cc, .id = @backingInt(id), .on_click = toggle } },
+                .kind = .{ .button = data },
                 .height = .{ .fixed = panel.metrics.control_height },
-                .width = .{ .fixed = panel.metrics.disclosure_width },
+                .width = .{ .fixed = ui.measure.buttonWidth(data, panel.metrics.disclosure_width, cc.toplevel.render_scale) },
             },
             content,
         };
