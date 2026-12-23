@@ -126,7 +126,7 @@ $(out)/librediwm-native.a: $(nested_objects) $(common)
 	$(AR) rcs $@ $^
 
 .DELETE_ON_ERROR:
-$(out)/scene.zig: $(gpu_headers) gles.h vulkan.h protocols.h dmabuf.h ../surface_transform.h $(scene_headers) server.h $(node_headers) ../surface_layout.h Makefile | $(out)
+$(out)/scene.zig: $(gpu_headers) $(wildcard *.h) ../surface_transform.h $(scene_headers) server.h $(node_headers) ../surface_layout.h Makefile | $(out)
 	zig translate-c -lc $(scene_flags) $(shell pkg-config --cflags $(libs)) -I$(out) protocols.h > $@
 
 .PHONY: frame-test-object
