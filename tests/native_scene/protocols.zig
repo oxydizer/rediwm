@@ -317,3 +317,97 @@ test "only matching visible heads release older barriers and resume asynchronous
     c.pacing_schedule(&server, 0);
     try expect(timeout == 0);
 }
+
+const List = c.struct_wl_list;
+var notifications: List = undefined;
+var events: [3]u32 = @splat(0);
+
+export fn wl_resource_get_version(r: [*c]const c.struct_wl_resource) c_int {
+    return entry(@constCast(r)).version;
+}
+export fn wl_resource_get_link(r: R) [*c]List {
+    return &r.*.link;
+}
+export fn wl_resource_from_link(link: [*c]List) R {
+    const ptr: *List = link;
+    const r: *c.struct_wl_resource = @fieldParentPtr("link", ptr);
+    return r;
+}
+export fn wl_resource_add_destroy_listener(_: R, listener: [*c]c.struct_wl_listener) void {
+    c.wl_list_insert(&notifications, &listener.*.link);
+}
+export fn wl_resource_get_client(r: R) Client {
+    return r.*.client;
+}
+export fn wl_resource_post_event(r: R, opcode: u32, ...) void {
+    if (r == entries[3].handle()) events[opcode] += 1;
+}
+
+fn queueFeedback(server: *c.struct_server, surface: *c.struct_surface) void {
+    globals = 0;
+    events = @splat(0);
+    c.wl_list_init(&notifications);
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.output_bindings);
+    c.wl_list_init(&surface.feedback);
+    c.wl_list_init(&surface.pending_feedback);
+    c.wl_list_insert(&server.surfaces, &surface.link);
+    surface.visual.visible_outputs = 1;
+    entries[2].data = surface;
+    std.debug.assert(c.init_presentation(server, c.CLOCK_MONOTONIC));
+    bindings[2].?(null, server, 2, 0);
+    const requests = entries[0].requests(c.struct_wp_presentation_interface);
+    requests.feedback.?(null, entries[0].handle(), entries[2].handle(), 3);
+    requests.destroy.?(null, entries[0].handle());
+    c.wl_list_insert_list(&surface.feedback, &surface.pending_feedback);
+    c.wl_list_init(&surface.pending_feedback);
+}
+
+test "presentation wins once across two submissions and filters output clients" {
+    var server: c.struct_server = .{};
+    var surface: c.struct_surface = .{};
+    queueFeedback(&server, &surface);
+    try expect(entries[3].version == 2);
+    for (entries[4..7], 0..) |*output, i| {
+        output.data = &server.heads[i / 2];
+        output.resource.client = if (i == 1) @ptrCast(&globals) else null;
+        c.wl_list_insert(&server.output_bindings, &output.resource.link);
+    }
+    var first: List = undefined;
+    var second: List = undefined;
+    try expect(c.sample_feedback(&server, &first, 0));
+    try expect(c.sample_feedback(&server, &second, 0));
+    c.discard_feedback(&surface.feedback);
+    try expect(c.wl_list_empty(&first) == 0 and c.wl_list_empty(&second) == 0);
+    c.presented(&server, &second, 0, 1, 2, 3, 0, 4, 0);
+    try expect(c.wl_list_empty(&first) != 0 and c.wl_list_empty(&second) != 0);
+    try expect(c.wl_list_empty(&notifications) != 0);
+    try expect(events[0] == 1 and events[1] == 1 and events[2] == 0);
+}
+
+test "discard waits for final sample, retry survives and surface loss unlinks samples" {
+    var server: c.struct_server = .{};
+    var surface: c.struct_surface = .{};
+    var a: List = undefined;
+    var b: List = undefined;
+    queueFeedback(&server, &surface);
+    try expect(c.sample_feedback(&server, &a, 0));
+    c.discard_samples(&a, true);
+    try expect(events[2] == 0 and c.wl_list_empty(&surface.feedback) == 0);
+    try expect(c.sample_feedback(&server, &a, 0));
+    try expect(c.sample_feedback(&server, &b, 0));
+    c.discard_samples(&a, false);
+    try expect(events[2] == 0);
+    c.discard_samples(&b, false);
+    try expect(events[2] == 1 and c.wl_list_empty(&notifications) != 0);
+    queueFeedback(&server, &surface);
+    try expect(c.sample_feedback(&server, &a, 0));
+    const link: *List = notifications.next;
+    const listener: *c.struct_wl_listener = @fieldParentPtr("link", link);
+    listener.notify.?(listener, null);
+    try expect(events[2] == 1 and c.wl_list_empty(&a) != 0 and c.wl_list_empty(&surface.feedback) != 0);
+    queueFeedback(&server, &surface);
+    surface.visual.visible_outputs = 0;
+    try expect(c.sample_feedback(&server, &a, 0));
+    try expect(events[2] == 1 and c.wl_list_empty(&a) != 0);
+}
