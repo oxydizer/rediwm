@@ -823,6 +823,7 @@ const Tree = view.Tree(Popup, struct {
     pub const media = true;
     pub const settings = true;
     pub const MediaAction = @import("media").Action;
+    pub const MediaPresentation = Self.media_presentation;
     pub const muteDevice = Self.muteDevice;
     pub const deviceChanged = Self.deviceChanged;
     pub const volumeChanged = Self.volumeChanged;
