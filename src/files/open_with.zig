@@ -433,14 +433,14 @@ pub const State = struct {
 
     /// Files' existing host path. Desktop uses prepareLaunch and executes the
     /// same request on its worker instead of launching on the compositor thread.
-    pub fn open(self: *State) bool {
+    pub fn open(self: *State, host: @import("../start_menu/open_files.zig").Host) bool {
         var intent = self.prepareLaunch() catch {
             self.message = tr("Could not prepare this application launch.");
             return false;
         } orelse return false;
         defer intent.deinit();
         var why: associations.Why = .{};
-        intent.execute(&why) catch |err| {
+        intent.execute(host, &why) catch |err| {
             self.message = if (err == error.DefaultFailed) tr("Opened, but could not save the default app") else tr("Could not open with this app. Choose another.");
             return err == error.DefaultFailed;
         };
@@ -575,12 +575,11 @@ test {
 
 test "Open With search filters the current mode and resets the selected row and scroll" {
     const a = std.testing.allocator;
-    const dummy: *anyopaque = @ptrFromInt(1);
     var entries = [_]associations.Applications.Entry{
-        .{ .app = dummy, .name = "Default", .icons = &.{}, .is_default = true },
-        .{ .app = dummy, .name = "Text Éditor", .icons = &.{}, .is_default = false },
-        .{ .app = dummy, .name = "Viewer", .icons = &.{}, .is_default = false },
-        .{ .app = dummy, .name = "Alternate Éditor", .id = "org.example.alt.desktop", .icons = &.{}, .is_default = false },
+        .{ .name = "Default", .icons = &.{}, .is_default = true },
+        .{ .name = "Text Éditor", .icons = &.{}, .is_default = false },
+        .{ .name = "Viewer", .icons = &.{}, .is_default = false },
+        .{ .name = "Alternate Éditor", .id = "org.example.alt.desktop", .icons = &.{}, .is_default = false },
     };
     var picker: State = .{ .apps = .{ .arena = std.heap.ArenaAllocator.init(a), .recommended = 3 }, .focus = .search };
     defer picker.deinit();

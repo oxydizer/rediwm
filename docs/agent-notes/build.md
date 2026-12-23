@@ -60,3 +60,40 @@ wlroots bindings in `src/wlr/AGENTS.md`.
   system; per-frame rasters stay below it. Window-sized caches that sit idle
   are released on a deadline (desktop canvas, Settings' repaint images), and
   the wallpaper is only a texture (`server/wallpaper.zig` `Wallpaper`).
+
+## Compositor without GLib
+
+The compositor uses the native D-Bus worker in `src/storage/volume_bus.zig`,
+the desktop handler catalog in `src/mime_handlers.zig`, and system TZif data
+in `src/clock/timezone.zig`. Keep direct GLib, GObject, GIO and librsvg calls
+out of the compositor. Use `readelf -d zig-out/bin/rediwm` to check direct
+dependencies. The normal build uses the distribution's HarfBuzz and libinput,
+which can load GLib indirectly through font shaping or libwacom.
+
+On Linux, `scripts/build-glib-free.sh` builds the compositor alone with private
+HarfBuzz and libinput libraries and checks the installed binary with `ldd`.
+The script requires Meson, Ninja, curl, tar, sha256sum, C and C++ compilers,
+libevdev and mtdev development files, and the usual compositor dependencies.
+The source archives are pinned by SHA-256. The script uses the system libinput
+quirks and udev data. The private build omits libwacom tablet identification.
+Keep `zig-out/glib-free/bin/rediwm` with its sibling `../lib/rediwm-core`.
+The runtime dependency check can fail if other distribution libraries pull in
+GLib. Run the headless check with the same binary.
+
+```sh
+scripts/build-glib-free.sh -Doptimize=ReleaseSafe
+python3 tests/startup_warmup.py --binary zig-out/glib-free/bin/rediwm
+```
+
+A full install includes a short-lived `rediwm-gsettings` helper for proxy
+preferences and GTK button layout backup and restore. Use `-Dgsettings=false`
+with a fresh prefix to omit the helper. Proxy configuration is unavailable
+without it. External tools such as `gio trash` and `gsettings` for GTK theme
+notifications, bundled apps and test fixtures have their own dependencies.
+
+The native player and Files MPRIS link do not use GIO. Test direct ELF
+dependencies after a normal Linux build with
+`python3 tests/native_player_dependencies.py`. Files still uses GdkPixbuf,
+GLib and GObject for its image fallback; a distro library can load GIO
+transitively. This is not a claim that the full install lacks GIO: the
+optional transfer and GSettings helpers and PDF printing retain it.

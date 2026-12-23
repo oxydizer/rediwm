@@ -414,7 +414,7 @@ fn actionFace(server: *Server, target: *Toplevel, slot: Slot) Face {
 }
 
 fn layoutFace(slot: Slot, command: ?window_commands.Command) Face {
-    if (command) |chosen| if (chosen == .swap) return .{
+    if (command) |chosen| if (chosen == .swap and chosen.swap.join_tile == null) return .{
         .label = if (chosen.swap.side == .before) i18n.tr("Swap Left") else i18n.tr("Swap Right"),
         .glyph = .swap,
     };

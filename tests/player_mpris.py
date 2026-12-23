@@ -115,6 +115,7 @@ def changed_props(signal):
 
 def run():
     fixture = Path(next(a for a in sys.argv[1:] if not a.startswith("--")))
+    native_runtime = "--native-runtime" in sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix="rediwm-player-mpris-") as directory:
         tmp = Path(directory)
         music, other = tmp / "music", tmp / "other"
@@ -284,12 +285,14 @@ def run():
             wait_for(lambda: url().endswith("/c.wav"), "OpenUri c")
             # Track: the track starts again at its end.
             bus.set("LoopStatus", "s", "Track")
-            assert "loop=Track" in (state / "rediwm/player.ini").read_text()
+            wait_for(lambda: (state / "rediwm/player.ini").exists() and "loop=Track" in (state / "rediwm/player.ini").read_text(),
+                     "LoopStatus was not published to the state file")
             bus.call("Seek", "x", 2 * SECOND)
             wait_for(lambda: position() < SECOND and url().endswith("/c.wav"), "LoopStatus Track did not replay the track", timeout=5)
             assert bus.get("PlaybackStatus") == "Playing"
             # Playlist: the last track has a Next, round to the first playable.
             bus.set("LoopStatus", "s", "Playlist")
+            wait_for(lambda: "d.wav" in track_names(), "new directory listing was not published")
             d_id = next(i for i, n in zip(tracks(), track_names()) if n == "d.wav")
             bus.call("GoTo", "o", d_id, iface=TRACKLIST)
             wait_for(lambda: url().endswith("/d.wav"), "GoTo d")
@@ -327,6 +330,20 @@ def run():
             bus.call("Stop")
             player.wait(timeout=5)
             assert any(changed_props(s)[1].get("PlaybackStatus") == "Stopped" for s in bus.since(mark, "PropertiesChanged"))
+            if native_runtime:
+                # A second launch forwards to the owner and exits, not a
+                # second playback engine. The owner must accept the new URI.
+                player = start(music / "c.wav")
+                second = start(other / "x.wav")
+                assert second.wait(timeout=5) == 0, "forwarding process failed"
+                assert player.poll() is None, "the original player exited"
+                wait_for(lambda: url().endswith("/x.wav"), "second launch did not reach the original player")
+                bus.call("Pause")
+                mark = bus.mark()
+                player.terminate()
+                assert player.wait(timeout=5) == 0, "SIGTERM did not retire the native player"
+                wait_for(lambda: any(changed_props(s)[1].get("PlaybackStatus") == "Stopped" for s in bus.since(mark, "PropertiesChanged")),
+                         "SIGTERM emitted no Stopped")
             print("player MPRIS: ok")
         except Exception:
             log.flush()

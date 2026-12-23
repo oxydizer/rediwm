@@ -291,14 +291,13 @@ pub fn build(b: *std.Build) void {
     compositor.root_module.linkSystemLibrary("harfbuzz", .{});
     compositor.root_module.linkSystemLibrary("fontconfig", .{});
     compositor.root_module.linkSystemLibrary("cairo", .{});
-    compositor.root_module.linkSystemLibrary("glib-2.0", .{}); // Calendar world time zones.
     // Pointer/keyboard device config for the control center's Input section
     // (accel speed, natural scroll, tap-to-click).
     compositor.root_module.linkSystemLibrary("libinput", .{});
     compositor.root_module.linkSystemLibrary("libudev", .{});
     compositor.root_module.linkSystemLibrary("png16", .{});
     support.addWallpaperCodec(b, compositor.root_module);
-    support.addVolumes(b, compositor.root_module);
+    support.addVolumes(b, compositor.root_module, dbus_mod, wayland, platform_mod);
     // PipeWire's PulseAudio-compat client library — see src/audio/pipewire.zig.
     compositor.root_module.linkSystemLibrary("libpulse", .{});
     addBass(b, compositor.root_module);
@@ -330,14 +329,17 @@ pub fn build(b: *std.Build) void {
     compositor.root_module.addCSourceFile(.{ .file = b.path("src/gpu_timing.c"), .flags = &.{"-std=c11"} });
     b.step("rediwm", "Build the compositor").dependOn(&compositor.step);
 
-    b.installArtifact(compositor);
+    const install_compositor = b.addInstallArtifact(compositor, .{});
+    b.getInstallStep().dependOn(&install_compositor.step);
+    b.step("install-compositor", "Install only the compositor executable").dependOn(&install_compositor.step);
+    if (b.option(bool, "private-input-text", "Look for private HarfBuzz and libinput beside the compositor") orelse false)
+        compositor.root_module.addRPathSpecial("$ORIGIN/../lib/rediwm-core");
     // Real compositor input path + private native MPRIS fixture.
     const run_media_input = b.addSystemCommand(&.{"python3"});
     run_media_input.addFileArg(b.path("tests/media_keyboard.py"));
     run_media_input.addArtifactArg(compositor);
     run_media_input.addArtifactArg(media_bus_test);
     b.step("test-media-input", "Qualify headless native media keys and MPRIS delivery").dependOn(&run_media_input.step);
-
 
     const msg_cli = b.addExecutable(.{
         .name = "rediwm-msg",
@@ -433,7 +435,57 @@ pub fn build(b: *std.Build) void {
     session.ws_mod.addImport("key_file", key_file_mod);
     const session_supervisor = session.session_supervisor;
 
-    const zig_tests = tests.addZig(ctx, session);
+    const settings_helper = b.addExecutable(.{
+        .name = "rediwm-gsettings",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/gsettings_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    settings_helper.root_module.addImport("platform", platform_mod);
+    settings_helper.root_module.addImport("dbus", dbus_mod);
+    inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| settings_helper.root_module.linkSystemLibrary(lib, .{});
+    if (b.option(bool, "gsettings", "Install GTK window control and proxy integration") orelse true) b.installArtifact(settings_helper);
+
+    const zig_tests = tests.addZig(ctx, session, settings_helper);
+    const appimage_registration = b.createModule(.{ .root_source_file = b.path("src/appimage_registration_tests.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    appimage_registration.addImport("key_file", key_file_mod);
+    appimage_registration.addImport("i18n", i18n_mod);
+    appimage_registration.addImport("wayland", wayland);
+    appimage_registration.addImport("platform", platform_mod);
+    appimage_registration.addImport("dbus", dbus_mod);
+    appimage_registration.addImport("c", c_headers.libc);
+    appimage_registration.addImport("c_gfx", c_headers.gfx);
+    const run_appimage_registration = b.addRunArtifact(b.addTest(.{ .root_module = appimage_registration }));
+    b.step("test-appimage-registration", "Test native AppImage launcher and MIME registration without executing images").dependOn(&run_appimage_registration.step);
+    zig_tests.test_step.dependOn(&run_appimage_registration.step);
+    const native_open_probe = b.addExecutable(.{
+        .name = "native-open-probe",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/native_open_probe.zig"), .target = target, .optimize = optimize, .link_libc = true }),
+    });
+    inline for (.{ .{ "key_file", key_file_mod }, .{ "i18n", i18n_mod }, .{ "wayland", wayland }, .{ "platform", platform_mod }, .{ "dbus", dbus_mod }, .{ "c", c_headers.libc }, .{ "c_gfx", c_headers.gfx } }) |entry| native_open_probe.root_module.addImport(entry[0], entry[1]);
+    const native_open_fixture = b.addExecutable(.{
+        .name = "native-open-bus-fixture",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+    });
+    native_open_fixture.root_module.addCSourceFile(.{ .file = b.path("tests/native_open_bus.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    native_open_fixture.root_module.linkSystemLibrary("gio-2.0", .{});
+    const native_open_bus = b.addRunArtifact(native_open_fixture);
+    native_open_bus.addArtifactArg(native_open_probe);
+    const native_open_local = b.addSystemCommand(&.{"python3"});
+    native_open_local.addFileArg(b.path("tests/native_file_launch.py"));
+    native_open_local.addArtifactArg(native_open_probe);
+    const native_open_test = b.step("test-native-file-launch", "Test native local application launch and private-bus delivery");
+    native_open_test.dependOn(&native_open_local.step);
+    native_open_test.dependOn(&native_open_bus.step);
+    zig_tests.test_step.dependOn(&native_open_local.step);
+    zig_tests.test_step.dependOn(&native_open_bus.step);
+    const install_native_open_probe = b.addInstallArtifact(native_open_probe, .{});
+    const build_native_open_fixture = b.step("build-native-file-launch-fixture", "Build native file launcher and private-bus test fixture");
+    build_native_open_fixture.dependOn(&install_native_open_probe.step);
+    build_native_open_fixture.dependOn(&native_open_fixture.step);
     const run_key_file_tests = b.addRunArtifact(b.addTest(.{ .root_module = key_file_mod }));
     b.step("test-key-file", "Test INI, desktop entries and MIME associations").dependOn(&run_key_file_tests.step);
     zig_tests.test_step.dependOn(&run_key_file_tests.step);
@@ -461,9 +513,10 @@ pub fn build(b: *std.Build) void {
     }
 
     const app_modules = .{
-        files.root_module, images.root_module, editor.root_module, pdf.root_module, share_picker.root_module,
-        monitor.root_module, calculator.root_module, widget_factory.root_module, theme_editor.root_module, clock.root_module, rediterm.root_module,
-        files_tests.root_module, images_tests.root_module, editor_tests.root_module, pdf_tests.root_module, clock_tests.root_module,
+        files.root_module,       images.root_module,      editor.root_module,         pdf.root_module,          share_picker.root_module,
+        monitor.root_module,     calculator.root_module,  widget_factory.root_module, theme_editor.root_module, clock.root_module,
+        rediterm.root_module,    files_tests.root_module, images_tests.root_module,   editor_tests.root_module, pdf_tests.root_module,
+        clock_tests.root_module,
     };
     inline for (app_modules) |module| {
         module.addImport("app_kit", app_kit_mod);
@@ -472,7 +525,7 @@ pub fn build(b: *std.Build) void {
     }
     inline for (.{ clock.root_module, clock_tests.root_module }) |module| {
         module.addImport("dbus", dbus_mod);
-        inline for (.{ "wayland-server", "glib-2.0" }) |lib| module.linkSystemLibrary(lib, .{});
+        module.linkSystemLibrary("wayland-server", .{});
     }
     inline for (app_modules ++ .{ compositor.root_module, ui_tests_module, ipc_tests_module, protocol_mod, session_supervisor.root_module, session_tests.root_module, share_picker_tests.root_module, dbus_tests.root_module }) |module| {
         module.addImport("install_paths", layout.options);

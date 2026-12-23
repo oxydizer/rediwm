@@ -8,7 +8,7 @@ const i18n = @import("i18n");
 const std = @import("std");
 const panel = @import("../panel.zig");
 const proxy = @import("../../network/proxy.zig");
-const gsettings = @import("../../network/proxy_gsettings.zig");
+const gsettings = @import("../../settings_bridge.zig");
 const ui = @import("ui");
 const W = ui.layout.Widget;
 const Allocator = std.mem.Allocator;
@@ -45,7 +45,7 @@ fn fill(cc: *panel.ControlCenter) void {
     const state = &cc.network.proxy;
     const config = cc.server.systemProxy();
     state.fields.release();
-    state.available = gsettings.available();
+    state.available = cc.server.proxy_available;
     state.mode = @intFromEnum(config.mode);
     var port: [8]u8 = undefined;
     const pairs = [_]struct { host: Field, port: Field, endpoint: proxy.Endpoint }{

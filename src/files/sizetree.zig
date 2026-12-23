@@ -15,10 +15,9 @@
 //! work, `lookup` reads what is known. Workers resolve a path to its node
 //! (opening it, which may block on a slow disk) and read directories.
 //!
-//! Nothing here watches the filesystem yet: a measured folder is measured
-//! again when a window asks to `revalidate` it and its result is older than
-//! `revalidate_after_ms`, keeping its last total (shown as approximate) while
-//! the walk runs.
+//! A process-wide notification listener wakes workers on directory changes.
+//! Explicit revalidation also refreshes old measurements, keeping the last
+//! total (shown as approximate) while the walk runs.
 //! A first scan publishes an evolving subtotal, not a complete measurement.
 //! Revalidation retains the previous total until individual directory reads
 //! replace their cached contributions, so that total can also change during
@@ -95,13 +94,17 @@ pub const Key = struct {
 
     /// Convert libc stat identity to the representation used by dirwalk.
     pub fn fromStat(info: *const c.struct_stat) Key {
-        const raw: u64 = @intCast(info.st_dev);
+        return fromDeviceInode(@intCast(info.st_dev), @intCast(info.st_ino));
+    }
+
+    /// Convert raw libc device and inode fields already recorded by a worker.
+    pub fn fromDeviceInode(raw: u64, ino: u64) Key {
         const dev = if (builtin.os.tag == .linux) blk: {
             const major = ((raw >> 8) & 0xfff) | ((raw >> 32) & 0xfffff000);
             const minor = (raw & 0xff) | ((raw >> 12) & 0xffffff00);
             break :blk (major << 32) | minor;
         } else raw;
-        return .{ .dev = dev, .ino = @intCast(info.st_ino) };
+        return .{ .dev = dev, .ino = ino };
     }
 };
 pub const Id = u32;
@@ -188,6 +191,12 @@ pub const Service = struct {
     mutation_applied_epoch: u64 = 0,
     watcher: ?platform.watch.Watcher = null,
     notifications_enabled: bool = false,
+    notification_thread: ?std.Thread = null,
+    /// Control descriptor interrupts the listener on shutdown or watch replacement.
+    notification_wake_fd: c_int = -1,
+    /// Results wake the Files process when it is otherwise idle.
+    update_wake_fd: c_int = -1,
+    update_pending: std.atomic.Value(bool) = .init(false),
     notification_degraded: bool = false,
     notification_reset: bool = false,
     notification_retry_ms: i64 = 0,
@@ -266,6 +275,10 @@ pub const Service = struct {
         errdefer _ = c.pthread_mutex_destroy(&self.mutex);
         if (c.pthread_cond_init(&self.cond, null) != 0) return error.CondInitFailed;
         errdefer _ = c.pthread_cond_destroy(&self.cond);
+        self.notification_wake_fd = platform.wake.create() orelse return error.WakeDescriptorCreateFailed;
+        errdefer _ = c.close(self.notification_wake_fd);
+        self.update_wake_fd = platform.wake.create() orelse return error.WakeDescriptorCreateFailed;
+        errdefer _ = c.close(self.update_wake_fd);
         var spawned: std.ArrayList(std.Thread) = .empty;
         errdefer {
             self.requestStop();
@@ -288,6 +301,7 @@ pub const Service = struct {
     pub fn requestStop(self: *Service) void {
         self.lockAt(@src());
         self.stop = true;
+        platform.wake.signal(self.notification_wake_fd);
         self.park_stop.store(true, .release);
         if (self.mutation_hub) |hub| hub.wakeWaiters();
         _ = c.pthread_cond_broadcast(&self.cond);
@@ -299,6 +313,7 @@ pub const Service = struct {
     pub fn destroy(self: *Service) void {
         self.requestStop();
         for (self.threads) |thread| thread.join();
+        if (self.notification_thread) |thread| thread.join();
         // Workers have joined. Drain service-owned retirement before freeing storage.
         while (!self.advanceRemoved(std.math.maxInt(usize))) {}
         if (self.watcher) |*watcher| watcher.deinit();
@@ -321,6 +336,8 @@ pub const Service = struct {
         self.paths.deinit(a);
         _ = c.pthread_cond_destroy(&self.cond);
         _ = c.pthread_mutex_destroy(&self.mutex);
+        _ = c.close(self.notification_wake_fd);
+        _ = c.close(self.update_wake_fd);
         a.destroy(self);
     }
 
@@ -410,6 +427,21 @@ pub const Service = struct {
 
     pub fn bump(self: *Service) void {
         _ = self.generation.fetchAdd(1, .release);
+        // While scans are active, the UI already has its bounded progress
+        // cadence. Notify on idle changes and when the last worker finishes.
+        if (self.working == 0 and !self.update_pending.swap(true, .acq_rel))
+            platform.wake.signal(self.update_wake_fd);
+    }
+
+    pub fn wakeFd(self: *const Service) c_int {
+        return self.update_wake_fd;
+    }
+
+    pub fn drainWake(self: *Service) void {
+        platform.wake.drain(self.update_wake_fd);
+        // The UI next reads the generation, including any bumps coalesced
+        // before this clear. Later bumps must leave a fresh readable wake.
+        _ = self.update_pending.swap(false, .acq_rel);
     }
 
     // ---- UI side ----
@@ -440,6 +472,13 @@ pub const Service = struct {
             self.degradeNotifications();
             break :blk null;
         };
+        if (self.threads.len != 0) {
+            self.notification_thread = std.Thread.spawn(.{}, @import("sizetree_notifications.zig").run, .{self}) catch blk: {
+                // Preserve live updates under thread resource exhaustion.
+                std.log.warn("folder sizes: notification listener unavailable; using retry polling", .{});
+                break :blk null;
+            };
+        }
         _ = c.pthread_cond_broadcast(&self.cond);
     }
 
@@ -512,6 +551,7 @@ pub const Service = struct {
         if (!self.notification_degraded) {
             self.notification_degraded = true;
             self.notification_retry_ms = nowMs() + 5000;
+            platform.wake.signal(self.notification_wake_fd);
             self.bump();
         }
     }
@@ -522,6 +562,9 @@ pub const Service = struct {
         self.watched.clearRetainingCapacity();
         for (self.nodes.items) |*node| node.watch = platform.watch.none;
         self.notification_reset = false;
+        // A prior degradation may already be active; always interrupt the
+        // listener when the watched descriptor changes.
+        platform.wake.signal(self.notification_wake_fd);
         self.degradeNotifications();
         self.dirtyAllWatched();
     }

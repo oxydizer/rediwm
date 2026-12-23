@@ -10,6 +10,16 @@ pub fn validId(zone: []const u8) bool {
     return true;
 }
 
+/// Standard installations link /etc/localtime into the zoneinfo tree.
+/// The returned identifier borrows the caller's buffer.
+pub fn systemId(io: std.Io, buffer: []u8) ?[]const u8 {
+    const len = std.Io.Dir.readLinkAbsolute(io, "/etc/localtime", buffer) catch return null;
+    const marker = "zoneinfo/";
+    const start = std.mem.indexOf(u8, buffer[0..len], marker) orelse return null;
+    const id = buffer[start + marker.len .. len];
+    return if (validId(id)) id else null;
+}
+
 /// The caller's arena owns the table. Keep UTC available separately, even on
 /// systems where tzdata is missing.
 pub fn read(arena: std.mem.Allocator, io: std.Io) Iterator {

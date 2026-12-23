@@ -2,7 +2,7 @@
 //! audio in rediwm-player, and following what it plays.
 //!
 //! The player is a separate process (src/player/), so playback outlives this
-//! window. The link thread (player_link.c) only reports changes; while a
+//! window. The native link thread (player_link.zig) only reports changes; while a
 //! track plays in the folder on screen, a deadline repaints its progress ring.
 
 const std = @import("std");
@@ -25,14 +25,14 @@ const tick_ms = 250;
 /// Starts following the player. Once, after the window exists.
 pub fn startAudio(self: *App) void {
     if (self.audio_link != null or self.chooser != null or volumes_mod.disabled(self.environ)) return;
-    // Without a session bus GIO would try to autolaunch one.
+    // Without a session bus, there is no player to follow.
     if (self.environ.getPosix("DBUS_SESSION_BUS_ADDRESS") == null) {
         const runtime = self.environ.getPosix("XDG_RUNTIME_DIR") orelse return;
         var buf: [std.fs.max_path_bytes]u8 = undefined;
         const socket = std.fmt.bufPrintSentinel(&buf, "{s}/bus", .{runtime}, 0) catch return;
         if (std.c.access(socket, std.c.F_OK) != 0) return;
     }
-    self.audio_link = player_link.Link.start();
+    self.audio_link = player_link.Link.start(self.io, self.environ, self.reaper);
 }
 
 /// Readable when `drainAudio` has news; -1 before `startAudio`.
