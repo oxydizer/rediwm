@@ -4,6 +4,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("native_scene");
+const mapping = @import("native_texture_mapping.zig");
 const images = @import("native_gles_image.zig");
 const readPixels = @import("native_gles_read.zig").readPixels;
 const alloc = std.heap.c_allocator;
@@ -77,11 +78,9 @@ pub const Graphics = struct {
         if (convert) c.uniform_4fv(program, program.loc.source_color, 1, &color);
         const image = view.buffer.*.image;
         const inverted = images.bindClient(image) orelse return false;
-        var uv: [8]f32 = undefined;
-        var dst: [4]f32 = undefined;
-        if (!c.texture_mapping(draw, inverted, &uv, &dst)) return false;
-        c.uniform_4fv(program, program.loc.coords, 2, &uv);
-        c.uniform_4fv(program, program.loc.dst, 1, &dst);
+        const corners = mapping.map(draw, inverted) orelse return false;
+        c.uniform_4fv(program, program.loc.coords, 2, &corners.uv);
+        c.uniform_4fv(program, program.loc.dst, 1, &corners.dst);
         c.uniform_1f(program, program.loc.alpha, view.item.content.opacity);
         c.uniform_1f(program, program.loc.@"opaque", if (c.pixman_image_get_format(image) == c.PIXMAN_x8r8g8b8) 1 else 0);
         c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);

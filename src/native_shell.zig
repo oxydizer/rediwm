@@ -3,6 +3,7 @@
 // its menu and the lock prompt.
 const std = @import("std");
 const c = @import("native_scene");
+const isWindow = @import("native_surface_role.zig").isWindow;
 const windows = @import("native_shell_windows.zig");
 const alloc = std.heap.c_allocator;
 const Server = c.struct_server;
@@ -134,7 +135,7 @@ const Shell = struct {
             if (node.type != c.REDIWM_NODE_TREE or !node.enabled) continue;
             const surface: *c.struct_surface = @ptrCast(@alignCast(node.data orelse return false));
             if (surface.drag_role or surface.layer != null or surface.x_unmanaged) continue;
-            if (!c.is_window(surface)) return false;
+            if (!isWindow(surface)) return false;
             const owner = c.window_owner(surface);
             const area = c.output_area(owner, true);
             const primary = server.heads[0].box;

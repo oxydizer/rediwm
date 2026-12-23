@@ -70,7 +70,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     archive.addFileInput(b.path("protocol/wlr-layer-shell-unstable-v1.xml"));
     if (renderer != .pixman) {
         archive.addFileInput(b.path("src/scene_quad.h"));
-        archive.addFileInput(b.path("src/native/texture_mapping.h"));
         archive.addFileInput(b.path("tools/scene_shaders.py"));
         archive.addDirectoryArg2(b.path("src/shaders"), .{ .prefix = "shader_dir=", .make_absolute = true });
     }

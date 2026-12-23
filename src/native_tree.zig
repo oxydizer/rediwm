@@ -1,6 +1,7 @@
 // Applied surfaces live in RediWM's scene tree, shared by rendering and
 // input. Unmapped or unattached surfaces keep a disabled node.
 const c = @import("native_scene");
+const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
 const Surface = c.struct_surface;
 const Server = c.struct_server;
@@ -123,7 +124,7 @@ pub export fn map_content(surface: *Surface) void {
         server.drag_icon == @as([*c]Surface, surface) or
         surface.tree.*.node.parent != &server.scene.*.tree;
     var enabled = surface.base != null and surface.visual.buffer.*.image != null and attached and !surface.minimized;
-    if (enabled and surface.map_id == 0 and c.is_window(surface)) {
+    if (enabled and surface.map_id == 0 and isWindow(surface)) {
         server.newest_window += 1;
         surface.map_id = server.newest_window;
         if (@hasDecl(c, "xwm_mapped")) {

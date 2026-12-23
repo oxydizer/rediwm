@@ -2,6 +2,7 @@
 // underlying wl_surface, so never retain a pointer to the mapped window.
 const std = @import("std");
 const c = @import("native_scene");
+const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
 const alloc = std.heap.c_allocator;
 const Resource = wl.Resource;
@@ -62,7 +63,7 @@ fn announce(server: *Server, subscription: *Subscription) void {
     const client = c.wl_resource_get_client(subscription.resource);
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
-        if (!c.is_window(surface) or surface.base == null or surface.map_id <= subscription.seen) continue;
+        if (!isWindow(surface) or surface.base == null or surface.map_id <= subscription.seen) continue;
         const handle = alloc.create(Handle) catch return c.wl_client_post_no_memory(client);
         handle.* = .{ .id = surface.map_id };
         handle.resource = wl.create_resource(client, 0, &c.ext_foreign_toplevel_handle_v1_interface, &handle_requests, handle, handleGone);
@@ -83,7 +84,7 @@ pub export fn foreign_sync(server: *Server) void {
     while (handles.next()) |handle| {
         var surfaces = wl.Surfaces.init(&server.surfaces);
         while (surfaces.next()) |surface| {
-            if (surface.map_id != handle.id or !c.is_window(surface) or surface.base == null) continue;
+            if (surface.map_id != handle.id or !isWindow(surface) or surface.base == null) continue;
             handle.update(surface);
             break;
         } else {

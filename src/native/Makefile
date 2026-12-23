@@ -38,10 +38,10 @@ ifneq (,$(findstring REDIWM_NATIVE_GPU,$(scene_flags)))
 gpu_headers := $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h
 endif
 ifeq ($(renderer),gles)
-gpu_headers += ../scene_dma_image.h ../scene_program_build.h ../scene_pass_uniform.h ../scene_quad.h texture_mapping.h $(out)/gles_sources.h $(out)/draw_uniforms.h
+gpu_headers += ../scene_dma_image.h ../scene_program_build.h ../scene_pass_uniform.h ../scene_quad.h $(out)/gles_sources.h $(out)/draw_uniforms.h
 endif
 ifeq ($(renderer),vulkan)
-gpu_headers += ../vk/dma_layout.h ../vk/pipeline_build.h ../scene_quad.h texture_mapping.h $(out)/shader_modules.h $(out)/draw_uniforms.h
+gpu_headers += ../vk/dma_layout.h ../vk/pipeline_build.h ../scene_quad.h $(out)/shader_modules.h $(out)/draw_uniforms.h
 endif
 common := $(protocol_objects) $(out)/node.o
 node_headers := color.h layer.h capture.h lock.h output.h window.h popup.h ../node_core.h ../node_attachment.h ../scene_graph.h ../scene_sector.h
@@ -172,7 +172,7 @@ test-nested test-nested-gpu: $(nested_test_protocols)
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/nested.zig -Mnative_scene=$(filter %.zig,$^) $(out)/$@.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1)
 
 # Records calls into a fake EGL and GL. The driver libraries are not linked.
-$(out)/gles.zig: $(out)/seat.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h ../scene_dma_image.h ../scene_program_build.h ../scene_pass_uniform.h ../scene_quad.h texture_mapping.h $(out)/gles_sources.h
+$(out)/gles.zig: $(out)/seat.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h ../scene_dma_image.h ../scene_program_build.h ../scene_pass_uniform.h ../scene_quad.h $(out)/gles_sources.h
 	zig translate-c -lc -DREDIWM_NATIVE_GPU=1 -DREDIWM_NATIVE_GLES=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 libdrm gbm egl glesv2) -I$(out) bindings.h > $@
 
 .PHONY: test-gles
@@ -180,7 +180,7 @@ test-gles: $(out)/gles.zig
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_gles.zig -Mnative_scene=$< -femit-bin=$(out)/gles-test.o
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/gles.zig -Mnative_scene=$< $(out)/gles-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1)
 
-$(out)/vulkan.zig: $(out)/seat.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h ../vk/dma_layout.h ../vk/pipeline_build.h ../scene_quad.h texture_mapping.h $(out)/shader_modules.h
+$(out)/vulkan.zig: $(out)/seat.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h ../vk/dma_layout.h ../vk/pipeline_build.h ../scene_quad.h $(out)/shader_modules.h
 	zig translate-c -lc -DREDIWM_NATIVE_GPU=1 -DREDIWM_NATIVE_VULKAN=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 libdrm gbm vulkan) -I$(out) bindings.h > $@
 
 .PHONY: test-vulkan

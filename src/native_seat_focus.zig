@@ -1,6 +1,7 @@
 // Pointer and keyboard focus follow the displayed scene. Shell panels, the
 // desktop, popup grabs, modal owners and the session lock may redirect them.
 const c = @import("native_scene");
+const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
 const Seat = c.struct_seat;
 const Server = c.struct_server;
@@ -175,7 +176,7 @@ fn chooseSelection(seat: *Seat) void {
         while (link != &server.stack) : (link = link.prev) {
             const view: *c.struct_scene_view = @fieldParentPtr("link", link);
             const surface: *Surface = view.surface orelse continue;
-            if (!c.is_window(surface) or !mapped(surface)) continue;
+            if (!isWindow(surface) or !mapped(surface)) continue;
             seat.selected = surface;
             break;
         }

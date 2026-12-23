@@ -2,6 +2,7 @@
 // Scanout regions stay packed horizontally regardless of logical placement.
 const std = @import("std");
 const c = @import("native_scene");
+const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
 const Row = @import("output/auto_row.zig");
 const Server = c.struct_server;
@@ -76,7 +77,7 @@ fn moved(value: i32, from: i32, to: i32) i32 {
 fn relocate(server: *Server, modes: []const Mode, boxes: []const Box) void {
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
-        if (surface.map_id == 0 or !c.is_window(surface)) continue;
+        if (surface.map_id == 0 or !isWindow(surface)) continue;
         const old = surface.visual.primary;
         if (old >= c.MAX_HEADS or server.heads[old].mode.identity == 0) continue;
         const previous = &server.heads[old];

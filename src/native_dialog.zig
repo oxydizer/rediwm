@@ -1,6 +1,7 @@
 // Unlike a subsurface, a transient has its own scene tree and can outlive
 // its owner. X11 and xdg toplevels share the same ownership rules.
 const c = @import("native_scene");
+const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
 const Surface = c.struct_surface;
 const Server = c.struct_server;
@@ -15,7 +16,7 @@ pub export fn window_owner(surface: *Surface) *Surface {
 pub export fn window_visible(surface: ?*Surface) bool {
     var cursor = surface;
     while (cursor) |s| : (cursor = s.owner) {
-        if (s.minimized or s.base == null or !c.is_window(s) or s.visual.buffer.*.image == null) return false;
+        if (s.minimized or s.base == null or !isWindow(s) or s.visual.buffer.*.image == null) return false;
     }
     return true;
 }
@@ -40,7 +41,7 @@ pub export fn window_refresh(server: *Server) void {
             c.map_content(surface);
             continue;
         }
-        if (!c.is_window(surface) or surface.map_id == 0) continue;
+        if (!isWindow(surface) or surface.map_id == 0) continue;
         const visible = window_visible(surface);
         if (!visible) c.popup_close_children(surface);
         c.rediwm_node_set_enabled(&surface.tree.*.node, visible);

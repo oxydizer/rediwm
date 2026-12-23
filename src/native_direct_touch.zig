@@ -59,6 +59,16 @@ fn limit(value: f64, start: i32, size: i32) f64 {
     return @max(float(start), @min(value, float(start) + float(size) - 1));
 }
 
+fn sideways(mapping: *const Mapping) bool {
+    return mapping.output and mapping.transform & 1 != 0;
+}
+pub export fn direct_touch_input_width(mapping: *const Mapping) c_int {
+    return if (sideways(mapping)) mapping.box.height else mapping.box.width;
+}
+pub export fn direct_touch_input_height(mapping: *const Mapping) c_int {
+    return if (sideways(mapping)) mapping.box.width else mapping.box.height;
+}
+
 export fn direct_touch_position(mapping: *const Mapping, local_x: f64, local_y: f64, x: *f64, y: *f64) void {
     const box = mapping.box;
     var px = local_x;
@@ -69,7 +79,7 @@ export fn direct_touch_position(mapping: *const Mapping, local_x: f64, local_y: 
         // belong to the physical touch device.
         var u: f64 = undefined;
         var v: f64 = undefined;
-        if (c.surface_source_uv(mapping.transform, px / float(c.direct_touch_input_width(mapping)), py / float(c.direct_touch_input_height(mapping)), &u, &v)) {
+        if (c.surface_source_uv(mapping.transform, px / float(direct_touch_input_width(mapping)), py / float(direct_touch_input_height(mapping)), &u, &v)) {
             px = u * float(box.width);
             py = v * float(box.height);
         }

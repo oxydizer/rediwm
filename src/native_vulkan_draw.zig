@@ -2,6 +2,7 @@
 // and hand the result to a DMA-BUF target or copy it back for Pixman.
 const std = @import("std");
 const c = @import("native_scene");
+const mapping = @import("native_texture_mapping.zig");
 const vulkan = @import("native_vulkan.zig");
 const memory = @import("native_vulkan_memory.zig");
 const dma = @import("native_vulkan_dma.zig");
@@ -139,7 +140,9 @@ const Frame = struct {
         const convert = c.color_uniforms(view, &params.source_color, gpu.hdr_white);
         slot.pipeline = try selectPipeline(gpu, convert);
         const inverted = if (imported) |texture| texture.inverted else false;
-        if (!c.texture_mapping(item, inverted, @ptrCast(&params.coords), &params.dst)) return error.Vulkan;
+        const corners = mapping.map(item, inverted) orelse return error.Vulkan;
+        params.coords = @bitCast(corners.uv);
+        params.dst = corners.dst;
         const view_handle = if (imported) |texture| Imported.from(texture.image).?.picture.view else slot.texture.view;
         store(gpu, uniforms, &params);
         try bindSets(gpu, &slot.sets, view_handle, uniforms, @sizeOf(Shaped));

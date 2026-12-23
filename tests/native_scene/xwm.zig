@@ -280,7 +280,7 @@ fn numberOf(surface: ?*const Surface) usize {
 var next_map: u64 = 0;
 export fn map_content(surface: *Surface) void {
     log(.map_content, .{ numberOf(surface), surface.x_unmanaged, surface.xwindow != null, numberOf(surface.owner) });
-    if (surface.base == null or !surface.committed or surface.map_id != 0 or !c.is_window(surface)) return;
+    if (surface.base == null or !surface.committed or surface.map_id != 0 or (surface.top == null and (surface.xwindow == null or surface.x_unmanaged))) return;
     next_map += 1;
     surface.map_id = next_map;
     if (surface.xwindow != null) c.xwm_mapped(surface);

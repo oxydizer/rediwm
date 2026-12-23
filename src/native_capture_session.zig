@@ -2,6 +2,7 @@
 // until the client has destroyed both objects, in either order.
 const std = @import("std");
 const c = @import("native_scene");
+const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
 const alloc = std.heap.c_allocator;
 const Client = wl.Client;
@@ -24,7 +25,7 @@ pub const Source = struct {
     fn findWindow(self: *const Source) ?*Surface {
         var surfaces = wl.Surfaces.init(&self.server.surfaces);
         while (surfaces.next()) |surface| {
-            if (surface.map_id == self.window and c.is_window(surface) and surface.root == surface) return surface;
+            if (surface.map_id == self.window and isWindow(surface) and surface.root == surface) return surface;
         }
         return null;
     }

@@ -2,6 +2,7 @@
 // before the target process redeems the token, so retain only its map ID.
 const std = @import("std");
 const c = @import("native_scene");
+const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
 const Client = wl.Client;
 const Resource = wl.Resource;
@@ -86,7 +87,7 @@ fn activate(_: Client, manager: Resource, name: [*c]const u8, base: Resource) ca
         // Even a denied target consumes the token.
         token.* = .{};
         const target = wl.owner(c.struct_surface, base).?;
-        if (seat.server.*.locker == null and c.is_window(target) and target.map_id != 0 and
+        if (seat.server.*.locker == null and isWindow(target) and target.map_id != 0 and
             target.visual.buffer.*.image != null and seat.buttons == 0 and c.popup_grab(seat.server) == null)
             c.seat_activate_window(seat, target);
         return;

@@ -1,6 +1,7 @@
 // What the desktop App learns about client windows.
 const std = @import("std");
 const c = @import("native_scene");
+const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
 const Server = c.struct_server;
 const Surface = c.struct_surface;
@@ -20,7 +21,7 @@ export fn desktop_window_appeared(server: *Server, pid: i32, app_id: [*c]const u
     var app_match = false;
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {
-        if (surface.base == null or !c.is_window(surface) or surface.root == null or surface.map_id <= after) continue;
+        if (surface.base == null or !isWindow(surface) or surface.root == null or surface.map_id <= after) continue;
         var owner: c.pid_t = undefined;
         c.wl_client_get_credentials(c.wl_resource_get_client(surface.base), &owner, null, null);
         // Only a direct child can take focus from a running client. App IDs
@@ -46,7 +47,7 @@ fn activeWindow(server: *Server) u64 {
 }
 
 fn listed(surface: *const Surface) bool {
-    return surface.base != null and c.is_window(surface) and surface.owner == null and
+    return surface.base != null and isWindow(surface) and surface.owner == null and
         surface.map_id != 0 and surface.visual.buffer.*.image != null;
 }
 

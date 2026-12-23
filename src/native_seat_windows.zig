@@ -1,5 +1,6 @@
 // Keyboard and taskbar window switching.
 const c = @import("native_scene");
+const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
 const Seat = c.struct_seat;
 const Surface = c.struct_surface;
@@ -16,7 +17,7 @@ pub export fn seat_activate_window(seat: *Seat, surface: *Surface) void {
 }
 
 fn present(surface: *Surface) bool {
-    return surface.map_id != 0 and c.is_window(surface) and surface.base != null and surface.visual.buffer.*.image != null;
+    return surface.map_id != 0 and isWindow(surface) and surface.base != null and surface.visual.buffer.*.image != null;
 }
 
 // A taskbar entry represents the whole owner group. Restore its

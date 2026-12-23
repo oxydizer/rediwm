@@ -228,9 +228,6 @@ bool pixel_mapping(enum wl_output_transform transform, int width, int height,
                    pixman_transform_t *matrix, struct rediwm_source_box *crop);
 bool resolve_geometry(struct surface *surface, struct update *update);
 bool init_subcompositor(struct server *server);
-static inline bool is_window(const struct surface *surface) {
-  return surface->top || (surface->xwindow && !surface->x_unmanaged);
-}
 
 #ifdef REDIWM_NATIVE_XWAYLAND
 extern void native_x11_geometry(struct rediwm_snap *box, double factor, bool to_x);

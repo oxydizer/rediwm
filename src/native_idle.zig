@@ -2,6 +2,7 @@
 // while a visible surface inhibits ordinary idle notifications.
 const std = @import("std");
 const c = @import("native_scene");
+const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
 const Client = wl.Client;
 const Resource = wl.Resource;
@@ -69,7 +70,7 @@ const Inhibitor = struct {
     fn effective(self: *Inhibitor) bool {
         const surface = self.surface orelse return false;
         if (surface.base == null or surface.root == null or surface.visual.visible_outputs == 0) return false;
-        return c.is_window(surface.root) or surface.root.*.layer != null;
+        return isWindow(surface.root) or surface.root.*.layer != null;
     }
 
     fn surfaceGone(listener: [*c]c.struct_wl_listener, _: ?*anyopaque) callconv(.c) void {
