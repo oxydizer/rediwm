@@ -314,8 +314,8 @@ buffer after the parent confirms import. Each target accumulates damage
 until reuse. Capture, lock, unavailable slots and failed imports use SHM.
 Changing paths reconstructs the destination before publication. A parent
 frame callback paces interactive motion while input still follows each
-layout update. The native C archive inherits optimization from the Zig
-build mode unless an explicit CFLAGS optimization overrides it.
+layout update. The archive of scene and protocol objects inherits
+optimization from the Zig build mode unless an explicit CFLAGS optimization overrides it.
 
 When EGL reports a DRM render node and sampling modifiers, the GLES
 executables expose linux-dmabuf v4. Default and surface feedback identify
@@ -762,6 +762,20 @@ login can be offered. Keep production login on the default backend.
   Reposition tokens precede the new configure. Reactive popups follow
   changes in constraints. The parent configure serial and size hints can
   identify an outstanding parent resize before its buffer arrives.
+
+## Remaining C
+
+The backend itself is Zig. The C that is left has these reasons:
+
+* `src/node.c` is the scene graph that the wlroots compositor also uses.
+  It moves only together with that compositor.
+* `wayland-scanner` generates the protocol tables from XML.
+* The headers in `src/native` describe structures that the Zig modules,
+  `node.c` and the C test programs share. They hold no policy.
+* `scene_program_build.h`, `scene_pass_uniform.h`, `scene_dma_image.h` and
+  `vk/*.h` are the GL and Vulkan helpers of the wlroots output pass. The
+  native renderers use the same code through translated headers, so both
+  draw with the same shaders and uniforms.
 
 ## Exit gates
 

@@ -1,4 +1,4 @@
-//! Assemble the independent native C backend and the production Zig desktop.
+//! Assemble the native backend objects and the production Zig desktop.
 const std = @import("std");
 const support = @import("support.zig");
 
@@ -18,6 +18,7 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     const make = if (host.os.tag == .freebsd) "gmake" else "make";
     const archive = b.addSystemCommand(&.{ make, "-C" });
     archive.addDirectoryArg(b.path("src/native"));
+    archive.addFileInput(b.path("src/native/desktop.h"));
     // Keep the C flags in the archive cache key and emit machine code even
     // if the host package builder enables GCC link-time optimization.
     const flags = b.graph.environ_map.get("CFLAGS") orelse "";
@@ -38,101 +39,92 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
     archive.addArgs(&.{ "archive", b.fmt("renderer={s}", .{@tagName(renderer)}) });
     const objects = archive.addOutputDirectoryArg2("native", .{ .prefix = "out=", .make_absolute = true });
     for ([_][]const u8{
-        "native/color.c",        "native/color.h",
-        "native/color_pixels.c", "shaders/matrices.glsl",
-        "native/layer.c",        "native/layer.h",
-        "native/popup.c",        "native/popup.h",
-        "native/output.c",       "native/output.h",
-        "native/window.c",       "native/window.h",
-        "native/Makefile",       "native/server.c",
-        "native/server.h",       "native/tree.c",
-        "native/pixels.c",       "native/viewport.c",
-        "native/presentation.c", "native/desktop.c",
-        "native/capture.c",      "native/capture.h",
-        "native/lock.c",         "native/lock.h",
-        "native/security.c",     "native/foreign.c",
-        "native/desktop.h",      "native/nested.c",
-        "native/cursor.c",       "native/cursor.h",
-        "native/activation.c",   "native/activation.h",
-        "native/drag.c",         "native/drag.h",
-        "native/clipboard.c",    "native/clipboard.h",
-        "native/text_input.c",   "native/text_input.h",
-        "native/touch.c",        "native/touch.h",
-        "native/pointer.c",      "native/pointer.h",
-        "native/seat_serial.c",  "native/idle.c",
-        "native/seat_scroll.c",  "native/seat_internal.h",
-        "native/seat.c",         "native/seat.h",
-        "node.c",                "node_core.h",
-        "node_attachment.h",     "scene_graph.h",
-        "scene_sector.h",        "surface_layout.h",
-        "surface_transform.h",   "native/dialog.c",
+        "native/color.h",
+        "native/output.h",
+        "native/Makefile",
+        "native/server.h",
+        "native/capture.h",
+        "native/bindings.h",
+        "native/activation.h",
+        "native/cursor.h",
+        "native/touch.h",
+        "native/pointer.h",
+        "surface_transform.h",
+        "native/seat_internal.h",
+        "native/seat.h",
+        "node.c",
+        "node_core.h",
+        "node_attachment.h",
+        "scene_graph.h",
+        "scene_sector.h",
+        "surface_layout.h",
     }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
-    archive.addFileInput(b.path("src/native/scale.c"));
-    archive.addFileInput(b.path("src/native/pacing.c"));
-    archive.addFileInput(b.path("src/native/damage.c"));
+    archive.addFileInput(b.path("src/native/protocols.h"));
+    archive.addFileInput(b.path("src/native/layer.h"));
+    archive.addFileInput(b.path("src/native/popup.h"));
+    archive.addFileInput(b.path("src/native/window.h"));
+    archive.addFileInput(b.path("src/native/lock.h"));
+    archive.addFileInput(b.path("src/native/drag.h"));
+    archive.addFileInput(b.path("src/native/clipboard.h"));
+    archive.addFileInput(b.path("src/native/text_input.h"));
     archive.addFileInput(b.path("protocol/wlr-layer-shell-unstable-v1.xml"));
     if (renderer != .pixman) {
         archive.addFileInput(b.path("src/scene_quad.h"));
-        archive.addFileInput(b.path("src/native/texture_mapping.h"));
         archive.addFileInput(b.path("tools/scene_shaders.py"));
         archive.addDirectoryArg2(b.path("src/shaders"), .{ .prefix = "shader_dir=", .make_absolute = true });
     }
     if (renderer == .vulkan) {
         archive.addFileInput(b.path("src/vk/pipeline_build.h"));
         archive.addFileInput(b.path("src/vk/dma_layout.h"));
-        archive.addFileInput(b.path("src/native/vulkan.c"));
         archive.addFileInput(b.path("src/native/vulkan.h"));
-        archive.addFileInput(b.path("src/native/vulkan_dma.h"));
-        archive.addFileInput(b.path("src/native/vulkan_dma.c"));
         module.linkSystemLibrary("vulkan", .{});
     }
     if (renderer != .pixman) {
         for ([_][]const u8{
-            "native/dmabuf.c",     "native/dmabuf.h",     "native/sync.c",          "native/sync.h",
-            "native/nested_dma.c", "native/nested_dma.h", "platform/dmabuf_sync.h",
+            "native/dmabuf.h",        "native/sync.h",
+            "platform/dmabuf_sync.h",
         }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
         inline for (.{ "libdrm", "gbm" }) |lib| module.linkSystemLibrary(lib, .{});
     }
     if (renderer == .gles) {
         for ([_][]const u8{
-            "native/gles.c", "native/gles.h", "scene_dma_image.h", "scene_program_build.h", "scene_pass_uniform.h",
+            "native/gles.h", "scene_dma_image.h", "scene_program_build.h", "scene_pass_uniform.h",
         }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
         inline for (.{ "egl", "glesv2" }) |lib| module.linkSystemLibrary(lib, .{});
     }
     if (xwayland) {
         archive.addArg("xwayland=1");
-        archive.addFileInput(b.path("src/native/xwm.c"));
-        archive.addFileInput(b.path("src/native/xlaunch.c"));
-        module.linkSystemLibrary("Xau", .{});
-        archive.addFileInput(b.path("src/native/xselection.c"));
+        module.addImport("c_xserver", support.cHeader(b, target, module.optimize.?, b.path("src/native/xserver.h"), &.{"xau"}));
+        module.linkSystemLibrary("xau", .{});
         archive.addFileInput(b.path("src/native/xselection.h"));
         module.linkSystemLibrary("xcb-xfixes", .{});
         module.linkSystemLibrary("xcb", .{});
         module.linkSystemLibrary("xcb-composite", .{});
     }
     if (kms) {
-        archive.addArg("kms=1");
-        if (renderer != .pixman) {
-            archive.addFileInput(b.path("src/native/kms_hdr.c"));
-            archive.addFileInput(b.path("src/native/kms_hdr.h"));
-            archive.addFileInput(b.path("src/native/kms_gpu.c"));
-            archive.addFileInput(b.path("src/native/kms_gpu.h"));
-        }
-        archive.addFileInput(b.path("src/native/kms.c"));
-        archive.addFileInput(b.path("src/native/kms_connectors.c"));
-        archive.addFileInput(b.path("src/native/kms_connectors.h"));
-        archive.addFileInput(b.path("src/native/direct_input.c"));
-        archive.addFileInput(b.path("src/native/direct_input.h"));
-        archive.addFileInput(b.path("src/native/direct_pointer.c"));
-        archive.addFileInput(b.path("src/native/direct_pointer.h"));
-        archive.addFileInput(b.path("src/native/direct_motion.h"));
-        archive.addFileInput(b.path("src/native/direct_touch.c"));
-        archive.addFileInput(b.path("src/native/direct_touch.h"));
         module.addImport("c_libinput", support.cHeader(b, target, module.optimize.?, b.path("src/c/libinput.h"), &.{ "libinput", "libudev" }));
         if (renderer == .pixman) module.linkSystemLibrary("drm", .{});
         inline for (.{ "libseat", "libinput", "libudev" }) |lib| module.linkSystemLibrary(lib, .{});
     }
     module.addObjectFile(objects.path(b, "librediwm-native.a"));
+    const scene = support.cTranslation(b, target, module.optimize.?, b.path("src/native/bindings.h"), &.{ "wayland-client", "wayland-server", "pixman-1" });
+    scene.addIncludePath(objects);
+    if (xwayland) {
+        scene.defineCMacro("REDIWM_NATIVE_XWAYLAND", "1");
+        inline for (.{ "xcb", "xcb-composite", "xcb-xfixes" }) |lib| scene.linkSystemLibrary(lib, .{});
+    }
+    if (kms) {
+        scene.defineCMacro("REDIWM_NATIVE_KMS", "1");
+        inline for (.{ "libdrm", "libinput", "libseat", "libudev", "xkbcommon" }) |lib| scene.linkSystemLibrary(lib, .{});
+    }
+    if (renderer != .pixman) {
+        scene.defineCMacro("REDIWM_NATIVE_GPU", "1");
+        scene.defineCMacro(if (renderer == .gles) "REDIWM_NATIVE_GLES" else "REDIWM_NATIVE_VULKAN", "1");
+        inline for (.{ "libdrm", "gbm" }) |lib| scene.linkSystemLibrary(lib, .{});
+        if (renderer == .gles) inline for (.{ "egl", "glesv2" }) |lib| scene.linkSystemLibrary(lib, .{});
+        if (renderer == .vulkan) scene.linkSystemLibrary("vulkan", .{});
+    }
+    module.addImport("native_scene", b.createModule(.{ .root_source_file = scene.getOutput() }));
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));
     support.addWallpaperCodec(b, module);
     support.addVolumes(b, module);

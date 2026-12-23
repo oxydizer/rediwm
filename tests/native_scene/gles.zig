@@ -1,0 +1,559 @@
+// Runs the GLES renderer on a fake EGL and GL driver. Every call and its
+// arguments enter the trace, drivers fail at random, and nothing may outlive
+// the context. The expected hash was recorded from gles.c at 49a3a2cd.
+const std = @import("std");
+const c = @import("native_scene");
+const trace = @import("trace.zig");
+const expect = std.testing.expect;
+const Server = c.struct_server;
+const Box = c.struct_rediwm_snap;
+const Image = c.pixman_image_t;
+const recorded: u64 = 794632515863214163;
+
+const calls = trace.Log(enum { session, started, gl, egl, shader, uniform, read, import, offer, publish, frame, render, materialize, failed, bad_format, hdr, pixels });
+const log = calls.log;
+
+var prng: std.Random.DefaultPrng = undefined;
+fn below(limit: u32) u32 {
+    return prng.random().uintLessThan(u32, limit);
+}
+fn chance(one_in: u32) bool {
+    return below(one_in) == 0;
+}
+
+// Driver state.
+var word: [8]u64 align(16) = undefined;
+var trouble: u32 = 1000;
+var pending_error: c.GLenum = 0;
+var alive: std.EnumArray(enum { texture, framebuffer, program, shader, image, sync, context, surface, display }, i32) = .initFill(0);
+var next_name: u32 = 1;
+var current: ?*anyopaque = null;
+var row_length: usize = 0;
+var framebuffer: i32 = 0;
+var strict_bgra = false;
+var missing: u32 = 0;
+var extensions: [*:0]const u8 = "";
+var gl_extensions: [*:0]const u8 = "";
+var gl_version: [*:0]const u8 = "";
+var node_path: ?[*:0]const u8 = null;
+
+fn call(name: []const u8, arguments: anytype) void {
+    log(.gl, .{name.len});
+    trace.mix(name, arguments);
+    if (chance(trouble)) pending_error = 0x0505;
+}
+const I = i32;
+const F = f32;
+fn void1(comptime name: []const u8, comptime A: type) void {
+    @export(&struct {
+        fn f(a: A) callconv(.c) void {
+            call(name, .{a});
+        }
+    }.f, .{ .name = name });
+}
+fn void2(comptime name: []const u8, comptime A: type, comptime B: type) void {
+    @export(&struct {
+        fn f(a: A, b: B) callconv(.c) void {
+            call(name, .{ a, b });
+        }
+    }.f, .{ .name = name });
+}
+fn void3(comptime name: []const u8, comptime A: type, comptime B: type, comptime C: type) void {
+    @export(&struct {
+        fn f(a: A, b: B, d: C) callconv(.c) void {
+            call(name, .{ a, b, d });
+        }
+    }.f, .{ .name = name });
+}
+fn void4(comptime name: []const u8, comptime A: type) void {
+    @export(&struct {
+        fn f(a: A, b: A, d: A, e: A) callconv(.c) void {
+            call(name, .{ a, b, d, e });
+        }
+    }.f, .{ .name = name });
+}
+comptime {
+    for (.{ "glEnable", "glDisable", "glEnableVertexAttribArray", "glClear", "glUseProgram", "glCompileShader", "glLinkProgram" }) |name| void1(name, I);
+    for (.{ "glBindTexture", "glBlendFunc", "glAttachShader", "glDetachShader" }) |name| void2(name, I, I);
+    void2("glUniform1f", I, F);
+    void2("glUniform1i", I, I);
+    void3("glUniform2f", I, F, F);
+    void3("glDrawArrays", I, I, I);
+    void3("glTexParameteri", I, I, I);
+    void4("glViewport", I);
+    void4("glScissor", I);
+    void4("glClearColor", F);
+}
+export fn glFinish() void {
+    call("glFinish", .{});
+}
+export fn glFlush() void {
+    call("glFlush", .{});
+}
+export fn glBindFramebuffer(target: I, name: I) void {
+    call("glBindFramebuffer", .{ target, name });
+    framebuffer = name;
+}
+export fn glFramebufferTexture2D(target: I, attachment: I, kind: I, texture: I, level: I) void {
+    call("glFramebufferTexture2D", .{ target, attachment, kind, texture, level });
+}
+export fn glVertexAttribPointer(index: I, size: I, kind: I, normalized: u8, stride: I, pointer: [*]const F) void {
+    call("glVertexAttribPointer", .{ index, size, kind, normalized, stride });
+    for (pointer[0..8]) |value| trace.mix("vertex", .{value});
+}
+export fn glTexImage2D(target: I, level: I, internal: I, width: I, height: I, border: I, format: I, kind: I, pixels: ?[*]const u32) void {
+    call("glTexImage2D", .{ target, level, internal, width, height, border, format, kind, pixels != null });
+    if (pixels) |words| mixPixels(words[0..@intCast(width * height)]);
+}
+export fn glUniform4fv(location: I, count: I, values: [*]const F) void {
+    log(.uniform, .{ location, count });
+    for (values[0..@intCast(4 * count)]) |value| trace.mix("value", .{value});
+}
+export fn glUniformMatrix3fv(location: I, count: I, transpose: u8, values: [*]const F) void {
+    log(.uniform, .{ location, count, transpose });
+    for (values[0..9]) |value| trace.mix("value", .{value});
+}
+export fn glPixelStorei(name: I, value: I) void {
+    call("glPixelStorei", .{ name, value });
+    row_length = @intCast(value);
+}
+export fn glReadPixels(x: I, y: I, width: I, height: I, format: I, kind: I, pixels: [*]u32) void {
+    log(.read, .{ x, y, width, height, format, kind });
+    if (format == c.GL_BGRA_EXT and strict_bgra) {
+        log(.bad_format, .{});
+        pending_error = if (chance(2)) c.GL_INVALID_OPERATION else c.GL_INVALID_ENUM;
+        return;
+    }
+    if (chance(trouble)) pending_error = 0x0505;
+    const stride = if (row_length != 0) row_length else @as(usize, @intCast(width));
+    for (0..@intCast(height)) |row| for (0..@intCast(width)) |column| {
+        pixels[row * stride + column] = @truncate((row + 1) * 0x9e3779b1 +% (column + 1) * 0x85ebca77 +% next_name);
+    };
+}
+export fn glGetError() c.GLenum {
+    defer pending_error = 0;
+    return pending_error;
+}
+export fn glCheckFramebufferStatus(target: I) c.GLenum {
+    call("glCheckFramebufferStatus", .{target});
+    return if (chance(trouble)) 0x8cd6 else c.GL_FRAMEBUFFER_COMPLETE;
+}
+export fn glGetIntegerv(name: I, value: *I) void {
+    call("glGetIntegerv", .{name});
+    value.* = framebuffer;
+}
+export fn glGetString(name: c.GLenum) ?[*:0]const u8 {
+    return switch (name) {
+        c.GL_RENDERER => "fixture",
+        c.GL_VERSION => gl_version,
+        else => gl_extensions,
+    };
+}
+fn generate(kind: anytype, count: I, names: [*]u32) void {
+    log(.gl, .{count});
+    for (names[0..@intCast(count)]) |*name| {
+        name.* = next_name;
+        next_name += 1;
+        alive.getPtr(kind).* += 1;
+    }
+}
+fn delete(kind: anytype, count: I, names: [*]const u32) void {
+    log(.gl, .{ count, names[0] });
+    for (names[0..@intCast(count)]) |name| alive.getPtr(kind).* -= @intFromBool(name != 0);
+}
+export fn glGenTextures(count: I, names: [*]u32) void {
+    generate(.texture, count, names);
+}
+export fn glDeleteTextures(count: I, names: [*]const u32) void {
+    delete(.texture, count, names);
+}
+export fn glGenFramebuffers(count: I, names: [*]u32) void {
+    generate(.framebuffer, count, names);
+}
+export fn glDeleteFramebuffers(count: I, names: [*]const u32) void {
+    delete(.framebuffer, count, names);
+}
+export fn glCreateShader(kind: I) u32 {
+    log(.shader, .{kind});
+    var name: [1]u32 = .{0};
+    if (!chance(trouble)) generate(.shader, 1, &name);
+    return name[0];
+}
+export fn glDeleteShader(name: u32) void {
+    delete(.shader, 1, &.{name});
+}
+export fn glCreateProgram() u32 {
+    var name: [1]u32 = undefined;
+    generate(.program, 1, &name);
+    return name[0];
+}
+export fn glDeleteProgram(name: u32) void {
+    delete(.program, 1, &.{name});
+}
+export fn glShaderSource(name: u32, count: I, strings: [*]const [*:0]const u8, lengths: ?*const I) void {
+    log(.shader, .{ name, count, lengths != null });
+    for (strings[0..@intCast(count)]) |text| trace.mix(std.mem.span(text), .{});
+}
+export fn glGetShaderiv(name: u32, property: I, value: *I) void {
+    log(.shader, .{ name, property });
+    value.* = @intFromBool(!chance(trouble));
+}
+export fn glGetProgramiv(name: u32, property: I, value: *I) void {
+    log(.shader, .{ name, property });
+    value.* = @intFromBool(!chance(trouble));
+}
+export fn glGetShaderInfoLog(_: u32, size: I, _: ?*I, text: [*]u8) void {
+    log(.shader, .{size});
+    text[0..5].* = "fake\x00".*;
+}
+export fn glBindAttribLocation(program: u32, index: u32, name: [*:0]const u8) void {
+    log(.shader, .{ program, index });
+    trace.mix(std.mem.span(name), .{});
+}
+export fn glGetUniformLocation(program: u32, name: [*:0]const u8) I {
+    const text = std.mem.span(name);
+    log(.uniform, .{program});
+    trace.mix(text, .{});
+    return if (text.len % 5 == 4) -1 else @intCast(std.hash.Crc32.hash(text) % 5000);
+}
+
+fn egl(name: []const u8, arguments: anytype) c.EGLBoolean {
+    log(.egl, .{name.len});
+    trace.mix(name, arguments);
+    return @intFromBool(!chance(trouble));
+}
+fn attributes(list: [*]const c.EGLint) void {
+    var i: usize = 0;
+    while (list[i] != c.EGL_NONE) : (i += 2) trace.mix("attribute", .{ list[i], list[i + 1] });
+}
+fn eglObject(kind: anytype, name: []const u8, slot: usize) ?*anyopaque {
+    if (egl(name, .{}) == 0) return null;
+    alive.getPtr(kind).* += 1;
+    return @ptrCast(&word[slot]);
+}
+export fn eglGetPlatformDisplay(platform: c.EGLenum, device: ?*anyopaque, list: ?*const c.EGLAttrib) c.EGLDisplay {
+    return if (egl("display", .{ platform, device != null, list != null }) != 0) @ptrCast(&word[0]) else null;
+}
+export fn eglInitialize(_: c.EGLDisplay, _: ?*c.EGLint, _: ?*c.EGLint) c.EGLBoolean {
+    const ok = egl("eglInitialize", .{});
+    alive.getPtr(.display).* += @intCast(ok);
+    return ok;
+}
+export fn eglTerminate(_: c.EGLDisplay) c.EGLBoolean {
+    alive.getPtr(.display).* -= 1;
+    return egl("eglTerminate", .{});
+}
+export fn eglBindAPI(api: c.EGLenum) c.EGLBoolean {
+    return egl("eglBindAPI", .{api});
+}
+export fn eglChooseConfig(_: c.EGLDisplay, list: [*]const c.EGLint, config: *c.EGLConfig, size: c.EGLint, count: *c.EGLint) c.EGLBoolean {
+    attributes(list);
+    config.* = @ptrCast(&word[1]);
+    count.* = @intFromBool(!chance(trouble));
+    return egl("eglChooseConfig", .{size});
+}
+export fn eglCreatePbufferSurface(_: c.EGLDisplay, _: c.EGLConfig, list: [*]const c.EGLint) c.EGLSurface {
+    attributes(list);
+    return eglObject(.surface, "eglCreatePbufferSurface", 2);
+}
+export fn eglCreateContext(_: c.EGLDisplay, _: c.EGLConfig, _: c.EGLContext, list: [*]const c.EGLint) c.EGLContext {
+    attributes(list);
+    return eglObject(.context, "eglCreateContext", 3);
+}
+export fn eglDestroySurface(_: c.EGLDisplay, _: c.EGLSurface) c.EGLBoolean {
+    alive.getPtr(.surface).* -= 1;
+    return egl("eglDestroySurface", .{});
+}
+export fn eglDestroyContext(_: c.EGLDisplay, _: c.EGLContext) c.EGLBoolean {
+    alive.getPtr(.context).* -= 1;
+    return egl("eglDestroyContext", .{});
+}
+export fn eglMakeCurrent(_: c.EGLDisplay, draw: c.EGLSurface, _: c.EGLSurface, context: c.EGLContext) c.EGLBoolean {
+    const ok = egl("eglMakeCurrent", .{ draw != null, context != null });
+    if (ok != 0 or context == null) current = context;
+    return ok;
+}
+export fn eglGetCurrentContext() c.EGLContext {
+    return current;
+}
+export fn eglGetError() c.EGLint {
+    return @intCast(egl("eglGetError", .{}) + 0x3000);
+}
+export fn eglQueryString(_: c.EGLDisplay, name: c.EGLint) ?[*:0]const u8 {
+    _ = egl("eglQueryString", .{name});
+    return extensions;
+}
+export fn eglCreateSync(_: c.EGLDisplay, kind: c.EGLenum, list: ?*const c.EGLAttrib) c.EGLSync {
+    trace.mix("sync", .{ kind, list != null });
+    return eglObject(.sync, "eglCreateSync", 4);
+}
+export fn eglDestroySync(_: c.EGLDisplay, _: c.EGLSync) c.EGLBoolean {
+    alive.getPtr(.sync).* -= 1;
+    return egl("eglDestroySync", .{});
+}
+const procedures = struct {
+    pub fn eglQueryDevicesEXT(max: c.EGLint, devices: ?[*]c.EGLDeviceEXT, count: *c.EGLint) callconv(.c) c.EGLBoolean {
+        const available: usize = 3;
+        if (devices) |list| {
+            for (list[0..available], 0..) |*device, i| device.* = @ptrCast(&word[5 + i]);
+        }
+        count.* = if (chance(20)) 0 else available;
+        return egl("eglQueryDevicesEXT", .{max});
+    }
+    pub fn eglQueryDeviceStringEXT(device: c.EGLDeviceEXT, name: c.EGLint) callconv(.c) ?[*:0]const u8 {
+        const index = (@intFromPtr(device) - @intFromPtr(&word)) / 8;
+        _ = egl("eglQueryDeviceStringEXT", .{ index, name });
+        return switch (index) {
+            5 => null,
+            6 => node_path,
+            else => "/dev/zero",
+        };
+    }
+    pub fn eglQueryDisplayAttribEXT(_: c.EGLDisplay, name: c.EGLint, value: *c.EGLAttrib) callconv(.c) c.EGLBoolean {
+        value.* = if (chance(20)) 0 else @intCast(@intFromPtr(&word[6]));
+        return egl("eglQueryDisplayAttribEXT", .{name});
+    }
+    pub fn eglQueryDmaBufModifiersEXT(_: c.EGLDisplay, format: c.EGLint, max: c.EGLint, modifiers: ?[*]u64, external: ?[*]c.EGLBoolean, count: *c.EGLint) callconv(.c) c.EGLBoolean {
+        count.* = @divTrunc(format, 7) & 3;
+        if (modifiers) |list| for (list[0..@intCast(max)], external.?, 0..) |*modifier, *special, i| {
+            modifier.* = i * 0x1_0000_0001;
+            special.* = @intFromBool(i == 1);
+        };
+        return egl("eglQueryDmaBufModifiersEXT", .{ format, max });
+    }
+    pub fn eglCreateImageKHR(_: c.EGLDisplay, context: c.EGLContext, target: c.EGLenum, buffer: c.EGLClientBuffer, list: [*]const c.EGLint) callconv(.c) c.EGLImageKHR {
+        log(.import, .{ context != null, target, buffer != null });
+        attributes(list);
+        return eglObject(.image, "eglCreateImageKHR", 4);
+    }
+    pub fn eglDestroyImageKHR(_: c.EGLDisplay, _: c.EGLImageKHR) callconv(.c) c.EGLBoolean {
+        alive.getPtr(.image).* -= 1;
+        return egl("eglDestroyImageKHR", .{});
+    }
+    pub fn glEGLImageTargetTexture2DOES(target: c.GLenum, image: c.GLeglImageOES) callconv(.c) void {
+        call("glEGLImageTargetTexture2DOES", .{ target, image != null });
+    }
+    pub fn eglDupNativeFenceFDANDROID(_: c.EGLDisplay, _: c.EGLSync) callconv(.c) c.EGLint {
+        return if (egl("eglDupNativeFenceFDANDROID", .{}) != 0) std.c.dup(2) else -1;
+    }
+};
+export fn eglGetProcAddress(raw: [*:0]const u8) ?*const anyopaque {
+    const name = std.mem.span(raw);
+    trace.mix(name, .{});
+    inline for (@typeInfo(procedures).@"struct".decl_names, 1..) |known, bit| {
+        if (std.mem.eql(u8, name, known)) return if (missing == bit) null else @ptrCast(&@field(procedures, known));
+    }
+    unreachable;
+}
+
+// The rest of the server.
+extern fn gpu_enumerate(graphics: ?*c.struct_graphics, formats: ?*c.struct_dma_formats) ?[*:0]const u8;
+export fn dma_start(_: *Server, graphics: ?*c.struct_graphics) ?*c.struct_dma_formats {
+    const path = gpu_enumerate(graphics, @ptrCast(&word));
+    log(.started, .{path != null});
+    if (path) |node| trace.mix(std.mem.span(node), .{});
+    return if (path == null) null else @ptrCast(&word);
+}
+export fn dma_finish(formats: ?*c.struct_dma_formats) void {
+    log(.started, .{formats != null});
+}
+export fn dma_offer(_: ?*c.struct_dma_formats, format: u32, modifier: u64) bool {
+    log(.offer, .{ format, modifier });
+    return !chance(200);
+}
+export fn dma_publish(_: *Server, target: c_int, fence: c_int) bool {
+    log(.publish, .{ target >= 0, fence >= 0 });
+    if (fence >= 0) _ = std.c.close(fence);
+    return fence >= 0;
+}
+export fn color_uniforms(view: *const c.struct_scene_view, color: [*]f32, white: f32) bool {
+    trace.mix("color", .{white});
+    color[0..4].* = .{ 1, 2, white, view.item.content.opacity };
+    return view.primary != 0;
+}
+export fn draw_intersects(draw: *const c.struct_scene_draw, area: Box) bool {
+    trace.mix("intersects", .{ draw.target.x, draw.target.y, area.x, area.width });
+    return draw.target.x < area.x + area.width and draw.target.x + draw.target.width > area.x;
+}
+export fn full_frame(server: *const Server) Box {
+    return .{ .width = c.pixman_image_get_width(server.output), .height = c.pixman_image_get_height(server.output) };
+}
+
+fn mixPixels(pixels: []const u32) void {
+    trace.mix("pixels", .{@as(u32, @truncate(std.hash.Wyhash.hash(3, std.mem.sliceAsBytes(pixels))))});
+}
+fn mixImage(image: ?*Image) void {
+    const size: usize = @intCast(c.pixman_image_get_stride(image) * c.pixman_image_get_height(image));
+    log(.pixels, .{size});
+    mixPixels(c.pixman_image_get_data(image)[0 .. size / 4]);
+}
+
+// Client images. The last ones came from a DMA-BUF.
+const Client = struct { image: ?*Image = null, texture: c.struct_texture = .{} };
+const Scene = struct {
+    server: Server = .{},
+    clients: [6]Client = @splat(.{}),
+    buffers: [6]c.struct_rediwm_buffer = @splat(.{}),
+    views: [6]c.struct_scene_view = @splat(.{}),
+    draws: [6]c.struct_scene_draw = undefined,
+    target: ?*c.struct_gpu_image = null,
+
+    fn importImage(self: *Scene, target: bool) ?*c.struct_gpu_image {
+        const formats = [_]u32{ c.DRM_FORMAT_XRGB8888, c.DRM_FORMAT_ARGB8888, c.DRM_FORMAT_XRGB2101010 };
+        const layout: c.struct_dma_layout = .{
+            .width = 16,
+            .height = 12,
+            .format = formats[below(3)],
+            .modifier = if (chance(4)) c.NATIVE_MOD_INVALID else @as(u64, below(3)) * 0x1_0000_0002,
+            .planes = 1 + below(4),
+            .fd = .{ 2, 1, 0, 2 },
+            .offset = .{ 0, 5, 6, 7 },
+            .stride = .{ 64, 65, 66, 67 },
+        };
+        return c.gpu_import(self.server.graphics, &layout, target);
+    }
+
+    fn replaceClient(self: *Scene, i: usize) void {
+        const client = &self.clients[i];
+        self.dropClient(i);
+        client.image = c.pixman_image_create_bits(if (chance(2)) c.PIXMAN_a8r8g8b8 else c.PIXMAN_x8r8g8b8, @intCast(4 + below(5)), @intCast(3 + below(4)), null, 0);
+        const count: usize = @intCast(c.pixman_image_get_width(client.image) * c.pixman_image_get_height(client.image));
+        @memset(c.pixman_image_get_data(client.image)[0..count], @intCast(i * 0x01020304));
+        if (i >= 4 and self.server.graphics != null and c.gpu_formats(self.server.graphics) != null) {
+            const imported = self.importImage(false) orelse return;
+            client.texture = .{ .buffer = @ptrCast(&word), .image = imported, .inverted = chance(2) };
+            c.pixman_image_set_destroy_function(client.image, keep, &client.texture);
+        }
+    }
+    fn dropClient(self: *Scene, i: usize) void {
+        const client = &self.clients[i];
+        if (client.image) |image| _ = c.pixman_image_unref(image);
+        c.gpu_drop(client.texture.image);
+        client.* = .{};
+    }
+    fn keep(_: ?*Image, _: ?*anyopaque) callconv(.c) void {}
+
+    fn arrange(self: *Scene) void {
+        const count = below(self.draws.len + 1);
+        for (0..count) |i| {
+            const client = below(self.clients.len);
+            if (self.clients[client].image == null or chance(5)) self.replaceClient(client);
+            const view = &self.views[i];
+            self.buffers[i].image = self.clients[client].image;
+            view.buffer = &self.buffers[i];
+            view.primary = below(2);
+            view.item.width = @intCast(1 + below(30));
+            view.item.height = @intCast(1 + below(30));
+            view.item.content.opacity = @as(f32, @floatFromInt(1 + below(4))) / 4;
+            view.item.content.transform = if (chance(400)) 9 else below(8);
+            view.item.content.src_box = .{ .x = @floatFromInt(below(3)), .y = 0.5, .width = 3, .height = @floatFromInt(1 + below(3)) };
+            self.draws[i] = .{
+                .view = view,
+                .head = below(2),
+                .source = .{ .x = @floatFromInt(below(3)), .y = 1, .width = 7.5, .height = 6, .dest_width = 5, .dest_height = 6 },
+                .target = .{ .x = @intCast(below(40)), .y = @intCast(below(20)), .width = @intCast(1 + below(20)), .height = 9 },
+            };
+        }
+        self.server.draws = .{ .data = &self.draws, .size = count * @sizeOf(c.struct_scene_draw), .alloc = @sizeOf(@TypeOf(self.draws)) };
+        const width = c.pixman_image_get_width(self.server.output);
+        const height = c.pixman_image_get_height(self.server.output);
+        const x: i32 = @intCast(below(@intCast(width)));
+        const y: i32 = @intCast(below(@intCast(height)));
+        self.server.damage = if (chance(4)) full_frame(&self.server) else .{ .x = x, .y = y, .width = 1 + @as(i32, @intCast(below(@intCast(width - x)))), .height = 1 + @as(i32, @intCast(below(@intCast(height - y)))) };
+    }
+
+    fn step(self: *Scene) void {
+        const server = &self.server;
+        switch (below(12)) {
+            0...4 => {
+                self.arrange();
+                const ok = c.gles_frame(server);
+                log(.frame, .{ ok, server.damage.x, server.damage.y, server.damage.width, server.damage.height });
+                if (!ok) log(.failed, .{});
+                mixImage(server.output);
+            },
+            5...7 => {
+                if (self.target == null and c.gpu_formats(server.graphics) != null) self.target = self.importImage(true);
+                if (self.target == null) return;
+                self.arrange();
+                const hdr = chance(3);
+                if (hdr) log(.hdr, .{});
+                const head = below(2);
+                log(.render, .{c.gpu_render(server, self.target, head, server.damage, if (hdr) 203 else 0)});
+            },
+            8 => {
+                c.gpu_drop(self.target);
+                self.target = null;
+            },
+            9 => {
+                if (chance(4)) {
+                    _ = c.pixman_image_unref(server.output);
+                    server.output = newOutput();
+                }
+            },
+            10 => self.replaceClient(below(self.clients.len)),
+            else => if (self.clients[4 + below(2)].image) |image| {
+                log(.materialize, .{c.gpu_materialize(image)});
+                mixImage(image);
+            },
+        }
+    }
+};
+fn newOutput() ?*Image {
+    return c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, @intCast(20 + below(30)), @intCast(12 + below(20)), null, 0);
+}
+
+extern fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+extern fn unsetenv(name: [*:0]const u8) c_int;
+fn nextDescriptor() c_int {
+    const fd = std.c.dup(2);
+    _ = std.c.close(fd);
+    return fd;
+}
+
+const all_extensions = "EGL_EXT_image_dma_buf_import EGL_EXT_image_dma_buf_import_modifiers EGL_ANDROID_native_fence_sync";
+fn configure() void {
+    const nodes = [_]?[*:0]const u8{ null, null, null, "", "/dev/null", "/dev/zero", "/missing", "/tmp" };
+    const node = nodes[below(nodes.len)];
+    _ = if (node) |path| setenv("REDIWM_RENDER_DRM_DEVICE", path, 1) else unsetenv("REDIWM_RENDER_DRM_DEVICE");
+    trouble = ([_]u32{ 20, 1000, 20_000, 1_000_000_000 })[below(4)];
+    missing = if (chance(5)) 1 + below(8) else 0;
+    extensions = if (chance(8)) "EGL_KHR_none" else if (chance(4)) "EGL_EXT_image_dma_buf_import_modifiers" else all_extensions;
+    gl_extensions = if (chance(3)) "GL_OES_none" else "GL_OES_none GL_EXT_read_format_bgra";
+    gl_version = if (chance(3)) "OpenGL ES 2.0 fixture" else "OpenGL ES 3.2 fixture";
+    strict_bgra = chance(4);
+    node_path = if (chance(10)) "/tmp" else "/dev/null";
+}
+
+test "the GLES renderer drives its driver like the recording" {
+    trace.reset();
+    prng = .init(541);
+    const descriptor = nextDescriptor();
+    for (0..250) |session| {
+        configure();
+        pending_error = 0;
+        next_name = 1;
+        var scene: Scene = .{};
+        const server = &scene.server;
+        server.output = newOutput();
+        for (server.heads[0..2], 0..) |*head, i| {
+            head.index = @intCast(i);
+            head.pixels = .{ .x = @intCast(i * 20), .y = @intCast(i * 3), .width = 24, .height = 18 };
+        }
+        server.graphics = c.gles_start(server);
+        log(.session, .{ session, server.graphics != null, c.gpu_formats(server.graphics) != null });
+        const steps: usize = if (server.graphics == null) 1 else 400;
+        for (0..steps) |_| scene.step();
+        for (0..scene.clients.len) |i| scene.dropClient(i);
+        c.gpu_drop(scene.target);
+        c.gles_finish(server.graphics);
+        _ = c.pixman_image_unref(server.output);
+        for (alive.values, 0..) |count, kind| if (count != 0) {
+            std.debug.print("session {d}: {d} leaked objects of kind {d}\n", .{ session, count, kind });
+            return error.LeakedObject;
+        };
+        try expect(current == null and row_length == 0 and nextDescriptor() == descriptor);
+    }
+    try calls.expectComplete();
+    try std.testing.expectEqual(recorded, trace.hash);
+}

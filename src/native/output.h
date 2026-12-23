@@ -29,16 +29,8 @@ struct output_head {
   uint64_t color_id;
 };
 
-// Geometry wins for mapped surfaces. Before the first buffer, an
-// explicitly selected fullscreen head is the best available preference.
-static inline uint32_t output_preferred_scale(const struct output_head *heads, unsigned count,
-                                              uint32_t mask, const struct output_head *requested) {
-  uint32_t scale = SCALE_UNIT;
-  if (!mask && count) mask = requested && requested->index < count ? 1u << requested->index : 1;
-  for (unsigned i = 0; i < count; i++)
-    if ((mask & (1u << i)) && heads[i].mode.scale > scale) scale = heads[i].mode.scale;
-  return scale;
-}
+uint32_t output_preferred_scale(const struct output_head *, unsigned count, uint32_t mask,
+                                const struct output_head *requested);
 
 bool scale_init(struct server *);
 void scale_membership(struct surface *, uint32_t mask);
@@ -55,6 +47,7 @@ bool output_blit(pixman_image_t *image, pixman_image_t *mask, pixman_image_t *ta
 bool output_layout(struct server *, const struct output_mode *modes, unsigned count);
 void output_resized(struct server *);
 void output_membership(struct scene_view *, uint32_t mask);
+void output_remove_head(struct output_head *head);
 uint32_t output_intersections(struct server *, struct scene_view *);
 struct rediwm_snap output_area(struct surface *, bool whole);
 bool output_contains(const struct server *, double x, double y);

@@ -1,0 +1,276 @@
+// Each CRTC owns its back buffer and optional fullscreen client reference.
+// Never recycle either one until the page flip removes it from scanout.
+const std = @import("std");
+const c = @import("native_scene");
+const alloc = std.heap.c_allocator;
+const Server = c.struct_server;
+const Path = c.struct_kms_path;
+const Cursor = c.struct_direct_cursor;
+const Bo = c.struct_gbm_bo;
+const Image = c.pixman_image_t;
+
+const Scan = struct {
+    bo: ?*Bo = null,
+    fb: u32 = 0,
+    image: ?*c.struct_gpu_image = null,
+    client: ?*Image = null,
+};
+
+const Gpu = struct {
+    server: *Server,
+    fd: c_int,
+    head: c_uint,
+    crtc: u32,
+    hdr_white: f32,
+    device: ?*c.struct_gbm_device = null,
+    targets: [2]Scan = @splat(.{}),
+    clients: [2]Scan = @splat(.{}),
+    cursor: ?*Bo = null,
+    stamp: c.struct_cursor_stamp = .{},
+    cursor_width: u32 = 0,
+    cursor_height: u32 = 0,
+
+    fn drop(self: *Gpu, scan: *Scan) void {
+        if (scan.fb != 0) _ = c.drmModeRmFB(self.fd, scan.fb);
+        c.gpu_drop(scan.image);
+        if (scan.bo) |bo| c.gbm_bo_destroy(bo);
+        if (scan.client) |client| _ = c.pixman_image_unref(client);
+        scan.* = .{};
+    }
+
+    fn destroy(self: *Gpu) void {
+        // The device is going away even if the kernel refuses to hide it.
+        if (!self.hideCursor()) c.gbm_bo_destroy(self.cursor);
+        for (&self.clients, &self.targets) |*client, *target| {
+            self.drop(client);
+            self.drop(target);
+        }
+        if (self.device) |device| c.gbm_device_destroy(device);
+        alloc.destroy(self);
+    }
+
+    fn register(self: *Gpu, scan: *Scan) bool {
+        const bo = scan.bo;
+        const modifier = c.gbm_bo_get_modifier(bo);
+        const count = c.gbm_bo_get_plane_count(bo);
+        if (count < 1 or count > c.DMA_PLANES or modifier == c.NATIVE_MOD_INVALID) return false;
+        var handles: [c.DMA_PLANES]u32 = @splat(0);
+        var strides: [c.DMA_PLANES]u32 = @splat(0);
+        var offsets: [c.DMA_PLANES]u32 = @splat(0);
+        var modifiers: [c.DMA_PLANES]u64 = @splat(0);
+        for (0..@intCast(count)) |i| {
+            handles[i] = c.gbm_bo_get_handle_for_plane(bo, @intCast(i)).u32;
+            strides[i] = c.gbm_bo_get_stride_for_plane(bo, @intCast(i));
+            offsets[i] = c.gbm_bo_get_offset(bo, @intCast(i));
+            modifiers[i] = modifier;
+        }
+        return c.drmModeAddFB2WithModifiers(self.fd, c.gbm_bo_get_width(bo), c.gbm_bo_get_height(bo), c.gbm_bo_get_format(bo), &handles, &strides, &offsets, &modifiers, &scan.fb, c.DRM_MODE_FB_MODIFIERS) == 0;
+    }
+
+    fn allocate(self: *Gpu, path: *const Path) bool {
+        self.device = c.gbm_create_device(self.fd) orelse return false;
+        const format: u32 = if (path.hdr_white != 0) c.DRM_FORMAT_XRGB2101010 else c.DRM_FORMAT_XRGB8888;
+        for (&self.targets) |*target| {
+            target.bo = c.gbm_bo_create(self.device, @intCast(path.mode.width), @intCast(path.mode.height), format, c.GBM_BO_USE_SCANOUT | c.GBM_BO_USE_RENDERING) orelse return false;
+            if (!self.register(target)) return false;
+            var layout: c.struct_dma_layout = undefined;
+            if (!c.dma_export(target.bo, &layout)) return false;
+            defer c.dma_close(&layout);
+            target.image = c.gpu_import(self.server.graphics, &layout, true) orelse return false;
+        }
+        var width: u64 = undefined;
+        var height: u64 = undefined;
+        if (c.drmGetCap(self.fd, c.DRM_CAP_CURSOR_WIDTH, &width) == 0 and c.drmGetCap(self.fd, c.DRM_CAP_CURSOR_HEIGHT, &height) == 0 and
+            width <= c.MAX_SIDE and height <= c.MAX_SIDE)
+        {
+            self.cursor_width = @intCast(width);
+            self.cursor_height = @intCast(height);
+        }
+        return true;
+    }
+
+    fn hideCursor(self: *Gpu) bool {
+        const cursor = self.cursor orelse return true;
+        if (c.drmModeSetCursor(self.fd, self.crtc, 0, 0, 0) != 0) return false;
+        c.gbm_bo_destroy(cursor);
+        self.cursor = null;
+        return true;
+    }
+
+    fn uploadCursor(self: *Gpu, cursor: *const Cursor, bo: *Bo) bool {
+        const width = self.cursor_width;
+        const height = self.cursor_height;
+        const pixels = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, @intCast(width), @intCast(height), null, 0) orelse return false;
+        defer _ = c.pixman_image_unref(pixels);
+        return c.gbm_bo_get_stride(bo) == width * 4 and c.direct_cursor_paint(&atOrigin(cursor), pixels) and
+            c.gbm_bo_write(bo, c.pixman_image_get_data(pixels), @as(usize, width) * height * 4) == 0 and
+            c.drmModeSetCursor(self.fd, self.crtc, c.gbm_bo_get_handle(bo).u32, width, height) == 0;
+    }
+
+    fn updateCursor(self: *Gpu, cursor: *const Cursor) bool {
+        if (cursor.image == null) return self.hideCursor();
+        const box = cursor.stamp.position;
+        const old = &self.stamp;
+        if (box.width > self.cursor_width or box.height > self.cursor_height) return false;
+        if (self.cursor == null or old.revision != cursor.stamp.revision or
+            old.position.width != box.width or old.position.height != box.height)
+        {
+            const bo = c.gbm_bo_create(self.device, self.cursor_width, self.cursor_height, c.DRM_FORMAT_ARGB8888, c.GBM_BO_USE_CURSOR | c.GBM_BO_USE_WRITE) orelse return false;
+            if (!self.uploadCursor(cursor, bo)) {
+                c.gbm_bo_destroy(bo);
+                return false;
+            }
+            if (self.cursor) |previous| c.gbm_bo_destroy(previous);
+            self.cursor = bo;
+        }
+        self.stamp = cursor.stamp;
+        return c.drmModeMoveCursor(self.fd, self.crtc, box.x, box.y) == 0;
+    }
+
+    // Direct scanout is restricted to the exact, opaque, unconverted image.
+    // A visible popup, cursor baked into the scene, crop or transform needs composition.
+    fn fullscreen(self: *Gpu) ?*Image {
+        const server = self.server;
+        const box = server.heads[self.head].pixels;
+        const draw = self.onlyDraw() orelse return null;
+        if (!std.meta.eql(draw.target, box)) return null;
+        const view: *c.struct_scene_view = draw.view;
+        const content = &view.item.content;
+        const crop = content.src_box;
+        var conversion: [4]f32 = undefined;
+        if (view.surface == null or !view.surface.*.fullscreen or view.mask != null or content.opacity != 1 or content.transform != 0 or
+            c.color_uniforms(view, &conversion, 0) or draw.source.x != 0 or draw.source.y != 0 or
+            draw.source.width != view.item.width or draw.source.height != view.item.height or
+            crop.x != 0 or crop.y != 0 or crop.width != float(box.width) or crop.height != float(box.height)) return null;
+        const pixels = view.buffer.*.image;
+        if (c.pixman_image_get_width(pixels) != box.width or c.pixman_image_get_height(pixels) != box.height or
+            c.pixman_image_get_format(pixels) != c.PIXMAN_x8r8g8b8) return null;
+        return pixels;
+    }
+
+    fn onlyDraw(self: *Gpu) ?*const c.struct_scene_draw {
+        const draws = &self.server.draws;
+        const count = draws.size / @sizeOf(c.struct_scene_draw);
+        if (count == 0) return null;
+        const items: [*]const c.struct_scene_draw = @ptrCast(@alignCast(draws.data.?));
+        var only: ?*const c.struct_scene_draw = null;
+        for (items[0..count]) |*draw| {
+            if (draw.head != self.head) continue;
+            if (only != null) return null;
+            only = draw;
+        }
+        return only;
+    }
+
+    fn clientFrame(self: *Gpu, slot: c_uint) u32 {
+        const pixels = self.fullscreen() orelse return 0;
+        const layout: *const c.struct_dma_layout = c.dma_scanout(pixels) orelse return 0;
+        if (layout.modifier == c.NATIVE_MOD_INVALID) return 0;
+        var data: c.struct_gbm_import_fd_modifier_data = .{
+            .width = @intCast(layout.width),
+            .height = @intCast(layout.height),
+            .format = layout.format,
+            .num_fds = layout.planes,
+            .modifier = layout.modifier,
+        };
+        for (0..layout.planes) |i| {
+            data.fds[i] = layout.fd[i];
+            data.strides[i] = @intCast(layout.stride[i]);
+            data.offsets[i] = @intCast(layout.offset[i]);
+        }
+        const client = &self.clients[slot];
+        client.bo = c.gbm_bo_import(self.device, c.GBM_BO_IMPORT_FD_MODIFIER, &data, c.GBM_BO_USE_SCANOUT) orelse return 0;
+        if (!self.register(client)) {
+            self.drop(client);
+            return 0;
+        }
+        client.client = c.pixman_image_ref(pixels);
+        return client.fb;
+    }
+
+    fn frame(self: *Gpu, slot: c_uint, cursor: ?*const Cursor) u32 {
+        const server = self.server;
+        const target = &self.targets[slot];
+        const pixels = server.heads[self.head].pixels;
+        // Append the cursor as one last draw, only for this output's pass.
+        const draws = &server.draws;
+        const original = draws.size;
+        defer draws.size = original;
+        var buffer: c.struct_rediwm_buffer = .{};
+        defer if (buffer.image != null) {
+            _ = c.pixman_image_unref(buffer.image);
+        };
+        var view: c.struct_scene_view = .{ .buffer = &buffer };
+        if (cursor) |software| if (software.image != null) {
+            var box = software.stamp.position;
+            if (box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return 0;
+            buffer.image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, box.width, box.height, null, 0) orelse return 0;
+            const draw: *c.struct_scene_draw = @ptrCast(@alignCast(c.wl_array_add(draws, @sizeOf(c.struct_scene_draw)) orelse return 0));
+            if (!c.direct_cursor_paint(&atOrigin(software), buffer.image)) return 0;
+            view.item.width = box.width;
+            view.item.height = box.height;
+            view.item.content.opacity = 1;
+            view.item.content.src_box = .{ .width = float(box.width), .height = float(box.height) };
+            box.x += pixels.x;
+            box.y += pixels.y;
+            draw.* = .{
+                .view = &view,
+                .head = self.head,
+                .target = box,
+                .source = .{ .width = box.width, .height = box.height, .dest_width = box.width, .dest_height = box.height },
+            };
+        };
+        const area: c.struct_rediwm_snap = .{ .width = pixels.width, .height = pixels.height };
+        return if (c.gpu_render(server, target.image, self.head, area, self.hdr_white)) target.fb else 0;
+    }
+};
+
+fn float(value: c_int) f64 {
+    return @floatFromInt(value);
+}
+
+fn atOrigin(cursor: *const Cursor) Cursor {
+    var local = cursor.*;
+    local.stamp.position.x = 0;
+    local.stamp.position.y = 0;
+    return local;
+}
+
+fn from(handle: ?*c.struct_kms_gpu) ?*Gpu {
+    return @ptrCast(@alignCast(handle));
+}
+
+export fn kms_gpu_create(server: *Server, fd: c_int, path: *const Path, head: c_uint) ?*c.struct_kms_gpu {
+    var modifiers: u64 = 0;
+    if (path.mode.transform != 0 or c.gpu_formats(server.graphics) == null or
+        c.drmGetCap(fd, c.DRM_CAP_ADDFB2_MODIFIERS, &modifiers) != 0 or modifiers == 0) return null;
+    const gpu = alloc.create(Gpu) catch return null;
+    gpu.* = .{ .server = server, .fd = fd, .head = head, .crtc = path.crtc, .hdr_white = path.hdr_white };
+    if (gpu.allocate(path)) return @ptrCast(gpu);
+    gpu.destroy();
+    return null;
+}
+
+export fn kms_gpu_destroy(handle: ?*c.struct_kms_gpu) void {
+    if (from(handle)) |gpu| gpu.destroy();
+}
+
+export fn kms_gpu_release(handle: ?*c.struct_kms_gpu, slot: c_uint) void {
+    if (from(handle)) |gpu| gpu.drop(&gpu.clients[slot]);
+}
+
+export fn kms_cursor_hide(handle: ?*c.struct_kms_gpu) bool {
+    return if (from(handle)) |gpu| gpu.hideCursor() else true;
+}
+
+export fn kms_cursor_update(handle: ?*c.struct_kms_gpu, cursor: *const Cursor) bool {
+    return from(handle).?.updateCursor(cursor);
+}
+
+export fn kms_client_frame(handle: ?*c.struct_kms_gpu, slot: c_uint) u32 {
+    return from(handle).?.clientFrame(slot);
+}
+
+export fn kms_gpu_frame(handle: ?*c.struct_kms_gpu, slot: c_uint, cursor: ?*const Cursor) u32 {
+    return from(handle).?.frame(slot, cursor);
+}

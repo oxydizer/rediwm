@@ -1,0 +1,425 @@
+// Physical input for the seat-managed output. libseat owns authorization,
+// libinput owns device discovery, and the common seat routes all events.
+const std = @import("std");
+const c = @import("native_scene");
+const wl = @import("native_resource.zig");
+const motions = @import("native_direct_motion.zig");
+const alloc = std.heap.c_allocator;
+const Seat = c.struct_seat;
+const Server = c.struct_server;
+const Cursor = c.struct_direct_cursor;
+const EventType = c.enum_libinput_event_type;
+const Devices = wl.Iterator(Device, "link");
+
+const Device = struct {
+    link: c.struct_wl_list = .{},
+    fd: c_int = -1,
+    id: c_int = -1,
+};
+
+fn lastError() c_int {
+    return std.c._errno().*;
+}
+
+const Input = struct {
+    seat: *Seat,
+    session: ?*c.struct_libseat,
+    context: ?*c.struct_libinput = null,
+    events: ?*c.struct_wl_event_source = null,
+    devices: c.struct_wl_list = .{},
+    settings: c.struct_input_settings = .{},
+    pointer_settings: c.struct_direct_pointers = .{},
+    motion: c.struct_direct_motion = .{},
+    touch_settings: c.struct_direct_touches = .{},
+    state: ?*c.struct_xkb_state = null,
+    arrow: ?*c.pixman_image_t = null,
+    keyboards: i32 = 0,
+    pointers: i32 = 0,
+    touches: i32 = 0,
+
+    fn release(self: *Input, device: *Device) void {
+        c.wl_list_remove(&device.link);
+        _ = c.libseat_close_device(self.session, device.id);
+        _ = c.close(device.fd);
+        alloc.destroy(device);
+    }
+
+    // The compositor has already changed into its private runtime. Only a
+    // read-only descriptor is shared with clients, even for old seat versions.
+    fn sharedKeymap(text: []const u8) ?c_int {
+        var path = ".native-keymap-XXXXXX".*;
+        const writer = c.mkstemp(&path);
+        if (writer < 0) return null;
+        defer _ = c.close(writer);
+        const reader = c.open(&path, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW);
+        const unlinked = c.unlink(&path) == 0;
+        if (unlinked and reader >= 0 and text.len <= std.math.maxInt(u32) and
+            c.write(writer, text.ptr, text.len) == @as(isize, @intCast(text.len))) return reader;
+        if (reader >= 0) _ = c.close(reader);
+        return null;
+    }
+
+    fn startKeyboard(self: *Input) bool {
+        const map: ?*c.struct_xkb_keymap = @ptrCast(self.settings.keymap);
+        self.state = c.xkb_state_new(map) orelse return false;
+        const text = c.xkb_keymap_get_as_string(map, c.XKB_KEYMAP_FORMAT_TEXT_V1);
+        if (text == null) return false;
+        defer c.free(text);
+        const size = c.strlen(text) + 1;
+        const reader = sharedKeymap(text[0..size]) orelse return false;
+        const handlers = &c.seat_keyboard_events;
+        handlers.keymap.?(self.seat, null, c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, reader, @intCast(size));
+        handlers.repeat_info.?(self.seat, null, self.settings.rate, self.settings.delay);
+        var keys: c.struct_wl_array = .{};
+        handlers.enter.?(self.seat, null, 0, null, &keys);
+        return true;
+    }
+
+    fn capabilities(self: *Input) bool {
+        const seat = self.seat;
+        const server: *Server = seat.server;
+        const old = seat.capabilities;
+        var flags: u32 = 0;
+        if (self.keyboards != 0) flags |= c.WL_SEAT_CAPABILITY_KEYBOARD;
+        if (self.pointers != 0 or self.touches != 0) flags |= c.WL_SEAT_CAPABILITY_POINTER;
+        if (self.touches != 0) flags |= c.WL_SEAT_CAPABILITY_TOUCH;
+        if (flags == old) return true;
+        const lost = old & ~flags;
+        const gained = flags & ~old;
+        if (lost & c.WL_SEAT_CAPABILITY_TOUCH != 0) c.seat_touch_events.cancel.?(&seat.touch, null);
+        if (lost & c.WL_SEAT_CAPABILITY_POINTER != 0) c.seat_pointer_events.leave.?(seat, null, 0, null);
+        if (lost & c.WL_SEAT_CAPABILITY_KEYBOARD != 0) {
+            c.seat_keyboard_events.leave.?(seat, null, 0, null);
+            c.xkb_state_unref(self.state);
+            self.state = null;
+            _ = c.close(seat.keymap);
+            seat.keymap = -1;
+        }
+        if (gained & c.WL_SEAT_CAPABILITY_KEYBOARD != 0 and !self.startKeyboard()) return false;
+        if (gained & c.WL_SEAT_CAPABILITY_POINTER != 0) {
+            const layout = server.logical;
+            var x: f64 = @floatFromInt(layout.x + @divTrunc(layout.width, 2));
+            var y: f64 = @floatFromInt(layout.y + @divTrunc(layout.height, 2));
+            c.output_clamp(server, &x, &y);
+            c.seat_pointer_events.enter.?(seat, null, 0, null, c.wl_fixed_from_double(x), c.wl_fixed_from_double(y));
+        }
+        c.seat_capabilities(seat, flags);
+        if (server.batch_frames) c.repaint(server);
+        return true;
+    }
+
+    fn cancelTouch(self: *Input) void {
+        c.seat_touch_events.cancel.?(&self.seat.touch, null);
+    }
+
+    fn changeDevice(self: *Input, device: ?*c.struct_libinput_device, added: bool) bool {
+        const delta: i32 = if (added) 1 else -1;
+        if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_KEYBOARD) != 0) self.keyboards += delta;
+        if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_TOUCH) != 0) {
+            if (added) {
+                var collision: bool = undefined;
+                if (!c.direct_touch_added(&self.touch_settings, device, &collision)) return false;
+                self.touches += 1;
+                // Cancel active sequences before an ambiguous identity changes their
+                // coordinate space. No finger jumps to another screen mid-gesture.
+                if (collision) self.cancelTouch();
+            } else if (c.direct_touch_removed(&self.touch_settings, device)) {
+                self.touches -= 1;
+                self.cancelTouch();
+            }
+        }
+        if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_POINTER) != 0) {
+            self.pointers += delta;
+            if (!added) {
+                c.direct_pointer_removed(&self.pointer_settings, device);
+            } else if (!c.direct_pointer_added(&self.pointer_settings, device)) return false;
+        }
+        return self.capabilities();
+    }
+
+    fn key(self: *Input, event: ?*c.struct_libinput_event_keyboard) void {
+        const pressed = c.libinput_event_keyboard_get_key_state(event) == c.LIBINPUT_KEY_STATE_PRESSED;
+        const state = self.state orelse return;
+        if (c.libinput_event_keyboard_get_seat_key_count(event) != @intFromBool(pressed)) return;
+        const code = c.libinput_event_keyboard_get_key(event);
+        const handlers = &c.seat_keyboard_events;
+        handlers.key.?(self.seat, null, 0, c.libinput_event_keyboard_get_time(event), code, @intFromBool(pressed));
+        if (c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP) == 0) return;
+        handlers.modifiers.?(
+            self.seat,
+            null,
+            0,
+            c.xkb_state_serialize_mods(state, c.XKB_STATE_MODS_DEPRESSED),
+            c.xkb_state_serialize_mods(state, c.XKB_STATE_MODS_LATCHED),
+            c.xkb_state_serialize_mods(state, c.XKB_STATE_MODS_LOCKED),
+            c.xkb_state_serialize_layout(state, c.XKB_STATE_LAYOUT_EFFECTIVE),
+        );
+    }
+
+    fn pointer(self: *Input, event: ?*c.struct_libinput_event_pointer, kind: EventType) void {
+        const seat = self.seat;
+        const server: *Server = seat.server;
+        c.touch_interrupt(&seat.touch);
+        const time = c.libinput_event_pointer_get_time(event);
+        const absolute = switch (kind) {
+            c.LIBINPUT_EVENT_POINTER_BUTTON => {
+                const pressed = c.libinput_event_pointer_get_button_state(event) == c.LIBINPUT_BUTTON_STATE_PRESSED;
+                return c.seat_button(seat, null, 0, time, c.libinput_event_pointer_get_button(event), @intFromBool(pressed));
+            },
+            c.LIBINPUT_EVENT_POINTER_MOTION => false,
+            c.LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE => true,
+            else => return scroll(seat, event, kind),
+        };
+        const layout = server.logical;
+        var x: f64 = undefined;
+        var y: f64 = undefined;
+        const free = seat.protocols.active == null;
+        if (absolute) {
+            self.motion.valid = false;
+            x = @as(f64, @floatFromInt(layout.x)) + c.libinput_event_pointer_get_absolute_x_transformed(event, @intCast(layout.width));
+            y = @as(f64, @floatFromInt(layout.y)) + c.libinput_event_pointer_get_absolute_y_transformed(event, @intCast(layout.height));
+        } else {
+            const host = server.desktop_input;
+            var dx = c.libinput_event_pointer_get_dx(event);
+            var dy = c.libinput_event_pointer_get_dy(event);
+            const multiplier = host.*.pointer_multiplier.?(host.*.context, dx, dy);
+            dx *= multiplier;
+            dy *= multiplier;
+            c.pointer_relative(seat, c.libinput_event_pointer_get_time_usec(event), dx, dy, c.libinput_event_pointer_get_dx_unaccelerated(event), c.libinput_event_pointer_get_dy_unaccelerated(event));
+            motions.direct_motion_begin(&self.motion, free, seat.x, seat.y, dx, dy, &x, &y);
+        }
+        c.output_clamp(server, &x, &y);
+        const requested_x = c.wl_fixed_from_double(x);
+        const requested_y = c.wl_fixed_from_double(y);
+        c.seat_motion(seat, null, time, requested_x, requested_y);
+        // Motion can activate a constraint, so look at it again.
+        if (!absolute)
+            motions.direct_motion_end(&self.motion, free and seat.protocols.active == null, x, y, requested_x, requested_y, seat.x, seat.y);
+        c.repaint(server);
+    }
+
+    fn touch(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_touch, kind: EventType) void {
+        const seat = self.seat;
+        const target = &seat.touch;
+        const handlers = &c.seat_touch_events;
+        if (kind == c.LIBINPUT_EVENT_TOUCH_FRAME) return handlers.frame.?(target, null);
+        var mapping: c.struct_touch_mapping = undefined;
+        // A preferred connector may be disconnected; the stored preference
+        // survives, but this device must not interact with a different display.
+        if (!c.direct_touch_mapping(&self.touch_settings, device, seat.server, &mapping)) return c.idle_activity(seat);
+        if (kind == c.LIBINPUT_EVENT_TOUCH_CANCEL) return handlers.cancel.?(target, null);
+        const time = c.libinput_event_touch_get_time(event);
+        const id = c.libinput_event_touch_get_seat_slot(event);
+        if (kind == c.LIBINPUT_EVENT_TOUCH_UP) return handlers.up.?(target, null, 0, time, id);
+        const local_x = c.libinput_event_touch_get_x_transformed(event, @intCast(c.direct_touch_input_width(&mapping)));
+        const local_y = c.libinput_event_touch_get_y_transformed(event, @intCast(c.direct_touch_input_height(&mapping)));
+        var px: f64 = undefined;
+        var py: f64 = undefined;
+        c.direct_touch_position(&mapping, local_x, local_y, &px, &py);
+        if (!mapping.output) c.output_clamp(seat.server, &px, &py);
+        const x = c.wl_fixed_from_double(px);
+        const y = c.wl_fixed_from_double(py);
+        if (kind == c.LIBINPUT_EVENT_TOUCH_DOWN) {
+            handlers.down.?(target, null, 0, time, null, id, x, y);
+        } else handlers.motion.?(target, null, time, id, x, y);
+    }
+
+    fn handle(self: *Input, event: ?*c.struct_libinput_event) bool {
+        const kind = c.libinput_event_get_type(event);
+        switch (kind) {
+            c.LIBINPUT_EVENT_DEVICE_ADDED, c.LIBINPUT_EVENT_DEVICE_REMOVED => return self.changeDevice(c.libinput_event_get_device(event), kind == c.LIBINPUT_EVENT_DEVICE_ADDED),
+            c.LIBINPUT_EVENT_KEYBOARD_KEY => self.key(c.libinput_event_get_keyboard_event(event)),
+            c.LIBINPUT_EVENT_POINTER_MOTION,
+            c.LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE,
+            c.LIBINPUT_EVENT_POINTER_BUTTON,
+            c.LIBINPUT_EVENT_POINTER_SCROLL_WHEEL,
+            c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER,
+            c.LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS,
+            => self.pointer(c.libinput_event_get_pointer_event(event), kind),
+            c.LIBINPUT_EVENT_TOUCH_DOWN,
+            c.LIBINPUT_EVENT_TOUCH_MOTION,
+            c.LIBINPUT_EVENT_TOUCH_UP,
+            c.LIBINPUT_EVENT_TOUCH_FRAME,
+            c.LIBINPUT_EVENT_TOUCH_CANCEL,
+            => self.touch(c.libinput_event_get_device(event), c.libinput_event_get_touch_event(event), kind),
+            else => {},
+        }
+        return true;
+    }
+
+    fn process(self: *Input) bool {
+        if (c.libinput_dispatch(self.context) < 0) return false;
+        while (c.libinput_get_event(self.context)) |event| {
+            const ok = self.handle(event);
+            c.libinput_event_destroy(event);
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    fn start(self: *Input, host: *const c.struct_desktop_host) bool {
+        if (host.pointer_info == null or host.pointer_settings == null or host.pointer_multiplier == null or
+            host.touch_info == null or host.touch_output == null or
+            !host.input_settings.?(host.context, &self.settings)) return false;
+        const settings = &self.settings;
+        self.arrow = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, settings.width, settings.height, @constCast(settings.arrow), settings.width * 4) orelse return false;
+        const udev = c.udev_new() orelse return false;
+        self.context = c.libinput_udev_create_context(&interface, self, udev);
+        _ = c.udev_unref(udev);
+        if (self.context == null or c.libinput_udev_assign_seat(self.context, c.libseat_seat_name(self.session)) != 0) return false;
+        if (!c.pointer_local_init(self.seat)) return false;
+        self.seat.cursor.local = true;
+        const server: *Server = self.seat.server;
+        self.events = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.display), c.libinput_get_fd(self.context), c.WL_EVENT_READABLE, dispatch, self);
+        return self.events != null and self.process();
+    }
+};
+
+fn scroll(seat: *Seat, event: ?*c.struct_libinput_event_pointer, kind: EventType) void {
+    const time = c.libinput_event_pointer_get_time(event);
+    const wheel = kind == c.LIBINPUT_EVENT_POINTER_SCROLL_WHEEL;
+    const handlers = &c.seat_pointer_events;
+    handlers.axis_source.?(seat, null, switch (kind) {
+        c.LIBINPUT_EVENT_POINTER_SCROLL_WHEEL => c.WL_POINTER_AXIS_SOURCE_WHEEL,
+        c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER => c.WL_POINTER_AXIS_SOURCE_FINGER,
+        else => c.WL_POINTER_AXIS_SOURCE_CONTINUOUS,
+    });
+    inline for (.{
+        .{ c.WL_POINTER_AXIS_VERTICAL_SCROLL, c.LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL },
+        .{ c.WL_POINTER_AXIS_HORIZONTAL_SCROLL, c.LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL },
+    }) |pair| {
+        const axis, const direction = pair;
+        if (c.libinput_event_pointer_has_axis(event, direction) != 0) {
+            const value = c.libinput_event_pointer_get_scroll_value(event, direction);
+            if (wheel)
+                handlers.axis_value120.?(seat, null, axis, @intFromFloat(@round(c.libinput_event_pointer_get_scroll_value_v120(event, direction))));
+            if (value != 0) {
+                handlers.axis.?(seat, null, time, axis, c.wl_fixed_from_double(value));
+            } else handlers.axis_stop.?(seat, null, time, axis);
+        }
+    }
+    handlers.frame.?(seat, null);
+}
+
+const interface: c.struct_libinput_interface = .{ .open_restricted = openDevice, .close_restricted = closeDevice };
+
+fn openDevice(path: [*c]const u8, flags: c_int, data: ?*anyopaque) callconv(.c) c_int {
+    const input: *Input = @ptrCast(@alignCast(data.?));
+    const device = alloc.create(Device) catch return -c.ENOMEM;
+    device.* = .{};
+    device.id = c.libseat_open_device(input.session, path, &device.fd);
+    if (device.id < 0) {
+        const failure = lastError();
+        alloc.destroy(device);
+        return -failure;
+    }
+    c.wl_list_insert(&input.devices, &device.link);
+    if (c.fcntl(device.fd, c.F_SETFD, c.FD_CLOEXEC) < 0 or c.fcntl(device.fd, c.F_SETFL, flags & c.O_NONBLOCK) < 0) {
+        const failure = lastError();
+        input.release(device);
+        return -failure;
+    }
+    return device.fd;
+}
+
+fn closeDevice(fd: c_int, data: ?*anyopaque) callconv(.c) void {
+    const input: *Input = @ptrCast(@alignCast(data.?));
+    var devices = Devices.init(&input.devices);
+    while (devices.next()) |device| if (device.fd == fd) return input.release(device);
+}
+
+fn dispatch(fd: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
+    const input: *Input = @ptrCast(@alignCast(data.?));
+    if (fd != c.libinput_get_fd(input.context) or mask & (c.WL_EVENT_ERROR | c.WL_EVENT_HANGUP) != 0 or !input.process()) {
+        const server: *Server = input.seat.server;
+        server.failed = 1;
+        c.wl_display_terminate(server.display);
+    }
+    return 0;
+}
+
+export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return));
+    if (input.events) |events| _ = c.wl_event_source_remove(events);
+    input.keyboards = 0;
+    input.pointers = 0;
+    input.touches = 0;
+    if (input.seat.server.*.publish != null) _ = input.capabilities();
+    input.seat.cursor.local = false;
+    c.direct_pointers_finish(&input.pointer_settings);
+    c.direct_touches_finish(&input.touch_settings);
+    // Closing the context returns its open devices through closeDevice.
+    if (input.context) |context| _ = c.libinput_unref(context);
+    var devices = Devices.init(&input.devices);
+    while (devices.next()) |device| input.release(device);
+    if (input.state) |state| c.xkb_state_unref(state);
+    if (input.settings.keymap != null) c.xkb_keymap_unref(@ptrCast(input.settings.keymap));
+    if (input.arrow) |arrow| _ = c.pixman_image_unref(arrow);
+    alloc.destroy(input);
+}
+
+export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.struct_direct_input {
+    const input = alloc.create(Input) catch return null;
+    input.* = .{ .seat = server.seat, .session = session };
+    c.wl_list_init(&input.devices);
+    const host = server.desktop_input;
+    c.direct_pointers_init(&input.pointer_settings, host);
+    c.direct_touches_init(&input.touch_settings, host);
+    if (host != null and input.start(host)) return @ptrCast(input);
+    direct_input_stop(@ptrCast(input));
+    return null;
+}
+
+export fn direct_input_cursor(handle: ?*c.struct_direct_input, head: *const c.struct_output_head, window: ?*c.struct_surface) Cursor {
+    const input: *const Input = @ptrCast(@alignCast(handle orelse return .{}));
+    if (input.pointers == 0) return .{};
+    const seat = input.seat;
+    const cursor = &seat.cursor;
+    if (!cursor.inside or cursor.hidden) return .{};
+    // A window capture cannot reveal another window's pointer or cursor image.
+    if (window) |target| {
+        var hover = seat.hover;
+        while (hover != null and hover.*.parent != null) hover = hover.*.parent;
+        if (hover != target) return .{};
+    }
+    var result: Cursor = .{ .image = input.arrow };
+    var x = input.settings.hotspot_x;
+    var y = input.settings.hotspot_y;
+    var width = input.settings.width;
+    var height = input.settings.height;
+    if (cursor.image != null) {
+        const surface: *c.struct_surface = cursor.image;
+        result.image = surface.visual.buffer.*.image;
+        if (result.image == null) return .{};
+        result.mask = surface.visual.mask;
+        result.matrix = &surface.source_matrix;
+        result.stamp.revision = cursor.revision;
+        c.rediwm_buffer_size(surface.visual.buffer, &width, &height);
+        x = cursor.x;
+        y = cursor.y;
+    }
+    if (width <= 0 or height <= 0) return .{};
+    var position: c.struct_rediwm_snap = .{
+        .x = c.rediwm_node_coordinate(@as(i64, c.wl_fixed_to_int(seat.x)) - x),
+        .y = c.rediwm_node_coordinate(@as(i64, c.wl_fixed_to_int(seat.y)) - y),
+        .width = width,
+        .height = height,
+    };
+    const origin = if (window) |target| c.window_bounds(target) else head.pixels;
+    if (window == null) position = c.output_pixels(head, position);
+    position.x = c.rediwm_node_coordinate(@as(i64, position.x) - origin.x);
+    position.y = c.rediwm_node_coordinate(@as(i64, position.y) - origin.y);
+    if (position.x >= origin.width or position.y >= origin.height or
+        position.x <= -position.width or position.y <= -position.height) return .{};
+    result.stamp.position = position;
+    result.source = .{ .width = width, .height = height };
+    return result;
+}
+
+export fn direct_cursor_paint(cursor: *const Cursor, target: ?*c.pixman_image_t) bool {
+    if (cursor.image == null) return true;
+    if (@hasDecl(c, "gpu_materialize")) {
+        if (cursor.matrix != null and !c.gpu_materialize(cursor.image)) return false;
+    }
+    return c.output_blit(cursor.image, cursor.mask, target, cursor.matrix, cursor.source, cursor.stamp.position);
+}

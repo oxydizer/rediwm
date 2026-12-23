@@ -1,3 +1,13 @@
+comptime {
+    _ = @import("native_capture.zig");
+    _ = @import("native_core.zig");
+    _ = @import("native_protocols.zig");
+    _ = @import("native_server.zig");
+    if (@hasDecl(@import("native_scene"), "gles_start")) _ = @import("native_gles.zig");
+    if (@hasDecl(@import("native_scene"), "vulkan_start")) _ = @import("native_vulkan.zig");
+    _ = @import("native_shell.zig");
+}
+
 const std = @import("std");
 const clock = @import("platform").clock;
 
@@ -15,21 +25,6 @@ pub export fn native_wake_fd() c_int {
 
 const layers = @import("layer_layout.zig");
 
-pub export fn native_layer_layout(full: *const layers.Box, usable: *layers.Box, request: *const layers.Request, mapped: bool, box: *layers.Box) void {
-    box.* = layers.place(full.*, usable, request.*, mapped);
-}
-
-pub export fn native_output_positions(boxes: [*]layers.Box, count: usize, pinned: u32) void {
-    var row: @import("output/auto_row.zig") = .{};
-    for (boxes[0..count], 0..) |box, index| {
-        if (pinned & (@as(u32, 1) << @intCast(index)) != 0) row.include(box.x, box.y, box.width);
-    }
-    for (boxes[0..count], 0..) |*box, index| {
-        if (pinned & (@as(u32, 1) << @intCast(index)) == 0)
-            box.x, box.y = row.take(box.width);
-    }
-}
-
 pub export fn native_x11_geometry(box: *layers.Box, factor: f64, to_x: bool) void {
     const scale = @import("xwayland_scale.zig");
     if (to_x) {
@@ -42,13 +37,11 @@ pub export fn native_x11_geometry(box: *layers.Box, factor: f64, to_x: bool) voi
     }
 }
 
-extern fn run_headless(socket: [*:0]const u8) c_int;
-
 pub fn main(init: std.process.Init) u8 {
     const args = init.minimal.args.vector;
     if (args.len != 2) {
         std.debug.print("usage: rediwm-native-headless native-NAME\n", .{});
         return 2;
     }
-    return @intCast(run_headless(args[1]));
+    return @intCast(@import("native_server.zig").run_server(args[1], null));
 }

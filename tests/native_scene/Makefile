@@ -1,44 +1,70 @@
 out := ../../zig-out/native-scene
 
+# The replay objects use the renderer-independent Pixman bindings. The
+# DMA-BUF fixture generates its own GPU bindings and replaces the DRM calls.
+# Keep this lane separate from the real GLES/Vulkan smoke executables.
+.PHONY: replay-fixtures
+replay-fixtures:
+	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-protocols
+	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-transactions
+	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-seat
+	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-pointer
+	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-dmabuf
+	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-capture
+	$(MAKE) -C ../../src/native renderer=pixman out=../../zig-out/native-scene test-shell
+
 .PHONY: smoke
-smoke:
+smoke: replay-fixtures
 	$(MAKE) -C ../../src/native all $(out)/fractional-scale-client.h $(out)/xdg-output-client.h $(out)/xdg-client.h $(out)/viewporter-client.h $(out)/ext-foreign-list-client.h $(out)/cursor-shape-client.h $(out)/cursor-shape.c $(out)/tablet.c
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -Wno-unused-parameter -I$(out) client.c input.c tree.c $(out)/fractional-scale.c $(out)/xdg-output.c $(out)/xdg.c $(out)/viewporter.c $(out)/cursor-shape.c $(out)/tablet.c \
 		$(shell pkg-config --cflags --libs wayland-client) -o $(out)/client
-	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native damage.c $(out)/damage.o $(out)/node.o \
+	$(MAKE) frames
+	python3 smoke.py $(out)
+
+.PHONY: frames
+frames:
+	$(MAKE) -C ../../src/native frame-test-object $(out)/node.o
+	$(CC) $(FRAME_FLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native damage.c $(out)/frame-test.o $(out)/node.o \
 		$(shell pkg-config --cflags --libs pixman-1 wayland-server) -lm -o $(out)/damage-test
 	$(out)/damage-test
-	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native scale.c \
-		$(shell pkg-config --cflags --libs pixman-1 wayland-server) -o $(out)/scale-test
+	$(CC) $(FRAME_FLAGS) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native scale.c $(out)/frame-test.o $(out)/node.o \
+		$(shell pkg-config --cflags --libs pixman-1 wayland-server) -lm -o $(out)/scale-test
 	$(out)/scale-test
-	python3 smoke.py $(out)
+
+# Simulate imported storage metadata without a graphics device.
+gpu_flags := -DREDIWM_NATIVE_GPU=1 $(shell pkg-config --cflags libdrm gbm)
+.PHONY: gpu-frame-guard
+gpu-frame-guard:
+	$(MAKE) frames out=$(out)/gpu-frame-guard scene_flags="$(gpu_flags)" FRAME_FLAGS="$(gpu_flags)"
+
 
 # No device, compositor, or private seat is required.
 .PHONY: input-preferences
 input-preferences:
-	mkdir -p $(out)
+	$(MAKE) -C ../../src/native $(out)/direct-pointer-test.o
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native \
-		input_preferences.c ../../src/native/direct_pointer.c \
+		input_preferences.c $(out)/direct-pointer-test.o \
 		$(shell pkg-config --cflags libinput wayland-server) $(shell pkg-config --libs wayland-server) -o $(out)/input-preferences-test
 	$(out)/input-preferences-test
 
 .PHONY: motion-precision
 motion-precision:
-	mkdir -p $(out)
+	$(MAKE) -C ../../src/native $(out)/direct-motion-test.o
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native \
-		motion_precision.c $(shell pkg-config --cflags wayland-server) -lm -o $(out)/motion-precision-test
+		motion_precision.c $(out)/direct-motion-test.o $(shell pkg-config --cflags wayland-server) -lm -o $(out)/motion-precision-test
 	$(out)/motion-precision-test
 
 .PHONY: touch-mapping
 touch-mapping:
-	mkdir -p $(out)
+	$(MAKE) -C ../../src/native $(out)/direct-touch-test.o
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native \
-		touch_mapping.c ../../src/native/direct_touch.c \
+		touch_mapping.c $(out)/direct-touch-test.o \
 		$(shell pkg-config --cflags libinput pixman-1 wayland-server) $(shell pkg-config --libs wayland-server) -lm -o $(out)/touch-mapping-test
 	$(out)/touch-mapping-test
 
 .PHONY: nested
 nested: smoke
+	$(MAKE) -C ../../src/native test-serial test-scroll
 	$(MAKE) -C ../../src/native nested
 	python3 smoke.py $(out) --nested
 
@@ -153,6 +179,7 @@ toolkits: desktop
 
 .PHONY: kms
 kms: smoke
+	$(MAKE) -C ../../src/native test-kms
 	cd ../.. && zig build -Dnative-desktop=pixman -Dnative-kms=true --prefix zig-out/native-kms-pixman
 	cd ../.. && zig build -Dnative-desktop=gles -Dnative-kms=true --prefix zig-out/native-kms-gles
 	python3 kms.py $(if $(editor),--editor $(editor)) ../../zig-out/native-kms-pixman/bin/rediwm-native-desktop \

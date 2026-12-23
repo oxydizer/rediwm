@@ -23,7 +23,7 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
     descriptors.append(endpoint.fileno())
     driver_env["REDIWM_SESSION_FD"] = str(endpoint.fileno())
     with open(env["REDIWM_CONFIG"], "a") as config:
-        config.write(f'lock_on_suspend = {"true" if scenario == "sleep" else "false"}\n'
+        config.write(f'[compositor]\nlock_on_suspend = {"true" if scenario == "sleep" else "false"}\n'
                      '[theme]\nlock_bg = "#183756"\n')
     return FakeLines(mock), reports
 

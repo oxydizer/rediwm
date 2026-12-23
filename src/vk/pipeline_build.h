@@ -6,22 +6,9 @@
 #include <draw_uniforms.h>
 #include <shader_modules.h>
 
-static inline VkResult scene_build_pipeline(VkDevice device, VkPipelineCache cache, VkRenderPass pass,
-                                            VkPipelineLayout layout, enum shader_family family, unsigned flags,
-                                            bool blend, VkPipeline *pipeline, const char **operation) {
-    const struct shader_pair pair = shader_modules[family][flags];
-    *operation = "load vertex shader";
-    if (!pair.vert) return VK_ERROR_INITIALIZATION_FAILED;
-    VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE;
-    VkShaderModuleCreateInfo module = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                                       .codeSize = pair.vert_bytes, .pCode = pair.vert};
-    VkResult result = vkCreateShaderModule(device, &module, NULL, &vert);
-    if (result != VK_SUCCESS) goto done;
-    *operation = "load fragment shader";
-    module.codeSize = pair.frag_bytes;
-    module.pCode = pair.frag;
-    result = vkCreateShaderModule(device, &module, NULL, &frag);
-    if (result != VK_SUCCESS) goto done;
+static inline VkResult scene_link_pipeline(VkDevice device, VkPipelineCache cache, VkRenderPass pass,
+                                           VkPipelineLayout layout, enum shader_family family, bool blend,
+                                           VkShaderModule vert, VkShaderModule frag, VkPipeline *pipeline) {
     const VkPipelineShaderStageCreateInfo stages[] = {
         {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
          .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -39,8 +26,7 @@ static inline VkResult scene_build_pipeline(VkDevice device, VkPipelineCache cac
                                                       .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
                                                       .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
                                                       .colorWriteMask = 0xf};
-    *operation = "build scene pipeline";
-    result = vkCreateGraphicsPipelines(
+    return vkCreateGraphicsPipelines(
             device, cache, 1,
             &(VkGraphicsPipelineCreateInfo){
                 .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
@@ -89,7 +75,28 @@ static inline VkResult scene_build_pipeline(VkDevice device, VkPipelineCache cac
                 .layout = layout,
                 .renderPass = pass},
             NULL, pipeline);
-done:
+}
+
+static inline VkResult scene_build_pipeline(VkDevice device, VkPipelineCache cache, VkRenderPass pass,
+                                            VkPipelineLayout layout, enum shader_family family, unsigned flags,
+                                            bool blend, VkPipeline *pipeline, const char **operation) {
+    const struct shader_pair pair = shader_modules[family][flags];
+    *operation = "load vertex shader";
+    if (!pair.vert) return VK_ERROR_INITIALIZATION_FAILED;
+    VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE;
+    VkShaderModuleCreateInfo module = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                                       .codeSize = pair.vert_bytes, .pCode = pair.vert};
+    VkResult result = vkCreateShaderModule(device, &module, NULL, &vert);
+    if (result == VK_SUCCESS) {
+        *operation = "load fragment shader";
+        module.codeSize = pair.frag_bytes;
+        module.pCode = pair.frag;
+        result = vkCreateShaderModule(device, &module, NULL, &frag);
+    }
+    if (result == VK_SUCCESS) {
+        *operation = "build scene pipeline";
+        result = scene_link_pipeline(device, cache, pass, layout, family, blend, vert, frag, pipeline);
+    }
     vkDestroyShaderModule(device, vert, NULL);
     vkDestroyShaderModule(device, frag, NULL);
     return result;

@@ -11,6 +11,9 @@ struct dma_layout {
   uint32_t offset[DMA_PLANES], stride[DMA_PLANES];
 };
 
+// Named at file scope so that the Zig translation keeps their plain names.
+struct dma_buffer;
+struct timeline_wait;
 struct gpu_image;
 struct dma_formats;
 struct gbm_bo;

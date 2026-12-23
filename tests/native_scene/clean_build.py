@@ -16,7 +16,7 @@ wayland-protocols cairo fontconfig freetype2 glib2 glib2-devel gdk-pixbuf2
 harfbuzz libjpeg-turbo libpng librsvg libwebp libxkbcommon libx11 xorgproto
 zlib libxcb libxau pam vulkan-headers ffmpeg libva pango poppler-glib poppler readline libarchive fribidi""".split()
 TOOLS = """cc gcc as ld ar ranlib zig python3 bash sh make pkg-config
-wayland-scanner wayland-info mkdir readelf env patch fc-cache""".split()
+wayland-scanner wayland-info mkdir rm readelf env patch fc-cache""".split()
 LIBRARIES = """wayland-client wayland-server pixman-1 EGL GLESv2 drm gbm seat input udev rsvg-2
 gdk_pixbuf-2.0 cairo xkbcommon fontconfig harfbuzz freetype jpeg png16 webp
 gio-2.0 gobject-2.0 glib-2.0 xcb xcb-composite xcb-xfixes Xau archive avformat avcodec avutil swscale swresample

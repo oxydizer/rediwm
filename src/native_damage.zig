@@ -1,0 +1,216 @@
+// Compare the dispatch's final layout to the rendered frame. History owns
+// only values, never references to client resources or imported textures.
+const std = @import("std");
+const c = @import("native_scene");
+const Box = c.struct_rediwm_snap;
+const Draw = c.struct_scene_draw;
+const Image = c.pixman_image_t;
+const Server = c.struct_server;
+const View = c.struct_scene_view;
+
+pub export fn damage_local(box: Box, area: Box) Box {
+    const dx = @as(i64, area.x) - box.x;
+    const dy = @as(i64, area.y) - box.y;
+    const x = @max(0, dx);
+    const y = @max(0, dy);
+    const right = @min(box.width, dx + area.width);
+    const bottom = @min(box.height, dy + area.height);
+    if (right <= x or bottom <= y) return .{};
+    return .{ .x = @intCast(x), .y = @intCast(y), .width = @intCast(right - x), .height = @intCast(bottom - y) };
+}
+
+pub export fn damage_include(bounds: *Box, box: Box) void {
+    if (box.width == 0 or box.height == 0) return;
+    if (bounds.width == 0) {
+        bounds.* = box;
+        return;
+    }
+    const right = @max(bounds.x + bounds.width, box.x + box.width);
+    const bottom = @max(bounds.y + bounds.height, box.y + box.height);
+    bounds.x = @min(bounds.x, box.x);
+    bounds.y = @min(bounds.y, box.y);
+    bounds.width = right - bounds.x;
+    bounds.height = bottom - bounds.y;
+}
+
+// Previous pixels are tightly packed per head. The new frame can cover
+// multiple heads and therefore uses a different stride.
+const Rows = struct {
+    old: [*]const u32,
+    pixels: [*]const u32,
+    width: usize,
+    stride: usize,
+
+    fn equal(self: Rows, y: usize, start: usize, end: usize) bool {
+        return c.memcmp(self.old + y * self.width + start, self.pixels + y * self.stride + start, (end - start) * @sizeOf(u32)) == 0;
+    }
+};
+
+pub export fn output_damage(previous: [*c]const u32, image: *Image, box: Box, dirty: Box) Box {
+    if (dirty.width == 0 or dirty.height == 0) return .{};
+    const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(image), 4));
+    const offset = @as(usize, @intCast(box.y)) * stride + @as(usize, @intCast(box.x));
+    const rows = Rows{ .old = previous, .pixels = c.pixman_image_get_data(image) + offset, .width = @intCast(box.width), .stride = stride };
+    const start: usize = @intCast(dirty.x);
+    const end: usize = @intCast(dirty.x + dirty.width);
+    var top: usize = @intCast(dirty.y);
+    var bottom: usize = @intCast(dirty.y + dirty.height);
+    while (top < bottom and rows.equal(top, start, end)) top += 1;
+    if (top == bottom) return .{};
+    while (bottom > top + 1 and rows.equal(bottom - 1, start, end)) bottom -= 1;
+
+    // Interior pixels cannot expand known bounds. Keep the full-row
+    // memcmp fast path for equal edges outside the changed rectangle.
+    var left = end;
+    var right = start;
+    for (top..bottom) |y| {
+        const old = rows.old + y * rows.width;
+        const pixels = rows.pixels + y * stride;
+        if (left > start and (y == top or !rows.equal(y, start, left))) {
+            var x = start;
+            while (x < left and old[x] == pixels[x]) x += 1;
+            left = x;
+        }
+        if (right < end and (y == top or !rows.equal(y, right, end))) {
+            var x = end;
+            while (x > right and old[x - 1] == pixels[x - 1]) x -= 1;
+            right = x;
+        }
+        if (left == start and right == end) break;
+    }
+    return .{ .x = @intCast(left), .y = @intCast(top), .width = @intCast(right - left), .height = @intCast(bottom - top) };
+}
+
+pub export fn image_changed(data: ?*anyopaque, buffer: *c.struct_rediwm_buffer, _: [*c]const c.pixman_region32_t) void {
+    const view: *View = @ptrCast(@alignCast(buffer.node.data orelse return));
+    const server: *Server = @ptrCast(@alignCast(data.?));
+    server.image_serial +%= 1;
+    view.image_serial = server.image_serial;
+    view.compared_serial = 0;
+}
+
+fn ownedPixels(image: ?*Image) bool {
+    const pixels = image orelse return false;
+    if (@hasDecl(c, "REDIWM_NATIVE_GPU")) {
+        // DMA imports may still await an acquire point. Their CPU backing
+        // is populated only when software rendering explicitly needs it.
+        if (c.pixman_image_get_destroy_data(pixels)) |data| {
+            const texture: *const c.struct_texture = @ptrCast(@alignCast(data));
+            if (texture.buffer != null) return false;
+        }
+    }
+    return c.pixman_image_get_stride(pixels) == c.pixman_image_get_width(pixels) * 4;
+}
+
+pub export fn replace_image(view: *View, image: ?*Image) void {
+    const previous = view.buffer.*.image;
+    if (image == previous) return;
+    const serial = view.image_serial;
+    const compare = serial != 0 and ownedPixels(previous) and ownedPixels(image) and
+        c.pixman_image_get_format(previous) == c.pixman_image_get_format(image) and
+        c.pixman_image_get_width(previous) == c.pixman_image_get_width(image) and
+        c.pixman_image_get_height(previous) == c.pixman_image_get_height(image);
+    if (compare) {
+        const box: Box = .{ .width = c.pixman_image_get_width(image), .height = c.pixman_image_get_height(image) };
+        view.changed_pixels = output_damage(c.pixman_image_get_data(previous), image.?, box, box);
+    }
+    c.rediwm_buffer_set_image(view.buffer, image);
+    // Only the immediate predecessor can use this difference.
+    if (compare) view.compared_serial = serial;
+}
+
+const State = struct {
+    image: u64,
+    content: c.struct_rediwm_content,
+    source: c.struct_surface_layout,
+    target: Box,
+    width: i32,
+    height: i32,
+    color: c.struct_color_signal = .{},
+    matrix: c.pixman_transform_t = .{},
+
+    fn current(draw: *const Draw) State {
+        const view: *View = draw.view;
+        var state = State{ .image = view.image_serial, .content = view.item.content, .source = draw.source, .target = draw.target, .width = view.item.width, .height = view.item.height };
+        if (view.surface != null) {
+            state.color = view.surface.*.color;
+            state.matrix = view.surface.*.source_matrix;
+        }
+        return state;
+    }
+
+    fn sameLayout(self: *const State, draw: *const Draw) bool {
+        const next = current(draw);
+        return self.image != 0 and std.meta.eql(self.target, next.target) and
+            self.width == next.width and self.height == next.height and
+            c.memcmp(&self.source, &next.source, @sizeOf(c.struct_surface_layout)) == 0 and
+            self.color.transfer == next.color.transfer and self.color.wide == next.color.wide and
+            std.meta.eql(self.matrix.matrix, next.matrix.matrix) and c.rediwm_content_equal(&self.content, &next.content);
+    }
+
+    fn changedArea(self: *const State, draw: *const Draw, area: *Box) bool {
+        const view: *View = draw.view;
+        if (!self.sameLayout(draw)) return false;
+        if (view.image_serial == self.image) return true;
+        if (view.compared_serial != self.image) return false;
+        if (view.changed_pixels.width == 0) return true;
+        // Only an aligned, untransformed crop permits exact translation.
+        const box = self.content.src_box;
+        const source = draw.source;
+        const target = draw.target;
+        if (self.content.transform != c.WL_OUTPUT_TRANSFORM_NORMAL or box.x != 0 or box.y != 0 or
+            box.width != @as(f64, @floatFromInt(self.width)) or box.height != @as(f64, @floatFromInt(self.height)) or
+            source.dest_width != target.width or source.dest_height != target.height) return false;
+        var patch = damage_local(.{ .x = @intFromFloat(source.x), .y = @intFromFloat(source.y), .width = target.width, .height = target.height }, view.changed_pixels);
+        patch.x += target.x;
+        patch.y += target.y;
+        damage_include(area, patch);
+        return true;
+    }
+};
+
+pub export fn full_frame(server: *const Server) Box {
+    return .{ .width = c.pixman_image_get_width(server.output), .height = c.pixman_image_get_height(server.output) };
+}
+
+pub export fn frame_damage(server: *Server) Box {
+    const history = &server.draw_history;
+    const count = server.draws.size / @sizeOf(Draw);
+    const previous = history.size / @sizeOf(State);
+    const bytes = count * @sizeOf(State);
+    if (bytes > history.size and c.wl_array_add(history, bytes - history.size) == null) {
+        server.full_repaint = true;
+        return full_frame(server);
+    }
+    const draws: []const Draw = if (count == 0) &.{} else @as([*]const Draw, @ptrCast(@alignCast(server.draws.data.?)))[0..count];
+    const old: []State = if (history.size == 0) &.{} else @as([*]State, @ptrCast(@alignCast(history.data.?)))[0..@max(count, previous)];
+    var damage: Box = .{};
+    if (server.full_repaint) {
+        damage = full_frame(server);
+    } else {
+        // Leave common upper layers alone when a lower draw appears or disappears.
+        var before = previous;
+        var after = count;
+        if (before != after) {
+            while (before != 0 and after != 0 and old[before - 1].image == draws[after - 1].view.*.image_serial and
+                old[before - 1].sameLayout(&draws[after - 1]))
+            {
+                before -= 1;
+                after -= 1;
+            }
+        }
+        for (0..@max(before, after)) |i| {
+            if (i < before and i < after and old[i].changedArea(&draws[i], &damage)) continue;
+            if (i < before) damage_include(&damage, old[i].target);
+            if (i < after) damage_include(&damage, draws[i].target);
+        }
+    }
+    for (draws, 0..) |*draw, i| old[i] = State.current(draw);
+    history.size = bytes;
+    server.full_repaint = false;
+    return damage;
+}
+
+pub export fn draw_intersects(draw: *const Draw, area: Box) bool {
+    return damage_local(draw.target, area).width > 0;
+}
