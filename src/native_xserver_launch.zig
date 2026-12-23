@@ -145,6 +145,10 @@ pub fn spawn(self: *Launch, cookie: *const [cookie_size]u8, env: [*:null]const ?
     try wayland.inherit(&actions, wayland_fd);
     try wm.inherit(&actions, wm_fd);
     try ready.inherit(&actions, display_fd);
+    // Duplicate the three authorized connections first, then close every
+    // other non-stdio descriptor in the child. Do not depend on unrelated
+    // libraries or callers setting FD_CLOEXEC.
+    try check(c.posix_spawn_file_actions_addclosefrom_np(&actions, first_spare));
 
     const pid = try self.execute(&actions, env);
     self.wayland = wayland.ours;

@@ -193,8 +193,9 @@ test-vulkan: $(out)/vulkan.zig
 # A stand-in Xwayland reports what it inherits. No display is opened.
 .PHONY: test-xlaunch
 test-xlaunch: | $(out)
-	zig translate-c -lc xserver.h > $(out)/xserver.zig
-	zig test $(ZIG_FLAGS) -lc --dep launch --dep c_xserver -Mroot=../../tests/native_scene/xlaunch.zig --dep c_xserver -Mlaunch=../native_xserver_launch.zig -Mc_xserver=$(out)/xserver.zig $(shell pkg-config --libs xau)
+	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -Werror ../../tests/native_scene/xlaunch_peer.c -o $(out)/xlaunch-peer
+	zig translate-c -lc $(shell pkg-config --cflags xau) xserver.h > $(out)/xserver.zig
+	REDIWM_NATIVE_XLAUNCH_PEER="$(abspath $(out))/xlaunch-peer" zig test $(ZIG_FLAGS) -lc --dep launch --dep c_xserver -Mroot=../../tests/native_scene/xlaunch.zig --dep c_xserver -Mlaunch=../native_xserver_launch.zig -Mc_xserver=$(out)/xserver.zig $(shell pkg-config --libs xau)
 
 # The fixtures replace the XCB library. No X server is contacted.
 $(out)/x11.zig: $(out)/seat.zig xselection.h $(out)/xwayland-shell-server.h

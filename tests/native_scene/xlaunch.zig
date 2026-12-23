@@ -8,18 +8,8 @@ const expect = std.testing.expect;
 const expectEqualStrings = std.testing.expectEqualStrings;
 const a = std.testing.allocator;
 
-// Reports arguments, environment, signal state and descriptors on stdout
-// (the Wayland socket) and answers like the real server on the others.
-const program =
-    \\#!/bin/sh
-    \\exec 7>&3
-    \\printf '%s\n' "$@" "environment $FIXTURE" >&7
-    \\sed -n 's/^SigBlk:[^0-9a-f]*/blocked /p;s/^SigIgn:[^0-9a-f]*/ignored /p' /proc/self/status >&7
-    \\for fd in /proc/$$/fd/*; do [ -L $fd ] || continue; case ${fd##*/} in 3|4|5) echo "open ${fd##*/} $(readlink $fd | cut -d: -f1)";; 0|1|2|7|10|255) ;; *) echo "leaked ${fd##*/}";; esac; done >&7
-    \\printf wm >&4
-    \\echo 42 >&5
-;
-
+// The compiled peer observes inherited FDs and signals before any
+// shell redirection or interpreter can add its own descriptors.
 fn descriptors() usize {
     var count: usize = 0;
     for (0..64) |fd| count += @intFromBool(c.fcntl(@intCast(fd), c.F_GETFD) >= 0);
@@ -117,8 +107,8 @@ test "the X server inherits only its own connections and leaves nothing behind" 
     defer _ = c.rmdir(root);
     const binary = try std.fmt.allocPrintSentinel(a, "{s}/Xwayland", .{std.mem.span(root)}, 0);
     defer a.free(binary);
-    const fd = c.open(binary, c.O_WRONLY | c.O_CREAT | c.O_CLOEXEC, @as(c_int, 0o700));
-    try expect(c.write(fd, program, program.len) == program.len and c.close(fd) == 0);
+    const peer = c.getenv("REDIWM_NATIVE_XLAUNCH_PEER") orelse return error.MissingFixturePeer;
+    try expect(c.symlink(peer, binary) == 0);
     defer _ = c.unlink(binary);
     _ = c.setenv("XDG_RUNTIME_DIR", root, 1);
     _ = c.setenv("PATH", root, 1);
@@ -135,10 +125,14 @@ test "the X server inherits only its own connections and leaves nothing behind" 
     _ = c.sigaddset(&blocked, c.SIGCHLD);
     _ = c.sigprocmask(c.SIG_BLOCK, &blocked, null);
 
-    // Once with the connections in the fixed range, once far above it.
+    // Once with the connections in the fixed range, then far above it
+    // while unrelated parent descriptors deliberately lack FD_CLOEXEC.
     try start(false);
     var spare: [10]c_int = undefined;
-    for (&spare) |*slot| slot.* = c.fcntl(2, c.F_DUPFD_CLOEXEC, @as(c_int, 3));
+    for (&spare) |*slot| {
+        slot.* = c.fcntl(2, c.F_DUPFD, @as(c_int, 3));
+        try expect(slot.* >= 3);
+    }
     try start(true);
     for (spare) |slot| _ = c.close(slot);
 
