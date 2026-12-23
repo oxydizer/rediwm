@@ -158,3 +158,64 @@ test "SHM is copied by row with padding and short strides rejected" {
     stride = 7;
     try expect(c.snapshot(null, entries[4].handle()) == null and errors == 1 and accesses == 0);
 }
+
+test "viewport ownership, validation and commit-time crop" {
+    globals = 0;
+    errors = 0;
+    var server: c.struct_server = .{};
+    var surface: c.struct_surface = .{ .base = entries[2].handle(), .pending_scale = 2 };
+    entries[2].data = &surface;
+    try expect(c.init_viewporter(&server));
+    bindings[0].?(null, null, 1, 0);
+    const get = entries[0].requests(c.struct_wp_viewporter_interface).get_viewport.?;
+    get(null, entries[0].handle(), 1, surface.base);
+    get(null, entries[0].handle(), 3, surface.base);
+    try expect(errors == 1 and last_error == c.WP_VIEWPORTER_ERROR_VIEWPORT_EXISTS);
+    const requests = entries[1].requests(c.struct_wp_viewport_interface);
+    const r = surface.viewport;
+    requests.set_destination.?(null, r, -1, 0);
+    requests.set_source.?(null, r, -256, 0, 256, 256);
+    try expect(errors == 3 and !surface.geometry_dirty);
+    requests.set_source.?(null, r, 256, 0, 384, 256);
+    var update: c.struct_update = .{};
+    try expect(!c.resolve_geometry(&surface, &update) and last_error == c.WP_VIEWPORT_ERROR_BAD_SIZE);
+    requests.set_destination.?(null, r, 5, 3);
+    try expect(c.resolve_geometry(&surface, &update) and !surface.geometry_dirty);
+    update.image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 8, 4, null, 0).?;
+    defer _ = c.pixman_image_unref(update.image);
+    try expect(c.resolve_geometry(&surface, &update));
+    try expect(update.source.x == 2 and update.source.width == 3 and update.source.height == 2);
+    try expect(update.width == 5 and update.client_height == 3);
+    surface.pending_transform = c.WL_OUTPUT_TRANSFORM_90;
+    try expect(!c.resolve_geometry(&surface, &update) and last_error == c.WP_VIEWPORT_ERROR_OUT_OF_BUFFER);
+    requests.set_source.?(null, r, -256, -256, -256, -256);
+    requests.set_destination.?(null, r, -1, -1);
+    try expect(c.resolve_geometry(&surface, &update) and update.width == 2 and update.height == 4);
+    surface.pending_scale = 3;
+    try expect(!c.resolve_geometry(&surface, &update) and last_error == c.WL_SURFACE_ERROR_INVALID_SIZE);
+    requests.destroy.?(null, r);
+    try expect(surface.viewport == null and surface.geometry_dirty and surface.view.width == 0);
+    get(null, entries[0].handle(), 1, surface.base);
+    entries[1].data = null;
+    requests.set_destination.?(null, surface.viewport, 3, 4);
+    try expect(last_error == c.WP_VIEWPORT_ERROR_NO_SURFACE);
+    requests.destroy.?(null, surface.viewport);
+}
+
+test "all eight output transforms preserve full-image crop and oriented axes" {
+    const axes = [_][4]i32{
+        .{ 1, 0, 0, 1 },  .{ 0, -1, 1, 0 }, .{ -1, 0, 0, -1 }, .{ 0, 1, -1, 0 },
+        .{ -1, 0, 0, 1 }, .{ 0, 1, 1, 0 },  .{ 1, 0, 0, -1 },  .{ 0, -1, -1, 0 },
+    };
+    var matrix: c.pixman_transform_t = undefined;
+    var crop: c.struct_rediwm_source_box = undefined;
+    for (axes, 0..) |expected, transform| {
+        const w: i32 = if (transform & 1 == 0) 8 else 4;
+        const h: i32 = if (transform & 1 == 0) 4 else 8;
+        const box: c.struct_rediwm_source_box = .{ .width = @floatFromInt(w), .height = @floatFromInt(h) };
+        try expect(c.pixel_mapping(@intCast(transform), 8, 4, box, w, h, &matrix, &crop));
+        try expect(crop.x == 0 and crop.y == 0 and crop.width == 8 and crop.height == 4);
+        for (expected, 0..) |value, i| try expect(matrix.matrix[i / 2][i % 2] == value * 65536);
+    }
+    try expect(!c.pixel_mapping(8, 8, 4, .{}, 8, 4, &matrix, null));
+}

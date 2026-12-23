@@ -1,5 +1,5 @@
 comptime {
-    _ = @import("native_pixels.zig");
+    _ = @import("native_protocols.zig");
     _ = @import("native_visibility.zig");
 }
 
