@@ -226,7 +226,7 @@ pub fn Tree(comptime Popup: type, comptime Hooks: type) type {
             self.media_buttons[2].kind.button.state = if (player.eligible(.next)) .idle else .disabled;
             const seek = &self.media_rows[5];
             if (popup.seek_target == null) {
-                const enabled = media_presentation.SeekTarget.capture(player) != null;
+                const enabled = Hooks.MediaPresentation.SeekTarget.capture(player) != null;
                 if (enabled and seek.kind != .slider) {
                     // A widget changes role in place, but cached dispatcher state
                     // may still treat it as noninteractive. Drop that state first.
@@ -491,7 +491,7 @@ test "native volume view shares the connected and unavailable mixer rows" {
     const picker = &host.tree.part(.output_select).kind.select;
     try std.testing.expectEqual(@as(?usize, 0), picker.selected);
     try std.testing.expectEqual(@as(usize, 2), picker.labels.len);
-    picker.on_change(picker.owner, picker.id, 1);
+    picker.on_change.?(picker.owner, picker.id, 1);
     try std.testing.expectEqual(@as(usize, 1), host.chosen);
     const slider_control = &host.tree.level_rows[output_id][1].kind.slider;
     try std.testing.expectApproxEqAbs(@as(f32, 0.45), slider_control.value, 0.001);
