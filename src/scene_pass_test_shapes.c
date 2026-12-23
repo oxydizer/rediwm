@@ -295,7 +295,7 @@ static void polygon_shape(struct rediwm_pass_shape *s, bool reversed) {
 static bool inside_polygon(double px, double py, const struct rediwm_pass_shape *s) {
     double v[REDIWM_POLY_MAX][2];
     for (int i = 0; i < s->poly_count; i++) { v[i][0] = s->poly[i][0]; v[i][1] = s->poly[i][1]; }
-    return rediwm_sd_polygon(px - s->box.x, py - s->box.y, v, s->poly_count) < 0;
+    return rediwm_sd_polygon(px - s->box.x, py - s->box.y, &v[0][0], s->poly_count) < 0;
 }
 static void gate_polygon(struct rediwm_scene_renderer *r, struct wlr_buffer *buf, struct image *img,
         struct image *ref) {

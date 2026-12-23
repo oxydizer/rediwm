@@ -1,0 +1,138 @@
+// Applied surfaces live in RediWM's scene tree, shared by rendering and
+// input. Unmapped or unattached surfaces keep a disabled node.
+const c = @import("native_scene");
+const wl = @import("native_resource.zig");
+const Surface = c.struct_surface;
+const Server = c.struct_server;
+const View = c.struct_scene_view;
+const Fixed = c.wl_fixed_t;
+
+fn viewOf(buffer: *c.struct_rediwm_buffer) *View {
+    return @ptrCast(@alignCast(buffer.node.data.?));
+}
+
+// Match the displayed extent even when the X window's size is not
+// divisible by the render factor. A grab can extend past either edge.
+fn clientPoint(surface: *const Surface, x: *f64, y: *f64) void {
+    if (!surface.xwayland) return;
+    const box = surface.visual.box;
+    x.* *= float(surface.client_width) / float(box.width);
+    y.* *= float(surface.client_height) / float(box.height);
+}
+
+fn float(value: c_int) f64 {
+    return @floatFromInt(value);
+}
+
+fn acceptsInput(buffer: [*c]c.struct_rediwm_buffer, x: [*c]f64, y: [*c]f64) callconv(.c) bool {
+    const surface: *Surface = viewOf(buffer).surface;
+    clientPoint(surface, x, y);
+    return !surface.limited or
+        c.pixman_region32_contains_point(&surface.input, @intFromFloat(x.*), @intFromFloat(y.*), null) != 0;
+}
+
+pub export fn tree_init(surface: *Surface) bool {
+    const tree: *c.struct_rediwm_tree = c.rediwm_tree_create(&surface.server.*.scene.*.tree) orelse return false;
+    surface.tree = tree;
+    c.rediwm_node_set_enabled(&tree.node, false);
+    const buffer: *c.struct_rediwm_buffer = c.rediwm_buffer_create_bound(tree, null, null) orelse {
+        surface.visual.buffer = null;
+        c.rediwm_node_destroy(&tree.node);
+        return false;
+    };
+    surface.visual.buffer = buffer;
+    surface.visual.surface = surface;
+    tree.node.data = surface;
+    buffer.node.data = &surface.visual;
+    buffer.point_accepts_input = acceptsInput;
+    c.rediwm_buffer_set_filter(buffer, c.REDIWM_FILTER_NEAREST);
+    inline for (.{
+        "color_feedback", "committed_frames", "submitted_frames", "pending_feedback",
+        "feedback",       "children",         "placements",
+    }) |list| c.wl_list_init(&@field(surface, list));
+    return true;
+}
+
+// The lock guard and its own surfaces are the only leaves shown while locked.
+fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaque) callconv(.c) void {
+    const server: *Server = @ptrCast(@alignCast(data.?));
+    const buffer: *c.struct_rediwm_buffer = raw;
+    const view = viewOf(buffer);
+    const locked = server.locker != null;
+    if (view.surface) |surface| {
+        var root: *c.struct_rediwm_tree = buffer.node.parent;
+        while (root.node.parent != &server.scene.*.tree) root = root.node.parent;
+        const owner: ?*Surface = @ptrCast(@alignCast(root.node.data));
+        if (locked and (owner == null or owner.?.lock_head == null)) return;
+        if (!locked and owner != null and owner.?.lock_role) return;
+        surface.*.root = owner;
+    } else if (locked and view != @as(?*View, server.guard_view)) return;
+    const item = &view.item;
+    item.kind = if (view.surface != null) c.REDIWM_ITEM_SURFACE else c.REDIWM_ITEM_BUFFER;
+    item.enabled = true;
+    item.scale = 1;
+    c.rediwm_item_set_buffer(item, buffer, buffer.opacity * buffer.alpha_multiplier);
+    item.edges = c.rediwm_xform_rect(.{ .scale = item.scale }, x, y, item.width, item.height);
+    view.box = c.rediwm_edges_snap(item.edges);
+    c.wl_list_insert(server.stack.prev, &view.link);
+}
+
+pub export fn tree_stack(server: *Server) void {
+    c.wl_list_init(&server.stack);
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| surface.root = null;
+    c.rediwm_node_for_each_buffer(&server.scene.*.tree.node, collect, server);
+}
+
+pub export fn surface_local(surface: *Surface, x: Fixed, y: Fixed, grabbed: bool, sx: *Fixed, sy: *Fixed) bool {
+    var local_x: f64 = undefined;
+    var local_y: f64 = undefined;
+    if (!c.rediwm_item_local(&surface.visual.item, surface.visual.box, surface.visual.buffer, c.wl_fixed_to_double(x), c.wl_fixed_to_double(y), grabbed, &local_x, &local_y)) return false;
+    if (grabbed) clientPoint(surface, &local_x, &local_y);
+    sx.* = c.wl_fixed_from_double(local_x);
+    sy.* = c.wl_fixed_from_double(local_y);
+    return true;
+}
+
+pub export fn surface_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy: *Fixed) ?*Surface {
+    const px = c.wl_fixed_to_double(x);
+    const py = c.wl_fixed_to_double(y);
+    if (!c.output_contains(server, px, py)) return null;
+    var link: *c.struct_wl_list = server.stack.prev;
+    while (link != &server.stack) : (link = link.prev) {
+        const view: *View = @fieldParentPtr("link", link);
+        if (view.outputs == 0) continue;
+        const surface: *Surface = view.surface orelse {
+            // A compositor-owned leaf blocks everything beneath it.
+            if (c.rediwm_snap_contains(view.box, px, py)) return null;
+            continue;
+        };
+        if (server.drag_icon != null and surface.root == server.drag_icon) continue;
+        if (surface_local(surface, x, y, false, sx, sy)) return surface;
+    }
+    return null;
+}
+
+pub export fn map_content(surface: *Surface) void {
+    const server: *Server = surface.server;
+    const layer = surface.layer;
+    // A newly created child remains detached until its parent's commit,
+    // even when its own buffer has already been applied in desync mode.
+    const attached = (layer != null and layer.*.head != null and layer.*.current.initialized) or
+        surface.top != null or surface.xwindow != null or surface.lock_head != null or
+        server.drag_icon == @as([*c]Surface, surface) or
+        surface.tree.*.node.parent != &server.scene.*.tree;
+    var enabled = surface.base != null and surface.visual.buffer.*.image != null and attached and !surface.minimized;
+    if (enabled and surface.map_id == 0 and c.is_window(surface)) {
+        server.newest_window += 1;
+        surface.map_id = server.newest_window;
+        if (@hasDecl(c, "xwm_mapped")) {
+            if (surface.xwindow != null) c.xwm_mapped(surface);
+        }
+        if (surface.owner != null) c.window_place_dialog(surface);
+        c.desktop_windows_changed(server);
+        server.desktop_selected = false;
+    }
+    if (surface.owner != null and !c.window_visible(surface.owner)) enabled = false;
+    c.rediwm_node_set_enabled(&surface.tree.*.node, enabled);
+}

@@ -44,7 +44,6 @@ pub fn add(b: *std.Build, module: *std.Build.Module, renderer: Renderer, xwaylan
         "native/Makefile",
         "native/server.c",
         "native/server.h",
-        "native/tree.c",
         "native/capture.c",
         "native/capture.h",
         "native/desktop.h",

@@ -126,11 +126,12 @@ struct rediwm_clip {
 // Signed distance, negative inside, to a simple polygon of `n` vertices: the
 // nearest edge, signed by an even-odd crossing count, so either winding works.
 // The fragment shader (scene_pass.c) walks the same edges in the same order.
-static inline double rediwm_sd_polygon(double px, double py, const double v[][2], int n) {
-  double d = (px - v[0][0]) * (px - v[0][0]) + (py - v[0][1]) * (py - v[0][1]);
+// `v` holds x, y pairs: Zig's C translation loses const on nested arrays.
+static inline double rediwm_sd_polygon(double px, double py, const double *v, int n) {
+  double d = (px - v[0]) * (px - v[0]) + (py - v[1]) * (py - v[1]);
   double s = 1;
   for (int i = 0; i < n; i++) {
-    const double *a = v[i], *b = v[i + 1 < n ? i + 1 : 0];
+    const double *a = v + 2 * i, *b = v + (i + 1 < n ? 2 * (i + 1) : 0);
     const double ex = b[0] - a[0], ey = b[1] - a[1], wx = px - a[0], wy = py - a[1];
     const double len2 = ex * ex + ey * ey;
     double h = (wx * ex + wy * ey) / (len2 > 1e-4 ? len2 : 1e-4);
@@ -172,7 +173,7 @@ static inline double rediwm_poly_inset(const double v[][2], int n, const struct 
   const double limit = (w < h ? w : h) / 2;
   for (double inset = 0; inset < limit; inset += 1) {
     const double x1 = box->x1 + inset, y1 = box->y1 + inset, x2 = box->x2 - inset, y2 = box->y2 - inset;
-    if (rediwm_sd_polygon((x1 + x2) / 2, (y1 + y2) / 2, v, n) >= 0) continue;
+    if (rediwm_sd_polygon((x1 + x2) / 2, (y1 + y2) / 2, &v[0][0], n) >= 0) continue;
     bool crossed = false;
     for (int i = 0; i < n && !crossed; i++)
       crossed = rediwm_seg_hits_rect(v[i], v[i + 1 < n ? i + 1 : 0], x1, y1, x2, y2);
@@ -240,10 +241,10 @@ static inline double rediwm_coverage(double d) {
 static inline double rediwm_clip_distance(const struct rediwm_clip *clip, double px,
                                           double py) {
   if (clip->sector.radii[1] > 0) return rediwm_sd_sector(px, py, &clip->sector);
-  if (clip->poly_count) return rediwm_sd_polygon(px, py, clip->poly, clip->poly_count);
+  if (clip->poly_count) return rediwm_sd_polygon(px, py, &clip->poly[0][0], clip->poly_count);
   return rediwm_sd_rounded_box(px, py, clip->edges.x1, clip->edges.y1,
                                clip->edges.x2 - clip->edges.x1,
-                               clip->edges.y2 - clip->edges.y1, clip->radii);
+                               clip->edges.y2 - clip->edges.y1, &clip->radii[0]);
 }
 // A conservative cover of the pixels the shape fully covers, on the grid of the
 // space the clip is in: its snapped rectangle minus a square at each corner two
@@ -566,7 +567,7 @@ static inline void rediwm_item_set_buffer(struct rediwm_item *item,
   if (item->kind != REDIWM_ITEM_EFFECT) rediwm_buffer_size(buffer, &item->width, &item->height);
   struct rediwm_content *content = &item->content;
   content->src_box = buffer->src_box;
-  memcpy(content->sector_rect, buffer->sector_rect, sizeof(content->sector_rect));
+  memcpy(&content->sector_rect[0], &buffer->sector_rect[0], sizeof(content->sector_rect));
   content->transform = buffer->transform;
   content->opacity = opacity;
   content->filter_mode = rediwm_filter_at_scale(item->scale, buffer->filter_mode);
@@ -576,7 +577,7 @@ static inline void rediwm_item_set_buffer(struct rediwm_item *item,
   content->color_range = buffer->color_range;
   content->smoke_revision = buffer->smoke_revision;
   content->contrast_effect = buffer->contrast_effect;
-  memcpy(content->contrast_under, buffer->contrast_under, sizeof(content->contrast_under));
+  memcpy(&content->contrast_under[0], &buffer->contrast_under[0], sizeof(content->contrast_under));
 }
 
 static inline bool rediwm_snap_contains(struct rediwm_snap box, double x, double y) {
