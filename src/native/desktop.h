@@ -107,6 +107,8 @@ struct desktop_host {
   void (*modifiers)(void *context, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
   void (*repeat)(void *context, int rate, int delay);
   int (*shortcut)(void *context, uint32_t key);
+  /* Hardware audio keys may be handled even while a shell menu has focus. */
+  bool (*audio_key)(void *context, uint32_t key);
   bool (*emoji_open)(void *context, const struct emoji_target *target);
   void (*key)(void *context, uint32_t key, bool pressed);
   void (*blur)(void *context);

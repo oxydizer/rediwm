@@ -144,6 +144,7 @@ const Host = struct {
     xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
+    audio: @import("audio/native_service.zig") = .{},
     emoji_target: native.struct_emoji_target = .{},
     emoji_note: ?u64 = null,
     readiness: session_activation.Readiness = .{},
@@ -622,6 +623,10 @@ const Host = struct {
         // not take ownership of the desktop-wide name.
         if (self.bar.sections.shown(.notifications)) self.notifications.connect(self.loop, self.env, external_daemon) catch |err|
             std.log.warn("native notification service unavailable: {t}", .{err});
+        self.audio.context = self;
+        self.audio.changed = audioChanged;
+        self.audio.start(a, self.loop, self.env, self.managed_seat, session_activation.shouldPublish(session_activation.viewFromEnviron(self.env))) catch |err|
+            std.log.warn("native audio unavailable: {t}", .{err});
         // Only an authenticated, seat-managed backend participates in
         // system sleep. Never claim inhibitors from a nested desktop.
         if (auth_enabled and self.managed_seat) {
@@ -773,6 +778,35 @@ const Host = struct {
         const guard = from(context).guard orelse return;
         guard.clear();
         guard.changed();
+    }
+
+    fn audioChanged(context: ?*anyopaque) void {
+        const self = from(context);
+        self.bar.dirty = true;
+        if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
+    }
+
+    fn audioKey(context: ?*anyopaque, code: u32) callconv(.c) bool {
+        const self = from(context);
+        if (self.audio.manager == null) return false;
+        const state = self.keys.xkb_state orelse return false;
+        const logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+        const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+        const mods = .{ .ctrl = self.target.ctrl, .alt = self.target.alt, .shift = self.target.shift, .logo = logo };
+        const action: @import("audio/pipewire.zig").AudioManager.HardwareAction = if (self.preferences) |*prefs| blk: {
+            const configured = prefs.lookupKeybind(mods, @fromBackingInt(sym)) orelse return false;
+            break :blk @import("audio/native_service.zig").keyAction(configured) orelse return false;
+        } else blk: {
+            if (mods.ctrl or mods.alt or mods.shift or mods.logo) return false;
+            break :blk switch (sym) {
+                c.XKB_KEY_XF86AudioRaiseVolume => .volume_up,
+                c.XKB_KEY_XF86AudioLowerVolume => .volume_down,
+                c.XKB_KEY_XF86AudioMute => .volume_mute,
+                c.XKB_KEY_XF86AudioMicMute => .mic_mute,
+                else => return false,
+            };
+        };
+        return self.audio.hardware(action);
     }
 
     fn shortcut(context: ?*anyopaque, code: u32) callconv(.c) c_int {
@@ -1014,6 +1048,7 @@ const Host = struct {
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
         self.notifications.deinit();
+        self.audio.deinit();
         self.bar.deinit();
         self.stopIcons();
         if (self.cursor_theme) |*theme| theme.deinit();
@@ -1117,6 +1152,7 @@ pub fn main(init: std.process.Init) u8 {
         .modifiers = Host.modifiers,
         .repeat = Host.repeatInfo,
         .shortcut = Host.shortcut,
+        .audio_key = Host.audioKey,
         .emoji_open = Host.emojiOpen,
         .key = Host.key,
         .blur = Host.blur,
@@ -1159,4 +1195,5 @@ test {
     _ = @import("taskbar/native_power_menu.zig");
     _ = @import("taskbar/native_emoji.zig");
     _ = @import("taskbar/native_calendar.zig");
+    _ = @import("audio/native_service.zig");
 }

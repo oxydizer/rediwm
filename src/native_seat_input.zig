@@ -248,6 +248,7 @@ fn escape(seat: *Seat, pressed: bool) bool {
 // Keep shell-only presses out of wl_keyboard.enter and suppress their
 // matching releases even when dismissal restores the child immediately.
 fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, code: u32) bool {
+    if (host.audio_key) |audio_key| if (audio_key(host.context, code)) return true;
     const shortcut = host.shortcut.?(host.context, code);
     if (shortcut == c.SHORTCUT_LOCK) {
         c.lock_local(seat.server);

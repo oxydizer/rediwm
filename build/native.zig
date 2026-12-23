@@ -128,6 +128,10 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     module.addImport("native_scene", b.createModule(.{ .root_source_file = scene.getOutput() }));
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));
     support.addWallpaperCodec(b, module);
+    module.addImport("c_pulse", ctx.c.pulse);
+    module.linkSystemLibrary("libpulse", .{});
+    support.addBass(b, module);
+    support.addBassDsp(b, target);
     support.addVolumes(b, module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     inline for (.{ "wayland-server", "wayland-client", "pixman-1", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
     const native_start_tests = b.addTest(.{ .root_module = module, .filters = &.{"native Start view"} });
@@ -151,6 +155,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const calendar_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native calendar", "calendar leap", "calendar dates", "calendar controls" } });
     const run_calendar_tests = b.addRunArtifact(calendar_tests);
     b.step("test-native-calendar", "Paint and exercise the shared calendar").dependOn(&run_calendar_tests.step);
+    const audio_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native audio service", "snapshot owns device", "mixer topology" } });
+    const run_audio_tests = b.addRunArtifact(audio_tests);
+    b.step("test-native-audio-service", "Exercise native audio service policy and confirmed device availability").dependOn(&run_audio_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",
