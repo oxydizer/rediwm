@@ -106,6 +106,8 @@ const Host = struct {
     power: ?PowerLink = null,
     readiness: session_activation.Readiness = .{},
     file_paste_pending: bool = false,
+    text_paste: @import("clipboard_pipe.zig").Reader = .{},
+    text_paste_note: u64 = 0,
 
     fn from(context: ?*anyopaque) *Host {
         return @ptrCast(@alignCast(context.?));
@@ -119,6 +121,9 @@ const Host = struct {
         table.notify = notify;
         table.publishSelection = publishSelection;
         table.paste = pasteFiles;
+        table.copyText = copyText;
+        table.pasteText = pasteText;
+        table.cancelPaste = cancelPaste;
         break :blk table;
     };
 
@@ -159,6 +164,38 @@ const Host = struct {
         app.worker.enqueue(.{ .kind = .drop, .path = dir, .value = "paste", .fd = fd, .file_cell = app.geometry.snap(app.x, app.y) });
         self.file_paste_pending = true;
         return .transfer;
+    }
+
+    fn copyText(context: ?*anyopaque, bytes: []const u8) bool {
+        const self = from(context);
+        const published = native.desktop_clipboard_text(self.server, bytes.ptr, bytes.len);
+        if (!published) std.log.warn("native desktop clipboard: could not publish text selection", .{});
+        return published;
+    }
+
+    fn pasteText(context: ?*anyopaque) void {
+        const self = from(context);
+        self.text_paste.cancel();
+        const app = &self.app.?;
+        if (app.notes.focus == null or app.notes.items.items.len == 0 or self.bar.start.open) return;
+        const fd = native.desktop_clipboard_paste_text(self.server);
+        if (fd < 0) return;
+        self.text_paste_note = app.notes.front().id;
+        _ = self.text_paste.attach(self.loop, a, fd, @import("clipboard_pipe.zig").max_text_bytes, false, 5000, *Host, pasted, self);
+    }
+
+    fn pasted(self: *Host, bytes: []const u8) void {
+        const app = if (self.app) |*value| value else return;
+        if (!native.desktop_clipboard_text_access(self.server) or self.bar.start.open or
+            app.notes.focus == null or app.notes.items.items.len == 0 or
+            app.notes.front().id != self.text_paste_note or app.menu or app.edit != .none) return;
+        @import("desktop/note_input.zig").pasted(app, bytes);
+        app.invalidate();
+        watcher.Worker.signal(app.worker.wake_main);
+    }
+
+    fn cancelPaste(context: ?*anyopaque) void {
+        from(context).text_paste.cancel();
     }
 
     fn clipboardSend(context: ?*anyopaque, bytes: [*c]const u8, len: usize, fd: c_int) callconv(.c) void {
@@ -221,6 +258,7 @@ const Host = struct {
 
     fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
         const self = from(context);
+        if (locked) self.text_paste.cancel();
         session_activation.reportLocked(self.env, locked);
         if (self.power) |*power| power.lockChanged(locked);
     }
@@ -508,7 +546,9 @@ const Host = struct {
     }
 
     fn button(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
-        from(context).app.?.button(code, pressed);
+        const self = from(context);
+        if (pressed) self.text_paste.cancel();
+        self.app.?.button(code, pressed);
     }
 
     fn keymap(context: ?*anyopaque, fd: c_int, size: u32) callconv(.c) void {
@@ -573,8 +613,10 @@ const Host = struct {
     }
 
     fn key(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
-        const keys = &from(context).keys;
+        const self = from(context);
+        const keys = &self.keys;
         if (!pressed) return keys.key_repeat.release(code);
+        self.text_paste.cancel();
         const state = keys.xkb_state orelse return;
         keys.deliverKey(code);
         Keys.keyboard.armRepeat(keys, state, code);
@@ -582,6 +624,7 @@ const Host = struct {
 
     fn blur(context: ?*anyopaque) callconv(.c) void {
         const self = from(context);
+        self.text_paste.cancel();
         self.keys.reset();
         self.bar.dismiss();
         self.app.?.keyboardLeft(false);
@@ -613,6 +656,7 @@ const Host = struct {
 
     fn panelButton(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) u64 {
         const self = from(context);
+        if (pressed) self.text_paste.cancel();
         const open = self.bar.start.open;
         const id = self.bar.button(self.server, code, pressed, &self.app.?);
         if (open != self.bar.start.open) self.keys.reset();
@@ -635,6 +679,7 @@ const Host = struct {
     fn stop(context: ?*anyopaque) callconv(.c) void {
         const self = from(context);
         const app = &self.app.?;
+        self.text_paste.cancel();
         self.readiness.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power) |*power| power.deinit();

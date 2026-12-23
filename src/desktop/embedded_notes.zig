@@ -126,8 +126,9 @@ pub fn screen(ctx: ?*anyopaque, target: host.ScreenTarget) ?host.Screen {
     };
 }
 
-pub fn copy(ctx: ?*anyopaque, text: []const u8) void {
-    clipboard.copyText(Desktop.from(ctx).server, text);
+pub fn copy(ctx: ?*anyopaque, text: []const u8) bool {
+    clipboard.publishText(Desktop.from(ctx).server, text) catch return false;
+    return true;
 }
 
 pub fn request(ctx: ?*anyopaque) void {

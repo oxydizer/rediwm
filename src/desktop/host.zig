@@ -39,7 +39,8 @@ pub const Host = struct {
 
     pub const VTable = struct {
         screen: ?*const fn (?*anyopaque, ScreenTarget) ?Screen = null,
-        copyText: ?*const fn (?*anyopaque, []const u8) void = null,
+        /// False means selection publication failed; a cut must not delete text.
+        copyText: ?*const fn (?*anyopaque, []const u8) bool = null,
         pasteText: ?*const fn (?*anyopaque) void = null,
         cancelPaste: ?*const fn (?*anyopaque) void = null,
         propertiesExecutor: *const fn (ctx: ?*anyopaque) anyerror!*@import("properties_executor.zig").Executor = struct {

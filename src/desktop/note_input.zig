@@ -295,8 +295,8 @@ pub fn key(app: *App, sym: u32, utf8: []const u8) bool {
         const range = edit.selection();
         if (range[0] != range[1]) {
             if (app.host.vtable.copyText) |copy| {
-                copy(app.host.ctx, edit.text.items[range[0]..range[1]]);
-                if (sym == c.XKB_KEY_x or sym == c.XKB_KEY_X) edit.insert(a, "") catch {};
+                if (copy(app.host.ctx, edit.text.items[range[0]..range[1]]) and (sym == c.XKB_KEY_x or sym == c.XKB_KEY_X))
+                    edit.insert(a, "") catch {};
             }
         }
     } else note.card.key(field, note.rect.w, note.rect.h, note.scale, sym, utf8, app.ctrl, app.shift);

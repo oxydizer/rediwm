@@ -230,16 +230,8 @@ const FileSelection = struct {
 
     fn send(source: [*c]Source, mime: Mime, fd: c_int) callconv(.c) void {
         const self = from(source);
-        const server: *Server = source.*.clipboard.*.seat.*.server;
-        // The shell is an internal recipient/source, never an external client.
-        // A session lock or teardown must not disclose selection contents.
-        if (server.locker == null) if (server.desktop_input) |host| {
-            if (host.*.clipboard_send) |deliver| {
-                const bytes = if (c.strcmp(mime, file_mimes[0]) == 0) self.uris else self.gnome;
-                return deliver(host.*.context, bytes.ptr, bytes.len, fd);
-            }
-        };
-        _ = close(fd);
+        const bytes = if (c.strcmp(mime, file_mimes[0]) == 0) self.uris else self.gnome;
+        deliverLocal(source, bytes, fd);
     }
 
     fn retire(source: [*c]Source) callconv(.c) void {
@@ -270,6 +262,57 @@ const FileSelection = struct {
     }
 };
 
+fn deliverLocal(source: [*c]Source, bytes: []const u8, fd: c_int) void {
+    const server: *Server = source.*.clipboard.*.seat.*.server;
+    // Refuse to disclose internal selection contents during lock or teardown.
+    if (server.locker == null) if (server.desktop_input) |host| {
+        if (host.*.clipboard_send) |deliver| return deliver(host.*.context, bytes.ptr, bytes.len, fd);
+    };
+    _ = close(fd);
+}
+
+const formats = @import("clipboard_formats.zig");
+var text_mimes: [formats.text_mime_types.len][*:0]const u8 = blk: {
+    var names: [formats.text_mime_types.len][*:0]const u8 = undefined;
+    for (formats.text_mime_types, 0..) |name, index| names[index] = name.ptr;
+    break :blk names;
+};
+
+const TextSelection = struct {
+    source: Source,
+    bytes: []u8,
+
+    fn from(source: [*c]Source) *TextSelection {
+        return @fieldParentPtr("source", @as(*Source, @ptrCast(source)));
+    }
+
+    fn send(source: [*c]Source, _: Mime, fd: c_int) callconv(.c) void {
+        deliverLocal(source, from(source).bytes, fd);
+    }
+
+    fn retire(source: [*c]Source) callconv(.c) void {
+        const self = from(source);
+        alloc.free(self.bytes);
+        alloc.destroy(self);
+    }
+
+    fn create(clip: *Clip, bytes: []const u8) !*TextSelection {
+        const instance = try alloc.create(TextSelection);
+        errdefer alloc.destroy(instance);
+        instance.* = .{
+            .source = .{
+                .clipboard = clip,
+                .types = .{ .size = @sizeOf(@TypeOf(text_mimes)), .data = &text_mimes },
+                .send_local = TextSelection.send,
+                .retire_local = retire,
+                .used = true,
+            },
+            .bytes = try alloc.dupe(u8, bytes),
+        };
+        return instance;
+    }
+};
+
 fn ownFiles(source: *const Source) bool {
     return source.send_local == FileSelection.send;
 }
@@ -290,16 +333,46 @@ export fn desktop_clipboard_paste_files(server_ptr: ?*anyopaque) c_int {
     const source: *Source = server.seat.*.clipboard.source orelse return -2;
     if (ownFiles(source)) return -2;
     const mime = if (source_advertised(source, file_mimes[1])) file_mimes[1] else if (source_advertised(source, file_mimes[0])) file_mimes[0] else return -1;
+    return receivePipe(source, mime);
+}
+
+fn receivePipe(source: *Source, mime: Mime) c_int {
     var pipes: [2]c_int = undefined;
     if (std.c.pipe2(&pipes, .{ .CLOEXEC = true }) < 0) return -1;
     source_send(source, mime, pipes[1]);
     return pipes[0];
 }
 
+export fn desktop_clipboard_text_access(server_ptr: ?*anyopaque) bool {
+    const server: *Server = @ptrCast(@alignCast(server_ptr orelse return false));
+    return server.locker == null and server.seat != null and server.desktop_selected and
+        server.seat.*.desktop_focus and server.seat.*.active;
+}
+
+export fn desktop_clipboard_text(server_ptr: ?*anyopaque, bytes: [*c]const u8, len: usize) bool {
+    if (!desktop_clipboard_text_access(server_ptr)) return false;
+    const server: *Server = @ptrCast(@alignCast(server_ptr.?));
+    const host = server.desktop_input;
+    if (host == null or host.*.clipboard_send == null or bytes == null or len == 0 or
+        len > @min(host.*.clipboard_limit, formats.max_text_bytes)) return false;
+    if (!std.unicode.utf8ValidateSlice(bytes[0..len])) return false;
+    const instance = TextSelection.create(&server.seat.*.clipboard, bytes[0..len]) catch return false;
+    clipboard_replace(&server.seat.*.clipboard, &instance.source);
+    return true;
+}
+
+export fn desktop_clipboard_paste_text(server_ptr: ?*anyopaque) c_int {
+    if (!desktop_clipboard_text_access(server_ptr)) return -1;
+    const server: *Server = @ptrCast(@alignCast(server_ptr.?));
+    const source: *Source = server.seat.*.clipboard.source orelse return -1;
+    for (text_mimes) |mime| if (source_advertised(source, mime)) return receivePipe(source, mime);
+    return -1;
+}
+
 export fn desktop_clipboard_clear_owned(server_ptr: ?*anyopaque) void {
     const server: *Server = @ptrCast(@alignCast(server_ptr orelse return));
     if (server.seat) |seat| {
         const source: *Source = seat.*.clipboard.source orelse return;
-        if (ownFiles(source)) clipboard_replace(&seat.*.clipboard, null);
+        if (source.retire_local != null) clipboard_replace(&seat.*.clipboard, null);
     }
 }

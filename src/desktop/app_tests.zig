@@ -669,7 +669,6 @@ test "desktop group preview and Trash membership exclude built-ins and removed e
     try std.testing.expect(!app.dragMember(1));
 }
 
-
 test "new file preview uses the snapshot raster and disappears on cancel" {
     const size = 56;
     const pixels: [size * size]u32 = @splat(0xff2779c0);
@@ -939,4 +938,37 @@ test "Open With search keeps its selection while composing and maps a press" {
     edit.cursor = 3;
     app.insertComposed("字");
     try std.testing.expectEqualStrings("a字d", edit.text.items);
+}
+
+test "sticky note cut deletes selected text only after clipboard publication succeeds" {
+    const host = @import("host.zig");
+    const Copy = struct {
+        accepted: bool = false,
+        calls: usize = 0,
+        fn publish(context: ?*anyopaque, bytes: []const u8) bool {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.calls += 1;
+            return self.accepted and std.mem.eql(u8, bytes, "this");
+        }
+    };
+    var copy: Copy = .{};
+    var table = host.Host.none.vtable.*;
+    table.copyText = Copy.publish;
+    var app = App{ .worker = undefined, .icon_only = true, .host = .{ .ctx = &copy, .vtable = &table } };
+    defer app.deinit();
+    const note = try noteWith(&app, .body, "keep this text", .{ 5, 9 });
+    const edit = note.card.editor(.body);
+    const revision = edit.text_revision;
+    app.ctrl = true;
+    try std.testing.expect(@import("note_input.zig").key(&app, c.XKB_KEY_x, ""));
+    try std.testing.expectEqualStrings("keep this text", noteText(note, .body));
+    try std.testing.expectEqual(revision, edit.text_revision);
+    try std.testing.expect(!app.notes.needs_snapshot);
+    copy.accepted = true;
+    try std.testing.expect(@import("note_input.zig").key(&app, c.XKB_KEY_x, ""));
+    try std.testing.expectEqualStrings("keep  text", noteText(note, .body));
+    try std.testing.expectEqual(@as(usize, 2), copy.calls);
+    try std.testing.expect(app.notes.needs_snapshot);
+    app.notes.needs_snapshot = false;
+    app.notes.save_at = null;
 }

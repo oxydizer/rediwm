@@ -194,3 +194,55 @@ test "desktop file selection publishes both copied-files formats and retires on 
     try expect(seat.clipboard.source == &foreign);
     c.clipboard_replace(&seat.clipboard, null);
 }
+
+test "internal desktop text selection is copied, uses preferred text MIME, and fences lock and focus" {
+    const host: c.struct_desktop_host = .{ .clipboard_limit = 1024, .clipboard_send = sendLocal };
+    var server: c.struct_server = .{ .desktop_input = &host, .desktop_selected = true };
+    var seat: c.struct_seat = .{ .server = &server, .desktop_focus = true, .active = true };
+    server.seat = &seat;
+    h.globals = 0;
+    try expect(c.clipboard_init(&seat, null));
+    defer c.desktop_clipboard_clear_owned(&server);
+    var text = "note text".*;
+    try expect(c.desktop_clipboard_text(&server, &text, text.len));
+    text[0] = 'X';
+    for ([_][*:0]const u8{ "text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT" }) |mime| {
+        try expect(c.source_advertised(seat.clipboard.source, mime));
+    }
+    sent_len = 0;
+    local_sends = 0;
+    const fd = c.desktop_clipboard_paste_text(&server);
+    try expect(fd >= 0);
+    _ = close(fd);
+    try std.testing.expectEqualStrings("note text", sent_local[0..sent_len]);
+    try expect(local_sends == 1);
+    try expect(c.desktop_clipboard_paste_files(&server) == -1);
+    const before = seat.clipboard.source;
+    var invalid = [_]u8{0xff};
+    try expect(!c.desktop_clipboard_text(&server, &invalid, invalid.len));
+    seat.desktop_focus = false;
+    try expect(!c.desktop_clipboard_text_access(&server));
+    try expect(c.desktop_clipboard_paste_text(&server) == -1);
+    try expect(!c.desktop_clipboard_text(&server, &text, text.len));
+    seat.desktop_focus = true;
+    seat.active = false;
+    try expect(c.desktop_clipboard_paste_text(&server) == -1);
+    seat.active = true;
+    server.locker = @ptrCast(@alignCast(&server));
+    try expect(c.desktop_clipboard_paste_text(&server) == -1);
+    try expect(!c.desktop_clipboard_text(&server, &text, text.len));
+    try expect(seat.clipboard.source == before);
+    var pipes: [2]c_int = undefined;
+    try expect(pipe(&pipes) == 0);
+    c.source_send(seat.clipboard.source, "text/plain", pipes[1]);
+    try expect(local_sends == 1 and close(pipes[1]) == -1);
+    _ = close(pipes[0]);
+    server.locker = null;
+
+    // Replacing a text selection with files changes MIME and preserves cut.
+    const file = "file:///tmp/a\r\n";
+    try expect(c.desktop_clipboard_files(&server, file, file.len, false));
+    try expect(!c.source_advertised(seat.clipboard.source, "text/plain"));
+    try expect(c.desktop_clipboard_paste_text(&server) == -1);
+    try expect(c.desktop_clipboard_paste_files(&server) == -2);
+}

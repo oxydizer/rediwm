@@ -131,6 +131,10 @@ bool desktop_clipboard_files(void *server, const uint8_t *uris, size_t length, b
 // otherwise a close-on-exec read descriptor owned by the caller.
 int desktop_clipboard_paste_files(void *server);
 void desktop_clipboard_clear_owned(void *server);
+bool desktop_clipboard_text_access(void *server);
+bool desktop_clipboard_text(void *server, const uint8_t *bytes, size_t length);
+// Returns a close-on-exec read descriptor or -1; caller owns the descriptor.
+int desktop_clipboard_paste_text(void *server);
 bool desktop_capturing(void *server);
 void desktop_stop_capture(void *server);
 uint64_t desktop_newest_window(void *server);

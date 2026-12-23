@@ -236,6 +236,17 @@ pub fn build(b: *std.Build) void {
         .key_file_mod = key_file_mod,
     };
 
+    const clipboard_pipe_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/clipboard_pipe.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    clipboard_pipe_tests.root_module.addImport("wayland", wayland);
+    clipboard_pipe_tests.root_module.linkSystemLibrary("wayland-server", .{});
+    const run_clipboard_pipe_tests = b.addRunArtifact(clipboard_pipe_tests);
+    b.step("test-clipboard-pipe", "Test bounded clipboard receive and cancellation").dependOn(&run_clipboard_pipe_tests.step);
+
     if (native_renderer) |renderer| {
         const desktop_module = b.createModule(.{
             .root_source_file = b.path("src/native_desktop.zig"),
@@ -501,6 +512,7 @@ pub fn build(b: *std.Build) void {
     if (b.option(bool, "gsettings", "Install GTK window control and proxy integration") orelse true) b.installArtifact(settings_helper);
 
     const zig_tests = tests.addZig(ctx, session, backend, settings_helper);
+    zig_tests.test_step.dependOn(&run_clipboard_pipe_tests.step);
     const appimage_registration = b.createModule(.{ .root_source_file = b.path("src/appimage_registration_tests.zig"), .target = target, .optimize = optimize, .link_libc = true });
     appimage_registration.addImport("key_file", key_file_mod);
     appimage_registration.addImport("i18n", i18n_mod);
