@@ -198,6 +198,16 @@ size_t desktop_capture_outputs(void *server, struct desktop_capture_output *out,
 bool desktop_capture_request(void *server, const struct desktop_capture_request *request,
                              void *context, desktop_capture_complete_fn complete);
 void desktop_capture_cancel(void *server, uint64_t id);
+/* A validated managed recorder source. Region coordinates are physical
+ * pixels in the upright output stream; zero dimensions select all pixels. */
+struct desktop_recording_source {
+  bool window;
+  char identifier[48];
+  uint32_t head;
+  int x, y, width, height;
+};
+bool desktop_recording_source(void *server, const struct desktop_capture_request *request, struct desktop_recording_source *out);
+void *desktop_recording_client_create(void *server, int fd);
 bool desktop_capturing(void *server);
 void desktop_stop_capture(void *server);
 uint64_t desktop_newest_window(void *server);

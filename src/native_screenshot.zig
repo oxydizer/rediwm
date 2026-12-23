@@ -149,6 +149,31 @@ pub export fn desktop_capture_outputs(server: *Server, out: [*c]c.struct_desktop
     return count;
 }
 
+// Resolve through the same trusted geometry used for screenshots. Native
+// image-copy frames are upright, so the recorder gets exact pixel edges
+// (scale=1) rather than a second independent fractional-scale calculation.
+pub export fn desktop_recording_source(server: *Server, raw: ?*const Request, out: ?*c.struct_desktop_recording_source) bool {
+    const request = (raw orelse return false).*;
+    const result = out orelse return false;
+    const current = locate(server, request) orelse return false;
+    result.* = .{ .window = request.window != 0, .head = current.head };
+    if (request.window != 0) {
+        var storage: [33]u8 = undefined;
+        const identifier = @import("native_foreign_id.zig").format(&storage, server.generation, request.window);
+        @memcpy(result.identifier[0..identifier.len], identifier);
+    } else {
+        const head = &server.heads[current.head];
+        result.identifier = head.mode.name;
+        if (request.width != 0 and request.height != 0) {
+            result.x = current.box.x - head.pixels.x;
+            result.y = current.box.y - head.pixels.y;
+            result.width = current.box.width;
+            result.height = current.box.height;
+        }
+    }
+    return true;
+}
+
 pub export fn desktop_capture_request(server: *Server, raw: ?*const Request, context: ?*anyopaque, complete: c.desktop_capture_complete_fn) bool {
     const request = (raw orelse return false).*;
     if (request.id == 0 or complete == null or pending(server) != null) return false;

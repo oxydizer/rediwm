@@ -70,7 +70,7 @@ fn announce(server: *Server, subscription: *Subscription) void {
         if (handle.resource == null) return alloc.destroy(handle);
         c.wl_list_insert(&server.handles, &handle.link);
         var storage: [33]u8 = undefined;
-        const identifier = std.fmt.bufPrintSentinel(&storage, "{x:0>16}{x:0>16}", .{ server.generation, handle.id }, 0) catch unreachable;
+        const identifier = @import("native_foreign_id.zig").format(&storage, server.generation, handle.id);
         c.ext_foreign_toplevel_list_v1_send_toplevel(subscription.resource, handle.resource);
         c.ext_foreign_toplevel_handle_v1_send_identifier(handle.resource, identifier.ptr);
         handle.update(surface);

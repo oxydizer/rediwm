@@ -446,3 +446,34 @@ test "native screenshot retries discarded isolated frames and retires stale sour
     try std.testing.expectEqual(@as(usize, 5), result.count);
     try expect(result.first == null and shot_timer == null);
 }
+
+test "managed recorder resolves exact upright pixels, stable window identifier and stale layout" {
+    try setupShot();
+    defer _ = c.pixman_image_unref(server.output);
+    server.heads[1].mode.name[0..7].* = "SECOND!"[0..7].*;
+    server.generation = 0x1234;
+    var request: c.struct_desktop_capture_request = .{ .layout_revision = 9, .head = 1, .x = 2, .y = 3, .width = 4, .height = 5 };
+    var resolved: c.struct_desktop_recording_source = undefined;
+    try expect(c.desktop_recording_source(&server, &request, &resolved));
+    try expect(!resolved.window and resolved.head == 1);
+    try std.testing.expectEqualStrings("SECOND!", std.mem.sliceTo(&resolved.identifier, 0));
+    try expect(resolved.x == 4 and resolved.y == 6 and resolved.width == 8 and resolved.height == 10);
+    request.x = 23;
+    try expect(!c.desktop_recording_source(&server, &request, &resolved));
+    request = .{ .layout_revision = 9, .head = 1 };
+    try expect(c.desktop_recording_source(&server, &request, &resolved));
+    try expect(resolved.width == 0 and resolved.height == 0);
+    request = .{ .layout_revision = 9, .head = 1, .window = 1 };
+    try expect(c.desktop_recording_source(&server, &request, &resolved));
+    try expect(resolved.window and resolved.head == 0);
+    try std.testing.expectEqualStrings("00000000000012340000000000000001", std.mem.sliceTo(&resolved.identifier, 0));
+    surfaces[0].minimized = true;
+    try expect(!c.desktop_recording_source(&server, &request, &resolved));
+    surfaces[0].minimized = false;
+    server.capture_layout_revision += 1;
+    try expect(!c.desktop_recording_source(&server, &request, &resolved));
+    request.layout_revision = server.capture_layout_revision;
+    server.locker = &server.guard;
+    try expect(!c.desktop_recording_source(&server, &request, &resolved));
+    try expect(c.desktop_recording_client_create(&server, -1) == null);
+}

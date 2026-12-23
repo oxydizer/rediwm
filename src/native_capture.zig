@@ -13,6 +13,13 @@ comptime {
     _ = screenshot.desktop_capture_request;
     _ = screenshot.desktop_capture_outputs;
     _ = screenshot.desktop_capture_cancel;
+    _ = screenshot.desktop_recording_source;
+}
+
+// Trusted shell's private socket; on failure the caller still owns fd.
+export fn desktop_recording_client_create(server: *Server, fd: c_int) ?*anyopaque {
+    if (!allowed(server) or !server.presentation_available or fd < 0) return null;
+    return c.wl_client_create(server.display, fd);
 }
 
 export fn desktop_capturing(server: *Server) bool {

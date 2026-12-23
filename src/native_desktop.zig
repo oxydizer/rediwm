@@ -1503,6 +1503,7 @@ test {
     _ = @import("taskbar/native_capture_picker.zig");
     _ = @import("native_capture_preference.zig");
     _ = @import("capture/folder_history.zig");
+    _ = @import("capture/recording_receipt.zig");
     _ = @import("taskbar/native_tooltip.zig");
     _ = @import("brightness.zig");
     _ = @import("taskbar/native_osd.zig");

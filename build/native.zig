@@ -4,7 +4,7 @@ const support = @import("support.zig");
 
 pub const Renderer = enum { pixman, gles, vulkan };
 
-pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, renderer: Renderer, xwayland: bool, use_llvm: bool, sysconfdir: []const u8) void {
+pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, renderer: Renderer, xwayland: bool, recorder: bool, use_llvm: bool, sysconfdir: []const u8) void {
     const b = ctx.b;
     const kms = b.option(bool, "native-kms", "Include the experimental DRM and libseat output") orelse false;
     const auth = b.option(bool, "native-auth", "Enable local PAM unlock for the native desktop") orelse false;
@@ -13,6 +13,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     if (auth) support.addSessionAuth(b, module, sysconfdir);
     options.addOption(bool, "kms", kms);
     options.addOption(bool, "xwayland", xwayland);
+    options.addOption(bool, "recorder", recorder);
     module.addOptions("native_options", options);
     const host = b.graph.host.result;
     const target = module.resolved_target.?;
@@ -194,6 +195,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const multihead_capture_tests = b.addTest(.{ .root_module = module, .filters = &.{"native capture multihead"} });
     const run_multihead_capture_tests = b.addRunArtifact(multihead_capture_tests);
     b.step("test-native-capture-multihead", "Exercise secondary-output picker geometry").dependOn(&run_multihead_capture_tests.step);
+    const recording_receipt_tests = b.addTest(.{ .root_module = module, .filters = &.{"recording receipt"} });
+    const run_recording_receipt_tests = b.addRunArtifact(recording_receipt_tests);
+    b.step("test-native-recording-receipt", "Exercise bounded recorder publication receipt").dependOn(&run_recording_receipt_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

@@ -266,8 +266,11 @@ pub fn build(b: *std.Build) void {
         desktop_module.addImport("c_png", c_headers.png);
         desktop_module.addImport("xkbcommon", xkbcommon);
         const xwayland = b.option(bool, "native-xwayland", "Support owned or inherited rootless Xwayland") orelse false;
-        @import("build/native.zig").add(ctx, desktop_module, renderer, xwayland, use_llvm, layout.sysconfdir);
-        if (b.option(bool, "native-apps", "Include standalone RediWM applications in the native prefix") orelse false) {
+        const native_apps = b.option(bool, "native-apps", "Include standalone RediWM applications in the native prefix") orelse false;
+        const native_recorder = b.option(bool, "native-recorder", "Install the shared screen recorder in the native prefix") orelse native_apps;
+        @import("build/native.zig").add(ctx, desktop_module, renderer, xwayland, native_recorder, use_llvm, layout.sysconfdir);
+        if (native_recorder) _ = @import("build/recorder.zig").add(ctx);
+        if (native_apps) {
             _ = apps.add(ctx, video_build.add(ctx).install_step);
             player_build.add(ctx);
             data.wallpapers(b);
@@ -457,21 +460,7 @@ pub fn build(b: *std.Build) void {
         .protocol_mod = protocol_mod,
     };
     const video = video_build.add(ctx);
-    const recorder = b.addExecutable(.{
-        .name = "rediwm-recorder",
-        .root_module = b.createModule(.{ .root_source_file = b.path("src/recorder_main.zig"), .target = target, .optimize = optimize, .link_libc = true }),
-        .use_llvm = use_llvm,
-        .use_lld = use_llvm,
-    });
-    recorder.root_module.addImport("wayland", wayland);
-    recorder.root_module.addImport("platform", platform_mod);
-    recorder.root_module.addImport("c", c_headers.libc);
-    recorder.root_module.addImport("c_av", c_headers.av);
-    recorder.root_module.addImport("c_gbm", c_headers.gbm);
-    for ([_][]const u8{ "wayland-client", "libavformat", "libavcodec", "libavutil", "libswscale", "gbm", "libva" }) |lib| recorder.root_module.linkSystemLibrary(lib, .{});
-    const install_recorder = b.addInstallArtifact(recorder, .{});
-    b.getInstallStep().dependOn(&install_recorder.step);
-    b.step("recorder", "Build the screen recorder").dependOn(&install_recorder.step);
+    const recorder = @import("build/recorder.zig").add(ctx);
     const app = apps.add(ctx, video.install_step);
     player_build.add(ctx);
     qt_style.add(ctx);
