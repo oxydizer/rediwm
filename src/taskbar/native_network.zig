@@ -35,6 +35,10 @@ const Action = union(enum) {
     toggle,
     scan,
     select: Selection,
+    hidden,
+    ssid,
+    security,
+    security_option: network.Security,
     password,
     reveal,
     autojoin,
@@ -47,6 +51,7 @@ const Action = union(enum) {
         if (std.meta.activeTag(self) != std.meta.activeTag(other)) return false;
         return switch (self) {
             .select => |target| target.security == other.select.security and std.mem.eql(u8, target.path.slice(), other.select.path.slice()) and std.mem.eql(u8, target.ssid.slice(), other.select.ssid.slice()),
+            .security_option => |choice| choice == other.security_option,
             .wired => |target| target.on == other.wired.on and std.mem.eql(u8, target.path.slice(), other.wired.path.slice()) and std.mem.eql(u8, target.name.slice(), other.wired.name.slice()) and std.mem.eql(u8, target.mac.slice(), other.wired.mac.slice()),
             else => true,
         };
@@ -80,6 +85,11 @@ focused: ?Action = null,
 selected: ?network.Network = null,
 epoch: u64 = 0,
 password: ?Secret = null,
+hidden: bool = false,
+name_bytes: [32]u8 = @splat(0),
+name: ?Secret = null,
+security: network.Security = .personal,
+security_open: bool = false,
 revealed: bool = false,
 autojoin: bool = true,
 error_message: []const u8 = "",
@@ -120,6 +130,11 @@ fn clearForm(self: *Popup) void {
         secure.free(input.storage);
     }
     self.password = null;
+    if (self.name) |*name| name.clear();
+    self.name = null;
+    self.hidden = false;
+    self.security_open = false;
+    self.security = .personal;
     self.pressed = null;
     self.selected = null;
     self.revealed = false;
@@ -188,9 +203,40 @@ fn needsPassword(net: network.Network) bool {
 }
 
 fn formHeight(self: *const Popup) f32 {
+    if (self.hidden) return 48 + 32 + 70 + 64 + @as(f32, if (self.security == .open) 0 else 72) + @as(f32, if (self.security_open) 102 else 0);
     const net = self.selected orelse return 0;
     if (net.connected or (net.security == .unsupported and net.saved.len == 0)) return 48;
     return 48 + @as(f32, if (needsPassword(net)) 72 else 0) + @as(f32, if (net.saved.len == 0) 32 else 0);
+}
+
+fn preparePassword(self: *Popup) void {
+    if (self.password) |*input| {
+        input.clear();
+        secure.free(input.storage);
+    }
+    self.password = null;
+    self.revealed = false;
+    if (secure.alloc(u8, 128)) |bytes| {
+        @memset(bytes, 0);
+        self.password = .{ .storage = bytes };
+    } else |_| self.error_message = i18n.tr("Unavailable");
+}
+
+fn addJoinForm(self: *Popup, y: f32, need_password: bool, saved: bool) void {
+    var form_y = y;
+    if (need_password) {
+        const bounds = rect(28, form_y + 22, 364, 40);
+        self.add(.password, bounds, self.usable() and self.password != null);
+        if (widgets.field.arrange(bounds, .{ .trailing = .reveal }, ui.theme.shellPalette()).trailing) |eye|
+            self.add(.reveal, eye, self.usable() and self.password != null);
+        form_y += 72;
+    }
+    if (!saved) {
+        self.add(.autojoin, rect(28, form_y, 230, 28), self.usable());
+        form_y += 32;
+    }
+    self.add(.join, rect(196, form_y + 4, 96, 34), self.usable() and (!need_password or self.password != null));
+    self.add(.cancel, rect(306, form_y + 4, 86, 34), true);
 }
 
 fn status(self: *const Popup) []const u8 {
@@ -226,7 +272,8 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: config.types.Taskb
     const count = if (self.mode == .wifi)
         if (self.wifiEnabled()) m.?.count else 0
     else if (m) |backend| backend.ethernet_count else 0;
-    self.content = @max(110, @as(f32, @floatFromInt(count)) * row_h + self.formHeight());
+    self.content = @max(110, @as(f32, @floatFromInt(count)) * row_h + self.formHeight() +
+        @as(f32, if (self.mode == .wifi and self.wifiEnabled()) 58 + (if (count == 0) row_h else 0) else 0));
     self.status_h = if (self.status().len != 0) 40 else 0;
     const available_w: f32 = @floatFromInt(@max(1, work.width - 24));
     const available_h: f32 = @floatFromInt(@max(1, work.height - 24));
@@ -264,23 +311,27 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: config.types.Taskb
                 if (net.connected) {
                     self.add(.disconnect, rect(220, row_y + 5, 172, 34), self.usable());
                 } else if (net.security != .unsupported or net.saved.len != 0) {
-                    var form_y = row_y + 4;
-                    if (needsPassword(net)) {
-                        const field = rect(28, form_y + 22, 364, 40);
-                        self.add(.password, field, self.usable() and self.password != null);
-                        if (widgets.field.arrange(field, .{ .trailing = .reveal }, ui.theme.shellPalette()).trailing) |eye|
-                            self.add(.reveal, eye, self.usable() and self.password != null);
-                        form_y += 72;
-                    }
-                    if (net.saved.len == 0) {
-                        self.add(.autojoin, rect(28, form_y, 230, 28), self.usable());
-                        form_y += 32;
-                    }
-                    self.add(.join, rect(196, form_y + 4, 96, 34), self.usable() and (!needsPassword(net) or self.password != null));
-                    self.add(.cancel, rect(306, form_y + 4, 86, 34), true);
+                    self.addJoinForm(row_y + 4, needsPassword(net), net.saved.len != 0);
                 }
                 row_y += self.formHeight();
             };
+        }
+        if (count == 0) row_y += row_h;
+        self.add(.hidden, rect(22, row_y + 10, width - 44, 48), self.usable());
+        row_y += 58;
+        if (self.hidden) {
+            var form_y = row_y + 4;
+            self.add(.ssid, rect(28, form_y + 22, 364, 40), self.usable());
+            form_y += 70;
+            self.add(.security, rect(28, form_y + 22, 364, 34), self.usable());
+            form_y += 64;
+            if (self.security_open) {
+                for ([_]network.Security{ .personal, .sae, .open }) |choice| {
+                    self.add(.{ .security_option = choice }, rect(28, form_y, 364, 34), self.usable());
+                    form_y += 34;
+                }
+            }
+            self.addJoinForm(form_y, self.security != .open, false);
         }
     } else if (self.mode == .wired and m != null) {
         for (m.?.ethernet[0..count]) |eth| {
@@ -359,15 +410,41 @@ fn activate(self: *Popup, action: Action) void {
             if (!same_row) {
                 self.selected = net;
                 if (needsPassword(net)) {
-                    if (secure.alloc(u8, 128)) |bytes| {
-                        @memset(bytes, 0);
-                        self.password = .{ .storage = bytes };
-                        self.focused = .password;
-                    } else |_| self.error_message = i18n.tr("Unavailable");
+                    self.preparePassword();
+                    self.focused = .password;
                 }
             }
         },
-        .password => {},
+        .hidden => if (self.usable()) {
+            const was_open = self.hidden;
+            self.clearForm();
+            if (!was_open) {
+                self.hidden = true;
+                self.name = .{ .storage = &self.name_bytes };
+                self.preparePassword();
+                self.focused = .ssid;
+            }
+        },
+        .ssid, .password => {},
+        .security => if (self.hidden and self.usable()) {
+            self.security_open = !self.security_open;
+        },
+        .security_option => |choice| if (self.hidden and self.usable()) {
+            self.security = choice;
+            self.security_open = false;
+            self.error_message = "";
+            if (choice != .open) {
+                self.preparePassword();
+            } else {
+                if (self.password) |*input| {
+                    input.clear();
+                    secure.free(input.storage);
+                }
+                self.password = null;
+                self.revealed = false;
+            }
+            self.focused = .security;
+        },
         .reveal => self.revealed = !self.revealed,
         .autojoin => self.autojoin = !self.autojoin,
         .cancel => self.clearForm(),
@@ -388,19 +465,31 @@ fn activate(self: *Popup, action: Action) void {
 
 fn join(self: *Popup) void {
     if (!self.usable()) return;
-    const prior = self.selected orelse return;
-    const net = self.findNetwork(prior.path) orelse return;
-    if (!network.sameNetwork(prior, net) or net.connected) return;
+    const net = if (self.hidden) blk: {
+        const input = self.name orelse return;
+        if (input.len == 0) {
+            self.error_message = i18n.tr("Enter a network name.");
+            self.focused = .ssid;
+            return;
+        }
+        break :blk network.Network{ .ssid = .init(input.value()), .security = self.security };
+    } else blk: {
+        const prior = self.selected orelse return;
+        const current = self.findNetwork(prior.path) orelse return;
+        if (!network.sameNetwork(prior, current) or current.connected) return;
+        break :blk current;
+    };
     const password = if (self.password) |*input| input.value() else "";
     if (network.joinError(net, password)) |message| {
         self.error_message = message;
-        self.focused = .password;
+        self.focused = if (net.ssid.len == 0) .ssid else .password;
         return;
     }
     self.error_message = "";
-    self.manager.?.join(net, password, self.autojoin, false);
+    self.manager.?.join(net, password, self.autojoin, self.hidden);
     if (self.password) |*input| input.clear();
     self.revealed = false;
+    if (self.hidden and self.manager.?.busy) self.clearForm();
 }
 
 pub fn scroll(self: *Popup, delta: f32) bool {
@@ -450,11 +539,12 @@ pub fn key(self: *Popup, sym: u32, utf8: []const u8, ctrl: bool, shift: bool, al
     if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) return self.navigate(shift or sym == c.XKB_KEY_ISO_Left_Tab);
     if (self.focused) |action| {
         if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) {
-            if (action == .password) self.join() else self.activate(action);
+            if (action == .password or action == .ssid) self.join() else self.activate(action);
             self.layout(self.work, self.anchor, self.position);
             return;
         }
-        if (action == .password) if (self.password) |*input| {
+        if (action == .password or action == .ssid) {
+            const input = if (action == .password) if (self.password) |*secret| secret else return else if (self.name) |*name| name else return;
             if (!self.usable()) return;
             if (ctrl) {
                 if (sym == c.XKB_KEY_u or sym == c.XKB_KEY_U) input.clear();
@@ -469,17 +559,25 @@ pub fn key(self: *Popup, sym: u32, utf8: []const u8, ctrl: bool, shift: bool, al
             };
             self.error_message = "";
             return;
-        };
+        }
         if (sym == c.XKB_KEY_space) return self.activate(action);
     }
     if (sym == c.XKB_KEY_Up or sym == c.XKB_KEY_Down) self.navigate(sym == c.XKB_KEY_Up);
 }
 
 pub fn keyRepeats(self: *const Popup, sym: u32, text: []const u8, ctrl: bool, alt: bool) bool {
-    if (!self.usable() or ctrl or alt or !same(self.focused, .password)) return false;
+    if (!self.usable() or ctrl or alt or (!same(self.focused, .password) and !same(self.focused, .ssid))) return false;
     return switch (sym) {
         c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right => true,
         else => text.len > 0 and text[0] >= ' ' and text[0] != 127,
+    };
+}
+
+fn securityLabel(choice: network.Security) []const u8 {
+    return switch (choice) {
+        .open => i18n.tr("Open"),
+        .sae => i18n.tr("WPA3 Personal"),
+        else => i18n.tr("WPA2 / WPA3 Personal"),
     };
 }
 
@@ -550,6 +648,20 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
                 if (selected and net.security == .unsupported and net.saved.len == 0)
                     label(&r, rect(28, bounds.y + row_h + 3, 364, 40), i18n.tr("Configure this network with a network tool"), 12, palette.window_dim, false);
             },
+            .hidden => widgets.button.paint(&r, bounds, .{ .variant = .ghost, .label = i18n.tr("Join Hidden Network"), .leading_icon = .plus, .trailing_icon = if (self.hidden) .chevron_up else .chevron_down }, self.buttonLook(entry)),
+            .ssid => if (self.name) |*input| {
+                label(&r, rect(28, bounds.y - 22, 360, 20), i18n.tr("Network Name (SSID)"), 12, palette.window_dim, false);
+                _ = widgets.field.paintSecret(&r, bounds, .{}, .{ .focused = self.highlighted(.ssid), .disabled = !entry.enabled, .revealed = true }, input, i18n.tr("Enter network name"));
+            },
+            .security => {
+                label(&r, rect(28, bounds.y - 22, 360, 20), i18n.tr("Security"), 12, palette.window_dim, false);
+                widgets.button.paint(&r, bounds, .{ .label = securityLabel(self.security), .trailing_icon = if (self.security_open) .chevron_up else .chevron_down }, self.buttonLook(entry));
+            },
+            .security_option => |choice| {
+                var look = self.buttonLook(entry);
+                look.selected = choice == self.security;
+                widgets.button.paint(&r, bounds, .{ .variant = .ghost, .label = securityLabel(choice) }, look);
+            },
             .password => if (self.password) |*input| {
                 label(&r, rect(28, bounds.y - 22, 360, 20), i18n.tr("Password"), 12, palette.window_dim, false);
                 _ = widgets.field.paintSecret(&r, bounds, .{ .trailing = .reveal }, .{
@@ -557,7 +669,7 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
                     .disabled = !entry.enabled,
                     .revealed = self.revealed,
                     .trailing_focused = self.highlighted(.reveal),
-                }, input, if (self.selected.?.saved.len != 0) i18n.tr("Leave blank to use saved password") else i18n.tr("Enter password"));
+                }, input, if (self.selected != null and self.selected.?.saved.len != 0) i18n.tr("Leave blank to use saved password") else i18n.tr("Enter password"));
             },
             .reveal => {},
             .autojoin => widgets.checkbox.paint(&r, bounds, i18n.tr("Auto-join this network"), .{ .checked = self.autojoin, .focused = self.highlighted(.autojoin), .disabled = !entry.enabled }),
@@ -600,6 +712,7 @@ pub fn snapshot(self: *const Popup, mem: std.mem.Allocator) ?Inspection.MenuStat
         const id = switch (entry.action) {
             .select => |target| std.fmt.allocPrint(mem, "wifi/network{s}", .{target.path.slice()}) catch return null,
             .wired => |target| std.fmt.allocPrint(mem, "wired/device{s}", .{target.path.slice()}) catch return null,
+            .security_option => |choice| std.fmt.allocPrint(mem, "wifi/security/{s}", .{@tagName(choice)}) catch return null,
             else => std.fmt.allocPrint(mem, "wifi/{s}", .{@tagName(entry.action)}) catch return null,
         };
         rows.append(mem, .{ .id = id, .rect = .{
@@ -707,6 +820,76 @@ test "native network view confirms stable identity, masks credentials, and sends
     try t.expect(popup.password == null and popup.selected == null);
     popup.key(c.XKB_KEY_Escape, "", false, false, false);
     try t.expect(!popup.open);
+    // Hidden join uses a typed SSID, explicit security, and the wildcard
+    // access-point path. Never substitute the last visible AP.
+    m.busy = false;
+    m.joining = null;
+    popup.can_change = true;
+    popup.open = true;
+    popup.mode = .wifi;
+    popup.layout(work, anchor, .bottom);
+    popup.activate(.hidden);
+    try t.expect(popup.hidden and popup.name != null and popup.password != null);
+    popup.key(c.XKB_KEY_Return, "", false, false, false);
+    try t.expect(!m.busy and popup.error_message.len != 0);
+    popup.key(c.XKB_KEY_h, "Hidden Fixture", false, false, false);
+    popup.activate(.security);
+    try t.expect(popup.security_open);
+    var options_count: usize = 0;
+    for (popup.hits[0..popup.hit_count]) |entry| if (entry.action == .security_option) {
+        options_count += 1;
+    };
+    try t.expectEqual(@as(usize, 3), options_count);
+    const hidden_pixels = try t.allocator.alloc(u32, @intCast(popup.box.width * popup.box.height));
+    defer t.allocator.free(hidden_pixels);
+    try t.expect(popup.paint(hidden_pixels.ptr));
+    popup.activate(.{ .security_option = .open });
+    try t.expect(popup.password == null and popup.security == .open);
+    popup.activate(.security);
+    popup.activate(.{ .security_option = .sae });
+    try t.expect(popup.password != null and popup.security == .sae);
+    popup.activate(.password);
+    popup.key(c.XKB_KEY_h, "hidden-fixture-key", false, false, false);
+    popup.key(c.XKB_KEY_Return, "", false, false, false);
+    try t.expect(m.busy and !popup.hidden and popup.password == null and popup.name == null);
+    for (popup.name_bytes) |byte| try t.expectEqual(@as(u8, 0), byte);
+    try m.conn.?.flush();
+    const hidden_n = sys.recv(fds[1], &buf, buf.len, 0);
+    try t.expect(hidden_n > 0);
+    var hidden_request = try dbus.wire.decode(buf[0..@intCast(hidden_n)]);
+    try t.expectEqualStrings("AddAndActivateConnection", hidden_request.headers.member.?);
+    var sections = try hidden_request.body.array(8);
+    var saw_hidden = false;
+    var saw_ssid = false;
+    var saw_sae = false;
+    while (sections.offset < sections.bytes.len) {
+        try sections.alignTo(8);
+        const section = try sections.string();
+        var entries = try sections.array(8);
+        while (entries.offset < entries.bytes.len) {
+            try entries.alignTo(8);
+            const prop_name = try entries.string();
+            const signature = try entries.variant();
+            if (std.mem.eql(u8, section, "802-11-wireless") and std.mem.eql(u8, prop_name, "hidden")) {
+                try t.expectEqualStrings("b", signature);
+                try t.expect(try entries.boolean());
+                saw_hidden = true;
+            } else if (std.mem.eql(u8, section, "802-11-wireless") and std.mem.eql(u8, prop_name, "ssid")) {
+                try t.expectEqualStrings("ay", signature);
+                const ssid = try entries.array(1);
+                try t.expectEqualStrings("Hidden Fixture", ssid.bytes[ssid.offset..]);
+                saw_ssid = true;
+            } else if (std.mem.eql(u8, section, "802-11-wireless-security") and std.mem.eql(u8, prop_name, "key-mgmt")) {
+                try t.expectEqualStrings("s", signature);
+                try t.expectEqualStrings("sae", try entries.string());
+                saw_sae = true;
+            } else try entries.skip(signature);
+        }
+    }
+    try t.expect(saw_hidden and saw_ssid and saw_sae);
+    try t.expectEqualStrings(m.device.slice(), try hidden_request.body.objectPath());
+    try t.expectEqualStrings("/", try hidden_request.body.objectPath());
+
     // The wired card sends the existing profile activation, not a fabricated
     // optimistic Ethernet state. Its identity and intended action are pinned.
     m.busy = false;
