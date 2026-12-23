@@ -549,6 +549,7 @@ test "locked sessions hide new mappings and reuse never revives a closed handle"
 const Surface = c.struct_surface;
 export fn map_content(_: *Surface) void {}
 export fn desktop_windows_changed(_: *c.struct_server) void {}
+export fn desktop_changed(_: *c.struct_server) void {}
 export fn repaint(_: *c.struct_server) void {}
 
 test "modal ownership rejects cycles, orders transients and restores focus" {

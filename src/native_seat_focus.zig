@@ -147,9 +147,12 @@ pub fn selectable(surface: *Surface) bool {
 fn syncPointer(seat: *Seat, popup: ?*Surface) void {
     const px = c.wl_fixed_to_double(seat.x);
     const py = c.wl_fixed_to_double(seat.y);
-    seat.panel_hover = c.desktop_panel_motion(seat.server, px, py, seat.inside and (seat.buttons == 0 or seat.panel_grab));
+    const candidate = if (seat.text.shell_token != 0 and seat.buttons == 0 and seat.inside) surfaceBelow(seat) else null;
+    const ime_hit = if (candidate) |surface| surface.root != null and surface.root.*.ime_role and surface.root.*.ime_visible else false;
+    seat.panel_hover = c.desktop_panel_motion(seat.server, px, py, !ime_hit and seat.inside and (seat.buttons == 0 or seat.panel_grab));
     if (seat.buttons == 0) {
-        var target = if (seat.panel_hover or !seat.inside) null else surfaceBelow(seat);
+        if (ime_hit) seat.panel_hover = false;
+        var target = if (seat.panel_hover or !seat.inside) null else if (ime_hit) candidate else surfaceBelow(seat);
         if (popup) |grabbed| if (target) |surface| {
             if (surface.root != grabbed.popup.parent.*.root) target = null;
         };

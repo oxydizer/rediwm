@@ -252,7 +252,7 @@ fn escape(seat: *Seat, pressed: bool) bool {
 
 // Keep shell-only presses out of wl_keyboard.enter and suppress their
 // matching releases even when dismissal restores the child immediately.
-fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, code: u32) bool {
+fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u32) bool {
     if (host.audio_key) |audio_key| if (audio_key(host.context, code)) return true;
     const shortcut = host.shortcut.?(host.context, code);
     if (shortcut == c.SHORTCUT_NOOP) return true;
@@ -316,6 +316,7 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, code: u32) bool {
         return true;
     }
     if (host.menu_open.?(host.context)) {
+        if (seat.text.key_event) |route| if (route(seat, time, code, c.WL_KEYBOARD_KEY_STATE_PRESSED)) return true;
         host.key.?(host.context, code, true);
         c.desktop_changed(seat.server);
         return true;
@@ -355,7 +356,7 @@ fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, stat
     if (code == evdev_escape and escape(seat, pressed)) return;
     const host = if (seat.server.*.locker != null) null else focus.hostOf(seat);
     if (pressed) {
-        if (host) |shell| if (shellKey(seat, shell, code)) return;
+        if (host) |shell| if (shellKey(seat, shell, time, code)) return;
         if (seat.text.key_event) |route| if (route(seat, time, code, state)) return;
         const held: *u32 = @ptrCast(@alignCast(c.wl_array_add(&seat.keys, @sizeOf(u32)) orelse return));
         held.* = code;

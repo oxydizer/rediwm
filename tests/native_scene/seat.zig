@@ -890,3 +890,29 @@ test "native launch shortcut is guarded and restores singleton app without a dup
     try expect(Fixture.calls_count == 2);
     locks_key = false;
 }
+
+test "shell IME candidate wins pointer hit over the open panel and retirement restores panel hit" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.desktop_focus = true;
+    seat.inside = true;
+    seat.buttons = 0;
+    seat.text.shell_token = 71;
+    popup = null;
+    menu = true;
+    panel = true;
+    under = 2;
+    surfaces[2].lock_head = null;
+    surfaces[2].top = null;
+    surfaces[2].ime_role = true;
+    surfaces[2].ime_visible = true;
+    c.seat_motion(seat, null, 1, 500, 500);
+    try expect(seat.hover == &surfaces[2] and !seat.panel_hover);
+    surfaces[2].ime_visible = false;
+    c.seat_motion(seat, null, 2, 550, 550);
+    try expect(seat.hover == null and seat.panel_hover);
+    panel = false;
+    menu = false;
+    under = null;
+}

@@ -436,3 +436,141 @@ test "direct IME candidate popup follows real scene geometry and retires on lock
     h.entries[4] = .{};
     h.entries[11] = .{};
 }
+
+test "direct shell IME commits only to current epoch, candidate geometry and physical-key echoes stay scoped" {
+    const std = @import("std");
+    const Fixture = struct {
+        field: c.struct_desktop_ime_field = .{ .token = 71, .panel = true, .caret = true, .x = 130, .y = 500, .width = 1, .height = 16 },
+        enabled: bool = true,
+        applies: usize = 0,
+        clears: usize = 0,
+        keys: usize = 0,
+        last: [16]u8 = @splat(0),
+        len: usize = 0,
+        fn from(ctx: ?*anyopaque) *@This() {
+            return @ptrCast(@alignCast(ctx.?));
+        }
+        fn query(ctx: ?*anyopaque, field: [*c]c.struct_desktop_ime_field) callconv(.c) bool {
+            const self = from(ctx);
+            field.* = self.field;
+            return self.enabled;
+        }
+        fn clear(ctx: ?*anyopaque, token: u64) callconv(.c) void {
+            const self = from(ctx);
+            self.clears += 1;
+            if (self.field.token == token) self.field.interrupted = false;
+        }
+        fn apply(ctx: ?*anyopaque, token: u64, _: [*c]const u8, _: usize, _: i32, committed: [*c]const u8, len: usize) callconv(.c) void {
+            const self = from(ctx);
+            std.debug.assert(self.field.token == token);
+            self.applies += 1;
+            self.len = @min(len, self.last.len);
+            @memcpy(self.last[0..self.len], committed[0..self.len]);
+        }
+        fn offer(_: ?*anyopaque, _: u64, code: u32) callconv(.c) bool {
+            return code != 1;
+        }
+        fn key(ctx: ?*anyopaque, token: u64, code: u32, _: u32, _: u32, _: u32, _: u32) callconv(.c) void {
+            const self = from(ctx);
+            std.debug.assert(self.field.token == token and code == 30);
+            self.keys += 1;
+        }
+    };
+    h.globals = 0;
+    h.errors = 0;
+    h.events = @splat(0);
+    h.method_events = @splat(0);
+    h.grab_events = @splat(0);
+    var fixture: Fixture = .{};
+    const host: c.struct_desktop_host = .{ .context = &fixture, .ime_field = Fixture.query, .ime_clear = Fixture.clear, .ime_apply = Fixture.apply, .ime_offer = Fixture.offer, .ime_key = Fixture.key };
+    const map = "physical-xkb-map\x00";
+    const physical = try mapFile(map);
+    defer _ = std.c.close(physical);
+    const scene = c.rediwm_scene_create(null, null) orelse return error.Scene;
+    defer c.rediwm_scene_destroy(scene);
+    var server: c.struct_server = .{ .publish = publish, .scene = scene, .head_count = 1, .desktop_input = &host };
+    server.heads[0].box = .{ .x = -800, .y = 30, .width = 800, .height = 600 };
+    server.heads[0].usable = server.heads[0].box;
+    var seat: c.struct_seat = .{ .server = &server, .active = true, .desktop_focus = true, .keymap = physical, .format = c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, .size = map.len };
+    server.seat = &seat;
+    c.wl_list_init(&seat.text.inputs);
+    c.wl_list_init(&seat.keyboards);
+    const ime: *c.struct_wl_client = @ptrCast(&server);
+    h.entries[1].data = &seat;
+    try expect(c.text_init_direct(&seat));
+    h.bindings[1].?(ime, &seat, 1, 5);
+    h.entries[5].requests(c.struct_zwp_input_method_manager_v2_interface).get_input_method.?(ime, h.entries[5].handle(), h.entries[1].handle(), 6);
+    const method = h.entries[6].handle();
+    const mr = h.entries[6].requests(c.struct_zwp_input_method_v2_interface);
+    try expect(seat.text.active == null and seat.text.shell_token == 71 and h.method_events[c.ZWP_INPUT_METHOD_V2_ACTIVATE] == 1);
+    try expect(h.method_events[c.ZWP_INPUT_METHOD_V2_SURROUNDING_TEXT] == 0);
+    mr.commit_string.?(ime, method, "拼");
+    mr.delete_surrounding_text.?(ime, method, 5, 5);
+    mr.commit.?(ime, method, 1);
+    try expect(fixture.applies == 1 and std.mem.eql(u8, fixture.last[0..fixture.len], "拼"));
+    var candidate: c.struct_surface = .{ .server = &server, .base = h.entries[11].handle() };
+    candidate.base.*.client = ime;
+    h.entries[11].data = &candidate;
+    candidate.tree = c.rediwm_tree_create(&scene.*.tree) orelse return error.Tree;
+    candidate.visual.buffer = c.rediwm_buffer_create_bound(candidate.tree, null, null) orelse return error.Buffer;
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 220, 90, null, 0) orelse return error.Image;
+    defer _ = c.pixman_image_unref(image);
+    c.rediwm_buffer_set_image(candidate.visual.buffer, image);
+    c.rediwm_buffer_set_dest_size(candidate.visual.buffer, 220, 90);
+    mr.get_input_popup_surface.?(ime, method, 10, candidate.base);
+    try expect(server.ime_order.?(&server));
+    try expect(candidate.ime_visible and candidate.tree.*.node.x == -670 and candidate.tree.*.node.y == 440);
+    try expect(!server.ime_order.?(&server));
+    fixture.field.panel = false;
+    server.logical = .{ .x = -850, .y = 0, .width = 850, .height = 700 };
+    fixture.field.y = 150;
+    try expect(server.ime_order.?(&server));
+    try expect(candidate.tree.*.node.x == -720 and candidate.tree.*.node.y == 166);
+    mr.grab_keyboard.?(ime, method, 7);
+    h.bindings[2].?(ime, &seat, 1, 8);
+    const manager = h.entries[8].handle();
+    h.entries[8].requests(c.struct_zwp_virtual_keyboard_manager_v1_interface).create_virtual_keyboard.?(ime, manager, h.entries[1].handle(), 9);
+    const vk = h.entries[9].handle();
+    const kr = h.entries[9].requests(c.struct_zwp_virtual_keyboard_v1_interface);
+    const matching = std.c.dup(physical);
+    if (matching < 0) return error.Dup;
+    kr.keymap.?(ime, vk, c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, matching, map.len);
+    // A virtual press by itself cannot act on a shell field.
+    kr.key.?(ime, vk, 1, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    kr.key.?(ime, vk, 2, 30, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(fixture.keys == 0);
+    try expect(!seat.text.key_event.?(&seat, 3, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED));
+    try expect(seat.text.key_event.?(&seat, 4, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED));
+    kr.key.?(ime, vk, 5, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    kr.key.?(ime, vk, 6, 30, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    kr.key.?(ime, vk, 7, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    kr.key.?(ime, vk, 8, 30, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(fixture.keys == 1);
+    fixture.field.token = 72;
+    mr.commit_string.?(ime, method, "stale");
+    mr.commit.?(ime, method, 1);
+    try expect(fixture.applies == 1 and seat.text.shell_token == 72 and fixture.clears == 1);
+    // The deactivate/activate pair advances the serial twice.
+    mr.commit_string.?(ime, method, "新");
+    mr.commit.?(ime, method, 3);
+    try expect(fixture.applies == 2);
+    kr.key.?(ime, vk, 9, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(fixture.keys == 1);
+    fixture.field.interrupted = true;
+    mr.commit_string.?(ime, method, "stale");
+    mr.commit.?(ime, method, 3);
+    try expect(fixture.applies == 2 and !fixture.field.interrupted);
+    server.locker = @ptrCast(@alignCast(&server));
+    c.text_sync(&seat);
+    try expect(seat.text.shell_token == 0 and !candidate.ime_visible);
+    mr.commit_string.?(ime, method, "locked");
+    mr.commit.?(ime, method, 6);
+    try expect(fixture.applies == 2 and !seat.text.key_event.?(&seat, 10, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED));
+    kr.destroy.?(ime, vk);
+    mr.destroy.?(ime, method);
+    c.text_finish(&seat);
+    c.wl_resource_destroy(h.entries[8].handle());
+    c.wl_resource_destroy(h.entries[5].handle());
+    h.entries[1] = .{};
+    h.entries[11] = .{};
+}

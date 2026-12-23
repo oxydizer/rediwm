@@ -98,18 +98,36 @@ fn active(relay: *c.struct_text_relay) ?*Input {
     return @ptrCast(@alignCast(relay.active));
 }
 fn deactivate(relay: *c.struct_text_relay) void {
-    const input = active(relay) orelse return;
     if (relay.direct) {
+        if (relay.active == null and relay.shell_token == 0) return;
         relay.active = null;
-        if (directMethod(relay)) |method| method.deactivate();
+        if (directMethod(relay)) |method| {
+            if (relay.shell_token != 0) {
+                const host = method.seat.server.*.desktop_input;
+                if (host != null) if (host.*.ime_clear) |clear| clear(host.*.context, relay.shell_token);
+            }
+            relay.shell_token = 0;
+            method.deactivate();
+        } else relay.shell_token = 0;
         return;
     }
+    const input = active(relay) orelse return;
     leave(input, input.parent, null);
     c.zwp_text_input_v3_destroy(input.parent);
     input.parent = null;
     input.parent_commits = 0;
     relay.active = null;
     if (input.seat.server.*.publish != null) c.nested_flush(input.seat.server);
+}
+
+fn shellField(seat: *c.struct_seat) ?c.struct_desktop_ime_field {
+    if (!seat.text.direct or !seat.active or !seat.desktop_focus or seat.server.*.locker != null) return null;
+    const host = seat.server.*.desktop_input;
+    if (host == null or host.*.ime_apply == null or host.*.ime_clear == null) return null;
+    const query = host.*.ime_field orelse return null;
+    var field: c.struct_desktop_ime_field = .{};
+    if (!query(host.*.context, &field) or field.token == 0) return null;
+    return field;
 }
 
 // Give each focused field its own proxy so stale replies cannot cross clients.
@@ -141,6 +159,27 @@ fn syncFields(seat: *c.struct_seat, changed: ?*Input) void {
     if (relay.direct) if (best) |field| {
         if (sensitive(&field.current)) best = null;
     };
+    if (relay.direct) {
+        if (shellField(seat)) |field| {
+            if (active(relay)) |old| {
+                clearComposition(old);
+                deactivate(relay);
+            }
+            const method = directMethod(relay) orelse return;
+            if (relay.shell_token == field.token and !field.interrupted) return;
+            deactivate(relay);
+            // Reset an interruption before the newly activated compose epoch.
+            if (field.interrupted) {
+                const host = seat.server.*.desktop_input;
+                host.*.ime_clear.?(host.*.context, field.token);
+            }
+            relay.shell_token = field.token;
+            method.activate();
+            method.done();
+            return;
+        }
+        if (relay.shell_token != 0) deactivate(relay);
+    }
     if (active(relay) != best) {
         if (relay.direct) if (active(relay)) |old| clearComposition(old);
         deactivate(relay);
@@ -333,6 +372,7 @@ const Method = struct {
     enabled: bool = false,
     pending: Pending = .{},
     held: [768]bool = @splat(false),
+    shell_forward: [768]bool = @splat(false),
 
     fn done(self: *Method) void {
         self.serial +%= 1;
@@ -341,6 +381,7 @@ const Method = struct {
 
     fn activate(self: *Method) void {
         self.pending.reset();
+        self.shell_forward = @splat(false);
         self.enabled = true;
         c.zwp_input_method_v2_send_activate(self.resource);
         if (self.popups.items.len != 0) schedulePopup(self.seat.server);
@@ -368,6 +409,7 @@ const Method = struct {
 
     fn deactivate(self: *Method) void {
         self.pending.reset();
+        self.shell_forward = @splat(false);
         if (!self.enabled) return;
         self.releaseHeld();
         if (self.virtual) |keyboard| keyboard.retire();
@@ -384,6 +426,17 @@ const Method = struct {
         const input = active(&seat.text) orelse return null;
         if (input.enabled == 0 or input.entered == null or input.entered != seat.focus or sensitive(&input.current)) return null;
         return input;
+    }
+
+    fn liveShell(self: *Method) ?c.struct_desktop_ime_field {
+        if (!self.enabled or directMethod(&self.seat.text) != self or self.seat.text.shell_token == 0) return null;
+        const field = shellField(self.seat) orelse return null;
+        if (field.token != self.seat.text.shell_token or field.interrupted) return null;
+        return field;
+    }
+
+    fn live(self: *Method) bool {
+        return self.liveInput() != null or self.liveShell() != null;
     }
 
     fn sendKeymap(self: *Method) void {
@@ -452,9 +505,22 @@ fn methodCommit(_: Client, resource: R, serial: u32) callconv(.c) void {
     const method = wl.owner(Method, resource) orelse return;
     defer method.pending.reset();
     if (serial != method.serial) return;
-    const input = method.liveInput() orelse return;
     const pending = &method.pending;
     const preedit_text = pending.preedit orelse "";
+    if (method.liveShell()) |field| {
+        const host = method.seat.server.*.desktop_input;
+        const committed = pending.commit_text orelse "";
+        // Shell fields do not advertise surrounding text: no method request
+        // may erase an arbitrary range from the note or editor behind it.
+        host.*.ime_apply.?(host.*.context, field.token, preedit_text.ptr, preedit_text.len, pending.end, committed.ptr, committed.len);
+        if (method.seat.server.*.publish != null) c.desktop_changed(method.seat.server);
+        schedulePopup(method.seat.server);
+        return;
+    }
+    const input = method.liveInput() orelse {
+        if (method.seat.text.shell_token != 0) syncFields(method.seat, null);
+        return;
+    };
     c.zwp_text_input_v3_send_preedit_string(input.resource, preedit_text.ptr, pending.begin, pending.end);
     if (pending.commit_text) |text| c.zwp_text_input_v3_send_commit_string(input.resource, text.ptr);
     if (input.current.text) |surrounding_text| {
@@ -484,7 +550,7 @@ fn grabKeyboard(client: Client, resource: R, id: u32) callconv(.c) void {
     method.grab = wl.create_resource(client, id, &c.zwp_input_method_keyboard_grab_v2_interface, &grab_requests, method, grabGone);
     method.sendKeymap();
     method.sendRepeat();
-    if (method.liveInput() != null) method.sendModifiers();
+    if (method.live()) method.sendModifiers();
 }
 
 const ImePopup = struct {
@@ -506,20 +572,25 @@ const ImePopup = struct {
     fn order(self: *ImePopup) void {
         const surface = self.surface orelse return;
         const server: *c.struct_server = surface.server;
-        const field = self.method.liveInput() orelse return self.hide();
-        if (server.head_count == 0 or field.entered == null or field.entered.*.root == null or
-            field.entered.*.visual.outputs == 0 or surface.base == null or surface.visual.buffer == null) return self.hide();
-        const source = field.entered;
-        const visual = &source.*.visual;
-        const rect = field.current.rect orelse c.struct_rediwm_snap{ .width = source.*.client_width, .height = source.*.client_height };
-        const anchor: @import("input/ime_placement.zig").Box = .{
-            .x = @as(i64, visual.box.x) + rect.x,
-            .y = @as(i64, visual.box.y) + rect.y,
-            .width = @max(0, rect.width),
-            .height = @max(0, rect.height),
+        if (server.head_count == 0 or surface.base == null or surface.visual.buffer == null) return self.hide();
+        var full = false;
+        var primary: u32 = 0;
+        const anchor: @import("input/ime_placement.zig").Box = if (self.method.liveShell()) |field| blk: {
+            if (!field.caret or field.width <= 0 or field.height <= 0) return self.hide();
+            const origin = if (field.panel) server.heads[0].box else server.logical;
+            break :blk .{ .x = @as(i64, origin.x) + field.x, .y = @as(i64, origin.y) + field.y, .width = field.width, .height = field.height };
+        } else blk: {
+            const field = self.method.liveInput() orelse return self.hide();
+            if (field.entered == null or field.entered.*.root == null or field.entered.*.visual.outputs == 0) return self.hide();
+            const source = field.entered;
+            const visual = &source.*.visual;
+            const rect = field.current.rect orelse c.struct_rediwm_snap{ .width = source.*.client_width, .height = source.*.client_height };
+            const root = source.*.root;
+            primary = root.*.visual.primary;
+            full = root.*.fullscreen;
+            break :blk .{ .x = @as(i64, visual.box.x) + rect.x, .y = @as(i64, visual.box.y) + rect.y, .width = @max(0, rect.width), .height = @max(0, rect.height) };
         };
-        const root = source.*.root;
-        var head = &server.*.heads[@min(root.*.visual.primary, server.head_count - 1)];
+        var head = &server.*.heads[@min(primary, server.head_count - 1)];
         // Keep the candidate on the same output as its actual caret when a
         // window spans multiple monitors, without touching the other heads.
         for (server.*.heads[0..server.head_count]) |*candidate| {
@@ -529,7 +600,7 @@ const ImePopup = struct {
                 break;
             }
         }
-        const bounds = if (root.*.fullscreen) head.box else if (head.usable.width > 0 and head.usable.height > 0) head.usable else head.box;
+        const bounds = if (full) head.box else if (head.usable.width > 0 and head.usable.height > 0) head.usable else head.box;
         if (bounds.width <= 0 or bounds.height <= 0) return self.hide();
         const width = @max(1, surface.visual.buffer.*.dst_width);
         const height = @max(1, surface.visual.buffer.*.dst_height);
@@ -651,6 +722,11 @@ fn methodGone(resource: R) callconv(.c) void {
     method.pending.reset();
     if (directMethod(&seat.text) == method) {
         if (active(&seat.text)) |input| clearComposition(input);
+        if (seat.text.shell_token != 0) {
+            const host = seat.server.*.desktop_input;
+            if (host != null) if (host.*.ime_clear) |clear| clear(host.*.context, seat.text.shell_token);
+        }
+        seat.text.shell_token = 0;
         seat.text.active = null;
         seat.text.method = null;
     }
@@ -686,19 +762,25 @@ fn bindMethod(client: Client, data: ?*anyopaque, _: u32, id: u32) callconv(.c) v
 
 fn directKey(raw: [*c]c.struct_seat, time: u32, code: u32, state: u32) callconv(.c) bool {
     const seat: *c.struct_seat = raw;
-    const method = directMethod(&seat.text) orelse return false;
-    if (code >= method.held.len or method.grab == null or method.liveInput() == null) return false;
     const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
+    if (pressed and seat.desktop_focus) syncFields(seat, null);
+    const method = directMethod(&seat.text) orelse return false;
+    if (code >= method.held.len or method.grab == null or !method.live()) return false;
+    if (pressed) if (method.liveShell()) |field| {
+        const host = seat.server.*.desktop_input;
+        if (host.*.ime_offer) |offer| if (!offer(host.*.context, field.token, code)) return false;
+    };
     if (!pressed and !method.held[code]) return false;
     if (pressed and method.held[code]) return true;
     method.held[code] = pressed;
+    if (pressed and method.liveShell() != null) method.shell_forward[code] = true;
     c.zwp_input_method_keyboard_grab_v2_send_key(method.grab, nextSerial(seat), time, code, state);
     return true;
 }
 fn directModifiers(raw: [*c]c.struct_seat) callconv(.c) bool {
     const seat: *c.struct_seat = raw;
     const method = directMethod(&seat.text) orelse return false;
-    if (method.grab == null or method.liveInput() == null) return false;
+    if (method.grab == null or !method.live()) return false;
     method.sendModifiers();
     return true;
 }
@@ -739,22 +821,36 @@ const Virtual = struct {
     ready: bool = false,
     submitted: bool = false,
     target: ?*c.struct_surface = null,
+    shell_token: u64 = 0,
+    shell_mods: [4]u32 = @splat(0),
     held: [768]bool = @splat(false),
     modifiers_sent: bool = false,
 
     fn live(self: *Virtual) ?*Method {
         const method = self.method orelse return null;
-        if (!self.ready or method.grab == null or method.virtual != self or method.liveInput() == null) return null;
+        if (!self.ready or method.grab == null or method.virtual != self or !method.live()) return null;
         return method;
     }
     fn ensureTarget(self: *Virtual, method: *Method) void {
-        if (self.target == method.seat.focus) return;
+        const token = if (method.liveShell()) |field| field.token else 0;
+        if (self.target == method.seat.focus and self.shell_token == token) return;
         self.retire();
-        self.target = method.seat.focus;
+        self.target = if (token == 0) method.seat.focus else null;
+        self.shell_token = token;
+        self.shell_mods = .{ method.seat.depressed, method.seat.latched, method.seat.locked, method.seat.group };
     }
 
     fn sendKey(self: *Virtual, method: *Method, time: u32, code: u32, state: u32) void {
         const seat = method.seat;
+        if (self.shell_token != 0) {
+            const field = method.liveShell() orelse return;
+            if (field.token != self.shell_token or state != c.WL_KEYBOARD_KEY_STATE_PRESSED or !method.shell_forward[code]) return;
+            method.shell_forward[code] = false;
+            const host = seat.server.*.desktop_input;
+            if (host.*.ime_key) |key| key(host.*.context, field.token, code, self.shell_mods[0], self.shell_mods[1], self.shell_mods[2], self.shell_mods[3]);
+            if (seat.server.*.publish != null) c.desktop_changed(seat.server);
+            return;
+        }
         const target = self.target orelse return;
         const serial = nextSerial(seat);
         var keyboards = wl.Resources.init(&seat.keyboards);
@@ -767,6 +863,10 @@ const Virtual = struct {
     }
 
     fn sendModifiers(self: *Virtual, method: *Method, depressed: u32, latched: u32, locked: u32, group: u32) void {
+        if (self.shell_token != 0) {
+            self.shell_mods = .{ depressed, latched, locked, group };
+            return;
+        }
         const target = self.target orelse return;
         const serial = nextSerial(method.seat);
         var keyboards = wl.Resources.init(&method.seat.keyboards);
@@ -789,6 +889,8 @@ const Virtual = struct {
         }
         self.held = @splat(false);
         self.target = null;
+        self.shell_token = 0;
+        self.shell_mods = @splat(0);
         self.modifiers_sent = false;
     }
 };

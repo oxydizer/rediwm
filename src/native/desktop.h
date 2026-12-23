@@ -5,6 +5,13 @@
 
 enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION, SHORTCUT_RECORD_SCREEN, SHORTCUT_NOOP, SHORTCUT_START, SHORTCUT_POWER, SHORTCUT_MAXIMIZE, SHORTCUT_FULLSCREEN, SHORTCUT_TILE_LEFT, SHORTCUT_TILE_RIGHT, SHORTCUT_TILE_UP, SHORTCUT_TILE_DOWN, SHORTCUT_FOCUS_LEFT, SHORTCUT_FOCUS_RIGHT, SHORTCUT_FOCUS_UP, SHORTCUT_FOCUS_DOWN, SHORTCUT_SPAWN, SHORTCUT_CUSTOM_COMMAND, SHORTCUT_MONITOR };
 
+/* Trusted shell plain-text field, never a password entry. Coordinates
+ * are local to the full desktop or the primary output's panel. */
+struct desktop_ime_field {
+  uint64_t token;
+  bool interrupted, panel, caret;
+  int x, y, width, height;
+};
 struct emoji_target { uint64_t map_id, generation; bool terminal, desktop; };
 
 struct panel_box {
@@ -112,6 +119,13 @@ struct desktop_host {
   int (*shortcut)(void *context, uint32_t key);
   bool (*shell_shortcut)(void *context, int action);
   bool (*launch_shortcut)(void *context, uint32_t key, int action);
+  bool (*ime_field)(void *context, struct desktop_ime_field *field);
+  void (*ime_clear)(void *context, uint64_t token);
+  void (*ime_apply)(void *context, uint64_t token, const uint8_t *preedit, size_t preedit_len,
+                    int32_t cursor, const uint8_t *commit, size_t commit_len);
+  bool (*ime_offer)(void *context, uint64_t token, uint32_t code);
+  void (*ime_key)(void *context, uint64_t token, uint32_t code, uint32_t depressed,
+                  uint32_t latched, uint32_t locked, uint32_t group);
   /* Hardware audio and backlight keys may be handled even while a shell menu has focus. */
   bool (*audio_key)(void *context, uint32_t key);
   bool (*media_key)(void *context, uint32_t key);

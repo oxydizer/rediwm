@@ -12,6 +12,7 @@ struct text_relay {
   // The nested relay keeps its parent manager. The direct path owns an IME.
   bool direct;
   void *method;
+  uint64_t shell_token;
   bool (*key_event)(struct seat *, uint32_t time, uint32_t code, uint32_t state);
   bool (*modifiers_event)(struct seat *);
   void (*keymap_event)(struct seat *);
