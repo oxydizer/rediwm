@@ -8582,8 +8582,8 @@ msgstr "只有所有者才能更改权限"
 #.  raw
 #: src/control_center/sections/input_sources.zig
 #, fuzzy
-msgid "Only the shortcut (Super+Shift+Space)"
-msgstr "仅用快捷键 (Super+Shift+Space)"
+msgid "Only Super+Shift+Space"
+msgstr "仅 Super+Shift+Space"
 
 #: src/files/appimage.zig
 #, fuzzy
