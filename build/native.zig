@@ -167,6 +167,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const osd_tests = b.addTest(.{ .root_module = module, .filters = &.{"native OSD"} });
     const run_osd_tests = b.addRunArtifact(osd_tests);
     b.step("test-native-osd", "Exercise native confirmed hardware feedback and idle deadlines").dependOn(&run_osd_tests.step);
+    const media_tests = b.addTest(.{ .root_module = module, .filters = &.{"native media service"} });
+    const run_media_tests = b.addRunArtifact(media_tests);
+    b.step("test-native-media", "Exercise native media service routing and private bus policy").dependOn(&run_media_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",

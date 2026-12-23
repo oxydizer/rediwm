@@ -111,6 +111,7 @@ struct desktop_host {
   int (*shortcut)(void *context, uint32_t key);
   /* Hardware audio and backlight keys may be handled even while a shell menu has focus. */
   bool (*audio_key)(void *context, uint32_t key);
+  bool (*media_key)(void *context, uint32_t key);
   bool (*emoji_open)(void *context, const struct emoji_target *target);
   void (*key)(void *context, uint32_t key, bool pressed);
   void (*blur)(void *context);

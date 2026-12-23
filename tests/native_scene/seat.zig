@@ -540,9 +540,15 @@ test "emoji paste is fenced to the original mapped window and selection generati
     try expect(!c.desktop_emoji_valid(&isolated_server, &current));
 }
 
-test "native audio key is consumed once and never forwarded to the client" {
+test "native hardware and media keys are consumed once and never forwarded to the client" {
     const Helper = struct {
         var count_audio: usize = 0;
+        var count_media: usize = 0;
+        fn media(_: ?*anyopaque, code: u32) callconv(.c) bool {
+            if (code != 164) return false;
+            count_media += 1;
+            return true;
+        }
         fn audio(_: ?*anyopaque, code: u32) callconv(.c) bool {
             if (code != 115) return false;
             count_audio += 1;
@@ -553,21 +559,32 @@ test "native audio key is consumed once and never forwarded to the client" {
     defer c.seat_finish(seat);
     var host = Host.table;
     host.audio_key = Helper.audio;
+    host.media_key = Helper.media;
     seat.server.*.desktop_input = &host;
     seat.active = true;
     seat.desktop_focus = false;
     locks_key = false;
     seat.server.*.locker = null;
     Helper.count_audio = 0;
+    Helper.count_media = 0;
+    shortcut = c.SHORTCUT_NONE;
+    popup = null;
+    menu = false;
     const events = &c.seat_keyboard_events;
     events.key.?(seat, null, 1, 5, 115, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     try expect(Helper.count_audio == 1 and seat.keys.size == 0);
     events.key.?(seat, null, 2, 6, 115, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     try expect(Helper.count_audio == 1 and seat.keys.size == 0);
+    events.key.?(seat, null, 2, 6, 164, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(Helper.count_media == 1 and seat.keys.size == 0);
+    events.key.?(seat, null, 2, 6, 164, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(Helper.count_media == 1 and seat.keys.size == 0);
     // The local/external lock path owns hardware input while locked.
     seat.server.*.locker = &seat.server.*.guard;
     locks_key = true;
     defer locks_key = false;
     events.key.?(seat, null, 3, 7, 115, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     try expect(Helper.count_audio == 1 and seat.keys.size == 0);
+    events.key.?(seat, null, 4, 8, 164, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(Helper.count_media == 1 and seat.keys.size == 0);
 }

@@ -192,6 +192,7 @@ const Host = struct {
     audio: @import("audio/native_service.zig") = .{},
     brightness: NativeBrightness = .{},
     osd: @import("taskbar/native_osd.zig") = .{},
+    media: @import("media/native_service.zig") = .{},
     emoji_target: native.struct_emoji_target = .{},
     emoji_note: ?u64 = null,
     readiness: session_activation.Readiness = .{},
@@ -681,6 +682,10 @@ const Host = struct {
         self.audio.changed = audioChanged;
         self.audio.start(a, self.loop, self.env, self.managed_seat, session_activation.shouldPublish(session_activation.viewFromEnviron(self.env))) catch |err|
             std.log.warn("native audio unavailable: {t}", .{err});
+        self.media.context = self;
+        self.media.changed = mediaChanged;
+        self.media.start(a, self.loop, self.env, self.managed_seat) catch |err|
+            std.log.warn("native media unavailable: {t}", .{err});
         // Only an authenticated, seat-managed backend participates in
         // system sleep. Never claim inhibitors from a nested desktop.
         if (auth_enabled and self.managed_seat) {
@@ -834,6 +839,12 @@ const Host = struct {
         guard.changed();
     }
 
+    fn mediaChanged(context: ?*anyopaque) void {
+        const self = from(context);
+        self.bar.dirty = true;
+        if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
+    }
+
     fn audioChanged(context: ?*anyopaque) void {
         const self = from(context);
         self.osd.refreshAudio(&self.audio.snapshot);
@@ -871,6 +882,18 @@ const Host = struct {
         if (@import("taskbar/native_osd.zig").audioState(&self.audio.snapshot, hardware == .mic_mute)) |feedback|
             self.osd.show(feedback, ui.anim.nowMs());
         return true;
+    }
+
+    fn mediaKey(context: ?*anyopaque, code: u32) callconv(.c) bool {
+        const self = from(context);
+        const state = self.keys.xkb_state orelse return false;
+        const logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+        const mods = .{ .ctrl = self.target.ctrl, .shift = self.target.shift, .alt = self.target.alt, .logo = logo };
+        if (mods.ctrl or mods.shift or mods.alt or mods.logo) return false;
+        const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+        if (self.preferences) |*prefs| if (prefs.lookupKeybind(mods, @fromBackingInt(sym)) != null) return false;
+        const action = @import("media").keyAction(sym) orelse return false;
+        return self.media.command(null, .{ .playback = action });
     }
 
     fn brightnessAllowed(self: *Host) bool {
@@ -1137,6 +1160,7 @@ const Host = struct {
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
         self.notifications.deinit();
+        self.media.deinit();
         self.audio.deinit();
         self.bar.deinit();
         self.stopIcons();
@@ -1242,6 +1266,7 @@ pub fn main(init: std.process.Init) u8 {
         .repeat = Host.repeatInfo,
         .shortcut = Host.shortcut,
         .audio_key = Host.audioKey,
+        .media_key = Host.mediaKey,
         .emoji_open = Host.emojiOpen,
         .key = Host.key,
         .blur = Host.blur,
@@ -1291,6 +1316,7 @@ test {
     _ = @import("taskbar/native_volume.zig");
     _ = @import("brightness.zig");
     _ = @import("taskbar/native_osd.zig");
+    _ = @import("media/native_service.zig");
 }
 
 test "native brightness refuses a nested host before any backend call" {

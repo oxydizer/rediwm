@@ -254,6 +254,13 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, code: u32) bool {
         c.lock_local(seat.server);
         return true;
     }
+    // Playback is a fallback, never an override of an existing shell
+    // shortcut, popup grab, drag or focused layer's own key handling.
+    if (shortcut == c.SHORTCUT_NONE and seat.buttons == 0 and c.popup_grab(seat.server) == null and
+        (seat.focus == null or seat.focus.*.root.*.layer == null))
+    {
+        if (host.media_key) |media_key| if (media_key(host.context, code)) return true;
+    }
     if (host.menu_open.?(host.context)) {
         host.key.?(host.context, code, true);
         c.desktop_changed(seat.server);

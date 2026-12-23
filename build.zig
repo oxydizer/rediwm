@@ -259,6 +259,7 @@ pub fn build(b: *std.Build) void {
         desktop_module.addImport("app_kit", app_kit_mod);
         desktop_module.addImport("wayland", wayland);
         desktop_module.addImport("dbus", dbus_mod);
+        desktop_module.addImport("media", media_mod);
         desktop_module.addImport("c_png", c_headers.png);
         desktop_module.addImport("xkbcommon", xkbcommon);
         const xwayland = b.option(bool, "native-xwayland", "Support owned or inherited rootless Xwayland") orelse false;
