@@ -26,3 +26,24 @@ pub export fn create_resource(client: Client, id: u32, interface: Interface, req
 pub export fn destroy_request(_: Client, resource: Resource) void {
     c.wl_resource_destroy(resource);
 }
+
+// Advance before returning the item so the caller may unlink it.
+pub fn Iterator(comptime T: type, comptime field: []const u8) type {
+    return struct {
+        end: *c.struct_wl_list,
+        cursor: [*c]c.struct_wl_list,
+
+        pub fn init(list: *c.struct_wl_list) @This() {
+            return .{ .end = list, .cursor = list.next };
+        }
+
+        pub fn next(self: *@This()) ?*T {
+            if (self.cursor == self.end) return null;
+            const link: *c.struct_wl_list = self.cursor;
+            self.cursor = link.next;
+            return @fieldParentPtr(field, link);
+        }
+    };
+}
+
+pub const Surfaces = Iterator(c.struct_surface, "link");

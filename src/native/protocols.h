@@ -10,3 +10,4 @@
 #include "presentation-protocol-server.h"
 #include "fractional-scale-server.h"
 #include "xdg-output-server.h"
+#include "ext-foreign-list-server.h"

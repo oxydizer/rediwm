@@ -40,7 +40,13 @@ export fn wl_global_create(_: ?*c.struct_wl_display, _: Interface, _: c_int, _: 
     globals += 1;
     return @ptrCast(&globals);
 }
-export fn wl_resource_create(_: Client, _: Interface, version: c_int, id: u32) R {
+export fn wl_resource_create(_: Client, interface: Interface, version: c_int, id: u32) R {
+    if (id == 0 and interface == &c.ext_foreign_toplevel_handle_v1_interface) {
+        const index = next_handle;
+        next_handle += 1;
+        entries[index] = .{ .version = version };
+        return entries[index].handle();
+    }
     if (id >= entries.len) return null;
     entries[id] = .{ .version = version };
     return entries[id].handle();
@@ -471,4 +477,49 @@ test "logical output completion follows negotiated version and survives hot remo
         try expect(events[0] == 2);
         c.destroy_request(null, entries[3].handle());
     }
+}
+
+var next_handle: usize = 3;
+test "locked sessions hide new mappings and reuse never revives a closed handle" {
+    globals = 0;
+    next_handle = 3;
+    events = @splat(0);
+    var lock: c.struct_lock = .{};
+    var server: c.struct_server = .{ .locker = &lock, .newest_window = 1 };
+    c.wl_list_init(&server.surfaces);
+    var title = "old".*;
+    var surface: c.struct_surface = .{ .base = entries[2].handle(), .top = entries[1].handle(), .map_id = 1, .title = &title };
+    c.wl_list_insert(&server.surfaces, &surface.link);
+    try expect(c.foreign_init(&server));
+    bindings[0].?(null, &server, 1, 0);
+    c.foreign_sync(&server);
+    try expect(next_handle == 3);
+    server.locker = null;
+    c.foreign_sync(&server);
+    const old = entries[3].handle();
+    try expect(c.foreign_handle_id(old) == 1 and events[4] == 1 and events[1] == 1);
+    c.foreign_sync(&server);
+    try expect(events[1] == 1);
+    server.locker = &lock;
+    title[0] = 'b';
+    c.foreign_sync(&server);
+    try expect(events[1] == 1);
+    server.locker = null;
+    c.foreign_sync(&server);
+    try expect(events[1] == 2 and events[2] == 2 and events[3] == 1);
+    server.newest_window = 2;
+    surface.map_id = 2;
+    c.foreign_sync(&server);
+    try expect(events[0] == 1 and c.foreign_handle_id(old) == 0 and c.foreign_handle_id(entries[4].handle()) == 2);
+    const sub = entries[0].requests(c.struct_ext_foreign_toplevel_list_v1_interface);
+    sub.stop.?(null, entries[0].handle());
+    sub.stop.?(null, entries[0].handle());
+    server.newest_window = 3;
+    surface.map_id = 3;
+    c.foreign_sync(&server);
+    try expect(next_handle == 5 and c.wl_list_empty(&server.handles) != 0);
+    c.destroy_request(null, old);
+    c.destroy_request(null, entries[4].handle());
+    sub.destroy.?(null, entries[0].handle());
+    try expect(c.wl_list_empty(&server.subscriptions) != 0);
 }
