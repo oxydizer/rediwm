@@ -328,6 +328,8 @@ pub fn repeatShell(keyboard: *Keyboard) c_int {
         keyboard.stopShellRepeat();
         return 0;
     }
+    // A held key sends no further events but is still input.
+    keyboard.server.laser.noteInput(keyboard.server, @import("ui").anim.nowMs());
     keyboard.deliverShell(held.target, held.code);
     // The key may have ended the repeat (a lock engaging cancels it).
     if (keyboard.shell_repeat == null) return 0;
