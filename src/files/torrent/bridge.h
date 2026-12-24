@@ -118,8 +118,11 @@ typedef struct {
   bool paused;
   /* Nothing left to download. Can be true too early while `checking`. */
   bool finished;
-  /* Looking at what is on the disk. */
+  /* Looking at what is on the disk. A paused torrent can stay like this. */
   bool checking;
+  /* Just added, and not looked at yet: nothing else here is right. It takes a
+   * moment, also when paused. */
+  bool loading;
   bool failed;
   /* Why, if `failed`. */
   TorrentError error;

@@ -129,9 +129,28 @@ Each of the Python suites takes case names as arguments. The files in
 contract and recovery suites; do not record them again to make a different helper
 pass.
 
-`zig build test-files-torrents-bridge` tests `src/files/torrent/bridge.h`, the C
-interface to libtorrent for the helper in Zig. The shipped helper does not use it
-yet. The tests are in Zig, linked by the system's compiler, and stay on loopback.
-Run it as a normal user: one case is skipped for root.
+### The helper in Zig
+
+`-Dtransfers-impl=zig` builds the replacement for the C++ helper instead of it. It
+does everything but delete: it refuses to, and shows an interrupted deletion
+without touching it. **Do not install it** until it is the default. To hold it to
+the contract, give it a prefix of its own and name that in the tests:
+
+```sh
+zig build files -Dtransfers-impl=zig --prefix ~/.cache/rediwm-zig-helper
+REDIWM_TEST_BIN_DIR=~/.cache/rediwm-zig-helper/bin python3 tests/files_torrent_contract.py
+REDIWM_TEST_BIN_DIR=~/.cache/rediwm-zig-helper/bin python3 tests/files_torrents.py
+```
+
+`zig build test-files-torrents-bridge` runs its unit tests and those of `bridge.h`,
+its C interface to libtorrent. They stay on loopback. Run it as a normal user: one
+case is skipped for root.
+
+Both helpers read each other's saved files. Two things to keep in mind:
+
+* `storage_device` is `st_dev`. `platform.fs.stat` encodes a device differently, so
+  comparing with it would refuse every transfer that is already there.
+* GLib writes a space at the end of a value as it is, and `src/key_file`'s reader
+  trims it. `state_file.zig` has its own reader for that reason.
 
 See `TESTING.md` for dependencies and isolation rules.

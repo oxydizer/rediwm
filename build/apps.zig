@@ -74,12 +74,28 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     files_step.dependOn(&install_files.step);
     files_step.dependOn(video_install_step);
     if (ctx.transfers) {
-        const torrents = linkTorrent(b, optimize);
-        inline for (.{ "helper.cpp", "helper_transfers.cpp", "helper_deletion.cpp", "helper_peers.cpp", "helper_session.cpp" }) |part| torrents.addFileArg(b.path("src/files/torrent/" ++ part));
-        torrents.addFileInput(b.path("src/files/torrent/helper.hpp"));
-        torrents.addFileInput(b.path("src/platform/peer.h"));
-        torrents.addArg("-o");
-        const torrent_binary = torrents.addOutputFileArg("rediwm-transfers");
+        const torrent_binary = switch (ctx.transfers_impl) {
+            .cpp => cpp: {
+                const torrents = linkTorrent(b, optimize);
+                inline for (.{ "helper.cpp", "helper_transfers.cpp", "helper_deletion.cpp", "helper_peers.cpp", "helper_session.cpp" }) |part| torrents.addFileArg(b.path("src/files/torrent/" ++ part));
+                torrents.addFileInput(b.path("src/files/torrent/helper.hpp"));
+                torrents.addFileInput(b.path("src/platform/peer.h"));
+                torrents.addArg("-o");
+                break :cpp torrents.addOutputFileArg("rediwm-transfers");
+            },
+            .zig => zig: {
+                const library = b.addLibrary(.{
+                    .name = "torrent-helper",
+                    .linkage = .static,
+                    // The debug backend's code does not link: it lacks __cmptf2.
+                    .use_llvm = true,
+                    .root_module = torrentModule(ctx, "src/torrent_helper_main.zig"),
+                });
+                library.bundle_compiler_rt = true;
+                library.bundle_ubsan_rt = true;
+                break :zig linkBridge(b, optimize, &.{library.getEmittedBin()}, "rediwm-transfers");
+            },
+        };
         const install_torrents = b.addInstallFileWithDir(torrent_binary, .bin, "rediwm-transfers");
         b.getInstallStep().dependOn(&install_torrents.step);
         const torrent_license = b.addInstallFileWithDir(b.path("src/files/torrent/LICENSE.libtorrent"), .prefix, "share/licenses/rediwm/libtorrent-LICENSE");
@@ -106,13 +122,12 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
             test_deletion.dependOn(&deletion_test.step);
         }
         test_torrents.dependOn(test_deletion);
-        // libtorrent's C interface, for the helper in Zig. These are Zig tests, but
-        // the system's compiler links them, like the helper.
+        // The helper in Zig and its C interface to libtorrent. These are Zig tests,
+        // but the system's compiler links them, like the helper.
         const bridge_tests = b.addTest(.{
             .emit_object = true,
-            // The debug backend's object does not link: it lacks __cmptf2.
-            .use_llvm = true,
-            .root_module = b.createModule(.{ .root_source_file = b.path("src/files/torrent/bridge_tests.zig"), .target = target, .optimize = optimize, .link_libc = true, .pic = true }),
+            .use_llvm = true, // As above.
+            .root_module = torrentModule(ctx, "src/torrent_helper_tests.zig"),
         });
         // A Zig object needs Zig's compiler-rt, and only a library brings it along.
         const compiler_rt = b.addLibrary(.{
@@ -121,24 +136,16 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
             .root_module = b.createModule(.{ .root_source_file = b.addWriteFiles().add("empty.zig", ""), .target = target, .optimize = optimize, .pic = true }),
         });
         compiler_rt.bundle_compiler_rt = true;
-        bridge_tests.root_module.addImport("bridge", support.cHeader(b, target, optimize, b.path("src/files/torrent/bridge.h"), &.{}));
+        compiler_rt.bundle_ubsan_rt = true;
         const loopback_only = b.addObject(.{
             .name = "torrent-network",
             .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .pic = true, .sanitize_c = .off }),
         });
         loopback_only.root_module.addCSourceFile(.{ .file = b.path("tests/torrent_network.c") });
-        const bridge_link = linkTorrent(b, optimize);
-        bridge_link.addArg("-Wl,-z,noexecstack");
-        bridge_link.addFileArg(b.path("src/files/torrent/bridge.cpp"));
-        bridge_link.addFileInput(b.path("src/files/torrent/bridge.h"));
-        bridge_link.addFileArg(bridge_tests.getEmittedBin());
-        bridge_link.addFileArg(loopback_only.getEmittedBin());
-        bridge_link.addFileArg(compiler_rt.getEmittedBin());
-        bridge_link.addArg("-o");
-        const bridge_program = bridge_link.addOutputFileArg("torrent-bridge-tests");
+        const bridge_program = linkBridge(b, optimize, &.{ bridge_tests.getEmittedBin(), loopback_only.getEmittedBin(), compiler_rt.getEmittedBin() }, "torrent-bridge-tests");
         const run_bridge_tests = std.Build.Step.Run.create(b, "run torrent bridge tests");
         run_bridge_tests.addFileArg(bridge_program);
-        const test_bridge = b.step("test-files-torrents-bridge", "Test the C interface to libtorrent");
+        const test_bridge = b.step("test-files-torrents-bridge", "Test the torrent helper in Zig and its C interface to libtorrent");
         test_bridge.dependOn(&run_bridge_tests.step);
         test_torrents.dependOn(test_bridge);
         // A torrent opened as a folder in a headless session.
@@ -358,4 +365,30 @@ fn linkTorrent(b: *std.Build, optimize: std.lang.Optimize) *std.Build.Step.Run {
         link.addArg("-D_FORTIFY_SOURCE=3");
     }
     return link;
+}
+
+/// Zig code for a program that the system's compiler links with the bridge.
+fn torrentModule(ctx: Context, root: []const u8) *std.Build.Module {
+    const b = ctx.b;
+    // That compiler makes position-independent programs.
+    const module = b.createModule(.{ .root_source_file = b.path(root), .target = ctx.target, .optimize = ctx.optimize, .link_libc = true, .pic = true });
+    module.addImport("bridge", support.cHeader(b, ctx.target, ctx.optimize, b.path("src/files/torrent/bridge.h"), &.{}));
+    module.addImport("c", ctx.c.libc);
+    module.addImport("dbus", ctx.dbus_mod);
+    module.addImport("key_file", ctx.key_file_mod);
+    module.addImport("platform", ctx.platform_mod);
+    module.addImport("wayland", ctx.wayland);
+    return module;
+}
+
+fn linkBridge(b: *std.Build, optimize: std.lang.Optimize, objects: []const std.Build.LazyPath, name: []const u8) std.Build.LazyPath {
+    const link = linkTorrent(b, optimize);
+    link.addArg("-Wl,-z,noexecstack");
+    link.addFileArg(b.path("src/files/torrent/bridge.cpp"));
+    link.addFileInput(b.path("src/files/torrent/bridge.h"));
+    for (objects) |object| link.addFileArg(object);
+    // For src/dbus, which runs on libwayland's event loop.
+    link.addArg("-lwayland-server");
+    link.addArg("-o");
+    return link.addOutputFileArg(name);
 }

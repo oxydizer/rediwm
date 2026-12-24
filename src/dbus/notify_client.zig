@@ -53,6 +53,8 @@ pub const NotifyClient = struct {
     // Owner-only fields except for the published ring indices and stop state.
     // Address is immutable and outlives the worker (normally process environ).
     address: []const u8 = "",
+    /// Whether posting may start a notification daemon that is not running.
+    auto_start: bool = true,
     thread: ?std.Thread = null,
     wake: std.posix.fd_t = -1,
     slots: [capacity]Message = undefined,
@@ -256,7 +258,8 @@ const Worker = struct {
         var body: wire.Writer = .{ .allocator = conn.allocator };
         defer body.deinit();
         try message.args(&body);
-        _ = try conn.call(destination, object_path, destination, "Notify", signature, &body, self, notifyDone, delivery_timeout_ms);
+        const flags: u8 = if (self.owner.auto_start) 0 else wire.flag_no_auto_start;
+        _ = try conn.callWithFlags(destination, object_path, destination, "Notify", signature, &body, self, notifyDone, delivery_timeout_ms, flags);
         self.in_flight = true;
     }
 
