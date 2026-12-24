@@ -19,18 +19,13 @@ import subprocess
 import sys
 import time
 
-from torrent_harness import (FIXTURES, PACKET, Sandbox, Torrent, bdecode, bencode, edit, keyfile, run_cases, strace_missing,
-                             wait)
+from torrent_harness import (FIXTURES, PACKET, Sandbox, Torrent, bdecode, bencode, canonical, check_recorded, edit, keyfile,
+                             record, run_cases, strace_missing, wait)
 
 BIG = 18446744073709551615
 
 
 # Recorded files and packets
-
-def canonical(value):
-    """JSON text, so that true and 1 differ; the order of keys does not matter."""
-    return json.dumps(value, sort_keys=True, indent=1, ensure_ascii=False)
-
 
 def scenarios():
     """Drives a helper through each recorded state. Yields the name, sandbox,
@@ -79,58 +74,9 @@ def scenarios():
         box.stop()
         yield 'failed', box, torrent, box.staging(torrent), packets
 
-    # The probe stops a deletion at the point where the manifest is complete.
-    for name, start in (('deleting', True), ('deleting-pending', False)):
-        with Sandbox() as box:
-            torrent = box.bundle()
-            box.stage(torrent)
-            client = box.start(REDIWM_TORRENT_TEST_DELETE='1')
-            box.add(client, torrent)
-            if start:
-                client.send(op='start', id=torrent.id, files=[0])
-                client.until(lambda r: r[0]['published'], 'published')
-            client.send(op='probe_delete', id=torrent.id)
-            client.until(lambda r: r[0]['deletion_phase'] == 'ready', 'ready')
-            packets = {'snapshot': {'transfers': client.settled()}}
-            client.close()
-            box.stop(signal.SIGKILL)
-            yield name, box, torrent, box.dest / 'bundle.download' if start else box.staging(torrent), packets
-
-
-def record():
-    FIXTURES.mkdir(parents=True, exist_ok=True)
-    recorded = {}
-    for name, box, torrent, storage, packets in scenarios():
-        info = storage.stat()
-        for suffix in ('ini', 'delete'):
-            path = box.state / f'{torrent.id}.{suffix}'
-            if path.exists():
-                text = path.read_text().replace(str(box.tmp), '@ROOT@')
-                text = text.replace(f'storage_device={info.st_dev}\n', 'storage_device=@DEVICE@\n')
-                text = text.replace(f'storage_inode={info.st_ino}\n', 'storage_inode=@INODE@\n')
-                (FIXTURES / f'{name}.{suffix}').write_text(text)
-        if name in ('pending', 'published', 'failed'):
-            data = bdecode(box.resume(torrent).read_bytes())
-            data[b'save_path'] = data[b'save_path'].replace(os.fsencode(box.tmp), b'@ROOT@')
-            (FIXTURES / f'{name}.resume').write_bytes(bencode(data))
-        recorded[name] = json.loads(canonical(packets).replace(str(box.tmp), '@ROOT@'))
-    (FIXTURES / 'packets.json').write_text(canonical(recorded) + '\n')
-
 
 def writes_the_recorded_files_and_packets():
-    recorded = json.loads((FIXTURES / 'packets.json').read_text())
-    for name, box, torrent, storage, packets in scenarios():
-        got = json.loads(canonical(packets).replace(str(box.tmp), '@ROOT@'))
-        assert canonical(got) == canonical(recorded[name]), f'{name}: {canonical(got)}'
-        for suffix in ('ini', 'delete'):
-            path, fixture = box.state / f'{torrent.id}.{suffix}', FIXTURES / f'{name}.{suffix}'
-            assert path.exists() == fixture.exists(), path
-            if path.exists():
-                expected = box.tmp / 'expected'
-                expected.write_text(box.fixture(fixture.name, storage))
-                assert keyfile(path) == keyfile(expected), f'{name}.{suffix}: {keyfile(path)}'
-                assert stat.S_IMODE(path.stat().st_mode) == 0o600, path
-        assert not list(box.state.glob('*.tmp')), 'a temporary file was left'
+    check_recorded(scenarios())
 
 
 def reads_the_recorded_files():
@@ -657,6 +603,6 @@ CASES = [writes_the_recorded_files_and_packets, reads_the_recorded_files, storag
 if __name__ == '__main__':
     os.umask(0o077)
     if sys.argv[1:] == ['--record']:
-        record()
+        record(scenarios())
     else:
         run_cases(CASES)
