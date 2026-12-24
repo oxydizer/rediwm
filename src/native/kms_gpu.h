@@ -6,6 +6,8 @@ struct kms_gpu;
 struct kms_overlay_buffer;
 struct kms_overlay_buffer *kms_overlay_create(struct kms_gpu *, unsigned width, unsigned height);
 bool kms_overlay_render(struct kms_gpu *, struct kms_overlay_buffer *, struct surface *, struct rediwm_snap);
+bool kms_overlay_render_live(struct kms_gpu *, struct kms_overlay_buffer *, struct surface *, struct rediwm_snap);
+uint32_t kms_overlay_background(struct kms_gpu *, unsigned slot, struct surface *);
 uint32_t kms_overlay_fb(struct kms_overlay_buffer *);
 void kms_overlay_destroy(struct kms_gpu *, struct kms_overlay_buffer *);
 struct kms_gpu *kms_gpu_create(struct server *, int fd, const struct kms_path *, unsigned head);

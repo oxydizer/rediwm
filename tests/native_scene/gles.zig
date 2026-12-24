@@ -622,4 +622,17 @@ test "window-only GPU target clears transparent and avoids readback or backgroun
     try std.testing.expectEqual(@as(u64, 1), draw_calls - before_draws);
     try std.testing.expectEqual(before_reads, calls.count(.read));
     try std.testing.expectEqual(@as(f32, 0), clear_alpha);
+
+    // The lower view is completely hidden by the selected view in the
+    // regular scene. An empty/cull-filtered draws array cannot restore it.
+    // The live background pass must paint that view from the original stack.
+    server.heads[0].mode.scale = c.SCALE_UNIT;
+    server.heads[0].box = selected.box;
+    server.heads[0].pixels = selected.box;
+    const background_draws = draw_calls;
+    try expect(c.gles_overlay_background(&server, &window, destination, 0));
+    try std.testing.expectEqual(@as(u64, 1), draw_calls - background_draws);
+    try std.testing.expectEqual(@as(f32, 1), clear_alpha);
+    try std.testing.expectEqual(before_reads, calls.count(.read));
+    try std.testing.expectEqual(@as(usize, 0), server.draws.size);
 }

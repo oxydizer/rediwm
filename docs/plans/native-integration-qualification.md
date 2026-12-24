@@ -696,3 +696,32 @@ target but deliberately not read back; actual visual validation is
 still needed. Report allocation, render-ready and complete preparation
 time separately from the atomic test. Direct import of eligible
 application DMA-BUFs remains a subsequent zero-copy optimization.
+
+### Live atomic window handoff (visual qualification)
+
+`--overlay-live` is a separate private supervised experiment. The first
+increment deliberately redraws the background and the lifted group in
+alternate GPU slots for every submitted frame. The background pass uses
+the original unculled stack, not the culled scene draws. It leaves scene
+ownership, visibility and input geometry unchanged. It paints lower views
+that an opaque lifted window previously hid. The lifted group retains
+its premultiplied alpha and publishes a GPU writer fence (with the normal
+blocking fallback when fence publication is unavailable).
+
+Restrict promotion to a single upright SDR scale-one managed output,
+a fully contained move grab with an unoccluded group, and a visible
+compatible cursor. Refuse capture, lock, popups, transfer, and incompatible
+geometry. A single nonblocking atomic commit replaces the primary and
+installs the window and cursor planes. The normal page flip callback
+retires all three together. No legacy cursor ioctl while the pair is
+active. On release or eligibility loss, render the complete primary
+with the cursor and detach both auxiliary planes in the same commit.
+Return to the ordinary hardware cursor on the following frame.
+
+Manually drag Files and Editor over patterned desktop and other windows,
+including translucent titlebars. Release each grab before exiting.
+Confirm no duplicate or missing pixels, no cursor drift, no jump on
+release, and correct fallback at output edges. The harness requires a
+completed promotion/movement/demotion cycle and reconciles accepted and
+completed flip counts. No position-only reuse or performance claim yet:
+that requires a stable-background/content gate and separate measurement.

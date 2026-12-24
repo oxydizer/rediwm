@@ -14,6 +14,7 @@ const Cursor = c.struct_direct_cursor;
 const Image = ?*c.pixman_image_t;
 pub const has_gpu = @hasDecl(c, "kms_gpu_create");
 const Gpu = if (has_gpu) ?*c.struct_kms_gpu else ?*anyopaque;
+const LiveOverlay = if (has_gpu) @import("native_kms_overlay_probe.zig").Live else struct {};
 const Hdr = if (has_gpu) ?*c.struct_kms_hdr else ?*anyopaque;
 
 const Scanout = struct {
@@ -68,6 +69,7 @@ pub const Controller = struct {
     disabled: bool = false,
     hardware_cursor: bool = false,
     hardware_front: bool = false,
+    live: LiveOverlay = .{},
     overlay_window_gate: @import("native_overlay_window.zig").Gate = .{},
     cursor_latency: CursorLatency.Trace = .{},
     previous: Image = null,
@@ -167,6 +169,7 @@ pub const Controller = struct {
             self.timing.report(self.index, self.path.connector, nowNs());
             self.timing.started_ns = 0;
         }
+        if (has_gpu and self.kms.overlay_live and !self.live.stop(self.kms.fd)) server.failed = 1;
         c.complete_frames(server, self.index, false);
         c.discard_samples(&self.feedback, false);
         if (has_gpu and self.hdr != null) {
@@ -181,6 +184,7 @@ pub const Controller = struct {
 
     pub fn release(self: *Controller) void {
         self.closeProbe();
+        if (has_gpu and self.kms.overlay_live) self.live.release(self.kms.fd, self.gpu);
         if (has_gpu) c.kms_gpu_destroy(self.gpu);
         self.gpu = null;
         if (self.rotated) |image| _ = c.pixman_image_unref(image);
@@ -318,6 +322,7 @@ pub const Controller = struct {
 
     pub fn pointerMotion(self: *Controller, event_ns: u64, dispatch_ns: u64, seated_ns: u64) void {
         if (!has_gpu) return;
+        if (self.kms.overlay_live) return; // Never mix legacy cursor IO with a live atomic pair.
         const kms = self.kms;
         const cursor = c.direct_input_cursor(kms.input, self.head(), null);
         // Both primary buffers must be cursor-free before bypassing their
@@ -345,6 +350,37 @@ pub const Controller = struct {
         self.buffers[self.front].cursor = cursor.stamp;
         if (self.pending) self.buffers[1 - self.front].cursor = cursor.stamp;
         self.cursor_latency.accepted(cursorKey(cursor.stamp), nowNs(), true, self.pending);
+    }
+
+    // Return null for the legacy path, true for a queued atomic frame,
+    // false for an unrecoverable demotion failure.
+    fn tryLive(self: *Controller, cursor: *const Cursor) ?bool {
+        if (!has_gpu or !self.kms.overlay_live) return null;
+        const kms = self.kms;
+        const server = kms.server;
+        const seat = server.seat;
+        const target = if (seat != null and seat.*.grab.edges == 0) seat.*.grab.target else null;
+        const slot = 1 - self.front;
+        if (target != null and kms.session != null and kms.count == 1 and self.enabled and self.usesGpu() and self.gpu_front and
+            self.hdr == null and !self.bypass and !server.capture_suspended and server.locker == null and
+            !c.desktop_capturing(server) and !c.capture_requested(server, self.index) and
+            seat.*.transfer == null and c.popup_grab(server) == null) {
+            if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, slot, target, cursor, self)) {
+                self.hardware_cursor = true;
+                return true;
+            }
+            self.live.rejected += 1;
+        }
+        if (!self.live.active) return null;
+        // Restore all scene content before detaching the overlay. The cursor
+        // is in this primary image, so there can be no one-frame cursor gap.
+        if (!self.live.demote(kms.fd, c.kms_gpu_frame(self.gpu, slot, cursor), self)) {
+            std.debug.print("clint-live-overlay FAIL atomic demotion errno={d}\n", .{std.c._errno().*});
+            server.failed = 1;
+            return false;
+        }
+        self.hardware_cursor = false;
+        return true;
     }
 
     fn tryGpu(self: *Controller, cursor: *const Cursor) bool {
@@ -458,7 +494,7 @@ pub const Controller = struct {
             else
                 c.output_damage(c.pixman_image_get_data(self.previous), server.output, box, self.pending_damage);
             self.pending_damage = .{};
-            if (damage.width == 0 and !self.hasObligations() and self.keepsFrame(&cursor)) {
+            if (damage.width == 0 and !(has_gpu and self.kms.overlay_live and self.live.active) and !self.hasObligations() and self.keepsFrame(&cursor)) {
                 if (kms.move_probe_enabled) self.move_latency.accepted(false, 0);
                 outcome = .kept;
                 return true;
@@ -466,7 +502,7 @@ pub const Controller = struct {
         }
         self.bypass = false;
         if (has_gpu) {
-            self.gpu_pending = self.usesGpu() and self.tryGpu(&cursor);
+            self.gpu_pending = self.tryLive(&cursor) orelse (self.usesGpu() and self.tryGpu(&cursor));
             if (server.failed != 0) return false;
             if (!self.gpu_pending and !c.kms_cursor_hide(self.gpu)) return false;
         }
@@ -550,7 +586,17 @@ pub const Controller = struct {
         self.pending = false;
         self.gpu_front = self.gpu_pending;
         self.hardware_front = self.gpu_pending and self.hardware_cursor;
-        if (has_gpu) c.kms_gpu_release(self.gpu, 1 - self.front);
+        if (has_gpu) {
+            c.kms_gpu_release(self.gpu, 1 - self.front);
+            if (self.kms.overlay_live and self.live.active) self.live.completed += 1;
+            if (self.kms.overlay_live and self.live.demoting) {
+                self.live.restored += 1;
+                self.live.demoting = false;
+                // Drop the old legacy cursor only after the atomic detach
+                // is presented; the primary already shows the correct cursor.
+                if (!c.kms_cursor_hide(self.gpu)) c.desktop_session_failed(server);
+            }
+        }
         // Extend the kernel's wrapping 32-bit counter.
         self.sequence += sequence -% @as(u32, @truncate(self.sequence));
         const kernel_ns = @as(u64, seconds) * std.time.ns_per_s + ns;

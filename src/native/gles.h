@@ -8,4 +8,6 @@ bool gles_capture_copy(struct server *, struct gpu_image *source, struct gpu_ima
                        pixman_image_t *cursor, struct rediwm_snap cursor_box, int width, int height);
 // Render only the window group into an ARGB target, retaining alpha.
 bool gles_window_overlay(struct server *, struct surface *, struct gpu_image *, struct rediwm_snap);
+bool gles_window_overlay_live(struct server *, struct surface *, struct gpu_image *, struct rediwm_snap);
+bool gles_overlay_background(struct server *, struct surface *, struct gpu_image *, unsigned head);
 void gles_finish(struct graphics *graphics);

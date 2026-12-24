@@ -333,7 +333,7 @@ export fn gles_capture_copy(server: *Server, source: ?*c.struct_gpu_image, desti
 // a private ARGB GPU buffer. Do not copy already-composited background pixels
 // or change the published clipped/cull draw list. This qualification variant
 // waits for rendering to complete before the caller tests and drops the FB.
-export fn gles_window_overlay(server: *Server, window: *c.struct_surface, destination: ?*c.struct_gpu_image, box: Box) bool {
+fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.struct_gpu_image, box: Box, wait: bool) bool {
     if (destination == null or box.width <= 0 or box.height <= 0 or gpu_formats(server.graphics) == null) return false;
     const self = Graphics.from(server.graphics).?;
     const backing = images.Image.from(destination);
@@ -379,10 +379,71 @@ export fn gles_window_overlay(server: *Server, window: *c.struct_surface, destin
         }
         found = true;
     }
-    // Include actual GLES completion in the preflight measurement. The
-    // eventual live promotion must publish a fence rather than block here.
-    c.glFinish();
+    // Preflight measures completion; live scanout publishes the writer fence.
+    if (wait or !found or !self.publishFence(server, backing)) c.glFinish();
     return found and c.glGetError() == c.GL_NO_ERROR;
+}
+
+export fn gles_window_overlay(server: *Server, window: *c.struct_surface, destination: ?*c.struct_gpu_image, box: Box) bool {
+    return windowOverlay(server, window, destination, box, true);
+}
+
+export fn gles_window_overlay_live(server: *Server, window: *c.struct_surface, destination: ?*c.struct_gpu_image, box: Box) bool {
+    return windowOverlay(server, window, destination, box, false);
+}
+
+// Render the unculled stack without the lifted group. Lower views hidden
+// by an opaque lifted window must be reconstructed, not filtered out of
+// server.draws. Single upright scale-one head only.
+export fn gles_overlay_background(server: *Server, window: *c.struct_surface, destination: ?*c.struct_gpu_image, index: c_uint) bool {
+    if (destination == null or gpu_formats(server.graphics) == null) return false;
+    const head = &server.heads[index];
+    if (head.mode.scale != c.SCALE_UNIT or head.mode.transform != 0) return false;
+    const self = Graphics.from(server.graphics).?;
+    const target = images.Image.from(destination);
+    defer {
+        c.glDisable(c.GL_SCISSOR_TEST);
+        c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, 0, 0);
+        self.width = 0;
+        self.height = 0;
+    }
+    if (!attach(target.name)) return false;
+    self.width = head.pixels.width;
+    self.height = head.pixels.height;
+    c.glViewport(0, 0, self.width, self.height);
+    c.glDisable(c.GL_SCISSOR_TEST);
+    c.glEnable(c.GL_BLEND);
+    c.glClearColor(0, 0, 0, 1);
+    c.glClear(c.GL_COLOR_BUFFER_BIT);
+    const area: Box = .{ .width = self.width, .height = self.height };
+    var link = server.stack.next;
+    while (link != &server.stack) {
+        const node: *c.struct_wl_list = link;
+        link = node.next;
+        const view: *c.struct_scene_view = @fieldParentPtr("link", node);
+        if (view.item.content.opacity == 0) continue;
+        var owner = view.surface;
+        if (owner != null and owner.*.root == window) {
+            while (owner.*.parent != null) owner = owner.*.parent;
+            if (owner == window) continue;
+        }
+        const rect = view.box;
+        if (rect.width <= 0 or rect.height <= 0) continue;
+        const dx = @as(i64, rect.x) - head.box.x;
+        const dy = @as(i64, rect.y) - head.box.y;
+        if (dx >= area.width or dy >= area.height or dx <= -@as(i64, rect.width) or dy <= -@as(i64, rect.height)) continue;
+        const draw: Draw = .{
+            .view = view,
+            .target = .{ .x = @intCast(dx), .y = @intCast(dy), .width = rect.width, .height = rect.height },
+            .source = .{ .width = @floatFromInt(rect.width), .height = @floatFromInt(rect.height), .dest_width = rect.width, .dest_height = rect.height },
+        };
+        if (!self.paint(&draw)) {
+            c.glFinish();
+            return false;
+        }
+    }
+    if (!self.publishFence(server, target)) c.glFinish();
+    return c.glGetError() == c.GL_NO_ERROR;
 }
 
 export fn gles_frame(server: *Server) bool {

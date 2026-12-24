@@ -360,6 +360,20 @@ export fn kms_overlay_render(handle: ?*c.struct_kms_gpu, raw: ?*c.struct_kms_ove
     return c.gles_window_overlay(gpu.server, window, target.image, box);
 }
 
+export fn kms_overlay_render_live(handle: ?*c.struct_kms_gpu, raw: ?*c.struct_kms_overlay_buffer, window: *c.struct_surface, box: c.struct_rediwm_snap) bool {
+    if (!@hasDecl(c, "gles_window_overlay_live")) return false;
+    const gpu = from(handle) orelse return false;
+    const target: *Scan = @ptrCast(@alignCast(raw orelse return false));
+    return c.gles_window_overlay_live(gpu.server, window, target.image, box);
+}
+
+export fn kms_overlay_background(handle: ?*c.struct_kms_gpu, slot: c_uint, window: *c.struct_surface) u32 {
+    if (!@hasDecl(c, "gles_overlay_background")) return 0;
+    const gpu = from(handle) orelse return 0;
+    const target = &gpu.targets[slot];
+    return if (c.gles_overlay_background(gpu.server, window, target.image, gpu.head)) target.fb else 0;
+}
+
 export fn kms_overlay_fb(raw: ?*c.struct_kms_overlay_buffer) u32 {
     const target: *Scan = @ptrCast(@alignCast(raw orelse return 0));
     return target.fb;

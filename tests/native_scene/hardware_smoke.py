@@ -152,6 +152,7 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
     parser.add_argument("--overlay-window-gpu", action="store_true", help="GPU-resident window render instead of CPU materialization for real-window TEST_ONLY")
+    overlay.add_argument("--overlay-live", action="store_true", help="Experimental real-window atomic promotion/demotion with paired cursor")
     overlay.add_argument("--overlay-window-probe", action="store_true", help="TEST_ONLY actual grabbed application snapshot on an idle RGB overlay")
     overlay.add_argument("--overlay-probe", action="store_true", help="Controlled startup-only RGB overlay motion on a single native output")
     overlay.add_argument("--overlay-pointer-probe", action="store_true", help="Follow real pointer with an atomic overlay bullseye and real cursor for eight seconds")
@@ -175,8 +176,10 @@ def main() -> int:
     args = parser.parse_args()
     if args.overlay_window_gpu and not args.overlay_window_probe:
         parser.error("--overlay-window-gpu requires --overlay-window-probe")
-    if (args.overlay_probe or args.overlay_pointer_probe or args.overlay_window_probe) and (not args.supervised or args.wlroots or args.idle_benchmark or args.benchmark or args.cursor_probe or args.late_schedule):
+    if (args.overlay_probe or args.overlay_pointer_probe or args.overlay_window_probe or args.overlay_live) and (not args.supervised or args.wlroots or args.idle_benchmark or args.benchmark or args.cursor_probe or args.late_schedule):
         parser.error("--overlay-probe requires an isolated supervised manual run")
+    if args.overlay_live and (args.profile_kms or args.profile_kms_target or args.profile_kms_fence or args.profile_move_latency):
+        parser.error("--overlay-live is a visual qualification, not a timing probe")
     if args.cursor_probe and (args.wlroots or args.idle_benchmark or args.benchmark or not args.supervised):
         parser.error("--cursor-probe requires a supervised native manual workload")
     if args.cursor_probe:
@@ -264,6 +267,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_OVERLAY_WINDOW_GPU", None)
     if args.overlay_window_gpu:
         env["REDIWM_NATIVE_OVERLAY_WINDOW_GPU"] = "1"
+    env.pop("REDIWM_NATIVE_OVERLAY_LIVE", None)
+    if args.overlay_live:
+        env["REDIWM_NATIVE_OVERLAY_LIVE"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_WINDOW", None)
     if args.overlay_window_probe:
         env["REDIWM_NATIVE_OVERLAY_WINDOW"] = "1"
@@ -363,6 +369,19 @@ def main() -> int:
         groups = [Counter(tuple(line.split()[1:3]) for line in rows if line.startswith(prefix)) for prefix in prefixes]
         if not groups[0] or any(group != groups[0] for group in groups[1:]):
             print("Complete KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
+            return 1
+    if args.overlay_live:
+        session_log = root / "state/rediwm-native/session.log"
+        lines = session_log.read_text(errors="replace").splitlines() if session_log.exists() else []
+        rows = [line for line in lines if line.startswith("clint-live-overlay")]
+        print("\n".join(rows), flush=True)
+        summaries = [line for line in rows if line.startswith("clint-live-overlay summary ")]
+        if not summaries or any("FAIL" in line for line in rows):
+            print("Live overlay qualification did not complete.", flush=True)
+            return 1
+        match = re.search(r"entered=(\d+) frames=(\d+) exited=(\d+) rejected=\d+ completed=(\d+) restored=(\d+)", summaries[-1])
+        if not match or int(match[1]) == 0 or int(match[2]) <= int(match[1]) or match[1] != match[3] or match[2] != match[4] or match[3] != match[5]:
+            print("No complete promoted movement and demotion cycle observed.", flush=True)
             return 1
     if args.overlay_window_probe:
         session_log = root / "state/rediwm-native/session.log"
