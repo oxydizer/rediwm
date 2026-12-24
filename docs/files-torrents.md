@@ -124,7 +124,14 @@ suite and `tests/files_torrent_deletion.py`, which deletes real downloads. The
 other suites never ask the helper to delete, apart from checking that
 `probe_delete` is unknown outside tests.
 
-Each takes case names as arguments. The files in `tests/fixtures/torrents` were
-recorded from the C++ helper with `--record` of these two suites; do not
-record them again to make a different helper pass.
+Each of the Python suites takes case names as arguments. The files in
+`tests/fixtures/torrents` were recorded from the C++ helper with `--record` of the
+contract and recovery suites; do not record them again to make a different helper
+pass.
+
+`zig build test-files-torrents-bridge` tests `src/files/torrent/bridge.h`, the C
+interface to libtorrent for the helper in Zig. The shipped helper does not use it
+yet. The tests are in Zig, linked by the system's compiler, and stay on loopback.
+Run it as a normal user: one case is skipped for root.
+
 See `TESTING.md` for dependencies and isolation rules.

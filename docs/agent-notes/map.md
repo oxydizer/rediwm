@@ -56,7 +56,8 @@ them inlining); other shared functions lose `static` and take the file's
 prefix. `build/support.zig` lists the parts, and fixtures that `#include` a .c
 include every part (`projection_test.c`); their cases are `*_test_*.c` files
 included into the same unit. The transfers helper is `files/torrent/helper*.cpp`
-around `helper.hpp`, all in `namespace helper`.
+around `helper.hpp`, all in `namespace helper`. Its replacement in
+Zig will reach libtorrent only through `files/torrent/bridge.h`.
 
 ## Programs
 
