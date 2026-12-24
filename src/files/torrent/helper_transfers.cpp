@@ -452,11 +452,14 @@ void publish_storage(Transfer &t) {
 
 void restore() {
   for (auto const &entry : fs::directory_iterator(state_dir)) {
-    if (entry.path().extension() != ".ini" || transfers.size() >= max_torrents)
+    if (entry.path().extension() != ".ini")
       continue;
     try {
       auto id = entry.path().stem().string();
       if (id.size() != 40 && id.size() != 64)
+        continue;
+      // One that is there already is brought back into the new session.
+      if (transfers.size() >= max_torrents && !transfers.count(id))
         continue;
       auto key = g_key_file_new();
       if (!g_key_file_load_from_file(key, entry.path().c_str(), G_KEY_FILE_NONE,
