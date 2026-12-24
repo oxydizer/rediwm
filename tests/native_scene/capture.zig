@@ -503,10 +503,10 @@ test "successive output capture frames overwrite staging and retain presentation
         fill(server.output, seed);
         shm[0] = .{ .width = 48, .height = 48, .stride = 196, .format = c.WL_SHM_FORMAT_XRGB8888 };
         slots[session_slot].as(c.struct_ext_image_copy_capture_session_v1_interface).create_frame.?(null, &slots[session_slot].resource, frame_slot);
-        const frame = &slots[frame_slot];
-        const requests = frame.as(c.struct_ext_image_copy_capture_frame_v1_interface);
-        requests.attach_buffer.?(null, &frame.resource, &slots[buffer_slot].resource);
-        requests.capture.?(null, &frame.resource);
+        const frame_resource = &slots[frame_slot];
+        const requests = frame_resource.as(c.struct_ext_image_copy_capture_frame_v1_interface);
+        requests.attach_buffer.?(null, &frame_resource.resource, &slots[buffer_slot].resource);
+        requests.capture.?(null, &frame_resource.resource);
         const staged = c.capture_submit(&server, 1);
         try expect(staged != 0);
         try std.testing.expectEqual(@as(u8, 0), shm[0].pixels[0]);
@@ -528,6 +528,6 @@ test "successive output capture frames overwrite staging and retain presentation
             try expect(!c.desktop_capturing(&server));
             for (shm[0].pixels) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
         }
-        trace.wl_resource_destroy(&frame.resource);
+        trace.wl_resource_destroy(&frame_resource.resource);
     }
 }

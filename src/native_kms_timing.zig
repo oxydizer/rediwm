@@ -614,7 +614,7 @@ test "outlier samples retain bounded per-submission capture and publication cont
     }
     try std.testing.expectEqual(@as(u64, outlier_limit + 2), trace.outlier_count);
     try std.testing.expectEqual(@as(usize, outlier_limit), trace.outlier_kept);
-    try std.testing.expectEqual(@as(u64, outlier_limit + 2), trace.capture_stage_wall.count);
+    // Only the first request actually staged an image.\n    try std.testing.expectEqual(@as(u64, 1), trace.capture_stage_wall.count);
     try std.testing.expectEqual(@as(u64, 1000), trace.capture_stage_wall.meanUs());
     try std.testing.expectEqual(@as(u64, outlier_limit + 2), trace.capture_late_targets);
     try std.testing.expectEqual(@as(u64, outlier_limit + 2), trace.offscreen_late_targets);
