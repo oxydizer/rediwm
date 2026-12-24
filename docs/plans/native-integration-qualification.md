@@ -772,3 +772,24 @@ does not jump, vanish, or separate from the window. Require nonzero
 live and reuse accounting. This isolates cursor clipping from future
 partial-window overlay clipping; the promoted window must still be
 fully contained.
+
+### Adaptive render reserve
+
+The separate fixed-refresh movement and GPU-recording workload can use
+`--late-schedule --adaptive-reserve --phase-sweep --profile-kms-fence`.
+Compare against the qualified fixed 5 ms reserve with the same capture
+grid, GPU transport, phase sweep, mode, and output. Start at half-refresh
+(or 3 ms if greater). Only a newly completed, matched, early writer
+fence supplies a valid sample. The cost is the greater of actual writer
+readiness and elapsed CPU submission work. Require 120 consecutive
+healthy samples before reducing the reserve by at most 0.5 ms, bounded
+by 3 ms and the worst sample plus a 2 ms guard. Missing data, deadline
+risk, or expensive work widens immediately by at least the guard,
+capped at one refresh (immediate submit). Never extend an armed timer.
+
+Report actual measured samples, healthy samples, risk events, widened
+and tightened budgets, output epochs, and reserve range. Check the
+KMS target/fence and movement accounting independently; adaptation is
+not evidence of faster input or zero misses by itself. Run the idle
+workload with `--late-schedule --adaptive-reserve --idle-benchmark`
+and no fence probe. No timer or reserve training may occur while idle.

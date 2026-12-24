@@ -336,7 +336,7 @@ def capture_cadence_summary(log, grid, deliveries):
     return rows[0]
 
 
-def late_schedule_summary(lines, idle, margin_ms=0):
+def late_schedule_summary(lines, idle, margin_ms=0, adaptive=False):
     rows = [line for line in lines if line.startswith("clint-late-schedule ")]
     if len(rows) != 1:
         raise RuntimeError("missing or repeated late scheduling summary")
@@ -349,10 +349,31 @@ def late_schedule_summary(lines, idle, margin_ms=0):
         raise RuntimeError("fixed-margin experiment did not retain its requested budget")
     if idle and any(values.values()):
         raise RuntimeError("unexpected timer in idle/Calendar workload")
-    if not idle and (values["arms"] < 100 or values["fires"] < 100 or not 0 < values["max_delay_ms"] <= (51 - margin_ms if margin_ms else 26)):
+    if not idle and (values["arms"] < 100 or values["fires"] < 100 or not 0 < values["max_delay_ms"] <= (50 if adaptive else 51 - margin_ms if margin_ms else 26)):
         raise RuntimeError("late scheduling did not exercise its bounded timer")
     return rows[0]
 
+
+
+def adaptive_reserve_summary(lines, idle):
+    rows = [line for line in lines if line.startswith("clint-adaptive-reserve ")]
+    if len(rows) != 1:
+        raise RuntimeError("missing or repeated adaptive reserve summary")
+    metrics = dict((k, int(v)) for k, v in (word.split("=", 1) for word in rows[0].split()[1:]))
+    required = {"samples", "healthy", "risk_events", "widened", "tightened", "epochs", "min_us", "max_us", "final_us"}
+    if set(metrics) != required or any(v < 0 for v in metrics.values()):
+        raise RuntimeError("malformed adaptive reserve counters")
+    if idle:
+        if any(metrics.values()):
+            raise RuntimeError("adaptive reserve queried or trained while idle")
+    else:
+        if metrics["epochs"] != 1 or metrics["samples"] < 120 or metrics["healthy"] > metrics["samples"]:
+            raise RuntimeError("insufficient fresh single-output adaptive evidence")
+        if metrics["widened"] > metrics["risk_events"] or metrics["tightened"] * 120 > metrics["healthy"]:
+            raise RuntimeError("adaptive reserve changed without supporting evidence")
+        if not 2000 <= metrics["min_us"] <= metrics["final_us"] <= metrics["max_us"] <= 50000:
+            raise RuntimeError("adaptive reserve outside supported bounds")
+    return rows[0]
 
 def move_latency_summary(log, expected_requests=2880, phase_sweep=False):
     rows = [line for line in log.splitlines() if line.startswith("clint-move-latency ")]

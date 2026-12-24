@@ -49,6 +49,8 @@ pub const Kms = struct {
     overlay_disable_deferred: bool = false,
     late_enabled: bool = false,
     late_budget: Late.Budget = .{},
+    late_adaptive: bool = false,
+    adaptive: Late.Adaptive = .{},
     late_timer: ?*c.struct_wl_event_source = null,
     late_due_ns: u64 = 0,
     late_move_ns: u64 = 0,
@@ -98,21 +100,23 @@ pub const Kms = struct {
 
     fn holdLate(self: *Kms, output: *Controller, at: u64) bool {
         const timer = self.late_timer orelse return false;
-        if (self.late_budget.requested_ms != 0) {
+        if (self.late_budget.requested_ms != 0 or self.late_adaptive) {
             const timing = &output.timing;
-            // Account for new late/near-deadline or untrustworthy observations
-            // before scheduling more fixed-reserve work. Startup history is
-            // excluded by Budget's first observation.
+            // Unknown or risky fence/deadline observations must increase the
+            // reserve, never make it more aggressive.
             const risks = timing.target_later +| timing.target_earlier +| timing.target_guard_rejected +|
                 timing.target_query_failed +| timing.fence_near +| timing.fence_after +|
                 timing.fence_active +| timing.fence_errors +| timing.fence_stale +|
                 timing.fence_untimed +| timing.fence_export_failures +| timing.fence_query_failures;
-            if (self.late_budget.observe(risks)) return false;
+            if (self.late_adaptive) {
+                if (self.adaptive.observe(timing.started_ns, timing.period_ns, timing.completed,
+                    risks +| timing.failed +| timing.target_abandoned +| timing.fence_abandoned, timing.adaptive_ready_ns)) return false;
+            } else if (self.late_budget.observe(risks)) return false;
         }
         // A newer publication can replace the dirty scene, but never extend
         // an existing deadline or modify either scanout buffer.
         if (self.late_due_ns != 0) return at < self.late_due_ns;
-        const delay = Late.delayMs(at, output.move_latency.last_vblank_ns, output.move_latency.period_ns, self.late_move_ns, self.late_budget.marginNs());
+        const delay = Late.delayMs(at, output.move_latency.last_vblank_ns, output.move_latency.period_ns, self.late_move_ns, if (self.late_adaptive) self.adaptive.margin_ns else self.late_budget.marginNs());
         if (delay == 0) return false;
         if (c.wl_event_source_timer_update(timer, @intCast(delay)) != 0) {
             self.late_errors += 1;
@@ -276,6 +280,9 @@ pub const Kms = struct {
         self.late_move_ns = 0;
         if (self.late_enabled) std.debug.print("clint-late-schedule arms={d} fires={d} cancelled={d} errors={d} max_delay_ms={d} margin_ms={d} backed_off={d}\n",
             .{ self.late_arms, self.late_fires, self.late_cancelled, self.late_errors, self.late_max_delay_ms, self.late_budget.requested_ms, @intFromBool(self.late_budget.backed_off) });
+        if (self.late_adaptive) std.debug.print("clint-adaptive-reserve samples={d} healthy={d} risk_events={d} widened={d} tightened={d} epochs={d} min_us={d} max_us={d} final_us={d}\n",
+            .{ self.adaptive.samples, self.adaptive.healthy, self.adaptive.risk_events, self.adaptive.widened, self.adaptive.tightened, self.adaptive.epochs,
+                self.adaptive.min_ns / 1000, self.adaptive.max_ns / 1000, self.adaptive.margin_ns / 1000 });
         c.desktop_stop_capture(server);
         c.direct_input_stop(self.input);
         self.input = null;
@@ -577,6 +584,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const fence_env = c.getenv("REDIWM_NATIVE_KMS_FENCE");
     const fence_timing = fence_env != null and c.strcmp(fence_env, "1") == 0;
     const margin_env = c.getenv("REDIWM_NATIVE_LATE_MARGIN_MS");
+    const adaptive_env = c.getenv("REDIWM_NATIVE_ADAPTIVE_RESERVE");
     const margin_ms: u32 = if (margin_env != null and fence_timing)
         std.fmt.parseInt(u32, std.mem.span(@as([*:0]const u8, @ptrCast(margin_env))), 10) catch 0
     else 0;
@@ -598,6 +606,8 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .cursor_immediate = cursor_immediate_env != null and c.strcmp(cursor_immediate_env, "1") == 0,
         .late_enabled = late_env != null and c.strcmp(late_env, "1") == 0,
         .late_budget = .{ .requested_ms = if (margin_ms >= 5 and margin_ms <= 25) margin_ms else 0 },
+        .late_adaptive = margin_ms == 0 and adaptive_env != null and c.strcmp(adaptive_env, "1") == 0 and
+            (fence_timing or (idle_env != null and c.strcmp(idle_env, "1") == 0)),
         .timing_enabled = target_timing or (timing_env != null and c.strcmp(timing_env, "1") == 0),
         .target_timing_enabled = target_timing,
         .fence_timing_enabled = fence_timing,

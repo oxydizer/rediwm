@@ -161,6 +161,7 @@ def main() -> int:
     parser.add_argument("--cursor-probe", choices=("frame", "immediate"), help="Physical manual pointer-to-hardware-cursor ioctl A/B; not photon timing")
     parser.add_argument("--profile-kms", action="store_true", help="Print bounded physical KMS timing summaries on exit")
     parser.add_argument("--profile-kms-target", action="store_true", help="Also query each SDR flip's next nominal vblank sequence (fixed refresh only)")
+    parser.add_argument("--adaptive-reserve", action="store_true", help="Train a bounded adaptive render reserve from completed writer fences")
     parser.add_argument("--late-margin-ms", type=int, choices=range(5, 26), help="Experimental fixed reserve; otherwise half-refresh")
     parser.add_argument("--late-schedule", action="store_true", help="Opt in to the private half-refresh dirty-frame scheduling experiment")
     parser.add_argument("--phase-sweep", action="store_true", help="Move at 59Hz on a 60Hz output to sweep arrival phase")
@@ -190,6 +191,9 @@ def main() -> int:
         parser.error("--cursor-probe requires a supervised native manual workload")
     if args.cursor_probe:
         args.profile_kms = True
+    if args.adaptive_reserve and (args.late_margin_ms is not None or not args.late_schedule or
+                                  not (args.idle_benchmark or (args.phase_sweep and args.profile_kms_fence))):
+        parser.error("--adaptive-reserve needs late scheduling, idle qualification or phase sweep with fences; no fixed margin")
     if args.late_margin_ms is not None and not (args.late_schedule and args.phase_sweep and args.profile_kms_fence):
         parser.error("--late-margin-ms requires the phase sweep and KMS fence probe")
     if args.late_schedule and not (args.phase_sweep or args.idle_benchmark):
@@ -270,6 +274,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_MOVE_SWEEP", None)
     env.pop("REDIWM_NATIVE_LATE_SCHEDULE", None)
     env.pop("REDIWM_NATIVE_LATE_MARGIN_MS", None)
+    env.pop("REDIWM_NATIVE_ADAPTIVE_RESERVE", None)
+    if args.adaptive_reserve:
+        env["REDIWM_NATIVE_ADAPTIVE_RESERVE"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_WINDOW_GPU", None)
     if args.overlay_window_gpu:
         env["REDIWM_NATIVE_OVERLAY_WINDOW_GPU"] = "1"
@@ -331,7 +338,7 @@ def main() -> int:
           flush=True)
     workload_ok = True
     with log.open("wb") as stream:
-        stream.write((shlex.join(launch) + "\nWorkload: " + ("idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nLate scheduling: " + (f"fixed-{args.late_margin_ms}ms" if args.late_margin_ms is not None else "half-refresh" if args.late_schedule else "immediate") + "\nCursor path: " + (args.cursor_probe or "default") + "\nCapture cadence: " + ("grid" if args.capture_grid else "relative") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
+        stream.write((shlex.join(launch) + "\nWorkload: " + ("idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nLate scheduling: " + ("adaptive" if args.adaptive_reserve else f"fixed-{args.late_margin_ms}ms" if args.late_margin_ms is not None else "half-refresh" if args.late_schedule else "immediate") + "\nCursor path: " + (args.cursor_probe or "default") + "\nCapture cadence: " + ("grid" if args.capture_grid else "relative") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
         stream.flush()
         try:
             if args.benchmark or args.idle_benchmark:
@@ -454,8 +461,10 @@ def main() -> int:
         session_log = root / "state/rediwm-native/session.log"
         lines = session_log.read_text(errors="replace").splitlines() if session_log.exists() else []
         try:
-            from hardware_workload import late_schedule_summary
-            print(late_schedule_summary(lines, args.idle_benchmark, args.late_margin_ms or 0), flush=True)
+            from hardware_workload import late_schedule_summary, adaptive_reserve_summary
+            print(late_schedule_summary(lines, args.idle_benchmark, args.late_margin_ms or 0, args.adaptive_reserve), flush=True)
+            if args.adaptive_reserve:
+                print(adaptive_reserve_summary(lines, args.idle_benchmark), flush=True)
         except (KeyError, ValueError, RuntimeError) as err:
             print(f"late-schedule-FAIL: {err}", flush=True)
             workload_ok = False

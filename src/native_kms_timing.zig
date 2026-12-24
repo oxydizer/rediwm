@@ -126,6 +126,8 @@ pub const Trace = struct {
     fence_export_wall: Metric = .{},
     fence_query_wall: Metric = .{},
     fence_completion_wall: Metric = .{},
+    // Per-completion reserve input. Zero denotes missing/unsafe evidence.
+    adaptive_ready_ns: u64 = 0,
     expected_sequence: ?u32 = null,
     target_queries: u64 = 0,
     target_query_failed: u64 = 0,
@@ -275,6 +277,8 @@ pub const Trace = struct {
                 const deadline = submitted.stages.vblank_ns +| self.period_ns;
                 if (timestamp <= deadline -| tolerance) {
                     self.fence_early +|= 1;
+                    if (late == 0 and submitted.finish_ns >= submitted.begin_ns)
+                        self.adaptive_ready_ns = @max(timestamp - submitted.begin_ns, submitted.finish_ns - submitted.begin_ns);
                     if (late > 0) self.fence_early_late +|= 1;
                 } else if (timestamp > deadline +| tolerance) {
                     self.fence_after +|= 1;
@@ -332,6 +336,7 @@ pub const Trace = struct {
         const submitted = self.pending orelse return;
         self.pending = null;
         self.completed +|= 1;
+        self.adaptive_ready_ns = 0;
         var late: i32 = 0;
         if (submitted.target) |target| {
             const capture = submitted.stages.capture_requested or submitted.stages.capture_staged;
@@ -737,4 +742,23 @@ test "render fence timestamps distinguish ready late targets from GPU readiness 
     try std.testing.expectEqual(@as(u64, 1), trace.fence_active);
     try std.testing.expectEqual(@as(u64, 1), trace.fence_query_failures);
     try std.testing.expectEqual(@as(u64, 1), trace.fence_errors);
+}
+
+test "adaptive evidence is fresh only on a matched early writer fence" {
+    var trace = Trace.init(ms, 60_000);
+    trace.target_enabled = true;
+    trace.fence_enabled = true;
+    trace.begin(101 * ms);
+    trace.acceptedTarget(.{ .sequence = 10, .vblank_ns = 100 * ms, .queried_ns = 102 * ms }, 102 * ms, 103 * ms);
+    trace.fenceExport(103 * ms, 103 * ms + 1000, true);
+    trace.finish(105 * ms, .gpu);
+    trace.fenceObserved(.{ .signaled = 104 * ms }, 117 * ms, 117 * ms + 1000);
+    trace.presented(11, 116 * ms + 666_667, 117 * ms);
+    // The submit/capture work ran longer than the fence.
+    try std.testing.expectEqual(@as(u64, 4 * ms), trace.adaptive_ready_ns);
+    trace.begin(141 * ms);
+    trace.acceptedTarget(.{ .sequence = 12, .vblank_ns = 140 * ms, .queried_ns = 142 * ms }, 142 * ms, 143 * ms);
+    trace.finish(144 * ms, .gpu);
+    trace.presented(13, 156 * ms + 666_667, 157 * ms);
+    try std.testing.expectEqual(@as(u64, 0), trace.adaptive_ready_ns);
 }

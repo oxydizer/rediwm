@@ -106,6 +106,20 @@ class WorkloadTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             workload.late_schedule_summary([active.replace("cancelled=2", "cancelled=1")], False)
 
+    def test_adaptive_reserve_evidence_and_idle_accounting(self):
+        idle = "clint-adaptive-reserve samples=0 healthy=0 risk_events=0 widened=0 tightened=0 epochs=0 min_us=0 max_us=0 final_us=0"
+        active = "clint-adaptive-reserve samples=500 healthy=498 risk_events=2 widened=1 tightened=4 epochs=1 min_us=3000 max_us=10000 final_us=5000"
+        self.assertEqual(workload.adaptive_reserve_summary([idle], True), idle)
+        self.assertEqual(workload.adaptive_reserve_summary([active], False), active)
+        for invalid in (active.replace("tightened=4", "tightened=5"),
+                        active.replace("widened=1", "widened=3"),
+                        active.replace("final_us=5000", "final_us=10001"),
+                        active.replace("epochs=1", "epochs=2")):
+            with self.assertRaises(RuntimeError):
+                workload.adaptive_reserve_summary([invalid], False)
+        with self.assertRaises(RuntimeError):
+            workload.adaptive_reserve_summary([active], True)
+
     def test_ipc_packet_is_fixed_and_failed_command_is_not_success(self):
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with child:
