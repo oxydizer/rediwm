@@ -11,7 +11,7 @@ import os
 import re
 import shutil
 
-from torrent_harness import Sandbox, edit, keyfile, run_cases, wait
+from torrent_harness import Sandbox, edit, keyfile, run_cases, strace_missing
 
 INTERRUPTED = 'Torrent deletion interrupted; cleanup status unknown'
 RECOVERY = 'Torrent deletion recovery failed: '
@@ -77,6 +77,15 @@ class Deletion(Sandbox):
         assert self.files(self.outside) == {'keep.txt': b'keep'}, 'followed a link out of the storage'
         assert (self.dest / 'neighbour.txt').read_text() == 'keep'
         assert self.torrent.path.exists()
+
+
+    def unpublish(self):
+        """Makes it a started download that was not published yet."""
+        staging = self.staging(self.torrent)
+        self.storage = self.storage.rename(staging)
+        self.isolated = staging.parent / self.isolated.name
+        edit(self.ini(self.torrent), published='false', publication='')
+        edit(self.manifest(self.torrent), published='false', storage_root=staging, trash_original=staging)
 
 
 def finishes_permanent_deletion():
@@ -182,6 +191,8 @@ def refuses_without_a_valid_manifest():
             ({'version': 1}, invalid), ({'torrent_id': 'a' * 40}, invalid), ({'mode': 1}, invalid),
             ({'pending': 'true'}, invalid), ({'published': 'false'}, invalid),
             ({'storage_device': 1}, invalid), ({'storage_inode': 1}, invalid),
+            ({'trash_files': '/tmp'}, RECOVERY + 'Invalid torrent Trash destination'),
+            ({'trash_info': '/tmp'}, RECOVERY + 'Invalid torrent Trash destination'),
             ({'cleanup_authorized': 'perhaps'}, invalid + ' boolean'),
             ({'storage_inode': 'many'}, invalid + ' integer'),
             ({'storage_isolated': 'true'}, RECOVERY + 'Invalid torrent isolation state'),
@@ -190,6 +201,11 @@ def refuses_without_a_valid_manifest():
         with Deletion() as box:
             edit(box.manifest(box.torrent), **changes)
             box.refuses(message, box.storage)
+    with Deletion() as box:
+        # An identity that was never recorded matches nothing, not even itself.
+        edit(box.ini(box.torrent), storage_inode=0)
+        edit(box.manifest(box.torrent), storage_inode=0)
+        box.refuses(invalid, box.storage)
 
 
 def refuses_other_storage_paths():
@@ -208,6 +224,20 @@ def refuses_other_storage_paths():
             edit(box.ini(box.torrent), publication=path)
             edit(box.manifest(box.torrent), storage_root=path, trash_original=path)
             box.refuses(RECOVERY + 'Invalid torrent publication directory', box.storage)
+
+
+def unpublished_download():
+    """It is deleted from `.rediwm-partials` and nowhere else."""
+    for trash in (False, True):
+        with Deletion(trash) as box:
+            box.unpublish()
+            box.completes()
+            assert not box.storage.exists() and not box.isolated.exists() and box.trashed.exists() == trash
+        with Deletion(trash) as box:
+            box.unpublish()
+            moved = box.storage.rename(box.dest / 'moved')
+            edit(box.manifest(box.torrent), storage_root=moved, trash_original=moved)
+            box.refuses(RECOVERY + 'Torrent storage is outside its deletion boundary', moved)
 
 
 def path_spelling():
@@ -250,6 +280,35 @@ def refuses_replaced_storage():
             box.refuses('Both original and isolated torrent storage exist', box.isolated, box.storage)
 
 
+def refuses_a_stranger_after_the_rename():
+    """Another folder, or a link, stands where the renamed storage was."""
+    unopened = 'Cannot safely open torrent storage'
+    for trash, isolated, folder, link in (
+            (False, 'false', 'Torrent storage directory identity changed', unopened),
+            (True, 'false', 'Torrent storage directory identity changed', unopened),
+            (False, 'true', 'Isolated torrent storage identity changed', 'Cannot safely open cleanup directory'),
+            (True, 'true', 'Trash directory identity changed', 'Trash directory identity changed')):
+        with Deletion(trash) as box:
+            edit(box.manifest(box.torrent), cleanup_authorized='true', storage_isolated=isolated)
+            moved = box.storage.rename(box.dest / 'moved')
+            box.isolated.mkdir()
+            (box.isolated / 'stranger.txt').write_text('keep')
+            box.refuses(folder, moved, box.isolated)
+        with Deletion(trash) as box:
+            edit(box.manifest(box.torrent), cleanup_authorized='true', storage_isolated=isolated)
+            moved = box.storage.rename(box.dest / 'moved')
+            box.isolated.symlink_to(moved)
+            box.refuses(link, moved)
+            assert box.isolated.is_symlink()
+    with Deletion(trash=True) as box:
+        # In Trash under our name, but not ours: this is not a finished move.
+        edit(box.manifest(box.torrent), cleanup_authorized='true', storage_isolated='true')
+        moved = box.storage.rename(box.dest / 'moved')
+        box.trashed.mkdir(parents=True)
+        (box.trashed / 'stranger.txt').write_text('keep')
+        box.refuses('Trash directory identity changed', moved, box.trashed)
+
+
 def refuses_to_delete_the_torrent_file():
     message = 'Torrent storage contains the original torrent file'
     for trash in (False, True):
@@ -271,6 +330,17 @@ def refuses_to_delete_the_torrent_file():
             link.symlink_to(box.torrent.path)
             edit(box.ini(box.torrent), source=link)
             box.refuses(message, box.storage)
+        for isolated in ('false', 'true'):
+            with Deletion(trash) as box:
+                # Checked again once the storage has its new name.
+                edit(box.manifest(box.torrent), cleanup_authorized='true', storage_isolated=isolated)
+                box.storage.rename(box.isolated)
+                source = box.isolated / 'own.torrent'
+                source.write_bytes(box.torrent.path.read_bytes())
+                edit(box.ini(box.torrent), source=source)
+                box.refuses(message, box.isolated)
+                # Refused before anything else was recorded.
+                assert keyfile(box.manifest(box.torrent))['deletion']['storage_isolated'] == isolated
 
 
 def refuses_an_unsafe_trash():
@@ -321,6 +391,52 @@ def stops_at_an_undeletable_entry():
         assert not box.isolated.exists()
 
 
+def deletion_order():
+    """Each step is on the disk before the next one starts."""
+    if missing := strace_missing():
+        return missing
+    for trash, renamed in ((False, False), (True, False), (False, True), (True, True)):
+        with Deletion(trash) as box:
+            if renamed:
+                # Whether the rename reached the disk is not known: sync again.
+                edit(box.manifest(box.torrent), cleanup_authorized='true')
+                box.storage.rename(box.isolated)
+            client = box.start_traced()
+            client.until(lambda r: not r and not list(box.state.iterdir()), 'deleted')
+            client.close()
+            box.process.wait(15)
+            manifest = str(box.manifest(box.torrent))
+            storage, isolated, dest, state = map(str, (box.storage, box.isolated, box.dest, box.state))
+            saved = [('sync', manifest + '.tmp'), ('rename', manifest + '.tmp', manifest), ('sync', state)]
+            expected = [] if renamed else [*saved, ('rename', storage, isolated)]
+            expected += [('sync', dest), *saved]
+            info, trashed = str(box.trashinfo), str(box.trashed)
+            temporary = f'{box.trashinfo.parent}/.{box.trashinfo.name}.tmp'
+            if trash:
+                expected += [('sync', temporary), ('rename', temporary, info), ('sync', str(box.trashinfo.parent)),
+                             ('rename', isolated, trashed), ('sync', dest), ('sync', str(box.trashed.parent))]
+            else:
+                expected += [('remove', isolated + '/'), ('sync', isolated), ('remove', isolated), ('sync', dest)]
+            expected += saved
+            for path in (box.resume(box.torrent), box.ini(box.torrent), box.manifest(box.torrent)):
+                expected += [('remove', str(path)), ('sync', state)]
+            got = []
+            for call in box.calls():
+                if call[0] == 'write' or not call[1].startswith((state, dest, str(box.trash))):
+                    continue
+                if call[0] == 'rename' and call[2] in (isolated, info, trashed):
+                    assert 'RENAME_NOREPLACE' in call[3], call
+                # The temporary name ends in the process id. Which of the
+                # contents goes first does not matter.
+                event = tuple(re.sub(r'(\.trashinfo\.tmp)-\d+$', r'\1', part) for part in call[:3])
+                if event[0] == 'remove' and event[1].startswith(isolated + '/'):
+                    event = ('remove', isolated + '/')
+                    if got[-1:] == [event]:
+                        continue
+                got.append(event)
+            assert got == expected, '\n'.join(map(str, got))
+
+
 def deletes_live_transfers():
     """The same rules when a window asks, with nothing interrupted."""
     for op in ('delete_permanent', 'delete_trash'):
@@ -349,9 +465,9 @@ def deletes_live_transfers():
 
 CASES = [finishes_permanent_deletion, removed_but_not_recorded,
          finishes_moving_to_trash, completed_deletion_only_forgets, pending_deletion_only_forgets,
-         refuses_without_a_valid_manifest, refuses_other_storage_paths, path_spelling,
-         refuses_replaced_storage, refuses_to_delete_the_torrent_file, refuses_an_unsafe_trash,
-         stops_at_an_undeletable_entry, deletes_live_transfers]
+         refuses_without_a_valid_manifest, refuses_other_storage_paths, unpublished_download, path_spelling,
+         refuses_replaced_storage, refuses_a_stranger_after_the_rename, refuses_to_delete_the_torrent_file, refuses_an_unsafe_trash,
+         stops_at_an_undeletable_entry, deletion_order, deletes_live_transfers]
 
 if __name__ == '__main__':
     os.umask(0o077)

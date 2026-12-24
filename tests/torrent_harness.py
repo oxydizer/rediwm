@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -195,6 +196,13 @@ def edit(path, **values):
     Path(path).write_text('\n'.join(lines))
 
 
+def strace_missing():
+    """Why calls cannot be traced here, or None."""
+    if not shutil.which('strace') or subprocess.run(['strace', '-o', '/dev/null', 'true'], capture_output=True).returncode:
+        return 'strace is missing or not allowed'
+    return None
+
+
 def run_cases(cases):
     """Runs the cases named on the command line, or all; exits 1 on a failure."""
     wanted = sys.argv[1:]
@@ -238,7 +246,8 @@ class Sandbox:
         shim.write_bytes(Sandbox.shim)
         self.env = dict(os.environ, XDG_RUNTIME_DIR=str(self.runtime), XDG_STATE_HOME=str(self.tmp / 'state'),
                         XDG_DATA_HOME=str(self.tmp / 'data'), HOME=str(self.tmp), LD_PRELOAD=str(shim),
-                        DBUS_SESSION_BUS_ADDRESS='unix:path=/nonexistent')
+                        DBUS_SESSION_BUS_ADDRESS='unix:path=/nonexistent',
+                        LC_ALL='C.UTF-8')  # libtorrent may convert paths by the locale
         for name in list(self.env):
             if name.startswith('REDIWM_TORRENT_TEST_'):
                 del self.env[name]
@@ -265,6 +274,46 @@ class Sandbox:
         assert self.process is None or self.process.poll() is not None, 'a helper is already running'
         self.process = self.spawn(*args, **env)
         return self.connect()
+
+    def start_traced(self):
+        """Starts the helper under strace; `calls` reads what it did."""
+        # strace itself does not need the shim, only the helper does.
+        env = dict(self.env)
+        shim = env.pop('LD_PRELOAD')
+        with self.log.open('a') as log:
+            self.process = subprocess.Popen(
+                ['strace', '-f', '-y', '-s', '4096', '-o', str(self.tmp / 'trace'), '-E', f'LD_PRELOAD={shim}', '-e',
+                 'trace=write,pwrite64,writev,fsync,fdatasync,rename,renameat,renameat2,unlink,unlinkat,rmdir',
+                 str(BINARY)], env=env, stdout=log, stderr=log)
+        return self.connect()
+
+    def calls(self):
+        """The successful calls of a traced helper that ended, in order: ('write',
+        path, text), ('sync', path), ('rename', from, to, text), ('remove', path)."""
+        result, unfinished = [], {}
+        for line in (self.tmp / 'trace').read_text().split('\n'):
+            thread, _, call = line.partition(' ')
+            call = call.strip()
+            if call.endswith('<unfinished ...>'):
+                unfinished[thread] = call.removesuffix('<unfinished ...>')
+                continue
+            if call.startswith('<... '):
+                call = unfinished.pop(thread) + call.split(' resumed>', 1)[1]
+            if not re.search(r'\) += \d+$', call):
+                continue
+            name = call.split('(', 1)[0]
+            if name in ('rename', 'unlink', 'rmdir'):
+                paths = re.findall(r'"([^"]*)"', call)
+            else:
+                paths = [os.path.join(directory, path) for directory, path in
+                         re.findall(r'(?:AT_FDCWD|\d+)<([^>]*)>(?:\(deleted\))?, "([^"]*)"', call)]
+            if name.startswith('rename'):
+                result.append(('rename', *paths, call))
+            elif name in ('unlink', 'unlinkat', 'rmdir'):
+                result.append(('remove', paths[0]))
+            elif match := re.match(r'\w+\(\d+<([^>]*)>', call):
+                result.append(('sync', match[1]) if name in ('fsync', 'fdatasync') else ('write', match[1], call))
+        return result
 
     def connect(self):
         def attempt():

@@ -19,7 +19,8 @@ import subprocess
 import sys
 import time
 
-from torrent_harness import (FIXTURES, PACKET, Sandbox, Torrent, bdecode, bencode, edit, keyfile, run_cases, wait)
+from torrent_harness import (FIXTURES, PACKET, Sandbox, Torrent, bdecode, bencode, edit, keyfile, run_cases, strace_missing,
+                             wait)
 
 BIG = 18446744073709551615
 
@@ -259,31 +260,23 @@ def publication_survives_a_crash():
 def saving_order():
     """Every state file is written aside, synced, renamed and its directory
     synced; and the target of a publication is saved before the rename."""
-    if not shutil.which('strace') or subprocess.run(['strace', '-o', '/dev/null', 'true'], capture_output=True).returncode:
-        return 'strace is missing or not allowed'
+    if missing := strace_missing():
+        return missing
     with Sandbox() as box:
         torrent = box.bundle()
         box.stage(torrent)
-        trace = box.tmp / 'trace'
-        # strace takes LD_PRELOAD away from itself and gives it to the helper.
-        shim = box.env.pop('LD_PRELOAD')
-        box.process = box.spawn(prefix=('strace', '-f', '-y', '-s', '4096', '-o', str(trace), '-E', f'LD_PRELOAD={shim}',
-                                        '-e', 'trace=write,pwrite64,writev,fsync,rename,renameat,renameat2'))
-        client = box.connect()
+        client = box.start_traced()
         client.send(op='add', source=str(torrent.path), destination=str(box.dest), files=[0, 2], ratio=0)
         client.until(lambda r: r and r[0]['published'], 'published')
         client.close()
         box.process.wait(15)
-        calls = [line.split(maxsplit=1)[1] for line in trace.read_text().split('\n') if ' = ' in line]
-        ini, target = box.ini(torrent), box.dest / 'bundle.download'
-        saved = next(i for i, c in enumerate(calls) if 'write' in c and f'{ini}.tmp>' in c and f'publication={target}' in c)
-        renamed = next(i for i, c in enumerate(calls) if c.startswith('rename') and f'{target}"' in c)
-        assert 'RENAME_NOREPLACE' in calls[renamed], calls[renamed]
-        between = [c for c in calls[saved + 1:renamed] if str(box.state) in c]
-        assert len(between) == 3, between
-        assert between[0].startswith('fsync') and f'{ini}.tmp>' in between[0], between
-        assert between[1].startswith('rename') and f'{ini.name}.tmp"' in between[1] and f'{ini.name}"' in between[1], between
-        assert between[2].startswith('fsync') and f'{box.state}>' in between[2], between
+        calls = box.calls()
+        ini, target = str(box.ini(torrent)), str(box.dest / 'bundle.download')
+        saved = next(i for i, c in enumerate(calls) if c[:2] == ('write', ini + '.tmp') and f'publication={target}' in c[2])
+        renamed = next(i for i, c in enumerate(calls) if c[0] == 'rename' and c[2] == target)
+        assert 'RENAME_NOREPLACE' in calls[renamed][3], calls[renamed]
+        between = [c[:3] for c in calls[saved + 1:renamed] if c[1].startswith(str(box.state))]
+        assert between == [('sync', ini + '.tmp'), ('rename', ini + '.tmp', ini), ('sync', str(box.state))], between
 
 
 def folder_names():
