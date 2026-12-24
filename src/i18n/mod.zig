@@ -112,6 +112,11 @@ pub fn language() []const u8 {
     return if (index == 0) "en" else data.catalogs[index - 1].tag;
 }
 
+/// Which installed font a catalog's own name needs, null for the bundled ones.
+pub fn neededFont(tag: []const u8) ?[:0]const u8 {
+    return fontLanguageOf(tag);
+}
+
 /// The Fontconfig language for interface text whose characters are drawn
 /// differently by language, or null where the environment's locale should
 /// decide, such as for a Chinese file name in an English interface.

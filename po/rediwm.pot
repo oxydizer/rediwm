@@ -4664,7 +4664,7 @@ msgstr ""
 msgid "Free"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar.zig
 msgid "Fri"
 msgstr ""
 
@@ -6026,7 +6026,7 @@ msgstr ""
 msgid "Modified"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar.zig
 msgid "Mon"
 msgstr ""
 
@@ -8758,7 +8758,7 @@ msgstr ""
 msgid "Same folder, or enter an absolute path."
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar.zig
 msgid "Sat"
 msgstr ""
 
@@ -9898,7 +9898,7 @@ msgstr ""
 msgid "Suggested supported resolution: {x} × {y} dpi"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar.zig
 msgid "Sun"
 msgstr ""
 
@@ -10798,7 +10798,7 @@ msgstr ""
 msgid "Three-finger Canvas pan"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar.zig
 msgid "Thu"
 msgstr ""
 
@@ -11078,7 +11078,7 @@ msgstr ""
 msgid "Try one language sample…"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar.zig
 msgid "Tue"
 msgstr ""
 
@@ -11567,7 +11567,7 @@ msgstr ""
 msgid "Web server (HTTPS)"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar.zig
 msgid "Wed"
 msgstr ""
 
@@ -13441,6 +13441,126 @@ msgstr ""
 #: src/session/lock_view.zig
 msgctxt "lock screen button"
 msgid "Power"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "April"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "August"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "December"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "February"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "January"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "July"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "June"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "March"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "May"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "November"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "October"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "September"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "April"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "August"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "December"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "February"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "January"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "July"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "June"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "March"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "May"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "November"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "October"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "September"
 msgstr ""
 
 #: data/org.rediwm.accounts.policy

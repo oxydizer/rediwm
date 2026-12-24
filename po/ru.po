@@ -13423,3 +13423,123 @@ msgstr "Настройки зоны"
 msgctxt "lock screen button"
 msgid "Power"
 msgstr "Выключить"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "April"
+msgstr "Апрель"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "August"
+msgstr "Август"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "December"
+msgstr "Декабрь"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "February"
+msgstr "Февраль"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "January"
+msgstr "Январь"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "July"
+msgstr "Июль"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "June"
+msgstr "Июнь"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "March"
+msgstr "Март"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "May"
+msgstr "Май"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "November"
+msgstr "Ноябрь"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "October"
+msgstr "Октябрь"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "September"
+msgstr "Сентябрь"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "April"
+msgstr "апреля"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "August"
+msgstr "августа"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "December"
+msgstr "декабря"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "February"
+msgstr "февраля"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "January"
+msgstr "января"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "July"
+msgstr "июля"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "June"
+msgstr "июня"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "March"
+msgstr "марта"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "May"
+msgstr "мая"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "November"
+msgstr "ноября"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "October"
+msgstr "октября"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "September"
+msgstr "сентября"

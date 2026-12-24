@@ -286,10 +286,10 @@ pub fn paint(renderer: *ui.paint.Renderer, lock: *Lock, w: f32, h: f32, clock_24
     var date_buf: [96]u8 = @splat(0);
     var period: [16]u8 = @splat(0);
     var pattern: [256]u8 = undefined;
-    const date_pattern = std.fmt.bufPrintSentinel(&pattern, "{s}", .{i18n.trc("date", "%A, %B %-d")}, 0) catch "%A, %B %-d";
     if (c.localtime_r(&raw, &local_time) != null) {
         _ = c.strftime(&time_buf, time_buf.len, if (clock_24h) "%H:%M" else "%l:%M", &local_time);
         if (!clock_24h) _ = c.strftime(&period, period.len, "%p", &local_time);
+        const date_pattern = @import("../date_names.zig").datePattern(&pattern, i18n.trc("date", "%A, %B %-d"), @intCast(local_time.tm_wday), @intCast(local_time.tm_mon)) catch "%A, %B %-d";
         _ = c.strftime(&date_buf, date_buf.len, date_pattern, &local_time);
     }
     const time_str = std.mem.trim(u8, std.mem.sliceTo(&time_buf, 0), " ");

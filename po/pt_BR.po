@@ -13397,3 +13397,123 @@ msgstr "Configurações da zona"
 msgctxt "lock screen button"
 msgid "Power"
 msgstr "Desligar"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "April"
+msgstr "Abril"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "August"
+msgstr "Agosto"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "December"
+msgstr "Dezembro"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "February"
+msgstr "Fevereiro"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "January"
+msgstr "Janeiro"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "July"
+msgstr "Julho"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "June"
+msgstr "Junho"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "March"
+msgstr "Março"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "May"
+msgstr "Maio"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "November"
+msgstr "Novembro"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "October"
+msgstr "Outubro"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "September"
+msgstr "Setembro"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "April"
+msgstr "abril"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "August"
+msgstr "agosto"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "December"
+msgstr "dezembro"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "February"
+msgstr "fevereiro"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "January"
+msgstr "janeiro"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "July"
+msgstr "julho"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "June"
+msgstr "junho"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "March"
+msgstr "março"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "May"
+msgstr "maio"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "November"
+msgstr "novembro"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "October"
+msgstr "outubro"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "September"
+msgstr "setembro"

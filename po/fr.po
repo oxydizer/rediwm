@@ -13400,3 +13400,123 @@ msgstr "Paramètres de zone"
 msgctxt "lock screen button"
 msgid "Power"
 msgstr "Éteindre"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "April"
+msgstr "Avril"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "August"
+msgstr "Août"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "December"
+msgstr "Décembre"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "February"
+msgstr "Février"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "January"
+msgstr "Janvier"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "July"
+msgstr "Juillet"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "June"
+msgstr "Juin"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "March"
+msgstr "Mars"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "May"
+msgstr "Mai"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "November"
+msgstr "Novembre"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "October"
+msgstr "Octobre"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "September"
+msgstr "Septembre"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "April"
+msgstr "avril"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "August"
+msgstr "août"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "December"
+msgstr "décembre"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "February"
+msgstr "février"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "January"
+msgstr "janvier"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "July"
+msgstr "juillet"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "June"
+msgstr "juin"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "March"
+msgstr "mars"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "May"
+msgstr "mai"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "November"
+msgstr "novembre"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "October"
+msgstr "octobre"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "September"
+msgstr "septembre"
