@@ -454,3 +454,40 @@ watch actual target eligibility, GPU fence lead time, idle gate,
 coalescence, latency tail and visible correctness. Use an adaptive
 safety margin only after the fixed bounded policy is qualified. Direct
 scanout, real input/client response and VRR need independent tests.
+
+### Half-refresh scheduling A/B (private experiment only)
+
+The qualified phase sweep produced ~25 ms mean IPC-to-primary-flip
+latency in both recording buckets; ~8.5 ms elapsed before the queue ioctl
+and ~16.6 ms after it. 2,813 of 2,831 changed requests arrived behind an
+in-flight flip. Test whether delaying the next GPU submission improves
+freshness without adding a queued buffer. Use the same ReleaseSafe prefix
+and phase-sweep command first with immediate submission, then with
+`--late-schedule`. This experimental flag requires private measured
+movements: a movement must have occurred within the last 100 ms.
+It does not change the normal session's scheduling.
+
+The backend keeps one dirty bit, preserves pending/front buffer ownership,
+and arms at most one one-shot timer per dirty interval. Its deadline is
+half a nominal refresh after the last successful KMS presentation; round
+the timer delay down to whole milliseconds to protect the render margin.
+If the deadline passed, the timestamp is stale/unknown, the session is
+locked, the output is not a single upright SDR GPU-composed head, CPU
+capture is required, or the timer fails, submit without the artificial
+hold. Never extend a held deadline after new damage. If a scene render
+is already scheduled, that publication owns the next submit; the timer
+does not submit an older layout. Cancel/remove the timer on output teardown.
+There is no periodic polling, forced repaint, extra GPU buffer, tearing
+or new clock source. Direct scanout and other output modes are not qualified
+by this test.
+
+In each phase-sweep run compare the same move, phase and fence summaries.
+Require balanced request/timer accounting, adequate phase coverage,
+continued recording receipt and actual GPU capture. Report coalescing
+rather than hiding it. A valid measurement is not an automatic performance
+win: require improved distribution with no material deadline, correctness
+or CPU regression before reducing the safety margin. Run the standalone
+idle gate again with `--late-schedule --idle-benchmark`; it must have
+zero scheduling arms/fires/errors as well as the original quiet-window
+requirements. Further qualification is needed before a production
+scheduler can be enabled or the margin adapted to the workload.

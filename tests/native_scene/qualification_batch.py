@@ -84,7 +84,8 @@ def plan(prefix: Path, optimize: str, jobs: int, zig_args: list[str]) -> list[La
                      f"-Dinstall-prefix={prefix}", "--prefix", str(prefix), *zig_args, "--summary", "all", "install")
     lanes = [Lane("build", (*zig, "install")), Lane("wlroots-build", wlroots_build),
              Lane("kms-timing", ("zig", "test", "src/native_kms_timing.zig", "-O", optimize)),
-             Lane("move-latency", ("zig", "test", "src/native_kms_move_latency.zig", "-O", optimize))]
+             Lane("move-latency", ("zig", "test", "src/native_kms_move_latency.zig", "-O", optimize)),
+             Lane("late-scheduling", ("zig", "test", "src/native_kms_late.zig", "-O", optimize))]
     lanes.extend(Lane(name, (*zig, *targets)) for name, targets in CORE_TARGETS.items())
     lanes.append(Lane("capture-real", (*zig, "test-native-recording-real"), needs_install=True,
                       env=(("REDIWM_NATIVE_RECORDING_TEST_EXE", str(prefix / "bin/rediwm-recorder")),)))

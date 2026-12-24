@@ -80,6 +80,18 @@ class WorkloadTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             workload.move_phase_summary("\n".join(broken), totals)
 
+    def test_late_schedule_timer_accounting(self):
+        idle = "clint-late-schedule arms=0 fires=0 cancelled=0 errors=0 max_delay_ms=0"
+        active = "clint-late-schedule arms=1000 fires=998 cancelled=2 errors=0 max_delay_ms=8"
+        self.assertEqual(workload.late_schedule_summary([idle], True), idle)
+        self.assertEqual(workload.late_schedule_summary([active], False), active)
+        with self.assertRaises(RuntimeError):
+            workload.late_schedule_summary([active], True)
+        with self.assertRaises(RuntimeError):
+            workload.late_schedule_summary([idle], False)
+        with self.assertRaises(RuntimeError):
+            workload.late_schedule_summary([active.replace("cancelled=2", "cancelled=1")], False)
+
     def test_ipc_packet_is_fixed_and_failed_command_is_not_success(self):
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with child:

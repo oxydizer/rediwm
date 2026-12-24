@@ -320,6 +320,22 @@ def wlroots_trace_summary(log_text, workload_text):
         summaries.append({"phase": ("before", "recording", "after")[index], "presentations":len(rows), "sequence_gaps":sum(g-1 for g in gaps if 0 < g < 32), "large_or_invalid_gaps":sum(not 0<g<32 for g in gaps)})
     return summaries
 
+def late_schedule_summary(lines, idle):
+    rows = [line for line in lines if line.startswith("clint-late-schedule ")]
+    if len(rows) != 1:
+        raise RuntimeError("missing or repeated late scheduling summary")
+    values = dict((k, int(v)) for k, v in (word.split("=", 1) for word in rows[0].split()[1:]))
+    if set(values) != {"arms", "fires", "cancelled", "errors", "max_delay_ms"} or any(v < 0 for v in values.values()):
+        raise RuntimeError("invalid late scheduling counters")
+    if values["errors"] or values["arms"] != values["fires"] + values["cancelled"]:
+        raise RuntimeError("unresolved or failed deadline timer")
+    if idle and any(values.values()):
+        raise RuntimeError("unexpected timer in idle/Calendar workload")
+    if not idle and (values["arms"] < 100 or values["fires"] < 100 or not 0 < values["max_delay_ms"] <= 26):
+        raise RuntimeError("late scheduling did not exercise its bounded timer")
+    return rows[0]
+
+
 def move_latency_summary(log, expected_requests=2880, phase_sweep=False):
     rows = [line for line in log.splitlines() if line.startswith("clint-move-latency ")]
     if len(rows) != 2:

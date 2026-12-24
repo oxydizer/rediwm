@@ -7,6 +7,8 @@ const Controller = outputs.Controller;
 const Server = c.struct_server;
 const Paths = [c.MAX_HEADS]c.struct_kms_path;
 const settle_ms = 100;
+const Late = @import("native_kms_late.zig");
+const monotonicNs = @import("platform").clock.monotonicNs;
 
 fn from(data: ?*anyopaque) *Kms {
     return @ptrCast(@alignCast(data.?));
@@ -34,6 +36,15 @@ pub const Kms = struct {
     timing_enabled: bool = false,
     idle_probe_enabled: bool = false,
     move_probe_enabled: bool = false,
+    late_enabled: bool = false,
+    late_timer: ?*c.struct_wl_event_source = null,
+    late_due_ns: u64 = 0,
+    late_move_ns: u64 = 0,
+    late_arms: u64 = 0,
+    late_fires: u64 = 0,
+    late_cancelled: u64 = 0,
+    late_errors: u64 = 0,
+    late_max_delay_ms: u32 = 0,
     target_timing_enabled: bool = false,
     fence_timing_enabled: bool = false,
     scene_started_ns: u64 = 0,
@@ -49,9 +60,63 @@ pub const Kms = struct {
     // A busy controller keeps its two buffers untouched. Coalesce its missed
     // updates into the latest scene while the other controllers keep running.
     fn submit(self: *Kms) bool {
+        return self.submitReady(true);
+    }
+
+    fn lateEligible(self: *Kms, output: *Controller, at: u64) bool {
+        return self.late_timer != null and self.started and self.session != null and self.count == 1 and
+            self.late_move_ns != 0 and at >= self.late_move_ns and at - self.late_move_ns <= 100 * std.time.ns_per_ms and
+            !self.server.capture_suspended and self.server.locker == null and output.enabled and output.usesGpu() and
+            output.hdr == null and output.path.mode.transform == 0 and !output.bypass and
+            !c.capture_needs_cpu(self.server, output.index);
+    }
+
+    fn cancelLate(self: *Kms) void {
+        if (self.late_due_ns == 0) return;
+        self.late_due_ns = 0;
+        self.late_cancelled += 1;
+        if (self.late_timer) |timer| {
+            if (c.wl_event_source_timer_update(timer, 0) != 0) {
+                self.late_errors += 1;
+                _ = c.wl_event_source_remove(timer);
+                self.late_timer = null;
+            }
+        }
+    }
+
+    fn holdLate(self: *Kms, output: *Controller, at: u64) bool {
+        const timer = self.late_timer orelse return false;
+        // A newer publication can replace the dirty scene, but never extend
+        // an existing deadline or modify either scanout buffer.
+        if (self.late_due_ns != 0) return at < self.late_due_ns;
+        const delay = Late.delayMs(at, output.move_latency.last_vblank_ns, output.move_latency.period_ns, self.late_move_ns);
+        if (delay == 0) return false;
+        if (c.wl_event_source_timer_update(timer, @intCast(delay)) != 0) {
+            self.late_errors += 1;
+            _ = c.wl_event_source_remove(timer);
+            self.late_timer = null;
+            return false;
+        }
+        self.late_due_ns = at +| (@as(u64, delay) * std.time.ns_per_ms);
+        self.late_arms += 1;
+        self.late_max_delay_ms = @max(self.late_max_delay_ms, delay);
+        return true;
+    }
+
+    fn submitReady(self: *Kms, may_hold: bool) bool {
         if (self.fd < 0) return true;
         for (self.active()) |*output| {
             if (output.pending or !output.dirty) continue;
+            if (self.late_timer != null) {
+                const at = monotonicNs();
+                if (self.lateEligible(output, at)) {
+                    // A newer layout awaits publication. Let that render
+                    // finish; submitting now could tag a stale scene.
+                    if (self.server.render_idle != null) return true;
+                    if (may_hold and self.holdLate(output, at)) return true;
+                }
+                self.cancelLate();
+            }
             output.dirty = false;
             if (!output.submit()) return false;
         }
@@ -100,6 +165,10 @@ pub const Kms = struct {
         if (outputs.has_gpu) server.render_direct = renderDirect;
         if (self.idle_probe_enabled and self.timing_enabled) server.idle_probe = idleSnapshot;
         if (self.move_probe_enabled and self.timing_enabled) server.move_probe = measureMove;
+        if (self.late_enabled and self.move_probe_enabled and self.timing_enabled) {
+            self.late_timer = c.wl_event_loop_add_timer(c.wl_display_get_event_loop(server.display), lateWake, self);
+            if (self.late_timer == null) self.late_errors += 1;
+        }
         for (self.active()) |*output| if (!output.prepare()) return false;
         if (@hasDecl(c, "gles_capture_copy")) {
             if (std.c.getenv("REDIWM_NATIVE_GPU_CAPTURE")) |value| {
@@ -155,6 +224,12 @@ pub const Kms = struct {
         server.capture_suspended = true;
         server.idle_probe = null;
         server.move_probe = null;
+        self.cancelLate();
+        if (self.late_timer) |timer| _ = c.wl_event_source_remove(timer);
+        self.late_timer = null;
+        self.late_move_ns = 0;
+        if (self.late_enabled) std.debug.print("clint-late-schedule arms={d} fires={d} cancelled={d} errors={d} max_delay_ms={d}\n",
+            .{ self.late_arms, self.late_fires, self.late_cancelled, self.late_errors, self.late_max_delay_ms });
         c.desktop_stop_capture(server);
         c.direct_input_stop(self.input);
         self.input = null;
@@ -250,7 +325,7 @@ fn idleSnapshot(raw: [*c]Server, result: [*c]c.struct_desktop_idle_sample) callc
         .queued = trace.queued,
         .completed = trace.completed,
         .layout_revision = server.capture_layout_revision,
-        .pending = @intFromBool(output.pending or output.dirty or server.render_idle != null or server.frame_pending != 0),
+        .pending = @intFromBool(output.pending or output.dirty or server.render_idle != null or server.frame_pending != 0 or kms.late_due_ns != 0),
     };
     return true;
 }
@@ -260,6 +335,7 @@ fn measureMove(server: [*c]Server, position_changed: bool, request_ns: u64) call
     const output = &backend(server).outputs[0];
     const at = @import("platform").clock.monotonicNs();
     if (request_ns == 0 or request_ns > at or at - request_ns > std.time.ns_per_s) return false;
+    if (backend(server).late_enabled) backend(server).late_move_ns = at;
     output.move_latency.move(at, request_ns, position_changed, c.desktop_capturing(server), output.pending);
     return true;
 }
@@ -334,6 +410,16 @@ fn requestFrame(server: [*c]Server) callconv(.c) bool {
         }
     }
     return kms.submit();
+}
+
+fn lateWake(data: ?*anyopaque) callconv(.c) c_int {
+    const kms = from(data);
+    if (kms.late_due_ns == 0) return 0;
+    kms.late_due_ns = 0;
+    kms.late_fires += 1;
+    if (kms.server.render_idle != null) return 0; // its publication owns the next submit
+    if (!kms.submitReady(false)) kms.fail() else c.schedule_callbacks(kms.server);
+    return 0;
 }
 
 const broken = c.WL_EVENT_ERROR | c.WL_EVENT_HANGUP;
@@ -418,6 +504,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const timing_env = c.getenv("REDIWM_NATIVE_KMS_TIMING");
     const idle_env = c.getenv("REDIWM_NATIVE_IDLE_PROBE");
     const move_env = c.getenv("REDIWM_NATIVE_MOVE_LATENCY");
+    const late_env = c.getenv("REDIWM_NATIVE_LATE_SCHEDULE");
     const target_env = c.getenv("REDIWM_NATIVE_KMS_TARGET");
     const fence_env = c.getenv("REDIWM_NATIVE_KMS_FENCE");
     const fence_timing = fence_env != null and c.strcmp(fence_env, "1") == 0;
@@ -428,6 +515,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .host = host,
         .idle_probe_enabled = idle_env != null and c.strcmp(idle_env, "1") == 0,
         .move_probe_enabled = move_env != null and c.strcmp(move_env, "1") == 0,
+        .late_enabled = late_env != null and c.strcmp(late_env, "1") == 0,
         .timing_enabled = target_timing or (timing_env != null and c.strcmp(timing_env, "1") == 0),
         .target_timing_enabled = target_timing,
         .fence_timing_enabled = fence_timing,
