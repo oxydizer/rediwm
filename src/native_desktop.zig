@@ -538,7 +538,21 @@ const Host = struct {
             const authority = map.get("XAUTHORITY") orelse return "unavailable";
             var outputs: [2]@import("native_screenshot_host.zig").Output = undefined;
             if (self.screenshot.outputs(&outputs) != 1) return "unsupported-output-count";
-            return std.fmt.bufPrint(response, "ok\n{s}\n{s}\n{d} {d}", .{ display, authority, outputs[0].width, outputs[0].height }) catch "unavailable";
+            return std.fmt.bufPrint(response, "ok\n{s}\n{s}\n{d} {d}\n{d}", .{ display, authority, outputs[0].width, outputs[0].height, std.c.getpid() }) catch "unavailable";
+        }
+        if (std.mem.eql(u8, command, "window") or std.mem.startsWith(u8, command, "move ")) {
+            const move = !std.mem.eql(u8, command, "window");
+            var x: c_int = 0;
+            var y: c_int = 0;
+            if (move) {
+                var fields = std.mem.splitScalar(u8, command[5..], ' ');
+                x = std.fmt.parseInt(c_int, fields.next() orelse return "invalid", 10) catch return "invalid";
+                y = std.fmt.parseInt(c_int, fields.next() orelse return "invalid", 10) catch return "invalid";
+                if (fields.next() != null) return "invalid";
+            }
+            var box: native.struct_desktop_capture_window = undefined;
+            if (!native.desktop_benchmark_glx(self.server, move, x, y, &box)) return "unavailable";
+            return std.fmt.bufPrint(response, "ok {d} {d} {d} {d}", .{ box.x, box.y, box.width, box.height }) catch "unavailable";
         }
         if (std.mem.eql(u8, command, "record-start")) {
             if (self.recording.status() != .idle or self.benchmark_recording) return "busy";

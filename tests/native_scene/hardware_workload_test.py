@@ -40,6 +40,13 @@ class WorkloadTests(unittest.TestCase):
         self.assertEqual(x11.positions, list(workload.points(8, 60, 240, 120)))
         self.assertAlmostEqual(clock.elapsed, 8.0, places=5)
 
+    def test_wlroots_trace_counts_gaps_not_native_targets(self):
+        phases = "\n".join(f"workload-move seconds=8 start_ns={i*100} end_ns={i*100+90}" for i in range(3))
+        lines = "\n".join(f"info(frame_trace): P out=eDP-1 cseq={idx} presented=1 when={when} now={when} vseq={seq} refresh=16666667 flags=1" for idx,(when,seq) in enumerate(((10,1),(20,2),(110,10),(120,12),(210,20),(220,21))))
+        result = workload.wlroots_trace_summary(lines, phases)
+        self.assertEqual([row["presentations"] for row in result], [2,2,2])
+        self.assertEqual([row["sequence_gaps"] for row in result], [0,1,0])
+
     def test_ipc_packet_is_fixed_and_failed_command_is_not_success(self):
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with child:

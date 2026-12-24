@@ -272,13 +272,14 @@ uses a connected, inherited SOCK_SEQPACKET instead of a public automation
 socket. The native shell accepts the channel only on an isolated supervised
 managed-seat GLX launch with global activation disabled and validates the
 harness peer and descriptor. It returns only the private X11 endpoint and
-accepts fixed managed recording start/stop/status commands. It never enables
+accepts only the sole floating GLX window geometry/move and managed recording
+start/stop/status commands. It never enables
 generic keyboard or pointer injection. Lock, exit and disconnect retire the
 channel and stop only its own recording.
 
 The driver launches one 320x240 glxgears window on that private Xwayland,
-uses X11 IPC to move it around a fixed integer-coordinate rectangular path
-at 60 requests per second, and checks the final geometry of each phase.
+uses compositor-level IPC to move it around a fixed integer-coordinate rectangular path
+at 60 requests per second, and checks the final compositor geometry of each phase.
 The phases are 8 seconds without recording, 32 seconds with fullscreen
 managed recording and 8 seconds after stopping. The driver waits for the
 recording state and final publication receipt, logs each phase's request
@@ -288,6 +289,33 @@ the private run directory. Do not interact with the desktop during the run.
 The existing hardware smoke retains its fixed session timeout; current KMS
 summaries still cover the entire session including startup/idle, not only
 these phases. Compare several runs and normalize by eligible target count.
+
+### Compare with the default wlroots build
+
+Build the two private prefixes at the same exact commit in ReleaseSafe.
+`qualification_batch.py --only wlroots-build --prefix ...` builds normal
+RediWM with `-Dframe-trace=true -Dtransfers=false`; it writes a separate
+wlroots qualification marker. Normal tests do not implicitly select this
+lane. `hardware_smoke.py --wlroots --benchmark --supervised --xwayland-gl
+--duration 90` uses that prefix and the existing normal compositor IPC,
+not the native benchmark socket. The harness fixes one connected output
+at scale 1, SDR, adaptive sync off, classic floating mode and accelerated
+GLES2/Xwayland, for both backends. It refuses multi-output for this first
+comparison. The normal backend receives the explicit DRM device path.
+
+Mapped X11 clients cannot reposition themselves in the normal compositor.
+Both variants therefore use a compositor-level positioning request, with
+fixed coordinates and geometry validation; do not compare ignored X11
+configure requests or silently accept a failed move. The existing managed
+normal recording picker and Stop control are driven via IPC. Both must
+publish their real recording. At workload boundaries record whole-process
+CPU seconds, PSS, threads and descriptor count, where accessible; normalize
+CPU against elapsed wall time. The normal compositor also reports its
+existing frame-work metrics and actual `P` presentation trace events in
+each active phase. Its sequence gaps are not the native predicted-target
+miss metric; reporting per-frame trace can perturb scheduling. Record
+which instrumentation was enabled and avoid claims of equivalent GPU
+execution measures. Compare the same workload and repeat both sides.
 
 ## 5. Before enabling this backend for a regular login
 

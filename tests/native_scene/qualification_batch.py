@@ -80,7 +80,9 @@ def plan(prefix: Path, optimize: str, jobs: int, zig_args: list[str]) -> list[La
             f"out=../../zig-out/native-qualification-{optimize.lower()}",
             f"ZIG_FLAGS=-O {optimize}")
     input_make = ("make", "-C", "tests/native_scene", f"ZIG_FLAGS=-O {optimize}")
-    lanes = [Lane("build", (*zig, "install")),
+    wlroots_build = ("zig", "build", f"-j{jobs}", f"-Doptimize={optimize}", "-Dtransfers=false", "-Dframe-trace=true",
+                     f"-Dinstall-prefix={prefix}", "--prefix", str(prefix), *zig_args, "--summary", "all", "install")
+    lanes = [Lane("build", (*zig, "install")), Lane("wlroots-build", wlroots_build),
              Lane("kms-timing", ("zig", "test", "src/native_kms_timing.zig", "-O", optimize))]
     lanes.extend(Lane(name, (*zig, *targets)) for name, targets in CORE_TARGETS.items())
     lanes.append(Lane("capture-real", (*zig, "test-native-recording-real"), needs_install=True,
@@ -177,7 +179,9 @@ def main() -> int:
         wanted.add("build")
     if wanted and any(lane.name in wanted and lane.needs_outer for lane in lanes):
         wanted.add("live-outer-build")
-    selected = [lane for lane in lanes if (not wanted or lane.name in wanted) and (args.live or not lane.live)]
+    if "wlroots-build" in wanted and wanted != {"wlroots-build"}:
+        parser.error("qualify wlroots-build alone in a separate private prefix")
+    selected = [lane for lane in lanes if (not wanted or lane.name in wanted) and (args.live or not lane.live) and (lane.name != "wlroots-build" or lane.name in wanted)]
     args.logs.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     directory = Path(tempfile.mkdtemp(prefix=f"{actual[:8]}-{args.optimize}-{stamp}-", dir=args.logs))
@@ -194,13 +198,13 @@ def main() -> int:
                 skips += 1
                 continue
             path = directory / f"{lane.name}.log"
-            stamp_path = prefix / ".native-qualification-head"
-            if lane.name == "build":
+            stamp_path = prefix / (".wlroots-qualification-head" if lane.name == "wlroots-build" else ".native-qualification-head")
+            if lane.name in ("build", "wlroots-build"):
                 # An unsuccessful rebuild must not leave approval to launch
                 # an earlier binary under the newly selected commit.
                 stamp_path.unlink(missing_ok=True)
             status, elapsed = run_lane(lane, path)
-            if lane.name == "build":
+            if lane.name in ("build", "wlroots-build"):
                 installed = status == 0
                 if installed:
                     try:

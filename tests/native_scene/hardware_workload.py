@@ -2,13 +2,16 @@
 """Deterministic GLX + managed recording workload in a disposable KMS session.
 
 Only the hardware harness can supply the inherited connected IPC channel.
-Use X11 protocol requests, not host-wide keyboard/mouse injection. Record
+Use compositor window-move IPC, not host-wide keyboard/mouse injection. Record
 actual timing/counts and fail on missing windows, recording, or receipt.
 """
 from __future__ import annotations
 
 import argparse
 import ctypes as C
+import json
+import struct
+import sys
 import os
 from pathlib import Path
 import re
@@ -48,6 +51,129 @@ class Control:
     def recording(self):
         state, receipt = self.ask("record-status").split()
         return state, int(receipt)
+
+    def info(self, runtime):
+        reply = self.ask("info").splitlines()
+        if len(reply) != 5 or reply[0] != "ok" or not re.fullmatch(r":\d+", reply[1]):
+            raise RuntimeError(f"private X11 endpoint unavailable: {reply[:1]}")
+        authority = Path(reply[2]).resolve(strict=True)
+        if not authority.is_relative_to(runtime.resolve(strict=True)):
+            raise RuntimeError("refusing non-private Xauthority")
+        return reply[1], str(authority), *map(int, reply[3].split()), int(reply[4])
+
+    def box(self, _):
+        values = self.ask("window").split()
+        if values[0] != "ok" or len(values) != 5:
+            return None
+        return tuple(map(int, values[1:]))
+
+    def position(self, _, x, y):
+        reply = self.ask(f"move {x} {y}").split()
+        if len(reply) != 5 or reply[0] != "ok" or tuple(map(int, reply[1:3])) != (x,y):
+            raise RuntimeError(f"native window move refused: {reply}")
+
+    def begin_metrics(self):
+        pass
+
+    def end_metrics(self):
+        pass
+
+    def close(self):
+        self.socket.close()
+
+
+class WlrootsControl:
+    def __init__(self, runtime):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from ipc_client import IPCClient
+        from ui_driver import UIDriver
+        self.ipc = IPCClient(runtime, timeout=8).connect()
+        self.runtime = runtime
+        self.ui = UIDriver(self.ipc)
+        self.window_id = None
+        self.started = False
+        self.home = Path(os.environ["HOME"])
+        self.receipts = self.home / "Videos" / "Recordings"
+
+    def info(self, runtime):
+        self.ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+        info = self.ipc.get_runtime()
+        outputs = self.ipc.get_outputs()
+        if info.get("nested") or info.get("backend") not in ("drm", "multi") or info.get("renderer") != "gles2" or info.get("renderer_fallback") or len(outputs) != 1:
+            raise RuntimeError(f"not the required private physical GLES2 wlroots session: {info}")
+        if not Path(self.ipc.socket_path).resolve().is_relative_to(runtime.resolve()):
+            raise RuntimeError("refusing IPC outside private runtime")
+        display = info.get("xwayland_display") or ""
+        if not re.fullmatch(r":\d+", display):
+            raise RuntimeError("private wlroots Xwayland display unavailable")
+        pid, uid, _ = struct.unpack("3i", self.ipc.sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if uid != os.getuid() or pid <= 0:
+            raise RuntimeError("unexpected compositor peer")
+        output = outputs[0]
+        print(f"workload-wlroots-runtime={json.dumps(info, sort_keys=True)} output={json.dumps(output, sort_keys=True)}", flush=True)
+        return display, None, output["logical_width"], output["logical_height"], pid
+
+    def box(self, _):
+        candidates = [w for w in self.ipc.get_windows() if w.get("backend") == "xwayland" and (w.get("title") or "").lower() == "glxgears"]
+        if not candidates:
+            return None
+        if len(candidates) != 1:
+            raise RuntimeError("ambiguous wlroots GLX window")
+        window = candidates[0]
+        self.window_id = window["id"]
+        return tuple(window[k] for k in ("x", "y", "width", "height"))
+
+    def position(self, _, x, y):
+        if self.window_id is None:
+            raise RuntimeError("no wlroots GLX window")
+        self.ipc.action("move_window_to", {"id": self.window_id, "x": x, "y": y})
+
+    def recording(self):
+        active = self.ipc.query("get_capture_state")["active_sessions"]
+        published = sum(1 for p in self.receipts.glob("Recording-*.mp4") if p.stat().st_size > 0)
+        if active:
+            return "recording", published
+        if self.started:
+            return "starting", published
+        if list(self.receipts.glob("*.part-*")):
+            return "saving", published
+        return "idle", published
+
+    def expect(self, command):
+        if command == "record-start":
+            if self.recording()[0] != "idle":
+                raise RuntimeError("wlroots recorder busy")
+            self.ipc.key(29, True)
+            self.ipc.key(42, True)
+            try:
+                self.ipc.key_down_up(19)
+            finally:
+                self.ipc.key(42, False)
+                self.ipc.key(29, False)
+            wait_for(lambda: self.ui.widgets("capture_picker"), "recording picker unavailable")
+            self.ui.panel_click("capture_picker", "monitor")
+            self.started = True
+        elif command == "record-stop" and self.started:
+            self.ui.panel_click("taskbar", "capture_indicator")
+            self.started = False
+        else:
+            raise RuntimeError(f"unknown or unowned recording request: {command}")
+
+    def begin_metrics(self):
+        self.ipc.get_perf()  # Initialize the existing GPU timer before resetting.
+        self.ipc.reset_perf()
+
+    def end_metrics(self):
+        data = self.ipc.get_perf()
+        path = self.runtime.parent / "wlroots-perf.json"
+        path.write_text(json.dumps(data, indent=2, sort_keys=True))
+        frame = data.get("frame_work", {})
+        print("workload-wlroots-perf=" + json.dumps({k: data.get(k) for k in ("output_commits", "output_failed_commits", "missed_frames", "capture_sdr_copies", "refresh_hz")}, sort_keys=True), flush=True)
+        print("workload-wlroots-frame-work=" + json.dumps({k: frame.get(k) for k in ("cpu_frame", "scene_commit_cpu", "gpu_elapsed", "gpu_timing_available")}, sort_keys=True), flush=True)
+
+    def close(self):
+        self.ipc.close()
+
 
 
 class X11:
@@ -137,46 +263,102 @@ def move_phase(x11, window, seconds, hz, dx, dy, gears):
         x11.position(window, x, y)
         last = (x, y)
     time.sleep(max(0, start + seconds - time.monotonic()))
-    wait_for(lambda: x11.box(window)[:2] == last, "X11 movement did not settle", 2)
-    print(f"workload-move seconds={seconds} hz={hz} requests={count} worst_late_ms={worst*1000:.3f} elapsed_ms={(time.monotonic()-start)*1000:.3f}", flush=True)
+    wait_for(lambda: (x11.box(window) or ())[:2] == last, "X11 movement did not settle", 2)
+    print(f"workload-move seconds={seconds} hz={hz} requests={count} worst_late_ms={worst*1000:.3f} elapsed_ms={(time.monotonic()-start)*1000:.3f} start_ns={round(start*1e9)} end_ns={time.monotonic_ns()}", flush=True)
 
+
+def process_sample(pid):
+    proc = Path(f"/proc/{pid}")
+    fields = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+    cpu_s = (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    sample = {"cpu_s": cpu_s, "threads": int(fields[17]), "fds": None}
+    try:
+        sample["fds"] = len(list((proc / "fd").iterdir()))
+    except OSError:
+        pass
+    try:
+        for line in (proc / "smaps_rollup").read_text().splitlines():
+            if line.startswith("Pss:"):
+                sample["pss_kib"] = int(line.split()[1])
+                break
+    except OSError:
+        sample["pss_kib"] = None
+    return sample
+
+
+
+def wlroots_trace_summary(log_text, workload_text):
+    """Count actual presentation events in active phase windows.
+
+    Sequence gaps are NOT the native guarded target metric. Output can be
+    intentionally idle before new damage is ready; report gaps separately.
+    """
+    phases = [(int(a), int(b)) for a,b in re.findall(r"^workload-move .* start_ns=(\d+) end_ns=(\d+)$", workload_text, re.M)]
+    if len(phases) != 3:
+        raise RuntimeError("missing comparative workload phase timestamps")
+    presentations = []
+    for line in log_text.splitlines():
+        match = re.search(r"frame_trace\): P (.*)$", line)
+        if not match:
+            continue
+        fields = dict(word.split("=", 1) for word in match[1].split())
+        if not int(fields["presented"]):
+            continue
+        presentations.append((fields["out"], int(fields["when"]), int(fields["vseq"])))
+    if not presentations:
+        raise RuntimeError("no wlroots presentation trace; use the frame-trace build")
+    summaries = []
+    for index, (start,end) in enumerate(phases):
+        rows = sorted((when, seq, output) for output,when,seq in presentations if start <= when < end)
+        if not rows:
+            raise RuntimeError(f"no presentation events in phase {index}")
+        if len({row[2] for row in rows}) != 1:
+            raise RuntimeError("expected one physical output")
+        gaps = [(b[1] - a[1]) & 0xffffffff for a,b in zip(rows, rows[1:])]
+        summaries.append({"phase": ("before", "recording", "after")[index], "presentations":len(rows), "sequence_gaps":sum(g-1 for g in gaps if 0 < g < 32), "large_or_invalid_gaps":sum(not 0<g<32 for g in gaps)})
+    return summaries
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fd", type=int, required=True)
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--fd", type=int)
+    modes.add_argument("--wlroots", action="store_true")
     parser.add_argument("--runtime", type=Path, required=True)
     parser.add_argument("--gears-log", type=Path, required=True)
     args = parser.parse_args()
-    control = Control(args.fd)
+    control = WlrootsControl(args.runtime) if args.wlroots else Control(args.fd)
     x11 = None
     gears = None
     started = False
     try:
-        reply = control.ask("info").splitlines()
-        if len(reply) != 4 or reply[0] != "ok" or not re.fullmatch(r":\d+", reply[1]):
-            raise RuntimeError(f"private X11 endpoint unavailable: {reply[:1]}")
-        authority = Path(reply[2]).resolve(strict=True)
-        if not authority.is_relative_to(args.runtime.resolve(strict=True)):
-            raise RuntimeError("refusing non-private Xauthority")
-        os.environ["DISPLAY"] = reply[1]
-        os.environ["XAUTHORITY"] = str(authority)
+        display, authority, logical_w, logical_h, compositor_pid = control.info(args.runtime)
+        os.environ["DISPLAY"] = display
+        if authority is not None:
+            os.environ["XAUTHORITY"] = authority
+        else:
+            os.environ.pop("XAUTHORITY", None)
         executable = shutil.which("glxgears")
         if executable is None:
             raise RuntimeError("glxgears is required")
-        x11 = X11(reply[1])
+        x11 = X11(display)
         with args.gears_log.open("wb") as log:
             prefix = [shutil.which("stdbuf"), "-oL"] if shutil.which("stdbuf") else []
             gears = subprocess.Popen([*prefix, executable, "-info", "-geometry", "320x240+32+32"], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, close_fds=True)
             window = wait_for(x11.find_gears, "GLX window did not map")
             _, _, width, height = x11.box(window)
             _, _, screen_w, screen_h = x11.box(x11.root)
-            dx, dy = min(240, screen_w - width - 64), min(120, screen_h - height - 64)
-            if dx < 64 or dy < 32:
-                raise RuntimeError("output too small for fixed movement workload")
-            x11.position(window, 32, 32)
-            wait_for(lambda: x11.box(window)[:2] == (32, 32), "initial geometry did not settle")
-            print(f"workload-ready window={width}x{height} output={screen_w}x{screen_h} path={dx}x{dy}", flush=True)
-            move_phase(x11, window, 8, 60, dx, dy, gears)
+            box = wait_for(lambda: control.box(window), "compositor GLX window not mapped")
+            dx, dy = min(240, logical_w - box[2] - 64), min(120, logical_h - box[3] - 64)
+            if dx != 240 or dy != 120 or (width,height) != (320,240):
+                raise RuntimeError("output or client too small for the fixed comparison workload")
+            control.position(window, 32, 32)
+            wait_for(lambda: (control.box(window) or ())[:2] == (32, 32), "initial compositor geometry did not settle")
+            print(f"workload-ready window={width}x{height} compositor_box={box[2]}x{box[3]} output={screen_w}x{screen_h} logical={logical_w}x{logical_h} path={dx}x{dy} pid={compositor_pid}", flush=True)
+            control.begin_metrics()
+            resource_start = time.monotonic()
+            sample = process_sample(compositor_pid)
+            print("workload-resources-before=" + json.dumps(sample, sort_keys=True), flush=True)
+            move_phase(control, window, 8, 60, dx, dy, gears)
             state, original_receipt = control.recording()
             if state != "idle":
                 raise RuntimeError("recorder is not idle before test")
@@ -185,15 +367,21 @@ def main():
             started = True
             wait_for(lambda: control.recording()[0] == "recording", "recorder did not start")
             print(f"workload-recording-start ready_ms={(time.monotonic()-record_requested)*1000:.3f}", flush=True)
-            move_phase(x11, window, 32, 60, dx, dy, gears)
+            move_phase(control, window, 32, 60, dx, dy, gears)
             record_stopped = time.monotonic()
             control.expect("record-stop")
             started = False
             print("workload-recording-stop", flush=True)
-            move_phase(x11, window, 8, 60, dx, dy, gears)
+            move_phase(control, window, 8, 60, dx, dy, gears)
             wait_for(lambda: control.recording() == ("idle", original_receipt + 1), "recording receipt not published", 10)
             if shutil.which("stdbuf") and not re.search(r"frames in .* FPS", args.gears_log.read_text(errors="replace")):
                 raise RuntimeError("glxgears did not report rendered frames")
+            final = process_sample(compositor_pid)
+            print("workload-resources-after=" + json.dumps(final, sort_keys=True), flush=True)
+            cpu = final["cpu_s"] - sample["cpu_s"]
+            elapsed = time.monotonic() - resource_start
+            print(f"workload-compositor-cpu_s={cpu:.3f} elapsed_s={elapsed:.3f} mean_core_percent={100*cpu/elapsed:.3f}", flush=True)
+            control.end_metrics()
             print(f"workload-PASS: fixed GLX movement and managed recording receipt observed_ms={(time.monotonic()-record_stopped)*1000:.3f}", flush=True)
     finally:
         if started:
@@ -210,7 +398,7 @@ def main():
                 gears.wait()
         if x11 is not None:
             x11.close(x11.display)
-        control.socket.close()
+        control.close()
 
 
 if __name__ == "__main__":

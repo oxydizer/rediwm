@@ -207,6 +207,8 @@ struct desktop_capture_output {
   char name[48];
 };
 struct desktop_capture_window { uint64_t id; int x, y, width, height; };
+/* Private benchmark host only: locate/move the sole floating glxgears window. */
+bool desktop_benchmark_glx(void *server, bool move, int x, int y, struct desktop_capture_window *out);
 bool desktop_capture_window_at(void *server, uint32_t head, uint64_t layout_revision, int x, int y, struct desktop_capture_window *out);
 struct desktop_capture_request {
   uint64_t id, layout_revision, window;

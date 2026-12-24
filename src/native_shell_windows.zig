@@ -73,3 +73,30 @@ export fn desktop_windows(server: *Server, out: [*c]c.struct_desktop_window, cap
     }
     return count;
 }
+
+// Called exclusively through the harness-owned connected IPC capability.
+// Do not expose arbitrary window IDs, commands or keyboard injection.
+export fn desktop_benchmark_glx(server: *Server, move: bool, x: c_int, y: c_int, out: *c.struct_desktop_capture_window) bool {
+    if (server.locker != null or server.capture_suspended or server.publish == null) return false;
+    var found: ?*Surface = null;
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| {
+        if (!listed(surface) or surface.minimized or !surface.xwayland or surface.title == null or
+            !std.ascii.eqlIgnoreCase(std.mem.span(surface.title), "glxgears")) continue;
+        if (found != null) return false;
+        found = surface;
+    }
+    const surface = found orelse return false;
+    if (surface.maximized or surface.fullscreen or surface.tile != 0 or surface.automatic_box.width != 0 or surface.tree == null) return false;
+    var box = c.window_bounds(surface);
+    if (move) {
+        const area = server.logical;
+        if (x < area.x or y < area.y or @as(i64, x) + box.width > @as(i64, area.x) + area.width or @as(i64, y) + box.height > @as(i64, area.y) + area.height) return false;
+        const geometry = surface.window.geometry;
+        c.rediwm_node_set_position(&surface.tree.*.node, c.rediwm_node_coordinate(@as(i64, x) - geometry.x), c.rediwm_node_coordinate(@as(i64, y) - geometry.y));
+        c.repaint(server);
+        box = c.window_bounds(surface);
+    }
+    out.* = .{ .id = surface.map_id, .x = box.x, .y = box.y, .width = box.width, .height = box.height };
+    return true;
+}

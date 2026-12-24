@@ -87,30 +87,34 @@ def valid_card(path: str) -> bool:
 
 
 
-def scripted_session(launch, env, root, duration, stream):
+def scripted_session(launch, env, root, duration, stream, wlroots=False):
     # Connected capability, inherited through the native supervisor. No path
     # socket, public automation flag, or change to the real session.
     parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     with parent, child:
-        child_env = dict(env, REDIWM_NATIVE_BENCH_FD=str(child.fileno()), REDIWM_NATIVE_BENCH_PID=str(os.getpid()))
+        child_env = dict(env) if wlroots else dict(env, REDIWM_NATIVE_BENCH_FD=str(child.fileno()), REDIWM_NATIVE_BENCH_PID=str(os.getpid()))
         started = time.monotonic()
         with subprocess.Popen(launch, cwd=root / "home", env=child_env, stdout=stream,
-                              stderr=subprocess.STDOUT, pass_fds=(child.fileno(),)) as session:
+                              stderr=subprocess.STDOUT, pass_fds=() if wlroots else (child.fileno(),)) as session:
             child.close()
             result = False
             try:
                 ready_deadline = started + 15
-                while not ready(root / "hardware.log", root, True):
+                def launched():
+                    if wlroots:
+                        return any((root / "runtime").glob("rediwm-*.sock"))
+                    return ready(root / "hardware.log", root, True)
+                while not launched():
                     if session.poll() is not None or time.monotonic() >= ready_deadline:
                         raise RuntimeError("scripted session readiness missing")
                     time.sleep(0.05)
                 report = root / "workload.log"
                 with report.open("wb") as output:
                     command = [sys.executable, str(Path(__file__).with_name("hardware_workload.py")),
-                               "--fd", str(parent.fileno()), "--runtime", str(root / "runtime"),
-                               "--gears-log", str(root / "glxgears.log")]
+                               "--runtime", str(root / "runtime"), "--gears-log", str(root / "glxgears.log")]
+                    command += ["--wlroots"] if wlroots else ["--fd", str(parent.fileno())]
                     with subprocess.Popen(command, cwd=root / "home", env=env, stdout=output, stderr=subprocess.STDOUT,
-                                          pass_fds=(parent.fileno(),), start_new_session=True) as worker:
+                                          pass_fds=() if wlroots else (parent.fileno(),), start_new_session=True) as worker:
                         parent.close()
                         try:
                             result = worker.wait(timeout=max(1, duration - (time.monotonic() - started) - 5)) == 0
@@ -145,13 +149,16 @@ def main() -> int:
     parser.add_argument("--profile-kms", action="store_true", help="Print bounded physical KMS timing summaries on exit")
     parser.add_argument("--profile-kms-target", action="store_true", help="Also query each SDR flip's next nominal vblank sequence (fixed refresh only)")
     parser.add_argument("--profile-kms-fence", action="store_true", help="Also sample the accepted owned SDR scanout buffer write fence without waiting")
+    parser.add_argument("--wlroots", action="store_true", help="Use the default wlroots compositor and existing IPC for the benchmark")
     parser.add_argument("--benchmark", action="store_true", help="Run the deterministic private GLX/recording IPC workload; requires at least 80 seconds, supervised accelerated Xwayland")
     parser.add_argument("--fresh-capture-staging", action="store_true", help="Use a fresh private output staging allocation per capture for A/B qualification")
     x = parser.add_mutually_exclusive_group()
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
-    if args.profile_kms_fence or args.benchmark:
+    if args.wlroots and (not args.benchmark or args.profile_kms or args.profile_kms_target or args.profile_kms_fence or args.fresh_capture_staging):
+        parser.error("--wlroots requires --benchmark and does not use native KMS/capture profiling flags")
+    if not args.wlroots and (args.profile_kms_fence or args.benchmark):
         args.profile_kms_target = True
     if args.benchmark and (not args.supervised or not args.xwayland_gl or args.duration < 80):
         parser.error("--benchmark requires --supervised --xwayland-gl and --duration >= 80")
@@ -179,15 +186,30 @@ def main() -> int:
     prefix = args.prefix.resolve()
     if not prefix.is_relative_to(ROOT / "zig-out") or prefix == ROOT / "zig-out":
         parser.error("--prefix must be inside this checkout's zig-out directory")
-    stamp = prefix / ".native-qualification-head"
+    stamp = prefix / (".wlroots-qualification-head" if args.wlroots else ".native-qualification-head")
     if not stamp.is_file() or stamp.read_text().strip() != actual:
         parser.error("The private prefix was not successfully built at this pin. Run qualification_batch.py first.")
     mode = "gl" if args.xwayland_gl else "shm" if args.xwayland else "off"
-    launch = command(prefix, args.card, args.duration, args.supervised, mode)
+    launch = (["timeout", "--signal=TERM", "--kill-after=10s", f"{args.duration}s", str(prefix / "bin/rediwm-session")]
+              if args.wlroots else command(prefix, args.card, args.duration, args.supervised, mode))
     if not os.access(launch[4], os.X_OK):
         parser.error(f"Missing native executable: {launch[4]}")
     root = Path(tempfile.mkdtemp(prefix=".rediwm-native-hw.", dir=Path.home()))
     env = private_environment(dict(os.environ), root, prefix)
+    if args.benchmark:
+        # Both backends use the same floating layout, one connected output,
+        # fixed refresh, SDR, scale 1, and private default recording folder.
+        card = Path(args.card).resolve().name
+        connected = [path.parent.name[len(card)+1:] for path in Path("/sys/class/drm").glob(f"{card}-*/status") if path.read_text().strip() == "connected"]
+        if len(connected) != 1 or not re.fullmatch(r"[A-Za-z0-9_.-]+", connected[0]):
+            parser.error("the comparative benchmark requires exactly one connected output on the selected card")
+        config = root / "benchmark.toml"
+        config.write_text('[compositor]\nxwayland = true\ndesktop_mode = "classic"\nrenderer = "gles2"\nxwayland_native_scaling = false\n'
+                          '[keybinds]\n"Ctrl+Shift+r" = "record_screen"\n'
+                          f'[[outputs]]\nname = "{connected[0]}"\nscale = 1.0\nx = 0\ny = 0\nadaptive_sync = "off"\nhdr = "off"\n')
+        env["REDIWM_CONFIG"] = str(config)
+    if args.wlroots:
+        env.update(REDIWM_IPC_AUTOMATION="1", WLR_RENDERER="gles2", WLR_DRM_DEVICES=str(Path(args.card).resolve()))
     # Do not let inherited profiling flags enable extra DRM queries.
     env.pop("REDIWM_NATIVE_KMS_TARGET", None)
     env.pop("REDIWM_NATIVE_KMS_TIMING", None)
@@ -209,19 +231,29 @@ def main() -> int:
         stream.flush()
         try:
             if args.benchmark:
-                status, workload_ok = scripted_session(launch, env, root, args.duration, stream)
+                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots)
             else:
                 status = subprocess.run(launch, cwd=root / "home", env=env, stdout=stream,
                                         stderr=subprocess.STDOUT, close_fds=True).returncode
         except OSError as err:
             stream.write(f"Could not launch native desktop: {err}\n".encode())
             status = 127
-    acknowledged = ready(log, root, args.supervised)
+    acknowledged = workload_ok if args.wlroots else ready(log, root, args.supervised)
     print(f"Native process exit: {status}; readiness: {'observed' if acknowledged else 'NOT observed'}",
           flush=True)
     if args.supervised:
-        print(f"Supervisor log: {root / 'state/rediwm-native/session.log'}", flush=True)
+        print(f"Supervisor log: {root / ('state/rediwm/session.log' if args.wlroots else 'state/rediwm-native/session.log')}", flush=True)
     print(f"Private files retained at {root}. Physical visual checks require your confirmation.", flush=True)
+    if args.wlroots and workload_ok:
+        try:
+            from hardware_workload import wlroots_trace_summary
+            import json
+            summary = wlroots_trace_summary((root / "state/rediwm/session.log").read_text(errors="replace"), (root / "workload.log").read_text(errors="replace"))
+            print("wlroots-presentation-phases=" + json.dumps(summary, sort_keys=True), flush=True)
+            (root / "wlroots-presentation-phases.json").write_text(json.dumps(summary, indent=2, sort_keys=True))
+        except (OSError, RuntimeError, KeyError, ValueError) as err:
+            print(f"wlroots presentation analysis failed: {err}", flush=True)
+            workload_ok = False
     if args.profile_kms or args.profile_kms_target:
         timing_log = root / "state/rediwm-native/session.log" if args.supervised else log
         lines = timing_log.read_text(errors="replace").splitlines() if timing_log.exists() else []
