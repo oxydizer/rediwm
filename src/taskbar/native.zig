@@ -1335,7 +1335,7 @@ test "native taskbar raster clips transparent foreground without changing pixels
     defer allocator.free(reference);
     const logo_pixels = [_]u32{ 0xffff0000, 0x80008000, 0x40000040, 0 };
     const logo: icons.Entry = .{ .id = 1, .pixels = &logo_pixels, .size = 2 };
-    const button = metrics.buttonSize();
+    const button_extent = metrics.buttonSize();
     const nowNs = @import("platform").clock.monotonicNs;
     var full_ns: u64 = 0;
     var clipped_ns: u64 = 0;
@@ -1350,10 +1350,10 @@ test "native taskbar raster clips transparent foreground without changing pixels
             }, 0..) |sample, index| {
                 const painter: StripPaint = .{
                     .look = .{ .width = @floatFromInt(w), .height = @floatFromInt(h), .radius = 12, .outline = 1, .flush = flush, .top = false, .side = if (vertical) .left else null },
-                    .start = .{ .x = 4, .y = 4, .width = button, .height = button },
+                    .start = .{ .x = 4, .y = 4, .width = button_extent, .height = button_extent },
                     .logo = if (index == 0) null else logo,
                     .sample = sample,
-                    .capture = .{ .x = if (vertical) 2 else 260, .y = if (vertical) 240 else 0, .width = if (vertical) height - 4 else 118, .height = if (vertical) button else height },
+                    .capture = .{ .x = if (vertical) 2 else 260, .y = if (vertical) 240 else 0, .width = if (vertical) height - 4 else 118, .height = if (vertical) button_extent else height },
                     .capture_hover = sample.hover,
                     .capture_press = if (index == 2) Taskbar.press_scale else 1,
                 };
