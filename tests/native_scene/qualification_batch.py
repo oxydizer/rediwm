@@ -80,7 +80,8 @@ def plan(prefix: Path, optimize: str, jobs: int, zig_args: list[str]) -> list[La
             f"out=../../zig-out/native-qualification-{optimize.lower()}",
             f"ZIG_FLAGS=-O {optimize}")
     input_make = ("make", "-C", "tests/native_scene", f"ZIG_FLAGS=-O {optimize}")
-    lanes = [Lane("build", (*zig, "install"))]
+    lanes = [Lane("build", (*zig, "install")),
+             Lane("kms-timing", ("zig", "test", "src/native_kms_timing.zig", "-O", optimize))]
     lanes.extend(Lane(name, (*zig, *targets)) for name, targets in CORE_TARGETS.items())
     lanes.append(Lane("capture-real", (*zig, "test-native-recording-real"), needs_install=True,
                       env=(("REDIWM_NATIVE_RECORDING_TEST_EXE", str(prefix / "bin/rediwm-recorder")),)))

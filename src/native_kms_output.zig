@@ -3,6 +3,8 @@
 const std = @import("std");
 const c = @import("native_scene");
 const Kms = @import("native_kms.zig").Kms;
+const Timing = @import("native_kms_timing.zig");
+const nowNs = @import("platform").clock.monotonicNs;
 const Server = c.struct_server;
 const Box = c.struct_rediwm_snap;
 const Cursor = c.struct_direct_cursor;
@@ -77,6 +79,7 @@ pub const Controller = struct {
     covered_epoch: u64 = 0,
     capture_ticket: u64 = 0,
     barrier_serial: u64 = 0,
+    timing: Timing.Trace = .{},
 
     fn head(self: *Controller) *c.struct_output_head {
         return &self.kms.server.heads[self.index];
@@ -84,6 +87,7 @@ pub const Controller = struct {
 
     pub fn prepare(self: *Controller) bool {
         const fd = self.kms.fd;
+        if (self.kms.timing_enabled) self.timing = Timing.Trace.init(nowNs(), @intCast(@max(0, self.path.mode.refresh_mhz)));
         if (has_gpu) {
             self.hdr = c.kms_hdr_create(fd, &self.path, &self.limits);
             self.path.hdr_white = if (self.hdr != null) self.limits.white else 0;
@@ -123,6 +127,11 @@ pub const Controller = struct {
     // Leave scanout before any controller releases its buffers.
     pub fn stop(self: *Controller) void {
         const server = self.kms.server;
+        if (self.kms.timing_enabled and self.timing.started_ns != 0) {
+            self.timing.stop();
+            self.timing.report(self.index, self.path.connector, nowNs());
+            self.timing.started_ns = 0;
+        }
         c.complete_frames(server, self.index, false);
         c.discard_samples(&self.feedback, false);
         if (has_gpu and self.hdr != null) {
@@ -211,13 +220,18 @@ pub const Controller = struct {
     }
 
     fn pageFlip(self: *Controller, fb: u32) bool {
-        return c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self) == 0;
+        const queued_at = if (self.kms.timing_enabled) nowNs() else 0;
+        const ok = c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self) == 0;
+        if (ok and self.kms.timing_enabled) self.timing.accepted(queued_at);
+        return ok;
     }
 
     fn submitGpu(self: *Controller, fb: u32) bool {
         if (fb == 0) return false;
         if (self.hdr == null) return if (self.enabled) self.pageFlip(fb) else self.modeset(fb);
+        const queued_at = if (self.kms.timing_enabled and self.enabled) nowNs() else 0;
         if (!c.kms_hdr_submit(self.hdr, fb, if (self.enabled) self else null)) return false;
+        if (self.kms.timing_enabled and self.enabled) self.timing.accepted(queued_at);
         c.color_output_hdr(self.head(), self.limits.white, self.limits.peak);
         return true;
     }
@@ -275,7 +289,9 @@ pub const Controller = struct {
     fn submitSoftware(self: *Controller, buffer: *Scanout, cursor: *const Cursor, damage: Box) bool {
         if (!self.paint(buffer, cursor, damage)) return false;
         if (has_gpu and self.hdr != null and self.enabled) {
+            const queued_at = if (self.kms.timing_enabled) nowNs() else 0;
             if (!c.kms_hdr_restore(self.hdr, buffer.fb, self)) return false;
+            if (self.kms.timing_enabled) self.timing.accepted(queued_at);
             c.color_output_hdr(self.head(), 0, 0);
             self.dropHdr();
             return true;
@@ -288,6 +304,9 @@ pub const Controller = struct {
 
     pub fn submit(self: *Controller) bool {
         const kms = self.kms;
+        var outcome: Timing.Outcome = .failed;
+        if (kms.timing_enabled) self.timing.begin(nowNs());
+        defer if (kms.timing_enabled) self.timing.finish(nowNs(), outcome);
         const server = kms.server;
         const box = self.head().pixels;
         const whole: Box = .{ .width = box.width, .height = box.height };
@@ -301,7 +320,10 @@ pub const Controller = struct {
             else
                 c.output_damage(c.pixman_image_get_data(self.previous), server.output, box, self.pending_damage);
             self.pending_damage = .{};
-            if (damage.width == 0 and !self.hasObligations() and self.keepsFrame(&cursor)) return true;
+            if (damage.width == 0 and !self.hasObligations() and self.keepsFrame(&cursor)) {
+                outcome = .kept;
+                return true;
+            }
         }
         self.bypass = false;
         if (has_gpu) {
@@ -321,6 +343,7 @@ pub const Controller = struct {
             self.gpu_front = self.gpu_pending;
             self.front = 1 - self.front;
             self.enabled = true;
+            outcome = .modeset;
             return true;
         }
         c.submit_frames(server, self.index);
@@ -328,6 +351,7 @@ pub const Controller = struct {
         self.lock_epoch = c.lock_ticket(server);
         self.barrier_serial = c.pacing_ticket(server, self.index);
         self.pending = true;
+        outcome = if (self.bypass) .bypass else if (self.gpu_pending) .gpu else .software;
         return true;
     }
 
@@ -341,6 +365,7 @@ pub const Controller = struct {
     }
 
     fn flipped(self: *Controller, sequence: u32, seconds: u32, ns: u32) void {
+        const callback_ns = if (self.kms.timing_enabled) nowNs() else 0;
         const server = self.kms.server;
         self.front = 1 - self.front;
         self.pending = false;
@@ -348,6 +373,7 @@ pub const Controller = struct {
         if (has_gpu) c.kms_gpu_release(self.gpu, 1 - self.front);
         // Extend the kernel's wrapping 32-bit counter.
         self.sequence += sequence -% @as(u32, @truncate(self.sequence));
+        if (self.kms.timing_enabled) self.timing.presented(self.sequence, @as(u64, seconds) * std.time.ns_per_s + ns, callback_ns);
         const rate = self.path.mode.refresh_mhz;
         const interval: u32 = if (rate > 0) @truncate(1_000_000_000_000 / @as(u64, @intCast(rate))) else 0;
         const kind: c_int = c.WP_PRESENTATION_FEEDBACK_KIND_VSYNC | if (self.bypass) c.WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY else 0;

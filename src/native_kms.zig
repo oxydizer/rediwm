@@ -31,6 +31,7 @@ pub const Kms = struct {
     requested: bool = false,
     started: bool = false,
     cpu_stale: bool = false,
+    timing_enabled: bool = false,
     fd: c_int,
     outputs: [c.MAX_HEADS]Controller = undefined,
     count: usize = 0,
@@ -218,6 +219,7 @@ fn renderDirect(server: [*c]Server) callconv(.c) bool {
 fn publish(server: [*c]Server) callconv(.c) bool {
     const kms = backend(server);
     for (kms.active(), 0..) |*output, i| {
+        if (kms.timing_enabled) output.timing.publish(output.pending);
         c.damage_include(&output.pending_damage, c.damage_local(server.*.heads[i].pixels, server.*.damage));
         // Cursor and protocol obligations can still require a clean head.
         output.dirty = true;
@@ -228,7 +230,10 @@ fn publish(server: [*c]Server) callconv(.c) bool {
 fn requestFrame(server: [*c]Server) callconv(.c) bool {
     const kms = backend(server);
     for (kms.active(), 0..) |*output, i| {
-        if (server.*.frame_pending & (@as(u32, 1) << @intCast(i)) != 0) output.dirty = true;
+        if (server.*.frame_pending & (@as(u32, 1) << @intCast(i)) != 0) {
+            if (kms.timing_enabled) output.timing.request();
+            output.dirty = true;
+        }
     }
     return kms.submit();
 }
@@ -312,7 +317,8 @@ fn finish(server: [*c]Server) callconv(.c) void {
 export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *const c.struct_desktop_host) c_int {
     const valid = if (path) |device| fd == -1 and device[0] != 0 else fd >= 3;
     if (!valid or c.getenv("WAYLAND_SOCKET") != null) return 2;
-    var kms: Kms = .{ .fd = fd, .path = path, .host = host };
+    const timing_env = c.getenv("REDIWM_NATIVE_KMS_TIMING");
+    var kms: Kms = .{ .fd = fd, .path = path, .host = host, .timing_enabled = timing_env != null and c.strcmp(timing_env, "1") == 0 };
     const native: c.struct_native_output = .{
         .model = "KMS",
         .description = "RediWM KMS output",

@@ -117,7 +117,58 @@ fullscreen/maximize/restore and manual snap together with native
 Wayland windows in Classic and Tiling. Accelerated Xwayland
 (`--xwayland-gl`) is a separate follow-up on appropriate hardware.
 
-## 4. Before enabling this backend for a regular login
+## 4. Measure physical frame pacing
+
+Use the same qualified pin for each workload. Build ReleaseSafe to a
+private prefix with the qualification runner, including the new
+`kms-timing` test lane. From a spare local VT:
+
+```sh
+python3 tests/native_scene/hardware_smoke.py --head COMMIT --card /dev/dri/card1 --profile-kms --duration 60
+```
+
+No additional timers or per-frame logging are enabled. On clean exit
+the compositor prints one counter row and one latency row per active
+controller (again if it was reconfigured). The runner fails if no
+summary is observed. Keep the complete log. Use separate runs of the
+same duration, refresh mode, renderer and build for:
+
+- Idle after startup; do not move the mouse.
+- Repeated Start-to-Settings navigation and pointer motion.
+- Fixed-size direct-rendered X11 workload with `--supervised --xwayland-gl`
+  (same GLX swap interval, size and workload in each run).
+- The same GLX workload with a recording started and stopped during
+  the run; verify its published MP4.
+
+Interpret the rows:
+
+- `publishes`, `requests`, `attempts`, `kept`, and `coalesced` describe KMS
+  work, not all process wakeups. A kept frame may still update a hardware
+  cursor. `queued`, `completed`, and `abandoned` distinguish accepted,
+  presented and interrupted flips. Initial synchronous modesets are separate.
+- `sequence_gaps` includes ordinary idle gaps. Never fail an idle test on
+  that number. `early_attempt_gaps` and `early_queue_gaps` estimate missed
+  nominal refreshes when the attempt or accepted DRM request began at
+  least 1 ms before the next expected vblank. `long_queue_waits` counts
+  accepted requests whose kernel timestamp arrived more than one nominal
+  period plus 1 ms after the pre-ioctl time. These are diagnostic estimates,
+  not strict physical missed-vblank assertions under VRR or mode changes.
+- `submit` is wall time for all controller submit attempts; `primary` is
+  the subset that queued a primary-plane flip. Neither is GPU execution
+  time nor includes shell painting before submit. `queue` measures
+  pre-ioctl to kernel vblank; `dispatch` measures kernel vblank to the
+  event callback. The p95 is the upper bound of a one-millisecond
+  histogram bin (or the observed maximum for the overflow bin).
+- Inspect `invalid_clock` before interpreting timestamps, and account for
+  abandoned flips on seat loss or shutdown. Do not interpret a missing
+  summary as a passing result.
+
+A strict missed-vblank gate needs a repeatable steady workload, a
+validated fixed-refresh clock, and an explicitly known target sequence.
+This increment only observes the existing scheduler and does not alter
+its rendering or page-flip decisions.
+
+## 5. Before enabling this backend for a regular login
 
 The integration branch is an experimental, testable candidate, not a
 claim of full desktop parity. Remaining or separately qualified areas:

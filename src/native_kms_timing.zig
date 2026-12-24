@@ -1,0 +1,235 @@
+//! Opt-in, allocation-free physical KMS measurements. Only the kernel's
+//! presentation timestamp and sequence describe scanout. Idle sequence gaps
+//! are not missed frames; nominal-refresh deadline estimates are diagnostic.
+const std = @import("std");
+const ms = std.time.ns_per_ms;
+const tolerance = ms;
+
+const Metric = struct {
+    count: u64 = 0,
+    total_ns: u64 = 0,
+    max_ns: u64 = 0,
+    // Whole millisecond bins; the last bin includes all samples >= 64 ms.
+    bins: [65]u64 = @splat(0),
+
+    fn add(self: *Metric, elapsed: u64) void {
+        self.count +|= 1;
+        self.total_ns +|= elapsed;
+        self.max_ns = @max(self.max_ns, elapsed);
+        const index: usize = @intCast(@min(elapsed / ms, self.bins.len - 1));
+        self.bins[index] +|= 1;
+    }
+
+    fn meanUs(self: Metric) u64 {
+        return if (self.count == 0) 0 else self.total_ns / self.count / 1000;
+    }
+
+    fn p95UpperUs(self: Metric) u64 {
+        if (self.count == 0) return 0;
+        const rank = self.count - self.count / 20;
+        var cumulative: u64 = 0;
+        for (self.bins, 0..) |count, index| {
+            cumulative +|= count;
+            if (cumulative >= rank) return if (index == self.bins.len - 1)
+                self.max_ns / 1000 + @as(u64, @intFromBool(self.max_ns % 1000 != 0))
+            else
+                (@as(u64, @intCast(index)) + 1) * 1000;
+        }
+        unreachable;
+    }
+};
+
+pub const Outcome = enum { failed, kept, modeset, gpu, bypass, software };
+const Pending = struct { begin_ns: u64, queue_ns: u64 };
+const Presentation = struct { sequence: u64, time_ns: u64, valid_clock: bool };
+
+pub const Trace = struct {
+    started_ns: u64 = 0,
+    refresh_mhz: u32 = 0,
+    period_ns: u64 = 0,
+    attempt_ns: u64 = 0,
+    queue_ns: u64 = 0,
+    pending: ?Pending = null,
+    previous: ?Presentation = null,
+    publishes: u64 = 0,
+    coalesced: u64 = 0,
+    requests: u64 = 0,
+    attempts: u64 = 0,
+    kept: u64 = 0,
+    modesets: u64 = 0,
+    failed: u64 = 0,
+    queued: u64 = 0,
+    completed: u64 = 0,
+    abandoned: u64 = 0,
+    gpu: u64 = 0,
+    bypass: u64 = 0,
+    software: u64 = 0,
+    sequence_gaps: u64 = 0,
+    early_attempt_gaps: u64 = 0,
+    early_queue_gaps: u64 = 0,
+    long_queue_waits: u64 = 0,
+    invalid_clock: u64 = 0,
+    submit_wall: Metric = .{},
+    primary_wall: Metric = .{},
+    queue_wait: Metric = .{},
+    dispatch_lag: Metric = .{},
+
+    pub fn init(started_ns: u64, refresh_mhz: u32) Trace {
+        return .{
+            .started_ns = started_ns,
+            .refresh_mhz = refresh_mhz,
+            .period_ns = if (refresh_mhz == 0) 0 else 1_000_000_000_000 / @as(u64, refresh_mhz),
+        };
+    }
+
+    pub fn publish(self: *Trace, pending_flip: bool) void {
+        self.publishes +|= 1;
+        if (pending_flip) self.coalesced +|= 1;
+    }
+
+    pub fn request(self: *Trace) void {
+        self.requests +|= 1;
+    }
+
+    pub fn begin(self: *Trace, now_ns: u64) void {
+        self.attempt_ns = now_ns;
+        self.queue_ns = 0;
+    }
+
+    // Called only after an accepted DRM submission, with the time immediately
+    // before the ioctl. A failed GPU submission followed by software fallback
+    // therefore records the accepted software request, not the failed one.
+    pub fn accepted(self: *Trace, before_ns: u64) void {
+        self.queue_ns = before_ns;
+    }
+
+    pub fn finish(self: *Trace, now_ns: u64, outcome: Outcome) void {
+        self.attempts +|= 1;
+        const valid_clock = self.attempt_ns != 0 and now_ns >= self.attempt_ns;
+        if (valid_clock) {
+            self.submit_wall.add(now_ns - self.attempt_ns);
+        } else self.invalid_clock +|= 1;
+        switch (outcome) {
+            .failed => self.failed +|= 1,
+            .kept => self.kept +|= 1,
+            .modeset => self.modesets +|= 1,
+            .gpu, .bypass, .software => {
+                if (self.pending != null) self.abandoned +|= 1;
+                self.pending = .{ .begin_ns = self.attempt_ns, .queue_ns = self.queue_ns };
+                self.queued +|= 1;
+                if (valid_clock) self.primary_wall.add(now_ns - self.attempt_ns);
+                switch (outcome) {
+                    .gpu => self.gpu +|= 1,
+                    .bypass => self.bypass +|= 1,
+                    .software => self.software +|= 1,
+                    else => unreachable,
+                }
+            },
+        }
+    }
+
+    pub fn presented(self: *Trace, sequence: u64, kernel_ns: u64, callback_ns: u64) void {
+        const submitted = self.pending orelse return;
+        self.pending = null;
+        self.completed +|= 1;
+        const valid = submitted.queue_ns != 0 and kernel_ns >= submitted.queue_ns and callback_ns >= kernel_ns;
+        if (valid) {
+            const wait = kernel_ns - submitted.queue_ns;
+            self.queue_wait.add(wait);
+            self.dispatch_lag.add(callback_ns - kernel_ns);
+            if (self.period_ns != 0 and wait > self.period_ns +| tolerance) self.long_queue_waits +|= 1;
+        } else self.invalid_clock +|= 1;
+        if (self.previous) |prior| {
+            if (sequence > prior.sequence and kernel_ns >= prior.time_ns) {
+                const gap = sequence - prior.sequence - 1;
+                self.sequence_gaps +|= gap;
+                // These are estimates against nominal fixed refresh, with
+                // a 1 ms guard. Do not classify gaps after an idle interval,
+                // the first event, invalid clocks, or unknown refresh rates.
+                if (valid and prior.valid_clock and self.period_ns > tolerance and submitted.begin_ns >= prior.time_ns) {
+                    const cutoff = prior.time_ns +| (self.period_ns - tolerance);
+                    if (submitted.begin_ns <= cutoff) self.early_attempt_gaps +|= gap;
+                    if (submitted.queue_ns <= cutoff) self.early_queue_gaps +|= gap;
+                }
+            }
+        }
+        self.previous = .{ .sequence = sequence, .time_ns = kernel_ns, .valid_clock = valid };
+    }
+
+    pub fn stop(self: *Trace) void {
+        if (self.pending != null) {
+            self.abandoned +|= 1;
+            self.pending = null;
+        }
+    }
+
+    pub fn report(self: *const Trace, head: u32, connector: u32, end_ns: u64) void {
+        std.debug.print("clint-kms head={d} connector={d} refresh_mhz={d} elapsed_ms={d} publishes={d} coalesced={d} requests={d} attempts={d} kept={d} modesets={d} failed={d} queued={d} completed={d} abandoned={d} gpu={d} bypass={d} software={d} sequence_gaps={d} early_attempt_gaps={d} early_queue_gaps={d} long_queue_waits={d} invalid_clock={d}\n", .{
+            head, connector, self.refresh_mhz, (end_ns -| self.started_ns) / ms, self.publishes, self.coalesced, self.requests, self.attempts, self.kept, self.modesets, self.failed, self.queued, self.completed, self.abandoned, self.gpu, self.bypass, self.software, self.sequence_gaps, self.early_attempt_gaps, self.early_queue_gaps, self.long_queue_waits, self.invalid_clock,
+        });
+        std.debug.print("clint-kms-latency head={d} connector={d} submit_samples={d} submit_mean_us={d} submit_p95_upper_us={d} submit_max_us={d} primary_samples={d} primary_mean_us={d} primary_p95_upper_us={d} primary_max_us={d} queue_samples={d} queue_mean_us={d} queue_p95_upper_us={d} queue_max_us={d} dispatch_samples={d} dispatch_mean_us={d} dispatch_p95_upper_us={d} dispatch_max_us={d}\n", .{
+            head, connector, self.submit_wall.count, self.submit_wall.meanUs(), self.submit_wall.p95UpperUs(), self.submit_wall.max_ns / 1000, self.primary_wall.count, self.primary_wall.meanUs(), self.primary_wall.p95UpperUs(), self.primary_wall.max_ns / 1000, self.queue_wait.count, self.queue_wait.meanUs(), self.queue_wait.p95UpperUs(), self.queue_wait.max_ns / 1000, self.dispatch_lag.count, self.dispatch_lag.meanUs(), self.dispatch_lag.p95UpperUs(), self.dispatch_lag.max_ns / 1000,
+        });
+    }
+};
+
+fn flip(trace: *Trace, begin_ms: u64, queue_ms: u64, done_ms: u64, sequence: u64, present_ms: u64, callback_ms: u64) void {
+    trace.begin(begin_ms * ms);
+    trace.accepted(queue_ms * ms);
+    trace.finish(done_ms * ms, .gpu);
+    trace.presented(sequence, present_ms * ms, callback_ms * ms);
+}
+
+test "native KMS timing excludes idle gaps and separates early render and queue gaps" {
+    var trace = Trace.init(100 * ms, 60_000);
+    flip(&trace, 200, 201, 202, 10, 210, 211);
+    flip(&trace, 1206, 1207, 1208, 70, 1210, 1211); // idle sequence gap
+    try std.testing.expectEqual(@as(u64, 59), trace.sequence_gaps);
+    try std.testing.expectEqual(@as(u64, 0), trace.early_attempt_gaps);
+    try std.testing.expectEqual(@as(u64, 0), trace.early_queue_gaps);
+    flip(&trace, 1212, 1214, 1215, 72, 1243, 1244); // queued before the next nominal vblank
+    flip(&trace, 1245, 1270, 1271, 74, 1277, 1278); // began early, queued late
+    try std.testing.expectEqual(@as(u64, 61), trace.sequence_gaps);
+    try std.testing.expectEqual(@as(u64, 2), trace.early_attempt_gaps);
+    try std.testing.expectEqual(@as(u64, 1), trace.early_queue_gaps);
+    try std.testing.expectEqual(@as(u64, 1), trace.long_queue_waits);
+    try std.testing.expectEqual(@as(u64, 4), trace.completed);
+    try std.testing.expectEqual(@as(u64, 29 * ms), trace.queue_wait.max_ns);
+    try std.testing.expectEqual(@as(u64, 1 * ms), trace.dispatch_lag.max_ns);
+}
+
+test "native KMS timing counts kept frames, cancellation and invalid clocks without inventing flips" {
+    var trace = Trace.init(ms, 60_000);
+    trace.publish(false);
+    trace.publish(true);
+    trace.request();
+    trace.begin(2 * ms);
+    trace.finish(3 * ms, .kept);
+    trace.begin(4 * ms);
+    trace.accepted(5 * ms);
+    trace.finish(6 * ms, .software);
+    trace.presented(4, 3 * ms, 7 * ms);
+    trace.begin(8 * ms);
+    trace.accepted(9 * ms);
+    trace.finish(10 * ms, .bypass);
+    trace.stop();
+    trace.stop();
+    try std.testing.expectEqual(@as(u64, 2), trace.publishes);
+    try std.testing.expectEqual(@as(u64, 1), trace.coalesced);
+    try std.testing.expectEqual(@as(u64, 1), trace.kept);
+    try std.testing.expectEqual(@as(u64, 2), trace.queued);
+    try std.testing.expectEqual(@as(u64, 1), trace.completed);
+    try std.testing.expectEqual(@as(u64, 1), trace.abandoned);
+    try std.testing.expectEqual(@as(u64, 1), trace.invalid_clock);
+    try std.testing.expectEqual(@as(u64, 0), trace.queue_wait.count);
+}
+
+test "native KMS timing histogram is bounded and retains long stalls" {
+    var metric: Metric = .{};
+    for (0..19) |_| metric.add(2 * ms);
+    metric.add(2000 * ms);
+    try std.testing.expectEqual(@as(u64, 3000), metric.p95UpperUs());
+    try std.testing.expectEqual(@as(u64, 2000 * ms), metric.max_ns);
+    metric.add(2100 * ms);
+    try std.testing.expectEqual(@as(u64, 2_100_000), metric.p95UpperUs());
+}

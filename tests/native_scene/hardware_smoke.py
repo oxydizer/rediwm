@@ -89,6 +89,7 @@ def main() -> int:
     parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out/native-hardware")
     parser.add_argument("--duration", type=int, default=120, help="Automatic exit after 30–600 seconds")
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
+    parser.add_argument("--profile-kms", action="store_true", help="Print bounded physical KMS timing summaries on exit")
     x = parser.add_mutually_exclusive_group()
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
@@ -126,6 +127,8 @@ def main() -> int:
         parser.error(f"Missing native executable: {launch[4]}")
     root = Path(tempfile.mkdtemp(prefix=".rediwm-native-hw.", dir=Path.home()))
     env = private_environment(dict(os.environ), root, prefix)
+    if args.profile_kms:
+        env["REDIWM_NATIVE_KMS_TIMING"] = "1"
     log = root / "hardware.log"
     print(f"HEAD {actual}\nLocal VT {vt}\nPrivate test directory {root}\nLog {log}", flush=True)
     print("Your other login and files are not replaced. This test ends automatically. Do not lock or suspend yet.",
@@ -145,6 +148,15 @@ def main() -> int:
     if args.supervised:
         print(f"Supervisor log: {root / 'state/rediwm-native/session.log'}", flush=True)
     print(f"Private files retained at {root}. Physical visual checks require your confirmation.", flush=True)
+    if args.profile_kms:
+        timing_log = root / "state/rediwm-native/session.log" if args.supervised else log
+        rows = [line for line in timing_log.read_text(errors="replace").splitlines()
+                if line.startswith(("clint-kms ", "clint-kms-latency "))] if timing_log.exists() else []
+        if rows:
+            print("\n".join(rows), flush=True)
+        else:
+            print("KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
+            return 1
     if status not in (0, 124) or not acknowledged:
         print("\n".join(log.read_text(errors="replace").splitlines()[-20:]), flush=True)
         return 1
