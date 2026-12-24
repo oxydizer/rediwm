@@ -56,7 +56,7 @@ fn select(fd: c_int, path: *const Path, format: u32, allow_cursor: bool) ?Chosen
     return null;
 }
 
-const Alpha = struct { opaque: u64 = 0, translucent: u64 = 0, transparent: u64 = 0 };
+const Alpha = struct { opaque_pixels: u64 = 0, translucent: u64 = 0, transparent: u64 = 0 };
 
 const Buffer = struct {
     handle: u32 = 0,
@@ -116,10 +116,10 @@ const Buffer = struct {
         for (0..h) |y| {
             for (0..w) |x| {
                 const alpha = pixels[y * stride + x] >> 24;
-                if (alpha == 0) counts.transparent += 1 else if (alpha == 255) counts.opaque += 1 else counts.translucent += 1;
+                if (alpha == 0) counts.transparent += 1 else if (alpha == 255) counts.opaque_pixels += 1 else counts.translucent += 1;
             }
         }
-        if (counts.opaque + counts.translucent == 0) return null;
+        if (counts.opaque_pixels + counts.translucent == 0) return null;
         const handles = [4]u32{ self.handle, 0, 0, 0 };
         const pitches = [4]u32{ self.pitch, 0, 0, 0 };
         const offsets = [4]u32{ 0, 0, 0, 0 };
@@ -550,7 +550,7 @@ pub fn windowPreflight(fd: c_int, path: *const Path, head: *const c.struct_outpu
     if (!plane.enable(request, path.crtc, buffer.fb, @intCast(logical.width), @intCast(logical.height), at)) return;
     if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) {
         std.debug.print("clint-window-overlay SKIP id={d} overlay={d} reason=test-only-refused errno={d} opaque={d} translucent={d} transparent={d}\n",
-            .{ id, plane.id, std.c._errno().*, counts.opaque, counts.translucent, counts.transparent });
+            .{ id, plane.id, std.c._errno().*, counts.opaque_pixels, counts.translucent, counts.transparent });
         return;
     }
     if (!unchanged(fd, path, chosen, false, 0)) {
@@ -560,5 +560,5 @@ pub fn windowPreflight(fd: c_int, path: *const Path, head: *const c.struct_outpu
         return;
     }
     std.debug.print("clint-window-overlay PASS id={d} overlay={d} primary_fb={d} size={d}x{d} opaque={d} translucent={d} transparent={d} snapshot_us={d} test_us={d} primary_unchanged=1 overlay_idle=1\n",
-        .{ id, plane.id, chosen.framebuffer, logical.width, logical.height, counts.opaque, counts.translucent, counts.transparent, (prepared -| started) / 1000, (nowNs() -| prepared) / 1000 });
+        .{ id, plane.id, chosen.framebuffer, logical.width, logical.height, counts.opaque_pixels, counts.translucent, counts.transparent, (prepared -| started) / 1000, (nowNs() -| prepared) / 1000 });
 }
