@@ -387,8 +387,12 @@ test "typing reveals text behind the gliding caret and preserves the suffix" {
                 if (x >= mid_x and x < suffix_x)
                     try std.testing.expectEqual(background[i], middle[i]);
                 if (x >= suffix_x) {
-                    try std.testing.expectEqual(pixel, first[i]);
-                    try std.testing.expectEqual(pixel, middle[i]);
+                    // Small letters are nudged onto whole pixels and may spill
+                    // faintly past their advance. Without a suffix, ink here is
+                    // the new letter's own and stays hidden like the rest of it.
+                    const shown = if (value.len > 2) pixel else background[i];
+                    try std.testing.expectEqual(shown, first[i]);
+                    try std.testing.expectEqual(shown, middle[i]);
                     if (pixel != background[i]) suffix_ink += 1;
                 }
             }
