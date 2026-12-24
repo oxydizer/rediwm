@@ -152,6 +152,7 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
     parser.add_argument("--overlay-window-gpu", action="store_true", help="GPU-resident window render instead of CPU materialization for real-window TEST_ONLY")
+    parser.add_argument("--overlay-reuse", action="store_true", help="Require position-only paired overlay flips with unchanged scene")
     overlay.add_argument("--overlay-live", action="store_true", help="Experimental real-window atomic promotion/demotion with paired cursor")
     overlay.add_argument("--overlay-window-probe", action="store_true", help="TEST_ONLY actual grabbed application snapshot on an idle RGB overlay")
     overlay.add_argument("--overlay-probe", action="store_true", help="Controlled startup-only RGB overlay motion on a single native output")
@@ -174,6 +175,8 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.overlay_reuse and not args.overlay_live:
+        parser.error("--overlay-reuse requires --overlay-live")
     if args.overlay_window_gpu and not args.overlay_window_probe:
         parser.error("--overlay-window-gpu requires --overlay-window-probe")
     if (args.overlay_probe or args.overlay_pointer_probe or args.overlay_window_probe or args.overlay_live) and (not args.supervised or args.wlroots or args.idle_benchmark or args.benchmark or args.cursor_probe or args.late_schedule):
@@ -267,6 +270,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_OVERLAY_WINDOW_GPU", None)
     if args.overlay_window_gpu:
         env["REDIWM_NATIVE_OVERLAY_WINDOW_GPU"] = "1"
+    env.pop("REDIWM_NATIVE_OVERLAY_REUSE", None)
+    if args.overlay_reuse:
+        env["REDIWM_NATIVE_OVERLAY_REUSE"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_LIVE", None)
     if args.overlay_live:
         env["REDIWM_NATIVE_OVERLAY_LIVE"] = "1"
@@ -383,6 +389,11 @@ def main() -> int:
         if not match or int(match[1]) == 0 or int(match[2]) <= int(match[1]) or match[1] != match[3] or match[2] != match[4] or match[3] != match[5]:
             print("No complete promoted movement and demotion cycle observed.", flush=True)
             return 1
+        if args.overlay_reuse:
+            stats = re.search(r"repainted=(\d+) reused=(\d+) reused_completed=(\d+) reuse_rejected=(\d+) readbacks=(\d+) readback_failed=(\d+)", summaries[-1])
+            if not stats or int(stats[2]) == 0 or stats[2] != stats[3] or int(stats[1]) + int(stats[2]) != int(match[2]) or int(stats[5]) == 0 or int(stats[6]) != 0:
+                print("No complete position-only overlay reuse observed.", flush=True)
+                return 1
     if args.overlay_window_probe:
         session_log = root / "state/rediwm-native/session.log"
         lines = session_log.read_text(errors="replace").splitlines() if session_log.exists() else []

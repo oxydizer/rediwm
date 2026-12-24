@@ -181,6 +181,7 @@ $(out)/gles.zig: $(out)/seat.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmabu
 test-gles: $(out)/gles.zig
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_gles.zig -Mnative_scene=$< -femit-bin=$(out)/gles-test.o
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/gles.zig -Mnative_scene=$< $(out)/gles-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1)
+	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_overlay_reuse.zig -Mnative_scene=$<
 
 $(out)/vulkan.zig: $(out)/seat.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h ../vk/dma_layout.h ../vk/pipeline_build.h ../scene_quad.h $(out)/shader_modules.h
 	zig translate-c -lc -DREDIWM_NATIVE_GPU=1 -DREDIWM_NATIVE_VULKAN=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 libdrm gbm vulkan) -I$(out) bindings.h > $@

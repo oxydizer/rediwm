@@ -5,6 +5,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const motion = @import("native_overlay_motion.zig");
 const window_model = @import("native_overlay_window.zig");
+const reuse = @import("native_overlay_reuse.zig");
 const nowNs = @import("platform").clock.monotonicNs;
 const Path = c.struct_kms_path;
 const Request = ?*c.drmModeAtomicReq;
@@ -594,8 +595,8 @@ pub fn windowPreflight(fd: c_int, path: *const Path, head: *const c.struct_outpu
 
 // Live handoff qualification. No plane assignment persists beyond a grab.
 // Until a flip retires, both primary and auxiliary slots are immutable.
-// This initial path redraws both scene parts for correctness, before any
-// position-only optimization. All presentation events use Controller's
+// With proven unchanged content, submit only paired plane coordinates.
+// All presentation events use Controller's
 // normal page-flip callback and both planes share the same atomic request.
 const LiveSlot = struct {
     window: ?*c.struct_kms_overlay_buffer = null,
@@ -610,13 +611,6 @@ const LiveSlot = struct {
         self.* = .{};
     }
 };
-
-fn inGroup(view: *const c.struct_scene_view, window: *c.struct_surface) bool {
-    var owner = view.surface;
-    if (owner == null or owner.*.root != window) return false;
-    while (owner.*.parent != null) owner = owner.*.parent;
-    return owner == window;
-}
 
 fn intersects(a: c.struct_rediwm_snap, b: c.struct_rediwm_snap) bool {
     return a.width > 0 and a.height > 0 and b.width > 0 and b.height > 0 and
@@ -634,7 +628,7 @@ fn liveBox(head: *const c.struct_output_head, window: *c.struct_surface) ?c.stru
         const node: *c.struct_wl_list = link;
         link = node.next;
         const view: *c.struct_scene_view = @fieldParentPtr("link", node);
-        if (view.item.content.opacity == 0 or !inGroup(view, window)) continue;
+        if (view.item.content.opacity == 0 or !reuse.inGroup(view, window)) continue;
         if (!window_model.contains(windowBox(head.box), windowBox(view.box))) return null;
         c.damage_include(&rect, view.box);
     }
@@ -646,7 +640,7 @@ fn liveBox(head: *const c.struct_output_head, window: *c.struct_surface) ?c.stru
         link = node.next;
         const view: *c.struct_scene_view = @fieldParentPtr("link", node);
         if (view.item.content.opacity == 0 or !intersects(view.box, rect)) continue;
-        if (inGroup(view, window)) {
+        if (reuse.inGroup(view, window)) {
             seen = true;
         } else if (seen) return null;
     }
@@ -668,6 +662,18 @@ pub const Live = struct {
     rejected: u64 = 0,
     completed: u64 = 0,
     restored: u64 = 0,
+    history: ?*reuse.Snapshot = null,
+    position_only_pending: bool = false,
+    reused: u64 = 0,
+    reused_completed: u64 = 0,
+    repainted: u64 = 0,
+    reuse_rejected: u64 = 0,
+    primary_fb: u32 = 0,
+    check_reuse: bool = false,
+    readbacks: u64 = 0,
+    readback_failed: u64 = 0,
+    last_rect: c.struct_rediwm_snap = .{},
+    last_cursor: c.struct_rediwm_snap = .{},
 
     fn init(self: *Live, fd: c_int, path: *const Path) bool {
         if (self.primary != null) return true;
@@ -690,7 +696,7 @@ pub const Live = struct {
         return true;
     }
 
-    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, slot: u1, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque) bool {
+    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque) bool {
         const rect = liveBox(head, window) orelse return false;
         if (head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen or arrow.image == null) return false;
         if (!self.init(fd, path)) return false;
@@ -698,6 +704,40 @@ pub const Live = struct {
         if (box.width <= 0 or box.height <= 0 or box.width > self.cw or box.height > self.ch or
             !window_model.contains(.{ .x = 0, .y = 0, .width = head.pixels.width, .height = head.pixels.height },
                 .{ .x = box.x, .y = box.y, .width = @intCast(self.cw), .height = @intCast(self.ch) })) return false;
+        const slot = 1 - front;
+        var current: reuse.Snapshot = .{};
+        if (allow_reuse) {
+            current.take(head, window, rect);
+            if (self.history == null) {
+                self.history = std.heap.c_allocator.create(reuse.Snapshot) catch null;
+                if (self.history) |history| history.* = .{};
+            }
+            if (self.history) |history| {
+                if (!self.active) history.valid = false;
+                const visible = &self.slots[front];
+                if (self.active and history.matches(&current) and visible.window != null and
+                    visible.arrow.fb != 0 and visible.stamp.revision == arrow.stamp.revision and
+                    visible.stamp.position.width == box.width and visible.stamp.position.height == box.height and
+                    (rect.x != self.last_rect.x or rect.y != self.last_rect.y or box.x != self.last_cursor.x or box.y != self.last_cursor.y)) {
+                    const request: Request = c.drmModeAtomicAlloc();
+                    if (request != null) {
+                        defer c.drmModeAtomicFree(request);
+                        if (self.overlay.?.position(request, .{ .x = @intCast(rect.x - head.box.x), .y = @intCast(rect.y - head.box.y) }) and
+                            self.cursor.?.position(request, .{ .x = @intCast(box.x), .y = @intCast(box.y) }) and
+                            c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) == 0) {
+                            history.* = current;
+                            self.last_rect = rect;
+                            self.last_cursor = box;
+                            self.position_only_pending = true;
+                            self.frames += 1;
+                            self.reused += 1;
+                            return true;
+                        }
+                    }
+                    self.reuse_rejected += 1;
+                }
+            }
+        }
         const target = &self.slots[slot];
         const w: u32 = @intCast(rect.width);
         const h: u32 = @intCast(rect.height);
@@ -733,7 +773,38 @@ pub const Live = struct {
             std.debug.print("clint-live-overlay enter id={d} plane={d} size={d}x{d}\n", .{ window.map_id, self.overlay.?.id, w, h });
         }
         self.active = true;
+        self.position_only_pending = false;
+        self.last_rect = rect;
+        self.last_cursor = box;
+        if (self.history) |history| history.* = current;
+        self.primary_fb = fb;
+        self.check_reuse = true;
+        self.repainted += 1;
         self.frames += 1;
+        return true;
+    }
+
+    // Read back all three active FBs on the first reuse after a redraw.
+    // No extra ioctls on subsequent movement of the exact same buffers.
+    pub fn reusedPresented(self: *Live, fd: c_int, front: u1) bool {
+        self.reused_completed += 1;
+        if (!self.check_reuse) return true;
+        self.check_reuse = false;
+        const visible = &self.slots[front];
+        const planes = [_]u32{ self.primary.?.id, self.overlay.?.id, self.cursor.?.id };
+        const fbs = [_]u32{ self.primary_fb, c.kms_overlay_fb(visible.window), visible.arrow.fb };
+        for (planes, fbs) |plane, fb| {
+            const readback: *c.drmModePlane = c.drmModeGetPlane(fd, plane) orelse {
+                self.readback_failed += 1;
+                return false;
+            };
+            defer c.drmModeFreePlane(readback);
+            if (readback.fb_id != fb) {
+                self.readback_failed += 1;
+                return false;
+            }
+        }
+        self.readbacks += 1;
         return true;
     }
 
@@ -749,6 +820,8 @@ pub const Live = struct {
             !overlay.add(request, overlay.crtc, 0) or !arrow.add(request, arrow.fb, 0) or !arrow.add(request, arrow.crtc, 0)) return false;
         if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) != 0) return false;
         self.active = false;
+        self.position_only_pending = false;
+        if (self.history) |history| history.valid = false;
         self.demoting = true;
         self.exited += 1;
         return true;
@@ -764,8 +837,10 @@ pub const Live = struct {
     }
 
     pub fn release(self: *Live, fd: c_int, gpu: ?*c.struct_kms_gpu) void {
+        if (self.history) |history| std.heap.c_allocator.destroy(history);
+        self.history = null;
         for (&self.slots) |*slot| slot.clear(fd, gpu);
         if (self.primary != null) _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 0);
-        std.debug.print("clint-live-overlay summary entered={d} frames={d} exited={d} rejected={d} completed={d} restored={d}\n", .{ self.entered, self.frames, self.exited, self.rejected, self.completed, self.restored });
+        std.debug.print("clint-live-overlay summary entered={d} frames={d} exited={d} rejected={d} completed={d} restored={d} repainted={d} reused={d} reused_completed={d} reuse_rejected={d} readbacks={d} readback_failed={d}\n", .{ self.entered, self.frames, self.exited, self.rejected, self.completed, self.restored, self.repainted, self.reused, self.reused_completed, self.reuse_rejected, self.readbacks, self.readback_failed });
     }
 };

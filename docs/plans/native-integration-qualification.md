@@ -725,3 +725,29 @@ release, and correct fallback at output edges. The harness requires a
 completed promotion/movement/demotion cycle and reconciles accepted and
 completed flip counts. No position-only reuse or performance claim yet:
 that requires a stable-background/content gate and separate measurement.
+
+### Position-only paired scanout reuse
+
+Add `--overlay-reuse` to `--overlay-live` for the opt-in A/B run.
+The reuse proof records at most 128 visible leaves from the unculled
+stack in order. Compare the output, window identity and size, relative
+window rectangles, absolute background rectangles, image generations,
+source geometry and color state. A pixel-identical owned replacement
+may use the immediate predecessor's generation; unknown generations,
+changed content, new layers and overflow require a full redraw.
+Do not retain pointers to client surfaces in the evidence.
+
+Only after a completed promotion may the same three framebuffers
+remain active. Submit only overlay and cursor coordinates in one
+atomic page-flip request and keep the current GPU slot on completion.
+A failed position-only request falls back to the complete redraw.
+The first reuse after each complete redraw verifies the three active
+framebuffer IDs in DRM readback; a mismatch fails qualification.
+Capture or grab loss still requires full atomic demotion.
+
+Repeat the visual qualification with Files and Editor, then overlap
+other windows, change content, and release the grab. The summary must
+show nonzero `reused`, `reused_completed == reused`, `repainted + reused
+== frames`, nonzero `readbacks` and zero `readback_failed`; the earlier
+handoff and restoration checks must still pass. This establishes
+position-only transactions, not an input-to-photon latency result.

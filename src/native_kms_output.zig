@@ -365,7 +365,7 @@ pub const Controller = struct {
             self.hdr == null and !self.bypass and !server.capture_suspended and server.locker == null and
             !c.desktop_capturing(server) and !c.capture_requested(server, self.index) and
             seat.*.transfer == null and c.popup_grab(server) == null) {
-            if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, slot, target, cursor, self)) {
+            if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, target, cursor, self)) {
                 self.hardware_cursor = true;
                 return true;
             }
@@ -507,7 +507,9 @@ pub const Controller = struct {
             if (!self.gpu_pending and !c.kms_cursor_hide(self.gpu)) return false;
         }
         if (self.gpu_pending) {
-            buffer.cursor = cursor.stamp;
+            if (has_gpu and self.live.position_only_pending) {
+                self.buffers[self.front].cursor = cursor.stamp;
+            } else buffer.cursor = cursor.stamp;
         } else {
             // Neither CPU slot tracks damage while GPU buffers are on screen.
             if (self.gpu_front) damage = whole;
@@ -524,7 +526,7 @@ pub const Controller = struct {
         }
         c.submit_frames(server, self.index);
         const capture_started = if (self.timing.target_enabled) nowNs() else 0;
-        self.capture_ticket = self.stageCapture(&cursor);
+        self.capture_ticket = if (has_gpu and self.live.active) 0 else self.stageCapture(&cursor);
         if (self.timing.target_enabled) {
             self.timing.stages.capture_staged = self.capture_ticket != 0;
             if (capture_started != 0) self.timing.stages.capture_submit_ns = nowNs() -| capture_started;
@@ -582,12 +584,18 @@ pub const Controller = struct {
             self.closeProbe();
         }
         const server = self.kms.server;
-        self.front = 1 - self.front;
+        const position_only = has_gpu and self.live.position_only_pending;
+        self.front = if (has_gpu) @import("native_overlay_reuse.zig").presentedFront(self.front, position_only) else 1 - self.front;
         self.pending = false;
         self.gpu_front = self.gpu_pending;
         self.hardware_front = self.gpu_pending and self.hardware_cursor;
         if (has_gpu) {
-            c.kms_gpu_release(self.gpu, 1 - self.front);
+            if (!position_only) c.kms_gpu_release(self.gpu, 1 - self.front);
+            if (position_only and !self.live.reusedPresented(self.kms.fd, self.front)) {
+                std.debug.print("clint-live-overlay FAIL position-only framebuffer readback\n", .{});
+                c.desktop_session_failed(server);
+            }
+            self.live.position_only_pending = false;
             if (self.kms.overlay_live and self.live.active) self.live.completed += 1;
             if (self.kms.overlay_live and self.live.demoting) {
                 self.live.restored += 1;
