@@ -91,6 +91,7 @@ def main() -> int:
     parser.add_argument("--duration", type=int, default=120, help="Automatic exit after 30–600 seconds")
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     parser.add_argument("--profile-kms", action="store_true", help="Print bounded physical KMS timing summaries on exit")
+    parser.add_argument("--profile-kms-target", action="store_true", help="Also query each SDR flip's next nominal vblank sequence (fixed refresh only)")
     x = parser.add_mutually_exclusive_group()
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
@@ -128,8 +129,13 @@ def main() -> int:
         parser.error(f"Missing native executable: {launch[4]}")
     root = Path(tempfile.mkdtemp(prefix=".rediwm-native-hw.", dir=Path.home()))
     env = private_environment(dict(os.environ), root, prefix)
-    if args.profile_kms:
+    # Do not let inherited profiling flags enable extra DRM queries.
+    env.pop("REDIWM_NATIVE_KMS_TARGET", None)
+    env.pop("REDIWM_NATIVE_KMS_TIMING", None)
+    if args.profile_kms or args.profile_kms_target:
         env["REDIWM_NATIVE_KMS_TIMING"] = "1"
+    if args.profile_kms_target:
+        env["REDIWM_NATIVE_KMS_TARGET"] = "1"
     log = root / "hardware.log"
     print(f"HEAD {actual}\nLocal VT {vt}\nPrivate test directory {root}\nLog {log}", flush=True)
     print("Your other login and files are not replaced. This test ends automatically. Do not lock or suspend yet.",
@@ -149,10 +155,12 @@ def main() -> int:
     if args.supervised:
         print(f"Supervisor log: {root / 'state/rediwm-native/session.log'}", flush=True)
     print(f"Private files retained at {root}. Physical visual checks require your confirmation.", flush=True)
-    if args.profile_kms:
+    if args.profile_kms or args.profile_kms_target:
         timing_log = root / "state/rediwm-native/session.log" if args.supervised else log
         lines = timing_log.read_text(errors="replace").splitlines() if timing_log.exists() else []
         prefixes = ("clint-kms ", "clint-kms-deadlines ", "clint-kms-latency ")
+        if args.profile_kms_target:
+            prefixes += ("clint-kms-target ",)
         rows = [line for line in lines if line.startswith(prefixes)]
         diagnostics = [line for line in lines if line.startswith("native KMS GPU ")]
         if diagnostics:

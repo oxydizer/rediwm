@@ -87,7 +87,10 @@ pub const Controller = struct {
 
     pub fn prepare(self: *Controller) bool {
         const fd = self.kms.fd;
-        if (self.kms.timing_enabled) self.timing = Timing.Trace.init(nowNs(), @intCast(@max(0, self.path.mode.refresh_mhz)));
+        if (self.kms.timing_enabled) {
+            self.timing = Timing.Trace.init(nowNs(), @intCast(@max(0, self.path.mode.refresh_mhz)));
+            self.timing.target_enabled = self.kms.target_timing_enabled;
+        }
         if (has_gpu) {
             self.hdr = c.kms_hdr_create(fd, &self.path, &self.limits);
             self.path.hdr_white = if (self.hdr != null) self.limits.white else 0;
@@ -220,9 +223,22 @@ pub const Controller = struct {
     }
 
     fn pageFlip(self: *Controller, fb: u32) bool {
+        // Extra ioctl is opt-in and read-only. Never change the actual flip
+        // request or wait for a vblank when measuring the next sequence.
+        const sample: ?Timing.SequenceSample = if (self.timing.target_enabled) probe: {
+            var sequence: u64 = 0;
+            var vblank_ns: u64 = 0;
+            const started = nowNs();
+            const queried = c.drmCrtcGetSequence(self.kms.fd, self.path.crtc, &sequence, &vblank_ns) == 0;
+            const returned = nowNs();
+            self.timing.recordTargetQuery(started, returned, queried);
+            break :probe if (queried) .{ .sequence = sequence, .vblank_ns = vblank_ns, .queried_ns = returned } else null;
+        } else null;
         const queued_at = if (self.kms.timing_enabled) nowNs() else 0;
         const ok = c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self) == 0;
-        if (ok and self.kms.timing_enabled) self.timing.accepted(queued_at);
+        if (ok and self.kms.timing_enabled) {
+            if (self.timing.target_enabled) self.timing.acceptedTarget(sample, queued_at, nowNs()) else self.timing.accepted(queued_at);
+        }
         return ok;
     }
 

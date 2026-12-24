@@ -32,6 +32,7 @@ pub const Kms = struct {
     started: bool = false,
     cpu_stale: bool = false,
     timing_enabled: bool = false,
+    target_timing_enabled: bool = false,
     fd: c_int,
     outputs: [c.MAX_HEADS]Controller = undefined,
     count: usize = 0,
@@ -318,7 +319,15 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const valid = if (path) |device| fd == -1 and device[0] != 0 else fd >= 3;
     if (!valid or c.getenv("WAYLAND_SOCKET") != null) return 2;
     const timing_env = c.getenv("REDIWM_NATIVE_KMS_TIMING");
-    var kms: Kms = .{ .fd = fd, .path = path, .host = host, .timing_enabled = timing_env != null and c.strcmp(timing_env, "1") == 0 };
+    const target_env = c.getenv("REDIWM_NATIVE_KMS_TARGET");
+    const target_timing = target_env != null and c.strcmp(target_env, "1") == 0;
+    var kms: Kms = .{
+        .fd = fd,
+        .path = path,
+        .host = host,
+        .timing_enabled = target_timing or (timing_env != null and c.strcmp(timing_env, "1") == 0),
+        .target_timing_enabled = target_timing,
+    };
     const native: c.struct_native_output = .{
         .model = "KMS",
         .description = "RediWM KMS output",

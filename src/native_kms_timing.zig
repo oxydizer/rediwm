@@ -40,7 +40,27 @@ const Metric = struct {
 };
 
 pub const Outcome = enum { failed, kept, modeset, gpu, bypass, software };
-const Pending = struct { begin_ns: u64, queue_ns: u64 };
+const Pending = struct { begin_ns: u64, queue_ns: u64, target: ?u32 };
+
+// Snapshot returned by DRM_IOCTL_CRTC_GET_SEQUENCE. The normal legacy
+// PageFlip request is unchanged; this only predicts its next sequence.
+pub const SequenceSample = struct {
+    sequence: u64,
+    vblank_ns: u64,
+    queried_ns: u64,
+};
+
+fn expectedNext(period_ns: u64, sample: SequenceSample, before_ns: u64, after_ns: u64) ?u32 {
+    if (period_ns <= tolerance or sample.vblank_ns == 0 or sample.queried_ns == 0 or
+        before_ns < sample.queried_ns or after_ns < before_ns or
+        sample.vblank_ns > sample.queried_ns +| tolerance) return null;
+    // Only classify the request if the ioctl returned successfully with a
+    // full guard before the nominal next vblank. Near-boundary requests and
+    // stale sequence timestamps remain explicitly unclassified.
+    const cutoff = sample.vblank_ns +| (period_ns - tolerance);
+    if (after_ns > cutoff) return null;
+    return @truncate(sample.sequence +% 1);
+}
 const Presentation = struct {
     sequence: u64,
     time_ns: u64,
@@ -55,6 +75,18 @@ pub const Trace = struct {
     period_ns: u64 = 0,
     attempt_ns: u64 = 0,
     queue_ns: u64 = 0,
+    target_enabled: bool = false,
+    expected_sequence: ?u32 = null,
+    target_queries: u64 = 0,
+    target_query_failed: u64 = 0,
+    target_guard_rejected: u64 = 0,
+    target_eligible: u64 = 0,
+    target_matched: u64 = 0,
+    target_later: u64 = 0,
+    target_earlier: u64 = 0,
+    target_abandoned: u64 = 0,
+    target_max_late: u64 = 0,
+    target_query_wall: Metric = .{},
     pending: ?Pending = null,
     previous: ?Presentation = null,
     publishes: u64 = 0,
@@ -114,6 +146,7 @@ pub const Trace = struct {
     pub fn begin(self: *Trace, now_ns: u64) void {
         self.attempt_ns = now_ns;
         self.queue_ns = 0;
+        self.expected_sequence = null;
     }
 
     // Called only after an accepted DRM submission, with the time immediately
@@ -121,6 +154,28 @@ pub const Trace = struct {
     // therefore records the accepted software request, not the failed one.
     pub fn accepted(self: *Trace, before_ns: u64) void {
         self.queue_ns = before_ns;
+    }
+
+    pub fn recordTargetQuery(self: *Trace, started_ns: u64, returned_ns: u64, ok: bool) void {
+        self.target_queries +|= 1;
+        if (!ok) self.target_query_failed +|= 1;
+        if (started_ns != 0 and returned_ns >= started_ns) self.target_query_wall.add(returned_ns - started_ns);
+    }
+
+    // A failed ioctl must not carry a target into a later fallback.
+    // Called only after the corresponding legacy page flip succeeds.
+    pub fn acceptedTarget(self: *Trace, sample: ?SequenceSample, before_ns: u64, after_ns: u64) void {
+        self.accepted(before_ns);
+        self.expected_sequence = if (sample) |value| expectedNext(self.period_ns, value, before_ns, after_ns) else null;
+        if (sample != null and self.expected_sequence == null) self.target_guard_rejected +|= 1;
+    }
+
+    fn abandon(self: *Trace) void {
+        if (self.pending) |pending| {
+            self.abandoned +|= 1;
+            if (pending.target != null) self.target_abandoned +|= 1;
+            self.pending = null;
+        }
     }
 
     pub fn finish(self: *Trace, now_ns: u64, outcome: Outcome) void {
@@ -137,9 +192,10 @@ pub const Trace = struct {
             .kept => self.kept +|= 1,
             .modeset => self.modesets +|= 1,
             .gpu, .bypass, .software => {
-                if (self.pending != null) self.abandoned +|= 1;
-                self.pending = .{ .begin_ns = self.attempt_ns, .queue_ns = self.queue_ns };
+                self.abandon();
+                self.pending = .{ .begin_ns = self.attempt_ns, .queue_ns = self.queue_ns, .target = self.expected_sequence };
                 self.queued +|= 1;
+                if (self.expected_sequence != null) self.target_eligible +|= 1;
                 if (valid_clock) self.primary_wall.add(now_ns - self.attempt_ns);
                 switch (outcome) {
                     .gpu => self.gpu +|= 1,
@@ -155,6 +211,19 @@ pub const Trace = struct {
         const submitted = self.pending orelse return;
         self.pending = null;
         self.completed +|= 1;
+        if (submitted.target) |target| {
+            // Page flip events expose a 32-bit sequence. Compare modulo
+            // that width, including wrap from 0xffffffff to zero.
+            const delta: i32 = @bitCast(@as(u32, @truncate(sequence)) -% target);
+            if (delta == 0) {
+                self.target_matched +|= 1;
+            } else if (delta > 0) {
+                self.target_later +|= 1;
+                self.target_max_late = @max(self.target_max_late, @as(u64, @intCast(delta)));
+            } else {
+                self.target_earlier +|= 1;
+            }
+        }
         const queue_known = submitted.queue_ns != 0 and kernel_ns != 0;
         const callback_known = callback_ns != 0 and kernel_ns != 0;
         const queue_valid = queue_known and kernel_ns >= submitted.queue_ns;
@@ -232,10 +301,7 @@ pub const Trace = struct {
     }
 
     pub fn stop(self: *Trace) void {
-        if (self.pending != null) {
-            self.abandoned +|= 1;
-            self.pending = null;
-        }
+        self.abandon();
     }
 
     pub fn report(self: *const Trace, head: u32, connector: u32, end_ns: u64) void {
@@ -244,6 +310,9 @@ pub const Trace = struct {
         });
         std.debug.print("clint-kms-deadlines head={d} connector={d} sequence_pairs={d} nonincreasing_sequences={d} deadline_pairs={d} near_future_pairs={d} unclassified_pairs={d} unclassified_gaps={d} early_attempt_pairs={d} early_queue_pairs={d} dispatch_ahead_samples={d} dispatch_ahead_mean_us={d} dispatch_ahead_max_us={d}\n", .{
             head, connector, self.sequence_pairs, self.nonincreasing_sequences, self.deadline_pairs, self.near_future_pairs, self.sequence_pairs -| self.deadline_pairs, self.unclassified_gaps, self.early_attempt_pairs, self.early_queue_pairs, self.dispatch_ahead.count, self.dispatch_ahead.meanUs(), self.dispatch_ahead.max_ns / 1000,
+        });
+        if (self.target_enabled) std.debug.print("clint-kms-target head={d} connector={d} queries={d} query_failed={d} query_samples={d} query_mean_us={d} query_max_us={d} guard_rejected={d} eligible={d} unclassified={d} matched={d} later={d} earlier={d} abandoned={d} max_late_sequences={d}\n", .{
+            head, connector, self.target_queries, self.target_query_failed, self.target_query_wall.count, self.target_query_wall.meanUs(), self.target_query_wall.max_ns / 1000, self.target_guard_rejected, self.target_eligible, self.queued -| self.target_eligible, self.target_matched, self.target_later, self.target_earlier, self.target_abandoned, self.target_max_late,
         });
         std.debug.print("clint-kms-latency head={d} connector={d} submit_samples={d} submit_mean_us={d} submit_p95_upper_us={d} submit_max_us={d} primary_samples={d} primary_mean_us={d} primary_p95_upper_us={d} primary_max_us={d} queue_samples={d} queue_mean_us={d} queue_p95_upper_us={d} queue_max_us={d} dispatch_samples={d} dispatch_mean_us={d} dispatch_p95_upper_us={d} dispatch_max_us={d}\n", .{
             head, connector, self.submit_wall.count, self.submit_wall.meanUs(), self.submit_wall.p95UpperUs(), self.submit_wall.max_ns / 1000, self.primary_wall.count, self.primary_wall.meanUs(), self.primary_wall.p95UpperUs(), self.primary_wall.max_ns / 1000, self.queue_wait.count, self.queue_wait.meanUs(), self.queue_wait.p95UpperUs(), self.queue_wait.max_ns / 1000, self.dispatch_lag.count, self.dispatch_lag.meanUs(), self.dispatch_lag.p95UpperUs(), self.dispatch_lag.max_ns / 1000,
@@ -387,4 +456,57 @@ test "native KMS timing keeps raw sequence gaps when timestamps regress or are m
     flip(&trace, 127, 128, 129, 16, 143, 144);
     try std.testing.expectEqual(@as(u64, 3), trace.unclassified_gaps);
     try std.testing.expectEqual(@as(u64, 0), trace.deadline_pairs);
+}
+
+test "queried next sequence requires a fresh clock and a whole millisecond after ioctl" {
+    const period = 16 * ms;
+    const sample: SequenceSample = .{ .sequence = 0xffff_ffff, .vblank_ns = 100 * ms, .queried_ns = 102 * ms };
+    try std.testing.expectEqual(@as(?u32, 0), expectedNext(period, sample, 102 * ms, 115 * ms));
+    try std.testing.expectEqual(@as(?u32, null), expectedNext(period, sample, 102 * ms, 115 * ms + 1));
+    try std.testing.expectEqual(@as(?u32, null), expectedNext(period, sample, 101 * ms, 104 * ms));
+    try std.testing.expectEqual(@as(?u32, null), expectedNext(period, sample, 103 * ms, 102 * ms));
+    try std.testing.expectEqual(@as(?u32, null), expectedNext(0, sample, 102 * ms, 103 * ms));
+    var ahead = sample;
+    ahead.vblank_ns = 103 * ms + 1;
+    try std.testing.expectEqual(@as(?u32, null), expectedNext(period, ahead, 102 * ms, 103 * ms));
+    ahead.vblank_ns = 103 * ms;
+    try std.testing.expectEqual(@as(?u32, 0), expectedNext(period, ahead, 102 * ms, 103 * ms));
+}
+
+test "target probe distinguishes matched late early and abandoned flips across sequence wrap" {
+    var trace = Trace.init(ms, 60_000);
+    trace.target_enabled = true;
+    for ([_]u64{ 0x1_0000_0000, 0x1_0000_0002, 0x1_0000_0000 }, 0..) |observed, i| {
+        const start = (100 + @as(u64, @intCast(i)) * 20) * ms;
+        trace.begin(start);
+        trace.recordTargetQuery(start, start + ms, true);
+        trace.acceptedTarget(.{ .sequence = if (i == 2) 0x1_0000_0000 else 0xffff_ffff, .vblank_ns = start, .queried_ns = start + ms }, start + ms, start + 2 * ms);
+        // Third event is earlier than its target, not a wrapped late event.
+        trace.finish(start + 3 * ms, .gpu);
+        trace.presented(observed, start + 16 * ms, start + 17 * ms);
+    }
+    trace.begin(180 * ms);
+    trace.recordTargetQuery(180 * ms, 181 * ms, true);
+    trace.acceptedTarget(.{ .sequence = 4, .vblank_ns = 180 * ms, .queried_ns = 181 * ms }, 181 * ms, 182 * ms);
+    trace.finish(183 * ms, .gpu);
+    trace.stop();
+    trace.stop();
+    trace.begin(200 * ms);
+    trace.recordTargetQuery(200 * ms, 201 * ms, false);
+    trace.acceptedTarget(null, 201 * ms, 202 * ms);
+    trace.finish(203 * ms, .software);
+    trace.presented(8, 210 * ms, 211 * ms);
+    trace.begin(220 * ms);
+    trace.acceptedTarget(.{ .sequence = 8, .vblank_ns = 220 * ms, .queried_ns = 221 * ms }, 221 * ms, 240 * ms);
+    trace.finish(241 * ms, .gpu);
+    trace.presented(10, 250 * ms, 251 * ms);
+    try std.testing.expectEqual(@as(u64, 6), trace.queued);
+    try std.testing.expectEqual(@as(u64, 4), trace.target_eligible);
+    try std.testing.expectEqual(@as(u64, 1), trace.target_matched);
+    try std.testing.expectEqual(@as(u64, 1), trace.target_later);
+    try std.testing.expectEqual(@as(u64, 1), trace.target_earlier);
+    try std.testing.expectEqual(@as(u64, 1), trace.target_abandoned);
+    try std.testing.expectEqual(@as(u64, 2), trace.target_max_late);
+    try std.testing.expectEqual(@as(u64, 1), trace.target_query_failed);
+    try std.testing.expectEqual(@as(u64, 1), trace.target_guard_rejected);
 }

@@ -189,10 +189,24 @@ layout, a refused or incorrect modifier, and partial-allocation cleanup.
 A physical rerun must report GPU-ready and nonzero GPU primary flips;
 GPU-ready alone is not proof of successful scanout.
 
-A strict missed-vblank gate needs a repeatable steady workload, a
-validated fixed-refresh clock, and an explicitly known target sequence.
-This increment only observes the existing scheduler and does not alter
-its rendering or page-flip decisions.
+For a steady **fixed-refresh SDR** session, add `--profile-kms-target` to the
+private hardware runner. This enables an additional read-only
+`drmCrtcGetSequence` query immediately before each ordinary legacy page
+flip. No request flags, rendering decisions or scheduling policy change.
+The predicted target is the queried sequence plus one, modulo the
+32-bit event sequence. A prediction is eligible only if the query has a
+usable timestamp and the successful page-flip ioctl **returns** at least
+1 ms before the nominal next vblank. Missing, stale or near-deadline
+queries and HDR atomic flips remain unclassified. The extra ioctl only
+runs when explicitly requested; the query wall time is also reported.
+
+The `clint-kms-target` row records eligible/unclassified accepted flips,
+matched/earlier/later events and interrupted targets, plus the maximum
+late sequence distance. A total with no eligible/delivered targets is
+not a pass. This is a kernel-sequence comparison under a fixed-refresh
+assumption, not a claim about the optical scanout instant or VRR. First
+obtain repeatable steady GLX runs with and without the probe; assess
+coverage and overhead before enforcing a strict gate.
 
 ## 5. Before enabling this backend for a regular login
 
