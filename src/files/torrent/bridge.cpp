@@ -319,6 +319,7 @@ int torrent_handle_status(TorrentHandle const *handle, TorrentStatus *out,
     out->finished = s.is_finished;
     out->checking = s.state == lt::torrent_status::checking_files ||
                     s.state == lt::torrent_status::checking_resume_data;
+    out->loading = s.state == lt::torrent_status::checking_resume_data;
     out->failed = bool(s.errc);
     if (s.errc)
       set_error(&out->error, s.errc.message().c_str());
