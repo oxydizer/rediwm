@@ -58,8 +58,9 @@ use the NixOS module: installing just the package does not configure PAM or
 system services. Nix on other Linux distributions can build the package, but
 host graphics-driver and login integration are outside this module's scope.
 
-There is no RediWM binary cache configured yet. Nix uses cached dependencies
-where available and builds RediWM and its patched wlroots locally.
+There is no public RediWM binary cache configured yet. Nix uses cached
+dependencies where available and builds RediWM and its patched wlroots
+locally. The GitHub workflow keeps a separate dependency snapshot.
 
 ## Maintenance and checks
 
@@ -73,6 +74,29 @@ polkit and PAM configuration. The GitHub Nix workflow runs them independently
 of `scripts/make-release.sh`; Nix packages do not need a distro tarball.
 Real display-manager login, unlock, Xwayland and browser screen sharing still
 need a NixOS session acceptance check.
+
+### CI dependency snapshot
+
+The Nix workflow restores a GitHub Actions cache after installing Nix. It
+contains the registered Nix store: downloaded Nixpkgs packages, compiled
+dependencies (including patched wlroots), fixed-output Zig dependency
+fetches, and the shader toolchain. It does not cache the RediWM package or
+module-check outputs. On a cache miss a successful push or manual run
+removes those two outputs and the result link before saving the snapshot.
+It does not run a general garbage collection, which could discard build
+inputs. PRs restore but do not write caches. A successful default-branch
+push seeds a snapshot that later branches and PRs can restore.
+
+The key uses the runner OS/architecture and hashes of the flake, Nix
+expressions, wlroots patches and Zig dependency manifest, not the RediWM
+source revision. Dependency changes create a new snapshot. Nix still
+validates the dependency paths and fixed-output fetch hashes on a cold run;
+no substituter signature settings are relaxed. Each run verifies the project
+outputs are absent before the original shader, flake-check, build and
+package smoke checks. A cache miss or cache service outage falls back to the
+normal Nix build; the initial snapshot and subsequent restore must be
+verified in CI. The cache is an optimization, not a qualification result
+or a public binary distribution.
 
 When changing `build.zig.zon` dependencies, set the `zigDeps` hash in
 `nix/package.nix` (nixpkgs' `zig.fetchDeps`) to `""`, build
