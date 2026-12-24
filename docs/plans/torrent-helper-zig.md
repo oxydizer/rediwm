@@ -202,6 +202,10 @@ rule before replacing it.
   deletion manifest needs it too: it holds paths.
 - **Device numbers:** `storage_device` is `st_dev`. `platform.fs.stat` encodes a
   device differently. Use `storage.identify`.
+- **Going to sleep too early:** a restored transfer changes between two looks at it.
+  What `maintain` still has to start must also keep the engine awake (#730).
+- **Restoring over a deletion:** a command wakes the engine, which restores the saved
+  transfers. Leave one that is being deleted alone (#730).
 - **A Zig object linked by `c++`** needs `.pic`, the LLVM backend in Debug, and
   compiler-rt and the UBSan runtime from a static library.
 - **Names** are cut to 512 bytes, and folder names to 160, always at a full
