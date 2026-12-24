@@ -84,6 +84,7 @@ def plan(prefix: Path, optimize: str, jobs: int, zig_args: list[str]) -> list[La
                      f"-Dinstall-prefix={prefix}", "--prefix", str(prefix), *zig_args, "--summary", "all", "install")
     lanes = [Lane("build", (*zig, "install")), Lane("wlroots-build", wlroots_build),
              Lane("kms-timing", ("zig", "test", "src/native_kms_timing.zig", "-O", optimize)),
+             Lane("overlay-motion", ("zig", "test", "src/native_overlay_motion.zig", "-O", optimize)),
              Lane("cursor-latency", ("zig", "test", "src/native_cursor_latency.zig", "-O", optimize)),
              Lane("move-latency", ("zig", "test", "src/native_kms_move_latency.zig", "-O", optimize)),
              Lane("late-scheduling", ("zig", "test", "src/native_kms_late.zig", "-O", optimize)),

@@ -580,3 +580,37 @@ immutable position snapshots and proper lifetime barriers if physical
 measurements show main-thread contention. Qualify the cursor plane
 under primary flip load, real grabs, cursor changes, lock, output
 handoff, capture, and eventually VRR before enabling any new default.
+
+### Hardware overlay motion experiment
+
+Craptop's AMD Renoir DRM inventory reports three idle overlay planes
+(76, 85 and 94 in that boot), compatible with the active eDP CRTC.
+They expose XRGB8888, ARGB8888 and plane alpha. The cursor plane is
+256 × 256. Do not hard-code those object IDs.
+
+Before promoting an application window, qualify a single immutable
+320 × 240 XRGB8888 dumb buffer on an idle overlay above the active
+primary. The supervised `hardware_smoke.py --overlay-probe` run uses
+the seat-owned DRM descriptor at startup. It requires a single upright
+SDR GPU output with no outstanding primary flip, hides the legacy
+cursor before enabling the overlay, and checks that this is the only
+other active plane on the CRTC. It tests the plane configuration with
+ATOMIC_TEST_ONLY, without ALLOW_MODESET. It then enables the overlay
+and performs 180 blocking position-only atomic updates. It reads
+back the final coordinates and checks that the primary framebuffer
+is unchanged. It detaches the overlay before restoring ordinary
+cursor/desktop operation. Any failure aborts the isolated session.
+Normal startup does not execute this path.
+
+Report the duration of the position update (including constructing the
+two-property request), vblank sequence deltas observed at ioctl return,
+and the optional async **TEST_ONLY** result. A successful TEST_ONLY is
+not a guarantee of asynchronous presentation. The synchronous run does
+not measure input-to-photon latency or concurrent primary work. No
+asynchronous actual commit is issued in this increment.
+
+The next experiment requires real application-buffer ownership,
+correct clipping, stacking, decorations, fallback on incompatible
+scene state, and capture/lock/seat transition handling. On AMD, avoid
+mixing legacy cursor ioctls with active multiplane overlay commits;
+see [AMD MPO documentation](https://docs.kernel.org/gpu/amdgpu/display/mpo-overview.html).

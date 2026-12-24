@@ -38,6 +38,7 @@ pub const Kms = struct {
     move_probe_enabled: bool = false,
     cursor_probe: bool = false,
     cursor_immediate: bool = false,
+    overlay_probe: bool = false,
     late_enabled: bool = false,
     late_budget: Late.Budget = .{},
     late_timer: ?*c.struct_wl_event_source = null,
@@ -222,6 +223,15 @@ pub const Kms = struct {
         c.lock_presented(server, c.lock_ticket(server));
         server.batch_frames = true;
         if (!self.started) {
+            if (self.overlay_probe) {
+                // Only the isolated managed seat, with no queued primary
+                // frame. Hide the legacy cursor until the overlay is detached.
+                if (self.session == null or self.count != 1 or !self.outputs[0].probeOverlay()) {
+                    std.debug.print("clint-overlay FAIL (private KMS session aborted)\n", .{});
+                    return false;
+                }
+                c.repaint(server);
+            }
             self.started = true;
             c.ready(server);
             return true;
@@ -528,6 +538,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const move_env = c.getenv("REDIWM_NATIVE_MOVE_LATENCY");
     const late_env = c.getenv("REDIWM_NATIVE_LATE_SCHEDULE");
     const cursor_env = c.getenv("REDIWM_NATIVE_CURSOR_PROBE");
+    const overlay_env = c.getenv("REDIWM_NATIVE_OVERLAY_PROBE");
     const cursor_immediate_env = c.getenv("REDIWM_NATIVE_CURSOR_IMMEDIATE");
     const target_env = c.getenv("REDIWM_NATIVE_KMS_TARGET");
     const fence_env = c.getenv("REDIWM_NATIVE_KMS_FENCE");
@@ -543,6 +554,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .host = host,
         .idle_probe_enabled = idle_env != null and c.strcmp(idle_env, "1") == 0,
         .move_probe_enabled = move_env != null and c.strcmp(move_env, "1") == 0,
+        .overlay_probe = overlay_env != null and c.strcmp(overlay_env, "1") == 0,
         .cursor_probe = cursor_env != null and c.strcmp(cursor_env, "1") == 0,
         .cursor_immediate = cursor_immediate_env != null and c.strcmp(cursor_immediate_env, "1") == 0,
         .late_enabled = late_env != null and c.strcmp(late_env, "1") == 0,

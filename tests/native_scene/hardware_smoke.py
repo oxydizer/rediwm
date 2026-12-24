@@ -150,6 +150,7 @@ def main() -> int:
     parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out/native-hardware")
     parser.add_argument("--duration", type=int, default=120, help="Automatic exit after 30–600 seconds")
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
+    parser.add_argument("--overlay-probe", action="store_true", help="Controlled startup-only RGB overlay motion on a single native output")
     parser.add_argument("--cursor-probe", choices=("frame", "immediate"), help="Physical manual pointer-to-hardware-cursor ioctl A/B; not photon timing")
     parser.add_argument("--profile-kms", action="store_true", help="Print bounded physical KMS timing summaries on exit")
     parser.add_argument("--profile-kms-target", action="store_true", help="Also query each SDR flip's next nominal vblank sequence (fixed refresh only)")
@@ -168,6 +169,8 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.overlay_probe and (not args.supervised or args.wlroots or args.idle_benchmark or args.benchmark or args.cursor_probe or args.late_schedule):
+        parser.error("--overlay-probe requires an isolated supervised manual run")
     if args.cursor_probe and (args.wlroots or args.idle_benchmark or args.benchmark or not args.supervised):
         parser.error("--cursor-probe requires a supervised native manual workload")
     if args.cursor_probe:
@@ -252,6 +255,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_MOVE_SWEEP", None)
     env.pop("REDIWM_NATIVE_LATE_SCHEDULE", None)
     env.pop("REDIWM_NATIVE_LATE_MARGIN_MS", None)
+    env.pop("REDIWM_NATIVE_OVERLAY_PROBE", None)
+    if args.overlay_probe:
+        env["REDIWM_NATIVE_OVERLAY_PROBE"] = "1"
     env.pop("REDIWM_NATIVE_CURSOR_PROBE", None)
     env.pop("REDIWM_NATIVE_CURSOR_IMMEDIATE", None)
     if args.cursor_probe:
@@ -342,6 +348,15 @@ def main() -> int:
         groups = [Counter(tuple(line.split()[1:3]) for line in rows if line.startswith(prefix)) for prefix in prefixes]
         if not groups[0] or any(group != groups[0] for group in groups[1:]):
             print("Complete KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
+            return 1
+    if args.overlay_probe:
+        session_log = root / "state/rediwm-native/session.log"
+        lines = session_log.read_text(errors="replace").splitlines() if session_log.exists() else []
+        rows = [line for line in lines if line.startswith("clint-overlay")]
+        if rows:
+            print("\n".join(rows), flush=True)
+        if not any(row.startswith("clint-overlay PASS ") for row in rows):
+            print("Overlay probe did not complete and detach", flush=True)
             return 1
     if args.cursor_probe:
         session_log = root / "state/rediwm-native/session.log"
