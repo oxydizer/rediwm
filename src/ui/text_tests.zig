@@ -352,6 +352,34 @@ test "kerning never adds up to a stray pixel in whole-pixel text" {
     try std.testing.expectEqual(try measureWidthF("e", .manrope, 12, 1) + try measureWidthF("a", .manrope, 12, 1), try measureWidthF("ea", .manrope, 12, 1));
 }
 
+test "small whole-pixel strokes are drawn about equally strong" {
+    const before = text.rendering;
+    defer text.setFontPreferences("", "", before);
+    text.setFontPreferences("", "", .balanced);
+    const face = try setSize(.manrope, 12, 1);
+    var weakest: u8 = 255;
+    // One stem each. Unmoved, "u" peaks at 186 of 255 there and "g" at 255.
+    for ("gqdbpnru") |char| {
+        const bitmap = text.glyphBitmap(face, primaryId(.manrope), c.FT_Get_Char_Index(face.ft_face, char), false) orelse return error.NoGlyph;
+        const cols: usize = @intCast(bitmap.cols);
+        // The row three pixels above the baseline crosses stems only.
+        const row: usize = @intCast(bitmap.top - 4);
+        weakest = @min(weakest, std.mem.max(u8, bitmap.pixels[row * cols ..][0..cols]));
+    }
+    try std.testing.expect(weakest >= 215);
+}
+
+test "small whole-pixel text keeps its letters separate" {
+    const before = text.rendering;
+    defer text.setFontPreferences("", "", before);
+    for ([_]struct { text.FontRendering, f32, usize }{ .{ .balanced, 12, 2 }, .{ .crisp, 13, 2 }, .{ .balanced, 14, 1 }, .{ .smooth, 12, 1 } }) |case| {
+        text.setFontPreferences("", "", case[0]);
+        const run = try uncachedRun(.manrope, size26(case[1], 1), "tt");
+        defer gpa.free(run.glyphs);
+        try std.testing.expectEqual(case[2], run.glyphs.len);
+    }
+}
+
 test "small whole-pixel text never rounds a word space down" {
     const before = text.rendering;
     defer text.setFontPreferences("", "", before);

@@ -66,6 +66,35 @@ pub fn glyphBitmap(face: *Face, face_id: u32, index: u32, italic: bool) ?CachedG
     return glyphBitmapAt(face, face_id, index, italic, 0);
 }
 
+/// Manrope has no hinting instructions, so at small sizes the stems of g, q or
+/// d can fill a pixel column while those of n, r or u straddle two and look
+/// fainter. Returns the shift, at most a quarter pixel either way, at which
+/// this glyph's own strokes land cleanest: where its coverage is least spread
+/// out. Shapes and advances stay as they are.
+fn cleanestShift(face: *Face, index: u32) c.FT_Pos {
+    var best: c.FT_Pos = 0;
+    var best_score: u64 = 0;
+    for ([_]c.FT_Pos{ 0, -16, 16 }) |shift| {
+        var delta: c.FT_Vector = .{ .x = shift, .y = 0 };
+        c.FT_Set_Transform(face.ft_face, null, &delta);
+        defer c.FT_Set_Transform(face.ft_face, null, null);
+        if (c.FT_Load_Glyph(face.ft_face, index, face.flags) != 0) return 0;
+        if (c.FT_Render_Glyph(face.ft_face.*.glyph, c.FT_RENDER_MODE_NORMAL) != 0) return 0;
+        const bitmap = face.ft_face.*.glyph.*.bitmap;
+        if (bitmap.pixel_mode != c.FT_PIXEL_MODE_GRAY or bitmap.width == 0 or bitmap.rows == 0) return 0;
+        const pixels = copyBitmapRows(bitmap, @intCast(bitmap.width), @intCast(bitmap.rows), 1) orelse return 0;
+        defer gpa.free(pixels);
+        var score: u64 = 0;
+        for (pixels) |coverage| score += @as(u64, coverage) * coverage;
+        // Stay put unless moving clearly helps.
+        if (score * 50 > best_score * 51) {
+            best = shift;
+            best_score = score;
+        }
+    }
+    return best;
+}
+
 /// On a cache miss FreeType translates the hinted outline by 0, 1/4, 1/2
 /// or 3/4 of a device pixel before computing grayscale coverage.
 pub fn glyphBitmapAt(face: *Face, face_id: u32, index: u32, italic: bool, phase: u2) ?CachedGlyph {
@@ -76,9 +105,11 @@ pub fn glyphBitmapAt(face: *Face, face_id: u32, index: u32, italic: bool, phase:
     // Manrope has no italic face. Slant the outline after hinting, keeping
     // advances and baselines intact, and restore the shared face immediately.
     var matrix: c.FT_Matrix = .{ .xx = 65536, .xy = 13930, .yx = 0, .yy = 65536 };
-    var delta: c.FT_Vector = .{ .x = @as(c.FT_Pos, phase) * 16, .y = 0 };
-    if (slant or phase != 0) c.FT_Set_Transform(face.ft_face, if (slant) &matrix else null, &delta);
-    defer if (slant or phase != 0) c.FT_Set_Transform(face.ft_face, null, null);
+    const nudge = if (!slant and phase == 0 and text.nudgesGlyphs(face)) cleanestShift(face, index) else 0;
+    var delta: c.FT_Vector = .{ .x = @as(c.FT_Pos, phase) * 16 + nudge, .y = 0 };
+    const moved = slant or delta.x != 0;
+    if (moved) c.FT_Set_Transform(face.ft_face, if (slant) &matrix else null, &delta);
+    defer if (moved) c.FT_Set_Transform(face.ft_face, null, null);
     if (c.FT_Load_Glyph(face.ft_face, index, face.flags) != 0) return null;
     if (c.FT_Render_Glyph(face.ft_face.*.glyph, c.FT_RENDER_MODE_NORMAL) != 0) return null;
 
