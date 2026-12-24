@@ -751,3 +751,24 @@ show nonzero `reused`, `reused_completed == reused`, `repainted + reused
 == frames`, nonzero `readbacks` and zero `readback_failed`; the earlier
 handoff and restoration checks must still pass. This establishes
 position-only transactions, not an input-to-photon latency result.
+
+### Cursor edge placement during paired drag
+
+The cursor framebuffer has the hardware-required dimensions, including
+transparent padding. A 32×32 visible sprite in a 256×256 buffer should
+not exclude a window drag hundreds of pixels before an output edge.
+Add `--overlay-edge-cursor` to the paired live/reuse run to try signed
+CRTC coordinates. The sprite itself must intersect the output. Keep
+the original source rectangle, framebuffer and hotspot; do not clamp
+the cursor or warp input. The driver may reject signed or clipped
+placement: use the existing complete redraw/atomic demotion fallback.
+
+Drag a small window by its far-right/far-bottom titlebar or handle while
+keeping the window group inside the output. Return to the center and
+release. Also test near the upper-left edge. Confirm that the cursor
+does not jump, vanish, or separate from the window. Require nonzero
+`edge_accepted`, `edge_completed == edge_accepted`, and
+`edge_attempted == edge_accepted + edge_rejected`, along with all existing
+live and reuse accounting. This isolates cursor clipping from future
+partial-window overlay clipping; the promoted window must still be
+fully contained.

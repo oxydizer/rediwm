@@ -365,7 +365,7 @@ pub const Controller = struct {
             self.hdr == null and !self.bypass and !server.capture_suspended and server.locker == null and
             !c.desktop_capturing(server) and !c.capture_requested(server, self.index) and
             seat.*.transfer == null and c.popup_grab(server) == null) {
-            if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, target, cursor, self)) {
+            if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, target, cursor, self)) {
                 self.hardware_cursor = true;
                 return true;
             }
@@ -596,7 +596,10 @@ pub const Controller = struct {
                 c.desktop_session_failed(server);
             }
             self.live.position_only_pending = false;
-            if (self.kms.overlay_live and self.live.active) self.live.completed += 1;
+            if (self.kms.overlay_live and self.live.active) {
+                self.live.completed += 1;
+                self.live.completeEdge();
+            }
             if (self.kms.overlay_live and self.live.demoting) {
                 self.live.restored += 1;
                 self.live.demoting = false;

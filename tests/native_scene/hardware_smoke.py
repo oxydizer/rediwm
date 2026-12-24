@@ -152,6 +152,7 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
     parser.add_argument("--overlay-window-gpu", action="store_true", help="GPU-resident window render instead of CPU materialization for real-window TEST_ONLY")
+    parser.add_argument("--overlay-edge-cursor", action="store_true", help="Allow a visible cursor at signed/clipped screen coordinates")
     parser.add_argument("--overlay-reuse", action="store_true", help="Require position-only paired overlay flips with unchanged scene")
     overlay.add_argument("--overlay-live", action="store_true", help="Experimental real-window atomic promotion/demotion with paired cursor")
     overlay.add_argument("--overlay-window-probe", action="store_true", help="TEST_ONLY actual grabbed application snapshot on an idle RGB overlay")
@@ -175,6 +176,8 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.overlay_edge_cursor and not args.overlay_live:
+        parser.error("--overlay-edge-cursor requires --overlay-live")
     if args.overlay_reuse and not args.overlay_live:
         parser.error("--overlay-reuse requires --overlay-live")
     if args.overlay_window_gpu and not args.overlay_window_probe:
@@ -270,6 +273,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_OVERLAY_WINDOW_GPU", None)
     if args.overlay_window_gpu:
         env["REDIWM_NATIVE_OVERLAY_WINDOW_GPU"] = "1"
+    env.pop("REDIWM_NATIVE_OVERLAY_EDGE_CURSOR", None)
+    if args.overlay_edge_cursor:
+        env["REDIWM_NATIVE_OVERLAY_EDGE_CURSOR"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_REUSE", None)
     if args.overlay_reuse:
         env["REDIWM_NATIVE_OVERLAY_REUSE"] = "1"
@@ -393,6 +399,11 @@ def main() -> int:
             stats = re.search(r"repainted=(\d+) reused=(\d+) reused_completed=(\d+) reuse_rejected=(\d+) readbacks=(\d+) readback_failed=(\d+)", summaries[-1])
             if not stats or int(stats[2]) == 0 or stats[2] != stats[3] or int(stats[1]) + int(stats[2]) != int(match[2]) or int(stats[5]) == 0 or int(stats[6]) != 0:
                 print("No complete position-only overlay reuse observed.", flush=True)
+                return 1
+        if args.overlay_edge_cursor:
+            edge = re.search(r"edge_attempted=(\d+) edge_accepted=(\d+) edge_completed=(\d+) edge_rejected=(\d+)", summaries[-1])
+            if not edge or int(edge[2]) == 0 or edge[2] != edge[3] or int(edge[1]) != int(edge[2]) + int(edge[4]):
+                print("No complete clipped-cursor overlay presentation observed.", flush=True)
                 return 1
     if args.overlay_window_probe:
         session_log = root / "state/rediwm-native/session.log"

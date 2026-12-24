@@ -42,3 +42,40 @@ test "reject clipping and integer overflow" {
     try std.testing.expect(!contains(screen, .{ .x = 1800, .y = 10, .width = 320, .height = 240 }));
     try std.testing.expect(!contains(screen, .{ .x = std.math.maxInt(i32), .y = 10, .width = 320, .height = 240 }));
 }
+
+// A cursor sprite can be visible even when its padded hardware buffer
+// overhangs the screen. Preserve the original hotspot: do not clamp or
+// crop the source. The driver is the authority on signed plane placement.
+pub const CursorPlacement = enum { contained, clipped };
+
+pub fn cursorPlacement(output: Box, sprite: Box, width: u32, height: u32, allow_edge: bool) ?CursorPlacement {
+    if (output.width <= 0 or output.height <= 0 or sprite.width <= 0 or sprite.height <= 0 or
+        sprite.width > width or sprite.height > height or width > std.math.maxInt(i32) or height > std.math.maxInt(i32)) return null;
+    const plane: Box = .{ .x = sprite.x, .y = sprite.y, .width = @intCast(width), .height = @intCast(height) };
+    if (contains(output, plane)) return .contained;
+    if (!allow_edge or sprite.x >= @as(i64, output.x) + output.width or sprite.y >= @as(i64, output.y) + output.height or
+        @as(i64, sprite.x) + sprite.width <= output.x or @as(i64, sprite.y) + sprite.height <= output.y) return null;
+    return .clipped;
+}
+
+// DRM_MODE_PROP_SIGNED_RANGE coordinates are signed 64-bit values in
+// the unsigned atomic property interface. Sign-extend before encoding.
+pub fn signedCoordinate(value: i32) u64 {
+    return @bitCast(@as(i64, value));
+}
+
+test "allow a visible cursor without clamping its padded buffer or hotspot" {
+    const screen: Box = .{ .x = 0, .y = 0, .width = 1920, .height = 1200 };
+    const internal: Box = .{ .x = 100, .y = 100, .width = 32, .height = 32 };
+    try std.testing.expectEqual(CursorPlacement.contained, cursorPlacement(screen, internal, 256, 256, false).?);
+    const right: Box = .{ .x = 1880, .y = 100, .width = 32, .height = 32 };
+    try std.testing.expect(cursorPlacement(screen, right, 256, 256, false) == null);
+    try std.testing.expectEqual(CursorPlacement.clipped, cursorPlacement(screen, right, 256, 256, true).?);
+    const top_left: Box = .{ .x = -3, .y = -5, .width = 32, .height = 32 };
+    try std.testing.expectEqual(CursorPlacement.clipped, cursorPlacement(screen, top_left, 256, 256, true).?);
+    try std.testing.expect(cursorPlacement(screen, .{ .x = -32, .y = 0, .width = 32, .height = 32 }, 256, 256, true) == null);
+    try std.testing.expect(cursorPlacement(screen, .{ .x = 1920, .y = 0, .width = 32, .height = 32 }, 256, 256, true) == null);
+    try std.testing.expect(cursorPlacement(screen, internal, 16, 16, true) == null);
+    try std.testing.expectEqual(std.math.maxInt(u64), signedCoordinate(-1));
+    try std.testing.expectEqual(@as(u64, 1920), signedCoordinate(1920));
+}

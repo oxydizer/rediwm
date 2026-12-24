@@ -171,11 +171,23 @@ const Plane = struct {
         return self.add(request, self.x, at.x) and self.add(request, self.y, at.y);
     }
 
-    fn enable(self: Plane, request: Request, crtc_id: u32, fb_id: u32, w: u32, h: u32, at: motion.Point) bool {
+    fn positionSigned(self: Plane, request: Request, x: i32, y: i32) bool {
+        return self.add(request, self.x, window_model.signedCoordinate(x)) and self.add(request, self.y, window_model.signedCoordinate(y));
+    }
+
+    fn attach(self: Plane, request: Request, crtc_id: u32, fb_id: u32, w: u32, h: u32) bool {
         return self.add(request, self.fb, fb_id) and self.add(request, self.crtc, crtc_id) and
             self.add(request, self.src_x, 0) and self.add(request, self.src_y, 0) and
             self.add(request, self.src_w, @as(u64, w) << 16) and self.add(request, self.src_h, @as(u64, h) << 16) and
-            self.add(request, self.w, w) and self.add(request, self.h, h) and self.position(request, at);
+            self.add(request, self.w, w) and self.add(request, self.h, h);
+    }
+
+    fn enable(self: Plane, request: Request, crtc_id: u32, fb_id: u32, w: u32, h: u32, at: motion.Point) bool {
+        return self.attach(request, crtc_id, fb_id, w, h) and self.position(request, at);
+    }
+
+    fn enableSigned(self: Plane, request: Request, crtc_id: u32, fb_id: u32, w: u32, h: u32, x: i32, y: i32) bool {
+        return self.attach(request, crtc_id, fb_id, w, h) and self.positionSigned(request, x, y);
     }
 
     fn detach(self: Plane, fd: c_int) bool {
@@ -672,6 +684,11 @@ pub const Live = struct {
     check_reuse: bool = false,
     readbacks: u64 = 0,
     readback_failed: u64 = 0,
+    edge_pending: bool = false,
+    edge_attempted: u64 = 0,
+    edge_accepted: u64 = 0,
+    edge_completed: u64 = 0,
+    edge_rejected: u64 = 0,
     last_rect: c.struct_rediwm_snap = .{},
     last_cursor: c.struct_rediwm_snap = .{},
 
@@ -696,14 +713,22 @@ pub const Live = struct {
         return true;
     }
 
-    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque) bool {
+    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque) bool {
         const rect = liveBox(head, window) orelse return false;
         if (head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen or arrow.image == null) return false;
         if (!self.init(fd, path)) return false;
         const box = arrow.stamp.position;
-        if (box.width <= 0 or box.height <= 0 or box.width > self.cw or box.height > self.ch or
-            !window_model.contains(.{ .x = 0, .y = 0, .width = head.pixels.width, .height = head.pixels.height },
-                .{ .x = box.x, .y = box.y, .width = @intCast(self.cw), .height = @intCast(self.ch) })) return false;
+        const placement = window_model.cursorPlacement(.{ .x = 0, .y = 0, .width = head.pixels.width, .height = head.pixels.height },
+            windowBox(box), self.cw, self.ch, allow_edge) orelse return false;
+        const edge = placement == .clipped;
+        if (edge) self.edge_attempted += 1;
+        var accepted = false;
+        defer if (edge) {
+            if (accepted) {
+                self.edge_accepted += 1;
+                self.edge_pending = true;
+            } else self.edge_rejected += 1;
+        };
         const slot = 1 - front;
         var current: reuse.Snapshot = .{};
         if (allow_reuse) {
@@ -723,7 +748,7 @@ pub const Live = struct {
                     if (request != null) {
                         defer c.drmModeAtomicFree(request);
                         if (self.overlay.?.position(request, .{ .x = @intCast(rect.x - head.box.x), .y = @intCast(rect.y - head.box.y) }) and
-                            self.cursor.?.position(request, .{ .x = @intCast(box.x), .y = @intCast(box.y) }) and
+                            self.cursor.?.positionSigned(request, box.x, box.y) and
                             c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) == 0) {
                             history.* = current;
                             self.last_rect = rect;
@@ -731,6 +756,7 @@ pub const Live = struct {
                             self.position_only_pending = true;
                             self.frames += 1;
                             self.reused += 1;
+                            accepted = true;
                             return true;
                         }
                     }
@@ -765,7 +791,7 @@ pub const Live = struct {
         defer c.drmModeAtomicFree(request);
         if (!self.primary.?.enable(request, path.crtc, fb, @intCast(head.pixels.width), @intCast(head.pixels.height), .{ .x = 0, .y = 0 }) or
             !self.overlay.?.enable(request, path.crtc, c.kms_overlay_fb(target.window), w, h, .{ .x = @intCast(rect.x - head.box.x), .y = @intCast(rect.y - head.box.y) }) or
-            !self.cursor.?.enable(request, path.crtc, target.arrow.fb, self.cw, self.ch, .{ .x = @intCast(box.x), .y = @intCast(box.y) })) return false;
+            !self.cursor.?.enableSigned(request, path.crtc, target.arrow.fb, self.cw, self.ch, box.x, box.y)) return false;
         if (!self.active and c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) return false;
         if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) != 0) return false;
         if (!self.active) {
@@ -781,7 +807,13 @@ pub const Live = struct {
         self.check_reuse = true;
         self.repainted += 1;
         self.frames += 1;
+        accepted = true;
         return true;
+    }
+
+    pub fn completeEdge(self: *Live) void {
+        if (self.edge_pending) self.edge_completed += 1;
+        self.edge_pending = false;
     }
 
     // Read back all three active FBs on the first reuse after a redraw.
@@ -841,6 +873,6 @@ pub const Live = struct {
         self.history = null;
         for (&self.slots) |*slot| slot.clear(fd, gpu);
         if (self.primary != null) _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 0);
-        std.debug.print("clint-live-overlay summary entered={d} frames={d} exited={d} rejected={d} completed={d} restored={d} repainted={d} reused={d} reused_completed={d} reuse_rejected={d} readbacks={d} readback_failed={d}\n", .{ self.entered, self.frames, self.exited, self.rejected, self.completed, self.restored, self.repainted, self.reused, self.reused_completed, self.reuse_rejected, self.readbacks, self.readback_failed });
+        std.debug.print("clint-live-overlay summary entered={d} frames={d} exited={d} rejected={d} completed={d} restored={d} repainted={d} reused={d} reused_completed={d} reuse_rejected={d} readbacks={d} readback_failed={d} edge_attempted={d} edge_accepted={d} edge_completed={d} edge_rejected={d}\n", .{ self.entered, self.frames, self.exited, self.rejected, self.completed, self.restored, self.repainted, self.reused, self.reused_completed, self.reuse_rejected, self.readbacks, self.readback_failed, self.edge_attempted, self.edge_accepted, self.edge_completed, self.edge_rejected });
     }
 };
