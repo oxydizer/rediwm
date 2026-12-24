@@ -146,7 +146,7 @@ def prepare_copy():
         catalog.write_text("".join(line for line in lines if line.strip() != "#, fuzzy"), encoding="utf-8")
     print("Building a copy with every draft switched on…", flush=True)
     # The record of shortened text exists in debug builds only.
-    subprocess.run(["zig", "build", "-Doptimize=debug"], cwd=copy, check=True)
+    subprocess.run(["zig", "build", "-Doptimize=debug", "-Dtransfers=false"], cwd=copy, check=True)
     return copy
 
 
