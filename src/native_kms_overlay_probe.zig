@@ -78,12 +78,14 @@ const Buffer = struct {
             local.stamp.position.x = 0;
             local.stamp.position.y = 0;
             if (!c.direct_cursor_paint(&local, image)) return false;
-        } else for (0..h) |y| {
-            for (0..w) |x| {
-                const border = x < 4 or y < 4 or x >= w - 4 or y >= h - 4;
-                pixels[y * stride + x] = if (target) motion.bullseye(x, y) else if (border) 0x00ffffff else if ((x / 32 + y / 32) % 2 == 0) 0x001753bb else 0x00ffb12a;
+        } else {
+            for (0..h) |y| {
+                for (0..w) |x| {
+                    const border = x < 4 or y < 4 or x >= w - 4 or y >= h - 4;
+                    pixels[y * stride + x] = if (target) motion.bullseye(x, y) else if (border) 0x00ffffff else if ((x / 32 + y / 32) % 2 == 0) 0x001753bb else 0x00ffb12a;
+                }
             }
-        };
+        }
         const handles = [4]u32{ self.handle, 0, 0, 0 };
         const pitches = [4]u32{ self.pitch, 0, 0, 0 };
         const offsets = [4]u32{ 0, 0, 0, 0 };
