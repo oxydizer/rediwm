@@ -77,7 +77,8 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     files_step.dependOn(video_install_step);
     if (ctx.transfers) {
         // Use the system C++ ABI, matching the distro's libtorrent-rasterbar.
-        const torrents = b.addSystemCommand(&.{ "sh", "-c", "exec c++ -std=c++17 -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-missing-field-initializers $(pkg-config --cflags libtorrent-rasterbar gio-unix-2.0 json-glib-1.0) \"$@\" $(pkg-config --libs libtorrent-rasterbar gio-unix-2.0 json-glib-1.0)", "build-transfers" });
+        const torrents = b.addSystemCommand(&.{"sh"});
+        torrents.addFileArg(b.path("build/transfers.sh"));
         torrents.addArg(if (optimize == .debug) "-O0" else "-O2");
         torrents.addArg("-g");
         torrents.addArg("-D_GLIBCXX_ASSERTIONS");
