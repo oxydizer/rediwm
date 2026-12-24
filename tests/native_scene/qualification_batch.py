@@ -20,7 +20,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 CORE_TARGETS = {
-    "shell": ("test-native-start-view", "test-native-notification-model", "test-native-notification-center",
+    "shell": ("test-native-taskbar-raster", "test-native-start-view", "test-native-notification-model", "test-native-notification-center",
               "test-native-emoji", "test-native-calendar", "test-native-shell-ime"),
     "services": ("test-native-audio-service", "test-native-volume", "test-native-media",
                  "test-native-battery", "test-native-power-actions", "test-native-power-menu",

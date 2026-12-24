@@ -26,6 +26,11 @@ pub fn top(bar_height: i32, btn_size: i32) f32 {
     return @floatFromInt(@divTrunc(bar_height - btn_size, 2));
 }
 
+/// Conservative lower edge of the body and the open indicator, before feather.
+pub fn paintBottom(bar_height: i32, btn_size: i32) f32 {
+    return top(bar_height, btn_size) + @as(f32, @floatFromInt(btn_size)) + indicator_gap + indicator_diameter;
+}
+
 pub const State = struct {
     hover: Anim = .{},
     open_amt: Anim = .{},

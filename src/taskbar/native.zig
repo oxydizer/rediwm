@@ -693,6 +693,64 @@ fn drawChip(self: *Bar, chip: Chip, pixels: []u32) !void {
     }
 }
 
+// Native taskbar strip uses device scale 1. Sample the expensive foreground
+// SDFs and icon only where they can contribute (including feather and the
+// open indicator). Keep the straight-alpha blend even for transparent
+// samples, so the resulting pixel quantization agrees with the full paint.
+const StripPaint = struct {
+    look: shape.Look,
+    start: Box,
+    logo: ?icons.Entry,
+    sample: start_button.Paint,
+    capture: Box,
+    capture_hover: f32,
+    capture_press: f32,
+
+    fn render(self: StripPaint, pixels: []u32, width: i32, height: i32, comptime clip: bool) void {
+        const fill = Color.bar_fill();
+        const outline = Color.outline();
+        const transparent = Color{ .r = 0, .g = 0, .b = 0, .a = 0 };
+        const button_size = metrics.buttonSize();
+        const start_x: f32 = @floatFromInt(self.start.x);
+        const start_y: f32 = @floatFromInt(self.start.y);
+        const start_right = start_x + @as(f32, @floatFromInt(button_size));
+        const start_top = start_y + start_button.top(self.start.height, button_size);
+        const start_bottom = start_y + start_button.paintBottom(self.start.height, button_size);
+        const capture_x: f32 = @floatFromInt(self.capture.x);
+        const capture_y: f32 = @floatFromInt(self.capture.y);
+        const capture_width: f32 = @floatFromInt(self.capture.width);
+        const capture_top = capture_y + @as(f32, @floatFromInt(@divTrunc(self.capture.height - metrics.trayHit(), 2)));
+        const capture_bottom = capture_top + @as(f32, @floatFromInt(metrics.trayHit()));
+        const stride: usize = @intCast(width);
+        for (0..@as(usize, @intCast(height))) |dy| {
+            const py = @as(f32, @floatFromInt(dy)) + 0.5;
+            const start_row = !clip or (py >= start_top - 1 and py <= start_bottom + 1);
+            const capture_row = !clip or (py >= capture_top - 1 and py <= capture_bottom + 1);
+            for (pixels[dy * stride ..][0..stride], 0..) |*pixel, dx| {
+                const px = @as(f32, @floatFromInt(dx)) + 0.5;
+                var color = shape.background(Color, self.look, px, py, 1, fill, outline);
+                if (self.start.width > 0) {
+                    const foreground = if (start_row and (!clip or (px >= start_x - 1 and px <= start_right + 1)))
+                        raster.paintStartPixel(self.start.x, self.logo, self.sample, self.start.height, px, py - start_y, 1, .all)
+                    else
+                        transparent;
+                    color = foreground.over(color);
+                }
+                if (self.capture.width > 0) {
+                    // A pressed capture button shrinks about its center; the
+                    // unpressed bounds still contain the full painted button.
+                    const foreground = if (capture_row and (!clip or (px >= capture_x - 1 and px <= capture_x + capture_width + 1)))
+                        Taskbar.paintCapturePixel(self.capture.height, self.capture_hover, self.capture_press, capture_x, capture_width, px, py - capture_y, 1)
+                    else
+                        transparent;
+                    color = foreground.over(color);
+                }
+                pixel.* = color.argb();
+            }
+        }
+    }
+};
+
 pub fn paint(self: *Bar, ptr: [*c]u32) !void {
     const width = self.box.width;
     const height = self.box.height;
@@ -706,21 +764,15 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
     const custom = ui.theme.global.start_button_icon;
     const logo = if (start.width > 0) self.lookup(if (custom.len > 0) custom else start_button.builtin_logo, metrics.startIconSize()) else null;
     const sample = start_button.Paint{ .hover = if (self.hover == start_id) 1 else 0, .open_amt = if (self.start.open or self.pressed == start_id) 1 else 0 };
-    for (pixels, 0..) |*pixel, i| {
-        const x: f32 = @floatFromInt(@mod(@as(i32, @intCast(i)), width));
-        const y: f32 = @floatFromInt(@divTrunc(@as(i32, @intCast(i)), width));
-        var color = shape.background(Color, look, x + 0.5, y + 0.5, 1, Color.bar_fill(), Color.outline());
-        if (start.width > 0) {
-            const py = y + 0.5 - @as(f32, @floatFromInt(start.y));
-            color = raster.paintStartPixel(start.x, logo, sample, start.height, x + 0.5, py, 1, .all).over(color);
-        }
-        if (capture.width > 0 and self.recording_status == .idle) {
-            const py = y + 0.5 - @as(f32, @floatFromInt(capture.y));
-            const press = if (self.pressed == capture_id) Taskbar.press_scale else 1;
-            color = Taskbar.paintCapturePixel(capture.height, if (self.hover == capture_id) 1 else 0, press, @floatFromInt(capture.x), @floatFromInt(capture.width), x + 0.5, py, 1).over(color);
-        }
-        pixel.* = color.argb();
-    }
+    (StripPaint{
+        .look = look,
+        .start = start,
+        .logo = logo,
+        .sample = sample,
+        .capture = if (self.recording_status == .idle) capture else .{},
+        .capture_hover = if (self.hover == capture_id) 1 else 0,
+        .capture_press = if (self.pressed == capture_id) Taskbar.press_scale else 1,
+    }).render(pixels, width, height, true);
     for (self.chips.items) |chip| try self.drawChip(chip, pixels);
     if (capture.width > 0 and self.recording_status == .idle) chip_text.drawCaptureLabel(pixels, width, height, Taskbar.capture_label, capture.x, capture.width, capture.height, 0, -capture.y, 1);
     if (capture.width > 0 and self.recording_status != .idle) {
@@ -1271,6 +1323,51 @@ pub fn snapshot(ptr: *anyopaque, serial: u32, _: u32, _: u32) void {
         .entries_offset = 0,
         .entries_total = 0,
     }, a);
+}
+
+test "native taskbar raster clips transparent foreground without changing pixels" {
+    const allocator = std.testing.allocator;
+    const width = 1920;
+    const height = 52;
+    const output = try allocator.alloc(u32, width * height);
+    defer allocator.free(output);
+    const reference = try allocator.alloc(u32, width * height);
+    defer allocator.free(reference);
+    const logo_pixels = [_]u32{ 0xffff0000, 0x80008000, 0x40000040, 0 };
+    const logo: icons.Entry = .{ .id = 1, .pixels = &logo_pixels, .size = 2 };
+    const button = metrics.buttonSize();
+    const nowNs = @import("platform").clock.monotonicNs;
+    var full_ns: u64 = 0;
+    var clipped_ns: u64 = 0;
+    for ([_]bool{ false, true }) |vertical| {
+        const w: i32 = if (vertical) height else width;
+        const h: i32 = if (vertical) width else height;
+        for ([_]bool{ false, true }) |flush| {
+            for ([_]start_button.Paint{
+                .{ .hover = 0, .open_amt = 0 },
+                .{ .hover = 1, .open_amt = 0 },
+                .{ .hover = 0.4, .open_amt = 1 },
+            }, 0..) |sample, index| {
+                const painter: StripPaint = .{
+                    .look = .{ .width = @floatFromInt(w), .height = @floatFromInt(h), .radius = 12, .outline = 1, .flush = flush, .top = false, .side = if (vertical) .left else null },
+                    .start = .{ .x = 4, .y = 4, .width = button, .height = button },
+                    .logo = if (index == 0) null else logo,
+                    .sample = sample,
+                    .capture = .{ .x = if (vertical) 2 else 260, .y = if (vertical) 240 else 0, .width = if (vertical) height - 4 else 118, .height = if (vertical) button else height },
+                    .capture_hover = sample.hover,
+                    .capture_press = if (index == 2) Taskbar.press_scale else 1,
+                };
+                var started = nowNs();
+                painter.render(reference, w, h, false);
+                full_ns += nowNs() - started;
+                started = nowNs();
+                painter.render(output, w, h, true);
+                clipped_ns += nowNs() - started;
+                try std.testing.expectEqualSlices(u32, reference, output);
+            }
+        }
+    }
+    std.debug.print("\nnative taskbar strip: full {d} us, clipped {d} us (12 paints each)\n", .{ full_ns / 1000, clipped_ns / 1000 });
 }
 
 test "native settings entry requests switch retained hosts after dispatch" {
