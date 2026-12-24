@@ -2,12 +2,15 @@
 
 const std = @import("std");
 const c = @import("c");
+const deletion = @import("deletion.zig");
 const engine = @import("engine.zig");
 const packets = @import("packets.zig");
 const state_file = @import("state_file.zig");
 const storage = @import("storage.zig");
 const Helper = @import("helper.zig").Helper;
-const Transfer = @import("transfer.zig").Transfer;
+const transfers = @import("transfer.zig");
+const DeletionMode = transfers.DeletionMode;
+const Transfer = transfers.Transfer;
 const Failure = engine.Failure;
 const Error = engine.Error;
 const Request = packets.Request;
@@ -80,9 +83,10 @@ pub fn run(self: *Helper, request: Request, failure: *Failure) Error!?[]const u8
         .list, .inspect, .files, .add, .pause_all, .stop_seeding => unreachable,
         .probe_delete => {
             if (std.c.getenv("REDIWM_TORRENT_TEST_DELETE") == null) return failure.refuse("Unknown command");
-            return failure.refuse(cannot_delete);
+            try delete(self, transfer, .permanent, true, failure);
         },
-        .delete_trash, .delete_permanent => return failure.refuse(cannot_delete),
+        .delete_trash => try delete(self, transfer, .trash, false, failure),
+        .delete_permanent => try delete(self, transfer, .permanent, false, failure),
         .remove => {
             if (transfer.attached()) |torrent| try self.session.?.remove(torrent, failure);
             _ = c.unlink(try self.stateFile(transfer.id, "ini"));
@@ -116,9 +120,19 @@ pub fn run(self: *Helper, request: Request, failure: *Failure) Error!?[]const u8
     return null;
 }
 
-/// Step 4 of docs/plans/torrent-helper-zig.md. Until then this helper is not the
-/// one that ships.
-const cannot_delete = "This build cannot delete torrents";
+/// Starts a deletion. `probe` is for tests: it stops before files are touched.
+fn delete(self: *Helper, transfer: *Transfer, mode: DeletionMode, probe: bool, failure: *Failure) Error!void {
+    transfer.deletion_mode = mode;
+    transfer.deletion_phase = .waiting_storage;
+    transfer.deletion_probe = probe;
+    self.persist(transfer, failure) catch |err| {
+        transfer.deletion_mode = .none;
+        transfer.deletion_phase = .none;
+        transfer.deletion_probe = false;
+        return err;
+    };
+    try self.advanceDeletion(transfer, failure);
+}
 
 pub fn validate(self: *Helper, info: engine.Info, failure: *Failure) Error!void {
     if (info.fileCount() > packets.max_files) return failure.refuse("This torrent exceeds the 512 file limit");
@@ -172,8 +186,7 @@ fn add(self: *Helper, request: Request, failure: *Failure) Error!*Transfer {
     defer params.deinit();
     const id = try params.id(arena, failure);
     if (self.find(id) != null) return failure.refuse("This torrent is already in Transfers");
-    if (c.unlink(try self.stateFile(id, "delete")) != 0 and std.c._errno().* != @backingInt(std.c.E.NOENT))
-        return failure.refuse("Cannot remove torrent state file");
+    try deletion.clear(arena, self.state_dir, id, failure);
 
     // A private, exclusive staging folder avoids treating incomplete payloads as
     // ordinary files and prevents an existing file from being overwritten.

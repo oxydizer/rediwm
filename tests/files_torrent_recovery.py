@@ -14,7 +14,7 @@ import shutil
 import signal
 import sys
 
-from torrent_harness import Sandbox, check_recorded, edit, keyfile, record, run_cases, strace_missing
+from torrent_harness import Sandbox, check_recorded, edit, keyfile, record, run_cases, strace_missing, wait
 
 INTERRUPTED = 'Torrent deletion interrupted; cleanup status unknown'
 RECOVERY = 'Torrent deletion recovery failed: '
@@ -205,6 +205,25 @@ def pending_deletion_only_forgets():
             assert box.files(box.storage) == before and not box.trash.exists()
 
 
+def a_command_does_not_disturb_it():
+    """A command wakes the engine, which restores the saved transfers. One that is
+    being deleted at that moment must not start over: nothing would finish it, and
+    the helper would wait for it for ever."""
+    with Deletion() as box:
+        client = box.start()
+        wait(lambda: not box.storage.exists(), 'the deletion did not start')
+        client.send(op='pause_all')
+        client.until(lambda r: not r and not list(box.state.iterdir()), 'the deletion was not finished')
+        box.check_surroundings()
+        # Nor may it keep a later deletion waiting.
+        later = box.bundle(name='later')
+        box.add(client, later)
+        client.send(op='delete_permanent', id=later.id)
+        client.until(lambda r: not r and not list(box.state.iterdir()), 'a later deletion was not finished')
+        client.close()
+        wait(lambda: box.process.poll() is not None, 'the helper still waits for a deletion')
+
+
 def refuses_without_a_valid_manifest():
     invalid = RECOVERY + 'Invalid torrent deletion manifest'
     with Deletion() as box:
@@ -392,6 +411,11 @@ def refuses_an_unsafe_trash():
         isolated_refusal(box, 'Trash metadata belongs to another path')
         assert box.trashinfo.read_text() == '[Trash Info]\nPath=/another\n'
     with Deletion(trash=True) as box:
+        box.trashinfo.parent.mkdir(parents=True)
+        # It names the right path, but no Trash writes one this long.
+        box.trashinfo.write_text(f'[Trash Info]\nPath={box.storage}\n' + '#' * 4096)
+        isolated_refusal(box, 'Unsafe existing Trash metadata')
+    with Deletion(trash=True) as box:
         box.trashed.mkdir(parents=True)
         (box.trashed / 'other.txt').write_text('other')
         isolated_refusal(box, 'Both isolated source and Trash destination exist')
@@ -491,6 +515,7 @@ def deletes_live_transfers():
 
 CASES = [writes_the_recorded_manifests, finishes_permanent_deletion, removed_but_not_recorded,
          finishes_moving_to_trash, completed_deletion_only_forgets, pending_deletion_only_forgets,
+         a_command_does_not_disturb_it,
          refuses_without_a_valid_manifest, refuses_other_storage_paths, unpublished_download, path_spelling,
          refuses_replaced_storage, refuses_a_stranger_after_the_rename, refuses_to_delete_the_torrent_file, refuses_an_unsafe_trash,
          stops_at_an_undeletable_entry, deletion_order, deletes_live_transfers]

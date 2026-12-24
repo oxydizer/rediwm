@@ -254,6 +254,11 @@ pub const Torrent = struct {
         try failure.check(c.torrent_handle_pause(self.handle, &failure.reason));
     }
 
+    /// Writes what is in memory to the files; an alert says when that is done.
+    pub fn flush(self: Torrent, failure: *Failure) Error!void {
+        try failure.check(c.torrent_handle_flush(self.handle, &failure.reason));
+    }
+
     pub fn unpause(self: Torrent, failure: *Failure) Error!void {
         try failure.check(c.torrent_handle_resume(self.handle, &failure.reason));
     }

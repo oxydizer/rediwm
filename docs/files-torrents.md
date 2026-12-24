@@ -132,15 +132,23 @@ pass.
 ### The helper in Zig
 
 `-Dtransfers-impl=zig` builds the replacement for the C++ helper instead of it. It
-does everything but delete: it refuses to, and shows an interrupted deletion
-without touching it. **Do not install it** until it is the default. To hold it to
-the contract, give it a prefix of its own and name that in the tests:
+does everything the C++ helper does. **Do not install it** until it is the default:
+it deletes users' files, and people must have tried it first. To hold it to the
+contract, give it a prefix of its own and name that in the tests:
 
 ```sh
 zig build files -Dtransfers-impl=zig --prefix ~/.cache/rediwm-zig-helper
 REDIWM_TEST_BIN_DIR=~/.cache/rediwm-zig-helper/bin python3 tests/files_torrent_contract.py
 REDIWM_TEST_BIN_DIR=~/.cache/rediwm-zig-helper/bin python3 tests/files_torrents.py
+REDIWM_TEST_BIN_DIR=~/.cache/rediwm-zig-helper/bin python3 tests/files_torrent_recovery.py
+REDIWM_TEST_BIN_DIR=~/.cache/rediwm-zig-helper/bin python3 tests/files_torrent_deletion.py
 ```
+
+Deletion is in three files. `helper.zig` takes the torrent out of libtorrent step by
+step, `deletion.zig` writes and checks the manifest, and `cleanup.zig` touches files,
+on a thread of its own. If you change `cleanup.zig`, take out the check you changed
+and see that `files_torrent_recovery.py` fails: a safety check that no test needs
+will be lost one day.
 
 `zig build test-files-torrents-bridge` runs its unit tests and those of `bridge.h`,
 its C interface to libtorrent. They stay on loopback. Run it as a normal user: one

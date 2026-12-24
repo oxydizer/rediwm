@@ -4,6 +4,7 @@
 const std = @import("std");
 const c = @import("c");
 const commands = @import("commands.zig");
+const deletion = @import("deletion.zig");
 const engine = @import("engine.zig");
 const helper = @import("helper.zig");
 const state_file = @import("state_file.zig");
@@ -29,8 +30,11 @@ pub fn all(self: *Helper) Error!void {
         if (id.len == 40 or id.len == 64) try ids.append(arena, try arena.dupe(u8, id));
     }
     for (ids.items) |id| {
-        // One that is there already is brought back into the new session.
-        if (self.find(id) == null and self.transfers.items.len >= commands.max_transfers) continue;
+        if (self.find(id)) |known| {
+            // It is being deleted. Restored, it would lose track of that.
+            if (known.deletionActive()) continue;
+            // Any other is brought back into the new session.
+        } else if (self.transfers.items.len >= commands.max_transfers) continue;
         var failure: Failure = .{};
         one(self, id, &failure) catch |err| helper.log("Restore transfer: {s}", .{failure.describe(err)});
     }
@@ -39,7 +43,7 @@ pub fn all(self: *Helper) Error!void {
 fn one(self: *Helper, id: []const u8, failure: *Failure) Error!void {
     const arena = self.arena();
     const text = try state_file.read(arena, try self.stateFile(id, "ini"), max_state) orelse return;
-    const saved = state_file.Reader.init(arena, text) orelse return;
+    const saved = state_file.Reader.init(arena, "transfer", text) orelse return;
     const transfer = try self.gpa.create(Transfer);
     transfer.* = .{ .gpa = self.gpa };
     var kept = false;
@@ -59,11 +63,10 @@ fn one(self: *Helper, id: []const u8, failure: *Failure) Error!void {
     try self.transfers.ensureUnusedCapacity(self.gpa, 1);
 
     // An interrupted deletion never goes back to the engine, or it would download
-    // again. This helper cannot finish it yet (step 4 of the plan): it shows it and
-    // leaves every file as it is.
-    const deletion = saved.integer(i32, "deletion_mode");
-    if (deletion != 0) {
-        transfer.deletion_mode = switch (deletion) {
+    // again. A manifest proves that libtorrent had let go of it: then it goes on.
+    const mode = saved.integer(i32, "deletion_mode");
+    if (mode != 0) {
+        transfer.deletion_mode = switch (mode) {
             1 => .trash,
             2 => .permanent,
             else => .none,
@@ -74,6 +77,17 @@ fn one(self: *Helper, id: []const u8, failure: *Failure) Error!void {
             "Test-only deletion probe interrupted; payload preserved"
         else
             "Torrent deletion interrupted; cleanup status unknown");
+        if (!transfer.deletion_probe) {
+            const finished = resumeDeletion(self, transfer, failure) catch |err| failed: {
+                transfer.fail(try std.fmt.allocPrint(arena, "Torrent deletion recovery failed: {s}", .{failure.describe(err)}));
+                break :failed false;
+            };
+            if (finished) {
+                // One that failed before is still in the list.
+                if (self.find(id)) |known| self.forget(known);
+                return;
+            }
+        }
         self.insert(transfer);
         kept = true;
         return;
@@ -118,4 +132,19 @@ fn one(self: *Helper, id: []const u8, failure: *Failure) Error!void {
     transfer.torrent = self.session.?.add(params, failure) catch |err| return if (err == error.Refused) {} else err;
     self.insert(transfer);
     kept = true;
+}
+
+/// Goes on with a deletion if its manifest is there and fits. True if only the
+/// registration was left. What it may touch is checked again before it does.
+fn resumeDeletion(self: *Helper, transfer: *Transfer, failure: *Failure) Error!bool {
+    const arena = self.arena();
+    const manifest = try deletion.Manifest.open(arena, self.state_dir, transfer.id) orelse return false;
+    _ = try manifest.validate(transfer, failure);
+    if (try manifest.flag("cleanup_completed", failure)) {
+        try deletion.finish(arena, self.state_dir, transfer.id, failure);
+        return true;
+    }
+    transfer.deletion_phase = .ready;
+    transfer.clear("failure");
+    return false;
 }

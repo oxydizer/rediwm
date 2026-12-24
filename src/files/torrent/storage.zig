@@ -55,7 +55,7 @@ pub fn boundary(arena: Allocator, transfer: *const Transfer, storage: []const u8
     return actual;
 }
 
-/// Opens a normalized absolute path one part at a time, following no link.
+/// Opens an absolute path one part at a time, following no link.
 pub fn openFolder(arena: Allocator, path: []const u8, failure: *Failure) Error!std.posix.fd_t {
     if (path.len < 2 or path[0] != '/') return failure.refuse("Invalid deletion root");
     const flags = c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC;
@@ -63,6 +63,7 @@ pub fn openFolder(arena: Allocator, path: []const u8, failure: *Failure) Error!s
     if (fd < 0) return failure.refuse("Cannot open filesystem root");
     var parts = std.mem.splitScalar(u8, path[1..], '/');
     while (parts.next()) |part| {
+        if (part.len == 0 and parts.index != null) continue; // "//" is "/".
         const parent = fd;
         defer _ = c.close(parent);
         if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, ".."))
@@ -71,6 +72,68 @@ pub fn openFolder(arena: Allocator, path: []const u8, failure: *Failure) Error!s
         if (fd < 0) return failure.refuse("Cannot safely open torrent storage");
     }
     return fd;
+}
+
+/// Whether `info` is the folder the transfer was given.
+pub fn isStorage(transfer: *const Transfer, info: *const c.struct_stat) bool {
+    return info.st_mode & c.S_IFMT == c.S_IFDIR and
+        info.st_dev == transfer.storage_device and info.st_ino == transfer.storage_inode;
+}
+
+/// The real path, links resolved, of as much of `path` as exists, with the rest of
+/// it added. `path` is absolute.
+fn resolved(arena: Allocator, path: []const u8, failure: *Failure) Error![]const u8 {
+    var end = path.len;
+    while (true) {
+        const start: [:0]const u8 = if (end == 0) "/" else try arena.dupeSentinel(u8, path[0..end], 0);
+        if (c.realpath(start, null)) |found| {
+            defer std.c.free(found);
+            return appended(arena, std.mem.span(@as([*:0]const u8, @ptrCast(found))), path[end..]);
+        }
+        switch (std.posix.errno(@as(c_int, -1))) {
+            .NOENT, .NOTDIR => {},
+            else => return failure.refuse("Cannot check where the original torrent file is"),
+        }
+        if (end == 0) return failure.refuse("Cannot open filesystem root");
+        end = std.mem.lastIndexOfScalar(u8, path[0..end], '/') orelse 0;
+    }
+}
+
+/// `rest` has no links: it does not exist. ".." takes back the part before it.
+fn appended(arena: Allocator, base: []const u8, rest: []const u8) Error![]const u8 {
+    var result: std.ArrayList(u8) = .empty;
+    if (!std.mem.eql(u8, base, "/")) try result.appendSlice(arena, base);
+    var parts = std.mem.tokenizeScalar(u8, rest, '/');
+    while (parts.next()) |part| {
+        if (std.mem.eql(u8, part, ".")) continue;
+        if (std.mem.eql(u8, part, "..")) {
+            result.items.len = std.mem.lastIndexOfScalar(u8, result.items, '/') orelse 0;
+            continue;
+        }
+        try result.append(arena, '/');
+        try result.appendSlice(arena, part);
+    }
+    return if (result.items.len == 0) "/" else result.items;
+}
+
+fn contains(folder: []const u8, path: []const u8) bool {
+    if (std.mem.eql(u8, folder, "/")) return true;
+    return std.mem.startsWith(u8, path, folder) and (path.len == folder.len or path[folder.len] == '/');
+}
+
+/// Refuses if the torrent file the user opened is in `folder`: as it was named, or
+/// as what a link there names.
+pub fn protectSource(arena: Allocator, transfer: *const Transfer, folder: [:0]const u8, failure: *Failure) Error!void {
+    const source = transfer.source;
+    if (source.len == 0 or std.mem.startsWith(u8, source, "magnet:?")) return;
+    if (source[0] != '/') return failure.refuse("Cannot check where the original torrent file is");
+    const found = c.realpath(folder, null) orelse return failure.refuse("Cannot safely open torrent storage");
+    defer std.c.free(found);
+    const root = std.mem.span(@as([*:0]const u8, @ptrCast(found)));
+    const slash = std.mem.lastIndexOfScalar(u8, source, '/').?;
+    const entry = try join(arena, try resolved(arena, source[0..slash], failure), source[slash + 1 ..]);
+    if (contains(root, entry) or contains(root, try resolved(arena, source, failure)))
+        return failure.refuse("Torrent storage contains the original torrent file");
 }
 
 pub const Identity = struct {
@@ -148,4 +211,52 @@ test "a transfer has one folder" {
     try testing.expectError(error.Refused, boundary(a, &transfer, staging, &failure));
     transfer.id = "../../../../../../../../../../../../etc/x";
     try testing.expectError(error.Refused, boundary(a, &transfer, staging, &failure));
+}
+
+test "a path that does not exist, resolved" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    for ([_][3][]const u8{
+        .{ "/a", "", "/a" },              .{ "/a", "/b/c", "/a/b/c" }, .{ "/a/b", "/x/../c", "/a/b/c" },
+        .{ "/a/b", "/../../../c", "/c" }, .{ "/", "b/./c/", "/b/c" },  .{ "/a", "/..", "/" },
+    }) |case| try testing.expectEqualStrings(case[2], try appended(arena.allocator(), case[0], case[1]));
+    for ([_][2][]const u8{ .{ "/a", "/a" }, .{ "/a", "/a/b" }, .{ "/", "/x" } }) |inside|
+        try testing.expect(contains(inside[0], inside[1]));
+    for ([_][2][]const u8{ .{ "/a", "/ab" }, .{ "/a/b", "/a" }, .{ "/a", "/" } }) |outside|
+        try testing.expect(!contains(outside[0], outside[1]));
+}
+
+test "the torrent file is found in the storage, however it is named" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    try tmp.dir.createDirPath(io, "storage/sub");
+    try tmp.dir.createDirPath(io, "storage2");
+    try tmp.dir.writeFile(io, .{ .sub_path = "storage/in.torrent", .data = "x" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "out.torrent", .data = "x" });
+    for ([_][2][:0]const u8{ .{ "storage/in.torrent", "to-in" }, .{ "out.torrent", "storage/to-out" }, .{ "storage", "to-storage" } }) |link|
+        try testing.expectEqual(0, c.symlink(try join(a, root, link[0]), try join(a, root, link[1])));
+    const storage = try join(a, root, "storage");
+    var failure: Failure = .{};
+    var transfer: Transfer = .{ .gpa = a };
+    for ([_][]const u8{
+        "storage/in.torrent",   "storage/sub/../in.torrent", "to-in",             "storage/to-out",    "to-storage/in.torrent",
+        "storage/gone.torrent", "storage/gone/a.torrent",    "to-storage/gone/x", "gone/../storage/x", "storage",
+    }) |name| {
+        transfer.source = try join(a, root, name);
+        try testing.expectError(error.Refused, protectSource(a, &transfer, storage, &failure));
+        try testing.expectEqualStrings("Torrent storage contains the original torrent file", failure.text());
+    }
+    for ([_][]const u8{ "out.torrent", "gone.torrent", "storage2/in.torrent", "storage/../out.torrent" }) |name| {
+        transfer.source = try join(a, root, name);
+        try protectSource(a, &transfer, storage, &failure);
+    }
+    transfer.source = "magnet:?xt=urn:btih:storage";
+    try protectSource(a, &transfer, storage, &failure);
+    transfer.source = "relative.torrent";
+    try testing.expectError(error.Refused, protectSource(a, &transfer, storage, &failure));
 }
