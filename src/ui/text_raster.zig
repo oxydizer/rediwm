@@ -150,6 +150,26 @@ pub fn blendBitmap(
     glyph: CachedGlyph,
     color: Color,
 ) void {
+    // Four pixels need sixteen float lanes. Splitting them across four
+    // narrow registers costs more than it saves on small UI glyphs.
+    const wide = (@import("std").simd.suggestVectorLength(f32) orelse 1) >= 8;
+    blendBitmapMode(wide, pixels, width, height, clip_x0, clip_y0, clip_x1, clip_y1, origin_x, origin_y, glyph, color);
+}
+
+inline fn blendBitmapMode(
+    comptime wide: bool,
+    pixels: []u32,
+    width: i32,
+    height: i32,
+    clip_x0: i32,
+    clip_y0: i32,
+    clip_x1: i32,
+    clip_y1: i32,
+    origin_x: i32,
+    origin_y: i32,
+    glyph: CachedGlyph,
+    color: Color,
+) void {
     const x_start = @max(clip_x0, @max(0, origin_x));
     const y_start = @max(clip_y0, @max(0, origin_y));
     const x_end = @min(@min(clip_x1, width), origin_x + glyph.cols);
@@ -159,9 +179,6 @@ pub fn blendBitmap(
     // destination and doing four blends for a pixel we will overwrite.
     const is_opaque = color.a == 1;
     const solid = if (is_opaque) (0xff000000 | (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b)) else 0;
-    // Four pixels need sixteen float lanes. Splitting them across four
-    // narrow registers costs more than it saves on small UI glyphs.
-    const wide = (@import("std").simd.suggestVectorLength(f32) orelse 1) >= 8;
     const ink = inkChannels(color);
     const group_ink = @shuffle(f32, ink, undefined, [16]i32{
         0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3,
@@ -170,7 +187,7 @@ pub fn blendBitmap(
     while (py < y_end) : (py += 1) {
         const source_row: usize = @intCast((py - origin_y) * glyph.cols);
         var px = x_start;
-        while (wide and @as(u32, px) + 4 <= x_end) : (px += 4) {
+        while (wide and @as(i64, px) + 4 <= @as(i64, x_end)) : (px += 4) {
             const offset = source_row + @as(usize, @intCast(px - origin_x));
             const mask: @Vector(4, u8) = glyph.pixels[offset..][0..4].*;
             if (@as(u32, @bitCast(mask)) == 0) continue;
@@ -283,4 +300,45 @@ pub inline fn byte(value: f32) u32 {
 
 pub fn devicePixels(logical: i32, scale: f32) i32 {
     return @intFromFloat(@round(@as(f32, @floatFromInt(logical)) * scale));
+}
+
+test "clipped glyph groups and tails match individual pixel blends in both modes" {
+    const std = @import("std");
+    const mask = [_]u8{ 0, 0, 0, 0, 255, 255, 255, 255, 1, 0, 254, 255, 67, 128, 93 };
+    const glyph = CachedGlyph{ .pixels = &mask, .cols = mask.len, .rows = 1, .left = 0, .top = 0 };
+    for ([_]f32{ 1, 0.6, 0 }) |alpha| {
+        const ink = Color{ .r = 0.23, .g = 0.56, .b = 0.99, .a = alpha };
+        for (0..4) |start| {
+            const initial: [mask.len + 2]u32 = @splat(0x80402010);
+            var expected = initial;
+            for (mask[start..], start..) |value, x| {
+                blendPixel(&expected[x + 1], ink, @as(f32, @floatFromInt(value)) / 255);
+            }
+            // The wide vector expression must compile and execute even
+            // when the production CPU selection chooses only the scalar path.
+            inline for (.{ false, true }) |wide| {
+                var actual = initial;
+                blendBitmapMode(wide, &actual, actual.len, 1, @intCast(start + 1), 0, actual.len, 1, 1, 0, glyph, ink);
+                try std.testing.expectEqualSlices(u32, &expected, &actual);
+            }
+            var selected = initial;
+            blendBitmap(&selected, selected.len, 1, @intCast(start + 1), 0, selected.len, 1, 1, 0, glyph, ink);
+            try std.testing.expectEqualSlices(u32, &expected, &selected);
+        }
+    }
+}
+
+test "clipped glyph groups reject empty and extreme signed clip bounds" {
+    const std = @import("std");
+    const mask = [_]u8{ 255, 255, 255, 255 };
+    const glyph = CachedGlyph{ .pixels = &mask, .cols = mask.len, .rows = 1, .left = 0, .top = 0 };
+    const ink = Color{ .r = 1, .g = 1, .b = 1, .a = 1 };
+    const initial: [4]u32 = @splat(0x80402010);
+    inline for (.{ false, true }) |wide| {
+        var actual = initial;
+        blendBitmapMode(wide, &actual, actual.len, 1, 0, 0, -1, 1, 0, 0, glyph, ink);
+        try std.testing.expectEqualSlices(u32, &initial, &actual);
+        blendBitmapMode(wide, &actual, actual.len, 1, std.math.maxInt(i32) - 2, 0, actual.len, 1, 0, 0, glyph, ink);
+        try std.testing.expectEqualSlices(u32, &initial, &actual);
+    }
 }
