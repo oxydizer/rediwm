@@ -12,6 +12,7 @@
 
 struct graphics;
 struct gpu_image;
+struct desktop_idle_sample;
 
 enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
 struct server;
@@ -43,6 +44,11 @@ struct server {
   struct wl_list captures;
   uint64_t capture_epoch, capture_ticket, capture_clipboard_sequence;
   bool capture_suspended;
+  // Enabled only for a physical benchmark with KMS timing.
+  bool (*idle_probe)(struct server *, struct desktop_idle_sample *);
+  uint64_t idle_repaints, idle_renders, idle_damaged;
+  uint64_t idle_shell_updates, idle_shell_changes, idle_shell_timers;
+  uint64_t idle_shell_workers, idle_shell_idles, idle_short_arms;
   // Optional physical GLES capture. Only the private recorder negotiates it.
   bool (*capture_gpu_offer)(struct server *, unsigned, struct wl_resource *);
   bool (*capture_gpu_valid)(struct server *, unsigned, struct wl_resource *, int, int);

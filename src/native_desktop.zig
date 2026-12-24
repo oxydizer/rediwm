@@ -540,6 +540,31 @@ const Host = struct {
             if (self.screenshot.outputs(&outputs) != 1) return "unsupported-output-count";
             return std.fmt.bufPrint(response, "ok\n{s}\n{s}\n{d} {d}\n{d}", .{ display, authority, outputs[0].width, outputs[0].height, std.c.getpid() }) catch "unavailable";
         }
+        if (std.mem.startsWith(u8, command, "idle-")) {
+            var sample: native.struct_desktop_idle_sample = undefined;
+            if (self.recording.status() != .idle or !native.desktop_benchmark_idle(self.server, &sample)) return "unavailable";
+            if (std.mem.eql(u8, command, "idle-open-calendar")) {
+                if (self.bar.menuOpen() or self.app == null) return "busy";
+                self.bar.calendar.show();
+                self.bar.layoutMenu();
+                notificationChanged(self);
+                return "ok";
+            }
+            if (std.mem.eql(u8, command, "idle-close-calendar")) {
+                if (!self.bar.calendar.open) return "not-open";
+                self.bar.dismiss();
+                notificationChanged(self);
+                return "ok";
+            }
+            if (!std.mem.eql(u8, command, "idle-sample")) return "unknown-command";
+            const menu: u32 = if (self.bar.calendar.open) 1 else if (self.bar.menuOpen()) 2 else 0;
+            return std.fmt.bufPrint(response,
+                "ok {d} {d} {d} {d} {d} {d} {d} {d} {d} {d} {d} {d} {d} {d} {d} {d} {d} {d} {d} {d} {d}",
+                .{ sample.repaints, sample.renders, sample.damaged, sample.shell_updates, sample.shell_changes,
+                   sample.shell_timers, sample.shell_workers, sample.shell_idles, sample.short_arms,
+                   sample.publishes, sample.requests, sample.attempts, sample.kept, sample.modesets, sample.failed,
+                   sample.queued, sample.completed, sample.layout_revision, sample.pending, menu, std.c.getpid() }) catch "unavailable";
+        }
         if (std.mem.eql(u8, command, "window") or std.mem.startsWith(u8, command, "move ")) {
             const move = !std.mem.eql(u8, command, "window");
             var x: c_int = 0;

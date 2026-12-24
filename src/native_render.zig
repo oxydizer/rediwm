@@ -154,6 +154,10 @@ fn render(data: ?*anyopaque) callconv(.c) void {
     if (server.failed != 0 or server.publish == null) return;
     discardHidden(server);
     server.damage = c.frame_damage(server);
+    if (server.idle_probe != null) {
+        server.idle_renders +|= 1;
+        if (server.damage.width != 0) server.idle_damaged +|= 1;
+    }
     const direct = if (server.render_direct) |scanout| scanout(server) else false;
     if (!direct and server.damage.width != 0 and !renderer.frame(server)) software_frame(server);
     // A callback, cursor, capture or lock can still need publication.
@@ -178,6 +182,7 @@ fn layoutScene(server: *Server) bool {
 
 export fn repaint(server: *Server) void {
     if (server.failed != 0 or server.publish == null) return;
+    if (server.idle_probe != null) server.idle_repaints +|= 1;
     c.popup_refresh(server);
     if (server.layer_count != 0) c.layer_order(server);
     c.desktop_order(server);

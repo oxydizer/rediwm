@@ -32,6 +32,7 @@ pub const Kms = struct {
     started: bool = false,
     cpu_stale: bool = false,
     timing_enabled: bool = false,
+    idle_probe_enabled: bool = false,
     target_timing_enabled: bool = false,
     fence_timing_enabled: bool = false,
     scene_started_ns: u64 = 0,
@@ -96,6 +97,7 @@ pub const Kms = struct {
         }
         if (!c.output_layout(server, &modes, @intCast(self.count))) return false;
         if (outputs.has_gpu) server.render_direct = renderDirect;
+        if (self.idle_probe_enabled and self.timing_enabled) server.idle_probe = idleSnapshot;
         for (self.active()) |*output| if (!output.prepare()) return false;
         if (@hasDecl(c, "gles_capture_copy")) {
             if (std.c.getenv("REDIWM_NATIVE_GPU_CAPTURE")) |value| {
@@ -149,6 +151,7 @@ pub const Kms = struct {
         if (self.fd < 0) return;
         const server = self.server;
         server.capture_suspended = true;
+        server.idle_probe = null;
         c.desktop_stop_capture(server);
         c.direct_input_stop(self.input);
         self.input = null;
@@ -216,6 +219,37 @@ pub const Kms = struct {
 fn paintCursor(server: [*c]Server, head: c_uint, window: [*c]c.struct_surface, target: ?*c.pixman_image_t) callconv(.c) bool {
     const cursor = c.direct_input_cursor(backend(server).input, &server.*.heads[head], window);
     return c.direct_cursor_paint(&cursor, target);
+}
+
+fn idleSnapshot(raw: [*c]Server, result: [*c]c.struct_desktop_idle_sample) callconv(.c) bool {
+    const server: *Server = raw;
+    const kms = backend(raw);
+    if (kms.count != 1 or kms.fd < 0 or !kms.timing_enabled) return false;
+    const output = &kms.outputs[0];
+    if (!output.enabled or !output.usesGpu() or output.hdr != null or output.path.mode.transform != 0) return false;
+    const trace = &output.timing;
+    result.* = .{
+        .repaints = server.idle_repaints,
+        .renders = server.idle_renders,
+        .damaged = server.idle_damaged,
+        .shell_updates = server.idle_shell_updates,
+        .shell_changes = server.idle_shell_changes,
+        .shell_timers = server.idle_shell_timers,
+        .shell_workers = server.idle_shell_workers,
+        .shell_idles = server.idle_shell_idles,
+        .short_arms = server.idle_short_arms,
+        .publishes = trace.publishes,
+        .requests = trace.requests,
+        .attempts = trace.attempts,
+        .kept = trace.kept,
+        .modesets = trace.modesets,
+        .failed = trace.failed,
+        .queued = trace.queued,
+        .completed = trace.completed,
+        .layout_revision = server.capture_layout_revision,
+        .pending = @intFromBool(output.pending or output.dirty or server.render_idle != null or server.frame_pending != 0),
+    };
+    return true;
 }
 
 fn captureAvailable(server: [*c]Server, index: c_uint) bool {
@@ -368,6 +402,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const valid = if (path) |device| fd == -1 and device[0] != 0 else fd >= 3;
     if (!valid or c.getenv("WAYLAND_SOCKET") != null) return 2;
     const timing_env = c.getenv("REDIWM_NATIVE_KMS_TIMING");
+    const idle_env = c.getenv("REDIWM_NATIVE_IDLE_PROBE");
     const target_env = c.getenv("REDIWM_NATIVE_KMS_TARGET");
     const fence_env = c.getenv("REDIWM_NATIVE_KMS_FENCE");
     const fence_timing = fence_env != null and c.strcmp(fence_env, "1") == 0;
@@ -376,6 +411,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .fd = fd,
         .path = path,
         .host = host,
+        .idle_probe_enabled = idle_env != null and c.strcmp(idle_env, "1") == 0,
         .timing_enabled = target_timing or (timing_env != null and c.strcmp(timing_env, "1") == 0),
         .target_timing_enabled = target_timing,
         .fence_timing_enabled = fence_timing,

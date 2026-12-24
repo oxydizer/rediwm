@@ -87,7 +87,7 @@ def valid_card(path: str) -> bool:
 
 
 
-def scripted_session(launch, env, root, duration, stream, wlroots=False):
+def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False):
     # Connected capability, inherited through the native supervisor. No path
     # socket, public automation flag, or change to the real session.
     parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -110,9 +110,13 @@ def scripted_session(launch, env, root, duration, stream, wlroots=False):
                     time.sleep(0.05)
                 report = root / "workload.log"
                 with report.open("wb") as output:
-                    command = [sys.executable, str(Path(__file__).with_name("hardware_workload.py")),
-                               "--runtime", str(root / "runtime"), "--gears-log", str(root / "glxgears.log")]
-                    command += ["--wlroots"] if wlroots else ["--fd", str(parent.fileno())]
+                    if idle:
+                        command = [sys.executable, str(Path(__file__).with_name("hardware_idle.py")),
+                                   "--fd", str(parent.fileno())]
+                    else:
+                        command = [sys.executable, str(Path(__file__).with_name("hardware_workload.py")),
+                                   "--runtime", str(root / "runtime"), "--gears-log", str(root / "glxgears.log")]
+                        command += ["--wlroots"] if wlroots else ["--fd", str(parent.fileno())]
                     with subprocess.Popen(command, cwd=root / "home", env=env, stdout=output, stderr=subprocess.STDOUT,
                                           pass_fds=() if wlroots else (parent.fileno(),), start_new_session=True) as worker:
                         parent.close()
@@ -150,6 +154,7 @@ def main() -> int:
     parser.add_argument("--profile-kms-target", action="store_true", help="Also query each SDR flip's next nominal vblank sequence (fixed refresh only)")
     parser.add_argument("--profile-kms-fence", action="store_true", help="Also sample the accepted owned SDR scanout buffer write fence without waiting")
     parser.add_argument("--wlroots", action="store_true", help="Use the default wlroots compositor and existing IPC for the benchmark")
+    parser.add_argument("--idle-benchmark", action="store_true", help="Measure quiet desktop, open calendar and closed calendar without polling")
     parser.add_argument("--benchmark", action="store_true", help="Run the deterministic private GLX/recording IPC workload; requires at least 80 seconds, supervised accelerated Xwayland")
     parser.add_argument("--gpu-capture", action="store_true", help="Require managed recorder DMA-BUF delivery, not SHM fallback")
     parser.add_argument("--fresh-capture-staging", action="store_true", help="Use a fresh private output staging allocation per capture for A/B qualification")
@@ -157,6 +162,12 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.idle_benchmark:
+        if args.benchmark or args.wlroots or args.gpu_capture or args.fresh_capture_staging or not args.supervised or not args.xwayland_gl or args.duration < 140:
+            parser.error("--idle-benchmark requires native --supervised --xwayland-gl and --duration >= 140 (no other workload)")
+        if args.profile_kms_target or args.profile_kms_fence:
+            parser.error("idle qualification needs base timing, not per-flip probes")
+        args.profile_kms = True
     if args.gpu_capture and (not args.benchmark or args.wlroots or args.fresh_capture_staging):
         parser.error("--gpu-capture requires the native benchmark without fresh SHM staging")
     if args.wlroots and (not args.benchmark or args.profile_kms or args.profile_kms_target or args.profile_kms_fence or args.fresh_capture_staging):
@@ -199,7 +210,7 @@ def main() -> int:
         parser.error(f"Missing native executable: {launch[4]}")
     root = Path(tempfile.mkdtemp(prefix=".rediwm-native-hw.", dir=Path.home()))
     env = private_environment(dict(os.environ), root, prefix)
-    if args.benchmark:
+    if args.benchmark or args.idle_benchmark:
         # Both backends use the same floating layout, one connected output,
         # fixed refresh, SDR, scale 1, and private default recording folder.
         card = Path(args.card).resolve().name
@@ -208,7 +219,7 @@ def main() -> int:
             parser.error("the comparative benchmark requires exactly one connected output on the selected card")
         config = root / "benchmark.toml"
         config.write_text('[compositor]\nxwayland = true\ndesktop_mode = "classic"\nrenderer = "gles2"\nxwayland_native_scaling = false\n'
-                          '[keybinds]\n"Ctrl+Shift+r" = "record_screen"\n'
+                          '[region]\nclock_show_seconds = false\n[keybinds]\n"Ctrl+Shift+r" = "record_screen"\n'
                           f'[[outputs]]\nname = "{connected[0]}"\nscale = 1.0\nx = 0\ny = 0\nadaptive_sync = "off"\nhdr = "off"\n')
         env["REDIWM_CONFIG"] = str(config)
     if args.wlroots:
@@ -219,6 +230,8 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_KMS_FENCE", None)
     if args.profile_kms_fence:
         env["REDIWM_NATIVE_KMS_FENCE"] = "1"
+    if args.idle_benchmark:
+        env["REDIWM_NATIVE_IDLE_PROBE"] = "1"
     env.pop("REDIWM_NATIVE_GPU_CAPTURE", None)
     env.pop("REDIWM_RECORDER_GPU_CAPTURE", None)
     if args.gpu_capture:
@@ -235,11 +248,11 @@ def main() -> int:
           flush=True)
     workload_ok = True
     with log.open("wb") as stream:
-        stream.write((shlex.join(launch) + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
+        stream.write((shlex.join(launch) + "\nWorkload: " + ("idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
         stream.flush()
         try:
-            if args.benchmark:
-                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots)
+            if args.benchmark or args.idle_benchmark:
+                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots, args.idle_benchmark)
             else:
                 status = subprocess.run(launch, cwd=root / "home", env=env, stdout=stream,
                                         stderr=subprocess.STDOUT, close_fds=True).returncode

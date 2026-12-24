@@ -365,3 +365,28 @@ cursor, colors, orientation and moving GLX content. Compare compositor CPU
 seconds, timing and actual deadline misses; the capture staging time in
 KMS telemetry no longer includes the GPU copy at presentation. The GPU
 path is not qualified merely because a recording was saved.
+
+### Physical settled-idle gate
+
+Run `hardware_smoke.py --supervised --xwayland-gl --idle-benchmark
+--duration 140` with the pinned native ReleaseSafe prefix and card.
+No GLX client or recording is started. A private IPC capability reads
+cumulative KMS and shell counters, opens the Calendar with the existing
+shell action, and dismisses it. There is no polling or tracing inside
+the three 12-second measured windows: desktop, Calendar open, Calendar
+closed. Startup settles first; the windows avoid wall-clock minute
+boundaries without hiding the clock. Each Calendar transition must
+complete a real primary flip, so a dead compositor cannot pass.
+
+For each quiet window require zero repaint calls, render passes, damage
+renders, changed shell steps, shell timer wakes, short timer arms, KMS
+publications, requests, submit attempts, kept/queued/completed flips,
+modesets and failures; no pending work at either sample boundary.
+Reject a changed process, layout, menu or wall clock. Report external
+worker/idle dispatches separately, together with aggregate compositor CPU
+seconds and main-task voluntary/involuntary context switch deltas.
+Scheduler counters are a proxy for wakeups, not a hardware-power measure;
+legitimate service notifications may still wake the process. The gate
+does not suppress service events or count the idle span's DRM sequence
+gaps as missed frames. If a real service visual update interrupts a
+window, diagnose it rather than declaring zero idle work.

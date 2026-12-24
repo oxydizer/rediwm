@@ -74,6 +74,14 @@ export fn desktop_windows(server: *Server, out: [*c]c.struct_desktop_window, cap
     return count;
 }
 
+// Snapshot does not request a frame or schedule an event source.
+export fn desktop_benchmark_idle(server: *Server, result: *c.struct_desktop_idle_sample) bool {
+    if (server.locker != null or server.capture_suspended or server.publish == null) return false;
+    const sample = server.idle_probe orelse return false;
+    if (desktop_windows(server, null, 0) != 0 or c.wl_list_empty(&server.captures) == 0) return false;
+    return sample(server, result);
+}
+
 // Called exclusively through the harness-owned connected IPC capability.
 // Do not expose arbitrary window IDs, commands or keyboard injection.
 export fn desktop_benchmark_glx(server: *Server, move: bool, x: c_int, y: c_int, out: *c.struct_desktop_capture_window) bool {

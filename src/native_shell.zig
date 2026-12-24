@@ -128,6 +128,7 @@ const Shell = struct {
                 } else c.rediwm_node_set_position(nodeOf(&self.tooltip), tip_area.x, tip_area.y);
             } else self.tooltip_visible = false;
         }
+        if (server.idle_probe != null and delay > 0 and delay <= 16) server.idle_short_arms +|= 1;
         if (c.wl_event_source_timer_update(self.timer, delay) < 0) return error.Failed;
 
         const bar = within(primary, panel.x, panel.y, panel.width, panel.height);
@@ -151,14 +152,20 @@ const Shell = struct {
         self.dispatch_active = true;
         self.followup_pending = false;
         defer self.dispatch_active = false;
+        if (self.server.idle_probe != null) self.server.idle_shell_updates +|= 1;
         const changed = self.update(wake) catch return fail(self.server);
-        if (changed) c.repaint(self.server);
+        if (changed) {
+            if (self.server.idle_probe != null) self.server.idle_shell_changes +|= 1;
+            c.repaint(self.server);
+        }
         // Repainting re-picks the pointer. A change reported by that
         // synchronous focus pass must not append another idle callback:
         // Wayland drains idle callbacks until empty, before reading input.
         // Preserve it for the next event-loop turn, ahead of animation deadlines.
-        if (self.followup_pending and self.idle == null)
+        if (self.followup_pending and self.idle == null) {
+            if (self.server.idle_probe != null) self.server.idle_short_arms +|= 1;
             if (c.wl_event_source_timer_update(self.timer, 1) < 0) fail(self.server);
+        }
     }
 
     fn hidePrompt(self: *Shell) void {
@@ -314,18 +321,23 @@ fn paintPrompt(data: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
 }
 
 fn deadline(data: ?*anyopaque) callconv(.c) c_int {
-    @as(*Shell, @ptrCast(@alignCast(data.?))).dispatch(false);
+    const shell: *Shell = @ptrCast(@alignCast(data.?));
+    if (shell.server.idle_probe != null) shell.server.idle_shell_timers +|= 1;
+    shell.dispatch(false);
     return 0;
 }
 
 fn workerReady(_: c_int, _: u32, data: ?*anyopaque) callconv(.c) c_int {
-    @as(*Shell, @ptrCast(@alignCast(data.?))).dispatch(true);
+    const shell: *Shell = @ptrCast(@alignCast(data.?));
+    if (shell.server.idle_probe != null) shell.server.idle_shell_workers +|= 1;
+    shell.dispatch(true);
     return 0;
 }
 
 fn idleReady(data: ?*anyopaque) callconv(.c) void {
     const shell: *Shell = @ptrCast(@alignCast(data.?));
     shell.idle = null;
+    if (shell.server.idle_probe != null) shell.server.idle_shell_idles +|= 1;
     shell.dispatch(false);
 }
 
