@@ -318,7 +318,7 @@ fn movePair(fd: c_int, overlay: Plane, cursor: Plane, pair: Pair, flags: u32) bo
 }
 
 // The probe runs before session readiness. Only the normal libinput context
-// is polled, with seat events aborting the test. The Wayland event loop has not
+// is polled, with seat disable aborting the test. The Wayland event loop has not
 // started; repaint requests wait for normal startup after both planes detach.
 pub fn runPointer(fd: c_int, path: *const Path, input: ?*c.struct_direct_input, head: *const c.struct_output_head) bool {
     if (input == null or path.mode.transform != 0 or path.hdr_white != 0 or head.mode.scale != c.SCALE_UNIT) return false;
@@ -383,7 +383,11 @@ pub fn runPointer(fd: c_int, path: *const Path, input: ?*c.struct_direct_input, 
         if (tick - started >= 8 * std.time.ns_per_s) break;
         var event_ns: u64 = 0;
         var count: u64 = 0;
-        if (!c.direct_input_probe_poll(input, 20, &event_ns, &count) or head.server.*.failed != 0 or head.server.*.locker != null) return false;
+        if (!c.direct_input_probe_poll(input, 20, &event_ns, &count) or head.server.*.failed != 0 or
+            head.server.*.locker != null or head.server.*.capture_suspended) {
+            std.debug.print("clint-overlay-pointer input interrupted accepted={d} events={d}\n", .{ accepted, events });
+            return false;
+        }
         if (count == 0) continue;
         events +|= count;
         coalesced +|= count - 1;
@@ -407,7 +411,10 @@ pub fn runPointer(fd: c_int, path: *const Path, input: ?*c.struct_direct_input, 
             continue;
         }
         const before = nowNs();
-        if (event_ns == 0 or before < event_ns) return false;
+        if (event_ns == 0 or before < event_ns) {
+            std.debug.print("clint-overlay-pointer invalid event clock event_ns={d} before_ns={d}\n", .{ event_ns, before });
+            return false;
+        }
         if (!movePair(fd, overlay, cursor, next, 0)) {
             std.debug.print("clint-overlay-pointer paired move refused errno={d}\n", .{std.c._errno().*});
             return false;
@@ -421,8 +428,14 @@ pub fn runPointer(fd: c_int, path: *const Path, input: ?*c.struct_direct_input, 
         commit_max = @max(commit_max, after - before);
         pair = next;
     }
-    if (!unchanged(fd, path, chosen, true, target.fb) or !pairState(fd, overlay, cursor, pair, arrow.fb)) return false;
-    if (!detachPair(fd, overlay, cursor)) return false;
+    if (!unchanged(fd, path, chosen, true, target.fb) or !pairState(fd, overlay, cursor, pair, arrow.fb)) {
+        std.debug.print("clint-overlay-pointer final readback failed accepted={d}\n", .{accepted});
+        return false;
+    }
+    if (!detachPair(fd, overlay, cursor)) {
+        std.debug.print("clint-overlay-pointer detach refused errno={d}\n", .{std.c._errno().*});
+        return false;
+    }
     active = false;
     if (!unchanged(fd, path, chosen, false, target.fb) or (property(fd, cursor.id, "FB_ID") orelse return false).value != 0 or
         (property(fd, cursor.id, "CRTC_ID") orelse return false).value != 0) return false;

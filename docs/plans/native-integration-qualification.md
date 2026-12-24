@@ -627,8 +627,8 @@ once into an ARGB8888 buffer sized for the hardware cursor plane.
 Test and enable both cursor and overlay in one atomic transaction.
 Do not use a legacy cursor ioctl while either test plane is attached.
 
-For eight seconds, poll the existing libinput context and abort on
-seat events. Use ordinary seat input processing; keep the primary
+For eight seconds, poll the existing libinput context and process
+normal seat notifications. Abort and unwind before acknowledging a seat disable. Use ordinary seat input processing; keep the primary
 frame fixed until normal startup resumes. Each input batch uses its
 latest authoritative pointer position. The bullseye center is the
 pointer hotspot; request both plane coordinates together, with the

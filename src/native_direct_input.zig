@@ -382,14 +382,33 @@ export fn direct_input_probe_poll(handle: ?*c.struct_direct_input, timeout_ms: c
     };
     if (descriptors[0].fd < 0 or descriptors[1].fd < 0) return false;
     const result = c.poll(&descriptors, descriptors.len, timeout_ms);
-    if (result < 0 or descriptors[1].revents != 0 or
-        descriptors[0].revents & (c.POLLERR | c.POLLHUP | c.POLLNVAL) != 0) return false;
-    if (result == 0) return true;
+    const broken = c.POLLERR | c.POLLHUP | c.POLLNVAL;
+    if (result < 0 or descriptors[1].revents & broken != 0 or descriptors[0].revents & broken != 0) {
+        std.debug.print("clint-overlay-pointer poll failed result={d} input={d} seat={d} errno={d}\n",
+            .{ result, descriptors[0].revents, descriptors[1].revents, lastError() });
+        return false;
+    }
+    if (descriptors[1].revents & c.POLLIN != 0) {
+        if (c.libseat_dispatch(input.session, 0) < 0) {
+            std.debug.print("clint-overlay-pointer seat dispatch failed errno={d}\n", .{lastError()});
+            return false;
+        }
+        // KMS defers teardown/disable acknowledgement while this probe
+        // is active. Never process input after the disable notification.
+        if (input.seat.server.*.capture_suspended or input.seat.server.*.failed != 0) {
+            std.debug.print("clint-overlay-pointer seat disabled during probe\n", .{});
+            return false;
+        }
+    }
+    if (result == 0 or descriptors[0].revents & c.POLLIN == 0) return true;
     input.collecting_probe = true;
     input.probe_ns = 0;
     input.probe_count = 0;
     defer input.collecting_probe = false;
-    if (!input.process()) return false;
+    if (!input.process()) {
+        std.debug.print("clint-overlay-pointer libinput dispatch failed\n", .{});
+        return false;
+    }
     event_ns.* = input.probe_ns;
     count.* = input.probe_count;
     return true;

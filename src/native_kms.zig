@@ -40,6 +40,8 @@ pub const Kms = struct {
     cursor_immediate: bool = false,
     overlay_probe: bool = false,
     overlay_pointer: bool = false,
+    overlay_pointer_active: bool = false,
+    overlay_disable_deferred: bool = false,
     late_enabled: bool = false,
     late_budget: Late.Budget = .{},
     late_timer: ?*c.struct_wl_event_source = null,
@@ -227,7 +229,19 @@ pub const Kms = struct {
             if (self.overlay_probe or self.overlay_pointer) {
                 // Only the isolated managed seat, with no queued primary
                 // frame. Hide the legacy cursor until the overlay is detached.
-                if (self.session == null or self.count != 1 or !self.outputs[0].probeOverlay(self.overlay_pointer)) {
+                if (self.session == null or self.count != 1) return false;
+                self.overlay_pointer_active = self.overlay_pointer;
+                const overlay_ok = self.outputs[0].probeOverlay(self.overlay_pointer);
+                self.overlay_pointer_active = false;
+                if (self.overlay_disable_deferred) {
+                    // The paired probe has unwound before the seat releases
+                    // its input and output resources. Acknowledge afterwards.
+                    self.overlay_disable_deferred = false;
+                    self.disableOutput();
+                    if (c.libseat_disable_seat(self.session) < 0) server.failed = 1;
+                    return false;
+                }
+                if (!overlay_ok) {
                     std.debug.print("clint-overlay FAIL (private KMS session aborted)\n", .{});
                     return false;
                 }
@@ -476,6 +490,13 @@ fn enableSeat(_: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void {
 fn disableSeat(session: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void {
     const kms = from(data);
     kms.requested = false;
+    if (kms.overlay_pointer_active) {
+        // Do not free the input context or KMS descriptor from within the
+        // probe's poll dispatch. Let the probe detach and unwind first.
+        kms.overlay_disable_deferred = true;
+        kms.server.capture_suspended = true;
+        return;
+    }
     kms.disableOutput();
     if (c.libseat_disable_seat(session) < 0) kms.server.failed = 1;
 }

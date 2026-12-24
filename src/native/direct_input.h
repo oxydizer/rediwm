@@ -6,7 +6,7 @@ struct libseat;
 struct direct_input *direct_input_start(struct server *, struct libseat *);
 void direct_input_stop(struct direct_input *);
 // Startup-only controlled overlay probe: dispatch the existing input context
-// while the normal event loop is not yet running. Seat events abort the probe.
+// while the normal event loop is not yet running. Seat disable aborts the probe.
 bool direct_input_probe_poll(struct direct_input *, int timeout_ms, uint64_t *event_ns, uint64_t *count);
 
 struct cursor_stamp {
