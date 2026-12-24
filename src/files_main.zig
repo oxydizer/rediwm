@@ -90,7 +90,7 @@ fn resolveTarget(allocator: std.mem.Allocator, environ: std.process.Environ, tar
 }
 
 pub fn main(init: std.process.Init) void {
-    @import("i18n").init(init.minimal.environ);
+    @import("i18n").init(init.minimal.environ, &@import("ui").text.canDraw);
     const raw_args = init.minimal.args.vector;
     var target_arg: ?[]const u8 = null;
     var torrent_source: ?[]const u8 = null;

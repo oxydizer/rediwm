@@ -172,6 +172,12 @@ pub fn setPreferredFamilies(sans: []const u8, mono: []const u8) void {
     font_generation +%= 1;
 }
 
+/// Whether an installed font covers interface text in this Fontconfig language.
+/// The bundled faces have no Chinese, Japanese or Korean characters.
+pub fn canDraw(font_language: [:0]const u8) bool {
+    return font_fallback.coversLanguage(font_language);
+}
+
 /// Call after the interface language changed: it decides which font draws the
 /// characters Chinese, Japanese and Korean share.
 pub fn languageChanged() void {

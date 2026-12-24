@@ -246,6 +246,52 @@ fn familyName(pat: *c.FcPattern, i: c_int) ?[]const u8 {
     return std.mem.span(@as([*:0]const u8, @ptrCast(family)));
 }
 
+/// Whether one installed font this renderer can load has common interface
+/// characters of a Chinese, Japanese or Korean Fontconfig language. The samples
+/// include characters the neighboring languages' smaller fonts lack.
+pub fn coversLanguage(language: []const u8) bool {
+    const sample: []const u21 = if (std.mem.eql(u8, language, "zh-cn"))
+        &.{ '设', '关', '锁', '输', '应' }
+    else if (std.mem.startsWith(u8, language, "zh"))
+        &.{ '設', '關', '鎖', '輸', '應' }
+    else if (std.mem.eql(u8, language, "ja"))
+        &.{ '設', '関', '鍵', 'の', 'ン' }
+    else if (std.mem.eql(u8, language, "ko"))
+        &.{ '설', '정', '닫', '잠' }
+    else
+        return true;
+    return anyFontCovers(sample);
+}
+
+fn anyFontCovers(characters: []const u21) bool {
+    if (!ensureInit()) return false;
+    if (listCovers(characters)) return true;
+    // A font may have been installed since the list was read.
+    return c.FcInitBringUptoDate() != 0 and listCovers(characters);
+}
+
+fn listCovers(characters: []const u21) bool {
+    const wanted = c.FcCharSetCreate() orelse return false;
+    defer c.FcCharSetDestroy(wanted);
+    for (characters) |char| _ = c.FcCharSetAddChar(wanted, char);
+    const pat = c.FcPatternCreate() orelse return false;
+    defer c.FcPatternDestroy(pat);
+    _ = c.FcPatternAddBool(pat, c.FC_SCALABLE, c.FcTrue);
+    _ = c.FcPatternAddCharSet(pat, c.FC_CHARSET, wanted);
+    const objects = c.FcObjectSetCreate() orelse return false;
+    defer c.FcObjectSetDestroy(objects);
+    _ = c.FcObjectSetAdd(objects, c.FC_FILE);
+    const fonts = c.FcFontList(null, pat, objects) orelse return false;
+    defer c.FcFontSetDestroy(fonts);
+    for (0..@intCast(fonts.*.nfont)) |i| {
+        const font = fonts.*.fonts[i] orelse continue;
+        var file: [*c]c.FcChar8 = null;
+        if (c.FcPatternGetString(font, c.FC_FILE, 0, &file) != c.FcResultMatch or file == null) continue;
+        if (!shouldSkipPath(std.mem.span(@as([*:0]const u8, @ptrCast(file))))) return true;
+    }
+    return false;
+}
+
 fn patternHasFamily(pat: *c.FcPattern, name: []const u8) bool {
     const trimmed = std.mem.trim(u8, name, " \t");
     var i: c_int = 0;
@@ -322,6 +368,15 @@ test "findCovering locates Arabic when a covering font is installed" {
     const cand = findCovering(std.testing.allocator, "sans-serif", 400, 0x0645, false, null) orelse return error.SkipZigTest;
     defer cand.deinit(std.testing.allocator);
     try std.testing.expect(cand.hasChar(0x0645));
+}
+
+test "a language is covered only when a font has its characters" {
+    // Unassigned plane, so no font has it.
+    try std.testing.expect(!anyFontCovers(&.{0x9FFFE}));
+    try std.testing.expect(coversLanguage("de"));
+    const named = matchFamily(std.testing.allocator, "Noto Sans CJK SC", 400) orelse return error.SkipZigTest;
+    named.deinit(std.testing.allocator);
+    for ([_][]const u8{ "zh-cn", "zh-tw", "zh-hk", "ja", "ko" }) |language| try std.testing.expect(coversLanguage(language));
 }
 
 test "findCovering follows the interface language for shared Han characters" {

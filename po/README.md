@@ -22,13 +22,18 @@ choosing one applies it immediately. Untranslated messages still show English.
 | de | Deutsch | du | Draft; native and screenshot review pending |
 | fr | Français | vous; infinitive button labels | Draft; native and screenshot review pending |
 | ru | Русский | вы | Draft; native and screenshot review pending |
-| zh_CN | 简体中文 | 你 | Draft, still `fuzzy` and hidden; native and screenshot review pending |
+| zh_CN | 简体中文 | 你 | Draft; the most important texts corrected by native speakers in #568 |
 
-Simplified Chinese (`zh_CN`) came later. All its entries are `fuzzy`, so nothing
-of it shows and the picker does not list it until a native speaker has checked
-at least the lock screen, the authentication dialog and the texts about deleting
-files. It covers `zh` and `zh_SG`; Traditional Chinese (`zh_TW`, `zh_HK`) needs a
+Simplified Chinese (`zh_CN`) came later. In #568 and on the Arch Linux Chinese
+forum, lilydjwg, pengshp, RocketMaDev and LinmingXHL corrected texts from the lock
+screen, the authentication dialog, deleting files, power and networking. The
+maintainer had it switched on, on 2026-12-24; the rest is still an unreviewed
+draft. It covers `zh` and `zh_SG`; Traditional Chinese (`zh_TW`, `zh_HK`) needs a
 catalog of its own and stays in English until then.
+
+The bundled fonts have no Chinese, Japanese or Korean characters, and such a font
+stays an optional dependency. When none is installed, RediWM shows English and
+Settings → Region & Language says why.
 
 Run `zig build i18n-check` for current coverage. The picker lists catalog
 languages even without a generated system locale. A native reviewer should
@@ -44,10 +49,11 @@ notes of the release that first shows all drafts. Repeat it in later releases
 while any catalog in the table above is still a draft, without announcing the
 languages as new again:
 
-> **RediWM now speaks Spanish, Brazilian Portuguese, German, French and
-> Russian.** Choose yours in Settings → Region & Language. These are machine
-> translations that no native speaker has checked yet, so some wording may be
-> wrong or awkward. If you spot something, please
+> **RediWM now speaks Spanish, Brazilian Portuguese, German, French, Russian and
+> Simplified Chinese.** Choose yours in Settings → Region & Language. These are
+> machine translations. Native speakers have corrected some of the Chinese, and
+> nobody has checked the others yet, so some wording may be wrong or awkward.
+> Chinese needs an installed font that covers it, such as Noto Sans CJK. If you spot something, please
 > [open an issue](https://github.com/oxydizer/rediwm/issues) with your language,
 > where you saw it, and what it should say. A screenshot helps.
 

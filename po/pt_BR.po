@@ -4484,6 +4484,10 @@ msgstr "A inicialização do Secret Service do RediWM está desativada."
 msgid "RediWM dock"
 msgstr "Dock do RediWM"
 
+#: src/control_center/sections/region.zig
+msgid "RediWM stays in English because no installed font can show {locale}. Install one, such as Noto Sans CJK, then log in again."
+msgstr "O RediWM continua em inglês porque nenhuma fonte instalada consegue exibir {locale}. Instale uma, como a Noto Sans CJK, e entre novamente."
+
 #: src/control_center/sections/display.zig
 msgid "Reduce blue light with a warm tint"
 msgstr "Reduzir a luz azul com um tom quente"

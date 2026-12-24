@@ -169,7 +169,8 @@ fn catalogForLocale(value: []const u8) ?[]const u8 {
     return null;
 }
 fn localeHint(a: std.mem.Allocator, cc: *panel.ControlCenter) ![]const u8 {
-    const selected = i18n.resolve(cc.server.config.region.language, cc.server.environ);
+    const selected = i18n.chosen(cc.server.config.region.language, cc.server.environ);
+    if (i18n.lacksFont(selected)) return i18n.allocPrint(a, tr("RediWM stays in English because no installed font can show {locale}. Install one, such as Noto Sans CJK, then log in again."), .{ .locale = selected });
     const canonical = catalogForLocale(selected) orelse return tr("Reopen running apps to use the selected language.");
     const name = try a.dupeSentinel(u8, if (std.mem.indexOfScalar(u8, selected, '_') != null) selected else canonical, 0);
     if (c.newlocale(c.LC_MESSAGES_MASK, name, null)) |locale| {
