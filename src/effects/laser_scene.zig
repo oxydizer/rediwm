@@ -62,7 +62,8 @@ pub fn fieldTraceEnabled(server: *const Server) bool {
 /// `active` while it needs more frames: not once the clock has stopped.
 pub fn stepFieldTrace(server: *const Server, dispatcher: *ui.input.Dispatcher, now_ms: i64, focused: bool) ui.input.Dispatcher.FieldTraceStep {
     const clock = server.laser.clock;
-    var step = dispatcher.stepFieldTrace(clock.read(now_ms), focused and fieldTraceEnabled(server));
+    const trace = server.laser.rim.sample(now_ms);
+    var step = dispatcher.stepFieldTraceStrength(trace.reading_ms, focused and fieldTraceEnabled(server), trace.strength);
     step.active = step.active and !clock.stopped(now_ms);
     return step;
 }
@@ -468,9 +469,9 @@ pub const Hub = struct {
     drift_ms: ?i64 = null,
     /// `clock`'s reading at `drift_ms`.
     drift_clock_ms: i64 = 0,
-    /// Times smoke and the focused field's light.
+    /// Times smoke drift and governs the shared idle timer.
     clock: IdleClock = .{},
-    /// The rim dot can fade in without advancing its perimeter position.
+    /// The surface and field dots fade in at their saved perimeter phase.
     rim: IdleClock.RimTrace = .{},
     timer: ?*wl.EventSource = null,
 

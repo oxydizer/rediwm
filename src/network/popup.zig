@@ -80,6 +80,7 @@ pub const Popup = struct {
     autojoin: bool = true,
     focus: Focus = .toggle,
     field_trace_phase: ?f32 = null,
+    field_trace_strength: f32 = 0,
     focus_index: usize = 0,
     hover: ?usize = null,
     item_hover: hover_glide.Glide = .{},
@@ -180,12 +181,13 @@ pub const Popup = struct {
         const moving = self.placePanel(now);
         if (self.caret.placed) |*placed| placed.origin_y = @floatFromInt(self.buffer_node.node.y);
         const active = self.caret.frame(now);
-        const phase: ?f32 = if (self.projector.progress(now) >= 1 and self.slide.settled(now) and self.canUse() and (self.focus == .ssid or self.focus == .password) and laser_scene.fieldTraceEnabled(self.output.server))
-            anim.outlinePhase(now)
-        else
-            null;
-        if (self.field_trace_phase != phase) {
+        const trace_allowed = self.projector.progress(now) >= 1 and self.slide.settled(now) and self.canUse() and (self.focus == .ssid or self.focus == .password) and laser_scene.fieldTraceEnabled(self.output.server);
+        const trace = self.output.server.laser.rim.sample(now);
+        const strength = if (trace_allowed) trace.strength else 0;
+        const phase: ?f32 = if (strength > 0) anim.outlinePhase(trace.reading_ms) else null;
+        if (self.field_trace_phase != phase or self.field_trace_strength != strength) {
             self.field_trace_phase = phase;
+            self.field_trace_strength = strength;
             self.refresh();
             anim.observeNoteChanged();
         }
@@ -201,7 +203,7 @@ pub const Popup = struct {
         const moved_close = self.closing.height.sampleChanged(now, quantum);
         if (self.hover_paint.pending or row_moved or moved_open or moved_close) self.refresh();
         if ((moved_open or moved_close) and !self.opening.height.settled(now)) self.ensureFormVisible();
-        return active or phase != null or expanding or self.item_hover.animating(now) or moving or self.sonarFading() or (self.sonarVisible() and self.searching() and anim.enabled() and !anim.reducedMotion());
+        return active or (trace_allowed and !self.output.server.laser.clock.stopped(now)) or expanding or self.item_hover.animating(now) or moving or self.sonarFading() or (self.sonarVisible() and self.searching() and anim.enabled() and !anim.reducedMotion());
     }
     fn searching(self: *Popup) bool {
         return if (self.manager()) |backend| backend.searching() else false;
@@ -873,7 +875,7 @@ pub const Popup = struct {
         const route = renderer.ink_route;
         renderer.ink_route = null;
         defer renderer.ink_route = route;
-        const layout = field.paintSecret(renderer, box, opts, .{ .focused = self.focus == focus, .trace_phase = self.field_trace_phase, .disabled = !self.canUse(), .revealed = !secret or self.revealed, .trailing_focused = self.focus == .reveal, .external_caret = true }, if (secret) &self.password else &self.name, if (secret) (if (self.selected != null and self.selected.?.saved.len != 0) i18n.tr("Leave blank to use saved password") else i18n.tr("Enter password")) else i18n.tr("Enter network name"));
+        const layout = field.paintSecret(renderer, box, opts, .{ .focused = self.focus == focus, .trace_phase = self.field_trace_phase, .trace_strength = self.field_trace_strength, .disabled = !self.canUse(), .revealed = !secret or self.revealed, .trailing_focused = self.focus == .reveal, .external_caret = true }, if (secret) &self.password else &self.name, if (secret) (if (self.selected != null and self.selected.?.saved.len != 0) i18n.tr("Leave blank to use saved password") else i18n.tr("Enter password")) else i18n.tr("Enter network name"));
         interaction_surface.paintGlow(renderer, box, field_radius, field_sample);
         const visible = renderer.clip.?;
         if (layout.caret) |place| if (place.y >= visible.y and place.y + place.h <= visible.y + visible.h) {

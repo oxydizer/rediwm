@@ -71,8 +71,8 @@ test "input resumes the clock from where it stopped, at full speed" {
     try std.testing.expectEqual(reading + 32, clock.read(slowing + 32));
 }
 
-/// The moving rim dot uses a separate phase during its short fade-in.
-/// Smoke and focused-field motion retain the ordinary IdleClock behavior.
+/// Surface and focused-field dots hold their phase during a short fade-in.
+/// Smoke retains the ordinary IdleClock behavior.
 pub const RimTrace = struct {
     pub const rise_ms: i64 = 180;
     pub const pulse_ms: i64 = 120;

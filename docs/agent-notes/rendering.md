@@ -488,9 +488,10 @@ chrome, capture, or retained panel painting. General rules remain in
   motion; settled, nothing else asks for frames. The drift, the rim light and
   the light around Start's and Settings' focused field use the hub's
   decorative clocks (`effects/idle_clock.zig`), not real time. After 10 s
-  without input they ease to a stop over 500 ms. The moving rim dot briefly
-  brightens and fades to zero without changing the static rim. Input
-  (`Hub.noteInput`, called by `IdleManager.notifyActivity`) fades it back
+  without input they ease to a stop over 500 ms. The moving surface and
+  focused-field dots briefly brighten and fade to zero without changing
+  the static rim or the insertion caret. Input
+  (`Hub.noteInput`, called by `IdleManager.notifyActivity`) fades them back
   in over 180 ms at the saved phase before resuming movement. The shared
   timer stops at idle, so an open, idle surface asks for no frames.
   A new decorative loop reads it too. The caret's blink does not. A popup whose owner closes
