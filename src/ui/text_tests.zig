@@ -212,7 +212,7 @@ test "repeated draws of the same glyph match" {
 test "ASCII stays on the bundled face" {
     setPreferredFamilies("", "");
     const before = text.faces.items.len;
-    const text_s = "Selected icon";
+    const text_s = "Selected"; // no word space, which small text widens
     const w = try measureWidth(text_s, .manrope_bold, 11.5, 1);
     try std.testing.expectEqual(before, text.faces.items.len);
     try std.testing.expectEqual(@intFromEnum(Font.manrope), primaryId(.manrope));
@@ -336,6 +336,26 @@ test "switching rendering policy restores shaped metrics and cached glyph pixels
             try std.testing.expectEqual(expected, c.hb_ft_font_get_load_flags(face.hb_font));
         }
     }
+}
+
+test "small whole-pixel text never rounds a word space down" {
+    const before = text.rendering;
+    defer text.setFontPreferences("", "", before);
+    const spaceWidth = struct {
+        fn of(font: text.Font, size: f32) !f32 {
+            // Letters whose hinted advances are whole pixels: only the space differs.
+            return try measureWidthF("n n", font, size, 1) - try measureWidthF("nn", font, size, 1);
+        }
+    }.of;
+    for ([_]text.FontRendering{ .balanced, .crisp }) |mode| {
+        text.setFontPreferences("", "", mode);
+        // Manrope's space is a fifth of the font size.
+        try std.testing.expectEqual(@as(f32, 2), try spaceWidth(.manrope, 10));
+        for ([_]f32{ 11, 12, 12.5, 13 }) |size| try std.testing.expectEqual(@as(f32, 3), try spaceWidth(.manrope, size));
+        try std.testing.expectEqual(try measureWidthF("n", .mono, 12, 1), try spaceWidth(.mono, 12));
+    }
+    text.setFontPreferences("", "", .smooth);
+    try std.testing.expect(try spaceWidth(.manrope, 12) < 2.6);
 }
 
 test "quarter-pixel masks repeat across integer translations, clips and cache hits" {
