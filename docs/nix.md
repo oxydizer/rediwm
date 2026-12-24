@@ -81,11 +81,15 @@ The Nix workflow restores a GitHub Actions cache after installing Nix. It
 contains the registered Nix store: downloaded Nixpkgs packages, compiled
 dependencies (including patched wlroots), fixed-output Zig dependency
 fetches, and the shader toolchain. It does not cache the RediWM package or
-module-check outputs. On a cache miss a successful push or manual run
-removes those two outputs and the result link before saving the snapshot.
+module-check outputs. On a cache miss a successful push to `master` or
+`next`, or a manual run on one of them, removes those two outputs and the
+result link before saving the snapshot.
 It does not run a general garbage collection, which could discard build
-inputs. PRs restore but do not write caches. A successful default-branch
-push seeds a snapshot that later branches and PRs can restore.
+inputs. PRs and other branches restore but do not write caches: a snapshot
+per branch would exceed the repository's cache limit. GitHub lets a PR read
+the caches of its base branch and of the default branch, so `next` keeps a
+snapshot of its own. Without an exact match a PR starts from the newest older
+snapshot and fetches what changed.
 
 The key uses the runner OS/architecture and hashes of the flake, Nix
 expressions, wlroots patches and Zig dependency manifest, not the RediWM
@@ -97,6 +101,10 @@ package smoke checks. A cache miss or cache service outage falls back to the
 normal Nix build; the initial snapshot and subsequent restore must be
 verified in CI. The cache is an optimization, not a qualification result
 or a public binary distribution.
+
+The workflow runs for pull requests and for pushes to `master` and `next`.
+A new push to a pull request cancels its running check. Start the workflow
+by hand to check a branch without a pull request.
 
 When changing `build.zig.zon` dependencies, set the `zigDeps` hash in
 `nix/package.nix` (nixpkgs' `zig.fetchDeps`) to `""`, build
