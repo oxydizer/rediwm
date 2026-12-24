@@ -67,9 +67,12 @@ pub fn typeIndex(value: []const u8) ?usize {
     return null;
 }
 
+/// Stands in for the description of a unit systemd has not loaded.
+pub const not_loaded = "Not loaded";
+
 pub const Unit = struct {
     name: []const u8,
-    description: []const u8 = "Not loaded",
+    description: []const u8 = not_loaded,
     path: []const u8 = "",
     active: []const u8 = "inactive",
     sub: []const u8 = "dead",
@@ -159,7 +162,7 @@ pub const Snapshot = struct {
 /// A unit that is not loaded: what ListUnitFiles alone says about it.
 pub fn markUnloaded(unit: *Unit) void {
     unit.path = "";
-    unit.description = "Not loaded";
+    unit.description = not_loaded;
     unit.load = "unloaded";
     unit.active = "inactive";
     unit.sub = "dead";

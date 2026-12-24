@@ -324,6 +324,10 @@ msgstr "操作"
 msgid "Activated by: {name}"
 msgstr "启动者：{name}"
 
+#: src/start_menu/emoji_view.zig
+msgid "Activities"
+msgstr "活动"
+
 #: src/control_center/sections/appearance_sections.zig
 msgid "Adaptive contrast for custom logo"
 msgstr "为自定义标志自适应对比度"
@@ -363,6 +367,10 @@ msgstr "添加打印机"
 #: src/clock/dialog.zig
 msgid "Add alarm"
 msgstr "添加闹钟"
+
+#: src/start_menu/emoji_view.zig
+msgid "Add favorite"
+msgstr "添加到收藏"
 
 #: src/control_center/sections/input_sources.zig
 msgid "Add layout…"
@@ -628,6 +636,10 @@ msgstr "分析"
 #: src/control_center/sections/services.zig
 msgid "Analyzing…"
 msgstr "正在分析…"
+
+#: src/start_menu/emoji_view.zig
+msgid "Animals"
+msgstr "动物"
 
 #: src/rediterm/menus.zig
 msgid "Animate busy cursor"
@@ -1337,6 +1349,10 @@ msgstr "按钮"
 msgid "Buttons"
 msgstr "按钮"
 
+#: src/notifications/center_view.zig
+msgid "By app"
+msgstr "按应用"
+
 #: src/control_center/sections/network_proxy.zig
 msgid "Bypass the proxy for"
 msgstr "以下地址不使用代理"
@@ -1897,6 +1913,10 @@ msgstr "清除最近记录"
 msgid "Clear air"
 msgstr "清透"
 
+#: src/notifications/center_view.zig
+msgid "Clear all"
+msgstr "全部清除"
+
 #: src/transfers/popup.zig
 msgid "Clear finished ({count})"
 msgstr "清除已完成项 ({count})"
@@ -1921,6 +1941,10 @@ msgstr "单击锁定"
 msgid "Click a swatch to select it."
 msgstr "点击色块即可选中。"
 
+#: src/screenshot/selector.zig
+msgid "Click a window · Esc to cancel"
+msgstr "点击一个窗口 · 按 Esc 取消"
+
 #: src/start_menu/clipboard_view.zig
 msgid "Clipboard"
 msgstr "剪贴板"
@@ -1932,6 +1956,10 @@ msgstr "剪贴板历史"
 #: src/control_center/search_index.zig
 msgid "Clipboard history"
 msgstr "剪贴板历史"
+
+#: src/screenshot/selector.zig
+msgid "Clipboard only"
+msgstr "仅剪贴板"
 
 #: src/editor/app_edit.zig
 msgid "Clipboard selections are limited to 1 MiB."
@@ -2417,6 +2445,10 @@ msgstr "无法复制所有项目"
 #: src/files/app_archives.zig
 msgid "Could not copy archive members"
 msgstr "无法复制归档中的项目"
+
+#: src/screenshot/capture.zig
+msgid "Could not copy screenshot to clipboard"
+msgstr "无法将截图复制到剪贴板"
 
 #: src/files/git_ops.zig
 msgid "Could not create a temporary file"
@@ -3547,6 +3579,10 @@ msgstr "显示器"
 msgid "Dissolve the window into smoke that sweeps downward"
 msgstr "让窗口化作烟雾向下飘散"
 
+#: src/notifications/center_view.zig
+msgid "Do Not Disturb"
+msgstr "勿扰"
+
 #: src/control_center/sections/display.zig
 msgid "Do nothing"
 msgstr "不执行任何操作"
@@ -3679,6 +3715,10 @@ msgstr "拖动缩放"
 msgid "Drag smoke color"
 msgstr "拖动烟雾颜色"
 
+#: src/screenshot/selector.zig
+msgid "Drag to copy · Esc to cancel"
+msgstr "拖动以复制 · 按 Esc 取消"
+
 #: src/control_center/sections/appearance_sections.zig
 msgid "Drag to move"
 msgstr "拖动以移动"
@@ -3802,6 +3842,14 @@ msgstr "已弹出"
 #: src/desktop/watcher_commands.zig
 msgid "Ejecting…"
 msgstr "正在弹出…"
+
+#: src/start_menu/emoji_view.zig
+msgid "Emoji"
+msgstr "表情符号"
+
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Emoji Picker"
+msgstr "表情符号选择器"
 
 #: src/widget_factory/pages.zig
 msgid "Empty"
@@ -4123,6 +4171,10 @@ msgstr "无法启动传输任务"
 msgid "Fast"
 msgstr "快"
 
+#: src/start_menu/emoji_view.zig
+msgid "Favorites"
+msgstr "收藏"
+
 #: src/control_center/sections/input_sources.zig
 msgid "Fcitx 5 is not running. Its input methods appear here while it runs."
 msgstr "Fcitx 5 未运行。它运行时，其输入法会显示在这里。"
@@ -4267,6 +4319,10 @@ msgstr "文件系统"
 msgid "Find"
 msgstr "查找"
 
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Find and insert emoji in the focused application."
+msgstr "查找表情符号并插入到当前应用中。"
+
 #: src/control_center/sections/printers_add.zig
 msgid "Find available printers"
 msgstr "查找可用的打印机"
@@ -4358,6 +4414,10 @@ msgstr "修复权限"
 #: src/control_center/search_index.zig
 msgid "Fixed desktop icons"
 msgstr "固定桌面图标"
+
+#: src/start_menu/emoji_view.zig
+msgid "Flags"
+msgstr "旗帜"
 
 #: src/control_center/sections/desktop_panorama.zig
 msgid "Flat"
@@ -4530,6 +4590,10 @@ msgstr "字号"
 #: src/control_center/sections/appearance.zig
 msgid "Fonts & cursor"
 msgstr "字体与光标"
+
+#: src/start_menu/emoji_view.zig
+msgid "Food"
+msgstr "食物"
 
 #: src/taskbar/window_menu.zig
 msgid "Force Close"
@@ -5780,6 +5844,10 @@ msgstr "手动"
 msgid "Margins (mm): left {left}, right {right}, top {top}, bottom {bottom}"
 msgstr "边距 (mm)：左 {left}，右 {right}，上 {top}，下 {bottom}"
 
+#: src/notifications/center_view.zig
+msgid "Mark all read"
+msgstr "全部标为已读"
+
 #: src/control_center/tree.zig
 msgid "Master volume"
 msgstr "主音量"
@@ -6372,6 +6440,10 @@ msgstr "下一个账户"
 msgid "Next match"
 msgstr "下一个匹配项"
 
+#: src/start_menu/emoji_view.zig
+msgid "Next page"
+msgstr "下一页"
+
 #: src/clock/dialog.zig
 msgid "Next · {date} at {time}"
 msgstr "下次 · {date} {time}"
@@ -6528,6 +6600,10 @@ msgstr "没有匹配的城市"
 msgid "No matching devices"
 msgstr "没有匹配的设备"
 
+#: src/start_menu/emoji_view.zig
+msgid "No matching emoji"
+msgstr "没有匹配的表情符号"
+
 #: src/files/app_paint.zig
 msgid "No matching items"
 msgstr "没有匹配的项目"
@@ -6559,6 +6635,10 @@ msgstr "未找到网络。请扫描以重试。"
 #: src/network/popup.zig
 msgid "No networks found. Try reopening to scan again."
 msgstr "未找到网络。请重新打开以再次扫描。"
+
+#: src/notifications/center_view.zig
+msgid "No notifications"
+msgstr "没有通知"
 
 #: src/pdf/app_paint.zig
 msgid "No outline in document"
@@ -6784,6 +6864,10 @@ msgstr "内存不足。"
 msgid "Not found"
 msgstr "未找到"
 
+#: src/control_center/sections/services.zig
+msgid "Not loaded"
+msgstr "未加载"
+
 #: src/window_grid.zig
 msgid "Not on top"
 msgstr "不置顶"
@@ -6818,6 +6902,10 @@ msgstr "最近没有阻止任何连接。"
 
 #: src/notifications/toast.zig
 msgid "Notification"
+msgstr "通知"
+
+#: src/notifications/center_view.zig
+msgid "Notifications"
 msgstr "通知"
 
 #: src/control_center/sections/services.zig
@@ -6855,6 +6943,10 @@ msgstr "数字"
 #: src/control_center/sections/appearance_rows.zig
 msgid "OK"
 msgstr "确定"
+
+#: src/start_menu/emoji_view.zig
+msgid "Objects"
+msgstr "物品"
 
 #: src/clock/dialog.zig
 msgid "Off"
@@ -7028,6 +7120,14 @@ msgstr "在新窗口中打开"
 #: src/control_center/sections/shortcut_catalog.zig
 msgid "Open or close the application launcher."
 msgstr "打开或关闭应用启动器。"
+
+#: src/capture/folders.zig
+msgid "Open recordings folder"
+msgstr "打开录屏文件夹"
+
+#: src/capture/folders.zig
+msgid "Open screenshots folder"
+msgstr "打开截图文件夹"
 
 #: src/video/chooser.zig
 msgid "Open subtitles"
@@ -7356,6 +7456,10 @@ msgstr "峰值 {speed}"
 #: src/printing/cups.zig
 msgid "Pending"
 msgstr "等待中"
+
+#: src/start_menu/emoji_view.zig
+msgid "People"
+msgstr "人物"
 
 #: src/system_monitor/app_summary_cpu.zig
 msgid "Per-core load is unavailable"
@@ -7697,6 +7801,10 @@ msgstr "上一个账户"
 #: src/rediterm/find.zig
 msgid "Previous match"
 msgstr "上一个匹配项"
+
+#: src/start_menu/emoji_view.zig
+msgid "Previous page"
+msgstr "上一页"
 
 #: src/widget_factory/pages.zig
 msgid "Primary"
@@ -8082,6 +8190,10 @@ msgstr "最近"
 msgid "Recent blocks"
 msgstr "最近的阻止记录"
 
+#: src/start_menu/emoji_view.zig
+msgid "Recently used emoji appear here."
+msgstr "最近使用的表情符号会显示在这里。"
+
 #: src/control_center/sections/display_rendering.zig
 msgid "Recommended"
 msgstr "推荐"
@@ -8209,6 +8321,10 @@ msgstr "移除"
 #: src/clock/menus.zig
 msgid "Remove a city before adding another"
 msgstr "请先移除一个城市，再添加新的"
+
+#: src/start_menu/emoji_view.zig
+msgid "Remove favorite"
+msgstr "取消收藏"
 
 #: src/files/app_search_filter_ui.zig
 msgid "Remove filter"
@@ -8719,6 +8835,22 @@ msgstr "保存名称"
 msgid "Save password"
 msgstr "保存密码"
 
+#: src/control_center/search_index.zig
+msgid "Save screenshots to disk"
+msgstr "将截图保存到磁盘"
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk (unavailable while recording)"
+msgstr "将截图保存到磁盘（录制时不可用）"
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: Off"
+msgstr "将截图保存到磁盘：关"
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: On"
+msgstr "将截图保存到磁盘：开"
+
 #: src/control_center/sections/shortcuts.zig
 msgid "Save shortcut"
 msgstr "保存快捷键"
@@ -8730,6 +8862,10 @@ msgstr "保存窗口布局。"
 #: src/control_center/search_index.zig
 msgid "Save theme"
 msgstr "保存主题"
+
+#: src/screenshot/selector.zig
+msgid "Save to disk"
+msgstr "保存到磁盘"
 
 #: src/images/app_dialogs.zig
 msgid "Save your edits?"
@@ -8844,6 +8980,14 @@ msgid "Screenshot Region"
 msgstr "截取区域"
 
 #: src/screenshot/capture.zig
+msgid "Screenshot copied"
+msgstr "截图已复制"
+
+#: src/ipc/handlers_widgets.zig
+msgid "Screenshot destination"
+msgstr "截图保存位置"
+
+#: src/screenshot/capture.zig
 msgid "Screenshot failed"
 msgstr "截图失败"
 
@@ -8858,6 +9002,10 @@ msgstr "截图已保存；复制到剪贴板失败"
 #: src/control_center/sections/shortcuts.zig
 msgid "Screenshots"
 msgstr "截图"
+
+#: src/control_center/sections/desktop.zig
+msgid "Screenshots are always copied. Turn this off to keep screenshots only in the clipboard."
+msgstr "截图始终会复制到剪贴板。关闭此项后，截图将只保留在剪贴板中。"
 
 #: src/widget_factory/pages.zig
 msgid "Scroll area"
@@ -8938,6 +9086,10 @@ msgstr "搜索设备…"
 #: src/control_center/sections/network_details.zig
 msgid "Search domains"
 msgstr "搜索域"
+
+#: src/start_menu/emoji_view.zig
+msgid "Search emoji…"
+msgstr "搜索表情符号…"
 
 #: src/control_center/sections/input_sources.zig
 msgid "Search layouts or languages…"
@@ -9046,6 +9198,10 @@ msgstr "选择设备"
 #: src/system_monitor/app.zig
 msgid "Select a process first"
 msgstr "请先选择进程"
+
+#: src/start_menu/emoji_view.zig
+msgid "Select an emoji and add it to favorites."
+msgstr "选择一个表情符号并添加到收藏。"
 
 #: src/printing/ladder.zig
 msgid "Select an existing queue or add the printer again."
@@ -9327,6 +9483,10 @@ msgstr "正在登录…"
 msgid "Single"
 msgstr "单一"
 
+#: src/notifications/center_view.zig
+msgid "Single deck"
+msgstr "单一堆叠"
+
 #: src/control_center/tree.zig
 msgid "Single-click file and folder icons"
 msgstr "单击文件和文件夹图标即打开"
@@ -9342,6 +9502,10 @@ msgstr "按屏幕调整大小"
 #: src/control_center/sections/appearance_sections.zig
 msgid "Sized to fit your screen · move a slider to set your own"
 msgstr "已按屏幕调整大小 · 移动滑块可自行设置"
+
+#: src/start_menu/emoji_view.zig
+msgid "Skin tones"
+msgstr "肤色"
 
 #: src/files/app_paint.zig
 msgid "Skip"
@@ -9390,6 +9554,10 @@ msgstr "小"
 #: src/files/app_menu.zig
 msgid "Smallest first"
 msgstr "从小到大"
+
+#: src/start_menu/emoji_view.zig
+msgid "Smileys"
+msgstr "笑脸"
 
 #: src/control_center/sections/appearance_materials.zig
 msgid "Smoke"
@@ -9691,6 +9859,10 @@ msgstr "停止录制"
 msgid "Stop seeding"
 msgstr "停止做种"
 
+#: src/ipc/handlers_widgets.zig
+msgid "Stop sharing"
+msgstr "停止共享"
+
 #: src/clock/dialog.zig
 msgid "Stop the stopwatch?"
 msgstr "停止秒表？"
@@ -9874,6 +10046,10 @@ msgstr "符号链接"
 #: src/files/properties.zig
 msgid "Symbolic link permissions cannot be changed"
 msgstr "无法更改符号链接的权限"
+
+#: src/start_menu/emoji_view.zig
+msgid "Symbols"
+msgstr "符号"
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "Syncthing"
@@ -10882,6 +11058,10 @@ msgstr "回收站不可用：请安装 gio 后使用。"
 #: src/files/app_service.zig
 msgid "Trash unavailable (gio not installed)"
 msgstr "回收站不可用（未安装 gio）"
+
+#: src/start_menu/emoji_view.zig
+msgid "Travel"
+msgstr "旅行"
 
 #: src/control_center/search_index.zig
 msgid "Treble"
@@ -12413,6 +12593,10 @@ msgid "screen size pixels"
 msgstr "屏幕 大小 像素"
 
 #: src/control_center/search_index.zig
+msgid "screenshot capture clipboard PNG"
+msgstr "截图 截屏 屏幕截图 剪贴板 PNG"
+
+#: src/control_center/search_index.zig
 msgid "scrolling direction reverse invert mouse touchpad"
 msgstr "滚动 方向 反转 鼠标 触摸板"
 
@@ -12836,6 +13020,10 @@ msgstr[0] "{count} 个选定的项目"
 #: src/files/app_archive_create.zig
 msgid "{count} selected items"
 msgstr "{count} 个选定的项目"
+
+#: src/notifications/center_view.zig
+msgid "{count} unread"
+msgstr "{count} 条未读"
 
 #: src/start_menu/menu_view_windows.zig
 msgid "{count} window"

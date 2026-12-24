@@ -180,6 +180,10 @@ msgstr "Comptes"
 msgid "Activated by: {name}"
 msgstr "Activé par : {name}"
 
+#: src/start_menu/emoji_view.zig
+msgid "Activities"
+msgstr "Activités"
+
 #: src/files/open_with.zig
 msgid "Add Application Shortcut"
 msgstr "Ajouter un raccourci d'application"
@@ -299,6 +303,10 @@ msgstr "Analyser"
 #: src/control_center/sections/services.zig
 msgid "Analyzing…"
 msgstr "Analyse…"
+
+#: src/start_menu/emoji_view.zig
+msgid "Animals"
+msgstr "Animaux"
 
 #: src/control_center/search_index.zig
 msgid "Animation speed"
@@ -2163,6 +2171,14 @@ msgstr "Éjecté"
 msgid "Ejecting…"
 msgstr "Éjection…"
 
+#: src/start_menu/emoji_view.zig
+msgid "Emoji"
+msgstr "Émojis"
+
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Emoji Picker"
+msgstr "Sélecteur d’émojis"
+
 #: src/delete_dialog.zig
 msgid "Empty Trash"
 msgstr "Vider la corbeille"
@@ -2407,6 +2423,10 @@ msgstr "Fichiers et dossiers de cette sélection"
 msgid "Find"
 msgstr "Rechercher"
 
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Find and insert emoji in the focused application."
+msgstr "Recherchez et insérez des émojis dans l’application active."
+
 #: src/control_center/sections/printers_add.zig
 msgid "Find available printers"
 msgstr "Rechercher les imprimantes disponibles"
@@ -2462,6 +2482,10 @@ msgstr "Ajuster à la largeur"
 #: src/control_center/search_index.zig
 msgid "Fixed desktop icons"
 msgstr "Icônes du bureau fixes"
+
+#: src/start_menu/emoji_view.zig
+msgid "Flags"
+msgstr "Drapeaux"
 
 #: src/control_center/sections/display.zig
 msgid "Flipped"
@@ -2570,6 +2594,10 @@ msgstr "Taille de la police"
 #: src/control_center/sections/appearance.zig
 msgid "Fonts & cursor"
 msgstr "Polices et curseur"
+
+#: src/start_menu/emoji_view.zig
+msgid "Food"
+msgstr "Nourriture"
 
 #: src/taskbar/window_menu.zig
 msgid "Force Close"
@@ -3175,6 +3203,10 @@ msgstr "Gérer…"
 msgid "Margins (mm): left {left}, right {right}, top {top}, bottom {bottom}"
 msgstr "Marges (mm) : gauche {left}, droite {right}, haut {top}, bas {bottom}"
 
+#: src/notifications/center_view.zig
+msgid "Mark all read"
+msgstr "Tout marquer comme lu"
+
 #: src/control_center/tree.zig
 msgid "Master volume"
 msgstr "Volume principal"
@@ -3579,6 +3611,10 @@ msgstr "Aucun périphérique USB correspondant n'est disponible pour identifier 
 msgid "No matching devices"
 msgstr "Aucun appareil correspondant"
 
+#: src/start_menu/emoji_view.zig
+msgid "No matching emoji"
+msgstr "Aucun émoji correspondant"
+
 #: src/files/app_paint.zig
 msgid "No matching items"
 msgstr "Aucun élément correspondant"
@@ -3598,6 +3634,10 @@ msgstr "Aucun réseau trouvé. Lancez une nouvelle recherche."
 #: src/network/popup.zig
 msgid "No networks found. Try reopening to scan again."
 msgstr "Aucun réseau trouvé. Rouvrez le panneau pour relancer la recherche."
+
+#: src/notifications/center_view.zig
+msgid "No notifications"
+msgstr "Aucune notification"
 
 #: src/pdf/app_paint.zig
 msgid "No outline in document"
@@ -3739,6 +3779,10 @@ msgstr "Mémoire insuffisante."
 msgid "Not found"
 msgstr "Introuvable"
 
+#: src/control_center/sections/services.zig
+msgid "Not loaded"
+msgstr "Non chargé"
+
 #: src/control_center/sections/sound.zig
 msgid "Not saved"
 msgstr "Non enregistré"
@@ -3758,6 +3802,10 @@ msgstr "Non pris en charge par cet écran"
 #: src/notifications/toast.zig
 msgid "Notification"
 msgstr "Notification"
+
+#: src/notifications/center_view.zig
+msgid "Notifications"
+msgstr "Notifications"
 
 #: src/control_center/sections/services.zig
 msgid "Notify"
@@ -3786,6 +3834,10 @@ msgstr "Nombre"
 #: src/files/app_paint.zig
 msgid "OK"
 msgstr "OK"
+
+#: src/start_menu/emoji_view.zig
+msgid "Objects"
+msgstr "Objets"
 
 #: src/control_center/sections/appearance.zig
 msgid "Off"
@@ -3866,6 +3918,14 @@ msgstr "Ouvrir dans une nouvelle fenêtre"
 #: src/control_center/sections/shortcuts.zig
 msgid "Open or close the application launcher."
 msgstr "Ouvrir ou fermer le lanceur d'applications."
+
+#: src/capture/folders.zig
+msgid "Open recordings folder"
+msgstr "Ouvrir le dossier des enregistrements"
+
+#: src/capture/folders.zig
+msgid "Open screenshots folder"
+msgstr "Ouvrir le dossier des captures"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Open the session and power menu."
@@ -4054,6 +4114,10 @@ msgstr "En pause"
 #: src/printing/cups.zig
 msgid "Pending"
 msgstr "En attente"
+
+#: src/start_menu/emoji_view.zig
+msgid "People"
+msgstr "Personnes"
 
 #: src/power_profiles.zig
 msgid "Performance"
@@ -4857,6 +4921,22 @@ msgstr "Enregistrer le nom"
 msgid "Save password"
 msgstr "Enregistrer le mot de passe"
 
+#: src/control_center/search_index.zig
+msgid "Save screenshots to disk"
+msgstr "Enregistrer les captures sur le disque"
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk (unavailable while recording)"
+msgstr "Enregistrer les captures sur le disque (indisponible pendant l’enregistrement)"
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: Off"
+msgstr "Enregistrer les captures sur le disque : non"
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: On"
+msgstr "Enregistrer les captures sur le disque : oui"
+
 #: src/control_center/sections/shortcuts.zig
 msgid "Save shortcut"
 msgstr "Enregistrer le raccourci"
@@ -4868,6 +4948,10 @@ msgstr "Enregistrer la disposition des fenêtres."
 #: src/control_center/search_index.zig
 msgid "Save theme"
 msgstr "Enregistrer le thème"
+
+#: src/screenshot/selector.zig
+msgid "Save to disk"
+msgstr "Enregistrer sur le disque"
 
 #: src/images/app_dialogs.zig
 msgid "Save your edits?"
@@ -4938,6 +5022,14 @@ msgid "Screenshot Region"
 msgstr "Capturer une zone"
 
 #: src/screenshot/capture.zig
+msgid "Screenshot copied"
+msgstr "Capture copiée"
+
+#: src/ipc/handlers_widgets.zig
+msgid "Screenshot destination"
+msgstr "Destination des captures"
+
+#: src/screenshot/capture.zig
 msgid "Screenshot failed"
 msgstr "Échec de la capture d'écran"
 
@@ -4952,6 +5044,10 @@ msgstr "Capture enregistrée ; échec du presse-papiers"
 #: src/control_center/sections/shortcuts.zig
 msgid "Screenshots"
 msgstr "Captures d'écran"
+
+#: src/control_center/sections/desktop.zig
+msgid "Screenshots are always copied. Turn this off to keep screenshots only in the clipboard."
+msgstr "Les captures sont toujours copiées. Désactivez cette option pour ne les garder que dans le presse-papiers."
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Scroll to the desktop above."
@@ -5036,6 +5132,10 @@ msgstr "Sélectionner un appareil"
 #: src/system_monitor/app.zig
 msgid "Select a process first"
 msgstr "Sélectionnez d'abord un processus"
+
+#: src/start_menu/emoji_view.zig
+msgid "Select an emoji and add it to favorites."
+msgstr "Sélectionnez un émoji et ajoutez-le aux favoris."
 
 #: src/printing/ladder.zig
 msgid "Select an existing queue or add the printer again."
@@ -5205,6 +5305,10 @@ msgstr "Ajuster à l'écran"
 msgid "Sized to fit your screen · move a slider to set your own"
 msgstr "Adapté à votre écran · déplacez un curseur pour personnaliser"
 
+#: src/start_menu/emoji_view.zig
+msgid "Skin tones"
+msgstr "Teintes de peau"
+
 #: src/control_center/sections/display.zig
 msgid "Sleep"
 msgstr "Veille"
@@ -5228,6 +5332,10 @@ msgstr "Petit"
 #: src/files/app_menu.zig
 msgid "Smallest first"
 msgstr "Plus petits d'abord"
+
+#: src/start_menu/emoji_view.zig
+msgid "Smileys"
+msgstr "Smileys"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Snap the focused window to a bottom quarter, or restore it."
@@ -6032,6 +6140,10 @@ msgstr "Corbeille indisponible : installez gio."
 #: src/files/app_fileops.zig
 msgid "Trash unavailable (gio not installed)"
 msgstr "Corbeille indisponible (gio non installé)"
+
+#: src/start_menu/emoji_view.zig
+msgid "Travel"
+msgstr "Voyages"
 
 #: src/control_center/search_index.zig
 msgid "Treble"
@@ -6840,6 +6952,10 @@ msgstr "écran échelle dpi zoom"
 #: src/control_center/search_index.zig
 msgid "screen size pixels"
 msgstr "taille écran pixels"
+
+#: src/control_center/search_index.zig
+msgid "screenshot capture clipboard PNG"
+msgstr "capture d’écran presse-papiers PNG"
 
 #: src/control_center/search_index.zig
 msgid "scrolling direction reverse invert mouse touchpad"
@@ -7677,6 +7793,10 @@ msgstr "Vitesse de défilement aux bords"
 msgid "Fast"
 msgstr "Rapide"
 
+#: src/start_menu/emoji_view.zig
+msgid "Favorites"
+msgstr "Favoris"
+
 msgid "TOP"
 msgstr "HAUT"
 
@@ -7782,6 +7902,10 @@ msgstr "Verre dépoli"
 
 msgid "Clear air"
 msgstr "Air clair"
+
+#: src/notifications/center_view.zig
+msgid "Clear all"
+msgstr "Tout effacer"
 
 msgid "popup background smoke frosted glass clear air"
 msgstr "fond contextuel fumée verre dépoli air clair"
@@ -7990,6 +8114,10 @@ msgstr "Libellé (facultatif)"
 msgid "Add alarm"
 msgstr "Ajouter une alarme"
 
+#: src/start_menu/emoji_view.zig
+msgid "Add favorite"
+msgstr "Ajouter aux favoris"
+
 #: src/clock/dialog.zig
 msgid "Closing Clock will discard the elapsed time and laps."
 msgstr "Fermer Horloge effacera le temps écoulé et les tours."
@@ -8126,6 +8254,10 @@ msgstr "Les lieux ont été modifiés dans une autre fenêtre"
 msgid "Remove a city before adding another"
 msgstr "Retirez une ville avant d'en ajouter une autre"
 
+#: src/start_menu/emoji_view.zig
+msgid "Remove favorite"
+msgstr "Retirer des favoris"
+
 #: src/clock/paint.zig
 msgid "Add a city to see its local time"
 msgstr "Ajoutez une ville pour voir son heure locale"
@@ -8258,6 +8390,10 @@ msgstr "Limite de charge"
 msgid "Clipboard history"
 msgstr "Historique du presse-papiers"
 
+#: src/screenshot/selector.zig
+msgid "Clipboard only"
+msgstr "Presse-papiers seul"
+
 #: src/control_center/search_index.zig
 msgid "Cloth"
 msgstr "Tissu"
@@ -8297,6 +8433,10 @@ msgstr "Désactiver pendant la saisie"
 #: src/control_center/search_index.zig
 msgid "Drag smoke color"
 msgstr "Couleur de la fumée au déplacement"
+
+#: src/screenshot/selector.zig
+msgid "Drag to copy · Esc to cancel"
+msgstr "Faites glisser pour copier · Échap pour annuler"
 
 #: src/control_center/search_index.zig
 msgid "External display lid action"
@@ -9030,6 +9170,10 @@ msgstr "Bordure : cliquez sur un bord de la fenêtre pour la mettre en mosaïqu
 msgid "Buttons"
 msgstr "Boutons"
 
+#: src/notifications/center_view.zig
+msgid "By app"
+msgstr "Par application"
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Circular"
 msgstr "Circulaire"
@@ -9061,6 +9205,10 @@ msgstr "Sombre"
 #: src/control_center/sections/appearance_rows.zig
 msgid "Dissolve the window into smoke that sweeps downward"
 msgstr "Dissoudre la fenêtre en fumée qui descend"
+
+#: src/notifications/center_view.zig
+msgid "Do Not Disturb"
+msgstr "Ne pas déranger"
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Expand a glowing dot into a line, then open or restore the window"
@@ -9209,6 +9357,10 @@ msgstr "Gauche, droit, aucun"
 #: src/control_center/sections/desktop.zig
 msgid "Single"
 msgstr "Unique"
+
+#: src/notifications/center_view.zig
+msgid "Single deck"
+msgstr "Pile unique"
 
 #: src/control_center/sections/desktop.zig
 msgid "Top / bottom"
@@ -9629,6 +9781,10 @@ msgstr "Public"
 #: src/control_center/sections/firewall_cards.zig
 msgid "Recent blocks"
 msgstr "Blocages récents"
+
+#: src/start_menu/emoji_view.zig
+msgid "Recently used emoji appear here."
+msgstr "Les émojis récemment utilisés apparaissent ici."
 
 #: src/control_center/sections/firewall_cards.zig
 msgid "Records blocked connections in the system log, at a limited rate."
@@ -10133,6 +10289,10 @@ msgstr "Autre"
 #: src/control_center/sections/network_details.zig
 msgid "Search domains"
 msgstr "Domaines de recherche"
+
+#: src/start_menu/emoji_view.zig
+msgid "Search emoji…"
+msgstr "Rechercher un émoji…"
 
 #: src/control_center/sections/network_details.zig
 msgid "Shared"
@@ -11002,6 +11162,10 @@ msgstr "ZIP utilise le chiffrement AES-256 lorsqu'un mot de passe est défini. L
 msgid "{count} selected items"
 msgstr "{count} éléments sélectionnés"
 
+#: src/notifications/center_view.zig
+msgid "{count} unread"
+msgstr "{count} non lues"
+
 #: src/files/app_archives.zig
 msgid "Archive clipboard copy canceled"
 msgstr "Copie depuis l'archive vers le presse-papiers annulée"
@@ -11049,6 +11213,10 @@ msgstr "Éléments de l'archive prêts à être glissés"
 #: src/files/app_archives.zig
 msgid "Could not copy archive members"
 msgstr "Impossible de copier les éléments de l'archive"
+
+#: src/screenshot/capture.zig
+msgid "Could not copy screenshot to clipboard"
+msgstr "Impossible de copier la capture dans le presse-papiers"
 
 #: src/files/app_archives.zig
 msgid "Could not create archive"
@@ -12034,6 +12202,10 @@ msgstr "Les permissions de cette sélection ne peuvent pas être modifiées"
 msgid "Symbolic link permissions cannot be changed"
 msgstr "Les permissions des liens symboliques ne peuvent pas être modifiées"
 
+#: src/start_menu/emoji_view.zig
+msgid "Symbols"
+msgstr "Symboles"
+
 #: src/files/properties.zig
 msgid "Trash is read-only"
 msgstr "La corbeille est en lecture seule"
@@ -12194,9 +12366,17 @@ msgstr "Onglet {tab} · {seconds} s · Code de sortie {status}"
 msgid "Next match"
 msgstr "Résultat suivant"
 
+#: src/start_menu/emoji_view.zig
+msgid "Next page"
+msgstr "Page suivante"
+
 #: src/rediterm/find.zig
 msgid "Previous match"
 msgstr "Résultat précédent"
+
+#: src/start_menu/emoji_view.zig
+msgid "Previous page"
+msgstr "Page précédente"
 
 #: src/rediterm/menus.zig
 msgid "Auto copy selection"
@@ -12844,6 +13024,10 @@ msgstr "Partage"
 msgid "Stop seeding"
 msgstr "Arrêter le partage"
 
+#: src/ipc/handlers_widgets.zig
+msgid "Stop sharing"
+msgstr "Arrêter le partage"
+
 #: src/transfers/popup_rows.zig
 msgid "Waiting for {place}…"
 msgstr "En attente de {place}…"
@@ -12975,6 +13159,10 @@ msgstr "Sélection"
 #: src/widget_factory/pages.zig
 msgid "Click a swatch to select it."
 msgstr "Cliquez sur un échantillon pour le sélectionner."
+
+#: src/screenshot/selector.zig
+msgid "Click a window · Esc to cancel"
+msgstr "Cliquez sur une fenêtre · Échap pour annuler"
 
 #: src/widget_factory/pages.zig
 msgid "Color swatches"
