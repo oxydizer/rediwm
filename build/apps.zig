@@ -74,18 +74,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     files_step.dependOn(&install_files.step);
     files_step.dependOn(video_install_step);
     if (ctx.transfers) {
-        // Use the system C++ ABI, matching the distro's libtorrent-rasterbar.
-        const torrents = b.addSystemCommand(&.{"sh"});
-        torrents.addFileArg(b.path("build/transfers.sh"));
-        torrents.addArg(if (optimize == .debug) "-O0" else "-O2");
-        torrents.addArg("-g");
-        torrents.addArg("-D_GLIBCXX_ASSERTIONS");
-        torrents.addArg("-fstack-protector-strong");
-        if (optimize != .debug) {
-            // Distro compilers may predefine fortification; replace it explicitly.
-            torrents.addArg("-U_FORTIFY_SOURCE");
-            torrents.addArg("-D_FORTIFY_SOURCE=3");
-        }
+        const torrents = linkTorrent(b, optimize);
         inline for (.{ "helper.cpp", "helper_transfers.cpp", "helper_deletion.cpp", "helper_peers.cpp", "helper_session.cpp" }) |part| torrents.addFileArg(b.path("src/files/torrent/" ++ part));
         torrents.addFileInput(b.path("src/files/torrent/helper.hpp"));
         torrents.addFileInput(b.path("src/platform/peer.h"));
@@ -117,6 +106,41 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
             test_deletion.dependOn(&deletion_test.step);
         }
         test_torrents.dependOn(test_deletion);
+        // libtorrent's C interface, for the helper in Zig. These are Zig tests, but
+        // the system's compiler links them, like the helper.
+        const bridge_tests = b.addTest(.{
+            .emit_object = true,
+            // The debug backend's object does not link: it lacks __cmptf2.
+            .use_llvm = true,
+            .root_module = b.createModule(.{ .root_source_file = b.path("src/files/torrent/bridge_tests.zig"), .target = target, .optimize = optimize, .link_libc = true, .pic = true }),
+        });
+        // A Zig object needs Zig's compiler-rt, and only a library brings it along.
+        const compiler_rt = b.addLibrary(.{
+            .name = "torrent-compiler-rt",
+            .linkage = .static,
+            .root_module = b.createModule(.{ .root_source_file = b.addWriteFiles().add("empty.zig", ""), .target = target, .optimize = optimize, .pic = true }),
+        });
+        compiler_rt.bundle_compiler_rt = true;
+        bridge_tests.root_module.addImport("bridge", support.cHeader(b, target, optimize, b.path("src/files/torrent/bridge.h"), &.{}));
+        const loopback_only = b.addObject(.{
+            .name = "torrent-network",
+            .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .pic = true, .sanitize_c = .off }),
+        });
+        loopback_only.root_module.addCSourceFile(.{ .file = b.path("tests/torrent_network.c") });
+        const bridge_link = linkTorrent(b, optimize);
+        bridge_link.addArg("-Wl,-z,noexecstack");
+        bridge_link.addFileArg(b.path("src/files/torrent/bridge.cpp"));
+        bridge_link.addFileInput(b.path("src/files/torrent/bridge.h"));
+        bridge_link.addFileArg(bridge_tests.getEmittedBin());
+        bridge_link.addFileArg(loopback_only.getEmittedBin());
+        bridge_link.addFileArg(compiler_rt.getEmittedBin());
+        bridge_link.addArg("-o");
+        const bridge_program = bridge_link.addOutputFileArg("torrent-bridge-tests");
+        const run_bridge_tests = std.Build.Step.Run.create(b, "run torrent bridge tests");
+        run_bridge_tests.addFileArg(bridge_program);
+        const test_bridge = b.step("test-files-torrents-bridge", "Test the C interface to libtorrent");
+        test_bridge.dependOn(&run_bridge_tests.step);
+        test_torrents.dependOn(test_bridge);
         // A torrent opened as a folder in a headless session.
         const torrent_browse_test = b.addSystemCommand(&.{ "python3", "tests/files_torrent_browse.py" });
         torrent_browse_test.step.dependOn(b.getInstallStep());
@@ -317,4 +341,21 @@ fn utility(ctx: Context, comptime name: []const u8, comptime source: []const u8,
         build_step.dependOn(step);
     }
     return app;
+}
+
+/// The system's C++ compiler with libtorrent, for the caller's sources and "-o":
+/// it has the C++ ABI of the distribution's libtorrent-rasterbar. Zig's does not.
+fn linkTorrent(b: *std.Build, optimize: std.lang.Optimize) *std.Build.Step.Run {
+    const link = b.addSystemCommand(&.{"sh"});
+    link.addFileArg(b.path("build/transfers.sh"));
+    link.addArg(if (optimize == .debug) "-O0" else "-O2");
+    link.addArg("-g");
+    link.addArg("-D_GLIBCXX_ASSERTIONS");
+    link.addArg("-fstack-protector-strong");
+    if (optimize != .debug) {
+        // Distro compilers may predefine fortification; replace it explicitly.
+        link.addArg("-U_FORTIFY_SOURCE");
+        link.addArg("-D_FORTIFY_SOURCE=3");
+    }
+    return link;
 }
