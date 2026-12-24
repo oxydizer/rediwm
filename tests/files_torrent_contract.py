@@ -480,6 +480,22 @@ def file_and_transfer_limits():
         assert client.error(op='add', source=str(extra.path), destination=dest) == 'Transfer limit reached (64)'
 
 
+def full_list_wakes_again():
+    """With as many transfers as fit, a command still works after the engine slept."""
+    with Sandbox() as box:
+        client = box.start()
+        torrents = [Torrent(box.tmp / f'{i}.torrent', {'a': b'%d' % i}, name=f't{i}') for i in range(64)]
+        for torrent in torrents:
+            box.stage(torrent)
+            client.send(op='add', source=str(torrent.path), destination=str(box.dest))
+        client.until(lambda r: len(r) == 64, '64 transfers')
+        client.settled()
+        for torrent in torrents[:2]:
+            client.send(op='start', id=torrent.id, files=[0], ratio=0)
+            client.until(lambda r: any(x['id'] == torrent.id and x['published'] and x['paused'] for x in r), 'published')
+            client.settled()
+
+
 def unsafe_staging_directory():
     with Sandbox() as box:
         torrent = box.bundle()
@@ -597,7 +613,7 @@ CASES = [writes_the_recorded_files_and_packets, reads_the_recorded_files, storag
          paths_survive_a_restart, saved_file_selection, unusable_state_is_left_alone, publication_survives_a_crash,
          publishes_data_that_was_there, saving_order, folder_names, refuses_unsafe_directories, refuses_root, one_instance_and_its_socket, exits_when_unused,
          saves_on_sigterm, refused_requests, packet_size, client_limit, stalled_client_is_dropped,
-         closed_window_and_other_windows, file_and_transfer_limits, unsafe_staging_directory,
+         closed_window_and_other_windows, file_and_transfer_limits, full_list_wakes_again, unsafe_staging_directory,
          add_with_files_and_stop_seeding, bus_calls, logs_tracker_errors]
 
 if __name__ == '__main__':
