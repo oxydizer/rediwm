@@ -68,6 +68,7 @@ pub const Controller = struct {
     disabled: bool = false,
     hardware_cursor: bool = false,
     hardware_front: bool = false,
+    overlay_window_gate: @import("native_overlay_window.zig").Gate = .{},
     cursor_latency: CursorLatency.Trace = .{},
     previous: Image = null,
     rotated: Image = null,
@@ -420,8 +421,26 @@ pub const Controller = struct {
         return false;
     }
 
+    fn preflightOverlayWindow(self: *Controller) void {
+        if (!has_gpu or !self.kms.overlay_window_probe) return;
+        const server = self.kms.server;
+        const seat = server.seat;
+        const target = if (seat != null and seat.*.grab.edges == 0) seat.*.grab.target else null;
+        const id = if (target != null) target.*.map_id else 0;
+        if (!self.overlay_window_gate.observe(id)) return;
+        if (!self.enabled or !self.gpu_front or !self.hardware_front or self.hdr != null or self.bypass or
+            self.kms.count != 1 or server.locker != null or server.capture_suspended or c.desktop_capturing(server) or
+            c.capture_requested(server, self.index)) {
+            std.debug.print("clint-window-overlay SKIP id={d} reason=output-or-capture-state\n", .{id});
+            return;
+        }
+        @import("native_kms_overlay_probe.zig").windowPreflight(self.kms.fd, &self.path, self.head(), target);
+    }
+
     pub fn submit(self: *Controller) bool {
+        self.preflightOverlayWindow();
         const kms = self.kms;
+        if (kms.server.failed != 0) return false;
         var outcome: Timing.Outcome = .failed;
         if (kms.timing_enabled) self.timing.begin(nowNs());
         defer if (kms.timing_enabled) self.timing.finish(nowNs(), outcome);

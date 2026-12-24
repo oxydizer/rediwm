@@ -151,6 +151,7 @@ def main() -> int:
     parser.add_argument("--duration", type=int, default=120, help="Automatic exit after 30–600 seconds")
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
+    overlay.add_argument("--overlay-window-probe", action="store_true", help="TEST_ONLY actual grabbed application snapshot on an idle RGB overlay")
     overlay.add_argument("--overlay-probe", action="store_true", help="Controlled startup-only RGB overlay motion on a single native output")
     overlay.add_argument("--overlay-pointer-probe", action="store_true", help="Follow real pointer with an atomic overlay bullseye and real cursor for eight seconds")
     parser.add_argument("--cursor-probe", choices=("frame", "immediate"), help="Physical manual pointer-to-hardware-cursor ioctl A/B; not photon timing")
@@ -171,7 +172,7 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
-    if (args.overlay_probe or args.overlay_pointer_probe) and (not args.supervised or args.wlroots or args.idle_benchmark or args.benchmark or args.cursor_probe or args.late_schedule):
+    if (args.overlay_probe or args.overlay_pointer_probe or args.overlay_window_probe) and (not args.supervised or args.wlroots or args.idle_benchmark or args.benchmark or args.cursor_probe or args.late_schedule):
         parser.error("--overlay-probe requires an isolated supervised manual run")
     if args.cursor_probe and (args.wlroots or args.idle_benchmark or args.benchmark or not args.supervised):
         parser.error("--cursor-probe requires a supervised native manual workload")
@@ -257,6 +258,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_MOVE_SWEEP", None)
     env.pop("REDIWM_NATIVE_LATE_SCHEDULE", None)
     env.pop("REDIWM_NATIVE_LATE_MARGIN_MS", None)
+    env.pop("REDIWM_NATIVE_OVERLAY_WINDOW", None)
+    if args.overlay_window_probe:
+        env["REDIWM_NATIVE_OVERLAY_WINDOW"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_PROBE", None)
     env.pop("REDIWM_NATIVE_OVERLAY_POINTER", None)
     if args.overlay_pointer_probe:
@@ -353,6 +357,15 @@ def main() -> int:
         groups = [Counter(tuple(line.split()[1:3]) for line in rows if line.startswith(prefix)) for prefix in prefixes]
         if not groups[0] or any(group != groups[0] for group in groups[1:]):
             print("Complete KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
+            return 1
+    if args.overlay_window_probe:
+        session_log = root / "state/rediwm-native/session.log"
+        lines = session_log.read_text(errors="replace").splitlines() if session_log.exists() else []
+        rows = [line for line in lines if line.startswith("clint-window-overlay")]
+        if rows:
+            print("\n".join(rows), flush=True)
+        if not any(row.startswith("clint-window-overlay PASS ") for row in rows):
+            print("No actual grabbed window passed overlay TEST_ONLY", flush=True)
             return 1
     if args.overlay_pointer_probe:
         session_log = root / "state/rediwm-native/session.log"

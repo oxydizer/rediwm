@@ -646,3 +646,31 @@ gate is whether the real cursor tip remains centered on the bullseye
 throughout movement. Disable both planes together before resuming
 legacy cursor updates; verify both detach and the primary is unchanged.
 A failure aborts the private session. No default behavior changes.
+
+### Real application window overlay preflight
+
+The physical paired bullseye passed visual alignment (zero observed
+drift) with 440 accepted moves and unchanged primary. A real application
+window introduces more constraints. In particular `cull_covered()`
+removes lower draws that are entirely hidden by an opaque window. Merely
+removing a grabbed draw from an already culled list cannot reveal those
+pixels correctly. Reconstruct the underlying scene before actual
+promotion, and restore ordinary composition and cursor ownership in
+the same atomic demotion transaction.
+
+As a prerequisite, `--overlay-window-probe` runs within the normal
+private supervised session and observes a real move grab (not resize).
+Once per observed grab, require an upright single scale-1 SDR GPU
+output, an unoccluded fully visible window and no capture or lock.
+Use `compose_window()` to copy actual committed application content
+and its subsurfaces into a private ARGB8888 dumb buffer. Count opaque,
+translucent and transparent pixels. Select a free compatible overlay
+above the current primary, allow the existing cursor plane to remain
+unchanged, and issue only an atomic TEST_ONLY request at the actual
+window geometry. Report snapshot and test time, verify the primary
+FB is unchanged and the overlay remains idle, and release the private
+buffer. Do not change either physical plane or transmit window pixels.
+A rejected candidate leaves the normal desktop path active.
+This is a costly one-time snapshot preflight, not a fast window drag
+or a direct DMA-BUF import. It establishes the actual window content
+and geometry accepted by the driver before changing scanout ownership.

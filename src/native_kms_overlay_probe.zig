@@ -4,6 +4,7 @@
 const std = @import("std");
 const c = @import("native_scene");
 const motion = @import("native_overlay_motion.zig");
+const window_model = @import("native_overlay_window.zig");
 const nowNs = @import("platform").clock.monotonicNs;
 const Path = c.struct_kms_path;
 const Request = ?*c.drmModeAtomicReq;
@@ -21,7 +22,7 @@ fn property(fd: c_int, plane: u32, name: [*:0]const u8) ?Property {
 }
 
 const Chosen = struct { overlay: u32, primary: u32, framebuffer: u32 };
-fn select(fd: c_int, path: *const Path) ?Chosen {
+fn select(fd: c_int, path: *const Path, format: u32, allow_cursor: bool) ?Chosen {
     if (path.crtc_index >= 32) return null;
     const mask = @as(u32, 1) << @intCast(path.crtc_index);
     const planes: *c.drmModePlaneRes = c.drmModeGetPlaneResources(fd) orelse return null;
@@ -34,6 +35,7 @@ fn select(fd: c_int, path: *const Path) ?Chosen {
         if (plane.crtc_id != path.crtc or plane.fb_id == 0) continue;
         const kind = property(fd, plane.plane_id, "type") orelse return null;
         // Only the primary may be actively scanning out on this CRTC.
+        if (allow_cursor and kind.value == c.DRM_PLANE_TYPE_CURSOR) continue;
         if (kind.value != c.DRM_PLANE_TYPE_PRIMARY or primary != 0) return null;
         primary = plane.plane_id;
         fb = plane.fb_id;
@@ -48,11 +50,13 @@ fn select(fd: c_int, path: *const Path) ?Chosen {
         const z = property(fd, plane.plane_id, "zpos") orelse continue;
         if (kind.value != c.DRM_PLANE_TYPE_OVERLAY or z.value <= primary_z.value) continue;
         for (0..plane.count_formats) |j| {
-            if (plane.formats[j] == c.DRM_FORMAT_XRGB8888) return .{ .overlay = plane.plane_id, .primary = primary, .framebuffer = fb };
+            if (plane.formats[j] == format) return .{ .overlay = plane.plane_id, .primary = primary, .framebuffer = fb };
         }
     }
     return null;
 }
+
+const Alpha = struct { opaque: u64 = 0, translucent: u64 = 0, transparent: u64 = 0 };
 
 const Buffer = struct {
     handle: u32 = 0,
@@ -90,6 +94,37 @@ const Buffer = struct {
         const pitches = [4]u32{ self.pitch, 0, 0, 0 };
         const offsets = [4]u32{ 0, 0, 0, 0 };
         return c.drmModeAddFB2(fd, w, h, if (cursor != null) c.DRM_FORMAT_ARGB8888 else c.DRM_FORMAT_XRGB8888, &handles, &pitches, &offsets, &self.fb, 0) == 0;
+    }
+
+    fn createWindow(self: *Buffer, fd: c_int, window: *c.struct_surface, box: c.struct_rediwm_snap) ?Alpha {
+        const w: u32 = @intCast(box.width);
+        const h: u32 = @intCast(box.height);
+        if (c.drmModeCreateDumbBuffer(fd, w, h, 32, 0, &self.handle, &self.pitch, &self.size) != 0) return null;
+        if (self.pitch < w * 4 or self.pitch % 4 != 0 or self.size < @as(u64, self.pitch) * h or self.size > std.math.maxInt(usize)) return null;
+        var offset: u64 = 0;
+        if (c.drmModeMapDumbBuffer(fd, self.handle, &offset) != 0) return null;
+        const mapping = c.mmap(null, @intCast(self.size), c.PROT_READ | c.PROT_WRITE, c.MAP_SHARED, fd, @intCast(offset));
+        if (mapping == null or @intFromPtr(mapping) == std.math.maxInt(usize)) return null;
+        defer _ = c.munmap(mapping, @intCast(self.size));
+        const pixels: [*]u32 = @ptrCast(@alignCast(mapping.?));
+        @memset(pixels[0 .. @as(usize, @intCast(self.size)) / 4], 0);
+        const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, box.width, box.height, pixels, @intCast(self.pitch)) orelse return null;
+        defer _ = c.pixman_image_unref(image);
+        if (!c.compose_window(window, image, box)) return null;
+        var counts: Alpha = .{};
+        const stride: usize = self.pitch / 4;
+        for (0..h) |y| {
+            for (0..w) |x| {
+                const alpha = pixels[y * stride + x] >> 24;
+                if (alpha == 0) counts.transparent += 1 else if (alpha == 255) counts.opaque += 1 else counts.translucent += 1;
+            }
+        }
+        if (counts.opaque + counts.translucent == 0) return null;
+        const handles = [4]u32{ self.handle, 0, 0, 0 };
+        const pitches = [4]u32{ self.pitch, 0, 0, 0 };
+        const offsets = [4]u32{ 0, 0, 0, 0 };
+        if (c.drmModeAddFB2(fd, w, h, c.DRM_FORMAT_ARGB8888, &handles, &pitches, &offsets, &self.fb, 0) != 0) return null;
+        return counts;
     }
 
     fn destroy(self: *Buffer, fd: c_int) void {
@@ -180,7 +215,7 @@ pub fn run(fd: c_int, path: *const Path) bool {
         return false;
     }
     defer _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 0);
-    const chosen = select(fd, path) orelse {
+    const chosen = select(fd, path, c.DRM_FORMAT_XRGB8888, false) orelse {
         std.debug.print("clint-overlay no compatible idle RGB overlay above active primary\n", .{});
         return false;
     };
@@ -336,7 +371,7 @@ pub fn runPointer(fd: c_int, path: *const Path, input: ?*c.struct_direct_input, 
     const hotspot_y = @as(i64, pair.box.y) + motion.height / 2 - pair.cursor.y;
     if (c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 1) != 0) return false;
     defer _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 0);
-    const chosen = select(fd, path) orelse return false;
+    const chosen = select(fd, path, c.DRM_FORMAT_XRGB8888, false) orelse return false;
     const overlay = Plane.init(fd, chosen.overlay) orelse return false;
     const cursor = cursorPlane(fd, path) orelse return false;
     var target: Buffer = .{};
@@ -446,4 +481,84 @@ pub fn runPointer(fd: c_int, path: *const Path, input: ?*c.struct_direct_input, 
     std.debug.print("clint-overlay-pointer PASS events={d} coalesced={d} excluded={d} noop={d} accepted={d} primary_unchanged=1 detached=1 event_to_update_mean_us={d} event_to_update_max_us={d} commit_mean_us={d} commit_max_us={d} final_readback_alignment_px=0\n",
         .{ events, coalesced, excluded, noop, accepted, elapsed_sum / accepted / 1000, elapsed_max / 1000, commit_sum / accepted / 1000, commit_max / 1000 });
     return true;
+}
+
+// Read-only real-window preflight. Do not move either plane here. The
+// compositor continues to present the real window normally, so even a
+// rejected TEST_ONLY must not change its normal rendering path.
+fn windowBox(box: c.struct_rediwm_snap) window_model.Box {
+    return .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height };
+}
+
+fn windowVisible(server: *c.struct_server, head: *const c.struct_output_head, window: *c.struct_surface, rect: c.struct_rediwm_snap) bool {
+    if (server.draws.size == 0) return false;
+    const draws: [*]const c.struct_scene_draw = @ptrCast(@alignCast(server.draws.data.?));
+    var found = false;
+    for (draws[0 .. server.draws.size / @sizeOf(c.struct_scene_draw)]) |*draw| {
+        if (draw.head != head.index) continue;
+        const view = draw.view;
+        if (view == null or !c.draw_intersects(draw, rect)) continue;
+        var owner = view.*.surface;
+        if (owner != null and owner.*.root == window) {
+            while (owner.*.parent != null) owner = owner.*.parent;
+            if (owner == window) {
+                found = true;
+                continue;
+            }
+        }
+        if (found) return false; // A real overlay would cover this higher draw.
+    }
+    return found;
+}
+
+pub fn windowPreflight(fd: c_int, path: *const Path, head: *const c.struct_output_head, window: *c.struct_surface) void {
+    const server: *c.struct_server = head.server;
+    const id = window.map_id;
+    const logical = c.window_bounds(window);
+    const physical = c.output_pixels(head, logical);
+    if (head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen or
+        logical.width > c.MAX_SIDE or logical.height > c.MAX_SIDE or
+        !window_model.contains(windowBox(head.pixels), windowBox(physical)) or physical.width != logical.width or physical.height != logical.height) {
+        std.debug.print("clint-window-overlay SKIP id={d} reason=geometry-or-output size={d}x{d}\n", .{ id, logical.width, logical.height });
+        return;
+    }
+    if (!windowVisible(server, head, window, physical)) {
+        std.debug.print("clint-window-overlay SKIP id={d} reason=occluded-or-no-draw\n", .{id});
+        return;
+    }
+    if (c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 1) != 0) {
+        std.debug.print("clint-window-overlay SKIP id={d} reason=atomic-cap errno={d}\n", .{ id, std.c._errno().* });
+        return;
+    }
+    defer _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 0);
+    const chosen = select(fd, path, c.DRM_FORMAT_ARGB8888, true) orelse {
+        std.debug.print("clint-window-overlay SKIP id={d} reason=no-idle-argb-overlay\n", .{id});
+        return;
+    };
+    const plane = Plane.init(fd, chosen.overlay) orelse return;
+    var buffer: Buffer = .{};
+    defer buffer.destroy(fd); // TEST_ONLY never installs this FB.
+    const started = nowNs();
+    const counts = buffer.createWindow(fd, window, logical) orelse {
+        std.debug.print("clint-window-overlay SKIP id={d} reason=window-snapshot errno={d}\n", .{ id, std.c._errno().* });
+        return;
+    };
+    const prepared = nowNs();
+    const request: Request = c.drmModeAtomicAlloc() orelse return;
+    defer c.drmModeAtomicFree(request);
+    const at: motion.Point = .{ .x = @intCast(physical.x - head.pixels.x), .y = @intCast(physical.y - head.pixels.y) };
+    if (!plane.enable(request, path.crtc, buffer.fb, @intCast(logical.width), @intCast(logical.height), at)) return;
+    if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) {
+        std.debug.print("clint-window-overlay SKIP id={d} overlay={d} reason=test-only-refused errno={d} opaque={d} translucent={d} transparent={d}\n",
+            .{ id, plane.id, std.c._errno().*, counts.opaque, counts.translucent, counts.transparent });
+        return;
+    }
+    if (!unchanged(fd, path, chosen, false, 0)) {
+        // Unexpected physical state, never continue as if TEST_ONLY passed.
+        std.debug.print("clint-window-overlay FAIL id={d} reason=unexpected-plane-state\n", .{id});
+        c.desktop_session_failed(server);
+        return;
+    }
+    std.debug.print("clint-window-overlay PASS id={d} overlay={d} primary_fb={d} size={d}x{d} opaque={d} translucent={d} transparent={d} snapshot_us={d} test_us={d} primary_unchanged=1 overlay_idle=1\n",
+        .{ id, plane.id, chosen.framebuffer, logical.width, logical.height, counts.opaque, counts.translucent, counts.transparent, (prepared -| started) / 1000, (nowNs() -| prepared) / 1000 });
 }
