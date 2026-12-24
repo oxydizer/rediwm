@@ -87,13 +87,8 @@ def scenarios():
             client = box.start(REDIWM_TORRENT_TEST_DELETE='1')
             box.add(client, torrent)
             if start:
-                # Both files first. The C++ helper can hang publishing a part of
-                # a torrent whose data is already there: libtorrent calls it
-                # finished while still checking, and never confirms the pause.
-                client.send(op='start', id=torrent.id, files=[0, 2])
+                client.send(op='start', id=torrent.id, files=[0])
                 client.until(lambda r: r[0]['published'], 'published')
-                client.send(op='select', id=torrent.id, files=[0])
-                client.settled()
             client.send(op='probe_delete', id=torrent.id)
             client.until(lambda r: r[0]['deletion_phase'] == 'ready', 'ready')
             packets = {'snapshot': {'transfers': client.settled()}}
@@ -255,6 +250,24 @@ def publication_survives_a_crash():
             row = client.until(lambda r: r and r[0]['published'], 'published')[0]
             assert row['storage'] == row['destination'] == str(published), row
             assert published.stat().st_ino == inode and not storage.exists()
+
+
+def publishes_data_that_was_there():
+    """A part of a torrent whose data is on the disk already. libtorrent can call
+    it finished while still checking, and does not always confirm a pause then. Of
+    20 torrents, a helper that pauses too early leaves some unpublished."""
+    for ratio in (0, 1):
+        with Sandbox() as box:
+            client = box.start()
+            for i in range(20):
+                torrent = box.bundle(name=f't{i}')
+                box.stage(torrent)
+                box.add(client, torrent)
+                client.send(op='start', id=torrent.id, files=[0], ratio=ratio)
+            client.until(lambda r: len(r) == 20 and all(x['published'] and not x['error'] for x in r), 'published')
+            client.until(lambda r: all(x['paused'] == (ratio == 0) for x in r), 'seeding, or not with ratio 0')
+            for i in range(20):
+                assert (box.dest / f't{i}.download/t{i}/a.bin').read_bytes() == b'a' * 20000
 
 
 def saving_order():
@@ -636,7 +649,7 @@ def logs_tracker_errors():
 
 CASES = [writes_the_recorded_files_and_packets, reads_the_recorded_files, storage_identity_is_unsigned_64_bit,
          paths_survive_a_restart, saved_file_selection, unusable_state_is_left_alone, publication_survives_a_crash,
-         saving_order, folder_names, refuses_unsafe_directories, refuses_root, one_instance_and_its_socket, exits_when_unused,
+         publishes_data_that_was_there, saving_order, folder_names, refuses_unsafe_directories, refuses_root, one_instance_and_its_socket, exits_when_unused,
          saves_on_sigterm, refused_requests, packet_size, client_limit, stalled_client_is_dropped,
          closed_window_and_other_windows, file_and_transfer_limits, unsafe_staging_directory,
          add_with_files_and_stop_seeding, bus_calls, logs_tracker_errors]
