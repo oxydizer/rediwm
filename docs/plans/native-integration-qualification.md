@@ -165,6 +165,19 @@ Interpret the rows:
   Inspect any one-time `native KMS GPU` diagnostic for silent software fallback,
   and account for abandoned flips on seat loss or shutdown. Do not interpret a missing
   summary as a passing result.
+- The separate `clint-kms-deadlines` row reports coverage. Compare
+  `deadline_pairs` with `sequence_pairs`; sequences without trustworthy
+  timestamps remain visible in `unclassified_pairs` and `unclassified_gaps`.
+  Compare `early_attempt_gaps` and `early_queue_gaps` with their respective
+  early-pair denominators. A zero gap count without eligible pairs is not
+  evidence of a deadline pass. With fixed-refresh nominal estimates only,
+  a callback up to 1 ms before the kernel's reported vblank can contribute
+  to `near_future_pairs`; the cutoff still retains a full 1 ms guard.
+  Larger discrepancies or reordered timestamps exclude that pair. The
+  early callback is never treated as a positive or zero dispatch delay:
+  `dispatch_ahead_samples`, mean and maximum report its magnitude, while
+  the regular dispatch metric contains nonnegative samples only.
+  The actual physical scanout instant is not established by this guard.
 
 Physical Renoir qualification exposed GBM's implicit/unknown modifier
 (`DRM_FORMAT_MOD_INVALID`) on a SCANOUT | RENDERING allocation. Clint

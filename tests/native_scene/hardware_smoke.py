@@ -8,6 +8,7 @@ installed session. The current login remains open on its own VT.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import os
 from pathlib import Path
 import re
@@ -151,14 +152,18 @@ def main() -> int:
     if args.profile_kms:
         timing_log = root / "state/rediwm-native/session.log" if args.supervised else log
         lines = timing_log.read_text(errors="replace").splitlines() if timing_log.exists() else []
-        rows = [line for line in lines if line.startswith(("clint-kms ", "clint-kms-latency "))]
+        prefixes = ("clint-kms ", "clint-kms-deadlines ", "clint-kms-latency ")
+        rows = [line for line in lines if line.startswith(prefixes)]
         diagnostics = [line for line in lines if line.startswith("native KMS GPU ")]
         if diagnostics:
             print("\n".join(diagnostics), flush=True)
         if rows:
             print("\n".join(rows), flush=True)
-        else:
-            print("KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
+        # A partial summary cannot qualify a profiled run. Each controller
+        # emits all three lines with the same head and connector identifiers.
+        groups = [Counter(tuple(line.split()[1:3]) for line in rows if line.startswith(prefix)) for prefix in prefixes]
+        if not groups[0] or any(group != groups[0] for group in groups[1:]):
+            print("Complete KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
             return 1
     if status not in (0, 124) or not acknowledged:
         print("\n".join(log.read_text(errors="replace").splitlines()[-20:]), flush=True)
