@@ -10,6 +10,7 @@
 // is no tray icon: Files mirrors downloads as jobs, and the shell's Transfers
 // panel shows them.
 #include "helper.hpp"
+#include <clocale>
 
 namespace helper {
 
@@ -142,6 +143,14 @@ void advance_deletion(Transfer &t) {
   }
 }
 
+// Finished, and known to be. While it checks what is on the disk, libtorrent can
+// call a torrent finished before it has looked, and does not always confirm a
+// pause then with the torrent_paused_alert that publishing waits for.
+static bool finished(lt::torrent_status const &s) {
+  return s.is_finished && s.state != lt::torrent_status::checking_files &&
+         s.state != lt::torrent_status::checking_resume_data;
+}
+
 static void maintain() {
   std::vector<std::string> completed;
   for (auto &[id, t] : transfers) {
@@ -182,7 +191,7 @@ static void maintain() {
     if (!session)
       continue;
     auto s = t.status();
-    if (!t.pending && !t.configuring && s.is_finished && !t.published &&
+    if (!t.pending && !t.configuring && finished(s) && !t.published &&
         !t.moving && !s.errc && t.error.empty()) {
       t.moving = true;
       t.resume_after_publish =
@@ -192,7 +201,7 @@ static void maintain() {
       else
         t.handle.pause();
     }
-    if (!t.pending && s.is_finished && !(s.flags & lt::torrent_flags::paused) &&
+    if (!t.pending && finished(s) && !(s.flags & lt::torrent_flags::paused) &&
         (t.ratio == 0 ||
          s.all_time_upload >= std::max<int64_t>(s.total_wanted, 1) * t.ratio)) {
       t.resume_after_publish = false;
@@ -421,6 +430,10 @@ static gboolean stop(gpointer) {
 using namespace helper;
 
 int main(int argc, char **argv) {
+  // libtorrent 2.0 converts paths by the locale; without one a folder such as
+  // "Téléchargements" becomes another folder. Only the character type: messages
+  // and numbers stay as they are.
+  setlocale(LC_CTYPE, "");
   umask(0077);
   signal(SIGPIPE, SIG_IGN);
   try {
