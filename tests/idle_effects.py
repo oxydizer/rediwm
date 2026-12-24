@@ -33,7 +33,7 @@ def run(binary, scale, label, options):
         # Keep the caret blinking beyond the decorative idle threshold.
         # Its independent production timeout is 10 seconds, shorter than
         # the 10.5-second decorative settle period plus this sampling window.
-        config = "[compositor]\nxwayland = false\ncaret_blink_timeout = 20\n" + options
+        config = "[compositor]\nxwayland = false\n" + options + "\n[input]\ncaret_blink_timeout = 20\n"
         process, log = spawn_compositor(tmp, scale=scale, config_content=config, binary=binary)
         try:
             with IPCClient(tmp, timeout=15) as ipc:
