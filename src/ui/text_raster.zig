@@ -170,10 +170,10 @@ inline fn blendBitmapMode(
     glyph: CachedGlyph,
     color: Color,
 ) void {
-    const x_start = @max(clip_x0, @max(0, origin_x));
-    const y_start = @max(clip_y0, @max(0, origin_y));
-    const x_end = @min(@min(clip_x1, width), origin_x + glyph.cols);
-    const y_end = @min(@min(clip_y1, height), origin_y + glyph.rows);
+    const x_start: i32 = @max(clip_x0, @max(0, origin_x));
+    const y_start: i32 = @max(clip_y0, @max(0, origin_y));
+    const x_end: i32 = @min(@min(clip_x1, width), origin_x + glyph.cols);
+    const y_end: i32 = @min(@min(clip_y1, height), origin_y + glyph.rows);
 
     // Opaque interiors are common at larger sizes. Avoid reading the
     // destination and doing four blends for a pixel we will overwrite.
@@ -183,10 +183,10 @@ inline fn blendBitmapMode(
     const group_ink = @shuffle(f32, ink, undefined, [16]i32{
         0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3,
     });
-    var py = y_start;
+    var py: i32 = y_start;
     while (py < y_end) : (py += 1) {
         const source_row: usize = @intCast((py - origin_y) * glyph.cols);
-        var px = x_start;
+        var px: i32 = x_start;
         while (wide and @as(i64, px) + 4 <= @as(i64, x_end)) : (px += 4) {
             const offset = source_row + @as(usize, @intCast(px - origin_x));
             const mask: @Vector(4, u8) = glyph.pixels[offset..][0..4].*;
