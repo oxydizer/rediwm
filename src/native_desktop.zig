@@ -572,8 +572,8 @@ const Host = struct {
             var x: c_int = 0;
             var y: c_int = 0;
             if (move) {
-                const start: usize = if (measure) 13 else 5;
-                var fields = std.mem.splitScalar(u8, command[start..], ' ');
+                const coordinate_offset: usize = if (measure) 13 else 5;
+                var fields = std.mem.splitScalar(u8, command[coordinate_offset..], ' ');
                 x = std.fmt.parseInt(c_int, fields.next() orelse return "invalid", 10) catch return "invalid";
                 y = std.fmt.parseInt(c_int, fields.next() orelse return "invalid", 10) catch return "invalid";
                 if (measure) request_ns = std.fmt.parseInt(u64, fields.next() orelse return "invalid", 10) catch return "invalid";

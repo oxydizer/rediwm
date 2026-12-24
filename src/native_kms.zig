@@ -255,12 +255,12 @@ fn idleSnapshot(raw: [*c]Server, result: [*c]c.struct_desktop_idle_sample) callc
     return true;
 }
 
-fn measureMove(server: [*c]Server, changed: bool, request_ns: u64) callconv(.c) bool {
+fn measureMove(server: [*c]Server, position_changed: bool, request_ns: u64) callconv(.c) bool {
     if (!captureAvailable(server, 0)) return false;
     const output = &backend(server).outputs[0];
     const at = @import("platform").clock.monotonicNs();
     if (request_ns == 0 or request_ns > at or at - request_ns > std.time.ns_per_s) return false;
-    output.move_latency.move(at, request_ns, changed, c.desktop_capturing(server));
+    output.move_latency.move(at, request_ns, position_changed, c.desktop_capturing(server));
     return true;
 }
 
