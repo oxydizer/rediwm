@@ -774,7 +774,7 @@ pub fn paintTree(widget: *const Widget, renderer: *Renderer) void {
                 .y = widget.computed_y,
                 .w = widget.computed_width,
                 .h = widget.computed_height,
-            }, data.field, .{ .focused = focused, .trace_phase = ui_input.activeDispatcher().field_trace_phase, .revealed = data.revealed }, data.input, data.placeholder);
+            }, data.field, .{ .focused = focused, .trace_phase = ui_input.activeDispatcher().field_trace_phase, .trace_strength = ui_input.activeDispatcher().field_trace_strength, .revealed = data.revealed }, data.input, data.placeholder);
         },
         .scroll_container => |state| {
             paintScrollContainer(widget, state, renderer);

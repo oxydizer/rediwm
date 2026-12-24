@@ -319,6 +319,16 @@ test "outer rim remains when the trace is off and is independent of smoke" {
     try expectEqual(@as(f32, 0), moving.mesh.core_color[3]);
     for (moving.mesh.vertices[0..moving.mesh.count]) |v| try expect(v[3] == 8 or v[3] == 9);
     try expectApprox(@as(f32, 0.625), moving.mesh.motion[2], 0.001);
+    var fading = look;
+    fading.outline_strength = 0.25;
+    const faded = laser.beam(ap, rect, fading, 1).?;
+    try expectApprox(moving.mesh.motion[3] * 0.25, faded.mesh.motion[3], 0.001);
+    try expectEqual(moving.mesh.motion[2], faded.mesh.motion[2]);
+    try expectEqual(moving.mesh.color, faded.mesh.color);
+    try expectEqual(moving.mesh.core_color, faded.mesh.core_color);
+    fading.outline_strength = 1.35;
+    const flare = laser.beam(ap, rect, fading, 1).?;
+    try expect(flare.mesh.motion[3] > moving.mesh.motion[3]);
     var settled = look;
     settled.outline_phase = null;
     const still = laser.beam(ap, rect, settled, 1).?;

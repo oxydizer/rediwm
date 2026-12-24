@@ -62,7 +62,8 @@ pub fn fieldTraceEnabled(server: *const Server) bool {
 /// `active` while it needs more frames: not once the clock has stopped.
 pub fn stepFieldTrace(server: *const Server, dispatcher: *ui.input.Dispatcher, now_ms: i64, focused: bool) ui.input.Dispatcher.FieldTraceStep {
     const clock = server.laser.clock;
-    var step = dispatcher.stepFieldTrace(clock.read(now_ms), focused and fieldTraceEnabled(server));
+    const trace = server.laser.rim.sample(now_ms);
+    var step = dispatcher.stepFieldTraceStrength(trace.reading_ms, focused and fieldTraceEnabled(server), trace.strength);
     step.active = step.active and !clock.stopped(now_ms);
     return step;
 }
@@ -250,8 +251,12 @@ pub const Projector = struct {
         if (node.opacity != opacity) node.setOpacity(opacity);
         node.node.setEnabled(p > 0);
         const at_rest = self.motion.settled(now_ms);
-        const trace = if (self.openAtRest(now_ms) and traceEnabled(output.server)) anim.surfaceOutlinePhase(output.server.laser.clock.read(now_ms)) else null;
-        self.drawBeam(node, ap, rect, p, reveal, trace);
+        const rim = output.server.laser.rim.sample(now_ms);
+        const trace = if (self.openAtRest(now_ms) and traceEnabled(output.server) and rim.strength > 0)
+            anim.surfaceOutlinePhase(rim.reading_ms)
+        else
+            null;
+        self.drawBeam(node, ap, rect, p, reveal, trace, if (trace != null) rim.strength else 0);
         // Opening or closing: no widget beams (none restart it). The outline
         // may still be tracing: hover answers as soon as the surface is open.
         if (!self.openAtRest(now_ms)) self.focus.clear();
@@ -265,7 +270,7 @@ pub const Projector = struct {
         return server.config.compositor.projection_outline_trace and Hub.motionAllowed(server);
     }
 
-    fn drawBeam(self: *Projector, node: *sn.Buffer, ap: laser.Aperture, rect: laser.Rect, p: f32, reveal: bool, outline_phase: ?f32) void {
+    fn drawBeam(self: *Projector, node: *sn.Buffer, ap: laser.Aperture, rect: laser.Rect, p: f32, reveal: bool, outline_phase: ?f32, outline_strength: f32) void {
         const output = self.output orelse return;
         const server = output.server;
         if (!server.ribbons_ready or p <= 0) return self.hideBeam();
@@ -279,6 +284,7 @@ pub const Projector = struct {
         const accent = ui.theme.shellPalette().accent;
         const look: laser.Look = .{
             .outline_phase = outline_phase,
+            .outline_strength = outline_strength,
             .beams = config.projection_beams,
             .radius = cornerRadius(self.kind) * std.math.clamp(shrink, 0, 1),
             .color = beamColor(self.active),
@@ -463,8 +469,10 @@ pub const Hub = struct {
     drift_ms: ?i64 = null,
     /// `clock`'s reading at `drift_ms`.
     drift_clock_ms: i64 = 0,
-    /// Times the smoke, the rim light and the focused field's light.
+    /// Times smoke drift and governs the shared idle timer.
     clock: IdleClock = .{},
+    /// The surface and field dots fade in at their saved perimeter phase.
+    rim: IdleClock.RimTrace = .{},
     timer: ?*wl.EventSource = null,
 
     fn forget(self: *Hub, projector: *Projector) void {
@@ -486,6 +494,7 @@ pub const Hub = struct {
     pub fn noteInput(self: *Hub, server: *Server, now_ms: i64) void {
         const stopped = self.clock.stopped(now_ms);
         self.clock.noteInput(now_ms);
+        self.rim.noteInput(now_ms);
         if (stopped) server.scheduleFrames();
     }
 
