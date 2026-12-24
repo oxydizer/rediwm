@@ -89,8 +89,8 @@ pub const source =
     \\# ───────────────────────────────────────────────
     \\[input]
     \\natural_scroll    = true
-    \\pointer_speed         = -0.3      # -1.0 to 1.0
-    \\pointer_speed_touchpad = -0.3      # -1.0 to 1.0
+    \\pointer_speed         = 0.0       # -1.0 to 1.0
+    \\pointer_speed_touchpad = 0.0       # -1.0 to 1.0
     \\accel_profile         = "bezier"   # flat | bezier
     \\accel_p1              = [0.0, 0.0]
     \\accel_p2              = [0.15, 1.0]

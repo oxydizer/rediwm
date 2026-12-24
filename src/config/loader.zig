@@ -101,8 +101,8 @@ pub const InputConfig = struct {
     /// (`input_sources.zig`); empty entries use the layout's language code.
     xkb_labels: []const u8 = "",
     natural_scroll: bool = true,
-    pointer_speed: f32 = -0.3,
-    pointer_speed_touchpad: f32 = -0.3,
+    pointer_speed: f32 = 0.0,
+    pointer_speed_touchpad: f32 = 0.0,
     accel_profile: AccelProfile = .bezier,
     accel_p1: [2]f32 = .{ 0.0, 0.0 },
     accel_p2: [2]f32 = .{ 0.15, 1.0 },
