@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Fixed pointer/drag A/B on an isolated physical native session.
+
+The inherited IPC selects one disposable X11 test window. Do not send
+keyboard/button events to the user's desktop or use an X11 host display.
+This measures request-to-KMS-presentation, not physical input-to-photon.
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes as C
+import os
+from pathlib import Path
+import time
+
+from hardware_workload import Control, X11, move_phase, process_sample, wait_for
+
+HZ = 59
+SECONDS = 12
+TITLE = b"clint-overlay-benchmark"
+PHASES = ("static", "changing", "static-again")
+
+
+class Fixture:
+    def __init__(self, x11):
+        self.x11 = x11
+        self.window = None
+        ptr, win, pixel = C.c_void_p, C.c_ulong, C.c_ulong
+        def bind(name, args, result):
+            fn = getattr(x11.lib, name)
+            fn.argtypes, fn.restype = args, result
+            return fn
+        create = bind("XCreateSimpleWindow", [ptr, win, C.c_int, C.c_int, C.c_uint, C.c_uint, C.c_uint, pixel, pixel], win)
+        name = bind("XStoreName", [ptr, win, C.c_char_p], C.c_int)
+        show = bind("XMapWindow", [ptr, win], C.c_int)
+        self.background = bind("XSetWindowBackground", [ptr, win, pixel], C.c_int)
+        self.clear = bind("XClearWindow", [ptr, win], C.c_int)
+        self.destroy = bind("XDestroyWindow", [ptr, win], C.c_int)
+        self.window = create(x11.display, x11.root, 32, 32, 320, 240, 0, 0, 0x1753bb)
+        if not self.window:
+            raise RuntimeError("private X11 fixture creation failed")
+        name(x11.display, self.window, TITLE)
+        show(x11.display, self.window)
+        x11.flush(x11.display)
+
+    def paint(self, revision):
+        color = 0xffb12a if revision % 2 else 0x1753bb
+        self.background(self.x11.display, self.window, color)
+        self.clear(self.x11.display, self.window)
+        self.x11.flush(self.x11.display)
+
+    def poll(self):
+        return None
+
+    def close(self):
+        if self.window:
+            self.destroy(self.x11.display, self.window)
+            self.x11.flush(self.x11.display)
+            self.window = None
+
+
+class DragControl(Control):
+    def __init__(self, fd):
+        super().__init__(fd)
+        self.fixture = None
+        self.dynamic = False
+        self.steps = 0
+        self.updates = 0
+
+    def geometry(self, command, optional=False):
+        reply = self.ask(command).split()
+        if len(reply) == 5 and reply[0] == "ok":
+            return tuple(map(int, reply[1:]))
+        if optional and reply == ["unavailable"]:
+            return None
+        raise RuntimeError(f"{command}: {reply}")
+
+    def box(self, _):
+        return self.geometry("drag-window", optional=True)
+
+    def begin(self, label):
+        self.dynamic = label == "changing"
+        self.steps = 0
+        self.updates = 0
+        if self.geometry("drag-begin 32 32") != (32, 32, 320, 240):
+            raise RuntimeError("fixture could not start a fixed grab")
+
+    def position(self, _, x, y):
+        self.steps += 1
+        if self.dynamic and self.steps % 6 == 0:
+            self.updates += 1
+            self.fixture.paint(self.updates)
+        result = self.geometry(f"drag-move {x} {y} {time.monotonic_ns()}")
+        if result != (x, y, 320, 240):
+            raise RuntimeError("dragged fixture did not reach requested geometry")
+
+    def end(self):
+        self.expect("drag-end")
+
+
+def drag_latency_summary(log, expected=HZ * SECONDS * len(PHASES)):
+    rows = [line for line in log.splitlines() if line.startswith("clint-move-latency ")]
+    if len(rows) != 2:
+        raise RuntimeError("missing or repeated drag latency accounting")
+    fields = [dict((key, int(value)) for key, value in (word.split("=", 1) for word in row.split()[1:])) for row in rows]
+    if len({(row["head"], row["connector"]) for row in fields}) != 1 or {row["recording"] for row in fields} != {0, 1}:
+        raise RuntimeError("unexpected output or recording bucket")
+    measured = next(row for row in fields if row["recording"] == 0)
+    unused = next(row for row in fields if row["recording"] == 1)
+    if unused["requests"] or unused["presented"] or measured["requests"] != expected:
+        raise RuntimeError("not every scripted drag request accounted for")
+    accounted = sum(measured[key] for key in ("noop", "coalesced", "invalid", "abandoned", "presented"))
+    if accounted != expected or measured["invalid"] or measured["abandoned"] or not measured["presented"]:
+        raise RuntimeError("incomplete or invalid drag presentation samples")
+    if not 0 < measured["ipc_p50_upper_us"] <= measured["ipc_p95_upper_us"] <= measured["ipc_p99_upper_us"]:
+        raise RuntimeError("invalid drag latency distribution")
+    if measured["ipc_mean_us"] < measured["mean_us"]:
+        raise RuntimeError("impossible drag timing order")
+    return next(row for row in rows if "recording=0 " in row)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fd", type=int, required=True)
+    parser.add_argument("--runtime", type=Path, required=True)
+    args = parser.parse_args()
+    control = DragControl(args.fd)
+    fixture = x11 = None
+    try:
+        display, authority, width, height, pid = control.info(args.runtime)
+        if authority is None or width < 624 or height < 384:
+            raise RuntimeError("private X11 output too small for fixed overlay path")
+        os.environ.update(DISPLAY=display, XAUTHORITY=authority)
+        x11 = X11(display)
+        fixture = Fixture(x11)
+        control.fixture = fixture
+        wait_for(lambda: control.box(fixture.window), "private fixture did not map")
+        print(f"drag-ready fixture=320x240 output={width}x{height} hz={HZ} path=240x120 pid={pid}", flush=True)
+        time.sleep(1)
+        total_cpu = total_elapsed = 0.0
+        for label in PHASES:
+            control.begin(label)
+            time.sleep(0.20)
+            before = process_sample(pid)
+            start = time.monotonic()
+            move_phase(control, fixture.window, SECONDS, HZ, 240, 120, fixture)
+            elapsed = time.monotonic() - start
+            after = process_sample(pid)
+            cpu = after["cpu_s"] - before["cpu_s"]
+            total_cpu += cpu
+            total_elapsed += elapsed
+            print(f"drag-phase={label} requests={control.steps} content_updates={control.updates} cpu_s={cpu:.3f} elapsed_s={elapsed:.3f} mean_core_percent={100*cpu/elapsed:.3f}", flush=True)
+            control.end()
+            time.sleep(1)
+        print(f"drag-compositor-cpu_s={total_cpu:.3f} elapsed_s={total_elapsed:.3f} mean_core_percent={100*total_cpu/total_elapsed:.3f}", flush=True)
+        print("drag-PASS: fixed pointer/scene move phases and clean releases", flush=True)
+    finally:
+        try:
+            control.end()
+        except (OSError, RuntimeError):
+            pass
+        if fixture is not None:
+            fixture.close()
+        if x11 is not None:
+            x11.close(x11.display)
+        control.close()
+
+
+if __name__ == "__main__":
+    main()

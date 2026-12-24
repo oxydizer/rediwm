@@ -87,6 +87,10 @@ pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, ed
         seat.hover == null or seat.hover.*.root != raw or !focus.mapped(surface)) return;
     const box = c.window_bounds(surface);
     if (box.width < 1 or box.height < 1 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return;
+    startGrab(seat, surface, box, edges);
+}
+
+fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32) void {
     seat.press_serial = 0;
     seat.grab = .{ .target = surface, .initial = box, .edges = edges };
     focus.hover(seat, null);
@@ -94,4 +98,47 @@ pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, ed
     c.window_raise(surface);
     if (edges != 0) c.repaint(surface.server);
     update(seat);
+}
+
+// Not a client protocol or a general input injection endpoint. The host
+// gates the private connected capability; the shell selects one fixed
+// test fixture. Run the ordinary grab update, without manufacturing input
+// serials or giving a client authority to issue other input actions.
+pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action: c_uint, x: i32, y: i32) callconv(.c) bool {
+    const server: *c.struct_server = raw;
+    const seat: *Seat = server.seat orelse return false;
+    if (action == 3) {
+        if (id != 0 and seat.grab.target != null and seat.grab.target.*.map_id == id and seat.grab.edges == 0) {
+            end(seat, false);
+            focus.sync(seat);
+            c.repaint(server);
+        }
+        return true;
+    }
+    const surface: *Surface = target orelse return false;
+    if (server.move_probe == null or server.locker != null or !seat.active or !seat.inside or seat.buttons != 0 or
+        seat.transfer != null or c.popup_grab(server) != null or seat.desktop_grab or seat.panel_grab or
+        seat.touch.emulating or !focus.mapped(surface) or fixedLayout(surface)) return false;
+    var box = c.window_bounds(surface);
+    if (box.width != 320 or box.height != 240 or id == 0 or surface.map_id != id) return false;
+    // Bounded fixture positions and a constant anchor already validated by
+    // the caller. Seat motion is logical, never host-device injection.
+    const px = c.wl_fixed_from_int(x + 16);
+    const py = c.wl_fixed_from_int(y + 16);
+    if (action == 1) {
+        if (seat.grab.target != null) return false;
+        box.x = x;
+        box.y = y;
+        moveTo(surface, box);
+        c.seat_activate_window(seat, surface);
+        seat.x = px;
+        seat.y = py;
+        seat.press_x = px;
+        seat.press_y = py;
+        startGrab(seat, surface, box, 0);
+        return true;
+    }
+    if (action != 2 or seat.grab.target != target or seat.grab.edges != 0) return false;
+    c.seat_motion(seat, null, 0, px, py);
+    return true;
 }

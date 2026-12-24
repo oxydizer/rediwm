@@ -112,3 +112,47 @@ export fn desktop_benchmark_glx(server: *Server, move: bool, measure: bool, requ
     out.* = .{ .id = surface.map_id, .x = box.x, .y = box.y, .width = box.width, .height = box.height };
     return true;
 }
+
+// Fixed test fixture only; token is held by the connected host, not sent by
+// the benchmark client. Unknown windows, grabs, layouts or timestamps fail.
+export fn desktop_benchmark_drag(server: *Server, token: *u64, action: c_uint, request_ns: u64, x: c_int, y: c_int, out: *c.struct_desktop_capture_window) bool {
+    if (action == 3) {
+        if (token.* != 0) {
+            if (server.benchmark_grab) |end_grab| _ = end_grab(server, null, token.*, action, 0, 0);
+        }
+        token.* = 0;
+        out.* = .{};
+        return true;
+    }
+    if (action > 3 or server.locker != null or server.capture_suspended or server.publish == null or
+        server.head_count != 1 or server.heads[0].mode.scale != c.SCALE_UNIT or c.wl_list_empty(&server.captures) == 0) return false;
+    const probe = server.move_probe orelse return false;
+    const command = server.benchmark_grab orelse return false;
+    var found: ?*Surface = null;
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| {
+        if (!listed(surface) or surface.minimized or !surface.xwayland or surface.title == null or
+            !std.mem.eql(u8, std.mem.span(surface.title), "clint-overlay-benchmark")) continue;
+        if (found != null) return false;
+        found = surface;
+    }
+    const surface = found orelse return false;
+    var box = c.window_bounds(surface);
+    if (surface.tree == null or box.width != 320 or box.height != 240) return false;
+    if (action != 0) {
+        const area = server.logical;
+        if (x < area.x or y < area.y or @as(i64, x) + box.width > @as(i64, area.x) + area.width or
+            @as(i64, y) + box.height > @as(i64, area.y) + area.height or x < 0 or y < 0 or x > c.MAX_SIDE or y > c.MAX_SIDE) return false;
+        if (action == 1) {
+            if (token.* != 0 or !command(server, surface, surface.map_id, action, x, y)) return false;
+            token.* = surface.map_id;
+        } else {
+            if (token.* != surface.map_id or !probe(server, box.x != x or box.y != y, request_ns) or
+                !command(server, surface, token.*, action, x, y)) return false;
+        }
+        box = c.window_bounds(surface);
+        if (box.x != x or box.y != y) return false;
+    }
+    out.* = .{ .id = surface.map_id, .x = box.x, .y = box.y, .width = box.width, .height = box.height };
+    return true;
+}

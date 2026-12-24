@@ -367,6 +367,7 @@ pub const Controller = struct {
             seat.*.transfer == null and c.popup_grab(server) == null) {
             if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, target, cursor, self)) {
                 self.hardware_cursor = true;
+                self.noteAtomicQueue();
                 return true;
             }
             self.live.rejected += 1;
@@ -380,7 +381,15 @@ pub const Controller = struct {
             return false;
         }
         self.hardware_cursor = false;
+        self.noteAtomicQueue();
         return true;
+    }
+
+    // Only base timing is qualified for the paired atomic path. The legacy
+    // target/fence probes require different reservation/plane accounting.
+    fn noteAtomicQueue(self: *Controller) void {
+        if (self.kms.move_probe_enabled) self.move_queue_ns = self.live.queued_ns;
+        if (self.kms.timing_enabled) self.timing.accepted(self.live.queued_ns);
     }
 
     fn tryGpu(self: *Controller, cursor: *const Cursor) bool {

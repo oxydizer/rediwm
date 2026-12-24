@@ -685,6 +685,7 @@ pub const Live = struct {
     readbacks: u64 = 0,
     readback_failed: u64 = 0,
     edge_pending: bool = false,
+    queued_ns: u64 = 0,
     edge_attempted: u64 = 0,
     edge_accepted: u64 = 0,
     edge_completed: u64 = 0,
@@ -747,13 +748,15 @@ pub const Live = struct {
                     const request: Request = c.drmModeAtomicAlloc();
                     if (request != null) {
                         defer c.drmModeAtomicFree(request);
-                        if (self.overlay.?.position(request, .{ .x = @intCast(rect.x - head.box.x), .y = @intCast(rect.y - head.box.y) }) and
-                            self.cursor.?.positionSigned(request, box.x, box.y) and
-                            c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) == 0) {
+                        const properties = self.overlay.?.position(request, .{ .x = @intCast(rect.x - head.box.x), .y = @intCast(rect.y - head.box.y) }) and
+                            self.cursor.?.positionSigned(request, box.x, box.y);
+                        const queue_at = nowNs();
+                        if (properties and c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) == 0) {
                             history.* = current;
                             self.last_rect = rect;
                             self.last_cursor = box;
                             self.position_only_pending = true;
+                            self.queued_ns = queue_at;
                             self.frames += 1;
                             self.reused += 1;
                             accepted = true;
@@ -793,7 +796,9 @@ pub const Live = struct {
             !self.overlay.?.enable(request, path.crtc, c.kms_overlay_fb(target.window), w, h, .{ .x = @intCast(rect.x - head.box.x), .y = @intCast(rect.y - head.box.y) }) or
             !self.cursor.?.enableSigned(request, path.crtc, target.arrow.fb, self.cw, self.ch, box.x, box.y)) return false;
         if (!self.active and c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) return false;
+        const queue_at = nowNs();
         if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) != 0) return false;
+        self.queued_ns = queue_at;
         if (!self.active) {
             self.entered += 1;
             std.debug.print("clint-live-overlay enter id={d} plane={d} size={d}x{d}\n", .{ window.map_id, self.overlay.?.id, w, h });
@@ -850,7 +855,9 @@ pub const Live = struct {
         const arrow = self.cursor.?;
         if (fb == 0 or !primary.add(request, primary.fb, fb) or !overlay.add(request, overlay.fb, 0) or
             !overlay.add(request, overlay.crtc, 0) or !arrow.add(request, arrow.fb, 0) or !arrow.add(request, arrow.crtc, 0)) return false;
+        const queue_at = nowNs();
         if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) != 0) return false;
+        self.queued_ns = queue_at;
         self.active = false;
         self.position_only_pending = false;
         if (self.history) |history| history.valid = false;

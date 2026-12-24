@@ -87,7 +87,7 @@ def valid_card(path: str) -> bool:
 
 
 
-def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False):
+def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False, drag=False):
     # Connected capability, inherited through the native supervisor. No path
     # socket, public automation flag, or change to the real session.
     parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -113,6 +113,9 @@ def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=Fa
                     if idle:
                         command = [sys.executable, str(Path(__file__).with_name("hardware_idle.py")),
                                    "--fd", str(parent.fileno())]
+                    elif drag:
+                        command = [sys.executable, str(Path(__file__).with_name("hardware_overlay_drag.py")),
+                                   "--fd", str(parent.fileno()), "--runtime", str(root / "runtime")]
                     else:
                         command = [sys.executable, str(Path(__file__).with_name("hardware_workload.py")),
                                    "--runtime", str(root / "runtime"), "--gears-log", str(root / "glxgears.log")]
@@ -151,6 +154,7 @@ def main() -> int:
     parser.add_argument("--duration", type=int, default=120, help="Automatic exit after 30–600 seconds")
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
+    overlay.add_argument("--overlay-drag-benchmark", choices=("legacy", "full", "reuse"), help="Fixed private fixture drag A/B: ordinary primary, full atomic overlay, or position-only reuse")
     parser.add_argument("--overlay-window-gpu", action="store_true", help="GPU-resident window render instead of CPU materialization for real-window TEST_ONLY")
     parser.add_argument("--overlay-edge-cursor", action="store_true", help="Allow a visible cursor at signed/clipped screen coordinates")
     parser.add_argument("--overlay-reuse", action="store_true", help="Require position-only paired overlay flips with unchanged scene")
@@ -177,6 +181,14 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.overlay_drag_benchmark:
+        if (not args.supervised or not args.xwayland_gl or args.duration < 70 or args.wlroots or
+            args.benchmark or args.idle_benchmark or args.cursor_probe or args.late_schedule or
+            args.overlay_edge_cursor or args.overlay_reuse or args.gpu_capture or args.fresh_capture_staging or
+            args.profile_kms or args.profile_kms_target or args.profile_kms_fence or args.profile_move_latency):
+            parser.error("--overlay-drag-benchmark requires private supervised native --xwayland-gl, duration >= 70 and no other workload or probe")
+        args.overlay_live = args.overlay_drag_benchmark != "legacy"
+        args.overlay_reuse = args.overlay_drag_benchmark == "reuse"
     if args.overlay_edge_cursor and not args.overlay_live:
         parser.error("--overlay-edge-cursor requires --overlay-live")
     if args.overlay_reuse and not args.overlay_live:
@@ -252,7 +264,7 @@ def main() -> int:
         parser.error(f"Missing native executable: {launch[4]}")
     root = Path(tempfile.mkdtemp(prefix=".rediwm-native-hw.", dir=Path.home()))
     env = private_environment(dict(os.environ), root, prefix)
-    if args.benchmark or args.idle_benchmark:
+    if args.benchmark or args.idle_benchmark or args.overlay_drag_benchmark:
         # Both backends use the same floating layout, one connected output,
         # fixed refresh, SDR, scale 1, and private default recording folder.
         card = Path(args.card).resolve().name
@@ -271,6 +283,11 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_KMS_TIMING", None)
     env.pop("REDIWM_NATIVE_KMS_FENCE", None)
     env.pop("REDIWM_NATIVE_MOVE_LATENCY", None)
+    env.pop("REDIWM_NATIVE_DRAG_BENCH", None)
+    if args.overlay_drag_benchmark:
+        env["REDIWM_NATIVE_DRAG_BENCH"] = "1"
+        env["REDIWM_NATIVE_MOVE_LATENCY"] = "1"
+        args.profile_kms = True
     env.pop("REDIWM_NATIVE_MOVE_SWEEP", None)
     env.pop("REDIWM_NATIVE_LATE_SCHEDULE", None)
     env.pop("REDIWM_NATIVE_LATE_MARGIN_MS", None)
@@ -338,11 +355,11 @@ def main() -> int:
           flush=True)
     workload_ok = True
     with log.open("wb") as stream:
-        stream.write((shlex.join(launch) + "\nWorkload: " + ("idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nLate scheduling: " + ("adaptive" if args.adaptive_reserve else f"fixed-{args.late_margin_ms}ms" if args.late_margin_ms is not None else "half-refresh" if args.late_schedule else "immediate") + "\nCursor path: " + (args.cursor_probe or "default") + "\nCapture cadence: " + ("grid" if args.capture_grid else "relative") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
+        stream.write((shlex.join(launch) + "\nWorkload: " + ("overlay-drag-" + args.overlay_drag_benchmark if args.overlay_drag_benchmark else "idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nLate scheduling: " + ("adaptive" if args.adaptive_reserve else f"fixed-{args.late_margin_ms}ms" if args.late_margin_ms is not None else "half-refresh" if args.late_schedule else "immediate") + "\nCursor path: " + (args.cursor_probe or "default") + "\nCapture cadence: " + ("grid" if args.capture_grid else "relative") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
         stream.flush()
         try:
-            if args.benchmark or args.idle_benchmark:
-                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots, args.idle_benchmark)
+            if args.benchmark or args.idle_benchmark or args.overlay_drag_benchmark:
+                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots, args.idle_benchmark, bool(args.overlay_drag_benchmark))
             else:
                 status = subprocess.run(launch, cwd=root / "home", env=env, stdout=stream,
                                         stderr=subprocess.STDOUT, close_fds=True).returncode
@@ -467,6 +484,15 @@ def main() -> int:
                 print(adaptive_reserve_summary(lines, args.idle_benchmark), flush=True)
         except (KeyError, ValueError, RuntimeError) as err:
             print(f"late-schedule-FAIL: {err}", flush=True)
+            workload_ok = False
+    if args.overlay_drag_benchmark:
+        from hardware_overlay_drag import drag_latency_summary
+        session_log = root / "state/rediwm-native/session.log"
+        try:
+            print(drag_latency_summary(session_log.read_text(errors="replace")), flush=True)
+            print("drag-latency-PASS: complete request-to-presentation accounting", flush=True)
+        except (OSError, RuntimeError, ValueError, KeyError) as err:
+            print(f"drag-latency-FAIL: {err}", flush=True)
             workload_ok = False
     if args.profile_move_latency:
         from hardware_workload import move_latency_summary

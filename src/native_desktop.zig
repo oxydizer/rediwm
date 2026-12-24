@@ -304,6 +304,7 @@ const Host = struct {
     benchmark_fd: ?c_int = null,
     benchmark_source: ?*wl.EventSource = null,
     benchmark_recording: bool = false,
+    benchmark_drag_id: u64 = 0,
     file_paste_pending: bool = false,
     text_paste: @import("clipboard_pipe.zig").Reader = .{},
     clipboard_writers: @import("clipboard_pipe.zig").WriterSet = .{},
@@ -525,6 +526,11 @@ const Host = struct {
         self.benchmark_source = null;
         if (self.benchmark_fd) |fd| _ = std.c.close(fd);
         self.benchmark_fd = null;
+        if (self.benchmark_drag_id != 0) {
+            var box: native.struct_desktop_capture_window = undefined;
+            _ = native.desktop_benchmark_drag(self.server, &self.benchmark_drag_id, 3, 0, 0, 0, &box);
+            self.benchmark_drag_id = 0;
+        }
         if (self.benchmark_recording) self.recording.stop();
         self.benchmark_recording = false;
     }
@@ -564,6 +570,30 @@ const Host = struct {
                    sample.shell_timers, sample.shell_workers, sample.shell_idles, sample.short_arms,
                    sample.publishes, sample.requests, sample.attempts, sample.kept, sample.modesets, sample.failed,
                    sample.queued, sample.completed, sample.layout_revision, sample.pending, menu, std.c.getpid() }) catch "unavailable";
+        }
+        if (std.mem.startsWith(u8, command, "drag-")) {
+            if (!std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_DRAG_BENCH") orelse "", "1")) return "blocked";
+            const query = std.mem.eql(u8, command, "drag-window");
+            const end_grab = std.mem.eql(u8, command, "drag-end");
+            const begin_grab = std.mem.startsWith(u8, command, "drag-begin ");
+            const move_grab = std.mem.startsWith(u8, command, "drag-move ");
+            if (!query and !end_grab and !begin_grab and !move_grab) return "invalid";
+            var x: c_int = 0;
+            var y: c_int = 0;
+            var request_ns: u64 = 0;
+            if (begin_grab or move_grab) {
+                const coordinate_offset: usize = if (begin_grab) 11 else 10;
+                var fields = std.mem.splitScalar(u8, command[coordinate_offset..], ' ');
+                x = std.fmt.parseInt(c_int, fields.next() orelse return "invalid", 10) catch return "invalid";
+                y = std.fmt.parseInt(c_int, fields.next() orelse return "invalid", 10) catch return "invalid";
+                if (move_grab) request_ns = std.fmt.parseInt(u64, fields.next() orelse return "invalid", 10) catch return "invalid";
+                if (fields.next() != null) return "invalid";
+            }
+            const action: c_uint = if (query) 0 else if (begin_grab) 1 else if (move_grab) 2 else 3;
+            var box: native.struct_desktop_capture_window = undefined;
+            if (!native.desktop_benchmark_drag(self.server, &self.benchmark_drag_id, action, request_ns, x, y, &box)) return "unavailable";
+            if (end_grab) return "ok";
+            return std.fmt.bufPrint(response, "ok {d} {d} {d} {d}", .{ box.x, box.y, box.width, box.height }) catch "unavailable";
         }
         if (std.mem.eql(u8, command, "window") or std.mem.startsWith(u8, command, "move ") or std.mem.startsWith(u8, command, "measure-move ")) {
             const move = !std.mem.eql(u8, command, "window");

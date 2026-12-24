@@ -243,6 +243,7 @@ export fn seat_init(server: *Server) bool {
     server.reset_input = resetInput;
     server.sync_focus = input.sceneChanged;
     server.begin_grab = grab.begin;
+    server.benchmark_grab = grab.benchmark;
     server.allow_popup = allowPopup;
     return c.idle_init(seat) and c.activation_init(seat) and c.clipboard_init(seat, server.display) and
         c.wl_global_create(server.display, &c.wl_seat_interface, seat_version, seat, bind) != null;
@@ -251,6 +252,7 @@ export fn seat_init(server: *Server) bool {
 export fn seat_finish(finished: ?*Seat) void {
     const seat = finished orelse return;
     // Child resources have already been destroyed.
+    seat.server.*.benchmark_grab = null;
     seat.grab.target = null;
     seat.hover = null;
     seat.focus = null;

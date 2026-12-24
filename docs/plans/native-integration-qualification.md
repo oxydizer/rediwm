@@ -793,3 +793,32 @@ KMS target/fence and movement accounting independently; adaptation is
 not evidence of faster input or zero misses by itself. Run the idle
 workload with `--late-schedule --adaptive-reserve --idle-benchmark`
 and no fence probe. No timer or reserve training may occur while idle.
+
+### Matched scripted overlay drags
+
+Use `--overlay-drag-benchmark legacy|full|reuse --supervised
+--xwayland-gl --duration 90` on the same pinned build, output and
+power state. The inherited connected IPC capability selects only the
+single disposable 320×240 X11 fixture with the exact
+`clint-overlay-benchmark` title. It starts a compositor-owned move
+grab with a fixed 16×16 anchor and runs the ordinary grab/motion code.
+It neither manufactures a client input serial nor injects host input.
+The host owns the grab token and retires it on end or disconnect.
+Do not touch the physical pointer/device while the script runs.
+
+Each mode follows the same 240×120 path at 59 Hz: twelve seconds of
+static content, twelve seconds with a color update every six moves,
+then twelve seconds static again. Each phase begins with the fixture
+at the same position and ends with a released grab and settled frame.
+Measure compositor CPU per phase and in total, the complete IPC request
+counts, and request-to-KMS-presentation distribution. A paired atomic
+queue now records its actual queue timestamp for base timing; do not
+enable the legacy target or writer-fence probes for this experiment.
+The measured position-only and full redraw paths must pass their
+existing frame, handoff and framebuffer reconciliation. Report
+coalesced requests explicitly, never assign them to a newer frame.
+
+This tests the actual compositor move grab with controlled synthetic
+logical motion, not input hardware, Xwayland client latency, cursor
+photons, or a general input automation endpoint. A real-pointer visual
+qualification remains mandatory. Physical measurements are pending.

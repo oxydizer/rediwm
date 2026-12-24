@@ -494,3 +494,53 @@ test "repaint-induced pointer changes yield to input before the next shell dispa
     try expect(idle == null);
     try std.testing.expectEqual(@as(c_int, 25), last_timer_delay);
 }
+
+test "private drag capability refuses unknown and ambiguous windows and retires its token" {
+    const Helper = struct {
+        fn measure(_: [*c]Server, _: bool, request_ns: u64) callconv(.c) bool {
+            return request_ns != 0;
+        }
+
+        fn drag(_: [*c]Server, surface: [*c]Surface, id: u64, action: c_uint, x: c_int, y: c_int) callconv(.c) bool {
+            if (action == 3) return id != 0;
+            if (surface == null or surface.*.map_id != id) return false;
+            c.rediwm_node_set_position(&surface.*.tree.*.node, x, y);
+            return true;
+        }
+    };
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = true;
+    selection_retired = false;
+    try setup();
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    c.wl_list_init(&server.captures);
+    server.heads[0].mode.scale = c.SCALE_UNIT;
+    server.logical = .{ .width = 1920, .height = 1200 };
+    var token: u64 = 0;
+    var box: c.struct_desktop_capture_window = .{};
+    try expect(!c.desktop_benchmark_drag(&server, &token, 0, 0, 0, 0, &box));
+    server.move_probe = Helper.measure;
+    server.benchmark_grab = Helper.drag;
+    try expect(!c.desktop_benchmark_drag(&server, &token, 0, 0, 0, 0, &box));
+    surfaces[0].xwayland = true;
+    surfaces[0].title = @constCast("clint-overlay-benchmark");
+    surfaces[0].window.geometry = .{ .width = 320, .height = 240 };
+    try expect(c.desktop_benchmark_drag(&server, &token, 0, 0, 0, 0, &box));
+    try expect(box.id == surfaces[0].map_id and token == 0);
+    try expect(!c.desktop_benchmark_drag(&server, &token, 2, 1, 32, 32, &box));
+    try expect(c.desktop_benchmark_drag(&server, &token, 1, 0, 32, 32, &box));
+    try expect(token == surfaces[0].map_id);
+    try expect(!c.desktop_benchmark_drag(&server, &token, 1, 0, 32, 32, &box));
+    try expect(!c.desktop_benchmark_drag(&server, &token, 2, 1, 1900, 32, &box));
+    try expect(!c.desktop_benchmark_drag(&server, &token, 2, 0, 64, 32, &box));
+    try expect(c.desktop_benchmark_drag(&server, &token, 2, 1, 64, 32, &box));
+    try expect(box.x == 64);
+    surfaces[2].xwayland = true;
+    surfaces[2].title = @constCast("clint-overlay-benchmark");
+    surfaces[2].window.geometry = .{ .width = 320, .height = 240 };
+    try expect(!c.desktop_benchmark_drag(&server, &token, 0, 0, 0, 0, &box));
+    try expect(c.desktop_benchmark_drag(&server, &token, 3, 0, 0, 0, &box));
+    try expect(token == 0);
+}
