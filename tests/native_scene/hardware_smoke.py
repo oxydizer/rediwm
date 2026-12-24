@@ -160,13 +160,17 @@ def main() -> int:
         lines = timing_log.read_text(errors="replace").splitlines() if timing_log.exists() else []
         prefixes = ("clint-kms ", "clint-kms-deadlines ", "clint-kms-latency ")
         if args.profile_kms_target:
-            prefixes += ("clint-kms-target ",)
+            prefixes += ("clint-kms-target ", "clint-kms-outliers ")
         rows = [line for line in lines if line.startswith(prefixes)]
         diagnostics = [line for line in lines if line.startswith("native KMS GPU ")]
         if diagnostics:
             print("\n".join(diagnostics), flush=True)
         if rows:
             print("\n".join(rows), flush=True)
+        if args.profile_kms_target:
+            details = [line for line in lines if line.startswith("clint-kms-outlier ")]
+            if details:
+                print("\n".join(details), flush=True)
         # A partial summary cannot qualify a profiled run. Each controller
         # emits all three lines with the same head and connector identifiers.
         groups = [Counter(tuple(line.split()[1:3]) for line in rows if line.startswith(prefix)) for prefix in prefixes]

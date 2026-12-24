@@ -33,6 +33,8 @@ pub const Kms = struct {
     cpu_stale: bool = false,
     timing_enabled: bool = false,
     target_timing_enabled: bool = false,
+    scene_started_ns: u64 = 0,
+    scene_offscreen: bool = false,
     fd: c_int,
     outputs: [c.MAX_HEADS]Controller = undefined,
     count: usize = 0,
@@ -214,17 +216,24 @@ fn renderDirect(server: [*c]Server) callconv(.c) bool {
     }
     if (kms.cpu_stale and !direct) server.*.damage = c.full_frame(server);
     kms.cpu_stale = direct;
+    if (kms.target_timing_enabled) {
+        kms.scene_started_ns = @import("platform").clock.monotonicNs();
+        kms.scene_offscreen = !direct and server.*.damage.width != 0;
+    }
     return direct;
 }
 
 fn publish(server: [*c]Server) callconv(.c) bool {
     const kms = backend(server);
+    const published_at = if (kms.target_timing_enabled) @import("platform").clock.monotonicNs() else 0;
     for (kms.active(), 0..) |*output, i| {
         if (kms.timing_enabled) output.timing.publish(output.pending);
+        if (published_at != 0) output.timing.recordPublication(published_at, kms.scene_started_ns, kms.scene_offscreen);
         c.damage_include(&output.pending_damage, c.damage_local(server.*.heads[i].pixels, server.*.damage));
         // Cursor and protocol obligations can still require a clean head.
         output.dirty = true;
     }
+    kms.scene_started_ns = 0;
     return kms.submit();
 }
 

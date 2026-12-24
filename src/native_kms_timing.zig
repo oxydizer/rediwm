@@ -40,7 +40,26 @@ const Metric = struct {
 };
 
 pub const Outcome = enum { failed, kept, modeset, gpu, bypass, software };
-const Pending = struct { begin_ns: u64, queue_ns: u64, target: ?u32 };
+const Publication = struct { at_ns: u64, render_ns: u64, offscreen: bool };
+const Stages = struct {
+    publication: ?Publication = null,
+    gpu_render_ns: u64 = 0,
+    capture_requested: bool = false,
+    capture_staged: bool = false,
+    capture_submit_ns: u64 = 0,
+    ioctl_return_ns: u64 = 0,
+    vblank_ns: u64 = 0,
+};
+const Pending = struct { begin_ns: u64, queue_ns: u64, target: ?u32, finish_ns: u64, stages: Stages };
+const Outlier = struct {
+    pending: Pending,
+    sequence: u64,
+    kernel_ns: u64,
+    callback_ns: u64,
+    late: i32,
+    long_wait: bool,
+};
+const outlier_limit = 16;
 
 // Snapshot returned by DRM_IOCTL_CRTC_GET_SEQUENCE. The normal legacy
 // PageFlip request is unchanged; this only predicts its next sequence.
@@ -87,6 +106,15 @@ pub const Trace = struct {
     target_abandoned: u64 = 0,
     target_max_late: u64 = 0,
     target_query_wall: Metric = .{},
+    latest_publication: ?Publication = null,
+    stages: Stages = .{},
+    capture_targets: u64 = 0,
+    capture_late_targets: u64 = 0,
+    offscreen_targets: u64 = 0,
+    offscreen_late_targets: u64 = 0,
+    outlier_count: u64 = 0,
+    outlier_kept: usize = 0,
+    outliers: [outlier_limit]Outlier = undefined,
     pending: ?Pending = null,
     previous: ?Presentation = null,
     publishes: u64 = 0,
@@ -139,6 +167,13 @@ pub const Trace = struct {
         if (pending_flip) self.coalesced +|= 1;
     }
 
+    // The KMS publish callback measures the latest scene's offscreen
+    // preparation. It may be coalesced while the previous flip is pending.
+    pub fn recordPublication(self: *Trace, at_ns: u64, started_ns: u64, offscreen: bool) void {
+        if (!self.target_enabled or started_ns == 0 or at_ns < started_ns) return;
+        self.latest_publication = .{ .at_ns = at_ns, .render_ns = at_ns - started_ns, .offscreen = offscreen };
+    }
+
     pub fn request(self: *Trace) void {
         self.requests +|= 1;
     }
@@ -147,6 +182,8 @@ pub const Trace = struct {
         self.attempt_ns = now_ns;
         self.queue_ns = 0;
         self.expected_sequence = null;
+        self.stages = .{ .publication = self.latest_publication };
+        self.latest_publication = null;
     }
 
     // Called only after an accepted DRM submission, with the time immediately
@@ -166,6 +203,8 @@ pub const Trace = struct {
     // Called only after the corresponding legacy page flip succeeds.
     pub fn acceptedTarget(self: *Trace, sample: ?SequenceSample, before_ns: u64, after_ns: u64) void {
         self.accepted(before_ns);
+        self.stages.ioctl_return_ns = after_ns;
+        self.stages.vblank_ns = if (sample) |value| value.vblank_ns else 0;
         self.expected_sequence = if (sample) |value| expectedNext(self.period_ns, value, before_ns, after_ns) else null;
         if (sample != null and self.expected_sequence == null) self.target_guard_rejected +|= 1;
     }
@@ -193,7 +232,7 @@ pub const Trace = struct {
             .modeset => self.modesets +|= 1,
             .gpu, .bypass, .software => {
                 self.abandon();
-                self.pending = .{ .begin_ns = self.attempt_ns, .queue_ns = self.queue_ns, .target = self.expected_sequence };
+                self.pending = .{ .begin_ns = self.attempt_ns, .queue_ns = self.queue_ns, .target = self.expected_sequence, .finish_ns = now_ns, .stages = self.stages };
                 self.queued +|= 1;
                 if (self.expected_sequence != null) self.target_eligible +|= 1;
                 if (valid_clock) self.primary_wall.add(now_ns - self.attempt_ns);
@@ -211,14 +250,22 @@ pub const Trace = struct {
         const submitted = self.pending orelse return;
         self.pending = null;
         self.completed +|= 1;
+        var late: i32 = 0;
         if (submitted.target) |target| {
+            const capture = submitted.stages.capture_requested or submitted.stages.capture_staged;
+            const offscreen = if (submitted.stages.publication) |pub_info| pub_info.offscreen else false;
+            if (capture) self.capture_targets +|= 1;
+            if (offscreen) self.offscreen_targets +|= 1;
             // Page flip events expose a 32-bit sequence. Compare modulo
             // that width, including wrap from 0xffffffff to zero.
             const delta: i32 = @bitCast(@as(u32, @truncate(sequence)) -% target);
+            late = delta;
             if (delta == 0) {
                 self.target_matched +|= 1;
             } else if (delta > 0) {
                 self.target_later +|= 1;
+                if (capture) self.capture_late_targets +|= 1;
+                if (offscreen) self.offscreen_late_targets +|= 1;
                 self.target_max_late = @max(self.target_max_late, @as(u64, @intCast(delta)));
             } else {
                 self.target_earlier +|= 1;
@@ -229,6 +276,21 @@ pub const Trace = struct {
         const queue_valid = queue_known and kernel_ns >= submitted.queue_ns;
         const callback_valid = callback_known and callback_ns >= kernel_ns;
         const valid = queue_valid and callback_valid;
+        const long_wait = queue_valid and self.period_ns != 0 and kernel_ns - submitted.queue_ns > self.period_ns +| tolerance;
+        if (self.target_enabled and (late != 0 or long_wait)) {
+            self.outlier_count +|= 1;
+            if (self.outlier_kept < self.outliers.len) {
+                self.outliers[self.outlier_kept] = .{
+                    .pending = submitted,
+                    .sequence = sequence,
+                    .kernel_ns = kernel_ns,
+                    .callback_ns = callback_ns,
+                    .late = late,
+                    .long_wait = long_wait,
+                };
+                self.outlier_kept += 1;
+            }
+        }
         // A DRM vblank timestamp can slightly lead delivery of its event
         // (observed on physical Renoir). Preserve that signed discrepancy.
         // Accept only an explicitly bounded lead for guarded nominal-period
@@ -241,7 +303,7 @@ pub const Trace = struct {
         if (queue_valid) {
             const wait = kernel_ns - submitted.queue_ns;
             self.queue_wait.add(wait);
-            if (self.period_ns != 0 and wait > self.period_ns +| tolerance) self.long_queue_waits +|= 1;
+            if (long_wait) self.long_queue_waits +|= 1;
         } else if (queue_known) {
             self.kernel_before_queue +|= 1;
             self.queue_ahead_max_ns = @max(self.queue_ahead_max_ns, submitted.queue_ns - kernel_ns);
@@ -314,11 +376,29 @@ pub const Trace = struct {
         if (self.target_enabled) std.debug.print("clint-kms-target head={d} connector={d} queries={d} query_failed={d} query_samples={d} query_mean_us={d} query_max_us={d} guard_rejected={d} eligible={d} unclassified={d} matched={d} later={d} earlier={d} abandoned={d} max_late_sequences={d}\n", .{
             head, connector, self.target_queries, self.target_query_failed, self.target_query_wall.count, self.target_query_wall.meanUs(), self.target_query_wall.max_ns / 1000, self.target_guard_rejected, self.target_eligible, self.queued -| self.target_eligible, self.target_matched, self.target_later, self.target_earlier, self.target_abandoned, self.target_max_late,
         });
+        if (self.target_enabled) {
+            std.debug.print("clint-kms-outliers head={d} connector={d} capture_targets={d} capture_late={d} offscreen_targets={d} offscreen_late={d} outliers={d} retained={d} omitted={d}\n", .{
+                head, connector, self.capture_targets, self.capture_late_targets, self.offscreen_targets, self.offscreen_late_targets, self.outlier_count, self.outlier_kept, self.outlier_count -| @as(u64, @intCast(self.outlier_kept)),
+            });
+            for (self.outliers[0..self.outlier_kept]) |event| {
+                const frame = event.pending;
+                const stage = frame.stages;
+                const pub_info = stage.publication;
+                const expected = frame.target orelse 0;
+                std.debug.print("clint-kms-outlier head={d} connector={d} seq={d} target_known={d} expected={d} delta={d} long_wait={d} capture_requested={d} capture_staged={d} scene_known={d} offscreen={d} scene_us={d} publish_age_us={d} prequeue_us={d} gpu_render_us={d} ioctl_us={d} capture_submit_us={d} submit_us={d} margin_us={d} queue_us={d} callback_lag_us={d} callback_ahead_us={d}\n", .{
+                    head, connector, event.sequence, @intFromBool(frame.target != null), expected, event.late, @intFromBool(event.long_wait), @intFromBool(stage.capture_requested), @intFromBool(stage.capture_staged), @intFromBool(pub_info != null), @intFromBool(if (pub_info) |p| p.offscreen else false), if (pub_info) |p| p.render_ns / 1000 else 0, if (pub_info) |p| elapsedUs(p.at_ns, frame.begin_ns) else 0, elapsedUs(frame.begin_ns, frame.queue_ns), stage.gpu_render_ns / 1000, elapsedUs(frame.queue_ns, stage.ioctl_return_ns), stage.capture_submit_ns / 1000, elapsedUs(frame.begin_ns, frame.finish_ns), if (frame.target != null) elapsedUs(stage.ioctl_return_ns, stage.vblank_ns +| self.period_ns) else 0, elapsedUs(frame.queue_ns, event.kernel_ns), elapsedUs(event.kernel_ns, event.callback_ns), elapsedUs(event.callback_ns, event.kernel_ns),
+                });
+            }
+        }
         std.debug.print("clint-kms-latency head={d} connector={d} submit_samples={d} submit_mean_us={d} submit_p95_upper_us={d} submit_max_us={d} primary_samples={d} primary_mean_us={d} primary_p95_upper_us={d} primary_max_us={d} queue_samples={d} queue_mean_us={d} queue_p95_upper_us={d} queue_max_us={d} dispatch_samples={d} dispatch_mean_us={d} dispatch_p95_upper_us={d} dispatch_max_us={d}\n", .{
             head, connector, self.submit_wall.count, self.submit_wall.meanUs(), self.submit_wall.p95UpperUs(), self.submit_wall.max_ns / 1000, self.primary_wall.count, self.primary_wall.meanUs(), self.primary_wall.p95UpperUs(), self.primary_wall.max_ns / 1000, self.queue_wait.count, self.queue_wait.meanUs(), self.queue_wait.p95UpperUs(), self.queue_wait.max_ns / 1000, self.dispatch_lag.count, self.dispatch_lag.meanUs(), self.dispatch_lag.p95UpperUs(), self.dispatch_lag.max_ns / 1000,
         });
     }
 };
+
+fn elapsedUs(start_ns: u64, end_ns: u64) u64 {
+    return if (start_ns != 0 and end_ns >= start_ns) (end_ns - start_ns) / 1000 else 0;
+}
 
 fn flip(trace: *Trace, begin_ms: u64, queue_ms: u64, done_ms: u64, sequence: u64, present_ms: u64, callback_ms: u64) void {
     trace.begin(begin_ms * ms);
@@ -509,4 +589,33 @@ test "target probe distinguishes matched late early and abandoned flips across s
     try std.testing.expectEqual(@as(u64, 2), trace.target_max_late);
     try std.testing.expectEqual(@as(u64, 1), trace.target_query_failed);
     try std.testing.expectEqual(@as(u64, 1), trace.target_guard_rejected);
+}
+
+test "outlier samples retain bounded per-submission capture and publication context" {
+    var trace = Trace.init(ms, 60_000);
+    trace.target_enabled = true;
+    for (0..outlier_limit + 2) |i| {
+        const start = (100 + @as(u64, @intCast(i)) * 40) * ms;
+        const seq: u64 = @intCast(10 + i * 2);
+        trace.recordPublication(start, start - ms, true);
+        trace.begin(start + ms);
+        trace.stages.capture_requested = true;
+        trace.stages.capture_staged = i == 0;
+        trace.stages.capture_submit_ns = ms;
+        trace.acceptedTarget(.{ .sequence = seq, .vblank_ns = start, .queried_ns = start + 2 * ms }, start + 2 * ms, start + 3 * ms);
+        trace.finish(start + 4 * ms, .gpu);
+        // A newer publication while pending must not rewrite the old sample.
+        trace.recordPublication(start + 8 * ms, start + 6 * ms, false);
+        trace.presented(seq + 2, start + 33 * ms, start + 34 * ms);
+    }
+    try std.testing.expectEqual(@as(u64, outlier_limit + 2), trace.outlier_count);
+    try std.testing.expectEqual(@as(usize, outlier_limit), trace.outlier_kept);
+    try std.testing.expectEqual(@as(u64, outlier_limit + 2), trace.capture_late_targets);
+    try std.testing.expectEqual(@as(u64, outlier_limit + 2), trace.offscreen_late_targets);
+    const first = trace.outliers[0];
+    try std.testing.expect(first.pending.stages.capture_staged);
+    try std.testing.expect(first.pending.stages.publication.?.offscreen);
+    try std.testing.expectEqual(@as(u64, ms), first.pending.stages.publication.?.render_ns);
+    try std.testing.expectEqual(@as(i32, 1), first.late);
+    try std.testing.expect(first.long_wait);
 }

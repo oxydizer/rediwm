@@ -269,7 +269,9 @@ pub const Controller = struct {
             }
             c.kms_gpu_release(self.gpu, slot);
         }
+        const render_started = if (self.timing.target_enabled) nowNs() else 0;
         const rendered = c.kms_gpu_frame(self.gpu, slot, if (hardware) null else cursor);
+        if (render_started != 0) self.timing.stages.gpu_render_ns = nowNs() -| render_started;
         if (self.submitGpu(rendered)) return true;
         const reason: []const u8 = if (rendered == 0) "renderer could not produce a target" else "DRM rejected the rendered framebuffer";
         std.debug.print("native KMS GPU head={d} disabled: {s}; using software scanout\n", .{ self.index, reason });
@@ -327,6 +329,7 @@ pub const Controller = struct {
         if (kms.timing_enabled) self.timing.begin(nowNs());
         defer if (kms.timing_enabled) self.timing.finish(nowNs(), outcome);
         const server = kms.server;
+        if (self.timing.target_enabled) self.timing.stages.capture_requested = c.capture_requested(server, self.index);
         const box = self.head().pixels;
         const whole: Box = .{ .width = box.width, .height = box.height };
         const buffer = &self.buffers[1 - self.front];
@@ -366,7 +369,12 @@ pub const Controller = struct {
             return true;
         }
         c.submit_frames(server, self.index);
+        const capture_started = if (self.timing.target_enabled) nowNs() else 0;
         self.capture_ticket = c.capture_submit(server, self.index);
+        if (self.timing.target_enabled) {
+            self.timing.stages.capture_staged = self.capture_ticket != 0;
+            if (capture_started != 0) self.timing.stages.capture_submit_ns = nowNs() -| capture_started;
+        }
         self.lock_epoch = c.lock_ticket(server);
         self.barrier_serial = c.pacing_ticket(server, self.index);
         self.pending = true;

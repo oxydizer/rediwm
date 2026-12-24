@@ -208,6 +208,22 @@ assumption, not a claim about the optical scanout instant or VRR. First
 obtain repeatable steady GLX runs with and without the probe; assess
 coverage and overhead before enforcing a strict gate.
 
+The target mode also retains the first 16 outliers (nonmatching queried
+targets or long queue waits) per controller, without logging while a frame
+is in flight. `clint-kms-outliers` counts all outliers, retained/omitted
+records and capture/offscreen subsets of completed eligible targets.
+Each `clint-kms-outlier` records the captured submission's context,
+including the latest scene publication (offscreen render wall time and age,
+not GPU execution time), prequeue work, GPU frame call wall time, ioctl
+wall time, synchronous capture staging, full submit, nominal margin,
+queue time and signed callback discrepancy. The capture flags identify
+a requested or staged image-copy frame, not the lifetime of a recording.
+A publication can be coalesced; its age and cost describe only the latest
+publication consumed by a submission. Missing stage times print zero
+with the relevant availability/target flags. This trace diagnoses
+correlations, not causation; the actual rendering path and scheduler
+are unchanged.
+
 ## 5. Before enabling this backend for a regular login
 
 The integration branch is an experimental, testable candidate, not a
