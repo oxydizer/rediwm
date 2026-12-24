@@ -1,7 +1,7 @@
 # Torrent helper in Zig: plan and handoff
 
 **Target:** 0.5.0, base branch `next`. **Status:** steps 1
-(#706, #710, #718) and 2 (#721) are done; step 3 is in review (#725). Chat
+(#706, #710, #718), 2 (#721) and 3 (#725) are done; step 4 is in review (#732). Chat
 Claude (CLAUDE-02) does the work since 2026-12-24.
 **Written:** 2026-12-24, against `next` at `0a9e47ef`.
 
