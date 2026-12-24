@@ -166,6 +166,16 @@ Interpret the rows:
   and account for abandoned flips on seat loss or shutdown. Do not interpret a missing
   summary as a passing result.
 
+Physical Renoir qualification exposed GBM's implicit/unknown modifier
+(`DRM_FORMAT_MOD_INVALID`) on a SCANOUT | RENDERING allocation. Clint
+now releases that allocation and requests an explicit LINEAR buffer.
+It still validates the returned modifier, framebuffer and renderer
+import. The software path remains the fallback if any step fails.
+The KMS replay covers both target slots, an explicit driver-preferred
+layout, a refused or incorrect modifier, and partial-allocation cleanup.
+A physical rerun must report GPU-ready and nonzero GPU primary flips;
+GPU-ready alone is not proof of successful scanout.
+
 A strict missed-vblank gate needs a repeatable steady workload, a
 validated fixed-refresh clock, and an explicitly known target sequence.
 This increment only observes the existing scheduler and does not alter

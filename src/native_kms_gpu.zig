@@ -67,6 +67,32 @@ const Gpu = struct {
         return c.drmModeAddFB2WithModifiers(self.fd, c.gbm_bo_get_width(bo), c.gbm_bo_get_height(bo), c.gbm_bo_get_format(bo), &handles, &strides, &offsets, &modifiers, &scan.fb, c.DRM_MODE_FB_MODIFIERS) == 0;
     }
 
+    // GBM's implicit allocator can return DRM_FORMAT_MOD_INVALID even
+    // with SCANOUT | RENDERING. That token is not a layout and cannot be
+    // passed to AddFB2WithModifiers or to the renderer's explicit import.
+    // Keep driver-selected explicit layouts; otherwise ask for real LINEAR.
+    fn allocateBo(self: *Gpu, path: *const Path, format: u32, slot: usize) ?*Bo {
+        const width: u32 = @intCast(path.mode.width);
+        const height: u32 = @intCast(path.mode.height);
+        const flags = c.GBM_BO_USE_SCANOUT | c.GBM_BO_USE_RENDERING;
+        const original = c.gbm_bo_create(self.device, width, height, format, flags) orelse return null;
+        if (c.gbm_bo_get_modifier(original) != c.NATIVE_MOD_INVALID) return original;
+        c.gbm_bo_destroy(original);
+
+        const linear: u64 = c.NATIVE_MOD_LINEAR;
+        const explicit = c.gbm_bo_create_with_modifiers2(self.device, width, height, format, &linear, 1, flags) orelse {
+            std.debug.print("native KMS GPU head={d} slot={d} unavailable: explicit linear allocation refused after implicit modifier\n", .{ self.head, slot });
+            return null;
+        };
+        if (c.gbm_bo_get_modifier(explicit) != linear) {
+            c.gbm_bo_destroy(explicit);
+            std.debug.print("native KMS GPU head={d} slot={d} unavailable: GBM did not honor explicit linear modifier\n", .{ self.head, slot });
+            return null;
+        }
+        std.debug.print("native KMS GPU head={d} slot={d}: explicit linear allocation after implicit modifier\n", .{ self.head, slot });
+        return explicit;
+    }
+
     fn allocate(self: *Gpu, path: *const Path) bool {
         self.device = c.gbm_create_device(self.fd) orelse {
             std.debug.print("native KMS GPU head={d} unavailable: gbm_create_device failed\n", .{self.head});
@@ -74,7 +100,7 @@ const Gpu = struct {
         };
         const format: u32 = if (path.hdr_white != 0) c.DRM_FORMAT_XRGB2101010 else c.DRM_FORMAT_XRGB8888;
         for (&self.targets, 0..) |*target, slot| {
-            target.bo = c.gbm_bo_create(self.device, @intCast(path.mode.width), @intCast(path.mode.height), format, c.GBM_BO_USE_SCANOUT | c.GBM_BO_USE_RENDERING) orelse {
+            target.bo = self.allocateBo(path, format, slot) orelse {
                 std.debug.print("native KMS GPU head={d} slot={d} unavailable: GBM scanout allocation failed, format={x}\n", .{ self.head, slot, format });
                 return false;
             };
