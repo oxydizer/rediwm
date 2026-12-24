@@ -153,7 +153,7 @@ clear label over a literal English construction.
 | Apply | Aplicar | Aplicar | Anwenden | Appliquer | Применить | 应用 |
 | Delete | Eliminar | Excluir | Löschen | Supprimer | Удалить | 删除 |
 | Remove | Quitar | Remover | Entfernen | Retirer | Убрать | 移除 |
-| Discard | Descartar | Descartar | Verwerfen | Abandonner | Отбросить | 放弃 |
+| Discard | Descartar | Descartar | Verwerfen | Abandonner | Отбросить | 丢弃 |
 | Rename | Cambiar nombre | Renomear | Umbenennen | Renommer | Переименовать | 重命名 |
 | Copy | Copiar | Copiar | Kopieren | Copier | Копировать | 复制 |
 | Cut | Cortar | Recortar | Ausschneiden | Couper | Вырезать | 剪切 |
