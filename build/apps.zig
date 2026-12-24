@@ -106,6 +106,13 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         const torrent_engine_test = b.addSystemCommand(&.{ "python3", "tests/files_torrents.py" });
         torrent_engine_test.step.dependOn(b.getInstallStep());
         test_torrents.dependOn(&torrent_engine_test.step);
+        // The helper's contract, without Python's libtorrent module: these do
+        // not wait for the engine test, which cannot start without it.
+        inline for (.{ "files_torrent_contract", "files_torrent_recovery" }) |name| {
+            const contract_test = b.addSystemCommand(&.{ "python3", "tests/" ++ name ++ ".py" });
+            contract_test.step.dependOn(b.getInstallStep());
+            test_torrents.dependOn(&contract_test.step);
+        }
         // A torrent opened as a folder in a headless session.
         const torrent_browse_test = b.addSystemCommand(&.{ "python3", "tests/files_torrent_browse.py" });
         torrent_browse_test.step.dependOn(b.getInstallStep());
