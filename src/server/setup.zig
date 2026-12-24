@@ -90,8 +90,9 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     const ime_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
     const lock_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
 
-    const locale_tag = @import("i18n").resolve(if (greeter) "" else loaded.region.language, environ);
-    _ = @import("i18n").setLanguage(locale_tag);
+    const configured_language = if (greeter) "" else loaded.region.language;
+    _ = @import("i18n").setLanguage(@import("i18n").chosen(configured_language, environ), &@import("ui").text.canDraw);
+    const locale_tag = @import("i18n").resolve(configured_language, environ);
     const catalog = applications.Catalog.init(@import("../main.zig").gpa, io, environ, !greeter, locale_tag) catch return error.ServerCreateFailed;
     errdefer catalog.deinit();
     if (greeter) {

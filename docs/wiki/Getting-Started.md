@@ -30,7 +30,8 @@ status), `paplay` (event sounds). For screen sharing you want
 the installer adds all three.
 
 Chinese, Japanese and Korean text, such as file names and notifications, needs
-a font that covers it. RediWM works without one and shows empty boxes instead.
+a font that covers it. RediWM works without one and shows empty boxes instead;
+its own interface then stays in English even if you chose Chinese.
 Any such font will do: Noto Sans CJK is `noto-fonts-cjk` on Arch and CachyOS and
 `fonts-noto-cjk` on Debian and Ubuntu. RediWM never installs it for you.
 

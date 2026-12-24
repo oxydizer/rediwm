@@ -27,6 +27,8 @@ pub const Section = struct {
     zones: std.ArrayList([]const u8) = .empty,
     values: [3][]const []const u8 = .{ &.{}, &.{}, &.{} },
     loaded: bool = false,
+    /// Whether an installed font can show each language's own name.
+    readable: [i18n.languages.len]bool = @splat(true),
     locale_child: ?*Child = null,
     locale_source: ?*wl.EventSource = null,
     locale_fd: i32 = -1,
@@ -50,6 +52,9 @@ fn less(_: void, lhs: []const u8, rhs: []const u8) bool {
 
 fn loadOptions(section: *Section, cc: *panel.ControlCenter) !void {
     section.loaded = true;
+    for (i18n.languages, &section.readable) |language, *readable| {
+        if (i18n.neededFont(language.tag)) |font| readable.* = ui.text.canDraw(font);
+    }
     const a = section.options.allocator();
     try section.zones.append(a, "UTC");
     var zones = config.zones.read(a, cc.server.io);
@@ -122,8 +127,8 @@ fn choice(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, com
     if (index == 1) {
         // Catalogs do not require glibc locale generation. Always offer them;
         // generated locales below remain available for other applications.
-        for (i18n.languages) |language| {
-            const label = try i18n.allocPrint(a, tr("{name} ({locale})"), .{
+        for (i18n.languages, section.readable) |language, readable| {
+            const label = if (!readable) language.locale else try i18n.allocPrint(a, tr("{name} ({locale})"), .{
                 .name = language.native_name,
                 .locale = language.locale,
             });
@@ -169,7 +174,8 @@ fn catalogForLocale(value: []const u8) ?[]const u8 {
     return null;
 }
 fn localeHint(a: std.mem.Allocator, cc: *panel.ControlCenter) ![]const u8 {
-    const selected = i18n.resolve(cc.server.config.region.language, cc.server.environ);
+    const selected = i18n.chosen(cc.server.config.region.language, cc.server.environ);
+    if (i18n.lacksFont(selected)) return i18n.allocPrint(a, tr("RediWM stays in English because no installed font can show {locale}. Install one, such as Noto Sans CJK, then log in again."), .{ .locale = selected });
     const canonical = catalogForLocale(selected) orelse return tr("Reopen running apps to use the selected language.");
     const name = try a.dupeSentinel(u8, if (std.mem.indexOfScalar(u8, selected, '_') != null) selected else canonical, 0);
     if (c.newlocale(c.LC_MESSAGES_MASK, name, null)) |locale| {

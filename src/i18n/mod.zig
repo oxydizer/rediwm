@@ -5,8 +5,35 @@ pub const languages = data.languages;
 
 var active = std.atomic.Value(usize).init(0);
 var turkish = std.atomic.Value(bool).init(false);
+/// One more than the index in `font_languages` of the chosen language when no
+/// installed font can draw it, else 0.
+var fontless = std.atomic.Value(usize).init(0);
 
+/// Languages the bundled fonts cannot draw, as Fontconfig names them.
+const font_languages = [_][:0]const u8{ "zh-cn", "zh-tw", "zh-hk", "ja", "ko" };
+
+/// Reports whether an installed font can draw a Fontconfig language. This
+/// module has no fonts, so `ui.text.canDraw` is passed in.
+pub const CanDraw = *const fn (font_language: [:0]const u8) bool;
+
+/// The locale for text RediWM draws. "C" when no installed font can draw the
+/// chosen one, so app names stay readable too. Apps get the choice itself.
 pub fn resolve(configured: []const u8, environ: std.process.Environ) []const u8 {
+    const locale = chosen(configured, environ);
+    return if (lacksFont(locale)) "C" else locale;
+}
+
+/// Whether the last `setLanguage` found no font for this locale's language.
+pub fn lacksFont(locale: []const u8) bool {
+    const missing = fontless.load(.acquire);
+    if (missing == 0) return false;
+    var buf: [128]u8 = undefined;
+    const wanted = fontLanguageOf(normalize(&buf, locale)) orelse return false;
+    return std.mem.eql(u8, wanted, font_languages[missing - 1]);
+}
+
+/// The locale the user chose here or at login, whether or not it can be shown.
+pub fn chosen(configured: []const u8, environ: std.process.Environ) []const u8 {
     if (configured.len != 0) return configured;
     for ([_][]const u8{ "LC_ALL", "LC_MESSAGES", "LANG" }) |key| {
         if (environ.getPosix(key)) |value| if (value.len != 0) return value;
@@ -14,8 +41,8 @@ pub fn resolve(configured: []const u8, environ: std.process.Environ) []const u8 
     return "C";
 }
 
-pub fn init(environ: std.process.Environ) void {
-    _ = setLanguage(resolve("", environ));
+pub fn init(environ: std.process.Environ, can_draw: CanDraw) void {
+    _ = setLanguage(chosen("", environ), can_draw);
 }
 
 /// Strip encoding/modifier and normalize language/country without allocating.
@@ -49,19 +76,28 @@ pub fn covers(catalog: []const u8, tag: []const u8) bool {
     return true;
 }
 
-pub fn setLanguage(raw: []const u8) bool {
+/// Stays in English when no installed font can draw the language: boxes would
+/// hide even the setting that changes it back.
+pub fn setLanguage(raw: []const u8, can_draw: CanDraw) bool {
     var buf: [128]u8 = undefined;
     const tag = normalize(&buf, raw);
     const base = tag[0 .. std.mem.indexOfScalar(u8, tag, '_') orelse tag.len];
     const turkish_changed = turkish.swap(std.mem.eql(u8, base, "tr"), .acq_rel) != std.mem.eql(u8, base, "tr");
+    var missing: usize = 0;
+    if (fontLanguageOf(tag)) |wanted| if (!can_draw(wanted)) {
+        for (font_languages, 1..) |name, i| if (std.mem.eql(u8, name, wanted)) {
+            missing = i;
+        };
+    };
+    fontless.store(missing, .release);
     var selected: usize = 0;
-    for (data.catalogs, 0..) |catalog, i| {
+    if (missing == 0) for (data.catalogs, 0..) |catalog, i| {
         if (std.mem.eql(u8, catalog.tag, tag)) {
             selected = i + 1;
             break;
         }
-    }
-    if (selected == 0) for (data.catalogs, 0..) |catalog, i| {
+    };
+    if (selected == 0 and missing == 0) for (data.catalogs, 0..) |catalog, i| {
         if (covers(catalog.tag, tag)) {
             selected = i + 1;
             break;
@@ -74,6 +110,11 @@ pub fn setLanguage(raw: []const u8) bool {
 pub fn language() []const u8 {
     const index = active.load(.acquire);
     return if (index == 0) "en" else data.catalogs[index - 1].tag;
+}
+
+/// Which installed font a catalog's own name needs, null for the bundled ones.
+pub fn neededFont(tag: []const u8) ?[:0]const u8 {
+    return fontLanguageOf(tag);
 }
 
 /// The Fontconfig language for interface text whose characters are drawn
@@ -292,6 +333,31 @@ test "only languages that share Han characters choose a font" {
     for ([_][]const u8{ "en", "de", "pt_BR" }) |tag| try t.expectEqual(null, fontLanguageOf(tag));
 }
 
+fn noFont(_: [:0]const u8) bool {
+    return false;
+}
+
+fn anyFont(_: [:0]const u8) bool {
+    return true;
+}
+
+test "a language without a font stays in English until one is installed" {
+    const t = std.testing;
+    const env: std.process.Environ = .empty;
+    defer _ = setLanguage("C", &anyFont);
+    _ = setLanguage("zh_CN.UTF-8", &noFont);
+    try t.expectEqualStrings("en", language());
+    try t.expectEqualStrings("C", resolve("zh_CN.UTF-8", env));
+    try t.expectEqualStrings("zh_CN.UTF-8", chosen("zh_CN.UTF-8", env));
+    try t.expectEqualStrings("de_DE.UTF-8", resolve("de_DE.UTF-8", env));
+    try t.expect(setLanguage("zh_CN.UTF-8", &anyFont));
+    try t.expectEqualStrings("zh_CN", language());
+    try t.expectEqualStrings("zh_CN.UTF-8", resolve("zh_CN.UTF-8", env));
+    // The bundled fonts draw the rest, so nothing is asked.
+    _ = setLanguage("ru_RU.UTF-8", &noFont);
+    try t.expectEqualStrings("ru", language());
+}
+
 test "named formatting, braces, bounds and malformed fields" {
     var buf: [64]u8 = undefined;
     try std.testing.expectEqualStrings("Delete 3: abc? {ok}", try fmt(&buf, "Delete {n}: {name}? {{ok}}", .{ .name = "abc", .n = 3 }));
@@ -301,23 +367,23 @@ test "named formatting, braces, bounds and malformed fields" {
 }
 
 test "locale normalization, fallback and fuzzy identity" {
-    defer _ = setLanguage("en");
+    defer _ = setLanguage("en", &anyFont);
     var buf: [128]u8 = undefined;
     try std.testing.expectEqualStrings("pt_BR", normalize(&buf, "pt-br.UTF-8@x"));
-    _ = setLanguage("zz_ZZ.UTF-8");
+    _ = setLanguage("zz_ZZ.UTF-8", &anyFont);
     try std.testing.expectEqualStrings("en", language());
     try std.testing.expectEqualStrings("Cancel", tr("Cancel"));
-    _ = setLanguage("tr_TR");
+    _ = setLanguage("tr_TR", &anyFont);
     try std.testing.expect(isTurkish());
 }
 
 test "compiled pseudo locale, context, sentinel and English missing fallback" {
-    defer _ = setLanguage("en");
-    _ = setLanguage("qps");
+    defer _ = setLanguage("en", &anyFont);
+    _ = setLanguage("qps", &anyFont);
     try std.testing.expect(!std.mem.eql(u8, "Cancel", tr("Cancel")));
     try std.testing.expectEqual(@as(u8, 0), trZ("Cancel").ptr[trZ("Cancel").len]);
     try std.testing.expectEqualStrings("no such source message", tr("no such source message"));
-    _ = setLanguage("en_US.UTF-8");
+    _ = setLanguage("en_US.UTF-8", &anyFont);
     try std.testing.expectEqualStrings("Cancel", tr("Cancel"));
     try std.testing.expectEqualStrings("many", trn("one", "many", 0));
 }

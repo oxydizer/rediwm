@@ -281,7 +281,7 @@ fn tree(section: *Section, cc: *panel.ControlCenter, client: *systemd.Client, a:
     for (sorted[0..count], 0..) |i, row_index| {
         const unit = units[i];
         const unit_name = try a.dupe(u8, unit.name);
-        var title = try group(a, &.{ tableText(unit_name, false), tableText(try a.dupe(u8, unit.description), true) }, true);
+        var title = try group(a, &.{ tableText(unit_name, false), tableText(if (std.mem.eql(u8, unit.description, systemd.not_loaded)) i18n.tr("Not loaded") else try a.dupe(u8, unit.description), true) }, true);
         title.gap = 2;
         title.width = .{ .flex = 1 };
         var status_widget = try group(a, &.{ tableText(try a.dupe(u8, unit.active), false), tableText(try a.dupe(u8, unit.sub), true) }, true);

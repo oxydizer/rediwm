@@ -290,7 +290,7 @@ pub const Calendar = struct {
         }
         label(&renderer, glyphs, 282, 116, 24, 32, "‹", 26, tokens.text_secondary, false);
         label(&renderer, glyphs, 324, 116, 24, 32, "›", 26, tokens.text_secondary, false);
-        for (0..7) |i| centered(&renderer, glyphs, @floatFromInt(i), 158, weekdayName(locale, (i + start) % 7), 10, tokens.window_dim);
+        for (0..7) |i| centered(&renderer, glyphs, @floatFromInt(i), 158, weekdayHeading(locale, (i + start) % 7), 10, tokens.window_dim);
         const previous = daysInMonth(if (self.month == 1) self.year - 1 else self.year, if (self.month == 1) 12 else self.month - 1);
         for (0..@intCast(rows * 7)) |i| {
             const day_of_month = @as(i32, @intCast(i)) - first + 1;
@@ -396,16 +396,23 @@ fn timeLocale(allocator: std.mem.Allocator, name: []const u8) c.locale_t {
     return c.newlocale(c.LC_TIME_MASK, terminated, null) orelse c.newlocale(c.LC_TIME_MASK, "C", null);
 }
 
+const short_weekdays = [_]i18n.Message{ i18n.msg("Sun"), i18n.msg("Mon"), i18n.msg("Tue"), i18n.msg("Wed"), i18n.msg("Thu"), i18n.msg("Fri"), i18n.msg("Sat") };
+
+/// In the interface language, like the date above it. An English interface
+/// shows the names of the regional format.
+fn weekdayHeading(locale: c.locale_t, day: usize) []const u8 {
+    return if (std.mem.eql(u8, i18n.language(), "en")) weekdayName(locale, day) else short_weekdays[day].get();
+}
+
 fn weekdayName(locale: c.locale_t, day: usize) []const u8 {
     return std.mem.span(c.nl_langinfo_l(@as(c.nl_item, c.ABDAY_1) + @as(c.nl_item, @intCast(day)), locale));
 }
 
 fn formatDate(destination: []u8, pattern: []const u8, local: *const c.struct_tm, locale: c.locale_t) []const u8 {
     var terminated: [256]u8 = undefined;
-    if (pattern.len >= terminated.len or std.mem.indexOfScalar(u8, pattern, 0) != null) return "";
-    @memcpy(terminated[0..pattern.len], pattern);
-    terminated[pattern.len] = 0;
-    const length = c.strftime_l(destination.ptr, destination.len, @ptrCast(&terminated), local, locale);
+    if (std.mem.indexOfScalar(u8, pattern, 0) != null) return "";
+    const named = @import("date_names.zig").datePattern(&terminated, pattern, @intCast(local.tm_wday), @intCast(local.tm_mon)) catch return "";
+    const length = c.strftime_l(destination.ptr, destination.len, named, local, locale);
     return destination[0..length];
 }
 pub fn daysInMonth(year: i32, month: i32) i32 {
@@ -498,4 +505,8 @@ test "calendar glow follows the month controls and the today header" {
     try std.testing.expect(cal.glowMoved());
     try std.testing.expect(std.math.isInf(cal.glow[2].sample.distance));
     try std.testing.expect(!cal.glowMoved());
+}
+
+test {
+    _ = @import("date_names.zig");
 }

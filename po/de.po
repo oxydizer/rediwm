@@ -180,6 +180,10 @@ msgstr "Konten"
 msgid "Activated by: {name}"
 msgstr "Aktiviert von: {name}"
 
+#: src/start_menu/emoji_view.zig
+msgid "Activities"
+msgstr "Aktivitäten"
+
 #: src/files/open_with.zig
 msgid "Add Application Shortcut"
 msgstr "Anwendungsverknüpfung hinzufügen"
@@ -299,6 +303,10 @@ msgstr "Analysieren"
 #: src/control_center/sections/services.zig
 msgid "Analyzing…"
 msgstr "Wird analysiert…"
+
+#: src/start_menu/emoji_view.zig
+msgid "Animals"
+msgstr "Tiere"
 
 #: src/control_center/search_index.zig
 msgid "Animation speed"
@@ -2163,6 +2171,14 @@ msgstr "Ausgeworfen"
 msgid "Ejecting…"
 msgstr "Wird ausgeworfen…"
 
+#: src/start_menu/emoji_view.zig
+msgid "Emoji"
+msgstr "Emojis"
+
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Emoji Picker"
+msgstr "Emoji-Auswahl"
+
 #: src/delete_dialog.zig
 msgid "Empty Trash"
 msgstr "Papierkorb leeren"
@@ -2407,6 +2423,10 @@ msgstr "Dateien und Ordner in dieser Auswahl"
 msgid "Find"
 msgstr "Suchen"
 
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Find and insert emoji in the focused application."
+msgstr "Emojis suchen und in die aktive App einfügen."
+
 #: src/control_center/sections/printers_add.zig
 msgid "Find available printers"
 msgstr "Verfügbare Drucker suchen"
@@ -2462,6 +2482,10 @@ msgstr "Auf Breite einpassen"
 #: src/control_center/search_index.zig
 msgid "Fixed desktop icons"
 msgstr "Feste Schreibtischsymbole"
+
+#: src/start_menu/emoji_view.zig
+msgid "Flags"
+msgstr "Flaggen"
 
 #: src/control_center/sections/display.zig
 msgid "Flipped"
@@ -2570,6 +2594,10 @@ msgstr "Schriftgröße"
 #: src/control_center/sections/appearance.zig
 msgid "Fonts & cursor"
 msgstr "Schriften und Zeiger"
+
+#: src/start_menu/emoji_view.zig
+msgid "Food"
+msgstr "Essen"
 
 #: src/taskbar/window_menu.zig
 msgid "Force Close"
@@ -3175,6 +3203,10 @@ msgstr "Verwalten…"
 msgid "Margins (mm): left {left}, right {right}, top {top}, bottom {bottom}"
 msgstr "Ränder (mm): links {left}, rechts {right}, oben {top}, unten {bottom}"
 
+#: src/notifications/center_view.zig
+msgid "Mark all read"
+msgstr "Alle als gelesen markieren"
+
 #: src/control_center/tree.zig
 msgid "Master volume"
 msgstr "Gesamtlautstärke"
@@ -3579,6 +3611,10 @@ msgstr "Kein passendes USB-Gerät zum Ermitteln seines Knotens verfügbar."
 msgid "No matching devices"
 msgstr "Keine passenden Geräte"
 
+#: src/start_menu/emoji_view.zig
+msgid "No matching emoji"
+msgstr "Keine passenden Emojis"
+
 #: src/files/app_paint.zig
 msgid "No matching items"
 msgstr "Keine passenden Objekte"
@@ -3598,6 +3634,10 @@ msgstr "Keine Netzwerke gefunden. Suche erneut."
 #: src/network/popup.zig
 msgid "No networks found. Try reopening to scan again."
 msgstr "Keine Netzwerke gefunden. Öffne die Ansicht erneut zum Suchen."
+
+#: src/notifications/center_view.zig
+msgid "No notifications"
+msgstr "Keine Benachrichtigungen"
 
 #: src/pdf/app_paint.zig
 msgid "No outline in document"
@@ -3739,6 +3779,10 @@ msgstr "Nicht genug Speicher."
 msgid "Not found"
 msgstr "Nicht gefunden"
 
+#: src/control_center/sections/services.zig
+msgid "Not loaded"
+msgstr "Nicht geladen"
+
 #: src/control_center/sections/sound.zig
 msgid "Not saved"
 msgstr "Nicht gespeichert"
@@ -3758,6 +3802,10 @@ msgstr "Von diesem Bildschirm nicht unterstützt"
 #: src/notifications/toast.zig
 msgid "Notification"
 msgstr "Benachrichtigung"
+
+#: src/notifications/center_view.zig
+msgid "Notifications"
+msgstr "Benachrichtigungen"
 
 #: src/control_center/sections/services.zig
 msgid "Notify"
@@ -3786,6 +3834,10 @@ msgstr "Zahl"
 #: src/files/app_paint.zig
 msgid "OK"
 msgstr "OK"
+
+#: src/start_menu/emoji_view.zig
+msgid "Objects"
+msgstr "Objekte"
 
 #: src/control_center/sections/appearance.zig
 msgid "Off"
@@ -3866,6 +3918,14 @@ msgstr "In neuem Fenster öffnen"
 #: src/control_center/sections/shortcuts.zig
 msgid "Open or close the application launcher."
 msgstr "Den Anwendungsstarter öffnen oder schließen."
+
+#: src/capture/folders.zig
+msgid "Open recordings folder"
+msgstr "Ordner mit Aufnahmen öffnen"
+
+#: src/capture/folders.zig
+msgid "Open screenshots folder"
+msgstr "Ordner mit Screenshots öffnen"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Open the session and power menu."
@@ -4054,6 +4114,10 @@ msgstr "Pausiert"
 #: src/printing/cups.zig
 msgid "Pending"
 msgstr "Ausstehend"
+
+#: src/start_menu/emoji_view.zig
+msgid "People"
+msgstr "Personen"
 
 #: src/power_profiles.zig
 msgid "Performance"
@@ -4487,6 +4551,10 @@ msgstr "Der Start des RediWM Secret Service ist deaktiviert."
 msgid "RediWM dock"
 msgstr "RediWM-Dock"
 
+#: src/control_center/sections/region.zig
+msgid "RediWM stays in English because no installed font can show {locale}. Install one, such as Noto Sans CJK, then log in again."
+msgstr "RediWM bleibt auf Englisch, weil keine installierte Schriftart {locale} darstellen kann. Installiere eine, zum Beispiel Noto Sans CJK, und melde dich neu an."
+
 #: src/control_center/sections/display.zig
 msgid "Reduce blue light with a warm tint"
 msgstr "Blaues Licht mit einem warmen Farbton verringern"
@@ -4853,6 +4921,22 @@ msgstr "Namen speichern"
 msgid "Save password"
 msgstr "Passwort speichern"
 
+#: src/control_center/search_index.zig
+msgid "Save screenshots to disk"
+msgstr "Screenshots auf der Festplatte speichern"
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk (unavailable while recording)"
+msgstr "Screenshots auf der Festplatte speichern (während der Aufnahme nicht verfügbar)"
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: Off"
+msgstr "Screenshots auf der Festplatte speichern: Aus"
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: On"
+msgstr "Screenshots auf der Festplatte speichern: Ein"
+
 #: src/control_center/sections/shortcuts.zig
 msgid "Save shortcut"
 msgstr "Tastenkürzel speichern"
@@ -4864,6 +4948,10 @@ msgstr "Die Fensteranordnung speichern."
 #: src/control_center/search_index.zig
 msgid "Save theme"
 msgstr "Thema speichern"
+
+#: src/screenshot/selector.zig
+msgid "Save to disk"
+msgstr "Auf Festplatte speichern"
 
 #: src/images/app_dialogs.zig
 msgid "Save your edits?"
@@ -4934,6 +5022,14 @@ msgid "Screenshot Region"
 msgstr "Bildschirmfoto eines Bereichs"
 
 #: src/screenshot/capture.zig
+msgid "Screenshot copied"
+msgstr "Screenshot kopiert"
+
+#: src/ipc/handlers_widgets.zig
+msgid "Screenshot destination"
+msgstr "Ziel für Screenshots"
+
+#: src/screenshot/capture.zig
 msgid "Screenshot failed"
 msgstr "Bildschirmfoto fehlgeschlagen"
 
@@ -4948,6 +5044,10 @@ msgstr "Bildschirmfoto gespeichert; Zwischenablage fehlgeschlagen"
 #: src/control_center/sections/shortcuts.zig
 msgid "Screenshots"
 msgstr "Bildschirmfotos"
+
+#: src/control_center/sections/desktop.zig
+msgid "Screenshots are always copied. Turn this off to keep screenshots only in the clipboard."
+msgstr "Screenshots werden immer kopiert. Schalte dies aus, damit sie nur in der Zwischenablage bleiben."
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Scroll to the desktop above."
@@ -5032,6 +5132,10 @@ msgstr "Gerät auswählen"
 #: src/system_monitor/app.zig
 msgid "Select a process first"
 msgstr "Wähle zuerst einen Prozess"
+
+#: src/start_menu/emoji_view.zig
+msgid "Select an emoji and add it to favorites."
+msgstr "Wähle ein Emoji aus und füge es zu den Favoriten hinzu."
 
 #: src/printing/ladder.zig
 msgid "Select an existing queue or add the printer again."
@@ -5201,6 +5305,10 @@ msgstr "An Bildschirm anpassen"
 msgid "Sized to fit your screen · move a slider to set your own"
 msgstr "An deinen Bildschirm angepasst · verschiebe einen Regler für eigene Werte"
 
+#: src/start_menu/emoji_view.zig
+msgid "Skin tones"
+msgstr "Hauttöne"
+
 #: src/control_center/sections/display.zig
 msgid "Sleep"
 msgstr "Bereitschaft"
@@ -5224,6 +5332,10 @@ msgstr "Klein"
 #: src/files/app_menu.zig
 msgid "Smallest first"
 msgstr "Kleinste zuerst"
+
+#: src/start_menu/emoji_view.zig
+msgid "Smileys"
+msgstr "Smileys"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Snap the focused window to a bottom quarter, or restore it."
@@ -6028,6 +6140,10 @@ msgstr "Papierkorb nicht verfügbar: installiere gio."
 #: src/files/app_fileops.zig
 msgid "Trash unavailable (gio not installed)"
 msgstr "Papierkorb nicht verfügbar (gio nicht installiert)"
+
+#: src/start_menu/emoji_view.zig
+msgid "Travel"
+msgstr "Reisen"
 
 #: src/control_center/search_index.zig
 msgid "Treble"
@@ -6836,6 +6952,10 @@ msgstr "bildschirmskalierung dpi zoom"
 #: src/control_center/search_index.zig
 msgid "screen size pixels"
 msgstr "bildschirmgröße pixel"
+
+#: src/control_center/search_index.zig
+msgid "screenshot capture clipboard PNG"
+msgstr "Screenshot Aufnahme Zwischenablage PNG Bildschirmfoto"
 
 #: src/control_center/search_index.zig
 msgid "scrolling direction reverse invert mouse touchpad"
@@ -7673,6 +7793,10 @@ msgstr "Scrollgeschwindigkeit am Rand"
 msgid "Fast"
 msgstr "Schnell"
 
+#: src/start_menu/emoji_view.zig
+msgid "Favorites"
+msgstr "Favoriten"
+
 msgid "TOP"
 msgstr "OBEN"
 
@@ -7778,6 +7902,10 @@ msgstr "Milchglas"
 
 msgid "Clear air"
 msgstr "Klare Luft"
+
+#: src/notifications/center_view.zig
+msgid "Clear all"
+msgstr "Alle löschen"
 
 msgid "popup background smoke frosted glass clear air"
 msgstr "Popup Hintergrund Rauch Milchglas klare Luft"
@@ -7986,6 +8114,10 @@ msgstr "Bezeichnung (optional)"
 msgid "Add alarm"
 msgstr "Wecker hinzufügen"
 
+#: src/start_menu/emoji_view.zig
+msgid "Add favorite"
+msgstr "Zu Favoriten hinzufügen"
+
 #: src/clock/dialog.zig
 msgid "Closing Clock will discard the elapsed time and laps."
 msgstr "Beim Schließen der Uhr gehen die gestoppte Zeit und die Runden verloren."
@@ -8122,6 +8254,10 @@ msgstr "Orte wurden in einem anderen Fenster geändert"
 msgid "Remove a city before adding another"
 msgstr "Entferne eine Stadt, bevor du eine weitere hinzufügst"
 
+#: src/start_menu/emoji_view.zig
+msgid "Remove favorite"
+msgstr "Aus Favoriten entfernen"
+
 #: src/clock/paint.zig
 msgid "Add a city to see its local time"
 msgstr "Füge eine Stadt hinzu, um ihre Ortszeit zu sehen"
@@ -8254,6 +8390,10 @@ msgstr "Ladegrenze"
 msgid "Clipboard history"
 msgstr "Verlauf der Zwischenablage"
 
+#: src/screenshot/selector.zig
+msgid "Clipboard only"
+msgstr "Nur Zwischenablage"
+
 #: src/control_center/search_index.zig
 msgid "Cloth"
 msgstr "Stoff"
@@ -8293,6 +8433,10 @@ msgstr "Beim Tippen deaktivieren"
 #: src/control_center/search_index.zig
 msgid "Drag smoke color"
 msgstr "Rauchfarbe beim Ziehen"
+
+#: src/screenshot/selector.zig
+msgid "Drag to copy · Esc to cancel"
+msgstr "Ziehen zum Kopieren · Esc zum Abbrechen"
 
 #: src/control_center/search_index.zig
 msgid "External display lid action"
@@ -9026,6 +9170,10 @@ msgstr "Rahmen: Klicke auf eine Fensterkante, um das Fenster zu kacheln, zu maxi
 msgid "Buttons"
 msgstr "Schaltflächen"
 
+#: src/notifications/center_view.zig
+msgid "By app"
+msgstr "Nach App"
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Circular"
 msgstr "Kreisförmig"
@@ -9057,6 +9205,10 @@ msgstr "Dunkel"
 #: src/control_center/sections/appearance_rows.zig
 msgid "Dissolve the window into smoke that sweeps downward"
 msgstr "Fenster in nach unten ziehenden Rauch auflösen"
+
+#: src/notifications/center_view.zig
+msgid "Do Not Disturb"
+msgstr "Nicht stören"
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Expand a glowing dot into a line, then open or restore the window"
@@ -9205,6 +9357,10 @@ msgstr "Links, rechts, keine"
 #: src/control_center/sections/desktop.zig
 msgid "Single"
 msgstr "Einzeln"
+
+#: src/notifications/center_view.zig
+msgid "Single deck"
+msgstr "Ein Stapel"
 
 #: src/control_center/sections/desktop.zig
 msgid "Top / bottom"
@@ -9625,6 +9781,10 @@ msgstr "Öffentlich"
 #: src/control_center/sections/firewall_cards.zig
 msgid "Recent blocks"
 msgstr "Letzte Blockierungen"
+
+#: src/start_menu/emoji_view.zig
+msgid "Recently used emoji appear here."
+msgstr "Zuletzt verwendete Emojis erscheinen hier."
 
 #: src/control_center/sections/firewall_cards.zig
 msgid "Records blocked connections in the system log, at a limited rate."
@@ -10129,6 +10289,10 @@ msgstr "Sonstige"
 #: src/control_center/sections/network_details.zig
 msgid "Search domains"
 msgstr "Suchdomänen"
+
+#: src/start_menu/emoji_view.zig
+msgid "Search emoji…"
+msgstr "Emojis suchen…"
 
 #: src/control_center/sections/network_details.zig
 msgid "Shared"
@@ -10998,6 +11162,10 @@ msgstr "ZIP verwendet AES-256-Verschlüsselung, wenn ein Passwort gesetzt ist. D
 msgid "{count} selected items"
 msgstr "{count} ausgewählte Elemente"
 
+#: src/notifications/center_view.zig
+msgid "{count} unread"
+msgstr "{count} ungelesen"
+
 #: src/files/app_archives.zig
 msgid "Archive clipboard copy canceled"
 msgstr "Kopieren aus dem Archiv in die Zwischenablage abgebrochen"
@@ -11045,6 +11213,10 @@ msgstr "Archivelemente bereit zum Ziehen"
 #: src/files/app_archives.zig
 msgid "Could not copy archive members"
 msgstr "Archivelemente konnten nicht kopiert werden"
+
+#: src/screenshot/capture.zig
+msgid "Could not copy screenshot to clipboard"
+msgstr "Screenshot konnte nicht in die Zwischenablage kopiert werden"
 
 #: src/files/app_archives.zig
 msgid "Could not create archive"
@@ -12030,6 +12202,10 @@ msgstr "Berechtigungen dieser Auswahl können nicht geändert werden"
 msgid "Symbolic link permissions cannot be changed"
 msgstr "Berechtigungen symbolischer Links können nicht geändert werden"
 
+#: src/start_menu/emoji_view.zig
+msgid "Symbols"
+msgstr "Symbole"
+
 #: src/files/properties.zig
 msgid "Trash is read-only"
 msgstr "Der Papierkorb ist schreibgeschützt"
@@ -12190,9 +12366,17 @@ msgstr "Tab {tab} · {seconds} s · Exit-Status {status}"
 msgid "Next match"
 msgstr "Nächster Treffer"
 
+#: src/start_menu/emoji_view.zig
+msgid "Next page"
+msgstr "Nächste Seite"
+
 #: src/rediterm/find.zig
 msgid "Previous match"
 msgstr "Vorheriger Treffer"
+
+#: src/start_menu/emoji_view.zig
+msgid "Previous page"
+msgstr "Vorherige Seite"
 
 #: src/rediterm/menus.zig
 msgid "Auto copy selection"
@@ -12840,6 +13024,10 @@ msgstr "Wird geteilt"
 msgid "Stop seeding"
 msgstr "Verteilen beenden"
 
+#: src/ipc/handlers_widgets.zig
+msgid "Stop sharing"
+msgstr "Freigabe beenden"
+
 #: src/transfers/popup_rows.zig
 msgid "Waiting for {place}…"
 msgstr "Warten auf {place}…"
@@ -12971,6 +13159,10 @@ msgstr "Auswählen"
 #: src/widget_factory/pages.zig
 msgid "Click a swatch to select it."
 msgstr "Klicke auf ein Farbfeld, um es auszuwählen."
+
+#: src/screenshot/selector.zig
+msgid "Click a window · Esc to cancel"
+msgstr "Fenster anklicken · Esc zum Abbrechen"
 
 #: src/widget_factory/pages.zig
 msgid "Color swatches"
@@ -13208,3 +13400,123 @@ msgstr "Zoneneinstellungen"
 msgctxt "lock screen button"
 msgid "Power"
 msgstr "Ausschalten"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "April"
+msgstr "April"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "August"
+msgstr "August"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "December"
+msgstr "Dezember"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "February"
+msgstr "Februar"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "January"
+msgstr "Januar"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "July"
+msgstr "Juli"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "June"
+msgstr "Juni"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "March"
+msgstr "März"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "May"
+msgstr "Mai"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "November"
+msgstr "November"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "October"
+msgstr "Oktober"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "September"
+msgstr "September"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "April"
+msgstr "April"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "August"
+msgstr "August"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "December"
+msgstr "Dezember"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "February"
+msgstr "Februar"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "January"
+msgstr "Januar"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "July"
+msgstr "Juli"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "June"
+msgstr "Juni"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "March"
+msgstr "März"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "May"
+msgstr "Mai"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "November"
+msgstr "November"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "October"
+msgstr "Oktober"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "September"
+msgstr "September"

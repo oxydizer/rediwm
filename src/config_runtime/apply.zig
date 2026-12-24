@@ -546,8 +546,9 @@ pub fn applyButtonUnderglow(server: *Server) void {
 /// Called by both Settings and config reload; no new clock timers.
 pub fn applyRegion(server: *Server) void {
     if (server.greeter_mode) return;
-    const locale_tag = @import("i18n").resolve(server.config.region.language, server.environ);
-    const language_changed = @import("i18n").setLanguage(locale_tag);
+    const configured_language = server.config.region.language;
+    const language_changed = @import("i18n").setLanguage(@import("i18n").chosen(configured_language, server.environ), &@import("ui").text.canDraw);
+    const locale_tag = @import("i18n").resolve(configured_language, server.environ);
     if (language_changed) @import("ui").text.languageChanged();
     server.start_menu_catalog.setLocale(locale_tag) catch |err| log.warn("could not update application language: {}", .{err});
     if (server.polkit) |agent| agent.setLocale(locale_tag) catch |err| log.warn("could not update authentication language: {}", .{err});

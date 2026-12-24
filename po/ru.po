@@ -180,6 +180,10 @@ msgstr "Учётные записи"
 msgid "Activated by: {name}"
 msgstr "Активировано: {name}"
 
+#: src/start_menu/emoji_view.zig
+msgid "Activities"
+msgstr "Занятия"
+
 #: src/files/open_with.zig
 msgid "Add Application Shortcut"
 msgstr "Добавить ярлык приложения"
@@ -299,6 +303,10 @@ msgstr "Анализировать"
 #: src/control_center/sections/services.zig
 msgid "Analyzing…"
 msgstr "Анализ…"
+
+#: src/start_menu/emoji_view.zig
+msgid "Animals"
+msgstr "Животные"
 
 #: src/control_center/search_index.zig
 msgid "Animation speed"
@@ -2165,6 +2173,14 @@ msgstr "Извлечено"
 msgid "Ejecting…"
 msgstr "Извлечение…"
 
+#: src/start_menu/emoji_view.zig
+msgid "Emoji"
+msgstr "Эмодзи"
+
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Emoji Picker"
+msgstr "Выбор эмодзи"
+
 #: src/delete_dialog.zig
 msgid "Empty Trash"
 msgstr "Очистить корзину"
@@ -2409,6 +2425,10 @@ msgstr "Файлы и папки в этом выделении"
 msgid "Find"
 msgstr "Найти"
 
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Find and insert emoji in the focused application."
+msgstr "Поиск и вставка эмодзи в активное приложение."
+
 #: src/control_center/sections/printers_add.zig
 msgid "Find available printers"
 msgstr "Найти доступные принтеры"
@@ -2464,6 +2484,10 @@ msgstr "По ширине"
 #: src/control_center/search_index.zig
 msgid "Fixed desktop icons"
 msgstr "Неподвижные значки рабочего стола"
+
+#: src/start_menu/emoji_view.zig
+msgid "Flags"
+msgstr "Флаги"
 
 #: src/control_center/sections/display.zig
 msgid "Flipped"
@@ -2572,6 +2596,10 @@ msgstr "Размер шрифта"
 #: src/control_center/sections/appearance.zig
 msgid "Fonts & cursor"
 msgstr "Шрифты и указатель"
+
+#: src/start_menu/emoji_view.zig
+msgid "Food"
+msgstr "Еда"
 
 #: src/taskbar/window_menu.zig
 msgid "Force Close"
@@ -3177,6 +3205,10 @@ msgstr "Управление…"
 msgid "Margins (mm): left {left}, right {right}, top {top}, bottom {bottom}"
 msgstr "Поля (мм): слева {left}, справа {right}, сверху {top}, снизу {bottom}"
 
+#: src/notifications/center_view.zig
+msgid "Mark all read"
+msgstr "Отметить всё как прочитанное"
+
 #: src/control_center/tree.zig
 msgid "Master volume"
 msgstr "Общая громкость"
@@ -3581,6 +3613,10 @@ msgstr "Нет подходящего устройства USB для опред
 msgid "No matching devices"
 msgstr "Нет подходящих устройств"
 
+#: src/start_menu/emoji_view.zig
+msgid "No matching emoji"
+msgstr "Эмодзи не найдены"
+
 #: src/files/app_paint.zig
 msgid "No matching items"
 msgstr "Нет подходящих объектов"
@@ -3600,6 +3636,10 @@ msgstr "Сети не найдены. Повторите поиск."
 #: src/network/popup.zig
 msgid "No networks found. Try reopening to scan again."
 msgstr "Сети не найдены. Откройте панель снова для повторного поиска."
+
+#: src/notifications/center_view.zig
+msgid "No notifications"
+msgstr "Нет уведомлений"
 
 #: src/pdf/app_paint.zig
 msgid "No outline in document"
@@ -3741,6 +3781,10 @@ msgstr "Недостаточно памяти."
 msgid "Not found"
 msgstr "Не найдено"
 
+#: src/control_center/sections/services.zig
+msgid "Not loaded"
+msgstr "Не загружен"
+
 #: src/control_center/sections/sound.zig
 msgid "Not saved"
 msgstr "Не сохранено"
@@ -3760,6 +3804,10 @@ msgstr "Не поддерживается этим дисплеем"
 #: src/notifications/toast.zig
 msgid "Notification"
 msgstr "Уведомление"
+
+#: src/notifications/center_view.zig
+msgid "Notifications"
+msgstr "Уведомления"
 
 #: src/control_center/sections/services.zig
 msgid "Notify"
@@ -3788,6 +3836,10 @@ msgstr "Число"
 #: src/files/app_paint.zig
 msgid "OK"
 msgstr "ОК"
+
+#: src/start_menu/emoji_view.zig
+msgid "Objects"
+msgstr "Предметы"
 
 #: src/control_center/sections/appearance.zig
 msgid "Off"
@@ -3868,6 +3920,14 @@ msgstr "Открыть в новом окне"
 #: src/control_center/sections/shortcuts.zig
 msgid "Open or close the application launcher."
 msgstr "Открыть или закрыть панель запуска приложений."
+
+#: src/capture/folders.zig
+msgid "Open recordings folder"
+msgstr "Открыть папку с записями"
+
+#: src/capture/folders.zig
+msgid "Open screenshots folder"
+msgstr "Открыть папку со снимками"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Open the session and power menu."
@@ -4056,6 +4116,10 @@ msgstr "Приостановлено"
 #: src/printing/cups.zig
 msgid "Pending"
 msgstr "Ожидает"
+
+#: src/start_menu/emoji_view.zig
+msgid "People"
+msgstr "Люди"
 
 #: src/power_profiles.zig
 msgid "Performance"
@@ -4489,6 +4553,10 @@ msgstr "Запуск Secret Service RediWM отключён."
 msgid "RediWM dock"
 msgstr "Док RediWM"
 
+#: src/control_center/sections/region.zig
+msgid "RediWM stays in English because no installed font can show {locale}. Install one, such as Noto Sans CJK, then log in again."
+msgstr "RediWM остаётся на английском, потому что ни один установленный шрифт не может отобразить {locale}. Установите подходящий, например Noto Sans CJK, и войдите снова."
+
 #: src/control_center/sections/display.zig
 msgid "Reduce blue light with a warm tint"
 msgstr "Уменьшить синий свет с помощью тёплого оттенка"
@@ -4856,6 +4924,22 @@ msgstr "Сохранить имя"
 msgid "Save password"
 msgstr "Сохранить пароль"
 
+#: src/control_center/search_index.zig
+msgid "Save screenshots to disk"
+msgstr "Сохранять снимки на диск"
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk (unavailable while recording)"
+msgstr "Сохранять снимки на диск (недоступно во время записи)"
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: Off"
+msgstr "Сохранять снимки на диск: выкл."
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: On"
+msgstr "Сохранять снимки на диск: вкл."
+
 #: src/control_center/sections/shortcuts.zig
 msgid "Save shortcut"
 msgstr "Сохранить сочетание"
@@ -4867,6 +4951,10 @@ msgstr "Сохранить расположение окон."
 #: src/control_center/search_index.zig
 msgid "Save theme"
 msgstr "Сохранить тему"
+
+#: src/screenshot/selector.zig
+msgid "Save to disk"
+msgstr "Сохранить на диск"
 
 #: src/images/app_dialogs.zig
 msgid "Save your edits?"
@@ -4937,6 +5025,14 @@ msgid "Screenshot Region"
 msgstr "Снимок области"
 
 #: src/screenshot/capture.zig
+msgid "Screenshot copied"
+msgstr "Снимок скопирован"
+
+#: src/ipc/handlers_widgets.zig
+msgid "Screenshot destination"
+msgstr "Куда сохранять снимки"
+
+#: src/screenshot/capture.zig
 msgid "Screenshot failed"
 msgstr "Не удалось сделать снимок экрана"
 
@@ -4951,6 +5047,10 @@ msgstr "Снимок сохранён; копирование не удалос�
 #: src/control_center/sections/shortcuts.zig
 msgid "Screenshots"
 msgstr "Снимки экрана"
+
+#: src/control_center/sections/desktop.zig
+msgid "Screenshots are always copied. Turn this off to keep screenshots only in the clipboard."
+msgstr "Снимки всегда копируются. Отключите, чтобы они оставались только в буфере обмена."
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Scroll to the desktop above."
@@ -5035,6 +5135,10 @@ msgstr "Выберите устройство"
 #: src/system_monitor/app.zig
 msgid "Select a process first"
 msgstr "Сначала выберите процесс"
+
+#: src/start_menu/emoji_view.zig
+msgid "Select an emoji and add it to favorites."
+msgstr "Выберите эмодзи и добавьте его в избранное."
 
 #: src/printing/ladder.zig
 msgid "Select an existing queue or add the printer again."
@@ -5204,6 +5308,10 @@ msgstr "По размеру экрана"
 msgid "Sized to fit your screen · move a slider to set your own"
 msgstr "Подобрано под ваш экран · сдвиньте ползунок для изменения"
 
+#: src/start_menu/emoji_view.zig
+msgid "Skin tones"
+msgstr "Оттенки кожи"
+
 #: src/control_center/sections/display.zig
 msgid "Sleep"
 msgstr "Сон"
@@ -5227,6 +5335,10 @@ msgstr "Маленький"
 #: src/files/app_menu.zig
 msgid "Smallest first"
 msgstr "Сначала маленькие"
+
+#: src/start_menu/emoji_view.zig
+msgid "Smileys"
+msgstr "Смайлики"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Snap the focused window to a bottom quarter, or restore it."
@@ -6031,6 +6143,10 @@ msgstr "Корзина недоступна: установите gio."
 #: src/files/app_fileops.zig
 msgid "Trash unavailable (gio not installed)"
 msgstr "Корзина недоступна (gio не установлена)"
+
+#: src/start_menu/emoji_view.zig
+msgid "Travel"
+msgstr "Путешествия"
 
 #: src/control_center/search_index.zig
 msgid "Treble"
@@ -6839,6 +6955,10 @@ msgstr "масштаб экрана dpi увеличение"
 #: src/control_center/search_index.zig
 msgid "screen size pixels"
 msgstr "размер экрана пиксели"
+
+#: src/control_center/search_index.zig
+msgid "screenshot capture clipboard PNG"
+msgstr "снимок экрана скриншот буфер обмена PNG"
 
 #: src/control_center/search_index.zig
 msgid "scrolling direction reverse invert mouse touchpad"
@@ -7685,6 +7805,10 @@ msgstr "Скорость прокрутки у края"
 msgid "Fast"
 msgstr "Быстро"
 
+#: src/start_menu/emoji_view.zig
+msgid "Favorites"
+msgstr "Избранное"
+
 msgid "TOP"
 msgstr "ВЕРХ"
 
@@ -7790,6 +7914,10 @@ msgstr "Матовое стекло"
 
 msgid "Clear air"
 msgstr "Прозрачный воздух"
+
+#: src/notifications/center_view.zig
+msgid "Clear all"
+msgstr "Очистить всё"
 
 msgid "popup background smoke frosted glass clear air"
 msgstr "фон всплывающих окон дым матовое стекло прозрачный воздух"
@@ -7998,6 +8126,10 @@ msgstr "Название (необязательно)"
 msgid "Add alarm"
 msgstr "Добавить будильник"
 
+#: src/start_menu/emoji_view.zig
+msgid "Add favorite"
+msgstr "Добавить в избранное"
+
 #: src/clock/dialog.zig
 msgid "Closing Clock will discard the elapsed time and laps."
 msgstr "При закрытии приложения «Часы» прошедшее время и круги будут потеряны."
@@ -8134,6 +8266,10 @@ msgstr "Места изменены в другом окне"
 msgid "Remove a city before adding another"
 msgstr "Удалите один город, прежде чем добавить другой"
 
+#: src/start_menu/emoji_view.zig
+msgid "Remove favorite"
+msgstr "Убрать из избранного"
+
 #: src/clock/paint.zig
 msgid "Add a city to see its local time"
 msgstr "Добавьте город, чтобы видеть его местное время"
@@ -8266,6 +8402,10 @@ msgstr "Предел зарядки"
 msgid "Clipboard history"
 msgstr "История буфера обмена"
 
+#: src/screenshot/selector.zig
+msgid "Clipboard only"
+msgstr "Только буфер обмена"
+
 #: src/control_center/search_index.zig
 msgid "Cloth"
 msgstr "Ткань"
@@ -8305,6 +8445,10 @@ msgstr "Отключать при наборе"
 #: src/control_center/search_index.zig
 msgid "Drag smoke color"
 msgstr "Цвет дыма при перетаскивании"
+
+#: src/screenshot/selector.zig
+msgid "Drag to copy · Esc to cancel"
+msgstr "Выделите область для копирования · Esc — отмена"
 
 #: src/control_center/search_index.zig
 msgid "External display lid action"
@@ -9038,6 +9182,10 @@ msgstr "Рамка: щёлкните край окна, чтобы размес�
 msgid "Buttons"
 msgstr "Кнопки"
 
+#: src/notifications/center_view.zig
+msgid "By app"
+msgstr "По приложениям"
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Circular"
 msgstr "Круговой"
@@ -9069,6 +9217,10 @@ msgstr "Тёмный"
 #: src/control_center/sections/appearance_rows.zig
 msgid "Dissolve the window into smoke that sweeps downward"
 msgstr "Растворять окно в дыме, уходящем вниз"
+
+#: src/notifications/center_view.zig
+msgid "Do Not Disturb"
+msgstr "Не беспокоить"
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Expand a glowing dot into a line, then open or restore the window"
@@ -9217,6 +9369,10 @@ msgstr "Лев., прав., нет"
 #: src/control_center/sections/desktop.zig
 msgid "Single"
 msgstr "Одна"
+
+#: src/notifications/center_view.zig
+msgid "Single deck"
+msgstr "Одной стопкой"
 
 #: src/control_center/sections/desktop.zig
 msgid "Top / bottom"
@@ -9637,6 +9793,10 @@ msgstr "Общедоступная"
 #: src/control_center/sections/firewall_cards.zig
 msgid "Recent blocks"
 msgstr "Недавние блокировки"
+
+#: src/start_menu/emoji_view.zig
+msgid "Recently used emoji appear here."
+msgstr "Здесь появляются недавно использованные эмодзи."
 
 #: src/control_center/sections/firewall_cards.zig
 msgid "Records blocked connections in the system log, at a limited rate."
@@ -10141,6 +10301,10 @@ msgstr "Другое"
 #: src/control_center/sections/network_details.zig
 msgid "Search domains"
 msgstr "Домены поиска"
+
+#: src/start_menu/emoji_view.zig
+msgid "Search emoji…"
+msgstr "Поиск эмодзи…"
 
 #: src/control_center/sections/network_details.zig
 msgid "Shared"
@@ -11012,6 +11176,10 @@ msgstr "При заданном пароле ZIP использует шифро
 msgid "{count} selected items"
 msgstr "Выбрано объектов: {count}"
 
+#: src/notifications/center_view.zig
+msgid "{count} unread"
+msgstr "Непрочитанных: {count}"
+
 #: src/files/app_archives.zig
 msgid "Archive clipboard copy canceled"
 msgstr "Копирование из архива в буфер обмена отменено"
@@ -11059,6 +11227,10 @@ msgstr "Элементы архива готовы к перетаскивани
 #: src/files/app_archives.zig
 msgid "Could not copy archive members"
 msgstr "Не удалось скопировать элементы архива"
+
+#: src/screenshot/capture.zig
+msgid "Could not copy screenshot to clipboard"
+msgstr "Не удалось скопировать снимок в буфер обмена"
 
 #: src/files/app_archives.zig
 msgid "Could not create archive"
@@ -12048,6 +12220,10 @@ msgstr "Права доступа для выделенного изменить
 msgid "Symbolic link permissions cannot be changed"
 msgstr "Права доступа символических ссылок изменить нельзя"
 
+#: src/start_menu/emoji_view.zig
+msgid "Symbols"
+msgstr "Символы"
+
 #: src/files/properties.zig
 msgid "Trash is read-only"
 msgstr "Корзина доступна только для чтения"
@@ -12210,9 +12386,17 @@ msgstr "Вкладка {tab} · {seconds} с · Код завершения {sta
 msgid "Next match"
 msgstr "Следующее совпадение"
 
+#: src/start_menu/emoji_view.zig
+msgid "Next page"
+msgstr "Следующая страница"
+
 #: src/rediterm/find.zig
 msgid "Previous match"
 msgstr "Предыдущее совпадение"
+
+#: src/start_menu/emoji_view.zig
+msgid "Previous page"
+msgstr "Предыдущая страница"
 
 #: src/rediterm/menus.zig
 msgid "Auto copy selection"
@@ -12863,6 +13047,10 @@ msgstr "Раздача"
 msgid "Stop seeding"
 msgstr "Остановить раздачу"
 
+#: src/ipc/handlers_widgets.zig
+msgid "Stop sharing"
+msgstr "Остановить показ"
+
 #: src/transfers/popup_rows.zig
 msgid "Waiting for {place}…"
 msgstr "Ожидание: {place}…"
@@ -12994,6 +13182,10 @@ msgstr "Выбор значений"
 #: src/widget_factory/pages.zig
 msgid "Click a swatch to select it."
 msgstr "Щёлкните образец, чтобы выбрать его."
+
+#: src/screenshot/selector.zig
+msgid "Click a window · Esc to cancel"
+msgstr "Щёлкните окно · Esc — отмена"
 
 #: src/widget_factory/pages.zig
 msgid "Color swatches"
@@ -13231,3 +13423,123 @@ msgstr "Настройки зоны"
 msgctxt "lock screen button"
 msgid "Power"
 msgstr "Выключить"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "April"
+msgstr "Апрель"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "August"
+msgstr "Август"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "December"
+msgstr "Декабрь"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "February"
+msgstr "Февраль"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "January"
+msgstr "Январь"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "July"
+msgstr "Июль"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "June"
+msgstr "Июнь"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "March"
+msgstr "Март"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "May"
+msgstr "Май"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "November"
+msgstr "Ноябрь"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "October"
+msgstr "Октябрь"
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "September"
+msgstr "Сентябрь"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "April"
+msgstr "апреля"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "August"
+msgstr "августа"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "December"
+msgstr "декабря"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "February"
+msgstr "февраля"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "January"
+msgstr "января"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "July"
+msgstr "июля"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "June"
+msgstr "июня"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "March"
+msgstr "марта"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "May"
+msgstr "мая"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "November"
+msgstr "ноября"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "October"
+msgstr "октября"
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "September"
+msgstr "сентября"

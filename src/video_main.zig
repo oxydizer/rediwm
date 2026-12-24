@@ -22,7 +22,7 @@ const usage =
 pub fn main(init: std.process.Init) !void {
     const kit = @import("app_kit");
     defer if (kit.memory.deinit()) std.log.err("video player memory leaks reported above", .{});
-    kit.i18n.init(init.minimal.environ);
+    kit.i18n.init(init.minimal.environ, &kit.ui.text.canDraw);
     const args = init.minimal.args.vector;
     var options: @import("video/player.zig").Options = .{};
     var thumbnail = false;

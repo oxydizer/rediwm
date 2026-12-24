@@ -1936,12 +1936,12 @@ msgstr ""
 msgid "Click Lock"
 msgstr ""
 
-#: src/screenshot/selector.zig
-msgid "Click a window · Esc to cancel"
-msgstr ""
-
 #: src/widget_factory/pages.zig
 msgid "Click a swatch to select it."
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Click a window · Esc to cancel"
 msgstr ""
 
 #: src/start_menu/clipboard_view.zig
@@ -1954,6 +1954,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Clipboard history"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Clipboard only"
 msgstr ""
 
 #: src/editor/app_edit.zig
@@ -4660,7 +4664,7 @@ msgstr ""
 msgid "Free"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar.zig
 msgid "Fri"
 msgstr ""
 
@@ -4676,7 +4680,7 @@ msgstr ""
 msgid "Frosted glass"
 msgstr ""
 
-#: src/screenshot/selector.zig
+#: src/ipc/handlers_widgets.zig
 msgid "Full Screen"
 msgstr ""
 
@@ -6022,7 +6026,7 @@ msgstr ""
 msgid "Modified"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar.zig
 msgid "Mon"
 msgstr ""
 
@@ -6860,6 +6864,10 @@ msgstr ""
 
 #: src/files/app_places.zig
 msgid "Not found"
+msgstr ""
+
+#: src/control_center/sections/services.zig
+msgid "Not loaded"
 msgstr ""
 
 #: src/window_grid.zig
@@ -8236,6 +8244,10 @@ msgstr ""
 msgid "RediWM dock"
 msgstr ""
 
+#: src/control_center/sections/region.zig
+msgid "RediWM stays in English because no installed font can show {locale}. Install one, such as Noto Sans CJK, then log in again."
+msgstr ""
+
 #: src/theme_editor/app_view.zig
 msgid "Redo"
 msgstr ""
@@ -8746,28 +8758,12 @@ msgstr ""
 msgid "Same folder, or enter an absolute path."
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar.zig
 msgid "Sat"
 msgstr ""
 
 #: src/control_center/sections/region.zig
 msgid "Saturday"
-msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "Save screenshots to disk"
-msgstr ""
-
-#: src/screenshot/selector.zig
-msgid "Save screenshots to disk (unavailable while recording)"
-msgstr ""
-
-#: src/screenshot/selector.zig
-msgid "Save screenshots to disk: Off"
-msgstr ""
-
-#: src/screenshot/selector.zig
-msgid "Save screenshots to disk: On"
 msgstr ""
 
 #: src/clock/dialog.zig
@@ -8830,6 +8826,22 @@ msgstr ""
 msgid "Save password"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Save screenshots to disk"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk (unavailable while recording)"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: Off"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: On"
+msgstr ""
+
 #: src/control_center/sections/shortcuts.zig
 msgid "Save shortcut"
 msgstr ""
@@ -8840,6 +8852,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Save theme"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Save to disk"
 msgstr ""
 
 #: src/images/app_dialogs.zig
@@ -8903,7 +8919,6 @@ msgid "Saving image…"
 msgstr ""
 
 #: src/ipc/handlers_widgets.zig
-#: src/taskbar/capture_tip.zig
 msgid "Saving recording"
 msgstr ""
 
@@ -8943,11 +8958,7 @@ msgstr ""
 msgid "Screen, sleep and power-source preferences."
 msgstr ""
 
-#: src/screenshot/capture.zig
-msgid "Screenshot copied"
-msgstr ""
-
-#: src/screenshot/selector.zig
+#: src/ipc/handlers_widgets.zig
 msgid "Screenshot"
 msgstr ""
 
@@ -8957,6 +8968,14 @@ msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
 msgid "Screenshot Region"
+msgstr ""
+
+#: src/screenshot/capture.zig
+msgid "Screenshot copied"
+msgstr ""
+
+#: src/ipc/handlers_widgets.zig
+msgid "Screenshot destination"
 msgstr ""
 
 #: src/screenshot/capture.zig
@@ -8971,12 +8990,12 @@ msgstr ""
 msgid "Screenshot saved; clipboard failed"
 msgstr ""
 
-#: src/control_center/sections/desktop.zig
-msgid "Screenshots are always copied. Turn this off to keep screenshots only in the clipboard."
-msgstr ""
-
 #: src/control_center/sections/shortcuts.zig
 msgid "Screenshots"
+msgstr ""
+
+#: src/control_center/sections/desktop.zig
+msgid "Screenshots are always copied. Turn this off to keep screenshots only in the clipboard."
 msgstr ""
 
 #: src/widget_factory/pages.zig
@@ -9824,17 +9843,15 @@ msgid "Stop preview"
 msgstr ""
 
 #: src/ipc/handlers_widgets.zig
-#: src/taskbar/capture_tip.zig
 msgid "Stop recording"
-msgstr ""
-
-#: src/ipc/handlers_widgets.zig
-#: src/taskbar/capture_tip.zig
-msgid "Stop sharing"
 msgstr ""
 
 #: src/transfers/popup_rows.zig
 msgid "Stop seeding"
+msgstr ""
+
+#: src/ipc/handlers_widgets.zig
+msgid "Stop sharing"
 msgstr ""
 
 #: src/clock/dialog.zig
@@ -9881,7 +9898,7 @@ msgstr ""
 msgid "Suggested supported resolution: {x} × {y} dpi"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar.zig
 msgid "Sun"
 msgstr ""
 
@@ -10781,7 +10798,7 @@ msgstr ""
 msgid "Three-finger Canvas pan"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar.zig
 msgid "Thu"
 msgstr ""
 
@@ -11061,7 +11078,7 @@ msgstr ""
 msgid "Try one language sample…"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar.zig
 msgid "Tue"
 msgstr ""
 
@@ -11417,7 +11434,7 @@ msgstr ""
 msgid "Vertical"
 msgstr ""
 
-#: src/screenshot/selector.zig
+#: src/ipc/handlers_widgets.zig
 msgid "Video"
 msgstr ""
 
@@ -11550,7 +11567,7 @@ msgstr ""
 msgid "Web server (HTTPS)"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar.zig
 msgid "Wed"
 msgstr ""
 
@@ -11622,7 +11639,7 @@ msgstr ""
 msgid "Widget Factory"
 msgstr ""
 
-#: src/switcher/circular.zig
+#: src/ipc/handlers_widgets.zig
 msgid "Window"
 msgstr ""
 
@@ -13426,20 +13443,128 @@ msgctxt "lock screen button"
 msgid "Power"
 msgstr ""
 
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "April"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "August"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "December"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "February"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "January"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "July"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "June"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "March"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "May"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "November"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "October"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "September"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "April"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "August"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "December"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "February"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "January"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "July"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "June"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "March"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "May"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "November"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "October"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "September"
+msgstr ""
+
 #: data/org.rediwm.accounts.policy
 msgctxt "polkit"
 msgid "Authentication is required to manage login accounts"
 msgstr ""
 
-
-#: src/screenshot/selector.zig
-msgid "Clipboard only"
-msgstr ""
-
-#: src/screenshot/selector.zig
-msgid "Save to disk"
-msgstr ""
-
-#: src/screenshot/selector.zig
-msgid "Screenshot destination"
-msgstr ""

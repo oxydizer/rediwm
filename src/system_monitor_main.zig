@@ -1,7 +1,7 @@
 const std = @import("std");
 const App = @import("system_monitor/app.zig").App;
 pub fn main(init: std.process.Init) !void {
-    @import("i18n").init(init.minimal.environ);
+    @import("i18n").init(init.minimal.environ, &@import("ui").text.canDraw);
     defer {
         if (@import("memory").deinit()) std.log.err("System Monitor memory leaks reported above", .{});
     }
