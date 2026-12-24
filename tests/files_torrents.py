@@ -236,9 +236,10 @@ def run():
             storage.chmod(0o500)
             try:
                 client.send(op='start', id=tid, files=[wanted], ratio=0, limit=131072)
-                rows = client.until(lambda r: r if r and r[0]['error'] and r[0]['paused'] else None,
-                                    'write failure surfaced')
-                assert rows[0]['can_resume'], rows
+                # libtorrent's own error shows a moment before the helper has
+                # handled it and offers Resume.
+                rows = client.until(lambda r: r if r and r[0]['error'] and r[0]['paused'] and
+                                    r[0]['can_resume'] else None, 'write failure surfaced')
                 client.close()
                 helper.wait(timeout=12)
             finally:
