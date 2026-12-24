@@ -1,7 +1,7 @@
 # Torrent helper in Zig: plan and handoff
 
-**Target:** 0.5.0, base branch `next`. **Status:** step 1 in
-review (#706).
+**Target:** 0.5.0, base branch `next`. **Status:** step 1 is
+done (#706, #710, #718); step 2 has not started.
 **Written:** 2026-12-24, against `next` at `0a9e47ef`.
 
 ## Goal
@@ -92,9 +92,9 @@ Check the link on Arch. The shipped helper does not change.
 state, restore, notification and scope. Build it only with an option such as
 `-Dtransfers-impl=zig` (default `cpp`), into its own prefix, and test it with
 `REDIWM_TEST_BIN_DIR`. Deletion commands return an error. A saved deletion must be
-left alone, never restarted as a download. First split the deletion part out of
-`tests/files_torrents.py`, so the rest can pass on this helper (owner decision,
-2026-12-24).
+left alone, never restarted as a download. The deletion tests
+run alone with `zig build test-files-torrents-deletion` (#718); this helper must
+pass all the others.
 
 **4. Deletion.** Port `helper_deletion.cpp` last, function by function, in the
 same order, with no "improvements" on the way. See the rules below. Ask for a
@@ -194,8 +194,8 @@ rule before replacing it.
   `setlocale`, so call `setlocale(LC_CTYPE, "")` before opening a session (#710).
   libtorrent 2.1.3 does not have the problem.
 - **Pausing during a check:** libtorrent 2.1.3 can report `is_finished` while it
-  checks files, and then sends no `torrent_paused` for a pause. Do not wait for that
-  alert in this state (#710).
+  checks files, and then does not always send `torrent_paused` for a pause. Do not
+  publish in this state (#710).
 - **Names** are cut to 512 bytes, and folder names to 160, always at a full
   character.
 
