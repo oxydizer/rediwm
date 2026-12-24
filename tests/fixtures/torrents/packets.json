@@ -1,0 +1,262 @@
+{
+ "deleting": {
+  "snapshot": {
+   "transfers": [
+    {
+     "can_resume": false,
+     "deletion_phase": "ready",
+     "destination": "@ROOT@/downloads/bundle.download",
+     "done": 50000,
+     "download_directory": "@ROOT@/downloads",
+     "download_rate": 0,
+     "error": "",
+     "files": [],
+     "finished": true,
+     "id": "83b530d387332ec53ef01bbadc95d0c462b9f020",
+     "known_peers": 0,
+     "limit": 1048576,
+     "metadata": true,
+     "name": "bundle",
+     "paused": true,
+     "peers": 0,
+     "pending": false,
+     "progress": 1000000,
+     "published": true,
+     "ratio": 1,
+     "seeds": 0,
+     "source": "@ROOT@/bundle.torrent",
+     "storage": "@ROOT@/downloads/bundle.download",
+     "total": 50000,
+     "upload_rate": 0,
+     "uploaded": 0
+    }
+   ]
+  }
+ },
+ "deleting-pending": {
+  "snapshot": {
+   "transfers": [
+    {
+     "can_resume": false,
+     "deletion_phase": "ready",
+     "destination": "@ROOT@/downloads",
+     "done": 0,
+     "download_directory": "@ROOT@/downloads",
+     "download_rate": 0,
+     "error": "",
+     "files": [
+      {
+       "index": 0,
+       "path": "bundle/a.bin",
+       "size": 20000
+      },
+      {
+       "index": 2,
+       "path": "bundle/sub/b.bin",
+       "size": 30000
+      }
+     ],
+     "finished": true,
+     "id": "83b530d387332ec53ef01bbadc95d0c462b9f020",
+     "known_peers": 0,
+     "limit": 1048576,
+     "metadata": true,
+     "name": "bundle",
+     "paused": true,
+     "peers": 0,
+     "pending": true,
+     "progress": 0,
+     "published": false,
+     "ratio": 1,
+     "seeds": 0,
+     "source": "@ROOT@/bundle.torrent",
+     "storage": "@ROOT@/downloads/.rediwm-partials/83b530d387332ec53ef01bbadc95d0c462b9f020",
+     "total": 0,
+     "upload_rate": 0,
+     "uploaded": 0
+    }
+   ]
+  }
+ },
+ "failed": {
+  "snapshot": {
+   "transfers": [
+    {
+     "can_resume": true,
+     "deletion_phase": "none",
+     "destination": "@ROOT@/downloads",
+     "done": 50000,
+     "download_directory": "@ROOT@/downloads",
+     "download_rate": 0,
+     "error": "Destination exists. Rename it first.",
+     "files": [],
+     "finished": true,
+     "id": "83b530d387332ec53ef01bbadc95d0c462b9f020",
+     "known_peers": 0,
+     "limit": 1048576,
+     "metadata": true,
+     "name": "bundle",
+     "paused": true,
+     "peers": 0,
+     "pending": false,
+     "progress": 1000000,
+     "published": false,
+     "ratio": 1,
+     "seeds": 0,
+     "source": "@ROOT@/bundle.torrent",
+     "storage": "@ROOT@/downloads/.rediwm-partials/83b530d387332ec53ef01bbadc95d0c462b9f020",
+     "total": 50000,
+     "upload_rate": 0,
+     "uploaded": 0
+    }
+   ]
+  }
+ },
+ "pending": {
+  "detail": {
+   "detail": {
+    "files": [
+     {
+      "done": 0,
+      "index": 0,
+      "path": "bundle/a.bin",
+      "size": 20000,
+      "wanted": false
+     },
+     {
+      "done": 0,
+      "index": 2,
+      "path": "bundle/sub/b.bin",
+      "size": 30000,
+      "wanted": false
+     }
+    ],
+    "id": "83b530d387332ec53ef01bbadc95d0c462b9f020",
+    "metadata": true,
+    "name": "bundle"
+   }
+  },
+  "error": {
+   "error": "Transfer no longer exists"
+  },
+  "inspect": {
+   "inspect": {
+    "files": [
+     {
+      "index": 0,
+      "path": "bundle/a.bin",
+      "size": 20000
+     },
+     {
+      "index": 2,
+      "path": "bundle/sub/b.bin",
+      "size": 30000
+     }
+    ],
+    "id": "83b530d387332ec53ef01bbadc95d0c462b9f020",
+    "name": "bundle",
+    "source": "@ROOT@/bundle.torrent"
+   }
+  },
+  "snapshot": {
+   "transfers": [
+    {
+     "can_resume": false,
+     "deletion_phase": "none",
+     "destination": "@ROOT@/downloads",
+     "done": 0,
+     "download_directory": "@ROOT@/downloads",
+     "download_rate": 0,
+     "error": "",
+     "files": [
+      {
+       "index": 0,
+       "path": "bundle/a.bin",
+       "size": 20000
+      },
+      {
+       "index": 2,
+       "path": "bundle/sub/b.bin",
+       "size": 30000
+      }
+     ],
+     "finished": true,
+     "id": "83b530d387332ec53ef01bbadc95d0c462b9f020",
+     "known_peers": 0,
+     "limit": 1048576,
+     "metadata": true,
+     "name": "bundle",
+     "paused": true,
+     "peers": 0,
+     "pending": true,
+     "progress": 0,
+     "published": false,
+     "ratio": 1,
+     "seeds": 0,
+     "source": "@ROOT@/bundle.torrent",
+     "storage": "@ROOT@/downloads/.rediwm-partials/83b530d387332ec53ef01bbadc95d0c462b9f020",
+     "total": 0,
+     "upload_rate": 0,
+     "uploaded": 0
+    }
+   ]
+  }
+ },
+ "published": {
+  "detail": {
+   "detail": {
+    "files": [
+     {
+      "done": 20000,
+      "index": 0,
+      "path": "bundle/a.bin",
+      "size": 20000,
+      "wanted": true
+     },
+     {
+      "done": 30000,
+      "index": 2,
+      "path": "bundle/sub/b.bin",
+      "size": 30000,
+      "wanted": true
+     }
+    ],
+    "id": "83b530d387332ec53ef01bbadc95d0c462b9f020",
+    "metadata": true,
+    "name": "bundle"
+   }
+  },
+  "snapshot": {
+   "transfers": [
+    {
+     "can_resume": true,
+     "deletion_phase": "none",
+     "destination": "@ROOT@/downloads/bundle.download",
+     "done": 50000,
+     "download_directory": "@ROOT@/downloads",
+     "download_rate": 0,
+     "error": "",
+     "files": [],
+     "finished": true,
+     "id": "83b530d387332ec53ef01bbadc95d0c462b9f020",
+     "known_peers": 0,
+     "limit": 65536,
+     "metadata": true,
+     "name": "bundle",
+     "paused": true,
+     "peers": 0,
+     "pending": false,
+     "progress": 1000000,
+     "published": true,
+     "ratio": 2,
+     "seeds": 0,
+     "source": "@ROOT@/bundle.torrent",
+     "storage": "@ROOT@/downloads/bundle.download",
+     "total": 50000,
+     "upload_rate": 0,
+     "uploaded": 0
+    }
+   ]
+  }
+ }
+}

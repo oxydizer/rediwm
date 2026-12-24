@@ -1,0 +1,17 @@
+[deletion]
+version=2
+cleanup_authorized=false
+cleanup_completed=false
+storage_isolated=false
+torrent_id=83b530d387332ec53ef01bbadc95d0c462b9f020
+mode=2
+pending=true
+published=false
+storage_root=@ROOT@/downloads/.rediwm-partials/83b530d387332ec53ef01bbadc95d0c462b9f020
+trash_files=@ROOT@/data/Trash/files
+trash_info=@ROOT@/data/Trash/info
+trash_name=rediwm-83b530d387332ec53ef01bbadc95d0c462b9f020
+trash_original=@ROOT@/downloads/.rediwm-partials/83b530d387332ec53ef01bbadc95d0c462b9f020
+storage_device=@DEVICE@
+storage_inode=@INODE@
+file_count=0

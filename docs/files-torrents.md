@@ -110,4 +110,16 @@ streaming previews or automatic move tracking.
 without contacting public peers, trackers or the user's session bus. Set
 `REDIWM_TEST_BIN_DIR` to an alternate build's `bin` directory to exercise it. The
 fixture network shim is never installed or linked into production binaries.
+
+Two of its suites pin the helper's contract, so that another helper can be held
+to it. They need neither peers nor Python's libtorrent module:
+
+* `tests/files_torrent_contract.py`: startup, packets, limits, error texts and
+  saved files.
+* `tests/files_torrent_recovery.py`: what a deletion removes, resumes after a
+  crash and refuses.
+
+Each takes case names as arguments. The files in `tests/fixtures/torrents` were
+recorded from the C++ helper with `files_torrent_contract.py --record`; do not
+record them again to make a different helper pass.
 See `TESTING.md` for dependencies and isolation rules.
