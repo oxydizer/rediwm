@@ -28,7 +28,7 @@ before step 5.
 
 ## Before starting
 
-- #697 must be in `next`. It adds `scripts/build-transfers.sh`, which this plan
+- #697 must be in `next`. It adds `build/transfers.sh`, which this plan
   builds on, and fixes #694 (libtorrent and Boost 1.93 on Arch).
 - Run the existing tests on the unchanged C++ helper and keep the result as the
   baseline: `zig build test-files-torrents`, and `python3 tests/transfers_panel.py`.
@@ -40,7 +40,7 @@ before step 5.
 | --- | --- | --- |
 | `bridge.cpp`, `bridge.h` | C++, C ABI | The only file that includes libtorrent. No policy, no file handling of ours |
 | Program, event loop, protocol, state, deletion | Zig | A static library that exports `main` |
-| Final link | System `c++` | Through `scripts/build-transfers.sh`, so the libtorrent probe from #697 keeps working |
+| Final link | System `c++` | Through `build/transfers.sh`, so the libtorrent probe from #697 keeps working |
 
 **Why the system compiler links.** libtorrent uses the distribution's libstdc++.
 Zig's `linkLibCpp` is libc++, a different ABI. So Zig builds a static library with
@@ -97,7 +97,7 @@ separate review of this PR.
 
 **5. Switch.** Make Zig the default and only helper. Remove the C++ files except
 the bridge, the option, and `gio-unix-2.0` and `json-glib-1.0` from
-`scripts/build-transfers.sh`. On 2026-12-24 nothing else in the repository used
+`build/transfers.sh`. On 2026-12-24 nothing else in the repository used
 json-glib: check again, then drop it from `packaging/arch/PKGBUILD`,
 `nix/package.nix` and `scripts/install.sh`. Update `docs/files-torrents.md`. The
 owner tests a real download on their machine before the merge.
