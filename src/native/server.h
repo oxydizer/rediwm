@@ -47,6 +47,7 @@ struct server {
   // Enabled only for a physical benchmark with KMS timing.
   bool (*idle_probe)(struct server *, struct desktop_idle_sample *);
   bool (*move_probe)(struct server *, bool changed, uint64_t request_ns);
+  void (*cursor_motion_probe)(struct server *, uint64_t event_ns, uint64_t dispatch_ns);
   uint64_t idle_repaints, idle_renders, idle_damaged;
   uint64_t idle_shell_updates, idle_shell_changes, idle_shell_timers;
   uint64_t idle_shell_workers, idle_shell_idles, idle_short_arms;

@@ -548,3 +548,35 @@ cost from actual fence completion, include timer wake lateness and
 a safety allowance, retire the learned state on output or scene changes,
 and retain conservative behavior for startup, transition, lock, fullscreen,
 mixed-refresh or battery contention. Qualify those cases separately.
+
+### Physical hardware cursor position qualification
+
+Do not equate IPC window movement with actual pointer latency. First
+compare the same native binary with `hardware_smoke.py --cursor-probe frame`
+and `--cursor-probe immediate`. Both are supervised, single-output manual
+tests. Move the pointer over an unchanged background, then drag a window
+while GLX renders. Compare normal motion and active compositor grabs
+separately. The input event timestamp is from libinput; the dispatch and
+post-seat timestamps use CLOCK_MONOTONIC. The final timestamp is the
+successful cursor ioctl return, not display scanout or photon timing.
+Report events, exclusions, unchanged/coalesced/abandoned positions, accepted
+moves, attempted immediate failures, and p95/p99 including the seat delay.
+
+The immediate experiment moves an existing cursor buffer only. Require
+an upright SDR GPU output, hardware cursor on both visible and pending
+primary buffers, the same cursor revision and dimensions, no lock,
+and no pending capture ticket or capture request. Keep the normal
+repaint and seat logic. Do not allocate a cursor buffer, hide it, mutate
+a primary buffer, warp the pointer, or bypass protocol constraints.
+If the cursor move fails, use the regular frame path. Keep the original
+capture snapshot and software fallback behavior. The primary path
+still renders dragged geometry from the authoritative seat position.
+Default behavior stays unchanged when the experiment is disabled.
+
+This measures the remaining main-thread delay, not independent input
+dispatch: the physical libinput callback still runs on the compositor
+event loop. A later increment can isolate input/KMS ownership with
+immutable position snapshots and proper lifetime barriers if physical
+measurements show main-thread contention. Qualify the cursor plane
+under primary flip load, real grabs, cursor changes, lock, output
+handoff, capture, and eventually VRR before enabling any new default.

@@ -150,6 +150,7 @@ def main() -> int:
     parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out/native-hardware")
     parser.add_argument("--duration", type=int, default=120, help="Automatic exit after 30–600 seconds")
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
+    parser.add_argument("--cursor-probe", choices=("frame", "immediate"), help="Physical manual pointer-to-hardware-cursor ioctl A/B; not photon timing")
     parser.add_argument("--profile-kms", action="store_true", help="Print bounded physical KMS timing summaries on exit")
     parser.add_argument("--profile-kms-target", action="store_true", help="Also query each SDR flip's next nominal vblank sequence (fixed refresh only)")
     parser.add_argument("--late-margin-ms", type=int, choices=range(5, 26), help="Experimental fixed reserve; otherwise half-refresh")
@@ -167,6 +168,10 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.cursor_probe and (args.wlroots or args.idle_benchmark or args.benchmark or not args.supervised):
+        parser.error("--cursor-probe requires a supervised native manual workload")
+    if args.cursor_probe:
+        args.profile_kms = True
     if args.late_margin_ms is not None and not (args.late_schedule and args.phase_sweep and args.profile_kms_fence):
         parser.error("--late-margin-ms requires the phase sweep and KMS fence probe")
     if args.late_schedule and not (args.phase_sweep or args.idle_benchmark):
@@ -247,6 +252,12 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_MOVE_SWEEP", None)
     env.pop("REDIWM_NATIVE_LATE_SCHEDULE", None)
     env.pop("REDIWM_NATIVE_LATE_MARGIN_MS", None)
+    env.pop("REDIWM_NATIVE_CURSOR_PROBE", None)
+    env.pop("REDIWM_NATIVE_CURSOR_IMMEDIATE", None)
+    if args.cursor_probe:
+        env["REDIWM_NATIVE_CURSOR_PROBE"] = "1"
+        if args.cursor_probe == "immediate":
+            env["REDIWM_NATIVE_CURSOR_IMMEDIATE"] = "1"
     if args.late_margin_ms is not None:
         env["REDIWM_NATIVE_LATE_MARGIN_MS"] = str(args.late_margin_ms)
     if args.late_schedule:
@@ -281,7 +292,7 @@ def main() -> int:
           flush=True)
     workload_ok = True
     with log.open("wb") as stream:
-        stream.write((shlex.join(launch) + "\nWorkload: " + ("idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nLate scheduling: " + (f"fixed-{args.late_margin_ms}ms" if args.late_margin_ms is not None else "half-refresh" if args.late_schedule else "immediate") + "\nCapture cadence: " + ("grid" if args.capture_grid else "relative") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
+        stream.write((shlex.join(launch) + "\nWorkload: " + ("idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nLate scheduling: " + (f"fixed-{args.late_margin_ms}ms" if args.late_margin_ms is not None else "half-refresh" if args.late_schedule else "immediate") + "\nCursor path: " + (args.cursor_probe or "default") + "\nCapture cadence: " + ("grid" if args.capture_grid else "relative") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
         stream.flush()
         try:
             if args.benchmark or args.idle_benchmark:
@@ -331,6 +342,24 @@ def main() -> int:
         groups = [Counter(tuple(line.split()[1:3]) for line in rows if line.startswith(prefix)) for prefix in prefixes]
         if not groups[0] or any(group != groups[0] for group in groups[1:]):
             print("Complete KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
+            return 1
+    if args.cursor_probe:
+        session_log = root / "state/rediwm-native/session.log"
+        lines = session_log.read_text(errors="replace").splitlines() if session_log.exists() else []
+        rows = [line for line in lines if line.startswith("clint-cursor ")]
+        if rows:
+            print("\n".join(rows), flush=True)
+        groups = [dict(token.split("=", 1) for token in line.split()[1:]) for line in rows]
+        if len(groups) != 2 or {row.get("dragging") for row in groups} != {"0", "1"}:
+            print("Complete single-head cursor samples NOT observed", flush=True)
+            return 1
+        for row in groups:
+            accounted = sum(int(row[field]) for field in ("excluded", "noop", "coalesced", "abandoned", "invalid", "accepted"))
+            if accounted != int(row["events"]) or int(row["accepted"]) == 0 or int(row["invalid"]):
+                print("Cursor accounting incomplete or no usable samples; move the pointer and drag a window in both runs", flush=True)
+                return 1
+        if args.cursor_probe == "immediate" and sum(int(row["fast"]) for row in groups) == 0:
+            print("No immediate hardware cursor move succeeded", flush=True)
             return 1
     if args.late_schedule:
         session_log = root / "state/rediwm-native/session.log"

@@ -149,6 +149,17 @@ const Gpu = struct {
             c.drmModeSetCursor(self.fd, self.crtc, c.gbm_bo_get_handle(bo).u32, width, height) == 0;
     }
 
+    fn moveCursorOnly(self: *Gpu, cursor: *const Cursor) bool {
+        if (self.cursor == null or cursor.image == null) return false;
+        const box = cursor.stamp.position;
+        if (self.stamp.revision != cursor.stamp.revision or self.stamp.position.width != box.width or
+            self.stamp.position.height != box.height) return false;
+        if (std.meta.eql(self.stamp, cursor.stamp)) return true;
+        if (c.drmModeMoveCursor(self.fd, self.crtc, box.x, box.y) != 0) return false;
+        self.stamp = cursor.stamp;
+        return true;
+    }
+
     fn updateCursor(self: *Gpu, cursor: *const Cursor) bool {
         if (cursor.image == null) return self.hideCursor();
         const box = cursor.stamp.position;
@@ -165,8 +176,9 @@ const Gpu = struct {
             if (self.cursor) |previous| c.gbm_bo_destroy(previous);
             self.cursor = bo;
         }
+        if (c.drmModeMoveCursor(self.fd, self.crtc, box.x, box.y) != 0) return false;
         self.stamp = cursor.stamp;
-        return c.drmModeMoveCursor(self.fd, self.crtc, box.x, box.y) == 0;
+        return true;
     }
 
     // Direct scanout is restricted to the exact, opaque, unconverted image.
@@ -323,6 +335,10 @@ export fn kms_cursor_hide(handle: ?*c.struct_kms_gpu) bool {
 
 export fn kms_cursor_update(handle: ?*c.struct_kms_gpu, cursor: *const Cursor) bool {
     return from(handle).?.updateCursor(cursor);
+}
+
+export fn kms_cursor_move_only(handle: ?*c.struct_kms_gpu, cursor: *const Cursor) bool {
+    return if (from(handle)) |gpu| gpu.moveCursorOnly(cursor) else false;
 }
 
 export fn kms_client_frame(handle: ?*c.struct_kms_gpu, slot: c_uint) u32 {

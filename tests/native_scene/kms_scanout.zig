@@ -27,6 +27,7 @@ var linear_attempts: usize = 0;
 var cursors: usize = 0;
 var moves: usize = 0;
 var refuse_hide = false;
+var refuse_move = false;
 var next_fb: u32 = 0;
 var rendered: usize = 0;
 var last_draw: c.struct_scene_draw = .{};
@@ -128,6 +129,7 @@ export fn drmModeSetCursor(_: c_int, _: u32, handle: u32, _: u32, _: u32) c_int 
     return 0;
 }
 export fn drmModeMoveCursor(_: c_int, _: u32, _: c_int, _: c_int) c_int {
+    if (refuse_move) return -1;
     moves += 1;
     return 0;
 }
@@ -212,7 +214,18 @@ test "scanout creation unwinds every step and the cursor plane reuses unchanged 
     try expect(c.kms_cursor_update(gpu, &cursor) and cursors == 1 and moves == 1 and live == idle + 1);
     cursor.stamp.position.x = 20;
     try expect(c.kms_cursor_update(gpu, &cursor) and cursors == 1 and moves == 2);
+    // The independent position path does not allocate or upload a cursor.
+    cursor.stamp.position.x = 21;
+    try expect(c.kms_cursor_move_only(gpu, &cursor) and cursors == 1 and moves == 3 and live == idle + 1);
+    try expect(c.kms_cursor_move_only(gpu, &cursor) and moves == 3);
+    cursor.stamp.position.x = 22;
+    refuse_move = true;
+    try expect(!c.kms_cursor_move_only(gpu, &cursor) and moves == 3);
+    refuse_move = false;
+    try expect(c.kms_cursor_move_only(gpu, &cursor) and moves == 4);
     cursor.stamp.revision = 2;
+    try expect(!c.kms_cursor_move_only(gpu, &cursor) and cursors == 1 and moves == 4);
+    try expect(!c.kms_cursor_move_only(gpu, &.{}) and live == idle + 1);
     try expect(c.kms_cursor_update(gpu, &cursor) and cursors == 2 and live == idle + 1);
     cursor.stamp.position.width = 65;
     try expect(!c.kms_cursor_update(gpu, &cursor) and cursors == 2);

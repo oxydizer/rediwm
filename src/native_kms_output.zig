@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const Kms = @import("native_kms.zig").Kms;
 const Timing = @import("native_kms_timing.zig");
+const CursorLatency = @import("native_cursor_latency.zig");
 const Fence = @import("native_kms_fence.zig");
 const dmabuf_sync = @import("platform").dmabuf_sync;
 const nowNs = @import("platform").clock.monotonicNs;
@@ -66,6 +67,8 @@ pub const Controller = struct {
     bypass: bool = false,
     disabled: bool = false,
     hardware_cursor: bool = false,
+    hardware_front: bool = false,
+    cursor_latency: CursorLatency.Trace = .{},
     previous: Image = null,
     rotated: Image = null,
     to_device: c.pixman_transform_t = .{},
@@ -139,6 +142,10 @@ pub const Controller = struct {
     pub fn stop(self: *Controller) void {
         const server = self.kms.server;
         self.closeProbe();
+        if (self.kms.cursor_probe) {
+            self.cursor_latency.stop();
+            self.cursor_latency.report(self.index, self.path.connector, self.kms.cursor_immediate);
+        }
         if (self.kms.timing_enabled and self.timing.started_ns != 0) {
             if (self.kms.move_probe_enabled) {
                 self.move_latency.stop();
@@ -285,11 +292,54 @@ pub const Controller = struct {
         self.timing.fenceExport(started, nowNs(), self.probe_fence != null);
     }
 
+    fn cursorKey(stamp: c.struct_cursor_stamp) CursorLatency.Key {
+        return .{ .x = stamp.position.x, .y = stamp.position.y, .width = stamp.position.width,
+            .height = stamp.position.height, .revision = stamp.revision };
+    }
+
+    fn updateHardwareCursor(self: *Controller, cursor: *const Cursor) bool {
+        if (!(self.kms.cursor_probe and self.kms.cursor_immediate and c.kms_cursor_move_only(self.gpu, cursor)) and
+            !c.kms_cursor_update(self.gpu, cursor)) return false;
+        if (self.kms.cursor_probe) self.cursor_latency.accepted(cursorKey(cursor.stamp), nowNs(), false, false);
+        return true;
+    }
+
+    pub fn pointerMotion(self: *Controller, event_ns: u64, dispatch_ns: u64, seated_ns: u64) void {
+        if (!has_gpu) return;
+        const kms = self.kms;
+        const cursor = c.direct_input_cursor(kms.input, self.head(), null);
+        // Both primary buffers must be cursor-free before bypassing their
+        // lifecycle. Never cross a software/hardware or capture transition.
+        const eligible = self.enabled and self.gpu_front and self.hardware_front and
+            self.hardware_cursor and self.usesGpu() and self.hdr == null and
+            self.path.mode.transform == 0 and !kms.server.capture_suspended and
+            kms.server.locker == null and cursor.image != null and
+            (!self.pending or (self.gpu_pending and self.capture_ticket == 0)) and
+            !c.capture_requested(kms.server, self.index);
+        const slot = if (self.pending) 1 - self.front else self.front;
+        const applied = self.buffers[slot].cursor;
+        const same_image = applied.revision == cursor.stamp.revision and
+            applied.position.width == cursor.stamp.position.width and applied.position.height == cursor.stamp.position.height;
+        const dragging = kms.server.seat.*.grab.target != null;
+        const marked = self.cursor_latency.observe(if (eligible and same_image) cursorKey(cursor.stamp) else null,
+            cursorKey(applied), event_ns, dispatch_ns, seated_ns, dragging);
+        if (!marked or !kms.cursor_immediate) return;
+        if (!c.kms_cursor_move_only(self.gpu, &cursor)) {
+            self.cursor_latency.rejected();
+            return;
+        }
+        // Keep the bookkeeping consistent with the actual cursor plane. The
+        // scanout buffers remain untouched; their primary pixels lack a cursor.
+        self.buffers[self.front].cursor = cursor.stamp;
+        if (self.pending) self.buffers[1 - self.front].cursor = cursor.stamp;
+        self.cursor_latency.accepted(cursorKey(cursor.stamp), nowNs(), true, self.pending);
+    }
+
     fn tryGpu(self: *Controller, cursor: *const Cursor) bool {
         const kms = self.kms;
         const server = kms.server;
         const slot = 1 - self.front;
-        const hardware = self.hdr == null and c.kms_cursor_update(self.gpu, cursor);
+        const hardware = self.hdr == null and self.updateHardwareCursor(cursor);
         if (!hardware and !c.kms_cursor_hide(self.gpu)) {
             server.failed = 1;
             return false;
@@ -336,7 +386,7 @@ pub const Controller = struct {
         const previous = &self.buffers[self.front].cursor;
         if (std.meta.eql(previous.*, cursor.stamp)) return true;
         // Moving a hardware cursor does not consume a primary-plane slot.
-        if (has_gpu and self.gpu_front and self.hardware_cursor and self.usesGpu() and c.kms_cursor_update(self.gpu, cursor)) {
+        if (has_gpu and self.gpu_front and self.hardware_cursor and self.usesGpu() and self.updateHardwareCursor(cursor)) {
             previous.* = cursor.stamp;
             return true;
         }
@@ -400,6 +450,7 @@ pub const Controller = struct {
         if (!self.enabled) {
             self.pending_damage = .{};
             self.gpu_front = self.gpu_pending;
+            self.hardware_front = self.gpu_pending and self.hardware_cursor;
             self.front = 1 - self.front;
             self.enabled = true;
             outcome = .modeset;
@@ -468,6 +519,7 @@ pub const Controller = struct {
         self.front = 1 - self.front;
         self.pending = false;
         self.gpu_front = self.gpu_pending;
+        self.hardware_front = self.gpu_pending and self.hardware_cursor;
         if (has_gpu) c.kms_gpu_release(self.gpu, 1 - self.front);
         // Extend the kernel's wrapping 32-bit counter.
         self.sequence += sequence -% @as(u32, @truncate(self.sequence));

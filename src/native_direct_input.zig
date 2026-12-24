@@ -170,6 +170,7 @@ const Input = struct {
     fn pointer(self: *Input, event: ?*c.struct_libinput_event_pointer, kind: EventType) void {
         const seat = self.seat;
         const server: *Server = seat.server;
+        const dispatch_ns = if (server.cursor_motion_probe != null) @import("platform").clock.monotonicNs() else 0;
         c.touch_interrupt(&seat.touch);
         const time = c.libinput_event_pointer_get_time(event);
         const absolute = switch (kind) {
@@ -206,6 +207,8 @@ const Input = struct {
         // Motion can activate a constraint, so look at it again.
         if (!absolute)
             motions.direct_motion_end(&self.motion, free and seat.protocols.active == null, x, y, requested_x, requested_y, seat.x, seat.y);
+        if (server.cursor_motion_probe) |probe|
+            probe(server, c.libinput_event_pointer_get_time_usec(event) *| 1000, dispatch_ns);
         c.repaint(server);
     }
 

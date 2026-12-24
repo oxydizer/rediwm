@@ -36,6 +36,8 @@ pub const Kms = struct {
     timing_enabled: bool = false,
     idle_probe_enabled: bool = false,
     move_probe_enabled: bool = false,
+    cursor_probe: bool = false,
+    cursor_immediate: bool = false,
     late_enabled: bool = false,
     late_budget: Late.Budget = .{},
     late_timer: ?*c.struct_wl_event_source = null,
@@ -199,6 +201,7 @@ pub const Kms = struct {
         if (!c.desktop_configure(server, self.host)) return false;
         if (self.started) c.output_resized(server);
         if (self.session != null) {
+            if (self.cursor_probe and self.count == 1) server.cursor_motion_probe = cursorMotionProbe;
             self.input = c.direct_input_start(server, self.session) orelse return false;
         }
         return self.showFirstFrame();
@@ -236,6 +239,7 @@ pub const Kms = struct {
         server.capture_suspended = true;
         server.idle_probe = null;
         server.move_probe = null;
+        server.cursor_motion_probe = null;
         self.cancelLate();
         if (self.late_timer) |timer| _ = c.wl_event_source_remove(timer);
         self.late_timer = null;
@@ -305,6 +309,12 @@ pub const Kms = struct {
         return node != null and c.strcmp(node, self.path.?) == 0 and value != null and c.strcmp(value, "1") == 0;
     }
 };
+
+fn cursorMotionProbe(server: [*c]Server, event_ns: u64, dispatch_ns: u64) callconv(.c) void {
+    const kms = backend(server);
+    if (!kms.started or kms.input == null or kms.count != 1 or kms.fd < 0) return;
+    kms.outputs[0].pointerMotion(event_ns, dispatch_ns, monotonicNs());
+}
 
 fn paintCursor(server: [*c]Server, head: c_uint, window: [*c]c.struct_surface, target: ?*c.pixman_image_t) callconv(.c) bool {
     const cursor = c.direct_input_cursor(backend(server).input, &server.*.heads[head], window);
@@ -517,6 +527,8 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const idle_env = c.getenv("REDIWM_NATIVE_IDLE_PROBE");
     const move_env = c.getenv("REDIWM_NATIVE_MOVE_LATENCY");
     const late_env = c.getenv("REDIWM_NATIVE_LATE_SCHEDULE");
+    const cursor_env = c.getenv("REDIWM_NATIVE_CURSOR_PROBE");
+    const cursor_immediate_env = c.getenv("REDIWM_NATIVE_CURSOR_IMMEDIATE");
     const target_env = c.getenv("REDIWM_NATIVE_KMS_TARGET");
     const fence_env = c.getenv("REDIWM_NATIVE_KMS_FENCE");
     const fence_timing = fence_env != null and c.strcmp(fence_env, "1") == 0;
@@ -531,6 +543,8 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .host = host,
         .idle_probe_enabled = idle_env != null and c.strcmp(idle_env, "1") == 0,
         .move_probe_enabled = move_env != null and c.strcmp(move_env, "1") == 0,
+        .cursor_probe = cursor_env != null and c.strcmp(cursor_env, "1") == 0,
+        .cursor_immediate = cursor_immediate_env != null and c.strcmp(cursor_immediate_env, "1") == 0,
         .late_enabled = late_env != null and c.strcmp(late_env, "1") == 0,
         .late_budget = .{ .requested_ms = if (margin_ms >= 5 and margin_ms <= 25) margin_ms else 0 },
         .timing_enabled = target_timing or (timing_env != null and c.strcmp(timing_env, "1") == 0),
