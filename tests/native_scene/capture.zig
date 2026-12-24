@@ -551,9 +551,9 @@ fn gpuOffer(_: [*c]Server, head: c_uint, _: Resource) callconv(.c) bool {
 fn gpuValid(_: [*c]Server, head: c_uint, buffer: Resource, width: c_int, height: c_int) callconv(.c) bool {
     return head == 1 and trace.number(buffer) == buffer_slot + 3 and width == 48 and height == 48;
 }
-fn gpuCopy(_: [*c]Server, head: c_uint, buffer: Resource, source: ?*c.struct_gpu_image, cursor: ?*Image, box: c.struct_rediwm_snap, width: c_int, height: c_int) callconv(.c) bool {
+fn gpuCopy(_: [*c]Server, head: c_uint, buffer: Resource, scanout_image: ?*c.struct_gpu_image, cursor: ?*Image, box: c.struct_rediwm_snap, width: c_int, height: c_int) callconv(.c) bool {
     std.debug.assert(head == 1 and trace.number(buffer) == buffer_slot + 3);
-    std.debug.assert(source == @as(?*c.struct_gpu_image, @ptrCast(&gpu_source_word)));
+    std.debug.assert(scanout_image == @as(?*c.struct_gpu_image, @ptrCast(&gpu_source_word)));
     std.debug.assert(width == 48 and height == 48 and box.x == -1 and box.y == 3);
     std.debug.assert(c.pixman_image_get_data(cursor)[0] == 0x7f123456);
     gpu_copies += 1;
@@ -589,9 +589,9 @@ test "managed GPU capture uses the matching presented source only and retires on
         try expect(c.capture_requested(&server, 1) and c.capture_needs_gpu(&server, 1) and !c.capture_needs_cpu(&server, 1));
         const cursor = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 2, 2, null, 0) orelse return error.OutOfMemory;
         c.pixman_image_get_data(cursor)[0] = 0x7f123456;
-        const source: ?*c.struct_gpu_image = @ptrCast(&gpu_source_word);
+        const scanout_image: ?*c.struct_gpu_image = @ptrCast(&gpu_source_word);
         const box: c.struct_rediwm_snap = .{ .x = -1, .y = 3, .width = 2, .height = 2 };
-        var staged = c.capture_submit_gpu(&server, 1, source, cursor, box);
+        var staged = c.capture_submit_gpu(&server, 1, scanout_image, cursor, box);
         try expect(staged != 0);
         try std.testing.expectEqual(@as(usize, i), gpu_copies);
         if (i == 0) {
@@ -599,7 +599,7 @@ test "managed GPU capture uses the matching presented source only and retires on
             c.capture_presented(&server, staged, 0, 0, 0);
             try std.testing.expectEqual(@as(usize, 0), gpu_copies);
             try expect(c.capture_needs_gpu(&server, 1));
-            staged = c.capture_submit_gpu(&server, 1, source, cursor, box);
+            staged = c.capture_submit_gpu(&server, 1, scanout_image, cursor, box);
         }
         _ = c.pixman_image_unref(cursor);
         if (i == 1) gpu_copy_fails = true;

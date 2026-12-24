@@ -313,14 +313,14 @@ export fn gles_capture_copy(server: *Server, source: ?*c.struct_gpu_image, desti
     c.glViewport(0, 0, width, height);
     c.glDisable(c.GL_SCISSOR_TEST);
     c.glDisable(c.GL_BLEND);
-    self.captureQuad(images.Image.from(source).name, .{ .width = width, .height = height }, true);
+    captureQuad(self, images.Image.from(source).name, .{ .width = width, .height = height }, true);
     c.glEnable(c.GL_BLEND);
     if (cursor) |pixels| {
         if (images.bindClient(pixels) == null) {
             c.glFinish();
             return false;
         }
-        self.captureQuad(images.attachment(pixels).?.name, cursor_box, false);
+        captureQuad(self, images.attachment(pixels).?.name, cursor_box, false);
     }
     const ok = c.glGetError() == c.GL_NO_ERROR;
     // Publish the writer fence before sending ready. Same-context GL command
