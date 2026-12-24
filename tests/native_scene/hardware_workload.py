@@ -336,18 +336,20 @@ def capture_cadence_summary(log, grid, deliveries):
     return rows[0]
 
 
-def late_schedule_summary(lines, idle):
+def late_schedule_summary(lines, idle, margin_ms=0):
     rows = [line for line in lines if line.startswith("clint-late-schedule ")]
     if len(rows) != 1:
         raise RuntimeError("missing or repeated late scheduling summary")
     values = dict((k, int(v)) for k, v in (word.split("=", 1) for word in rows[0].split()[1:]))
-    if set(values) != {"arms", "fires", "cancelled", "errors", "max_delay_ms"} or any(v < 0 for v in values.values()):
+    if set(values) != {"arms", "fires", "cancelled", "errors", "max_delay_ms", "margin_ms", "backed_off"} or any(v < 0 for v in values.values()):
         raise RuntimeError("invalid late scheduling counters")
     if values["errors"] or values["arms"] != values["fires"] + values["cancelled"]:
         raise RuntimeError("unresolved or failed deadline timer")
+    if values["margin_ms"] != margin_ms or values["backed_off"]:
+        raise RuntimeError("fixed-margin experiment did not retain its requested budget")
     if idle and any(values.values()):
         raise RuntimeError("unexpected timer in idle/Calendar workload")
-    if not idle and (values["arms"] < 100 or values["fires"] < 100 or not 0 < values["max_delay_ms"] <= 26):
+    if not idle and (values["arms"] < 100 or values["fires"] < 100 or not 0 < values["max_delay_ms"] <= (51 - margin_ms if margin_ms else 26)):
         raise RuntimeError("late scheduling did not exercise its bounded timer")
     return rows[0]
 

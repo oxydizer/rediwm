@@ -517,3 +517,34 @@ valid capture timestamps, saved recording receipt, and actual DMA-BUF
 transport. Compare movement latency, KMS target/fence counts, CPU and
 recording cadence in both modes. Delay changes and this recorder experiment
 remain opt-in until their respective physical qualification.
+
+### Fixed 5 ms reserve and fail-safe experiment
+
+The half-refresh experiment passed physical idle and movement gates;
+the opt-in recorder grid restored approximately 30 fps. Next compare
+half-refresh to `--late-margin-ms 5` on the same binary using
+`--capture-grid --late-schedule --phase-sweep --profile-kms-fence`.
+At 60 Hz, the smaller reserve moves the deadline about 3.3 ms closer to
+vblank. Keep the original one-shot timer, earlier integer rounding and
+all eligibility restrictions. Never set a fixed reserve larger than or
+equal to the period; submit immediately instead. The first genuine
+probe sample after movement establishes the risk-counter baseline,
+ignoring startup. Newly observed near/late fences, failed or stale
+fence observations, failed or unclassified target queries, or an
+incorrect target cause a sticky backoff to the previously qualified
+half-refresh reserve. Report backoff as an unsuccessful fixed-reserve
+qualification; do not average the two budgets and claim a 5 ms win.
+
+Pila's [late rendering notes](https://github.com/igalmarino/pila/blob/main/docs/HOW-PILA-IS-MADE.md#late-rendering)
+describe why device workloads such as a new window, animations or switching
+to battery can invalidate a measured short reserve. They keep a half-period
+floor and release work immediately when scene stability changes. Vela's
+[late-latching design](https://github.com/vela-desktop/vela/blob/main/docs/renderer.md)
+uses actual GPU completion and a learned per-output margin, increasing it
+quickly on misses and decreasing it slowly after stability. The fixed
+5 ms reserve is deliberately more aggressive than Pila's floor, not
+a production change. A later adaptive policy must learn the frame
+cost from actual fence completion, include timer wake lateness and
+a safety allowance, retire the learned state on output or scene changes,
+and retain conservative behavior for startup, transition, lock, fullscreen,
+mixed-refresh or battery contention. Qualify those cases separately.

@@ -91,10 +91,14 @@ class WorkloadTests(unittest.TestCase):
             workload.capture_cadence_summary(row, True, ["native GPU capture delivered=950"])
 
     def test_late_schedule_timer_accounting(self):
-        idle = "clint-late-schedule arms=0 fires=0 cancelled=0 errors=0 max_delay_ms=0"
-        active = "clint-late-schedule arms=1000 fires=998 cancelled=2 errors=0 max_delay_ms=8"
+        idle = "clint-late-schedule arms=0 fires=0 cancelled=0 errors=0 max_delay_ms=0 margin_ms=0 backed_off=0"
+        active = "clint-late-schedule arms=1000 fires=998 cancelled=2 errors=0 max_delay_ms=8 margin_ms=0 backed_off=0"
         self.assertEqual(workload.late_schedule_summary([idle], True), idle)
         self.assertEqual(workload.late_schedule_summary([active], False), active)
+        fixed = active.replace("max_delay_ms=8 margin_ms=0", "max_delay_ms=11 margin_ms=5")
+        self.assertEqual(workload.late_schedule_summary([fixed], False, 5), fixed)
+        with self.assertRaises(RuntimeError):
+            workload.late_schedule_summary([fixed.replace("backed_off=0", "backed_off=1")], False, 5)
         with self.assertRaises(RuntimeError):
             workload.late_schedule_summary([active], True)
         with self.assertRaises(RuntimeError):

@@ -152,6 +152,7 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     parser.add_argument("--profile-kms", action="store_true", help="Print bounded physical KMS timing summaries on exit")
     parser.add_argument("--profile-kms-target", action="store_true", help="Also query each SDR flip's next nominal vblank sequence (fixed refresh only)")
+    parser.add_argument("--late-margin-ms", type=int, choices=range(5, 26), help="Experimental fixed reserve; otherwise half-refresh")
     parser.add_argument("--late-schedule", action="store_true", help="Opt in to the private half-refresh dirty-frame scheduling experiment")
     parser.add_argument("--phase-sweep", action="store_true", help="Move at 59Hz on a 60Hz output to sweep arrival phase")
     parser.add_argument("--profile-move-latency", action="store_true", help="Correlate private IPC movements with the first composed GPU page flip")
@@ -166,6 +167,8 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.late_margin_ms is not None and not (args.late_schedule and args.phase_sweep and args.profile_kms_fence):
+        parser.error("--late-margin-ms requires the phase sweep and KMS fence probe")
     if args.late_schedule and not (args.phase_sweep or args.idle_benchmark):
         parser.error("--late-schedule requires a phase sweep or the physical idle gate")
     if args.phase_sweep and not args.profile_move_latency:
@@ -243,6 +246,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_MOVE_LATENCY", None)
     env.pop("REDIWM_NATIVE_MOVE_SWEEP", None)
     env.pop("REDIWM_NATIVE_LATE_SCHEDULE", None)
+    env.pop("REDIWM_NATIVE_LATE_MARGIN_MS", None)
+    if args.late_margin_ms is not None:
+        env["REDIWM_NATIVE_LATE_MARGIN_MS"] = str(args.late_margin_ms)
     if args.late_schedule:
         env["REDIWM_NATIVE_MOVE_LATENCY"] = "1"
         env["REDIWM_NATIVE_LATE_SCHEDULE"] = "1"
@@ -275,7 +281,7 @@ def main() -> int:
           flush=True)
     workload_ok = True
     with log.open("wb") as stream:
-        stream.write((shlex.join(launch) + "\nWorkload: " + ("idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nLate scheduling: " + ("half-refresh" if args.late_schedule else "immediate") + "\nCapture cadence: " + ("grid" if args.capture_grid else "relative") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
+        stream.write((shlex.join(launch) + "\nWorkload: " + ("idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nLate scheduling: " + (f"fixed-{args.late_margin_ms}ms" if args.late_margin_ms is not None else "half-refresh" if args.late_schedule else "immediate") + "\nCapture cadence: " + ("grid" if args.capture_grid else "relative") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
         stream.flush()
         try:
             if args.benchmark or args.idle_benchmark:
@@ -331,7 +337,7 @@ def main() -> int:
         lines = session_log.read_text(errors="replace").splitlines() if session_log.exists() else []
         try:
             from hardware_workload import late_schedule_summary
-            print(late_schedule_summary(lines, args.idle_benchmark), flush=True)
+            print(late_schedule_summary(lines, args.idle_benchmark, args.late_margin_ms or 0), flush=True)
         except (KeyError, ValueError, RuntimeError) as err:
             print(f"late-schedule-FAIL: {err}", flush=True)
             workload_ok = False
