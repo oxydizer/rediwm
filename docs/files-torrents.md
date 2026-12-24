@@ -110,4 +110,21 @@ streaming previews or automatic move tracking.
 without contacting public peers, trackers or the user's session bus. Set
 `REDIWM_TEST_BIN_DIR` to an alternate build's `bin` directory to exercise it. The
 fixture network shim is never installed or linked into production binaries.
+
+Two of its suites pin the helper's contract, so that another helper can be held
+to it. They need neither peers nor Python's libtorrent module:
+
+* `tests/files_torrent_contract.py`: startup, packets, limits, error texts and
+  saved files.
+* `tests/files_torrent_recovery.py`: what a deletion removes, resumes after a
+  crash and refuses.
+
+`zig build test-files-torrents-deletion` runs everything that deletes: that
+suite and `tests/files_torrent_deletion.py`, which deletes real downloads. The
+other suites never ask the helper to delete, apart from checking that
+`probe_delete` is unknown outside tests.
+
+Each takes case names as arguments. The files in `tests/fixtures/torrents` were
+recorded from the C++ helper with `--record` of these two suites; do not
+record them again to make a different helper pass.
 See `TESTING.md` for dependencies and isolation rules.
