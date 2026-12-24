@@ -511,7 +511,7 @@ fn windowVisible(server: *c.struct_server, head: *const c.struct_output_head, wi
     return found;
 }
 
-pub fn windowPreflight(fd: c_int, path: *const Path, head: *const c.struct_output_head, window: *c.struct_surface) void {
+pub fn windowPreflight(fd: c_int, path: *const Path, head: *const c.struct_output_head, window: *c.struct_surface, gpu: ?*c.struct_kms_gpu, resident: bool) void {
     const server: *c.struct_server = head.server;
     const id = window.map_id;
     const logical = c.window_bounds(window);
@@ -539,15 +539,37 @@ pub fn windowPreflight(fd: c_int, path: *const Path, head: *const c.struct_outpu
     var buffer: Buffer = .{};
     defer buffer.destroy(fd); // TEST_ONLY never installs this FB.
     const started = nowNs();
-    const counts = buffer.createWindow(fd, window, logical) orelse {
-        std.debug.print("clint-window-overlay SKIP id={d} reason=window-snapshot errno={d}\n", .{ id, std.c._errno().* });
-        return;
-    };
+    var gpu_buffer: ?*c.struct_kms_overlay_buffer = null;
+    defer c.kms_overlay_destroy(gpu, gpu_buffer);
+    var counts: Alpha = .{};
+    var allocation_ns: u64 = 0;
+    var ready_ns: u64 = 0;
+    var fb: u32 = 0;
+    if (resident) {
+        gpu_buffer = c.kms_overlay_create(gpu, @intCast(logical.width), @intCast(logical.height));
+        if (gpu_buffer == null) {
+            std.debug.print("clint-window-overlay SKIP id={d} reason=gpu-overlay-allocation errno={d}\n", .{ id, std.c._errno().* });
+            return;
+        }
+        allocation_ns = nowNs();
+        if (!c.kms_overlay_render(gpu, gpu_buffer, window, logical)) {
+            std.debug.print("clint-window-overlay SKIP id={d} reason=gpu-window-render\n", .{id});
+            return;
+        }
+        ready_ns = nowNs();
+        fb = c.kms_overlay_fb(gpu_buffer);
+    } else {
+        counts = buffer.createWindow(fd, window, logical) orelse {
+            std.debug.print("clint-window-overlay SKIP id={d} reason=window-snapshot errno={d}\n", .{ id, std.c._errno().* });
+            return;
+        };
+        fb = buffer.fb;
+    }
     const prepared = nowNs();
     const request: Request = c.drmModeAtomicAlloc() orelse return;
     defer c.drmModeAtomicFree(request);
     const at: motion.Point = .{ .x = @intCast(physical.x - head.pixels.x), .y = @intCast(physical.y - head.pixels.y) };
-    if (!plane.enable(request, path.crtc, buffer.fb, @intCast(logical.width), @intCast(logical.height), at)) return;
+    if (!plane.enable(request, path.crtc, fb, @intCast(logical.width), @intCast(logical.height), at)) return;
     if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) {
         std.debug.print("clint-window-overlay SKIP id={d} overlay={d} reason=test-only-refused errno={d} opaque={d} translucent={d} transparent={d}\n",
             .{ id, plane.id, std.c._errno().*, counts.opaque_pixels, counts.translucent, counts.transparent });
@@ -557,6 +579,11 @@ pub fn windowPreflight(fd: c_int, path: *const Path, head: *const c.struct_outpu
         // Unexpected physical state, never continue as if TEST_ONLY passed.
         std.debug.print("clint-window-overlay FAIL id={d} reason=unexpected-plane-state\n", .{id});
         c.desktop_session_failed(server);
+        return;
+    }
+    if (resident) {
+        std.debug.print("clint-window-overlay PASS id={d} overlay={d} primary_fb={d} size={d}x{d} transport=gpu alpha=preserved-unread allocation_us={d} render_ready_us={d} prepare_us={d} test_us={d} primary_unchanged=1 overlay_idle=1\n",
+            .{ id, plane.id, chosen.framebuffer, logical.width, logical.height, (allocation_ns -| started) / 1000, (ready_ns -| allocation_ns) / 1000, (prepared -| started) / 1000, (nowNs() -| prepared) / 1000 });
         return;
     }
     std.debug.print("clint-window-overlay PASS id={d} overlay={d} primary_fb={d} size={d}x{d} opaque={d} translucent={d} transparent={d} snapshot_us={d} test_us={d} primary_unchanged=1 overlay_idle=1\n",

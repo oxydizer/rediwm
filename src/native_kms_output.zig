@@ -434,7 +434,7 @@ pub const Controller = struct {
             std.debug.print("clint-window-overlay SKIP id={d} reason=output-or-capture-state\n", .{id});
             return;
         }
-        @import("native_kms_overlay_probe.zig").windowPreflight(self.kms.fd, &self.path, self.head(), target);
+        @import("native_kms_overlay_probe.zig").windowPreflight(self.kms.fd, &self.path, self.head(), target, self.gpu, self.kms.overlay_window_gpu);
     }
 
     pub fn submit(self: *Controller) bool {

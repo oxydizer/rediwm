@@ -41,6 +41,7 @@ pub const Kms = struct {
     overlay_probe: bool = false,
     overlay_pointer: bool = false,
     overlay_window_probe: bool = false,
+    overlay_window_gpu: bool = false,
     overlay_pointer_active: bool = false,
     overlay_disable_deferred: bool = false,
     late_enabled: bool = false,
@@ -564,6 +565,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const overlay_env = c.getenv("REDIWM_NATIVE_OVERLAY_PROBE");
     const overlay_pointer_env = c.getenv("REDIWM_NATIVE_OVERLAY_POINTER");
     const overlay_window_env = c.getenv("REDIWM_NATIVE_OVERLAY_WINDOW");
+    const overlay_window_gpu_env = c.getenv("REDIWM_NATIVE_OVERLAY_WINDOW_GPU");
     const cursor_immediate_env = c.getenv("REDIWM_NATIVE_CURSOR_IMMEDIATE");
     const target_env = c.getenv("REDIWM_NATIVE_KMS_TARGET");
     const fence_env = c.getenv("REDIWM_NATIVE_KMS_FENCE");
@@ -579,6 +581,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .host = host,
         .idle_probe_enabled = idle_env != null and c.strcmp(idle_env, "1") == 0,
         .move_probe_enabled = move_env != null and c.strcmp(move_env, "1") == 0,
+        .overlay_window_gpu = overlay_window_gpu_env != null and c.strcmp(overlay_window_gpu_env, "1") == 0,
         .overlay_window_probe = overlay_window_env != null and c.strcmp(overlay_window_env, "1") == 0,
         .overlay_pointer = overlay_pointer_env != null and c.strcmp(overlay_pointer_env, "1") == 0,
         .overlay_probe = overlay_env != null and c.strcmp(overlay_env, "1") == 0,

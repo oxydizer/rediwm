@@ -321,6 +321,57 @@ export fn kms_gpu_create(server: *Server, fd: c_int, path: *const Path, head: c_
     return null;
 }
 
+export fn kms_overlay_create(handle: ?*c.struct_kms_gpu, width: c_uint, height: c_uint) ?*c.struct_kms_overlay_buffer {
+    if (!@hasDecl(c, "gles_window_overlay")) return null;
+    const gpu = from(handle) orelse return null;
+    if (width == 0 or height == 0 or width > c.MAX_SIDE or height > c.MAX_SIDE) return null;
+    const target = alloc.create(Scan) catch return null;
+    target.* = .{};
+    // No implicit modifier fallback. The physical plane and renderer must
+    // both accept an explicit linear ARGB render/scanout allocation.
+    const linear: u64 = c.NATIVE_MOD_LINEAR;
+    target.bo = c.gbm_bo_create_with_modifiers2(gpu.device, width, height, c.DRM_FORMAT_ARGB8888,
+        &linear, 1, c.GBM_BO_USE_SCANOUT | c.GBM_BO_USE_RENDERING);
+    if (target.bo == null or c.gbm_bo_get_modifier(target.bo) != linear or !gpu.register(target)) {
+        gpu.drop(target);
+        alloc.destroy(target);
+        return null;
+    }
+    var layout: c.struct_dma_layout = undefined;
+    if (!c.dma_export(target.bo, &layout)) {
+        gpu.drop(target);
+        alloc.destroy(target);
+        return null;
+    }
+    defer c.dma_close(&layout);
+    target.image = c.gpu_import(gpu.server.graphics, &layout, true);
+    if (target.image == null) {
+        gpu.drop(target);
+        alloc.destroy(target);
+        return null;
+    }
+    return @ptrCast(target);
+}
+
+export fn kms_overlay_render(handle: ?*c.struct_kms_gpu, raw: ?*c.struct_kms_overlay_buffer, window: *c.struct_surface, box: c.struct_rediwm_snap) bool {
+    if (!@hasDecl(c, "gles_window_overlay")) return false;
+    const gpu = from(handle) orelse return false;
+    const target: *Scan = @ptrCast(@alignCast(raw orelse return false));
+    return c.gles_window_overlay(gpu.server, window, target.image, box);
+}
+
+export fn kms_overlay_fb(raw: ?*c.struct_kms_overlay_buffer) u32 {
+    const target: *Scan = @ptrCast(@alignCast(raw orelse return 0));
+    return target.fb;
+}
+
+export fn kms_overlay_destroy(handle: ?*c.struct_kms_gpu, raw: ?*c.struct_kms_overlay_buffer) void {
+    const gpu = from(handle) orelse return;
+    const target: *Scan = @ptrCast(@alignCast(raw orelse return));
+    gpu.drop(target);
+    alloc.destroy(target);
+}
+
 export fn kms_gpu_destroy(handle: ?*c.struct_kms_gpu) void {
     if (from(handle)) |gpu| gpu.destroy();
 }

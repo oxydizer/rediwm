@@ -83,11 +83,19 @@ comptime {
     void2("glUniform1f", I, F);
     void2("glUniform1i", I, I);
     void3("glUniform2f", I, F, F);
-    void3("glDrawArrays", I, I, I);
     void3("glTexParameteri", I, I, I);
     void4("glViewport", I);
     void4("glScissor", I);
-    void4("glClearColor", F);
+}
+var draw_calls: u64 = 0;
+var clear_alpha: f32 = 1;
+export fn glDrawArrays(mode: I, first: I, count: I) void {
+    draw_calls += 1;
+    call("glDrawArrays", .{ mode, first, count });
+}
+export fn glClearColor(r: F, g: F, b: F, a: F) void {
+    clear_alpha = a;
+    call("glClearColor", .{ r, g, b, a });
 }
 export fn glFinish() void {
     call("glFinish", .{});
@@ -561,4 +569,57 @@ test "the GLES renderer drives its driver like the recording" {
     }
     try calls.expectComplete();
     try std.testing.expectEqual(recorded, trace.hash);
+}
+
+test "window-only GPU target clears transparent and avoids readback or background" {
+    trace.reset();
+    prng = .init(623);
+    trouble = 1_000_000_000;
+    missing = 0;
+    pending_error = 0;
+    next_name = 1;
+    strict_bgra = false;
+    extensions = all_extensions;
+    gl_extensions = "GL_EXT_read_format_bgra";
+    gl_version = "OpenGL ES 3.2 fixture";
+    node_path = "/dev/null";
+    _ = unsetenv("REDIWM_RENDER_DRM_DEVICE");
+    var server: Server = .{};
+    for (0..10) |_| {
+        server.graphics = c.gles_start(&server);
+        if (server.graphics != null and c.gpu_formats(server.graphics) != null) break;
+        c.gles_finish(server.graphics);
+        server.graphics = null;
+    }
+    try expect(server.graphics != null);
+    defer c.gles_finish(server.graphics);
+    const layout: c.struct_dma_layout = .{
+        .width = 16, .height = 12, .format = c.DRM_FORMAT_ARGB8888,
+        .modifier = 0, .planes = 1, .fd = .{ 2, -1, -1, -1 }, .stride = .{ 64, 0, 0, 0 },
+    };
+    const destination = c.gpu_import(server.graphics, &layout, true) orelse return error.ImportFailed;
+    defer c.gpu_drop(destination);
+    var window: c.struct_surface = .{};
+    window.root = &window;
+    var other: c.struct_surface = .{};
+    other.root = &other;
+    var buffer: c.struct_rediwm_buffer = .{ .image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 16, 12, null, 0) };
+    defer _ = c.pixman_image_unref(buffer.image);
+    @memset(c.pixman_image_get_data(buffer.image)[0..192], 0x80800000);
+    var selected: c.struct_scene_view = .{ .surface = &window, .buffer = &buffer, .box = .{ .x = 100, .y = 110, .width = 16, .height = 12 } };
+    selected.item.width = 16;
+    selected.item.height = 12;
+    selected.item.content.src_box = .{ .width = 16, .height = 12 };
+    selected.item.content.opacity = 1;
+    var background = selected;
+    background.surface = &other;
+    c.wl_list_init(&server.stack);
+    c.wl_list_insert(&server.stack, &background.link);
+    c.wl_list_insert(&background.link, &selected.link);
+    const before_draws = draw_calls;
+    const before_reads = calls.count(.read);
+    try expect(c.gles_window_overlay(&server, &window, destination, selected.box));
+    try std.testing.expectEqual(@as(u64, 1), draw_calls - before_draws);
+    try std.testing.expectEqual(before_reads, calls.count(.read));
+    try std.testing.expectEqual(@as(f32, 0), clear_alpha);
 }

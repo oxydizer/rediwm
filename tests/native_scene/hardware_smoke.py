@@ -151,6 +151,7 @@ def main() -> int:
     parser.add_argument("--duration", type=int, default=120, help="Automatic exit after 30–600 seconds")
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
+    parser.add_argument("--overlay-window-gpu", action="store_true", help="GPU-resident window render instead of CPU materialization for real-window TEST_ONLY")
     overlay.add_argument("--overlay-window-probe", action="store_true", help="TEST_ONLY actual grabbed application snapshot on an idle RGB overlay")
     overlay.add_argument("--overlay-probe", action="store_true", help="Controlled startup-only RGB overlay motion on a single native output")
     overlay.add_argument("--overlay-pointer-probe", action="store_true", help="Follow real pointer with an atomic overlay bullseye and real cursor for eight seconds")
@@ -172,6 +173,8 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.overlay_window_gpu and not args.overlay_window_probe:
+        parser.error("--overlay-window-gpu requires --overlay-window-probe")
     if (args.overlay_probe or args.overlay_pointer_probe or args.overlay_window_probe) and (not args.supervised or args.wlroots or args.idle_benchmark or args.benchmark or args.cursor_probe or args.late_schedule):
         parser.error("--overlay-probe requires an isolated supervised manual run")
     if args.cursor_probe and (args.wlroots or args.idle_benchmark or args.benchmark or not args.supervised):
@@ -258,6 +261,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_MOVE_SWEEP", None)
     env.pop("REDIWM_NATIVE_LATE_SCHEDULE", None)
     env.pop("REDIWM_NATIVE_LATE_MARGIN_MS", None)
+    env.pop("REDIWM_NATIVE_OVERLAY_WINDOW_GPU", None)
+    if args.overlay_window_gpu:
+        env["REDIWM_NATIVE_OVERLAY_WINDOW_GPU"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_WINDOW", None)
     if args.overlay_window_probe:
         env["REDIWM_NATIVE_OVERLAY_WINDOW"] = "1"

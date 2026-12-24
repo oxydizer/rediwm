@@ -674,3 +674,25 @@ A rejected candidate leaves the normal desktop path active.
 This is a costly one-time snapshot preflight, not a fast window drag
 or a direct DMA-BUF import. It establishes the actual window content
 and geometry accepted by the driver before changing scanout ownership.
+
+### GPU-resident window overlay preflight
+
+The CPU preflight passed six actual window sizes/positions, including
+translucent titlebars and a 1813 × 1037 window. CPU materialization cost
+43–213 ms, far too slow for promotion. Compare the same preflight
+with `--overlay-window-probe --overlay-window-gpu`. Use an explicit
+linear ARGB8888 GBM scanout/render allocation imported as a writable
+GLES target. Render only the actual window group from the unculled
+scene stack using the existing GLES mapping and blend path, offset
+to its logical bounds and cleared to transparent black. Do not
+copy an already composed primary (which would bake in the background)
+and do not call glReadPixels or software materialization. The GPU
+test does wait for GLES completion so that the reported ready time
+is useful and the private test storage can safely retire. A live
+promotion must publish/consume the writer fence instead of waiting.
+The hardware state remains TEST_ONLY, with unchanged primary and
+idle overlay checked after the test. Alpha is retained in the ARGB
+target but deliberately not read back; actual visual validation is
+still needed. Report allocation, render-ready and complete preparation
+time separately from the atomic test. Direct import of eligible
+application DMA-BUFs remains a subsequent zero-copy optimization.

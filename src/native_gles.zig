@@ -329,6 +329,62 @@ export fn gles_capture_copy(server: *Server, source: ?*c.struct_gpu_image, desti
     return ok;
 }
 
+// Render the same window group selected by compose_window(), directly to
+// a private ARGB GPU buffer. Do not copy already-composited background pixels
+// or change the published clipped/cull draw list. This qualification variant
+// waits for rendering to complete before the caller tests and drops the FB.
+export fn gles_window_overlay(server: *Server, window: *c.struct_surface, destination: ?*c.struct_gpu_image, box: Box) bool {
+    if (destination == null or box.width <= 0 or box.height <= 0 or gpu_formats(server.graphics) == null) return false;
+    const self = Graphics.from(server.graphics).?;
+    const backing = images.Image.from(destination);
+    defer {
+        c.glDisable(c.GL_SCISSOR_TEST);
+        c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, 0, 0);
+        self.width = 0;
+        self.height = 0;
+    }
+    if (!attach(backing.name)) return false;
+    self.width = box.width;
+    self.height = box.height;
+    const area: Box = .{ .width = box.width, .height = box.height };
+    c.glViewport(0, 0, box.width, box.height);
+    c.glDisable(c.GL_SCISSOR_TEST);
+    c.glEnable(c.GL_BLEND);
+    c.glClearColor(0, 0, 0, 0);
+    c.glClear(c.GL_COLOR_BUFFER_BIT);
+    var found = false;
+    var link = server.stack.next;
+    while (link != &server.stack) {
+        const node: *c.struct_wl_list = link;
+        link = node.next;
+        const view: *c.struct_scene_view = @fieldParentPtr("link", node);
+        var owner = view.surface;
+        if (owner == null or owner.*.root != window or view.item.content.opacity == 0) continue;
+        while (owner.*.parent != null) owner = owner.*.parent;
+        if (owner != window) continue;
+        const rect = view.box;
+        if (rect.width <= 0 or rect.height <= 0) continue;
+        const dx = @as(i64, rect.x) - box.x;
+        const dy = @as(i64, rect.y) - box.y;
+        if (dx >= box.width or dy >= box.height or dx <= -@as(i64, rect.width) or dy <= -@as(i64, rect.height)) continue;
+        const draw: Draw = .{
+            .view = view,
+            .target = .{ .x = @intCast(dx), .y = @intCast(dy), .width = rect.width, .height = rect.height },
+            .source = .{ .width = @floatFromInt(rect.width), .height = @floatFromInt(rect.height), .dest_width = rect.width, .dest_height = rect.height },
+        };
+        if (!c.draw_intersects(&draw, area)) continue;
+        if (!self.paint(&draw)) {
+            c.glFinish();
+            return false;
+        }
+        found = true;
+    }
+    // Include actual GLES completion in the preflight measurement. The
+    // eventual live promotion must publish a fence rather than block here.
+    c.glFinish();
+    return found and c.glGetError() == c.GL_NO_ERROR;
+}
+
 export fn gles_frame(server: *Server) bool {
     const self = Graphics.from(server.graphics) orelse return false;
     if (self.disabled) return false;
