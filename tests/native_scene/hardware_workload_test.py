@@ -62,6 +62,24 @@ class WorkloadTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 workload.move_latency_summary(before + "\n" + bad)
 
+    def test_phase_sweep_has_balanced_coverage(self):
+        lines = []
+        totals = []
+        for recording in (0, 1):
+            totals.append(dict(head=0, connector=128, recording=recording,
+                               requests=81, noop=1, presented=80, ipc_mean_us=10000))
+            lines.append(f"clint-move-stage head=0 connector=128 recording={recording} samples=80 before_queue_mean_us=4000 queued_mean_us=6000")
+            for bin_index in range(9):
+                count = 10 if bin_index < 8 else 0
+                lines.append(f"clint-move-phase head=0 connector=128 recording={recording} bin={bin_index} arrivals={count} busy={count} presented={count}")
+        self.assertEqual(len(workload.move_phase_summary("\n".join(lines), totals)), 20)
+        broken = [line.replace("bin=1 arrivals=10", "bin=0 arrivals=10") for line in lines]
+        with self.assertRaises(RuntimeError):
+            workload.move_phase_summary("\n".join(broken), totals)
+        broken = [line.replace("before_queue_mean_us=4000", "before_queue_mean_us=1000") for line in lines]
+        with self.assertRaises(RuntimeError):
+            workload.move_phase_summary("\n".join(broken), totals)
+
     def test_ipc_packet_is_fixed_and_failed_command_is_not_success(self):
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with child:

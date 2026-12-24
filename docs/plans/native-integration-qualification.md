@@ -422,3 +422,35 @@ application's response, scanout position and pixel response. No claim
 about gaming click-to-photon latency or superiority over wlroots follows
 from this test alone. A matched real input-to-presentation experiment
 and a fair wlroots baseline are subsequent work.
+
+### Phase sweep and scheduling policy
+
+IPC at exactly 60 requests/s on a 60.001 Hz monitor aliases the arrival
+phase. The first test measured a 33.27 ms recording-active mean, with all
+2,906 classified flips on target. That is evidence of queue age, not a
+general latency distribution across the refresh interval. Repeat using
+`--phase-sweep` (59 requests/s, same path, durations, GPU recording and
+output). Account for 2,832 requests. Each recording bucket must have at
+least ten changed requests in each of eight equal nominal-refresh phase
+bins. Bin 8 is unknown; refuse excessive unknowns. Estimate phase using
+the last actual KMS flip timestamp over at most four periods. Count arrivals
+with an in-flight flip, matched presentations, and mean IPC-to-queue and
+queue-to-presentation time in each bin. The queue boundary is immediately
+before the successful DRM ioctl, not GPU completion.
+
+Useful precedents: Sway's documented output and per-window render-time
+budget (<https://github.com/swaywm/sway/blob/master/sway/sway-output.5.scd>),
+Niri's presentation-time animation clock and idle rendering discipline
+(<https://github.com/niri-wm/niri/wiki/Development%3A-Animation-Timing>),
+and Gamescope's direct scanout and asynchronous GPU composition
+(<https://github.com/ValveSoftware/gamescope>). These are engineering
+precedents, not comparative benchmark claims. Clint should first test a
+bounded late-submission policy on a fixed-refresh single SDR head:
+one scheduled deadline for dirty work; no timer when idle; immediate
+fallback for uncertain timing, startup/modesets, lock transitions,
+or an unsuitable output. Do not use a third queued frame to hide timing
+misses. Measure both modes with the same build and phase-sweep workload,
+watch actual target eligibility, GPU fence lead time, idle gate,
+coalescence, latency tail and visible correctness. Use an adaptive
+safety margin only after the fixed bounded policy is qualified. Direct
+scanout, real input/client response and VRR need independent tests.

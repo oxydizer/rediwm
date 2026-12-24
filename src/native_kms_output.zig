@@ -83,6 +83,7 @@ pub const Controller = struct {
     barrier_serial: u64 = 0,
     timing: Timing.Trace = .{},
     move_latency: @import("native_kms_move_latency.zig").Trace = .{},
+    move_queue_ns: u64 = 0,
     probe_fence: ?c_int = null,
 
     fn head(self: *Controller) *c.struct_output_head {
@@ -94,6 +95,8 @@ pub const Controller = struct {
         if (self.kms.timing_enabled) {
             self.timing = Timing.Trace.init(nowNs(), @intCast(@max(0, self.path.mode.refresh_mhz)));
             self.timing.target_enabled = self.kms.target_timing_enabled;
+            if (self.kms.move_probe_enabled and self.path.mode.refresh_mhz > 0)
+                self.move_latency.period_ns = 1_000_000_000_000 / @as(u64, @intCast(self.path.mode.refresh_mhz));
             self.timing.fence_enabled = self.kms.fence_timing_enabled;
         }
         if (has_gpu) {
@@ -247,6 +250,7 @@ pub const Controller = struct {
         } else null;
         const queued_at = if (self.kms.timing_enabled) nowNs() else 0;
         const ok = c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self) == 0;
+        if (ok and self.kms.move_probe_enabled) self.move_queue_ns = queued_at;
         if (ok and self.kms.timing_enabled) {
             if (self.timing.target_enabled) self.timing.acceptedTarget(sample, queued_at, nowNs()) else self.timing.accepted(queued_at);
         }
@@ -375,7 +379,7 @@ pub const Controller = struct {
                 c.output_damage(c.pixman_image_get_data(self.previous), server.output, box, self.pending_damage);
             self.pending_damage = .{};
             if (damage.width == 0 and !self.hasObligations() and self.keepsFrame(&cursor)) {
-                if (kms.move_probe_enabled) self.move_latency.accepted(false);
+                if (kms.move_probe_enabled) self.move_latency.accepted(false, 0);
                 outcome = .kept;
                 return true;
             }
@@ -411,7 +415,7 @@ pub const Controller = struct {
         self.lock_epoch = c.lock_ticket(server);
         self.barrier_serial = c.pacing_ticket(server, self.index);
         self.pending = true;
-        if (kms.move_probe_enabled) self.move_latency.accepted(self.gpu_pending and !self.bypass and damage.width != 0);
+        if (kms.move_probe_enabled) self.move_latency.accepted(self.gpu_pending and !self.bypass and damage.width != 0, self.move_queue_ns);
         outcome = if (self.bypass) .bypass else if (self.gpu_pending) .gpu else .software;
         return true;
     }

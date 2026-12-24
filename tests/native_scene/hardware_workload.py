@@ -320,7 +320,7 @@ def wlroots_trace_summary(log_text, workload_text):
         summaries.append({"phase": ("before", "recording", "after")[index], "presentations":len(rows), "sequence_gaps":sum(g-1 for g in gaps if 0 < g < 32), "large_or_invalid_gaps":sum(not 0<g<32 for g in gaps)})
     return summaries
 
-def move_latency_summary(log):
+def move_latency_summary(log, expected_requests=2880, phase_sweep=False):
     rows = [line for line in log.splitlines() if line.startswith("clint-move-latency ")]
     if len(rows) != 2:
         raise RuntimeError("expected two movement summaries on one unchanged head")
@@ -335,7 +335,7 @@ def move_latency_summary(log):
         raise RuntimeError("malformed movement summary")
     if len({(row["head"], row["connector"]) for row in fields}) != 1 or {row["recording"] for row in fields} != {0, 1}:
         raise RuntimeError("unexpected output or recording buckets")
-    if sum(row["requests"] for row in fields) != 2880:
+    if sum(row["requests"] for row in fields) != expected_requests:
         raise RuntimeError("not every movement request accounted for")
     for row in fields:
         if row["requests"] != sum(row[key] for key in ("noop", "coalesced", "invalid", "abandoned", "presented")):
@@ -348,7 +348,39 @@ def move_latency_summary(log):
             raise RuntimeError("invalid IPC latency distribution")
     # Superseded requests are explicitly reported, not silently discarded or
     # assigned a latency from a frame containing a newer position.
+    if phase_sweep:
+        rows += move_phase_summary(log, fields)
     return rows
+
+
+def move_phase_summary(log, totals):
+    """Reject phase-biased evidence: counts must agree with primary latency."""
+    phase_lines = [line for line in log.splitlines() if line.startswith("clint-move-phase ")]
+    stage_lines = [line for line in log.splitlines() if line.startswith("clint-move-stage ")]
+    if len(phase_lines) != 18 or len(stage_lines) != 2:
+        raise RuntimeError("incomplete phase or queue-stage summary")
+    def decode(line):
+        return dict((key, int(value)) for key, value in
+                    (word.split("=", 1) for word in line.split()[1:]))
+    phases = [decode(line) for line in phase_lines]
+    stages = [decode(line) for line in stage_lines]
+    for total in totals:
+        keys = ("head", "connector", "recording")
+        group = [row for row in phases if all(row.get(k) == total[k] for k in keys)]
+        stage = [row for row in stages if all(row.get(k) == total[k] for k in keys)]
+        if len(group) != 9 or {row["bin"] for row in group} != set(range(9)) or len(stage) != 1:
+            raise RuntimeError("missing or duplicated phase bin")
+        if sum(row["arrivals"] for row in group) != total["requests"] - total["noop"] or sum(row["presented"] for row in group) != total["presented"] or stage[0]["samples"] != total["presented"]:
+            raise RuntimeError("phase and stage counts do not balance")
+        if any(not 0 <= row["busy"] <= row["arrivals"] or not 0 <= row["presented"] <= row["arrivals"] for row in group):
+            raise RuntimeError("impossible phase counts")
+        if any(row["arrivals"] < 10 for row in group if row["bin"] < 8):
+            raise RuntimeError("not every vblank phase sampled; repeat or change cadence")
+        if next(row["arrivals"] for row in group if row["bin"] == 8) > max(2, total["requests"] // 20):
+            raise RuntimeError("too many unclassified vblank phases")
+        if abs(total["ipc_mean_us"] - stage[0]["before_queue_mean_us"] - stage[0]["queued_mean_us"]) > 2:
+            raise RuntimeError("latency stage means do not balance")
+    return stage_lines + phase_lines
 
 
 def main():
@@ -359,6 +391,7 @@ def main():
     parser.add_argument("--runtime", type=Path, required=True)
     parser.add_argument("--gears-log", type=Path, required=True)
     args = parser.parse_args()
+    hz = 59 if os.environ.get("REDIWM_NATIVE_MOVE_SWEEP") == "1" else 60
     control = WlrootsControl(args.runtime) if args.wlroots else Control(args.fd)
     x11 = None
     gears = None
@@ -391,7 +424,7 @@ def main():
             resource_start = time.monotonic()
             sample = process_sample(compositor_pid)
             print("workload-resources-before=" + json.dumps(sample, sort_keys=True), flush=True)
-            move_phase(control, window, 8, 60, dx, dy, gears)
+            move_phase(control, window, 8, hz, dx, dy, gears)
             state, original_receipt = control.recording()
             if state != "idle":
                 raise RuntimeError("recorder is not idle before test")
@@ -400,12 +433,12 @@ def main():
             started = True
             wait_for(lambda: control.recording()[0] == "recording", "recorder did not start")
             print(f"workload-recording-start ready_ms={(time.monotonic()-record_requested)*1000:.3f}", flush=True)
-            move_phase(control, window, 32, 60, dx, dy, gears)
+            move_phase(control, window, 32, hz, dx, dy, gears)
             record_stopped = time.monotonic()
             control.expect("record-stop")
             started = False
             print("workload-recording-stop", flush=True)
-            move_phase(control, window, 8, 60, dx, dy, gears)
+            move_phase(control, window, 8, hz, dx, dy, gears)
             wait_for(lambda: control.recording() == ("idle", original_receipt + 1), "recording receipt not published", 10)
             if shutil.which("stdbuf") and not re.search(r"frames in .* FPS", args.gears_log.read_text(errors="replace")):
                 raise RuntimeError("glxgears did not report rendered frames")

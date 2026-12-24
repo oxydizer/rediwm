@@ -152,6 +152,7 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     parser.add_argument("--profile-kms", action="store_true", help="Print bounded physical KMS timing summaries on exit")
     parser.add_argument("--profile-kms-target", action="store_true", help="Also query each SDR flip's next nominal vblank sequence (fixed refresh only)")
+    parser.add_argument("--phase-sweep", action="store_true", help="Move at 59Hz on a 60Hz output to sweep arrival phase")
     parser.add_argument("--profile-move-latency", action="store_true", help="Correlate private IPC movements with the first composed GPU page flip")
     parser.add_argument("--profile-kms-fence", action="store_true", help="Also sample the accepted owned SDR scanout buffer write fence without waiting")
     parser.add_argument("--wlroots", action="store_true", help="Use the default wlroots compositor and existing IPC for the benchmark")
@@ -163,6 +164,8 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.phase_sweep and not args.profile_move_latency:
+        parser.error("--phase-sweep requires --profile-move-latency")
     if args.profile_move_latency and (not args.benchmark or args.wlroots or not args.gpu_capture):
         parser.error("--profile-move-latency requires the native GPU recording benchmark")
     if args.idle_benchmark:
@@ -232,6 +235,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_KMS_TIMING", None)
     env.pop("REDIWM_NATIVE_KMS_FENCE", None)
     env.pop("REDIWM_NATIVE_MOVE_LATENCY", None)
+    env.pop("REDIWM_NATIVE_MOVE_SWEEP", None)
+    if args.phase_sweep:
+        env["REDIWM_NATIVE_MOVE_SWEEP"] = "1"
     if args.profile_move_latency:
         env["REDIWM_NATIVE_MOVE_LATENCY"] = "1"
     if args.profile_kms_fence:
@@ -309,11 +315,12 @@ def main() -> int:
         from hardware_workload import move_latency_summary
         session_log = root / "state/rediwm-native/session.log"
         try:
-            summary = move_latency_summary(session_log.read_text(errors="replace"))
+            summary = move_latency_summary(session_log.read_text(errors="replace"),
+                                           48 * (59 if args.phase_sweep else 60), args.phase_sweep)
             print("move-latency-PASS: complete movement accounting (not a comparative latency gate)", flush=True)
             for row in summary:
                 print(row, flush=True)
-        except (OSError, ValueError, RuntimeError) as err:
+        except (OSError, ValueError, KeyError, RuntimeError) as err:
             print(f"move-latency-FAIL: {err}", flush=True)
             workload_ok = False
     if args.gpu_capture:

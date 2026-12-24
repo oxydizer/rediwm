@@ -260,7 +260,7 @@ fn measureMove(server: [*c]Server, position_changed: bool, request_ns: u64) call
     const output = &backend(server).outputs[0];
     const at = @import("platform").clock.monotonicNs();
     if (request_ns == 0 or request_ns > at or at - request_ns > std.time.ns_per_s) return false;
-    output.move_latency.move(at, request_ns, position_changed, c.desktop_capturing(server));
+    output.move_latency.move(at, request_ns, position_changed, c.desktop_capturing(server), output.pending);
     return true;
 }
 
