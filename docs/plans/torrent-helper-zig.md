@@ -1,7 +1,8 @@
 # Torrent helper in Zig: plan and handoff
 
-**Target:** 0.5.0, base branch `next`. **Status:** step 1 is
-done (#706, #710, #718); step 2 has not started.
+**Target:** 0.5.0, base branch `next`. **Status:** steps 1
+(#706, #710, #718) and 2 (#721) are done; step 3 is in review (#725). Chat
+Claude (CLAUDE-02) does the work since 2026-12-24.
 **Written:** 2026-12-24, against `next` at `0a9e47ef`.
 
 ## Goal
@@ -196,6 +197,13 @@ rule before replacing it.
 - **Pausing during a check:** libtorrent 2.1.3 can report `is_finished` while it
   checks files, and then does not always send `torrent_paused` for a pause. Do not
   publish in this state (#710).
+- **Trailing spaces:** GLib writes a space at the end of a value as it is, and the
+  reader in `src/key_file` trims it. `state_file.zig` has its own reader (#725). The
+  deletion manifest needs it too: it holds paths.
+- **Device numbers:** `storage_device` is `st_dev`. `platform.fs.stat` encodes a
+  device differently. Use `storage.identify`.
+- **A Zig object linked by `c++`** needs `.pic`, the LLVM backend in Debug, and
+  compiler-rt and the UBSan runtime from a static library.
 - **Names** are cut to 512 bytes, and folder names to 160, always at a full
   character.
 
