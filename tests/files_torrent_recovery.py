@@ -14,7 +14,7 @@ import shutil
 import signal
 import sys
 
-from torrent_harness import Sandbox, check_recorded, edit, keyfile, record, run_cases, strace_missing
+from torrent_harness import Sandbox, check_recorded, edit, keyfile, record, run_cases, strace_missing, wait
 
 INTERRUPTED = 'Torrent deletion interrupted; cleanup status unknown'
 RECOVERY = 'Torrent deletion recovery failed: '
@@ -203,6 +203,20 @@ def pending_deletion_only_forgets():
             before = box.files(box.storage)
             box.completes()
             assert box.files(box.storage) == before and not box.trash.exists()
+
+
+def a_command_does_not_disturb_it():
+    """A command wakes the engine, which restores the saved transfers. One that is
+    being deleted at that moment must not start over: nothing would finish it, and
+    the helper would wait for it for ever."""
+    with Deletion() as box:
+        client = box.start()
+        wait(lambda: not box.storage.exists(), 'the deletion did not start')
+        client.send(op='pause_all')
+        client.until(lambda r: not r and not list(box.state.iterdir()), 'the deletion was not finished')
+        box.check_surroundings()
+        client.close()
+        wait(lambda: box.process.poll() is not None, 'the helper still waits for a deletion')
 
 
 def refuses_without_a_valid_manifest():
@@ -491,6 +505,7 @@ def deletes_live_transfers():
 
 CASES = [writes_the_recorded_manifests, finishes_permanent_deletion, removed_but_not_recorded,
          finishes_moving_to_trash, completed_deletion_only_forgets, pending_deletion_only_forgets,
+         a_command_does_not_disturb_it,
          refuses_without_a_valid_manifest, refuses_other_storage_paths, unpublished_download, path_spelling,
          refuses_replaced_storage, refuses_a_stranger_after_the_rename, refuses_to_delete_the_torrent_file, refuses_an_unsafe_trash,
          stops_at_an_undeletable_entry, deletion_order, deletes_live_transfers]

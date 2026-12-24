@@ -458,8 +458,11 @@ void restore() {
       auto id = entry.path().stem().string();
       if (id.size() != 40 && id.size() != 64)
         continue;
-      // One that is there already is brought back into the new session.
-      if (transfers.size() >= max_torrents && !transfers.count(id))
+      // One that is being deleted would lose track of that. Any other that is
+      // there already is brought back into the new session.
+      auto known = transfers.find(id);
+      if (known == transfers.end() ? transfers.size() >= max_torrents
+                                   : known->second.deletion_active())
         continue;
       auto key = g_key_file_new();
       if (!g_key_file_load_from_file(key, entry.path().c_str(), G_KEY_FILE_NONE,
