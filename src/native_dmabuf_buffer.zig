@@ -21,11 +21,13 @@ const Buffer = struct {
     layout: Layout,
     format: c.pixman_format_code_t,
     inverted: bool,
+    capture_target: ?*c.struct_gpu_image = null,
     attachments: usize = 0,
     implicit_release: bool = false,
 
     fn disposeIfUnused(self: *Buffer) void {
         if (self.resource != null or self.attachments != 0) return;
+        if (self.capture_target) |target| c.gpu_drop(target);
         c.gpu_drop(self.image);
         dma_close(&self.layout);
         alloc.destroy(self);
@@ -61,6 +63,18 @@ fn releaseImage(_: ?*Image, data: ?*anyopaque) callconv(.c) void {
 
 export fn dma_resource(resource: Resource) bool {
     return c.wl_resource_instance_of(resource, &c.wl_buffer_interface, &buffer_requests) != 0;
+}
+
+// The recorder allocates full-sized, linear, non-inverted RGB buffers.
+// Never turn an attached scene buffer into a writable capture target.
+export fn dma_capture_target(graphics: ?*c.struct_graphics, resource: Resource, width: c_int, height: c_int) ?*c.struct_gpu_image {
+    if (resource == null or !dma_resource(resource)) return null;
+    const buffer = wl.owner(Buffer, resource) orelse return null;
+    const layout = &buffer.layout;
+    if (buffer.attachments != 0 or buffer.inverted or layout.width != width or layout.height != height or
+        layout.planes != 1 or layout.format != c.DRM_FORMAT_XRGB8888 or layout.modifier != c.NATIVE_MOD_LINEAR) return null;
+    if (buffer.capture_target == null) buffer.capture_target = c.gpu_import(graphics, layout, true);
+    return buffer.capture_target;
 }
 
 // The placeholder image carries the texture. Its pixels stay unwritten until

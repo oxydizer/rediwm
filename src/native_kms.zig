@@ -97,6 +97,15 @@ pub const Kms = struct {
         if (!c.output_layout(server, &modes, @intCast(self.count))) return false;
         if (outputs.has_gpu) server.render_direct = renderDirect;
         for (self.active()) |*output| if (!output.prepare()) return false;
+        if (@hasDecl(c, "gles_capture_copy")) {
+            if (std.c.getenv("REDIWM_NATIVE_GPU_CAPTURE")) |value| {
+                if (std.mem.eql(u8, std.mem.span(value), "1")) {
+                    server.capture_gpu_offer = captureOffer;
+                    server.capture_gpu_valid = captureValid;
+                    server.capture_gpu_copy = captureCopy;
+                }
+            }
+        }
         self.events = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.display), self.fd, c.WL_EVENT_READABLE, dispatch, self);
         if (self.events == null or (!self.started and !c.seat_init(server))) return false;
         if (!self.started and !c.text_init_direct(server.seat orelse return false)) return false;
@@ -209,11 +218,41 @@ fn paintCursor(server: [*c]Server, head: c_uint, window: [*c]c.struct_surface, t
     return c.direct_cursor_paint(&cursor, target);
 }
 
+fn captureAvailable(server: [*c]Server, index: c_uint) bool {
+    const kms = backend(server);
+    if (index >= kms.count or kms.fd < 0 or kms.count != 1) return false;
+    const output = &kms.outputs[index];
+    return output.enabled and output.usesGpu() and output.hdr == null and output.path.mode.transform == 0;
+}
+
+fn captureOffer(server: [*c]Server, head: c_uint, resource: [*c]c.struct_wl_resource) callconv(.c) bool {
+    if (!captureAvailable(server, head)) return false;
+    var device: c.dev_t = 0;
+    if (!c.dma_capture_device(server.*.graphics, &device)) return false;
+    var modifier: u64 = c.NATIVE_MOD_LINEAR;
+    var device_array: c.struct_wl_array = .{ .size = @sizeOf(c.dev_t), .data = &device };
+    var modifiers: c.struct_wl_array = .{ .size = @sizeOf(u64), .data = &modifier };
+    c.ext_image_copy_capture_session_v1_send_dmabuf_device(resource, &device_array);
+    c.ext_image_copy_capture_session_v1_send_dmabuf_format(resource, c.DRM_FORMAT_XRGB8888, &modifiers);
+    return true;
+}
+
+fn captureValid(server: [*c]Server, head: c_uint, resource: [*c]c.struct_wl_resource, width: c_int, height: c_int) callconv(.c) bool {
+    if (!captureAvailable(server, head)) return false;
+    return c.dma_capture_target(server.*.graphics, resource, width, height) != null;
+}
+
+fn captureCopy(server: [*c]Server, head: c_uint, resource: [*c]c.struct_wl_resource, source: ?*c.struct_gpu_image, cursor: ?*c.pixman_image_t, box: c.struct_rediwm_snap, width: c_int, height: c_int) callconv(.c) bool {
+    if (!captureAvailable(server, head)) return false;
+    const target = c.dma_capture_target(server.*.graphics, resource, width, height) orelse return false;
+    return c.gles_capture_copy(server, source, target, cursor, box, width, height);
+}
+
 fn renderDirect(server: [*c]Server) callconv(.c) bool {
     const kms = backend(server);
     var direct = kms.count != 0 and kms.fd >= 0;
     for (kms.active()) |*output| {
-        if (!output.usesGpu() or c.capture_requested(server, output.index)) direct = false;
+        if (!output.usesGpu() or c.capture_needs_cpu(server, output.index)) direct = false;
     }
     if (kms.cpu_stale and !direct) server.*.damage = c.full_frame(server);
     kms.cpu_stale = direct;

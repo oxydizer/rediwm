@@ -92,6 +92,12 @@ pub const Session = struct {
     reusable_output: bool = false,
     reuse_output: bool = true,
     ticket: u64 = 0,
+    gpu_offer: bool = false,
+    gpu_delivered: u64 = 0,
+    gpu_requested: bool = false,
+    gpu_source: ?*c.struct_gpu_image = null,
+    gpu_cursor: ?*c.pixman_image_t = null,
+    gpu_cursor_box: Box = .{},
 
     fn format(self: *const Session) u32 {
         return if (self.source.window != 0) c.WL_SHM_FORMAT_ARGB8888 else c.WL_SHM_FORMAT_XRGB8888;
@@ -105,6 +111,9 @@ pub const Session = struct {
         if (self.image) |image| _ = c.pixman_image_unref(image);
         self.image = null;
         self.reusable_output = false;
+        self.gpu_source = null;
+        if (self.gpu_cursor) |cursor| _ = c.pixman_image_unref(cursor);
+        self.gpu_cursor = null;
         self.ticket = 0;
     }
 
@@ -134,6 +143,7 @@ pub const Session = struct {
     pub fn stop(self: *Session) void {
         if (!self.active) return;
         self.active = false;
+        if (self.gpu_delivered != 0) std.debug.print("native GPU capture delivered={d}\n", .{self.gpu_delivered});
         self.releaseSpare();
         c.wl_list_remove(&self.link);
         self.fail(c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
@@ -148,6 +158,10 @@ pub const Session = struct {
         if (self.resource == null) return;
         c.ext_image_copy_capture_session_v1_send_buffer_size(self.resource, @intCast(box.width), @intCast(box.height));
         c.ext_image_copy_capture_session_v1_send_shm_format(self.resource, self.format());
+        if (self.gpu_offer) {
+            const announce = self.source.server.capture_gpu_offer orelse unreachable;
+            self.gpu_offer = announce(self.source.server, self.source.head.?.index, self.resource);
+        }
         c.ext_image_copy_capture_session_v1_send_done(self.resource);
     }
 
@@ -180,7 +194,31 @@ pub const Session = struct {
         return if (valid) buffer else null;
     }
 
+    pub fn stageGpu(self: *Session, source: ?*c.struct_gpu_image, cursor: ?*c.pixman_image_t, box: Box) bool {
+        self.gpu_source = source orelse return false;
+        self.gpu_cursor = if (cursor) |image| c.pixman_image_ref(image) else null;
+        self.gpu_cursor_box = box;
+        return true;
+    }
+
+    fn validGpu(self: *const Session) bool {
+        if (!self.gpu_offer or self.buffer == null) return false;
+        const server = self.source.server;
+        const valid = server.capture_gpu_valid orelse return false;
+        return valid(server, self.source.head.?.index, self.buffer, self.width, self.height);
+    }
+
     pub fn present(self: *Session, hi: u32, lo: u32, ns: u32) void {
+        if (self.gpu_requested) {
+            const source = self.gpu_source orelse return self.fail(c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
+            const server = self.source.server;
+            const copy = server.capture_gpu_copy orelse return self.fail(c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
+            if (!self.validGpu() or !copy(server, self.source.head.?.index, self.buffer, source, self.gpu_cursor, self.gpu_cursor_box, self.width, self.height))
+                return self.fail(c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
+            self.gpu_delivered += 1;
+            self.ready(hi, lo, ns);
+            return;
+        }
         const buffer = self.validBuffer() orelse return self.fail(c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
         const row: usize = @intCast(self.width * 4);
         const out_stride: usize = @intCast(c.wl_shm_buffer_get_stride(buffer));
@@ -190,6 +228,10 @@ pub const Session = struct {
         const out: [*]u8 = @ptrCast(c.wl_shm_buffer_get_data(buffer).?);
         for (0..@intCast(self.height)) |y| @memcpy(out[y * out_stride ..][0..row], pixels[y * in_stride ..][0..row]);
         c.wl_shm_buffer_end_access(buffer);
+        self.ready(hi, lo, ns);
+    }
+
+    fn ready(self: *Session, hi: u32, lo: u32, ns: u32) void {
         const frame = self.frame;
         c.ext_image_copy_capture_frame_v1_send_transform(frame, c.WL_OUTPUT_TRANSFORM_NORMAL);
         c.ext_image_copy_capture_frame_v1_send_damage(frame, 0, 0, self.width, self.height);
@@ -226,6 +268,10 @@ pub const Session = struct {
             return c.ext_image_copy_capture_session_v1_send_stopped(self.resource);
         self.paint_cursor = paint_cursor;
         self.source = origin.*;
+        // Only the compositor-created private recorder connection can
+        // negotiate a writable GPU target. Keep public and window SHM paths.
+        self.gpu_offer = view.window == null and paint_cursor and origin.server.capture_gpu_offer != null and
+            @import("native_capture.zig").managedRecorder(client);
         self.active = true;
         c.wl_list_insert(&origin.server.captures, &self.link);
         self.constrain(view.box);
@@ -250,6 +296,7 @@ fn frameGone(resource: Resource) callconv(.c) void {
     session.clearImage();
     session.frame = null;
     session.requested = false;
+    session.gpu_requested = false;
     session.done = false;
     session.retireIfUnused();
 }
@@ -288,7 +335,8 @@ fn capture(_: Client, frame: Resource) callconv(.c) void {
         return c.wl_resource_post_error(frame, c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_ERROR_NO_BUFFER, "missing capture buffer");
     session.requested = true;
     if (!session.active or !allowed(session.source.server)) return session.fail(c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
-    if (session.validBuffer() == null) return session.fail(c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
+    session.gpu_requested = session.validBuffer() == null;
+    if (session.gpu_requested and !session.validGpu()) return session.fail(c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
     c.repaint(session.source.server);
 }
 

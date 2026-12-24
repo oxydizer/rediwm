@@ -281,6 +281,54 @@ export fn gpu_render(server: *Server, image: ?*c.struct_gpu_image, index: c_uint
     return c.glGetError() == c.GL_NO_ERROR and ok;
 }
 
+// Copy the exact, already presented owned scanout into the recorder's
+// negotiated render target. No readback, no scene replay, no CPU atlas.
+fn captureQuad(self: *Graphics, name: c.GLuint, box: Box, solid: bool) void {
+    const program = &self.shaped;
+    const uv = [8]f32{ 0, 0, 1, 0, 0, 1, 1, 1 };
+    const dst = [4]f32{ float(box.x), float(box.y), float(box.width), float(box.height) };
+    c.glUseProgram(program.id);
+    c.glBindTexture(c.GL_TEXTURE_2D, name);
+    c.uniform_2f(program, program.loc.target, float(self.width), float(self.height));
+    c.uniform_4fv(program, program.loc.coords, 2, &uv);
+    c.uniform_4fv(program, program.loc.dst, 1, &dst);
+    c.uniform_1f(program, program.loc.alpha, 1);
+    c.uniform_1f(program, program.loc.@"opaque", if (solid) 1 else 0);
+    c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
+}
+
+export fn gles_capture_copy(server: *Server, source: ?*c.struct_gpu_image, destination: ?*c.struct_gpu_image, cursor: ?*c.pixman_image_t, cursor_box: Box, width: c_int, height: c_int) bool {
+    if (source == null or destination == null or source == destination or gpu_formats(server.graphics) == null) return false;
+    const self = Graphics.from(server.graphics).?;
+    const target = images.Image.from(destination);
+    // A previous CPU-backed frame may have cached its private FBO extent.
+    defer {
+        c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, 0, 0);
+        self.width = 0;
+        self.height = 0;
+    }
+    if (!attach(target.name)) return false;
+    self.width = width;
+    self.height = height;
+    c.glViewport(0, 0, width, height);
+    c.glDisable(c.GL_SCISSOR_TEST);
+    c.glDisable(c.GL_BLEND);
+    self.captureQuad(images.Image.from(source).name, .{ .width = width, .height = height }, true);
+    c.glEnable(c.GL_BLEND);
+    if (cursor) |pixels| {
+        if (images.bindClient(pixels) == null) {
+            c.glFinish();
+            return false;
+        }
+        self.captureQuad(images.attachment(pixels).?.name, cursor_box, false);
+    }
+    const ok = c.glGetError() == c.GL_NO_ERROR;
+    // Publish the writer fence before sending ready. Same-context GL command
+    // order protects scanout reads against subsequent slot reuse.
+    if (!ok or !self.publishFence(server, target)) c.glFinish();
+    return ok;
+}
+
 export fn gles_frame(server: *Server) bool {
     const self = Graphics.from(server.graphics) orelse return false;
     if (self.disabled) return false;

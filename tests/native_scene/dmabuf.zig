@@ -395,3 +395,35 @@ test "exporting a buffer closes every plane when one fails" {
     }
     try std.testing.expectEqual(descriptors, openDescriptors());
 }
+
+test "linear recorder target is imported once and retired with its buffer" {
+    const fd = std.c.memfd_create("capture-target", 0);
+    try expect(fd >= 0);
+    defer _ = std.c.close(fd);
+    try expect(std.c.ftruncate(fd, 64 * 48 * 4) == 0);
+    import_fails = false;
+    timeline_fails = false;
+    wait_fails = false;
+    signal_fails = false;
+    fence_fails = false;
+    try setup();
+    defer c.dma_finish(pool);
+    var device: c.dev_t = 0;
+    try expect(c.dma_capture_device(server.graphics, &device));
+    trace.bindGlobal(&c.zwp_linux_dmabuf_v1_interface, &client, pool, 4, manager);
+    const proxy: ?*c.struct_wl_client = @ptrCast(&client);
+    slots[manager].as(c.struct_zwp_linux_dmabuf_v1_interface).create_params.?(proxy, &slots[manager].resource, first_params);
+    const params_resource = &slots[first_params].resource;
+    const requests = slots[first_params].as(c.struct_zwp_linux_buffer_params_v1_interface);
+    requests.add.?(proxy, params_resource, std.c.dup(fd), 0, 0, 64 * 4, 0, 0);
+    requests.create_immed.?(proxy, params_resource, first_buffer, 64, 48, c.DRM_FORMAT_XRGB8888, 0);
+    const buffer = &slots[first_buffer].resource;
+    try expect(c.dma_resource(buffer));
+    try expect(c.dma_capture_target(server.graphics, buffer, 63, 48) == null);
+    const target = c.dma_capture_target(server.graphics, buffer, 64, 48) orelse return error.TargetImportFailed;
+    try expect(c.dma_capture_target(server.graphics, buffer, 64, 48) == target);
+    try std.testing.expectEqual(@as(isize, 2), images_alive);
+    trace.wl_resource_destroy(buffer);
+    trace.wl_resource_destroy(params_resource);
+    try std.testing.expectEqual(@as(isize, 0), images_alive);
+}

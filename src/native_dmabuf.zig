@@ -62,6 +62,14 @@ fn shareTable(bytes: []const u8) ?c_int {
     return null;
 }
 
+// Narrow initial recording contract: a single-plane linear XRGB target.
+export fn dma_capture_device(graphics: ?*c.struct_graphics, device: *c.dev_t) bool {
+    const formats = from(c.gpu_formats(graphics)) orelse return false;
+    if (!formats.supports(c.DRM_FORMAT_XRGB8888, c.NATIVE_MOD_LINEAR)) return false;
+    device.* = formats.device;
+    return true;
+}
+
 fn arrayOf(bytes: []const u8) c.struct_wl_array {
     return .{ .data = @ptrCast(@constCast(bytes.ptr)), .size = bytes.len };
 }

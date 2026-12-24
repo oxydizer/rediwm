@@ -1,5 +1,6 @@
 #pragma once
 #include "server.h"
+#include <sys/types.h>
 
 enum { DMA_PLANES = 4 };
 struct dma_layout {
@@ -34,6 +35,8 @@ void dma_finish(struct dma_formats *);
 bool dma_offer(struct dma_formats *, uint32_t format, uint64_t modifier);
 const char *dma_node(struct dma_formats *);
 bool dma_resource(struct wl_resource *);
+bool dma_capture_device(struct graphics *, dev_t *);
+struct gpu_image *dma_capture_target(struct graphics *, struct wl_resource *, int width, int height);
 pixman_image_t *dma_acquire(struct wl_client *, struct surface *);
 const struct dma_layout *dma_scanout(pixman_image_t *);
 bool dma_export(struct gbm_bo *, struct dma_layout *);

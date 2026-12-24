@@ -531,3 +531,85 @@ test "successive output capture frames overwrite staging and retain presentation
         trace.wl_resource_destroy(&frame_resource.resource);
     }
 }
+
+// The GPU path borrows the owned scanout until its matching presentation.
+// A fake recorder capability and GPU backend allow the same protocol
+// fixture to prove that discard, buffer loss and lock cannot write pixels.
+var gpu_marker: c.struct_wl_listener = .{};
+var gpu_client_word: u64 align(16) = 0;
+var gpu_source_word: u64 align(16) = 0;
+var gpu_copies: usize = 0;
+var gpu_copy_fails = false;
+
+export fn wl_client_get_destroy_listener(client: ?*c.struct_wl_client, _: c.wl_notify_func_t) [*c]c.struct_wl_listener {
+    return if (client == @as(?*c.struct_wl_client, @ptrCast(&gpu_client_word))) &gpu_marker else null;
+}
+
+fn gpuOffer(_: [*c]Server, head: c_uint, _: Resource) callconv(.c) bool {
+    return head == 1;
+}
+fn gpuValid(_: [*c]Server, head: c_uint, buffer: Resource, width: c_int, height: c_int) callconv(.c) bool {
+    return head == 1 and trace.number(buffer) == buffer_slot + 3 and width == 48 and height == 48;
+}
+fn gpuCopy(_: [*c]Server, head: c_uint, buffer: Resource, source: ?*c.struct_gpu_image, cursor: ?*Image, box: c.struct_rediwm_snap, width: c_int, height: c_int) callconv(.c) bool {
+    std.debug.assert(head == 1 and trace.number(buffer) == buffer_slot + 3);
+    std.debug.assert(source == @as(?*c.struct_gpu_image, @ptrCast(&gpu_source_word)));
+    std.debug.assert(width == 48 and height == 48 and box.x == -1 and box.y == 3);
+    std.debug.assert(c.pixman_image_get_data(cursor)[0] == 0x7f123456);
+    gpu_copies += 1;
+    return !gpu_copy_fails;
+}
+
+test "managed GPU capture uses the matching presented source only and retires on lock" {
+    trace.reset();
+    trace.event_arguments = eventArguments;
+    try setupShot();
+    defer _ = c.pixman_image_unref(server.output);
+    defer for (source_slot..frame_slot + 1) |id| {
+        if (live(id)) trace.wl_resource_destroy(&slots[id].resource);
+    };
+    server.capture_gpu_offer = gpuOffer;
+    server.capture_gpu_valid = gpuValid;
+    server.capture_gpu_copy = gpuCopy;
+    gpu_copies = 0;
+    gpu_copy_fails = false;
+    try expect(c.capture_init(&server));
+    trace.bindGlobal(&c.ext_output_image_capture_source_manager_v1_interface, null, &server, 1, output_manager);
+    trace.bindGlobal(&c.ext_image_copy_capture_manager_v1_interface, null, &server, 1, copy_manager);
+    slots[head_slot + 1].data = &server.heads[1];
+    const client: ?*c.struct_wl_client = @ptrCast(&gpu_client_word);
+    slots[output_manager].as(c.struct_ext_output_image_capture_source_manager_v1_interface).create_source.?(client, &slots[output_manager].resource, source_slot, &slots[head_slot + 1].resource);
+    slots[copy_manager].as(c.struct_ext_image_copy_capture_manager_v1_interface).create_session.?(client, &slots[copy_manager].resource, session_slot, &slots[source_slot].resource, 1);
+    for (0..3) |i| {
+        slots[session_slot].as(c.struct_ext_image_copy_capture_session_v1_interface).create_frame.?(client, &slots[session_slot].resource, frame_slot);
+        const frame_resource = &slots[frame_slot];
+        const requests = frame_resource.as(c.struct_ext_image_copy_capture_frame_v1_interface);
+        requests.attach_buffer.?(client, &frame_resource.resource, &slots[buffer_slot + 3].resource);
+        requests.capture.?(client, &frame_resource.resource);
+        try expect(c.capture_requested(&server, 1) and c.capture_needs_gpu(&server, 1) and !c.capture_needs_cpu(&server, 1));
+        const cursor = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 2, 2, null, 0) orelse return error.OutOfMemory;
+        c.pixman_image_get_data(cursor)[0] = 0x7f123456;
+        const source: ?*c.struct_gpu_image = @ptrCast(&gpu_source_word);
+        const box: c.struct_rediwm_snap = .{ .x = -1, .y = 3, .width = 2, .height = 2 };
+        var staged = c.capture_submit_gpu(&server, 1, source, cursor, box);
+        try expect(staged != 0);
+        try std.testing.expectEqual(@as(usize, i), gpu_copies);
+        if (i == 0) {
+            c.capture_discarded(&server, staged);
+            c.capture_presented(&server, staged, 0, 0, 0);
+            try std.testing.expectEqual(@as(usize, 0), gpu_copies);
+            try expect(c.capture_needs_gpu(&server, 1));
+            staged = c.capture_submit_gpu(&server, 1, source, cursor, box);
+        }
+        _ = c.pixman_image_unref(cursor);
+        if (i == 1) gpu_copy_fails = true;
+        if (i == 2) {
+            server.locker = &server.guard;
+            c.desktop_stop_capture(&server);
+        }
+        c.capture_presented(&server, staged, 0, 0, 0);
+        try std.testing.expectEqual(@as(usize, @min(i + 1, 2)), gpu_copies);
+        trace.wl_resource_destroy(&frame_resource.resource);
+    }
+    try expect(!c.desktop_capturing(&server));
+}

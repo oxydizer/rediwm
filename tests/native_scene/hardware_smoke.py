@@ -151,11 +151,14 @@ def main() -> int:
     parser.add_argument("--profile-kms-fence", action="store_true", help="Also sample the accepted owned SDR scanout buffer write fence without waiting")
     parser.add_argument("--wlroots", action="store_true", help="Use the default wlroots compositor and existing IPC for the benchmark")
     parser.add_argument("--benchmark", action="store_true", help="Run the deterministic private GLX/recording IPC workload; requires at least 80 seconds, supervised accelerated Xwayland")
+    parser.add_argument("--gpu-capture", action="store_true", help="Require managed recorder DMA-BUF delivery, not SHM fallback")
     parser.add_argument("--fresh-capture-staging", action="store_true", help="Use a fresh private output staging allocation per capture for A/B qualification")
     x = parser.add_mutually_exclusive_group()
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.gpu_capture and (not args.benchmark or args.wlroots or args.fresh_capture_staging):
+        parser.error("--gpu-capture requires the native benchmark without fresh SHM staging")
     if args.wlroots and (not args.benchmark or args.profile_kms or args.profile_kms_target or args.profile_kms_fence or args.fresh_capture_staging):
         parser.error("--wlroots requires --benchmark and does not use native KMS/capture profiling flags")
     if not args.wlroots and (args.profile_kms_fence or args.benchmark):
@@ -216,6 +219,11 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_KMS_FENCE", None)
     if args.profile_kms_fence:
         env["REDIWM_NATIVE_KMS_FENCE"] = "1"
+    env.pop("REDIWM_NATIVE_GPU_CAPTURE", None)
+    env.pop("REDIWM_RECORDER_GPU_CAPTURE", None)
+    if args.gpu_capture:
+        env["REDIWM_NATIVE_GPU_CAPTURE"] = "1"
+        env["REDIWM_RECORDER_GPU_CAPTURE"] = "1"
     env["REDIWM_NATIVE_CAPTURE_REUSE"] = "0" if args.fresh_capture_staging else "1"
     if args.profile_kms or args.profile_kms_target:
         env["REDIWM_NATIVE_KMS_TIMING"] = "1"
@@ -227,7 +235,7 @@ def main() -> int:
           flush=True)
     workload_ok = True
     with log.open("wb") as stream:
-        stream.write((shlex.join(launch) + "\nCapture staging: " + ("fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
+        stream.write((shlex.join(launch) + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
         stream.flush()
         try:
             if args.benchmark:
@@ -278,6 +286,16 @@ def main() -> int:
         if not groups[0] or any(group != groups[0] for group in groups[1:]):
             print("Complete KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
             return 1
+    if args.gpu_capture:
+        session_log = root / "state/rediwm-native/session.log"
+        contents = session_log.read_text(errors="replace") if session_log.exists() else ""
+        deliveries = [line for line in contents.splitlines() if line.startswith("native GPU capture delivered=")]
+        encoder = [line for line in contents.splitlines() if "gpu capture recording through" in line]
+        fallback = [line for line in contents.splitlines() if "gpu capture unavailable:" in line]
+        print("\n".join(deliveries + encoder + fallback), flush=True)
+        if not deliveries or not encoder or fallback:
+            print("DMA-BUF recording transport NOT qualified.", flush=True)
+            workload_ok = False
     if status not in (0, 124) or not acknowledged or not workload_ok:
         print("\n".join(log.read_text(errors="replace").splitlines()[-20:]), flush=True)
         return 1

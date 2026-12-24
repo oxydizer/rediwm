@@ -333,6 +333,13 @@ export fn kms_gpu_frame(handle: ?*c.struct_kms_gpu, slot: c_uint, cursor: ?*cons
     return from(handle).?.frame(slot, cursor);
 }
 
+// Borrowed until the matching flip is delivered or the capture is retired.
+export fn kms_gpu_capture_image(handle: ?*c.struct_kms_gpu, slot: c_uint) ?*c.struct_gpu_image {
+    const gpu = from(handle) orelse return null;
+    if (slot >= gpu.targets.len or gpu.hdr_white != 0) return null;
+    return gpu.targets[slot].image;
+}
+
 // Only the owned RGB target is eligible, never a bypassed client buffer.
 export fn kms_gpu_probe_fd(handle: ?*c.struct_kms_gpu, slot: c_uint) c_int {
     const gpu = from(handle) orelse return -1;

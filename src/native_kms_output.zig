@@ -397,7 +397,7 @@ pub const Controller = struct {
         }
         c.submit_frames(server, self.index);
         const capture_started = if (self.timing.target_enabled) nowNs() else 0;
-        self.capture_ticket = c.capture_submit(server, self.index);
+        self.capture_ticket = self.stageCapture(&cursor);
         if (self.timing.target_enabled) {
             self.timing.stages.capture_staged = self.capture_ticket != 0;
             if (capture_started != 0) self.timing.stages.capture_submit_ns = nowNs() -| capture_started;
@@ -407,6 +407,34 @@ pub const Controller = struct {
         self.pending = true;
         outcome = if (self.bypass) .bypass else if (self.gpu_pending) .gpu else .software;
         return true;
+    }
+
+    fn stageCapture(self: *Controller, cursor: *const Cursor) u64 {
+        const server = self.kms.server;
+        if (@hasDecl(c, "gles_capture_copy")) {
+            if (self.gpu_pending and !self.bypass and self.hdr == null and c.capture_needs_gpu(server, self.index)) {
+                const source = c.kms_gpu_capture_image(self.gpu, 1 - self.front);
+                // The primary already includes a software cursor. For a
+                // separate hardware cursor, snapshot only its small image
+                // now; never use a later cursor position on presentation.
+                var image: ?*c.pixman_image_t = null;
+                defer if (image) |pixels| {
+                    _ = c.pixman_image_unref(pixels);
+                };
+                const box = cursor.stamp.position;
+                if (self.hardware_cursor and cursor.image != null) {
+                    if (box.width <= 0 or box.height <= 0 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE)
+                        return c.capture_submit(server, self.index);
+                    image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, box.width, box.height, null, 0) orelse return c.capture_submit(server, self.index);
+                    var local = cursor.*;
+                    local.stamp.position.x = 0;
+                    local.stamp.position.y = 0;
+                    if (!c.direct_cursor_paint(&local, image)) return c.capture_submit(server, self.index);
+                }
+                return c.capture_submit_gpu(server, self.index, source, image, box);
+            }
+        }
+        return c.capture_submit(server, self.index);
     }
 
     fn confirmCoverage(self: *Controller) void {

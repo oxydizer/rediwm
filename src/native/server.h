@@ -11,6 +11,7 @@
 #include <wayland-server-core.h>
 
 struct graphics;
+struct gpu_image;
 
 enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
 struct server;
@@ -42,6 +43,11 @@ struct server {
   struct wl_list captures;
   uint64_t capture_epoch, capture_ticket, capture_clipboard_sequence;
   bool capture_suspended;
+  // Optional physical GLES capture. Only the private recorder negotiates it.
+  bool (*capture_gpu_offer)(struct server *, unsigned, struct wl_resource *);
+  bool (*capture_gpu_valid)(struct server *, unsigned, struct wl_resource *, int, int);
+  bool (*capture_gpu_copy)(struct server *, unsigned, struct wl_resource *, struct gpu_image *,
+                           pixman_image_t *, struct rediwm_snap, int, int);
   uint64_t capture_layout_revision;
   void *desktop_capture_pending;
   pixman_image_t *output;

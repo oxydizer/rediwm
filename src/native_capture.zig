@@ -1,6 +1,7 @@
-// SHM image-copy sessions. Stage the exact submission in compositor memory.
+// Image-copy sessions. Stage SHM privately or retain the owned GPU submission.
 // Publish to the client only on presentation and after checking source
 // lifetime and the lock guard again.
+const std = @import("std");
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const Session = @import("native_capture_session.zig").Session;
@@ -16,10 +17,30 @@ comptime {
     _ = screenshot.desktop_recording_source;
 }
 
+// The listener is a capability marker owned by the actual connection, not
+// a process name or client-supplied flag. It disappears on disconnect.
+fn recorderGone(listener: [*c]c.struct_wl_listener, _: ?*anyopaque) callconv(.c) void {
+    const ptr: *c.struct_wl_listener = listener;
+    c.wl_list_remove(&ptr.link);
+    std.heap.c_allocator.destroy(ptr);
+}
+
+pub fn managedRecorder(client: wl.Client) bool {
+    return client != null and c.wl_client_get_destroy_listener(client, recorderGone) != null;
+}
+
 // Trusted shell's private socket; on failure the caller still owns fd.
 export fn desktop_recording_client_create(server: *Server, fd: c_int) ?*anyopaque {
     if (!allowed(server) or !server.presentation_available or fd < 0) return null;
-    return c.wl_client_create(server.display, fd);
+    const client = c.wl_client_create(server.display, fd) orelse return null;
+    if (server.capture_gpu_offer != null) {
+        // Allocation failure merely leaves the recorder on the SHM path.
+        if (std.heap.c_allocator.create(c.struct_wl_listener)) |listener| {
+            listener.* = .{ .notify = recorderGone };
+            c.wl_client_add_destroy_listener(client, listener);
+        } else |_| {}
+    }
+    return client;
 }
 
 export fn desktop_capturing(server: *Server) bool {
@@ -58,9 +79,34 @@ export fn capture_requested(server: *Server, head: c_uint) bool {
     return false;
 }
 
+// A GPU-only request does not need the CPU-backed atlas. Screenshots,
+// public capture and isolated window capture still do.
+export fn capture_needs_cpu(server: *Server, head: c_uint) bool {
+    if (screenshot.requested(server, head)) return true;
+    var sessions = Sessions.init(&server.captures);
+    while (sessions.next()) |session| {
+        if (!session.waiting() or session.gpu_requested) continue;
+        if (session.source.locate()) |view| if (view.head == head) return true;
+    }
+    return false;
+}
+
+export fn capture_needs_gpu(server: *Server, head: c_uint) bool {
+    var sessions = Sessions.init(&server.captures);
+    while (sessions.next()) |session| {
+        if (!session.waiting() or !session.gpu_requested) continue;
+        if (session.source.locate()) |view| if (view.head == head) return true;
+    }
+    return false;
+}
+
 /// Copies this submission for every waiting session on the output. The
 /// ticket names the submission; zero means that nothing was staged.
 export fn capture_submit(server: *Server, head: c_uint) u64 {
+    return capture_submit_gpu(server, head, null, null, .{});
+}
+
+export fn capture_submit_gpu(server: *Server, head: c_uint, source: ?*c.struct_gpu_image, cursor: ?*c.pixman_image_t, cursor_box: c.struct_rediwm_snap) u64 {
     if (!allowed(server)) return 0;
     var ticket: u64 = 0;
     var sessions = Sessions.init(&server.captures);
@@ -68,7 +114,12 @@ export fn capture_submit(server: *Server, head: c_uint) u64 {
         if (!session.waiting()) continue;
         const view = session.source.locate() orelse continue;
         if (view.head != head) continue;
-        if (!session.stage(view)) {
+        if (session.gpu_requested) {
+            if (!session.stageGpu(source, cursor, cursor_box)) {
+                session.fail(c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
+                continue;
+            }
+        } else if (!session.stage(view)) {
             session.fail(c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
             continue;
         }

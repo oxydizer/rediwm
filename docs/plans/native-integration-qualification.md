@@ -337,3 +337,31 @@ claim of full desktop parity. Remaining or separately qualified areas:
 Use the actual hardware and real login tests for these qualification
 steps. No default change should be made solely because a headless,
 mocked-driver, nested or private-VT test passes.
+
+### Opt-in GPU-resident recording
+
+The first DMA-BUF capture lane is restricted to the managed recorder's private
+Wayland connection, a single upright SDR KMS head and the GLES renderer.
+The recorder negotiates a linear XRGB8888 destination and VAAPI imports it.
+SHM remains available for screenshots, window capture, public clients and
+unsupported devices. The experimental path is off by default.
+
+The capture ticket borrows the owned scanout slot until that exact flip
+completes. It retains a small snapshot of the hardware cursor, if any. Only
+after presentation and the current capture epoch/lock checks does the GPU
+copy the full scanout into the recorder's destination. It publishes a writer
+fence before ready (or drains GL when fence export fails). The recorder
+owns its pool; no scanout descriptors are given to it. The scanout slot is
+reused only under same-context GL ordering. The normal CPU atlas is not
+required for a DMA-BUF-only request.
+
+Compare two runs from the same qualified native prefix, using the fixed
+90-second `hardware_smoke.py --benchmark --supervised --xwayland-gl
+--profile-kms-fence` workload. Add `--gpu-capture` for the second run. It
+fails qualification unless the compositor reports GPU deliveries, the
+recorder reports DMA-BUF encoding, the recording receipt succeeds and no
+SHM fallback is reported. Check the saved recording visually, including
+cursor, colors, orientation and moving GLX content. Compare compositor CPU
+seconds, timing and actual deadline misses; the capture staging time in
+KMS telemetry no longer includes the GPU copy at presentation. The GPU
+path is not qualified merely because a recording was saved.

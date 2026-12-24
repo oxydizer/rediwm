@@ -126,6 +126,7 @@ const Capture = struct {
     /// The C2 opt-in gate: GPU-resident capture is enabled by the caller's
     /// environment until its qualification completes.
     gpu_wanted: bool = false,
+    gpu_refused: bool = false,
     /// What the session's DMA-BUF constraints offered (`dmabuf_format`).
     gpu_offers: std.ArrayList(dmabuf.Offered) = .empty,
     /// The device wlroots named for DMA-BUF allocation (`dmabuf_device`).
@@ -420,8 +421,15 @@ const Capture = struct {
             .failed => |info| {
                 frame.destroy();
                 self.frame = null;
-                self.stopped = true;
                 const reason = @backingInt(info.reason);
+                // Refusal before the first GPU frame may use the existing
+                // safe SHM fallback. A stopped source must never be reopened.
+                if (self.gpu_pool != null and self.gpu_imports == null and
+                    reason == @backingInt(ext.ImageCopyCaptureFrameV1.FailureReason.buffer_constraints)) {
+                    self.gpu_refused = true;
+                    return;
+                }
+                self.stopped = true;
                 self.failure = switch (reason) {
                     @backingInt(ext.ImageCopyCaptureFrameV1.FailureReason.buffer_constraints) => error.CaptureBufferConstraints,
                     @backingInt(ext.ImageCopyCaptureFrameV1.FailureReason.stopped) => error.CaptureSourceStopped,
@@ -518,6 +526,11 @@ pub fn run(target: Target, path: [:0]const u8, region: ?Region, display_fd: c_in
             break;
         }
         if (capture.stopped) break;
+        if (capture.gpu_refused) {
+            capture.gpu_refused = false;
+            try capture.fallBack(source, "capture target rejected");
+            continue;
+        }
         if (capture.gpu_pending) {
             // Outside any Wayland listener: the probe and the pool roundtrip
             // the display here.
