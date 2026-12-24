@@ -253,7 +253,10 @@ pub const Controller = struct {
             }
             c.kms_gpu_release(self.gpu, slot);
         }
-        if (self.submitGpu(c.kms_gpu_frame(self.gpu, slot, if (hardware) null else cursor))) return true;
+        const rendered = c.kms_gpu_frame(self.gpu, slot, if (hardware) null else cursor);
+        if (self.submitGpu(rendered)) return true;
+        const reason: []const u8 = if (rendered == 0) "renderer could not produce a target" else "DRM rejected the rendered framebuffer";
+        std.debug.print("native KMS GPU head={d} disabled: {s}; using software scanout\n", .{ self.index, reason });
         self.disabled = true;
         if (self.hdr != null and !self.enabled) self.dropHdr();
         if (kms.cpu_stale) {

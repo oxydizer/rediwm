@@ -68,15 +68,31 @@ const Gpu = struct {
     }
 
     fn allocate(self: *Gpu, path: *const Path) bool {
-        self.device = c.gbm_create_device(self.fd) orelse return false;
+        self.device = c.gbm_create_device(self.fd) orelse {
+            std.debug.print("native KMS GPU head={d} unavailable: gbm_create_device failed\n", .{self.head});
+            return false;
+        };
         const format: u32 = if (path.hdr_white != 0) c.DRM_FORMAT_XRGB2101010 else c.DRM_FORMAT_XRGB8888;
-        for (&self.targets) |*target| {
-            target.bo = c.gbm_bo_create(self.device, @intCast(path.mode.width), @intCast(path.mode.height), format, c.GBM_BO_USE_SCANOUT | c.GBM_BO_USE_RENDERING) orelse return false;
-            if (!self.register(target)) return false;
+        for (&self.targets, 0..) |*target, slot| {
+            target.bo = c.gbm_bo_create(self.device, @intCast(path.mode.width), @intCast(path.mode.height), format, c.GBM_BO_USE_SCANOUT | c.GBM_BO_USE_RENDERING) orelse {
+                std.debug.print("native KMS GPU head={d} slot={d} unavailable: GBM scanout allocation failed, format={x}\n", .{ self.head, slot, format });
+                return false;
+            };
+            const modifier = c.gbm_bo_get_modifier(target.bo);
+            if (!self.register(target)) {
+                std.debug.print("native KMS GPU head={d} slot={d} unavailable: framebuffer registration failed, format={x} modifier={x} planes={d}\n", .{ self.head, slot, format, modifier, c.gbm_bo_get_plane_count(target.bo) });
+                return false;
+            }
             var layout: c.struct_dma_layout = undefined;
-            if (!c.dma_export(target.bo, &layout)) return false;
+            if (!c.dma_export(target.bo, &layout)) {
+                std.debug.print("native KMS GPU head={d} slot={d} unavailable: DMA-BUF export failed, modifier={x}\n", .{ self.head, slot, modifier });
+                return false;
+            }
             defer c.dma_close(&layout);
-            target.image = c.gpu_import(self.server.graphics, &layout, true) orelse return false;
+            target.image = c.gpu_import(self.server.graphics, &layout, true) orelse {
+                std.debug.print("native KMS GPU head={d} slot={d} unavailable: renderer target import failed, format={x} modifier={x}\n", .{ self.head, slot, format, modifier });
+                return false;
+            };
         }
         var width: u64 = undefined;
         var height: u64 = undefined;
@@ -242,11 +258,27 @@ fn from(handle: ?*c.struct_kms_gpu) ?*Gpu {
 
 export fn kms_gpu_create(server: *Server, fd: c_int, path: *const Path, head: c_uint) ?*c.struct_kms_gpu {
     var modifiers: u64 = 0;
-    if (path.mode.transform != 0 or c.gpu_formats(server.graphics) == null or
-        c.drmGetCap(fd, c.DRM_CAP_ADDFB2_MODIFIERS, &modifiers) != 0 or modifiers == 0) return null;
-    const gpu = alloc.create(Gpu) catch return null;
+    if (path.mode.transform != 0) {
+        std.debug.print("native KMS GPU head={d} unavailable: transformed output\n", .{head});
+        return null;
+    }
+    if (c.gpu_formats(server.graphics) == null) {
+        std.debug.print("native KMS GPU head={d} unavailable: no renderer DMA-BUF formats\n", .{head});
+        return null;
+    }
+    if (c.drmGetCap(fd, c.DRM_CAP_ADDFB2_MODIFIERS, &modifiers) != 0 or modifiers == 0) {
+        std.debug.print("native KMS GPU head={d} unavailable: DRM framebuffer modifiers unsupported\n", .{head});
+        return null;
+    }
+    const gpu = alloc.create(Gpu) catch {
+        std.debug.print("native KMS GPU head={d} unavailable: controller allocation failed\n", .{head});
+        return null;
+    };
     gpu.* = .{ .server = server, .fd = fd, .head = head, .crtc = path.crtc, .hdr_white = path.hdr_white };
-    if (gpu.allocate(path)) return @ptrCast(gpu);
+    if (gpu.allocate(path)) {
+        std.debug.print("native KMS GPU head={d} ready: format={x} modifier={x}\n", .{ head, c.gbm_bo_get_format(gpu.targets[0].bo), c.gbm_bo_get_modifier(gpu.targets[0].bo) });
+        return @ptrCast(gpu);
+    }
     gpu.destroy();
     return null;
 }

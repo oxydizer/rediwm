@@ -69,6 +69,12 @@ pub const Trace = struct {
     early_queue_gaps: u64 = 0,
     long_queue_waits: u64 = 0,
     invalid_clock: u64 = 0,
+    invalid_submit: u64 = 0,
+    missing_clock: u64 = 0,
+    kernel_before_queue: u64 = 0,
+    queue_ahead_max_ns: u64 = 0,
+    kernel_after_callback: u64 = 0,
+    kernel_ahead_max_ns: u64 = 0,
     submit_wall: Metric = .{},
     primary_wall: Metric = .{},
     queue_wait: Metric = .{},
@@ -108,7 +114,10 @@ pub const Trace = struct {
         const valid_clock = self.attempt_ns != 0 and now_ns >= self.attempt_ns;
         if (valid_clock) {
             self.submit_wall.add(now_ns - self.attempt_ns);
-        } else self.invalid_clock +|= 1;
+        } else {
+            self.invalid_clock +|= 1;
+            self.invalid_submit +|= 1;
+        }
         switch (outcome) {
             .failed => self.failed +|= 1,
             .kept => self.kept +|= 1,
@@ -132,13 +141,29 @@ pub const Trace = struct {
         const submitted = self.pending orelse return;
         self.pending = null;
         self.completed +|= 1;
-        const valid = submitted.queue_ns != 0 and kernel_ns >= submitted.queue_ns and callback_ns >= kernel_ns;
-        if (valid) {
+        const queue_known = submitted.queue_ns != 0 and kernel_ns != 0;
+        const callback_known = callback_ns != 0 and kernel_ns != 0;
+        const queue_valid = queue_known and kernel_ns >= submitted.queue_ns;
+        const callback_valid = callback_known and callback_ns >= kernel_ns;
+        const valid = queue_valid and callback_valid;
+        // Validate each interval separately. A kernel timestamp preceding
+        // submission may still give a usable callback-lag measurement.
+        if (queue_valid) {
             const wait = kernel_ns - submitted.queue_ns;
             self.queue_wait.add(wait);
-            self.dispatch_lag.add(callback_ns - kernel_ns);
             if (self.period_ns != 0 and wait > self.period_ns +| tolerance) self.long_queue_waits +|= 1;
-        } else self.invalid_clock +|= 1;
+        } else if (queue_known) {
+            self.kernel_before_queue +|= 1;
+            self.queue_ahead_max_ns = @max(self.queue_ahead_max_ns, submitted.queue_ns - kernel_ns);
+        }
+        if (callback_valid) {
+            self.dispatch_lag.add(callback_ns - kernel_ns);
+        } else if (callback_known) {
+            self.kernel_after_callback +|= 1;
+            self.kernel_ahead_max_ns = @max(self.kernel_ahead_max_ns, kernel_ns - callback_ns);
+        }
+        if (!queue_known or !callback_known) self.missing_clock +|= 1;
+        if (!valid) self.invalid_clock +|= 1;
         if (self.previous) |prior| {
             if (sequence > prior.sequence and kernel_ns >= prior.time_ns) {
                 const gap = sequence - prior.sequence - 1;
@@ -164,8 +189,8 @@ pub const Trace = struct {
     }
 
     pub fn report(self: *const Trace, head: u32, connector: u32, end_ns: u64) void {
-        std.debug.print("clint-kms head={d} connector={d} refresh_mhz={d} elapsed_ms={d} publishes={d} coalesced={d} requests={d} attempts={d} kept={d} modesets={d} failed={d} queued={d} completed={d} abandoned={d} gpu={d} bypass={d} software={d} sequence_gaps={d} early_attempt_gaps={d} early_queue_gaps={d} long_queue_waits={d} invalid_clock={d}\n", .{
-            head, connector, self.refresh_mhz, (end_ns -| self.started_ns) / ms, self.publishes, self.coalesced, self.requests, self.attempts, self.kept, self.modesets, self.failed, self.queued, self.completed, self.abandoned, self.gpu, self.bypass, self.software, self.sequence_gaps, self.early_attempt_gaps, self.early_queue_gaps, self.long_queue_waits, self.invalid_clock,
+        std.debug.print("clint-kms head={d} connector={d} refresh_mhz={d} elapsed_ms={d} publishes={d} coalesced={d} requests={d} attempts={d} kept={d} modesets={d} failed={d} queued={d} completed={d} abandoned={d} gpu={d} bypass={d} software={d} sequence_gaps={d} early_attempt_gaps={d} early_queue_gaps={d} long_queue_waits={d} invalid_clock={d} invalid_submit={d} missing_clock={d} kernel_before_queue={d} queue_ahead_max_us={d} kernel_after_callback={d} kernel_ahead_max_us={d}\n", .{
+            head, connector, self.refresh_mhz, (end_ns -| self.started_ns) / ms, self.publishes, self.coalesced, self.requests, self.attempts, self.kept, self.modesets, self.failed, self.queued, self.completed, self.abandoned, self.gpu, self.bypass, self.software, self.sequence_gaps, self.early_attempt_gaps, self.early_queue_gaps, self.long_queue_waits, self.invalid_clock, self.invalid_submit, self.missing_clock, self.kernel_before_queue, self.queue_ahead_max_ns / 1000, self.kernel_after_callback, self.kernel_ahead_max_ns / 1000,
         });
         std.debug.print("clint-kms-latency head={d} connector={d} submit_samples={d} submit_mean_us={d} submit_p95_upper_us={d} submit_max_us={d} primary_samples={d} primary_mean_us={d} primary_p95_upper_us={d} primary_max_us={d} queue_samples={d} queue_mean_us={d} queue_p95_upper_us={d} queue_max_us={d} dispatch_samples={d} dispatch_mean_us={d} dispatch_p95_upper_us={d} dispatch_max_us={d}\n", .{
             head, connector, self.submit_wall.count, self.submit_wall.meanUs(), self.submit_wall.p95UpperUs(), self.submit_wall.max_ns / 1000, self.primary_wall.count, self.primary_wall.meanUs(), self.primary_wall.p95UpperUs(), self.primary_wall.max_ns / 1000, self.queue_wait.count, self.queue_wait.meanUs(), self.queue_wait.p95UpperUs(), self.queue_wait.max_ns / 1000, self.dispatch_lag.count, self.dispatch_lag.meanUs(), self.dispatch_lag.p95UpperUs(), self.dispatch_lag.max_ns / 1000,
@@ -222,6 +247,10 @@ test "native KMS timing counts kept frames, cancellation and invalid clocks with
     try std.testing.expectEqual(@as(u64, 1), trace.abandoned);
     try std.testing.expectEqual(@as(u64, 1), trace.invalid_clock);
     try std.testing.expectEqual(@as(u64, 0), trace.queue_wait.count);
+    try std.testing.expectEqual(@as(u64, 1), trace.kernel_before_queue);
+    try std.testing.expectEqual(@as(u64, 2 * ms), trace.queue_ahead_max_ns);
+    try std.testing.expectEqual(@as(u64, 1), trace.dispatch_lag.count);
+    try std.testing.expectEqual(@as(u64, 4 * ms), trace.dispatch_lag.max_ns);
 }
 
 test "native KMS timing histogram is bounded and retains long stalls" {
@@ -232,4 +261,19 @@ test "native KMS timing histogram is bounded and retains long stalls" {
     try std.testing.expectEqual(@as(u64, 2000 * ms), metric.max_ns);
     metric.add(2100 * ms);
     try std.testing.expectEqual(@as(u64, 2_100_000), metric.p95UpperUs());
+}
+
+test "native KMS timing preserves valid queue samples when the kernel reports a future vblank" {
+    var trace = Trace.init(ms, 60_000);
+    flip(&trace, 2, 3, 4, 10, 7, 6);
+    try std.testing.expectEqual(@as(u64, 1), trace.kernel_after_callback);
+    try std.testing.expectEqual(@as(u64, ms), trace.kernel_ahead_max_ns);
+    try std.testing.expectEqual(@as(u64, 1), trace.queue_wait.count);
+    try std.testing.expectEqual(@as(u64, 0), trace.dispatch_lag.count);
+    trace.begin(8 * ms);
+    trace.finish(9 * ms, .gpu); // no accepted timestamp
+    trace.presented(11, 10 * ms, 11 * ms);
+    try std.testing.expectEqual(@as(u64, 1), trace.missing_clock);
+    try std.testing.expectEqual(@as(u64, 2), trace.invalid_clock);
+    try std.testing.expectEqual(@as(u64, 1), trace.dispatch_lag.count);
 }

@@ -150,8 +150,11 @@ def main() -> int:
     print(f"Private files retained at {root}. Physical visual checks require your confirmation.", flush=True)
     if args.profile_kms:
         timing_log = root / "state/rediwm-native/session.log" if args.supervised else log
-        rows = [line for line in timing_log.read_text(errors="replace").splitlines()
-                if line.startswith(("clint-kms ", "clint-kms-latency "))] if timing_log.exists() else []
+        lines = timing_log.read_text(errors="replace").splitlines() if timing_log.exists() else []
+        rows = [line for line in lines if line.startswith(("clint-kms ", "clint-kms-latency "))]
+        diagnostics = [line for line in lines if line.startswith("native KMS GPU ")]
+        if diagnostics:
+            print("\n".join(diagnostics), flush=True)
         if rows:
             print("\n".join(rows), flush=True)
         else:

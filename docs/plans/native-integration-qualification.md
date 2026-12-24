@@ -159,8 +159,11 @@ Interpret the rows:
   pre-ioctl to kernel vblank; `dispatch` measures kernel vblank to the
   event callback. The p95 is the upper bound of a one-millisecond
   histogram bin (or the observed maximum for the overflow bin).
-- Inspect `invalid_clock` before interpreting timestamps, and account for
-  abandoned flips on seat loss or shutdown. Do not interpret a missing
+- Inspect `invalid_clock` and the separate missing/before/after timestamp
+  counters before interpreting measurements. The two intervals are validated
+  independently and the largest clock discrepancies are reported in microseconds.
+  Inspect any one-time `native KMS GPU` diagnostic for silent software fallback,
+  and account for abandoned flips on seat loss or shutdown. Do not interpret a missing
   summary as a passing result.
 
 A strict missed-vblank gate needs a repeatable steady workload, a
