@@ -565,18 +565,22 @@ const Host = struct {
                    sample.publishes, sample.requests, sample.attempts, sample.kept, sample.modesets, sample.failed,
                    sample.queued, sample.completed, sample.layout_revision, sample.pending, menu, std.c.getpid() }) catch "unavailable";
         }
-        if (std.mem.eql(u8, command, "window") or std.mem.startsWith(u8, command, "move ")) {
+        if (std.mem.eql(u8, command, "window") or std.mem.startsWith(u8, command, "move ") or std.mem.startsWith(u8, command, "measure-move ")) {
             const move = !std.mem.eql(u8, command, "window");
+            const measure = std.mem.startsWith(u8, command, "measure-move ");
+            var request_ns: u64 = 0;
             var x: c_int = 0;
             var y: c_int = 0;
             if (move) {
-                var fields = std.mem.splitScalar(u8, command[5..], ' ');
+                const start: usize = if (measure) 13 else 5;
+                var fields = std.mem.splitScalar(u8, command[start..], ' ');
                 x = std.fmt.parseInt(c_int, fields.next() orelse return "invalid", 10) catch return "invalid";
                 y = std.fmt.parseInt(c_int, fields.next() orelse return "invalid", 10) catch return "invalid";
+                if (measure) request_ns = std.fmt.parseInt(u64, fields.next() orelse return "invalid", 10) catch return "invalid";
                 if (fields.next() != null) return "invalid";
             }
             var box: native.struct_desktop_capture_window = undefined;
-            if (!native.desktop_benchmark_glx(self.server, move, x, y, &box)) return "unavailable";
+            if (!native.desktop_benchmark_glx(self.server, move, measure, request_ns, x, y, &box)) return "unavailable";
             return std.fmt.bufPrint(response, "ok {d} {d} {d} {d}", .{ box.x, box.y, box.width, box.height }) catch "unavailable";
         }
         if (std.mem.eql(u8, command, "record-start")) {

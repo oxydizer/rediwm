@@ -152,6 +152,7 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     parser.add_argument("--profile-kms", action="store_true", help="Print bounded physical KMS timing summaries on exit")
     parser.add_argument("--profile-kms-target", action="store_true", help="Also query each SDR flip's next nominal vblank sequence (fixed refresh only)")
+    parser.add_argument("--profile-move-latency", action="store_true", help="Correlate private IPC movements with the first composed GPU page flip")
     parser.add_argument("--profile-kms-fence", action="store_true", help="Also sample the accepted owned SDR scanout buffer write fence without waiting")
     parser.add_argument("--wlroots", action="store_true", help="Use the default wlroots compositor and existing IPC for the benchmark")
     parser.add_argument("--idle-benchmark", action="store_true", help="Measure quiet desktop, open calendar and closed calendar without polling")
@@ -162,6 +163,8 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.profile_move_latency and (not args.benchmark or args.wlroots or not args.gpu_capture):
+        parser.error("--profile-move-latency requires the native GPU recording benchmark")
     if args.idle_benchmark:
         if args.benchmark or args.wlroots or args.gpu_capture or args.fresh_capture_staging or not args.supervised or not args.xwayland_gl or args.duration < 140:
             parser.error("--idle-benchmark requires native --supervised --xwayland-gl and --duration >= 140 (no other workload)")
@@ -228,6 +231,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_KMS_TARGET", None)
     env.pop("REDIWM_NATIVE_KMS_TIMING", None)
     env.pop("REDIWM_NATIVE_KMS_FENCE", None)
+    env.pop("REDIWM_NATIVE_MOVE_LATENCY", None)
+    if args.profile_move_latency:
+        env["REDIWM_NATIVE_MOVE_LATENCY"] = "1"
     if args.profile_kms_fence:
         env["REDIWM_NATIVE_KMS_FENCE"] = "1"
     if args.idle_benchmark:
@@ -299,6 +305,17 @@ def main() -> int:
         if not groups[0] or any(group != groups[0] for group in groups[1:]):
             print("Complete KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
             return 1
+    if args.profile_move_latency:
+        from hardware_workload import move_latency_summary
+        session_log = root / "state/rediwm-native/session.log"
+        try:
+            summary = move_latency_summary(session_log.read_text(errors="replace"))
+            print("move-latency-PASS: complete movement accounting (not a comparative latency gate)", flush=True)
+            for row in summary:
+                print(row, flush=True)
+        except (OSError, ValueError, RuntimeError) as err:
+            print(f"move-latency-FAIL: {err}", flush=True)
+            workload_ok = False
     if args.gpu_capture:
         session_log = root / "state/rediwm-native/session.log"
         contents = session_log.read_text(errors="replace") if session_log.exists() else ""

@@ -84,7 +84,7 @@ export fn desktop_benchmark_idle(server: *Server, result: *c.struct_desktop_idle
 
 // Called exclusively through the harness-owned connected IPC capability.
 // Do not expose arbitrary window IDs, commands or keyboard injection.
-export fn desktop_benchmark_glx(server: *Server, move: bool, x: c_int, y: c_int, out: *c.struct_desktop_capture_window) bool {
+export fn desktop_benchmark_glx(server: *Server, move: bool, measure: bool, request_ns: u64, x: c_int, y: c_int, out: *c.struct_desktop_capture_window) bool {
     if (server.locker != null or server.capture_suspended or server.publish == null) return false;
     var found: ?*Surface = null;
     var surfaces = wl.Surfaces.init(&server.surfaces);
@@ -100,6 +100,10 @@ export fn desktop_benchmark_glx(server: *Server, move: bool, x: c_int, y: c_int,
     if (move) {
         const area = server.logical;
         if (x < area.x or y < area.y or @as(i64, x) + box.width > @as(i64, area.x) + area.width or @as(i64, y) + box.height > @as(i64, area.y) + area.height) return false;
+        if (measure) {
+            const probe = server.move_probe orelse return false;
+            if (!probe(server, box.x != x or box.y != y, request_ns)) return false;
+        }
         const geometry = surface.window.geometry;
         c.rediwm_node_set_position(&surface.tree.*.node, c.rediwm_node_coordinate(@as(i64, x) - geometry.x), c.rediwm_node_coordinate(@as(i64, y) - geometry.y));
         c.repaint(server);

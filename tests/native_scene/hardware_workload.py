@@ -35,6 +35,7 @@ class Control:
     def __init__(self, fd):
         self.socket = socket.socket(fileno=fd)
         self.socket.settimeout(8)
+        self.measure_moves = False
 
     def ask(self, command):
         self.socket.sendall(command.encode("ascii"))
@@ -68,15 +69,16 @@ class Control:
         return tuple(map(int, values[1:]))
 
     def position(self, _, x, y):
-        reply = self.ask(f"move {x} {y}").split()
+        command = f"measure-move {x} {y} {time.monotonic_ns()}" if self.measure_moves else f"move {x} {y}"
+        reply = self.ask(command).split()
         if len(reply) != 5 or reply[0] != "ok" or tuple(map(int, reply[1:3])) != (x,y):
             raise RuntimeError(f"native window move refused: {reply}")
 
     def begin_metrics(self):
-        pass
+        self.measure_moves = os.environ.get("REDIWM_NATIVE_MOVE_LATENCY") == "1"
 
     def end_metrics(self):
-        pass
+        self.measure_moves = False
 
     def close(self):
         self.socket.close()
@@ -317,6 +319,37 @@ def wlroots_trace_summary(log_text, workload_text):
         gaps = [(b[1] - a[1]) & 0xffffffff for a,b in zip(rows, rows[1:])]
         summaries.append({"phase": ("before", "recording", "after")[index], "presentations":len(rows), "sequence_gaps":sum(g-1 for g in gaps if 0 < g < 32), "large_or_invalid_gaps":sum(not 0<g<32 for g in gaps)})
     return summaries
+
+def move_latency_summary(log):
+    rows = [line for line in log.splitlines() if line.startswith("clint-move-latency ")]
+    if len(rows) != 2:
+        raise RuntimeError("expected two movement summaries on one unchanged head")
+    fields = [dict((key, int(value)) for key, value in
+                   (word.split("=", 1) for word in row.split()[1:])) for row in rows]
+    required = {"head", "connector", "recording", "requests", "noop", "coalesced",
+                "invalid", "abandoned", "presented", "mean_us", "p50_upper_us",
+                "p95_upper_us", "p99_upper_us", "max_us", "publish_mean_us",
+                "publish_p95_upper_us", "ipc_mean_us", "ipc_p50_upper_us",
+                "ipc_p95_upper_us", "ipc_p99_upper_us", "ipc_max_us"}
+    if any(set(row) != required or any(v < 0 for v in row.values()) for row in fields):
+        raise RuntimeError("malformed movement summary")
+    if len({(row["head"], row["connector"]) for row in fields}) != 1 or {row["recording"] for row in fields} != {0, 1}:
+        raise RuntimeError("unexpected output or recording buckets")
+    if sum(row["requests"] for row in fields) != 2880:
+        raise RuntimeError("not every movement request accounted for")
+    for row in fields:
+        if row["requests"] != sum(row[key] for key in ("noop", "coalesced", "invalid", "abandoned", "presented")):
+            raise RuntimeError("movement accounting does not balance")
+        if row["invalid"] or row["abandoned"] or not row["presented"]:
+            raise RuntimeError("invalid, abandoned or missing movement samples")
+        if not 0 < row["p50_upper_us"] <= row["p95_upper_us"] <= row["p99_upper_us"]:
+            raise RuntimeError("invalid latency distribution")
+        if not row["mean_us"] <= row["ipc_mean_us"] or not 0 < row["ipc_p50_upper_us"] <= row["ipc_p95_upper_us"] <= row["ipc_p99_upper_us"]:
+            raise RuntimeError("invalid IPC latency distribution")
+    # Superseded requests are explicitly reported, not silently discarded or
+    # assigned a latency from a frame containing a newer position.
+    return rows
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

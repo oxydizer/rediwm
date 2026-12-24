@@ -82,6 +82,7 @@ pub const Controller = struct {
     capture_ticket: u64 = 0,
     barrier_serial: u64 = 0,
     timing: Timing.Trace = .{},
+    move_latency: @import("native_kms_move_latency.zig").Trace = .{},
     probe_fence: ?c_int = null,
 
     fn head(self: *Controller) *c.struct_output_head {
@@ -136,6 +137,10 @@ pub const Controller = struct {
         const server = self.kms.server;
         self.closeProbe();
         if (self.kms.timing_enabled and self.timing.started_ns != 0) {
+            if (self.kms.move_probe_enabled) {
+                self.move_latency.stop();
+                self.move_latency.report(self.index, self.path.connector);
+            }
             self.timing.stop();
             self.timing.report(self.index, self.path.connector, nowNs());
             self.timing.started_ns = 0;
@@ -370,6 +375,7 @@ pub const Controller = struct {
                 c.output_damage(c.pixman_image_get_data(self.previous), server.output, box, self.pending_damage);
             self.pending_damage = .{};
             if (damage.width == 0 and !self.hasObligations() and self.keepsFrame(&cursor)) {
+                if (kms.move_probe_enabled) self.move_latency.accepted(false);
                 outcome = .kept;
                 return true;
             }
@@ -405,6 +411,7 @@ pub const Controller = struct {
         self.lock_epoch = c.lock_ticket(server);
         self.barrier_serial = c.pacing_ticket(server, self.index);
         self.pending = true;
+        if (kms.move_probe_enabled) self.move_latency.accepted(self.gpu_pending and !self.bypass and damage.width != 0);
         outcome = if (self.bypass) .bypass else if (self.gpu_pending) .gpu else .software;
         return true;
     }
@@ -460,7 +467,9 @@ pub const Controller = struct {
         if (has_gpu) c.kms_gpu_release(self.gpu, 1 - self.front);
         // Extend the kernel's wrapping 32-bit counter.
         self.sequence += sequence -% @as(u32, @truncate(self.sequence));
-        if (self.kms.timing_enabled) self.timing.presented(self.sequence, @as(u64, seconds) * std.time.ns_per_s + ns, callback_ns);
+        const kernel_ns = @as(u64, seconds) * std.time.ns_per_s + ns;
+        if (self.kms.timing_enabled) self.timing.presented(self.sequence, kernel_ns, callback_ns);
+        if (self.kms.move_probe_enabled) self.move_latency.presented(kernel_ns, callback_ns);
         const rate = self.path.mode.refresh_mhz;
         const interval: u32 = if (rate > 0) @truncate(1_000_000_000_000 / @as(u64, @intCast(rate))) else 0;
         const kind: c_int = c.WP_PRESENTATION_FEEDBACK_KIND_VSYNC | if (self.bypass) c.WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY else 0;

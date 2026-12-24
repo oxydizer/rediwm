@@ -208,7 +208,7 @@ struct desktop_capture_output {
 };
 struct desktop_capture_window { uint64_t id; int x, y, width, height; };
 /* Private benchmark host only: locate/move the sole floating glxgears window. */
-bool desktop_benchmark_glx(void *server, bool move, int x, int y, struct desktop_capture_window *out);
+bool desktop_benchmark_glx(void *server, bool move, bool measure, uint64_t request_ns, int x, int y, struct desktop_capture_window *out);
 /* Private opt-in KMS idle snapshot. Cumulative counters, never a polling timer. */
 struct desktop_idle_sample {
   uint64_t repaints, renders, damaged, shell_updates, shell_changes;

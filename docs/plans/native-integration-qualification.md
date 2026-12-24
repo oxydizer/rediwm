@@ -390,3 +390,35 @@ legitimate service notifications may still wake the process. The gate
 does not suppress service events or count the idle span's DRM sequence
 gaps as missed frames. If a real service visual update interrupts a
 window, diagnose it rather than declaring zero idle work.
+
+### Physical IPC movement latency baseline
+
+Use the same pinned, single-head SDR ReleaseSafe EGL/GLES desktop and
+fixed 8 + 32 + 8-second GLX movement workload with
+`--benchmark --gpu-capture --profile-move-latency --profile-kms-fence
+--supervised --xwayland-gl --duration 90`. Do not touch the pointer or
+keyboard. Repeat on the same display and power state. The optional private
+movement command records the harness monotonic timestamp immediately before
+the IPC send and the compositor monotonic timestamp just before the window
+geometry mutation. The initial placement is excluded. The latest changed
+geometry is tagged at scene publication; only a successful damaged
+GPU-composed primary flip can consume that tag. An already queued flip
+retains its own tag even if a newer move arrives. Report separately:
+no-op requests, changes superseded before submission, retired outstanding
+requests, invalid clocks or submissions, and actual matched presentations.
+No sample is imputed for an unpresented move.
+
+For each of two buckets (recorder capture session active or inactive at
+mutation), report the mean and bounded p50/p95/p99/max IPC request-to-kernel
+page-flip timestamp, mutation-to-flip latency, and mutation-to-publication
+time. Histogram bins are 250 microseconds; overflow returns an upper bound
+from the maximum. The qualification script requires complete accounting
+of all 2880 scripted requests in the two buckets, no unaccounted or
+invalid/abandoned updates, and samples in both. Coalescing is reported,
+not assumed to be zero. A PASS qualifies measurement integrity, not a
+latency target. The reported latency remains a software-to-scanout proxy;
+it excludes device sampling, client input processing, GPU work for an
+application's response, scanout position and pixel response. No claim
+about gaming click-to-photon latency or superiority over wlroots follows
+from this test alone. A matched real input-to-presentation experiment
+and a fair wlroots baseline are subsequent work.

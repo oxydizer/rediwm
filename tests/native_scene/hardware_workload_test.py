@@ -47,6 +47,21 @@ class WorkloadTests(unittest.TestCase):
         self.assertEqual([row["presentations"] for row in result], [2,2,2])
         self.assertEqual([row["sequence_gaps"] for row in result], [0,1,0])
 
+    def test_move_latency_accounting(self):
+        def row(recording, requests, presented, coalesced=0, invalid=0):
+            return (f"clint-move-latency head=0 connector=128 recording={recording} "
+                    f"requests={requests} noop=0 coalesced={coalesced} invalid={invalid} abandoned=0 "
+                    f"presented={presented} mean_us=9000 p50_upper_us=9000 p95_upper_us=16000 "
+                    "p99_upper_us=17000 max_us=17100 publish_mean_us=100 publish_p95_upper_us=250 "
+                    "ipc_mean_us=9200 ipc_p50_upper_us=9250 ipc_p95_upper_us=16250 ipc_p99_upper_us=17250 ipc_max_us=17300")
+        before = row(0, 960, 958, 2)
+        during = row(1, 1920, 1920)
+        self.assertEqual(workload.move_latency_summary(before + "\n" + during), [before, during])
+        for bad in (row(1, 1919, 1919), row(1, 1920, 1919, invalid=1),
+                    row(1, 1920, 1919), row(0, 1920, 1920)):
+            with self.assertRaises(RuntimeError):
+                workload.move_latency_summary(before + "\n" + bad)
+
     def test_ipc_packet_is_fixed_and_failed_command_is_not_success(self):
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with child:

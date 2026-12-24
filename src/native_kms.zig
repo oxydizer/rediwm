@@ -33,6 +33,7 @@ pub const Kms = struct {
     cpu_stale: bool = false,
     timing_enabled: bool = false,
     idle_probe_enabled: bool = false,
+    move_probe_enabled: bool = false,
     target_timing_enabled: bool = false,
     fence_timing_enabled: bool = false,
     scene_started_ns: u64 = 0,
@@ -98,6 +99,7 @@ pub const Kms = struct {
         if (!c.output_layout(server, &modes, @intCast(self.count))) return false;
         if (outputs.has_gpu) server.render_direct = renderDirect;
         if (self.idle_probe_enabled and self.timing_enabled) server.idle_probe = idleSnapshot;
+        if (self.move_probe_enabled and self.timing_enabled) server.move_probe = measureMove;
         for (self.active()) |*output| if (!output.prepare()) return false;
         if (@hasDecl(c, "gles_capture_copy")) {
             if (std.c.getenv("REDIWM_NATIVE_GPU_CAPTURE")) |value| {
@@ -152,6 +154,7 @@ pub const Kms = struct {
         const server = self.server;
         server.capture_suspended = true;
         server.idle_probe = null;
+        server.move_probe = null;
         c.desktop_stop_capture(server);
         c.direct_input_stop(self.input);
         self.input = null;
@@ -252,6 +255,15 @@ fn idleSnapshot(raw: [*c]Server, result: [*c]c.struct_desktop_idle_sample) callc
     return true;
 }
 
+fn measureMove(server: [*c]Server, changed: bool, request_ns: u64) callconv(.c) bool {
+    if (!captureAvailable(server, 0)) return false;
+    const output = &backend(server).outputs[0];
+    const at = @import("platform").clock.monotonicNs();
+    if (request_ns == 0 or request_ns > at or at - request_ns > std.time.ns_per_s) return false;
+    output.move_latency.move(at, request_ns, changed, c.desktop_capturing(server));
+    return true;
+}
+
 fn captureAvailable(server: [*c]Server, index: c_uint) bool {
     const kms = backend(server);
     if (index >= kms.count or kms.fd < 0 or kms.count != 1) return false;
@@ -302,6 +314,8 @@ fn publish(server: [*c]Server) callconv(.c) bool {
     const published_at = if (kms.target_timing_enabled) @import("platform").clock.monotonicNs() else 0;
     for (kms.active(), 0..) |*output, i| {
         if (kms.timing_enabled) output.timing.publish(output.pending);
+        if (kms.move_probe_enabled and output.move_latency.latest != null)
+            output.move_latency.publish(@import("platform").clock.monotonicNs(), server.*.damage.width != 0);
         if (published_at != 0) output.timing.recordPublication(published_at, kms.scene_started_ns, kms.scene_offscreen);
         c.damage_include(&output.pending_damage, c.damage_local(server.*.heads[i].pixels, server.*.damage));
         // Cursor and protocol obligations can still require a clean head.
@@ -403,6 +417,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     if (!valid or c.getenv("WAYLAND_SOCKET") != null) return 2;
     const timing_env = c.getenv("REDIWM_NATIVE_KMS_TIMING");
     const idle_env = c.getenv("REDIWM_NATIVE_IDLE_PROBE");
+    const move_env = c.getenv("REDIWM_NATIVE_MOVE_LATENCY");
     const target_env = c.getenv("REDIWM_NATIVE_KMS_TARGET");
     const fence_env = c.getenv("REDIWM_NATIVE_KMS_FENCE");
     const fence_timing = fence_env != null and c.strcmp(fence_env, "1") == 0;
@@ -412,6 +427,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .path = path,
         .host = host,
         .idle_probe_enabled = idle_env != null and c.strcmp(idle_env, "1") == 0,
+        .move_probe_enabled = move_env != null and c.strcmp(move_env, "1") == 0,
         .timing_enabled = target_timing or (timing_env != null and c.strcmp(timing_env, "1") == 0),
         .target_timing_enabled = target_timing,
         .fence_timing_enabled = fence_timing,
