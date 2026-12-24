@@ -133,14 +133,15 @@ pub const Controller = struct {
         return c.pixman_image_set_transform(self.rotated, &matrix) != 0;
     }
 
-    pub fn probeOverlay(self: *Controller) bool {
+    pub fn probeOverlay(self: *Controller, pointer: bool) bool {
         if (!has_gpu) return false;
         if (!self.enabled or self.pending or !self.gpu_front or self.hdr != null or self.bypass or self.path.mode.transform != 0) return false;
         if (!c.kms_cursor_hide(self.gpu)) return false;
         self.hardware_cursor = false;
         self.hardware_front = false;
         self.buffers[self.front].cursor = .{};
-        return @import("native_kms_overlay_probe.zig").run(self.kms.fd, &self.path);
+        const probe = @import("native_kms_overlay_probe.zig");
+        return if (pointer) probe.runPointer(self.kms.fd, &self.path, self.kms.input, self.head()) else probe.run(self.kms.fd, &self.path);
     }
 
     fn dropHdr(self: *Controller) void {

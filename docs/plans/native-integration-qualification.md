@@ -614,3 +614,35 @@ correct clipping, stacking, decorations, fallback on incompatible
 scene state, and capture/lock/seat transition handling. On AMD, avoid
 mixing legacy cursor ioctls with active multiplane overlay commits;
 see [AMD MPO documentation](https://docs.kernel.org/gpu/amdgpu/display/mpo-overview.html).
+
+### Paired hardware cursor and overlay target
+
+The first physical overlay probe passed 180/180 consecutive vblank
+updates on the Renoir laptop with unchanged primary framebuffer.
+Blocking movement averaged 16.663 ms. Async position TEST_ONLY was
+refused. Next use `--overlay-pointer-probe` in an isolated supervised
+startup, without Xwayland or a benchmark workload. A high-contrast
+bullseye replaces the checkerboard. The real cursor image is copied
+once into an ARGB8888 buffer sized for the hardware cursor plane.
+Test and enable both cursor and overlay in one atomic transaction.
+Do not use a legacy cursor ioctl while either test plane is attached.
+
+For eight seconds, poll the existing libinput context and abort on
+seat events. Use ordinary seat input processing; keep the primary
+frame fixed until normal startup resumes. Each input batch uses its
+latest authoritative pointer position. The bullseye center is the
+pointer hotspot; request both plane coordinates together, with the
+original cursor hotspot offset. No fake cursor glyph or pointer warp.
+Keep the pointer in the central area and do not click; samples at
+unqualified screen edges or with a changed cursor image are excluded.
+Both framebuffers remain immutable. Only synchronous position commits
+are tested; this is not the production event-driven scheduler.
+
+Report real motion events, coalesced, excluded and unchanged samples,
+accepted paired updates, event-to-blocking-ioctl-return latency, final
+coordinate readback and unchanged primary. A zero readback alignment
+error is not proof of optical or scanline synchronization. The visual
+gate is whether the real cursor tip remains centered on the bullseye
+throughout movement. Disable both planes together before resuming
+legacy cursor updates; verify both detach and the primary is unchanged.
+A failure aborts the private session. No default behavior changes.

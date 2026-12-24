@@ -37,6 +37,9 @@ const Input = struct {
     keyboards: i32 = 0,
     pointers: i32 = 0,
     touches: i32 = 0,
+    collecting_probe: bool = false,
+    probe_ns: u64 = 0,
+    probe_count: u64 = 0,
 
     fn release(self: *Input, device: *Device) void {
         c.wl_list_remove(&device.link);
@@ -207,6 +210,10 @@ const Input = struct {
         // Motion can activate a constraint, so look at it again.
         if (!absolute)
             motions.direct_motion_end(&self.motion, free and seat.protocols.active == null, x, y, requested_x, requested_y, seat.x, seat.y);
+        if (self.collecting_probe) {
+            self.probe_ns = c.libinput_event_pointer_get_time_usec(event) *| 1000;
+            self.probe_count +|= 1;
+        }
         if (server.cursor_motion_probe) |probe|
             probe(server, c.libinput_event_pointer_get_time_usec(event) *| 1000, dispatch_ns);
         c.repaint(server);
@@ -363,6 +370,29 @@ fn setKeyboardGroup(context: ?*anyopaque, group: u32) callconv(.c) bool {
 fn refreshPointerSettings(context: ?*anyopaque) callconv(.c) void {
     const input: *Input = @ptrCast(@alignCast(context orelse return));
     c.direct_pointers_refresh(&input.pointer_settings);
+}
+
+export fn direct_input_probe_poll(handle: ?*c.struct_direct_input, timeout_ms: c_int, event_ns: *u64, count: *u64) bool {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return false));
+    event_ns.* = 0;
+    count.* = 0;
+    var descriptors = [_]c.struct_pollfd{
+        .{ .fd = c.libinput_get_fd(input.context), .events = c.POLLIN, .revents = 0 },
+        .{ .fd = c.libseat_get_fd(input.session), .events = c.POLLIN, .revents = 0 },
+    };
+    if (descriptors[0].fd < 0 or descriptors[1].fd < 0) return false;
+    const result = c.poll(&descriptors, descriptors.len, timeout_ms);
+    if (result < 0 or descriptors[1].revents != 0 or
+        descriptors[0].revents & (c.POLLERR | c.POLLHUP | c.POLLNVAL) != 0) return false;
+    if (result == 0) return true;
+    input.collecting_probe = true;
+    input.probe_ns = 0;
+    input.probe_count = 0;
+    defer input.collecting_probe = false;
+    if (!input.process()) return false;
+    event_ns.* = input.probe_ns;
+    count.* = input.probe_count;
+    return true;
 }
 
 export fn direct_input_stop(handle: ?*c.struct_direct_input) void {

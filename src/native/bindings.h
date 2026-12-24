@@ -40,6 +40,7 @@
 #include <drm_fourcc.h>
 #include <xf86drm.h>
 #include <libinput.h>
+#include <poll.h>
 #include <libseat.h>
 #include <libudev.h>
 #include <xkbcommon/xkbcommon.h>

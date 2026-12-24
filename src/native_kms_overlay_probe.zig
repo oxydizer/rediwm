@@ -60,9 +60,9 @@ const Buffer = struct {
     pitch: u32 = 0,
     size: u64 = 0,
 
-    fn create(self: *Buffer, fd: c_int) bool {
-        if (c.drmModeCreateDumbBuffer(fd, motion.width, motion.height, 32, 0, &self.handle, &self.pitch, &self.size) != 0) return false;
-        if (self.pitch < motion.width * 4 or self.pitch % 4 != 0 or self.size < @as(u64, self.pitch) * motion.height or self.size > std.math.maxInt(usize)) return false;
+    fn create(self: *Buffer, fd: c_int, w: u32, h: u32, cursor: ?*const c.struct_direct_cursor, target: bool) bool {
+        if (c.drmModeCreateDumbBuffer(fd, w, h, 32, 0, &self.handle, &self.pitch, &self.size) != 0) return false;
+        if (self.pitch < w * 4 or self.pitch % 4 != 0 or self.size < @as(u64, self.pitch) * h or self.size > std.math.maxInt(usize)) return false;
         var offset: u64 = 0;
         if (c.drmModeMapDumbBuffer(fd, self.handle, &offset) != 0) return false;
         const mapping = c.mmap(null, @intCast(self.size), c.PROT_READ | c.PROT_WRITE, c.MAP_SHARED, fd, @intCast(offset));
@@ -70,16 +70,24 @@ const Buffer = struct {
         defer _ = c.munmap(mapping, @intCast(self.size));
         const pixels: [*]u32 = @ptrCast(@alignCast(mapping.?));
         const stride: usize = self.pitch / 4;
-        for (0..motion.height) |y| {
-            for (0..motion.width) |x| {
-                const border = x < 4 or y < 4 or x >= motion.width - 4 or y >= motion.height - 4;
-                pixels[y * stride + x] = if (border) 0x00ffffff else if ((x / 32 + y / 32) % 2 == 0) 0x001753bb else 0x00ffb12a;
+        if (cursor) |source| {
+            @memset(pixels[0 .. @as(usize, @intCast(self.size)) / 4], 0);
+            const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, @intCast(w), @intCast(h), pixels, @intCast(self.pitch)) orelse return false;
+            defer _ = c.pixman_image_unref(image);
+            var local = source.*;
+            local.stamp.position.x = 0;
+            local.stamp.position.y = 0;
+            if (!c.direct_cursor_paint(&local, image)) return false;
+        } else for (0..h) |y| {
+            for (0..w) |x| {
+                const border = x < 4 or y < 4 or x >= w - 4 or y >= h - 4;
+                pixels[y * stride + x] = if (target) motion.bullseye(x, y) else if (border) 0x00ffffff else if ((x / 32 + y / 32) % 2 == 0) 0x001753bb else 0x00ffb12a;
             }
-        }
+        };
         const handles = [4]u32{ self.handle, 0, 0, 0 };
         const pitches = [4]u32{ self.pitch, 0, 0, 0 };
         const offsets = [4]u32{ 0, 0, 0, 0 };
-        return c.drmModeAddFB2(fd, motion.width, motion.height, c.DRM_FORMAT_XRGB8888, &handles, &pitches, &offsets, &self.fb, 0) == 0;
+        return c.drmModeAddFB2(fd, w, h, if (cursor != null) c.DRM_FORMAT_ARGB8888 else c.DRM_FORMAT_XRGB8888, &handles, &pitches, &offsets, &self.fb, 0) == 0;
     }
 
     fn destroy(self: *Buffer, fd: c_int) void {
@@ -125,11 +133,11 @@ const Plane = struct {
         return self.add(request, self.x, at.x) and self.add(request, self.y, at.y);
     }
 
-    fn enable(self: Plane, request: Request, crtc_id: u32, fb_id: u32, at: motion.Point) bool {
+    fn enable(self: Plane, request: Request, crtc_id: u32, fb_id: u32, w: u32, h: u32, at: motion.Point) bool {
         return self.add(request, self.fb, fb_id) and self.add(request, self.crtc, crtc_id) and
             self.add(request, self.src_x, 0) and self.add(request, self.src_y, 0) and
-            self.add(request, self.src_w, @as(u64, motion.width) << 16) and self.add(request, self.src_h, @as(u64, motion.height) << 16) and
-            self.add(request, self.w, motion.width) and self.add(request, self.h, motion.height) and self.position(request, at);
+            self.add(request, self.src_w, @as(u64, w) << 16) and self.add(request, self.src_h, @as(u64, h) << 16) and
+            self.add(request, self.w, w) and self.add(request, self.h, h) and self.position(request, at);
     }
 
     fn detach(self: Plane, fd: c_int) bool {
@@ -180,13 +188,13 @@ pub fn run(fd: c_int, path: *const Path) bool {
     // Never remove a framebuffer that still belongs to the overlay. A failed
     // detach aborts the entire private KMS session and closes its descriptor.
     defer if (!active) buffer.destroy(fd);
-    if (!buffer.create(fd)) {
+    if (!buffer.create(fd, motion.width, motion.height, null, false)) {
         std.debug.print("clint-overlay buffer allocation refused errno={d}\n", .{std.c._errno().*});
         return false;
     }
     const request: Request = c.drmModeAtomicAlloc() orelse return false;
     defer c.drmModeAtomicFree(request);
-    if (!plane.enable(request, path.crtc, buffer.fb, initial)) return false;
+    if (!plane.enable(request, path.crtc, buffer.fb, motion.width, motion.height, initial)) return false;
     if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) {
         std.debug.print("clint-overlay enable TEST_ONLY refused\n", .{});
         return false;
@@ -247,5 +255,180 @@ pub fn run(fd: c_int, path: *const Path) bool {
     if (!unchanged(fd, path, chosen, false, buffer.fb)) return false;
     std.debug.print("clint-overlay PASS moves={d} primary_unchanged=1 detached=1 duration_ms={d} position_update_mean_us={d} position_update_max_us={d} same_sequence={d} next_sequence={d} skipped_sequence={d} async_test={d}\n",
         .{ motion.moves, duration / std.time.ns_per_ms, total_ns / motion.moves / std.time.ns_per_us, max_ns / std.time.ns_per_us, same_vblank, next_vblank, skipped_vblank, @intFromBool(async_test) });
+    return true;
+}
+
+fn cursorPlane(fd: c_int, path: *const Path) ?Plane {
+    if (path.crtc_index >= 32) return null;
+    const mask = @as(u32, 1) << @intCast(path.crtc_index);
+    const planes: *c.drmModePlaneRes = c.drmModeGetPlaneResources(fd) orelse return null;
+    defer c.drmModeFreePlaneResources(planes);
+    for (0..planes.count_planes) |i| {
+        const found: *c.drmModePlane = c.drmModeGetPlane(fd, planes.planes[i]) orelse continue;
+        defer c.drmModeFreePlane(found);
+        if (found.crtc_id != 0 or found.fb_id != 0 or found.possible_crtcs & mask == 0) continue;
+        const kind = property(fd, found.plane_id, "type") orelse continue;
+        if (kind.value != c.DRM_PLANE_TYPE_CURSOR) continue;
+        for (0..found.count_formats) |j| {
+            if (found.formats[j] == c.DRM_FORMAT_ARGB8888) return Plane.init(fd, found.plane_id);
+        }
+    }
+    return null;
+}
+
+const Pair = struct { box: motion.Point, cursor: motion.Point };
+
+fn pointerPair(head: *const c.struct_output_head, cursor: *const c.struct_direct_cursor, cw: u32, ch: u32) ?Pair {
+    const seat = head.server.*.seat;
+    const box = cursor.stamp.position;
+    if (cursor.image == null or box.x < 0 or box.y < 0 or head.pixels.width <= 0 or head.pixels.height <= 0) return null;
+    const w: u32 = @intCast(head.pixels.width);
+    const h: u32 = @intCast(head.pixels.height);
+    const left: u32 = @intCast(box.x);
+    const top: u32 = @intCast(box.y);
+    if (cw > w or ch > h or left > w - cw or top > h - ch) return null;
+    const px = c.wl_fixed_to_int(seat.*.x) - head.pixels.x;
+    const py = c.wl_fixed_to_int(seat.*.y) - head.pixels.y;
+    return .{ .box = motion.centered(w, h, px, py) orelse return null, .cursor = .{ .x = left, .y = top } };
+}
+
+fn detachPair(fd: c_int, overlay: Plane, cursor: Plane) bool {
+    const request: Request = c.drmModeAtomicAlloc() orelse return false;
+    defer c.drmModeAtomicFree(request);
+    return overlay.add(request, overlay.fb, 0) and overlay.add(request, overlay.crtc, 0) and
+        cursor.add(request, cursor.fb, 0) and cursor.add(request, cursor.crtc, 0) and
+        c.drmModeAtomicCommit(fd, request, 0, null) == 0;
+}
+
+fn pairState(fd: c_int, overlay: Plane, cursor: Plane, pair: Pair, cursor_fb: u32) bool {
+    return (property(fd, overlay.id, "CRTC_X") orelse return false).value == pair.box.x and
+        (property(fd, overlay.id, "CRTC_Y") orelse return false).value == pair.box.y and
+        (property(fd, cursor.id, "CRTC_X") orelse return false).value == pair.cursor.x and
+        (property(fd, cursor.id, "CRTC_Y") orelse return false).value == pair.cursor.y and
+        (property(fd, cursor.id, "FB_ID") orelse return false).value == cursor_fb;
+}
+
+fn movePair(fd: c_int, overlay: Plane, cursor: Plane, pair: Pair, flags: u32) bool {
+    const request: Request = c.drmModeAtomicAlloc() orelse return false;
+    defer c.drmModeAtomicFree(request);
+    return overlay.position(request, pair.box) and cursor.position(request, pair.cursor) and
+        c.drmModeAtomicCommit(fd, request, flags, null) == 0;
+}
+
+// The probe runs before session readiness. Only the normal libinput context
+// is polled, with seat events aborting the test. The Wayland event loop has not
+// started; repaint requests wait for normal startup after both planes detach.
+pub fn runPointer(fd: c_int, path: *const Path, input: ?*c.struct_direct_input, head: *const c.struct_output_head) bool {
+    if (input == null or path.mode.transform != 0 or path.hdr_white != 0 or head.mode.scale != c.SCALE_UNIT) return false;
+    var width_cap: u64 = 0;
+    var height_cap: u64 = 0;
+    if (c.drmGetCap(fd, c.DRM_CAP_CURSOR_WIDTH, &width_cap) != 0 or c.drmGetCap(fd, c.DRM_CAP_CURSOR_HEIGHT, &height_cap) != 0 or
+        width_cap == 0 or height_cap == 0 or width_cap > c.MAX_SIDE or height_cap > c.MAX_SIDE) return false;
+    const cw: u32 = @intCast(width_cap);
+    const ch: u32 = @intCast(height_cap);
+    const first_cursor = c.direct_input_cursor(input, head, null);
+    if (first_cursor.image == null or first_cursor.stamp.position.width <= 0 or first_cursor.stamp.position.height <= 0 or
+        first_cursor.stamp.position.width > @as(i64, cw) or first_cursor.stamp.position.height > @as(i64, ch)) return false;
+    var pair = pointerPair(head, &first_cursor, cw, ch) orelse return false;
+    const hotspot_x = @as(i64, pair.box.x) + motion.width / 2 - pair.cursor.x;
+    const hotspot_y = @as(i64, pair.box.y) + motion.height / 2 - pair.cursor.y;
+    if (c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 1) != 0) return false;
+    defer _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 0);
+    const chosen = select(fd, path) orelse return false;
+    const overlay = Plane.init(fd, chosen.overlay) orelse return false;
+    const cursor = cursorPlane(fd, path) orelse return false;
+    var target: Buffer = .{};
+    var arrow: Buffer = .{};
+    var active = false;
+    defer if (!active) {
+        arrow.destroy(fd);
+        target.destroy(fd);
+    };
+    if (!target.create(fd, motion.width, motion.height, null, true) or !arrow.create(fd, cw, ch, &first_cursor, false)) {
+        std.debug.print("clint-overlay-pointer buffer refused errno={d}\n", .{std.c._errno().*});
+        return false;
+    }
+    const request: Request = c.drmModeAtomicAlloc() orelse return false;
+    defer c.drmModeAtomicFree(request);
+    if (!overlay.enable(request, path.crtc, target.fb, motion.width, motion.height, pair.box) or
+        !cursor.enable(request, path.crtc, arrow.fb, cw, ch, pair.cursor)) return false;
+    if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) {
+        std.debug.print("clint-overlay-pointer combined TEST_ONLY refused errno={d}\n", .{std.c._errno().*});
+        return false;
+    }
+    if (c.drmModeAtomicCommit(fd, request, 0, null) != 0) return false;
+    active = true;
+    defer if (active and detachPair(fd, overlay, cursor)) {
+        active = false;
+    };
+    if (!unchanged(fd, path, chosen, true, target.fb) or !pairState(fd, overlay, cursor, pair, arrow.fb)) return false;
+    std.debug.print("clint-overlay-pointer start overlay={d} cursor={d} hotspot={d},{d} primary_fb={d} duration_ms=8000\n",
+        .{ overlay.id, cursor.id, hotspot_x, hotspot_y, chosen.framebuffer });
+    const started = nowNs();
+    if (started == 0) return false;
+    var events: u64 = 0;
+    var coalesced: u64 = 0;
+    var excluded: u64 = 0;
+    var noop: u64 = 0;
+    var accepted: u64 = 0;
+    var elapsed_sum: u64 = 0;
+    var elapsed_max: u64 = 0;
+    var commit_sum: u64 = 0;
+    var commit_max: u64 = 0;
+    while (true) {
+        const tick = nowNs();
+        if (tick < started) return false;
+        if (tick - started >= 8 * std.time.ns_per_s) break;
+        var event_ns: u64 = 0;
+        var count: u64 = 0;
+        if (!c.direct_input_probe_poll(input, 20, &event_ns, &count) or head.server.*.failed != 0 or head.server.*.locker != null) return false;
+        if (count == 0) continue;
+        events +|= count;
+        coalesced +|= count - 1;
+        const image = c.direct_input_cursor(input, head, null);
+        if (image.image != first_cursor.image or image.stamp.revision != first_cursor.stamp.revision or
+            image.stamp.position.width != first_cursor.stamp.position.width or image.stamp.position.height != first_cursor.stamp.position.height) {
+            excluded += 1;
+            continue;
+        }
+        const next = pointerPair(head, &image, cw, ch) orelse {
+            excluded += 1;
+            continue;
+        };
+        if (@as(i64, next.box.x) + motion.width / 2 - next.cursor.x != hotspot_x or
+            @as(i64, next.box.y) + motion.height / 2 - next.cursor.y != hotspot_y) {
+            excluded += 1;
+            continue;
+        }
+        if (std.meta.eql(next, pair)) {
+            noop += 1;
+            continue;
+        }
+        const before = nowNs();
+        if (event_ns == 0 or before < event_ns) return false;
+        if (!movePair(fd, overlay, cursor, next, 0)) {
+            std.debug.print("clint-overlay-pointer paired move refused errno={d}\n", .{std.c._errno().*});
+            return false;
+        }
+        const after = nowNs();
+        if (after < before) return false;
+        accepted += 1;
+        elapsed_sum +|= after - event_ns;
+        elapsed_max = @max(elapsed_max, after - event_ns);
+        commit_sum +|= after - before;
+        commit_max = @max(commit_max, after - before);
+        pair = next;
+    }
+    if (!unchanged(fd, path, chosen, true, target.fb) or !pairState(fd, overlay, cursor, pair, arrow.fb)) return false;
+    if (!detachPair(fd, overlay, cursor)) return false;
+    active = false;
+    if (!unchanged(fd, path, chosen, false, target.fb) or (property(fd, cursor.id, "FB_ID") orelse return false).value != 0 or
+        (property(fd, cursor.id, "CRTC_ID") orelse return false).value != 0) return false;
+    if (accepted == 0 or events != coalesced + excluded + noop + accepted) {
+        std.debug.print("clint-overlay-pointer no valid physical movements or incomplete accounting\n", .{});
+        return false;
+    }
+    std.debug.print("clint-overlay-pointer PASS events={d} coalesced={d} excluded={d} noop={d} accepted={d} primary_unchanged=1 detached=1 event_to_update_mean_us={d} event_to_update_max_us={d} commit_mean_us={d} commit_max_us={d} final_readback_alignment_px=0\n",
+        .{ events, coalesced, excluded, noop, accepted, elapsed_sum / accepted / 1000, elapsed_max / 1000, commit_sum / accepted / 1000, commit_max / 1000 });
     return true;
 }
