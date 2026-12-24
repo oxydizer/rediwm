@@ -101,12 +101,19 @@ static void sleep_engine() {
   session->set_alert_notify({});
   session.reset();
 }
+// The engine may sleep, and what the transfer says now stays right. Not while
+// libtorrent has yet to look at one that was just restored: that takes a moment,
+// also when it is paused, and until then its progress is wrong.
+static bool resting(Transfer const &t) {
+  auto s = t.status();
+  return (s.flags & lt::torrent_flags::paused) &&
+         (!t.handle.is_valid() || s.errc ||
+          s.state != lt::torrent_status::checking_resume_data);
+}
 static bool active() {
   for (auto &[id, t] : transfers)
     if (t.deletion_active() ||
-        (!t.deleting() &&
-         (!(t.status().flags & lt::torrent_flags::paused) ||
-          t.moving || t.configuring)))
+        (!t.deleting() && (t.moving || t.configuring || !resting(t))))
       return true;
   return false;
 }
