@@ -10,3 +10,5 @@ bool kms_cursor_hide(struct kms_gpu *);
 uint32_t kms_client_frame(struct kms_gpu *, unsigned slot);
 uint32_t kms_gpu_frame(struct kms_gpu *, unsigned slot, const struct direct_cursor *);
 void kms_gpu_release(struct kms_gpu *, unsigned slot);
+// Optional diagnostic: caller owns the exported single-plane DMA-BUF fd.
+int kms_gpu_probe_fd(struct kms_gpu *, unsigned slot);

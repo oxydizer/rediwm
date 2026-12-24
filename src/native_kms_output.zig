@@ -4,6 +4,8 @@ const std = @import("std");
 const c = @import("native_scene");
 const Kms = @import("native_kms.zig").Kms;
 const Timing = @import("native_kms_timing.zig");
+const Fence = @import("native_kms_fence.zig");
+const dmabuf_sync = @import("platform").dmabuf_sync;
 const nowNs = @import("platform").clock.monotonicNs;
 const Server = c.struct_server;
 const Box = c.struct_rediwm_snap;
@@ -80,6 +82,7 @@ pub const Controller = struct {
     capture_ticket: u64 = 0,
     barrier_serial: u64 = 0,
     timing: Timing.Trace = .{},
+    probe_fence: ?c_int = null,
 
     fn head(self: *Controller) *c.struct_output_head {
         return &self.kms.server.heads[self.index];
@@ -90,6 +93,7 @@ pub const Controller = struct {
         if (self.kms.timing_enabled) {
             self.timing = Timing.Trace.init(nowNs(), @intCast(@max(0, self.path.mode.refresh_mhz)));
             self.timing.target_enabled = self.kms.target_timing_enabled;
+            self.timing.fence_enabled = self.kms.fence_timing_enabled;
         }
         if (has_gpu) {
             self.hdr = c.kms_hdr_create(fd, &self.path, &self.limits);
@@ -130,6 +134,7 @@ pub const Controller = struct {
     // Leave scanout before any controller releases its buffers.
     pub fn stop(self: *Controller) void {
         const server = self.kms.server;
+        self.closeProbe();
         if (self.kms.timing_enabled and self.timing.started_ns != 0) {
             self.timing.stop();
             self.timing.report(self.index, self.path.connector, nowNs());
@@ -148,6 +153,7 @@ pub const Controller = struct {
     }
 
     pub fn release(self: *Controller) void {
+        self.closeProbe();
         if (has_gpu) c.kms_gpu_destroy(self.gpu);
         self.gpu = null;
         if (self.rotated) |image| _ = c.pixman_image_unref(image);
@@ -252,6 +258,24 @@ pub const Controller = struct {
         return true;
     }
 
+    fn closeProbe(self: *Controller) void {
+        if (self.probe_fence) |fd| _ = c.close(fd);
+        self.probe_fence = null;
+    }
+
+    // The accepted flip already exists. Export a READ sync-file snapshot of
+    // the target reservation (its writers), without changing its deadline.
+    fn probeAcceptedGpu(self: *Controller, slot: c_uint) void {
+        self.closeProbe();
+        const started = nowNs();
+        const fd = c.kms_gpu_probe_fd(self.gpu, slot);
+        if (fd >= 0) {
+            self.probe_fence = dmabuf_sync.exportFence(fd, false);
+            _ = c.close(fd);
+        }
+        self.timing.fenceExport(started, nowNs(), self.probe_fence != null);
+    }
+
     fn tryGpu(self: *Controller, cursor: *const Cursor) bool {
         const kms = self.kms;
         const server = kms.server;
@@ -272,7 +296,10 @@ pub const Controller = struct {
         const render_started = if (self.timing.target_enabled) nowNs() else 0;
         const rendered = c.kms_gpu_frame(self.gpu, slot, if (hardware) null else cursor);
         if (render_started != 0) self.timing.stages.gpu_render_ns = nowNs() -| render_started;
-        if (self.submitGpu(rendered)) return true;
+        if (self.submitGpu(rendered)) {
+            if (self.timing.fence_enabled and self.enabled and self.hdr == null) self.probeAcceptedGpu(slot);
+            return true;
+        }
         const reason: []const u8 = if (rendered == 0) "renderer could not produce a target" else "DRM rejected the rendered framebuffer";
         std.debug.print("native KMS GPU head={d} disabled: {s}; using software scanout\n", .{ self.index, reason });
         self.disabled = true;
@@ -393,6 +420,11 @@ pub const Controller = struct {
 
     fn flipped(self: *Controller, sequence: u32, seconds: u32, ns: u32) void {
         const callback_ns = if (self.kms.timing_enabled) nowNs() else 0;
+        if (self.probe_fence) |fd| {
+            const observation = Fence.observe(fd);
+            self.timing.fenceObserved(observation, callback_ns, nowNs());
+            self.closeProbe();
+        }
         const server = self.kms.server;
         self.front = 1 - self.front;
         self.pending = false;

@@ -332,3 +332,12 @@ export fn kms_client_frame(handle: ?*c.struct_kms_gpu, slot: c_uint) u32 {
 export fn kms_gpu_frame(handle: ?*c.struct_kms_gpu, slot: c_uint, cursor: ?*const Cursor) u32 {
     return from(handle).?.frame(slot, cursor);
 }
+
+// Only the owned RGB target is eligible, never a bypassed client buffer.
+export fn kms_gpu_probe_fd(handle: ?*c.struct_kms_gpu, slot: c_uint) c_int {
+    const gpu = from(handle) orelse return -1;
+    if (slot >= gpu.targets.len) return -1;
+    const bo = gpu.targets[slot].bo orelse return -1;
+    if (c.gbm_bo_get_plane_count(bo) != 1) return -1;
+    return c.gbm_bo_get_fd_for_plane(bo, 0);
+}

@@ -244,6 +244,27 @@ sample count, mean, p95 upper bound and maximum for all staged captures,
 not just outliers. Compare these and the capture late/target ratio. Keep
 recording correctness and presentation isolation as hard gates.
 
+### Physical scanout write-fence probe
+
+`hardware_smoke.py --profile-kms-fence` implies target-sequence profiling.
+After an accepted owned, single-plane SDR GPU flip, export a READ sync-file
+snapshot of that BO's reservation. This samples writers, not the display's
+read fence. Never wait or change the DRM request. Read the sync-file status
+and bounded (at most 16) component fence timestamps at the flip callback.
+Close the diagnostic descriptors on completion, stop, or release. The
+normal path and target-only profiling do not acquire these descriptors.
+
+`clint-kms-fence` counts exports, failures, untimed, stale and valid
+observations. An empty or old reservation fence is not proof of current
+render completion. For a valid timestamp, compare it with the predicted
+nominal vblank using a 1 ms guard on either side. Report how many early,
+near-boundary and after-deadline fences had a late delivered target. This
+is the latest observed writer completion, not GPU execution time or proof
+of an optical presentation deadline. Report export/query wall overhead;
+compare matched workloads with target-only probing to assess perturbation.
+For a retained outlier, a separate row identifies the fence status and
+raw timestamps. HDR, direct scanout and software targets are unprobed.
+
 ## 5. Before enabling this backend for a regular login
 
 The integration branch is an experimental, testable candidate, not a

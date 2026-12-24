@@ -71,6 +71,10 @@ export fn gbm_bo_import(_: ?*c.struct_gbm_device, _: u32, raw: *const c.struct_g
 export fn gbm_bo_destroy(_: ?*Bo) void {
     live -= 1;
 }
+// The device-free fixture never exports a real DMA-BUF descriptor.
+export fn gbm_bo_get_fd_for_plane(_: ?*Bo, _: c_int) c_int {
+    return -1;
+}
 export fn gbm_bo_get_plane_count(_: ?*Bo) c_int {
     return 1;
 }

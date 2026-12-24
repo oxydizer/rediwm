@@ -39,6 +39,17 @@ const Metric = struct {
     }
 };
 
+pub const FenceObservation = union(enum) {
+    not_requested,
+    export_failed,
+    pending,
+    query_failed,
+    active,
+    failed,
+    untimed,
+    signaled: u64,
+};
+
 pub const Outcome = enum { failed, kept, modeset, gpu, bypass, software };
 const Publication = struct { at_ns: u64, render_ns: u64, offscreen: bool };
 const Stages = struct {
@@ -49,6 +60,7 @@ const Stages = struct {
     capture_submit_ns: u64 = 0,
     ioctl_return_ns: u64 = 0,
     vblank_ns: u64 = 0,
+    fence: FenceObservation = .not_requested,
 };
 const Pending = struct { begin_ns: u64, queue_ns: u64, target: ?u32, finish_ns: u64, stages: Stages };
 const Outlier = struct {
@@ -95,6 +107,25 @@ pub const Trace = struct {
     attempt_ns: u64 = 0,
     queue_ns: u64 = 0,
     target_enabled: bool = false,
+    fence_enabled: bool = false,
+    fence_attempts: u64 = 0,
+    fence_export_failures: u64 = 0,
+    fence_query_failures: u64 = 0,
+    fence_active: u64 = 0,
+    fence_errors: u64 = 0,
+    fence_untimed: u64 = 0,
+    fence_stale: u64 = 0,
+    fence_abandoned: u64 = 0,
+    fence_before_queue: u64 = 0,
+    fence_early: u64 = 0,
+    fence_early_late: u64 = 0,
+    fence_near: u64 = 0,
+    fence_near_late: u64 = 0,
+    fence_after: u64 = 0,
+    fence_after_late: u64 = 0,
+    fence_export_wall: Metric = .{},
+    fence_query_wall: Metric = .{},
+    fence_completion_wall: Metric = .{},
     expected_sequence: ?u32 = null,
     target_queries: u64 = 0,
     target_query_failed: u64 = 0,
@@ -210,10 +241,57 @@ pub const Trace = struct {
         if (sample != null and self.expected_sequence == null) self.target_guard_rejected +|= 1;
     }
 
+    pub fn fenceExport(self: *Trace, start_ns: u64, end_ns: u64, ok: bool) void {
+        self.fence_attempts +|= 1;
+        if (!ok) self.fence_export_failures +|= 1;
+        if (start_ns != 0 and end_ns >= start_ns) self.fence_export_wall.add(end_ns - start_ns);
+        self.stages.fence = if (ok) .pending else .export_failed;
+    }
+
+    pub fn fenceObserved(self: *Trace, observation: FenceObservation, start_ns: u64, end_ns: u64) void {
+        if (start_ns != 0 and end_ns >= start_ns) self.fence_query_wall.add(end_ns - start_ns);
+        if (self.pending) |*pending| pending.stages.fence = observation;
+    }
+
+    fn classifyFence(self: *Trace, submitted: Pending, kernel_ns: u64, callback_ns: u64, late: i32) void {
+        switch (submitted.stages.fence) {
+            .not_requested, .export_failed => {},
+            .pending, .query_failed => self.fence_query_failures +|= 1,
+            .active => self.fence_active +|= 1,
+            .failed => self.fence_errors +|= 1,
+            .untimed => self.fence_untimed +|= 1,
+            .signaled => |timestamp| {
+                // A reservation may contain an old or already-completed
+                // fence after a synchronous render. Do not assign that old
+                // timestamp to the current GPU submission.
+                if (submitted.begin_ns == 0 or kernel_ns == 0 or callback_ns == 0 or
+                    timestamp < submitted.begin_ns or timestamp > kernel_ns +| tolerance or timestamp > callback_ns +| tolerance) {
+                    self.fence_stale +|= 1;
+                    return;
+                }
+                self.fence_completion_wall.add(timestamp - submitted.begin_ns);
+                if (submitted.queue_ns != 0 and timestamp <= submitted.queue_ns) self.fence_before_queue +|= 1;
+                if (submitted.target == null or submitted.stages.vblank_ns == 0) return;
+                const deadline = submitted.stages.vblank_ns +| self.period_ns;
+                if (timestamp <= deadline -| tolerance) {
+                    self.fence_early +|= 1;
+                    if (late > 0) self.fence_early_late +|= 1;
+                } else if (timestamp > deadline +| tolerance) {
+                    self.fence_after +|= 1;
+                    if (late > 0) self.fence_after_late +|= 1;
+                } else {
+                    self.fence_near +|= 1;
+                    if (late > 0) self.fence_near_late +|= 1;
+                }
+            },
+        }
+    }
+
     fn abandon(self: *Trace) void {
         if (self.pending) |pending| {
             self.abandoned +|= 1;
             if (pending.target != null) self.target_abandoned +|= 1;
+            if (pending.stages.fence == .pending) self.fence_abandoned +|= 1;
             self.pending = null;
         }
     }
@@ -275,6 +353,7 @@ pub const Trace = struct {
                 self.target_earlier +|= 1;
             }
         }
+        if (self.fence_enabled) self.classifyFence(submitted, kernel_ns, callback_ns, late);
         const queue_known = submitted.queue_ns != 0 and kernel_ns != 0;
         const callback_known = callback_ns != 0 and kernel_ns != 0;
         const queue_valid = queue_known and kernel_ns >= submitted.queue_ns;
@@ -380,6 +459,9 @@ pub const Trace = struct {
         if (self.target_enabled) std.debug.print("clint-kms-target head={d} connector={d} queries={d} query_failed={d} query_samples={d} query_mean_us={d} query_max_us={d} guard_rejected={d} eligible={d} unclassified={d} matched={d} later={d} earlier={d} abandoned={d} max_late_sequences={d}\n", .{
             head, connector, self.target_queries, self.target_query_failed, self.target_query_wall.count, self.target_query_wall.meanUs(), self.target_query_wall.max_ns / 1000, self.target_guard_rejected, self.target_eligible, self.queued -| self.target_eligible, self.target_matched, self.target_later, self.target_earlier, self.target_abandoned, self.target_max_late,
         });
+        if (self.fence_enabled) std.debug.print("clint-kms-fence head={d} connector={d} attempts={d} export_failed={d} query_failed={d} active={d} errors={d} untimed={d} stale={d} abandoned={d} timed={d} before_queue={d} early={d} early_late={d} near={d} near_late={d} after={d} after_late={d} export_mean_us={d} export_max_us={d} query_mean_us={d} query_max_us={d} ready_mean_us={d} ready_p95_upper_us={d} ready_max_us={d}\n", .{
+            head, connector, self.fence_attempts, self.fence_export_failures, self.fence_query_failures, self.fence_active, self.fence_errors, self.fence_untimed, self.fence_stale, self.fence_abandoned, self.fence_completion_wall.count, self.fence_before_queue, self.fence_early, self.fence_early_late, self.fence_near, self.fence_near_late, self.fence_after, self.fence_after_late, self.fence_export_wall.meanUs(), self.fence_export_wall.max_ns / 1000, self.fence_query_wall.meanUs(), self.fence_query_wall.max_ns / 1000, self.fence_completion_wall.meanUs(), self.fence_completion_wall.p95UpperUs(), self.fence_completion_wall.max_ns / 1000,
+        });
         if (self.target_enabled) {
             std.debug.print("clint-kms-outliers head={d} connector={d} capture_targets={d} capture_late={d} offscreen_targets={d} offscreen_late={d} outliers={d} retained={d} omitted={d} capture_stage_samples={d} capture_stage_mean_us={d} capture_stage_p95_upper_us={d} capture_stage_max_us={d}\n", .{
                 head, connector, self.capture_targets, self.capture_late_targets, self.offscreen_targets, self.offscreen_late_targets, self.outlier_count, self.outlier_kept, self.outlier_count -| @as(u64, @intCast(self.outlier_kept)), self.capture_stage_wall.count, self.capture_stage_wall.meanUs(), self.capture_stage_wall.p95UpperUs(), self.capture_stage_wall.max_ns / 1000,
@@ -391,6 +473,9 @@ pub const Trace = struct {
                 const expected = frame.target orelse 0;
                 std.debug.print("clint-kms-outlier head={d} connector={d} seq={d} target_known={d} expected={d} delta={d} long_wait={d} capture_requested={d} capture_staged={d} scene_known={d} offscreen={d} scene_us={d} publish_age_us={d} prequeue_us={d} gpu_render_us={d} ioctl_us={d} capture_submit_us={d} submit_us={d} margin_us={d} queue_us={d} callback_lag_us={d} callback_ahead_us={d}\n", .{
                     head, connector, event.sequence, @intFromBool(frame.target != null), expected, event.late, @intFromBool(event.long_wait), @intFromBool(stage.capture_requested), @intFromBool(stage.capture_staged), @intFromBool(pub_info != null), @intFromBool(if (pub_info) |p| p.offscreen else false), if (pub_info) |p| p.render_ns / 1000 else 0, if (pub_info) |p| elapsedUs(p.at_ns, frame.begin_ns) else 0, elapsedUs(frame.begin_ns, frame.queue_ns), stage.gpu_render_ns / 1000, elapsedUs(frame.queue_ns, stage.ioctl_return_ns), stage.capture_submit_ns / 1000, elapsedUs(frame.begin_ns, frame.finish_ns), if (frame.target != null) elapsedUs(stage.ioctl_return_ns, stage.vblank_ns +| self.period_ns) else 0, elapsedUs(frame.queue_ns, event.kernel_ns), elapsedUs(event.kernel_ns, event.callback_ns), elapsedUs(event.callback_ns, event.kernel_ns),
+                });
+                if (self.fence_enabled) std.debug.print("clint-kms-fence-outlier head={d} connector={d} seq={d} status={s} signal_ns={d} begin_ns={d} nominal_deadline_ns={d} kernel_ns={d}\n", .{
+                    head, connector, event.sequence, @tagName(stage.fence), if (stage.fence == .signaled) stage.fence.signaled else 0, frame.begin_ns, if (frame.target != null) stage.vblank_ns +| self.period_ns else 0, event.kernel_ns,
                 });
             }
         }
@@ -624,4 +709,32 @@ test "outlier samples retain bounded per-submission capture and publication cont
     try std.testing.expectEqual(@as(u64, ms), first.pending.stages.publication.?.render_ns);
     try std.testing.expectEqual(@as(i32, 1), first.late);
     try std.testing.expect(first.long_wait);
+}
+
+
+test "render fence timestamps distinguish ready late targets from GPU readiness misses" {
+    var trace = Trace.init(ms, 60_000);
+    trace.target_enabled = true;
+    trace.fence_enabled = true;
+    const observations = [_]FenceObservation{ .{ .signaled = 110 * ms }, .{ .signaled = 156 * ms }, .{ .signaled = 200 * ms }, .{ .signaled = 210 * ms }, .untimed, .active, .query_failed, .failed };
+    for (observations, 0..) |observation, i| {
+        const start = (100 + @as(u64, @intCast(i)) * 40) * ms;
+        const seq: u64 = @intCast(10 + i * 2);
+        trace.begin(start + ms);
+        trace.acceptedTarget(.{ .sequence = seq, .vblank_ns = start, .queried_ns = start + 2 * ms }, start + 2 * ms, start + 3 * ms);
+        trace.fenceExport(start + 3 * ms, start + 3 * ms + 1000, true);
+        trace.finish(start + 4 * ms, .gpu);
+        trace.fenceObserved(observation, start + 34 * ms, start + 34 * ms + 1000);
+        trace.presented(seq + 2, start + 33 * ms, start + 34 * ms);
+    }
+    try std.testing.expectEqual(@as(u64, 8), trace.fence_attempts);
+    try std.testing.expectEqual(@as(u64, 3), trace.fence_completion_wall.count);
+    try std.testing.expectEqual(@as(u64, 1), trace.fence_early_late);
+    try std.testing.expectEqual(@as(u64, 1), trace.fence_near_late);
+    try std.testing.expectEqual(@as(u64, 1), trace.fence_after_late);
+    try std.testing.expectEqual(@as(u64, 1), trace.fence_stale);
+    try std.testing.expectEqual(@as(u64, 1), trace.fence_untimed);
+    try std.testing.expectEqual(@as(u64, 1), trace.fence_active);
+    try std.testing.expectEqual(@as(u64, 1), trace.fence_query_failures);
+    try std.testing.expectEqual(@as(u64, 1), trace.fence_errors);
 }

@@ -92,11 +92,14 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     parser.add_argument("--profile-kms", action="store_true", help="Print bounded physical KMS timing summaries on exit")
     parser.add_argument("--profile-kms-target", action="store_true", help="Also query each SDR flip's next nominal vblank sequence (fixed refresh only)")
+    parser.add_argument("--profile-kms-fence", action="store_true", help="Also sample the accepted owned SDR scanout buffer write fence without waiting")
     parser.add_argument("--fresh-capture-staging", action="store_true", help="Use a fresh private output staging allocation per capture for A/B qualification")
     x = parser.add_mutually_exclusive_group()
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.profile_kms_fence:
+        args.profile_kms_target = True
     if not 30 <= args.duration <= 600:
         parser.error("--duration must be 30–600 seconds")
     if not re.fullmatch(r"[0-9a-fA-F]{40}", args.head):
@@ -133,6 +136,9 @@ def main() -> int:
     # Do not let inherited profiling flags enable extra DRM queries.
     env.pop("REDIWM_NATIVE_KMS_TARGET", None)
     env.pop("REDIWM_NATIVE_KMS_TIMING", None)
+    env.pop("REDIWM_NATIVE_KMS_FENCE", None)
+    if args.profile_kms_fence:
+        env["REDIWM_NATIVE_KMS_FENCE"] = "1"
     env["REDIWM_NATIVE_CAPTURE_REUSE"] = "0" if args.fresh_capture_staging else "1"
     if args.profile_kms or args.profile_kms_target:
         env["REDIWM_NATIVE_KMS_TIMING"] = "1"
@@ -163,6 +169,8 @@ def main() -> int:
         prefixes = ("clint-kms ", "clint-kms-deadlines ", "clint-kms-latency ")
         if args.profile_kms_target:
             prefixes += ("clint-kms-target ", "clint-kms-outliers ")
+        if args.profile_kms_fence:
+            prefixes += ("clint-kms-fence ",)
         rows = [line for line in lines if line.startswith(prefixes)]
         diagnostics = [line for line in lines if line.startswith("native KMS GPU ")]
         if diagnostics:
@@ -170,7 +178,7 @@ def main() -> int:
         if rows:
             print("\n".join(rows), flush=True)
         if args.profile_kms_target:
-            details = [line for line in lines if line.startswith("clint-kms-outlier ")]
+            details = [line for line in lines if line.startswith(("clint-kms-outlier ", "clint-kms-fence-outlier "))]
             if details:
                 print("\n".join(details), flush=True)
         # A partial summary cannot qualify a profiled run. Each controller

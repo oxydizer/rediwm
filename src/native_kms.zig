@@ -33,6 +33,7 @@ pub const Kms = struct {
     cpu_stale: bool = false,
     timing_enabled: bool = false,
     target_timing_enabled: bool = false,
+    fence_timing_enabled: bool = false,
     scene_started_ns: u64 = 0,
     scene_offscreen: bool = false,
     fd: c_int,
@@ -329,13 +330,16 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     if (!valid or c.getenv("WAYLAND_SOCKET") != null) return 2;
     const timing_env = c.getenv("REDIWM_NATIVE_KMS_TIMING");
     const target_env = c.getenv("REDIWM_NATIVE_KMS_TARGET");
-    const target_timing = target_env != null and c.strcmp(target_env, "1") == 0;
+    const fence_env = c.getenv("REDIWM_NATIVE_KMS_FENCE");
+    const fence_timing = fence_env != null and c.strcmp(fence_env, "1") == 0;
+    const target_timing = fence_timing or (target_env != null and c.strcmp(target_env, "1") == 0);
     var kms: Kms = .{
         .fd = fd,
         .path = path,
         .host = host,
         .timing_enabled = target_timing or (timing_env != null and c.strcmp(timing_env, "1") == 0),
         .target_timing_enabled = target_timing,
+        .fence_timing_enabled = fence_timing,
     };
     const native: c.struct_native_output = .{
         .model = "KMS",
