@@ -80,6 +80,16 @@ class WorkloadTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             workload.move_phase_summary("\n".join(broken), totals)
 
+    def test_capture_cadence_balances_deliveries(self):
+        row = ("recorder-cadence grid=1 requests=954 ready=952 pool_busy=0 skipped_slots=0 "
+               "late_mean_us=200 late_max_ms=4 gaps=951 gap_mean_us=33000 gap_max_ms=50 "
+               "short_gaps=5 long_gaps=4 invalid_time=0")
+        self.assertEqual(workload.capture_cadence_summary(row, True, ["native GPU capture delivered=953"]), row)
+        with self.assertRaises(RuntimeError):
+            workload.capture_cadence_summary(row, False, ["native GPU capture delivered=953"])
+        with self.assertRaises(RuntimeError):
+            workload.capture_cadence_summary(row, True, ["native GPU capture delivered=950"])
+
     def test_late_schedule_timer_accounting(self):
         idle = "clint-late-schedule arms=0 fires=0 cancelled=0 errors=0 max_delay_ms=0"
         active = "clint-late-schedule arms=1000 fires=998 cancelled=2 errors=0 max_delay_ms=8"

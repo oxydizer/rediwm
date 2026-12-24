@@ -159,6 +159,7 @@ def main() -> int:
     parser.add_argument("--wlroots", action="store_true", help="Use the default wlroots compositor and existing IPC for the benchmark")
     parser.add_argument("--idle-benchmark", action="store_true", help="Measure quiet desktop, open calendar and closed calendar without polling")
     parser.add_argument("--benchmark", action="store_true", help="Run the deterministic private GLX/recording IPC workload; requires at least 80 seconds, supervised accelerated Xwayland")
+    parser.add_argument("--capture-grid", action="store_true", help="Try absolute-grid pacing for the private GPU recorder")
     parser.add_argument("--gpu-capture", action="store_true", help="Require managed recorder DMA-BUF delivery, not SHM fallback")
     parser.add_argument("--fresh-capture-staging", action="store_true", help="Use a fresh private output staging allocation per capture for A/B qualification")
     x = parser.add_mutually_exclusive_group()
@@ -177,6 +178,8 @@ def main() -> int:
         if args.profile_kms_target or args.profile_kms_fence:
             parser.error("idle qualification needs base timing, not per-flip probes")
         args.profile_kms = True
+    if args.capture_grid and not args.gpu_capture:
+        parser.error("--capture-grid requires the GPU recording benchmark")
     if args.gpu_capture and (not args.benchmark or args.wlroots or args.fresh_capture_staging):
         parser.error("--gpu-capture requires the native benchmark without fresh SHM staging")
     if args.wlroots and (not args.benchmark or args.profile_kms or args.profile_kms_target or args.profile_kms_fence or args.fresh_capture_staging):
@@ -253,9 +256,14 @@ def main() -> int:
         env["REDIWM_NATIVE_IDLE_PROBE"] = "1"
     env.pop("REDIWM_NATIVE_GPU_CAPTURE", None)
     env.pop("REDIWM_RECORDER_GPU_CAPTURE", None)
+    env.pop("REDIWM_RECORDER_CADENCE_PROBE", None)
+    env.pop("REDIWM_RECORDER_GRID_CADENCE", None)
     if args.gpu_capture:
         env["REDIWM_NATIVE_GPU_CAPTURE"] = "1"
         env["REDIWM_RECORDER_GPU_CAPTURE"] = "1"
+        env["REDIWM_RECORDER_CADENCE_PROBE"] = "1"
+        if args.capture_grid:
+            env["REDIWM_RECORDER_GRID_CADENCE"] = "1"
     env["REDIWM_NATIVE_CAPTURE_REUSE"] = "0" if args.fresh_capture_staging else "1"
     if args.profile_kms or args.profile_kms_target:
         env["REDIWM_NATIVE_KMS_TIMING"] = "1"
@@ -267,7 +275,7 @@ def main() -> int:
           flush=True)
     workload_ok = True
     with log.open("wb") as stream:
-        stream.write((shlex.join(launch) + "\nWorkload: " + ("idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nLate scheduling: " + ("half-refresh" if args.late_schedule else "immediate") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
+        stream.write((shlex.join(launch) + "\nWorkload: " + ("idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nLate scheduling: " + ("half-refresh" if args.late_schedule else "immediate") + "\nCapture cadence: " + ("grid" if args.capture_grid else "relative") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
         stream.flush()
         try:
             if args.benchmark or args.idle_benchmark:
@@ -346,6 +354,12 @@ def main() -> int:
         encoder = [line for line in contents.splitlines() if "gpu capture recording through" in line]
         fallback = [line for line in contents.splitlines() if "gpu capture unavailable:" in line]
         print("\n".join(deliveries + encoder + fallback), flush=True)
+        try:
+            from hardware_workload import capture_cadence_summary
+            print(capture_cadence_summary(contents, args.capture_grid, deliveries), flush=True)
+        except (ValueError, KeyError, RuntimeError) as err:
+            print(f"capture-cadence-FAIL: {err}", flush=True)
+            workload_ok = False
         if not deliveries or not encoder or fallback:
             print("DMA-BUF recording transport NOT qualified.", flush=True)
             workload_ok = False

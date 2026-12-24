@@ -320,6 +320,22 @@ def wlroots_trace_summary(log_text, workload_text):
         summaries.append({"phase": ("before", "recording", "after")[index], "presentations":len(rows), "sequence_gaps":sum(g-1 for g in gaps if 0 < g < 32), "large_or_invalid_gaps":sum(not 0<g<32 for g in gaps)})
     return summaries
 
+def capture_cadence_summary(log, grid, deliveries):
+    rows = [line for line in log.splitlines() if line.startswith("recorder-cadence ")]
+    if len(rows) != 1 or len(deliveries) != 1:
+        raise RuntimeError("missing or multiple capture cadence summaries")
+    values = dict((k, int(v)) for k, v in (word.split("=", 1) for word in rows[0].split()[1:]))
+    if values["grid"] != int(grid) or values["invalid_time"]:
+        raise RuntimeError("wrong capture clock mode or invalid presentation time")
+    delivered = int(deliveries[0].split("=")[1])
+    # A stop may land between one compositor ready and recorder dispatch.
+    if not 0 <= delivered - values["ready"] <= 1 or not 0 <= values["requests"] - delivered <= 1:
+        raise RuntimeError("capture request/ready accounting disagrees")
+    if values["gaps"] != values["ready"] - 1 or values["short_gaps"] + values["long_gaps"] > values["gaps"]:
+        raise RuntimeError("invalid capture gap accounting")
+    return rows[0]
+
+
 def late_schedule_summary(lines, idle):
     rows = [line for line in lines if line.startswith("clint-late-schedule ")]
     if len(rows) != 1:

@@ -491,3 +491,29 @@ idle gate again with `--late-schedule --idle-benchmark`; it must have
 zero scheduling arms/fires/errors as well as the original quiet-window
 requirements. Further qualification is needed before a production
 scheduler can be enabled or the margin adapted to the workload.
+
+### GPU recorder cadence under late scheduling
+
+The first half-refresh A/B cut recording-active movement latency from
+25.108 to 16.943 ms (32.5%), with all 2,900 classified flips on time and
+all capture tickets delivered. Captured frames nevertheless decreased
+from 958 to 900 in 32 seconds. The recorder originally resets its next
+33 ms request target to the dispatch time. Delayed dispatch shifts its
+entire future grid. Quantization by the display refresh can amplify
+this drift. Do not infer that the GPU copy lost frames: capture targets
+and deliveries matched in both runs.
+
+Keep default relative cadence unchanged. For a private GPU benchmark
+add request/ready/pool pressure, request lateness, skipped slot and actual
+presentation gap counters. Run identical half-refresh workloads with
+and without `--capture-grid`. The opt-in grid advances from the previous
+nominal 33 ms deadline, retires elapsed slots and permits only one actual
+capture request in flight. It does not manufacture duplicate frames or
+perform catch-up loops; encoding retains actual presentation timestamps.
+The grid can shorten some adjacent request intervals after delays, so
+report short (<25 ms) and long (>40 ms) presentation gaps, not just
+average delivery count. Require balanced request/delivery accounting,
+valid capture timestamps, saved recording receipt, and actual DMA-BUF
+transport. Compare movement latency, KMS target/fence counts, CPU and
+recording cadence in both modes. Delay changes and this recorder experiment
+remain opt-in until their respective physical qualification.

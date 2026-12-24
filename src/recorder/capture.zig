@@ -18,7 +18,8 @@ const Encoder = @import("encoder.zig");
 const vaapi = @import("vaapi.zig");
 const a = std.heap.c_allocator;
 
-const frame_interval_ms = 33;
+const cadence = @import("cadence.zig");
+const frame_interval_ms = cadence.interval_ms;
 // FFmpeg SIMD reads may reach past the last input pixel.
 const padding_bytes = av.AV_INPUT_BUFFER_PADDING_SIZE;
 
@@ -123,6 +124,8 @@ const Capture = struct {
     stopped: bool = false,
     failure: ?anyerror = null,
     next_request_ms: i64 = 0,
+    cadence_probe: ?cadence.Probe = null,
+    grid_cadence: bool = false,
     /// The C2 opt-in gate: GPU-resident capture is enabled by the caller's
     /// environment until its qualification completes.
     gpu_wanted: bool = false,
@@ -378,12 +381,18 @@ const Capture = struct {
             self.stopped = true;
             return;
         }
-        const entry = pool.acquire() orelse return;
+        const entry = pool.acquire() orelse {
+            if (self.cadence_probe) |*probe| probe.pool_busy += 1;
+            return;
+        };
         const frame = try self.session.?.createFrame();
         self.frame = frame;
         self.attached = entry;
         self.presentation_ms = null;
-        self.next_request_ms = now + frame_interval_ms;
+        if (self.cadence_probe) |*probe| {
+            const at = if (self.grid_cadence) clock.monotonicMs() else now;
+            self.next_request_ms = probe.issued(self.next_request_ms, at, self.grid_cadence);
+        } else self.next_request_ms = now + frame_interval_ms;
         frame.setListener(*Capture, Capture.frameEvent, self);
         frame.attachBuffer(entry.buffer.buffer);
         // We don't accumulate per-buffer damage. Capture still waits for
@@ -413,6 +422,7 @@ const Capture = struct {
                     // The blit was submitted. The imported surface's implicit
                     // fence orders GPU reads after the compositor's writes.
                     self.gpu_pool.?.delivered(entry);
+                    if (self.cadence_probe) |*probe| probe.delivered(self.presentation_ms);
                     self.ready_entry = entry;
                     self.attached = null;
                 }
@@ -481,9 +491,21 @@ pub fn run(target: Target, path: [:0]const u8, region: ?Region, display_fd: c_in
     if (target == .output) {
         if (c.getenv("REDIWM_RECORDER_GPU_CAPTURE")) |value| {
             capture.gpu_wanted = std.mem.eql(u8, std.mem.span(value), "1");
+            if (capture.gpu_wanted) {
+                if (c.getenv("REDIWM_RECORDER_CADENCE_PROBE")) |probe| {
+                    if (std.mem.eql(u8, std.mem.span(probe), "1")) capture.cadence_probe = .{};
+                }
+                if (c.getenv("REDIWM_RECORDER_GRID_CADENCE")) |grid| {
+                    if (std.mem.eql(u8, std.mem.span(grid), "1")) {
+                        capture.grid_cadence = true;
+                        capture.cadence_probe = .{};
+                    }
+                }
+            }
         }
     }
     defer capture.deinit();
+    defer if (capture.cadence_probe) |*probe| probe.report(capture.grid_cadence);
     const registry = try display.getRegistry();
     defer registry.destroy();
     registry.setListener(*Capture, Capture.registryEvent, &capture);
@@ -554,7 +576,7 @@ pub fn run(target: Target, path: [:0]const u8, region: ?Region, display_fd: c_in
                 // GPU-resident delivery: when the next tick is already due,
                 // issue the capture before reading this frame, so the
                 // compositor's blit overlaps our consumption. Both sides
-                // stay nonblocking; the 33 ms ceiling is kept.
+                // stay nonblocking; the configured request cadence is kept.
                 if (capture.constraints_ready and now >= capture.next_request_ms) {
                     try capture.requestGpu(now);
                     _ = display.flush();
@@ -614,8 +636,9 @@ pub fn run(target: Target, path: [:0]const u8, region: ?Region, display_fd: c_in
                 try encoder.add(frame.pixels, frame.stride, frame.size.width, frame.size.height, pixelFormat(buffer.format).?, presentation_ms);
             }
         }
-        const wait: ?i64 = if (capture.constraints_ready and capture.frame == null) @max(0, capture.next_request_ms - now) else null;
-        if (wait == 0) try capture.request(now);
+        const request_now = if (capture.grid_cadence and capture.gpu_pool != null) clock.monotonicMs() else now;
+        const wait: ?i64 = if (capture.constraints_ready and capture.frame == null) @max(0, capture.next_request_ms - request_now) else null;
+        if (wait == 0) try capture.request(request_now);
         if (capture.stopped or !try poll(display, stop_fd, if (wait == 0) null else wait)) break;
     }
     if (transform == null) return error.NoFramesCaptured;
