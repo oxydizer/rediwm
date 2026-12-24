@@ -30,6 +30,8 @@ var fullscreen = false;
 var other_output = false;
 var selection_retired = false;
 var retirement_calls: usize = 0;
+var repick_during_repaint = false;
+var last_timer_delay: c_int = 0;
 
 const App = struct {
     fn start(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.c) c_int {
@@ -116,8 +118,9 @@ export fn layer_arrange(_: *Server, force: bool) void {
 export fn replace_image(view: *c.struct_scene_view, image: ?*c.pixman_image_t) void {
     log(.image, .{ c.pixman_image_get_width(image), c.pixman_image_get_height(image), view.buffer.*.node.x });
 }
-export fn repaint(_: *Server) void {
+export fn repaint(s: *Server) void {
     log(.repaint, .{});
+    if (repick_during_repaint) _ = c.desktop_panel_motion(s, 25, 25, true);
 }
 export fn wl_display_terminate(_: ?*c.struct_wl_display) void {
     log(.terminate, .{});
@@ -188,6 +191,7 @@ export fn wl_event_loop_add_idle(_: ?*c.struct_wl_event_loop, callback: c.wl_eve
     return @ptrCast(&sources[2]);
 }
 export fn wl_event_source_timer_update(_: ?*c.struct_wl_event_source, delay: c_int) c_int {
+    last_timer_delay = delay;
     log(.timer, .{delay});
     return 0;
 }
@@ -457,4 +461,36 @@ test "capture picker scene and pointer use the chosen output origin independentl
     try expect(!menu_node.enabled);
     try expect(c.desktop_panel_motion(&server, 10, 7, true));
     try expect(Helper.x == 10 and Helper.y == 7);
+}
+
+test "repaint-induced pointer changes yield to input before the next shell dispatch" {
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = true;
+    selection_retired = false;
+    delays = .{ 50, 25 };
+    panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 18, .work_width = 32, .work_height = 18 };
+    try setup();
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    defer repick_during_repaint = false;
+
+    // A button press queues the shell; the repaint's focus sync reports
+    // a second change. Old code appended a fresh idle indefinitely.
+    c.desktop_changed(&server);
+    const ready = idle.?;
+    idle = null;
+    repick_during_repaint = true;
+    ready(sources[2].data);
+    try expect(idle == null);
+    try std.testing.expectEqual(@as(c_int, 1), last_timer_delay);
+
+    // The next real event-loop turn may now deliver the matching release.
+    // The following dispatch consumes the retained damage without spinning.
+    repick_during_repaint = false;
+    bar_dirty = false;
+    dirty = false;
+    _ = timer.?(sources[0].data);
+    try expect(idle == null);
+    try std.testing.expectEqual(@as(c_int, 25), last_timer_delay);
 }

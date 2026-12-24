@@ -407,7 +407,9 @@ pub fn motion(self: *Settings, x: f64, y: f64, inside: bool) bool {
     const p = [2]f32{ @as(f32, @floatCast(x - @as(f64, @floatFromInt(self.box.x)))) / self.factor, @as(f32, @floatCast(y - @as(f64, @floatFromInt(self.box.y)))) / self.factor };
     self.pointer = if (inside and self.box.contains(x, y)) p else null;
     if (self.pointer != null or (inside and self.pointer_down)) self.dispatcher.pointerMotion(&tree.root, p[0], p[1]) else self.dispatcher.pointerLeave(&tree.root);
-    return revision != ui.layout.paint_revision or self.pointer_down;
+    // A stationary held button is not new damage. Focus synchronization
+    // replays the same pointer position after painting; only report changes.
+    return revision != ui.layout.paint_revision;
 }
 
 pub fn button(self: *Settings, down: bool) void {
@@ -559,8 +561,17 @@ test "native settings paints real brightness, navigates and retires controls whe
     try std.testing.expect(shell.tick(&delay));
     shell.layout(.{ .width = 960, .height = 700 });
     try std.testing.expect(find(&shell.tree.?.root, "brightness") == null);
-    shell.dispatcher.focus(&shell.tree.?.root, find(&shell.tree.?.root, "audio").?);
-    shell.key(c.XKB_KEY_Return, false);
+    const audio_button = find(&shell.tree.?.root, "audio").?;
+    const x = @as(f64, @floatFromInt(shell.box.x)) + (audio_button.computed_x + audio_button.computed_width / 2) * shell.factor;
+    const y = @as(f64, @floatFromInt(shell.box.y)) + (audio_button.computed_y + audio_button.computed_height / 2) * shell.factor;
+    _ = shell.motion(x, y, true);
+    shell.button(true);
+    // A repaint re-picks this same held position. It must not keep
+    // requesting paints until the event loop can deliver the release.
+    _ = shell.motion(x, y, true);
+    try std.testing.expect(!shell.motion(x, y, true));
+    try std.testing.expectEqual(Page.general, shell.page);
+    shell.button(false);
     try std.testing.expectEqual(Page.audio, shell.page);
     try std.testing.expect(!shell.tree.?.sound.available);
     shell.key(c.XKB_KEY_Escape, false);
@@ -608,6 +619,7 @@ test "native settings input defaults stage pointer drag, await readback and reje
     shell.button(true);
     _ = shell.motion(x + slider.computed_width * shell.factor * 0.65, y, true);
     _ = shell.motion(x + slider.computed_width * shell.factor * 0.85, y, true);
+    try std.testing.expect(!shell.motion(x + slider.computed_width * shell.factor * 0.85, y, true));
     try std.testing.expectEqual(@as(usize, 0), fake.writes);
     shell.button(false);
     try std.testing.expectEqual(@as(usize, 1), fake.writes);

@@ -226,7 +226,9 @@ pub fn motion(self: *Popup, x: f64, y: f64, inside: bool) bool {
     } else if (self.pointer_down and inside) {
         self.dispatcher.pointerMotion(&tree.root, @as(f32, @floatCast(x - @as(f64, @floatFromInt(self.box.x)))) / self.factor, @as(f32, @floatCast(y - @as(f64, @floatFromInt(self.box.y)))) / self.factor);
     } else self.dispatcher.pointerLeave(&tree.root);
-    return revision != ui.layout.paint_revision or self.pointer_down;
+    // A stationary held button is not new damage. Focus synchronization
+    // replays the same pointer position after painting; only report changes.
+    return revision != ui.layout.paint_revision;
 }
 
 fn closeDropdown(self: *Popup) bool {
@@ -511,6 +513,15 @@ test "native volume view opens, paints, expires stale topology and dismisses" {
     try std.testing.expect(popup.tick(&delay));
     popup.layout(work, anchor, .bottom);
     try std.testing.expect(popup.tree.?.level_rows[0][1].kind == .slider);
+    const slider = &popup.tree.?.level_rows[0][1];
+    const x = @as(f64, @floatFromInt(popup.box.x)) + (slider.computed_x + slider.computed_width / 2) * popup.factor;
+    const y = @as(f64, @floatFromInt(popup.box.y)) + (slider.computed_y + slider.computed_height / 2) * popup.factor;
+    _ = popup.motion(x, y, true);
+    popup.button(true);
+    try std.testing.expect(popup.pointer_down);
+    _ = popup.motion(x, y, true);
+    try std.testing.expect(!popup.motion(x, y, true));
+    popup.button(false);
     popup.pointer_down = true;
     service.snapshot.generation = 2;
     service.snapshot.sinks[0].index = 7;

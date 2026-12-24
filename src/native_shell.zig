@@ -39,6 +39,8 @@ const Shell = struct {
     wake: ?*c.struct_wl_event_source = null,
     timer: ?*c.struct_wl_event_source = null,
     idle: ?*c.struct_wl_event_source = null,
+    dispatch_active: bool = false,
+    followup_pending: bool = false,
     inside: bool = false,
     x: f64 = 0,
     y: f64 = 0,
@@ -146,8 +148,17 @@ const Shell = struct {
     }
 
     fn dispatch(self: *Shell, wake: bool) void {
+        self.dispatch_active = true;
+        self.followup_pending = false;
+        defer self.dispatch_active = false;
         const changed = self.update(wake) catch return fail(self.server);
         if (changed) c.repaint(self.server);
+        // Repainting re-picks the pointer. A change reported by that
+        // synchronous focus pass must not append another idle callback:
+        // Wayland drains idle callbacks until empty, before reading input.
+        // Preserve it for the next event-loop turn, ahead of animation deadlines.
+        if (self.followup_pending and self.idle == null)
+            if (c.wl_event_source_timer_update(self.timer, 1) < 0) fail(self.server);
     }
 
     fn hidePrompt(self: *Shell) void {
@@ -321,6 +332,10 @@ fn idleReady(data: ?*anyopaque) callconv(.c) void {
 // Coalesces every change of one dispatch into a single step.
 export fn desktop_changed(server: *Server) void {
     const shell = of(server) orelse return;
+    if (shell.dispatch_active) {
+        shell.followup_pending = true;
+        return;
+    }
     if (shell.idle != null) return;
     shell.idle = c.wl_event_loop_add_idle(c.wl_display_get_event_loop(server.display), idleReady, shell);
     if (shell.idle == null) fail(server);
