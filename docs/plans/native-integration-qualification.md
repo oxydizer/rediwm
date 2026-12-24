@@ -265,6 +265,30 @@ compare matched workloads with target-only probing to assess perturbation.
 For a retained outlier, a separate row identifies the fence status and
 raw timestamps. HDR, direct scanout and software targets are unprobed.
 
+### Repeatable physical workload
+
+`hardware_smoke.py --benchmark --supervised --xwayland-gl --duration 90`
+uses a connected, inherited SOCK_SEQPACKET instead of a public automation
+socket. The native shell accepts the channel only on an isolated supervised
+managed-seat GLX launch with global activation disabled and validates the
+harness peer and descriptor. It returns only the private X11 endpoint and
+accepts fixed managed recording start/stop/status commands. It never enables
+generic keyboard or pointer injection. Lock, exit and disconnect retire the
+channel and stop only its own recording.
+
+The driver launches one 320x240 glxgears window on that private Xwayland,
+uses X11 IPC to move it around a fixed integer-coordinate rectangular path
+at 60 requests per second, and checks the final geometry of each phase.
+The phases are 8 seconds without recording, 32 seconds with fullscreen
+managed recording and 8 seconds after stopping. The driver waits for the
+recording state and final publication receipt, logs each phase's request
+count, elapsed time and worst command lateness, and fails on missing state
+or schedule drift above 250 ms. `workload.log` and `glxgears.log` remain in
+the private run directory. Do not interact with the desktop during the run.
+The existing hardware smoke retains its fixed session timeout; current KMS
+summaries still cover the entire session including startup/idle, not only
+these phases. Compare several runs and normalize by eligible target count.
+
 ## 5. Before enabling this backend for a regular login
 
 The integration branch is an experimental, testable candidate, not a

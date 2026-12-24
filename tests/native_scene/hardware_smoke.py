@@ -13,6 +13,9 @@ import os
 from pathlib import Path
 import re
 import shlex
+import signal
+import socket
+import time
 import stat
 import subprocess
 import sys
@@ -83,6 +86,55 @@ def valid_card(path: str) -> bool:
         return False
 
 
+
+def scripted_session(launch, env, root, duration, stream):
+    # Connected capability, inherited through the native supervisor. No path
+    # socket, public automation flag, or change to the real session.
+    parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    with parent, child:
+        child_env = dict(env, REDIWM_NATIVE_BENCH_FD=str(child.fileno()), REDIWM_NATIVE_BENCH_PID=str(os.getpid()))
+        started = time.monotonic()
+        with subprocess.Popen(launch, cwd=root / "home", env=child_env, stdout=stream,
+                              stderr=subprocess.STDOUT, pass_fds=(child.fileno(),)) as session:
+            child.close()
+            result = False
+            try:
+                ready_deadline = started + 15
+                while not ready(root / "hardware.log", root, True):
+                    if session.poll() is not None or time.monotonic() >= ready_deadline:
+                        raise RuntimeError("scripted session readiness missing")
+                    time.sleep(0.05)
+                report = root / "workload.log"
+                with report.open("wb") as output:
+                    command = [sys.executable, str(Path(__file__).with_name("hardware_workload.py")),
+                               "--fd", str(parent.fileno()), "--runtime", str(root / "runtime"),
+                               "--gears-log", str(root / "glxgears.log")]
+                    with subprocess.Popen(command, cwd=root / "home", env=env, stdout=output, stderr=subprocess.STDOUT,
+                                          pass_fds=(parent.fileno(),), start_new_session=True) as worker:
+                        parent.close()
+                        try:
+                            result = worker.wait(timeout=max(1, duration - (time.monotonic() - started) - 5)) == 0
+                        except subprocess.TimeoutExpired:
+                            os.killpg(worker.pid, signal.SIGKILL)
+                            worker.wait()
+                            raise RuntimeError("scripted workload timed out")
+                        finally:
+                            # Clean up any test client surviving a worker failure.
+                            try:
+                                os.killpg(worker.pid, signal.SIGTERM)
+                            except ProcessLookupError:
+                                pass
+                if report.exists():
+                    print(report.read_text(errors="replace"), flush=True)
+                if not result:
+                    print("Scripted workload FAILED; private logs retained.", flush=True)
+            except (OSError, RuntimeError) as err:
+                print(f"Scripted workload failed: {err}", flush=True)
+            finally:
+                if not result and session.poll() is None:
+                    session.terminate()
+            return session.wait(), result
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--head", required=True, help="Exact SHA successfully built by qualification_batch.py")
@@ -93,13 +145,16 @@ def main() -> int:
     parser.add_argument("--profile-kms", action="store_true", help="Print bounded physical KMS timing summaries on exit")
     parser.add_argument("--profile-kms-target", action="store_true", help="Also query each SDR flip's next nominal vblank sequence (fixed refresh only)")
     parser.add_argument("--profile-kms-fence", action="store_true", help="Also sample the accepted owned SDR scanout buffer write fence without waiting")
+    parser.add_argument("--benchmark", action="store_true", help="Run the deterministic private GLX/recording IPC workload; requires at least 80 seconds, supervised accelerated Xwayland")
     parser.add_argument("--fresh-capture-staging", action="store_true", help="Use a fresh private output staging allocation per capture for A/B qualification")
     x = parser.add_mutually_exclusive_group()
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
-    if args.profile_kms_fence:
+    if args.profile_kms_fence or args.benchmark:
         args.profile_kms_target = True
+    if args.benchmark and (not args.supervised or not args.xwayland_gl or args.duration < 80):
+        parser.error("--benchmark requires --supervised --xwayland-gl and --duration >= 80")
     if not 30 <= args.duration <= 600:
         parser.error("--duration must be 30–600 seconds")
     if not re.fullmatch(r"[0-9a-fA-F]{40}", args.head):
@@ -148,12 +203,16 @@ def main() -> int:
     print(f"HEAD {actual}\nLocal VT {vt}\nPrivate test directory {root}\nLog {log}", flush=True)
     print("Your other login and files are not replaced. This test ends automatically. Do not lock or suspend yet.",
           flush=True)
+    workload_ok = True
     with log.open("wb") as stream:
         stream.write((shlex.join(launch) + "\nCapture staging: " + ("fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
         stream.flush()
         try:
-            status = subprocess.run(launch, cwd=root / "home", env=env, stdout=stream,
-                                    stderr=subprocess.STDOUT, close_fds=True).returncode
+            if args.benchmark:
+                status, workload_ok = scripted_session(launch, env, root, args.duration, stream)
+            else:
+                status = subprocess.run(launch, cwd=root / "home", env=env, stdout=stream,
+                                        stderr=subprocess.STDOUT, close_fds=True).returncode
         except OSError as err:
             stream.write(f"Could not launch native desktop: {err}\n".encode())
             status = 127
@@ -187,7 +246,7 @@ def main() -> int:
         if not groups[0] or any(group != groups[0] for group in groups[1:]):
             print("Complete KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
             return 1
-    if status not in (0, 124) or not acknowledged:
+    if status not in (0, 124) or not acknowledged or not workload_ok:
         print("\n".join(log.read_text(errors="replace").splitlines()[-20:]), flush=True)
         return 1
     return 0

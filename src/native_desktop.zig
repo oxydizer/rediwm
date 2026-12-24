@@ -301,6 +301,9 @@ const Host = struct {
     emoji_target: native.struct_emoji_target = .{},
     emoji_note: ?u64 = null,
     readiness: session_activation.Readiness = .{},
+    benchmark_fd: ?c_int = null,
+    benchmark_source: ?*wl.EventSource = null,
+    benchmark_recording: bool = false,
     file_paste_pending: bool = false,
     text_paste: @import("clipboard_pipe.zig").Reader = .{},
     clipboard_writers: @import("clipboard_pipe.zig").WriterSet = .{},
@@ -507,6 +510,71 @@ const Host = struct {
         result catch return native.desktop_session_failed(self.server);
         std.log.info("native session ready on {s}", .{self.socket});
         self.launchSessionClients();
+        if (self.benchmark_fd) |fd| {
+            self.benchmark_source = self.loop.addFd(*Host, fd, .{ .readable = true }, benchmarkFd, self) catch blk: {
+                self.closeBenchmark();
+                break :blk null;
+            };
+        }
+    }
+
+    // Fixed, private benchmark IPC. The harness creates the connected socket
+    // before launch; there is no bind/listen endpoint in the user's session.
+    fn closeBenchmark(self: *Host) void {
+        if (self.benchmark_source) |source| source.remove();
+        self.benchmark_source = null;
+        if (self.benchmark_fd) |fd| _ = std.c.close(fd);
+        self.benchmark_fd = null;
+        if (self.benchmark_recording) self.recording.stop();
+        self.benchmark_recording = false;
+    }
+
+    fn benchmarkReply(self: *Host, command: []const u8, response: []u8) []const u8 {
+        if (self.verifiedLogin() or !self.screenshot.active()) return "blocked";
+        if (std.mem.eql(u8, command, "info")) {
+            var map = self.app.?.worker.cloneChildEnv() catch return "unavailable";
+            defer map.deinit();
+            const display = map.get("DISPLAY") orelse return "unavailable";
+            const authority = map.get("XAUTHORITY") orelse return "unavailable";
+            var outputs: [2]@import("native_screenshot_host.zig").Output = undefined;
+            if (self.screenshot.outputs(&outputs) != 1) return "unsupported-output-count";
+            return std.fmt.bufPrint(response, "ok\n{s}\n{s}\n{d} {d}", .{ display, authority, outputs[0].width, outputs[0].height }) catch "unavailable";
+        }
+        if (std.mem.eql(u8, command, "record-start")) {
+            if (self.recording.status() != .idle or self.benchmark_recording) return "busy";
+            const output = self.screenshot.currentOutput(0) orelse return "unavailable";
+            self.queueRecording(.{ .output = output }) catch return "unavailable";
+            self.benchmark_recording = true;
+            return "ok";
+        }
+        if (std.mem.eql(u8, command, "record-stop")) {
+            if (!self.benchmark_recording or self.recording.status() != .recording) return "not-recording";
+            self.recording.stop();
+            self.benchmark_recording = false;
+            return "ok";
+        }
+        if (std.mem.eql(u8, command, "record-status")) {
+            // The manager has spawned the child before its Wayland capture
+            // session exists. Do not start the timed phase on mere spawn.
+            const status = self.recording.status();
+            const state = if (status == .recording and !native.desktop_capturing(self.server)) "starting" else @tagName(status);
+            return std.fmt.bufPrint(response, "{s} {d}", .{ state, self.recording.receipt_generation }) catch "unavailable";
+        }
+        return "unknown-command";
+    }
+
+    fn benchmarkFd(fd: c_int, _: wl.EventMask, self: *Host) c_int {
+        var command: [64]u8 = undefined;
+        const got = std.posix.system.recv(fd, &command, command.len, std.posix.MSG.DONTWAIT | std.posix.MSG.TRUNC);
+        if (got < 0 and std.posix.errno(got) == .AGAIN) return 0;
+        if (got <= 0 or got > command.len) {
+            self.closeBenchmark();
+            return 0;
+        }
+        var response: [4096]u8 = undefined;
+        const reply = self.benchmarkReply(command[0..@intCast(got)], &response);
+        if (std.posix.system.send(fd, reply.ptr, reply.len, std.posix.MSG.DONTWAIT | std.posix.MSG.NOSIGNAL) != reply.len) self.closeBenchmark();
+        return 0;
     }
 
     fn launchSessionClients(self: *Host) void {
@@ -528,6 +596,7 @@ const Host = struct {
     fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
         const self = from(context);
         if (locked) {
+            self.closeBenchmark();
             self.screenshot.retire();
             self.recording.retire();
             self.text_paste.cancel();
@@ -791,6 +860,8 @@ const Host = struct {
             .app_scopes = self.app_scopes != null,
         });
         _ = child_env.swapRemove("REDIWM_SOCKET");
+        _ = child_env.swapRemove("REDIWM_NATIVE_BENCH_FD");
+        _ = child_env.swapRemove("REDIWM_NATIVE_BENCH_PID");
         @import("session/native_launch.zig").clearSelectors(&child_env);
         const worker = try watcher.Worker.init(self.io, self.env, child_env);
         if (self.icon_service) |service| worker.updateTheme(service.cfg);
@@ -1981,6 +2052,7 @@ const Host = struct {
         const app = &self.app.?;
         self.text_paste.cancel();
         self.clipboard_writers.cancel();
+        self.closeBenchmark();
         self.recording.deinit();
         self.screenshot.deinit();
         if (self.capture_disk) |disk| disk.destroy();
@@ -2088,6 +2160,18 @@ pub fn main(init: std.process.Init) u8 {
         std.mem.span(args[args.len - 1]);
     var host = Host{ .io = init.io, .env = env, .socket = socket, .managed_seat = managed, .supervised_session = supervised };
     host.xserver.launch.glamor = x11 == .gl;
+    if (env.getPosix("REDIWM_NATIVE_BENCH_FD")) |value| {
+        // Only a deliberately isolated supervised KMS launch may opt in.
+        // The peer must be the harness that created this SOCK_SEQPACKET.
+        if (!supervised or !managed or x11 != .gl or host.verifiedLogin() or
+            !std.mem.eql(u8, env.getPosix("REDIWM_IMPORT_ACTIVATION_ENV") orelse "", "0")) return 2;
+        const fd = std.fmt.parseInt(c_int, value, 10) catch return 2;
+        const pid_value = env.getPosix("REDIWM_NATIVE_BENCH_PID") orelse return 2;
+        const pid = std.fmt.parseInt(std.posix.pid_t, pid_value, 10) catch return 2;
+        if (!@import("session/native_supervisor_channel.zig").matches(fd, pid, std.c.getuid())) return 2;
+        if (std.posix.system.fcntl(fd, std.posix.F.SETFD, @as(c_int, std.posix.FD_CLOEXEC)) != 0) return 2;
+        host.benchmark_fd = fd;
+    }
     defer Host.deinit();
     host.preferences = host.loadPreferences();
     defer if (host.preferences) |*prefs| prefs.deinit();
