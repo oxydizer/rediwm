@@ -86,6 +86,11 @@ pub const Session = struct {
     done: bool = false,
     paint_cursor: bool = false,
     image: ?*c.pixman_image_t = null,
+    // A completed output frame can supply the private staging allocation for
+    // the next frame. Never retain a client buffer or an isolated window image.
+    spare_output: ?*c.pixman_image_t = null,
+    reusable_output: bool = false,
+    reuse_output: bool = true,
     ticket: u64 = 0,
 
     fn format(self: *const Session) u32 {
@@ -99,7 +104,13 @@ pub const Session = struct {
     pub fn clearImage(self: *Session) void {
         if (self.image) |image| _ = c.pixman_image_unref(image);
         self.image = null;
+        self.reusable_output = false;
         self.ticket = 0;
+    }
+
+    fn releaseSpare(self: *Session) void {
+        if (self.spare_output) |image| _ = c.pixman_image_unref(image);
+        self.spare_output = null;
     }
 
     fn detach(self: *Session) void {
@@ -116,12 +127,14 @@ pub const Session = struct {
     pub fn fail(self: *Session, reason: anytype) void {
         if (!self.requested or self.done) return;
         c.ext_image_copy_capture_frame_v1_send_failed(self.frame, @intCast(reason));
+        self.releaseSpare();
         self.finish();
     }
 
     pub fn stop(self: *Session) void {
         if (!self.active) return;
         self.active = false;
+        self.releaseSpare();
         c.wl_list_remove(&self.link);
         self.fail(c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
         if (self.resource != null) c.ext_image_copy_capture_session_v1_send_stopped(self.resource);
@@ -129,6 +142,7 @@ pub const Session = struct {
     }
 
     pub fn constrain(self: *Session, box: Box) void {
+        self.releaseSpare();
         self.width = @intCast(box.width);
         self.height = @intCast(box.height);
         if (self.resource == null) return;
@@ -139,7 +153,22 @@ pub const Session = struct {
 
     pub fn stage(self: *Session, view: View) bool {
         const box = view.box;
-        self.image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, @intCast(box.width), @intCast(box.height), null, 0) orelse return false;
+        const output = self.source.server.output;
+        // The SRC composite overwrites every pixel of an in-bounds output
+        // image, including any old cursor. The atlas has no destination clip
+        // after rendering. Window composition is partial/alpha blended and
+        // must still begin with a fresh transparent image.
+        self.reusable_output = self.reuse_output and view.window == null and output != null and
+            box.x >= 0 and box.y >= 0 and box.width > 0 and box.height > 0 and
+            @as(i64, box.x) + box.width <= c.pixman_image_get_width(output) and
+            @as(i64, box.y) + box.height <= c.pixman_image_get_height(output);
+        if (self.spare_output) |spare| {
+            if (self.reusable_output and c.pixman_image_get_width(spare) == box.width and c.pixman_image_get_height(spare) == box.height) {
+                self.image = spare;
+                self.spare_output = null;
+            } else self.releaseSpare();
+        }
+        if (self.image == null) self.image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, @intCast(box.width), @intCast(box.height), null, 0) orelse return false;
         return stageInto(self.source.server, view, self.image, self.paint_cursor);
     }
 
@@ -166,6 +195,11 @@ pub const Session = struct {
         c.ext_image_copy_capture_frame_v1_send_damage(frame, 0, 0, self.width, self.height);
         c.ext_image_copy_capture_frame_v1_send_presentation_time(frame, hi, lo, ns);
         c.ext_image_copy_capture_frame_v1_send_ready(frame);
+        if (self.reusable_output and self.active) {
+            self.releaseSpare();
+            self.spare_output = self.image;
+            self.image = null;
+        }
         self.finish();
     }
 
@@ -178,6 +212,10 @@ pub const Session = struct {
     fn create(client: Client, id: u32, source: ?*const Source, paint_cursor: bool) void {
         const self = alloc.create(Session) catch return c.wl_client_post_no_memory(client);
         self.* = .{};
+        // Qualification can compare the original allocation path on the same
+        // binary. The choice is fixed for the session, outside the frame loop.
+        if (std.c.getenv("REDIWM_NATIVE_CAPTURE_REUSE")) |reuse|
+            self.reuse_output = !std.mem.eql(u8, std.mem.span(reuse), "0");
         self.resource = wl.create_resource(client, id, &c.ext_image_copy_capture_session_v1_interface, &session_requests, self, sessionGone);
         if (self.resource == null) return alloc.destroy(self);
         const origin = source orelse return c.ext_image_copy_capture_session_v1_send_stopped(self.resource);

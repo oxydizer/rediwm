@@ -92,6 +92,7 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     parser.add_argument("--profile-kms", action="store_true", help="Print bounded physical KMS timing summaries on exit")
     parser.add_argument("--profile-kms-target", action="store_true", help="Also query each SDR flip's next nominal vblank sequence (fixed refresh only)")
+    parser.add_argument("--fresh-capture-staging", action="store_true", help="Use a fresh private output staging allocation per capture for A/B qualification")
     x = parser.add_mutually_exclusive_group()
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
@@ -132,6 +133,7 @@ def main() -> int:
     # Do not let inherited profiling flags enable extra DRM queries.
     env.pop("REDIWM_NATIVE_KMS_TARGET", None)
     env.pop("REDIWM_NATIVE_KMS_TIMING", None)
+    env["REDIWM_NATIVE_CAPTURE_REUSE"] = "0" if args.fresh_capture_staging else "1"
     if args.profile_kms or args.profile_kms_target:
         env["REDIWM_NATIVE_KMS_TIMING"] = "1"
     if args.profile_kms_target:
@@ -141,7 +143,7 @@ def main() -> int:
     print("Your other login and files are not replaced. This test ends automatically. Do not lock or suspend yet.",
           flush=True)
     with log.open("wb") as stream:
-        stream.write((shlex.join(launch) + "\n\n").encode())
+        stream.write((shlex.join(launch) + "\nCapture staging: " + ("fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
         stream.flush()
         try:
             status = subprocess.run(launch, cwd=root / "home", env=env, stdout=stream,

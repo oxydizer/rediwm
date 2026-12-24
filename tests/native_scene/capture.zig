@@ -477,3 +477,57 @@ test "managed recorder resolves exact upright pixels, stable window identifier a
     try expect(!c.desktop_recording_source(&server, &request, &resolved));
     try expect(c.desktop_recording_client_create(&server, -1) == null);
 }
+
+
+// The same output session sends successive frames, with a cursor, a nonzero
+// atlas offset and a delayed presentation. Reuse must not leak old pixels or
+// publish the newly rendered scene instead of the staged submission.
+test "successive output capture frames overwrite staging and retain presentation isolation" {
+    trace.reset();
+    trace.event_arguments = eventArguments;
+    try setupShot();
+    defer _ = c.pixman_image_unref(server.output);
+    defer for (source_slot..frame_slot + 1) |id| {
+        if (live(id)) trace.wl_resource_destroy(&slots[id].resource);
+    };
+    cursor_fails = false;
+    try expect(c.capture_init(&server));
+    trace.bindGlobal(&c.ext_output_image_capture_source_manager_v1_interface, null, &server, 1, output_manager);
+    trace.bindGlobal(&c.ext_image_copy_capture_manager_v1_interface, null, &server, 1, copy_manager);
+    slots[head_slot + 1].data = &server.heads[1];
+    slots[output_manager].as(c.struct_ext_output_image_capture_source_manager_v1_interface).create_source.?(null, &slots[output_manager].resource, source_slot, &slots[head_slot + 1].resource);
+    slots[copy_manager].as(c.struct_ext_image_copy_capture_manager_v1_interface).create_session.?(null, &slots[copy_manager].resource, session_slot, &slots[source_slot].resource, 1);
+    try expect(c.desktop_capturing(&server));
+    for (0..3) |i| {
+        const seed: u32 = @intCast(70 + i);
+        fill(server.output, seed);
+        shm[0] = .{ .width = 48, .height = 48, .stride = 196, .format = c.WL_SHM_FORMAT_XRGB8888 };
+        slots[session_slot].as(c.struct_ext_image_copy_capture_session_v1_interface).create_frame.?(null, &slots[session_slot].resource, frame_slot);
+        const frame = &slots[frame_slot];
+        const requests = frame.as(c.struct_ext_image_copy_capture_frame_v1_interface);
+        requests.attach_buffer.?(null, &frame.resource, &slots[buffer_slot].resource);
+        requests.capture.?(null, &frame.resource);
+        const staged = c.capture_submit(&server, 1);
+        try expect(staged != 0);
+        try std.testing.expectEqual(@as(u8, 0), shm[0].pixels[0]);
+        fill(server.output, 99);
+        if (i == 2) {
+            server.locker = &server.guard;
+            c.desktop_stop_capture(&server);
+        }
+        c.capture_presented(&server, staged, 0, 0, 0);
+        if (i != 2) {
+            for (0..48) |y| {
+                for (0..48) |x| {
+                    const expected: u32 = if (x == 0 and y == 0) 0xffffffff else seed *% 0x01000193 +% @as(u32, @intCast(y * 96 + x + 48));
+                    try std.testing.expectEqualSlices(u8, std.mem.asBytes(&expected), shm[0].pixels[y * 196 + x * 4 ..][0..4]);
+                }
+                try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0 }, shm[0].pixels[y * 196 + 192 ..][0..4]);
+            }
+        } else {
+            try expect(!c.desktop_capturing(&server));
+            for (shm[0].pixels) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
+        }
+        trace.wl_resource_destroy(&frame.resource);
+    }
+}

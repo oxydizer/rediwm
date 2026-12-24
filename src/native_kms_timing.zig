@@ -108,6 +108,7 @@ pub const Trace = struct {
     target_query_wall: Metric = .{},
     latest_publication: ?Publication = null,
     stages: Stages = .{},
+    capture_stage_wall: Metric = .{},
     capture_targets: u64 = 0,
     capture_late_targets: u64 = 0,
     offscreen_targets: u64 = 0,
@@ -235,7 +236,10 @@ pub const Trace = struct {
                 self.pending = .{ .begin_ns = self.attempt_ns, .queue_ns = self.queue_ns, .target = self.expected_sequence, .finish_ns = now_ns, .stages = self.stages };
                 self.queued +|= 1;
                 if (self.expected_sequence != null) self.target_eligible +|= 1;
-                if (valid_clock) self.primary_wall.add(now_ns - self.attempt_ns);
+                if (valid_clock) {
+                    self.primary_wall.add(now_ns - self.attempt_ns);
+                    if (self.stages.capture_staged) self.capture_stage_wall.add(self.stages.capture_submit_ns);
+                }
                 switch (outcome) {
                     .gpu => self.gpu +|= 1,
                     .bypass => self.bypass +|= 1,
@@ -377,8 +381,8 @@ pub const Trace = struct {
             head, connector, self.target_queries, self.target_query_failed, self.target_query_wall.count, self.target_query_wall.meanUs(), self.target_query_wall.max_ns / 1000, self.target_guard_rejected, self.target_eligible, self.queued -| self.target_eligible, self.target_matched, self.target_later, self.target_earlier, self.target_abandoned, self.target_max_late,
         });
         if (self.target_enabled) {
-            std.debug.print("clint-kms-outliers head={d} connector={d} capture_targets={d} capture_late={d} offscreen_targets={d} offscreen_late={d} outliers={d} retained={d} omitted={d}\n", .{
-                head, connector, self.capture_targets, self.capture_late_targets, self.offscreen_targets, self.offscreen_late_targets, self.outlier_count, self.outlier_kept, self.outlier_count -| @as(u64, @intCast(self.outlier_kept)),
+            std.debug.print("clint-kms-outliers head={d} connector={d} capture_targets={d} capture_late={d} offscreen_targets={d} offscreen_late={d} outliers={d} retained={d} omitted={d} capture_stage_samples={d} capture_stage_mean_us={d} capture_stage_p95_upper_us={d} capture_stage_max_us={d}\n", .{
+                head, connector, self.capture_targets, self.capture_late_targets, self.offscreen_targets, self.offscreen_late_targets, self.outlier_count, self.outlier_kept, self.outlier_count -| @as(u64, @intCast(self.outlier_kept)), self.capture_stage_wall.count, self.capture_stage_wall.meanUs(), self.capture_stage_wall.p95UpperUs(), self.capture_stage_wall.max_ns / 1000,
             });
             for (self.outliers[0..self.outlier_kept]) |event| {
                 const frame = event.pending;
@@ -610,6 +614,8 @@ test "outlier samples retain bounded per-submission capture and publication cont
     }
     try std.testing.expectEqual(@as(u64, outlier_limit + 2), trace.outlier_count);
     try std.testing.expectEqual(@as(usize, outlier_limit), trace.outlier_kept);
+    try std.testing.expectEqual(@as(u64, outlier_limit + 2), trace.capture_stage_wall.count);
+    try std.testing.expectEqual(@as(u64, 1000), trace.capture_stage_wall.meanUs());
     try std.testing.expectEqual(@as(u64, outlier_limit + 2), trace.capture_late_targets);
     try std.testing.expectEqual(@as(u64, outlier_limit + 2), trace.offscreen_late_targets);
     const first = trace.outliers[0];

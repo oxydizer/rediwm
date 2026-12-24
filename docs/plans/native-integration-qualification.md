@@ -224,6 +224,26 @@ with the relevant availability/target flags. This trace diagnoses
 correlations, not causation; the actual rendering path and scheduler
 are unchanged.
 
+### Capture staging isolation
+
+Full-output recording previously allocated and cleared a compositor-private
+Pixman image on every submission, then copied the output into it. Keep at
+most one completed output staging allocation per session and overwrite it
+with the next in-bounds output's full SRC composite. Release the allocation
+on stop, resize, or a failed frame. Window composition continues to use a
+fresh transparent image. Never write to client SHM before presentation;
+source lifetime checks, capture epoch and the lock guard remain unchanged.
+The copy still runs synchronously after the page flip ioctl. This reduces
+CPU allocation and memory traffic, not necessarily GPU execution time.
+
+For controlled physical comparison, run the same pinned ReleaseSafe binary
+and workload twice with `hardware_smoke.py --profile-kms-target`: first
+with `--fresh-capture-staging`, then without it. The private hardware log
+records the selected path. `clint-kms-outliers` now includes wall-time
+sample count, mean, p95 upper bound and maximum for all staged captures,
+not just outliers. Compare these and the capture late/target ratio. Keep
+recording correctness and presentation isolation as hard gates.
+
 ## 5. Before enabling this backend for a regular login
 
 The integration branch is an experimental, testable candidate, not a
