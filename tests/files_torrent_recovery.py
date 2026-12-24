@@ -215,6 +215,11 @@ def a_command_does_not_disturb_it():
         client.send(op='pause_all')
         client.until(lambda r: not r and not list(box.state.iterdir()), 'the deletion was not finished')
         box.check_surroundings()
+        # Nor may it keep a later deletion waiting.
+        later = box.bundle(name='later')
+        box.add(client, later)
+        client.send(op='delete_permanent', id=later.id)
+        client.until(lambda r: not r and not list(box.state.iterdir()), 'a later deletion was not finished')
         client.close()
         wait(lambda: box.process.poll() is not None, 'the helper still waits for a deletion')
 
@@ -405,6 +410,11 @@ def refuses_an_unsafe_trash():
         box.trashinfo.write_text('[Trash Info]\nPath=/another\n')
         isolated_refusal(box, 'Trash metadata belongs to another path')
         assert box.trashinfo.read_text() == '[Trash Info]\nPath=/another\n'
+    with Deletion(trash=True) as box:
+        box.trashinfo.parent.mkdir(parents=True)
+        # It names the right path, but no Trash writes one this long.
+        box.trashinfo.write_text(f'[Trash Info]\nPath={box.storage}\n' + '#' * 4096)
+        isolated_refusal(box, 'Unsafe existing Trash metadata')
     with Deletion(trash=True) as box:
         box.trashed.mkdir(parents=True)
         (box.trashed / 'other.txt').write_text('other')
