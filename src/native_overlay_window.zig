@@ -79,3 +79,37 @@ test "allow a visible cursor without clamping its padded buffer or hotspot" {
     try std.testing.expectEqual(std.math.maxInt(u64), signedCoordinate(-1));
     try std.testing.expectEqual(@as(u64, 1920), signedCoordinate(1920));
 }
+
+// Visible logical region only. The complete group retains its original
+// source size and position so clipping never shifts its cursor anchor.
+pub fn intersection(a: Box, b: Box) ?Box {
+    if (a.width <= 0 or a.height <= 0 or b.width <= 0 or b.height <= 0) return null;
+    const x = @max(a.x, b.x);
+    const y = @max(a.y, b.y);
+    const right = @min(@as(i64, a.x) + a.width, @as(i64, b.x) + b.width);
+    const bottom = @min(@as(i64, a.y) + a.height, @as(i64, b.y) + b.height);
+    if (right <= x or bottom <= y) return null;
+    return .{ .x = x, .y = y, .width = @intCast(right - x), .height = @intCast(bottom - y) };
+}
+
+pub fn enclose(a: Box, b: Box, limit: i32) ?Box {
+    if (a.width <= 0 or a.height <= 0 or b.width <= 0 or b.height <= 0 or limit <= 0) return null;
+    const x = @min(a.x, b.x);
+    const y = @min(a.y, b.y);
+    const right = @max(@as(i64, a.x) + a.width, @as(i64, b.x) + b.width);
+    const bottom = @max(@as(i64, a.y) + a.height, @as(i64, b.y) + b.height);
+    if (right - x > limit or bottom - y > limit) return null;
+    return .{ .x = x, .y = y, .width = @intCast(right - x), .height = @intCast(bottom - y) };
+}
+
+test "visible clipped region preserves original full group and rejects oversized unions" {
+    const screen: Box = .{ .x = 0, .y = 0, .width = 1920, .height = 1200 };
+    const full: Box = .{ .x = -100, .y = 1100, .width = 320, .height = 240 };
+    const visible = intersection(screen, full).?;
+    try std.testing.expectEqualDeep(Box{ .x = 0, .y = 1100, .width = 220, .height = 100 }, visible);
+    try std.testing.expect(!contains(screen, full));
+    try std.testing.expect(intersection(screen, .{ .x = -320, .y = 0, .width = 320, .height = 240 }) == null);
+    const group = enclose(full, .{ .x = -120, .y = 1090, .width = 350, .height = 270 }, 8192).?;
+    try std.testing.expectEqualDeep(Box{ .x = -120, .y = 1090, .width = 350, .height = 270 }, group);
+    try std.testing.expect(enclose(full, .{ .x = std.math.maxInt(i32), .y = 0, .width = 32, .height = 32 }, 8192) == null);
+}

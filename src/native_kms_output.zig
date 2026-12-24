@@ -365,7 +365,7 @@ pub const Controller = struct {
             self.hdr == null and !self.bypass and !server.capture_suspended and server.locker == null and
             !c.desktop_capturing(server) and !c.capture_requested(server, self.index) and
             seat.*.transfer == null and c.popup_grab(server) == null) {
-            if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, target, cursor, self)) {
+            if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, kms.overlay_window_clip, target, cursor, self)) {
                 self.hardware_cursor = true;
                 self.noteAtomicQueue();
                 return true;

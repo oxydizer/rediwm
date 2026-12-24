@@ -624,39 +624,36 @@ const LiveSlot = struct {
     }
 };
 
-fn intersects(a: c.struct_rediwm_snap, b: c.struct_rediwm_snap) bool {
-    return a.width > 0 and a.height > 0 and b.width > 0 and b.height > 0 and
-        @as(i64, a.x) < @as(i64, b.x) + b.width and @as(i64, b.x) < @as(i64, a.x) + a.width and
-        @as(i64, a.y) < @as(i64, b.y) + b.height and @as(i64, b.y) < @as(i64, a.y) + a.height;
-}
-
-fn liveBox(head: *const c.struct_output_head, window: *c.struct_surface) ?c.struct_rediwm_snap {
+fn liveBox(head: *const c.struct_output_head, window: *c.struct_surface, allow_clip: bool) ?c.struct_rediwm_snap {
     const server = head.server;
-    var rect = c.window_bounds(window);
-    if (!window_model.contains(windowBox(head.box), windowBox(rect))) return null;
-    // Include the whole uncropped group, including any client-side shadow.
+    var rect = windowBox(c.window_bounds(window));
+    const output = windowBox(head.box);
+    if (!allow_clip and !window_model.contains(output, rect)) return null;
+    // Include the entire unculled group, even the portion off-screen. The
+    // window framebuffer is not cropped or scaled as it crosses an edge.
     var link = server.*.stack.next;
     while (link != &server.*.stack) {
         const node: *c.struct_wl_list = link;
         link = node.next;
         const view: *c.struct_scene_view = @fieldParentPtr("link", node);
         if (view.item.content.opacity == 0 or !reuse.inGroup(view, window)) continue;
-        if (!window_model.contains(windowBox(head.box), windowBox(view.box))) return null;
-        c.damage_include(&rect, view.box);
+        if (!allow_clip and !window_model.contains(output, windowBox(view.box))) return null;
+        rect = window_model.enclose(rect, windowBox(view.box), c.MAX_SIDE) orelse return null;
     }
-    if (rect.width > c.MAX_SIDE or rect.height > c.MAX_SIDE or !window_model.contains(windowBox(head.box), windowBox(rect))) return null;
+    if (rect.width > c.MAX_SIDE or rect.height > c.MAX_SIDE or (!allow_clip and !window_model.contains(output, rect))) return null;
+    const visible = window_model.intersection(output, rect) orelse return null;
     var seen = false;
     link = server.*.stack.next;
     while (link != &server.*.stack) {
         const node: *c.struct_wl_list = link;
         link = node.next;
         const view: *c.struct_scene_view = @fieldParentPtr("link", node);
-        if (view.item.content.opacity == 0 or !intersects(view.box, rect)) continue;
+        if (view.item.content.opacity == 0 or window_model.intersection(windowBox(view.box), visible) == null) continue;
         if (reuse.inGroup(view, window)) {
             seen = true;
         } else if (seen) return null;
     }
-    return if (seen) rect else null;
+    return if (seen) .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height } else null;
 }
 
 pub const Live = struct {
@@ -690,6 +687,11 @@ pub const Live = struct {
     edge_accepted: u64 = 0,
     edge_completed: u64 = 0,
     edge_rejected: u64 = 0,
+    clipped_window_pending: bool = false,
+    clipped_window_attempted: u64 = 0,
+    clipped_window_accepted: u64 = 0,
+    clipped_window_completed: u64 = 0,
+    clipped_window_rejected: u64 = 0,
     last_rect: c.struct_rediwm_snap = .{},
     last_cursor: c.struct_rediwm_snap = .{},
 
@@ -714,8 +716,8 @@ pub const Live = struct {
         return true;
     }
 
-    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque) bool {
-        const rect = liveBox(head, window) orelse return false;
+    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque) bool {
+        const rect = liveBox(head, window, allow_window_clip) orelse return false;
         if (head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen or arrow.image == null) return false;
         if (!self.init(fd, path)) return false;
         const box = arrow.stamp.position;
@@ -723,7 +725,15 @@ pub const Live = struct {
             windowBox(box), self.cw, self.ch, allow_edge) orelse return false;
         const edge = placement == .clipped;
         if (edge) self.edge_attempted += 1;
+        const window_clipped = !window_model.contains(windowBox(head.box), windowBox(rect));
+        if (window_clipped) self.clipped_window_attempted += 1;
         var accepted = false;
+        defer if (window_clipped) {
+            if (accepted) {
+                self.clipped_window_accepted += 1;
+                self.clipped_window_pending = true;
+            } else self.clipped_window_rejected += 1;
+        };
         defer if (edge) {
             if (accepted) {
                 self.edge_accepted += 1;
@@ -748,7 +758,7 @@ pub const Live = struct {
                     const request: Request = c.drmModeAtomicAlloc();
                     if (request != null) {
                         defer c.drmModeAtomicFree(request);
-                        const properties = self.overlay.?.position(request, .{ .x = @intCast(rect.x - head.box.x), .y = @intCast(rect.y - head.box.y) }) and
+                        const properties = self.overlay.?.positionSigned(request, @intCast(@as(i64, rect.x) - head.box.x), @intCast(@as(i64, rect.y) - head.box.y)) and
                             self.cursor.?.positionSigned(request, box.x, box.y);
                         const queue_at = nowNs();
                         if (properties and c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) == 0) {
@@ -793,7 +803,7 @@ pub const Live = struct {
         const request: Request = c.drmModeAtomicAlloc() orelse return false;
         defer c.drmModeAtomicFree(request);
         if (!self.primary.?.enable(request, path.crtc, fb, @intCast(head.pixels.width), @intCast(head.pixels.height), .{ .x = 0, .y = 0 }) or
-            !self.overlay.?.enable(request, path.crtc, c.kms_overlay_fb(target.window), w, h, .{ .x = @intCast(rect.x - head.box.x), .y = @intCast(rect.y - head.box.y) }) or
+            !self.overlay.?.enableSigned(request, path.crtc, c.kms_overlay_fb(target.window), w, h, @intCast(@as(i64, rect.x) - head.box.x), @intCast(@as(i64, rect.y) - head.box.y)) or
             !self.cursor.?.enableSigned(request, path.crtc, target.arrow.fb, self.cw, self.ch, box.x, box.y)) return false;
         if (!self.active and c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) return false;
         const queue_at = nowNs();
@@ -819,6 +829,8 @@ pub const Live = struct {
     pub fn completeEdge(self: *Live) void {
         if (self.edge_pending) self.edge_completed += 1;
         self.edge_pending = false;
+        if (self.clipped_window_pending) self.clipped_window_completed += 1;
+        self.clipped_window_pending = false;
     }
 
     // Read back all three active FBs on the first reuse after a redraw.
@@ -880,6 +892,6 @@ pub const Live = struct {
         self.history = null;
         for (&self.slots) |*slot| slot.clear(fd, gpu);
         if (self.primary != null) _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 0);
-        std.debug.print("clint-live-overlay summary entered={d} frames={d} exited={d} rejected={d} completed={d} restored={d} repainted={d} reused={d} reused_completed={d} reuse_rejected={d} readbacks={d} readback_failed={d} edge_attempted={d} edge_accepted={d} edge_completed={d} edge_rejected={d}\n", .{ self.entered, self.frames, self.exited, self.rejected, self.completed, self.restored, self.repainted, self.reused, self.reused_completed, self.reuse_rejected, self.readbacks, self.readback_failed, self.edge_attempted, self.edge_accepted, self.edge_completed, self.edge_rejected });
+        std.debug.print("clint-live-overlay summary entered={d} frames={d} exited={d} rejected={d} completed={d} restored={d} repainted={d} reused={d} reused_completed={d} reuse_rejected={d} readbacks={d} readback_failed={d} edge_attempted={d} edge_accepted={d} edge_completed={d} edge_rejected={d} window_clip_attempted={d} window_clip_accepted={d} window_clip_completed={d} window_clip_rejected={d}\n", .{ self.entered, self.frames, self.exited, self.rejected, self.completed, self.restored, self.repainted, self.reused, self.reused_completed, self.reuse_rejected, self.readbacks, self.readback_failed, self.edge_attempted, self.edge_accepted, self.edge_completed, self.edge_rejected, self.clipped_window_attempted, self.clipped_window_accepted, self.clipped_window_completed, self.clipped_window_rejected });
     }
 };

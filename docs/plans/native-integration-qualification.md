@@ -822,3 +822,25 @@ This tests the actual compositor move grab with controlled synthetic
 logical motion, not input hardware, Xwayland client latency, cursor
 photons, or a general input automation endpoint. A real-pointer visual
 qualification remains mandatory. Physical measurements are pending.
+
+### Partially off-screen window overlay
+
+The separate `--overlay-window-clip` opt-in permits a partly visible
+window group while keeping the complete rendered ARGB source and
+unmodified cursor anchor. A bounded union reconstructs full group
+geometry; intersection with the physical output is only for visibility
+and above-window occlusion checks. The atomic overlay uses signed CRTC
+coordinates with unchanged source size. The kernel must accept this
+plane configuration; rejection falls back through the already qualified
+atomic demotion. A wholly off-screen or oversized group is never
+promoted. This is still limited to one upright SDR scale-one output.
+
+Use `--overlay-live --overlay-reuse --overlay-edge-cursor
+--overlay-window-clip`. Drag a window partly beyond the left, right,
+top or bottom edge while its pointer is visible. Bring it back, release,
+and leave the last ten seconds idle. Verify no cursor shift, cut-off
+artifact, duplicate content or jump at fallback/handoff. The run must
+show nonzero `window_clip_accepted`, matching `window_clip_completed`
+and balanced attempted/accepted/rejected counters plus the existing
+frame, reuse, readback and restoration checks. The test does not
+authorize scaled/resized window content yet.
