@@ -273,6 +273,10 @@ pub fn addZig(ctx: Context, session: Session, settings_helper: *std.Build.Step.C
     test_step.dependOn(&run_ime_adapter_tests.step);
     b.step("test-app-kit-ime", "Test shared IME batch delivery and cursor boundaries").dependOn(&run_ime_adapter_tests.step);
     const shared_ui_tests = b.addTest(.{ .root_module = ui_mod });
+    const glyph_blend_tests = b.addTest(.{ .root_module = ui_mod, .filters = &.{"clipped glyph groups"} });
+    const run_glyph_blend_tests = b.addSystemCommand(&.{"env"});
+    run_glyph_blend_tests.addArtifactArg(glyph_blend_tests);
+    b.step("test-glyph-blend", "Exercise scalar and wide glyph blending and signed clip bounds").dependOn(&run_glyph_blend_tests.step);
     const shared_config_tests = b.addTest(.{ .root_module = config_mod });
     const shared_dbus_tests = b.addTest(.{ .root_module = dbus_mod });
     const run_shared_ui_tests = b.addSystemCommand(&.{"env"});

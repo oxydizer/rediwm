@@ -502,6 +502,7 @@ pub const drawOpts = text_draw.drawOpts;
 pub const inkBaseline = text_draw.inkBaseline;
 
 test {
+    _ = text_raster;
     _ = @import("text_tests.zig");
 }
 
