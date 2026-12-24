@@ -4,17 +4,43 @@ from the recorded state of a deletion whose helper died, at a chosen point, and
 checks every file afterwards. Without peers or Python libtorrent:
 
     python3 tests/files_torrent_recovery.py [case...]
+    python3 tests/files_torrent_recovery.py --record
 
-files_torrents.py deletes running downloads and crashes the helper on purpose.
+files_torrent_deletion.py deletes running downloads and crashes the helper on purpose.
 """
 import os
 import re
 import shutil
+import signal
+import sys
 
-from torrent_harness import Sandbox, edit, keyfile, run_cases, strace_missing
+from torrent_harness import Sandbox, check_recorded, edit, keyfile, record, run_cases, strace_missing
 
 INTERRUPTED = 'Torrent deletion interrupted; cleanup status unknown'
 RECOVERY = 'Torrent deletion recovery failed: '
+
+
+def scenarios():
+    """Deletions stopped by the test probe once their manifest is complete."""
+    for name, start in (('deleting', True), ('deleting-pending', False)):
+        with Sandbox() as box:
+            torrent = box.bundle()
+            box.stage(torrent)
+            client = box.start(REDIWM_TORRENT_TEST_DELETE='1')
+            box.add(client, torrent)
+            if start:
+                client.send(op='start', id=torrent.id, files=[0])
+                client.until(lambda r: r[0]['published'], 'published')
+            client.send(op='probe_delete', id=torrent.id)
+            client.until(lambda r: r[0]['deletion_phase'] == 'ready', 'ready')
+            packets = {'snapshot': {'transfers': client.settled()}}
+            client.close()
+            box.stop(signal.SIGKILL)
+            yield name, box, torrent, box.dest / 'bundle.download' if start else box.staging(torrent), packets
+
+
+def writes_the_recorded_manifests():
+    check_recorded(scenarios())
 
 
 class Deletion(Sandbox):
@@ -463,7 +489,7 @@ def deletes_live_transfers():
                 assert info[1] == f'Path={box.tmp}/a%20b%25é%3B/bundle.download', info
 
 
-CASES = [finishes_permanent_deletion, removed_but_not_recorded,
+CASES = [writes_the_recorded_manifests, finishes_permanent_deletion, removed_but_not_recorded,
          finishes_moving_to_trash, completed_deletion_only_forgets, pending_deletion_only_forgets,
          refuses_without_a_valid_manifest, refuses_other_storage_paths, unpublished_download, path_spelling,
          refuses_replaced_storage, refuses_a_stranger_after_the_rename, refuses_to_delete_the_torrent_file, refuses_an_unsafe_trash,
@@ -471,4 +497,7 @@ CASES = [finishes_permanent_deletion, removed_but_not_recorded,
 
 if __name__ == '__main__':
     os.umask(0o077)
-    run_cases(CASES)
+    if sys.argv[1:] == ['--record']:
+        record(scenarios())
+    else:
+        run_cases(CASES)

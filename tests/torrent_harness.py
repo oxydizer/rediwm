@@ -13,6 +13,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -194,6 +195,50 @@ def edit(path, **values):
         assert len(at) == 1, f'{key} in {path}'
         lines[at[0]] = f'{key}={value}'
     Path(path).write_text('\n'.join(lines))
+
+
+def canonical(value):
+    """JSON text, so that true and 1 differ; the order of keys does not matter."""
+    return json.dumps(value, sort_keys=True, indent=1, ensure_ascii=False)
+
+
+def record(scenarios):
+    """Writes what a helper sent and saved in each of `scenarios` as fixtures.
+    They yield a name, sandbox, torrent, storage directory and packets."""
+    FIXTURES.mkdir(parents=True, exist_ok=True)
+    packets_path = FIXTURES / 'packets.json'
+    recorded = json.loads(packets_path.read_text()) if packets_path.exists() else {}
+    for name, box, torrent, storage, packets in scenarios:
+        info = storage.stat()
+        for path, suffix in ((box.ini(torrent), 'ini'), (box.manifest(torrent), 'delete')):
+            if path.exists():
+                text = path.read_text().replace(str(box.tmp), '@ROOT@')
+                text = text.replace(f'storage_device={info.st_dev}\n', 'storage_device=@DEVICE@\n')
+                text = text.replace(f'storage_inode={info.st_ino}\n', 'storage_inode=@INODE@\n')
+                (FIXTURES / f'{name}.{suffix}').write_text(text)
+        if not box.manifest(torrent).exists():
+            data = bdecode(box.resume(torrent).read_bytes())
+            data[b'save_path'] = data[b'save_path'].replace(os.fsencode(box.tmp), b'@ROOT@')
+            (FIXTURES / f'{name}.resume').write_bytes(bencode(data))
+        recorded[name] = json.loads(canonical(packets).replace(str(box.tmp), '@ROOT@'))
+    packets_path.write_text(canonical(recorded) + '\n')
+
+
+def check_recorded(scenarios):
+    """Holds a helper to the fixtures in each of `scenarios`."""
+    recorded = json.loads((FIXTURES / 'packets.json').read_text())
+    for name, box, torrent, storage, packets in scenarios:
+        got = json.loads(canonical(packets).replace(str(box.tmp), '@ROOT@'))
+        assert canonical(got) == canonical(recorded[name]), f'{name}: {canonical(got)}'
+        for path, suffix in ((box.ini(torrent), 'ini'), (box.manifest(torrent), 'delete')):
+            fixture = FIXTURES / f'{name}.{suffix}'
+            assert path.exists() == fixture.exists(), path
+            if path.exists():
+                expected = box.tmp / 'expected'
+                expected.write_text(box.fixture(fixture.name, storage))
+                assert keyfile(path) == keyfile(expected), f'{name}.{suffix}: {keyfile(path)}'
+                assert stat.S_IMODE(path.stat().st_mode) == 0o600, path
+        assert not list(box.state.glob('*.tmp')), 'a temporary file was left'
 
 
 def strace_missing():
