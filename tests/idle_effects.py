@@ -2,8 +2,8 @@
 """The Start menu's decorative loops stop once input has been quiet.
 
 The light around the focused search field, the light along the projected rim
-and the smoke run while the user interacts. About 2.5 s after the last input
-they stand still and the open menu asks for no more frames. The next input
+and the smoke run while the user interacts. About 10.5 s after the last input
+they stand still, the rim dot vanishes and the open menu asks for no more frames. The next input
 resumes them, and the caret blinks on its own schedule. Run after zig build.
 """
 import argparse
@@ -16,7 +16,7 @@ from ipc_client import IPCClient, spawn_compositor, stop_process
 from ui_driver import UIDriver
 
 # src/effects/idle_clock.zig: hold_ms + settle_ms, and some slack.
-SETTLED_AFTER = 2.5 + 0.7
+SETTLED_AFTER = 10.5 + 0.7
 KEY_A = 30
 CONFIGS = {
     "default effects": "",
@@ -30,7 +30,10 @@ CONFIGS = {
 def run(binary, scale, label, options):
     with tempfile.TemporaryDirectory(prefix="rediwm-idle-effects-") as directory:
         tmp = Path(directory)
-        config = "[compositor]\nxwayland = false\n" + options
+        # Keep the caret blinking beyond the decorative idle threshold.
+        # Its independent production timeout is 10 seconds, shorter than
+        # the 10.5-second decorative settle period plus this sampling window.
+        config = "[compositor]\nxwayland = false\n" + options + "\n[input]\ncaret_blink_timeout = 20\n"
         process, log = spawn_compositor(tmp, scale=scale, config_content=config, binary=binary)
         try:
             with IPCClient(tmp, timeout=15) as ipc:
@@ -67,6 +70,9 @@ def run(binary, scale, label, options):
                 ui.panel_click("taskbar", "taskbar/start")
                 ipc.wait_for("menu_opened", timeout_ms=5000)
                 expect_running("after opening")
+                if label == "rim light alone":
+                    time.sleep(3)
+                    expect_running("after the previous idle timeout")
                 expect_still("after opening")
 
                 # Any input resumes them, a pointer over the desktop included.

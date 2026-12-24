@@ -1261,3 +1261,28 @@ test "composing during a drag ends the drag, and a rebuilt tree keeps the compos
     d.bindTree(&other);
     try std.testing.expectEqualStrings("compose", d.preedit.text());
 }
+
+test "field dot fade invalidates its paint without restarting the insertion caret" {
+    const Ignore = struct {
+        fn call(_: ?*anyopaque, _: usize, _: []const u8) void {}
+    };
+    var value = "search".*;
+    var field = Widget{ .kind = .{ .text_input = .{ .placeholder = "", .value = &value, .on_change = &Ignore.call } } };
+    var dispatcher = Dispatcher{ .focused = &field };
+    dispatcher.caret.noteEdit(100);
+    const edit = dispatcher.caret.last_edit_ms;
+    const first = dispatcher.stepFieldTraceStrength(200, true, 0);
+    try std.testing.expect(first.active and !first.changed);
+    const rising = dispatcher.stepFieldTraceStrength(200, true, 0.25);
+    try std.testing.expect(rising.changed and rising.active);
+    const phase = dispatcher.field_trace_phase;
+    const bright = dispatcher.stepFieldTraceStrength(200, true, 1.35);
+    try std.testing.expect(bright.changed and bright.active);
+    try std.testing.expectEqual(phase, dispatcher.field_trace_phase);
+    const hidden = dispatcher.stepFieldTraceStrength(200, true, 0);
+    try std.testing.expect(hidden.changed);
+    try std.testing.expectEqual(@as(?f32, null), dispatcher.field_trace_phase);
+    const disabled = dispatcher.stepFieldTraceStrength(200, false, 1.35);
+    try std.testing.expect(!disabled.active and !disabled.changed);
+    try std.testing.expectEqual(edit, dispatcher.caret.last_edit_ms);
+}
