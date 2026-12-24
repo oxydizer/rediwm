@@ -212,16 +212,17 @@ test "repeated draws of the same glyph match" {
 test "ASCII stays on the bundled face" {
     setPreferredFamilies("", "");
     const before = text.faces.items.len;
+    // Above the sizes placed on whole pixels, a run keeps the font's own advances.
     const text_s = "Selected icon";
-    const w = try measureWidth(text_s, .manrope_bold, 11.5, 1);
+    const w = try measureWidth(text_s, .manrope_bold, 13.5, 1);
     try std.testing.expectEqual(before, text.faces.items.len);
     try std.testing.expectEqual(@intFromEnum(Font.manrope), primaryId(.manrope));
     try std.testing.expectEqual(@intFromEnum(Font.manrope_bold), primaryId(.manrope_bold));
     const slot = try ensureFace(.manrope_bold);
-    try applySize(slot, size26(11.5, 1));
+    try applySize(slot, size26(13.5, 1));
     const shaped = try shape(slot, text_s);
     defer shaped.deinit();
-    const run = try uncachedRun(.manrope_bold, size26(11.5, 1), text_s);
+    const run = try uncachedRun(.manrope_bold, size26(13.5, 1), text_s);
     defer gpa.free(run.glyphs);
     try std.testing.expectEqual(shaped.width, run.width);
     try std.testing.expect(w > 0);
@@ -336,6 +337,67 @@ test "switching rendering policy restores shaped metrics and cached glyph pixels
             try std.testing.expectEqual(expected, c.hb_ft_font_get_load_flags(face.hb_font));
         }
     }
+}
+
+test "kerning never adds up to a stray pixel in whole-pixel text" {
+    const before = text.rendering;
+    defer text.setFontPreferences("", "", before);
+    text.setFontPreferences("", "", .balanced);
+    for ([_]f32{ 11, 11.5, 12, 13 }) |size| {
+        const run = try uncachedRun(.manrope, size26(size, 1), "The RediWM provider is not ready yet.");
+        defer gpa.free(run.glyphs);
+        for (run.glyphs) |glyph| try std.testing.expectEqual(0, @mod(glyph.x_advance, 64));
+    }
+    // "ea" is kerned by an eighth of a pixel here, which rounds to nothing.
+    try std.testing.expectEqual(try measureWidthF("e", .manrope, 12, 1) + try measureWidthF("a", .manrope, 12, 1), try measureWidthF("ea", .manrope, 12, 1));
+}
+
+test "small whole-pixel strokes are drawn about equally strong" {
+    const before = text.rendering;
+    defer text.setFontPreferences("", "", before);
+    text.setFontPreferences("", "", .balanced);
+    const face = try setSize(.manrope, 12, 1);
+    var weakest: u8 = 255;
+    // One stem each. Unmoved, "u" peaks at 186 of 255 there and "g" at 255.
+    for ("gqdbpnru") |char| {
+        const bitmap = text.glyphBitmap(face, primaryId(.manrope), c.FT_Get_Char_Index(face.ft_face, char), false) orelse return error.NoGlyph;
+        const cols: usize = @intCast(bitmap.cols);
+        // The row three pixels above the baseline crosses stems only.
+        const row: usize = @intCast(bitmap.top - 4);
+        weakest = @min(weakest, std.mem.max(u8, bitmap.pixels[row * cols ..][0..cols]));
+    }
+    try std.testing.expect(weakest >= 215);
+}
+
+test "small whole-pixel text keeps its letters separate" {
+    const before = text.rendering;
+    defer text.setFontPreferences("", "", before);
+    for ([_]struct { text.FontRendering, f32, usize }{ .{ .balanced, 12, 2 }, .{ .crisp, 13, 2 }, .{ .balanced, 14, 1 }, .{ .smooth, 12, 1 } }) |case| {
+        text.setFontPreferences("", "", case[0]);
+        const run = try uncachedRun(.manrope, size26(case[1], 1), "tt");
+        defer gpa.free(run.glyphs);
+        try std.testing.expectEqual(case[2], run.glyphs.len);
+    }
+}
+
+test "small whole-pixel text never rounds a word space down" {
+    const before = text.rendering;
+    defer text.setFontPreferences("", "", before);
+    const spaceWidth = struct {
+        fn of(font: text.Font, size: f32) !f32 {
+            // Letters whose hinted advances are whole pixels: only the space differs.
+            return try measureWidthF("n n", font, size, 1) - try measureWidthF("nn", font, size, 1);
+        }
+    }.of;
+    for ([_]text.FontRendering{ .balanced, .crisp }) |mode| {
+        text.setFontPreferences("", "", mode);
+        // Manrope's space is a fifth of the font size.
+        try std.testing.expectEqual(@as(f32, 2), try spaceWidth(.manrope, 10));
+        for ([_]f32{ 11, 12, 12.5, 13 }) |size| try std.testing.expectEqual(@as(f32, 3), try spaceWidth(.manrope, size));
+        try std.testing.expectEqual(try measureWidthF("n", .mono, 12, 1), try spaceWidth(.mono, 12));
+    }
+    text.setFontPreferences("", "", .smooth);
+    try std.testing.expect(try spaceWidth(.manrope, 12) < 2.6);
 }
 
 test "quarter-pixel masks repeat across integer translations, clips and cache hits" {

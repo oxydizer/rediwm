@@ -36,6 +36,7 @@ pub const Options = struct {
 pub const State = struct {
     focused: bool = false,
     trace_phase: ?f32 = null,
+    trace_strength: f32 = 1,
     disabled: bool = false,
     invalid: bool = false,
     /// A secret is shown in the clear, and the `.reveal` eye is open.
@@ -122,7 +123,7 @@ pub fn paintFrame(renderer: *Renderer, box: Rect, opts: Options, state: State) L
     renderer.maskProjection(box.x, box.y, box.w, box.h, sizes.radius);
     renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = field_bg, .radius = sizes.radius, .border_width = 1, .border_color = border, .relief = if (state.disabled) .flat else palette.field_relief });
     if (state.focused and !state.disabled and !state.invalid) {
-        if (state.trace_phase) |phase| paintTrace(renderer, box, sizes.radius, phase);
+        if (state.trace_phase) |phase| paintTraceStrength(renderer, box, sizes.radius, phase, state.trace_strength);
     }
     if (out.icon) |icon| renderer.drawIcon(icon.x, icon.y, icon.w, icon.h, .{
         .id = opts.leading_icon.?,
@@ -166,6 +167,12 @@ pub fn traceColor(focus: [4]f32, lift: f32, opacity: f32) [4]f32 {
 }
 
 pub fn paintTrace(renderer: *Renderer, box: Rect, radius: f32, phase: f32) void {
+    paintTraceStrength(renderer, box, radius, phase, 1);
+}
+
+pub fn paintTraceStrength(renderer: *Renderer, box: Rect, radius: f32, phase: f32, strength: f32) void {
+    const gain = std.math.clamp(strength, 0, 1.4);
+    if (gain == 0) return;
     const focus = (renderer.palette orelse theme.global).fieldFocusColor();
     const center = traceCenter(box, radius, phase) orelse return;
     const x = center.x;
@@ -173,8 +180,8 @@ pub fn paintTrace(renderer: *Renderer, box: Rect, radius: f32, phase: f32) void 
     const clip = renderer.clip;
     defer renderer.clip = clip;
     renderer.clip = @import("../paint.zig").intersectClip(clip, box);
-    renderer.fillRect(x - 1.85, y - 1.85, 3.7, 3.7, .{ .radius = 1.85, .color = traceColor(focus, 0, 0.24) });
-    renderer.fillRect(x - 0.95, y - 0.95, 1.9, 1.9, .{ .radius = 0.95, .color = traceColor(focus, 0.55, 0.75) });
+    renderer.fillRect(x - 1.85, y - 1.85, 3.7, 3.7, .{ .radius = 1.85, .color = traceColor(focus, 0, 0.24 * gain) });
+    renderer.fillRect(x - 0.95, y - 0.95, 1.9, 1.9, .{ .radius = 0.95, .color = traceColor(focus, 0.55, @min(1, 0.75 * gain)) });
 }
 
 /// A password or other secret: bullets unless `state.revealed`, rasterized
@@ -271,5 +278,27 @@ test "field focus trace repaints with the palette and its focus override" {
             blue += px & 0xff;
         }
         try std.testing.expect(if (i == 0) red > blue else blue > red);
+    }
+}
+
+test "field trace fades to no pixels and pulses without moving its center" {
+    var pixels: [64 * 48]u32 = @splat(0);
+    var renderer = Renderer.init(&pixels, 64, 48, 1);
+    const box: Rect = .{ .x = 0, .y = 0, .w = 64, .h = 44 };
+    var palette: theme.Theme = .{};
+    palette.field_border_focus = .{ 1, 0, 0, 1 };
+    renderer.palette = palette;
+    var last_alpha: u32 = 0;
+    for ([_]f32{ 0, 0.25, 1, 1.35 }) |strength| {
+        @memset(&pixels, 0);
+        paintTraceStrength(&renderer, box, 4, 0.125, strength);
+        var alpha: u32 = 0;
+        for (pixels) |px| alpha += px >> 24;
+        if (strength == 0) {
+            try std.testing.expectEqual(@as(u32, 0), alpha);
+        } else {
+            try std.testing.expect(alpha > last_alpha);
+        }
+        last_alpha = alpha;
     }
 }

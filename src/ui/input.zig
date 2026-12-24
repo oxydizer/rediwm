@@ -536,6 +536,7 @@ pub const Dispatcher = struct {
     /// Survives `reset`/`bindTree` like the caret; the input relay clears it.
     preedit: Preedit = .{},
     field_trace_phase: ?f32 = null,
+    field_trace_strength: f32 = 0,
     /// Dropdown type-ahead survives page rebuilds without retaining tree data.
     type_select: TypeSelect = .{},
     /// Text input the pointer is currently sweeping a selection across.
@@ -626,6 +627,7 @@ pub const Dispatcher = struct {
         }
         self.focused = next;
         self.field_trace_phase = null;
+        self.field_trace_strength = 0;
         if (next) |w| w.markPaintDirty();
         self.caret.noteJump(anim.nowMs());
     }
@@ -635,16 +637,24 @@ pub const Dispatcher = struct {
     pub const FieldTraceStep = struct { changed: bool = false, active: bool = false };
 
     pub fn stepFieldTrace(self: *Dispatcher, now_ms: i64, allowed: bool) FieldTraceStep {
+        return self.stepFieldTraceStrength(now_ms, allowed, 1);
+    }
+
+    /// Shell hosts supply an idle-fade sample. A hidden first frame must
+    /// still request the next frame while the host's fade clock is running.
+    pub fn stepFieldTraceStrength(self: *Dispatcher, now_ms: i64, allowed: bool, strength: f32) FieldTraceStep {
         const field = self.focused orelse return .{};
         if (field.kind != .text_input and field.kind != .secret_input) return .{};
-        const next: ?f32 = if (allowed) anim.outlinePhase(now_ms) else null;
-        const changed = self.field_trace_phase != next;
+        const visible_strength = if (allowed) std.math.clamp(strength, 0, 1.4) else 0;
+        const next: ?f32 = if (visible_strength > 0) anim.outlinePhase(now_ms) else null;
+        const changed = self.field_trace_phase != next or self.field_trace_strength != visible_strength;
         if (changed) {
             self.field_trace_phase = next;
+            self.field_trace_strength = visible_strength;
             field.markPaintDirty();
             anim.observeNoteChanged();
         }
-        return .{ .changed = changed, .active = next != null };
+        return .{ .changed = changed, .active = allowed };
     }
 
     pub const pointerMotion = input_pointer.pointerMotion;

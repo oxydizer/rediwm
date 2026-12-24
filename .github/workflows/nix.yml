@@ -1,9 +1,18 @@
 name: Nix
 
 on:
+  # A pull request checks its own commits. Checking the push to its branch as
+  # well built everything twice.
   push:
+    branches: [master, next]
   pull_request:
   workflow_dispatch:
+
+# A new push to a pull request replaces its running check. Every other run has
+# a group of its own, so each commit on master and next is checked.
+concurrency:
+  group: nix-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -12,11 +21,39 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      # Only the long-lived branches save a snapshot, each in its own cache
+      # scope. Snapshots from every branch would push these out of the
+      # repository's cache limit.
+      SAVES_SNAPSHOT: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/next') }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: nixbuild/nix-quick-install-action@v35
+      # Cache the Nix store and its registration database, not a RediWM
+      # build. Keep the key stable across ordinary source-only changes.
+      - name: Restore Nix dependency snapshot
+        id: nix-cache
+        uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        continue-on-error: true
+        with:
+          primary-key: nix-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'patches/wlroots/**', 'build.zig.zon') }}
+          # On a miss, start from the newest older snapshot: most of it still
+          # fits. A run that saves starts empty instead, or its snapshot would
+          # keep every outdated dependency.
+          restore-prefixes-first-match: ${{ env.SAVES_SNAPSHOT != 'true' && format('nix-deps-v1-{0}-{1}-', runner.os, runner.arch) || '' }}
+          save: false
+      - name: Ensure project outputs will be built from this checkout
+        run: |
+          package=$(nix eval --raw .#rediwm.outPath)
+          module=$(nix eval --raw .#checks.x86_64-linux.module.outPath)
+          for output in "$package" "$module"; do
+            if test -e "$output"; then
+              echo "::error::Dependency cache contains a RediWM output: $output"
+              exit 1
+            fi
+          done
       - name: Check committed shaders with the pinned compiler
         id: shaders
         run: nix develop .#shaders -c scripts/shaders.sh check
@@ -30,3 +67,23 @@ jobs:
       - run: nix flake check --print-build-logs
       - run: nix build --print-build-logs
       - run: ./result/bin/rediwm-msg --help
+      # Save only after every original qualification step has passed. Remove
+      # just this checkout's outputs; do not garbage-collect build inputs.
+      - name: Remove RediWM outputs from the dependency snapshot
+        id: clean-project
+        continue-on-error: true
+        if: env.SAVES_SNAPSHOT == 'true' && steps.nix-cache.outputs.hit-primary-key != 'true'
+        run: |
+          package=$(nix eval --raw .#rediwm.outPath)
+          module=$(nix eval --raw .#checks.x86_64-linux.module.outPath)
+          rm -f result
+          nix store delete "$package" "$module"
+          test ! -e "$package"
+          test ! -e "$module"
+          du -sh /nix/store
+      - name: Save successful Nix dependency snapshot
+        if: steps.clean-project.outcome == 'success'
+        uses: nix-community/cache-nix-action/save@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        continue-on-error: true
+        with:
+          primary-key: nix-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'patches/wlroots/**', 'build.zig.zon') }}
