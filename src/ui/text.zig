@@ -359,6 +359,13 @@ pub fn shapedRun(font: Font, size: c.FT_F26Dot6, utf8: []const u8) !Run {
 /// The widest text, in physical pixels, that Balanced places on whole pixels.
 const snapped_text_max: c.FT_F26Dot6 = 13 * 64;
 
+/// Whole-pixel text needs whole-pixel advances. The font's kerning is a fraction
+/// of a pixel at these sizes; summed along a line, it moved a letter a full
+/// pixel at some arbitrary place and pushed it into its neighbor.
+fn snappedAdvance(size: c.FT_F26Dot6, advance: i32) i32 {
+    return if (rendering.usesQuarterPixels(size)) advance else snap26_6(advance) * 64;
+}
+
 /// Whole-pixel advances for small text can round a space down, such as Manrope's
 /// 2.4 px at 12 px to 2, and hinted letters then almost touch across it. Give
 /// back the pixel. Fixed-width text keeps its cells.
@@ -393,7 +400,7 @@ fn appendShaped(
     try glyphs.ensureUnusedCapacity(gpa, shaped.count);
     var width: i32 = 0;
     for (shaped.infos[0..shaped.count], shaped.positions[0..shaped.count]) |info, position| {
-        const advance = scaledMetric(position.x_advance, scale);
+        const advance = snappedAdvance(size, scaledMetric(position.x_advance, scale));
         const glyph = RunGlyph{
             .face = face_id,
             .index = info.codepoint,

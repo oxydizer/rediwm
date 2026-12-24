@@ -212,16 +212,17 @@ test "repeated draws of the same glyph match" {
 test "ASCII stays on the bundled face" {
     setPreferredFamilies("", "");
     const before = text.faces.items.len;
-    const text_s = "Selected"; // no word space, which small text widens
-    const w = try measureWidth(text_s, .manrope_bold, 11.5, 1);
+    // Above the sizes placed on whole pixels, a run keeps the font's own advances.
+    const text_s = "Selected icon";
+    const w = try measureWidth(text_s, .manrope_bold, 13.5, 1);
     try std.testing.expectEqual(before, text.faces.items.len);
     try std.testing.expectEqual(@intFromEnum(Font.manrope), primaryId(.manrope));
     try std.testing.expectEqual(@intFromEnum(Font.manrope_bold), primaryId(.manrope_bold));
     const slot = try ensureFace(.manrope_bold);
-    try applySize(slot, size26(11.5, 1));
+    try applySize(slot, size26(13.5, 1));
     const shaped = try shape(slot, text_s);
     defer shaped.deinit();
-    const run = try uncachedRun(.manrope_bold, size26(11.5, 1), text_s);
+    const run = try uncachedRun(.manrope_bold, size26(13.5, 1), text_s);
     defer gpa.free(run.glyphs);
     try std.testing.expectEqual(shaped.width, run.width);
     try std.testing.expect(w > 0);
@@ -336,6 +337,19 @@ test "switching rendering policy restores shaped metrics and cached glyph pixels
             try std.testing.expectEqual(expected, c.hb_ft_font_get_load_flags(face.hb_font));
         }
     }
+}
+
+test "kerning never adds up to a stray pixel in whole-pixel text" {
+    const before = text.rendering;
+    defer text.setFontPreferences("", "", before);
+    text.setFontPreferences("", "", .balanced);
+    for ([_]f32{ 11, 11.5, 12, 13 }) |size| {
+        const run = try uncachedRun(.manrope, size26(size, 1), "The RediWM provider is not ready yet.");
+        defer gpa.free(run.glyphs);
+        for (run.glyphs) |glyph| try std.testing.expectEqual(0, @mod(glyph.x_advance, 64));
+    }
+    // "ea" is kerned by an eighth of a pixel here, which rounds to nothing.
+    try std.testing.expectEqual(try measureWidthF("e", .manrope, 12, 1) + try measureWidthF("a", .manrope, 12, 1), try measureWidthF("ea", .manrope, 12, 1));
 }
 
 test "small whole-pixel text never rounds a word space down" {
