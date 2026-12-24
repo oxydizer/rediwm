@@ -76,7 +76,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     if (ctx.transfers) {
         // Use the system C++ ABI, matching the distro's libtorrent-rasterbar.
         const torrents = b.addSystemCommand(&.{"sh"});
-        torrents.addFileArg(b.path("scripts/build-transfers.sh"));
+        torrents.addFileArg(b.path("build/transfers.sh"));
         torrents.addArg(if (optimize == .debug) "-O0" else "-O2");
         torrents.addArg("-g");
         torrents.addArg("-D_GLIBCXX_ASSERTIONS");
