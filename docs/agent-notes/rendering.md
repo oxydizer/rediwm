@@ -486,10 +486,13 @@ chrome, capture, or retained panel painting. General rules remain in
   edge. The drift is an angle the shader is periodic in, advanced at most
   every 33 ms by the hub's timer while a beam shows, never with reduced
   motion; settled, nothing else asks for frames. The drift, the rim light and
-  the light around Start's and Settings' focused field read the hub's
-  `clock` (`effects/idle_clock.zig`), not the time: it stops 2.5 s after the
-  last input and goes on from there at the next (`Hub.noteInput`, called by
-  `IdleManager.notifyActivity`), so an open, idle surface asks for no frames.
+  the light around Start's and Settings' focused field use the hub's
+  decorative clocks (`effects/idle_clock.zig`), not real time. After 10 s
+  without input they ease to a stop over 500 ms. The moving rim dot briefly
+  brightens and fades to zero without changing the static rim. Input
+  (`Hub.noteInput`, called by `IdleManager.notifyActivity`) fades it back
+  in over 180 ms at the saved phase before resuming movement. The shared
+  timer stops at idle, so an open, idle surface asks for no frames.
   A new decorative loop reads it too. The caret's blink does not. A popup whose owner closes
   hands its node to the hub (`retire`): it loses its scene data and input and
   runs back into the trigger, then the hub destroys it; `outputGone` and
