@@ -185,43 +185,7 @@ pub fn handleMapped(toplevel: *Toplevel) void {
         }
     }
 
-    toplevel.server.world.workspaces.mapped(toplevel);
-    const restore_focus = if (toplevel.server.layout_autosave) |autosave|
-        (if (autosave.workspace_restore) |*restore| restore.takesMapFocus(toplevel) else true)
-    else
-        true;
-    // Rules are asked again for focus only: a PiP window may be named after
-    // its first commit, when open-time rules were fixed.
-    const rule_focus = window_rules.mapFocus(toplevel.open_rules.focus, toplevel.server.config.window_rules, toplevel.currentIdentity());
-    const want_focus = restore_focus and (if (inherited_placeholder != null) ph_had_focus else (rule_focus orelse !mapsBehindGame(toplevel))) and @import("../workspaces.zig").visible(toplevel);
-    if (want_focus) {
-        toplevel.needs_attention = false;
-        toplevel.server.world.toplevels.prepend(toplevel);
-        toplevel.in_world = true;
-        toplevel.server.world.workspaces.mapped(toplevel);
-        const undo_applying = toplevel.server.undo.applying;
-        if (inherited_placeholder != null and toplevel.server.world.workspaces.active) toplevel.server.undo.applying = true;
-        defer toplevel.server.undo.applying = undo_applying;
-        toplevel.server.world.focus(toplevel);
-    } else {
-        const stacking = @import("../window_stacking.zig");
-        // An Always on Top window in view is seen without asking for it.
-        toplevel.needs_attention = !(stacking.pinned(toplevel) and @import("../workspaces.zig").visible(toplevel));
-        if (toplevel.server.world.toplevels.first()) |current_focused| {
-            current_focused.link.insert(&toplevel.link);
-            toplevel.frame_tree.node.placeBelow(&current_focused.frame_tree.node);
-            toplevel.syncXwaylandStack();
-        } else {
-            toplevel.server.world.toplevels.prepend(toplevel);
-        }
-        // Below the focused window, unless Always on Top: then above it.
-        stacking.reconcile(toplevel.server);
-        toplevel.in_world = true;
-        toplevel.server.world.workspaces.mapped(toplevel);
-        toplevel.setActivated(false);
-        @import("../config_runtime/apply.zig").applyWindowOpacity(toplevel.server);
-        toplevel.server.refreshTaskbars();
-    }
+    const want_focus = insertMapped(toplevel, inherited_placeholder, ph_had_focus);
     if (toplevel.backend == .xdg) {
         if (toplevel.server.capture_mgr) |capture_mgr| {
             toplevel.foreign_handle = wlr.ExtForeignToplevelHandleV1.create(capture_mgr.toplevel_list, &.{
@@ -282,6 +246,48 @@ pub fn handleMapped(toplevel: *Toplevel) void {
     @import("../effects/crt.zig").powerOn(toplevel);
     @import("../effects/move_smoke.zig").open(toplevel);
     if (join) |wanted| joinTornTab(toplevel, wanted);
+}
+
+/// Insert this window into the stack and report whether it takes focus.
+fn insertMapped(toplevel: *Toplevel, inherited_placeholder: ?*Toplevel, ph_had_focus: bool) bool {
+    toplevel.server.world.workspaces.mapped(toplevel);
+    const restore_focus = if (toplevel.server.layout_autosave) |autosave|
+        (if (autosave.workspace_restore) |*restore| restore.takesMapFocus(toplevel) else true)
+    else
+        true;
+    // Rules are asked again for focus only: a PiP window may be named after
+    // its first commit, when open-time rules were fixed.
+    const rule_focus = window_rules.mapFocus(toplevel.open_rules.focus, toplevel.server.config.window_rules, toplevel.currentIdentity());
+    const want_focus = restore_focus and (if (inherited_placeholder != null) ph_had_focus else (rule_focus orelse !mapsBehindGame(toplevel))) and @import("../workspaces.zig").visible(toplevel);
+    if (want_focus) {
+        toplevel.needs_attention = false;
+        toplevel.server.world.toplevels.prepend(toplevel);
+        toplevel.in_world = true;
+        toplevel.server.world.workspaces.mapped(toplevel);
+        const undo_applying = toplevel.server.undo.applying;
+        if (inherited_placeholder != null and toplevel.server.world.workspaces.active) toplevel.server.undo.applying = true;
+        defer toplevel.server.undo.applying = undo_applying;
+        toplevel.server.world.focus(toplevel);
+    } else {
+        const stacking = @import("../window_stacking.zig");
+        // An Always on Top window in view is seen without asking for it.
+        toplevel.needs_attention = !(stacking.pinned(toplevel) and @import("../workspaces.zig").visible(toplevel));
+        if (toplevel.server.world.toplevels.first()) |current_focused| {
+            current_focused.link.insert(&toplevel.link);
+            toplevel.frame_tree.node.placeBelow(&current_focused.frame_tree.node);
+            toplevel.syncXwaylandStack();
+        } else {
+            toplevel.server.world.toplevels.prepend(toplevel);
+        }
+        // Below the focused window, unless Always on Top: then above it.
+        stacking.reconcile(toplevel.server);
+        toplevel.in_world = true;
+        toplevel.server.world.workspaces.mapped(toplevel);
+        toplevel.setActivated(false);
+        @import("../config_runtime/apply.zig").applyWindowOpacity(toplevel.server);
+        toplevel.server.refreshTaskbars();
+    }
+    return want_focus;
 }
 
 /// A tab torn off onto another client's strip: its new window joins that
