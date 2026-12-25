@@ -112,6 +112,9 @@ export fn glDisable(value: I) void {
     if (value == c.GL_SCISSOR_TEST) scissor_enabled = false;
     call("glDisable", .{value});
 }
+export fn glColorMask(r: c.GLboolean, g: c.GLboolean, b: c.GLboolean, a: c.GLboolean) void {
+    call("glColorMask", .{ r, g, b, a });
+}
 export fn glClear(mask: I) void {
     clear_clip = if (scissor_enabled) scissor_box else @splat(-1);
     call("glClear", .{mask});
