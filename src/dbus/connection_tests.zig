@@ -880,3 +880,69 @@ test "Hello malformed name and allocation failure complete exactly once" {
         try std.testing.expectEqual(@as(usize, 0), conn.pending.items.len);
     }
 }
+
+test "a call carries its descriptor, and only that message does" {
+    const a = std.testing.allocator;
+    var sockets: [2]c_int = undefined;
+    try std.testing.expectEqual(0, c.socketpair(std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0, &sockets));
+    const sender = try a.create(Connection);
+    sender.* = .{ .allocator = a, .fd = sockets[0], .receive_fds = true, .unique_name = try a.dupe(u8, ":1.7") };
+    defer sender.destroy();
+    const receiver = try a.create(Connection);
+    receiver.* = .{ .allocator = a, .fd = sockets[1], .receive_fds = true };
+    defer receiver.destroy();
+
+    const Received = struct {
+        plain: usize = 0,
+        texts: [2]u8 = @splat(0),
+        count: usize = 0,
+        fn onPlain(owner: ?*anyopaque, _: *Connection, message: wire.Message) !void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            try std.testing.expectEqual(0, message.headers.unix_fds);
+            self.plain += 1;
+        }
+        fn onDocument(owner: ?*anyopaque, _: *Connection, message: wire.Message) !void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            var body = message.body;
+            const fd = try body.unixFd();
+            if (c.read(fd, self.texts[self.count..].ptr, 1) != 1) return error.WrongDescriptor;
+            self.count += 1;
+        }
+    };
+    var received: Received = .{};
+    try receiver.register(.{ .path = "/test", .interface = "org.test.Print", .member = "Plain", .owner = &received, .callback = Received.onPlain });
+    try receiver.register(.{ .path = "/test", .interface = "org.test.Print", .member = "Document", .owner = &received, .callback = Received.onDocument });
+
+    const empty: wire.Writer = .{ .allocator = a };
+    var body: wire.Writer = .{ .allocator = a };
+    defer body.deinit();
+    try body.uint32(0);
+    for ("xy") |text| {
+        _ = try sender.call("org.test.Print", "/test", "org.test.Print", "Plain", "", &empty, null, null, 0);
+        var pipe: [2]c_int = undefined;
+        try std.testing.expectEqual(0, c.pipe(&pipe));
+        defer for (pipe) |fd| {
+            _ = c.close(fd);
+        };
+        try std.testing.expectEqual(1, c.write(pipe[1], &[_]u8{text}, 1));
+        _ = try sender.callWithFd("org.test.Print", "/test", "org.test.Print", "Document", "h", &body, pipe[0], null, null, 0);
+    }
+    // An index without a descriptor, and a connection without descriptors.
+    try std.testing.expectError(error.UnsupportedFd, sender.call("org.test.Print", "/test", "org.test.Print", "Document", "h", &body, null, null, 0));
+    sender.receive_fds = false;
+    try std.testing.expectError(error.UnsupportedFd, sender.callWithFd("org.test.Print", "/test", "org.test.Print", "Document", "h", &body, sockets[0], null, null, 0));
+    try std.testing.expectEqual(2, sender.write_fds.items.len);
+
+    while (sender.write_buf.items.len > 0) try sender.write();
+    try std.testing.expectEqual(0, sender.write_fds.items.len);
+    for (0..32) |_| if (received.count < 2) try receiver.read();
+    try std.testing.expectEqual(2, received.plain);
+    try std.testing.expectEqualStrings("xy", &received.texts);
+
+    // Closing gives up a descriptor that was never sent.
+    sender.receive_fds = true;
+    _ = try sender.callWithFd("org.test.Print", "/test", "org.test.Print", "Document", "h", &body, sockets[1], null, null, 0);
+    const queued = sender.write_fds.items[0].fd;
+    sender.close();
+    try std.testing.expectEqual(-1, c.fcntl(queued, std.posix.F.GETFD));
+}

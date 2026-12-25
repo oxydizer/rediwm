@@ -3,6 +3,7 @@
 const std = @import("std");
 const wire = @import("wire.zig");
 const connection_mod = @import("connection.zig");
+const connection_io = @import("connection_io.zig");
 const Connection = connection_mod.Connection;
 const bus_name = connection_mod.bus_name;
 const bus_path = connection_mod.bus_path;
@@ -161,14 +162,22 @@ pub fn callWithFlags(self: *Connection, destination: []const u8, path: []const u
 /// retryable QueueFull; the output belongs to the caller.
 pub fn callWithCapacity(self: *Connection, destination: []const u8, path: []const u8, interface: []const u8, member: []const u8, signature: []const u8, body: *const wire.Writer, owner: ?*anyopaque, callback: ?Callback, timeout_ms: u32, flags: u8, required_bytes: ?*usize) !u32 {
     if (self.unique_name == null) return error.NotRegistered;
-    return callInternalWithCapacity(self, destination, path, interface, member, signature, body, owner, callback, timeout_ms, false, flags, required_bytes, Connection.armTimer);
+    return callInternalWithCapacity(self, destination, path, interface, member, signature, body, owner, callback, timeout_ms, false, flags, null, required_bytes, Connection.armTimer);
+}
+
+/// Passes one descriptor, index 0 of an `h` argument. The connection must have
+/// been opened with descriptors. It is duplicated: the caller keeps its own.
+pub fn callWithFd(self: *Connection, destination: []const u8, path: []const u8, interface: []const u8, member: []const u8, signature: []const u8, body: *const wire.Writer, fd: c_int, owner: ?*anyopaque, callback: ?Callback, timeout_ms: u32) !u32 {
+    if (self.unique_name == null) return error.NotRegistered;
+    if (!self.receive_fds) return error.UnsupportedFd;
+    return callInternalWithCapacity(self, destination, path, interface, member, signature, body, owner, callback, timeout_ms, false, 0, fd, null, Connection.armTimer);
 }
 
 pub fn callInternal(self: *Connection, destination: []const u8, path: []const u8, interface: []const u8, member: []const u8, signature: []const u8, body: *const wire.Writer, owner: ?*anyopaque, callback: ?Callback, timeout_ms: u32, is_hello: bool, flags: u8) !u32 {
-    return callInternalWithCapacity(self, destination, path, interface, member, signature, body, owner, callback, timeout_ms, is_hello, flags, null, Connection.armTimer);
+    return callInternalWithCapacity(self, destination, path, interface, member, signature, body, owner, callback, timeout_ms, is_hello, flags, null, null, Connection.armTimer);
 }
 
-fn callInternalWithCapacity(self: *Connection, destination: []const u8, path: []const u8, interface: []const u8, member: []const u8, signature: []const u8, body: *const wire.Writer, owner: ?*anyopaque, callback: ?Callback, timeout_ms: u32, is_hello: bool, flags: u8, required_bytes: ?*usize, comptime arm_timer: anytype) !u32 {
+fn callInternalWithCapacity(self: *Connection, destination: []const u8, path: []const u8, interface: []const u8, member: []const u8, signature: []const u8, body: *const wire.Writer, owner: ?*anyopaque, callback: ?Callback, timeout_ms: u32, is_hello: bool, flags: u8, fd: ?c_int, required_bytes: ?*usize, comptime arm_timer: anytype) !u32 {
     if (self.closed) return error.Disconnected;
     const serial = self.allocateSerial();
     if (callback) |notify| {
@@ -181,7 +190,7 @@ fn callInternalWithCapacity(self: *Connection, destination: []const u8, path: []
         // A failed send has not queued bytes. Remove its pending reservation
         // and recalculate the timer; keep the original submission error.
         // Rollback must never synchronously complete unrelated pending calls.
-        self.sendWithRequiredBytes(.method_call, flags, serial, .{ .destination = destination, .path = path, .interface = interface, .member = member, .signature = signature }, body, required_bytes) catch |err| {
+        connection_io.sendMessage(self, .method_call, flags, serial, .{ .destination = destination, .path = path, .interface = interface, .member = member, .signature = signature }, body, fd, required_bytes) catch |err| {
             _ = self.pending.pop();
             // A failed timer update leaves the previously armed deadline
             // intact. At worst it causes one early wakeup; do not close or
@@ -190,7 +199,7 @@ fn callInternalWithCapacity(self: *Connection, destination: []const u8, path: []
             return err;
         };
     } else {
-        try self.sendWithRequiredBytes(.method_call, flags | wire.flag_no_reply_expected, serial, .{ .destination = destination, .path = path, .interface = interface, .member = member, .signature = signature }, body, required_bytes);
+        try connection_io.sendMessage(self, .method_call, flags | wire.flag_no_reply_expected, serial, .{ .destination = destination, .path = path, .interface = interface, .member = member, .signature = signature }, body, fd, required_bytes);
     }
     return serial;
 }
@@ -289,7 +298,7 @@ test "rejected send keeps its error when restoring the pending timer fails" {
 
     try std.testing.expectError(error.InvalidMessage, callInternalWithCapacity(
         &conn, "invalid-destination", "/test", "org.test.Interface", "Test", "", &body,
-        &completions, Fixture.complete, 20, false, 0, null, Fixture.arm,
+        &completions, Fixture.complete, 20, false, 0, null, null, Fixture.arm,
     ));
     try std.testing.expectEqual(@as(usize, 2), Fixture.arm_attempts);
     try std.testing.expectEqual(@as(usize, 1), conn.pending.items.len);

@@ -34,6 +34,8 @@ pub const Connection = struct {
     read_buf: std.ArrayList(u8) = .empty,
     write_buf: std.ArrayList(u8) = .empty,
     write_offset: usize = 0,
+    /// Descriptors queued with their messages; ours until they are sent.
+    write_fds: std.ArrayList(WriteFd) = .empty,
     /// Set for connections carrying secrets, alongside a locked allocator.
     wipe_buffers: bool = false,
     pending: std.ArrayList(Pending) = .empty,
@@ -90,6 +92,8 @@ pub const Connection = struct {
         owner: ?*anyopaque = null,
         callback: Signal,
     };
+    /// `offset` is where its message starts in `write_buf`.
+    const WriteFd = struct { offset: usize, fd: c_int };
     const Pending = struct { serial: u32, deadline: i64, owner: ?*anyopaque, callback: Callback, hello: bool = false };
 
     pub fn openSession(allocator: std.mem.Allocator, loop: *wl.EventLoop, environ: std.process.Environ) !*Connection {
@@ -101,7 +105,7 @@ pub const Connection = struct {
     pub fn openSystem(allocator: std.mem.Allocator, loop: *wl.EventLoop, environ: std.process.Environ) !*Connection {
         return open(allocator, loop, environ.getPosix("DBUS_SYSTEM_BUS_ADDRESS") orelse "unix:path=/var/run/dbus/system_bus_socket");
     }
-    /// Opt in to receiving UNIX_FDs; sending descriptors remains unsupported.
+    /// Opt in to UNIX_FDs: receiving them, and sending one with `callWithFd`.
     pub fn openSystemWithFds(allocator: std.mem.Allocator, loop: *wl.EventLoop, environ: std.process.Environ) !*Connection {
         return openWithFds(allocator, loop, environ.getPosix("DBUS_SYSTEM_BUS_ADDRESS") orelse "unix:path=/var/run/dbus/system_bus_socket", true);
     }
@@ -138,6 +142,7 @@ pub const Connection = struct {
         self.close();
         self.read_buf.deinit(self.allocator);
         self.write_buf.deinit(self.allocator);
+        self.write_fds.deinit(self.allocator);
         self.pending.deinit(self.allocator);
         self.handlers.deinit(self.allocator);
         self.signals.deinit(self.allocator);
@@ -156,6 +161,8 @@ pub const Connection = struct {
         self.timer = null;
         _ = c.close(self.fd);
         self.closeReadFds();
+        for (self.write_fds.items) |queued| _ = c.close(queued.fd);
+        self.write_fds.clearRetainingCapacity();
         if (self.wipe_buffers) {
             std.crypto.secureZero(u8, self.write_buf.allocatedSlice());
             std.crypto.secureZero(u8, self.read_buf.allocatedSlice());
@@ -370,6 +377,7 @@ pub const Connection = struct {
     pub const hello = connection_calls.hello;
     pub const requestName = connection_calls.requestName;
     pub const call = connection_calls.call;
+    pub const callWithFd = connection_calls.callWithFd;
     pub const callWithFlags = connection_calls.callWithFlags;
     pub const callWithCapacity = connection_calls.callWithCapacity;
     pub const callInternal = connection_calls.callInternal;
@@ -384,7 +392,6 @@ pub const Connection = struct {
 
     pub const allocateSerial = connection_io.allocateSerial;
     pub const send = connection_io.send;
-    pub const sendWithRequiredBytes = connection_io.sendWithRequiredBytes;
     pub const compactWrites = connection_io.compactWrites;
     pub const interest = connection_io.interest;
     pub const dispatch = connection_io.dispatch;

@@ -95,5 +95,6 @@ The native player, the torrent helper and Files' MPRIS link do not use GIO. Test
 dependencies after a normal Linux build with
 `python3 tests/native_player_dependencies.py`. Files still uses GdkPixbuf,
 GLib and GObject for its image fallback; a distro library can load GIO
-transitively. This is not a claim that the full install lacks GIO: the
-optional GSettings helper and PDF printing retain it.
+transitively. PDF printing uses the native D-Bus module, and `rediwm-pdf` needs
+GLib and GObject for Poppler. This is not a claim that the full install lacks
+GIO: the optional GSettings helper retains it.
