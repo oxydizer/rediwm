@@ -4,6 +4,12 @@
 
 struct kms_gpu;
 struct kms_overlay_buffer;
+struct kms_overlay_buffer *kms_overlay_create_live(struct kms_gpu *, unsigned width, unsigned height, uint32_t plane);
+bool kms_gpu_overlay_experiment(struct kms_gpu *);
+void kms_gpu_overlay_refused(struct kms_gpu *);
+uint64_t kms_overlay_modifier(struct kms_overlay_buffer *);
+bool kms_overlay_modifier_matches(struct kms_gpu *, struct kms_overlay_buffer *);
+bool kms_overlay_validate_modifier(struct kms_gpu *, struct kms_overlay_buffer *, struct surface *, struct rediwm_snap, unsigned slot);
 struct kms_overlay_buffer *kms_overlay_create(struct kms_gpu *, unsigned width, unsigned height);
 bool kms_overlay_render(struct kms_gpu *, struct kms_overlay_buffer *, struct surface *, struct rediwm_snap);
 bool kms_overlay_render_live(struct kms_gpu *, struct kms_overlay_buffer *, struct surface *, struct rediwm_snap);

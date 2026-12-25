@@ -20,7 +20,7 @@ struct fixture {
     struct xdg_wm_base *shell;
     struct wl_surface *surface;
     int width, height, drawn_width, drawn_height;
-    int resizing, running;
+    int resizing, running, alpha_fixture;
     unsigned pending;
     uint64_t received_ns;
 };
@@ -53,11 +53,22 @@ static void draw(struct fixture *f) {
         for (int x = 0; x < f->width; ++x)
             pixels[y * f->width + x] = x < 4 || y < 4 || x >= f->width - 4 || y >= f->height - 4 ?
                 0x00ffffff : (((x / 32) ^ (y / 32)) & 1 ? 0x001753bb : 0x00ffb12a);
+    if (f->alpha_fixture) {
+        // Actual transparent and premultiplied translucent areas inside the
+        // window, not merely decorative or capacity padding pixels.
+        for (int y = 0; y < f->height; ++y)
+            for (int x = 0; x < f->width; ++x) {
+                uint32_t *pixel = &pixels[y * f->width + x];
+                *pixel |= 0xff000000u;
+                if (x >= 16 && x < 64 && y >= 16 && y < 64) *pixel = 0;
+                if (x >= 80 && x < 128 && y >= 16 && y < 64) *pixel = 0x80402010u;
+            }
+    }
     assert(!munmap(pixels, bytes));
     struct wl_shm_pool *pool = wl_shm_create_pool(f->shm, fd, bytes);
     assert(pool);
     close(fd);
-    struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, f->width, f->height, stride, WL_SHM_FORMAT_XRGB8888);
+    struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, f->width, f->height, stride, f->alpha_fixture ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
     wl_shm_pool_destroy(pool);
     assert(buffer);
     wl_buffer_add_listener(buffer, &releases, f);
@@ -138,7 +149,7 @@ int main(int argc, char **argv) {
         return resize_background((unsigned)w, (unsigned)h);
     }
     assert(argc == 1);
-    struct fixture f = {.width = 320, .height = 240, .running = 1};
+    struct fixture f = {.width = 320, .height = 240, .running = 1, .alpha_fixture = getenv("REDIWM_NATIVE_OVERLAY_MODIFIER_ALPHA") != NULL};
     setbuf(stdout, NULL);
     f.display = wl_display_connect(display);
     assert(f.display);

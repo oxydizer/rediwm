@@ -14,6 +14,7 @@ const Scan = struct {
     fb: u32 = 0,
     image: ?*c.struct_gpu_image = null,
     client: ?*Image = null,
+    overlay_experiment: bool = false,
 };
 
 const Gpu = struct {
@@ -32,6 +33,16 @@ const Gpu = struct {
     primary_presented: [2]u64 = @splat(0),
     primary_readbacks: [2]u64 = @splat(0),
     primary_failed: u64 = 0,
+    overlay_experiment: bool = false,
+    overlay_requested: u64 = 0,
+    overlay_fallback: bool = false,
+    overlay_linear_allocations: u64 = 0,
+    overlay_tiled_allocations: u64 = 0,
+    overlay_proof_slots: [2]u64 = @splat(0),
+    overlay_proof_failed: u64 = 0,
+    overlay_alpha_translucent: [2]u64 = @splat(0),
+    overlay_alpha_transparent: [2]u64 = @splat(0),
+    overlay_padding_pixels: [2]u64 = @splat(0),
     clients: [2]Scan = @splat(.{}),
     cursor: ?*Bo = null,
     stamp: c.struct_cursor_stamp = .{},
@@ -73,6 +84,13 @@ const Gpu = struct {
                 self.primary_presented[0], self.primary_presented[1], self.primary_readbacks[0], self.primary_readbacks[1], self.primary_failed,
             });
         }
+        if (self.overlay_experiment) std.debug.print("clint-overlay-modifier allocation requested={x} fallback={d} linear={d} tiled={d} background_modifier={x}\n", .{
+            self.overlay_requested, @intFromBool(self.overlay_fallback), self.overlay_linear_allocations, self.overlay_tiled_allocations,
+            if (self.targets[0].bo) |bo| c.gbm_bo_get_modifier(bo) else c.NATIVE_MOD_INVALID,
+        });
+        if (self.overlay_experiment) std.debug.print("clint-overlay-modifier proof slot0={d} slot1={d} failed={d} translucent0={d} translucent1={d} transparent0={d} transparent1={d} padding0={d} padding1={d}\n", .{
+            self.overlay_proof_slots[0], self.overlay_proof_slots[1], self.overlay_proof_failed, self.overlay_alpha_translucent[0], self.overlay_alpha_translucent[1], self.overlay_alpha_transparent[0], self.overlay_alpha_transparent[1], self.overlay_padding_pixels[0], self.overlay_padding_pixels[1],
+        });
         // The device is going away even if the kernel refuses to hide it.
         if (!self.hideCursor()) c.gbm_bo_destroy(self.cursor);
         for (&self.clients, &self.targets) |*client, *target| {
@@ -110,7 +128,7 @@ const Gpu = struct {
         const width: u32 = @intCast(path.mode.width);
         const height: u32 = @intCast(path.mode.height);
         const flags = c.GBM_BO_USE_SCANOUT | c.GBM_BO_USE_RENDERING;
-        if (self.primary_experiment) {
+        if (self.primary_experiment or self.overlay_experiment) {
             // A/B baseline is explicitly LINEAR, never the implicit allocator.
             const linear: u64 = c.NATIVE_MOD_LINEAR;
             const bo = c.gbm_bo_create_with_modifiers2(self.device, width, height, format, &linear, 1, flags) orelse return null;
@@ -399,6 +417,16 @@ export fn kms_gpu_create(server: *Server, fd: c_int, path: *const Path, head: c_
             }
         }
     }
+    if (@hasDecl(c, "gles_window_overlay_zero_padding")) {
+        const env = c.getenv("REDIWM_NATIVE_OVERLAY_MODIFIER");
+        if (env != null and path.hdr_white == 0 and path.mode.transform == 0 and !gpu.primary_experiment) {
+            const value = std.mem.span(@as([*:0]const u8, @ptrCast(env)));
+            if (modifier_model.parseRequest(value)) |modifier| {
+                gpu.overlay_experiment = true;
+                gpu.overlay_requested = modifier;
+            }
+        }
+    }
     if (gpu.allocate(path)) {
         const proof_env = c.getenv("REDIWM_NATIVE_KMS_REPAIR_PROOF");
         gpu.proof_enabled = @hasDecl(c, "gles_read_target") and proof_env != null and std.mem.eql(u8, std.mem.span(@as([*:0]const u8, @ptrCast(proof_env))), "1");
@@ -562,8 +590,7 @@ fn primaryPlane(gpu: *Gpu, path: *const Path, active_fb: u32) ?u32 {
     return chosen;
 }
 
-fn intersectPrimary(gpu: *Gpu, plane: u32, modifier: u64) bool {
-    const fourcc = c.DRM_FORMAT_XRGB8888;
+fn intersectPlane(gpu: *Gpu, plane: u32, fourcc: u32, modifier: u64) bool {
     const fmt = planeProperty(gpu.fd, plane, "IN_FORMATS") orelse return false;
     if (fmt.value == 0 or fmt.value > std.math.maxInt(u32)) return false;
     const raw = c.drmModeGetPropertyBlob(gpu.fd, @intCast(fmt.value)) orelse return false;
@@ -593,7 +620,7 @@ fn tiledStart(gpu: *Gpu, path: *const Path, slot: c_uint, cursor: ?*const Cursor
     if (!activeFramebuffer(gpu, old) or c.drmSetClientCap(gpu.fd, c.DRM_CLIENT_CAP_ATOMIC, 1) != 0) return "atomic";
     defer _ = c.drmSetClientCap(gpu.fd, c.DRM_CLIENT_CAP_ATOMIC, 0);
     const plane = primaryPlane(gpu, path, old) orelse return "primary-plane";
-    if (!intersectPrimary(gpu, plane, modifier)) return "intersection";
+    if (!intersectPlane(gpu, plane, c.DRM_FORMAT_XRGB8888, modifier)) return "intersection";
     for (&gpu.alternate, 0..) |*target, i| {
         const prepared = prepareExplicit(gpu, target, width, height, c.DRM_FORMAT_XRGB8888, modifier);
         if (!std.mem.eql(u8, prepared, "pass")) return prepared;
@@ -671,19 +698,18 @@ export fn kms_gpu_primary_presented(handle: ?*c.struct_kms_gpu, slot: c_uint) bo
     return true;
 }
 
-export fn kms_overlay_create(handle: ?*c.struct_kms_gpu, width: c_uint, height: c_uint) ?*c.struct_kms_overlay_buffer {
+fn createOverlay(handle: ?*c.struct_kms_gpu, width: c_uint, height: c_uint, modifier: u64, experiment: bool) ?*c.struct_kms_overlay_buffer {
     if (!@hasDecl(c, "gles_window_overlay")) return null;
     const gpu = from(handle) orelse return null;
     if (width == 0 or height == 0 or width > c.MAX_SIDE or height > c.MAX_SIDE) return null;
     const target = alloc.create(Scan) catch return null;
-    target.* = .{};
+    target.* = .{ .overlay_experiment = experiment };
     // No implicit modifier fallback. The physical plane and renderer must
-    // both accept an explicit linear ARGB render/scanout allocation.
-    const linear: u64 = c.NATIVE_MOD_LINEAR;
+    // both accept the exact explicit ARGB render/scanout layout.
     target.bo = c.gbm_bo_create_with_modifiers2(gpu.device, width, height, c.DRM_FORMAT_ARGB8888,
-        &linear, 1, c.GBM_BO_USE_SCANOUT | c.GBM_BO_USE_RENDERING);
+        &modifier, 1, c.GBM_BO_USE_SCANOUT | c.GBM_BO_USE_RENDERING);
     if (target.bo == null or c.gbm_bo_get_width(target.bo) != width or c.gbm_bo_get_height(target.bo) != height or
-        c.gbm_bo_get_modifier(target.bo) != linear or !gpu.register(target)) {
+        c.gbm_bo_get_format(target.bo) != c.DRM_FORMAT_ARGB8888 or c.gbm_bo_get_modifier(target.bo) != modifier or !gpu.register(target)) {
         gpu.drop(target);
         alloc.destroy(target);
         return null;
@@ -704,10 +730,60 @@ export fn kms_overlay_create(handle: ?*c.struct_kms_gpu, width: c_uint, height: 
     return @ptrCast(target);
 }
 
+export fn kms_overlay_create(handle: ?*c.struct_kms_gpu, width: c_uint, height: c_uint) ?*c.struct_kms_overlay_buffer {
+    return createOverlay(handle, width, height, c.NATIVE_MOD_LINEAR, false);
+}
+
+export fn kms_gpu_overlay_experiment(handle: ?*c.struct_kms_gpu) bool {
+    return if (from(handle)) |gpu| gpu.overlay_experiment else false;
+}
+
+export fn kms_gpu_overlay_refused(handle: ?*c.struct_kms_gpu) void {
+    const gpu = from(handle) orelse return;
+    if (gpu.overlay_experiment and gpu.overlay_requested != 0 and !gpu.overlay_fallback) {
+        gpu.overlay_fallback = true;
+        std.debug.print("clint-overlay-modifier fallback requested={x} reason=render-or-atomic-refusal\n", .{gpu.overlay_requested});
+    }
+}
+
+export fn kms_overlay_modifier(raw: ?*c.struct_kms_overlay_buffer) u64 {
+    const target: *Scan = @ptrCast(@alignCast(raw orelse return c.NATIVE_MOD_INVALID));
+    return c.gbm_bo_get_modifier(target.bo orelse return c.NATIVE_MOD_INVALID);
+}
+
+export fn kms_overlay_modifier_matches(handle: ?*c.struct_kms_gpu, raw: ?*c.struct_kms_overlay_buffer) bool {
+    const gpu = from(handle) orelse return false;
+    if (!gpu.overlay_experiment) return true;
+    const wanted = if (gpu.overlay_fallback) 0 else gpu.overlay_requested;
+    return kms_overlay_modifier(raw) == wanted;
+}
+
+export fn kms_overlay_create_live(handle: ?*c.struct_kms_gpu, width: c_uint, height: c_uint, plane: u32) ?*c.struct_kms_overlay_buffer {
+    if (!@hasDecl(c, "gles_window_overlay_zero_padding")) return kms_overlay_create(handle, width, height);
+    const gpu = from(handle) orelse return null;
+    if (!gpu.overlay_experiment) return kms_overlay_create(handle, width, height);
+    if (gpu.overlay_requested != 0 and !gpu.overlay_fallback) {
+        if (intersectPlane(gpu, plane, c.DRM_FORMAT_ARGB8888, gpu.overlay_requested)) {
+            if (createOverlay(handle, width, height, gpu.overlay_requested, true)) |target| {
+                gpu.overlay_tiled_allocations += 1;
+                std.debug.print("clint-overlay-modifier allocated plane={d} modifier={x} size={d}x{d} fb={d}\n", .{ plane, gpu.overlay_requested, width, height, kms_overlay_fb(target) });
+                return target;
+            }
+        }
+        gpu.overlay_fallback = true;
+        std.debug.print("clint-overlay-modifier fallback requested={x} reason=intersection-or-allocation\n", .{gpu.overlay_requested});
+    }
+    const target = createOverlay(handle, width, height, c.NATIVE_MOD_LINEAR, true) orelse return null;
+    gpu.overlay_linear_allocations += 1;
+    std.debug.print("clint-overlay-modifier allocated plane={d} modifier=0 size={d}x{d} fb={d}\n", .{ plane, width, height, kms_overlay_fb(target) });
+    return target;
+}
+
 export fn kms_overlay_render(handle: ?*c.struct_kms_gpu, raw: ?*c.struct_kms_overlay_buffer, window: *c.struct_surface, box: c.struct_rediwm_snap) bool {
     if (!@hasDecl(c, "gles_window_overlay")) return false;
     const gpu = from(handle) orelse return false;
     const target: *Scan = @ptrCast(@alignCast(raw orelse return false));
+    if (@hasDecl(c, "gles_window_overlay_zero_padding") and target.overlay_experiment) return c.gles_window_overlay_zero_padding(gpu.server, window, target.image, box, true);
     return c.gles_window_overlay(gpu.server, window, target.image, box);
 }
 
@@ -715,6 +791,7 @@ export fn kms_overlay_render_live(handle: ?*c.struct_kms_gpu, raw: ?*c.struct_km
     if (!@hasDecl(c, "gles_window_overlay_live")) return false;
     const gpu = from(handle) orelse return false;
     const target: *Scan = @ptrCast(@alignCast(raw orelse return false));
+    if (@hasDecl(c, "gles_window_overlay_zero_padding") and target.overlay_experiment) return c.gles_window_overlay_zero_padding(gpu.server, window, target.image, box, false);
     return c.gles_window_overlay_live(gpu.server, window, target.image, box);
 }
 
@@ -760,7 +837,51 @@ export fn kms_overlay_validate_crop(handle: ?*c.struct_kms_gpu, raw: ?*c.struct_
     // when the buffers are mapped. The padded result can be submitted.
     if (!kms_overlay_render(handle, exact, window, box) or !kms_overlay_render(handle, raw, window, box)) return false;
     const reference: *Scan = @ptrCast(@alignCast(exact));
+    if (capacity.overlay_experiment) return compareExperiment(from(handle) orelse return false, capacity, reference, w, h, null);
     return equalCrop(padded, reference.bo orelse return false, w, h);
+}
+
+fn compareExperiment(gpu: *Gpu, capacity: *Scan, reference: *Scan, w: u32, h: u32, slot: ?c_uint) bool {
+    if (!@hasDecl(c, "gles_read_target")) return false;
+    const bo = capacity.bo orelse return false;
+    const bw = c.gbm_bo_get_width(bo);
+    const bh = c.gbm_bo_get_height(bo);
+    const a = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, @intCast(bw), @intCast(bh), null, 0) orelse return false;
+    defer _ = c.pixman_image_unref(a);
+    const b = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, @intCast(w), @intCast(h), null, 0) orelse return false;
+    defer _ = c.pixman_image_unref(b);
+    if (!c.gles_read_target(gpu.server, capacity.image, a) or !c.gles_read_target(gpu.server, reference.image, b)) return false;
+    const ap = c.pixman_image_get_data(a);
+    const bp = c.pixman_image_get_data(b);
+    const as: usize = @intCast(@divTrunc(c.pixman_image_get_stride(a), 4));
+    const bs: usize = @intCast(@divTrunc(c.pixman_image_get_stride(b), 4));
+    const counts = @import("native_overlay_modifier_proof.zig").compare(ap[0 .. as * bh], as, bw, bh, bp[0 .. bs * h], bs, w, h) orelse return false;
+    if (slot) |index| {
+        gpu.overlay_proof_slots[index] += 1;
+        gpu.overlay_alpha_translucent[index] += counts.translucent;
+        gpu.overlay_alpha_transparent[index] += counts.transparent;
+        gpu.overlay_padding_pixels[index] += counts.padding;
+    }
+    return true;
+}
+
+export fn kms_overlay_validate_modifier(handle: ?*c.struct_kms_gpu, raw: ?*c.struct_kms_overlay_buffer, window: *c.struct_surface, box: c.struct_rediwm_snap, slot: c_uint) bool {
+    if (!@hasDecl(c, "gles_read_target")) return false;
+    const gpu = from(handle) orelse return false;
+    if (slot >= 2 or !gpu.overlay_experiment or box.width <= 0 or box.height <= 0 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return false;
+    const capacity: *Scan = @ptrCast(@alignCast(raw orelse return false));
+    if (!capacity.overlay_experiment) return false;
+    const w: u32 = @intCast(box.width);
+    const h: u32 = @intCast(box.height);
+    const exact = kms_overlay_create(handle, w, h) orelse return false;
+    defer kms_overlay_destroy(handle, exact);
+    const reference: *Scan = @ptrCast(@alignCast(exact));
+    if (!kms_overlay_render(handle, exact, window, box) or !kms_overlay_render(handle, raw, window, box) or
+        !compareExperiment(gpu, capacity, reference, w, h, slot)) {
+        gpu.overlay_proof_failed += 1;
+        return false;
+    }
+    return true;
 }
 
 export fn kms_overlay_background(handle: ?*c.struct_kms_gpu, slot: c_uint, window: *c.struct_surface) u32 {
