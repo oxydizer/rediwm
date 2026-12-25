@@ -31,7 +31,6 @@ depends=(
   'libtiff'
   'readline'
   'glib2'
-  'json-glib'
   'libtorrent-rasterbar'
   'boost-libs'
   'pam'

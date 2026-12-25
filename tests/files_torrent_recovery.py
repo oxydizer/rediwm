@@ -144,8 +144,8 @@ def finishes_permanent_deletion():
 
 
 def removed_but_not_recorded():
-    """The helper died between the last removal and saving that. The C++ helper
-    cannot tell this from storage that was moved away, and stops."""
+    """The helper died between the last removal and saving that. It cannot tell
+    this from storage that was moved away, and stops."""
     with Deletion() as box:
         edit(box.manifest(box.torrent), cleanup_authorized='true', storage_isolated='true')
         shutil.rmtree(box.storage)

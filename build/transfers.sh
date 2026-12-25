@@ -3,7 +3,7 @@
 # build/apps.zig, which passes the sources, options and output.
 set -eu
 
-packages="libtorrent-rasterbar gio-unix-2.0 json-glib-1.0"
+packages="libtorrent-rasterbar"
 cflags=$(pkg-config --cflags $packages)
 libs=$(pkg-config --libs $packages)
 
