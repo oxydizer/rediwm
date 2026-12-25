@@ -43,6 +43,14 @@ class ResizeTests(unittest.TestCase):
                   "background_completed=698 background_total_us=200 background_readbacks=40 "
                   "background_readback_failed=0 test_calls=700 test_total_us=50000 commit_total_us=40000")
         self.assertIn("698/700", resize.cost_coverage([resize_row], [cached], True))
+        summary = "clint-live-overlay summary entered=1"
+        fast = cached.replace("test_calls=700", "test_calls=1")
+        self.assertIn("test_calls=1", resize.cost_coverage([resize_row], [fast], True, summary=summary, fast=True))
+        for bad in (cached, fast.replace("test_calls=1", "test_calls=0")):
+            with self.assertRaisesRegex(RuntimeError, "validate each entry"):
+                resize.cost_coverage([resize_row], [bad], True, summary=summary, fast=True)
+        with self.assertRaisesRegex(RuntimeError, "baseline"):
+            resize.cost_coverage([resize_row + " size_changes=699"], [fast], True, summary=summary)
         baseline = cached.replace("background_repainted=2 background_reused=698 background_completed=698",
                                   "background_repainted=700 background_reused=0 background_completed=0").replace("background_readbacks=40", "background_readbacks=0")
         self.assertIn("0/700", resize.cost_coverage([resize_row], [baseline], False))

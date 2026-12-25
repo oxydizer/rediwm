@@ -171,7 +171,7 @@ def main() -> int:
     parser.add_argument("--duration", type=int, default=120, help="Automatic exit after 30–600 seconds")
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
-    overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "overlay", "cached"), help="Fixed real Wayland resize trajectory: ordinary primary, full paired overlay, or independently cached primary background")
+    overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "overlay", "cached", "fast"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, or cached primary with entry-only TEST_ONLY")
     parser.add_argument("--resize-fixture", type=Path, default=ROOT / "zig-out/native-scene/resize-fixture",
                         help="Pinned checkout's standalone native resize client")
     overlay.add_argument("--overlay-drag-benchmark", choices=("legacy", "full", "reuse"), help="Fixed private fixture drag A/B: ordinary primary, full atomic overlay, or position-only reuse")
@@ -355,8 +355,11 @@ def main() -> int:
     if args.overlay_edge_cursor:
         env["REDIWM_NATIVE_OVERLAY_EDGE_CURSOR"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_BACKGROUND_REUSE", None)
-    if args.overlay_resize_benchmark == "cached":
+    if args.overlay_resize_benchmark in ("cached", "fast"):
         env["REDIWM_NATIVE_OVERLAY_BACKGROUND_REUSE"] = "1"
+    env.pop("REDIWM_NATIVE_OVERLAY_RESIZE_COMMIT_ONLY", None)
+    if args.overlay_resize_benchmark == "fast":
+        env["REDIWM_NATIVE_OVERLAY_RESIZE_COMMIT_ONLY"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_RESIZE", None)
     if args.overlay_resize:
         env["REDIWM_NATIVE_OVERLAY_RESIZE"] = "1"
@@ -488,7 +491,8 @@ def main() -> int:
                     from hardware_resize import benchmark_coverage, cost_coverage
                     print(benchmark_coverage(resize_rows), flush=True)
                     cost_rows = [line for line in rows if line.startswith("clint-live-overlay resize-cost ")]
-                    print(cost_coverage(resize_rows, cost_rows, args.overlay_resize_benchmark == "cached"), flush=True)
+                    print(cost_coverage(resize_rows, cost_rows, args.overlay_resize_benchmark in ("cached", "fast"),
+                                        summary=summaries[-1], fast=args.overlay_resize_benchmark == "fast"), flush=True)
                 else:
                     print(resize_coverage(resize_rows), flush=True)
         except (KeyError, ValueError, RuntimeError) as err:

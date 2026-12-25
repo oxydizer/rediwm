@@ -243,3 +243,20 @@ test "background equality ignores only the promoted group and fails closed" {
     next.valid = false;
     try std.testing.expect(!old.backgroundMatches(&next));
 }
+
+// Entry must always validate the candidate planes. In the experimental
+// resize mode, the real atomic commit validates subsequent size changes.
+pub fn testRequired(active: bool, resizing: bool, size_changed: bool, commit_only: bool) bool {
+    return !active or (resizing and size_changed and !commit_only);
+}
+
+test "commit-only resize retains entry validation and ordinary move policy" {
+    for ([_]bool{ false, true }) |resizing| {
+        for ([_]bool{ false, true }) |size_changed| {
+            try std.testing.expect(testRequired(false, resizing, size_changed, false));
+            try std.testing.expect(testRequired(false, resizing, size_changed, true));
+            try std.testing.expectEqual(resizing and size_changed, testRequired(true, resizing, size_changed, false));
+            try std.testing.expect(!testRequired(true, resizing, size_changed, true));
+        }
+    }
+}

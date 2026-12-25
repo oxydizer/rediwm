@@ -840,7 +840,7 @@ pub const Live = struct {
         return true;
     }
 
-    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, resizing: bool, allow_background: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque) bool {
+    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, resizing: bool, allow_background: bool, commit_only: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque) bool {
         var reason: Reject = undefined;
         const rect = liveBox(head, window, allow_window_clip, &reason) orelse return self.refuse(reason);
         if (head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen) return self.refuse(.mode);
@@ -945,7 +945,11 @@ pub const Live = struct {
         if (!self.primary.?.enable(request, path.crtc, fb, @intCast(head.pixels.width), @intCast(head.pixels.height), .{ .x = 0, .y = 0 }) or
             !self.overlay.?.enableSigned(request, path.crtc, c.kms_overlay_fb(target.window), w, h, @intCast(@as(i64, rect.x) - head.box.x), @intCast(@as(i64, rect.y) - head.box.y)) or
             !self.cursor.?.enableSigned(request, path.crtc, target.arrow.fb, self.cw, self.ch, box.x, box.y)) return self.refuse(.request);
-        if (!self.active or (resizing and (rect.width != self.last_rect.width or rect.height != self.last_rect.height))) {
+        const size_changed = rect.width != self.last_rect.width or rect.height != self.last_rect.height;
+        // The real atomic commit still validates every new configuration.
+        // On refusal, ownership stays unchanged and tryLive restores the
+        // complete primary before detaching the promoted planes.
+        if (reuse.testRequired(self.active, resizing, size_changed, commit_only)) {
             const test_start = if (resizing) nowNs() else 0;
             const test_result = c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null);
             if (resizing) {

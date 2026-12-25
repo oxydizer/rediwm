@@ -993,3 +993,20 @@ of its full resize flips with primary retained and a successful sampled
 primary readback. Keep existing resize, client and restoration gates.
 Framebuffer dimensions are still exact and never scaled; defer allocation
 capacity changes until the cost measurements justify them.
+
+### Remove duplicate atomic validation during active resize
+
+Compare `--overlay-resize-benchmark cached` and `fast` on the same
+revision and power source. The fast variant retains the same background
+cache and exact-size framebuffer path, but issues TEST_ONLY only on
+promotion entry. Every real atomic commit still receives kernel validation.
+If an active resize commit fails, preserve completed and pending ownership
+and use the existing complete-primary demotion path. A later promotion
+must pass entry validation again. No change to ordinary move policy.
+
+The baseline must test at least as many times as the observed distinct
+size changes. The fast workload must report exactly one TEST_ONLY per
+successful promotion entry. Keep all existing client, completed-size,
+background identity and restoration gates. Compare measured CPU and
+stage costs; this is not an assertion of an improvement before hardware
+qualification. The new mode remains opt-in.

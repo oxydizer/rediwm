@@ -120,7 +120,7 @@ def benchmark_coverage(rows):
     return result
 
 
-def cost_coverage(resize_rows, cost_rows, cached):
+def cost_coverage(resize_rows, cost_rows, cached, *, summary=None, fast=False):
     if len(cost_rows) != 1:
         raise RuntimeError("missing or repeated resize cost summary")
     values = overlay_fields(cost_rows[0])
@@ -139,7 +139,18 @@ def cost_coverage(resize_rows, cost_rows, cached):
             raise RuntimeError("insufficient independently held primary coverage")
     elif values["background_reused"] or values["background_readbacks"]:
         raise RuntimeError("baseline unexpectedly reused the background")
-    return f"resize-cost-PASS background_reused={values['background_completed']}/{completed}"
+    if fast:
+        if not cached or summary is None:
+            raise RuntimeError("missing commit-only promotion proof")
+        entered = overlay_fields(summary)["entered"]
+        if entered <= 0 or values["test_calls"] != entered:
+            raise RuntimeError("commit-only resize must validate each entry exactly once")
+    elif summary is not None:
+        size_changes = overlay_fields(resize_rows[0])["size_changes"]
+        if values["test_calls"] < size_changes:
+            raise RuntimeError("baseline did not validate size changes")
+    return (f"resize-cost-PASS background_reused={values['background_completed']}/{completed} "
+            f"test_calls={values['test_calls']} test_total_us={values['test_total_us']}")
 
 
 def run(control, fixture, runtime):
