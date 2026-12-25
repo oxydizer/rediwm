@@ -472,6 +472,39 @@ def stops_at_an_undeletable_entry():
         assert not box.isolated.exists()
 
 
+def keeps_a_folder_that_was_moved_away():
+    """Someone moves a folder out of the storage while it is being emptied. What is
+    still in it then stays, whichever folder above was moved."""
+    if missing := strace_missing():
+        return missing
+    for moved in ('bundle/sub/deep', 'bundle/sub', 'bundle', '.'):
+        with Deletion() as box:
+            for part in ('bundle/a.bin', 'bundle/sub/b.bin', 'unlisted.txt', 'link'):
+                (box.storage / part).unlink()
+            deep = box.storage / 'bundle/sub/deep'
+            deep.mkdir()
+            for index in range(20):
+                (deep / f'{index}.bin').write_text(str(index))
+            deep = box.isolated / 'bundle/sub/deep'
+            # Each removal takes a while to return: time to move the folder.
+            client = box.start_traced('-e', 'inject=unlinkat:delay_exit=500000')
+            wait(lambda: deep.exists() and len(list(deep.iterdir())) < 20, 'the deletion did not start')
+            kept = (box.isolated / moved).rename(box.tmp / 'moved')
+            before = box.files(kept)
+            assert before, 'nothing to keep'
+            row = client.until(lambda r: r and r[0]['deletion_phase'] == 'failed', 'the deletion went on')[0]
+            assert row['error'].endswith(' was replaced'), row
+            assert box.files(kept) == before, (moved, len(before), len(box.files(kept)))
+            client.close()
+            box.process.wait(15)
+            if moved != '.':
+                # After a restart it finishes what is left, and only that.
+                box.completes()
+                assert not box.isolated.exists()
+            assert box.files(kept) == before
+            box.check_surroundings()
+
+
 def deletion_order():
     """Each step is on the disk before the next one starts."""
     if missing := strace_missing():
@@ -549,7 +582,7 @@ CASES = [writes_the_recorded_manifests, finishes_permanent_deletion, removed_but
          a_command_does_not_disturb_it,
          refuses_without_a_valid_manifest, refuses_a_damaged_manifest, refuses_other_storage_paths, unpublished_download, path_spelling,
          refuses_replaced_storage, refuses_a_stranger_after_the_rename, refuses_to_delete_the_torrent_file, refuses_an_unsafe_trash,
-         stops_at_an_undeletable_entry, deletion_order, deletes_live_transfers]
+         stops_at_an_undeletable_entry, keeps_a_folder_that_was_moved_away, deletion_order, deletes_live_transfers]
 
 if __name__ == '__main__':
     os.umask(0o077)

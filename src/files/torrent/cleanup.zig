@@ -136,15 +136,36 @@ fn remove(arena: Allocator, transfer: *const Transfer, folder: [:0]const u8, fai
     if (c.fstat(root, &info) != 0 or info.st_uid != c.getuid() or !storage.isStorage(transfer, &info))
         return failure.refuse("Isolated torrent storage identity changed");
     try storage.protectSource(arena, transfer, place.path, failure);
-    try removeContents(arena, root, failure);
+    const level: Level = .{ .folder = root, .info = &info, .parent = parent, .name = place.name, .above = null };
+    try removeContents(&level, failure);
     if (c.fsync(root) != 0) return failure.refuse("Cannot sync cleaned torrent storage");
-    if (!same(&info, look(parent, place.name))) return failure.refuse("Isolated torrent storage was replaced");
+    try level.check(failure);
     if (c.unlinkat(parent, place.name, c.AT_REMOVEDIR) != 0) return failure.refuse("Cannot remove isolated torrent storage");
     if (c.fsync(parent) != 0) return failure.refuse("Cannot sync torrent storage removal");
 }
 
-/// Removes what is in `folder`. A link goes, and what it names stays.
-fn removeContents(arena: Allocator, folder: c_int, failure: *Failure) Error!void {
+/// A folder that is being emptied, and where it is.
+const Level = struct {
+    folder: c_int,
+    info: *const c.struct_stat,
+    parent: c_int,
+    name: [:0]const u8,
+    above: ?*const Level,
+
+    /// Refuses unless this folder and all above it are where they were, up to the
+    /// one that holds the storage. An open folder can be moved, and stays open: what
+    /// is in it is then not ours to delete any more. Linux has no call that checks
+    /// and removes at once, so a move in the moment between can cost one entry.
+    fn check(self: *const Level, failure: *Failure) Error!void {
+        var next: ?*const Level = self;
+        while (next) |level| : (next = level.above) if (!same(level.info, look(level.parent, level.name)))
+            return failure.refuse(if (level.above == null) "Isolated torrent storage was replaced" else "Cleanup directory was replaced");
+    }
+};
+
+/// Removes what is in a folder. A link goes, and what it names stays.
+fn removeContents(level: *const Level, failure: *Failure) Error!void {
+    const folder = level.folder;
     const copy = c.dup(folder);
     if (copy < 0) return failure.refuse("Cannot duplicate cleanup descriptor");
     const entries = c.fdopendir(copy) orelse {
@@ -162,6 +183,7 @@ fn removeContents(arena: Allocator, folder: c_int, failure: *Failure) Error!void
         if (std.mem.eql(u8, listed, ".") or std.mem.eql(u8, listed, "..")) continue;
         var buffer: [256]u8 = undefined;
         const name = std.fmt.bufPrintSentinel(&buffer, "{s}", .{listed}, 0) catch return failure.refuse("Cannot inspect torrent directory entry");
+        try level.check(failure);
         const found = look(folder, name);
         if (found != .entry) return failure.refuse("Cannot inspect torrent directory entry");
         if (!isFolder(&found.entry)) {
@@ -172,8 +194,9 @@ fn removeContents(arena: Allocator, folder: c_int, failure: *Failure) Error!void
         defer _ = c.close(child);
         var opened: c.struct_stat = undefined;
         if (c.fstat(child, &opened) != 0 or !same(&opened, found)) return failure.refuse("Cleanup directory identity changed");
-        try removeContents(arena, child, failure);
-        if (!same(&opened, look(folder, name))) return failure.refuse("Cleanup directory was replaced");
+        const below: Level = .{ .folder = child, .info = &opened, .parent = folder, .name = name, .above = level };
+        try removeContents(&below, failure);
+        try below.check(failure);
         if (c.unlinkat(folder, name, c.AT_REMOVEDIR) != 0) return failure.refuse("Cannot remove torrent subdirectory");
     }
 }
@@ -413,8 +436,11 @@ test "contents go, and what links name stays" {
     var failure: Failure = .{};
     const folder = try storage.openFolder(a, try storage.join(a, root, "in"), &failure);
     defer _ = c.close(folder);
-    try removeContents(a, folder, &failure);
-    try testing.expectEqual(0, c.unlinkat(c.AT_FDCWD, try storage.join(a, root, "in"), c.AT_REMOVEDIR));
+    var info: c.struct_stat = undefined;
+    try testing.expectEqual(0, c.fstat(folder, &info));
+    const path = try storage.join(a, root, "in");
+    try removeContents(&.{ .folder = folder, .info = &info, .parent = c.AT_FDCWD, .name = path, .above = null }, &failure);
+    try testing.expectEqual(0, c.unlinkat(c.AT_FDCWD, path, c.AT_REMOVEDIR));
     try tmp.dir.access(io, "out/kept/file", .{});
     // It opens a folder in the folder, and nothing by way of a link.
     try testing.expectEqual(0, c.symlink("kept", try storage.join(a, root, "out/link")));
