@@ -2,7 +2,9 @@
   rediwm,
   lib,
   coreutils,
+  dbus,
   dejavu_fonts,
+  ffmpeg,
   git,
   makeFontsConf,
   qpdf,
@@ -13,8 +15,10 @@
 # package so that installing RediWM never compiles or runs the test suite.
 rediwm.overrideAttrs (old: {
   pname = "rediwm-unit-tests";
-  # Without git and qpdf, the Git View and encrypted PDF tests skip themselves.
+  # Tests that miss git, ffmpeg or qpdf skip themselves instead of failing.
   nativeBuildInputs = old.nativeBuildInputs ++ [
+    dbus # A private bus for the storage tests.
+    ffmpeg
     git
     qpdf
   ];

@@ -79,9 +79,9 @@ need a NixOS session acceptance check.
 `unit-tests` runs `zig build test` in the package's build environment
 (`nix/unit-tests.nix`), offline and with only the DejaVu fonts. It is not part
 of `nix flake check`; the workflow runs it as a separate job. Tests that need
-another font, a German or Russian locale, or realtime scheduling skip
-themselves there. The suites in `tests/` that start a compositor do not run in
-CI: they need a DRM render node.
+another font, a German or Russian locale, setuid files or realtime
+scheduling skip themselves there. The suites in `tests/` that start a
+compositor do not run in CI: they need a DRM render node.
 
 ### CI dependency snapshot
 
