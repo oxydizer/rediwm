@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Matched committed-size native Wayland resize on a private physical session.
+
+Run the ordinary logical grab, never an arbitrary window or host input.
+Report fixture configure/commit timing and compositor CPU separately.
+"""
+from __future__ import annotations
+import argparse
+from collections import defaultdict, deque
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import time
+from hardware_workload import Control, process_sample, wait_for
+from hardware_overlay_drag import resize_coverage, overlay_fields
+
+HZ = 59
+STEPS = 720
+INITIAL = (128, 128, 320, 240)
+
+
+def trajectory(step):
+    offset = step % 240
+    distance = min(offset, 240 - offset)
+    return 320 + distance * 2, 240 + distance
+
+
+class ResizeControl(Control):
+    def info(self, runtime):
+        reply = self.ask("resize-info").splitlines()
+        if len(reply) != 4 or reply[0] != "ok" or not re.fullmatch(r"native-session-\d+", reply[1]):
+            raise RuntimeError("private native Wayland endpoint unavailable")
+        endpoint = runtime / reply[1]
+        if endpoint.is_symlink() or not stat.S_ISSOCK(endpoint.stat().st_mode):
+            raise RuntimeError("refusing non-private Wayland endpoint")
+        width, height = map(int, reply[2].split())
+        if width < 800 or height < 600:
+            raise RuntimeError("output too small for fixed resize")
+        return reply[1], width, height, int(reply[3])
+
+    def geometry(self, command, optional=False):
+        reply = self.ask(command).split()
+        if len(reply) == 5 and reply[0] == "ok":
+            return tuple(map(int, reply[1:]))
+        if optional and reply == ["unavailable"]:
+            return None
+        raise RuntimeError(f"{command}: {reply}")
+
+    def step(self, width, height):
+        actual = self.geometry(f"resize-step {width} {height}")
+        if actual[:2] != INITIAL[:2] or not 320 <= actual[2] <= 560 or not 240 <= actual[3] <= 360:
+            raise RuntimeError(f"resize anchor or committed geometry changed unexpectedly: {actual}")
+        return actual
+
+
+def percentile(values, fraction):
+    if not values:
+        raise RuntimeError("no timing samples")
+    return sorted(values)[max(0, (len(values) * fraction + 99) // 100 - 1)]
+
+
+def client_metrics(requests, log):
+    """Match changed client configure events to requested dimensions.
+
+    Match only a prior unconsumed request within 200 ms. Keep unmatched
+    requests explicit; never turn a dropped configure into a newer sample.
+    """
+    pending = defaultdict(deque)
+    for sent, width, height in requests:
+        pending[width, height].append(sent)
+    receipt, submit, local = [], [], []
+    changed, outside = 0, 0
+    for line in log.splitlines():
+        if not line.startswith("resize-client "):
+            continue
+        row = dict((k, int(v)) for k, v in (word.split("=", 1) for word in line.split()[1:]))
+        if not row["resizing"] or not row["changed"] or row["receive_ns"] < requests[0][0]:
+            continue
+        changed += 1
+        if row["submit_ns"] < row["receive_ns"]:
+            raise RuntimeError("invalid client clock")
+        candidates = pending[row["width"], row["height"]]
+        cutoff = row["receive_ns"] - 200_000_000
+        while candidates and candidates[0] < cutoff:
+            candidates.popleft()
+        if not candidates or candidates[0] > row["receive_ns"]:
+            outside += 1
+            continue
+        # Repeated sizes around a turnaround can be ambiguous if a client
+        # skipped an earlier configure. Do not guess which request was used.
+        eligible = []
+        while candidates and candidates[0] <= row["receive_ns"]:
+            eligible.append(candidates.popleft())
+        if len(eligible) != 1:
+            outside += 1
+            continue
+        sent = eligible[0]
+        receipt.append((row["receive_ns"] - sent) / 1e6)
+        submit.append((row["submit_ns"] - sent) / 1e6)
+        local.append((row["submit_ns"] - row["receive_ns"]) / 1e6)
+    if len(receipt) < len(requests) * 8 // 10:
+        raise RuntimeError(f"insufficient matched client configures: {len(receipt)}/{len(requests)}")
+    return (
+        f"resize-client-metrics requests={len(requests)} changed={changed} matched={len(receipt)} "
+        f"unmatched={len(requests)-len(receipt)} unmatched_client={outside} "
+        f"request_to_configure_p50_ms={percentile(receipt,50):.3f} "
+        f"request_to_configure_p95_ms={percentile(receipt,95):.3f} "
+        f"request_to_submit_p95_ms={percentile(submit,95):.3f} "
+        f"configure_to_submit_p95_ms={percentile(local,95):.3f}"
+    )
+
+
+def benchmark_coverage(rows):
+    result = resize_coverage(rows)
+    stats = overlay_fields(rows[0])
+    if stats["size_changes"] < STEPS * 7 // 10:
+        raise RuntimeError(f"sparse resize promotion: {stats['size_changes']} size changes for {STEPS} requests")
+    return result
+
+
+def run(control, fixture, runtime):
+    display, width, height, pid = control.info(runtime)
+    env = dict(os.environ, WAYLAND_DISPLAY=display, XDG_RUNTIME_DIR=str(runtime))
+    env.pop("WAYLAND_SOCKET", None)
+    log = runtime.parent / "resize-client.log"
+    requests = []
+    gaps = []
+    worst_late = 0.0
+    with log.open("wb") as output, subprocess.Popen([str(fixture)], env=env, stdout=output, stderr=subprocess.STDOUT) as client:
+        try:
+            wait_for(lambda: control.geometry("resize-window", optional=True), "native resize fixture did not map")
+            if control.geometry("resize-begin") != INITIAL:
+                raise RuntimeError("could not start fixed native resize grab")
+            time.sleep(0.3)
+            before = process_sample(pid)
+            start = time.monotonic_ns()
+            for index in range(1, STEPS + 1):
+                deadline = start + (index - 1) * 1_000_000_000 // HZ
+                now = time.monotonic_ns()
+                if deadline > now:
+                    time.sleep((deadline - now) / 1e9)
+                sent = time.monotonic_ns()
+                worst_late = max(worst_late, (sent - deadline) / 1e6)
+                w, h = trajectory(index)
+                actual = control.step(w, h)
+                requests.append((sent, w, h))
+                gaps.append(max(abs(w - actual[2]), abs(h - actual[3])))
+            end = start + STEPS * 1_000_000_000 // HZ
+            if end > time.monotonic_ns():
+                time.sleep((end - time.monotonic_ns()) / 1e9)
+            elapsed = (time.monotonic_ns() - start) / 1e9
+            after = process_sample(pid)
+            wait_for(lambda: control.geometry("resize-window") == INITIAL, "client did not catch up at final size")
+            time.sleep(0.25)
+            control.expect("resize-end")
+            time.sleep(0.5)
+            if client.poll() is not None:
+                raise RuntimeError(f"resize fixture exited: {client.returncode}")
+            cpu = after["cpu_s"] - before["cpu_s"]
+            print(f"resize-workload output={width}x{height} requests={len(requests)} hz={HZ} elapsed_s={elapsed:.3f} worst_late_ms={worst_late:.3f}", flush=True)
+            print(f"resize-compositor-cpu_s={cpu:.3f} elapsed_s={elapsed:.3f} mean_core_percent={100*cpu/elapsed:.3f}", flush=True)
+            print(f"resize-ipc-geometry gap_p50_px={percentile(gaps,50)} gap_p95_px={percentile(gaps,95)} gap_max_px={max(gaps)}", flush=True)
+            (runtime.parent / "resize-requests.tsv").write_text("request_ns\twidth\theight\n" + "".join(f"{t}\t{w}\t{h}\n" for t,w,h in requests))
+            if worst_late > 100 or elapsed > STEPS / HZ + 0.25:
+                raise RuntimeError("request schedule was not comparable")
+            print(client_metrics(requests, log.read_text(errors="strict")), flush=True)
+            print("resize-workload-PASS: fixed trajectory, real client commits and clean release", flush=True)
+        finally:
+            try:
+                control.expect("resize-end")
+            except (RuntimeError, OSError):
+                pass
+            if client.poll() is None:
+                client.terminate()
+                try:
+                    client.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    client.kill()
+                    client.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fd", type=int, required=True)
+    parser.add_argument("--runtime", type=Path, required=True)
+    parser.add_argument("--fixture", type=Path, required=True)
+    args = parser.parse_args()
+    control = ResizeControl(args.fd)
+    try:
+        run(control, args.fixture, args.runtime)
+    finally:
+        control.close()
+
+
+if __name__ == "__main__":
+    main()

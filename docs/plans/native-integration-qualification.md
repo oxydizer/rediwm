@@ -918,3 +918,40 @@ versus committed edge difference is evidence of client lag, not a photon
 measurement. This is a feasibility gate before automated resize A/B and
 allocation optimization. It does not qualify scaling, X11, multi-output,
 capture, fullscreen, HDR, or default activation.
+
+The first physical manual run on `7f7d063e` completed 672/672 resize flips
+and 541 distinct committed size changes. All 34 plane-size readbacks and all
+eight handoffs succeeded. Of 683 resize candidates, one deferred and ten
+rejected for cursor bounds; no geometry, allocation or atomic commit rejects.
+427 completed frames had caught up, 245 were waiting for client geometry,
+and the largest requested/committed gap was 45 px. Petar reported no visual
+issue. This qualifies actual-size feasibility on Renoir, not comparative
+resize latency.
+
+### Deterministic native Wayland resize comparison
+
+Build `make -C tests/native_scene resize-fixture` at the same pinned clean
+revision and qualify the private prefix. Run `--overlay-resize-benchmark
+legacy` then `--overlay-resize-benchmark overlay`, both supervised on the
+same single upright scale-one fixed-refresh SDR output, same power supply.
+No Xwayland or host input is used. The private socket exposes only the
+uniquely identified native fixture and bounded logical lower-right resize
+grab. The opposite corner stays at (128,128). The client allocates actual
+committed SHM buffers (320x240 through 560x360), never a scaled viewport,
+acknowledges xdg configures and logs its receive and submit times.
+
+The worker issues exactly 720 requests at 59 Hz along three identical
+triangular cycles, returning to 320x240. It measures compositor CPU and
+committed geometry returned by IPC. Each changed configure is matched to
+an unconsumed prior requested geometry within 200 ms; ambiguous repeated
+sizes, missing and out-of-window requests are not attributed. Require at
+least 80% matched client samples, a caught-up final size, a clean release,
+and a comparable request schedule. Configure receipt and submit use the
+shared monotonic clock; they are **not** input-to-presentation timestamps.
+Retain the request TSV and client log for analysis. The overlay additionally
+requires at least 70% of the request count in completed changed-size
+presentations, balanced lifecycle/coverage counters, sampled plane readbacks
+and a caught-up frame. The existing timed move probe is enabled only as a
+guard for the private logical grab, not used to claim resize latency.
+The worker ends the session as soon as it has completed and drained; a
+45-second ceiling is ample for the approximately 12-second workload.

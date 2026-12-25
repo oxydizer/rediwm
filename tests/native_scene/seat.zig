@@ -243,7 +243,9 @@ export fn surface_local(_: [*c]Surface, x: Fixed, y: Fixed, _: bool, sx: *Fixed,
     sy.* = y;
     return true;
 }
+var resize_fixture_bounds: ?c.struct_rediwm_snap = null;
 export fn window_bounds(surface: [*c]Surface) c.struct_rediwm_snap {
+    if (resize_fixture_bounds) |box| return box;
     const i: c_int = @intCast(index(surface));
     return .{ .x = 10 * i, .y = 7 * i, .width = 100 + i, .height = if (i == 5) 0 else 80 + i };
 }
@@ -1103,4 +1105,39 @@ test "live pointer preference refresh is fenced by actual physical seat and poin
     local_server.direct_input_owner = null;
     try expect(!c.desktop_refresh_pointer_settings(&local_server));
     try expect(fixture.calls == 1);
+}
+
+test "private resize grab requests real sizes and retires without a button serial" {
+    const Helper = struct {
+        fn measure(_: [*c]Server, _: bool, _: u64) callconv(.c) bool {
+            return true;
+        }
+    };
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    seat.buttons = 0;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    server.move_probe = Helper.measure;
+    resize_fixture_bounds = .{ .width = 320, .height = 240 };
+    defer resize_fixture_bounds = null;
+    surfaces[0].window.limits = .{ .min_width = 320, .min_height = 240, .max_width = 560, .max_height = 360 };
+    const benchmark = server.benchmark_grab.?;
+    try expect(!benchmark(&server, &surfaces[0], surfaces[0].map_id, 5, 500, 330));
+    try expect(benchmark(&server, &surfaces[0], surfaces[0].map_id, 4, 320, 240));
+    try expect(seat.grab.target == &surfaces[0] and seat.grab.edges == c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT);
+    try expect(benchmark(&server, &surfaces[0], surfaces[0].map_id, 5, 500, 330));
+    try expect(seat.grab.requested.width == 500 and seat.grab.requested.height == 330);
+    try expect(seat.grab.requested.x == 128 and seat.grab.requested.y == 128 and seat.press_serial == 0);
+    try expect(!benchmark(&server, &surfaces[0], surfaces[0].map_id, 5, 561, 360));
+    try expect(benchmark(&server, null, surfaces[0].map_id, 3, 0, 0));
+    try expect(seat.grab.target == null);
 }

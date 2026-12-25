@@ -102,7 +102,7 @@ def finish_scripted_session(session, result):
     return session.wait()
 
 
-def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False, drag=False):
+def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False, drag=False, resize_fixture=None):
     # Connected capability, inherited through the native supervisor. No path
     # socket, public automation flag, or change to the real session.
     parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -128,6 +128,9 @@ def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=Fa
                     if idle:
                         command = [sys.executable, str(Path(__file__).with_name("hardware_idle.py")),
                                    "--fd", str(parent.fileno())]
+                    elif resize_fixture is not None:
+                        command = [sys.executable, str(Path(__file__).with_name("hardware_resize.py")),
+                                   "--fd", str(parent.fileno()), "--runtime", str(root / "runtime"), "--fixture", str(resize_fixture)]
                     elif drag:
                         command = [sys.executable, str(Path(__file__).with_name("hardware_overlay_drag.py")),
                                    "--fd", str(parent.fileno()), "--runtime", str(root / "runtime")]
@@ -168,6 +171,9 @@ def main() -> int:
     parser.add_argument("--duration", type=int, default=120, help="Automatic exit after 30–600 seconds")
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
+    overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "overlay"), help="Fixed real Wayland resize trajectory, ordinary primary or paired atomic overlay")
+    parser.add_argument("--resize-fixture", type=Path, default=ROOT / "zig-out/native-scene/resize-fixture",
+                        help="Pinned checkout's standalone native resize client")
     overlay.add_argument("--overlay-drag-benchmark", choices=("legacy", "full", "reuse"), help="Fixed private fixture drag A/B: ordinary primary, full atomic overlay, or position-only reuse")
     parser.add_argument("--overlay-window-gpu", action="store_true", help="GPU-resident window render instead of CPU materialization for real-window TEST_ONLY")
     parser.add_argument("--overlay-window-clip", action="store_true", help="Qualify a partly off-screen window without cropping its source or moving its cursor")
@@ -197,6 +203,17 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.overlay_resize_benchmark:
+        if (not args.supervised or args.duration < 40 or args.wlroots or args.benchmark or args.idle_benchmark or args.xwayland or args.xwayland_gl or
+            args.cursor_probe or args.late_schedule or args.overlay_edge_cursor or args.overlay_window_clip or
+            args.overlay_resize or args.overlay_reuse or args.gpu_capture or args.fresh_capture_staging or
+            args.profile_kms or args.profile_kms_target or args.profile_kms_fence or args.profile_move_latency):
+            parser.error("--overlay-resize-benchmark requires a private supervised native duration >= 40 and no other workload or probe")
+        args.resize_fixture = args.resize_fixture.resolve()
+        if not args.resize_fixture.is_relative_to(ROOT / "zig-out") or not os.access(args.resize_fixture, os.X_OK):
+            parser.error("build the pinned checkout's resize fixture first: make -C tests/native_scene resize-fixture")
+        args.overlay_live = args.overlay_resize_benchmark == "overlay"
+        args.overlay_resize = args.overlay_live
     if args.overlay_drag_benchmark:
         if (not args.supervised or not args.xwayland_gl or args.duration < 70 or args.wlroots or
             args.benchmark or args.idle_benchmark or args.cursor_probe or args.late_schedule or
@@ -271,6 +288,10 @@ def main() -> int:
         parser.error(f"HEAD mismatch: expected {args.head}, found {actual}")
     if subprocess.check_output(["git", "-C", ROOT, "status", "--porcelain"], text=True).strip():
         parser.error("worktree changed: qualify the exact clean revision")
+    if args.overlay_resize_benchmark:
+        fixture_stamp = args.resize_fixture.with_suffix(".head")
+        if not fixture_stamp.is_file() or fixture_stamp.read_text().strip() != actual:
+            parser.error("resize fixture was not built at the pinned revision; rebuild resize-fixture")
     prefix = args.prefix.resolve()
     if not prefix.is_relative_to(ROOT / "zig-out") or prefix == ROOT / "zig-out":
         parser.error("--prefix must be inside this checkout's zig-out directory")
@@ -284,7 +305,7 @@ def main() -> int:
         parser.error(f"Missing native executable: {launch[4]}")
     root = Path(tempfile.mkdtemp(prefix=".rediwm-native-hw.", dir=Path.home()))
     env = private_environment(dict(os.environ), root, prefix)
-    if args.benchmark or args.idle_benchmark or args.overlay_drag_benchmark:
+    if args.benchmark or args.idle_benchmark or args.overlay_drag_benchmark or args.overlay_resize_benchmark:
         # Both backends use the same floating layout, one connected output,
         # fixed refresh, SDR, scale 1, and private default recording folder.
         card = Path(args.card).resolve().name
@@ -292,7 +313,7 @@ def main() -> int:
         if len(connected) != 1 or not re.fullmatch(r"[A-Za-z0-9_.-]+", connected[0]):
             parser.error("the comparative benchmark requires exactly one connected output on the selected card")
         config = root / "benchmark.toml"
-        config.write_text('[compositor]\nxwayland = true\ndesktop_mode = "classic"\nrenderer = "gles2"\nxwayland_native_scaling = false\n'
+        config.write_text(f'[compositor]\nxwayland = {"false" if args.overlay_resize_benchmark else "true"}\ndesktop_mode = "classic"\nrenderer = "gles2"\nxwayland_native_scaling = false\n'
                           '[region]\nclock_show_seconds = false\n[keybinds]\n"Ctrl+Shift+r" = "record_screen"\n'
                           f'[[outputs]]\nname = "{connected[0]}"\nscale = 1.0\nx = 0\ny = 0\nadaptive_sync = "off"\nhdr = "off"\n')
         env["REDIWM_CONFIG"] = str(config)
@@ -303,6 +324,13 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_KMS_TIMING", None)
     env.pop("REDIWM_NATIVE_KMS_FENCE", None)
     env.pop("REDIWM_NATIVE_MOVE_LATENCY", None)
+    env.pop("REDIWM_NATIVE_RESIZE_BENCH", None)
+    if args.overlay_resize_benchmark:
+        env["REDIWM_NATIVE_RESIZE_BENCH"] = "1"
+        # Gate the private logical grab, but do not time resize requests with
+        # the old move probe (a primary flip need not contain the new size).
+        env["REDIWM_NATIVE_MOVE_LATENCY"] = "1"
+        args.profile_kms = True
     env.pop("REDIWM_NATIVE_DRAG_BENCH", None)
     if args.overlay_drag_benchmark:
         env["REDIWM_NATIVE_DRAG_BENCH"] = "1"
@@ -381,11 +409,11 @@ def main() -> int:
           flush=True)
     workload_ok = True
     with log.open("wb") as stream:
-        stream.write((shlex.join(launch) + "\nWorkload: " + ("overlay-drag-" + args.overlay_drag_benchmark if args.overlay_drag_benchmark else "idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nLate scheduling: " + ("adaptive" if args.adaptive_reserve else f"fixed-{args.late_margin_ms}ms" if args.late_margin_ms is not None else "half-refresh" if args.late_schedule else "immediate") + "\nCursor path: " + (args.cursor_probe or "default") + "\nCapture cadence: " + ("grid" if args.capture_grid else "relative") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
+        stream.write((shlex.join(launch) + "\nWorkload: " + ("overlay-resize-" + args.overlay_resize_benchmark if args.overlay_resize_benchmark else "overlay-drag-" + args.overlay_drag_benchmark if args.overlay_drag_benchmark else "idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nLate scheduling: " + ("adaptive" if args.adaptive_reserve else f"fixed-{args.late_margin_ms}ms" if args.late_margin_ms is not None else "half-refresh" if args.late_schedule else "immediate") + "\nCursor path: " + (args.cursor_probe or "default") + "\nCapture cadence: " + ("grid" if args.capture_grid else "relative") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
         stream.flush()
         try:
-            if args.benchmark or args.idle_benchmark or args.overlay_drag_benchmark:
-                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots, args.idle_benchmark, bool(args.overlay_drag_benchmark))
+            if args.benchmark or args.idle_benchmark or args.overlay_drag_benchmark or args.overlay_resize_benchmark:
+                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots, args.idle_benchmark, bool(args.overlay_drag_benchmark), args.resize_fixture if args.overlay_resize_benchmark else None)
             else:
                 status = subprocess.run(launch, cwd=root / "home", env=env, stdout=stream,
                                         stderr=subprocess.STDOUT, close_fds=True).returncode
@@ -449,7 +477,12 @@ def main() -> int:
             if args.overlay_drag_benchmark:
                 print(promotion_coverage(summaries[-1], args.overlay_reuse), flush=True)
             if args.overlay_resize:
-                print(resize_coverage([line for line in rows if line.startswith("clint-live-overlay resize ")]), flush=True)
+                resize_rows = [line for line in rows if line.startswith("clint-live-overlay resize ")]
+                if args.overlay_resize_benchmark:
+                    from hardware_resize import benchmark_coverage
+                    print(benchmark_coverage(resize_rows), flush=True)
+                else:
+                    print(resize_coverage(resize_rows), flush=True)
         except (KeyError, ValueError, RuntimeError) as err:
             print(f"overlay coverage-FAIL: {err}", flush=True)
             return 1

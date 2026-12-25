@@ -108,7 +108,7 @@ pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action:
     const server: *c.struct_server = raw;
     const seat: *Seat = server.seat orelse return false;
     if (action == 3) {
-        if (id != 0 and seat.grab.target != null and seat.grab.target.*.map_id == id and seat.grab.edges == 0) {
+        if (id != 0 and seat.grab.target != null and seat.grab.target.*.map_id == id) {
             end(seat, false);
             focus.sync(seat);
             c.repaint(server);
@@ -120,7 +120,30 @@ pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action:
         seat.transfer != null or c.popup_grab(server) != null or seat.desktop_grab or seat.panel_grab or
         seat.touch.emulating or !focus.mapped(surface) or fixedLayout(surface)) return false;
     var box = c.window_bounds(surface);
-    if (box.width != 320 or box.height != 240 or id == 0 or surface.map_id != id) return false;
+    if (id == 0 or surface.map_id != id) return false;
+    if (action == 4 or action == 5) {
+        const edges = c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT;
+        if (surface.top == null or surface.xwayland or x < 320 or x > 560 or y < 240 or y > 360) return false;
+        const px = c.wl_fixed_from_int(128 + x);
+        const py = c.wl_fixed_from_int(128 + y);
+        if (action == 4) {
+            if (seat.grab.target != null or box.width != 320 or box.height != 240 or x != 320 or y != 240) return false;
+            box.x = 128;
+            box.y = 128;
+            moveTo(surface, box);
+            c.seat_activate_window(seat, surface);
+            seat.x = px;
+            seat.y = py;
+            seat.press_x = px;
+            seat.press_y = py;
+            startGrab(seat, surface, box, edges);
+            return true;
+        }
+        if (seat.grab.target != target or seat.grab.edges != edges or seat.grab.initial.x != 128 or seat.grab.initial.y != 128) return false;
+        c.seat_motion(seat, null, 0, px, py);
+        return seat.grab.requested.width == x and seat.grab.requested.height == y;
+    }
+    if (box.width != 320 or box.height != 240) return false;
     // Bounded fixture positions and a constant anchor already validated by
     // the caller. Seat motion is logical, never host-device injection.
     const px = c.wl_fixed_from_int(x + 16);

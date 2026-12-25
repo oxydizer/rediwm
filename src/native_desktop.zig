@@ -571,6 +571,32 @@ const Host = struct {
                    sample.publishes, sample.requests, sample.attempts, sample.kept, sample.modesets, sample.failed,
                    sample.queued, sample.completed, sample.layout_revision, sample.pending, menu, std.c.getpid() }) catch "unavailable";
         }
+        if (std.mem.startsWith(u8, command, "resize-")) {
+            if (!std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_RESIZE_BENCH") orelse "", "1")) return "blocked";
+            if (std.mem.eql(u8, command, "resize-info")) {
+                var outputs: [2]@import("native_screenshot_host.zig").Output = undefined;
+                if (self.screenshot.outputs(&outputs) != 1) return "unsupported-output-count";
+                return std.fmt.bufPrint(response, "ok\n{s}\n{d} {d}\n{d}", .{ self.socket, outputs[0].width, outputs[0].height, std.c.getpid() }) catch "unavailable";
+            }
+            const query = std.mem.eql(u8, command, "resize-window");
+            const end_grab = std.mem.eql(u8, command, "resize-end");
+            const begin_grab = std.mem.eql(u8, command, "resize-begin");
+            const step = std.mem.startsWith(u8, command, "resize-step ");
+            if (!query and !end_grab and !begin_grab and !step) return "invalid";
+            var width: c_int = 320;
+            var height: c_int = 240;
+            if (step) {
+                var fields = std.mem.splitScalar(u8, command[12..], ' ');
+                width = std.fmt.parseInt(c_int, fields.next() orelse return "invalid", 10) catch return "invalid";
+                height = std.fmt.parseInt(c_int, fields.next() orelse return "invalid", 10) catch return "invalid";
+                if (fields.next() != null) return "invalid";
+            }
+            const action: c_uint = if (query) 0 else if (begin_grab) 1 else if (step) 2 else 3;
+            var box: native.struct_desktop_capture_window = undefined;
+            if (!native.desktop_benchmark_resize(self.server, &self.benchmark_drag_id, action, width, height, &box)) return "unavailable";
+            if (end_grab) return "ok";
+            return std.fmt.bufPrint(response, "ok {d} {d} {d} {d}", .{ box.x, box.y, box.width, box.height }) catch "unavailable";
+        }
         if (std.mem.startsWith(u8, command, "drag-")) {
             if (!std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_DRAG_BENCH") orelse "", "1")) return "blocked";
             const query = std.mem.eql(u8, command, "drag-window");

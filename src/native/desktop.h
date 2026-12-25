@@ -211,6 +211,7 @@ struct desktop_capture_window { uint64_t id; int x, y, width, height; };
 bool desktop_benchmark_glx(void *server, bool move, bool measure, uint64_t request_ns, int x, int y, struct desktop_capture_window *out);
 /* The private connected harness may move only its named disposable fixture. */
 bool desktop_benchmark_drag(void *server, uint64_t *token, unsigned action, uint64_t request_ns, int x, int y, struct desktop_capture_window *out);
+bool desktop_benchmark_resize(void *server, uint64_t *token, unsigned action, int width, int height, struct desktop_capture_window *out);
 /* Private opt-in KMS idle snapshot. Cumulative counters, never a polling timer. */
 struct desktop_idle_sample {
   uint64_t repaints, renders, damaged, shell_updates, shell_changes;

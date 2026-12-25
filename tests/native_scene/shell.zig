@@ -544,3 +544,50 @@ test "private drag capability refuses unknown and ambiguous windows and retires 
     try expect(c.desktop_benchmark_drag(&server, &token, 3, 0, 0, 0, &box));
     try expect(token == 0);
 }
+
+test "private resize capability selects only one native fixture and bounds its logical grab" {
+    const Helper = struct {
+        fn measure(_: [*c]Server, _: bool, _: u64) callconv(.c) bool {
+            return true;
+        }
+        fn drag(_: [*c]Server, surface: [*c]Surface, id: u64, action: c_uint, width: c_int, height: c_int) callconv(.c) bool {
+            if (action == 3) return id != 0;
+            if (surface == null or surface.*.map_id != id or (action != 4 and action != 5)) return false;
+            c.rediwm_node_set_position(&surface.*.tree.*.node, 128, 128);
+            surface.*.window.geometry = .{ .width = width, .height = height };
+            return true;
+        }
+    };
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = true;
+    selection_retired = false;
+    try setup();
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    c.wl_list_init(&server.captures);
+    server.heads[0].mode.scale = c.SCALE_UNIT;
+    server.logical = .{ .width = 1920, .height = 1200 };
+    var token: u64 = 0;
+    var box: c.struct_desktop_capture_window = .{};
+    server.move_probe = Helper.measure;
+    server.benchmark_grab = Helper.drag;
+    surfaces[0].title = @constCast("clint-resize-benchmark");
+    surfaces[0].window.geometry = .{ .width = 320, .height = 240 };
+    try expect(!c.desktop_benchmark_resize(&server, &token, 0, 0, 0, &box));
+    surfaces[0].app_id = @constCast("clint-resize-benchmark");
+    try expect(c.desktop_benchmark_resize(&server, &token, 0, 0, 0, &box));
+    try expect(!c.desktop_benchmark_resize(&server, &token, 2, 560, 360, &box));
+    try expect(c.desktop_benchmark_resize(&server, &token, 1, 320, 240, &box));
+    try expect(token == surfaces[0].map_id and box.x == 128 and box.y == 128);
+    try expect(!c.desktop_benchmark_resize(&server, &token, 2, 561, 360, &box));
+    try expect(!c.desktop_benchmark_resize(&server, &token, 1, 320, 240, &box));
+    try expect(c.desktop_benchmark_resize(&server, &token, 2, 560, 360, &box));
+    try expect(box.width == 560 and box.height == 360);
+    surfaces[2].title = @constCast("clint-resize-benchmark");
+    surfaces[2].app_id = @constCast("clint-resize-benchmark");
+    surfaces[2].window.geometry = .{ .width = 320, .height = 240 };
+    try expect(!c.desktop_benchmark_resize(&server, &token, 0, 0, 0, &box));
+    try expect(c.desktop_benchmark_resize(&server, &token, 3, 0, 0, &box));
+    try expect(token == 0);
+}

@@ -156,3 +156,40 @@ export fn desktop_benchmark_drag(server: *Server, token: *u64, action: c_uint, r
     out.* = .{ .id = surface.map_id, .x = box.x, .y = box.y, .width = box.width, .height = box.height };
     return true;
 }
+
+// A different fixed fixture, using real xdg configure/commit semantics.
+// Action 2 is a requested size, not a claim that the client has committed it.
+export fn desktop_benchmark_resize(server: *Server, token: *u64, action: c_uint, width: c_int, height: c_int, out: *c.struct_desktop_capture_window) bool {
+    if (action == 3) return desktop_benchmark_drag(server, token, 3, 0, 0, 0, out);
+    if (action > 2 or server.locker != null or server.capture_suspended or server.publish == null or
+        server.head_count != 1 or server.heads[0].mode.scale != c.SCALE_UNIT or c.wl_list_empty(&server.captures) == 0 or server.move_probe == null) return false;
+    const command = server.benchmark_grab orelse return false;
+    var found: ?*Surface = null;
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| {
+        if (!listed(surface) or surface.minimized or surface.xwayland or surface.top == null or surface.title == null or surface.app_id == null or
+            !std.mem.eql(u8, std.mem.span(surface.title), "clint-resize-benchmark") or !std.mem.eql(u8, std.mem.span(surface.app_id), "clint-resize-benchmark")) continue;
+        if (found != null) return false;
+        found = surface;
+    }
+    const surface = found orelse return false;
+    if (surface.tree == null) return false;
+    var box = c.window_bounds(surface);
+    if (box.width < 320 or box.width > 560 or box.height < 240 or box.height > 360) return false;
+    if (action != 0) {
+        const area = server.logical;
+        if (area.x != 0 or area.y != 0 or area.width < 800 or area.height < 600 or
+            width < 320 or width > 560 or height < 240 or height > 360) return false;
+        if (action == 1) {
+            if (token.* != 0 or width != 320 or height != 240 or box.width != 320 or box.height != 240 or
+                !command(server, surface, surface.map_id, 4, width, height)) return false;
+            token.* = surface.map_id;
+        } else {
+            if (token.* != surface.map_id or !command(server, surface, token.*, 5, width, height)) return false;
+        }
+        box = c.window_bounds(surface);
+        if (box.x != 128 or box.y != 128) return false;
+    }
+    out.* = .{ .id = surface.map_id, .x = box.x, .y = box.y, .width = box.width, .height = box.height };
+    return true;
+}
