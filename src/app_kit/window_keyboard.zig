@@ -146,6 +146,7 @@ pub fn Keyboard(comptime Client: type) type {
                         self.app.alt = c.xkb_state_mod_name_is_active(state, "Mod1", c.XKB_STATE_MODS_EFFECTIVE) > 0 or
                             c.xkb_state_mod_name_is_active(state, "Alt", c.XKB_STATE_MODS_EFFECTIVE) > 0;
                         self.updateCursor();
+                        if (@hasDecl(@TypeOf(self.app.*), "modifiersChanged")) self.app.modifiersChanged(state);
                     }
                 },
                 .key => |ev| {
