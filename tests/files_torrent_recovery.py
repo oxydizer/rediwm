@@ -253,6 +253,37 @@ def refuses_without_a_valid_manifest():
         box.refuses(invalid, box.storage)
 
 
+def refuses_a_damaged_manifest():
+    """One that would allow the last step, but for a single damaged place."""
+    outside = RECOVERY + 'Torrent storage is outside its deletion boundary'
+    for old, new, message in (
+            (b'', b'', None),  # Undamaged, it finishes: the damage alone stops the others.
+            (b'[deletion]\n', b' [deletion] \t\n', None),
+            (b'[deletion]\n', b'[deletion]garbage\n', INTERRUPTED),
+            (b'[deletion]\n', b'[deletion] # comment\n', INTERRUPTED),
+            (b'[deletion]\n', b'[deletion]]\n', INTERRUPTED),
+            (b'[file-0]\n', b'[file-0]garbage\n', INTERRUPTED),
+            (b'\ntorrent_id=', b'\ngarbage\ntorrent_id=', INTERRUPTED),
+            (b'odd;a', b'odd\\;a', outside),
+            (b'a\\\\q', b'a\\q', outside)):
+        with Deletion() as box:
+            plain = str(box.dest)
+            box.dest = box.dest.rename(box.tmp / 'odd;a\\q')
+            for file in (box.ini(box.torrent), box.manifest(box.torrent)):
+                file.write_text(file.read_text().replace(plain, str(box.dest).replace('\\', '\\\\')))
+            isolated = (box.dest / box.storage.name).rename(box.dest / box.isolated.name)
+            edit(box.manifest(box.torrent), cleanup_authorized='true', storage_isolated='true')
+            text = box.manifest(box.torrent).read_bytes()
+            assert old in text, (old, text)
+            box.manifest(box.torrent).write_bytes(text.replace(old, new) if old else text)
+            if message is None:
+                box.completes()
+                assert not isolated.exists()
+            else:
+                box.refuses(message, isolated)
+                assert b'cleanup_completed=false' in box.manifest(box.torrent).read_bytes()
+
+
 def refuses_other_storage_paths():
     outside = RECOVERY + 'Torrent storage is outside its deletion boundary'
     for path, message in (('{dest}', outside), ('{dest}/..', RECOVERY + 'Unsafe parent directory component'),
@@ -516,7 +547,7 @@ def deletes_live_transfers():
 CASES = [writes_the_recorded_manifests, finishes_permanent_deletion, removed_but_not_recorded,
          finishes_moving_to_trash, completed_deletion_only_forgets, pending_deletion_only_forgets,
          a_command_does_not_disturb_it,
-         refuses_without_a_valid_manifest, refuses_other_storage_paths, unpublished_download, path_spelling,
+         refuses_without_a_valid_manifest, refuses_a_damaged_manifest, refuses_other_storage_paths, unpublished_download, path_spelling,
          refuses_replaced_storage, refuses_a_stranger_after_the_rename, refuses_to_delete_the_torrent_file, refuses_an_unsafe_trash,
          stops_at_an_undeletable_entry, deletion_order, deletes_live_transfers]
 

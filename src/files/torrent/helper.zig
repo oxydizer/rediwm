@@ -3,7 +3,8 @@
 //! notification have threads of their own.
 //!
 //! The parts: this file holds the engine, its alerts, the timers and the loop;
-//! `commands.zig` does what Files asks; `restore.zig` brings back saved transfers;
+//! `commands.zig` does what Files asks; `deletion.zig` says what a deletion may
+//! touch and `cleanup.zig` touches it, on a thread of its own; `restore.zig` brings back saved transfers;
 //! `packets.zig` and `state_file.zig` are the two formats; `storage.zig` checks
 //! folders; `engine.zig` wraps libtorrent (`bridge.h`).
 
@@ -11,7 +12,9 @@ const std = @import("std");
 const c = @import("c");
 const dbus = @import("dbus");
 const platform = @import("platform");
+const cleanup = @import("cleanup.zig");
 const commands = @import("commands.zig");
+const deletion = @import("deletion.zig");
 const engine = @import("engine.zig");
 const packets = @import("packets.zig");
 const restore = @import("restore.zig");
@@ -44,6 +47,8 @@ pub const Helper = struct {
     /// Sorted by id.
     transfers: std.ArrayList(*Transfer) = .empty,
     peers: std.ArrayList(std.posix.fd_t) = .empty,
+    /// The one deletion that touches files now: its transfer is `.cleaning`.
+    worker: ?*cleanup.Worker = null,
     ticks: u32 = 0,
     next_tick: ?i64 = null,
     starting_until: ?i64 = null,
@@ -121,6 +126,7 @@ pub const Helper = struct {
             if (transfer.deleting()) continue;
             if (transfer.moving or transfer.configuring) return true;
             if (!(transfer.resting(&failure) catch true)) return true;
+            if (transfer.publicationDue(&failure) catch false) return true;
         }
         return false;
     }
@@ -189,14 +195,21 @@ pub const Helper = struct {
 
     fn stopWith(transfer: *Transfer, reason: []const u8) void {
         transfer.fail(reason);
+        if (transfer.deleting()) transfer.deletion_phase = .failed;
         var ignored: Failure = .{};
         if (transfer.attached()) |torrent| torrent.pause(&ignored) catch {};
     }
 
     fn handle(self: *Helper, transfer: *Transfer, alert: *const engine.Alert, failure: *Failure) Error!void {
         const kind: engine.Kind = @fromBackingInt(alert.kind);
+        if (try self.handleDeletion(transfer, kind, failure)) return;
         switch (kind) {
             .resume_data => {
+                // Its files may be gone by now.
+                if (transfer.deletion_phase == .waiting_disk or transfer.deletion_phase == .ready) {
+                    transfer.saves -|= 1;
+                    return;
+                }
                 const path = try self.stateFile(transfer.id, "resume");
                 try state_file.replace(self.arena(), path, alert.data[0..alert.data_size], failure);
                 if (transfer.failure.len > 0 and transfer.canResume()) try self.persist(transfer, failure);
@@ -246,10 +259,93 @@ pub const Helper = struct {
                 try (try transfer.require(failure)).pause(failure);
                 try self.requestSave(transfer, failure);
             },
-            // For deletion, step 4.
             .flushed, .removed => {},
             _ => {},
         }
+    }
+
+    // Deletion. libtorrent lets go of the torrent in steps, each confirmed by an
+    // alert: paused, flushed, removed. Only then files are touched.
+
+    pub fn advanceDeletion(self: *Helper, transfer: *Transfer, failure: *Failure) Error!void {
+        if (transfer.deletion_phase != .waiting_storage) return;
+        transfer.resume_after_publish = false;
+        transfer.start_after_configuring = false;
+        // A move that libtorrent knows of must settle before the path is recorded.
+        if (transfer.move_submitted or transfer.configuring) return;
+        transfer.moving = false; // Nothing was moved before the pause.
+        const torrent = transfer.attached() orelse return failure.refuse("Torrent handle unavailable for deletion");
+        if (transfer.deletion_mode == .none) return failure.refuse("Missing torrent deletion mode");
+        try self.persist(transfer, failure);
+        if ((try torrent.values(failure)).paused) {
+            // It may not say again that it is paused.
+            transfer.deletion_phase = .waiting_flush;
+            try torrent.flush(failure);
+        } else {
+            transfer.deletion_phase = .waiting_pause;
+            try torrent.pause(failure);
+        }
+    }
+
+    /// Whether the alert was the one a deletion waits for.
+    fn handleDeletion(self: *Helper, transfer: *Transfer, kind: engine.Kind, failure: *Failure) Error!bool {
+        if (transfer.deletion_phase == .waiting_disk and kind == .removed) {
+            transfer.saves = 0;
+            transfer.deletion_phase = .ready;
+            transfer.release();
+            return true;
+        }
+        if (transfer.deletion_phase == .waiting_pause and kind == .paused) {
+            transfer.deletion_phase = .waiting_flush;
+            try (try transfer.require(failure)).flush(failure);
+            return true;
+        }
+        if (transfer.deletion_phase == .waiting_flush and kind == .flushed) {
+            const torrent = try transfer.require(failure);
+            if (!(try torrent.values(failure)).paused) return failure.refuse("Torrent resumed during deletion");
+            {
+                const files = try transfer.files(failure);
+                defer if (files) |found| found.deinit();
+                if (!transfer.pending) if (files) |found| try commands.validate(self, found.info, failure);
+                // Before libtorrent lets go. What is ours is never worked out later
+                // from what is in a folder.
+                try deletion.record(self.arena(), transfer, self.state_dir, if (files) |found| found.info else null, failure);
+            }
+            try transfer.remember(self.arena(), failure);
+            transfer.cached.values.paused = true;
+            transfer.deletion_phase = .waiting_disk;
+            try self.session.?.remove(torrent, failure);
+            return true;
+        }
+        return false;
+    }
+
+    /// True when the transfer is gone, and only has to be forgotten.
+    fn continueDeletion(self: *Helper, transfer: *Transfer, failure: *Failure) Error!bool {
+        switch (transfer.deletion_phase) {
+            .ready => {
+                if (transfer.deletion_probe or self.worker != null) return false;
+                try deletion.authorize(self.arena(), transfer, self.state_dir, failure);
+                self.worker = try cleanup.Worker.start(self.gpa, transfer, self.state_dir, failure);
+                transfer.deletion_phase = .cleaning;
+            },
+            .cleaning => {
+                const worker = self.worker orelse return failure.refuse("Missing torrent cleanup worker");
+                if (!worker.finished()) return false;
+                self.worker = null;
+                try worker.finish(self.gpa, failure);
+                try deletion.finish(self.arena(), self.state_dir, transfer.id, failure);
+                return true;
+            },
+            else => try self.advanceDeletion(transfer, failure),
+        }
+        return false;
+    }
+
+    /// A real deletion that is not done and has not failed.
+    fn deletionPending(self: *const Helper) bool {
+        for (self.transfers.items) |transfer| if (transfer.deletionActive() and !transfer.deletion_probe) return true;
+        return false;
     }
 
     // Finished downloads
@@ -288,10 +384,21 @@ pub const Helper = struct {
     }
 
     fn maintain(self: *Helper) void {
-        if (self.session == null) return;
-        for (self.transfers.items) |transfer| {
-            if (transfer.deleting()) continue;
+        var index: usize = 0;
+        while (index < self.transfers.items.len) {
+            const transfer = self.transfers.items[index];
             var failure: Failure = .{};
+            if (transfer.deleting()) {
+                const gone = self.continueDeletion(transfer, &failure) catch |err| failed: {
+                    transfer.fail(failure.describe(err));
+                    transfer.deletion_phase = .failed;
+                    break :failed false;
+                };
+                if (gone) self.forget(transfer) else index += 1;
+                continue;
+            }
+            index += 1;
+            if (self.session == null) continue;
             self.maintainOne(transfer, &failure) catch |err| stopWith(transfer, failure.describe(err));
         }
     }
@@ -301,7 +408,7 @@ pub const Helper = struct {
         const now: engine.Status = .{ .values = try torrent.values(failure) };
         if (transfer.pending or !now.finished()) return;
         const values = &now.values;
-        if (!transfer.configuring and !transfer.published and !transfer.moving and !now.failed() and transfer.failure.len == 0) {
+        if (try transfer.publicationDue(failure)) {
             transfer.moving = true;
             transfer.resume_after_publish = !values.paused and transfer.ratio != 0;
             if (values.paused) self.publishStorage(transfer) else try torrent.pause(failure);
@@ -410,7 +517,7 @@ pub const Helper = struct {
         const saves = self.saving();
         if (!busy and !saves) self.sleepEngine();
         if (busy and self.next_tick == null) self.next_tick = now + tick_ms;
-        if (self.quitting and !saves) self.done = true;
+        if (self.quitting and !saves and !self.deletionPending()) self.done = true;
         if (self.starting_until == null and self.unused() and self.idle_exit == null) self.idle_exit = now + idle_exit_ms;
     }
 
@@ -459,7 +566,10 @@ pub const Helper = struct {
             self.idle_exit = null;
             if (self.unused()) self.done = true;
         }
-        if (due(self.quit_at, now)) self.done = true;
+        if (due(self.quit_at, now)) {
+            // Never in the middle of a cleanup.
+            if (self.worker != null) self.quit_at = now + quit_ms else self.done = true;
+        }
     }
 
     fn due(deadline: ?i64, now: i64) bool {
@@ -508,6 +618,10 @@ pub const Helper = struct {
     }
 
     fn deinit(self: *Helper) void {
+        if (self.worker) |worker| {
+            var failure: Failure = .{};
+            worker.finish(self.gpa, &failure) catch |err| log("Delete transfer: {s}", .{failure.describe(err)});
+        }
         self.sleepEngine();
         self.notifier.finish();
         for (self.peers.items) |peer| _ = c.close(peer);

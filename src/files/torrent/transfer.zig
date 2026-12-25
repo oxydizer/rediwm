@@ -96,8 +96,9 @@ pub const Transfer = struct {
         return !self.deleting() and !self.configuring and !self.moving and (!self.pending or self.requested.len > 0);
     }
 
-    /// The torrent, while it is in a session.
+    /// The torrent, while it is in a session. Not while libtorrent lets go of it.
     pub fn attached(self: *const Transfer) ?engine.Torrent {
+        if (self.deletion_phase == .waiting_disk) return null;
         const torrent = self.torrent orelse return null;
         return if (torrent.valid()) torrent else null;
     }
@@ -117,6 +118,15 @@ pub const Transfer = struct {
         const torrent = self.attached() orelse return self.cached.values.paused;
         const now = try torrent.values(failure);
         return now.paused and (!now.loading or now.failed);
+    }
+
+    /// Finished, and not in its own folder yet: `Helper.maintain` starts that. It may
+    /// have looked just before libtorrent knew that the torrent is finished.
+    pub fn publicationDue(self: *const Transfer, failure: *Failure) Error!bool {
+        const torrent = self.attached() orelse return false;
+        if (self.pending or self.configuring or self.published or self.moving or self.failure.len > 0) return false;
+        const now: engine.Status = .{ .values = try torrent.values(failure) };
+        return now.finished() and !now.failed();
     }
 
     pub const Files = struct {
@@ -146,12 +156,18 @@ pub const Transfer = struct {
 
     /// Keeps what the torrent says now, and lets go of it: the engine stops.
     pub fn detach(self: *Transfer, arena: Allocator, failure: *Failure) Error!void {
-        const torrent = self.torrent orelse return;
-        defer {
-            torrent.deinit();
-            self.torrent = null;
-        }
-        if (!torrent.valid()) return;
+        defer self.release();
+        try self.remember(arena, failure);
+    }
+
+    pub fn release(self: *Transfer) void {
+        if (self.torrent) |torrent| torrent.deinit();
+        self.torrent = null;
+    }
+
+    /// Keeps what the torrent says now.
+    pub fn remember(self: *Transfer, arena: Allocator, failure: *Failure) Error!void {
+        const torrent = self.attached() orelse return;
         const now = try (try torrent.status(arena, failure)).dupe(self.gpa);
         self.clearCache();
         self.cached = now;
