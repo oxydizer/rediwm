@@ -122,8 +122,44 @@ static void imported_storage(void) {
 }
 #endif
 
+#ifdef REDIWM_NATIVE_GLES
+static void upload_predecessor(void) {
+  struct server server = {0};
+  server.scene = rediwm_scene_create(NULL, &server);
+  assert(server.scene);
+  server.scene->buffer_damaged = image_changed;
+  struct scene_view view = {0};
+  bind_view(&server, &view, (struct rediwm_snap){0, 0, 4, 4}, PIXMAN_a8r8g8b8);
+  struct texture uploaded = {.name = 1, .uploaded = true};
+  pixman_image_set_destroy_function(view.buffer->image, NULL, &uploaded);
+  uint64_t old_serial = view.image_serial;
+  patch(&view, 3, 2);
+  assert(view.compared_serial == old_serial && view.upload_predecessor);
+  assert(view.changed_pixels.x == 3 && view.changed_pixels.y == 2 &&
+         view.changed_pixels.width == 1 && view.changed_pixels.height == 1);
+  // The immediate predecessor was never uploaded. Do not infer its pixels
+  // from the older successful upload, even though the dimensions still match.
+  patch(&view, 0, 0);
+  assert(view.compared_serial && !view.upload_predecessor);
+  struct texture failed = {.name = 2};
+  pixman_image_set_destroy_function(view.buffer->image, NULL, &failed);
+  patch(&view, 1, 1);
+  assert(view.compared_serial && !view.upload_predecessor);
+  pixman_image_set_destroy_function(view.buffer->image, NULL, &uploaded);
+  pixman_image_t *resized = pixman_image_create_bits(PIXMAN_a8r8g8b8, 5, 4, NULL, 0);
+  assert(resized);
+  replace_image(&view, resized);
+  assert(!view.compared_serial && !view.upload_predecessor);
+  pixman_image_unref(resized);
+  rediwm_scene_destroy(server.scene);
+}
+#endif
+
 int main(void) {
   compare_bounds();
+#ifdef REDIWM_NATIVE_GLES
+  upload_predecessor();
+#endif
 #ifdef REDIWM_NATIVE_GPU
   imported_storage();
 #endif

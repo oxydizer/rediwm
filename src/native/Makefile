@@ -51,7 +51,7 @@ $(out)/node.o: ../node.c $(node_headers) Makefile | $(out)
 all: $(server)
 
 scene_sources := ../snap_model.zig ../native_auto_layout.zig ../auto_layout.zig ../native_workspace.zig ../native_server.zig ../native_surface.zig ../native_render.zig ../native_callbacks.zig ../native_shell.zig ../native_shell_windows.zig ../native_capture.zig ../native_capture_session.zig ../native_screenshot.zig ../native_core.zig ../native_tree.zig ../native_transaction.zig ../native_subsurface.zig ../native_color.zig ../native_output_layout.zig ../native_output_membership.zig ../native_output_geometry.zig ../native_window.zig ../native_popup.zig ../native_layer.zig ../native_security.zig ../native_lock.zig ../native_conversion.zig ../shaders/matrices.glsl ../native_damage.zig ../native_damage_rect.zig ../native_frame.zig ../native_dialog.zig ../native_foreign.zig ../native_headless.zig ../native_visibility.zig ../native_protocols.zig ../native_pacing.zig ../native_feedback.zig ../native_pixels.zig ../native_resource.zig ../native_viewport.zig ../native_scale.zig
-$(server): $(scene_sources) $(if $(gpu_headers),../native_dmabuf.zig ../native_dmabuf_buffer.zig ../native_timeline.zig ../native_gles.zig ../native_gles_timing.zig ../native_gles_image.zig ../native_gles_read.zig $(wildcard ../native_vulkan*.zig)) $(out)/scene.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
+$(server): $(scene_sources) $(if $(gpu_headers),../native_dmabuf.zig ../native_dmabuf_buffer.zig ../native_timeline.zig ../native_gles.zig ../native_gles_timing.zig ../native_gles_image.zig ../native_upload_probe.zig ../native_gles_read.zig $(wildcard ../native_vulkan*.zig)) $(out)/scene.zig ../xwayland_scale.zig ../output/auto_row.zig ../layer_layout.zig ../platform/mod.zig ../resize.zig ../platform/clock.zig ../platform/wake.zig $(common) Makefile
 	zig build-exe $(ZIG_FLAGS) --dep native_scene --dep platform -Mroot=../native_headless.zig -Mplatform=../platform/mod.zig -Mnative_scene=$(out)/scene.zig $(common) -lc $(shell pkg-config --libs $(libs)) -femit-bin=$@
 
 scene_protocols := capture-source capture-copy color-management layer-shell security-context session-lock xdg xdg-dialog ext-foreign-list fifo commit-timing presentation-protocol viewporter single-pixel-buffer alpha-modifier fractional-scale xdg-output
@@ -183,6 +183,7 @@ test-gles: $(out)/gles.zig
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_gles.zig -Mnative_scene=$< -femit-bin=$(out)/gles-test.o
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/gles.zig -Mnative_scene=$< $(out)/gles-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1)
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_overlay_reuse.zig -Mnative_scene=$<
+	zig test $(ZIG_FLAGS) ../native_upload_probe.zig
 
 $(out)/vulkan.zig: $(out)/seat.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h ../vk/dma_layout.h ../vk/pipeline_build.h ../scene_quad.h $(out)/shader_modules.h
 	zig translate-c -lc -DREDIWM_NATIVE_GPU=1 -DREDIWM_NATIVE_VULKAN=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 libdrm gbm vulkan) -I$(out) bindings.h > $@

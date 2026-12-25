@@ -159,5 +159,6 @@ pub fn bindClient(image: ?*c.pixman_image_t) ?bool {
     // order on little-endian hosts. A rejected format falls back for this frame.
     c.glTexImage2D(c.GL_TEXTURE_2D, 0, c.GL_BGRA_EXT, c.pixman_image_get_width(image), c.pixman_image_get_height(image), 0, c.GL_BGRA_EXT, c.GL_UNSIGNED_BYTE, c.pixman_image_get_data(image));
     c.pixman_image_set_destroy_function(image, forget, texture);
-    return if (c.glGetError() == c.GL_NO_ERROR) false else null;
+    texture.uploaded = c.glGetError() == c.GL_NO_ERROR;
+    return if (texture.uploaded) false else null;
 }

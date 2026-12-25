@@ -26,7 +26,7 @@ struct texture {
   struct dma_buffer *buffer;
   struct gpu_image *image;
   struct timeline_wait *wait;
-  bool inverted, copied;
+  bool inverted, copied, uploaded;
 };
 
 struct dma_formats *dma_start(struct server *, struct graphics *);

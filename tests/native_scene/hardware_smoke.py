@@ -103,7 +103,7 @@ def finish_scripted_session(session, result):
     return session.wait()
 
 
-def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False, drag=False, resize_fixture=None, resize_scene="simple", drag_background_fixture=None, changing_background=False, amd_validation=None):
+def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False, drag=False, resize_fixture=None, resize_scene="simple", drag_background_fixture=None, changing_background=False, amd_validation=None, shm_probe=None):
     # Connected capability, inherited through the native supervisor. No path
     # socket, public automation flag, or change to the real session.
     parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -132,6 +132,8 @@ def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=Fa
                     elif resize_fixture is not None:
                         command = [sys.executable, str(Path(__file__).with_name("hardware_resize.py")),
                                    "--fd", str(parent.fileno()), "--runtime", str(root / "runtime"), "--fixture", str(resize_fixture), "--scene", resize_scene]
+                        if shm_probe:
+                            command += ["--shm-probe", shm_probe]
                     elif drag:
                         command = [sys.executable, str(Path(__file__).with_name("hardware_overlay_drag.py")),
                                    "--fd", str(parent.fileno()), "--runtime", str(root / "runtime")]
@@ -182,6 +184,7 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
     overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "damage", "overlay", "cached", "fast", "capacity"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, entry-only TEST_ONLY, or reusable window capacity")
+    parser.add_argument("--shm-probe", choices=("small", "full"), help="Measure first-use immutable SHM upload opportunity in the fixed native fixture (diagnostic only)")
     parser.add_argument("--repair-proof", action="store_true", help="Compare sampled repaired primary pixels with full redraws, without timing GPU")
     parser.add_argument("--profile-resize-gpu", action="store_true", help="Require nonblocking GLES elapsed GPU query samples during the private resize grab")
     parser.add_argument("--resize-scene", choices=("simple", "complex"), default="simple", help="Use twelve static blended panels beneath the real Wayland resize fixture")
@@ -221,6 +224,9 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.shm_probe and (args.overlay_resize_benchmark != "legacy" or args.resize_scene != "simple" or
+                           args.profile_resize_gpu or args.amd_validation):
+        parser.error("--shm-probe requires the simple legacy native resize harness, no other probes")
     if args.amd_validation and (args.overlay_drag_background or args.overlay_drag_window or args.overlay_drag_schedule or
                                 args.profile_resize_gpu or args.repair_proof or args.resize_scene != "simple" or
                                 (args.overlay_drag_benchmark != "reuse" and args.overlay_resize_benchmark != "capacity")):
@@ -372,6 +378,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_KMS_TIMING", None)
     env.pop("REDIWM_NATIVE_KMS_FENCE", None)
     env.pop("REDIWM_NATIVE_MOVE_LATENCY", None)
+    env.pop("REDIWM_NATIVE_SHM_UPLOAD_PROBE", None)
+    if args.shm_probe:
+        env["REDIWM_NATIVE_SHM_UPLOAD_PROBE"] = "1"
     env.pop("REDIWM_NATIVE_RESIZE_BENCH", None)
     env.pop("REDIWM_NATIVE_KMS_DAMAGE_REPAIR", None)
     if args.overlay_resize_benchmark == "damage":
@@ -494,7 +503,7 @@ def main() -> int:
         stream.flush()
         try:
             if args.benchmark or args.idle_benchmark or args.overlay_drag_benchmark or args.overlay_resize_benchmark:
-                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots, args.idle_benchmark, bool(args.overlay_drag_benchmark), args.resize_fixture if args.overlay_resize_benchmark else None, args.resize_scene, args.resize_fixture if complex_drag else None, bool(args.overlay_drag_window), args.amd_validation)
+                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots, args.idle_benchmark, bool(args.overlay_drag_benchmark), args.resize_fixture if args.overlay_resize_benchmark else None, args.resize_scene, args.resize_fixture if complex_drag else None, bool(args.overlay_drag_window), args.amd_validation, args.shm_probe)
             else:
                 status = subprocess.run(launch, cwd=root / "home", env=env, stdout=stream,
                                         stderr=subprocess.STDOUT, close_fds=True).returncode
@@ -543,6 +552,17 @@ def main() -> int:
         if not groups[0] or any(group != groups[0] for group in groups[1:]):
             print("Complete KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
             return 1
+    if args.shm_probe:
+        from hardware_shm_upload import coverage
+        session_log = root / "state/rediwm-native/session.log"
+        rows = [row for row in session_log.read_text(errors="replace").splitlines()
+                if row.startswith("clint-shm-upload ")] if session_log.exists() else []
+        print("\n".join(rows), flush=True)
+        try:
+            print(coverage(rows, args.shm_probe), flush=True)
+        except (RuntimeError, ValueError, KeyError) as err:
+            print(f"shm-upload-FAIL: {err}", flush=True)
+            workload_ok = False
     if args.overlay_resize_benchmark == "damage":
         from hardware_resize import repair_coverage
         session_log = root / "state/rediwm-native/session.log"

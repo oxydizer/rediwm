@@ -72,6 +72,7 @@ pub export fn image_changed(data: ?*anyopaque, buffer: *c.struct_rediwm_buffer, 
     server.image_serial +%= 1;
     view.image_serial = server.image_serial;
     view.compared_serial = 0;
+    view.upload_predecessor = false;
 }
 
 fn ownedPixels(image: ?*Image) bool {
@@ -95,13 +96,21 @@ pub export fn replace_image(view: *View, image: ?*Image) void {
         c.pixman_image_get_format(previous) == c.pixman_image_get_format(image) and
         c.pixman_image_get_width(previous) == c.pixman_image_get_width(image) and
         c.pixman_image_get_height(previous) == c.pixman_image_get_height(image);
+    var upload_predecessor = false;
     if (compare) {
+        if (@hasDecl(c, "REDIWM_NATIVE_GLES")) {
+            if (c.pixman_image_get_destroy_data(previous)) |data| {
+                const texture: *const c.struct_texture = @ptrCast(@alignCast(data));
+                upload_predecessor = texture.uploaded and texture.buffer == null and texture.image == null and texture.name != 0;
+            }
+        }
         const box: Box = .{ .width = c.pixman_image_get_width(image), .height = c.pixman_image_get_height(image) };
         view.changed_pixels = output_damage(c.pixman_image_get_data(previous), image.?, box, box);
     }
     c.rediwm_buffer_set_image(view.buffer, image);
     // Only the immediate predecessor can use this difference.
     if (compare) view.compared_serial = serial;
+    view.upload_predecessor = upload_predecessor;
 }
 
 const State = struct {

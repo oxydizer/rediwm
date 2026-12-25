@@ -21,7 +21,7 @@ struct fixture {
     struct wl_surface *surface;
     int width, height, drawn_width, drawn_height;
     int resizing, running;
-    unsigned pending;
+    unsigned pending, probe, revision;
     uint64_t received_ns;
 };
 
@@ -43,27 +43,39 @@ static const struct wl_buffer_listener releases = {.release = release};
 static void draw(struct fixture *f) {
     assert(f->width >= 320 && f->width <= 560 && f->height >= 240 && f->height <= 360);
     assert(f->pending < 32);
-    int stride = f->width * 4;
-    int bytes = stride * f->height;
+    int stride = f->width * 4 + (f->probe ? 16 : 0);
+    int offset = f->probe ? 8 : 0;
+    int bytes = offset + stride * f->height;
     int fd = memfd_create("clint-resize", MFD_CLOEXEC);
     assert(fd >= 0 && !ftruncate(fd, bytes));
     uint32_t *pixels = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     assert(pixels != MAP_FAILED);
     for (int y = 0; y < f->height; ++y)
         for (int x = 0; x < f->width; ++x)
-            pixels[y * f->width + x] = x < 4 || y < 4 || x >= f->width - 4 || y >= f->height - 4 ?
+            pixels[(offset + y * stride) / 4 + x] = x < 4 || y < 4 || x >= f->width - 4 || y >= f->height - 4 ?
                 0x00ffffff : (((x / 32) ^ (y / 32)) & 1 ? 0x001753bb : 0x00ffb12a);
+    if (f->probe) {
+        for (int y = 0; y < f->height; ++y)
+            for (int x = 0; x < f->width; ++x) {
+                int changed = f->probe == 2 || (x >= 32 && x < 48 && y >= 32 && y < 48);
+                pixels[(offset + y * stride) / 4 + x] = changed && (f->revision & 1) ?
+                    0x80502010 : 0x80204060; // premultiplied ARGB
+            }
+    }
     assert(!munmap(pixels, bytes));
     struct wl_shm_pool *pool = wl_shm_create_pool(f->shm, fd, bytes);
     assert(pool);
     close(fd);
-    struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, f->width, f->height, stride, WL_SHM_FORMAT_XRGB8888);
+    struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, offset, f->width, f->height, stride, f->probe ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
     wl_shm_pool_destroy(pool);
     assert(buffer);
     wl_buffer_add_listener(buffer, &releases, f);
     f->pending++;
     wl_surface_attach(f->surface, buffer, 0, 0);
-    wl_surface_damage(f->surface, 0, 0, f->width, f->height);
+    if (f->probe == 1 && f->revision)
+        wl_surface_damage(f->surface, 32, 32, 16, 16);
+    else
+        wl_surface_damage(f->surface, 0, 0, f->width, f->height);
     f->drawn_width = f->width;
     f->drawn_height = f->height;
 }
@@ -127,6 +139,37 @@ static const struct wl_registry_listener globals = {.global = global, .global_re
 
 int resize_background(unsigned width, unsigned height);
 
+static void painted(void *data, struct wl_callback *callback, uint32_t time) {
+    (void)time;
+    *(int *)data = 1;
+    wl_callback_destroy(callback);
+}
+static const struct wl_callback_listener frames = {.done = painted};
+
+// Wait for a frame callback on every commit. No physical input is needed;
+// exact receipt count makes the small/full damage workloads comparable.
+static void upload_probe(struct fixture *f) {
+    while (!f->drawn_width && f->running)
+        assert(wl_display_dispatch(f->display) >= 0);
+    assert(f->running && f->drawn_width == 320 && f->drawn_height == 240);
+    for (unsigned frame = 1; frame <= 241; ++frame) {
+        int done = 0;
+        struct wl_callback *callback = wl_surface_frame(f->surface);
+        assert(callback);
+        wl_callback_add_listener(callback, &frames, &done);
+        if (frame > 1) {
+            f->revision++;
+            draw(f);
+        }
+        wl_surface_commit(f->surface);
+        while (!done && f->running)
+            assert(wl_display_dispatch(f->display) >= 0);
+        assert(f->running && done);
+    }
+    printf("shm-fixture-PASS updates=%u width=%d height=%d patch_pixels=%d\n", f->revision, f->width, f->height, f->probe == 1 ? 256 : f->width * f->height);
+}
+
+
 int main(int argc, char **argv) {
     // Do not open an inherited desktop or a host Wayland socket.
     const char *display = getenv("WAYLAND_DISPLAY");
@@ -137,8 +180,13 @@ int main(int argc, char **argv) {
         assert(!*end_w && !*end_h && w >= 800 && w <= 4096 && h >= 600 && h <= 4096);
         return resize_background((unsigned)w, (unsigned)h);
     }
-    assert(argc == 1);
-    struct fixture f = {.width = 320, .height = 240, .running = 1};
+    unsigned probe = 0;
+    if (argc == 3 && !strcmp(argv[1], "--shm-probe")) {
+        if (!strcmp(argv[2], "small")) probe = 1;
+        if (!strcmp(argv[2], "full")) probe = 2;
+        assert(probe);
+    } else assert(argc == 1);
+    struct fixture f = {.width = 320, .height = 240, .running = 1, .probe = probe};
     setbuf(stdout, NULL);
     f.display = wl_display_connect(display);
     assert(f.display);
@@ -156,6 +204,11 @@ int main(int argc, char **argv) {
     xdg_toplevel_set_min_size(top, 320, 240);
     xdg_toplevel_set_max_size(top, 560, 360);
     wl_surface_commit(f.surface);
+    if (probe) {
+        upload_probe(&f);
+        wl_display_disconnect(f.display);
+        return 0;
+    }
     while (f.running && wl_display_dispatch(f.display) >= 0) {}
     wl_display_disconnect(f.display);
     return f.running ? 1 : 0;

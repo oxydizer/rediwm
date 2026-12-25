@@ -37,6 +37,11 @@ gpu_flags := -DREDIWM_NATIVE_GPU=1 $(shell pkg-config --cflags libdrm gbm)
 gpu-frame-guard:
 	$(MAKE) frames out=$(out)/gpu-frame-guard scene_flags="$(gpu_flags)" FRAME_FLAGS="$(gpu_flags)"
 
+# GLES-owned predecessor metadata and actual exact damage comparison.
+.PHONY: gles-frame-guard
+gles-frame-guard:
+	$(MAKE) frames renderer=gles out=$(out)/gles-frame-guard FRAME_FLAGS="$(gpu_flags) -DREDIWM_NATIVE_GLES=1"
+
 
 # No device, compositor, or private seat is required.
 .PHONY: input-preferences
