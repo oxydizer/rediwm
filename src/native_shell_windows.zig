@@ -116,7 +116,12 @@ export fn desktop_benchmark_glx(server: *Server, move: bool, measure: bool, requ
 // Fixed test fixture only; token is held by the connected host, not sent by
 // the benchmark client. Unknown windows, grabs, layouts or timestamps fail.
 export fn desktop_benchmark_drag(server: *Server, token: *u64, action: c_uint, request_ns: u64, x: c_int, y: c_int, out: *c.struct_desktop_capture_window) bool {
+    const profile = std.c.getenv("REDIWM_NATIVE_DRAG_GPU_TIMING");
+    const measuring = profile != null and std.mem.eql(u8, std.mem.span(profile.?), "1");
     if (action == 3) {
+        if (measuring and token.* != 0) {
+            if (@hasDecl(c, "gles_resize_timer_stop")) c.gles_resize_timer_stop(server);
+        }
         if (token.* != 0) {
             if (server.benchmark_grab) |end_grab| _ = end_grab(server, null, token.*, action, 0, 0);
         }
@@ -144,7 +149,15 @@ export fn desktop_benchmark_drag(server: *Server, token: *u64, action: c_uint, r
         if (x < area.x or y < area.y or @as(i64, x) + box.width > @as(i64, area.x) + area.width or
             @as(i64, y) + box.height > @as(i64, area.y) + area.height or x < 0 or y < 0 or x > c.MAX_SIDE or y > c.MAX_SIDE) return false;
         if (action == 1) {
-            if (token.* != 0 or !command(server, surface, surface.map_id, action, x, y)) return false;
+            if (token.* != 0) return false;
+            if (measuring) {
+                const started = if (@hasDecl(c, "gles_resize_timer_start")) c.gles_resize_timer_start(server) else false;
+                if (!started) std.debug.print("clint-resize-gpu supported=0\n", .{});
+            }
+            if (!command(server, surface, surface.map_id, action, x, y)) {
+                if (measuring) if (@hasDecl(c, "gles_resize_timer_stop")) c.gles_resize_timer_stop(server);
+                return false;
+            }
             token.* = surface.map_id;
         } else {
             if (token.* != surface.map_id or !probe(server, box.x != x or box.y != y, request_ns) or

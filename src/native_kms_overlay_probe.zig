@@ -714,6 +714,11 @@ pub const Live = struct {
     background_repainted: u64 = 0,
     background_readbacks: u64 = 0,
     background_readback_failed: u64 = 0,
+    move_background_repainted: u64 = 0,
+    move_background_reused: u64 = 0,
+    move_background_completed: u64 = 0,
+    move_background_readbacks: u64 = 0,
+    move_background_readback_failed: u64 = 0,
     resize_capacity_disabled: bool = false,
     resize_capacity_retire: bool = false,
     resize_capacity_refusals: u64 = 0,
@@ -846,6 +851,25 @@ pub const Live = struct {
             }
         }
         return checked == ids.len;
+    }
+
+    // A changing lifted window may still share the already presented
+    // background. Sample the actual primary plane following completion.
+    pub fn moveBackgroundPresented(self: *Live, fd: c_int) bool {
+        if (!self.background_held_pending or self.resize_pending != null) return true;
+        self.move_background_completed += 1;
+        if ((self.move_background_completed - 1) % 16 != 0) return true;
+        const actual: *c.drmModePlane = c.drmModeGetPlane(fd, self.primary.?.id) orelse {
+            self.move_background_readback_failed += 1;
+            return false;
+        };
+        defer c.drmModeFreePlane(actual);
+        if (actual.fb_id != self.primary_fb) {
+            self.move_background_readback_failed += 1;
+            return false;
+        }
+        self.move_background_readbacks += 1;
+        return true;
     }
 
     pub fn resizePresented(self: *Live, fd: c_int) bool {
@@ -1039,6 +1063,8 @@ pub const Live = struct {
         self.background_held_pending = keep_background;
         if (resizing) {
             if (keep_background) self.background_reused += 1 else self.background_repainted += 1;
+        } else {
+            if (keep_background) self.move_background_reused += 1 else self.move_background_repainted += 1;
         }
         self.last_rect = rect;
         self.last_cursor = box;
@@ -1139,6 +1165,9 @@ pub const Live = struct {
         // One bounded summary per controller, not logging on each frame.
         const r = self.reasons;
         std.debug.print("clint-live-overlay rejections geometry={d} occluded={d} no_content={d} mode={d} no_cursor={d} planes={d} cursor_bounds={d} allocation={d} window_render={d} cursor_buffer={d} background={d} request={d} test_commit={d} commit={d}\n", .{ r[@intFromEnum(Reject.geometry)], r[@intFromEnum(Reject.occluded)], r[@intFromEnum(Reject.no_content)], r[@intFromEnum(Reject.mode)], r[@intFromEnum(Reject.no_cursor)], r[@intFromEnum(Reject.planes)], r[@intFromEnum(Reject.cursor_bounds)], r[@intFromEnum(Reject.allocation)], r[@intFromEnum(Reject.window_render)], r[@intFromEnum(Reject.cursor_buffer)], r[@intFromEnum(Reject.background)], r[@intFromEnum(Reject.request)], r[@intFromEnum(Reject.test_commit)], r[@intFromEnum(Reject.commit)] });
+        std.debug.print("clint-live-overlay move-background repainted={d} reused={d} completed={d} readbacks={d} readback_failed={d}\n", .{
+            self.move_background_repainted, self.move_background_reused, self.move_background_completed, self.move_background_readbacks, self.move_background_readback_failed,
+        });
         std.debug.print("clint-live-overlay resize-capacity cropped={d} readbacks={d} refusals={d} disabled={d} peak_pixels={d} proofs={d} shrink_proofs={d} proof_us={d}\n", .{ self.resize_capacity_cropped, self.resize_capacity_readbacks, self.resize_capacity_refusals, @intFromBool(self.resize_capacity_disabled), self.resize_capacity_peak_pixels, self.resize_capacity_proofs, self.resize_capacity_shrink_proofs, self.resize_capacity_proof_ns / 1000 });
         std.debug.print("clint-live-overlay resize-cost allocations={d} alloc_total_us={d} window_render_total_us={d} background_repainted={d} background_reused={d} background_completed={d} background_total_us={d} background_readbacks={d} background_readback_failed={d} test_calls={d} test_total_us={d} commit_total_us={d}\n", .{ self.resize_allocations, self.resize_alloc_ns / 1000, self.resize_render_ns / 1000, self.background_repainted, self.background_reused, self.background_completed, self.resize_background_ns / 1000, self.background_readbacks, self.background_readback_failed, self.resize_test_calls, self.resize_test_ns / 1000, self.resize_commit_ns / 1000 });
         std.debug.print("clint-live-overlay resize attempts={d} deferred={d} rejected={d} accepted={d} completed={d} size_changes={d} current={d} waiting={d} max_gap_px={d} readbacks={d} readback_failed={d}\n", .{ self.resize_attempts, self.resize_deferred, self.resize_rejected, self.resize_accepted, self.resize_completed, self.resize_size_changes, self.resize_current, self.resize_waiting, self.resize_max_gap_px, self.resize_readbacks, self.resize_readback_failed });

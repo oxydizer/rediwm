@@ -572,7 +572,10 @@ const Host = struct {
                    sample.queued, sample.completed, sample.layout_revision, sample.pending, menu, std.c.getpid() }) catch "unavailable";
         }
         if (std.mem.startsWith(u8, command, "resize-")) {
-            if (!std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_RESIZE_BENCH") orelse "", "1")) return "blocked";
+            const scene_info = std.mem.eql(u8, command, "resize-info") and
+                std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_DRAG_BENCH") orelse "", "1") and
+                std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_DRAG_GPU_TIMING") orelse "", "1");
+            if (!scene_info and !std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_RESIZE_BENCH") orelse "", "1")) return "blocked";
             if (std.mem.eql(u8, command, "resize-info")) {
                 var outputs: [2]@import("native_screenshot_host.zig").Output = undefined;
                 if (self.screenshot.outputs(&outputs) != 1) return "unsupported-output-count";

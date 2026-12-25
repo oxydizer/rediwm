@@ -208,8 +208,8 @@ def repair_proof_coverage(rows):
     return f"resize-repair-proof-PASS slot0={v['slot0']} slot1={v['slot1']} failed=0 RGB=pixel-exact"
 
 
-def gpu_coverage(rows, overlay):
-    """Require complete, disjoint-free GPU pass accounting for the resize grab.
+def gpu_pass_values(rows):
+    """Require complete, disjoint-free GPU pass accounting.
 
     This is elapsed GL command time, not KMS scanout time, GPU utilization or
     end-to-end input latency. Do not infer a result from only ready samples.
@@ -235,6 +235,11 @@ def gpu_coverage(rows, overlay):
         values[kind] = v
     if set(values) != {"primary", "window", "background", "proof"}:
         raise RuntimeError("missing GPU pass classes")
+    return values
+
+
+def gpu_coverage(rows, overlay):
+    values = gpu_pass_values(rows)
     if overlay:
         if (values["window"]["samples"] + values["proof"]["samples"] // 2 < STEPS * 9 // 10 or
                 not values["background"]["samples"] or values["proof"]["samples"] != 4):

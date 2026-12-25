@@ -8,6 +8,7 @@ This measures request-to-KMS-presentation, not physical input-to-photon.
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import ctypes as C
 import os
 from pathlib import Path
@@ -22,8 +23,9 @@ PHASES = ("static", "changing", "static-again")
 
 
 class Fixture:
-    def __init__(self, x11):
+    def __init__(self, x11, continuous=False):
         self.x11 = x11
+        self.continuous = continuous
         self.window = None
         ptr, win, pixel = C.c_void_p, C.c_ulong, C.c_ulong
         def bind(name, args, result):
@@ -44,7 +46,7 @@ class Fixture:
         x11.flush(x11.display)
 
     def paint(self, revision):
-        color = 0xffb12a if revision % 2 else 0x1753bb
+        color = (revision * 0x010307 + 0x1753bb) & 0xffffff if self.continuous else 0xffb12a if revision % 2 else 0x1753bb
         self.background(self.x11.display, self.window, color)
         self.clear(self.x11.display, self.window)
         self.x11.flush(self.x11.display)
@@ -60,8 +62,9 @@ class Fixture:
 
 
 class DragControl(Control):
-    def __init__(self, fd):
+    def __init__(self, fd, update_every=6):
         super().__init__(fd)
+        self.update_every = update_every
         self.fixture = None
         self.dynamic = False
         self.steps = 0
@@ -87,7 +90,7 @@ class DragControl(Control):
 
     def position(self, _, x, y):
         self.steps += 1
-        if self.dynamic and self.steps % 6 == 0:
+        if self.dynamic and self.steps % self.update_every == 0:
             self.updates += 1
             self.fixture.paint(self.updates)
         result = self.geometry(f"drag-move {x} {y} {time.monotonic_ns()}")
@@ -115,16 +118,15 @@ def check_rejections(summary, rows):
         raise RuntimeError("promotion rejection accounting does not balance")
 
 
-def promotion_coverage(summary, reuse):
+def promotion_coverage(summary, reuse, requested=HZ * SECONDS * len(PHASES), require_position=True):
     # A coverage gate, not attribution of every scanout to a move request.
     # A few successful flips cannot qualify a mostly legacy benchmark.
     values = overlay_fields(summary)
     completed = values["completed"]
     rejected = values["rejected"]
-    requested = HZ * SECONDS * len(PHASES)
     if completed * 10 < requested * 9 or completed * 10 < (completed + rejected) * 9:
         raise RuntimeError(f"insufficient promoted frames: {completed} completed, {rejected} rejected across {requested} requests")
-    if reuse and values["reused_completed"] * 4 < completed:
+    if reuse and require_position and values["reused_completed"] * 4 < completed:
         raise RuntimeError("insufficient position-only reuse for the static phases")
     return f"drag-promotion-coverage completed={completed} rejected={rejected} requests={requested}"
 
@@ -215,26 +217,63 @@ def atomic_schedule_summary(log):
             f" matched={t['matched']} later={t['later']} unclassified={t['unclassified']}")
 
 
+def move_background_coverage(summary, rows, gpu_rows, cached, requested=HZ * SECONDS):
+    from hardware_resize import gpu_pass_values
+    if len(rows) != 1:
+        raise RuntimeError("missing move background completion evidence")
+    v = overlay_fields(rows[0])
+    expected = {"repainted", "reused", "completed", "readbacks", "readback_failed"}
+    if set(v) != expected or any(n < 0 for n in v.values()):
+        raise RuntimeError("malformed move background evidence")
+    if (v["repainted"] + v["reused"] != overlay_fields(summary)["repainted"] or
+            v["reused"] != v["completed"] or v["readback_failed"] or
+            v["readbacks"] != (v["completed"] + 15) // 16):
+        raise RuntimeError("move background retention/readback accounting failed")
+    gpu = gpu_pass_values(gpu_rows)
+    window, background = gpu["window"]["samples"], gpu["background"]["samples"]
+    if window < requested // 2 or gpu["primary"]["samples"] or gpu["proof"]["samples"]:
+        raise RuntimeError("insufficient live rendered-window GPU evidence")
+    if cached:
+        if v["reused"] * 5 < (v["repainted"] + v["reused"]) * 4 or not background or background * 5 > window:
+            raise RuntimeError("cached drag did not avoid enough primary rendering")
+    elif v["reused"] or background * 10 < window * 9:
+        raise RuntimeError("baseline did not render both layers")
+    total_ms = sum(gpu[k]["total_ns"] for k in gpu) / 1e6
+    return (f"drag-background-PASS repainted={v['repainted']} reused={v['reused']} readbacks={v['readbacks']} "
+            f"window_samples={window} background_samples={background} gpu_ms={total_ms:.3f} "
+            f"window_ms={gpu['window']['total_ns']/1e6:.3f} background_ms={gpu['background']['total_ns']/1e6:.3f}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fd", type=int, required=True)
     parser.add_argument("--runtime", type=Path, required=True)
+    parser.add_argument("--background-fixture", type=Path)
     args = parser.parse_args()
-    control = DragControl(args.fd)
+    control = DragControl(args.fd, 1 if args.background_fixture else 6)
     fixture = x11 = None
+    scene_stack = ExitStack()
     try:
         display, authority, width, height, pid = control.info(args.runtime)
         if authority is None or width < 624 or height < 384:
             raise RuntimeError("private X11 output too small for fixed overlay path")
+        if args.background_fixture:
+            from hardware_resize import background_scene, ResizeControl
+            socket_name, scene_width, scene_height, scene_pid = ResizeControl.info(control, args.runtime)
+            if (scene_width, scene_height, scene_pid) != (width, height, pid):
+                raise RuntimeError("background and X11 fixture output mismatch")
+            env = dict(os.environ, WAYLAND_DISPLAY=socket_name, XDG_RUNTIME_DIR=str(args.runtime))
+            env.pop("WAYLAND_SOCKET", None)
+            scene_stack.enter_context(background_scene(args.background_fixture, args.runtime, env, width, height, "complex"))
         os.environ.update(DISPLAY=display, XAUTHORITY=authority)
         x11 = X11(display)
-        fixture = Fixture(x11)
+        fixture = Fixture(x11, continuous=bool(args.background_fixture))
         control.fixture = fixture
         wait_for(lambda: control.box(fixture.window), "private fixture did not map")
         print(f"drag-ready fixture=320x240 output={width}x{height} hz={HZ} path=240x120 pid={pid}", flush=True)
         time.sleep(1)
         total_cpu = total_elapsed = 0.0
-        for label in PHASES:
+        for label in (("changing",) if args.background_fixture else PHASES):
             control.begin(label)
             time.sleep(0.20)
             before = process_sample(pid)
@@ -259,6 +298,7 @@ def main():
             fixture.close()
         if x11 is not None:
             x11.close(x11.display)
+        scene_stack.close()
         control.close()
 
 

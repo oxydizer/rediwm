@@ -102,7 +102,7 @@ def finish_scripted_session(session, result):
     return session.wait()
 
 
-def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False, drag=False, resize_fixture=None, resize_scene="simple"):
+def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False, drag=False, resize_fixture=None, resize_scene="simple", drag_background_fixture=None):
     # Connected capability, inherited through the native supervisor. No path
     # socket, public automation flag, or change to the real session.
     parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -134,6 +134,8 @@ def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=Fa
                     elif drag:
                         command = [sys.executable, str(Path(__file__).with_name("hardware_overlay_drag.py")),
                                    "--fd", str(parent.fileno()), "--runtime", str(root / "runtime")]
+                        if drag_background_fixture:
+                            command += ["--background-fixture", str(drag_background_fixture)]
                     else:
                         command = [sys.executable, str(Path(__file__).with_name("hardware_workload.py")),
                                    "--runtime", str(root / "runtime"), "--gears-log", str(root / "glxgears.log")]
@@ -178,6 +180,7 @@ def main() -> int:
     parser.add_argument("--resize-fixture", type=Path, default=ROOT / "zig-out/native-scene/resize-fixture",
                         help="Pinned checkout's standalone native resize client")
     overlay.add_argument("--overlay-drag-benchmark", choices=("legacy", "full", "reuse"), help="Fixed private fixture drag A/B: ordinary primary, full atomic overlay, or position-only reuse")
+    parser.add_argument("--overlay-drag-background", choices=("full", "cached"), help="Complex changing-window drag, full repaint vs retained primary background")
     parser.add_argument("--overlay-drag-schedule", choices=("immediate", "fixed", "adaptive", "adaptive-aware", "adaptive-guard4"), help="Matched 59 Hz overlay-reuse drag with target and writer evidence")
     parser.add_argument("--overlay-window-gpu", action="store_true", help="GPU-resident window render instead of CPU materialization for real-window TEST_ONLY")
     parser.add_argument("--overlay-window-clip", action="store_true", help="Qualify a partly off-screen window without cropping its source or moving its cursor")
@@ -227,14 +230,20 @@ def main() -> int:
         args.xwayland_gl = True
         args.overlay_live = args.overlay_resize_benchmark not in ("legacy", "damage")
         args.overlay_resize = args.overlay_live
+    if args.overlay_drag_background and (args.overlay_drag_benchmark != "reuse" or args.overlay_drag_schedule):
+        parser.error("--overlay-drag-background requires overlay-reuse drag without scheduling")
+    if args.overlay_drag_background:
+        args.resize_fixture = args.resize_fixture.resolve()
+        if not args.resize_fixture.is_relative_to(ROOT / "zig-out") or not os.access(args.resize_fixture, os.X_OK):
+            parser.error("build the pinned checkout's background fixture first: make -C tests/native_scene resize-fixture")
     if args.overlay_drag_schedule and args.overlay_drag_benchmark != "reuse":
         parser.error("--overlay-drag-schedule requires --overlay-drag-benchmark reuse")
     if args.overlay_drag_benchmark:
-        if (not args.supervised or not args.xwayland_gl or args.duration < 70 or args.wlroots or
+        if (not args.supervised or not args.xwayland_gl or args.duration < (45 if args.overlay_drag_background else 70) or args.wlroots or
             args.benchmark or args.idle_benchmark or args.cursor_probe or args.late_schedule or
             args.overlay_edge_cursor or args.overlay_window_clip or args.overlay_resize or args.overlay_reuse or args.gpu_capture or args.fresh_capture_staging or
             args.profile_kms or args.profile_kms_target or args.profile_kms_fence or args.profile_move_latency):
-            parser.error("--overlay-drag-benchmark requires private supervised native --xwayland-gl, duration >= 70 and no other workload or probe")
+            parser.error("--overlay-drag-benchmark requires private supervised native --xwayland-gl, duration >= 70 (background A/B: >=45) and no other workload or probe")
         args.overlay_live = args.overlay_drag_benchmark != "legacy"
         args.overlay_reuse = args.overlay_drag_benchmark == "reuse"
     if args.overlay_resize and not args.overlay_live:
@@ -311,7 +320,7 @@ def main() -> int:
         parser.error(f"HEAD mismatch: expected {args.head}, found {actual}")
     if subprocess.check_output(["git", "-C", ROOT, "status", "--porcelain"], text=True).strip():
         parser.error("worktree changed: qualify the exact clean revision")
-    if args.overlay_resize_benchmark:
+    if args.overlay_resize_benchmark or args.overlay_drag_background:
         fixture_stamp = args.resize_fixture.with_suffix(".head")
         if not fixture_stamp.is_file() or fixture_stamp.read_text().strip() != actual:
             parser.error("resize fixture was not built at the pinned revision; rebuild resize-fixture")
@@ -363,6 +372,9 @@ def main() -> int:
         # the old move probe (a primary flip need not contain the new size).
         env["REDIWM_NATIVE_MOVE_LATENCY"] = "1"
         args.profile_kms = True
+    env.pop("REDIWM_NATIVE_DRAG_GPU_TIMING", None)
+    if args.overlay_drag_background:
+        env["REDIWM_NATIVE_DRAG_GPU_TIMING"] = "1"
     env.pop("REDIWM_NATIVE_DRAG_BENCH", None)
     if args.overlay_drag_benchmark:
         env["REDIWM_NATIVE_DRAG_BENCH"] = "1"
@@ -390,7 +402,7 @@ def main() -> int:
     if args.overlay_edge_cursor:
         env["REDIWM_NATIVE_OVERLAY_EDGE_CURSOR"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_BACKGROUND_REUSE", None)
-    if args.overlay_resize_benchmark in ("cached", "fast", "capacity"):
+    if args.overlay_resize_benchmark in ("cached", "fast", "capacity") or args.overlay_drag_background == "cached":
         env["REDIWM_NATIVE_OVERLAY_BACKGROUND_REUSE"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_RESIZE_COMMIT_ONLY", None)
     if args.overlay_resize_benchmark in ("fast", "capacity"):
@@ -460,7 +472,7 @@ def main() -> int:
         stream.flush()
         try:
             if args.benchmark or args.idle_benchmark or args.overlay_drag_benchmark or args.overlay_resize_benchmark:
-                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots, args.idle_benchmark, bool(args.overlay_drag_benchmark), args.resize_fixture if args.overlay_resize_benchmark else None, args.resize_scene)
+                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots, args.idle_benchmark, bool(args.overlay_drag_benchmark), args.resize_fixture if args.overlay_resize_benchmark else None, args.resize_scene, args.resize_fixture if args.overlay_drag_background else None)
             else:
                 status = subprocess.run(launch, cwd=root / "home", env=env, stdout=stream,
                                         stderr=subprocess.STDOUT, close_fds=True).returncode
@@ -558,7 +570,8 @@ def main() -> int:
             from hardware_overlay_drag import check_rejections, promotion_coverage, resize_coverage
             check_rejections(summaries[-1], reason_rows)
             if args.overlay_drag_benchmark:
-                print(promotion_coverage(summaries[-1], args.overlay_reuse), flush=True)
+                from hardware_overlay_drag import HZ, SECONDS, PHASES
+                print(promotion_coverage(summaries[-1], args.overlay_reuse, HZ * SECONDS * (1 if args.overlay_drag_background else len(PHASES)), not args.overlay_drag_background), flush=True)
             if args.overlay_resize:
                 resize_rows = [line for line in rows if line.startswith("clint-live-overlay resize ")]
                 if args.overlay_resize_benchmark:
@@ -579,7 +592,8 @@ def main() -> int:
             return 1
         if args.overlay_reuse:
             stats = re.search(r"repainted=(\d+) reused=(\d+) reused_completed=(\d+) reuse_rejected=(\d+) readbacks=(\d+) readback_failed=(\d+)", summaries[-1])
-            if not stats or int(stats[2]) == 0 or stats[2] != stats[3] or int(stats[1]) + int(stats[2]) != int(match[2]) or int(stats[5]) == 0 or int(stats[6]) != 0:
+            if (not stats or stats[2] != stats[3] or int(stats[1]) + int(stats[2]) != int(match[2]) or int(stats[6]) != 0 or
+                    (int(stats[2]) != 0 and int(stats[5]) == 0) or (not args.overlay_drag_background and int(stats[2]) == 0)):
                 print("No complete position-only overlay reuse observed.", flush=True)
                 return 1
         if args.overlay_edge_cursor:
@@ -653,11 +667,19 @@ def main() -> int:
             print(f"late-schedule-FAIL: {err}", flush=True)
             workload_ok = False
     if args.overlay_drag_benchmark:
-        from hardware_overlay_drag import drag_latency_summary, atomic_schedule_summary
+        from hardware_overlay_drag import drag_latency_summary, atomic_schedule_summary, move_background_coverage, HZ, SECONDS, PHASES
         session_log = root / "state/rediwm-native/session.log"
         try:
-            print(drag_latency_summary(session_log.read_text(errors="replace")), flush=True)
+            drag_log = session_log.read_text(errors="replace")
+            print(drag_latency_summary(drag_log, HZ * SECONDS * (1 if args.overlay_drag_background else len(PHASES))), flush=True)
             print("drag-latency-PASS: complete request-to-presentation accounting", flush=True)
+            if args.overlay_drag_background:
+                lines = drag_log.splitlines()
+                gpu_rows = [row for row in lines if row.startswith(("clint-resize-gpu ", "clint-resize-gpu-pass "))]
+                move_rows = [row for row in lines if row.startswith("clint-live-overlay move-background ")]
+                summaries = [row for row in lines if row.startswith("clint-live-overlay summary ")]
+                print("\n".join(gpu_rows), flush=True)
+                print(move_background_coverage(summaries[-1], move_rows, gpu_rows, args.overlay_drag_background == "cached"), flush=True)
             if args.overlay_drag_schedule:
                 print(atomic_schedule_summary(session_log.read_text(errors="replace")), flush=True)
         except (OSError, RuntimeError, ValueError, KeyError) as err:

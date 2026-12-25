@@ -137,6 +137,41 @@ class DragTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             drag.adaptive_guard_summary(["clint-adaptive-guard guard_us=2000"], 4000)
 
+    def test_continuous_drag_background_coverage_requires_actual_primary_reuse(self):
+        def pass_row(kind, count):
+            return f"clint-resize-gpu-pass kind={kind} attempts={count} samples={count} dropped=0 total_ns={count*1000000} mean_us={1000 if count else 0} p95_upper_us={1000 if count else 0} max_us={1000 if count else 0}"
+        def gpu(background):
+            return ["clint-resize-gpu supported=1 stopped=1 invalid=0 disjoint=0",
+                    pass_row("primary", 0), pass_row("window", 700), pass_row("background", background), pass_row("proof", 0)]
+        summary = "clint-live-overlay summary repainted=700"
+        full = "clint-live-overlay move-background repainted=700 reused=0 completed=0 readbacks=0 readback_failed=0"
+        cached = "clint-live-overlay move-background repainted=10 reused=690 completed=690 readbacks=44 readback_failed=0"
+        self.assertIn("background_samples=700", drag.move_background_coverage(summary, [full], gpu(700), False))
+        self.assertIn("background_samples=10", drag.move_background_coverage(summary, [cached], gpu(10), True))
+        for rows, evidence in (([full],gpu(10)), ([cached.replace("completed=690","completed=689")],gpu(10)),
+                               ([cached],gpu(700)), ([cached.replace("readbacks=44","readbacks=0")],gpu(10))):
+            with self.assertRaises(RuntimeError):
+                drag.move_background_coverage(summary, rows, evidence, True)
+
+    def test_background_comparison_rejects_different_rendered_work(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import hardware_overlay_background_compare as compare
+        common = [
+            "resize-background-PASS panels=12 blended_pixels=6220800 output=1920x1200",
+            "resize-background-stable: all 12 presented panels retained",
+            "drag-phase=changing requests=708 content_updates=708 cpu_s=0.1",
+            "drag-compositor-cpu_s=0.1 elapsed_s=12.0",
+            "clint-move-latency head=0 connector=1 recording=0 requests=708 ipc_mean_us=12000 ipc_p95_upper_us=20000",
+        ]
+        full = common + ["drag-background-PASS window_samples=700 background_samples=700 reused=0 gpu_ms=2000"]
+        cached = common + ["drag-background-PASS window_samples=695 background_samples=5 reused=690 gpu_ms=200"]
+        with redirect_stdout(StringIO()) as output:
+            compare.compare({"full": full, "cached": cached})
+        self.assertIn("change_percent=-90.0", output.getvalue())
+        with redirect_stdout(StringIO()), self.assertRaises(RuntimeError):
+            compare.compare({"full": full, "cached": [line.replace("window_samples=695", "window_samples=420") for line in cached]})
+
     def test_session_drains_then_terminates_on_success(self):
         session = Mock()
         session.poll.return_value = None
