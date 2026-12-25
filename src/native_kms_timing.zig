@@ -74,6 +74,51 @@ pub fn mergeWriterEvidence(a: FenceObservation, b: FenceObservation, begin_ns: u
 
 pub const Outcome = enum { failed, kept, modeset, gpu, bypass, software };
 const Publication = struct { at_ns: u64, render_ns: u64, offscreen: bool };
+// Diagnostic data only: this is not a second scheduler and cannot retarget
+// an atomic request. Preserve the actual arm/fire and dispatch decisions.
+pub const ScheduleReason = enum { inactive, no_hold, risk, late_arrival, no_window, timer, elapsed, error_timer };
+pub const Schedule = struct {
+    reason: ScheduleReason = .inactive,
+    decision_ns: u64 = 0,
+    move_ns: u64 = 0,
+    last_vblank_ns: u64 = 0,
+    arm_ns: u64 = 0,
+    due_ns: u64 = 0,
+    fire_ns: u64 = 0,
+    deferred_ns: u64 = 0,
+    prior_due_ns: u64 = 0,
+    prior_fire_ns: u64 = 0,
+    dispatch_ns: u64 = 0,
+    requested_margin_ns: u64 = 0,
+    position_candidate: bool = false,
+};
+const Shadow = struct {
+    completed: u64 = 0,
+    classified: u64 = 0,
+    matched: u64 = 0,
+    later: u64 = 0,
+    earlier: u64 = 0,
+    risks: u64 = 0,
+    unknown: u64 = 0,
+    policy: @import("native_kms_late.zig").Adaptive = .{},
+    ready: Metric = .{},
+    margin_min_ns: u64 = std.math.maxInt(u64),
+    margin_under_guard: u64 = 0,
+    signal_near: u64 = 0,
+    signal_near_late: u64 = 0,
+
+    fn observe(self: *Shadow, epoch: u64, period: u64, classified: bool, late: i32, cost: u64, risky: bool) void {
+        self.completed += 1;
+        if (classified) {
+            self.classified += 1;
+            if (late == 0) self.matched += 1 else if (late > 0) self.later += 1 else self.earlier += 1;
+        }
+        if (risky or (classified and late != 0)) self.risks += 1;
+        if (!classified or cost == 0) self.unknown += 1;
+        if (cost != 0) self.ready.add(cost);
+        _ = self.policy.observeOverlay(epoch, period, self.completed, self.risks, self.unknown, cost);
+    }
+};
 const Stages = struct {
     publication: ?Publication = null,
     gpu_render_ns: u64 = 0,
@@ -84,6 +129,7 @@ const Stages = struct {
     vblank_ns: u64 = 0,
     fence: FenceObservation = .not_requested,
     atomic: AtomicKind = .legacy,
+    schedule: Schedule = .{},
 };
 const Pending = struct { begin_ns: u64, queue_ns: u64, target: ?u32, finish_ns: u64, stages: Stages };
 const Outlier = struct {
@@ -151,6 +197,12 @@ pub const Trace = struct {
     fence_completion_wall: Metric = .{},
     // Per-completion reserve input. Zero denotes missing/unsafe evidence.
     adaptive_ready_ns: u64 = 0,
+    causal_enabled: bool = false,
+    shadow: [2]Shadow = @splat(.{}),
+    causal_reasons: [std.enums.values(ScheduleReason).len]u64 = @splat(0),
+    causal_candidates: u64 = 0,
+    causal_candidate_writers: u64 = 0,
+    causal_timer_late: Metric = .{},
     atomic_completed: [4]u64 = @splat(0),
     atomic_evidence: [4]u64 = @splat(0),
     expected_sequence: ?u32 = null,
@@ -388,6 +440,9 @@ pub const Trace = struct {
                 self.target_earlier +|= 1;
             }
         }
+        const old_near = self.fence_near;
+        const old_near_late = self.fence_near_late;
+        const old_risks = if (self.causal_enabled) self.fence_near +| self.fence_after +| self.fence_active +| self.fence_errors else 0;
         if (self.fence_enabled) self.classifyFence(submitted, kernel_ns, callback_ns, late);
         const queue_known = submitted.queue_ns != 0 and kernel_ns != 0;
         const callback_known = callback_ns != 0 and kernel_ns != 0;
@@ -429,6 +484,31 @@ pub const Trace = struct {
                 self.adaptive_ready_ns = @max(1, submitted.finish_ns - submitted.begin_ns);
             if (!deadline_clock) self.adaptive_ready_ns = 0;
             if (self.adaptive_ready_ns != 0) self.atomic_evidence[kind] += 1;
+        }
+        if (self.causal_enabled) {
+            const sched = submitted.stages.schedule;
+            const class: usize = if (submitted.stages.atomic == .position) 0 else 1;
+            self.causal_reasons[@intFromEnum(sched.reason)] += 1;
+            if (sched.position_candidate) {
+                self.causal_candidates += 1;
+                if (class == 1) self.causal_candidate_writers += 1;
+            }
+            if (sched.due_ns != 0 and sched.fire_ns >= sched.due_ns)
+                self.causal_timer_late.add(sched.fire_ns - sched.due_ns);
+            const cost = if (deadline_clock) self.adaptive_ready_ns else 0;
+            const shadow = &self.shadow[class];
+            shadow.observe(self.started_ns, self.period_ns, submitted.target != null, late, cost,
+                self.fence_near +| self.fence_after +| self.fence_active +| self.fence_errors != old_risks or long_wait);
+            if (submitted.target != null and submitted.stages.vblank_ns != 0) {
+                const nominal = submitted.stages.vblank_ns +| self.period_ns;
+                const margin = nominal -| submitted.stages.ioctl_return_ns;
+                shadow.margin_min_ns = @min(shadow.margin_min_ns, margin);
+                if (margin < shadow.policy.readiness_slack_ns) shadow.margin_under_guard += 1;
+                // Use the same freshness and deadline checks as the actual
+                // fence classification, not a second interpretation.
+                shadow.signal_near += self.fence_near - old_near;
+                shadow.signal_near_late += self.fence_near_late - old_near_late;
+            }
         }
         // Validate each interval separately. A kernel timestamp preceding
         // submission may still give a usable callback-lag measurement.
@@ -516,6 +596,18 @@ pub const Trace = struct {
         if (self.fence_enabled) std.debug.print("clint-kms-fence head={d} connector={d} attempts={d} export_failed={d} query_failed={d} active={d} errors={d} untimed={d} stale={d} abandoned={d} timed={d} before_queue={d} early={d} early_late={d} near={d} near_late={d} after={d} after_late={d} export_mean_us={d} export_max_us={d} query_mean_us={d} query_max_us={d} ready_mean_us={d} ready_p95_upper_us={d} ready_max_us={d}\n", .{
             head, connector, self.fence_attempts, self.fence_export_failures, self.fence_query_failures, self.fence_active, self.fence_errors, self.fence_untimed, self.fence_stale, self.fence_abandoned, self.fence_completion_wall.count, self.fence_before_queue, self.fence_early, self.fence_early_late, self.fence_near, self.fence_near_late, self.fence_after, self.fence_after_late, self.fence_export_wall.meanUs(), self.fence_export_wall.max_ns / 1000, self.fence_query_wall.meanUs(), self.fence_query_wall.max_ns / 1000, self.fence_completion_wall.meanUs(), self.fence_completion_wall.p95UpperUs(), self.fence_completion_wall.max_ns / 1000,
         });
+        if (self.causal_enabled) {
+            for (self.shadow, [_][]const u8{ "position", "writer" }) |state, name| {
+                std.debug.print("clint-causal-shadow class={s} completed={d} classified={d} matched={d} later={d} earlier={d} unknown={d} risks={d} healthy={d} widened={d} tightened={d} min_us={d} max_us={d} final_us={d} ready_samples={d} ready_p95_upper_us={d} ready_max_us={d} margin_min_us={d} margin_under_guard={d} signal_near={d} signal_near_late={d}\n", .{
+                    name, state.completed, state.classified, state.matched, state.later, state.earlier, state.unknown, state.risks, state.policy.healthy, state.policy.widened, state.policy.tightened, state.policy.min_ns / 1000, state.policy.max_ns / 1000, state.policy.margin_ns / 1000, state.ready.count, state.ready.p95UpperUs(), state.ready.max_ns / 1000, if (state.margin_min_ns == std.math.maxInt(u64)) 0 else state.margin_min_ns / 1000, state.margin_under_guard, state.signal_near, state.signal_near_late,
+                });
+            }
+            for (self.causal_reasons, 0..) |count, i|
+                std.debug.print("clint-causal-reason reason={s} completed={d}\n", .{ @tagName(@as(ScheduleReason, @enumFromInt(i))), count });
+            std.debug.print("clint-causal-coverage candidates={d} candidate_writers={d} timer_late_samples={d} timer_late_max_us={d}\n", .{
+                self.causal_candidates, self.causal_candidate_writers, self.causal_timer_late.count, self.causal_timer_late.max_ns / 1000,
+            });
+        }
         if (self.target_enabled) {
             std.debug.print("clint-kms-outliers head={d} connector={d} capture_targets={d} capture_late={d} offscreen_targets={d} offscreen_late={d} outliers={d} retained={d} omitted={d} capture_stage_samples={d} capture_stage_mean_us={d} capture_stage_p95_upper_us={d} capture_stage_max_us={d}\n", .{
                 head, connector, self.capture_targets, self.capture_late_targets, self.offscreen_targets, self.offscreen_late_targets, self.outlier_count, self.outlier_kept, self.outlier_count -| @as(u64, @intCast(self.outlier_kept)), self.capture_stage_wall.count, self.capture_stage_wall.meanUs(), self.capture_stage_wall.p95UpperUs(), self.capture_stage_wall.max_ns / 1000,
@@ -528,6 +620,12 @@ pub const Trace = struct {
                 std.debug.print("clint-kms-outlier head={d} connector={d} seq={d} target_known={d} expected={d} delta={d} long_wait={d} capture_requested={d} capture_staged={d} scene_known={d} offscreen={d} scene_us={d} publish_age_us={d} prequeue_us={d} gpu_render_us={d} ioctl_us={d} capture_submit_us={d} submit_us={d} margin_us={d} queue_us={d} callback_lag_us={d} callback_ahead_us={d}\n", .{
                     head, connector, event.sequence, @intFromBool(frame.target != null), expected, event.late, @intFromBool(event.long_wait), @intFromBool(stage.capture_requested), @intFromBool(stage.capture_staged), @intFromBool(pub_info != null), @intFromBool(if (pub_info) |p| p.offscreen else false), if (pub_info) |p| p.render_ns / 1000 else 0, if (pub_info) |p| elapsedUs(p.at_ns, frame.begin_ns) else 0, elapsedUs(frame.begin_ns, frame.queue_ns), stage.gpu_render_ns / 1000, elapsedUs(frame.queue_ns, stage.ioctl_return_ns), stage.capture_submit_ns / 1000, elapsedUs(frame.begin_ns, frame.finish_ns), if (frame.target != null) elapsedUs(stage.ioctl_return_ns, stage.vblank_ns +| self.period_ns) else 0, elapsedUs(frame.queue_ns, event.kernel_ns), elapsedUs(event.kernel_ns, event.callback_ns), elapsedUs(event.callback_ns, event.kernel_ns),
                 });
+                if (self.causal_enabled) {
+                    const sched = stage.schedule;
+                    std.debug.print("clint-causal-outlier seq={d} class={s} reason={s} candidate={d} decision_ns={d} move_ns={d} last_vblank_ns={d} arm_ns={d} due_ns={d} fire_ns={d} deferred_ns={d} prior_due_ns={d} prior_fire_ns={d} dispatch_ns={d} begin_ns={d} queue_ns={d} return_ns={d} pub_ns={d} margin_requested_ns={d} nominal_ns={d} signal_ns={d} kernel_ns={d}\n", .{
+                        event.sequence, @tagName(stage.atomic), @tagName(sched.reason), @intFromBool(sched.position_candidate), sched.decision_ns, sched.move_ns, sched.last_vblank_ns, sched.arm_ns, sched.due_ns, sched.fire_ns, sched.deferred_ns, sched.prior_due_ns, sched.prior_fire_ns, sched.dispatch_ns, frame.begin_ns, frame.queue_ns, stage.ioctl_return_ns, if (pub_info) |p| p.at_ns else 0, sched.requested_margin_ns, if (frame.target != null) stage.vblank_ns +| self.period_ns else 0, if (stage.fence == .signaled) stage.fence.signaled else 0, event.kernel_ns,
+                    });
+                }
                 if (self.fence_enabled) std.debug.print("clint-kms-fence-outlier head={d} connector={d} seq={d} status={s} signal_ns={d} begin_ns={d} nominal_deadline_ns={d} kernel_ns={d}\n", .{
                     head, connector, event.sequence, @tagName(stage.fence), if (stage.fence == .signaled) stage.fence.signaled else 0, frame.begin_ns, if (frame.target != null) stage.vblank_ns +| self.period_ns else 0, event.kernel_ns,
                 });
@@ -855,4 +953,20 @@ test "only matched guarded writerless atomic updates can train the reserve" {
     trace.finish(264 * ms, .gpu);
     trace.presented(20, 293 * ms, 294 * ms);
     try std.testing.expectEqual(@as(u64, 0), trace.adaptive_ready_ns);
+}
+
+test "causal shadow reserve observes only its actual class and retains confirmed late evidence" {
+    const period = 16 * ms;
+    var position: Shadow = .{};
+    var writer: Shadow = .{};
+    position.observe(1, period, true, 0, ms, false);
+    writer.observe(1, period, true, 0, 4 * ms, false);
+    for (0..120) |_| position.observe(1, period, true, 0, ms, false);
+    try std.testing.expectEqual(@as(u64, 7_500_000), position.policy.margin_ns);
+    try std.testing.expectEqual(@as(u64, 8_000_000), writer.policy.margin_ns);
+    writer.observe(1, period, true, 1, 0, true);
+    try std.testing.expectEqual(@as(u64, 1), writer.later);
+    try std.testing.expectEqual(@as(u64, 1), writer.unknown);
+    try std.testing.expectEqual(@as(u64, 10_000_000), writer.policy.margin_ns);
+    try std.testing.expectEqual(@as(u64, 7_500_000), position.policy.margin_ns);
 }

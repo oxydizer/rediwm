@@ -46,6 +46,25 @@ class DragTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             compare.compare_damage({"cached": baseline, "damage": [line.replace("359", "100") for line in damage], "damage-proof": proof})
 
+    def test_causal_classification_preserves_all_target_and_reason_counts(self):
+        from hardware_overlay_schedule_compare import causal_coverage
+        rows = [
+            "clint-kms head=0 completed=12",
+            "clint-kms-target eligible=10 abandoned=0 matched=9 later=1 earlier=0",
+            "clint-kms-atomic position=8",
+            "clint-kms-fence near=1 near_late=1",
+            "clint-causal-coverage candidates=6 candidate_writers=1",
+            "clint-causal-shadow class=position completed=8 classified=7 matched=7 later=0 earlier=0 signal_near=0 signal_near_late=0",
+            "clint-causal-shadow class=writer completed=4 classified=3 matched=2 later=1 earlier=0 signal_near=1 signal_near_late=1",
+            "clint-kms-outliers retained=1",
+            "clint-causal-outlier seq=123 class=rendered",
+        ] + [f"clint-causal-reason reason={reason} completed={count}"
+             for reason, count in zip(("inactive", "no_hold", "risk", "late_arrival", "no_window", "timer", "elapsed", "error_timer"), (1, 0, 1, 2, 0, 8, 0, 0))]
+        self.assertIn("shadow_only=1", causal_coverage(rows))
+        for old, new in (("completed=12", "completed=13"), ("candidate_writers=1", "candidate_writers=7"), ("retained=1", "retained=2"), ("eligible=10", "eligible=9")):
+            with self.assertRaises(RuntimeError):
+                causal_coverage([row.replace(old, new) for row in rows])
+
     def test_connected_grab_protocol_draws_only_in_changing_phase(self):
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with child:

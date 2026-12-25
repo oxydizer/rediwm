@@ -8,6 +8,7 @@ const Server = c.struct_server;
 const Paths = [c.MAX_HEADS]c.struct_kms_path;
 const settle_ms = 100;
 const Late = @import("native_kms_late.zig");
+const Timing = @import("native_kms_timing.zig");
 const monotonicNs = @import("platform").clock.monotonicNs;
 
 fn from(data: ?*anyopaque) *Kms {
@@ -65,6 +66,8 @@ pub const Kms = struct {
     adaptive: Late.Adaptive = .{},
     late_timer: ?*c.struct_wl_event_source = null,
     late_due_ns: u64 = 0,
+    causal_enabled: bool = false,
+    causal: Timing.Schedule = .{},
     late_move_ns: u64 = 0,
     late_arms: u64 = 0,
     late_fires: u64 = 0,
@@ -112,6 +115,12 @@ pub const Kms = struct {
 
     fn holdLate(self: *Kms, output: *Controller, at: u64) bool {
         const timer = self.late_timer orelse return false;
+        if (self.causal_enabled and self.causal.arm_ns == 0) {
+            self.causal.decision_ns = at;
+            self.causal.move_ns = self.late_move_ns;
+            self.causal.last_vblank_ns = output.move_latency.last_vblank_ns;
+            self.causal.requested_margin_ns = if (self.late_adaptive) self.adaptive.margin_ns else self.late_budget.marginNs();
+        }
         if (self.late_budget.requested_ms != 0 or self.late_adaptive) {
             const timing = &output.timing;
             // Unknown or risky fence/deadline observations must increase the
@@ -132,23 +141,55 @@ pub const Kms = struct {
                     const uncertain = timing.target_guard_rejected +| timing.target_query_failed +|
                         timing.fence_stale +| timing.fence_untimed +| timing.fence_export_failures +| timing.fence_query_failures;
                     if (self.adaptive.observeOverlay(timing.started_ns, timing.period_ns, timing.completed,
-                        confirmed, uncertain, timing.adaptive_ready_ns)) return false;
+                        confirmed, uncertain, timing.adaptive_ready_ns)) {
+                        if (self.causal_enabled) self.causal.reason = .risk;
+                        return false;
+                    }
                 } else if (self.adaptive.observe(timing.started_ns, timing.period_ns, timing.completed,
-                    risks +| timing.failed +| timing.target_abandoned +| timing.fence_abandoned, timing.adaptive_ready_ns)) return false;
-            } else if (self.late_budget.observe(risks)) return false;
+                    risks +| timing.failed +| timing.target_abandoned +| timing.fence_abandoned, timing.adaptive_ready_ns)) {
+                        if (self.causal_enabled) self.causal.reason = .risk;
+                        return false;
+                    }
+            } else if (self.late_budget.observe(risks)) {
+                if (self.causal_enabled) self.causal.reason = .risk;
+                return false;
+            }
         }
         // A newer publication can replace the dirty scene, but never extend
         // an existing deadline or modify either scanout buffer.
-        if (self.late_due_ns != 0) return at < self.late_due_ns;
-        const delay = Late.delayMs(at, output.move_latency.last_vblank_ns, output.move_latency.period_ns, self.late_move_ns, if (self.late_adaptive) self.adaptive.margin_ns else self.late_budget.marginNs());
-        if (delay == 0) return false;
+        if (self.late_due_ns != 0) {
+            if (self.causal_enabled and at >= self.late_due_ns) self.causal.reason = .elapsed;
+            return at < self.late_due_ns;
+        }
+        const reserve = if (self.late_adaptive) self.adaptive.margin_ns else self.late_budget.marginNs();
+        const delay = Late.delayMs(at, output.move_latency.last_vblank_ns, output.move_latency.period_ns, self.late_move_ns, reserve);
+        if (self.causal_enabled) self.causal.requested_margin_ns = reserve;
+        if (delay == 0) {
+            if (self.causal_enabled and self.causal.fire_ns == 0) {
+                const period = output.move_latency.period_ns;
+                const vblank = output.move_latency.last_vblank_ns;
+                const effective = if (reserve == 0) period / 2 else reserve;
+                self.causal.reason = if (vblank != 0 and period >= 2 * std.time.ns_per_ms and period <= 50 * std.time.ns_per_ms and
+                    vblank <= at +| std.time.ns_per_ms and effective < period and
+                    vblank +| (period - effective) <= at) .late_arrival else .no_window;
+            }
+            return false;
+        }
+        if (self.causal_enabled) {
+            self.causal = .{ .decision_ns = at, .move_ns = self.late_move_ns, .last_vblank_ns = output.move_latency.last_vblank_ns,
+                .arm_ns = monotonicNs(), .due_ns = at +| (@as(u64, delay) * std.time.ns_per_ms),
+                .requested_margin_ns = reserve, .reason = .no_hold,
+                .deferred_ns = self.causal.deferred_ns, .prior_due_ns = self.causal.due_ns, .prior_fire_ns = self.causal.fire_ns };
+        }
         if (c.wl_event_source_timer_update(timer, @intCast(delay)) != 0) {
             self.late_errors += 1;
+            if (self.causal_enabled) self.causal.reason = .error_timer;
             _ = c.wl_event_source_remove(timer);
             self.late_timer = null;
             return false;
         }
         self.late_due_ns = at +| (@as(u64, delay) * std.time.ns_per_ms);
+        if (self.causal_enabled) self.causal.position_candidate = output.positionCandidate();
         self.late_arms += 1;
         self.late_max_delay_ms = @max(self.late_max_delay_ms, delay);
         return true;
@@ -163,13 +204,19 @@ pub const Kms = struct {
                 if (self.lateEligible(output, at)) {
                     // A newer layout awaits publication. Let that render
                     // finish; submitting now could tag a stale scene.
-                    if (self.server.render_idle != null) return true;
+                    if (self.server.render_idle != null) {
+                        if (self.causal_enabled) self.causal.deferred_ns = at;
+                        return true;
+                    }
                     if (may_hold and self.holdLate(output, at)) return true;
                 }
                 self.cancelLate();
             }
             output.dirty = false;
-            if (!output.submit()) return false;
+            if (self.causal_enabled) self.causal.dispatch_ns = monotonicNs();
+            const ok = output.submit();
+            if (self.causal_enabled) self.causal = .{};
+            if (!ok) return false;
         }
         return true;
     }
@@ -506,7 +553,14 @@ fn lateWake(data: ?*anyopaque) callconv(.c) c_int {
     if (kms.late_due_ns == 0) return 0;
     kms.late_due_ns = 0;
     kms.late_fires += 1;
-    if (kms.server.render_idle != null) return 0; // its publication owns the next submit
+    if (kms.causal_enabled) {
+        kms.causal.fire_ns = monotonicNs();
+        kms.causal.reason = .timer;
+    }
+    if (kms.server.render_idle != null) {
+        if (kms.causal_enabled) kms.causal.deferred_ns = monotonicNs();
+        return 0;
+    } // its publication owns the next submit
     if (!kms.submitReady(false)) kms.fail() else c.schedule_callbacks(kms.server);
     return 0;
 }
@@ -625,6 +679,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const fence_env = c.getenv("REDIWM_NATIVE_KMS_FENCE");
     const fence_timing = fence_env != null and c.strcmp(fence_env, "1") == 0;
     const margin_env = c.getenv("REDIWM_NATIVE_LATE_MARGIN_MS");
+    const causal_env = c.getenv("REDIWM_NATIVE_CAUSAL_SCHEDULE");
     const adaptive_env = c.getenv("REDIWM_NATIVE_ADAPTIVE_RESERVE");
     const uncertainty_env = c.getenv("REDIWM_NATIVE_OVERLAY_ADAPTIVE_UNCERTAINTY");
     const guard_env = c.getenv("REDIWM_NATIVE_OVERLAY_ADAPTIVE_GUARD4");
@@ -658,6 +713,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .overlay_probe = overlay_env != null and c.strcmp(overlay_env, "1") == 0,
         .cursor_probe = cursor_env != null and c.strcmp(cursor_env, "1") == 0,
         .cursor_immediate = cursor_immediate_env != null and c.strcmp(cursor_immediate_env, "1") == 0,
+        .causal_enabled = causal_env != null and c.strcmp(causal_env, "1") == 0 and fence_timing,
         .late_enabled = late_env != null and c.strcmp(late_env, "1") == 0,
         .late_budget = .{ .requested_ms = if (margin_ms >= 5 and margin_ms <= 25) margin_ms else 0 },
         .adaptive = .{ .readiness_slack_ns = if (overlay_live_env != null and c.strcmp(overlay_live_env, "1") == 0 and

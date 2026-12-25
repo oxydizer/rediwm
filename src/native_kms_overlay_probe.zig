@@ -1046,6 +1046,23 @@ pub const Live = struct {
         return true;
     }
 
+    pub fn positionCandidate(self: *const Live, path: *const Path, head: *const c.struct_output_head, allow_clip: bool, allow_edge: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor) bool {
+        if (!self.active or head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen or arrow.image == null) return false;
+        const history = self.history orelse return false;
+        var reason: Reject = undefined;
+        const rect = liveBox(head, window, allow_clip, &reason) orelse return false;
+        const box = arrow.stamp.position;
+        _ = window_model.cursorPlacement(.{ .x = 0, .y = 0, .width = head.pixels.width, .height = head.pixels.height },
+            windowBox(box), self.cw, self.ch, allow_edge) orelse return false;
+        const visible = &self.slots[self.window_slots.front];
+        if (visible.window == null or visible.padded or visible.arrow.fb == 0 or visible.stamp.revision != arrow.stamp.revision or
+            visible.stamp.position.width != box.width or visible.stamp.position.height != box.height) return false;
+        if (rect.x == self.last_rect.x and rect.y == self.last_rect.y and box.x == self.last_cursor.x and box.y == self.last_cursor.y) return false;
+        var current: reuse.Snapshot = .{};
+        current.take(head, window, rect);
+        return history.matches(&current);
+    }
+
     pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, resizing: bool, allow_background: bool, allow_window: bool, validation: bool, commit_only: bool, allow_capacity: bool, allow_padded: bool, allow_damage: bool, prove_damage: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque, timing: ?*Timing.Trace) bool {
         var reason: Reject = undefined;
         const rect = liveBox(head, window, allow_window_clip, &reason) orelse return self.refuse(reason);

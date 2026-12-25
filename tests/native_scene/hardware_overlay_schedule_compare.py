@@ -41,6 +41,42 @@ def compare(reports, qualified=True):
         print("drag-schedule-comparison-PASS: matched workloads and accounted presentations", flush=True)
 
 
+def causal_coverage(lines):
+    def one(prefix):
+        found = [fields(row) for row in lines if row.startswith(prefix)]
+        if len(found) != 1:
+            raise RuntimeError(f"missing unique {prefix} evidence")
+        return found[0]
+    target = one("clint-kms-target ")
+    kms = one("clint-kms ")
+    atomic = one("clint-kms-atomic ")
+    fence = one("clint-kms-fence ")
+    summary = one("clint-causal-coverage ")
+    rows = [fields(row) for row in lines if row.startswith("clint-causal-shadow ")]
+    reasons = [fields(row) for row in lines if row.startswith("clint-causal-reason ")]
+    if len(rows) != 2 or {row["class"] for row in rows} != {"position", "writer"}:
+        raise RuntimeError("missing causal classes")
+    if len(reasons) != 8 or len({row["reason"] for row in reasons}) != 8:
+        raise RuntimeError("missing scheduler reason accounting")
+    sums = {k: sum(int(row[k]) for row in rows) for k in ("completed", "classified", "matched", "later", "earlier")}
+    if (sums["completed"] != int(kms["completed"]) or
+            sums["classified"] != int(target["eligible"]) - int(target["abandoned"]) or
+            any(sums[k] != int(target[k]) for k in ("matched", "later", "earlier")) or
+            sum(int(row["completed"]) for row in reasons) != sums["completed"] or
+            int(next(row["completed"] for row in rows if row["class"] == "position")) != int(atomic["position"]) or
+            int(summary["candidate_writers"]) > int(summary["candidates"]) or
+            sum(int(row["signal_near"]) for row in rows) != int(fence["near"]) or
+            sum(int(row["signal_near_late"]) for row in rows) != int(fence["near_late"])):
+        raise RuntimeError("causal class/reason accounting does not match real presentation")
+    if any(int(r["classified"]) != int(r["matched"]) + int(r["later"]) + int(r["earlier"]) for r in rows):
+        raise RuntimeError("causal classified samples do not balance")
+    expected = one("clint-kms-outliers ")
+    outliers = [fields(row) for row in lines if row.startswith("clint-causal-outlier ")]
+    if len(outliers) != int(expected["retained"]):
+        raise RuntimeError("causal retained outlier evidence incomplete")
+    return f"clint-causal-PASS completed={sums['completed']} later={sums['later']} candidates={summary['candidates']} candidate_writers={summary['candidate_writers']} shadow_only=1"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--head", required=True)
@@ -51,8 +87,9 @@ def main():
     comparison.add_argument("--adaptive-policy-comparison", action="store_true", help="Strict versus uncertainty-aware adaptive, omit fixed and immediate")
     comparison.add_argument("--guard-comparison", action="store_true", help="Compare uncertainty-aware 2ms and 4ms readiness slack")
     comparison.add_argument("--integrated-comparison", action="store_true", help="Immediate overlay versus adaptive-aware with combined repair and layer reuse")
+    comparison.add_argument("--causal-comparison", action="store_true", help="Matched immediate, integrated adaptive baseline and diagnostic shadow-only adaptive")
     args = parser.parse_args()
-    modes = (["legacy", "immediate", "adaptive-aware"] if args.integrated_comparison else ["adaptive-aware", "adaptive-guard4"] if args.guard_comparison else
+    modes = (["immediate", "adaptive-aware", "adaptive-diagnostic"] if args.causal_comparison else ["legacy", "immediate", "adaptive-aware"] if args.integrated_comparison else ["adaptive-aware", "adaptive-guard4"] if args.guard_comparison else
              ["adaptive", "adaptive-aware"] if args.adaptive_policy_comparison else ["immediate", "fixed", "adaptive"])
     reports = {}
     failed = False
@@ -62,9 +99,11 @@ def main():
                    "--head", args.head, "--prefix", str(args.prefix), "--card", args.card, "--supervised",
                    "--xwayland-gl", "--overlay-drag-benchmark", "legacy" if mode == "legacy" else "reuse", "--duration", "70"]
         if mode != "legacy":
-            command += ["--overlay-drag-schedule", mode]
-        if args.integrated_comparison and mode == "adaptive-aware":
+            command += ["--overlay-drag-schedule", "adaptive-aware" if mode == "adaptive-diagnostic" else mode]
+        if (args.integrated_comparison and mode == "adaptive-aware") or (args.causal_comparison and mode != "immediate"):
             command.append("--integrated-repair")
+        if args.causal_comparison and mode in ("immediate", "adaptive-diagnostic"):
+            command.append("--causal-schedule")
         reports[mode] = []
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="replace", bufsize=1) as child:

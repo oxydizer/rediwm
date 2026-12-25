@@ -104,6 +104,7 @@ pub const Controller = struct {
             if (self.kms.move_probe_enabled and self.path.mode.refresh_mhz > 0)
                 self.move_latency.period_ns = 1_000_000_000_000 / @as(u64, @intCast(self.path.mode.refresh_mhz));
             self.timing.fence_enabled = self.kms.fence_timing_enabled;
+            self.timing.causal_enabled = self.kms.causal_enabled;
         }
         if (has_gpu) {
             self.hdr = c.kms_hdr_create(fd, &self.path, &self.limits);
@@ -360,6 +361,22 @@ pub const Controller = struct {
         self.cursor_latency.accepted(cursorKey(cursor.stamp), nowNs(), true, self.pending);
     }
 
+    // Read-only diagnostic eligibility, not a promise that the real atomic
+    // ioctl succeeds. A rejected position request still uses the writer path.
+    pub fn positionCandidate(self: *Controller) bool {
+        if (!has_gpu) return false;
+        const kms = self.kms;
+        const server = kms.server;
+        const seat = server.seat;
+        if (!kms.overlay_live or !kms.overlay_reuse or seat == null or seat.*.grab.edges != 0 or
+            seat.*.grab.target == null or kms.session == null or kms.count != 1 or !self.enabled or
+            !self.usesGpu() or !self.gpu_front or self.hdr != null or self.bypass or server.capture_suspended or
+            server.locker != null or c.desktop_capturing(server) or c.capture_requested(server, self.index) or
+            seat.*.transfer != null or c.popup_grab(server) != null) return false;
+        const cursor = c.direct_input_cursor(kms.input, self.head(), null);
+        return self.live.positionCandidate(&self.path, self.head(), kms.overlay_window_clip, kms.overlay_edge_cursor, seat.*.grab.target, &cursor);
+    }
+
     // Return null for the legacy path, true for a queued atomic frame,
     // false for an unrecoverable demotion failure.
     fn tryLive(self: *Controller, cursor: *const Cursor) ?bool {
@@ -507,7 +524,10 @@ pub const Controller = struct {
         const kms = self.kms;
         if (kms.server.failed != 0) return false;
         var outcome: Timing.Outcome = .failed;
-        if (kms.timing_enabled) self.timing.begin(nowNs());
+        if (kms.timing_enabled) {
+            self.timing.begin(nowNs());
+            if (kms.causal_enabled) self.timing.stages.schedule = kms.causal;
+        }
         defer if (kms.timing_enabled) self.timing.finish(nowNs(), outcome);
         const server = kms.server;
         if (self.timing.target_enabled) self.timing.stages.capture_requested = c.capture_requested(server, self.index);
