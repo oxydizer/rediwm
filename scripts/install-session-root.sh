@@ -119,6 +119,12 @@ for name in $cursor_themes; do
     mv -T "$cursor_stage/$name" "${datadir}/icons/$name"
 done
 rmdir "$cursor_stage"
+# Keep the sound theme and its CC0 dedication together.
+sound_source="$release_dir/share/sounds/enterprise-lcars"
+sound_dest="$datadir/sounds/enterprise-lcars"
+install -d "$sound_dest/stereo"
+install -m644 "$sound_source/index.theme" "$sound_source/LICENSE" "$sound_dest/"
+install -m644 "$sound_source"/stereo/*.wav "$sound_dest/stereo/"
 # Bundled wallpapers, found through $ORIGIN/../share/rediwm/wallpapers.
 rm -rf "${datadir}/rediwm/.wallpapers-new"
 install -d "${datadir}/rediwm"

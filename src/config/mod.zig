@@ -21,6 +21,7 @@ pub const setting_save = @import("setting_save.zig");
 pub const shortcut_save = @import("shortcut_save.zig");
 pub const shortcut_slots = @import("shortcut_slots.zig");
 pub const shortcut_command = @import("shortcut_command.zig");
+pub const sound_cues = @import("sound_cues.zig");
 pub const taskbar_items = @import("taskbar_items.zig");
 pub const theme_pack = @import("theme_pack.zig");
 pub const terminal_theme = @import("terminal_theme.zig");

@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=Enterprise LCARS
+Comment=Open CC0 desktop sound theme inspired by Star Trek: TNG computer acoustics, crafted for RediWM and Freedesktop desktops.
+Directories=stereo
+Example=desktop-login
+
+[stereo]
+OutputProfile=stereo

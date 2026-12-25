@@ -1,4 +1,4 @@
-//! Installed data: portals, sessions, polkit policy, wallpapers, cursors and
+//! Installed data: portals, sessions, polkit policy, wallpapers, sounds, cursors and
 //! the Plymouth splash themes.
 
 const std = @import("std");
@@ -6,7 +6,7 @@ const Context = @import("context.zig").Context;
 const support = @import("support.zig");
 const localizedData = support.localizedData;
 
-/// Portal and session files, policies, wallpapers and the generated cursor themes.
+/// Portal and session files, policies, wallpapers, sounds and generated cursor themes.
 pub fn add(ctx: Context) void {
     const b = ctx.b;
     const use_llvm = ctx.use_llvm;
@@ -46,6 +46,12 @@ pub fn add(ctx: Context) void {
         .source_dir = b.path("assets/wallpapers"),
         .install_dir = .prefix,
         .install_subdir = "share/rediwm/wallpapers",
+    });
+
+    b.installDirectory(.{
+        .source_dir = b.path("assets/sounds/enterprise-lcars"),
+        .install_dir = .prefix,
+        .install_subdir = "share/sounds/enterprise-lcars",
     });
 
     // Xcursor themes rendered from the vendored phinger-cursors SVGs. They

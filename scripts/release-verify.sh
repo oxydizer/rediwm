@@ -72,6 +72,9 @@ done
 runuser -u tester -- test -r /usr/local/lib/rediwm/files-bash.so || die "the Files Bash integration is missing or unreadable"
 runuser -u tester -- test -r /usr/local/share/licenses/rediwm/libvterm-LICENSE || die "the libvterm license is missing or unreadable"
 runuser -u tester -- test -r /usr/local/share/licenses/rediwm/libtorrent-LICENSE || die "the libtorrent license is missing or unreadable"
+for asset in index.theme LICENSE stereo/desktop-login.wav stereo/camera-shutter.wav; do
+    runuser -u tester -- test -r "/usr/local/share/sounds/enterprise-lcars/$asset" || die "Enterprise LCARS sound theme asset is missing or unreadable: $asset"
+done
 for asset in theme.toml icons/folder.png icons/user-home.png icons/user-trash.png wallpapers/wallpaper-gold.png; do
     runuser -u tester -- test -r "/usr/local/share/rediwm/themes/gold/$asset" || die "Gold theme asset is missing or unreadable: $asset"
 done
