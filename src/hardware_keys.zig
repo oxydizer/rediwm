@@ -27,6 +27,7 @@ pub fn execute(server: *Server, action: Action) void {
                 .mic_mute => mgr.hardwareAction(.mic_mute),
                 else => unreachable,
             }
+            if (action == .volume_up or action == .volume_down) @import("audio/sounds.zig").emit(server, "audio-volume-change");
             // Display only the last confirmed snapshot; the audio wake callback
             // updates the visible OSD once the server reports its actual state.
             osd.show(server, state);

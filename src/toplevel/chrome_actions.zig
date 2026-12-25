@@ -183,6 +183,8 @@ pub fn minimize(toplevel: *Toplevel) void {
     // X11 clients can ask for this while withdrawn; the stack reorder below
     // needs the window to be in it.
     if (toplevel.minimized or !toplevel.in_world) return;
+    if (toplevel.backend != .placeholder and @import("../window_visibility.zig").visible(toplevel))
+        @import("../audio/sounds.zig").emit(toplevel.server, "window-minimize");
     // The flame snapshots the shown window, and a minimized window's frame is
     // hidden by the visual sync in detachInput (window_visibility.visible), so with
     // the flame on the flag is set after the snapshot. Off, it is set first, as

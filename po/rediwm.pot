@@ -487,6 +487,10 @@ msgstr ""
 msgid "Alert service unavailable or changes could not be saved"
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "Alerts"
+msgstr ""
+
 #: src/control_center/sections/services.zig
 msgid "All"
 msgstr ""
@@ -2642,6 +2646,10 @@ msgstr ""
 msgid "Could not play the file"
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "Could not play this sound."
+msgstr ""
+
 #: src/files/app_archive_create.zig
 msgid "Could not prepare archive"
 msgstr ""
@@ -2880,6 +2888,10 @@ msgstr ""
 
 #: src/control_center/sections/display.zig
 msgid "Could not save the display setting."
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Could not save the sound setting."
 msgstr ""
 
 #: src/files/app.zig
@@ -3422,6 +3434,10 @@ msgstr ""
 
 #: src/control_center/sections/desktop.zig
 msgid "Desktop settings"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Desktop sounds are disabled in the configuration. You can still preview them."
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -4864,7 +4880,7 @@ msgstr ""
 msgid "Half"
 msgstr ""
 
-#: src/control_center/sidebar.zig
+#: src/control_center/sections/event_sounds.zig
 msgid "Hardware"
 msgstr ""
 
@@ -5182,6 +5198,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Interactive surface glow"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Interface"
 msgstr ""
 
 #: src/control_center/welcome.zig
@@ -7544,12 +7564,20 @@ msgstr ""
 msgid "Places is full"
 msgstr ""
 
-#: src/files/app_audio.zig
+#: src/control_center/sections/event_sounds.zig
 msgid "Play"
 msgstr ""
 
 #: src/clock/paint.zig
 msgid "Play a chime for timers and alarms"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Play sounds automatically"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Playback requires paplay."
 msgstr ""
 
 #: src/volume_popup.zig
@@ -7754,6 +7782,10 @@ msgstr ""
 
 #: src/theme_editor/app_view.zig
 msgid "Preview"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Preview Enterprise LCARS sounds even when automatic playback is off."
 msgstr ""
 
 #: src/theme_editor/app_view.zig
@@ -9654,6 +9686,10 @@ msgstr ""
 msgid "Sort…"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Sounds"
+msgstr ""
+
 #: src/theme_editor/dial.zig
 msgid "South"
 msgstr ""
@@ -10042,7 +10078,7 @@ msgstr ""
 msgid "Syncthing"
 msgstr ""
 
-#: src/control_center/sections/shortcuts.zig
+#: src/control_center/sections/event_sounds.zig
 msgid "System"
 msgstr ""
 
@@ -11491,6 +11527,10 @@ msgstr ""
 msgid "WS {number}"
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "Wait for a sound to finish."
+msgstr ""
+
 #: src/control_center/sections/printers.zig
 msgid "Wait for the current printer operation to finish."
 msgstr ""
@@ -11985,6 +12025,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "autologin boot"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "automatic event sounds previews notifications alerts Enterprise LCARS"
 msgstr ""
 
 #: src/control_center/search_index.zig

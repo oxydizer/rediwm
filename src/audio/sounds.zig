@@ -5,13 +5,20 @@ const Server = @import("../Server.zig");
 const protocol = @import("../ipc/protocol.zig");
 const config = @import("config");
 
-pub const events = [_][]const u8{
-    "bell",          "dialog-information",  "dialog-warning",      "dialog-error",
-    "message",       "message-new-instant", "message-new-email",   "complete",
-    "service-login", "service-logout",      "desktop-login",       "desktop-logout",
-    "device-added",  "device-removed",      "power-plug",          "power-unplug",
-    "battery-low",   "battery-caution",     "audio-volume-change", "window-attention",
+const cues = config.sound_cues.cues;
+
+// Keep the bell and the rest of the existing IPC vocabulary alongside the
+// desktop cues. Event hooks only accept names in the catalog.
+const other_events = [_][]const u8{
+    "bell",       "message",      "message-new-email", "service-login",    "service-logout",
+    "power-plug", "power-unplug", "battery-caution",   "window-attention",
 };
+pub const events = names: {
+    var names: [cues.len][]const u8 = undefined;
+    for (cues, 0..) |cue, i| names[i] = cue.event;
+    break :names names ++ other_events;
+};
+
 const player = "paplay";
 
 fn validName(name: []const u8) bool {
@@ -77,8 +84,20 @@ fn resolveEvent(server: *Server, a: std.mem.Allocator, dirs: []const []const u8,
     const theme = server.config.compositor.sound_theme;
     var budget: usize = 32;
     const match = try lookup(server, a, dirs, theme, event, 0, &budget);
-    if (match.path != null or match.disabled or std.mem.eql(u8, theme, "freedesktop")) return match;
-    return lookup(server, a, dirs, "freedesktop", event, 0, &budget);
+    const default_theme = std.mem.eql(u8, theme, "freedesktop");
+    if (match.disabled) return match;
+    // Opting in selects the bundled cues over stock freedesktop sounds.
+    // Preserve explicit themes and their authoritative .disabled markers.
+    if (default_theme and server.config.compositor.automatic_sounds) {
+        const cue = try bundled(server, a, event);
+        return if (cue.path != null) cue else match;
+    }
+    if (match.path != null) return match;
+    if (!default_theme) {
+        const fallback = try lookup(server, a, dirs, "freedesktop", event, 0, &budget);
+        if (fallback.path != null or fallback.disabled) return fallback;
+    }
+    return bundled(server, a, event);
 }
 
 fn eventEnabled(server: *Server, event: []const u8) bool {
@@ -105,12 +124,16 @@ pub fn play(server: *Server, a: std.mem.Allocator, event: []const u8) !?std.posi
     for (events) |name| {
         if (std.mem.eql(u8, name, event)) break;
     } else return error.UnknownSoundEvent;
-    const player_path = try playerPath(server, a) orelse return error.SoundPlayerUnavailable;
     if (!eventEnabled(server, event)) return error.SoundEventDisabled;
     const match = try resolveEvent(server, a, try roots(server, a), event);
     if (match.disabled) return error.SoundEventDisabled;
     const path = match.path orelse return error.SoundEventUnavailable;
+    return spawn(server, a, path);
+}
+
+fn spawn(server: *Server, a: std.mem.Allocator, path: []const u8) !?std.posix.pid_t {
     const manager = server.services orelse return error.SoundPlayerUnavailable;
+    const player_path = try playerPath(server, a) orelse return error.SoundPlayerUnavailable;
     var env = try server.environ.createMap(a);
     defer env.deinit();
     try server.applyChildEnv(&env);
@@ -121,4 +144,66 @@ pub fn play(server: *Server, a: std.mem.Allocator, event: []const u8) !?std.posi
     errdefer child.kill(server.io);
     if (child.id) |pid| try manager.trackChild(pid);
     return child.id;
+}
+
+// The build installs one theme beside the binary, even under a private
+// prefix outside XDG_DATA_DIRS. Previews always audition this exact set.
+fn bundled(server: *Server, a: std.mem.Allocator, event: []const u8) !Match {
+    for (cues) |cue| {
+        if (std.mem.eql(u8, event, cue.event)) break;
+    } else return .{};
+    const bin = try std.process.executableDirPathAlloc(server.io, a);
+    const filename = try std.fmt.allocPrint(a, "{s}.wav", .{event});
+    const path = try std.fs.path.resolve(a, &.{ bin, "../share/sounds/enterprise-lcars/stereo", filename });
+    return .{ .path = if (exists(server, path)) path else null };
+}
+
+const max_players = 4;
+pub const Playback = struct {
+    children: [max_players]?std.posix.pid_t = @splat(null),
+    last_ms: [cues.len]?i64 = @splat(null),
+};
+
+fn playCue(server: *Server, index: usize, mode: enum { automatic, preview }) !void {
+    const manager = server.services orelse return error.SoundPlayerUnavailable;
+    const playback = &server.event_sounds;
+    for (&playback.children) |*slot| {
+        if (slot.*) |pid| if (manager.isTracked(pid)) continue;
+        var arena = std.heap.ArenaAllocator.init(@import("../main.zig").gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const event = cues[index].event;
+        slot.* = switch (mode) {
+            .automatic => try play(server, a, event),
+            .preview => try spawn(server, a, (try bundled(server, a, event)).path orelse return error.SoundEventUnavailable),
+        };
+        return;
+    }
+    return error.SoundPlayersBusy;
+}
+
+pub fn preview(server: *Server, index: usize) !void {
+    if (server.greeter_mode or server.locker != null or server.shutting_down) return error.SoundEventDisabled;
+    if (index >= cues.len) return error.UnknownSoundEvent;
+    try playCue(server, index, .preview);
+}
+
+/// Only real sessions emit automatic sounds. No work is scheduled at idle.
+pub fn emit(server: *Server, comptime event: []const u8) void {
+    const index = comptime for (cues, 0..) |cue, i| {
+        if (std.mem.eql(u8, event, cue.event)) break i;
+    } else @compileError("Unregistered desktop sound " ++ event);
+    if (@import("builtin").is_test) return;
+    if (!server.config.compositor.automatic_sounds or server.greeter_mode or
+        server.shutting_down or server.restart_requested or !server.session_startup.launched or
+        server.polkit_dialog != null) return;
+    if (server.locker != null and !std.mem.eql(u8, event, "screen-lock")) return;
+
+    // Coalesce key repeats, slider motion and multi-interface hotplug bursts.
+    const interval_ms = 150;
+    const now = @import("platform").clock.monotonicMs();
+    const last = &server.event_sounds.last_ms[index];
+    if (last.*) |previous| if (now - previous < interval_ms) return;
+    last.* = now;
+    playCue(server, index, .automatic) catch return;
 }

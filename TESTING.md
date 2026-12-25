@@ -583,6 +583,12 @@ qualify lid close/open, external-monitor removal with the lid closed, suspend
 and resume after unplugging, keyboard lighting and firmware charging-limit
 readback. Keep real power actions out of automated tests.
 
+Run `python3 tests/event_sounds.py` after a full Debug build to check the
+installed Enterprise LCARS WAVs, their Settings previews, the existing bell,
+and automatic playback before and after opting in. The test uses a private
+stand-in for `paplay` and never plays through the host speakers.
+On a physical seat, also check login, logout and keyboard or pointer hotplug.
+
 Run `python3 tests/audio_mute_fade.py` to check the bass and treble filter
 with a private PipeWire server and WirePlumber. It checks mute fades, daemon
 reconnection and uninterrupted playback across a shell restart. On Linux it

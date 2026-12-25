@@ -128,6 +128,7 @@ fn launch(self: *Startup) c_int {
         self.fail(err);
         return 0;
     };
+    if (server.session != null) @import("../audio/sounds.zig").emit(server, "desktop-login");
     @import("../control_center/welcome.zig").showOnce(server);
     server.spawnAutostart();
     startup.markSessionClientsStarted();

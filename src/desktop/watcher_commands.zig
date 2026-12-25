@@ -173,6 +173,8 @@ pub fn execute(self: *Worker, cmd: Command) !void {
             const deletion = @import("../files/io_deletion.zig");
             var control: deletion.Control = .{};
             try deletion.emptyHome(a, files_dir, &control);
+            self.trash_emptied.store(true, .release);
+            signal(self.wake_main);
         },
         .copy => {
             const args: []const []const u8 = &.{ "cp", "-R", "-n", "--", cmd.path, cmd.value };

@@ -24,8 +24,8 @@ pub const Notifier = struct {
         self.client.finish();
     }
 
-    fn send(self: *Notifier, title: []const u8, body: []const u8) void {
-        self.client.enqueue("Files", "system-file-manager", title, body) catch |err| {
+    fn send(self: *Notifier, title: []const u8, body: []const u8, completed: bool) void {
+        self.client.enqueueWithHints("Files", "system-file-manager", title, body, .{ .transfer_complete = completed }) catch |err| {
             std.log.warn("Files notification could not be queued: {s}", .{@errorName(err)});
         };
     }
@@ -66,7 +66,7 @@ fn decide(self: *Notifier, record: io_service.JobRecord, window_open: bool) void
         i18n.fmt(&buf, tr("{name} and {count} more"), .{ .name = record.label(), .count = record.source_count - 1 }) catch record.label()
     else
         record.label();
-    if (self.sink) |sink| sink(record, title, body) else self.send(title, body);
+    if (self.sink) |sink| sink(record, title, body) else self.send(title, body, record.state == .completed);
 }
 
 test "notification policy is terminal and independent of unrelated windows" {

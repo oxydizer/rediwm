@@ -6,11 +6,12 @@ const a = std.testing.allocator;
 
 test "a snapshot seeds jobs, their history and the aligned total" {
     var m: Model = .{};
-    try std.testing.expect(try m.applyLine(a,
+    const snapshot = (try m.applyLine(a,
         \\{"version":1,"event":"snapshot","sequence":3,"jobs":[
         \\{"id":1,"kind":"copy","state":"running","label":"a.iso","destination":"/home/u/ISOs","source_count":1,"completed_bytes":50,"total_bytes":200,"rate_bytes_per_second":10,"rate_history":[1,2,3]},
         \\{"id":2,"kind":"delete","state":"paused","label":"old","completed_items":3,"total_items":4,"rate_history":[5]}]}
-    ));
+    )).?;
+    try std.testing.expect(!snapshot.completed and !snapshot.trash_emptied);
     try std.testing.expectEqual(@as(usize, 2), m.liveJobs().len);
     const first = m.liveJobs()[0];
     try std.testing.expectEqualStrings("a.iso", first.label.slice());
@@ -30,14 +31,16 @@ test "changes update, retire into done, and canceled jobs are not kept" {
     _ = try m.applyLine(a,
         \\{"version":1,"event":"snapshot","sequence":1,"jobs":[{"id":1,"state":"running","total_bytes":10},{"id":2,"state":"running"}]}
     );
-    _ = try m.applyLine(a,
+    const completion = (try m.applyLine(a,
         \\{"version":1,"event":"jobs","sequence":2,"jobs":[{"id":1,"state":"completed","completed_bytes":10,"total_bytes":10},{"id":3,"state":"queued","conflict":true}]}
-    );
+    )).?;
+    try std.testing.expect(completion.completed and !completion.trash_emptied);
     try std.testing.expectEqual(@as(usize, 3), m.liveJobs().len);
     try std.testing.expect(m.summary().attention);
-    _ = try m.applyLine(a,
+    const retirement = (try m.applyLine(a,
         \\{"version":1,"event":"jobs","sequence":3,"jobs":[{"id":1,"state":"completed","removed":true},{"id":2,"state":"cancelled","removed":true}]}
-    );
+    )).?;
+    try std.testing.expect(!retirement.completed and !retirement.trash_emptied);
     try std.testing.expectEqual(@as(usize, 1), m.liveJobs().len);
     try std.testing.expectEqual(@as(u64, 3), m.liveJobs()[0].id);
     try std.testing.expectEqual(@as(usize, 1), m.doneJobs().len);
@@ -46,11 +49,22 @@ test "changes update, retire into done, and canceled jobs are not kept" {
     try std.testing.expect(m.present());
     m.disconnected();
     try std.testing.expect(!m.present());
+
+    // A quick empty can finish between two updates. A failed copy and a
+    // download retirement in that same batch are not new task completions.
+    const batch =
+        \\{"event":"jobs","sequence":4,"jobs":[{"id":4,"kind":"empty_trash","state":"completed","removed":true},
+        \\{"id":5,"kind":"copy","state":"failed","removed":true},{"id":6,"kind":"download","state":"completed","removed":true}]}
+    ;
+    const emptied = (try m.applyLine(a, batch)).?;
+    try std.testing.expect(emptied.trash_emptied and !emptied.completed);
+    const replay = (try m.applyLine(a, batch)).?;
+    try std.testing.expect(!replay.trash_emptied and !replay.completed);
 }
 
 test "an answer to a request is not an event, and garbage is an error" {
     var m: Model = .{};
-    try std.testing.expect(!try m.applyLine(a, "{\"version\":1,\"id\":\"s\",\"result\":{}}"));
+    try std.testing.expect(try m.applyLine(a, "{\"version\":1,\"id\":\"s\",\"result\":{}}") == null);
     try std.testing.expectError(error.BadLine, m.applyLine(a, "nope"));
 }
 

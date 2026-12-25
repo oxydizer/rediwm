@@ -14,6 +14,8 @@ var virtual_pointer_tag: u8 = 0;
 pub fn newInput(listener: *wl.Listener(*wlr.InputDevice), device: *wlr.InputDevice) void {
     const input: *Input = @fieldParentPtr("new_input", listener);
     input.addDevice(device);
+    if ((device.type == .keyboard or device.type == .pointer) and device.isLibinput())
+        @import("../audio/sounds.zig").emit(input.server, "device-added");
 }
 
 /// wayvnc, KDE Connect and similar remote-input clients. Their pointer shares

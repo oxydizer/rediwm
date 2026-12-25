@@ -22,6 +22,7 @@ const closing = enum(u8) { open, cancel, finish };
 const Message = struct {
     bytes: [4096]u8 = undefined,
     ends: [4]u16 = undefined,
+    transfer_complete: bool = false,
 
     fn init(parts: [4][]const u8) !Message {
         var result: Message = .{};
@@ -44,6 +45,13 @@ const Message = struct {
         const actions = try body.beginArray(4);
         try body.endArray(actions);
         const hints = try body.beginArray(8);
+        if (self.transfer_complete) {
+            // RediWM already announces these jobs from its subscription.
+            // Leave other notification daemons' sound policy untouched.
+            try body.string("x-rediwm-transfer-complete");
+            try body.variant("b");
+            try body.boolean(true);
+        }
         try body.endArray(hints);
         try body.int(i32, -1); // Use the server's default timeout.
     }
@@ -70,11 +78,16 @@ pub const NotifyClient = struct {
     /// One owner thread submits. Messages are copied into fixed storage, and
     /// admission never waits for a bus, worker, reply or filesystem lease.
     pub fn enqueue(self: *NotifyClient, app: []const u8, icon: []const u8, title: []const u8, body: []const u8) !void {
+        return self.enqueueWithHints(app, icon, title, body, .{});
+    }
+
+    pub fn enqueueWithHints(self: *NotifyClient, app: []const u8, icon: []const u8, title: []const u8, body: []const u8, hints: struct { transfer_complete: bool = false }) !void {
         if (self.address.len == 0) return error.NoSessionBus;
         if (self.stop.load(.acquire) != .open or self.failed.load(.acquire)) return error.NotificationWorkerUnavailable;
         const write = self.written.load(.monotonic);
         if (write -% self.read.load(.acquire) == capacity) return error.NotificationQueueFull;
-        const message = try Message.init(.{ app, icon, title, body });
+        var message = try Message.init(.{ app, icon, title, body });
+        message.transfer_complete = hints.transfer_complete;
         if (self.thread == null) {
             self.wake = platform.wake.create() orelse return error.NotificationWakeUnavailable;
             errdefer {

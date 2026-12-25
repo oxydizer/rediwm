@@ -381,6 +381,8 @@ fn onMasterVolumeChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const section: *Section = @ptrCast(@alignCast(owner orelse return));
     const mgr = section.audio_mgr orelse return;
     mgr.setMasterVolume(value);
+    const cc: *panel.ControlCenter = @fieldParentPtr("sound", section);
+    @import("../../audio/sounds.zig").emit(cc.server, "audio-volume-change");
     section.master_children[2].kind.text.content = formatPercent(&section.master_percent_buf, value);
     section.master_children[2].markDirty();
     const muted = mgr.isMasterMuted();

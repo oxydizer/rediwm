@@ -400,6 +400,7 @@ pub const CompositorConfig = struct {
     icon_theme: []const u8 = "",
     sound_theme: []const u8 = "freedesktop",
     sound_enabled: bool = true,
+    automatic_sounds: bool = false,
     sound_disabled_events: []const []const u8 = &.{},
     /// What closing the laptop lid does; see `input/lid.zig`.
     lid_close: LidAction = .display_off,

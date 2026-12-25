@@ -238,7 +238,10 @@ pub fn handleMapped(toplevel: *Toplevel) void {
     }
     if (toplevel.server.layout_autosave) |autosave| autosave.finishMapped(toplevel);
     toplevel.syncChrome(false, nowMs()) catch {};
-    toplevel.frame_tree.node.setEnabled(@import("../window_visibility.zig").visible(toplevel));
+    const visible = @import("../window_visibility.zig").visible(toplevel);
+    toplevel.frame_tree.node.setEnabled(visible);
+    if (visible and want_focus and join == null and toplevel.backend != .placeholder)
+        @import("../audio/sounds.zig").emit(toplevel.server, "window-open");
     // A newly focused app must not open behind the camera's current depth.
     if (want_focus and toplevel.server.config.compositor.focus_zoom == .camera) {
         if (target_out) |output| toplevel.server.world.navigateTo(toplevel, output);
@@ -335,6 +338,8 @@ pub fn handleUnmapped(toplevel: *Toplevel) void {
     toplevel.finishMoveAnimation();
     toplevel.server.switcher.cancel();
     if (!toplevel.in_world) return;
+    if (toplevel.backend != .placeholder and @import("../window_visibility.zig").visible(toplevel))
+        @import("../audio/sounds.zig").emit(toplevel.server, "window-close");
     const undo_applying = toplevel.server.undo.applying;
     toplevel.server.undo.applying = true;
     defer toplevel.server.undo.applying = undo_applying;

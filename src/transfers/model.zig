@@ -282,24 +282,41 @@ pub const Model = struct {
         return result;
     }
 
-    /// Applies one line from the endpoint. Returns whether anything shown
-    /// changed. A line that is not an event (a request's answer) is ignored.
-    pub fn applyLine(self: *Model, allocator: std.mem.Allocator, line: []const u8) !bool {
+    pub const Change = struct {
+        completed: bool = false,
+        trash_emptied: bool = false,
+    };
+
+    /// Reports completions once per batch, never for a snapshot or a
+    /// subsequent retirement of a completed job. Replies are ignored.
+    pub fn applyLine(self: *Model, allocator: std.mem.Allocator, line: []const u8) !?Change {
         var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
         const parsed = std.json.parseFromSliceLeaky(WireLine, arena.allocator(), line, .{ .ignore_unknown_fields = true }) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             return error.BadLine;
         };
-        const event = parsed.event orelse return false;
+        const event = parsed.event orelse return null;
+        var change: Change = .{};
         if (std.mem.eql(u8, event, "snapshot")) {
             self.applySnapshot(parsed.jobs);
         } else if (std.mem.eql(u8, event, "jobs")) {
-            for (parsed.jobs) |*wire| self.applyJob(wire);
-        } else return false;
+            for (parsed.jobs) |*wire| {
+                const previous = self.find(wire.id);
+                // A fast operation may first appear as a retired job. The
+                // download helper announces publication itself via Notify.
+                if ((parsed.sequence == 0 or parsed.sequence > self.sequence) and
+                    (previous == null or previous.?.state != .completed) and
+                    std.mem.eql(u8, wire.state, "completed") and !std.mem.eql(u8, wire.kind, "download"))
+                {
+                    if (std.mem.eql(u8, wire.kind, "empty_trash")) change.trash_emptied = true else change.completed = true;
+                }
+                self.applyJob(wire, previous);
+            }
+        } else return null;
         self.sequence = parsed.sequence;
         self.revision +%= 1;
-        return true;
+        return change;
     }
 
     fn applySnapshot(self: *Model, jobs: []const WireJob) void {
@@ -331,8 +348,8 @@ pub const Model = struct {
         }
     }
 
-    fn applyJob(self: *Model, wire: *const WireJob) void {
-        if (self.find(wire.id)) |job| {
+    fn applyJob(self: *Model, wire: *const WireJob, previous: ?*Job) void {
+        if (previous) |job| {
             if (!wire.removed) return fill(job, wire);
             var last = job.*;
             fill(&last, wire);

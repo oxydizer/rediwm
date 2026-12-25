@@ -235,11 +235,13 @@ pub const Client = struct {
         while (std.mem.indexOfScalarPos(u8, self.inbox.items, start, '\n')) |end| {
             const line = self.inbox.items[start..end];
             start = end + 1;
-            const changed_line = self.model.applyLine(gpa, line) catch |err| {
+            const change = (self.model.applyLine(gpa, line) catch |err| {
                 log.warn("Files endpoint line rejected: {}", .{err});
                 continue;
-            };
-            changed_any = changed_any or changed_line;
+            }) orelse continue;
+            changed_any = true;
+            if (change.trash_emptied) @import("../audio/sounds.zig").emit(self.server, "trash-empty");
+            if (change.completed) @import("../audio/sounds.zig").emit(self.server, "complete");
         }
         const rest = self.inbox.items.len - start;
         std.mem.copyForwards(u8, self.inbox.items[0..rest], self.inbox.items[start..]);

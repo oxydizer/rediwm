@@ -38,7 +38,9 @@ const publish_wait_ms = 1000;
 /// The power menu's "Log Out" and the `quit` binding.
 pub fn request(server: *Server) void {
     if (server.shutting_down) return;
-    if (server.greeter_mode or server.locker != null or !dm_handoff.canLeave()) return server.terminate();
+    if (server.greeter_mode or server.locker != null) return server.terminate();
+    if (server.session != null) @import("../audio/sounds.zig").emit(server, "desktop-logout");
+    if (!dm_handoff.canLeave()) return server.terminate();
     const lock = Lock.create(server, .builtin) catch |err| {
         log.warn("cannot cover the desktop for logout ({}); exiting at once", .{err});
         return server.terminate();

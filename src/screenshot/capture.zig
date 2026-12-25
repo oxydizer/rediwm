@@ -619,6 +619,7 @@ fn onWorkerComplete(res: worker.Result) void {
             @import("../clipboard.zig").copyPng(mgr.server, png) catch break :blk false;
             break :blk true;
         } else false;
+        if (res.path != null or clipboard_ok) @import("../audio/sounds.zig").emit(mgr.server, "camera-shutter");
         if (res.path) |path| {
             picker.report(mgr.server, if (clipboard_ok) i18n.tr("Screenshot saved and copied") else i18n.tr("Screenshot saved; clipboard failed"), path);
         } else if (clipboard_ok) {

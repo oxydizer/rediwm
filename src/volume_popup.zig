@@ -1382,7 +1382,10 @@ fn volumeChanged(owner: ?*anyopaque, id: usize, value: f32) void {
         mute_button.icon = ui.layout.volumeIcon(value, mute_button.selected);
     }
     const manager = popup.output.server.audio orelse return;
-    if (id == output_id) manager.setMasterVolumeFromSlider(value) else manager.setInputVolume(value);
+    if (id == output_id) {
+        manager.setMasterVolumeFromSlider(value);
+        @import("audio/sounds.zig").emit(popup.output.server, "audio-volume-change");
+    } else manager.setInputVolume(value);
 }
 
 fn muteDevice(owner: ?*anyopaque, id: usize) void {

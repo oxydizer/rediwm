@@ -34,6 +34,19 @@ pub fn handleGetServerInformation(owner: ?*anyopaque, conn: *dbus.Connection, re
     try conn.reply(request, "ssss", &body);
 }
 
+/// Map only known hints to local cues. Never play a sender-supplied path.
+fn playAlert(mgr: *Manager, urgency: u8, name: []const u8, category: []const u8, icon: []const u8) void {
+    const sounds = @import("../audio/sounds.zig");
+    const hint = if (name.len == 0) icon else name;
+    if (urgency == 2 or std.mem.eql(u8, hint, "dialog-error")) return sounds.emit(mgr.server, "dialog-error");
+    if (std.mem.eql(u8, hint, "dialog-warning")) return sounds.emit(mgr.server, "dialog-warning");
+    if (std.mem.eql(u8, hint, "complete") or std.mem.eql(u8, category, "transfer.complete")) return sounds.emit(mgr.server, "complete");
+    if (std.mem.eql(u8, hint, "message-new-instant") or std.mem.eql(u8, category, "im") or
+        std.mem.startsWith(u8, category, "im.") or std.mem.eql(u8, category, "email.arrived"))
+        return sounds.emit(mgr.server, "message-new-instant");
+    return sounds.emit(mgr.server, "dialog-information");
+}
+
 pub fn handleNotify(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) anyerror!void {
     const mgr: *Manager = @ptrCast(@alignCast(owner orelse return error.NoOwner));
     var body = request.body;
@@ -64,6 +77,10 @@ pub fn handleNotify(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Me
     var resident: bool = false;
     var transient: bool = false;
     var desktop_entry: []const u8 = "";
+    var suppress_sound = false;
+    var transfer_complete = false;
+    var sound_name: []const u8 = "";
+    var category: []const u8 = "";
     var image_data: ?image_mod.DecodedImage = null;
     defer if (image_data) |*decoded| decoded.deinit(mgr.allocator);
 
@@ -81,6 +98,14 @@ pub fn handleNotify(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Me
             } else {
                 try hints_reader.skip(val_sig);
             }
+        } else if (std.mem.eql(u8, key, "suppress-sound") and std.mem.eql(u8, val_sig, "b")) {
+            suppress_sound = try hints_reader.boolean();
+        } else if (std.mem.eql(u8, key, "x-rediwm-transfer-complete") and std.mem.eql(u8, val_sig, "b")) {
+            transfer_complete = try hints_reader.boolean();
+        } else if (std.mem.eql(u8, key, "category") and std.mem.eql(u8, val_sig, "s")) {
+            category = try hints_reader.string();
+        } else if (std.mem.eql(u8, key, "sound-name") and std.mem.eql(u8, val_sig, "s")) {
+            sound_name = try hints_reader.string();
         } else if (std.mem.eql(u8, key, "resident")) {
             if (std.mem.eql(u8, val_sig, "b")) {
                 resident = try hints_reader.boolean();
@@ -130,6 +155,15 @@ pub fn handleNotify(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Me
         desktop_entry,
         owned_image,
     );
+
+    // Only new toasts that survived DND, game mode and per-app rules.
+    // Use the final urgency, which a rule can override.
+    if (replaces_id == 0 and !suppress_sound and !transfer_complete) {
+        if (mgr.findToast(id)) |toast| {
+            const download = std.mem.eql(u8, app_name, "Files") and std.mem.eql(u8, app_icon, "folder-download");
+            playAlert(mgr, toast.urgency, if (download) "complete" else sound_name, category, app_icon);
+        }
+    }
 
     var reply_body: wire.Writer = .{ .allocator = mgr.allocator };
     defer reply_body.deinit();

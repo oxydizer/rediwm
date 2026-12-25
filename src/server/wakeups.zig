@@ -77,6 +77,9 @@ pub fn updateBatteryWarning(server: *Server, state: battery_mod.State) void {
                 server.battery_warning.notified = false;
                 break :blk null;
             };
+            if (server.battery_warning_id) |id| {
+                if (manager.findToast(id) != null) @import("../audio/sounds.zig").emit(server, "battery-low");
+            }
         },
     }
 }

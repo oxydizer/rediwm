@@ -762,6 +762,7 @@ pub const Desktop = struct {
 
     fn workerWake(fd: c_int, _: wl.EventMask, self: *Desktop) c_int {
         Worker.drain(fd);
+        if (self.worker.trash_emptied.swap(false, .acq_rel)) @import("../audio/sounds.zig").emit(self.server, "trash-empty");
         if (self.worker.takeEjectRequest()) |request| @import("../storage/session_owner.zig").submitDesktop(self.server, request);
         self.takeChildren();
         self.schedule();

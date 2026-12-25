@@ -79,6 +79,7 @@ pub const Lock = struct {
     retry_at: i64 = 0,
     revision: u64 = 1,
     minute: i64 = -1,
+    lock_sound_pending: bool = false,
     controls_visible: bool = false,
     controls_hide_at: i64 = 0,
     confirm: ?bool = null, // false = power off, true = reboot
@@ -110,6 +111,8 @@ pub const Lock = struct {
         if (rediwm_account(&self.user, self.user.len, &self.name, self.name.len, &home, home.len) != 0) return error.NoAccount;
         self.timer = try server.wl_server.getEventLoop().addTimer(*Lock, tick, self);
         self.engage();
+        // A restored lock predates session startup. Its first frame is silent.
+        self.lock_sound_pending = server.session_startup.launched;
         self.loadAvatar(std.mem.sliceTo(&home, 0));
         return self;
     }
@@ -241,7 +244,14 @@ pub const Lock = struct {
     /// An output committed a covered frame, went dark or went away.
     pub fn outputCovered(self: *Lock) void {
         if (self.client) |client| client.checkLocked();
-        if (self.covered()) if (self.server.power) |power| power.lockCovered();
+        if (!self.covered()) return;
+        if (self.server.power) |power| power.lockCovered();
+        // Only the first covered frame counts, including for client locks.
+        // Logging out uses the same cover to hand off to the greeter.
+        if (self.lock_sound_pending) {
+            self.lock_sound_pending = false;
+            if (!self.leave.from_desktop) @import("../audio/sounds.zig").emit(self.server, "screen-lock");
+        }
     }
 
     pub const showAccount = lock_account.showAccount;
@@ -309,6 +319,7 @@ pub const Lock = struct {
         if (server.world.toplevels.first()) |top| server.world.focus(top);
         server.scheduleFrames();
         announce(server, false);
+        @import("../audio/sounds.zig").emit(server, "screen-unlock");
     }
 
     /// The lock client died without unlocking: the built-in screen takes over.

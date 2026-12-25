@@ -515,6 +515,7 @@ pub fn switchTo(self: *Self, server: *Server, requested: u8) void {
         self.refresh(server);
     }
     focusFallback(server, zones.active(self, id));
+    if (previous != 0 and previous != id) @import("audio/sounds.zig").emit(server, "workspace-switch");
 }
 
 /// The higher-numbered workspace arrives from the right. Its output clips the

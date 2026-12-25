@@ -233,6 +233,7 @@ pub const Worker = struct {
     stop: std.atomic.Value(bool) = .init(false),
     refresh: std.atomic.Value(bool) = .init(true),
     thread: ?std.Thread = null,
+    trash_emptied: std.atomic.Value(bool) = .init(false),
     drop_done: std.atomic.Value(bool) = .init(false),
     drop_success: std.atomic.Value(bool) = .init(false),
     catalog_arena: std.heap.ArenaAllocator = .init(a),

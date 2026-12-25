@@ -694,6 +694,7 @@ fn canToggleStart(keyboard: *Keyboard) bool {
 
 pub fn handleDestroy(listener: *wl.Listener(*wlr.InputDevice), _: *wlr.InputDevice) void {
     const keyboard: *Keyboard = @fieldParentPtr("destroy", listener);
+    if (keyboard.device.isLibinput()) @import("../audio/sounds.zig").emit(keyboard.server, "device-removed");
     if (keyboard.server.input.start_key) |key| {
         if (key.keyboard == keyboard) keyboard.server.input.start_key = null;
     }

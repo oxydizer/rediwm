@@ -351,7 +351,17 @@ pub fn pointerButtonUp(cc: *ControlCenter, sx: f64, sy: f64) void {
     if (cc.appearance.item_drag != null) {
         appearance_section.moveItemDrag(&cc.appearance, @floatCast(sy));
         appearance_section.endItemDrag(&cc.appearance, true);
-    } else ui.input.pointerButtonUp(&cc.root, @floatCast(sx), @floatCast(sy));
+    } else {
+        if (cc.server.config.compositor.automatic_sounds and ui.input.current.tree == &cc.root) {
+            if (ui.input.current.pressed) |pressed| {
+                if (pressed.kind == .button and pressed.kind.button.state != .disabled and
+                    pressed.kind.button.on_click != @import("sections/event_sounds.zig").preview and
+                    ui.input.findInteractive(ui.input.hitTest(&cc.root, @floatCast(sx), @floatCast(sy))) == pressed)
+                    @import("../audio/sounds.zig").emit(cc.server, "button-pressed");
+            }
+        }
+        ui.input.pointerButtonUp(&cc.root, @floatCast(sx), @floatCast(sy));
+    }
     cc.pointer_down = false;
     cc.flushSliderLive();
     cc.applyPending();

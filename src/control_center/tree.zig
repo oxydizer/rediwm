@@ -192,6 +192,7 @@ fn buildPage(cc: *ControlCenter) void {
                 dev_card.name = "sound";
                 cc.append(dev_card);
             }
+            @import("sections/event_sounds.zig").append(cc);
         },
         .appearance => for (&cc.appearance.group_cards) |*row| {
             var framed = card(row.children);

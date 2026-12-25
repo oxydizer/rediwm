@@ -254,6 +254,7 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .wallpaper = .string,
     .sound_theme = .string,
     .sound_enabled = .boolean,
+    .automatic_sounds = .boolean,
     .sound_disabled_events = .json_string_list,
     .lid_close = .enumeration,
     .lock_on_suspend = .boolean,

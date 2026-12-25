@@ -172,7 +172,7 @@ These work without opening Settings.
 | --- | --- |
 | `get_services` | system services, raw systemd state, `activation_us`, total `boot_us`. First calls may say `loading`/`analyzing`, unknown times are null |
 | `set_service_mode` | `service`, `mode`: `on`, `disabled`, `on-demand`. Changes boot policy only, doesn't start or stop the unit. `on-demand` needs an existing activation trigger and disables boot enablement. `deferred` returns `UnsupportedServiceMode`. Static and masked units are read-only |
-| `get_sounds` | theme and events, with enabled/available flags and resolved files |
+| `get_sounds` | theme and events, with enabled/available flags and resolved files. Use the event name (for example, `desktop-login`) shown in Settings → Audio → Sounds. The enabled flag describes permission to play the event. Automatic playback is a separate opt-in. |
 | `play_sound` | `event` from `get_sounds`. Plays with `paplay` from `PATH`, returns the PID, not "finished" |
 | `get_wallpaper` | selection, resolved and displayed paths, dimensions, loading and fallback status |
 | `set_wallpaper` | `path`: a wallpaper name or a file, `""` restores the default. Decoding is async, poll `get_wallpaper` |
