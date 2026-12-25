@@ -332,7 +332,8 @@ export fn kms_overlay_create(handle: ?*c.struct_kms_gpu, width: c_uint, height: 
     const linear: u64 = c.NATIVE_MOD_LINEAR;
     target.bo = c.gbm_bo_create_with_modifiers2(gpu.device, width, height, c.DRM_FORMAT_ARGB8888,
         &linear, 1, c.GBM_BO_USE_SCANOUT | c.GBM_BO_USE_RENDERING);
-    if (target.bo == null or c.gbm_bo_get_modifier(target.bo) != linear or !gpu.register(target)) {
+    if (target.bo == null or c.gbm_bo_get_width(target.bo) != width or c.gbm_bo_get_height(target.bo) != height or
+        c.gbm_bo_get_modifier(target.bo) != linear or !gpu.register(target)) {
         gpu.drop(target);
         alloc.destroy(target);
         return null;
@@ -365,6 +366,51 @@ export fn kms_overlay_render_live(handle: ?*c.struct_kms_gpu, raw: ?*c.struct_km
     const gpu = from(handle) orelse return false;
     const target: *Scan = @ptrCast(@alignCast(raw orelse return false));
     return c.gles_window_overlay_live(gpu.server, window, target.image, box);
+}
+
+// The probe maps only the two private, fully rendered linear BOs before
+// either is queued. It does not read an active scanout or the unused padding.
+fn equalCrop(a: *Bo, b: *Bo, w: u32, h: u32) bool {
+    var stride_a: u32 = 0;
+    var stride_b: u32 = 0;
+    var cookie_a: ?*anyopaque = null;
+    var cookie_b: ?*anyopaque = null;
+    const map_a = c.gbm_bo_map(a, 0, 0, w, h, c.GBM_BO_TRANSFER_READ, &stride_a, &cookie_a) orelse return false;
+    defer c.gbm_bo_unmap(a, cookie_a);
+    const map_b = c.gbm_bo_map(b, 0, 0, w, h, c.GBM_BO_TRANSFER_READ, &stride_b, &cookie_b) orelse return false;
+    defer c.gbm_bo_unmap(b, cookie_b);
+    const row_bytes: usize = @as(usize, w) * 4;
+    if (stride_a < row_bytes or stride_b < row_bytes) return false;
+    const pixels_a: [*]const u8 = @ptrCast(map_a);
+    const pixels_b: [*]const u8 = @ptrCast(map_b);
+    var nonempty = false;
+    for (0..h) |y| {
+        const row_a = pixels_a[y * stride_a ..][0..row_bytes];
+        const row_b = pixels_b[y * stride_b ..][0..row_bytes];
+        if (!std.mem.eql(u8, row_a, row_b)) return false;
+        // ARGB8888 on the supported little-endian scanout: prevent an
+        // empty/transparent pair from qualifying a rendering mistake.
+        var x: usize = 3;
+        while (!nonempty and x < row_bytes) : (x += 4) nonempty = row_b[x] != 0;
+    }
+    return nonempty;
+}
+
+export fn kms_overlay_validate_crop(handle: ?*c.struct_kms_gpu, raw: ?*c.struct_kms_overlay_buffer, window: *c.struct_surface, box: c.struct_rediwm_snap) bool {
+    if (!@hasDecl(c, "gles_window_overlay")) return false;
+    if (box.width <= 0 or box.height <= 0 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return false;
+    const capacity: *Scan = @ptrCast(@alignCast(raw orelse return false));
+    const w: u32 = @intCast(box.width);
+    const h: u32 = @intCast(box.height);
+    const padded = capacity.bo orelse return false;
+    if (c.gbm_bo_get_width(padded) < w or c.gbm_bo_get_height(padded) < h) return false;
+    const exact = kms_overlay_create(handle, w, h) orelse return false;
+    defer kms_overlay_destroy(handle, exact);
+    // The preflight renderer waits for completion; no GPU writer remains
+    // when the buffers are mapped. The padded result can be submitted.
+    if (!kms_overlay_render(handle, exact, window, box) or !kms_overlay_render(handle, raw, window, box)) return false;
+    const reference: *Scan = @ptrCast(@alignCast(exact));
+    return equalCrop(padded, reference.bo orelse return false, w, h);
 }
 
 export fn kms_overlay_background(handle: ?*c.struct_kms_gpu, slot: c_uint, window: *c.struct_surface) u32 {

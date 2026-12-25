@@ -46,6 +46,7 @@ pub const Kms = struct {
     overlay_resize: bool = false,
     overlay_background_reuse: bool = false,
     overlay_resize_commit_only: bool = false,
+    overlay_resize_capacity: bool = false,
     overlay_reuse: bool = false,
     overlay_edge_cursor: bool = false,
     overlay_window_clip: bool = false,
@@ -584,6 +585,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const overlay_background_env = c.getenv("REDIWM_NATIVE_OVERLAY_BACKGROUND_REUSE");
     const overlay_resize_env = c.getenv("REDIWM_NATIVE_OVERLAY_RESIZE");
     const overlay_commit_env = c.getenv("REDIWM_NATIVE_OVERLAY_RESIZE_COMMIT_ONLY");
+    const overlay_capacity_env = c.getenv("REDIWM_NATIVE_OVERLAY_RESIZE_CAPACITY");
     const overlay_reuse_env = c.getenv("REDIWM_NATIVE_OVERLAY_REUSE");
     const overlay_edge_env = c.getenv("REDIWM_NATIVE_OVERLAY_EDGE_CURSOR");
     const overlay_clip_env = c.getenv("REDIWM_NATIVE_OVERLAY_WINDOW_CLIP");
@@ -607,6 +609,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .overlay_background_reuse = overlay_background_env != null and c.strcmp(overlay_background_env, "1") == 0,
         .overlay_resize = overlay_resize_env != null and c.strcmp(overlay_resize_env, "1") == 0,
         .overlay_resize_commit_only = overlay_commit_env != null and c.strcmp(overlay_commit_env, "1") == 0,
+        .overlay_resize_capacity = overlay_capacity_env != null and c.strcmp(overlay_capacity_env, "1") == 0,
         .overlay_reuse = overlay_reuse_env != null and c.strcmp(overlay_reuse_env, "1") == 0,
         .overlay_edge_cursor = overlay_edge_env != null and c.strcmp(overlay_edge_env, "1") == 0,
         .overlay_window_clip = overlay_clip_env != null and c.strcmp(overlay_clip_env, "1") == 0,

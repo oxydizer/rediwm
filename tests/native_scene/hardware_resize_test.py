@@ -63,6 +63,27 @@ class ResizeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             resize.cost_coverage([resize_row], [cached], False)
 
+    def test_capacity_requires_real_crop_and_bounded_allocation_coverage(self):
+        rows = ["clint-live-overlay resize completed=738 readbacks=45"]
+        costs = ["clint-live-overlay resize-cost allocations=8"]
+        good = "clint-live-overlay resize-capacity cropped=730 readbacks=44 refusals=0 disabled=0 peak_pixels=491520 proofs=2 shrink_proofs=1 proof_us=2000"
+        self.assertIn("allocations=8", resize.capacity_coverage(rows, costs, [good], True))
+        for bad in (good.replace("cropped=730", "cropped=1"),
+                    good.replace("readbacks=44", "readbacks=0"),
+                    good.replace("refusals=0", "refusals=1"),
+                    good.replace("disabled=0", "disabled=1"),
+                    good.replace("peak_pixels=491520", "peak_pixels=491521"),
+                    good.replace("proofs=2", "proofs=1"),
+                    good.replace("shrink_proofs=1", "shrink_proofs=0")):
+            with self.assertRaises(RuntimeError):
+                resize.capacity_coverage(rows, costs, [bad], True)
+        with self.assertRaises(RuntimeError):
+            resize.capacity_coverage(rows, ["clint-live-overlay resize-cost allocations=700"], [good], True)
+        with self.assertRaises(RuntimeError):
+            resize.capacity_coverage(rows, costs, [good], False)
+        baseline = good.replace("cropped=730", "cropped=0").replace("readbacks=44", "readbacks=0").replace("proofs=2", "proofs=0").replace("shrink_proofs=1", "shrink_proofs=0").replace("proof_us=2000", "proof_us=0")
+        self.assertIn("cropped=0", resize.capacity_coverage(rows, costs, [baseline], False))
+
     def test_sparse_promotion_does_not_pass(self):
         row = "clint-live-overlay resize attempts=710 deferred=1 rejected=9 accepted=700 completed=700 size_changes=600 current=500 waiting=200 max_gap_px=5 readbacks=38 readback_failed=0"
         self.assertIn("resize-PASS", resize.benchmark_coverage([row]))

@@ -1010,3 +1010,45 @@ successful promotion entry. Keep all existing client, completed-size,
 background identity and restoration gates. Compare measured CPU and
 stage costs; this is not an assertion of an improvement before hardware
 qualification. The new mode remains opt-in.
+
+### Reuse bounded overlay allocation capacity during resize
+
+On the same pinned build, compare `--overlay-resize-benchmark fast` and
+`capacity`. Both retain entry-only TEST_ONLY and proven unchanged primary
+background. The new variant rounds each new writable auxiliary allocation
+up to 128 px buckets, at most MAX_SIDE, and retains it while the current
+committed group fits. Do not change the client configure, scale the client
+buffer, or enlarge the source or destination plane rectangle. Exact-size
+mode, ordinary movement, and the default session are unchanged.
+
+The GLES pass uses a viewport of the actual group size at (0,0). The
+shared shader maps logical row zero to GL row zero; for a larger FBO,
+keep a scissor of the actual extent active during both transparent clear
+and all group draws. The signed destination remains the group position;
+DRM SRC_X/Y are zero and SRC_W/H and CRTC_W/H are the actual size.
+Verify these properties after sampled completed flips. An allocation,
+render or atomic validation refusal on cropped capacity disables the
+experiment for that output; the existing complete-primary demotion
+restores the scene. Only the writable slot is modified. Release the
+capacity pair after the atomic detach completes, not when it is queued.
+
+Two bounded diagnostic proofs compare the actual linear GBM memory
+rows against a separately rendered exact-size reference: the first
+cropped allocation and a shrink into a previously used allocation.
+The renders wait before mapping and the comparison tests all displayed
+ARGB bytes, ignoring stride padding and requiring nonempty alpha.
+Neither reference is ever queued. A mismatch or mapping refusal fails
+qualification, disables capacity and falls back safely. Report proof
+wall time separately (compositor CPU includes these two proofs, so the
+comparison is conservative). These two temporary reference allocations
+are additional to the recorded retained-slot allocations.
+
+The fixed 320x240–560x360 fixture must complete at least 75% cropped
+frames, show completed cropped-plane readbacks, pass both pixel proofs,
+and use no more than 10% as many retained-slot allocations as completed
+frames. Peak retained capacity must not exceed two 640x384 ARGB buffers
+(1,966,080 bytes of nominal pixels, excluding driver stride/metadata;
+the temporary comparison buffer is separate). Require no capacity
+refusals and preserve every previous client, background, KMS and
+restoration gate. Treat the test as performance evidence only once
+the physical A/B passes.

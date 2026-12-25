@@ -369,7 +369,7 @@ pub const Controller = struct {
             seat.*.transfer == null and c.popup_grab(server) == null) {
             const sample = if (resizing) self.live.resizeCandidate(&seat.*.grab) else null;
             if (!resizing or sample != null) {
-                if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, kms.overlay_window_clip, resizing, resizing and kms.overlay_background_reuse, kms.overlay_resize_commit_only, target, cursor, self)) {
+                if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, kms.overlay_window_clip, resizing, resizing and kms.overlay_background_reuse, kms.overlay_resize_commit_only, kms.overlay_resize_capacity, target, cursor, self)) {
                     if (sample) |frame| self.live.resizeAccepted(frame);
                     self.hardware_cursor = true;
                     self.noteAtomicQueue();
@@ -627,6 +627,7 @@ pub const Controller = struct {
             if (self.kms.overlay_live and self.live.demoting) {
                 self.live.restored += 1;
                 self.live.demoting = false;
+                self.live.retireCapacity(self.gpu);
                 // Drop the old legacy cursor only after the atomic detach
                 // is presented; the primary already shows the correct cursor.
                 if (!c.kms_cursor_hide(self.gpu)) c.desktop_session_failed(server);

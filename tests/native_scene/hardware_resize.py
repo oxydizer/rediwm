@@ -153,6 +153,33 @@ def cost_coverage(resize_rows, cost_rows, cached, *, summary=None, fast=False):
             f"test_calls={values['test_calls']} test_total_us={values['test_total_us']}")
 
 
+def capacity_coverage(resize_rows, cost_rows, capacity_rows, enabled):
+    if len(capacity_rows) != 1:
+        raise RuntimeError("missing or repeated resize capacity summary")
+    values = overlay_fields(capacity_rows[0])
+    expected = {"cropped", "readbacks", "refusals", "disabled", "peak_pixels", "proofs", "shrink_proofs", "proof_us"}
+    if set(values) != expected or any(value < 0 for value in values.values()):
+        raise RuntimeError("invalid resize capacity summary")
+    resize = overlay_fields(resize_rows[0])
+    completed = resize["completed"]
+    allocations = overlay_fields(cost_rows[0])["allocations"]
+    if values["readbacks"] > resize["readbacks"] or values["cropped"] > completed or values["readbacks"] > values["cropped"]:
+        raise RuntimeError("invalid cropped-plane completion accounting")
+    if values["refusals"] or values["disabled"]:
+        raise RuntimeError("capacity mode refused; no performance qualification")
+    if enabled:
+        # Fixture maximum 560x360; two 640x384 bucketed ARGB images.
+        if (not 0 < allocations <= completed // 10 or
+                values["cropped"] * 4 < completed * 3 or not values["readbacks"] or
+                not 0 < values["peak_pixels"] <= 2 * 640 * 384 or
+                values["proofs"] != 2 or values["shrink_proofs"] != 1):
+            raise RuntimeError("insufficient bounded allocation reuse or cropped readback coverage")
+    elif values["cropped"] or values["readbacks"] or values["proofs"] or values["shrink_proofs"] or values["proof_us"]:
+        raise RuntimeError("baseline unexpectedly used cropped capacity")
+    return (f"resize-capacity-PASS allocations={allocations} cropped={values['cropped']}/{completed} "
+            f"readbacks={values['readbacks']} peak_pixels={values['peak_pixels']} proofs={values['proofs']} proof_us={values['proof_us']}")
+
+
 def run(control, fixture, runtime):
     display, width, height, pid = control.info(runtime)
     env = dict(os.environ, WAYLAND_DISPLAY=display, XDG_RUNTIME_DIR=str(runtime))

@@ -166,3 +166,48 @@ test "resize checks ungrabbed dimensions and right bottom anchors" {
     const corner: Box = .{ .x = 100, .y = 200, .width = 500, .height = 350 };
     try std.testing.expect(resizeFrame(initial, corner, corner, 10) != null);
 }
+
+// A larger allocation may be retained only in the writable auxiliary slot.
+// The scanout source is always the exact committed extent, starting at zero.
+// A 128 px bucket bounds the extra extent of new allocations. Existing
+// capacity may remain larger while shrinking within a grab.
+pub const Extent = struct {
+    width: u32 = 0,
+    height: u32 = 0,
+
+    pub fn fits(self: Extent, needed: Extent) bool {
+        return self.width >= needed.width and self.height >= needed.height;
+    }
+
+    pub fn area(self: Extent) u64 {
+        return @as(u64, self.width) * self.height;
+    }
+};
+
+pub fn bufferExtent(previous: Extent, needed: Extent, limit: u32, reuse_capacity: bool, active: bool) ?Extent {
+    if (needed.width == 0 or needed.height == 0 or needed.width > limit or needed.height > limit) return null;
+    if (!reuse_capacity) return needed;
+    const rounded: Extent = .{
+        .width = @intCast(@min(@as(u64, limit), (@as(u64, needed.width) + 127) / 128 * 128)),
+        .height = @intCast(@min(@as(u64, limit), (@as(u64, needed.height) + 127) / 128 * 128)),
+    };
+    // Do not retain a huge previous grab for a new tiny window.
+    if (previous.fits(needed) and previous.width <= limit and previous.height <= limit and
+        (active or previous.area() <= rounded.area() *| 2)) return previous;
+    return rounded;
+}
+
+test "capacity buckets retain a writable slot across shrink and growth without scaling" {
+    const initial: Extent = .{ .width = 320, .height = 240 };
+    const first = bufferExtent(.{}, initial, 4096, true, false).?;
+    try std.testing.expectEqualDeep(Extent{ .width = 384, .height = 256 }, first);
+    try std.testing.expectEqualDeep(first, bufferExtent(first, .{ .width = 380, .height = 250 }, 4096, true, true).?);
+    const grown = bufferExtent(first, .{ .width = 385, .height = 257 }, 4096, true, true).?;
+    try std.testing.expectEqualDeep(Extent{ .width = 512, .height = 384 }, grown);
+    try std.testing.expectEqualDeep(grown, bufferExtent(grown, initial, 4096, true, true).?);
+    try std.testing.expectEqualDeep(initial, bufferExtent(grown, initial, 4096, false, true).?);
+    try std.testing.expectEqualDeep(first, bufferExtent(.{ .width = 4096, .height = 4096 }, initial, 4096, true, false).?);
+    try std.testing.expectEqualDeep(Extent{ .width = 4096, .height = 4096 }, bufferExtent(.{}, .{ .width = 4095, .height = 4096 }, 4096, true, false).?);
+    try std.testing.expect(bufferExtent(.{}, .{ .width = 4097, .height = 1 }, 4096, true, true) == null);
+    try std.testing.expect(bufferExtent(.{}, .{ .width = 0, .height = 1 }, 4096, true, true) == null);
+}

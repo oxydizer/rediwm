@@ -337,6 +337,7 @@ fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.st
     if (destination == null or box.width <= 0 or box.height <= 0 or gpu_formats(server.graphics) == null) return false;
     const self = Graphics.from(server.graphics).?;
     const backing = images.Image.from(destination);
+    if (box.width > backing.width or box.height > backing.height) return false;
     defer {
         c.glDisable(c.GL_SCISSOR_TEST);
         c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, 0, 0);
@@ -348,7 +349,14 @@ fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.st
     self.height = box.height;
     const area: Box = .{ .width = box.width, .height = box.height };
     c.glViewport(0, 0, box.width, box.height);
-    c.glDisable(c.GL_SCISSOR_TEST);
+    // The shared shader maps logical row zero to GL row zero, just like
+    // drawArea and Pixman readback. Keep that origin for the DRM source.
+    // An oversized FBO must clip both transparent clear and shaped draws
+    // to the actual extent; the unused pixels never enter the plane.
+    if (backing.width != box.width or backing.height != box.height) {
+        c.glEnable(c.GL_SCISSOR_TEST);
+        c.glScissor(0, 0, box.width, box.height);
+    } else c.glDisable(c.GL_SCISSOR_TEST);
     c.glEnable(c.GL_BLEND);
     c.glClearColor(0, 0, 0, 0);
     c.glClear(c.GL_COLOR_BUFFER_BIT);

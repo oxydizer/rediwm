@@ -8,6 +8,8 @@ const Texture = c.struct_texture;
 
 pub const Image = struct {
     name: c.GLuint,
+    width: c_int,
+    height: c_int,
     // A descriptor of a writable target. Its fence is published there.
     fd: c_int,
 
@@ -115,7 +117,7 @@ export fn gpu_import(opaque_graphics: ?*c.struct_graphics, params: *const c.stru
     _ = gpu.destroy.?(gpu.display, image);
     if (c.glGetError() == c.GL_NO_ERROR) {
         if (alloc.create(Image)) |result| {
-            result.* = .{ .name = texture, .fd = if (target) std.c.fcntl(params.fd[0], c.F_DUPFD_CLOEXEC, @as(c_int, 0)) else -1 };
+            result.* = .{ .name = texture, .width = params.width, .height = params.height, .fd = if (target) std.c.fcntl(params.fd[0], c.F_DUPFD_CLOEXEC, @as(c_int, 0)) else -1 };
             return @ptrCast(result);
         } else |_| {}
     }

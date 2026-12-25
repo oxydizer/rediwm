@@ -78,19 +78,43 @@ fn void4(comptime name: []const u8, comptime A: type) void {
     }.f, .{ .name = name });
 }
 comptime {
-    for (.{ "glEnable", "glDisable", "glEnableVertexAttribArray", "glClear", "glUseProgram", "glCompileShader", "glLinkProgram" }) |name| void1(name, I);
+    for (.{ "glEnableVertexAttribArray", "glUseProgram", "glCompileShader", "glLinkProgram" }) |name| void1(name, I);
     for (.{ "glBindTexture", "glBlendFunc", "glAttachShader", "glDetachShader" }) |name| void2(name, I, I);
     void2("glUniform1f", I, F);
     void2("glUniform1i", I, I);
     void3("glUniform2f", I, F, F);
     void3("glTexParameteri", I, I, I);
-    void4("glViewport", I);
-    void4("glScissor", I);
+}
+var viewport_box: [4]I = @splat(0);
+var scissor_box: [4]I = @splat(0);
+var clear_clip: [4]I = @splat(0);
+var draw_clip: [4]I = @splat(0);
+var scissor_enabled = false;
+export fn glViewport(x: I, y: I, w: I, h: I) void {
+    viewport_box = .{ x, y, w, h };
+    call("glViewport", .{ x, y, w, h });
+}
+export fn glScissor(x: I, y: I, w: I, h: I) void {
+    scissor_box = .{ x, y, w, h };
+    call("glScissor", .{ x, y, w, h });
+}
+export fn glEnable(value: I) void {
+    if (value == c.GL_SCISSOR_TEST) scissor_enabled = true;
+    call("glEnable", .{value});
+}
+export fn glDisable(value: I) void {
+    if (value == c.GL_SCISSOR_TEST) scissor_enabled = false;
+    call("glDisable", .{value});
+}
+export fn glClear(mask: I) void {
+    clear_clip = if (scissor_enabled) scissor_box else @splat(-1);
+    call("glClear", .{mask});
 }
 var draw_calls: u64 = 0;
 var clear_alpha: f32 = 1;
 export fn glDrawArrays(mode: I, first: I, count: I) void {
     draw_calls += 1;
+    draw_clip = if (scissor_enabled) scissor_box else @splat(-1);
     call("glDrawArrays", .{ mode, first, count });
 }
 export fn glClearColor(r: F, g: F, b: F, a: F) void {
@@ -622,6 +646,36 @@ test "window-only GPU target clears transparent and avoids readback or backgroun
     try std.testing.expectEqual(@as(u64, 1), draw_calls - before_draws);
     try std.testing.expectEqual(before_reads, calls.count(.read));
     try std.testing.expectEqual(@as(f32, 0), clear_alpha);
+
+    // Reuse a larger backing at the same origin. Both clear and rendering
+    // must be clipped to the committed size, not the allocation extent.
+    var larger = layout;
+    larger.width = 32;
+    larger.height = 24;
+    larger.stride[0] = 128;
+    const capacity = c.gpu_import(server.graphics, &larger, true) orelse return error.ImportFailed;
+    defer c.gpu_drop(capacity);
+    const before_capacity = draw_calls;
+    try expect(c.gles_window_overlay_live(&server, &window, capacity, selected.box));
+    try std.testing.expectEqual(@as(u64, 1), draw_calls - before_capacity);
+    try std.testing.expectEqualDeep([4]I{ 0, 0, 16, 12 }, viewport_box);
+    try std.testing.expectEqualDeep(viewport_box, clear_clip);
+    try std.testing.expectEqualDeep(viewport_box, draw_clip);
+    try expect(!scissor_enabled);
+    var smaller = selected.box;
+    smaller.width = 13;
+    smaller.height = 9;
+    try expect(c.gles_window_overlay_live(&server, &window, capacity, smaller));
+    try std.testing.expectEqualDeep([4]I{ 0, 0, 13, 9 }, viewport_box);
+    try std.testing.expectEqualDeep(viewport_box, clear_clip);
+    try std.testing.expectEqualDeep(viewport_box, draw_clip);
+    try expect(!scissor_enabled);
+    var too_large = selected.box;
+    too_large.width = 33;
+    const before_reject = draw_calls;
+    try expect(!c.gles_window_overlay_live(&server, &window, capacity, too_large));
+    try std.testing.expectEqual(before_reject, draw_calls);
+    try std.testing.expectEqual(before_reads, calls.count(.read));
 
     // The lower view is completely hidden by the selected view in the
     // regular scene. An empty/cull-filtered draws array cannot restore it.
