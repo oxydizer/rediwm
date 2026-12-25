@@ -320,7 +320,7 @@ class Sandbox:
         self.process = self.spawn(*args, **env)
         return self.connect()
 
-    def start_traced(self):
+    def start_traced(self, *options):
         """Starts the helper under strace; `calls` reads what it did."""
         # strace itself does not need the shim, only the helper does.
         env = dict(self.env)
@@ -329,7 +329,7 @@ class Sandbox:
             self.process = subprocess.Popen(
                 ['strace', '-f', '-y', '-s', '4096', '-o', str(self.tmp / 'trace'), '-E', f'LD_PRELOAD={shim}', '-e',
                  'trace=write,pwrite64,writev,fsync,fdatasync,rename,renameat,renameat2,unlink,unlinkat,rmdir',
-                 str(BINARY)], env=env, stdout=log, stderr=log)
+                 *options, str(BINARY)], env=env, stdout=log, stderr=log)
         return self.connect()
 
     def calls(self):
