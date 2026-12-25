@@ -184,7 +184,8 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
     overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "damage", "overlay", "cached", "fast", "capacity"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, entry-only TEST_ONLY, or reusable window capacity")
-    parser.add_argument("--shm-partial-proof", action="store_true", help="Read back source and destination pixels after every experimental copy (not timing)")
+    parser.add_argument("--shm-partial-proof", action="store_true", help="Read back exact pixels after every experimental partial upload (not timing)")
+    parser.add_argument("--shm-retired", action="store_true", help="Transfer only a fence-completed retired texture using exact recent damage ancestry")
     parser.add_argument("--shm-partial", action="store_true", help="Experimental immutable GPU copy plus exact SHM subupload")
     parser.add_argument("--shm-probe", choices=("small", "full"), help="Measure first-use immutable SHM upload opportunity in the fixed native fixture (diagnostic only)")
     parser.add_argument("--repair-proof", action="store_true", help="Compare sampled repaired primary pixels with full redraws, without timing GPU")
@@ -226,8 +227,10 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
-    if args.shm_partial_proof and (not args.shm_partial or args.shm_probe != "small"):
-        parser.error("--shm-partial-proof needs --shm-partial --shm-probe small")
+    if args.shm_partial_proof and (not (args.shm_partial or args.shm_retired) or args.shm_probe != "small"):
+        parser.error("--shm-partial-proof needs --shm-partial or --shm-retired with --shm-probe small")
+    if args.shm_retired and (args.shm_partial or not args.shm_probe):
+        parser.error("--shm-retired needs --shm-probe and cannot combine with --shm-partial")
     if args.shm_partial and not args.shm_probe:
         parser.error("--shm-partial needs --shm-probe")
     if args.shm_probe and (args.overlay_resize_benchmark != "legacy" or args.resize_scene != "simple" or
@@ -387,6 +390,12 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_SHM_PARTIAL_PROOF", None)
     if args.shm_partial_proof:
         env["REDIWM_NATIVE_SHM_PARTIAL_PROOF"] = "1"
+    env.pop("REDIWM_NATIVE_SHM_RETIRED_FORCE_OLDER", None)
+    if args.shm_retired and args.shm_partial_proof:
+        env["REDIWM_NATIVE_SHM_RETIRED_FORCE_OLDER"] = "1"
+    env.pop("REDIWM_NATIVE_SHM_RETIRED_UPLOAD", None)
+    if args.shm_retired:
+        env["REDIWM_NATIVE_SHM_RETIRED_UPLOAD"] = "1"
     env.pop("REDIWM_NATIVE_SHM_PARTIAL_UPLOAD", None)
     if args.shm_partial:
         env["REDIWM_NATIVE_SHM_PARTIAL_UPLOAD"] = "1"
@@ -565,7 +574,7 @@ def main() -> int:
             print("Complete KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
             return 1
     if args.shm_probe:
-        from hardware_shm_upload import coverage, actual_coverage
+        from hardware_shm_upload import coverage, actual_coverage, retired_coverage
         session_log = root / "state/rediwm-native/session.log"
         rows = [row for row in session_log.read_text(errors="replace").splitlines()
                 if row.startswith("clint-shm-upload ")] if session_log.exists() else []
@@ -575,7 +584,11 @@ def main() -> int:
             all_rows = session_log.read_text(errors="replace").splitlines()
             actual = [line for line in all_rows if line.startswith("clint-shm-actual ")]
             print("\n".join(actual), flush=True)
-            print(actual_coverage(rows, actual, args.shm_probe, args.shm_partial, args.shm_partial_proof), flush=True)
+            print(actual_coverage(rows, actual, args.shm_probe, args.shm_partial or args.shm_retired, args.shm_partial_proof, args.shm_retired), flush=True)
+            if args.shm_retired:
+                pool_rows = [line for line in all_rows if line.startswith("clint-shm-retired ")]
+                print("\n".join(pool_rows), flush=True)
+                print(retired_coverage(pool_rows, actual, args.shm_probe, args.shm_partial_proof), flush=True)
             from hardware_resize import gpu_pass_values
             gpu_rows = [line for line in all_rows if line.startswith("clint-resize-gpu")]
             print("\n".join(gpu_rows), flush=True)

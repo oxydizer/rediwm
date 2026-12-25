@@ -57,8 +57,14 @@ static void draw(struct fixture *f) {
     if (f->probe) {
         for (int y = 0; y < f->height; ++y)
             for (int x = 0; x < f->width; ++x) {
-                int changed = f->probe == 2 || (x >= 32 && x < 48 && y >= 32 && y < 48);
-                pixels[(offset + y * stride) / 4 + x] = changed && (f->revision & 1) ?
+                // Toggle two adjacent patches independently. Each revision
+                // changes exactly one 16x16 area, while a two-frame-old
+                // retired name needs their 32x16 bounding union.
+                int changed = f->probe == 2 ? (f->revision & 1) :
+                    (y >= 32 && y < 48 &&
+                     ((x >= 32 && x < 48 && (((f->revision + 1) / 2) & 1)) ||
+                      (x >= 48 && x < 64 && ((f->revision / 2) & 1))));
+                pixels[(offset + y * stride) / 4 + x] = changed ?
                     0x80502010 : 0x80204060; // premultiplied ARGB
             }
     }
@@ -73,7 +79,7 @@ static void draw(struct fixture *f) {
     f->pending++;
     wl_surface_attach(f->surface, buffer, 0, 0);
     if (f->probe == 1 && f->revision)
-        wl_surface_damage(f->surface, 32, 32, 16, 16);
+        wl_surface_damage(f->surface, (f->revision & 1) ? 32 : 48, 32, 16, 16);
     else
         wl_surface_damage(f->surface, 0, 0, f->width, f->height);
     f->drawn_width = f->width;

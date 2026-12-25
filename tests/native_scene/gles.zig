@@ -367,13 +367,29 @@ export fn eglQueryString(_: c.EGLDisplay, name: c.EGLint) ?[*:0]const u8 {
     _ = egl("eglQueryString", .{name});
     return extensions;
 }
+var retired_fence_id: usize = 0;
+var newest_retired_fence: c.EGLSync = null;
+var retire_fence_error = false;
+var retire_fence_create_fail = false;
 export fn eglCreateSync(_: c.EGLDisplay, kind: c.EGLenum, list: ?*const c.EGLAttrib) c.EGLSync {
+    if (pixel_model and kind == c.EGL_SYNC_FENCE) {
+        if (retire_fence_create_fail) return null;
+        retired_fence_id += 1;
+        newest_retired_fence = @ptrFromInt(0x10000 + retired_fence_id * 16);
+        alive.getPtr(.sync).* += 1;
+        return newest_retired_fence;
+    }
     trace.mix("sync", .{ kind, list != null });
     return eglObject(.sync, "eglCreateSync", 4);
 }
 export fn eglDestroySync(_: c.EGLDisplay, _: c.EGLSync) c.EGLBoolean {
     alive.getPtr(.sync).* -= 1;
     return egl("eglDestroySync", .{});
+}
+export fn eglClientWaitSync(_: c.EGLDisplay, sync: c.EGLSync, flags: c.EGLint, timeout: c.EGLTime) c.EGLint {
+    std.debug.assert(flags == 0 and timeout == 0);
+    if (retire_fence_error) return c.EGL_FALSE;
+    return if (sync == newest_retired_fence) c.EGL_TIMEOUT_EXPIRED else c.EGL_CONDITION_SATISFIED;
 }
 const procedures = struct {
     pub fn eglQueryDevicesEXT(max: c.EGLint, devices: ?[*]c.EGLDeviceEXT, count: *c.EGLint) callconv(.c) c.EGLBoolean {
@@ -927,4 +943,170 @@ test "immutable GPU copy patches retained source without changing old pixels" {
     try std.testing.expectEqual(@as(u64, 0), full.gpu_copy_bytes);
     try std.testing.expectEqualSlices(u32, c.pixman_image_get_data(fallback)[0..model_extent], &model_textures[full.name]);
     try std.testing.expectEqualSlices(u32, c.pixman_image_get_data(new)[0..model_extent], &model_textures[result.name]);
+}
+
+fn pendingRetired(serial: u64, ancestors: [4]u64, deltas: [4]Box, pixels: [model_extent]u32) !*Image {
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 16, 12, null, 0) orelse return error.OutOfMemory;
+    @memcpy(c.pixman_image_get_data(image)[0..model_extent], &pixels);
+    const pending = try std.heap.c_allocator.create(c.struct_texture);
+    pending.* = .{
+        .retire_pending = true,
+        .retire_requested = true, // Model a comparable small successor.
+        .retire_serial = serial,
+        .retire_ancestors = ancestors,
+        .retire_deltas = deltas,
+        .retire_width = 16,
+        .retire_height = 12,
+        .retire_format = c.PIXMAN_a8r8g8b8,
+    };
+    c.pixman_image_set_destroy_function(image, Scene.keep, pending);
+    return image;
+}
+
+fn textureOf(image: *Image) *c.struct_texture {
+    return @ptrCast(@alignCast(c.pixman_image_get_destroy_data(image).?));
+}
+
+test "retired names require final reference and signaled fence, use exact dirty union" {
+    trace.reset();
+    prng = .init(623);
+    trouble = 1_000_000_000;
+    pending_error = 0;
+    next_name = 1;
+    strict_bgra = false;
+    missing = 0;
+    extensions = all_extensions;
+    gl_extensions = "GL_EXT_read_format_bgra";
+    gl_version = "OpenGL ES 3.2 fixture";
+    node_path = "/dev/null";
+    _ = unsetenv("REDIWM_RENDER_DRM_DEVICE");
+    _ = setenv("REDIWM_NATIVE_SHM_RETIRED_UPLOAD", "1", 1);
+    defer _ = unsetenv("REDIWM_NATIVE_SHM_RETIRED_UPLOAD");
+    _ = setenv("REDIWM_NATIVE_SHM_PARTIAL_PROOF", "1", 1);
+    defer _ = unsetenv("REDIWM_NATIVE_SHM_PARTIAL_PROOF");
+    pixel_model = true;
+    defer pixel_model = false;
+    var server: Server = .{};
+    for (0..10) |_| {
+        server.graphics = c.gles_start(&server);
+        if (server.graphics != null and c.gpu_formats(server.graphics) != null) break;
+        c.gles_finish(server.graphics);
+        server.graphics = null;
+    }
+    try expect(server.graphics != null);
+    defer if (server.graphics != null) c.gles_finish(server.graphics);
+    const layout: c.struct_dma_layout = .{
+        .width = 16,
+        .height = 12,
+        .format = c.DRM_FORMAT_ARGB8888,
+        .modifier = 0,
+        .planes = 1,
+        .fd = .{ 2, -1, -1, -1 },
+        .stride = .{ 64, 0, 0, 0 },
+    };
+    const destination = c.gpu_import(server.graphics, &layout, true) orelse return error.ImportFailed;
+    var window: c.struct_surface = .{};
+    window.root = &window;
+    const initial: [model_extent]u32 = @splat(0x80302010);
+    const patch_a: Box = .{ .x = 5, .y = 4, .width = 2, .height = 2 };
+    const patch_b: Box = .{ .x = 7, .y = 5, .width = 2, .height = 2 };
+    var first = initial;
+    first[4 * 16 + 5] = 0x70604010;
+    var second = first;
+    second[5 * 16 + 7] = 0x50504010;
+    const blank: [4]Box = @splat(.{});
+    const a = try pendingRetired(100, @splat(0), blank, initial);
+    var buffer: c.struct_rediwm_buffer = .{ .image = a };
+    var selected: c.struct_scene_view = .{ .surface = &window, .buffer = &buffer, .box = .{ .width = 16, .height = 12 } };
+    selected.item.width = 16;
+    selected.item.height = 12;
+    selected.item.content.src_box = .{ .width = 16, .height = 12 };
+    selected.item.content.opacity = 1;
+    c.wl_list_init(&server.stack);
+    c.wl_list_insert(&server.stack, &selected.link);
+    try expect(c.gles_window_overlay(&server, &window, destination, selected.box));
+    const a_name = textureOf(a).name;
+    const old_epoch = textureOf(a).retire_context_epoch;
+    try expect(old_epoch != 0);
+    // The older logical image remains live. No possible pool claim can
+    // mutate it, even when its exact serial appears in the new journal.
+    const b = try pendingRetired(101, .{ 100, 0, 0, 0 }, .{ patch_a, .{}, .{}, .{} }, first);
+    buffer.image = b;
+    try expect(c.gles_window_overlay(&server, &window, destination, selected.box));
+    const b_name = textureOf(b).name;
+    try expect(b_name != a_name and !textureOf(b).partial_upload);
+    try std.testing.expectEqualSlices(u32, &initial, &model_textures[a_name]);
+    _ = c.pixman_image_unref(a);
+    _ = c.pixman_image_unref(b);
+    // Newest retired name (B) is busy. A is older and ready, so the exact
+    // bounding union of P1 and P2 patches A, without touching B.
+    const next = try pendingRetired(102, .{ 101, 100, 0, 0 }, .{ patch_b, patch_a, .{}, .{} }, second);
+    buffer.image = next;
+    try expect(c.gles_window_overlay(&server, &window, destination, selected.box));
+    const reused = textureOf(next);
+    try expect(reused.name == a_name and reused.partial_upload and reused.partial_proof and !reused.partial_proof_failed);
+    try std.testing.expectEqual(@as(u64, 48), reused.uploaded_bytes);
+    try std.testing.expectEqual(@as(u64, 0), reused.gpu_copy_bytes);
+    try std.testing.expectEqualSlices(u32, &second, &model_textures[a_name]);
+    try std.testing.expectEqualSlices(u32, &first, &model_textures[b_name]);
+    _ = c.pixman_image_unref(next);
+    // Fence failure is not completion. Fresh full upload after invalidation.
+    retire_fence_error = true;
+    const fallback = try pendingRetired(103, .{ 102, 101, 100, 0 }, .{ .{}, patch_b, patch_a, .{} }, second);
+    buffer.image = fallback;
+    try expect(c.gles_window_overlay(&server, &window, destination, selected.box));
+    try expect(!textureOf(fallback).partial_upload);
+    try std.testing.expectEqual(@as(u64, model_extent * 4), textureOf(fallback).uploaded_bytes);
+    retire_fence_error = false;
+    // Failed fence creation must destroy rather than enqueue the name.
+    retire_fence_create_fail = true;
+    const sync_count = alive.getPtr(.sync).*;
+    _ = c.pixman_image_unref(fallback);
+    try std.testing.expectEqual(sync_count, alive.getPtr(.sync).*);
+    retire_fence_create_fail = false;
+    // Revisions without ancestry cannot alias unrelated retired names.
+    // Reclaim under pressure is bounded to eight outstanding names/fences.
+    for (0..12) |i| {
+        const unrelated = try pendingRetired(200 + i, @splat(0), blank, initial);
+        buffer.image = unrelated;
+        try expect(c.gles_window_overlay(&server, &window, destination, selected.box));
+        try expect(!textureOf(unrelated).partial_upload);
+        _ = c.pixman_image_unref(unrelated);
+        try expect(alive.getPtr(.sync).* <= 8);
+    }
+    c.gpu_drop(destination);
+    c.gles_finish(server.graphics);
+    server.graphics = null;
+    try std.testing.expectEqual(@as(i32, 0), alive.getPtr(.sync).*);
+    try std.testing.expectEqual(@as(i32, 0), alive.getPtr(.texture).*);
+
+    // Simulate an old CPU snapshot surviving context destruction. The
+    // fake driver recycles the EGL handle; epoch, not pointer, is decisive.
+    server = .{};
+    for (0..10) |_| {
+        server.graphics = c.gles_start(&server);
+        if (server.graphics != null and c.gpu_formats(server.graphics) != null) break;
+        c.gles_finish(server.graphics);
+        server.graphics = null;
+    }
+    try expect(server.graphics != null);
+    const target = c.gpu_import(server.graphics, &layout, true) orelse return error.ImportFailed;
+    const stale = try pendingRetired(100, @splat(0), blank, initial);
+    const stale_texture = textureOf(stale);
+    stale_texture.retire_pending = false;
+    stale_texture.retire_context_epoch = old_epoch;
+    stale_texture.upload_context = current;
+    stale_texture.name = 999;
+    stale_texture.uploaded = true;
+    buffer.image = stale;
+    c.wl_list_init(&server.stack);
+    c.wl_list_insert(&server.stack, &selected.link);
+    try expect(c.gles_window_overlay(&server, &window, target, selected.box));
+    try expect(textureOf(stale).name != 999 and textureOf(stale).retire_context_epoch != old_epoch and !textureOf(stale).partial_upload);
+    _ = c.pixman_image_unref(stale);
+    c.gpu_drop(target);
+    c.gles_finish(server.graphics);
+    server.graphics = null;
+    try std.testing.expectEqual(@as(i32, 0), alive.getPtr(.sync).*);
+    try std.testing.expectEqual(@as(i32, 0), alive.getPtr(.texture).*);
 }

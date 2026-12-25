@@ -7,6 +7,7 @@ const c = @import("native_scene");
 const mapping = @import("native_texture_mapping.zig");
 const timing = @import("native_gles_timing.zig");
 const upload_probe = @import("native_upload_probe.zig");
+const retired = @import("native_gles_retired.zig");
 const images = @import("native_gles_image.zig");
 const readPixels = @import("native_gles_read.zig").readPixels;
 const alloc = std.heap.c_allocator;
@@ -238,6 +239,7 @@ export fn gles_finish(graphics: ?*c.struct_graphics) void {
         timer.finish();
     }
     if (self.uploads) |stats| stats.report();
+    retired.finish();
     c.dma_finish(self.formats);
     if (self.display) |display| {
         if (self.context) |context| {
@@ -318,6 +320,9 @@ export fn gles_start(server: *Server) ?*c.struct_graphics {
     self.read_bgra = std.mem.find(u8, driverText(c.GL_EXTENSIONS), "GL_EXT_read_format_bgra") != null;
     self.pack_rows = std.mem.startsWith(u8, driverText(c.GL_VERSION), "OpenGL ES 3.");
     self.formats = c.dma_start(server, handle);
+    if (std.c.getenv("REDIWM_NATIVE_SHM_RETIRED_UPLOAD")) |value| {
+        if (std.mem.eql(u8, std.mem.span(value), "1")) retired.start(self.display, self.context);
+    }
     if (std.c.getenv("REDIWM_NATIVE_SHM_UPLOAD_PROBE")) |value| {
         if (std.mem.eql(u8, std.mem.span(value), "1")) {
             self.uploads = .{};

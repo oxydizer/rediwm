@@ -176,12 +176,47 @@ static void upload_predecessor(void) {
   assert(!unsetenv("REDIWM_NATIVE_SHM_PARTIAL_UPLOAD"));
   rediwm_scene_destroy(server.scene);
 }
+
+static void retired_ancestry(void) {
+  struct server server = {0};
+  server.scene = rediwm_scene_create(NULL, &server);
+  assert(server.scene);
+  server.scene->buffer_damaged = image_changed;
+  struct scene_view view = {0};
+  struct surface owner = {0};
+  view.surface = &owner;
+  bind_view(&server, &view, (struct rediwm_snap){0, 0, 4, 4}, PIXMAN_a8r8g8b8);
+  assert(!setenv("REDIWM_NATIVE_SHM_RETIRED_UPLOAD", "1", 1));
+  patch(&view, 1, 1);
+  const struct texture *first = pixman_image_get_destroy_data(view.buffer->image);
+  assert(first && first->retire_pending && first->retire_serial && !first->retire_ancestors[0] && !first->upload_source);
+  const uint64_t first_serial = first->retire_serial;
+  patch(&view, 2, 1);
+  const struct texture *second = pixman_image_get_destroy_data(view.buffer->image);
+  assert(second && second->retire_serial != first_serial && second->retire_ancestors[0] == first_serial);
+  const uint64_t second_serial = second->retire_serial;
+  // Neither predecessor has uploaded, but exact pixel ancestry is retained.
+  patch(&view, 3, 2);
+  const struct texture *third = pixman_image_get_destroy_data(view.buffer->image);
+  assert(third && third->retire_ancestors[0] == second_serial && third->retire_ancestors[1] == first_serial);
+  assert(third->retire_deltas[0].x == 3 && third->retire_deltas[0].y == 2 &&
+         third->retire_deltas[1].x == 2 && third->retire_deltas[1].y == 1);
+  pixman_image_t *resized = pixman_image_create_bits(PIXMAN_a8r8g8b8, 5, 4, NULL, 0);
+  assert(resized);
+  replace_image(&view, resized);
+  const struct texture *fresh = pixman_image_get_destroy_data(resized);
+  assert(fresh && fresh->retire_serial && !fresh->retire_ancestors[0]);
+  pixman_image_unref(resized);
+  assert(!unsetenv("REDIWM_NATIVE_SHM_RETIRED_UPLOAD"));
+  rediwm_scene_destroy(server.scene);
+}
 #endif
 
 int main(void) {
   compare_bounds();
 #ifdef REDIWM_NATIVE_GLES
   upload_predecessor();
+  retired_ancestry();
 #endif
 #ifdef REDIWM_NATIVE_GPU
   imported_storage();

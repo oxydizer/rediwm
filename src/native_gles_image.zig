@@ -5,6 +5,7 @@ const Graphics = @import("native_gles.zig").Graphics;
 const alloc = std.heap.c_allocator;
 const Formats = c.struct_dma_formats;
 const Texture = c.struct_texture;
+const retired = @import("native_gles_retired.zig");
 
 pub const Image = struct {
     name: c.GLuint,
@@ -135,8 +136,10 @@ export fn gpu_drop(dropped: ?*c.struct_gpu_image) void {
 
 fn forget(_: ?*c.pixman_image_t, data: ?*anyopaque) callconv(.c) void {
     const texture: *Texture = @ptrCast(@alignCast(data.?));
-    if (texture.upload_context == null or c.eglGetCurrentContext() == texture.upload_context)
-        c.glDeleteTextures(1, &texture.name);
+    if (!retired.retire(texture)) {
+        const owner = if (texture.retire_context_epoch != 0) retired.owns(texture) else texture.upload_context == null or c.eglGetCurrentContext() == texture.upload_context;
+        if (owner) c.glDeleteTextures(1, &texture.name);
+    }
     alloc.destroy(texture);
 }
 
@@ -234,9 +237,62 @@ fn copyPatch(image: *c.pixman_image_t, texture: *Texture) bool {
     return true;
 }
 
+// A claim transfers a name whose last Pixman reference has vanished and
+// whose EGL completion fence is already signaled. No source image is held,
+// and no GPU-copy command is submitted. Patch only the exact dirty union.
+fn patchRetired(image: *c.pixman_image_t, texture: *Texture, claim: retired.Claim) bool {
+    const width = c.pixman_image_get_width(image);
+    const height = c.pixman_image_get_height(image);
+    if (width != texture.retire_width or height != texture.retire_height or
+        c.pixman_image_get_format(image) != texture.retire_format or
+        c.pixman_image_get_stride(image) != width * 4) return false;
+    const patch = claim.patch;
+    const pixels = @as(usize, @intCast(patch.width)) * @as(usize, @intCast(patch.height));
+    const packed_pixels = alloc.alloc(u32, pixels) catch return false;
+    defer alloc.free(packed_pixels);
+    const rows = c.pixman_image_get_data(image);
+    const wide: usize = @intCast(width);
+    const patch_width: usize = @intCast(patch.width);
+    for (0..@intCast(patch.height)) |y| {
+        const offset = (@as(usize, @intCast(patch.y)) + y) * wide + @as(usize, @intCast(patch.x));
+        @memcpy(packed_pixels[y * patch_width ..][0..patch_width], rows[offset..][0..patch_width]);
+    }
+    c.glBindTexture(c.GL_TEXTURE_2D, texture.name);
+    if (pixels != 0) {
+        c.glTexSubImage2D(c.GL_TEXTURE_2D, 0, patch.x, patch.y, patch.width, patch.height, c.GL_BGRA_EXT, c.GL_UNSIGNED_BYTE, packed_pixels.ptr);
+        texture.uploaded_bytes = @as(u64, @intCast(pixels)) * 4;
+    }
+    if (c.glGetError() != c.GL_NO_ERROR) return false;
+    if (std.c.getenv("REDIWM_NATIVE_SHM_PARTIAL_PROOF")) |value| {
+        if (std.mem.eql(u8, std.mem.span(value), "1")) {
+            texture.partial_proof = true;
+            var previous: c.GLint = 0;
+            var framebuffer: c.GLuint = 0;
+            c.glGetIntegerv(c.GL_FRAMEBUFFER_BINDING, &previous);
+            c.glGenFramebuffers(1, &framebuffer);
+            if (framebuffer == 0) {
+                texture.partial_proof_failed = true;
+                return false;
+            }
+            defer {
+                c.glBindFramebuffer(c.GL_FRAMEBUFFER, @intCast(previous));
+                c.glDeleteFramebuffers(1, &framebuffer);
+            }
+            c.glBindFramebuffer(c.GL_FRAMEBUFFER, framebuffer);
+            if (!exactTexture(texture.name, image)) {
+                texture.partial_proof_failed = true;
+                return false;
+            }
+        }
+    }
+    texture.partial_upload = true;
+    return true;
+}
+
 pub fn needsUpload(image: ?*c.pixman_image_t) bool {
     const texture = attachment(image) orelse return true;
-    return texture.upload_source != null;
+    return texture.upload_source != null or texture.retire_pending or
+        (texture.retire_context_epoch != 0 and !retired.owns(texture));
 }
 
 // Bind the texture for a client image, uploading it on first use. Returns
@@ -244,16 +300,48 @@ pub fn needsUpload(image: ?*c.pixman_image_t) bool {
 pub fn bindClient(image: ?*c.pixman_image_t) ?bool {
     const existing = attachment(image);
     if (existing) |texture| {
-        if (texture.upload_source == null) {
+        if (texture.retire_context_epoch != 0 and !retired.owns(texture)) {
+            // The old context owns the dead name even when a driver
+            // recycles its EGL handle. Reupload from the immutable CPU
+            // backing without deleting that name in the new context.
+            texture.name = 0;
+            texture.uploaded = false;
+            texture.uploaded_bytes = 0;
+            texture.gpu_copy_bytes = 0;
+            texture.partial_upload = false;
+            texture.partial_proof = false;
+            texture.partial_proof_failed = false;
+            texture.retire_pending = true;
+            texture.retire_context_epoch = 0;
+        }
+        if (texture.upload_source == null and !texture.retire_pending) {
             c.glBindTexture(c.GL_TEXTURE_2D, if (texture.image) |imported| Image.from(imported).name else texture.name);
             return texture.inverted;
         }
     }
     const texture = existing orelse (alloc.create(Texture) catch return null);
     if (existing == null) texture.* = .{};
-    c.glGenTextures(1, &texture.name);
-    c.glBindTexture(c.GL_TEXTURE_2D, texture.name);
-    sampling();
+    const retiring = texture.retire_pending;
+    var reused = false;
+    if (retiring) {
+        if (c.glGetError() != c.GL_NO_ERROR) return null;
+        if (retired.claim(texture)) |claim| {
+            texture.name = claim.name;
+            reused = patchRetired(image.?, texture, claim);
+            retired.outcome(reused, texture.partial_proof_failed);
+            if (!reused) {
+                _ = c.glGetError();
+                c.glDeleteTextures(1, &texture.name);
+                texture.name = 0;
+            }
+        }
+        texture.retire_pending = false;
+    }
+    if (!reused) {
+        c.glGenTextures(1, &texture.name);
+        c.glBindTexture(c.GL_TEXTURE_2D, texture.name);
+        sampling();
+    }
     const partial = texture.upload_source != null;
     if (partial and c.glGetError() != c.GL_NO_ERROR) {
         c.glDeleteTextures(1, &texture.name);
@@ -275,21 +363,24 @@ pub fn bindClient(image: ?*c.pixman_image_t) ?bool {
             sampling();
         }
     }
-    if (!copied) {
+    if (!copied and !reused) {
         c.glTexImage2D(c.GL_TEXTURE_2D, 0, c.GL_BGRA_EXT, c.pixman_image_get_width(image), c.pixman_image_get_height(image), 0, c.GL_BGRA_EXT, c.GL_UNSIGNED_BYTE, c.pixman_image_get_data(image));
         texture.uploaded_bytes +|= @as(u64, @intCast(c.pixman_image_get_width(image))) * @as(u64, @intCast(c.pixman_image_get_height(image))) * 4;
     }
     c.pixman_image_set_destroy_function(image, forget, texture);
     texture.uploaded = c.glGetError() == c.GL_NO_ERROR;
-    if (std.c.getenv("REDIWM_NATIVE_SHM_PARTIAL_UPLOAD")) |value| {
-        if (std.mem.eql(u8, std.mem.span(value), "1")) {
-            texture.upload_context = c.eglGetCurrentContext();
-            if (!texture.uploaded) {
-                // Never cache a failed upload on the experimental path.
-                c.pixman_image_set_destroy_function(image, null, null);
-                forget(image, texture);
-                return null;
-            }
+    const copy_mode = if (std.c.getenv("REDIWM_NATIVE_SHM_PARTIAL_UPLOAD")) |value|
+        std.mem.eql(u8, std.mem.span(value), "1")
+    else
+        false;
+    if (copy_mode or retiring) {
+        texture.upload_context = c.eglGetCurrentContext();
+        if (retiring) texture.retire_context_epoch = retired.contextEpoch();
+        if (!texture.uploaded) {
+            // Never cache a failed upload on the experimental path.
+            c.pixman_image_set_destroy_function(image, null, null);
+            forget(image, texture);
+            return null;
         }
     }
     return if (texture.uploaded) false else null;
