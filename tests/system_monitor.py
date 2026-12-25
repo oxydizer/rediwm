@@ -203,7 +203,7 @@ def run(scale, workspace):
                 chord(29, 56, 111)
                 assert ipc.get_input_state()["keyboard_focused_window_id"] == window_id
                 assert len(windows()) == 1 and monitor()["id"] == window_id
-                settings = next(w for w in ipc.get_windows() if w["backend"] == "shell")
+                settings = next(w for w in ipc.get_windows() if w["app_id"] == "rediwm-settings")
                 ipc.close_window(settings["id"])
                 ipc.wait_for("window_closed", window_id=settings["id"])
                 settled()
@@ -245,7 +245,7 @@ def run(scale, workspace):
                 before = switches(monitor_pid)
                 time.sleep(2.2)
                 assert switches(monitor_pid) - before >= 3, "collection stopped on focus loss"
-                settings = next(w for w in ipc.get_windows() if w["backend"] == "shell")
+                settings = next(w for w in ipc.get_windows() if w["app_id"] == "rediwm-settings")
                 ipc.close_window(settings["id"])
                 ipc.wait_for("window_closed", window_id=settings["id"])
                 ipc.focus_window(window_id)

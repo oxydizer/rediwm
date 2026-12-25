@@ -797,9 +797,10 @@ def run_text_shortcut_priority():
         path = tmp / "rediwm-config.toml"
         marker = tmp / "intercepted"
         modified = tmp / "modified"
-        conflicts = ("z", "Left", "BackSpace", "Delete", "Ctrl+a", "Ctrl+c", "Ctrl+x", "Ctrl+v", "Escape")
+        # Settings is a client like any other: a binding on a bare key comes
+        # first, except while a shortcut is being recorded.
         config = config_header(mode) + f'[{table}]\n'
-        config += "".join(f'"{chord}" = "spawn printf hit > {marker}"\n' for chord in conflicts)
+        config += f'"F9" = "spawn printf hit > {marker}"\n'
         config += f'"Super+F11" = "spawn printf hit > {modified}"\n'
         config += '"Super+q" = "close_window"\n"Alt+F12" = "custom_command demo"\n'
         config += '[shortcut_commands]\ndemo = "printf original-marker"\n'
@@ -882,18 +883,21 @@ def run_text_shortcut_priority():
                 click("Super+q")
                 modified_key(125, "z")
                 assert any(w["label"] == "Super+z" for w in widgets())
+                ipc.key_press("F9")
+                time.sleep(.15)
+                assert any(w["label"] == "F9" for w in widgets())
                 ipc.key_down_up(1)
                 time.sleep(.15)
                 assert not any(w["label"] == "Save shortcut" for w in widgets())
                 assert not marker.exists()
                 click("general")
-                ipc.key_press("z")
+                ipc.key_press("F9")
                 time.sleep(.2)
                 assert marker.read_text() == "hit"
         finally:
             stop_process(process)
             log.close()
-    print(f"PASS: {mode} Settings text editing takes priority over conflicting shortcuts")
+    print(f"PASS: {mode} Settings text editing, and recording takes priority over shortcuts")
 
 
 def run_temporary_mode():

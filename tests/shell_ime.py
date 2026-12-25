@@ -133,7 +133,11 @@ def run(scale):
             ipc.key(29, True)  # Ctrl+F focuses the search
             ipc.key_down_up(33)
             ipc.key(29, False)
-            wait_field("control_center")
+            # Settings is a client: its field has the method the ordinary way.
+            wait_for(lambda: focused_field(), "Ctrl+F did not focus the search")
+            settings = next(w["id"] for w in ipc.get_windows() if w["app_id"] == "rediwm-settings")
+            wait_for(lambda: (text_input()["focused"] or {}).get("window_id") == settings and
+                     text_input()["input_method"]["active"], lambda: f"the search has no method: {text_input()}")
             before = focused_field()["text_length"]
             ime.send("commit-text 显示")
             wait_for(lambda: (focused_field() or {}).get("text_length") == before + len("显示".encode()),

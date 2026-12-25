@@ -91,6 +91,13 @@ class UIDriver:
             tree = self.widgets(panel)
             widget = next(w for w in tree if w["name"] == name)
             if widget["visible"] and not widget["clipped"]:
+                if panel == "control_center":
+                    # Its scrolling glides in another process: where the
+                    # widget stops is what counts.
+                    self.wait_settled(panel)
+                    widget = next(w for w in self.widgets(panel) if w["name"] == name)
+                    if not widget["visible"] or widget["clipped"]:
+                        continue
                 return widget
             ancestors = []
             ancestor = widget["parent_index"]

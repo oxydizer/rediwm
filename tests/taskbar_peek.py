@@ -235,7 +235,7 @@ def context_menu():
                 wait_for(lambda: not ipc.get_windows(), "Force Close did not remove hung client")
                 assert client.wait(timeout=5) == -signal.SIGKILL
                 ipc.open_control_center()
-                shell = wait_for(lambda: next((w for w in ipc.get_windows() if w["backend"] == "shell"), None), "Settings window")
+                shell = wait_for(lambda: next((w for w in ipc.get_windows() if w["app_id"] == "rediwm-settings"), None), "Settings window")
                 menu(shell["id"])
                 key(103)  # Up selects Force Close directly.
                 key(28)
