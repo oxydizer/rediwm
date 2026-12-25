@@ -173,6 +173,13 @@ def drag_latency_summary(log, expected=HZ * SECONDS * len(PHASES)):
     return next(row for row in rows if "recording=0 " in row)
 
 
+def adaptive_guard_summary(lines, expected_us):
+    rows = [row for row in lines if row.startswith("clint-adaptive-guard ")]
+    if rows != [f"clint-adaptive-guard guard_us={expected_us}"]:
+        raise RuntimeError("missing or incorrect adaptive readiness guard")
+    return rows[0]
+
+
 def adaptive_uncertainty_summary(lines):
     rows = [row for row in lines if row.startswith("clint-adaptive-uncertainty ")]
     if len(rows) != 1:

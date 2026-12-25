@@ -306,6 +306,8 @@ pub const Kms = struct {
             std.debug.print("clint-adaptive-uncertainty observations={d} escalated={d} max_streak={d} max_window={d}\n", .{
                 self.adaptive.uncertainty_events, self.adaptive.uncertainty_escalated, self.adaptive.uncertainty_max_streak, self.adaptive.uncertainty_max_window,
             });
+        if (self.late_adaptive and self.late_overlay_uncertainty and self.overlay_live)
+            std.debug.print("clint-adaptive-guard guard_us={d}\n", .{self.adaptive.readiness_slack_ns / 1000});
         c.desktop_stop_capture(server);
         c.direct_input_stop(self.input);
         self.input = null;
@@ -615,6 +617,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const margin_env = c.getenv("REDIWM_NATIVE_LATE_MARGIN_MS");
     const adaptive_env = c.getenv("REDIWM_NATIVE_ADAPTIVE_RESERVE");
     const uncertainty_env = c.getenv("REDIWM_NATIVE_OVERLAY_ADAPTIVE_UNCERTAINTY");
+    const guard_env = c.getenv("REDIWM_NATIVE_OVERLAY_ADAPTIVE_GUARD4");
     const margin_ms: u32 = if (margin_env != null and fence_timing)
         std.fmt.parseInt(u32, std.mem.span(@as([*:0]const u8, @ptrCast(margin_env))), 10) catch 0
     else 0;
@@ -642,6 +645,9 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .cursor_immediate = cursor_immediate_env != null and c.strcmp(cursor_immediate_env, "1") == 0,
         .late_enabled = late_env != null and c.strcmp(late_env, "1") == 0,
         .late_budget = .{ .requested_ms = if (margin_ms >= 5 and margin_ms <= 25) margin_ms else 0 },
+        .adaptive = .{ .readiness_slack_ns = if (overlay_live_env != null and c.strcmp(overlay_live_env, "1") == 0 and
+            uncertainty_env != null and c.strcmp(uncertainty_env, "1") == 0 and guard_env != null and c.strcmp(guard_env, "1") == 0)
+            4 * std.time.ns_per_ms else 2 * std.time.ns_per_ms },
         .late_overlay_uncertainty = uncertainty_env != null and c.strcmp(uncertainty_env, "1") == 0,
         .late_adaptive = margin_ms == 0 and adaptive_env != null and c.strcmp(adaptive_env, "1") == 0 and
             (fence_timing or (idle_env != null and c.strcmp(idle_env, "1") == 0)),

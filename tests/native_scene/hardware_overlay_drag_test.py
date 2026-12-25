@@ -132,6 +132,11 @@ class DragTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 drag.adaptive_uncertainty_summary(rows)
 
+    def test_guard_comparison_requires_requested_readiness_slack(self):
+        self.assertIn("guard_us=4000", drag.adaptive_guard_summary(["clint-adaptive-guard guard_us=4000"], 4000))
+        with self.assertRaises(RuntimeError):
+            drag.adaptive_guard_summary(["clint-adaptive-guard guard_us=2000"], 4000)
+
     def test_session_drains_then_terminates_on_success(self):
         session = Mock()
         session.poll.return_value = None

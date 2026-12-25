@@ -88,7 +88,7 @@ test "a new risk reverts the budget for the rest of the experiment" {
 // requires an entire new window of consecutive healthy completions.
 pub const Adaptive = struct {
     const window = 120;
-    const guard = 2 * ms;
+    const risk_step = 2 * ms;
     const floor = 3 * ms;
     const step = ms / 2;
     const uncertainty_limit = 3;
@@ -105,6 +105,7 @@ pub const Adaptive = struct {
     uncertainty_max_streak: u32 = 0,
     uncertainty_window: u32 = 0,
     uncertainty_max_window: u32 = 0,
+    readiness_slack_ns: u64 = 2 * ms,
     margin_ns: u64 = 0,
     streak: u32 = 0,
     worst_ns: u64 = 0,
@@ -117,8 +118,8 @@ pub const Adaptive = struct {
     min_ns: u64 = 0,
     max_ns: u64 = 0,
 
-    fn initial(period: u64) u64 {
-        return @min(period, @max(period / 2, floor));
+    fn initial(self: *const Adaptive, period: u64) u64 {
+        return @min(period, @max(period / 2, @max(floor, self.readiness_slack_ns)));
     }
 
     fn remember(self: *Adaptive) void {
@@ -155,7 +156,7 @@ pub const Adaptive = struct {
             self.risks = risks;
             self.uncertainties = uncertainties;
             self.uncertainty_streak = 0;
-            self.margin_ns = initial(period);
+            self.margin_ns = self.initial(period);
             self.resetWindow();
             self.epochs += 1;
             self.remember();
@@ -165,7 +166,7 @@ pub const Adaptive = struct {
         const gap = completed - self.completed;
         if (!fresh and risks == self.risks and uncertainties == self.uncertainties) return separate_unknown and self.uncertainty_streak != 0;
         const unknown = uncertainties != self.uncertainties or (fresh and (gap != 1 or cost_ns == 0));
-        var risk = risks != self.risks or (fresh and cost_ns != 0 and cost_ns +| guard > self.margin_ns) or (!separate_unknown and unknown);
+        var risk = risks != self.risks or (fresh and cost_ns != 0 and cost_ns +| self.readiness_slack_ns > self.margin_ns) or (!separate_unknown and unknown);
         self.completed = completed;
         self.risks = risks;
         self.uncertainties = uncertainties;
@@ -184,7 +185,7 @@ pub const Adaptive = struct {
         if (risk) {
             self.risk_events += 1;
             self.resetWindow();
-            const safe = @min(period, @max(initial(period), @max(self.margin_ns +| guard, cost_ns +| guard)));
+            const safe = @min(period, @max(self.initial(period), @max(self.margin_ns +| risk_step, cost_ns +| self.readiness_slack_ns)));
             if (safe > self.margin_ns) self.widened += 1;
             self.margin_ns = safe;
             self.remember();
@@ -194,7 +195,7 @@ pub const Adaptive = struct {
         self.streak += 1;
         self.worst_ns = @max(self.worst_ns, cost_ns);
         if (self.streak >= window) {
-            const next = @min(period, @max(floor, @max(self.worst_ns +| guard, self.margin_ns -| step)));
+            const next = @min(period, @max(floor, @max(self.worst_ns +| self.readiness_slack_ns, self.margin_ns -| step)));
             if (next < self.margin_ns) {
                 self.margin_ns = next;
                 self.tightened += 1;
@@ -297,4 +298,18 @@ test "dense alternating unknown overlay samples cannot train a smaller margin" {
     try std.testing.expectEqual(@as(u32, 12), adapt.uncertainty_max_window);
     try std.testing.expectEqual(@as(u64, 10 * ms), adapt.margin_ns);
     try std.testing.expectEqual(@as(u32, 1), adapt.streak);
+}
+
+
+test "four millisecond readiness slack keeps tightening bounded and reacts to expensive work" {
+    var adapt: Adaptive = .{ .readiness_slack_ns = 4 * ms };
+    const period = 16 * ms;
+    _ = adapt.observeOverlay(1, period, 0, 0, 0, 0);
+    for (1..1201) |i| try std.testing.expect(!adapt.observeOverlay(1, period, i, 0, 0, ms));
+    try std.testing.expectEqual(@as(u64, 5 * ms), adapt.margin_ns);
+    try std.testing.expect(adapt.observeOverlay(1, period, 1201, 0, 0, 2 * ms));
+    try std.testing.expectEqual(@as(u64, 8 * ms), adapt.margin_ns);
+    try std.testing.expect(adapt.observeOverlay(2, 4 * ms, 0, 0, 0, 0));
+    try std.testing.expectEqual(@as(u64, 4 * ms), adapt.margin_ns);
+    try std.testing.expectEqual(@as(u32, 0), delayMs(30 * ms, 30 * ms, 4 * ms, 30 * ms, adapt.margin_ns));
 }
