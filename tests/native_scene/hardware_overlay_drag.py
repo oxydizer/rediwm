@@ -129,6 +129,29 @@ def promotion_coverage(summary, reuse):
     return f"drag-promotion-coverage completed={completed} rejected={rejected} requests={requested}"
 
 
+def resize_coverage(rows):
+    if len(rows) != 1:
+        raise RuntimeError("missing or repeated resize summary")
+    values = overlay_fields(rows[0])
+    expected = {"attempts", "deferred", "rejected", "accepted", "completed", "size_changes",
+                "current", "waiting", "max_gap_px", "readbacks", "readback_failed"}
+    if set(values) != expected or any(value < 0 for value in values.values()):
+        raise RuntimeError("malformed resize summary")
+    if (values["attempts"] != values["deferred"] + values["rejected"] + values["accepted"] or
+            values["accepted"] != values["completed"] or
+            values["current"] + values["waiting"] != values["completed"]):
+        raise RuntimeError("incomplete resize accounting")
+    if values["size_changes"] < 10 or values["size_changes"] > values["completed"] or not values["current"]:
+        raise RuntimeError("insufficient distinct committed-size presentations")
+    if values["readback_failed"] or values["readbacks"] != (values["size_changes"] + 15) // 16:
+        raise RuntimeError("resize plane size readback did not qualify")
+    if not values["waiting"] and values["max_gap_px"]:
+        raise RuntimeError("inconsistent committed/requested geometry")
+    return ("resize-PASS: committed size changes and 1:1 plane readbacks "
+            f"completed={values['completed']} size_changes={values['size_changes']} "
+            f"pending_client={values['waiting']} max_gap_px={values['max_gap_px']}")
+
+
 def drag_latency_summary(log, expected=HZ * SECONDS * len(PHASES)):
     rows = [line for line in log.splitlines() if line.startswith("clint-move-latency ")]
     if len(rows) != 2:

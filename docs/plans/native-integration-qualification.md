@@ -877,3 +877,44 @@ exit must emit the same complete summaries. The original timeouts remain
 safety ceilings, not mandatory waits; manual runs still use the entire
 requested duration. Compare new runs only after all coverage, lifecycle and
 accounting gates pass.
+
+The corrected comparison on `faaed94b` (same Renoir output, all three runs
+on AC power) completed 2121 of 2124 moves per mode; three were no-ops.
+Legacy/full/reuse used 0.470/0.590/0.170 CPU seconds per 36 seconds.
+Full and reuse completed 2140/2141 promoted flips respectively, with no
+rejections. Reuse completed 2015 position-only flips, 121 readbacks and no
+readback failures. Mean movement-to-presentation was 15.585/15.328/14.333
+ms; p95 ceilings were 30/30.5/30.5 ms. This is a single controlled workload,
+not a claim of general compositor or input-to-photon latency.
+
+### Live Wayland resize (first opt-in qualification)
+
+`--overlay-live --overlay-resize` makes real Wayland resize grabs candidates.
+The normal xdg resize configure, acknowledgement, buffer commit, damage and
+window placement are unchanged. Require committed RESIZING state, positive
+actual bounds and the original fixed opposite edges. Invalid geometry and
+unsupported output/plane/occlusion states use the normal primary composition
+path. Never enlarge or scale a stale client image to the requested size.
+An outstanding configure can leave committed geometry behind the pointer;
+measure that as pending-client geometry, not compositor presentation latency.
+
+A size change uses the inactive slot at its actual dimensions and an atomic
+TEST_ONLY check before queueing the paired primary/window/cursor commit.
+Position-only reuse, if separately enabled, still requires identical geometry
+and scene evidence. Read back overlay FB and both source and destination sizes
+after the first changed-size completion and every sixteenth thereafter. No
+buffer currently displayed or awaiting presentation is reallocated. Release
+or fallback uses the existing atomic demotion and software cursor handoff.
+
+Manual physical gate: use an ordinary native Wayland application such as
+Files or Editor. Resize continuously from right/bottom and left/top corners;
+pause briefly at final sizes while still holding the grab; release. Repeat
+with a changing native app. Keep the final seconds idle before the deadline.
+Observe unchanged opposite edges, no duplicated content, no stretch, and no
+cursor gap on release. The run must complete at least ten committed size
+changes; require one caught-up frame, balanced resize and ordinary overlay
+accounting, matching readbacks and no readback errors. The maximum requested
+versus committed edge difference is evidence of client lag, not a photon
+measurement. This is a feasibility gate before automated resize A/B and
+allocation optimization. It does not qualify scaling, X11, multi-output,
+capture, fullscreen, HDR, or default activation.

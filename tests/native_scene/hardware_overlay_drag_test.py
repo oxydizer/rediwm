@@ -77,6 +77,21 @@ class DragTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "does not balance"):
             drag.check_rejections(valid, [reasons.replace("cursor_buffer=3", "cursor_buffer=2")])
 
+    def test_resize_coverage_requires_changed_sizes_and_readbacks(self):
+        valid = ("clint-live-overlay resize attempts=110 deferred=4 rejected=6 accepted=100 completed=100 "
+                 "size_changes=35 current=80 waiting=20 max_gap_px=12 readbacks=3 readback_failed=0")
+        self.assertIn("resize-PASS", drag.resize_coverage([valid]))
+        for bad in (valid.replace("size_changes=35", "size_changes=1"),
+                    valid.replace("completed=100", "completed=99"),
+                    valid.replace("deferred=4", "deferred=5"),
+                    valid.replace("readbacks=3", "readbacks=2"),
+                    valid.replace("readback_failed=0", "readback_failed=1"),
+                    valid.replace("current=80", "current=0").replace("waiting=20", "waiting=100")):
+            with self.assertRaises(RuntimeError):
+                drag.resize_coverage([bad])
+        with self.assertRaises(RuntimeError):
+            drag.resize_coverage([])
+
     def test_session_drains_then_terminates_on_success(self):
         session = Mock()
         session.poll.return_value = None

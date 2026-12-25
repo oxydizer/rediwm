@@ -359,18 +359,25 @@ pub const Controller = struct {
         const kms = self.kms;
         const server = kms.server;
         const seat = server.seat;
-        const target = if (seat != null and seat.*.grab.edges == 0) seat.*.grab.target else null;
+        const resizing = kms.overlay_resize and seat != null and seat.*.grab.edges != 0 and seat.*.grab.target != null;
+        const target = if (seat != null and (seat.*.grab.edges == 0 or resizing)) seat.*.grab.target else null;
+        if (!resizing) self.live.resize_id = 0;
         const slot = 1 - self.front;
         if (target != null and kms.session != null and kms.count == 1 and self.enabled and self.usesGpu() and self.gpu_front and
             self.hdr == null and !self.bypass and !server.capture_suspended and server.locker == null and
             !c.desktop_capturing(server) and !c.capture_requested(server, self.index) and
             seat.*.transfer == null and c.popup_grab(server) == null) {
-            if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, kms.overlay_window_clip, target, cursor, self)) {
-                self.hardware_cursor = true;
-                self.noteAtomicQueue();
-                return true;
+            const sample = if (resizing) self.live.resizeCandidate(&seat.*.grab) else null;
+            if (!resizing or sample != null) {
+                if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, kms.overlay_window_clip, resizing, target, cursor, self)) {
+                    if (sample) |frame| self.live.resizeAccepted(frame);
+                    self.hardware_cursor = true;
+                    self.noteAtomicQueue();
+                    return true;
+                }
+                self.live.rejected += 1;
+                if (resizing) self.live.resize_rejected += 1;
             }
-            self.live.rejected += 1;
         }
         if (!self.live.active) return null;
         // Restore all scene content before detaching the overlay. The cursor
@@ -608,6 +615,10 @@ pub const Controller = struct {
             if (self.kms.overlay_live and self.live.active) {
                 self.live.completed += 1;
                 self.live.completeEdge();
+                if (!self.live.resizePresented(self.kms.fd, self.front)) {
+                    std.debug.print("clint-live-overlay FAIL resize plane readback\n", .{});
+                    c.desktop_session_failed(server);
+                }
             }
             if (self.kms.overlay_live and self.live.demoting) {
                 self.live.restored += 1;

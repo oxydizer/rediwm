@@ -703,6 +703,22 @@ pub const Live = struct {
     clipped_window_accepted: u64 = 0,
     clipped_window_completed: u64 = 0,
     clipped_window_rejected: u64 = 0,
+    resize_attempts: u64 = 0,
+    resize_deferred: u64 = 0,
+    resize_rejected: u64 = 0,
+    resize_accepted: u64 = 0,
+    resize_completed: u64 = 0,
+    resize_size_changes: u64 = 0,
+    resize_current: u64 = 0,
+    resize_waiting: u64 = 0,
+    resize_max_gap_px: u64 = 0,
+    resize_readbacks: u64 = 0,
+    resize_readback_failed: u64 = 0,
+    resize_pending: ?window_model.ResizeFrame = null,
+    resize_changed: bool = false,
+    resize_id: u64 = 0,
+    resize_initial: window_model.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+    resize_last: window_model.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     last_rect: c.struct_rediwm_snap = .{},
     last_cursor: c.struct_rediwm_snap = .{},
 
@@ -732,7 +748,71 @@ pub const Live = struct {
         return false;
     }
 
-    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque) bool {
+    pub fn resizeCandidate(self: *Live, grab: *const c.struct_grab) ?window_model.ResizeFrame {
+        self.resize_attempts += 1;
+        const window: *c.struct_surface = grab.target;
+        const initial = windowBox(grab.initial);
+        if (self.resize_id != window.map_id or !std.meta.eql(self.resize_initial, initial)) {
+            self.resize_id = window.map_id;
+            self.resize_initial = initial;
+            self.resize_last = initial;
+        }
+        // A Wayland configure is not a buffer commit. Wait for the client
+        // to enter RESIZING; the scene then contains its actual geometry.
+        if (window.top != null and window.window.ack.state == c.XDG_TOPLEVEL_STATE_RESIZING) {
+            if (window_model.resizeFrame(initial, windowBox(grab.requested), windowBox(c.window_bounds(window)), grab.edges)) |frame| return frame;
+        }
+        self.resize_deferred += 1;
+        return null;
+    }
+
+    pub fn resizeAccepted(self: *Live, frame: window_model.ResizeFrame) void {
+        self.resize_accepted += 1;
+        self.resize_pending = frame;
+        self.resize_changed = frame.box.width != self.resize_last.width or frame.box.height != self.resize_last.height;
+        self.resize_last = frame.box;
+    }
+
+    // Sample the actual DRM state after completion, not just a request.
+    // Compare cached property IDs in one read, including both source and
+    // destination size. A resize always uses a 1:1 committed-size buffer.
+    fn checkResizePlane(self: *Live, fd: c_int, front: u1) bool {
+        const plane = self.overlay.?;
+        const props: *c.drmModeObjectProperties = c.drmModeObjectGetProperties(fd, plane.id, c.DRM_MODE_OBJECT_PLANE) orelse return false;
+        defer c.drmModeFreeObjectProperties(props);
+        const visible = &self.slots[front];
+        const ids = [_]u32{ plane.fb, plane.src_w, plane.src_h, plane.w, plane.h };
+        const values = [_]u64{ c.kms_overlay_fb(visible.window), @as(u64, visible.width) << 16, @as(u64, visible.height) << 16, visible.width, visible.height };
+        var checked: usize = 0;
+        for (0..props.count_props) |i| {
+            for (ids, values) |id, expected| {
+                if (props.props[i] != id) continue;
+                if (props.prop_values[i] != expected) return false;
+                checked += 1;
+            }
+        }
+        return checked == ids.len;
+    }
+
+    pub fn resizePresented(self: *Live, fd: c_int, front: u1) bool {
+        const frame = self.resize_pending orelse return true;
+        self.resize_pending = null;
+        self.resize_completed += 1;
+        self.resize_max_gap_px = @max(self.resize_max_gap_px, frame.gap_px);
+        if (frame.gap_px == 0) self.resize_current += 1 else self.resize_waiting += 1;
+        if (!self.resize_changed) return true;
+        self.resize_size_changes += 1;
+        // One bounded readback on the first changed size, then every 16.
+        if ((self.resize_size_changes - 1) % 16 != 0) return true;
+        if (!self.checkResizePlane(fd, front)) {
+            self.resize_readback_failed += 1;
+            return false;
+        }
+        self.resize_readbacks += 1;
+        return true;
+    }
+
+    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, resizing: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque) bool {
         var reason: Reject = undefined;
         const rect = liveBox(head, window, allow_window_clip, &reason) orelse return self.refuse(reason);
         if (head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen) return self.refuse(.mode);
@@ -824,7 +904,8 @@ pub const Live = struct {
         if (!self.primary.?.enable(request, path.crtc, fb, @intCast(head.pixels.width), @intCast(head.pixels.height), .{ .x = 0, .y = 0 }) or
             !self.overlay.?.enableSigned(request, path.crtc, c.kms_overlay_fb(target.window), w, h, @intCast(@as(i64, rect.x) - head.box.x), @intCast(@as(i64, rect.y) - head.box.y)) or
             !self.cursor.?.enableSigned(request, path.crtc, target.arrow.fb, self.cw, self.ch, box.x, box.y)) return self.refuse(.request);
-        if (!self.active and c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) return self.refuse(.test_commit);
+        if ((!self.active or (resizing and (rect.width != self.last_rect.width or rect.height != self.last_rect.height))) and
+            c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) return self.refuse(.test_commit);
         const queue_at = nowNs();
         if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) != 0) return self.refuse(.commit);
         self.queued_ns = queue_at;
@@ -914,6 +995,7 @@ pub const Live = struct {
         // One bounded summary per controller, not logging on each frame.
         const r = self.reasons;
         std.debug.print("clint-live-overlay rejections geometry={d} occluded={d} no_content={d} mode={d} no_cursor={d} planes={d} cursor_bounds={d} allocation={d} window_render={d} cursor_buffer={d} background={d} request={d} test_commit={d} commit={d}\n", .{ r[@intFromEnum(Reject.geometry)], r[@intFromEnum(Reject.occluded)], r[@intFromEnum(Reject.no_content)], r[@intFromEnum(Reject.mode)], r[@intFromEnum(Reject.no_cursor)], r[@intFromEnum(Reject.planes)], r[@intFromEnum(Reject.cursor_bounds)], r[@intFromEnum(Reject.allocation)], r[@intFromEnum(Reject.window_render)], r[@intFromEnum(Reject.cursor_buffer)], r[@intFromEnum(Reject.background)], r[@intFromEnum(Reject.request)], r[@intFromEnum(Reject.test_commit)], r[@intFromEnum(Reject.commit)] });
+        std.debug.print("clint-live-overlay resize attempts={d} deferred={d} rejected={d} accepted={d} completed={d} size_changes={d} current={d} waiting={d} max_gap_px={d} readbacks={d} readback_failed={d}\n", .{ self.resize_attempts, self.resize_deferred, self.resize_rejected, self.resize_accepted, self.resize_completed, self.resize_size_changes, self.resize_current, self.resize_waiting, self.resize_max_gap_px, self.resize_readbacks, self.resize_readback_failed });
         std.debug.print("clint-live-overlay summary entered={d} frames={d} exited={d} rejected={d} completed={d} restored={d} repainted={d} reused={d} reused_completed={d} reuse_rejected={d} readbacks={d} readback_failed={d} edge_attempted={d} edge_accepted={d} edge_completed={d} edge_rejected={d} window_clip_attempted={d} window_clip_accepted={d} window_clip_completed={d} window_clip_rejected={d}\n", .{ self.entered, self.frames, self.exited, self.rejected, self.completed, self.restored, self.repainted, self.reused, self.reused_completed, self.reuse_rejected, self.readbacks, self.readback_failed, self.edge_attempted, self.edge_accepted, self.edge_completed, self.edge_rejected, self.clipped_window_attempted, self.clipped_window_accepted, self.clipped_window_completed, self.clipped_window_rejected });
     }
 };

@@ -172,6 +172,7 @@ def main() -> int:
     parser.add_argument("--overlay-window-gpu", action="store_true", help="GPU-resident window render instead of CPU materialization for real-window TEST_ONLY")
     parser.add_argument("--overlay-window-clip", action="store_true", help="Qualify a partly off-screen window without cropping its source or moving its cursor")
     parser.add_argument("--overlay-edge-cursor", action="store_true", help="Allow a visible cursor at signed/clipped screen coordinates")
+    parser.add_argument("--overlay-resize", action="store_true", help="Opt-in real Wayland resize promotion using committed buffers and the original fixed edges")
     parser.add_argument("--overlay-reuse", action="store_true", help="Require position-only paired overlay flips with unchanged scene")
     overlay.add_argument("--overlay-live", action="store_true", help="Experimental real-window atomic promotion/demotion with paired cursor")
     overlay.add_argument("--overlay-window-probe", action="store_true", help="TEST_ONLY actual grabbed application snapshot on an idle RGB overlay")
@@ -199,11 +200,13 @@ def main() -> int:
     if args.overlay_drag_benchmark:
         if (not args.supervised or not args.xwayland_gl or args.duration < 70 or args.wlroots or
             args.benchmark or args.idle_benchmark or args.cursor_probe or args.late_schedule or
-            args.overlay_edge_cursor or args.overlay_window_clip or args.overlay_reuse or args.gpu_capture or args.fresh_capture_staging or
+            args.overlay_edge_cursor or args.overlay_window_clip or args.overlay_resize or args.overlay_reuse or args.gpu_capture or args.fresh_capture_staging or
             args.profile_kms or args.profile_kms_target or args.profile_kms_fence or args.profile_move_latency):
             parser.error("--overlay-drag-benchmark requires private supervised native --xwayland-gl, duration >= 70 and no other workload or probe")
         args.overlay_live = args.overlay_drag_benchmark != "legacy"
         args.overlay_reuse = args.overlay_drag_benchmark == "reuse"
+    if args.overlay_resize and not args.overlay_live:
+        parser.error("--overlay-resize requires --overlay-live")
     if args.overlay_window_clip and not args.overlay_live:
         parser.error("--overlay-window-clip requires --overlay-live")
     if args.overlay_edge_cursor and not args.overlay_live:
@@ -320,6 +323,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_OVERLAY_EDGE_CURSOR", None)
     if args.overlay_edge_cursor:
         env["REDIWM_NATIVE_OVERLAY_EDGE_CURSOR"] = "1"
+    env.pop("REDIWM_NATIVE_OVERLAY_RESIZE", None)
+    if args.overlay_resize:
+        env["REDIWM_NATIVE_OVERLAY_RESIZE"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_REUSE", None)
     if args.overlay_reuse:
         env["REDIWM_NATIVE_OVERLAY_REUSE"] = "1"
@@ -438,10 +444,12 @@ def main() -> int:
         match = re.search(r"entered=(\d+) frames=(\d+) exited=(\d+) rejected=\d+ completed=(\d+) restored=(\d+)", summaries[-1])
         reason_rows = [line for line in rows if line.startswith("clint-live-overlay rejections ")]
         try:
-            from hardware_overlay_drag import check_rejections, promotion_coverage
+            from hardware_overlay_drag import check_rejections, promotion_coverage, resize_coverage
             check_rejections(summaries[-1], reason_rows)
             if args.overlay_drag_benchmark:
                 print(promotion_coverage(summaries[-1], args.overlay_reuse), flush=True)
+            if args.overlay_resize:
+                print(resize_coverage([line for line in rows if line.startswith("clint-live-overlay resize ")]), flush=True)
         except (KeyError, ValueError, RuntimeError) as err:
             print(f"overlay coverage-FAIL: {err}", flush=True)
             return 1

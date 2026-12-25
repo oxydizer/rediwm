@@ -113,3 +113,56 @@ test "visible clipped region preserves original full group and rejects oversized
     try std.testing.expectEqualDeep(Box{ .x = -120, .y = 1090, .width = 350, .height = 270 }, group);
     try std.testing.expect(enclose(full, .{ .x = std.math.maxInt(i32), .y = 0, .width = 32, .height = 32 }, 8192) == null);
 }
+
+// Only committed client geometry may be scanned out. The opposite edge of
+// the original grab remains fixed. A slow client's requested size is not a
+// framebuffer size; track the disagreement rather than stretching its image.
+pub const ResizeFrame = struct { box: Box, gap_px: u64 };
+pub fn resizeFrame(initial: Box, requested: Box, committed: Box, edges: u32) ?ResizeFrame {
+    // xdg_toplevel.resize_edge: top=1 bottom=2 left=4 right=8.
+    if (edges == 0 or edges & ~@as(u32, 15) != 0 or edges & 3 == 3 or edges & 12 == 12) return null;
+    for ([_]Box{ initial, requested, committed }) |box| {
+        if (box.width <= 0 or box.height <= 0) return null;
+    }
+    for ([_]Box{ requested, committed }) |box| {
+        if (edges & 4 != 0) {
+            if (@as(i64, box.x) + box.width != @as(i64, initial.x) + initial.width) return null;
+        } else if (box.x != initial.x or (edges & 8 == 0 and box.width != initial.width)) return null;
+        if (edges & 1 != 0) {
+            if (@as(i64, box.y) + box.height != @as(i64, initial.y) + initial.height) return null;
+        } else if (box.y != initial.y or (edges & 2 == 0 and box.height != initial.height)) return null;
+    }
+    return .{
+        .box = committed,
+        .gap_px = @max(@abs(@as(i64, requested.width) - committed.width), @abs(@as(i64, requested.height) - committed.height)),
+    };
+}
+
+test "resize preserves fixed edges and never substitutes requested geometry for committed content" {
+    const initial: Box = .{ .x = 100, .y = 200, .width = 400, .height = 300 };
+    const requested: Box = .{ .x = 60, .y = 170, .width = 440, .height = 330 };
+    const committed: Box = .{ .x = 80, .y = 190, .width = 420, .height = 310 };
+    const pending = resizeFrame(initial, requested, committed, 5).?;
+    try std.testing.expectEqualDeep(committed, pending.box);
+    try std.testing.expectEqual(@as(u64, 20), pending.gap_px);
+    try std.testing.expectEqual(@as(u64, 0), resizeFrame(initial, requested, requested, 5).?.gap_px);
+    var bad = committed;
+    bad.x += 1;
+    try std.testing.expect(resizeFrame(initial, requested, bad, 5) == null);
+    try std.testing.expect(resizeFrame(initial, requested, committed, 15) == null);
+    try std.testing.expect(resizeFrame(initial, requested, committed, 0) == null);
+}
+
+test "resize checks ungrabbed dimensions and right bottom anchors" {
+    const initial: Box = .{ .x = 100, .y = 200, .width = 400, .height = 300 };
+    const request: Box = .{ .x = 100, .y = 200, .width = 500, .height = 300 };
+    try std.testing.expect(resizeFrame(initial, request, request, 8) != null);
+    var bad = request;
+    bad.height += 1;
+    try std.testing.expect(resizeFrame(initial, request, bad, 8) == null);
+    bad = request;
+    bad.y -= 1;
+    try std.testing.expect(resizeFrame(initial, request, bad, 8) == null);
+    const corner: Box = .{ .x = 100, .y = 200, .width = 500, .height = 350 };
+    try std.testing.expect(resizeFrame(initial, corner, corner, 10) != null);
+}
