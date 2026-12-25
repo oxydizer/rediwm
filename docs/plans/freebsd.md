@@ -85,7 +85,7 @@ primary platform; the port must not change Linux behavior or cost.
 | --- | --- | --- |
 | pidfd in `child.h` (the C side) | terminal engine, dm | kqueue `EVFILT_PROC`/`NOTE_EXIT` like the Zig side. Handles on other processes (client pids, IPC peers, monitor) need an identity check (start time from `kern.proc`; the monitor's actions already do); `Handle.pid()` (fdinfo) has no counterpart. |
 | `signalfd`, `epoll` | dm | kqueue `EVFILT_SIGNAL`, kqueue. The supervisor is ported. |
-| `/proc/self/fd`, `fdinfo` | spawn paths; fd-as-path opens in `files/properties`, `pdf/print.c`, `pdf/sandbox.c`, `files/terminal/child.c` | `closefrom` for spawn paths; the path form needs `fdescfs` or `*at` calls, per site. |
+| `/proc/self/fd`, `fdinfo` | spawn paths; fd-as-path opens in `files/properties`, `pdf/print.zig`, `pdf/sandbox.c`, `files/terminal/child.c` | `closefrom` for spawn paths; the path form needs `fdescfs` or `*at` calls, per site. |
 | `pty.h`, `SCM_CREDENTIALS`, `/proc` walks | Files terminal engine | `ft_start` refuses on FreeBSD. Port the per-message check (`SCM_CREDS` is sender-attached, so `bash.c` would send it) and the session teardown walk (`kern.proc` by session); needs a FreeBSD to test on. |
 | `/proc/<pid>` leftovers | `detectSandbox` (no Flatpak: "not sandboxed"), editor memory probe, `session_restart` (Linux install tool) | A failed read means "not sandboxed" or no check; supervisor teardown uses the proc backend. |
 | `DRM_IOCTL_VERSION` | `Output.zig` | `drmGetVersion`; skipped on FreeBSD (a hypervisor-GPU workaround only). |

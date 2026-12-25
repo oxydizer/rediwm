@@ -304,9 +304,10 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         .use_lld = use_llvm,
     });
     pdf.root_module.addImport("wayland", wayland);
+    pdf.root_module.addImport("dbus", ctx.dbus_mod);
     pdf.root_module.addCSourceFile(.{ .file = b.path("src/pdf/sandbox.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     pdf.root_module.addCSourceFile(.{ .file = b.path("src/pdf/print.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    inline for (.{ "wayland-client", "poppler-glib", "cairo", "gio-2.0", "gobject-2.0", "glib-2.0", "xkbcommon" }) |lib| pdf.root_module.linkSystemLibrary(lib, .{});
+    inline for (.{ "wayland-client", "wayland-server", "poppler-glib", "cairo", "gobject-2.0", "glib-2.0", "xkbcommon" }) |lib| pdf.root_module.linkSystemLibrary(lib, .{});
     const install_pdf = b.addInstallArtifact(pdf, .{});
     const pdf_entry = b.addInstallFileWithDir(localizedData(b, i18n_tool, ctx.layout.prefix, "data/rediwm-pdf.desktop"), .prefix, "share/applications/rediwm-pdf.desktop");
     b.getInstallStep().dependOn(&install_pdf.step);

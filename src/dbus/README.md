@@ -128,7 +128,9 @@ caps queued output at 8 MiB. Malformed input closes the connection and logs
 an error; it is never passed to a handler. `openSystemWithFds` opts into Unix
 descriptor negotiation and reception (up to 16 descriptors per message).
 Received descriptors are borrowed during dispatch and closed afterward; duplicate
-one if it must outlive the callback. Sending descriptors remains unsupported.
+one if it must outlive the callback. On such a connection `callWithFd` sends one
+descriptor with a call, as index 0 of its `h` argument. It is duplicated when the
+call is queued, so the caller can close its own at once.
 There is no automatic introspection, reconnect, or bus activation fallback.
 Authentication supports EXTERNAL only.
 

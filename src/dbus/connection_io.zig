@@ -27,14 +27,17 @@ pub fn allocateSerial(self: *Connection) u32 {
 }
 
 pub fn send(self: *Connection, kind: wire.Kind, flags: u8, value: u32, h: wire.Headers, body: *const wire.Writer) !void {
-    return sendWithRequiredBytes(self, kind, flags, value, h, body, null);
+    return sendMessage(self, kind, flags, value, h, body, null, null);
 }
 
 /// Report the encoded size only when queue saturation is retryable.
 /// The output belongs to the caller; no encoded message is retained.
-pub fn sendWithRequiredBytes(self: *Connection, kind: wire.Kind, flags: u8, value: u32, h: wire.Headers, body: *const wire.Writer, required_bytes: ?*usize) !void {
+/// `fd` travels with the message. It is duplicated: the caller keeps its own.
+pub fn sendMessage(self: *Connection, kind: wire.Kind, flags: u8, value: u32, h: wire.Headers, body: *const wire.Writer, fd: ?c_int, required_bytes: ?*usize) !void {
     if (self.closed) return error.Disconnected;
-    var message = try wire.encode(self.allocator, kind, flags, value, h, body);
+    var headers = h;
+    headers.unix_fds = if (fd != null) 1 else 0;
+    var message = try wire.encode(self.allocator, kind, flags, value, headers, body);
     defer message.deinit();
     if (message.bytes.items.len > queue_limit) return error.MessageTooLarge;
     if (message.bytes.items.len > queue_limit - (self.write_buf.items.len - self.write_offset)) {
@@ -45,7 +48,14 @@ pub fn sendWithRequiredBytes(self: *Connection, kind: wire.Kind, flags: u8, valu
     const old_len = self.write_buf.items.len;
     try self.write_buf.appendSlice(self.allocator, message.bytes.items);
     errdefer self.write_buf.items.len = old_len;
-    try self.interest();
+    if (fd) |original| {
+        const copy = c.fcntl(original, std.posix.F.DUPFD_CLOEXEC, @as(c_int, 0));
+        if (copy < 0) return error.DuplicateFailed;
+        errdefer _ = c.close(copy);
+        try self.write_fds.append(self.allocator, .{ .offset = old_len, .fd = copy });
+        errdefer _ = self.write_fds.pop();
+        try self.interest();
+    } else try self.interest();
 }
 
 pub fn compactWrites(self: *Connection) void {
@@ -53,6 +63,7 @@ pub fn compactWrites(self: *Connection) void {
     std.mem.copyForwards(u8, self.write_buf.items[0..remaining.len], remaining);
     if (self.wipe_buffers) std.crypto.secureZero(u8, self.write_buf.items[remaining.len..]);
     self.write_buf.items.len = remaining.len;
+    for (self.write_fds.items) |*queued| queued.offset -= self.write_offset;
     self.write_offset = 0;
 }
 
@@ -235,15 +246,31 @@ pub fn flush(self: *Connection) !void {
 }
 
 pub fn write(self: *Connection) !void {
-    const data = self.write_buf.items[self.write_offset..];
+    var end = self.write_buf.items.len;
+    // A descriptor goes with the first byte of its message, so a write stops
+    // before the next message that has one.
+    var fd: ?c_int = null;
+    for (self.write_fds.items) |queued| {
+        if (queued.offset > self.write_offset) {
+            end = queued.offset;
+            break;
+        }
+        fd = queued.fd;
+    }
+    const data = self.write_buf.items[self.write_offset..end];
     if (data.len == 0) return;
-    const sent = c.send(self.fd, data.ptr, data.len, std.posix.MSG.NOSIGNAL);
+    const sent = if (fd) |copy| sendWithFd(self.fd, data, copy) else c.send(self.fd, data.ptr, data.len, std.posix.MSG.NOSIGNAL);
     if (sent < 0) {
         const err = std.posix.errno(sent);
         if (err == .AGAIN or err == .INTR) return;
         return error.WriteFailed;
     }
     if (sent == 0) return error.Disconnected;
+    // Even a partial write has delivered the descriptor.
+    if (fd) |copy| {
+        _ = self.write_fds.orderedRemove(0);
+        _ = c.close(copy);
+    }
     self.write_offset += @intCast(sent);
     self.compactWrites();
     // Socket progress may now admit a previously rejected whole message.
@@ -253,6 +280,20 @@ pub fn write(self: *Connection) !void {
     self.checkCapacityInterest() catch |err| {
         log.warn("capacity notification scheduling failed: {}", .{err});
     };
+}
+
+fn sendWithFd(socket: c_int, data: []const u8, fd: c_int) isize {
+    var iov: std.posix.iovec_const = .{ .base = data.ptr, .len = data.len };
+    var control: [std.mem.alignForward(usize, cmsg_data + @sizeOf(c_int), @sizeOf(usize))]u8 align(@alignOf(c.cmsghdr)) = @splat(0);
+    const header: *c.cmsghdr = @ptrCast(&control);
+    header.* = .{ .len = cmsg_data + @sizeOf(c_int), .level = std.posix.SOL.SOCKET, .type = c.SCM.RIGHTS };
+    @as(*c_int, @ptrCast(@alignCast(&control[cmsg_data]))).* = fd;
+    var message: c.msghdr_const = std.mem.zeroes(c.msghdr_const);
+    message.iov = @ptrCast(&iov);
+    message.iovlen = 1;
+    message.control = &control;
+    message.controllen = control.len;
+    return c.sendmsg(socket, &message, std.posix.MSG.NOSIGNAL);
 }
 
 pub fn onFd(_: c_int, mask: wl.EventMask, self: *Connection) c_int {

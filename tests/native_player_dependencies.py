@@ -18,6 +18,8 @@ def main():
         "rediwm-player": ("libgio-", "libglib-", "libgobject-"),
         # GdkPixbuf's image fallback still needs GLib and GObject.
         "rediwm-files": ("libgio-",),
+        # Poppler's own interface is GLib's.
+        "rediwm-pdf": ("libgio-",),
     }
     for program, prohibited in cases.items():
         libs = needed(prefix / program)

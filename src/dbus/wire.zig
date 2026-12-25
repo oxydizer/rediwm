@@ -281,7 +281,10 @@ pub const Headers = struct {
     destination: ?[]const u8 = null,
     sender: ?[]const u8 = null,
     signature: []const u8 = "",
+    /// How many descriptors travel with the message.
+    unix_fds: u32 = 0,
 };
+pub const max_fds = 16;
 pub const flag_no_reply_expected: u8 = 0x01;
 pub const flag_no_auto_start: u8 = 0x02;
 pub const flag_allow_interactive_authorization: u8 = 0x04;
@@ -317,7 +320,6 @@ pub fn decodeWithFds(bytes: []const u8, fds: []const std.posix.fd_t) Error!Messa
     const serial = try reader.uint32();
     var fields = try reader.array(8);
     var h: Headers = .{};
-    var fd_count: u32 = 0;
     var seen = @as([256]bool, @splat(false));
     while (fields.offset < fields.bytes.len) {
         try fields.alignTo(8);
@@ -347,13 +349,13 @@ pub fn decodeWithFds(bytes: []const u8, fds: []const std.posix.fd_t) Error!Messa
             7 => h.sender = try fields.string(),
             8 => h.signature = try fields.signature(),
             9 => {
-                fd_count = try fields.uint32();
-                if (fd_count != 0 and fds.len == 0) return error.UnsupportedFd;
+                h.unix_fds = try fields.uint32();
+                if (h.unix_fds != 0 and fds.len == 0) return error.UnsupportedFd;
             },
             else => try fields.skip(sig),
         }
     }
-    if (fd_count != fds.len) return error.InvalidMessage;
+    if (h.unix_fds != fds.len) return error.InvalidMessage;
     reader.fds = fds;
     try reader.alignTo(8);
     const kind: Kind = @enumFromInt(bytes[1]);
@@ -385,6 +387,7 @@ fn required(kind: Kind, h: Headers) Error!void {
 }
 pub fn encode(allocator: std.mem.Allocator, kind: Kind, flags: u8, serial: u32, h: Headers, body: *const Writer) !Writer {
     if (serial == 0 or @intFromEnum(kind) == 0) return error.InvalidMessage;
+    if (h.unix_fds > max_fds) return error.InvalidMessage;
     try required(kind, h);
     var w: Writer = .{ .allocator = allocator, .endian = body.endian };
     errdefer w.deinit();
@@ -413,10 +416,18 @@ pub fn encode(allocator: std.mem.Allocator, kind: Kind, flags: u8, serial: u32, 
             }
         }
     }
+    if (h.unix_fds != 0) {
+        try w.alignTo(8);
+        try w.byte(9);
+        try w.variant("u");
+        try w.uint32(h.unix_fds);
+    }
     try w.endArray(array);
     try w.alignTo(8);
     try w.raw(body.bytes.items);
-    _ = try decode(w.bytes.items);
+    // Checks that body indexes stay below the count; the values are not used.
+    const placeholders: [max_fds]std.posix.fd_t = @splat(-1);
+    _ = try decodeWithFds(w.bytes.items, placeholders[0..h.unix_fds]);
     return w;
 }
 
