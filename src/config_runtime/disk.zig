@@ -3,7 +3,7 @@
 //! worker -> compositor -> worker stages without making the compositor wait.
 const std = @import("std");
 const wl = @import("wayland").server.wl;
-const Server = @import("../Server.zig");
+const Server = @import("../service_host.zig").Server;
 const sys = std.posix.system;
 
 const Io = std.Io;
@@ -39,6 +39,10 @@ pub const Disk = struct {
     next_lease: u64 = 0,
     reserved: ?u64 = null,
     active: ?u64 = null,
+    running: bool = false,
+    /// The compositor and rediwm-settings both rewrite the config file: a job
+    /// holds this lock, so neither edits between the other's read and rename.
+    lock_fd: c_int = -1,
 
     /// Called before scheduling elevation and before the event loop runs.
     pub fn create(server: *Server) !*Self {
@@ -49,8 +53,37 @@ pub const Disk = struct {
         self.* = .{ .owner = server, .io = server.io, .fd = fd, .source = undefined, .worker = undefined };
         self.source = try server.wl_server.getEventLoop().addFd(*Self, fd, .{ .readable = true }, ready, self);
         errdefer self.source.remove();
+        self.lock_fd = openLock(server.environ);
+        errdefer if (self.lock_fd >= 0) {
+            _ = sys.close(self.lock_fd);
+        };
         self.worker = try std.Thread.spawn(.{}, run, .{self});
         return self;
+    }
+
+    fn openLock(environ: std.process.Environ) c_int {
+        const dir = environ.getPosix("XDG_RUNTIME_DIR") orelse return -1;
+        var buf: [std.fs.max_path_bytes:0]u8 = undefined;
+        const path = std.fmt.bufPrintSentinel(&buf, "{s}/rediwm-config.lock", .{dir}, 0) catch return -1;
+        return std.c.open(path, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true }, @as(std.c.mode_t, 0o600));
+    }
+
+    /// Waits a bounded time: a stopped process must not hold up every save.
+    /// Without the lock `writeChecked` still refuses to overwrite an edit.
+    fn lockFile(self: *Self) bool {
+        if (self.lock_fd < 0) return false;
+        for (0..200) |_| {
+            if (std.c.flock(self.lock_fd, std.posix.LOCK.EX | std.posix.LOCK.NB) == 0) return true;
+            self.io.sleep(.fromMilliseconds(10), .awake) catch return false;
+        }
+        return false;
+    }
+
+    /// Nothing queued, running or still to be told.
+    pub fn idle(self: *Self) bool {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        return self.len == 0 and !self.running and self.done == null;
     }
 
     /// Only owned task data crosses threads. Ownership transfers on success.
@@ -163,12 +196,18 @@ pub const Disk = struct {
             self.signal.waitUncancelable(self.io, &self.mutex);
         };
         const closing_before = self.closing;
+        self.running = true;
         self.mutex.unlock(self.io);
 
-        if (!closing_before or entry.finish_on_shutdown) entry.run(entry.context, self.io);
+        if (!closing_before or entry.finish_on_shutdown) {
+            const locked = self.lockFile();
+            entry.run(entry.context, self.io);
+            if (locked) _ = std.c.flock(self.lock_fd, std.posix.LOCK.UN);
+        }
 
         self.mutex.lockUncancelable(self.io);
         const closing_now = self.closing;
+        self.running = false;
         if (!closing_now) self.done = entry;
         self.mutex.unlock(self.io);
         if (closing_now) {
@@ -213,6 +252,7 @@ pub const Disk = struct {
         self.mutex.unlock(self.io);
         self.worker.join();
         _ = sys.close(self.fd);
+        if (self.lock_fd >= 0) _ = sys.close(self.lock_fd);
         a.destroy(self);
     }
 };
@@ -221,6 +261,7 @@ test "exclusive stages run in order without blocking the submitting thread" {
     const io = std.testing.io;
     var server: Server = undefined;
     server.io = io;
+    server.environ = .empty;
     server.wl_server = try wl.Server.create();
     defer server.wl_server.destroy();
     const disk = try Disk.create(&server);
