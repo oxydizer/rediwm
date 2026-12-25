@@ -7,6 +7,7 @@ operations run through sudo -n, within one fresh instance per workload.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 import math
 import os
 from pathlib import Path
@@ -67,8 +68,13 @@ class Trace:
             directory = f"events/amdgpu_dm/{event}"
             fmt = self.read(f"{directory}/format")
             if ("field:" not in fmt or not re.search(r"field:[^;\n]*\bcommon_pid;", fmt) or not re.search(r"field:[^;\n]*\bstate;", fmt) or
-                    "state=%p " not in fmt or (event.endswith("_finish") and
-                                               (not re.search(r"field:[^;\n]*\bres;", fmt) or "res=%d " not in fmt))):
+                    "state=%p " not in fmt or
+                    any(not re.search(rf"field:[^;\n]*\b{name};", fmt) or f"{name}=%d" not in fmt
+                        for name in ("async_update", "allow_modeset")) or
+                    (event.endswith("_begin") and
+                     (not re.search(r"field:[^;\n]*\blegacy_cursor_update;", fmt) or "legacy_cursor_update=%d" not in fmt)) or
+                    (event.endswith("_finish") and
+                     (not re.search(r"field:[^;\n]*\bres;", fmt) or "res=%d " not in fmt))):
                 raise RuntimeError(f"unsupported installed trace event format: {event}")
             self.write(f"{directory}/filter", f"common_pid == {self.pid}")
             if re.sub(r"\s+", "", self.read(f"{directory}/filter")) != f"common_pid=={self.pid}":
@@ -146,13 +152,42 @@ def arm(root, report, worker, mode):
                 signal.signal(signal.SIGTERM, previous_term)
 
 
-def pairs(trace, pid):
+@dataclass(frozen=True)
+class Check:
+    begin: int
+    end: int
+    result: int
+    ordinary: bool
+
+
+def flag(text, name):
+    values = re.findall(rf"(?:^|\s){name}=([01])(?:\s|$)", text)
+    if len(values) != 1:
+        raise RuntimeError(f"trace event missing unique {name} flag")
+    return values[0] == "1"
+
+
+def pairs(trace, pid, intervals=None):
     header = re.search(r"entries-in-buffer/entries-written:\s*(\d+)/(\d+)", trace)
     if not header or header[1] != header[2]:
         raise RuntimeError("trace header missing or event buffer lost entries")
-    ready = {}
+    pending = None
     samples = []
     count = 0
+    outside_legacy_unpaired = 0
+
+    def ignore_unfinished(item):
+        # Linux AMD DC sets async_update after its begin trace when
+        # legacy_cursor_update is set, and may return without a finish.
+        # A known legacy-cursor begin can therefore lack a finish, but
+        # never accept this exception within a measured ioctl bracket.
+        nonlocal outside_legacy_unpaired
+        _, begin, legacy, _ = item
+        if (intervals is None or not legacy or
+                any(start - 1000 <= begin <= end + 1000 for start, end in intervals)):
+            raise RuntimeError("unpaired non-legacy or measured check begin")
+        outside_legacy_unpaired += 1
+
     for line in trace.splitlines():
         if not any(event in line for event in EVENTS):
             continue
@@ -165,19 +200,30 @@ def pairs(trace, pid):
         if not state or not int(state[1], 16):
             raise RuntimeError("trace state pointer unavailable or ambiguous")
         key = (pid, int(state[1], 16))
+        async_update = flag(record[5], "async_update")
+        allow_modeset = flag(record[5], "allow_modeset")
         if record[4] == EVENTS[0]:
-            if key in ready:
-                raise RuntimeError("ambiguous repeated check begin")
-            ready[key] = timestamp
+            # The exact PID filter selects one thread: independent checks
+            # cannot overlap. A second begin only has an interpretation
+            # if the prior legacy cursor check exited without its finish.
+            if pending is not None:
+                if pending[1] > timestamp:
+                    raise RuntimeError("trace check timestamps not monotonic")
+                ignore_unfinished(pending)
+            legacy = flag(record[5], "legacy_cursor_update")
+            pending = (key, timestamp, legacy, not (legacy or async_update or allow_modeset))
         else:
-            begin = ready.pop(key, None)
             result = RESULT.search(record[5])
-            if begin is None or timestamp < begin or not result:
+            if pending is None or pending[0] != key or timestamp < pending[1] or not result:
                 raise RuntimeError("unpaired check finish or invalid check result")
-            samples.append((begin, timestamp, int(result[1])))
-    if ready or count != int(header[1]) or count != 2 * len(samples):
-        raise RuntimeError("incomplete trace begin/finish accounting")
-    return samples
+            samples.append(Check(pending[1], timestamp, int(result[1]),
+                                 pending[3] and not (async_update or allow_modeset)))
+            pending = None
+    if pending is not None:
+        ignore_unfinished(pending)
+    if count != int(header[1]) or count != 2 * len(samples) + outside_legacy_unpaired:
+        raise RuntimeError("incomplete trace event accounting")
+    return samples, outside_legacy_unpaired
 
 
 def percentile(samples, percent):
@@ -212,7 +258,7 @@ def summarize(session, workload, trace, mode, expected_kind, expected):
         ready = [READY.fullmatch(line) for line in workload.splitlines() if line.startswith("amd-validation-ready ")]
         if len(ready) != 1 or not ready[0]:
             raise RuntimeError("missing compositor PID receipt")
-        checks = pairs(trace, int(ready[0][1]))
+        checks, outside_legacy_unpaired = pairs(trace, int(ready[0][1]), intervals)
         durations = []
         used = set()
         for start, end in intervals:
@@ -220,11 +266,60 @@ def summarize(session, workload, trace, mode, expected_kind, expected):
             # Permit <=1 us rounding at each edge, but require a unique,
             # successfully paired state within the actual ioctl bracket.
             matches = [(i, check) for i, check in enumerate(checks)
-                       if check[0] >= start - 1000 and check[1] <= end + 1000]
-            if len(matches) != 1 or matches[0][0] in used or matches[0][1][2]:
+                       if check.begin >= start - 1000 and check.end <= end + 1000]
+            if (len(matches) != 1 or matches[0][0] in used or matches[0][1].result or
+                    not matches[0][1].ordinary):
                 raise RuntimeError("ambiguous, failed or missing driver check in measured ioctl")
             index, check = matches[0]
             used.add(index)
-            durations.append(check[1] - check[0])
-        label += f" driver_samples={len(durations)} trace_checks={len(checks)} " + distribution("driver", durations)
+            durations.append(check.end - check.begin)
+        label += (f" driver_samples={len(durations)} trace_checks={len(checks)} "
+                  f"outside_legacy_unpaired={outside_legacy_unpaired} " + distribution("driver", durations))
     return label
+
+
+def replay_directory(root, kind):
+    """Recheck an archived trace; never run a compositor or touch tracefs."""
+    from hardware_overlay_drag import HZ, SECONDS, overlay_fields, promotion_coverage
+    from hardware_resize import benchmark_coverage
+
+    hardware = (root / "hardware.log").read_text(errors="strict")
+    expected_workload = "overlay-drag-reuse" if kind == "position" else "overlay-resize-capacity"
+    if [line for line in hardware.splitlines() if line.startswith("Workload: ")] != [f"Workload: {expected_workload}"]:
+        raise RuntimeError("archived workload does not match requested validation mode")
+    session = (root / "state/rediwm-native/session.log").read_text(errors="strict")
+    workload = (root / "workload.log").read_text(errors="strict")
+    trace = (root / "amd-validation.trace").read_text(errors="strict")
+    receipt = "drag-PASS: " if kind == "position" else "resize-workload-PASS:"
+    if len([line for line in workload.splitlines() if line.startswith(receipt)]) != 1:
+        raise RuntimeError("archived workload did not complete")
+    name = "summary" if kind == "position" else "resize"
+    rows = [line for line in session.splitlines() if line.startswith(f"clint-live-overlay {name} ")]
+    if len(rows) != 1:
+        raise RuntimeError("missing unique overlay completion summary")
+    if kind == "position":
+        promotion_coverage(rows[0], True, HZ * SECONDS)
+    else:
+        benchmark_coverage(rows)
+    expected = overlay_fields(rows[0])["reused_completed" if kind == "position" else "size_changes"]
+    return summarize(session, workload, trace, "trace", kind, expected)
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser(description="Recheck previously retained AMD validation logs without privileged tracing.")
+    parser.add_argument("--replay", type=Path, required=True)
+    parser.add_argument("--kind", choices=("position", "resize"), required=True)
+    args = parser.parse_args()
+    try:
+        result = replay_directory(args.replay, args.kind)
+        print("amd-validation-replay: prior trace only; no new physical run")
+        print(result)
+    except (OSError, RuntimeError, KeyError, ValueError) as err:
+        print(f"amd-validation-replay-FAIL: {err}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

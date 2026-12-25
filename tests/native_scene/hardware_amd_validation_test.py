@@ -2,10 +2,11 @@
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from pathlib import Path
 
-from hardware_amd_validation import Trace, pairs, summarize
+from hardware_amd_validation import Check, Trace, pairs, replay_directory, summarize
 from hardware_amd_validation_compare import compare
 
 
@@ -13,15 +14,16 @@ def trace(events):
     return f"# entries-in-buffer/entries-written: {len(events)}/{len(events)}   #P: 4\n" + "\n".join(events)
 
 
-def event(kind, time, state="0000000000123456", pid=1234, result=0):
-    detail = f"state={state} allow_modeset=0" if kind == "begin" else f"state={state} res={result} async_update=0 allow_modeset=0"
+def event(kind, time, state="0000000000123456", pid=1234, result=0, legacy=0, async_update=0, allow_modeset=0):
+    detail = (f"state={state} allow_modeset={allow_modeset} legacy_cursor_update={legacy} async_update={async_update}"
+              if kind == "begin" else f"state={state} res={result} async_update={async_update} allow_modeset={allow_modeset}")
     return f"rediwm-native-{pid} [002] .... {time}: amdgpu_dm_atomic_check_{kind}: {detail}"
 
 
 class Validation(unittest.TestCase):
     def test_pairs_match_hash_and_pid_not_adjacent_events(self):
         events = [event("begin", "12.100003"), event("finish", "12.100040")]
-        self.assertEqual(pairs(trace(events), 1234), [(12100003000, 12100040000, 0)])
+        self.assertEqual(pairs(trace(events), 1234), ([Check(12100003000, 12100040000, 0, True)], 0))
         for broken in (
             events[:1], events + events[:1], events[:1] + [event("finish", "12.100040", state="0000000000123457")],
             events[:1] + [event("finish", "12.100040", pid=1235)],
@@ -44,6 +46,30 @@ class Validation(unittest.TestCase):
         work = "amd-validation-ready pid=1234"
         self.assertIn("driver_p50_us=37.000", summarize(session, work, trace(events), "trace", "position", 500))
         self.assertIn("evidence=ioctl-only", summarize(session, work, "", "ioctl", "position", 500))
+        # Linux v7.3.11 can return successfully on legacy cursor updates
+        # without emitting a finish tracepoint. The two missing receipts
+        # here are outside measure and do not replace any selected check.
+        outside = events + [event("begin", "12.501000", legacy=1, allow_modeset=1),
+                            event("begin", "12.501500", legacy=1, allow_modeset=1),
+                            event("begin", "12.502000", state="abcdef"),
+                            event("finish", "12.502030", state="abcdef")]
+        replay = summarize(session, work, trace(outside), "trace", "position", 500)
+        self.assertIn("outside_legacy_unpaired=2", replay)
+        self.assertIn("driver_samples=500", replay)
+        self.assertIn("driver_p50_us=37.000", replay)
+        with self.assertRaises(RuntimeError):
+            summarize(session, work, trace(events + [event("begin", "12.501000")]), "trace", "position", 500)
+        # A missing legacy check in even one measured ioctl must fail.
+        inside = [event("begin", "12.000002", legacy=1)] + events
+        with self.assertRaises(RuntimeError):
+            summarize(session, work, trace(inside), "trace", "position", 500)
+        # Even a paired legacy or async check must not qualify a real
+        # non-ALLOW_MODESET position/resize atomic ioctl.
+        wrong_class = [event("begin", "12.000003", legacy=1), events[1]] + events[2:]
+        with self.assertRaises(RuntimeError):
+            summarize(session, work, trace(wrong_class), "trace", "position", 500)
+        with self.assertRaises(RuntimeError):
+            summarize(session, work, trace(outside).replace("1004/1004", "1004/1005"), "trace", "position", 500)
         with self.assertRaises(RuntimeError):
             summarize(session, work, trace(events[:-2]), "trace", "position", 500)
         with self.assertRaises(RuntimeError):
@@ -53,6 +79,29 @@ class Validation(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             summarize(session, work, trace(events).replace("res=0", "res=-1", 1), "trace", "position", 500)
 
+    def test_replay_archive_uses_original_workload_with_no_privileged_calls(self):
+        receipts, events = [], []
+        for i in range(708):
+            start = 12_000_000_000 + i * 1_000_000
+            receipts.append(f"clint-validation-ioctl kind=position begin_ns={start} end_ns={start+50_000} result=0")
+            stamp = lambda n: f"{n//1_000_000_000}.{n%1_000_000_000//1000:06d}"
+            events.extend([event("begin", stamp(start+3000)), event("finish", stamp(start+40000))])
+        events.extend([event("begin", "13.002000", legacy=1), event("begin", "13.003000", legacy=1)])
+        receipts.append("clint-live-overlay summary entered=1 frames=710 exited=1 rejected=0 completed=710 restored=1 repainted=2 reused=708 reused_completed=708 reuse_rejected=0 readbacks=1 readback_failed=0")
+        with TemporaryDirectory() as directory, patch("hardware_amd_validation.privileged") as run:
+            root = Path(directory)
+            (root / "state/rediwm-native").mkdir(parents=True)
+            (root / "state/rediwm-native/session.log").write_text("\n".join(receipts))
+            (root / "hardware.log").write_text("Workload: overlay-drag-reuse\n")
+            (root / "workload.log").write_text("amd-validation-ready pid=1234\ndrag-PASS: fixed move phases and clean releases\n")
+            (root / "amd-validation.trace").write_text(trace(events))
+            replay = replay_directory(root, "position")
+            self.assertIn("driver_samples=708", replay)
+            self.assertIn("outside_legacy_unpaired=2", replay)
+            with self.assertRaises(RuntimeError):
+                replay_directory(root, "resize")
+            run.assert_not_called()
+
     def test_trace_setup_uses_only_private_instance_paths(self):
         tracer = Trace(1234)
         def privileged(program, *args, **_kwargs):
@@ -61,7 +110,9 @@ class Validation(unittest.TestCase):
             if str(path).endswith("trace_clock"):
                 response = "[mono] global"
             elif str(path).endswith("format"):
-                response = "field:int common_pid; field:void *state; field:int res; print fmt: state=%p res=%d "
+                response = ("field:int common_pid; field:void *state; field:int res; field:bool async_update; "
+                            "field:bool allow_modeset; field:bool legacy_cursor_update; "
+                            "print fmt: state=%p res=%d async_update=%d allow_modeset=%d legacy_cursor_update=%d ")
             elif str(path).endswith("filter"):
                 response = "common_pid == 1234"
             return Mock(returncode=0, stdout=response)
