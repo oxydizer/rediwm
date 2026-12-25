@@ -306,10 +306,16 @@ native-recording: desktop apps-build
 
 # Standalone native xdg client for a bounded, connection-private physical resize.
 resize_xdg := $(shell pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
+resize_presentation := $(shell pkg-config --variable=pkgdatadir wayland-protocols)/stable/presentation-time/presentation-time.xml
+resize_layer := ../../protocol/wlr-layer-shell-unstable-v1.xml
 .PHONY: resize-fixture
 resize-fixture:
 	mkdir -p $(out)
 	wayland-scanner client-header $(resize_xdg) $(out)/resize-xdg-client.h
 	wayland-scanner private-code $(resize_xdg) $(out)/resize-xdg.c
-	$(CC) -O2 -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I$(out) resize_fixture.c $(out)/resize-xdg.c $(shell pkg-config --cflags --libs wayland-client) -o $(out)/resize-fixture
+	wayland-scanner client-header $(resize_layer) $(out)/resize-layer-client.h
+	wayland-scanner private-code $(resize_layer) $(out)/resize-layer.c
+	wayland-scanner client-header $(resize_presentation) $(out)/resize-presentation-client.h
+	wayland-scanner private-code $(resize_presentation) $(out)/resize-presentation.c
+	$(CC) -O2 -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I$(out) resize_fixture.c resize_background.c $(out)/resize-xdg.c $(out)/resize-layer.c $(out)/resize-presentation.c $(shell pkg-config --cflags --libs wayland-client) -o $(out)/resize-fixture
 	git rev-parse HEAD > $(out)/resize-fixture.head

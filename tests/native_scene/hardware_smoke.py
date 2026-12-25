@@ -102,7 +102,7 @@ def finish_scripted_session(session, result):
     return session.wait()
 
 
-def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False, drag=False, resize_fixture=None):
+def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False, drag=False, resize_fixture=None, resize_scene="simple"):
     # Connected capability, inherited through the native supervisor. No path
     # socket, public automation flag, or change to the real session.
     parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -130,7 +130,7 @@ def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=Fa
                                    "--fd", str(parent.fileno())]
                     elif resize_fixture is not None:
                         command = [sys.executable, str(Path(__file__).with_name("hardware_resize.py")),
-                                   "--fd", str(parent.fileno()), "--runtime", str(root / "runtime"), "--fixture", str(resize_fixture)]
+                                   "--fd", str(parent.fileno()), "--runtime", str(root / "runtime"), "--fixture", str(resize_fixture), "--scene", resize_scene]
                     elif drag:
                         command = [sys.executable, str(Path(__file__).with_name("hardware_overlay_drag.py")),
                                    "--fd", str(parent.fileno()), "--runtime", str(root / "runtime")]
@@ -172,6 +172,7 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
     overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "overlay", "cached", "fast", "capacity"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, entry-only TEST_ONLY, or reusable window capacity")
+    parser.add_argument("--resize-scene", choices=("simple", "complex"), default="simple", help="Use twelve static blended panels beneath the real Wayland resize fixture")
     parser.add_argument("--resize-fixture", type=Path, default=ROOT / "zig-out/native-scene/resize-fixture",
                         help="Pinned checkout's standalone native resize client")
     overlay.add_argument("--overlay-drag-benchmark", choices=("legacy", "full", "reuse"), help="Fixed private fixture drag A/B: ordinary primary, full atomic overlay, or position-only reuse")
@@ -203,12 +204,14 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.resize_scene != "simple" and not args.overlay_resize_benchmark:
+        parser.error("--resize-scene requires --overlay-resize-benchmark")
     if args.overlay_resize_benchmark:
-        if (not args.supervised or args.duration < 40 or args.wlroots or args.benchmark or args.idle_benchmark or args.xwayland or args.xwayland_gl or
+        if (not args.supervised or args.duration < (45 if args.resize_scene == "complex" else 40) or args.wlroots or args.benchmark or args.idle_benchmark or args.xwayland or args.xwayland_gl or
             args.cursor_probe or args.late_schedule or args.overlay_edge_cursor or args.overlay_window_clip or
             args.overlay_resize or args.overlay_reuse or args.gpu_capture or args.fresh_capture_staging or
             args.profile_kms or args.profile_kms_target or args.profile_kms_fence or args.profile_move_latency):
-            parser.error("--overlay-resize-benchmark requires a private supervised native duration >= 40 and no other workload or probe")
+            parser.error("--overlay-resize-benchmark requires a private supervised native duration >= 40 (complex: >= 45) and no other workload or probe")
         args.resize_fixture = args.resize_fixture.resolve()
         if not args.resize_fixture.is_relative_to(ROOT / "zig-out") or not os.access(args.resize_fixture, os.X_OK):
             parser.error("build the pinned checkout's resize fixture first: make -C tests/native_scene resize-fixture")
@@ -421,11 +424,11 @@ def main() -> int:
           flush=True)
     workload_ok = True
     with log.open("wb") as stream:
-        stream.write((shlex.join(launch) + "\nWorkload: " + ("overlay-resize-" + args.overlay_resize_benchmark if args.overlay_resize_benchmark else "overlay-drag-" + args.overlay_drag_benchmark if args.overlay_drag_benchmark else "idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nLate scheduling: " + ("adaptive" if args.adaptive_reserve else f"fixed-{args.late_margin_ms}ms" if args.late_margin_ms is not None else "half-refresh" if args.late_schedule else "immediate") + "\nCursor path: " + (args.cursor_probe or "default") + "\nCapture cadence: " + ("grid" if args.capture_grid else "relative") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
+        stream.write((shlex.join(launch) + "\nWorkload: " + ("overlay-resize-" + args.overlay_resize_benchmark if args.overlay_resize_benchmark else "overlay-drag-" + args.overlay_drag_benchmark if args.overlay_drag_benchmark else "idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nResize scene: " + args.resize_scene + "\nLate scheduling: " + ("adaptive" if args.adaptive_reserve else f"fixed-{args.late_margin_ms}ms" if args.late_margin_ms is not None else "half-refresh" if args.late_schedule else "immediate") + "\nCursor path: " + (args.cursor_probe or "default") + "\nCapture cadence: " + ("grid" if args.capture_grid else "relative") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
         stream.flush()
         try:
             if args.benchmark or args.idle_benchmark or args.overlay_drag_benchmark or args.overlay_resize_benchmark:
-                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots, args.idle_benchmark, bool(args.overlay_drag_benchmark), args.resize_fixture if args.overlay_resize_benchmark else None)
+                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots, args.idle_benchmark, bool(args.overlay_drag_benchmark), args.resize_fixture if args.overlay_resize_benchmark else None, args.resize_scene)
             else:
                 status = subprocess.run(launch, cwd=root / "home", env=env, stdout=stream,
                                         stderr=subprocess.STDOUT, close_fds=True).returncode

@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Device-free trajectory, timing attribution and coverage tests."""
 import unittest
+from unittest.mock import MagicMock, patch
+from contextlib import redirect_stdout
+import io
 import hardware_resize as resize
+import hardware_resize_compare as comparison
 
 
 def event(w, h, recv, submit, serial=1, resizing=1, changed=1):
@@ -83,6 +87,61 @@ class ResizeTests(unittest.TestCase):
             resize.capacity_coverage(rows, costs, [good], False)
         baseline = good.replace("cropped=730", "cropped=0").replace("readbacks=44", "readbacks=0").replace("proofs=2", "proofs=0").replace("shrink_proofs=1", "shrink_proofs=0").replace("proof_us=2000", "proof_us=0")
         self.assertIn("cropped=0", resize.capacity_coverage(rows, costs, [baseline], False))
+
+    def test_static_background_requires_all_presented_panels(self):
+        panels = resize.background_panels(1920, 1200)
+        self.assertEqual(panels[0], (24, 24, 864, 600))
+        self.assertEqual(panels[11], (1032, 536, 864, 600))
+        rows = [f"resize-background-presented index={i} x={x} y={y} width={w} height={h}"
+                for i, (x,y,w,h) in panels.items()] + ["resize-background-ready panels=12"]
+        self.assertIn("blended_pixels=6220800", resize.background_evidence("\n".join(rows), 1920, 1200))
+        for bad in (rows[1:], rows[:-1], [rows[0]] + rows,
+                    rows[:1] + [rows[1].replace("width=864", "width=865")] + rows[2:],
+                    rows + [rows[0]]):
+            with self.assertRaises(RuntimeError):
+                resize.background_evidence("\n".join(bad), 1920, 1200)
+        with self.assertRaises(RuntimeError):
+            resize.background_panels(8192, 1200)
+
+    def test_compare_requires_same_scene_and_client_work(self):
+        rows = [
+            "resize-background-PASS panels=12 blended_pixels=6220800 output=1920x1200",
+            "resize-background-stable: all 12 presented panels retained",
+            "resize-workload-PASS: fixed trajectory, real client commits and clean release",
+            "resize-workload output=1920x1200 requests=720 hz=59 elapsed_s=12.203 worst_late_ms=0.031",
+            "resize-compositor-cpu_s=0.800 elapsed_s=12.203 mean_core_percent=6.556",
+            "resize-client-metrics requests=720 changed=720 matched=720 unmatched=0 unmatched_client=0 request_to_configure_p50_ms=0.044",
+            "clint-kms head=0 queued=740 completed=740 abandoned=0 gpu=740 software=0 failed=0",
+        ]
+        faster = [row.replace("cpu_s=0.800", "cpu_s=0.600") for row in rows]
+        self.assertIn("capacity_cpu_change_percent=-25.0", comparison.compare(rows, faster))
+        missing = [row.replace("matched=720", "matched=719") for row in faster]
+        self.assertIn("comparison-INCOMPLETE", comparison.compare(rows, missing))
+        for other in (faster[1:], faster + [faster[0]],
+                      [row.replace("6220800", "6220801") for row in faster],
+                      [row.replace("1920x1200", "1280x720") for row in faster],
+                      [row.replace("failed=0", "failed=1") for row in faster]):
+            with self.assertRaises(RuntimeError):
+                comparison.compare(rows, other)
+
+    def test_comparison_runs_both_modes_even_on_failure(self):
+        children = []
+        def launch(command, **kwargs):
+            child = MagicMock()
+            child.__enter__.return_value = child
+            child.stdout = []
+            child.wait.return_value = 1 if not children else 0
+            children.append(command)
+            return child
+        args = ["hardware_resize_compare.py", "--head", "revision",
+                "--prefix", "/tmp/prefix", "--card", "/dev/dri/card1", "--reverse"]
+        with patch.object(comparison.sys, "argv", args), patch.object(comparison.subprocess, "Popen", side_effect=launch), redirect_stdout(io.StringIO()):
+            self.assertEqual(comparison.main(), 1)
+        self.assertEqual([cmd[cmd.index("--overlay-resize-benchmark")+1] for cmd in children], ["capacity", "legacy"])
+        for cmd in children:
+            self.assertEqual(cmd[cmd.index("--resize-scene")+1], "complex")
+            self.assertEqual(cmd[cmd.index("--duration")+1], "45")
+            self.assertIn("--supervised", cmd)
 
     def test_sparse_promotion_does_not_pass(self):
         row = "clint-live-overlay resize attempts=710 deferred=1 rejected=9 accepted=700 completed=700 size_changes=600 current=500 waiting=200 max_gap_px=5 readbacks=38 readback_failed=0"

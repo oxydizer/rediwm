@@ -125,10 +125,19 @@ static void removed(void *data, struct wl_registry *registry, uint32_t name) {
 }
 static const struct wl_registry_listener globals = {.global = global, .global_remove = removed};
 
-int main(void) {
+int resize_background(unsigned width, unsigned height);
+
+int main(int argc, char **argv) {
     // Do not open an inherited desktop or a host Wayland socket.
     const char *display = getenv("WAYLAND_DISPLAY");
     assert(display && !strncmp(display, "native-session-", 15) && !getenv("WAYLAND_SOCKET"));
+    if (argc == 4 && !strcmp(argv[1], "--background")) {
+        char *end_w, *end_h;
+        unsigned long w = strtoul(argv[2], &end_w, 10), h = strtoul(argv[3], &end_h, 10);
+        assert(!*end_w && !*end_h && w >= 800 && w <= 4096 && h >= 600 && h <= 4096);
+        return resize_background((unsigned)w, (unsigned)h);
+    }
+    assert(argc == 1);
     struct fixture f = {.width = 320, .height = 240, .running = 1};
     setbuf(stdout, NULL);
     f.display = wl_display_connect(display);

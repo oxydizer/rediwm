@@ -7,6 +7,7 @@ Report fixture configure/commit timing and compositor CPU separately.
 from __future__ import annotations
 import argparse
 from collections import defaultdict, deque
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
@@ -180,10 +181,88 @@ def capacity_coverage(resize_rows, cost_rows, capacity_rows, enabled):
             f"readbacks={values['readbacks']} peak_pixels={values['peak_pixels']} proofs={values['proofs']} proof_us={values['proof_us']}")
 
 
-def run(control, fixture, runtime):
+def background_panels(width, height):
+    if not 800 <= width <= 4096 or not 600 <= height <= 4096:
+        raise RuntimeError("complex scene requires a bounded 800x600 to 4096x4096 output")
+    w, h = min(width * 45 // 100, 960), min(height // 2, 640)
+    return {i: (24 + (i % 4) * (width - w - 48) // 3,
+                24 + (i // 4) * (height - h - 88) // 2, w, h)
+            for i in range(12)}
+
+
+def background_evidence(log, width, height):
+    expected = background_panels(width, height)
+    actual = {}
+    ready = False
+    for line in log.splitlines():
+        match = re.fullmatch(r"resize-background-presented index=(\d+) x=(\d+) y=(\d+) width=(\d+) height=(\d+)", line)
+        if match and not ready:
+            index, x, y, w, h = map(int, match.groups())
+            if index in actual or expected.get(index) != (x, y, w, h):
+                raise RuntimeError("invalid or duplicate static panel receipt")
+            actual[index] = (x, y, w, h)
+        elif line == "resize-background-ready panels=12" and not ready and actual == expected:
+            ready = True
+        else:
+            raise RuntimeError(f"unexpected static scene evidence: {line}")
+    if not ready:
+        raise RuntimeError("missing presented static panels")
+    pixels = sum(w*h for x,y,w,h in actual.values())
+    return f"resize-background-PASS panels={len(actual)} blended_pixels={pixels} output={width}x{height}"
+
+
+def stop_client(client):
+    if client.poll() is None:
+        client.terminate()
+        try:
+            client.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            client.kill()
+            client.wait()
+
+
+@contextmanager
+def background_scene(fixture, runtime, env, width, height, scene):
+    if scene == "simple":
+        print("resize-scene simple", flush=True)
+        yield
+        return
+    background_panels(width, height)
+    log = runtime.parent / "resize-background.log"
+    with log.open("wb") as output, subprocess.Popen(
+            [str(fixture), "--background", str(width), str(height)],
+            env=env, stdout=output, stderr=subprocess.STDOUT) as client:
+        try:
+            def presented():
+                if client.poll() is not None:
+                    raise RuntimeError(f"static background exited: {client.returncode}")
+                evidence = log.read_text(errors="strict")
+                if "resize-background-ready panels=12\n" in evidence:
+                    return background_evidence(evidence, width, height)
+                return None
+
+            evidence = wait_for(presented, "static background did not present every panel")
+            initial = log.read_bytes()
+            print("resize-scene complex", flush=True)
+            print(evidence, flush=True)
+            yield
+            if client.poll() is not None or log.read_bytes() != initial:
+                raise RuntimeError("static scene changed during resize")
+            print("resize-background-stable: all 12 presented panels retained", flush=True)
+        finally:
+            stop_client(client)
+
+
+def run(control, fixture, runtime, scene="simple"):
     display, width, height, pid = control.info(runtime)
     env = dict(os.environ, WAYLAND_DISPLAY=display, XDG_RUNTIME_DIR=str(runtime))
     env.pop("WAYLAND_SOCKET", None)
+    with background_scene(fixture, runtime, env, width, height, scene):
+        run_resize(control, fixture, runtime, env, width, height, pid)
+    print("resize-workload-PASS: fixed trajectory, real client commits and clean release", flush=True)
+
+
+def run_resize(control, fixture, runtime, env, width, height, pid):
     log = runtime.parent / "resize-client.log"
     requests = []
     gaps = []
@@ -226,19 +305,12 @@ def run(control, fixture, runtime):
             if worst_late > 100 or elapsed > STEPS / HZ + 0.25:
                 raise RuntimeError("request schedule was not comparable")
             print(client_metrics(requests, log.read_text(errors="strict")), flush=True)
-            print("resize-workload-PASS: fixed trajectory, real client commits and clean release", flush=True)
         finally:
             try:
                 control.expect("resize-end")
             except (RuntimeError, OSError):
                 pass
-            if client.poll() is None:
-                client.terminate()
-                try:
-                    client.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    client.kill()
-                    client.wait()
+            stop_client(client)
 
 
 def main():
@@ -246,10 +318,11 @@ def main():
     parser.add_argument("--fd", type=int, required=True)
     parser.add_argument("--runtime", type=Path, required=True)
     parser.add_argument("--fixture", type=Path, required=True)
+    parser.add_argument("--scene", choices=("simple", "complex"), default="simple")
     args = parser.parse_args()
     control = ResizeControl(args.fd)
     try:
-        run(control, args.fixture, args.runtime)
+        run(control, args.fixture, args.runtime, args.scene)
     finally:
         control.close()
 

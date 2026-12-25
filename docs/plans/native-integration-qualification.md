@@ -1052,3 +1052,39 @@ the temporary comparison buffer is separate). Require no capacity
 refusals and preserve every previous client, background, KMS and
 restoration gate. Treat the test as performance evidence only once
 the physical A/B passes.
+
+### Matched complex desktop resize
+
+The simple fixture has little background work. Do not infer that the
+overlay path is faster on all desktops from the allocation optimization.
+Measure legacy primary composition and the capacity overlay on a more
+expensive, static scene, at the same pinned revision and AC power state.
+
+The test client creates twelve independent premultiplied ARGB bottom-layer
+panels with deterministic dimensions, placement, colors and overlapping
+content. Each panel is noninteractive and must receive physical VSYNC
+presentation feedback before the target resize client maps. No panel
+animates or submits a new buffer. A discarded receipt, changed geometry,
+closed panel or missing receipt fails the workload. Measure the original
+720-request, 59 Hz resize trajectory; enforce the same capacity and
+restoration checks. At 1920x1200 the scene has 6,220,800 nominal translucent
+source pixels across its panels, not a measurement of actual GPU fragments
+or bandwidth. The shell and real Wayland clients still run normally.
+
+Build the pinned prefix and resize fixture. From a spare local VT, run
+both sessions automatically with:
+
+```sh
+python3 tests/native_scene/hardware_resize_compare.py --head "$HEAD" \
+  --prefix "$PREFIX" --card /dev/dri/card1
+```
+
+Each session has a 45-second hard ceiling and ends early after the
+workload. Do not touch the mouse or keyboard during either session.
+The runner prints both workloads, KMS/overlay telemetry, log directories,
+and the CPU comparison if both qualify, all 720 real client configure
+events match in each run, and the output and scene agree. Session flip
+counts include scene setup/teardown; do not interpret them as the measured
+resize phase or as input-to-photon latency. Use `--reverse` to check order
+effects if the difference is small. A comparison PASS is coverage, not
+a requirement that either rendering path wins.
