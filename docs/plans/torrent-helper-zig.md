@@ -1,7 +1,7 @@
 # Torrent helper in Zig: plan and handoff
 
 **Target:** 0.5.0, base branch `next`. **Status:** steps 1
-(#706, #710, #718), 2 (#721) and 3 (#725) are done; step 4 is in review (#732). Chat
+(#706, #710, #718), 2 (#721), 3 (#725) and 4 (#732) are done. Chat
 Claude (CLAUDE-02) does the work since 2026-12-24.
 **Written:** 2026-12-24, against `next` at `0a9e47ef`.
 
@@ -101,7 +101,7 @@ pass all the others.
 same order, with no "improvements" on the way. See the rules below. Ask for a
 separate review of this PR.
 
-**Before step 5, in its own PR:** close the gap DOT found in the review of #732. A
+**Before step 5, in its own PR (#740; #739 for C++):** close the gap DOT found in the review of #732. A
 folder that is moved out of the storage while it is being deleted can lose its
 contents before the next check notices. The C++ helper has the same gap. See the
 removal in `src/platform/safe_fs.c`, and test it with a barrier between the system
