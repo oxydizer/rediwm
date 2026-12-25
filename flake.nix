@@ -19,6 +19,8 @@
         {
           inherit rediwm;
           default = rediwm;
+          # Not in `checks`: CI runs it as a job of its own.
+          unit-tests = pkgs.callPackage ./nix/unit-tests.nix { inherit rediwm; };
         }
       );
 
