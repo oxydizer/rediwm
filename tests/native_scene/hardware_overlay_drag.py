@@ -254,6 +254,32 @@ def move_background_coverage(summary, rows, gpu_rows, cached, requested=HZ * SEC
             f"window_ms={gpu['window']['total_ns']/1e6:.3f} background_ms={gpu['background']['total_ns']/1e6:.3f}{changed}")
 
 
+def background_damage_coverage(rows, summary, move_rows, gpu_rows, proof):
+    from hardware_resize import gpu_pass_values
+    if len(rows) != 1 or len(move_rows) != 1:
+        raise RuntimeError("missing background damage evidence")
+    v = overlay_fields(rows[0])
+    window = overlay_fields(move_rows[0])
+    expected = {"full", "partial", "pixels", "extent_pixels", "slot0", "slot1", "proof0", "proof1", "failed"}
+    if set(v) != expected or any(n < 0 for n in v.values()):
+        raise RuntimeError("malformed background damage counters")
+    total = v["full"] + v["partial"]
+    live = overlay_fields(summary)
+    if (v["failed"] or v["slot0"] + v["slot1"] != v["partial"] or
+            min(v["slot0"], v["slot1"]) < 50 or v["partial"] * 10 < total * 9 or
+            not 0 < v["pixels"] < v["extent_pixels"] or
+            total != live["repainted"] or live["frames"] != live["completed"] or live["entered"] != live["restored"] or
+            window["reused"] != window["completed"] or window["readbacks"] != (window["completed"] + 15) // 16 or
+            window["readback_failed"] or window["reused"] * 5 < total * 4):
+        raise RuntimeError("insufficient complete damage repair or retained window evidence")
+    if proof:
+        if min(v["proof0"], v["proof1"]) < 4 or gpu_rows:
+            raise RuntimeError("RGB proof coverage missing or mixed with timed GPU samples")
+    elif v["proof0"] or v["proof1"] or gpu_pass_values(gpu_rows)["background"]["samples"] != total:
+        raise RuntimeError("GPU timing coverage does not match repaired background")
+    return "drag-background-damage-PASS " + " ".join(f"{k}={v[k]}" for k in sorted(expected)) + f" area_change_percent={(v['pixels']/v['extent_pixels']-1)*100:+.1f}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fd", type=int, required=True)

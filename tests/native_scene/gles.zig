@@ -760,6 +760,19 @@ test "window-only GPU target clears transparent and avoids readback or backgroun
     try std.testing.expectEqual(before_reads, calls.count(.read));
     try std.testing.expectEqual(@as(usize, 0), server.draws.size);
 
+    // Partial background repair clears exactly the damaged rectangle while
+    // drawing the original hidden lower view, not the lifted window.
+    const partial: c.struct_rediwm_snap = .{ .x = 3, .y = 2, .width = 4, .height = 5 };
+    const partial_draws = draw_calls;
+    try expect(c.gles_overlay_background_area(&server, &window, destination, 0, partial));
+    try std.testing.expectEqualDeep([4]I{ 0, 0, 16, 12 }, viewport_box);
+    try std.testing.expectEqualDeep([4]I{ 3, 2, 4, 5 }, clear_clip);
+    try std.testing.expectEqualDeep(clear_clip, draw_clip);
+    try std.testing.expectEqual(@as(u64, 1), draw_calls - partial_draws);
+    try std.testing.expectEqual(@as(usize, 1), sampled_count);
+    try std.testing.expect(sampled_images[0] == hidden.image);
+    try expect(!scissor_enabled);
+
     // Disabled and unsupported paths must not touch the query API.
     try expect(!c.gles_resize_timer_start(&server));
     gl_extensions = "GL_EXT_read_format_bgra GL_EXT_disjoint_timer_query";

@@ -182,6 +182,7 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
     overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "damage", "overlay", "cached", "fast", "capacity", "padded"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, entry-only TEST_ONLY, or reusable window capacity")
+    parser.add_argument("--integrated-repair", action="store_true", help="Combine ordinary damage repair with qualified layer reuse and overlay damage; private scripted overlay only")
     parser.add_argument("--repair-proof", action="store_true", help="Compare sampled repaired primary pixels with full redraws, without timing GPU")
     parser.add_argument("--profile-resize-gpu", action="store_true", help="Require nonblocking GLES elapsed GPU query samples during the private resize grab")
     parser.add_argument("--resize-scene", choices=("simple", "complex"), default="simple", help="Use twelve static blended panels beneath the real Wayland resize fixture")
@@ -190,7 +191,7 @@ def main() -> int:
     overlay.add_argument("--overlay-drag-benchmark", choices=("legacy", "full", "reuse"), help="Fixed private fixture drag A/B: ordinary primary, full atomic overlay, or position-only reuse")
     layers = parser.add_mutually_exclusive_group()
     layers.add_argument("--overlay-drag-background", choices=("full", "cached"), help="Complex changing-window drag, full repaint vs retained primary background")
-    layers.add_argument("--overlay-drag-window", choices=("full", "cached"), help="Complex changing-background drag, full repaint vs retained window and cursor")
+    layers.add_argument("--overlay-drag-window", choices=("full", "cached", "damage", "damage-proof"), help="Complex changing-background drag: retain window, optionally repair primary or qualify exact RGB")
     parser.add_argument("--amd-validation", choices=("trace", "ioctl"), help="Exact AMD atomic validation comparison: tracefs instance or elapsed ioctl only")
     parser.add_argument("--overlay-drag-schedule", choices=("immediate", "fixed", "adaptive", "adaptive-aware", "adaptive-guard4"), help="Matched 59 Hz overlay-reuse drag with target and writer evidence")
     parser.add_argument("--overlay-window-gpu", action="store_true", help="GPU-resident window render instead of CPU materialization for real-window TEST_ONLY")
@@ -245,6 +246,8 @@ def main() -> int:
         args.xwayland_gl = True
         args.overlay_live = args.overlay_resize_benchmark not in ("legacy", "damage")
         args.overlay_resize = args.overlay_live
+    if args.integrated_repair and not (args.overlay_drag_schedule or args.overlay_resize_benchmark in ("capacity", "padded")):
+        parser.error("--integrated-repair requires scheduled drag or capacity/padded resize")
     complex_drag = bool(args.overlay_drag_background or args.overlay_drag_window)
     if complex_drag and (args.overlay_drag_benchmark != "reuse" or args.overlay_drag_schedule):
         parser.error("layer reuse A/B requires overlay-reuse drag without scheduling")
@@ -374,7 +377,7 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_MOVE_LATENCY", None)
     env.pop("REDIWM_NATIVE_RESIZE_BENCH", None)
     env.pop("REDIWM_NATIVE_KMS_DAMAGE_REPAIR", None)
-    if args.overlay_resize_benchmark == "damage":
+    if args.overlay_resize_benchmark == "damage" or args.integrated_repair:
         env["REDIWM_NATIVE_KMS_DAMAGE_REPAIR"] = "1"
     env.pop("REDIWM_NATIVE_KMS_REPAIR_PROOF", None)
     if args.repair_proof:
@@ -389,7 +392,7 @@ def main() -> int:
         env["REDIWM_NATIVE_MOVE_LATENCY"] = "1"
         args.profile_kms = True
     env.pop("REDIWM_NATIVE_DRAG_GPU_TIMING", None)
-    if complex_drag:
+    if complex_drag and args.overlay_drag_window != "damage-proof":
         env["REDIWM_NATIVE_DRAG_GPU_TIMING"] = "1"
     env.pop("REDIWM_NATIVE_DRAG_BENCH", None)
     if args.overlay_drag_benchmark:
@@ -421,10 +424,16 @@ def main() -> int:
     if args.amd_validation:
         env["REDIWM_NATIVE_OVERLAY_VALIDATION"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_WINDOW_REUSE", None)
-    if args.overlay_drag_window == "cached":
+    if args.overlay_drag_window in ("cached", "damage", "damage-proof") or args.integrated_repair:
         env["REDIWM_NATIVE_OVERLAY_WINDOW_REUSE"] = "1"
+    env.pop("REDIWM_NATIVE_OVERLAY_BACKGROUND_DAMAGE", None)
+    env.pop("REDIWM_NATIVE_OVERLAY_BACKGROUND_PROOF", None)
+    if args.overlay_drag_window in ("damage", "damage-proof") or args.integrated_repair:
+        env["REDIWM_NATIVE_OVERLAY_BACKGROUND_DAMAGE"] = "1"
+    if args.overlay_drag_window == "damage-proof":
+        env["REDIWM_NATIVE_OVERLAY_BACKGROUND_PROOF"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_BACKGROUND_REUSE", None)
-    if args.overlay_resize_benchmark in ("cached", "fast", "capacity", "padded") or args.overlay_drag_background == "cached":
+    if args.overlay_resize_benchmark in ("cached", "fast", "capacity", "padded") or args.overlay_drag_background == "cached" or args.integrated_repair:
         env["REDIWM_NATIVE_OVERLAY_BACKGROUND_REUSE"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_RESIZE_COMMIT_ONLY", None)
     if args.overlay_resize_benchmark in ("fast", "capacity", "padded"):
@@ -697,7 +706,7 @@ def main() -> int:
             print(f"late-schedule-FAIL: {err}", flush=True)
             workload_ok = False
     if args.overlay_drag_benchmark:
-        from hardware_overlay_drag import drag_latency_summary, atomic_schedule_summary, move_background_coverage, HZ, SECONDS, PHASES
+        from hardware_overlay_drag import drag_latency_summary, atomic_schedule_summary, move_background_coverage, background_damage_coverage, HZ, SECONDS, PHASES
         session_log = root / "state/rediwm-native/session.log"
         try:
             drag_log = session_log.read_text(errors="replace")
@@ -709,8 +718,12 @@ def main() -> int:
                 layer = "window" if args.overlay_drag_window else "background"
                 move_rows = [row for row in lines if row.startswith(f"clint-live-overlay move-{layer} ")]
                 summaries = [row for row in lines if row.startswith("clint-live-overlay summary ")]
-                print("\n".join(gpu_rows), flush=True)
-                print(move_background_coverage(summaries[-1], move_rows, gpu_rows, (args.overlay_drag_window or args.overlay_drag_background) == "cached", retain_window=bool(args.overlay_drag_window)), flush=True)
+                if args.overlay_drag_window != "damage-proof":
+                    print("\n".join(gpu_rows), flush=True)
+                    print(move_background_coverage(summaries[-1], move_rows, gpu_rows, (args.overlay_drag_window or args.overlay_drag_background) in ("cached", "damage"), retain_window=bool(args.overlay_drag_window)), flush=True)
+                if args.overlay_drag_window in ("damage", "damage-proof"):
+                    damage_rows = [row for row in lines if row.startswith("clint-live-overlay background-damage ")]
+                    print(background_damage_coverage(damage_rows, summaries[-1], move_rows, gpu_rows, args.overlay_drag_window == "damage-proof"), flush=True)
             if args.overlay_drag_schedule:
                 print(atomic_schedule_summary(session_log.read_text(errors="replace")), flush=True)
         except (OSError, RuntimeError, ValueError, KeyError) as err:

@@ -510,6 +510,39 @@ export fn kms_overlay_background(handle: ?*c.struct_kms_gpu, slot: c_uint, windo
     return if (c.gles_overlay_background(gpu.server, window, target.image, gpu.head)) target.fb else 0;
 }
 
+// The proof reads the private repaired slot, redraws the identical
+// unculled background and compares every RGB pixel before submission.
+export fn kms_overlay_background_area(handle: ?*c.struct_kms_gpu, slot: c_uint, window: *c.struct_surface, area: c.struct_rediwm_snap, proof: bool) u32 {
+    if (!@hasDecl(c, "gles_overlay_background_area")) return 0;
+    const gpu = from(handle) orelse return 0;
+    const pixels = gpu.server.heads[gpu.head].pixels;
+    const whole: c.struct_rediwm_snap = .{ .width = pixels.width, .height = pixels.height };
+    const target = &gpu.targets[slot];
+    gpu.repair.invalidate();
+    if (!c.gles_overlay_background_area(gpu.server, window, target.image, gpu.head, area)) return 0;
+    if (!proof) return target.fb;
+    const repaired = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, whole.width, whole.height, null, 0) orelse return 0;
+    defer _ = c.pixman_image_unref(repaired);
+    const reference = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, whole.width, whole.height, null, 0) orelse return 0;
+    defer _ = c.pixman_image_unref(reference);
+    if (!c.gles_read_target(gpu.server, target.image, repaired) or
+        !c.gles_overlay_background(gpu.server, window, target.image, gpu.head) or
+        !c.gles_read_target(gpu.server, target.image, reference)) return 0;
+    const a = c.pixman_image_get_data(repaired);
+    const b = c.pixman_image_get_data(reference);
+    const row_a: usize = @intCast(@divTrunc(c.pixman_image_get_stride(repaired), 4));
+    const row_b: usize = @intCast(@divTrunc(c.pixman_image_get_stride(reference), 4));
+    for (0..@as(usize, @intCast(whole.height))) |y| {
+        for (0..@as(usize, @intCast(whole.width))) |x| {
+            if ((a[y * row_a + x] & 0xffffff) != (b[y * row_b + x] & 0xffffff)) {
+                std.debug.print("clint-overlay-background-proof mismatch slot={d} x={d} y={d}\n", .{slot, x, y});
+                return 0;
+            }
+        }
+    }
+    return target.fb;
+}
+
 export fn kms_overlay_probe_fd(raw: ?*c.struct_kms_overlay_buffer) c_int {
     const target: *Scan = @ptrCast(@alignCast(raw orelse return -1));
     const bo = target.bo orelse return -1;

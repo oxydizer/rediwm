@@ -574,7 +574,8 @@ const Host = struct {
         if (std.mem.startsWith(u8, command, "resize-")) {
             const scene_info = std.mem.eql(u8, command, "resize-info") and
                 std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_DRAG_BENCH") orelse "", "1") and
-                std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_DRAG_GPU_TIMING") orelse "", "1");
+                (std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_DRAG_GPU_TIMING") orelse "", "1") or
+                std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_OVERLAY_BACKGROUND_PROOF") orelse "", "1"));
             if (!scene_info and !std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_RESIZE_BENCH") orelse "", "1")) return "blocked";
             if (std.mem.eql(u8, command, "resize-info")) {
                 var outputs: [2]@import("native_screenshot_host.zig").Output = undefined;

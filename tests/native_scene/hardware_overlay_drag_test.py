@@ -11,6 +11,41 @@ from hardware_smoke import finish_scripted_session
 
 
 class DragTests(unittest.TestCase):
+    def test_background_damage_proof_requires_both_slots_and_no_gpu_timing(self):
+        row = "clint-live-overlay background-damage full=2 partial=198 pixels=2000 extent_pixels=20000 slot0=99 slot1=99 proof0=7 proof1=7 failed=0"
+        summary = "clint-live-overlay summary repainted=200 frames=400 completed=400 entered=1 restored=1"
+        win = "clint-live-overlay move-window reused=198 completed=198 readbacks=13 readback_failed=0"
+        self.assertIn("damage-PASS", drag.background_damage_coverage([row], summary, [win], [], True))
+        for bad in (row.replace("proof1=7", "proof1=0"), row.replace("slot1=99", "slot1=0"), row.replace("failed=0", "failed=1")):
+            with self.assertRaises(RuntimeError):
+                drag.background_damage_coverage([bad], summary, [win], [], True)
+        with self.assertRaises(RuntimeError):
+            drag.background_damage_coverage([row], summary, [win], ["GPU evidence"], True)
+
+    def test_damage_comparison_requires_separate_proof_and_matched_samples(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import hardware_overlay_background_compare as compare
+        scene = ["resize-background-PASS panels=12 blended_pixels=6220800 output=1920x1200",
+                 "resize-background-stable: all 12 presented panels retained",
+                 "drag-phase=changing-background requests=708 content_updates=708",
+                 "drag-compositor-cpu_s=0.1",
+                 "clint-move-latency ipc_mean_us=10000 ipc_p95_upper_us=20000"]
+        baseline = scene + ["drag-window-PASS background_samples=360 gpu_ms=1200 background_ms=1190 window_ms=10"]
+        damage = scene + ["drag-window-PASS background_samples=359 gpu_ms=120 background_ms=110 window_ms=10",
+                          "drag-background-damage-PASS"]
+        proof = scene + ["drag-background-damage-PASS"]
+        # Exact receipt prefixes always include numeric fields.
+        damage[-1] += " proof0=0 proof1=0"
+        proof[-1] += " proof0=8 proof1=8"
+        with redirect_stdout(StringIO()) as output:
+            compare.compare_damage({"cached": baseline, "damage": damage, "damage-proof": proof})
+        self.assertIn("damage-comparison-PASS", output.getvalue())
+        with self.assertRaises(RuntimeError):
+            compare.compare_damage({"cached": baseline, "damage": damage, "damage-proof": scene})
+        with self.assertRaises(RuntimeError):
+            compare.compare_damage({"cached": baseline, "damage": [line.replace("359", "100") for line in damage], "damage-proof": proof})
+
     def test_connected_grab_protocol_draws_only_in_changing_phase(self):
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with child:

@@ -51,6 +51,34 @@ def compare(reports, retain_window=False):
           f"change_percent={(results['cached']/results['full']-1)*100:+.1f}", flush=True)
 
 
+def compare_damage(reports):
+    baseline, repair = (reports[mode] for mode in ("cached", "damage"))
+    proof = reports["damage-proof"]
+    for lines in (baseline, repair, proof):
+        panel = fields(one(lines, "resize-background-PASS "))
+        phase = fields(one(lines, "drag-phase=changing-background "))
+        if (panel["panels"] != "12" or int(panel["blended_pixels"]) <= 0 or
+                int(phase["requests"]) != HZ * SECONDS or phase["requests"] != phase["content_updates"]):
+            raise RuntimeError("unmatched changing-background scene")
+        one(lines, "resize-background-stable:")
+    if len({one(lines, "resize-background-PASS ") for lines in (baseline, repair, proof)}) != 1:
+        raise RuntimeError("output or backdrop mismatch")
+    a, b = (fields(one(lines, "drag-window-PASS ")) for lines in (baseline, repair))
+    one(repair, "drag-background-damage-PASS ")
+    one(proof, "drag-background-damage-PASS ")
+    samples = [int(v["background_samples"]) for v in (a, b)]
+    if min(samples) * 10 < max(samples) * 9 or min(samples) < HZ * SECONDS // 2:
+        raise RuntimeError("unmatched changing background GPU samples")
+    for mode, lines, v in (("cached", baseline, a), ("damage", repair, b)):
+        latency = fields(one(lines, "clint-move-latency "))
+        print(f"drag-background-damage-result mode={mode} cpu_s={one(lines, 'drag-compositor-cpu_s=').split()[0].split('=')[1]} "
+              f"gpu_ms={v['gpu_ms']} background_ms={v['background_ms']} window_ms={v['window_ms']} background_samples={v['background_samples']} mean_us={latency['ipc_mean_us']} p95_us={latency['ipc_p95_upper_us']}", flush=True)
+    old, new = float(a["gpu_ms"]), float(b["gpu_ms"])
+    if not old > 0 or not new > 0:
+        raise RuntimeError("empty GPU evidence")
+    print(f"drag-background-damage-comparison-PASS full_gpu_ms={old:.3f} repair_gpu_ms={new:.3f} change_percent={(new/old-1)*100:+.1f} RGB=pixel-exact", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--head", required=True)
@@ -58,11 +86,17 @@ def main():
     parser.add_argument("--card", required=True)
     parser.add_argument("--reverse", action="store_true")
     parser.add_argument("--changing-background", action="store_true")
+    parser.add_argument("--damage", action="store_true", help="Compare retained-window full background versus repair, then separate untimed RGB proof")
     args = parser.parse_args()
-    modes = ["full", "cached"]
+    if args.damage and not args.changing_background:
+        parser.error("--damage requires --changing-background")
+    modes = ["cached", "damage"] if args.damage else ["full", "cached"]
     reports = {}
     failed = False
-    for mode in reversed(modes) if args.reverse else modes:
+    order = list(reversed(modes)) if args.reverse else modes
+    if args.damage:
+        order = order + ["damage-proof"]
+    for mode in order:
         print(f"=== {'Changing-background window' if args.changing_background else 'Changing-window background'}: {mode} ===", flush=True)
         command = [sys.executable, str(Path(__file__).with_name("hardware_smoke.py")),
                    "--head", args.head, "--prefix", str(args.prefix), "--card", args.card, "--supervised",
@@ -73,7 +107,7 @@ def main():
             for line in child.stdout:
                 print(line, end="", flush=True)
                 if line.startswith(("resize-background-PASS ", "resize-background-stable:", "drag-phase=", "drag-background-PASS ", "drag-window-PASS ",
-                                    "drag-compositor-cpu_s=", "clint-move-latency ")) and "recording=1 " not in line:
+                                    "drag-compositor-cpu_s=", "clint-move-latency ", "drag-background-damage-PASS ")) and "recording=1 " not in line:
                     reports[mode].append(line.rstrip("\n"))
             code = child.wait()
         if code:
@@ -82,7 +116,10 @@ def main():
     if failed:
         return 1
     try:
-        compare(reports, args.changing_background)
+        if args.damage:
+            compare_damage(reports)
+        else:
+            compare(reports, args.changing_background)
     except (RuntimeError, KeyError, ValueError) as err:
         print(f"drag-background-comparison-FAIL: {err}", flush=True)
         return 1

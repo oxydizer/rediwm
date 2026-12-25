@@ -106,7 +106,10 @@ def main():
     parser.add_argument("--ioctl-only", action="store_true", help="No privileged tracing; elapsed atomic ioctl only")
     parser.add_argument("--reverse", action="store_true")
     parser.add_argument("--padded", action="store_true", help="Compare matched cropped capacity and transparent padded resize")
+    parser.add_argument("--integrated-repair", action="store_true", help="Enable combined repair in both padded A/B modes")
     args = parser.parse_args()
+    if args.integrated_repair and not args.padded:
+        parser.error("--integrated-repair requires --padded")
     modes = ("capacity", "padded") if args.padded else ("position", "resize")
     if args.reverse:
         modes = modes[::-1]
@@ -124,6 +127,8 @@ def main():
                    "--head", args.head, "--prefix", str(args.prefix), "--card", args.card,
                    "--supervised", "--duration", "45", "--amd-validation", "ioctl" if args.ioctl_only else "trace"]
         command += ["--overlay-drag-benchmark", "reuse", "--xwayland-gl"] if kind == "position" else ["--overlay-resize-benchmark", kind if args.padded else "capacity"]
+        if args.integrated_repair:
+            command.append("--integrated-repair")
         reports[kind] = []
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="replace", bufsize=1) as child:

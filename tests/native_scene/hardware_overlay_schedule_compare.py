@@ -23,7 +23,7 @@ def compare(reports, qualified=True):
         values = [fields(line) for line in lines if line.startswith("clint-move-latency ") and "recording=0 " in line]
         cpu = [fields(line) for line in lines if line.startswith("drag-compositor-cpu_s=")]
         atomic = [fields(line) for line in lines if line.startswith("drag-atomic-PASS ")]
-        if not values or len(cpu) != 1 or len(atomic) != 1:
+        if not values or len(cpu) != 1 or len(atomic) != (0 if mode == "legacy" else 1):
             raise RuntimeError(f"{mode}: incomplete latency/CPU/atomic evidence")
         # hardware_smoke prints the latency summary after its gate, once.
         if any(value != values[0] for value in values):
@@ -34,7 +34,7 @@ def compare(reports, qualified=True):
         print(f"drag-schedule-result mode={mode} requests={v['requests']} presented={v['presented']} "
               f"coalesced={v['coalesced']} cpu_s={cpu_value} mean_us={v['ipc_mean_us']} "
               f"p95_us={v['ipc_p95_upper_us']} p99_us={v['ipc_p99_upper_us']} max_us={v['ipc_max_us']} "
-              f"late_targets={atomic[0]['later']} unclassified_targets={atomic[0]['unclassified']}", flush=True)
+              f"late_targets={atomic[0]['later'] if atomic else 'unmeasured'} unclassified_targets={atomic[0]['unclassified'] if atomic else 'unmeasured'}", flush=True)
     if len(set(workloads)) != 1 or len({v["requests"] for v in rows.values()}) != 1:
         raise RuntimeError("different request counts across modes")
     if qualified:
@@ -50,8 +50,9 @@ def main():
     comparison = parser.add_mutually_exclusive_group()
     comparison.add_argument("--adaptive-policy-comparison", action="store_true", help="Strict versus uncertainty-aware adaptive, omit fixed and immediate")
     comparison.add_argument("--guard-comparison", action="store_true", help="Compare uncertainty-aware 2ms and 4ms readiness slack")
+    comparison.add_argument("--integrated-comparison", action="store_true", help="Immediate overlay versus adaptive-aware with combined repair and layer reuse")
     args = parser.parse_args()
-    modes = (["adaptive-aware", "adaptive-guard4"] if args.guard_comparison else
+    modes = (["legacy", "immediate", "adaptive-aware"] if args.integrated_comparison else ["adaptive-aware", "adaptive-guard4"] if args.guard_comparison else
              ["adaptive", "adaptive-aware"] if args.adaptive_policy_comparison else ["immediate", "fixed", "adaptive"])
     reports = {}
     failed = False
@@ -59,7 +60,11 @@ def main():
         print(f"=== Overlay drag scheduling: {mode} ===", flush=True)
         command = [sys.executable, str(Path(__file__).with_name("hardware_smoke.py")),
                    "--head", args.head, "--prefix", str(args.prefix), "--card", args.card, "--supervised",
-                   "--xwayland-gl", "--overlay-drag-benchmark", "reuse", "--overlay-drag-schedule", mode, "--duration", "70"]
+                   "--xwayland-gl", "--overlay-drag-benchmark", "legacy" if mode == "legacy" else "reuse", "--duration", "70"]
+        if mode != "legacy":
+            command += ["--overlay-drag-schedule", mode]
+        if args.integrated_comparison and mode == "adaptive-aware":
+            command.append("--integrated-repair")
         reports[mode] = []
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="replace", bufsize=1) as child:

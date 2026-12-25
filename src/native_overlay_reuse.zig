@@ -170,6 +170,33 @@ pub const Snapshot = struct {
         }
     }
 
+    // Compare with the actual previous contents of this writable primary
+    // slot, not the earlier presentation. Changed, inserted, removed, or
+    // reordered leaves contribute both old and new bounds. The unculled
+    // stack excludes the lifted group in both snapshots.
+    pub fn backgroundDamage(old: *const Snapshot, next: *const Snapshot, whole: Box) Box {
+        const damage = @import("native_damage_rect.zig");
+        if (!old.valid or !next.valid or old.id != next.id or
+            !std.meta.eql(old.output, next.output) or !std.meta.eql(old.pixels, next.pixels)) return whole;
+        var bounds: Box = .{};
+        var a: usize = 0;
+        var b: usize = 0;
+        while (true) {
+            while (a < old.count and old.leaves[a].group) : (a += 1) {}
+            while (b < next.count and next.leaves[b].group) : (b += 1) {}
+            if (a == old.count and b == next.count) break;
+            const before = if (a < old.count) &old.leaves[a] else null;
+            const after = if (b < next.count) &next.leaves[b] else null;
+            if (before == null or after == null or !before.?.same(after.?)) {
+                if (before) |leaf| damage.include(&bounds, damage.local(whole, leaf.rect));
+                if (after) |leaf| damage.include(&bounds, damage.local(whole, leaf.rect));
+            }
+            if (before != null) a += 1;
+            if (after != null) b += 1;
+        }
+        return bounds;
+    }
+
     // Window pixels depend only on ordered leaves in the lifted group.
     // Background changes must not invalidate these relative coordinates.
     pub fn windowMatches(old: *const Snapshot, next: *const Snapshot) bool {
@@ -326,4 +353,36 @@ test "hold window and cursor slot across primary flips without permitting writes
     slots.queue(slots.writable(true, primary));
     slots.complete();
     try std.testing.expectEqual(@as(u1, 0), slots.front);
+}
+
+test "background damage is slot-relative and excludes lifted movement" {
+    const whole: Box = .{ .width = 100, .height = 80 };
+    var old: Snapshot = .{ .valid = true, .id = 1, .count = 3 };
+    for (old.leaves[0..3], 0..) |*leaf, i| {
+        leaf.* = std.mem.zeroes(Leaf);
+        leaf.serial = i + 1;
+    }
+    old.leaves[0].rect = .{ .x = 2, .y = 3, .width = 10, .height = 8 };
+    old.leaves[1].group = true;
+    old.leaves[1].rect = whole;
+    old.leaves[2].rect = .{ .x = 75, .y = 70, .width = 25, .height = 10 };
+    var slots = [2]Snapshot{ old, old };
+    var next = old;
+    next.leaves[1].serial = 4;
+    next.leaves[1].rect.x = 50;
+    next.leaves[0].rect.x = -4;
+    next.leaves[0].serial = 5;
+    try std.testing.expectEqualDeep(Box{ .x = 0, .y = 3, .width = 12, .height = 8 }, slots[0].backgroundDamage(&next, whole));
+    slots[0] = next;
+    next.leaves[0].serial = 6;
+    next.leaves[0].rect.x = 8;
+    try std.testing.expectEqualDeep(Box{ .x = 2, .y = 3, .width = 16, .height = 8 }, slots[1].backgroundDamage(&next, whole));
+    try std.testing.expectEqualDeep(Box{ .x = 0, .y = 3, .width = 18, .height = 8 }, slots[0].backgroundDamage(&next, whole));
+    // Removal, insertion/order changes, and invalidated slots.
+    next.count = 2;
+    try std.testing.expectEqualDeep(Box{ .x = 2, .y = 3, .width = 98, .height = 77 }, slots[1].backgroundDamage(&next, whole));
+    slots[1].valid = false;
+    try std.testing.expectEqualDeep(whole, slots[1].backgroundDamage(&next, whole));
+    next.id = 2;
+    try std.testing.expectEqualDeep(whole, slots[0].backgroundDamage(&next, whole));
 }

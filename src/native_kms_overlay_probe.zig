@@ -755,6 +755,14 @@ pub const Live = struct {
     completed: u64 = 0,
     restored: u64 = 0,
     history: ?*reuse.Snapshot = null,
+    background_slots: ?*[2]reuse.Snapshot = null,
+    damage_full: u64 = 0,
+    damage_partial: u64 = 0,
+    damage_pixels: u64 = 0,
+    damage_extent_pixels: u64 = 0,
+    damage_proved: [2]u64 = @splat(0),
+    damage_partial_slots: [2]u64 = @splat(0),
+    damage_failed: u64 = 0,
     position_only_pending: bool = false,
     // Primary scanout remains pinned on a background-only reuse, while the
     // newly rendered overlay and cursor retire their independent slot.
@@ -1038,7 +1046,7 @@ pub const Live = struct {
         return true;
     }
 
-    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, resizing: bool, allow_background: bool, allow_window: bool, validation: bool, commit_only: bool, allow_capacity: bool, allow_padded: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque, timing: ?*Timing.Trace) bool {
+    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, resizing: bool, allow_background: bool, allow_window: bool, validation: bool, commit_only: bool, allow_capacity: bool, allow_padded: bool, allow_damage: bool, prove_damage: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque, timing: ?*Timing.Trace) bool {
         var reason: Reject = undefined;
         const rect = liveBox(head, window, allow_window_clip, &reason) orelse return self.refuse(reason);
         if (head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen) return self.refuse(.mode);
@@ -1065,11 +1073,23 @@ pub const Live = struct {
             } else self.edge_rejected += 1;
         };
         const primary_slot = 1 - front;
+        if (allow_damage and self.background_slots == null) {
+            self.background_slots = std.heap.c_allocator.create([2]reuse.Snapshot) catch null;
+            if (self.background_slots) |slots| slots.* = @splat(.{});
+        }
+        if (!self.active) if (self.background_slots) |slots| {
+            for (slots) |*snapshot| snapshot.valid = false;
+        };
+        // Any failure can leave the writable primary modified, but never
+        // the displayed slot. Demotion will discard both histories.
+        defer if (!accepted) {
+            if (self.background_slots) |slots| slots[primary_slot].valid = false;
+        };
         var current: reuse.Snapshot = .{};
         var keep_background = false;
         var keep_window = false;
         var background_changed = false;
-        if (allow_reuse or allow_background or allow_window) {
+        if (allow_reuse or allow_background or allow_window or allow_damage) {
             current.take(head, window, rect);
             if (self.history == null) {
                 self.history = std.heap.c_allocator.create(reuse.Snapshot) catch null;
@@ -1217,7 +1237,24 @@ pub const Live = struct {
             }
         }
         const background_start = if (resizing and !keep_background) nowNs() else 0;
-        const fb = if (keep_background) self.primary_fb else c.kms_overlay_background(gpu, primary_slot, window);
+        const whole: c.struct_rediwm_snap = .{ .width = head.pixels.width, .height = head.pixels.height };
+        var area = whole;
+        if (!keep_background and allow_damage) {
+            if (self.background_slots) |slots| area = slots[primary_slot].backgroundDamage(&current, whole);
+            // No new pixels: use the existing full writer path rather than
+            // queue a target with no fresh writer/fence evidence.
+            if (area.width == 0 or area.height == 0) area = whole;
+        }
+        const partial = !std.meta.eql(area, whole);
+        const proof = partial and prove_damage and self.damage_proved[primary_slot] < 8 and
+            self.damage_partial_slots[primary_slot] % 16 == 0;
+        const fb = if (keep_background) self.primary_fb else if (allow_damage)
+            c.kms_overlay_background_area(gpu, primary_slot, window, area, proof)
+        else c.kms_overlay_background(gpu, primary_slot, window);
+        if (!keep_background and allow_damage and fb == 0) {
+            self.damage_failed += 1;
+            if (proof) head.server.*.failed = 1;
+        }
         if (resizing and !keep_background) self.resize_background_ns += nowNs() -| background_start;
         if (fb == 0) return self.refusePadded(padded, .background);
         const request: Request = c.drmModeAtomicAlloc() orelse return self.refusePadded(padded, .request);
@@ -1248,6 +1285,16 @@ pub const Live = struct {
         if (!self.active) {
             self.entered += 1;
             std.debug.print("clint-live-overlay enter id={d} plane={d} size={d}x{d}\n", .{ window.map_id, self.overlay.?.id, w, h });
+        }
+        if (!keep_background and allow_damage) {
+            if (self.background_slots) |slots| slots[primary_slot] = current;
+            if (partial) {
+                self.damage_partial += 1;
+                self.damage_partial_slots[primary_slot] += 1;
+            } else self.damage_full += 1;
+            if (proof) self.damage_proved[primary_slot] += 1;
+            self.damage_pixels += @as(u64, @intCast(area.width)) * @as(u64, @intCast(area.height));
+            self.damage_extent_pixels += @as(u64, @intCast(whole.width)) * @as(u64, @intCast(whole.height));
         }
         self.active = true;
         self.position_only_pending = false;
@@ -1326,6 +1373,9 @@ pub const Live = struct {
         self.background_held_pending = false;
         self.window_held_pending = false;
         if (self.history) |history| history.valid = false;
+        if (self.background_slots) |slots| {
+            for (slots) |*snapshot| snapshot.valid = false;
+        }
         self.demoting = true;
         self.exited += 1;
         return true;
@@ -1363,6 +1413,11 @@ pub const Live = struct {
     pub fn release(self: *Live, fd: c_int, gpu: ?*c.struct_kms_gpu) void {
         if (self.history) |history| std.heap.c_allocator.destroy(history);
         self.history = null;
+        if (self.background_slots) |slots| std.heap.c_allocator.destroy(slots);
+        self.background_slots = null;
+        std.debug.print("clint-live-overlay background-damage full={d} partial={d} pixels={d} extent_pixels={d} slot0={d} slot1={d} proof0={d} proof1={d} failed={d}\n", .{
+            self.damage_full, self.damage_partial, self.damage_pixels, self.damage_extent_pixels, self.damage_partial_slots[0], self.damage_partial_slots[1], self.damage_proved[0], self.damage_proved[1], self.damage_failed,
+        });
         for (&self.slots) |*slot| slot.clear(fd, gpu);
         if (self.primary != null) _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 0);
         // One bounded summary per controller, not logging on each frame.
