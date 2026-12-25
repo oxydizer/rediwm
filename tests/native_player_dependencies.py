@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Qualify the direct ELF dependencies after building the native player."""
+"""Check that programs without GIO or GLib do not link them again."""
 import re
 import subprocess
 import sys
@@ -16,6 +16,7 @@ def main():
     cases = {
         "rediwm": ("libgio-", "libglib-", "libgobject-"),
         "rediwm-player": ("libgio-", "libglib-", "libgobject-"),
+        "rediwm-transfers": ("libgio-", "libglib-", "libgobject-", "libjson-glib-"),
         # GdkPixbuf's image fallback still needs GLib and GObject.
         "rediwm-files": ("libgio-",),
     }

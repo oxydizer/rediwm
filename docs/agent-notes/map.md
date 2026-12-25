@@ -55,9 +55,8 @@ per-item helpers as `static inline` (no LTO, so a file boundary must not cost
 them inlining); other shared functions lose `static` and take the file's
 prefix. `build/support.zig` lists the parts, and fixtures that `#include` a .c
 include every part (`projection_test.c`); their cases are `*_test_*.c` files
-included into the same unit. The transfers helper is `files/torrent/helper*.cpp`
-around `helper.hpp`, all in `namespace helper`. Its replacement in
-Zig is `torrent_helper_main.zig` with `files/torrent/*.zig` around `helper.zig`; it
+included into the same unit. The transfers helper is
+`torrent_helper_main.zig` with `files/torrent/*.zig` around `helper.zig`; it
 reaches libtorrent only through `files/torrent/bridge.h`.
 
 ## Programs
@@ -66,7 +65,7 @@ reaches libtorrent only through `files/torrent/bridge.h`.
 |---|---|---|
 | `rediwm` | `src/main.zig` | the compositor; everything below unless listed |
 | `rediwm-msg` | `src/msg/main.zig` | `msg_parse` (arguments), `msg_request` (request line), `msg_reply` (output) |
-| `rediwm-files` | `src/files_main.zig` | `files/`: `App` in `app.zig` + `app_*.zig`, its window in `Client.zig` + `client_*.zig`; `files/terminal/` (PTY drawer, `rediwm-files-terminal`, `files-bash.so`; the engine and `paint.zig` are shared with RediTerm), `files/torrent/helper.cpp` + `helper_*.cpp` (`rediwm-transfers`) |
+| `rediwm-files` | `src/files_main.zig` | `files/`: `App` in `app.zig` + `app_*.zig`, its window in `Client.zig` + `client_*.zig`; `files/terminal/` (PTY drawer, `rediwm-files-terminal`, `files-bash.so`; the engine and `paint.zig` are shared with RediTerm), `torrent_helper_main.zig` + `files/torrent/` (`rediwm-transfers`) |
 | `rediwm-images` | `src/images_main.zig` | `images/` (`app.zig` + `app_*.zig`) |
 | `rediwm-editor` | `src/editor_main.zig` | `editor/` (`app.zig` + `app_*.zig`, window in `main.zig` + `client_*.zig`) |
 | `rediwm-pdf` | `src/pdf_main.zig` | `pdf/` (sandboxed; window in `main.zig` + `client_*.zig`) |
