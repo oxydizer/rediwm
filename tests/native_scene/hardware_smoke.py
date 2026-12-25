@@ -182,6 +182,7 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
     overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "damage", "overlay", "cached", "fast", "capacity"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, entry-only TEST_ONLY, or reusable window capacity")
+    parser.add_argument("--primary-modifier", choices=("linear", "0x0200000000401901", "0x0200000000000901"), help="Explicit primary modifier A/B on isolated damage resize")
     parser.add_argument("--repair-proof", action="store_true", help="Compare sampled repaired primary pixels with full redraws, without timing GPU")
     parser.add_argument("--profile-resize-gpu", action="store_true", help="Require nonblocking GLES elapsed GPU query samples during the private resize grab")
     parser.add_argument("--resize-scene", choices=("simple", "complex"), default="simple", help="Use twelve static blended panels beneath the real Wayland resize fixture")
@@ -226,6 +227,9 @@ def main() -> int:
                                 args.profile_resize_gpu or args.repair_proof or args.resize_scene != "simple" or
                                 (args.overlay_drag_benchmark != "reuse" and args.overlay_resize_benchmark != "capacity")):
         parser.error("--amd-validation needs a pure reuse drag or capacity resize (simple scene)")
+    if args.primary_modifier and (args.overlay_resize_benchmark != "damage" or args.amd_validation or
+                                  not (args.profile_resize_gpu or args.repair_proof)):
+        parser.error("--primary-modifier requires the isolated damage resize GPU timing or pixel proof")
     if args.repair_proof and (args.overlay_resize_benchmark != "damage" or args.profile_resize_gpu):
         parser.error("--repair-proof requires --overlay-resize-benchmark damage without --profile-resize-gpu")
     if args.profile_resize_gpu and not args.overlay_resize_benchmark:
@@ -383,6 +387,10 @@ def main() -> int:
     if args.repair_proof:
         env["REDIWM_NATIVE_KMS_REPAIR_PROOF"] = "1"
     env.pop("REDIWM_NATIVE_RESIZE_GPU_TIMING", None)
+    if args.primary_modifier:
+        env["REDIWM_NATIVE_PRIMARY_MODIFIER"] = args.primary_modifier
+        args.profile_kms_target = True
+        args.profile_kms_fence = True
     if args.profile_resize_gpu:
         env["REDIWM_NATIVE_RESIZE_GPU_TIMING"] = "1"
     if args.overlay_resize_benchmark:
@@ -558,6 +566,16 @@ def main() -> int:
             print(repair_coverage(repair_rows), flush=True)
         except (RuntimeError, ValueError, KeyError) as err:
             print(f"resize-repair-FAIL: {err}", flush=True)
+            workload_ok = False
+    if args.primary_modifier:
+        from hardware_primary_modifier import coverage
+        session_log = root / "state/rediwm-native/session.log"
+        rows = session_log.read_text(errors="replace").splitlines() if session_log.exists() else []
+        print("\n".join(row for row in rows if row.startswith("clint-primary-modifier ")), flush=True)
+        try:
+            print(coverage(rows, args.primary_modifier), flush=True)
+        except (RuntimeError, ValueError, KeyError) as err:
+            print(f"primary-modifier-FAIL: {err}", flush=True)
             workload_ok = False
     if args.repair_proof:
         from hardware_resize import repair_proof_coverage

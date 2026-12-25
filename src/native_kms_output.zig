@@ -136,6 +136,13 @@ pub const Controller = struct {
         return c.pixman_image_set_transform(self.rotated, &matrix) != 0;
     }
 
+    pub fn startPrimaryModifier(self: *Controller) bool {
+        if (!has_gpu) return false;
+        if (!self.enabled or self.pending or !self.gpu_front or self.hdr != null or self.bypass or self.path.mode.transform != 0) return false;
+        const cursor = c.direct_input_cursor(self.kms.input, self.head(), null);
+        return c.kms_gpu_start_primary_modifier(self.gpu, &self.path, self.front, if (self.hardware_front) null else &cursor);
+    }
+
     pub fn probeModifiers(self: *Controller) bool {
         if (!has_gpu) return false;
         if (!self.enabled or self.pending or !self.gpu_front or self.hdr != null or self.bypass or self.path.mode.transform != 0) return false;
@@ -424,7 +431,7 @@ pub const Controller = struct {
             return false;
         }
         self.hardware_cursor = hardware;
-        if (hardware and self.enabled and !c.capture_requested(server, self.index)) {
+        if (hardware and self.enabled and (!kms.primary_modifier or !c.kms_gpu_primary_experiment(self.gpu)) and !c.capture_requested(server, self.index)) {
             if (self.submitGpu(c.kms_client_frame(self.gpu, slot))) {
                 self.bypass = true;
                 c.kms_gpu_invalidate_repair(self.gpu);
@@ -441,6 +448,13 @@ pub const Controller = struct {
         if (self.submitGpu(rendered)) {
             if (self.timing.fence_enabled and self.enabled and self.hdr == null) self.probeAcceptedWriters(true, false, slot);
             return true;
+        }
+        if (c.kms_gpu_primary_fallback(self.gpu)) {
+            const replacement = c.kms_gpu_frame(self.gpu, slot, if (hardware) null else cursor);
+            if (self.submitGpu(replacement)) {
+                if (self.timing.fence_enabled and self.enabled and self.hdr == null) self.probeAcceptedWriters(true, false, slot);
+                return true;
+            }
         }
         const reason: []const u8 = if (rendered == 0) "renderer could not produce a target" else "DRM rejected the rendered framebuffer";
         std.debug.print("native KMS GPU head={d} disabled: {s}; using software scanout\n", .{ self.index, reason });
@@ -630,6 +644,10 @@ pub const Controller = struct {
         self.hardware_front = self.gpu_pending and self.hardware_cursor;
         if (has_gpu) {
             if (!hold_primary) c.kms_gpu_release(self.gpu, 1 - self.front);
+            if (self.gpu_front and self.kms.primary_modifier and c.kms_gpu_primary_experiment(self.gpu) and !c.kms_gpu_primary_presented(self.gpu, self.front)) {
+                std.debug.print("clint-primary-modifier FAIL framebuffer readback\n", .{});
+                c.desktop_session_failed(server);
+            }
             if (position_only and !self.live.reusedPresented(self.kms.fd)) {
                 std.debug.print("clint-live-overlay FAIL position-only framebuffer readback\n", .{});
                 c.desktop_session_failed(server);

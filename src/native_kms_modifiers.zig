@@ -98,3 +98,20 @@ test "uncompressed AMD only" {
     try std.testing.expect(!uncompressedAmdTile(0));
     try std.testing.expect(!uncompressedAmdTile(0x0100000000001a01));
 }
+
+// Only explicit LINEAR or a known uncompressed AMD layout is eligible.
+pub fn parseRequest(value: []const u8) ?u64 {
+    if (std.mem.eql(u8, value, "linear")) return 0;
+    if (!std.mem.startsWith(u8, value, "0x")) return null;
+    const mod = std.fmt.parseInt(u64, value[2..], 16) catch return null;
+    return if (uncompressedAmdTile(mod)) mod else null;
+}
+
+test "explicit requests reject implicit and compressed modifiers" {
+    try std.testing.expectEqual(@as(?u64, 0), parseRequest("linear"));
+    try std.testing.expectEqual(@as(?u64, 0x0200000000401901), parseRequest("0x0200000000401901"));
+    try std.testing.expectEqual(@as(?u64, 0x0200000000000901), parseRequest("0x0200000000000901"));
+    try std.testing.expect(parseRequest("0x0200000000403901") == null);
+    try std.testing.expect(parseRequest("0x0") == null);
+    try std.testing.expect(parseRequest("auto") == null);
+}

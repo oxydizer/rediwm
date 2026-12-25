@@ -41,6 +41,7 @@ pub const Kms = struct {
     cursor_immediate: bool = false,
     overlay_probe: bool = false,
     tiled_probe: bool = false,
+    primary_modifier: bool = false,
     overlay_pointer: bool = false,
     overlay_window_probe: bool = false,
     overlay_window_gpu: bool = false,
@@ -257,6 +258,12 @@ pub const Kms = struct {
         c.lock_presented(server, c.lock_ticket(server));
         server.batch_frames = true;
         if (!self.started) {
+            if (self.primary_modifier) {
+                if (self.session == null or self.count != 1 or self.tiled_probe or self.overlay_live or self.overlay_probe or self.overlay_pointer or !self.outputs[0].startPrimaryModifier()) {
+                    std.debug.print("clint-primary-modifier FAIL private startup\n", .{});
+                    return false;
+                }
+            }
             if (self.tiled_probe) {
                 if (self.session == null or self.count != 1 or !self.outputs[0].probeModifiers()) {
                     std.debug.print("clint-tile-probe FAIL\n", .{});
@@ -654,6 +661,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .overlay_window_gpu = overlay_window_gpu_env != null and c.strcmp(overlay_window_gpu_env, "1") == 0,
         .overlay_window_probe = overlay_window_env != null and c.strcmp(overlay_window_env, "1") == 0,
         .overlay_pointer = overlay_pointer_env != null and c.strcmp(overlay_pointer_env, "1") == 0,
+        .primary_modifier = c.getenv("REDIWM_NATIVE_PRIMARY_MODIFIER") != null,
         .tiled_probe = tiled_env != null and c.strcmp(tiled_env, "1") == 0,
         .overlay_probe = overlay_env != null and c.strcmp(overlay_env, "1") == 0,
         .cursor_probe = cursor_env != null and c.strcmp(cursor_env, "1") == 0,
