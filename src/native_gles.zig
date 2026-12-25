@@ -480,6 +480,10 @@ export fn gles_window_overlay_live(server: *Server, window: *c.struct_surface, d
 // by an opaque lifted window must be reconstructed, not filtered out of
 // server.draws. Single upright scale-one head only.
 export fn gles_overlay_background(server: *Server, window: *c.struct_surface, destination: ?*c.struct_gpu_image, index: c_uint) bool {
+    return gles_overlay_background_area(server, window, destination, index, .{ .width = server.heads[index].pixels.width, .height = server.heads[index].pixels.height });
+}
+
+export fn gles_overlay_background_area(server: *Server, window: *c.struct_surface, destination: ?*c.struct_gpu_image, index: c_uint, area: Box) bool {
     if (destination == null or gpu_formats(server.graphics) == null) return false;
     const head = &server.heads[index];
     if (head.mode.scale != c.SCALE_UNIT or head.mode.transform != 0) return false;
@@ -498,11 +502,16 @@ export fn gles_overlay_background(server: *Server, window: *c.struct_surface, de
     self.height = head.pixels.height;
     self.beginPass(.background);
     c.glViewport(0, 0, self.width, self.height);
-    c.glDisable(c.GL_SCISSOR_TEST);
+    if (area.x == 0 and area.y == 0 and area.width == self.width and area.height == self.height) {
+        c.glDisable(c.GL_SCISSOR_TEST);
+    } else {
+        c.glEnable(c.GL_SCISSOR_TEST);
+        c.glScissor(area.x, area.y, area.width, area.height);
+    }
     c.glEnable(c.GL_BLEND);
     c.glClearColor(0, 0, 0, 1);
     c.glClear(c.GL_COLOR_BUFFER_BIT);
-    const area: Box = .{ .width = self.width, .height = self.height };
+
     var link = server.stack.next;
     while (link != &server.stack) {
         const node: *c.struct_wl_list = link;
@@ -518,7 +527,8 @@ export fn gles_overlay_background(server: *Server, window: *c.struct_surface, de
         if (rect.width <= 0 or rect.height <= 0) continue;
         const dx = @as(i64, rect.x) - head.box.x;
         const dy = @as(i64, rect.y) - head.box.y;
-        if (dx >= area.width or dy >= area.height or dx <= -@as(i64, rect.width) or dy <= -@as(i64, rect.height)) continue;
+        if (dx >= @as(i64, area.x) + area.width or dy >= @as(i64, area.y) + area.height or
+            dx + rect.width <= area.x or dy + rect.height <= area.y) continue;
         const draw: Draw = .{
             .view = view,
             .target = .{ .x = @intCast(dx), .y = @intCast(dy), .width = rect.width, .height = rect.height },

@@ -378,7 +378,7 @@ pub const Controller = struct {
             const sample = if (resizing) self.live.resizeCandidate(&seat.*.grab) else null;
             if (!resizing or sample != null) {
                 c.kms_gpu_invalidate_repair(self.gpu);
-                if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, kms.overlay_window_clip, resizing, kms.overlay_background_reuse, kms.overlay_window_reuse, kms.overlay_resize_commit_only, kms.overlay_resize_capacity, target, cursor, self, if (kms.timing_enabled) &self.timing else null)) {
+                if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, kms.overlay_window_clip, resizing, kms.overlay_background_reuse, kms.overlay_window_reuse, kms.overlay_resize_commit_only, kms.overlay_resize_capacity, kms.overlay_background_damage, kms.overlay_background_proof, target, cursor, self, if (kms.timing_enabled) &self.timing else null)) {
                     if (sample) |frame| self.live.resizeAccepted(frame);
                     self.hardware_cursor = true;
                     self.noteAtomicQueue();
