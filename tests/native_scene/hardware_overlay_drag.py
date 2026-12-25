@@ -23,7 +23,7 @@ PHASES = ("static", "changing", "static-again")
 
 
 class Fixture:
-    def __init__(self, x11, continuous=False):
+    def __init__(self, x11, continuous=False, title=TITLE, width=320, height=240):
         self.x11 = x11
         self.continuous = continuous
         self.window = None
@@ -38,10 +38,10 @@ class Fixture:
         self.background = bind("XSetWindowBackground", [ptr, win, pixel], C.c_int)
         self.clear = bind("XClearWindow", [ptr, win], C.c_int)
         self.destroy = bind("XDestroyWindow", [ptr, win], C.c_int)
-        self.window = create(x11.display, x11.root, 32, 32, 320, 240, 0, 0, 0x1753bb)
+        self.window = create(x11.display, x11.root, 32, 32, width, height, 0, 0, 0x1753bb)
         if not self.window:
             raise RuntimeError("private X11 fixture creation failed")
-        name(x11.display, self.window, TITLE)
+        name(x11.display, self.window, title)
         show(x11.display, self.window)
         x11.flush(x11.display)
 
@@ -66,6 +66,7 @@ class DragControl(Control):
         super().__init__(fd)
         self.update_every = update_every
         self.fixture = None
+        self.background = None
         self.dynamic = False
         self.steps = 0
         self.updates = 0
@@ -82,7 +83,7 @@ class DragControl(Control):
         return self.geometry("drag-window", optional=True)
 
     def begin(self, label):
-        self.dynamic = label == "changing"
+        self.dynamic = label in ("changing", "changing-background")
         self.steps = 0
         self.updates = 0
         if self.geometry("drag-begin 32 32") != (32, 32, 320, 240):
@@ -92,7 +93,7 @@ class DragControl(Control):
         self.steps += 1
         if self.dynamic and self.steps % self.update_every == 0:
             self.updates += 1
-            self.fixture.paint(self.updates)
+            (self.background if self.background is not None else self.fixture).paint(self.updates)
         result = self.geometry(f"drag-move {x} {y} {time.monotonic_ns()}")
         if result != (x, y, 320, 240):
             raise RuntimeError("dragged fixture did not reach requested geometry")
@@ -217,12 +218,14 @@ def atomic_schedule_summary(log):
             f" matched={t['matched']} later={t['later']} unclassified={t['unclassified']}")
 
 
-def move_background_coverage(summary, rows, gpu_rows, cached, requested=HZ * SECONDS):
+def move_background_coverage(summary, rows, gpu_rows, cached, requested=HZ * SECONDS, retain_window=False):
     from hardware_resize import gpu_pass_values
     if len(rows) != 1:
         raise RuntimeError("missing move background completion evidence")
     v = overlay_fields(rows[0])
     expected = {"repainted", "reused", "completed", "readbacks", "readback_failed"}
+    if retain_window:
+        expected.add("background_changed")
     if set(v) != expected or any(n < 0 for n in v.values()):
         raise RuntimeError("malformed move background evidence")
     if (v["repainted"] + v["reused"] != overlay_fields(summary)["repainted"] or
@@ -231,17 +234,24 @@ def move_background_coverage(summary, rows, gpu_rows, cached, requested=HZ * SEC
         raise RuntimeError("move background retention/readback accounting failed")
     gpu = gpu_pass_values(gpu_rows)
     window, background = gpu["window"]["samples"], gpu["background"]["samples"]
-    if window < requested // 2 or gpu["primary"]["samples"] or gpu["proof"]["samples"]:
-        raise RuntimeError("insufficient live rendered-window GPU evidence")
+    retained, changing = (window, background) if retain_window else (background, window)
+    if changing < requested // 2 or gpu["primary"]["samples"] or gpu["proof"]["samples"]:
+        raise RuntimeError("insufficient live changing-layer GPU evidence")
+    if retain_window and (v["background_changed"] < changing * 4 // 5 or
+                          v["background_changed"] > v["repainted"] + v["reused"] or
+                          v["reused"] > v["background_changed"]):
+        raise RuntimeError("insufficient exact changed-background and unchanged-window evidence")
     if cached:
-        if v["reused"] * 5 < (v["repainted"] + v["reused"]) * 4 or not background or background * 5 > window:
-            raise RuntimeError("cached drag did not avoid enough primary rendering")
-    elif v["reused"] or background * 10 < window * 9:
+        if v["reused"] * 5 < (v["repainted"] + v["reused"]) * 4 or not retained or retained * 5 > changing:
+            raise RuntimeError("cached drag did not avoid enough retained-layer rendering")
+    elif v["reused"] or retained * 10 < changing * 9 or changing * 10 < retained * 9:
         raise RuntimeError("baseline did not render both layers")
     total_ms = sum(gpu[k]["total_ns"] for k in gpu) / 1e6
-    return (f"drag-background-PASS repainted={v['repainted']} reused={v['reused']} readbacks={v['readbacks']} "
+    label = "window" if retain_window else "background"
+    changed = f" background_changed={v['background_changed']}" if retain_window else ""
+    return (f"drag-{label}-PASS repainted={v['repainted']} reused={v['reused']} readbacks={v['readbacks']} "
             f"window_samples={window} background_samples={background} gpu_ms={total_ms:.3f} "
-            f"window_ms={gpu['window']['total_ns']/1e6:.3f} background_ms={gpu['background']['total_ns']/1e6:.3f}")
+            f"window_ms={gpu['window']['total_ns']/1e6:.3f} background_ms={gpu['background']['total_ns']/1e6:.3f}{changed}")
 
 
 def main():
@@ -249,9 +259,12 @@ def main():
     parser.add_argument("--fd", type=int, required=True)
     parser.add_argument("--runtime", type=Path, required=True)
     parser.add_argument("--background-fixture", type=Path)
+    parser.add_argument("--changing-background", action="store_true")
     args = parser.parse_args()
+    if args.changing_background and not args.background_fixture:
+        parser.error("--changing-background needs the complex scene fixture")
     control = DragControl(args.fd, 1 if args.background_fixture else 6)
-    fixture = x11 = None
+    fixture = background = x11 = None
     scene_stack = ExitStack()
     try:
         display, authority, width, height, pid = control.info(args.runtime)
@@ -267,13 +280,18 @@ def main():
             scene_stack.enter_context(background_scene(args.background_fixture, args.runtime, env, width, height, "complex"))
         os.environ.update(DISPLAY=display, XAUTHORITY=authority)
         x11 = X11(display)
-        fixture = Fixture(x11, continuous=bool(args.background_fixture))
+        if args.changing_background:
+            # Map a distinctly named, larger X11 window below the dragged
+            # fixture. It remains a live scene leaf even when covered.
+            background = Fixture(x11, continuous=True, title=b"clint-changing-background", width=480, height=360)
+            control.background = background
+        fixture = Fixture(x11, continuous=bool(args.background_fixture) and not args.changing_background)
         control.fixture = fixture
         wait_for(lambda: control.box(fixture.window), "private fixture did not map")
         print(f"drag-ready fixture=320x240 output={width}x{height} hz={HZ} path=240x120 pid={pid}", flush=True)
         time.sleep(1)
         total_cpu = total_elapsed = 0.0
-        for label in (("changing",) if args.background_fixture else PHASES):
+        for label in (("changing-background",) if args.changing_background else ("changing",) if args.background_fixture else PHASES):
             control.begin(label)
             time.sleep(0.20)
             before = process_sample(pid)
@@ -296,6 +314,8 @@ def main():
             pass
         if fixture is not None:
             fixture.close()
+        if background is not None:
+            background.close()
         if x11 is not None:
             x11.close(x11.display)
         scene_stack.close()

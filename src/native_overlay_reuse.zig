@@ -170,6 +170,25 @@ pub const Snapshot = struct {
         }
     }
 
+    // Window pixels depend only on ordered leaves in the lifted group.
+    // Background changes must not invalidate these relative coordinates.
+    pub fn windowMatches(old: *const Snapshot, next: *const Snapshot) bool {
+        if (!old.valid or !next.valid or old.id != next.id or old.width != next.width or old.height != next.height or
+            !std.meta.eql(old.output, next.output) or !std.meta.eql(old.pixels, next.pixels)) return false;
+        var a: usize = 0;
+        var b: usize = 0;
+        var found = false;
+        while (true) {
+            while (a < old.count and !old.leaves[a].group) : (a += 1) {}
+            while (b < next.count and !next.leaves[b].group) : (b += 1) {}
+            if (a == old.count or b == next.count) return found and a == old.count and b == next.count;
+            if (!old.leaves[a].same(&next.leaves[b])) return false;
+            found = true;
+            a += 1;
+            b += 1;
+        }
+    }
+
     pub fn matches(old: *const Snapshot, next: *const Snapshot) bool {
         if (!old.valid or !next.valid or old.id != next.id or old.width != next.width or old.height != next.height or
             !std.meta.eql(old.output, next.output) or !std.meta.eql(old.pixels, next.pixels) or old.count != next.count) return false;
@@ -259,4 +278,52 @@ test "commit-only resize retains entry validation and ordinary move policy" {
             try std.testing.expect(!testRequired(true, resizing, size_changed, true));
         }
     }
+}
+
+test "window equality ignores background only, never missing or changed group" {
+    var old: Snapshot = .{ .valid = true, .id = 9, .width = 40, .height = 30, .count = 3 };
+    for (old.leaves[0..3], 0..) |*leaf, i| {
+        leaf.* = std.mem.zeroes(Leaf);
+        leaf.serial = i + 1;
+    }
+    old.leaves[1].group = true;
+    var next = old;
+    next.leaves[0].serial = 300;
+    next.leaves[2].rect.x = 20;
+    try std.testing.expect(old.windowMatches(&next));
+    next.leaves[1].serial = 301;
+    try std.testing.expect(!old.windowMatches(&next));
+    next.leaves[1].equal_predecessor = old.leaves[1].serial;
+    try std.testing.expect(old.windowMatches(&next));
+    next.leaves[1].rect.x = 1;
+    try std.testing.expect(!old.windowMatches(&next));
+    next = old;
+    next.width += 1;
+    try std.testing.expect(!old.windowMatches(&next));
+    next = old;
+    next.leaves[1].group = false;
+    try std.testing.expect(!old.windowMatches(&next));
+    next = old;
+    next.valid = false;
+    try std.testing.expect(!old.windowMatches(&next));
+    next = old;
+    next.count += 1;
+    next.leaves[3] = next.leaves[1];
+    try std.testing.expect(!old.windowMatches(&next));
+}
+
+test "hold window and cursor slot across primary flips without permitting writes to front" {
+    var slots: WindowSlots = .{};
+    slots.queue(slots.writable(false, 0));
+    slots.complete();
+    var primary: u1 = 1;
+    for (0..3) |_| {
+        try std.testing.expectEqual(@as(u1, 0), slots.writable(true, primary));
+        slots.complete(); // A primary-only redraw does not queue a new window.
+        primary = presentedFront(primary, false);
+    }
+    try std.testing.expectEqual(@as(u1, 1), slots.front);
+    slots.queue(slots.writable(true, primary));
+    slots.complete();
+    try std.testing.expectEqual(@as(u1, 0), slots.front);
 }

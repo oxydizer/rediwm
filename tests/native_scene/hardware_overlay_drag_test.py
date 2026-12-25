@@ -153,6 +153,22 @@ class DragTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 drag.move_background_coverage(summary, rows, evidence, True)
 
+    def test_reverse_reuse_requires_window_and_cursor_readback_and_real_background_work(self):
+        def gpu(window):
+            def row(kind, n):
+                return f"clint-resize-gpu-pass kind={kind} attempts={n} samples={n} dropped=0 total_ns={n*1000000} mean_us={1000 if n else 0} p95_upper_us={1000 if n else 0} max_us={1000 if n else 0}"
+            return ["clint-resize-gpu supported=1 stopped=1 invalid=0 disjoint=0",
+                    row("window", window), row("background", 700), row("primary", 0), row("proof", 0)]
+        summary = "clint-live-overlay summary repainted=700"
+        full = "clint-live-overlay move-window repainted=700 reused=0 completed=0 readbacks=0 readback_failed=0 background_changed=690"
+        held = "clint-live-overlay move-window repainted=10 reused=690 completed=690 readbacks=44 readback_failed=0 background_changed=690"
+        self.assertIn("drag-window-PASS", drag.move_background_coverage(summary, [full], gpu(700), False, retain_window=True))
+        self.assertIn("window_samples=10", drag.move_background_coverage(summary, [held], gpu(10), True, retain_window=True))
+        for data, evidence in ((held, gpu(700)), (held.replace("readbacks=44", "readbacks=43"), gpu(10)),
+                               (held.replace("background_changed=690", "background_changed=30"), gpu(10))):
+            with self.assertRaises(RuntimeError):
+                drag.move_background_coverage(summary, [data], evidence, True, retain_window=True)
+
     def test_background_comparison_rejects_different_rendered_work(self):
         from contextlib import redirect_stdout
         from io import StringIO
