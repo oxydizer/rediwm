@@ -181,6 +181,21 @@ def capacity_coverage(resize_rows, cost_rows, capacity_rows, enabled):
             f"readbacks={values['readbacks']} peak_pixels={values['peak_pixels']} proofs={values['proofs']} proof_us={values['proof_us']}")
 
 
+def repair_coverage(rows):
+    if len(rows) != 1:
+        raise RuntimeError("missing or repeated single-head repair summary")
+    values = dict(word.split("=", 1) for word in rows[0].split()[1:])
+    if set(values) != {"head", "full", "partial", "clean", "pixels", "extent_pixels"}:
+        raise RuntimeError("invalid repair summary")
+    v = {key: int(value) for key, value in values.items()}
+    if (any(n < 0 for n in v.values()) or v["partial"] < STEPS * 9 // 10 or
+            not 0 < v["pixels"] < v["extent_pixels"] or v["full"] < 2):
+        raise RuntimeError("partial primary repair was not sufficiently exercised")
+    return (f"resize-repair-PASS full={v['full']} partial={v['partial']} clean={v['clean']} "
+            f"pixels={v['pixels']} extent_pixels={v['extent_pixels']} "
+            f"area_change_percent={(v['pixels']/v['extent_pixels']-1)*100:+.1f}")
+
+
 def gpu_coverage(rows, overlay):
     """Require complete, disjoint-free GPU pass accounting for the resize grab.
 

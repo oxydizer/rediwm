@@ -29,6 +29,12 @@ const Gpu = struct {
     stamp: c.struct_cursor_stamp = .{},
     cursor_width: u32 = 0,
     cursor_height: u32 = 0,
+    repair: @import("native_kms_repair.zig").Repair = .{},
+    repair_full: u64 = 0,
+    repair_partial: u64 = 0,
+    repair_clean: u64 = 0,
+    repair_pixels: u64 = 0,
+    repair_extent_pixels: u64 = 0,
 
     fn drop(self: *Gpu, scan: *Scan) void {
         if (scan.fb != 0) _ = c.drmModeRmFB(self.fd, scan.fb);
@@ -39,6 +45,11 @@ const Gpu = struct {
     }
 
     fn destroy(self: *Gpu) void {
+        if (self.repair_full + self.repair_partial + self.repair_clean != 0) {
+            std.debug.print("clint-kms-repair head={d} full={d} partial={d} clean={d} pixels={d} extent_pixels={d}\n", .{
+                self.head, self.repair_full, self.repair_partial, self.repair_clean, self.repair_pixels, self.repair_extent_pixels,
+            });
+        }
         // The device is going away even if the kernel refuses to hide it.
         if (!self.hideCursor()) c.gbm_bo_destroy(self.cursor);
         for (&self.clients, &self.targets) |*client, *target| {
@@ -242,7 +253,7 @@ const Gpu = struct {
         return client.fb;
     }
 
-    fn frame(self: *Gpu, slot: c_uint, cursor: ?*const Cursor) u32 {
+    fn frame(self: *Gpu, slot: c_uint, cursor: ?*const Cursor, area: c.struct_rediwm_snap) u32 {
         const server = self.server;
         const target = &self.targets[slot];
         const pixels = server.heads[self.head].pixels;
@@ -274,7 +285,6 @@ const Gpu = struct {
                 .source = .{ .width = box.width, .height = box.height, .dest_width = box.width, .dest_height = box.height },
             };
         };
-        const area: c.struct_rediwm_snap = .{ .width = pixels.width, .height = pixels.height };
         return if (c.gpu_render(server, target.image, self.head, area, self.hdr_white)) target.fb else 0;
     }
 };
@@ -417,6 +427,7 @@ export fn kms_overlay_background(handle: ?*c.struct_kms_gpu, slot: c_uint, windo
     if (!@hasDecl(c, "gles_overlay_background")) return 0;
     const gpu = from(handle) orelse return 0;
     const target = &gpu.targets[slot];
+    gpu.repair.invalidate();
     return if (c.gles_overlay_background(gpu.server, window, target.image, gpu.head)) target.fb else 0;
 }
 
@@ -457,7 +468,33 @@ export fn kms_client_frame(handle: ?*c.struct_kms_gpu, slot: c_uint) u32 {
 }
 
 export fn kms_gpu_frame(handle: ?*c.struct_kms_gpu, slot: c_uint, cursor: ?*const Cursor) u32 {
-    return from(handle).?.frame(slot, cursor);
+    const gpu = from(handle).?;
+    gpu.repair.invalidate();
+    const pixels = gpu.server.heads[gpu.head].pixels;
+    return gpu.frame(slot, cursor, .{ .width = pixels.width, .height = pixels.height });
+}
+
+export fn kms_gpu_repair_frame(handle: ?*c.struct_kms_gpu, slot: c_uint, cursor: ?*const Cursor, damage: c.struct_rediwm_snap) u32 {
+    const gpu = from(handle).?;
+    const pixels = gpu.server.heads[gpu.head].pixels;
+    const whole: c.struct_rediwm_snap = .{ .width = pixels.width, .height = pixels.height };
+    const cursor_box: c.struct_rediwm_snap = if (cursor) |software| (if (software.image != null) software.stamp.position else .{}) else .{};
+    const area = gpu.repair.area(slot, whole, damage, cursor_box);
+    // A valid clean target can be presented without sampling the scene.
+    const fb = if (area.width == 0 or area.height == 0) gpu.targets[slot].fb else gpu.frame(slot, cursor, area);
+    if (fb != 0) {
+        gpu.repair.rendered(slot, cursor_box);
+        const pixels_drawn = @as(u64, @intCast(area.width)) * @as(u64, @intCast(area.height));
+        const extent_pixels = @as(u64, @intCast(whole.width)) * @as(u64, @intCast(whole.height));
+        if (pixels_drawn == 0) gpu.repair_clean += 1 else if (pixels_drawn == extent_pixels) gpu.repair_full += 1 else gpu.repair_partial += 1;
+        gpu.repair_pixels += pixels_drawn;
+        gpu.repair_extent_pixels += extent_pixels;
+    } else gpu.repair.invalidate();
+    return fb;
+}
+
+export fn kms_gpu_invalidate_repair(handle: ?*c.struct_kms_gpu) void {
+    if (from(handle)) |gpu| gpu.repair.invalidate();
 }
 
 // Borrowed until the matching flip is delivered or the capture is retired.

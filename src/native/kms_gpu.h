@@ -21,6 +21,8 @@ bool kms_cursor_move_only(struct kms_gpu *, const struct direct_cursor *);
 bool kms_cursor_hide(struct kms_gpu *);
 uint32_t kms_client_frame(struct kms_gpu *, unsigned slot);
 uint32_t kms_gpu_frame(struct kms_gpu *, unsigned slot, const struct direct_cursor *);
+uint32_t kms_gpu_repair_frame(struct kms_gpu *, unsigned slot, const struct direct_cursor *, struct rediwm_snap damage);
+void kms_gpu_invalidate_repair(struct kms_gpu *);
 void kms_gpu_release(struct kms_gpu *, unsigned slot);
 struct gpu_image *kms_gpu_capture_image(struct kms_gpu *, unsigned slot);
 // Optional diagnostic: caller owns the exported single-plane DMA-BUF fd.

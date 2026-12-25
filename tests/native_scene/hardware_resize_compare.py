@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run matched physical legacy/capacity resize sessions, with no manual input."""
+"""Run matched physical full-primary, damage-primary and overlay resize sessions."""
 from __future__ import annotations
 
 import argparse
@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from hardware_resize import gpu_coverage
+from hardware_resize import gpu_coverage, repair_coverage
 
 
 def unique(rows, pattern):
@@ -17,7 +17,7 @@ def unique(rows, pattern):
     return matches[0]
 
 
-def compare(legacy, capacity):
+def compare(legacy, capacity, candidate="capacity"):
     results = []
     for rows in (legacy, capacity):
         scene = unique(rows, r"resize-background-PASS panels=12 blended_pixels=(\d+) output=(\d+x\d+)")
@@ -47,27 +47,27 @@ def compare(legacy, capacity):
     # but a CPU ratio at unequal client work would be misleading.
     if a[3:5] != (720, 720) or b[3:5] != (720, 720) or a[7] or b[7] or a[2] <= 0:
         return (f"resize-comparison-INCOMPLETE output={a[1]} "
-                f"legacy_cpu_s={a[2]:.3f} capacity_cpu_s={b[2]:.3f} "
-                f"legacy_changed={a[3]} capacity_changed={b[3]} "
-                f"legacy_matched={a[4]} capacity_matched={b[4]} unequal_or_incomplete_client_work=1")
+                f"legacy_cpu_s={a[2]:.3f} {candidate}_cpu_s={b[2]:.3f} "
+                f"legacy_changed={a[3]} {candidate}_changed={b[3]} "
+                f"legacy_matched={a[4]} {candidate}_matched={b[4]} unequal_or_incomplete_client_work=1")
     return (f"resize-comparison-PASS output={a[1]} panels=12 blended_pixels={a[0]} "
-            f"legacy_cpu_s={a[2]:.3f} capacity_cpu_s={b[2]:.3f} "
-            f"capacity_cpu_change_percent={(b[2]/a[2]-1)*100:+.1f} matched=720 "
-            f"legacy_session_flips={a[6]} capacity_session_flips={b[6]}")
+            f"legacy_cpu_s={a[2]:.3f} {candidate}_cpu_s={b[2]:.3f} "
+            f"{candidate}_cpu_change_percent={(b[2]/a[2]-1)*100:+.1f} matched=720 "
+            f"legacy_session_flips={a[6]} {candidate}_session_flips={b[6]}")
 
 
-def compare_gpu(legacy, capacity):
-    a, b = gpu_coverage(legacy, False), gpu_coverage(capacity, True)
+def compare_gpu(legacy, capacity, candidate="capacity"):
+    a, b = gpu_coverage(legacy, False), gpu_coverage(capacity, candidate == "capacity")
     total_a = sum(v["total_ns"] for v in a.values())
     total_b = sum(v["total_ns"] for v in b.values())
     if not total_a or not total_b:
         raise RuntimeError("no elapsed GPU work")
     return (f"resize-gpu-comparison-PASS legacy_gpu_ms={total_a/1e6:.3f} "
-            f"capacity_gpu_ms={total_b/1e6:.3f} change_percent={(total_b/total_a-1)*100:+.1f} "
-            f"capacity_primary_ms={b['primary']['total_ns']/1e6:.3f} "
-            f"capacity_window_ms={b['window']['total_ns']/1e6:.3f} "
-            f"capacity_background_ms={b['background']['total_ns']/1e6:.3f} "
-            f"capacity_proof_ms={b['proof']['total_ns']/1e6:.3f}")
+            f"{candidate}_gpu_ms={total_b/1e6:.3f} change_percent={(total_b/total_a-1)*100:+.1f} "
+            f"{candidate}_primary_ms={b['primary']['total_ns']/1e6:.3f} "
+            f"{candidate}_window_ms={b['window']['total_ns']/1e6:.3f} "
+            f"{candidate}_background_ms={b['background']['total_ns']/1e6:.3f} "
+            f"{candidate}_proof_ms={b['proof']['total_ns']/1e6:.3f}")
 
 
 def main():
@@ -76,11 +76,14 @@ def main():
     parser.add_argument("--prefix", type=Path, required=True)
     parser.add_argument("--card", required=True)
     parser.add_argument("--gpu-timing", action="store_true", help="Measure GPU passes separately using elapsed queries")
-    parser.add_argument("--reverse", action="store_true", help="Run capacity before legacy to check order effects")
+    parser.add_argument("--reverse", action="store_true", help="Reverse the run order")
+    parser.add_argument("--damage-repair", action="store_true", help="Include damage-repaired ordinary primary rendering in the comparison")
     args = parser.parse_args()
     smoke = Path(__file__).with_name("hardware_smoke.py")
     reports, failed = {}, False
-    modes = ("capacity", "legacy") if args.reverse else ("legacy", "capacity")
+    modes = ("legacy", "damage", "capacity") if args.damage_repair else ("legacy", "capacity")
+    if args.reverse:
+        modes = modes[::-1]
     for mode in modes:
         print(f"\n=== Complex resize: {mode} ===", flush=True)
         command = [sys.executable, str(smoke), "--head", args.head, "--prefix", str(args.prefix),
@@ -94,7 +97,7 @@ def main():
             for line in child.stdout:
                 print(line, end="", flush=True)
                 if line.startswith(("resize-background-", "resize-workload", "resize-client-metrics",
-                                    "resize-compositor-cpu_s=", "clint-kms ", "clint-resize-gpu ", "clint-resize-gpu-pass ")):
+                                    "resize-compositor-cpu_s=", "clint-kms ", "clint-resize-gpu ", "clint-resize-gpu-pass ", "clint-kms-repair ")):
                     reports[mode].append(line.rstrip("\n"))
             code = child.wait()
         if code:
@@ -103,6 +106,14 @@ def main():
     if failed:
         return 1
     try:
+        if args.damage_repair:
+            repair_coverage([row for row in reports["damage"] if row.startswith("clint-kms-repair ")])
+            result = compare(reports["legacy"], reports["damage"], "damage")
+            print(result, flush=True)
+            if not result.startswith("resize-comparison-PASS"):
+                return 1
+            if args.gpu_timing:
+                print(compare_gpu(reports["legacy"], reports["damage"], "damage"), flush=True)
         result = compare(reports["legacy"], reports["capacity"])
         print(result, flush=True)
         if not result.startswith("resize-comparison-PASS"):

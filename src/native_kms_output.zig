@@ -369,6 +369,7 @@ pub const Controller = struct {
             seat.*.transfer == null and c.popup_grab(server) == null) {
             const sample = if (resizing) self.live.resizeCandidate(&seat.*.grab) else null;
             if (!resizing or sample != null) {
+                c.kms_gpu_invalidate_repair(self.gpu);
                 if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, kms.overlay_window_clip, resizing, resizing and kms.overlay_background_reuse, kms.overlay_resize_commit_only, kms.overlay_resize_capacity, target, cursor, self)) {
                     if (sample) |frame| self.live.resizeAccepted(frame);
                     self.hardware_cursor = true;
@@ -399,7 +400,7 @@ pub const Controller = struct {
         if (self.kms.timing_enabled) self.timing.accepted(self.live.queued_ns);
     }
 
-    fn tryGpu(self: *Controller, cursor: *const Cursor) bool {
+    fn tryGpu(self: *Controller, cursor: *const Cursor, damage: Box) bool {
         const kms = self.kms;
         const server = kms.server;
         const slot = 1 - self.front;
@@ -412,12 +413,16 @@ pub const Controller = struct {
         if (hardware and self.enabled and !c.capture_requested(server, self.index)) {
             if (self.submitGpu(c.kms_client_frame(self.gpu, slot))) {
                 self.bypass = true;
+                c.kms_gpu_invalidate_repair(self.gpu);
                 return true;
             }
             c.kms_gpu_release(self.gpu, slot);
         }
         const render_started = if (self.timing.target_enabled) nowNs() else 0;
-        const rendered = c.kms_gpu_frame(self.gpu, slot, if (hardware) null else cursor);
+        const rendered = if (kms.repair_enabled and self.hdr == null and self.path.mode.transform == 0)
+            c.kms_gpu_repair_frame(self.gpu, slot, if (hardware) null else cursor, damage)
+        else
+            c.kms_gpu_frame(self.gpu, slot, if (hardware) null else cursor);
         if (render_started != 0) self.timing.stages.gpu_render_ns = nowNs() -| render_started;
         if (self.submitGpu(rendered)) {
             if (self.timing.fence_enabled and self.enabled and self.hdr == null) self.probeAcceptedGpu(slot);
@@ -518,7 +523,7 @@ pub const Controller = struct {
         }
         self.bypass = false;
         if (has_gpu) {
-            self.gpu_pending = self.tryLive(&cursor) orelse (self.usesGpu() and self.tryGpu(&cursor));
+            self.gpu_pending = self.tryLive(&cursor) orelse (self.usesGpu() and self.tryGpu(&cursor, damage));
             if (server.failed != 0) return false;
             if (!self.gpu_pending and !c.kms_cursor_hide(self.gpu)) return false;
         }

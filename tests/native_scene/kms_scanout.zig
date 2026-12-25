@@ -163,8 +163,11 @@ export fn direct_cursor_paint(cursor: *const c.struct_direct_cursor, _: ?*c.pixm
     std.debug.assert(cursor.stamp.position.x == 0 and cursor.stamp.position.y == 0);
     return !fails();
 }
+var partial_allowed = false;
+var repair_area: c.struct_rediwm_snap = .{};
 export fn gpu_render(server: *c.struct_server, _: ?*c.struct_gpu_image, _: c_uint, area: c.struct_rediwm_snap, _: f32) bool {
-    std.debug.assert(area.x == 0 and area.width == 100);
+    std.debug.assert(partial_allowed or (area.x == 0 and area.width == 100));
+    repair_area = area;
     const count = server.draws.size / @sizeOf(c.struct_scene_draw);
     if (count != 0) last_draw = @as([*]c.struct_scene_draw, @ptrCast(@alignCast(server.draws.data.?)))[count - 1];
     rendered = count;
@@ -372,4 +375,37 @@ test "client bypass needs one exact opaque fullscreen draw and holds its image u
         reset(failure);
         try expect(c.kms_client_frame(gpu, 0) == 0 and live == idle);
     }
+}
+
+
+test "physical primary repairs alternate slots and invalidate after overlay or direct scanout" {
+    var server: c.struct_server = .{ .head_count = 1 };
+    defer c.wl_array_release(&server.draws);
+    server.heads[0].pixels = .{ .width = 100, .height = 80 };
+    var path: c.struct_kms_path = .{};
+    path.mode.width = 100;
+    path.mode.height = 80;
+    reset(0);
+    const gpu = c.kms_gpu_create(&server, 3, &path, 0) orelse return error.NoGpu;
+    defer c.kms_gpu_destroy(gpu);
+    partial_allowed = true;
+    defer partial_allowed = false;
+    const whole: c.struct_rediwm_snap = .{ .width = 100, .height = 80 };
+    const first: c.struct_rediwm_snap = .{ .x = 5, .y = 7, .width = 10, .height = 12 };
+    const second: c.struct_rediwm_snap = .{ .x = 10, .y = 9, .width = 20, .height = 14 };
+    const third: c.struct_rediwm_snap = .{ .x = 30, .y = 10, .width = 8, .height = 15 };
+    try expect(c.kms_gpu_repair_frame(gpu, 0, null, first) != 0);
+    try std.testing.expectEqualDeep(whole, repair_area);
+    try expect(c.kms_gpu_repair_frame(gpu, 1, null, second) != 0);
+    try std.testing.expectEqualDeep(whole, repair_area);
+    try expect(c.kms_gpu_repair_frame(gpu, 0, null, third) != 0);
+    try std.testing.expectEqualDeep(c.struct_rediwm_snap{ .x = 10, .y = 9, .width = 28, .height = 16 }, repair_area);
+    try expect(c.kms_gpu_repair_frame(gpu, 1, null, .{}) != 0);
+    try std.testing.expectEqualDeep(third, repair_area);
+    const previous = step;
+    try expect(c.kms_gpu_repair_frame(gpu, 0, null, .{}) != 0);
+    try std.testing.expectEqual(previous, step);
+    c.kms_gpu_invalidate_repair(gpu);
+    try expect(c.kms_gpu_repair_frame(gpu, 1, null, .{}) != 0);
+    try std.testing.expectEqualDeep(whole, repair_area);
 }

@@ -33,6 +33,7 @@ pub const Kms = struct {
     requested: bool = false,
     started: bool = false,
     cpu_stale: bool = false,
+    repair_enabled: bool = false,
     timing_enabled: bool = false,
     idle_probe_enabled: bool = false,
     move_probe_enabled: bool = false,
@@ -573,6 +574,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const valid = if (path) |device| fd == -1 and device[0] != 0 else fd >= 3;
     if (!valid or c.getenv("WAYLAND_SOCKET") != null) return 2;
     const timing_env = c.getenv("REDIWM_NATIVE_KMS_TIMING");
+    const repair_env = c.getenv("REDIWM_NATIVE_KMS_DAMAGE_REPAIR");
     const idle_env = c.getenv("REDIWM_NATIVE_IDLE_PROBE");
     const move_env = c.getenv("REDIWM_NATIVE_MOVE_LATENCY");
     const late_env = c.getenv("REDIWM_NATIVE_LATE_SCHEDULE");
@@ -603,6 +605,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .fd = fd,
         .path = path,
         .host = host,
+        .repair_enabled = @hasDecl(c, "gles_overlay_background") and repair_env != null and c.strcmp(repair_env, "1") == 0,
         .idle_probe_enabled = idle_env != null and c.strcmp(idle_env, "1") == 0,
         .move_probe_enabled = move_env != null and c.strcmp(move_env, "1") == 0,
         .overlay_live = overlay_live_env != null and c.strcmp(overlay_live_env, "1") == 0,

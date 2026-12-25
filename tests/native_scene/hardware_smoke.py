@@ -171,7 +171,7 @@ def main() -> int:
     parser.add_argument("--duration", type=int, default=120, help="Automatic exit after 30–600 seconds")
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
-    overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "overlay", "cached", "fast", "capacity"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, entry-only TEST_ONLY, or reusable window capacity")
+    overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "damage", "overlay", "cached", "fast", "capacity"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, entry-only TEST_ONLY, or reusable window capacity")
     parser.add_argument("--profile-resize-gpu", action="store_true", help="Require nonblocking GLES elapsed GPU query samples during the private resize grab")
     parser.add_argument("--resize-scene", choices=("simple", "complex"), default="simple", help="Use twelve static blended panels beneath the real Wayland resize fixture")
     parser.add_argument("--resize-fixture", type=Path, default=ROOT / "zig-out/native-scene/resize-fixture",
@@ -221,7 +221,7 @@ def main() -> int:
         # The isolated supervisor benchmark channel requires accelerated Xwayland.
         # The resize fixture itself is a native Wayland client; Xwayland is idle.
         args.xwayland_gl = True
-        args.overlay_live = args.overlay_resize_benchmark != "legacy"
+        args.overlay_live = args.overlay_resize_benchmark not in ("legacy", "damage")
         args.overlay_resize = args.overlay_live
     if args.overlay_drag_benchmark:
         if (not args.supervised or not args.xwayland_gl or args.duration < 70 or args.wlroots or
@@ -334,6 +334,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_KMS_FENCE", None)
     env.pop("REDIWM_NATIVE_MOVE_LATENCY", None)
     env.pop("REDIWM_NATIVE_RESIZE_BENCH", None)
+    env.pop("REDIWM_NATIVE_KMS_DAMAGE_REPAIR", None)
+    if args.overlay_resize_benchmark == "damage":
+        env["REDIWM_NATIVE_KMS_DAMAGE_REPAIR"] = "1"
     env.pop("REDIWM_NATIVE_RESIZE_GPU_TIMING", None)
     if args.profile_resize_gpu:
         env["REDIWM_NATIVE_RESIZE_GPU_TIMING"] = "1"
@@ -481,6 +484,17 @@ def main() -> int:
         if not groups[0] or any(group != groups[0] for group in groups[1:]):
             print("Complete KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
             return 1
+    if args.overlay_resize_benchmark == "damage":
+        from hardware_resize import repair_coverage
+        session_log = root / "state/rediwm-native/session.log"
+        repair_rows = [row for row in session_log.read_text(errors="replace").splitlines()
+                       if row.startswith("clint-kms-repair ")] if session_log.exists() else []
+        print("\n".join(repair_rows), flush=True)
+        try:
+            print(repair_coverage(repair_rows), flush=True)
+        except (RuntimeError, ValueError, KeyError) as err:
+            print(f"resize-repair-FAIL: {err}", flush=True)
+            workload_ok = False
     if args.profile_resize_gpu:
         from hardware_resize import gpu_coverage
         session_log = root / "state/rediwm-native/session.log"

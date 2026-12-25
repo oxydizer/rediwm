@@ -1122,3 +1122,40 @@ CPU runs are the better CPU comparison; timer polling has its own cost.
 python3 tests/native_scene/hardware_resize_compare.py --head "$HEAD" \
   --prefix "$PREFIX" --card /dev/dri/card1 --gpu-timing
 ```
+
+### Opt-in physical KMS primary damage repair
+
+The GLES primary can retain a repair rectangle independently for each of
+its two scanout targets. Each submitted scene extends both rectangles;
+a successful render clears only the target it wrote. Software cursor
+damage includes the cursor previously drawn in that target and its new
+bounds. A clean valid target needs no GPU draw. Direct scanout, overlay
+promotion/demotion, a failed render, and creation of a new controller
+invalidate the repair history. HDR, rotated output, and non-GLES
+renderers continue to use full primary rendering. The default path is
+unchanged unless REDIWM_NATIVE_KMS_DAMAGE_REPAIR=1 is present.
+
+The device-free KMS replay asserts the alternating repairs and no-draw
+case. A separate pixel model compares both repaired targets to a full
+redraw at every step, including clipped software cursor transitions
+and invalidation. These checks are not physical pixel qualification.
+
+Compare the original full primary, repaired primary, and capacity overlay
+in one automated batch. Use the same AC power state and output. All
+three runs have the same fixture, real client work, timing and background
+gates. The repair run must report at least 90% partial primary frames
+relative to request count, at least two full initializations, and fewer
+repaired pixels than full target area. The area count is a bounding
+rectangle measure, not actual GPU fragment count or memory bandwidth.
+Compare actual elapsed GPU queries too. Repeat in reverse order before
+drawing a performance conclusion when the results are close. Driver
+clocks can affect measured elapsed time.
+
+```sh
+python3 tests/native_scene/hardware_resize_compare.py --head "$HEAD" \
+  --prefix "$PREFIX" --card /dev/dri/card1 --gpu-timing --damage-repair
+```
+
+Keep the repair path opt-in pending physical correctness and performance
+qualification. In particular, do not claim the software pixel replay
+proves a physical GPU's retained attachment contents.

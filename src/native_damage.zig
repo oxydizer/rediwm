@@ -8,29 +8,14 @@ const Image = c.pixman_image_t;
 const Server = c.struct_server;
 const View = c.struct_scene_view;
 
+const rect = @import("native_damage_rect.zig");
+
 pub export fn damage_local(box: Box, area: Box) Box {
-    const dx = @as(i64, area.x) - box.x;
-    const dy = @as(i64, area.y) - box.y;
-    const x = @max(0, dx);
-    const y = @max(0, dy);
-    const right = @min(box.width, dx + area.width);
-    const bottom = @min(box.height, dy + area.height);
-    if (right <= x or bottom <= y) return .{};
-    return .{ .x = @intCast(x), .y = @intCast(y), .width = @intCast(right - x), .height = @intCast(bottom - y) };
+    return rect.local(box, area);
 }
 
 pub export fn damage_include(bounds: *Box, box: Box) void {
-    if (box.width == 0 or box.height == 0) return;
-    if (bounds.width == 0) {
-        bounds.* = box;
-        return;
-    }
-    const right = @max(bounds.x + bounds.width, box.x + box.width);
-    const bottom = @max(bounds.y + bounds.height, box.y + box.height);
-    bounds.x = @min(bounds.x, box.x);
-    bounds.y = @min(bounds.y, box.y);
-    bounds.width = right - bounds.x;
-    bounds.height = bottom - bounds.y;
+    rect.include(bounds, box);
 }
 
 // Previous pixels are tightly packed per head. The new frame can cover

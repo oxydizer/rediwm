@@ -164,6 +164,19 @@ class ResizeTests(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("--resize-scene")+1], "complex")
             self.assertEqual(cmd[cmd.index("--duration")+1], "45")
             self.assertIn("--supervised", cmd)
+        children.clear()
+        with patch.object(comparison.sys, "argv", args + ["--damage-repair"]), patch.object(comparison.subprocess, "Popen", side_effect=launch), redirect_stdout(io.StringIO()):
+            self.assertEqual(comparison.main(), 1)
+        self.assertEqual([cmd[cmd.index("--overlay-resize-benchmark")+1] for cmd in children],
+                         ["capacity", "damage", "legacy"])
+
+    def test_damage_repair_requires_real_partial_rendering(self):
+        line = "clint-kms-repair head=0 full=2 partial=720 clean=8 pixels=100000 extent_pixels=500000"
+        self.assertIn("area_change_percent=-80.0", resize.repair_coverage([line]))
+        for rows in ([], [line, line], [line.replace("partial=720", "partial=2")],
+                     [line.replace("pixels=100000", "pixels=500000")]):
+            with self.assertRaises(RuntimeError):
+                resize.repair_coverage(rows)
 
     def test_sparse_promotion_does_not_pass(self):
         row = "clint-live-overlay resize attempts=710 deferred=1 rejected=9 accepted=700 completed=700 size_changes=600 current=500 waiting=200 max_gap_px=5 readbacks=38 readback_failed=0"
