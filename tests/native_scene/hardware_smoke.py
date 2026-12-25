@@ -8,6 +8,7 @@ installed session. The current login remains open on its own VT.
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 from collections import Counter
 import os
 from pathlib import Path
@@ -102,7 +103,7 @@ def finish_scripted_session(session, result):
     return session.wait()
 
 
-def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False, drag=False, resize_fixture=None, resize_scene="simple", drag_background_fixture=None, changing_background=False):
+def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False, drag=False, resize_fixture=None, resize_scene="simple", drag_background_fixture=None, changing_background=False, amd_validation=None):
     # Connected capability, inherited through the native supervisor. No path
     # socket, public automation flag, or change to the real session.
     parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -142,11 +143,15 @@ def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=Fa
                         command = [sys.executable, str(Path(__file__).with_name("hardware_workload.py")),
                                    "--runtime", str(root / "runtime"), "--gears-log", str(root / "glxgears.log")]
                         command += ["--wlroots"] if wlroots else ["--fd", str(parent.fileno())]
+                    if amd_validation:
+                        command += ["--amd-validation"]
                     with subprocess.Popen(command, cwd=root / "home", env=env, stdout=output, stderr=subprocess.STDOUT,
                                           pass_fds=() if wlroots else (parent.fileno(),), start_new_session=True) as worker:
                         parent.close()
                         try:
-                            result = worker.wait(timeout=max(1, duration - (time.monotonic() - started) - 5)) == 0
+                            from hardware_amd_validation import arm
+                            with arm(root, report, worker, amd_validation) if amd_validation else nullcontext():
+                                result = worker.wait(timeout=max(1, duration - (time.monotonic() - started) - 5)) == 0
                         except subprocess.TimeoutExpired:
                             os.killpg(worker.pid, signal.SIGKILL)
                             worker.wait()
@@ -161,7 +166,8 @@ def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=Fa
                     print(report.read_text(errors="replace"), flush=True)
                 if not result:
                     print("Scripted workload FAILED; private logs retained.", flush=True)
-            except (OSError, RuntimeError) as err:
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as err:
+                result = False
                 print(f"Scripted workload failed: {err}", flush=True)
             finally:
                 status = finish_scripted_session(session, result)
@@ -185,6 +191,7 @@ def main() -> int:
     layers = parser.add_mutually_exclusive_group()
     layers.add_argument("--overlay-drag-background", choices=("full", "cached"), help="Complex changing-window drag, full repaint vs retained primary background")
     layers.add_argument("--overlay-drag-window", choices=("full", "cached"), help="Complex changing-background drag, full repaint vs retained window and cursor")
+    parser.add_argument("--amd-validation", choices=("trace", "ioctl"), help="Exact AMD atomic validation comparison: tracefs instance or elapsed ioctl only")
     parser.add_argument("--overlay-drag-schedule", choices=("immediate", "fixed", "adaptive", "adaptive-aware", "adaptive-guard4"), help="Matched 59 Hz overlay-reuse drag with target and writer evidence")
     parser.add_argument("--overlay-window-gpu", action="store_true", help="GPU-resident window render instead of CPU materialization for real-window TEST_ONLY")
     parser.add_argument("--overlay-window-clip", action="store_true", help="Qualify a partly off-screen window without cropping its source or moving its cursor")
@@ -214,6 +221,10 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.amd_validation and (args.overlay_drag_background or args.overlay_drag_window or args.overlay_drag_schedule or
+                                args.profile_resize_gpu or args.repair_proof or args.resize_scene != "simple" or
+                                (args.overlay_drag_benchmark != "reuse" and args.overlay_resize_benchmark != "capacity")):
+        parser.error("--amd-validation needs a pure reuse drag or capacity resize (simple scene)")
     if args.repair_proof and (args.overlay_resize_benchmark != "damage" or args.profile_resize_gpu):
         parser.error("--repair-proof requires --overlay-resize-benchmark damage without --profile-resize-gpu")
     if args.profile_resize_gpu and not args.overlay_resize_benchmark:
@@ -244,7 +255,7 @@ def main() -> int:
     if args.overlay_drag_schedule and args.overlay_drag_benchmark != "reuse":
         parser.error("--overlay-drag-schedule requires --overlay-drag-benchmark reuse")
     if args.overlay_drag_benchmark:
-        if (not args.supervised or not args.xwayland_gl or args.duration < (45 if complex_drag else 70) or args.wlroots or
+        if (not args.supervised or not args.xwayland_gl or args.duration < (45 if complex_drag or args.amd_validation else 70) or args.wlroots or
             args.benchmark or args.idle_benchmark or args.cursor_probe or args.late_schedule or
             args.overlay_edge_cursor or args.overlay_window_clip or args.overlay_resize or args.overlay_reuse or args.gpu_capture or args.fresh_capture_staging or
             args.profile_kms or args.profile_kms_target or args.profile_kms_fence or args.profile_move_latency):
@@ -406,6 +417,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_OVERLAY_EDGE_CURSOR", None)
     if args.overlay_edge_cursor:
         env["REDIWM_NATIVE_OVERLAY_EDGE_CURSOR"] = "1"
+    env.pop("REDIWM_NATIVE_OVERLAY_VALIDATION", None)
+    if args.amd_validation:
+        env["REDIWM_NATIVE_OVERLAY_VALIDATION"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_WINDOW_REUSE", None)
     if args.overlay_drag_window == "cached":
         env["REDIWM_NATIVE_OVERLAY_WINDOW_REUSE"] = "1"
@@ -480,7 +494,7 @@ def main() -> int:
         stream.flush()
         try:
             if args.benchmark or args.idle_benchmark or args.overlay_drag_benchmark or args.overlay_resize_benchmark:
-                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots, args.idle_benchmark, bool(args.overlay_drag_benchmark), args.resize_fixture if args.overlay_resize_benchmark else None, args.resize_scene, args.resize_fixture if complex_drag else None, bool(args.overlay_drag_window))
+                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots, args.idle_benchmark, bool(args.overlay_drag_benchmark), args.resize_fixture if args.overlay_resize_benchmark else None, args.resize_scene, args.resize_fixture if complex_drag else None, bool(args.overlay_drag_window), args.amd_validation)
             else:
                 status = subprocess.run(launch, cwd=root / "home", env=env, stdout=stream,
                                         stderr=subprocess.STDOUT, close_fds=True).returncode
@@ -579,7 +593,7 @@ def main() -> int:
             check_rejections(summaries[-1], reason_rows)
             if args.overlay_drag_benchmark:
                 from hardware_overlay_drag import HZ, SECONDS, PHASES
-                print(promotion_coverage(summaries[-1], args.overlay_reuse, HZ * SECONDS * (1 if complex_drag else len(PHASES)), not complex_drag), flush=True)
+                print(promotion_coverage(summaries[-1], args.overlay_reuse, HZ * SECONDS * (1 if complex_drag or args.amd_validation else len(PHASES)), not complex_drag), flush=True)
             if args.overlay_resize:
                 resize_rows = [line for line in rows if line.startswith("clint-live-overlay resize ")]
                 if args.overlay_resize_benchmark:
@@ -679,7 +693,7 @@ def main() -> int:
         session_log = root / "state/rediwm-native/session.log"
         try:
             drag_log = session_log.read_text(errors="replace")
-            print(drag_latency_summary(drag_log, HZ * SECONDS * (1 if complex_drag else len(PHASES))), flush=True)
+            print(drag_latency_summary(drag_log, HZ * SECONDS * (1 if complex_drag or args.amd_validation else len(PHASES))), flush=True)
             print("drag-latency-PASS: complete request-to-presentation accounting", flush=True)
             if complex_drag:
                 lines = drag_log.splitlines()
@@ -693,6 +707,23 @@ def main() -> int:
                 print(atomic_schedule_summary(session_log.read_text(errors="replace")), flush=True)
         except (OSError, RuntimeError, ValueError, KeyError) as err:
             print(f"drag-latency-FAIL: {err}", flush=True)
+            workload_ok = False
+    if args.amd_validation:
+        try:
+            from hardware_amd_validation import summarize
+            from hardware_overlay_drag import overlay_fields
+            session = (root / "state/rediwm-native/session.log").read_text(errors="strict")
+            workload = (root / "workload.log").read_text(errors="strict")
+            kind = "position" if args.overlay_drag_benchmark else "resize"
+            name = "summary" if kind == "position" else "resize"
+            rows = [overlay_fields(line) for line in session.splitlines() if line.startswith(f"clint-live-overlay {name} ")]
+            if len(rows) != 1:
+                raise RuntimeError("missing unique overlay completion summary")
+            expected = rows[0]["reused_completed" if kind == "position" else "size_changes"]
+            trace = (root / "amd-validation.trace").read_text(errors="strict") if args.amd_validation == "trace" else ""
+            print(summarize(session, workload, trace, args.amd_validation, kind, expected), flush=True)
+        except (OSError, RuntimeError, ValueError, KeyError) as err:
+            print(f"amd-validation-FAIL: {err}", flush=True)
             workload_ok = False
     if args.profile_move_latency:
         from hardware_workload import move_latency_summary

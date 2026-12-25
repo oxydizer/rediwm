@@ -260,7 +260,10 @@ def main():
     parser.add_argument("--runtime", type=Path, required=True)
     parser.add_argument("--background-fixture", type=Path)
     parser.add_argument("--changing-background", action="store_true")
+    parser.add_argument("--amd-validation", action="store_true")
     args = parser.parse_args()
+    if args.amd_validation and args.background_fixture:
+        parser.error("AMD validation is a fixed static drag only")
     if args.changing_background and not args.background_fixture:
         parser.error("--changing-background needs the complex scene fixture")
     control = DragControl(args.fd, 1 if args.background_fixture else 6)
@@ -290,8 +293,10 @@ def main():
         wait_for(lambda: control.box(fixture.window), "private fixture did not map")
         print(f"drag-ready fixture=320x240 output={width}x{height} hz={HZ} path=240x120 pid={pid}", flush=True)
         time.sleep(1)
+        from hardware_amd_validation import worker_arm
+        worker_arm(args.runtime, pid, args.amd_validation)
         total_cpu = total_elapsed = 0.0
-        for label in (("changing-background",) if args.changing_background else ("changing",) if args.background_fixture else PHASES):
+        for label in (("static",) if args.amd_validation else ("changing-background",) if args.changing_background else ("changing",) if args.background_fixture else PHASES):
             control.begin(label)
             time.sleep(0.20)
             before = process_sample(pid)

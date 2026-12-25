@@ -670,7 +670,8 @@ fn liveBox(head: *const c.struct_output_head, window: *c.struct_surface, allow_c
 
 // One read-only next-sequence sample immediately before the real atomic
 // ioctl. A rejected attempt cannot leave an accepted target behind.
-fn queueLiveAtomic(fd: c_int, crtc: u32, request: Request, cookie: *anyopaque, timing: ?*Timing.Trace, kind: Timing.AtomicKind) ?u64 {
+const ValidationKind = enum { position, resize };
+fn queueLiveAtomic(fd: c_int, crtc: u32, request: Request, cookie: *anyopaque, timing: ?*Timing.Trace, kind: Timing.AtomicKind, validation: ?ValidationKind) ?u64 {
     const sample: ?Timing.SequenceSample = if (timing) |trace| probe: {
         if (!trace.target_enabled) break :probe null;
         var vblank_sequence: u64 = 0;
@@ -682,8 +683,15 @@ fn queueLiveAtomic(fd: c_int, crtc: u32, request: Request, cookie: *anyopaque, t
         break :probe if (ok) .{ .sequence = vblank_sequence, .vblank_ns = vblank_ns, .queried_ns = returned } else null;
     } else null;
     const queued_at = nowNs();
-    if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) != 0) return null;
-    if (timing) |trace| trace.acceptedAtomic(kind, sample, queued_at, nowNs());
+    const result = c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie);
+    // Only the private opt-in probe emits exact ioctl brackets. Exclude
+    // TEST_ONLY, entry/demotion, unchanged-size and other redraws.
+    const returned = if (validation != null or timing != null) nowNs() else 0;
+    if (validation) |measured| std.debug.print("clint-validation-ioctl kind={s} begin_ns={d} end_ns={d} result={d}\n", .{
+        @tagName(measured), queued_at, returned, result,
+    });
+    if (result != 0) return null;
+    if (timing) |trace| trace.acceptedAtomic(kind, sample, queued_at, returned);
     return queued_at;
 }
 
@@ -937,7 +945,7 @@ pub const Live = struct {
         return true;
     }
 
-    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, resizing: bool, allow_background: bool, allow_window: bool, commit_only: bool, allow_capacity: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque, timing: ?*Timing.Trace) bool {
+    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, resizing: bool, allow_background: bool, allow_window: bool, validation: bool, commit_only: bool, allow_capacity: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque, timing: ?*Timing.Trace) bool {
         var reason: Reject = undefined;
         const rect = liveBox(head, window, allow_window_clip, &reason) orelse return self.refuse(reason);
         if (head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen) return self.refuse(.mode);
@@ -993,7 +1001,7 @@ pub const Live = struct {
                         defer c.drmModeAtomicFree(request);
                         const properties = self.overlay.?.positionSigned(request, @intCast(@as(i64, rect.x) - head.box.x), @intCast(@as(i64, rect.y) - head.box.y)) and
                             self.cursor.?.positionSigned(request, box.x, box.y);
-                        const queued = if (properties) queueLiveAtomic(fd, path.crtc, request, cookie, timing, .position) else null;
+                        const queued = if (properties) queueLiveAtomic(fd, path.crtc, request, cookie, timing, .position, if (validation) .position else null) else null;
                         if (queued) |queue_at| {
                             history.* = current;
                             self.last_rect = rect;
@@ -1091,7 +1099,7 @@ pub const Live = struct {
             if (test_result != 0) return self.refuseCapacity(cropped, .test_commit);
         }
         const commit_start = nowNs();
-        const queued = queueLiveAtomic(fd, path.crtc, request, cookie, timing, .rendered);
+        const queued = queueLiveAtomic(fd, path.crtc, request, cookie, timing, .rendered, if (validation and resizing and self.active and size_changed) .resize else null);
         if (resizing) self.resize_commit_ns += nowNs() -| commit_start;
         self.queued_ns = queued orelse return self.refuseCapacity(cropped, .commit);
         if (!self.active) {
@@ -1167,7 +1175,7 @@ pub const Live = struct {
         const arrow = self.cursor.?;
         if (fb == 0 or !primary.add(request, primary.fb, fb) or !overlay.add(request, overlay.fb, 0) or
             !overlay.add(request, overlay.crtc, 0) or !arrow.add(request, arrow.fb, 0) or !arrow.add(request, arrow.crtc, 0)) return false;
-        self.queued_ns = queueLiveAtomic(fd, crtc, request, cookie, timing, .demote) orelse return false;
+        self.queued_ns = queueLiveAtomic(fd, crtc, request, cookie, timing, .demote, null) orelse return false;
         self.active = false;
         self.position_only_pending = false;
         self.background_held_pending = false;

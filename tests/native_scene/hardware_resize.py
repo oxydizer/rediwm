@@ -322,16 +322,16 @@ def background_scene(fixture, runtime, env, width, height, scene):
             stop_client(client)
 
 
-def run(control, fixture, runtime, scene="simple"):
+def run(control, fixture, runtime, scene="simple", amd_validation=False):
     display, width, height, pid = control.info(runtime)
     env = dict(os.environ, WAYLAND_DISPLAY=display, XDG_RUNTIME_DIR=str(runtime))
     env.pop("WAYLAND_SOCKET", None)
     with background_scene(fixture, runtime, env, width, height, scene):
-        run_resize(control, fixture, runtime, env, width, height, pid)
+        run_resize(control, fixture, runtime, env, width, height, pid, amd_validation)
     print("resize-workload-PASS: fixed trajectory, real client commits and clean release", flush=True)
 
 
-def run_resize(control, fixture, runtime, env, width, height, pid):
+def run_resize(control, fixture, runtime, env, width, height, pid, amd_validation=False):
     log = runtime.parent / "resize-client.log"
     requests = []
     gaps = []
@@ -339,6 +339,8 @@ def run_resize(control, fixture, runtime, env, width, height, pid):
     with log.open("wb") as output, subprocess.Popen([str(fixture)], env=env, stdout=output, stderr=subprocess.STDOUT) as client:
         try:
             wait_for(lambda: control.geometry("resize-window", optional=True), "native resize fixture did not map")
+            from hardware_amd_validation import worker_arm
+            worker_arm(runtime, pid, amd_validation)
             if control.geometry("resize-begin") != INITIAL:
                 raise RuntimeError("could not start fixed native resize grab")
             time.sleep(0.3)
@@ -388,10 +390,11 @@ def main():
     parser.add_argument("--runtime", type=Path, required=True)
     parser.add_argument("--fixture", type=Path, required=True)
     parser.add_argument("--scene", choices=("simple", "complex"), default="simple")
+    parser.add_argument("--amd-validation", action="store_true")
     args = parser.parse_args()
     control = ResizeControl(args.fd)
     try:
-        run(control, args.fixture, args.runtime, args.scene)
+        run(control, args.fixture, args.runtime, args.scene, args.amd_validation)
     finally:
         control.close()
 
