@@ -1088,3 +1088,37 @@ counts include scene setup/teardown; do not interpret them as the measured
 resize phase or as input-to-photon latency. Use `--reverse` to check order
 effects if the difference is small. A comparison PASS is coverage, not
 a requirement that either rendering path wins.
+
+### GPU elapsed time during the matched resize
+
+Run the complex scene comparison with `--gpu-timing` to measure render
+work in the owned EGL context. The private resize grab starts the
+optional probe just before its first request and stops it immediately
+before release. Thus the GPU interval includes the fixed warm-up and
+final catch-up, whereas the CPU interval covers the scheduled 720
+requests. The normal renderer, overlay policy and idle wakeups are
+unchanged with the probe disabled.
+
+Use a bounded ring of 32 `GL_EXT_disjoint_timer_query` elapsed queries
+in the owned GLES context, one per non-nested primary, live window,
+background or synchronous pixel-proof pass. End the query before the
+existing writer-fence export or finish. Read only available results;
+never wait for a query or add a GL flush solely for measurement. The
+existing teardown finish drains remaining commands. Disjoint, missing,
+dropped or unsupported measurements invalidate the A/B GPU result.
+Report counts, total, mean, p95 upper bound and maximum per pass kind.
+The duplicated exact-size reference renders remain visible as a separate
+proof cost, and are included in the total.
+
+GPU elapsed time measures the interval of submitted GL work on that
+context, including execution stalls. It does not measure GPU occupancy,
+scanout bandwidth, hardware plane blending, power, or input-to-photon
+latency. Profile both modes on the same output and power state; require
+the existing client/presentation/crop gates and complete query coverage
+before computing the change in summed GPU time. The earlier unprofiled
+CPU runs are the better CPU comparison; timer polling has its own cost.
+
+```sh
+python3 tests/native_scene/hardware_resize_compare.py --head "$HEAD" \
+  --prefix "$PREFIX" --card /dev/dri/card1 --gpu-timing
+```

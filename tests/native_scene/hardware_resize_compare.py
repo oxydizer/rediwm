@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from hardware_resize import gpu_coverage
 
 
 def unique(rows, pattern):
@@ -55,11 +56,26 @@ def compare(legacy, capacity):
             f"legacy_session_flips={a[6]} capacity_session_flips={b[6]}")
 
 
+def compare_gpu(legacy, capacity):
+    a, b = gpu_coverage(legacy, False), gpu_coverage(capacity, True)
+    total_a = sum(v["total_ns"] for v in a.values())
+    total_b = sum(v["total_ns"] for v in b.values())
+    if not total_a or not total_b:
+        raise RuntimeError("no elapsed GPU work")
+    return (f"resize-gpu-comparison-PASS legacy_gpu_ms={total_a/1e6:.3f} "
+            f"capacity_gpu_ms={total_b/1e6:.3f} change_percent={(total_b/total_a-1)*100:+.1f} "
+            f"capacity_primary_ms={b['primary']['total_ns']/1e6:.3f} "
+            f"capacity_window_ms={b['window']['total_ns']/1e6:.3f} "
+            f"capacity_background_ms={b['background']['total_ns']/1e6:.3f} "
+            f"capacity_proof_ms={b['proof']['total_ns']/1e6:.3f}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--head", required=True)
     parser.add_argument("--prefix", type=Path, required=True)
     parser.add_argument("--card", required=True)
+    parser.add_argument("--gpu-timing", action="store_true", help="Measure GPU passes separately using elapsed queries")
     parser.add_argument("--reverse", action="store_true", help="Run capacity before legacy to check order effects")
     args = parser.parse_args()
     smoke = Path(__file__).with_name("hardware_smoke.py")
@@ -70,13 +86,15 @@ def main():
         command = [sys.executable, str(smoke), "--head", args.head, "--prefix", str(args.prefix),
                    "--card", args.card, "--supervised", "--overlay-resize-benchmark", mode,
                    "--resize-scene", "complex", "--duration", "45"]
+        if args.gpu_timing:
+            command.append("--profile-resize-gpu")
         reports[mode] = []
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="replace", bufsize=1) as child:
             for line in child.stdout:
                 print(line, end="", flush=True)
                 if line.startswith(("resize-background-", "resize-workload", "resize-client-metrics",
-                                    "resize-compositor-cpu_s=", "clint-kms ")):
+                                    "resize-compositor-cpu_s=", "clint-kms ", "clint-resize-gpu ", "clint-resize-gpu-pass ")):
                     reports[mode].append(line.rstrip("\n"))
             code = child.wait()
         if code:
@@ -87,7 +105,11 @@ def main():
     try:
         result = compare(reports["legacy"], reports["capacity"])
         print(result, flush=True)
-        return 0 if result.startswith("resize-comparison-PASS") else 1
+        if not result.startswith("resize-comparison-PASS"):
+            return 1
+        if args.gpu_timing:
+            print(compare_gpu(reports["legacy"], reports["capacity"]), flush=True)
+        return 0
     except (RuntimeError, ValueError, KeyError) as err:
         print(f"resize-comparison-FAIL: {err}", flush=True)
         return 1

@@ -160,7 +160,10 @@ export fn desktop_benchmark_drag(server: *Server, token: *u64, action: c_uint, r
 // A different fixed fixture, using real xdg configure/commit semantics.
 // Action 2 is a requested size, not a claim that the client has committed it.
 export fn desktop_benchmark_resize(server: *Server, token: *u64, action: c_uint, width: c_int, height: c_int, out: *c.struct_desktop_capture_window) bool {
-    if (action == 3) return desktop_benchmark_drag(server, token, 3, 0, 0, 0, out);
+    if (action == 3) {
+        if (@hasDecl(c, "gles_resize_timer_stop")) c.gles_resize_timer_stop(server);
+        return desktop_benchmark_drag(server, token, 3, 0, 0, 0, out);
+    }
     if (action > 2 or server.locker != null or server.capture_suspended or server.publish == null or
         server.head_count != 1 or server.heads[0].mode.scale != c.SCALE_UNIT or c.wl_list_empty(&server.captures) == 0 or server.move_probe == null) return false;
     const command = server.benchmark_grab orelse return false;
@@ -181,8 +184,16 @@ export fn desktop_benchmark_resize(server: *Server, token: *u64, action: c_uint,
         if (area.x != 0 or area.y != 0 or area.width < 800 or area.height < 600 or
             width < 320 or width > 560 or height < 240 or height > 360) return false;
         if (action == 1) {
-            if (token.* != 0 or width != 320 or height != 240 or box.width != 320 or box.height != 240 or
-                !command(server, surface, surface.map_id, 4, width, height)) return false;
+            if (token.* != 0 or width != 320 or height != 240 or box.width != 320 or box.height != 240) return false;
+            const profile = std.c.getenv("REDIWM_NATIVE_RESIZE_GPU_TIMING");
+            if (profile != null and std.mem.eql(u8, std.mem.span(profile.?), "1")) {
+                const started = if (@hasDecl(c, "gles_resize_timer_start")) c.gles_resize_timer_start(server) else false;
+                if (!started) std.debug.print("clint-resize-gpu supported=0\n", .{});
+            }
+            if (!command(server, surface, surface.map_id, 4, width, height)) {
+                if (@hasDecl(c, "gles_resize_timer_stop")) c.gles_resize_timer_stop(server);
+                return false;
+            }
             token.* = surface.map_id;
         } else {
             if (token.* != surface.map_id or !command(server, surface, token.*, 5, width, height)) return false;

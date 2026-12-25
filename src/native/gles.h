@@ -10,4 +10,7 @@ bool gles_capture_copy(struct server *, struct gpu_image *source, struct gpu_ima
 bool gles_window_overlay(struct server *, struct surface *, struct gpu_image *, struct rediwm_snap);
 bool gles_window_overlay_live(struct server *, struct surface *, struct gpu_image *, struct rediwm_snap);
 bool gles_overlay_background(struct server *, struct surface *, struct gpu_image *, unsigned head);
+// Private resize benchmark; no queries in the normal render path.
+bool gles_resize_timer_start(struct server *);
+void gles_resize_timer_stop(struct server *);
 void gles_finish(struct graphics *graphics);

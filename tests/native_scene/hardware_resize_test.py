@@ -124,6 +124,28 @@ class ResizeTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 comparison.compare(rows, other)
 
+    def test_gpu_comparison_and_fail_closed_coverage(self):
+        def rows(primary=0, window=0, background=0, proof=0, per_sample=500_000):
+            result = ["clint-resize-gpu supported=1 stopped=1 invalid=0 disjoint=0"]
+            for kind, n in (("primary", primary), ("window", window), ("background", background), ("proof", proof)):
+                result.append(f"clint-resize-gpu-pass kind={kind} attempts={n} samples={n} dropped=0 "
+                              f"total_ns={n*per_sample} mean_us={per_sample//1000 if n else 0} "
+                              f"p95_upper_us=600 max_us=500" if n else
+                              f"clint-resize-gpu-pass kind={kind} attempts=0 samples=0 dropped=0 total_ns=0 mean_us=0 p95_upper_us=0 max_us=0")
+            return result
+        a = rows(primary=720)
+        b = rows(window=720, background=25, proof=4, per_sample=250_000)
+        self.assertIn("legacy_gpu_ms=360.000", comparison.compare_gpu(a,b))
+        self.assertIn("capacity_gpu_ms=187.250", comparison.compare_gpu(a,b))
+        for bad in (b[1:], b[:-1], b + [b[1]], rows(window=600, background=25, proof=4),
+                    rows(window=720, proof=4), rows(window=720, background=25, proof=2),
+                    [r.replace("disjoint=0", "disjoint=1") for r in b],
+                    [r.replace("dropped=0", "dropped=1") for r in b]):
+            with self.assertRaises(RuntimeError):
+                comparison.compare_gpu(a,bad)
+        with self.assertRaises(RuntimeError):
+            comparison.compare_gpu(b,b)
+
     def test_comparison_runs_both_modes_even_on_failure(self):
         children = []
         def launch(command, **kwargs):

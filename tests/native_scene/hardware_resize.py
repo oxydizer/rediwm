@@ -181,6 +181,43 @@ def capacity_coverage(resize_rows, cost_rows, capacity_rows, enabled):
             f"readbacks={values['readbacks']} peak_pixels={values['peak_pixels']} proofs={values['proofs']} proof_us={values['proof_us']}")
 
 
+def gpu_coverage(rows, overlay):
+    """Require complete, disjoint-free GPU pass accounting for the resize grab.
+
+    This is elapsed GL command time, not KMS scanout time, GPU utilization or
+    end-to-end input latency. Do not infer a result from only ready samples.
+    """
+    headers = [row for row in rows if row.startswith("clint-resize-gpu ")]
+    if headers != ["clint-resize-gpu supported=1 stopped=1 invalid=0 disjoint=0"]:
+        raise RuntimeError("GPU timer unavailable, invalid or incomplete")
+    values = {}
+    for row in rows:
+        if not row.startswith("clint-resize-gpu-pass "):
+            continue
+        fields = dict(word.split("=", 1) for word in row.split()[1:])
+        kind = fields.pop("kind")
+        expected = {"attempts", "samples", "dropped", "total_ns", "mean_us", "p95_upper_us", "max_us"}
+        if kind in values or set(fields) != expected:
+            raise RuntimeError("invalid GPU pass summary")
+        v = {key: int(value) for key, value in fields.items()}
+        if (any(n < 0 for n in v.values()) or v["attempts"] != v["samples"] or v["dropped"] or
+                bool(v["samples"]) != bool(v["total_ns"]) or
+                (not v["samples"] and any(v.values())) or
+                (v["samples"] and v["mean_us"] != v["total_ns"] // v["samples"] // 1000)):
+            raise RuntimeError("incomplete GPU pass sampling")
+        values[kind] = v
+    if set(values) != {"primary", "window", "background", "proof"}:
+        raise RuntimeError("missing GPU pass classes")
+    if overlay:
+        if (values["window"]["samples"] + values["proof"]["samples"] // 2 < STEPS * 9 // 10 or
+                not values["background"]["samples"] or values["proof"]["samples"] != 4):
+            raise RuntimeError("insufficient GPU overlay resize coverage")
+    elif (values["primary"]["samples"] < STEPS * 9 // 10 or
+          any(values[k]["samples"] for k in ("window", "background", "proof"))):
+        raise RuntimeError("insufficient or unexpected GPU legacy resize coverage")
+    return values
+
+
 def background_panels(width, height):
     if not 800 <= width <= 4096 or not 600 <= height <= 4096:
         raise RuntimeError("complex scene requires a bounded 800x600 to 4096x4096 output")

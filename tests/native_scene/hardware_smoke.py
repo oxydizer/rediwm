@@ -172,6 +172,7 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
     overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "overlay", "cached", "fast", "capacity"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, entry-only TEST_ONLY, or reusable window capacity")
+    parser.add_argument("--profile-resize-gpu", action="store_true", help="Require nonblocking GLES elapsed GPU query samples during the private resize grab")
     parser.add_argument("--resize-scene", choices=("simple", "complex"), default="simple", help="Use twelve static blended panels beneath the real Wayland resize fixture")
     parser.add_argument("--resize-fixture", type=Path, default=ROOT / "zig-out/native-scene/resize-fixture",
                         help="Pinned checkout's standalone native resize client")
@@ -204,6 +205,8 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.profile_resize_gpu and not args.overlay_resize_benchmark:
+        parser.error("--profile-resize-gpu requires --overlay-resize-benchmark")
     if args.resize_scene != "simple" and not args.overlay_resize_benchmark:
         parser.error("--resize-scene requires --overlay-resize-benchmark")
     if args.overlay_resize_benchmark:
@@ -331,6 +334,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_KMS_FENCE", None)
     env.pop("REDIWM_NATIVE_MOVE_LATENCY", None)
     env.pop("REDIWM_NATIVE_RESIZE_BENCH", None)
+    env.pop("REDIWM_NATIVE_RESIZE_GPU_TIMING", None)
+    if args.profile_resize_gpu:
+        env["REDIWM_NATIVE_RESIZE_GPU_TIMING"] = "1"
     if args.overlay_resize_benchmark:
         env["REDIWM_NATIVE_RESIZE_BENCH"] = "1"
         # Gate the private logical grab, but do not time resize requests with
@@ -475,6 +481,18 @@ def main() -> int:
         if not groups[0] or any(group != groups[0] for group in groups[1:]):
             print("Complete KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
             return 1
+    if args.profile_resize_gpu:
+        from hardware_resize import gpu_coverage
+        session_log = root / "state/rediwm-native/session.log"
+        rows = [line for line in session_log.read_text(errors="replace").splitlines()
+                if line.startswith(("clint-resize-gpu ", "clint-resize-gpu-pass "))] if session_log.exists() else []
+        print("\n".join(rows), flush=True)
+        try:
+            gpu_coverage(rows, args.overlay_live)
+            print("resize-gpu-PASS: complete elapsed GPU pass accounting", flush=True)
+        except (RuntimeError, KeyError, ValueError) as err:
+            print(f"resize-gpu-FAIL: {err}", flush=True)
+            workload_ok = False
     if args.overlay_live:
         session_log = root / "state/rediwm-native/session.log"
         lines = session_log.read_text(errors="replace").splitlines() if session_log.exists() else []

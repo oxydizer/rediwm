@@ -5,6 +5,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("native_scene");
 const mapping = @import("native_texture_mapping.zig");
+const timing = @import("native_gles_timing.zig");
 const images = @import("native_gles_image.zig");
 const readPixels = @import("native_gles_read.zig").readPixels;
 const alloc = std.heap.c_allocator;
@@ -41,6 +42,15 @@ pub const Graphics = struct {
     disabled: bool = false,
     pack_rows: bool = false,
     read_bgra: bool = false,
+    resize_timer: ?timing.Timer = null,
+
+    fn beginPass(self: *Graphics, kind: timing.Kind) void {
+        if (self.resize_timer) |*timer| timer.begin(kind);
+    }
+
+    fn endPass(self: *Graphics) void {
+        if (self.resize_timer) |*timer| timer.end();
+    }
 
     pub fn from(graphics: ?*c.struct_graphics) ?*Graphics {
         return @ptrCast(@alignCast(graphics));
@@ -174,6 +184,7 @@ fn report(message: [*c]const u8) callconv(.c) void {
 export fn gles_finish(graphics: ?*c.struct_graphics) void {
     const self = Graphics.from(graphics) orelse return;
     if (self.formats != null) c.glFinish();
+    if (self.resize_timer) |*timer| timer.finish();
     c.dma_finish(self.formats);
     if (self.display) |display| {
         if (self.context) |context| {
@@ -256,6 +267,18 @@ export fn gles_start(server: *Server) ?*c.struct_graphics {
     return handle;
 }
 
+export fn gles_resize_timer_start(server: *Server) bool {
+    const self = Graphics.from(server.graphics) orelse return false;
+    if (self.resize_timer != null or gpu_formats(server.graphics) == null) return false;
+    self.resize_timer = timing.Timer.init();
+    return self.resize_timer != null;
+}
+
+export fn gles_resize_timer_stop(server: *Server) void {
+    const self = Graphics.from(server.graphics) orelse return;
+    if (self.resize_timer) |*timer| timer.stop();
+}
+
 export fn gpu_formats(graphics: ?*c.struct_graphics) ?*c.struct_dma_formats {
     const self = Graphics.from(graphics) orelse return null;
     return if (self.disabled) null else self.formats;
@@ -271,8 +294,10 @@ export fn gpu_render(server: *Server, image: ?*c.struct_gpu_image, index: c_uint
     self.width = head.pixels.width;
     self.height = head.pixels.height;
     self.hdr_white = hdr_white;
+    self.beginPass(.primary);
     const ok = attach(target.name) and
         (if (hdr_white != 0) self.hdrFrame(server, head, target.name) else self.drawArea(server, repair, head));
+    self.endPass();
     self.hdr_white = 0;
     if (!ok or !self.publishFence(server, target)) c.glFinish();
     c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, 0, 0);
@@ -348,6 +373,7 @@ fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.st
     self.width = box.width;
     self.height = box.height;
     const area: Box = .{ .width = box.width, .height = box.height };
+    self.beginPass(if (wait) .proof else .window);
     c.glViewport(0, 0, box.width, box.height);
     // The shared shader maps logical row zero to GL row zero, just like
     // drawArea and Pixman readback. Keep that origin for the DRM source.
@@ -382,11 +408,13 @@ fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.st
         };
         if (!c.draw_intersects(&draw, area)) continue;
         if (!self.paint(&draw)) {
+            self.endPass();
             c.glFinish();
             return false;
         }
         found = true;
     }
+    self.endPass();
     // Preflight measures completion; live scanout publishes the writer fence.
     if (wait or !found or !self.publishFence(server, backing)) c.glFinish();
     return found and c.glGetError() == c.GL_NO_ERROR;
@@ -418,6 +446,7 @@ export fn gles_overlay_background(server: *Server, window: *c.struct_surface, de
     if (!attach(target.name)) return false;
     self.width = head.pixels.width;
     self.height = head.pixels.height;
+    self.beginPass(.background);
     c.glViewport(0, 0, self.width, self.height);
     c.glDisable(c.GL_SCISSOR_TEST);
     c.glEnable(c.GL_BLEND);
@@ -446,10 +475,12 @@ export fn gles_overlay_background(server: *Server, window: *c.struct_surface, de
             .source = .{ .width = @floatFromInt(rect.width), .height = @floatFromInt(rect.height), .dest_width = rect.width, .dest_height = rect.height },
         };
         if (!self.paint(&draw)) {
+            self.endPass();
             c.glFinish();
             return false;
         }
     }
+    self.endPass();
     if (!self.publishFence(server, target)) c.glFinish();
     return c.glGetError() == c.GL_NO_ERROR;
 }

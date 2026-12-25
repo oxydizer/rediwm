@@ -41,6 +41,12 @@ var extensions: [*:0]const u8 = "";
 var gl_extensions: [*:0]const u8 = "";
 var gl_version: [*:0]const u8 = "";
 var node_path: ?[*:0]const u8 = null;
+var query_ready = false;
+var query_active: u32 = 0;
+var query_begins: u32 = 0;
+var query_ends: u32 = 0;
+var query_results: u32 = 0;
+var query_deleted: u32 = 0;
 
 fn call(name: []const u8, arguments: anytype) void {
     log(.gl, .{name.len});
@@ -177,7 +183,7 @@ export fn glCheckFramebufferStatus(target: I) c.GLenum {
 }
 export fn glGetIntegerv(name: I, value: *I) void {
     call("glGetIntegerv", .{name});
-    value.* = framebuffer;
+    value.* = if (name == c.GL_GPU_DISJOINT_EXT) 0 else framebuffer;
 }
 export fn glGetString(name: c.GLenum) ?[*:0]const u8 {
     return switch (name) {
@@ -372,6 +378,35 @@ const procedures = struct {
     }
     pub fn eglDupNativeFenceFDANDROID(_: c.EGLDisplay, _: c.EGLSync) callconv(.c) c.EGLint {
         return if (egl("eglDupNativeFenceFDANDROID", .{}) != 0) std.c.dup(2) else -1;
+    }
+    pub fn glGenQueriesEXT(n: c.GLsizei, ids: [*c]c.GLuint) callconv(.c) void {
+        for (0..@intCast(n)) |i| ids[i] = @intCast(i + 1);
+    }
+    pub fn glDeleteQueriesEXT(n: c.GLsizei, _: [*c]const c.GLuint) callconv(.c) void {
+        query_deleted += @intCast(n);
+    }
+    pub fn glBeginQueryEXT(target: c.GLenum, id: c.GLuint) callconv(.c) void {
+        std.debug.assert(target == c.GL_TIME_ELAPSED_EXT and query_active == 0 and id != 0);
+        query_active = id;
+        query_begins += 1;
+    }
+    pub fn glEndQueryEXT(target: c.GLenum) callconv(.c) void {
+        std.debug.assert(target == c.GL_TIME_ELAPSED_EXT and query_active != 0);
+        query_active = 0;
+        query_ends += 1;
+    }
+    pub fn glGetQueryivEXT(target: c.GLenum, param: c.GLenum, value: [*c]c.GLint) callconv(.c) void {
+        std.debug.assert(target == c.GL_TIME_ELAPSED_EXT and param == c.GL_QUERY_COUNTER_BITS_EXT);
+        value.* = 64;
+    }
+    pub fn glGetQueryObjectuivEXT(id: c.GLuint, param: c.GLenum, value: [*c]c.GLuint) callconv(.c) void {
+        std.debug.assert(id != 0 and param == c.GL_QUERY_RESULT_AVAILABLE_EXT);
+        value.* = @intFromBool(query_ready);
+    }
+    pub fn glGetQueryObjectui64vEXT(id: c.GLuint, param: c.GLenum, value: [*c]c.GLuint64) callconv(.c) void {
+        std.debug.assert(id != 0 and param == c.GL_QUERY_RESULT_EXT and query_ready);
+        value.* = 450_000;
+        query_results += 1;
     }
 };
 export fn eglGetProcAddress(raw: [*:0]const u8) ?*const anyopaque {
@@ -689,4 +724,31 @@ test "window-only GPU target clears transparent and avoids readback or backgroun
     try std.testing.expectEqual(@as(f32, 1), clear_alpha);
     try std.testing.expectEqual(before_reads, calls.count(.read));
     try std.testing.expectEqual(@as(usize, 0), server.draws.size);
+
+    // Disabled and unsupported paths must not touch the query API.
+    try expect(!c.gles_resize_timer_start(&server));
+    gl_extensions = "GL_EXT_read_format_bgra GL_EXT_disjoint_timer_query";
+    try expect(c.gles_resize_timer_start(&server));
+    query_ready = false;
+    query_begins = 0;
+    query_ends = 0;
+    query_results = 0;
+    query_deleted = 0;
+    // Saturate the ring. Rendering must continue without blocking or
+    // retrieving a result before availability is true.
+    for (0..40) |_| try expect(c.gles_window_overlay_live(&server, &window, capacity, selected.box));
+    try std.testing.expectEqual(@as(u32, 32), query_begins);
+    try std.testing.expectEqual(query_begins, query_ends);
+    try std.testing.expectEqual(@as(u32, 0), query_results);
+    query_ready = true;
+    try expect(c.gles_overlay_background(&server, &window, destination, 0));
+    try std.testing.expectEqual(@as(u32, 32), query_results);
+    try std.testing.expectEqual(@as(u32, 33), query_begins);
+    try expect(c.gpu_render(&server, destination, 0, .{ .width = 16, .height = 12 }, 0));
+    try std.testing.expectEqual(@as(u32, 34), query_begins);
+    try expect(c.gles_window_overlay(&server, &window, destination, selected.box));
+    try std.testing.expectEqual(@as(u32, 35), query_begins);
+    c.gles_resize_timer_stop(&server);
+    try expect(c.gles_window_overlay_live(&server, &window, capacity, selected.box));
+    try std.testing.expectEqual(@as(u32, 35), query_begins);
 }
