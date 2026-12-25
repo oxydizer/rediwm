@@ -369,11 +369,8 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .use_llvm = use_llvm,
         .wlroots_prefix = wlroots_prefix,
-        // Files hides Transfers (src/files/app_torrents.zig `enabled`), so the helper is
-        // unused for now. Off on FreeBSD, where its libtorrent, glib and peer-credential
-        // code is not ported (docs/plans/freebsd.md).
+        // Off on FreeBSD, where the helper is not ported (docs/plans/freebsd.md).
         .transfers = b.option(bool, "transfers", "Build and install the torrent transfers helper (default: on, except on FreeBSD)") orelse (target.result.os.tag != .freebsd),
-        .transfers_impl = b.option(@FieldType(Context, "transfers_impl"), "transfers-impl", "Which transfers helper to build: cpp ships, zig is its unfinished replacement (default: cpp)") orelse .cpp,
         // rediwm-session and rediwm-dm still run on signalfd, epoll, pidfd and Linux VT ioctls; the FreeBSD
         // port starts the compositor from the console (docs/plans/freebsd.md, D2 and phase 2).
         .display_manager = b.option(bool, "display-manager", "Build and install rediwm-dm (default: on, except on FreeBSD)") orelse (target.result.os.tag != .freebsd),

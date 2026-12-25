@@ -74,28 +74,16 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     files_step.dependOn(&install_files.step);
     files_step.dependOn(video_install_step);
     if (ctx.transfers) {
-        const torrent_binary = switch (ctx.transfers_impl) {
-            .cpp => cpp: {
-                const torrents = linkTorrent(b, optimize);
-                inline for (.{ "helper.cpp", "helper_transfers.cpp", "helper_deletion.cpp", "helper_peers.cpp", "helper_session.cpp" }) |part| torrents.addFileArg(b.path("src/files/torrent/" ++ part));
-                torrents.addFileInput(b.path("src/files/torrent/helper.hpp"));
-                torrents.addFileInput(b.path("src/platform/peer.h"));
-                torrents.addArg("-o");
-                break :cpp torrents.addOutputFileArg("rediwm-transfers");
-            },
-            .zig => zig: {
-                const library = b.addLibrary(.{
-                    .name = "torrent-helper",
-                    .linkage = .static,
-                    // The debug backend's code does not link: it lacks __cmptf2.
-                    .use_llvm = true,
-                    .root_module = torrentModule(ctx, "src/torrent_helper_main.zig"),
-                });
-                library.bundle_compiler_rt = true;
-                library.bundle_ubsan_rt = true;
-                break :zig linkBridge(b, optimize, &.{library.getEmittedBin()}, "rediwm-transfers");
-            },
-        };
+        const library = b.addLibrary(.{
+            .name = "torrent-helper",
+            .linkage = .static,
+            // The debug backend's code does not link: it lacks __cmptf2.
+            .use_llvm = true,
+            .root_module = torrentModule(ctx, "src/torrent_helper_main.zig"),
+        });
+        library.bundle_compiler_rt = true;
+        library.bundle_ubsan_rt = true;
+        const torrent_binary = linkBridge(b, optimize, &.{library.getEmittedBin()}, "rediwm-transfers");
         const install_torrents = b.addInstallFileWithDir(torrent_binary, .bin, "rediwm-transfers");
         b.getInstallStep().dependOn(&install_torrents.step);
         const torrent_license = b.addInstallFileWithDir(b.path("src/files/torrent/LICENSE.libtorrent"), .prefix, "share/licenses/rediwm/libtorrent-LICENSE");

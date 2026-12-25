@@ -5,7 +5,7 @@ error texts and saved files. No peers, trackers or Python libtorrent are needed.
     python3 tests/files_torrent_contract.py [case...]
     python3 tests/files_torrent_contract.py --record
 
-The fixtures in tests/fixtures/torrents were recorded from the C++ helper. Do not
+The fixtures in tests/fixtures/torrents were recorded from the C++ helper of 0.4. Do not
 record them again to make another helper pass. Deletion is in
 files_torrent_recovery.py.
 """

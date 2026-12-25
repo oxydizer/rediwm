@@ -40,7 +40,6 @@
   libtorrent-rasterbar,
   boost,
   openssl,
-  json-glib,
   glib,
   dbus,
   cups,
@@ -152,7 +151,6 @@ stdenv.mkDerivation {
     libtorrent-rasterbar
     boost
     openssl
-    json-glib
     glib
     cups
     libxcb

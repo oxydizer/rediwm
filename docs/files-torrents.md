@@ -64,11 +64,11 @@ chosen, and a torrent being deleted cannot be resumed.
 
 ## Build
 
-Install development packages for **libtorrent-rasterbar**, **gio-unix-2.0**
-and **json-glib-1.0**, plus a system C++17 compiler and pkg-config. The helper
-is compiled with the system compiler to match the distribution's C++ ABI;
-it is a native Linux helper. The tested libtorrent version is 2.1.2. Files
-itself does not link C++ or libtorrent. `zig build` and `zig build files`
+Install the development package for **libtorrent-rasterbar**, plus a system
+C++17 compiler and pkg-config. The helper is written in Zig. Its C interface to
+libtorrent (`bridge.cpp`) is compiled, and the program linked, with the system
+compiler to match the distribution's C++ ABI; it is a native Linux helper. The
+tested libtorrent version is 2.1.2. Files itself does not link C++ or libtorrent. `zig build` and `zig build files`
 build and install `rediwm-transfers` beside `rediwm-files`.
 
 ## Storage and lifetime
@@ -125,24 +125,11 @@ other suites never ask the helper to delete, apart from checking that
 `probe_delete` is unknown outside tests.
 
 Each of the Python suites takes case names as arguments. The files in
-`tests/fixtures/torrents` were recorded from the C++ helper with `--record` of the
-contract and recovery suites; do not record them again to make a different helper
-pass.
+`tests/fixtures/torrents` were recorded with `--record` of the contract and
+recovery suites, from the C++ helper that shipped up to 0.4. They hold this helper
+to the same behavior and saved files; do not record them again to make it pass.
 
-### The helper in Zig
-
-`-Dtransfers-impl=zig` builds the replacement for the C++ helper instead of it. It
-does everything the C++ helper does. **Do not install it** until it is the default:
-it deletes users' files, and people must have tried it first. To hold it to the
-contract, give it a prefix of its own and name that in the tests:
-
-```sh
-zig build files -Dtransfers-impl=zig --prefix ~/.cache/rediwm-zig-helper
-REDIWM_TEST_BIN_DIR=~/.cache/rediwm-zig-helper/bin python3 tests/files_torrent_contract.py
-REDIWM_TEST_BIN_DIR=~/.cache/rediwm-zig-helper/bin python3 tests/files_torrents.py
-REDIWM_TEST_BIN_DIR=~/.cache/rediwm-zig-helper/bin python3 tests/files_torrent_recovery.py
-REDIWM_TEST_BIN_DIR=~/.cache/rediwm-zig-helper/bin python3 tests/files_torrent_deletion.py
-```
+### The helper's code
 
 Deletion is in three files. `helper.zig` takes the torrent out of libtorrent step by
 step, `deletion.zig` writes and checks the manifest, and `cleanup.zig` touches files,
@@ -154,7 +141,8 @@ will be lost one day.
 its C interface to libtorrent. They stay on loopback. Run it as a normal user: one
 case is skipped for root.
 
-Both helpers read each other's saved files. Two things to keep in mind:
+Saved files are the ones 0.4 wrote, and 0.4 can read what this helper writes, so a
+user can go back. Two things to keep in mind:
 
 * `storage_device` is `st_dev`. `platform.fs.stat` encodes a device differently, so
   comparing with it would refuse every transfer that is already there.

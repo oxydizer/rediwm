@@ -13,8 +13,6 @@ pub const Context = struct {
     optimize: std.lang.Optimize,
     use_llvm: bool,
     transfers: bool,
-    /// Which torrent helper is built: the one that ships, or its replacement.
-    transfers_impl: enum { cpp, zig },
     login_session: bool,
     display_manager: bool,
     wlroots_prefix: ?[]const u8,
