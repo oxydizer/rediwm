@@ -165,21 +165,17 @@ pub fn execute(self: *Worker, cmd: Command) !void {
         },
         .link => try link(cmd),
         .delete => try @import("../files/ops.zig").deleteItems(self.io, &.{cmd.path}),
-        .trash, .empty_trash, .copy => {
-            if (@import("builtin").os.tag == .linux and cmd.kind == .empty_trash) {
-                const home = self.environ.getPosix("HOME") orelse return error.NoHome;
-                const files_dir = try trash.filesPath(a, self.environ, home);
-                defer a.free(files_dir);
-                const deletion = @import("../files/io_deletion.zig");
-                var control: deletion.Control = .{};
-                try deletion.emptyNative(a, files_dir, &control);
-                return;
-            }
-            const args: []const []const u8 = switch (cmd.kind) {
-                .trash => &.{ "gio", "trash", "--", cmd.path },
-                .empty_trash => &.{ "gio", "trash", "--empty" },
-                else => &.{ "cp", "-R", "-n", "--", cmd.path, cmd.value },
-            };
+        .trash, .empty_trash => {
+            const home = self.environ.getPosix("HOME") orelse return error.NoHome;
+            const files_dir = try trash.filesPath(a, self.environ, home);
+            defer a.free(files_dir);
+            if (cmd.kind == .trash) return @import("../files/trash_put.zig").put(a, files_dir, cmd.path);
+            const deletion = @import("../files/io_deletion.zig");
+            var control: deletion.Control = .{};
+            try deletion.emptyHome(a, files_dir, &control);
+        },
+        .copy => {
+            const args: []const []const u8 = &.{ "cp", "-R", "-n", "--", cmd.path, cmd.value };
             var child = try std.process.spawn(self.io, .{ .argv = args, .environ_map = &self.child_env });
             const result = try child.wait(self.io);
             if (result != .exited or result.exited != 0) return error.FileOperationFailed;

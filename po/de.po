@@ -6133,14 +6133,6 @@ msgstr "Papierkorb geleert"
 msgid "Trash is empty"
 msgstr "Der Papierkorb ist leer"
 
-#: src/images/app_dialogs.zig
-msgid "Trash is unavailable: install gio to use it."
-msgstr "Papierkorb nicht verfügbar: installiere gio."
-
-#: src/files/app_fileops.zig
-msgid "Trash unavailable (gio not installed)"
-msgstr "Papierkorb nicht verfügbar (gio nicht installiert)"
-
 #: src/start_menu/emoji_view.zig
 msgid "Travel"
 msgstr "Reisen"
@@ -7537,10 +7529,6 @@ msgstr "Schlüssel erzeugen"
 #. SSH settings draft; native review pending.
 msgid "Install OpenSSH to generate or change keys."
 msgstr "Installiere OpenSSH, um Schlüssel zu erzeugen oder zu ändern."
-
-#. SSH settings draft; native review pending.
-msgid "Install gio to move keys to Trash."
-msgstr "Installiere gio, um Schlüssel in den Papierkorb zu verschieben."
 
 #. SSH settings draft; native review pending.
 msgid "Keys & Certificates"

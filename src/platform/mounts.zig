@@ -48,14 +48,14 @@ pub const Table = struct {
         self.* = undefined;
     }
 
-    /// The mount containing `path`; `point` lives in `scratch`.
+    /// The mount containing `path`; `point` lives in `scratch`, `fstype` in the table.
     pub fn find(self: *const Table, path: []const u8, scratch: []u8) ?Borrowed {
         const found = containingMount(self.bytes, path) orelse return null;
-        return .{ .point = unescapeInto(scratch, found.point) orelse return null, .anonymous = found.anonymous, .remote = found.remote };
+        return .{ .point = unescapeInto(scratch, found.point) orelse return null, .anonymous = found.anonymous, .remote = found.remote, .fstype = found.fstype };
     }
 };
 
-pub const Borrowed = struct { point: []const u8, anonymous: bool, remote: bool = false };
+pub const Borrowed = struct { point: []const u8, anonymous: bool, remote: bool = false, fstype: []const u8 = "" };
 
 /// The kernel signals changes to the mount namespace through this descriptor.
 /// Poll for POLLPRI on Linux. Other systems use the storage provider's events.
@@ -335,7 +335,7 @@ fn readMountinfo(allocator: std.mem.Allocator) ![]u8 {
     return out.toOwnedSlice(allocator);
 }
 
-const Found = struct { point: []const u8, anonymous: bool, remote: bool };
+const Found = struct { point: []const u8, anonymous: bool, remote: bool, fstype: []const u8 };
 
 /// Filesystem types that are not a local disk: network filesystems and FUSE
 /// mounts (`fuse.sshfs`, `fuse.rclone`, GVfs). `fuseblk` (NTFS and exFAT
@@ -374,7 +374,7 @@ fn containingMount(mountinfo: []const u8, path: []const u8) ?Found {
         var scratch: [4096]u8 = undefined;
         const plain = unescapeInto(&scratch, point) orelse continue;
         if (!contains(plain, path) or plain.len < best_len) continue;
-        best = .{ .point = point, .anonymous = std.mem.startsWith(u8, device, "0:"), .remote = remoteType(fstypeOf(line)) };
+        best = .{ .point = point, .anonymous = std.mem.startsWith(u8, device, "0:"), .remote = remoteType(fstypeOf(line)), .fstype = fstypeOf(line) };
         best_len = plain.len;
     }
     return best;

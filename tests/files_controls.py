@@ -11,7 +11,6 @@ import time
 import zipfile
 
 from files_browser import wait_for
-from files_trash import fake_gio_empty
 from ipc_client import IPCClient
 from ui_driver import UIDriver, ClientTargetError
 
@@ -62,7 +61,7 @@ def run():
         opener = helpers / "gio"
         trash_files = data / "Trash" / "files"
         opener.write_text(
-            '#!/bin/sh\n' + fake_gio_empty(trash_files) +
+            '#!/bin/sh\n'
             '[ "$1" = "open" ] || exit 1\nprintf "%s" "$2" > "' + str(marker) + '"\n')
         opener.chmod(0o755)
         applications = data / "applications"

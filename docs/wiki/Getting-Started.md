@@ -24,7 +24,7 @@ other setups, including direct starts without a verified login session. On Arch
 and CachyOS, install the fallback with `sudo pacman -S --needed brightnessctl`.
 It also supplies brightness controls for older releases such as v0.4.1.
 
-Optional: `foot`, `gio`/`xdg-open`, `git` (for Files repo
+Optional: `foot`, `xdg-open`, `git` (for Files repo
 status), `paplay` (event sounds). For screen sharing you want
 `xdg-desktop-portal`, `xdg-desktop-portal-wlr` and `xdg-desktop-portal-gtk`;
 the installer adds all three.

@@ -443,8 +443,7 @@ SSH keys: `zig build test-keys` and
 `REDIWM_TEST_SCALE=1.5`). Fixtures generate OpenSSH and legacy RSA keys in a
 scratch home, compare fingerprints with OpenSSH, verify passphrase changes,
 and exercise the real Settings fields. They never use the host's keys or
-agent. Requires OpenSSH, OpenSSL and `gio`; `GIO_USE_VFS=local` keeps Trash
-within the fixture. `--helper-only` skips the compositor; `--bin-dir` selects
+agent. Requires OpenSSH and OpenSSL; the Trash is the fixture's own. `--helper-only` skips the compositor; `--bin-dir` selects
 the helper and compositor builds together.
 
 Firewall: `zig build test-firewall` (parsers, validation, nftables/pf

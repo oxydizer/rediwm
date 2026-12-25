@@ -2,14 +2,14 @@
 """Files dragged from a client onto the dock's Trash item are moved to the Trash, unasked.
 
 A real wl_data_device source (tests/desktop_transfer.c) drags a URI list onto the
-dock. `gio` is a stand-in on PATH (real trashing depends on the mount the temporary
-directory is on) that logs its arguments, so the check is what the compositor ran.
+dock. The Trash is a real one under a scratch XDG_DATA_HOME, on the files' filesystem.
 """
 import os
 import subprocess
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from desktop_zoom import build_client, wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
@@ -28,26 +28,11 @@ def run(auto_hide):
                         str(tmp / 'xdg-shell-protocol.c'), str(tmp / 'xdg-decoration-protocol.c'),
                         '-lwayland-client', '-o', str(sender_bin)], check=True)
         trash = tmp / 'data/Trash/files'
-        failure = tmp / 'fail-trash'
-        calls = tmp / 'gio-calls'
-        helpers = tmp / 'bin'
-        helpers.mkdir()
-        gio = helpers / 'gio'
-        gio.write_text('#!/usr/bin/python3\n'
-            'import pathlib, shutil, sys\n'
-            f'pathlib.Path({str(calls)!r}).open("a").write(repr(sys.argv[1:]) + "\\n")\n'
-            f'if pathlib.Path({str(failure)!r}).exists(): sys.exit(1)\n'
-            f'dest = pathlib.Path({str(trash)!r})\n'
-            'dest.mkdir(parents=True, exist_ok=True)\n'
-            'assert sys.argv[1:3] == ["trash", "--"], sys.argv\n'
-            'for path in sys.argv[3:]: shutil.move(path, dest / pathlib.Path(path).name)\n')
-        gio.chmod(0o755)
         process, log = spawn_compositor(tmp, scale=scale, outputs='1',
             config_content='[compositor]\nxwayland = false\ndock_enabled = true\n'
                            f'dock_auto_hide = {"true" if auto_hide else "false"}\n[animations]\nenabled = false\n',
             env_extra={'DBUS_SESSION_BUS_ADDRESS': '', 'XDG_CONFIG_HOME': str(tmp / 'config'),
-                       'XDG_DATA_HOME': str(tmp / 'data'), 'XDG_CACHE_HOME': str(tmp / 'cache'),
-                       'PATH': f'{helpers}:{os.environ["PATH"]}'})
+                       'XDG_DATA_HOME': str(tmp / 'data'), 'XDG_CACHE_HOME': str(tmp / 'cache')})
         senders = []
         try:
             with IPCClient(tmp) as ipc:
@@ -109,26 +94,26 @@ def run(auto_hide):
                 wait_for(lambda: 'transfer-finished' in sender_log.read_text(), 'the drag was not finished')
                 assert not first.exists() and not second.exists(), 'dropped files were not moved'
                 assert (trash / first.name).read_text() == 'one' and (trash / second.name).read_text() == 'two'
-                assert eval(calls.read_text().splitlines()[-1]) == ['trash', '--', str(first), str(second)]
+                info = trash.parent / 'info'
+                assert f'Path={quote(str(second))}\n' in (info / f'{second.name}.trashinfo').read_text()
                 finish_sender(sender)
 
                 # Anywhere else on the dock a drop does nothing.
                 keep = tmp / 'Keep me.txt'
                 keep.write_text('kept')
-                before = calls.read_text()
                 sender, sender_log = drag_to([keep], 'elsewhere', lambda: reach('files'))
                 time.sleep(.5)
-                assert keep.exists() and calls.read_text() == before, 'a drop beside the Trash trashed a file'
+                assert keep.exists(), 'a drop beside the Trash trashed a file'
                 assert 'transfer-finished' not in sender_log.read_text()
                 finish_sender(sender)
 
-                # When gio fails the files stay where they are, and the source is told it was canceled.
-                failure.write_text('')
+                # When the move fails the files stay where they are, and the source is told it was canceled.
+                info.chmod(0o500)
                 sender, sender_log = drag_to([keep], 'failure', lambda: reach('trash'))
-                wait_for(lambda: calls.read_text() != before, 'gio was not run')
-                time.sleep(.3)
+                time.sleep(.5)
                 assert keep.exists(), 'a failed trash moved the file'
                 assert 'transfer-finished' not in sender_log.read_text()
+                info.chmod(0o700)
                 finish_sender(sender)
         finally:
             for sender in senders:

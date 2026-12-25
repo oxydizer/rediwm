@@ -357,6 +357,7 @@ test {
     _ = @import("storage/volumes.zig");
     _ = @import("files/pins.zig");
     _ = @import("files/trash_tests.zig");
+    _ = @import("files/trash_put.zig");
     _ = @import("files/terminal/tests.zig");
 }
 

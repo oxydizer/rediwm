@@ -6130,14 +6130,6 @@ msgstr "Papelera vaciada"
 msgid "Trash is empty"
 msgstr "La papelera está vacía"
 
-#: src/images/app_dialogs.zig
-msgid "Trash is unavailable: install gio to use it."
-msgstr "Papelera no disponible: instala gio para usarla."
-
-#: src/files/app_fileops.zig
-msgid "Trash unavailable (gio not installed)"
-msgstr "Papelera no disponible (gio no está instalado)"
-
 #: src/start_menu/emoji_view.zig
 msgid "Travel"
 msgstr "Viajes"
@@ -7534,10 +7526,6 @@ msgstr "Generar clave"
 #. SSH settings draft; native review pending.
 msgid "Install OpenSSH to generate or change keys."
 msgstr "Instala OpenSSH para generar o modificar claves."
-
-#. SSH settings draft; native review pending.
-msgid "Install gio to move keys to Trash."
-msgstr "Instala gio para mover claves a la papelera."
 
 #. SSH settings draft; native review pending.
 msgid "Keys & Certificates"

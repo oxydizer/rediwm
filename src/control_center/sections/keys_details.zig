@@ -11,7 +11,6 @@ pub fn build(self: *keys_page.Section, cc: *panel.ControlCenter, a: std.mem.Allo
     const place = keys_page.location(self, item);
     const busy = keys_page.busy(self);
     const keygen = self.client.?.current.?.value.inventory.keygen;
-    const trash = self.client.?.current.?.value.inventory.trash;
     try widgets.append(a, keys_page.button(cc, "keys_back", i18n.tr("Back to SSH keys"), 0, busy, back));
     try widgets.append(a, panel.sectionTitle(if (item.label.len > 0) item.label else if (item.comment.len > 0) item.comment else std.fs.path.basename(place.path)));
     try widgets.append(a, @import("keys_ssh.zig").named(keys_page.text(item.fingerprint, false), "keys_fingerprint"));
@@ -32,9 +31,8 @@ pub fn build(self: *keys_page.Section, cc: *panel.ControlCenter, a: std.mem.Allo
         keys_page.button(cc, "keys_edit_comment", i18n.tr("Edit comment…"), @backingInt(keys_page.Form.comment), busy or !place.private or !keygen, forms.open),
         keys_page.button(cc, "keys_recreate", i18n.tr("Recreate missing .pub file"), @backingInt(@import("keys").protocol.Action.recreate_public), busy or !place.private or !place.missing_public, act),
         keys_page.button(cc, "keys_permissions", i18n.tr("Fix permissions"), @backingInt(@import("keys").protocol.Action.permissions), busy, act),
-        keys_page.button(cc, "keys_delete", i18n.tr("Move to Trash…"), @backingInt(keys_page.Form.trash), busy or !trash, forms.open),
+        keys_page.button(cc, "keys_delete", i18n.tr("Move to Trash…"), @backingInt(keys_page.Form.trash), busy, forms.open),
     }));
-    if (!trash) try widgets.append(a, keys_page.text(i18n.tr("Install gio to move keys to Trash."), true));
 }
 fn selectLocation(raw: ?*anyopaque, _: usize, index: usize) void {
     const cc = keys_page.owner(raw);

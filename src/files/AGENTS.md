@@ -362,17 +362,22 @@ composition silently stops after a window switch.
 
 ## Trash
 
-* **Moving in stays on `gio trash`** (which knows the per-volume rules).
-  On Linux, Empty Trash uses the native home-Trash backend: it removes
+* **Moving in is `trash_put.zig`**, for every program here that trashes
+  (Files, Images, the desktop, the dock, `rediwm-keys`): std and `platform`
+  only. It renames and never copies. An item on another filesystem goes to that
+  volume's own Trash, with the checks a volume from anywhere needs; system
+  mounts and Btrfs subvolumes that are not mounted have none. It was compared
+  with `gio trash` case by case: only names too long for `.trashinfo` differ
+  (cut here, refused there). Call it from a worker thread.
+* On Linux, Empty Trash uses the native home-Trash backend: it removes
   payloads and their matching metadata and preserves unrelated metadata.
-  On other platforms it uses `gio trash --empty` followed by
+  Other platforms delete entry by entry, followed by
   `trash.sweepOrphans`. These, Delete and permanent deletion from the Trash
   view are I/O service jobs (`io_deletion.zig` on its workers,
-  `app_service.zig` in the window). Tests use scratch Trash directories
-  and substitute GIO only for operations that still call it.
+  `app_service.zig` in the window). Tests use scratch Trash directories.
 * **Home trash only.** Per-volume trashes (`$topdir/.Trash-$uid`) are not
-  listed or restored; only the non-Linux GIO Empty Trash fallback can
-  reach them. Per-volume `Path=` is relative to the volume and arrives
+  listed, restored or emptied, though items from other drives go there.
+  Per-volume `Path=` is relative to the volume and arrives
   from removable media, so support needs containment checks (reject `..`,
   check `.Trash` sticky bits).
 * **Restore never overwrites.** The destination name comes from `Path=`, not
@@ -401,7 +406,7 @@ composition silently stops after a window switch.
   window that writes the host's wake fd, and `partial` reads "At least".
 * Tests: `trash_tests.zig`, `app_trash_tests.zig`, `trash_totals_tests.zig`,
   `trash_properties_tests.zig`, `tests/files_trash.py`
-  (keyboard driven, filesystem as ground truth, fake `gio`).
+  (keyboard driven, filesystem as ground truth).
 
 ## Git
 

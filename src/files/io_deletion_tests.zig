@@ -79,6 +79,61 @@ test "a delete job removes files and folders and reports its items" {
     try std.testing.expect(!support.pathExists(folder));
 }
 
+test "a trash job moves items with metadata that restores them, and never replaces" {
+    const trash = @import("trash.zig");
+    var f: Fixture = .{};
+    try f.start();
+    defer f.stop();
+    // Neither the Trash nor its parents exist yet.
+    const trash_files = try f.path("data/Trash/files");
+    defer allocator.free(trash_files);
+    const note = try f.path("50% off.txt");
+    defer allocator.free(note);
+    const link = try f.path("link");
+    defer allocator.free(link);
+    const missing = try f.path("missing");
+    defer allocator.free(missing);
+    try support.writeFile(note, "first");
+    const link_z = try allocator.dupeSentinel(u8, link, 0);
+    defer allocator.free(link_z);
+    try std.testing.expectEqual(0, std.posix.system.symlink("50% off.txt", link_z));
+
+    try f.submit(.trash, &.{ note, link, missing }, trash_files);
+    const record = try f.finished();
+    try std.testing.expectEqual(io_service.JobState.completed_with_errors, record.state);
+    try std.testing.expectEqual(@as(u64, 3), record.completed_items);
+    try std.testing.expect(!support.pathExists(note));
+
+    // The same name again, while an item without metadata has the next one.
+    const taken = try f.path("data/Trash/files/50% off.2.txt");
+    defer allocator.free(taken);
+    try support.writeFile(taken, "unrelated");
+    try support.writeFile(note, "second");
+    const trash_put = @import("trash_put.zig");
+    try trash_put.put(allocator, trash_files, note);
+    try std.testing.expectError(error.InTrash, trash_put.put(allocator, trash_files, taken));
+
+    const names = try trash.listEntries(allocator, trash_files);
+    defer allocator.free(names);
+    defer trash.freeNames(allocator, names);
+    try std.testing.expectEqual(4, names.len);
+    try std.testing.expectError(error.NoMetadata, trash.readInfo(allocator, trash_files, "50% off.2.txt"));
+    const restored = try trash.restoreEntry(allocator, trash_files, "50% off.3.txt");
+    defer restored.deinit(allocator);
+    try std.testing.expectEqualStrings(note, restored.path);
+    const target = try trash.restoreEntry(allocator, trash_files, "link");
+    defer target.deinit(allocator);
+    try std.testing.expectEqualStrings(link, target.path);
+    // Only the first item's metadata is left: failures leave none.
+    const info = try f.path("data/Trash/info");
+    defer allocator.free(info);
+    const left = try trash.listEntries(allocator, info);
+    defer allocator.free(left);
+    defer trash.freeNames(allocator, left);
+    try std.testing.expectEqual(1, left.len);
+    try std.testing.expectEqualStrings("50% off.txt.trashinfo", left[0]);
+}
+
 test "deleting from the Trash removes entries with their metadata and refuses other paths" {
     var f: Fixture = .{};
     try f.start();

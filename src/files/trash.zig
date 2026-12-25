@@ -3,10 +3,8 @@
 //!
 //! `files_dir` is `$XDG_DATA_HOME/Trash/files`; `info/` and `directorysizes`
 //! sit beside it. Only top-level entries of `files/` have metadata. Moving
-//! items *into* the trash stays with `gio trash` (`ops.trashItems`), which
-//! knows the per-volume rules; nothing here talks to GIO, so tests use plain
-//! fixture directories. Per-volume trashes (`$topdir/.Trash-$uid`) are not
-//! handled: their `Path=` is relative to the volume and comes from removable
+//! items *into* the trash is `trash_put.zig`. Per-volume trashes
+//! (`$topdir/.Trash-$uid`), which it fills, are not handled here: their `Path=` is relative to the volume and comes from removable
 //! media, which needs its own containment checks.
 
 const std = @import("std");
@@ -15,12 +13,7 @@ const c = @import("c_gfx");
 const ops = @import("ops.zig");
 const Allocator = std.mem.Allocator;
 
-pub fn filesPath(a: Allocator, environ: std.process.Environ, home: []const u8) ![]u8 {
-    if (environ.getPosix("XDG_DATA_HOME")) |data_home| {
-        if (std.fs.path.isAbsolute(data_home)) return std.fs.path.join(a, &.{ data_home, "Trash", "files" });
-    }
-    return std.fs.path.join(a, &.{ home, ".local", "share", "Trash", "files" });
-}
+pub const filesPath = @import("trash_put.zig").filesPath;
 
 pub const Presence = enum(u2) { unknown, empty, full };
 
