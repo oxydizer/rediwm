@@ -934,7 +934,9 @@ Build `make -C tests/native_scene resize-fixture` at the same pinned clean
 revision and qualify the private prefix. Run `--overlay-resize-benchmark
 legacy` then `--overlay-resize-benchmark overlay`, both supervised on the
 same single upright scale-one fixed-refresh SDR output, same power supply.
-No Xwayland or host input is used. The private socket exposes only the
+The private benchmark channel requires accelerated Xwayland at startup;
+it remains idle in both runs. No X11 client or host input is used. The
+private socket exposes only the
 uniquely identified native fixture and bounded logical lower-right resize
 grab. The opposite corner stays at (128,128). The client allocates actual
 committed SHM buffers (320x240 through 560x360), never a scaled viewport,

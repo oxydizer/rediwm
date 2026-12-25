@@ -212,6 +212,9 @@ def main() -> int:
         args.resize_fixture = args.resize_fixture.resolve()
         if not args.resize_fixture.is_relative_to(ROOT / "zig-out") or not os.access(args.resize_fixture, os.X_OK):
             parser.error("build the pinned checkout's resize fixture first: make -C tests/native_scene resize-fixture")
+        # The isolated supervisor benchmark channel requires accelerated Xwayland.
+        # The resize fixture itself is a native Wayland client; Xwayland is idle.
+        args.xwayland_gl = True
         args.overlay_live = args.overlay_resize_benchmark == "overlay"
         args.overlay_resize = args.overlay_live
     if args.overlay_drag_benchmark:
@@ -313,7 +316,7 @@ def main() -> int:
         if len(connected) != 1 or not re.fullmatch(r"[A-Za-z0-9_.-]+", connected[0]):
             parser.error("the comparative benchmark requires exactly one connected output on the selected card")
         config = root / "benchmark.toml"
-        config.write_text(f'[compositor]\nxwayland = {"false" if args.overlay_resize_benchmark else "true"}\ndesktop_mode = "classic"\nrenderer = "gles2"\nxwayland_native_scaling = false\n'
+        config.write_text('[compositor]\nxwayland = true\ndesktop_mode = "classic"\nrenderer = "gles2"\nxwayland_native_scaling = false\n'
                           '[region]\nclock_show_seconds = false\n[keybinds]\n"Ctrl+Shift+r" = "record_screen"\n'
                           f'[[outputs]]\nname = "{connected[0]}"\nscale = 1.0\nx = 0\ny = 0\nadaptive_sync = "off"\nhdr = "off"\n')
         env["REDIWM_CONFIG"] = str(config)
