@@ -41,7 +41,7 @@ def compare(reports, qualified=True):
         print("drag-schedule-comparison-PASS: matched workloads and accounted presentations", flush=True)
 
 
-def causal_coverage(lines):
+def causal_coverage(lines, writer_floor=False):
     def one(prefix):
         found = [fields(row) for row in lines if row.startswith(prefix)]
         if len(found) != 1:
@@ -74,7 +74,29 @@ def causal_coverage(lines):
     outliers = [fields(row) for row in lines if row.startswith("clint-causal-outlier ")]
     if len(outliers) != int(expected["retained"]):
         raise RuntimeError("causal retained outlier evidence incomplete")
-    return f"clint-causal-PASS completed={sums['completed']} later={sums['later']} candidates={summary['candidates']} candidate_writers={summary['candidate_writers']} shadow_only=1"
+    return f"clint-causal-PASS completed={sums['completed']} later={sums['later']} candidates={summary['candidates']} candidate_writers={summary['candidate_writers']} shadow_only={int(not writer_floor)}"
+
+
+def writer_floor_coverage(lines):
+    def one(prefix):
+        found = [fields(row) for row in lines if row.startswith(prefix)]
+        if len(found) != 1:
+            raise RuntimeError(f"missing unique {prefix} evidence")
+        return found[0]
+    policy = one("clint-writer-floor ")
+    target = one("clint-kms-target ")
+    kms = one("clint-kms ")
+    decisions, raised = int(policy["decisions"]), int(policy["raised"])
+    if (not 0 < raised <= decisions or decisions != int(policy["ambiguous"]) or
+            raised != sum(int(policy[key]) for key in ("cold", "uncertain", "learned")) or
+            int(policy["max_us"]) <= 0 or int(policy["learned"]) <= 0):
+        raise RuntimeError("independent writer floor not exercised or accounting invalid")
+    classified = int(target["eligible"]) - int(target["abandoned"])
+    if int(target["later"]) or int(target["earlier"]) or int(kms["abandoned"]) or int(target["abandoned"]):
+        raise RuntimeError(f"writer-floor-goal-FAIL later={target['later']} earlier={target['earlier']} "
+                           f"abandoned={kms['abandoned']} classified={classified} unclassified={target['unclassified']}")
+    return (f"writer-floor-goal-PASS decisions={decisions} raised={raised} learned={policy['learned']} "
+            f"later=0 earlier=0 abandoned=0 classified={classified} unclassified={target['unclassified']}")
 
 
 def main():
@@ -88,8 +110,9 @@ def main():
     comparison.add_argument("--guard-comparison", action="store_true", help="Compare uncertainty-aware 2ms and 4ms readiness slack")
     comparison.add_argument("--integrated-comparison", action="store_true", help="Immediate overlay versus adaptive-aware with combined repair and layer reuse")
     comparison.add_argument("--causal-comparison", action="store_true", help="Matched immediate, integrated adaptive baseline and diagnostic shadow-only adaptive")
+    comparison.add_argument("--writer-floor-comparison", action="store_true", help="Immediate, integrated adaptive-aware, conservative writer floor; all causal diagnostics enabled")
     args = parser.parse_args()
-    modes = (["immediate", "adaptive-aware", "adaptive-diagnostic"] if args.causal_comparison else ["legacy", "immediate", "adaptive-aware"] if args.integrated_comparison else ["adaptive-aware", "adaptive-guard4"] if args.guard_comparison else
+    modes = (["immediate", "adaptive-aware", "writer-floor"] if args.writer_floor_comparison else ["immediate", "adaptive-aware", "adaptive-diagnostic"] if args.causal_comparison else ["legacy", "immediate", "adaptive-aware"] if args.integrated_comparison else ["adaptive-aware", "adaptive-guard4"] if args.guard_comparison else
              ["adaptive", "adaptive-aware"] if args.adaptive_policy_comparison else ["immediate", "fixed", "adaptive"])
     reports = {}
     failed = False
@@ -99,11 +122,13 @@ def main():
                    "--head", args.head, "--prefix", str(args.prefix), "--card", args.card, "--supervised",
                    "--xwayland-gl", "--overlay-drag-benchmark", "legacy" if mode == "legacy" else "reuse", "--duration", "70"]
         if mode != "legacy":
-            command += ["--overlay-drag-schedule", "adaptive-aware" if mode == "adaptive-diagnostic" else mode]
-        if (args.integrated_comparison and mode == "adaptive-aware") or (args.causal_comparison and mode != "immediate"):
+            command += ["--overlay-drag-schedule", "adaptive-aware" if mode in ("adaptive-diagnostic", "writer-floor") else mode]
+        if (args.integrated_comparison and mode == "adaptive-aware") or ((args.causal_comparison or args.writer_floor_comparison) and mode != "immediate"):
             command.append("--integrated-repair")
-        if args.causal_comparison and mode in ("immediate", "adaptive-diagnostic"):
+        if args.writer_floor_comparison or (args.causal_comparison and mode in ("immediate", "adaptive-diagnostic")):
             command.append("--causal-schedule")
+        if mode == "writer-floor":
+            command.append("--writer-floor")
         reports[mode] = []
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="replace", bufsize=1) as child:

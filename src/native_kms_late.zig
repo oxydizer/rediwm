@@ -18,6 +18,60 @@ pub fn delayMs(now: u64, last_vblank: u64, period: u64, last_move: u64, margin_n
     return @intCast((deadline - now) / ms);
 }
 
+// A pre-submit snapshot may suggest a position-only commit, but a newer
+// publication or rejected atomic request can still require a fresh writer.
+// Never spend the cheaper class's budget on an unproven next submission.
+pub const WriterFloorReason = enum { existing, writer, cold, uncertain };
+pub const WriterFloor = struct {
+    margin_ns: u64,
+    reason: WriterFloorReason,
+};
+
+pub fn writerFloor(period: u64, global: u64, writer: *const Adaptive) WriterFloor {
+    const current = if (global == 0) period / 2 else global;
+    const current_epoch = writer.epoch != 0 and writer.period == period;
+    const cold = !current_epoch or writer.healthy == 0;
+    const uncertain = current_epoch and writer.uncertainty_streak != 0;
+    const learned = if (current_epoch) writer.margin_ns else period / 2;
+    const floor_margin = if (cold or uncertain) @max(learned, period / 2) else learned;
+    if (floor_margin <= current) return .{ .margin_ns = current, .reason = .existing };
+    return .{ .margin_ns = @min(period, floor_margin), .reason = if (cold) .cold else if (uncertain) .uncertain else .writer };
+}
+
+test "ambiguous work uses an independent writer floor, never a smaller global reserve" {
+    const period = 16 * ms;
+    var writer: Adaptive = .{};
+    try std.testing.expectEqualDeep(WriterFloor{ .margin_ns = 8 * ms, .reason = .cold }, writerFloor(period, 3 * ms, &writer));
+    try std.testing.expectEqualDeep(WriterFloor{ .margin_ns = 9 * ms, .reason = .existing }, writerFloor(period, 9 * ms, &writer));
+    _ = writer.observeOverlay(1, period, 0, 0, 0, 0);
+    writer.margin_ns = 12 * ms;
+    try std.testing.expectEqualDeep(WriterFloor{ .margin_ns = 12 * ms, .reason = .cold }, writerFloor(period, 3 * ms, &writer));
+    writer.healthy = 120;
+    writer.margin_ns = 6 * ms;
+    try std.testing.expectEqualDeep(WriterFloor{ .margin_ns = 6 * ms, .reason = .writer }, writerFloor(period, 3 * ms, &writer));
+    writer.uncertainty_streak = 1;
+    try std.testing.expectEqualDeep(WriterFloor{ .margin_ns = 8 * ms, .reason = .uncertain }, writerFloor(period, 3 * ms, &writer));
+    writer.margin_ns = period;
+    const chosen = writerFloor(period, 4 * ms, &writer);
+    try std.testing.expectEqual(period, chosen.margin_ns);
+    try std.testing.expectEqual(@as(u32, 0), delayMs(100 * ms, 100 * ms, period, 100 * ms, chosen.margin_ns));
+    // No earlier observed writer margin from a different refresh epoch.
+    try std.testing.expectEqualDeep(WriterFloor{ .margin_ns = 5 * ms, .reason = .cold }, writerFloor(10 * ms, 3 * ms, &writer));
+}
+
+test "writer floor can only move a valid existing scheduling window earlier" {
+    const period = 16 * ms;
+    var writer: Adaptive = .{ .epoch = 1, .period = period, .healthy = 120, .margin_ns = 9 * ms };
+    const base = 100 * ms;
+    for (0..16) |offset| {
+        const now = base + offset * ms;
+        const chosen = writerFloor(period, 4 * ms, &writer);
+        try std.testing.expect(delayMs(now, base, period, now, chosen.margin_ns) <= delayMs(now, base, period, now, 4 * ms));
+    }
+    writer.margin_ns = 2 * ms;
+    try std.testing.expectEqual(@as(u64, 4 * ms), writerFloor(period, 4 * ms, &writer).margin_ns);
+}
+
 // On the first new risky observation during the fixed-margin experiment,
 // return to half-refresh for the rest of the session. Do not quietly recover
 // a smaller margin or mask the regression in qualification.

@@ -182,6 +182,7 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
     overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "damage", "overlay", "cached", "fast", "capacity", "padded"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, entry-only TEST_ONLY, or reusable window capacity")
+    parser.add_argument("--writer-floor", action="store_true", help="Apply conservative independent writer reserve; position candidates remain ambiguous")
     parser.add_argument("--causal-schedule", action="store_true", help="Observe actual scheduler decisions and shadow class reserve without changing scheduling")
     parser.add_argument("--integrated-repair", action="store_true", help="Combine ordinary damage repair with qualified layer reuse and overlay damage; private scripted overlay only")
     parser.add_argument("--repair-proof", action="store_true", help="Compare sampled repaired primary pixels with full redraws, without timing GPU")
@@ -247,6 +248,8 @@ def main() -> int:
         args.xwayland_gl = True
         args.overlay_live = args.overlay_resize_benchmark not in ("legacy", "damage")
         args.overlay_resize = args.overlay_live
+    if args.writer_floor and (not args.causal_schedule or args.overlay_drag_schedule != "adaptive-aware"):
+        parser.error("--writer-floor requires --causal-schedule and adaptive-aware drag")
     if args.causal_schedule and args.overlay_drag_schedule not in ("immediate", "adaptive-aware"):
         parser.error("--causal-schedule requires immediate or adaptive-aware scheduled drag")
     if args.integrated_repair and not (args.overlay_drag_schedule or args.overlay_resize_benchmark in ("capacity", "padded")):
@@ -403,6 +406,9 @@ def main() -> int:
         env["REDIWM_NATIVE_MOVE_LATENCY"] = "1"
         args.profile_kms = True
     env.pop("REDIWM_NATIVE_MOVE_SWEEP", None)
+    env.pop("REDIWM_NATIVE_WRITER_FLOOR", None)
+    if args.writer_floor:
+        env["REDIWM_NATIVE_WRITER_FLOOR"] = "1"
     env.pop("REDIWM_NATIVE_CAUSAL_SCHEDULE", None)
     if args.causal_schedule:
         env["REDIWM_NATIVE_CAUSAL_SCHEDULE"] = "1"
@@ -552,7 +558,7 @@ def main() -> int:
         if args.overlay_drag_schedule:
             print("\n".join(line for line in lines if line.startswith("clint-kms-atomic ")), flush=True)
         if args.causal_schedule:
-            print("\n".join(line for line in lines if line.startswith("clint-causal-")), flush=True)
+            print("\n".join(line for line in lines if line.startswith(("clint-causal-", "clint-writer-floor "))), flush=True)
         if args.profile_kms_target:
             details = [line for line in lines if line.startswith(("clint-kms-outlier ", "clint-kms-fence-outlier "))]
             if details:
@@ -736,7 +742,10 @@ def main() -> int:
                 print(atomic_schedule_summary(session_log.read_text(errors="replace")), flush=True)
             if args.causal_schedule:
                 from hardware_overlay_schedule_compare import causal_coverage
-                print(causal_coverage(drag_log.splitlines()), flush=True)
+                print(causal_coverage(drag_log.splitlines(), args.writer_floor), flush=True)
+            if args.writer_floor:
+                from hardware_overlay_schedule_compare import writer_floor_coverage
+                print(writer_floor_coverage(drag_log.splitlines()), flush=True)
         except (OSError, RuntimeError, ValueError, KeyError) as err:
             print(f"drag-latency-FAIL: {err}", flush=True)
             workload_ok = False

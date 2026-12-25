@@ -65,6 +65,16 @@ class DragTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 causal_coverage([row.replace(old, new) for row in rows])
 
+    def test_writer_floor_requires_actual_raised_independent_margin_and_no_late_targets(self):
+        from hardware_overlay_schedule_compare import writer_floor_coverage
+        rows = ["clint-writer-floor decisions=1200 ambiguous=1200 raised=400 cold=10 uncertain=20 learned=370 max_us=9833",
+                "clint-kms-target eligible=2163 unclassified=39 later=0 earlier=0 abandoned=0",
+                "clint-kms abandoned=0"]
+        self.assertIn("goal-PASS", writer_floor_coverage(rows))
+        for old, new in (("ambiguous=1200", "ambiguous=1199"), ("learned=370", "learned=0"), ("later=0", "later=1"), ("earlier=0", "earlier=1"), ("abandoned=0", "abandoned=1")):
+            with self.assertRaises(RuntimeError):
+                writer_floor_coverage([row.replace(old, new) for row in rows])
+
     def test_connected_grab_protocol_draws_only_in_changing_phase(self):
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with child:

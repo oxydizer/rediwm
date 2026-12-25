@@ -67,6 +67,14 @@ pub const Kms = struct {
     late_timer: ?*c.struct_wl_event_source = null,
     late_due_ns: u64 = 0,
     causal_enabled: bool = false,
+    writer_floor_enabled: bool = false,
+    writer_floor_decisions: u64 = 0,
+    writer_floor_raised: u64 = 0,
+    writer_floor_cold: u64 = 0,
+    writer_floor_uncertain: u64 = 0,
+    writer_floor_learned: u64 = 0,
+    writer_floor_max_ns: u64 = 0,
+    writer_floor_ambiguous: u64 = 0,
     causal: Timing.Schedule = .{},
     late_move_ns: u64 = 0,
     late_arms: u64 = 0,
@@ -161,7 +169,28 @@ pub const Kms = struct {
             if (self.causal_enabled and at >= self.late_due_ns) self.causal.reason = .elapsed;
             return at < self.late_due_ns;
         }
-        const reserve = if (self.late_adaptive) self.adaptive.margin_ns else self.late_budget.marginNs();
+        const global = if (self.late_adaptive) self.adaptive.margin_ns else self.late_budget.marginNs();
+        var reserve = global;
+        if (self.writer_floor_enabled) {
+            // The independent position trainer is diagnostic only: even an
+            // eligible position update can encounter a failed atomic commit
+            // and fall back to a writer in this very submission.
+            const chosen = output.timing.writerFloor(output.move_latency.period_ns, global);
+            self.writer_floor_decisions += 1;
+            self.writer_floor_ambiguous += 1;
+            const effective = if (global == 0) output.move_latency.period_ns / 2 else global;
+            if (chosen.margin_ns > effective) {
+                self.writer_floor_raised += 1;
+                switch (chosen.reason) {
+                    .cold => self.writer_floor_cold += 1,
+                    .uncertain => self.writer_floor_uncertain += 1,
+                    .writer => self.writer_floor_learned += 1,
+                    .existing => unreachable,
+                }
+            }
+            reserve = chosen.margin_ns;
+            self.writer_floor_max_ns = @max(self.writer_floor_max_ns, reserve);
+        }
         const delay = Late.delayMs(at, output.move_latency.last_vblank_ns, output.move_latency.period_ns, self.late_move_ns, reserve);
         if (self.causal_enabled) self.causal.requested_margin_ns = reserve;
         if (delay == 0) {
@@ -360,6 +389,11 @@ pub const Kms = struct {
             });
         if (self.late_adaptive and self.late_overlay_uncertainty and self.overlay_live)
             std.debug.print("clint-adaptive-guard guard_us={d}\n", .{self.adaptive.readiness_slack_ns / 1000});
+        if (self.writer_floor_enabled)
+            std.debug.print("clint-writer-floor decisions={d} ambiguous={d} raised={d} cold={d} uncertain={d} learned={d} max_us={d}\n", .{
+                self.writer_floor_decisions, self.writer_floor_ambiguous, self.writer_floor_raised, self.writer_floor_cold,
+                self.writer_floor_uncertain, self.writer_floor_learned, self.writer_floor_max_ns / 1000,
+            });
         c.desktop_stop_capture(server);
         c.direct_input_stop(self.input);
         self.input = null;
@@ -680,6 +714,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const fence_timing = fence_env != null and c.strcmp(fence_env, "1") == 0;
     const margin_env = c.getenv("REDIWM_NATIVE_LATE_MARGIN_MS");
     const causal_env = c.getenv("REDIWM_NATIVE_CAUSAL_SCHEDULE");
+    const writer_floor_env = c.getenv("REDIWM_NATIVE_WRITER_FLOOR");
     const adaptive_env = c.getenv("REDIWM_NATIVE_ADAPTIVE_RESERVE");
     const uncertainty_env = c.getenv("REDIWM_NATIVE_OVERLAY_ADAPTIVE_UNCERTAINTY");
     const guard_env = c.getenv("REDIWM_NATIVE_OVERLAY_ADAPTIVE_GUARD4");
@@ -714,6 +749,12 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .cursor_probe = cursor_env != null and c.strcmp(cursor_env, "1") == 0,
         .cursor_immediate = cursor_immediate_env != null and c.strcmp(cursor_immediate_env, "1") == 0,
         .causal_enabled = causal_env != null and c.strcmp(causal_env, "1") == 0 and fence_timing,
+        .writer_floor_enabled = writer_floor_env != null and c.strcmp(writer_floor_env, "1") == 0 and
+            causal_env != null and c.strcmp(causal_env, "1") == 0 and fence_timing and
+            overlay_live_env != null and c.strcmp(overlay_live_env, "1") == 0 and
+            late_env != null and c.strcmp(late_env, "1") == 0 and margin_ms == 0 and
+            adaptive_env != null and c.strcmp(adaptive_env, "1") == 0 and
+            uncertainty_env != null and c.strcmp(uncertainty_env, "1") == 0,
         .late_enabled = late_env != null and c.strcmp(late_env, "1") == 0,
         .late_budget = .{ .requested_ms = if (margin_ms >= 5 and margin_ms <= 25) margin_ms else 0 },
         .adaptive = .{ .readiness_slack_ns = if (overlay_live_env != null and c.strcmp(overlay_live_env, "1") == 0 and

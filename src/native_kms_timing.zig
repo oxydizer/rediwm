@@ -265,6 +265,10 @@ pub const Trace = struct {
     dispatch_lag: Metric = .{},
     dispatch_ahead: Metric = .{},
 
+    pub fn writerFloor(self: *const Trace, period: u64, global: u64) @import("native_kms_late.zig").WriterFloor {
+        return @import("native_kms_late.zig").writerFloor(period, global, &self.shadow[1].policy);
+    }
+
     pub fn init(started_ns: u64, refresh_mhz: u32) Trace {
         return .{
             .started_ns = started_ns,
