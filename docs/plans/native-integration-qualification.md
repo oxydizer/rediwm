@@ -957,3 +957,39 @@ and a caught-up frame. The existing timed move probe is enabled only as a
 guard for the private logical grab, not used to claim resize latency.
 The worker ends the session as soon as it has completed and drained; a
 45-second ceiling is ample for the approximately 12-second workload.
+
+On `7ab1537b` both variants matched 720/720 changed client commits, with
+12.203 s active work. Legacy/full overlay CPU was 0.410/0.800 s, and
+request-to-client-submit p95 0.914/0.929 ms. Full overlay completed all
+720 distinct committed size changes (738/738 flips, 45 plane readbacks),
+zero rejects and one correct restoration. Full repaint is *not* a CPU
+improvement during resizing. Profile the extra work rather than infer
+a client bottleneck from cursor motion.
+
+### Independently reuse an unchanged primary background
+
+Compare `--overlay-resize-benchmark overlay` (full) and `cached` with
+identical physical conditions. Cached mode changes only background
+ownership: the unculled stack with the lifted group omitted must match
+all non-group leaves in order, exactly matching pixel lineage, relative
+output geometry, image size, format, color and content properties.
+Group size and contents may change freely. Invalid or changed evidence
+renders a fresh background in the inactive primary slot.
+
+The currently scanned-out primary remains immutable while the new
+window/cursor framebuffer pair advances its independent auxiliary slot.
+Only change the primary slot on a new background or normal atomic
+demotion. The auxiliary and primary buffers have separate completed
+front ownership, so either can advance without making an on-screen
+buffer writable. Position-only move reuse still retains both.
+The existing sampled resize size readback also checks the primary
+framebuffer identity on cached frames.
+
+Report elapsed CPU-side stage times and counts for allocation (including
+release), window rendering, background rendering, TEST_ONLY and commit.
+These are wall durations of calls, not GPU execution or photon latency.
+Baseline must not hold the primary; cached must complete at least 75%
+of its full resize flips with primary retained and a successful sampled
+primary readback. Keep existing resize, client and restoration gates.
+Framebuffer dimensions are still exact and never scaled; defer allocation
+capacity changes until the cost measurements justify them.

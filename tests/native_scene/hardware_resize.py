@@ -120,6 +120,28 @@ def benchmark_coverage(rows):
     return result
 
 
+def cost_coverage(resize_rows, cost_rows, cached):
+    if len(cost_rows) != 1:
+        raise RuntimeError("missing or repeated resize cost summary")
+    values = overlay_fields(cost_rows[0])
+    expected = {"allocations", "alloc_total_us", "window_render_total_us", "background_repainted",
+                "background_reused", "background_completed", "background_total_us", "background_readbacks",
+                "background_readback_failed", "test_calls", "test_total_us", "commit_total_us"}
+    if set(values) != expected or any(value < 0 for value in values.values()):
+        raise RuntimeError("invalid resize cost summary")
+    completed = overlay_fields(resize_rows[0])["completed"]
+    if (values["background_repainted"] + values["background_reused"] != completed or
+            values["background_reused"] != values["background_completed"] or
+            values["background_readback_failed"] or not values["background_repainted"]):
+        raise RuntimeError("primary background accounting incomplete")
+    if cached:
+        if values["background_completed"] * 4 < completed * 3 or not values["background_readbacks"]:
+            raise RuntimeError("insufficient independently held primary coverage")
+    elif values["background_reused"] or values["background_readbacks"]:
+        raise RuntimeError("baseline unexpectedly reused the background")
+    return f"resize-cost-PASS background_reused={values['background_completed']}/{completed}"
+
+
 def run(control, fixture, runtime):
     display, width, height, pid = control.info(runtime)
     env = dict(os.environ, WAYLAND_DISPLAY=display, XDG_RUNTIME_DIR=str(runtime))

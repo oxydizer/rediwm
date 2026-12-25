@@ -684,6 +684,22 @@ pub const Live = struct {
     restored: u64 = 0,
     history: ?*reuse.Snapshot = null,
     position_only_pending: bool = false,
+    // Primary scanout remains pinned on a background-only reuse, while the
+    // newly rendered overlay and cursor retire their independent slot.
+    window_slots: reuse.WindowSlots = .{},
+    background_held_pending: bool = false,
+    background_reused: u64 = 0,
+    background_completed: u64 = 0,
+    background_repainted: u64 = 0,
+    background_readbacks: u64 = 0,
+    background_readback_failed: u64 = 0,
+    resize_allocations: u64 = 0,
+    resize_alloc_ns: u64 = 0,
+    resize_render_ns: u64 = 0,
+    resize_background_ns: u64 = 0,
+    resize_test_calls: u64 = 0,
+    resize_test_ns: u64 = 0,
+    resize_commit_ns: u64 = 0,
     reused: u64 = 0,
     reused_completed: u64 = 0,
     repainted: u64 = 0,
@@ -776,11 +792,11 @@ pub const Live = struct {
     // Sample the actual DRM state after completion, not just a request.
     // Compare cached property IDs in one read, including both source and
     // destination size. A resize always uses a 1:1 committed-size buffer.
-    fn checkResizePlane(self: *Live, fd: c_int, front: u1) bool {
+    fn checkResizePlane(self: *Live, fd: c_int) bool {
         const plane = self.overlay.?;
         const props: *c.drmModeObjectProperties = c.drmModeObjectGetProperties(fd, plane.id, c.DRM_MODE_OBJECT_PLANE) orelse return false;
         defer c.drmModeFreeObjectProperties(props);
-        const visible = &self.slots[front];
+        const visible = &self.slots[self.window_slots.front];
         const ids = [_]u32{ plane.fb, plane.src_w, plane.src_h, plane.w, plane.h };
         const values = [_]u64{ c.kms_overlay_fb(visible.window), @as(u64, visible.width) << 16, @as(u64, visible.height) << 16, visible.width, visible.height };
         var checked: usize = 0;
@@ -794,7 +810,7 @@ pub const Live = struct {
         return checked == ids.len;
     }
 
-    pub fn resizePresented(self: *Live, fd: c_int, front: u1) bool {
+    pub fn resizePresented(self: *Live, fd: c_int) bool {
         const frame = self.resize_pending orelse return true;
         self.resize_pending = null;
         self.resize_completed += 1;
@@ -804,15 +820,27 @@ pub const Live = struct {
         self.resize_size_changes += 1;
         // One bounded readback on the first changed size, then every 16.
         if ((self.resize_size_changes - 1) % 16 != 0) return true;
-        if (!self.checkResizePlane(fd, front)) {
+        if (!self.checkResizePlane(fd)) {
             self.resize_readback_failed += 1;
             return false;
         }
         self.resize_readbacks += 1;
+        if (self.background_held_pending) {
+            const actual: *c.drmModePlane = c.drmModeGetPlane(fd, self.primary.?.id) orelse {
+                self.background_readback_failed += 1;
+                return false;
+            };
+            defer c.drmModeFreePlane(actual);
+            if (actual.fb_id != self.primary_fb) {
+                self.background_readback_failed += 1;
+                return false;
+            }
+            self.background_readbacks += 1;
+        }
         return true;
     }
 
-    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, resizing: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque) bool {
+    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, resizing: bool, allow_background: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque) bool {
         var reason: Reject = undefined;
         const rect = liveBox(head, window, allow_window_clip, &reason) orelse return self.refuse(reason);
         if (head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen) return self.refuse(.mode);
@@ -838,9 +866,11 @@ pub const Live = struct {
                 self.edge_pending = true;
             } else self.edge_rejected += 1;
         };
-        const slot = 1 - front;
+        const primary_slot = 1 - front;
+        const slot = self.window_slots.writable(self.active, front);
         var current: reuse.Snapshot = .{};
-        if (allow_reuse) {
+        var keep_background = false;
+        if (allow_reuse or allow_background) {
             current.take(head, window, rect);
             if (self.history == null) {
                 self.history = std.heap.c_allocator.create(reuse.Snapshot) catch null;
@@ -848,8 +878,9 @@ pub const Live = struct {
             }
             if (self.history) |history| {
                 if (!self.active) history.valid = false;
-                const visible = &self.slots[front];
-                if (self.active and history.matches(&current) and visible.window != null and
+                keep_background = allow_background and self.active and self.primary_fb != 0 and history.backgroundMatches(&current);
+                const visible = &self.slots[self.window_slots.front];
+                if (allow_reuse and self.active and history.matches(&current) and visible.window != null and
                     visible.arrow.fb != 0 and visible.stamp.revision == arrow.stamp.revision and
                     visible.stamp.position.width == box.width and visible.stamp.position.height == box.height and
                     (rect.x != self.last_rect.x or rect.y != self.last_rect.y or box.x != self.last_cursor.x or box.y != self.last_cursor.y)) {
@@ -879,13 +910,21 @@ pub const Live = struct {
         const w: u32 = @intCast(rect.width);
         const h: u32 = @intCast(rect.height);
         if (target.window == null or target.width != w or target.height != h) {
+            const started = if (resizing) nowNs() else 0;
             c.kms_overlay_destroy(gpu, target.window);
             target.window = c.kms_overlay_create(gpu, w, h);
             target.width = w;
             target.height = h;
+            if (resizing) {
+                self.resize_allocations += 1;
+                self.resize_alloc_ns += nowNs() -| started;
+            }
         }
         if (target.window == null) return self.refuse(.allocation);
-        if (!c.kms_overlay_render_live(gpu, target.window, window, rect)) return self.refuse(.window_render);
+        const render_start = if (resizing) nowNs() else 0;
+        const rendered = c.kms_overlay_render_live(gpu, target.window, window, rect);
+        if (resizing) self.resize_render_ns += nowNs() -| render_start;
+        if (!rendered) return self.refuse(.window_render);
         if (target.arrow.fb == 0 or target.stamp.revision != arrow.stamp.revision or
             target.stamp.position.width != box.width or target.stamp.position.height != box.height) {
             target.arrow.destroy(fd);
@@ -897,17 +936,28 @@ pub const Live = struct {
             }
             target.stamp = arrow.stamp;
         }
-        const fb = c.kms_overlay_background(gpu, slot, window);
+        const background_start = if (resizing and !keep_background) nowNs() else 0;
+        const fb = if (keep_background) self.primary_fb else c.kms_overlay_background(gpu, primary_slot, window);
+        if (resizing and !keep_background) self.resize_background_ns += nowNs() -| background_start;
         if (fb == 0) return self.refuse(.background);
         const request: Request = c.drmModeAtomicAlloc() orelse return self.refuse(.request);
         defer c.drmModeAtomicFree(request);
         if (!self.primary.?.enable(request, path.crtc, fb, @intCast(head.pixels.width), @intCast(head.pixels.height), .{ .x = 0, .y = 0 }) or
             !self.overlay.?.enableSigned(request, path.crtc, c.kms_overlay_fb(target.window), w, h, @intCast(@as(i64, rect.x) - head.box.x), @intCast(@as(i64, rect.y) - head.box.y)) or
             !self.cursor.?.enableSigned(request, path.crtc, target.arrow.fb, self.cw, self.ch, box.x, box.y)) return self.refuse(.request);
-        if ((!self.active or (resizing and (rect.width != self.last_rect.width or rect.height != self.last_rect.height))) and
-            c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) return self.refuse(.test_commit);
+        if (!self.active or (resizing and (rect.width != self.last_rect.width or rect.height != self.last_rect.height))) {
+            const test_start = if (resizing) nowNs() else 0;
+            const test_result = c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null);
+            if (resizing) {
+                self.resize_test_calls += 1;
+                self.resize_test_ns += nowNs() -| test_start;
+            }
+            if (test_result != 0) return self.refuse(.test_commit);
+        }
         const queue_at = nowNs();
-        if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) != 0) return self.refuse(.commit);
+        const commit_result = c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie);
+        if (resizing) self.resize_commit_ns += nowNs() -| queue_at;
+        if (commit_result != 0) return self.refuse(.commit);
         self.queued_ns = queue_at;
         if (!self.active) {
             self.entered += 1;
@@ -915,6 +965,11 @@ pub const Live = struct {
         }
         self.active = true;
         self.position_only_pending = false;
+        self.window_slots.queue(slot);
+        self.background_held_pending = keep_background;
+        if (resizing) {
+            if (keep_background) self.background_reused += 1 else self.background_repainted += 1;
+        }
         self.last_rect = rect;
         self.last_cursor = box;
         if (self.history) |history| history.* = current;
@@ -935,11 +990,11 @@ pub const Live = struct {
 
     // Read back all three active FBs on the first reuse after a redraw.
     // No extra ioctls on subsequent movement of the exact same buffers.
-    pub fn reusedPresented(self: *Live, fd: c_int, front: u1) bool {
+    pub fn reusedPresented(self: *Live, fd: c_int) bool {
         self.reused_completed += 1;
         if (!self.check_reuse) return true;
         self.check_reuse = false;
-        const visible = &self.slots[front];
+        const visible = &self.slots[self.window_slots.front];
         const planes = [_]u32{ self.primary.?.id, self.overlay.?.id, self.cursor.?.id };
         const fbs = [_]u32{ self.primary_fb, c.kms_overlay_fb(visible.window), visible.arrow.fb };
         for (planes, fbs) |plane, fb| {
@@ -972,6 +1027,7 @@ pub const Live = struct {
         self.queued_ns = queue_at;
         self.active = false;
         self.position_only_pending = false;
+        self.background_held_pending = false;
         if (self.history) |history| history.valid = false;
         self.demoting = true;
         self.exited += 1;
@@ -995,6 +1051,7 @@ pub const Live = struct {
         // One bounded summary per controller, not logging on each frame.
         const r = self.reasons;
         std.debug.print("clint-live-overlay rejections geometry={d} occluded={d} no_content={d} mode={d} no_cursor={d} planes={d} cursor_bounds={d} allocation={d} window_render={d} cursor_buffer={d} background={d} request={d} test_commit={d} commit={d}\n", .{ r[@intFromEnum(Reject.geometry)], r[@intFromEnum(Reject.occluded)], r[@intFromEnum(Reject.no_content)], r[@intFromEnum(Reject.mode)], r[@intFromEnum(Reject.no_cursor)], r[@intFromEnum(Reject.planes)], r[@intFromEnum(Reject.cursor_bounds)], r[@intFromEnum(Reject.allocation)], r[@intFromEnum(Reject.window_render)], r[@intFromEnum(Reject.cursor_buffer)], r[@intFromEnum(Reject.background)], r[@intFromEnum(Reject.request)], r[@intFromEnum(Reject.test_commit)], r[@intFromEnum(Reject.commit)] });
+        std.debug.print("clint-live-overlay resize-cost allocations={d} alloc_total_us={d} window_render_total_us={d} background_repainted={d} background_reused={d} background_completed={d} background_total_us={d} background_readbacks={d} background_readback_failed={d} test_calls={d} test_total_us={d} commit_total_us={d}\n", .{ self.resize_allocations, self.resize_alloc_ns / 1000, self.resize_render_ns / 1000, self.background_repainted, self.background_reused, self.background_completed, self.resize_background_ns / 1000, self.background_readbacks, self.background_readback_failed, self.resize_test_calls, self.resize_test_ns / 1000, self.resize_commit_ns / 1000 });
         std.debug.print("clint-live-overlay resize attempts={d} deferred={d} rejected={d} accepted={d} completed={d} size_changes={d} current={d} waiting={d} max_gap_px={d} readbacks={d} readback_failed={d}\n", .{ self.resize_attempts, self.resize_deferred, self.resize_rejected, self.resize_accepted, self.resize_completed, self.resize_size_changes, self.resize_current, self.resize_waiting, self.resize_max_gap_px, self.resize_readbacks, self.resize_readback_failed });
         std.debug.print("clint-live-overlay summary entered={d} frames={d} exited={d} rejected={d} completed={d} restored={d} repainted={d} reused={d} reused_completed={d} reuse_rejected={d} readbacks={d} readback_failed={d} edge_attempted={d} edge_accepted={d} edge_completed={d} edge_rejected={d} window_clip_attempted={d} window_clip_accepted={d} window_clip_completed={d} window_clip_rejected={d}\n", .{ self.entered, self.frames, self.exited, self.rejected, self.completed, self.restored, self.repainted, self.reused, self.reused_completed, self.reuse_rejected, self.readbacks, self.readback_failed, self.edge_attempted, self.edge_accepted, self.edge_completed, self.edge_rejected, self.clipped_window_attempted, self.clipped_window_accepted, self.clipped_window_completed, self.clipped_window_rejected });
     }

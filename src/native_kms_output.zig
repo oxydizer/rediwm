@@ -369,7 +369,7 @@ pub const Controller = struct {
             seat.*.transfer == null and c.popup_grab(server) == null) {
             const sample = if (resizing) self.live.resizeCandidate(&seat.*.grab) else null;
             if (!resizing or sample != null) {
-                if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, kms.overlay_window_clip, resizing, target, cursor, self)) {
+                if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, kms.overlay_window_clip, resizing, resizing and kms.overlay_background_reuse, target, cursor, self)) {
                     if (sample) |frame| self.live.resizeAccepted(frame);
                     self.hardware_cursor = true;
                     self.noteAtomicQueue();
@@ -523,7 +523,7 @@ pub const Controller = struct {
             if (!self.gpu_pending and !c.kms_cursor_hide(self.gpu)) return false;
         }
         if (self.gpu_pending) {
-            if (has_gpu and self.live.position_only_pending) {
+            if (has_gpu and (self.live.position_only_pending or self.live.background_held_pending)) {
                 self.buffers[self.front].cursor = cursor.stamp;
             } else buffer.cursor = cursor.stamp;
         } else {
@@ -601,25 +601,29 @@ pub const Controller = struct {
         }
         const server = self.kms.server;
         const position_only = has_gpu and self.live.position_only_pending;
-        self.front = if (has_gpu) @import("native_overlay_reuse.zig").presentedFront(self.front, position_only) else 1 - self.front;
+        const hold_primary = has_gpu and (position_only or self.live.background_held_pending);
+        self.front = if (has_gpu) @import("native_overlay_reuse.zig").presentedFront(self.front, hold_primary) else 1 - self.front;
         self.pending = false;
         self.gpu_front = self.gpu_pending;
         self.hardware_front = self.gpu_pending and self.hardware_cursor;
         if (has_gpu) {
-            if (!position_only) c.kms_gpu_release(self.gpu, 1 - self.front);
-            if (position_only and !self.live.reusedPresented(self.kms.fd, self.front)) {
+            if (!hold_primary) c.kms_gpu_release(self.gpu, 1 - self.front);
+            if (position_only and !self.live.reusedPresented(self.kms.fd)) {
                 std.debug.print("clint-live-overlay FAIL position-only framebuffer readback\n", .{});
                 c.desktop_session_failed(server);
             }
             self.live.position_only_pending = false;
             if (self.kms.overlay_live and self.live.active) {
+                self.live.window_slots.complete();
+                if (self.live.background_held_pending) self.live.background_completed += 1;
                 self.live.completed += 1;
                 self.live.completeEdge();
-                if (!self.live.resizePresented(self.kms.fd, self.front)) {
+                if (!self.live.resizePresented(self.kms.fd)) {
                     std.debug.print("clint-live-overlay FAIL resize plane readback\n", .{});
                     c.desktop_session_failed(server);
                 }
             }
+            self.live.background_held_pending = false;
             if (self.kms.overlay_live and self.live.demoting) {
                 self.live.restored += 1;
                 self.live.demoting = false;

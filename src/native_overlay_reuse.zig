@@ -39,9 +39,54 @@ const Leaf = struct {
     }
 };
 
-// The active buffers do not advance on a position-only page flip.
-pub fn presentedFront(front: u1, position_only: bool) u1 {
-    return if (position_only) front else 1 - front;
+// The primary front stays pinned on a position-only or background reuse flip.
+pub fn presentedFront(front: u1, hold_primary: bool) u1 {
+    return if (hold_primary) front else 1 - front;
+}
+
+// Primary and window buffers have separate scanout ownership. Inactive
+// overlays have no pinned front; once active, only the other slot is writable.
+pub const WindowSlots = struct {
+    front: u1 = 0,
+    pending: ?u1 = null,
+
+    pub fn writable(self: WindowSlots, active: bool, primary_front: u1) u1 {
+        std.debug.assert(self.pending == null);
+        return if (active) 1 - self.front else 1 - primary_front;
+    }
+
+    pub fn queue(self: *WindowSlots, slot: u1) void {
+        std.debug.assert(self.pending == null);
+        self.pending = slot;
+    }
+
+    pub fn complete(self: *WindowSlots) void {
+        if (self.pending) |slot| self.front = slot;
+        self.pending = null;
+    }
+};
+
+test "background held while window slots alternate, then primary changes independently" {
+    var slots: WindowSlots = .{};
+    var primary: u1 = 0;
+    slots.queue(slots.writable(false, primary));
+    slots.complete();
+    primary = presentedFront(primary, false);
+    try std.testing.expectEqual(@as(u1, 1), primary);
+    try std.testing.expectEqual(@as(u1, 1), slots.front);
+    slots.queue(slots.writable(true, primary));
+    slots.complete();
+    primary = presentedFront(primary, true);
+    try std.testing.expectEqual(@as(u1, 1), primary);
+    try std.testing.expectEqual(@as(u1, 0), slots.front);
+    slots.queue(slots.writable(true, primary));
+    slots.complete();
+    primary = presentedFront(primary, false);
+    try std.testing.expectEqual(@as(u1, 0), primary);
+    try std.testing.expectEqual(@as(u1, 1), slots.front);
+    try std.testing.expectEqual(@as(u1, 0), slots.writable(true, primary));
+    // After atomic demotion, either auxiliary slot is available.
+    try std.testing.expectEqual(@as(u1, 1), slots.writable(false, primary));
 }
 
 test "position-only completion leaves the current scanout slot owned" {
@@ -105,6 +150,26 @@ pub const Snapshot = struct {
         self.valid = self.count != 0;
     }
 
+    // The background renderer consumes the unculled stack with the lifted
+    // group omitted. Its pixel evidence is independent of the group's
+    // dimensions, position, content serial and number of leaves. Everything
+    // else, including exact ordering, color and relative output geometry,
+    // must still match; never use a partially captured snapshot.
+    pub fn backgroundMatches(old: *const Snapshot, next: *const Snapshot) bool {
+        if (!old.valid or !next.valid or old.id != next.id or
+            !std.meta.eql(old.output, next.output) or !std.meta.eql(old.pixels, next.pixels)) return false;
+        var a: usize = 0;
+        var b: usize = 0;
+        while (true) {
+            while (a < old.count and old.leaves[a].group) : (a += 1) {}
+            while (b < next.count and next.leaves[b].group) : (b += 1) {}
+            if (a == old.count or b == next.count) return a == old.count and b == next.count;
+            if (!old.leaves[a].same(&next.leaves[b])) return false;
+            a += 1;
+            b += 1;
+        }
+    }
+
     pub fn matches(old: *const Snapshot, next: *const Snapshot) bool {
         if (!old.valid or !next.valid or old.id != next.id or old.width != next.width or old.height != next.height or
             !std.meta.eql(old.output, next.output) or !std.meta.eql(old.pixels, next.pixels) or old.count != next.count) return false;
@@ -140,4 +205,41 @@ test "reuse requires same ordered scene, relative geometry, and pixel lineage" {
     next = old;
     next.valid = false;
     try std.testing.expect(!old.matches(&next));
+}
+
+test "background equality ignores only the promoted group and fails closed" {
+    var old: Snapshot = .{ .valid = true, .id = 9, .width = 40, .height = 30, .count = 3 };
+    for (old.leaves[0..3], 0..) |*leaf, i| {
+        leaf.* = std.mem.zeroes(Leaf);
+        leaf.serial = i + 1;
+    }
+    old.leaves[1].group = true;
+    var next = old;
+    next.width = 80;
+    next.height = 60;
+    next.leaves[1].serial = 150;
+    next.leaves[1].rect.width = 80;
+    try std.testing.expect(!old.matches(&next));
+    try std.testing.expect(old.backgroundMatches(&next));
+    next.leaves[0].serial = 151;
+    try std.testing.expect(!old.backgroundMatches(&next));
+    next.leaves[0].equal_predecessor = old.leaves[0].serial;
+    try std.testing.expect(old.backgroundMatches(&next));
+    next.leaves[0].rect.x = 5;
+    try std.testing.expect(!old.backgroundMatches(&next));
+    next = old;
+    next.count = 4;
+    next.leaves[3] = next.leaves[1];
+    try std.testing.expect(old.backgroundMatches(&next));
+    next.leaves[3].group = false;
+    try std.testing.expect(!old.backgroundMatches(&next));
+    next = old;
+    std.mem.swap(Leaf, &next.leaves[0], &next.leaves[2]);
+    try std.testing.expect(!old.backgroundMatches(&next));
+    next = old;
+    next.output.x = 1;
+    try std.testing.expect(!old.backgroundMatches(&next));
+    next = old;
+    next.valid = false;
+    try std.testing.expect(!old.backgroundMatches(&next));
 }

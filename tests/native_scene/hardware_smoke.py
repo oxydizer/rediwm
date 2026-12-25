@@ -171,7 +171,7 @@ def main() -> int:
     parser.add_argument("--duration", type=int, default=120, help="Automatic exit after 30–600 seconds")
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
-    overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "overlay"), help="Fixed real Wayland resize trajectory, ordinary primary or paired atomic overlay")
+    overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "overlay", "cached"), help="Fixed real Wayland resize trajectory: ordinary primary, full paired overlay, or independently cached primary background")
     parser.add_argument("--resize-fixture", type=Path, default=ROOT / "zig-out/native-scene/resize-fixture",
                         help="Pinned checkout's standalone native resize client")
     overlay.add_argument("--overlay-drag-benchmark", choices=("legacy", "full", "reuse"), help="Fixed private fixture drag A/B: ordinary primary, full atomic overlay, or position-only reuse")
@@ -215,7 +215,7 @@ def main() -> int:
         # The isolated supervisor benchmark channel requires accelerated Xwayland.
         # The resize fixture itself is a native Wayland client; Xwayland is idle.
         args.xwayland_gl = True
-        args.overlay_live = args.overlay_resize_benchmark == "overlay"
+        args.overlay_live = args.overlay_resize_benchmark != "legacy"
         args.overlay_resize = args.overlay_live
     if args.overlay_drag_benchmark:
         if (not args.supervised or not args.xwayland_gl or args.duration < 70 or args.wlroots or
@@ -354,6 +354,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_OVERLAY_EDGE_CURSOR", None)
     if args.overlay_edge_cursor:
         env["REDIWM_NATIVE_OVERLAY_EDGE_CURSOR"] = "1"
+    env.pop("REDIWM_NATIVE_OVERLAY_BACKGROUND_REUSE", None)
+    if args.overlay_resize_benchmark == "cached":
+        env["REDIWM_NATIVE_OVERLAY_BACKGROUND_REUSE"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_RESIZE", None)
     if args.overlay_resize:
         env["REDIWM_NATIVE_OVERLAY_RESIZE"] = "1"
@@ -482,8 +485,10 @@ def main() -> int:
             if args.overlay_resize:
                 resize_rows = [line for line in rows if line.startswith("clint-live-overlay resize ")]
                 if args.overlay_resize_benchmark:
-                    from hardware_resize import benchmark_coverage
+                    from hardware_resize import benchmark_coverage, cost_coverage
                     print(benchmark_coverage(resize_rows), flush=True)
+                    cost_rows = [line for line in rows if line.startswith("clint-live-overlay resize-cost ")]
+                    print(cost_coverage(resize_rows, cost_rows, args.overlay_resize_benchmark == "cached"), flush=True)
                 else:
                     print(resize_coverage(resize_rows), flush=True)
         except (KeyError, ValueError, RuntimeError) as err:

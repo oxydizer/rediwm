@@ -36,6 +36,25 @@ class ResizeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "insufficient matched"):
             resize.client_metrics(requests, event(320,240,111000000,112000000))
 
+    def test_cached_background_has_independent_completed_readbacks(self):
+        resize_row = "clint-live-overlay resize completed=700"
+        cached = ("clint-live-overlay resize-cost allocations=699 alloc_total_us=100000 "
+                  "window_render_total_us=100000 background_repainted=2 background_reused=698 "
+                  "background_completed=698 background_total_us=200 background_readbacks=40 "
+                  "background_readback_failed=0 test_calls=700 test_total_us=50000 commit_total_us=40000")
+        self.assertIn("698/700", resize.cost_coverage([resize_row], [cached], True))
+        baseline = cached.replace("background_repainted=2 background_reused=698 background_completed=698",
+                                  "background_repainted=700 background_reused=0 background_completed=0").replace("background_readbacks=40", "background_readbacks=0")
+        self.assertIn("0/700", resize.cost_coverage([resize_row], [baseline], False))
+        for bad in (cached.replace("background_completed=698", "background_completed=697"),
+                    cached.replace("background_readbacks=40", "background_readbacks=0"),
+                    cached.replace("background_readback_failed=0", "background_readback_failed=1"),
+                    baseline):
+            with self.assertRaises(RuntimeError):
+                resize.cost_coverage([resize_row], [bad], True)
+        with self.assertRaises(RuntimeError):
+            resize.cost_coverage([resize_row], [cached], False)
+
     def test_sparse_promotion_does_not_pass(self):
         row = "clint-live-overlay resize attempts=710 deferred=1 rejected=9 accepted=700 completed=700 size_changes=600 current=500 waiting=200 max_gap_px=5 readbacks=38 readback_failed=0"
         self.assertIn("resize-PASS", resize.benchmark_coverage([row]))
