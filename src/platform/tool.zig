@@ -52,7 +52,9 @@ test "init-aware programs prefer the wrapper in /usr/local/bin" {
     }
     // Everything else keeps the distribution first, so a port cannot shadow it.
     inline for (.{ "pkexec", "ssh-keygen", "gio" }) |name| {
-        try std.testing.expectEqualStrings("/usr/bin", searchDirs(name)[0]);
+        // Not a literal: the Nix package puts its own directories first.
+        try std.testing.expectEqualStrings(system_dirs[0], searchDirs(name)[0]);
+        try std.testing.expect(!std.mem.eql(u8, "/usr/local/bin", searchDirs(name)[0]));
         try std.testing.expect(!isInitAware(name));
     }
 }

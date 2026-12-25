@@ -25,7 +25,7 @@
 set -eu
 
 WLROOTS_VERSION=0.20.2
-WLROOTS_SHA256=972c7ac44b17828f4702bfae7cd8347346a3fb5b2c1076cfa2c3fcedac5ec343
+WLROOTS_SHA256=80c567d2ed4efb2cfa6b077f22c7a710d9c78ba4e185a75e8694001114af0733
 
 prefix=${1:-${REDIWM_WLROOTS_PREFIX:-$HOME/.local/share/rediwm/wlroots-$WLROOTS_VERSION}}
 case "$prefix" in /*) ;; *) prefix="$(pwd)/$prefix" ;; esac
@@ -51,8 +51,10 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT HUP INT TERM
 
 log "Downloading wlroots $WLROOTS_VERSION"
+# The release file, not GitLab's /-/archive/: that one is generated, and GitLab
+# sometimes answers with the bzip2 archive under the .tar.gz name.
 curl -fsSL --retry 3 --retry-all-errors -o "$work/wlroots.tar.gz" \
-    "https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/$WLROOTS_VERSION/wlroots-$WLROOTS_VERSION.tar.gz"
+    "https://gitlab.freedesktop.org/wlroots/wlroots/-/releases/$WLROOTS_VERSION/downloads/wlroots-$WLROOTS_VERSION.tar.gz"
 echo "$WLROOTS_SHA256  $work/wlroots.tar.gz" | sha256sum -c - >/dev/null || die "wlroots tarball checksum mismatch"
 tar -C "$work" -xzf "$work/wlroots.tar.gz"
 src="$work/wlroots-$WLROOTS_VERSION"

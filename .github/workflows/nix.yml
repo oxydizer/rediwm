@@ -87,3 +87,24 @@ jobs:
         continue-on-error: true
         with:
           primary-key: nix-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'patches/wlroots/**', 'build.zig.zon') }}
+
+  # The unit tests report on their own, beside the package build.
+  unit-tests:
+    name: unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: nixbuild/nix-quick-install-action@v35
+      # Only read the snapshot that the build job saves. Fall back to the newest
+      # older one: Nix fetches or builds whatever is missing.
+      - name: Restore Nix dependency snapshot
+        uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        continue-on-error: true
+        with:
+          primary-key: nix-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'patches/wlroots/**', 'build.zig.zon') }}
+          restore-prefixes-first-match: nix-deps-v1-${{ runner.os }}-${{ runner.arch }}-
+          save: false
+      - run: nix build --no-link --print-build-logs .#unit-tests
