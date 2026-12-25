@@ -3,6 +3,7 @@
 //! No legacy cursor operations occur while the overlay is enabled.
 const std = @import("std");
 const c = @import("native_scene");
+const Timing = @import("native_kms_timing.zig");
 const motion = @import("native_overlay_motion.zig");
 const window_model = @import("native_overlay_window.zig");
 const reuse = @import("native_overlay_reuse.zig");
@@ -667,6 +668,25 @@ fn liveBox(head: *const c.struct_output_head, window: *c.struct_surface, allow_c
     return .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
 }
 
+// One read-only next-sequence sample immediately before the real atomic
+// ioctl. A rejected attempt cannot leave an accepted target behind.
+fn queueLiveAtomic(fd: c_int, crtc: u32, request: Request, cookie: *anyopaque, timing: ?*Timing.Trace, kind: Timing.AtomicKind) ?u64 {
+    const sample: ?Timing.SequenceSample = if (timing) |trace| probe: {
+        if (!trace.target_enabled) break :probe null;
+        var vblank_sequence: u64 = 0;
+        var vblank_ns: u64 = 0;
+        const started = nowNs();
+        const ok = c.drmCrtcGetSequence(fd, crtc, &vblank_sequence, &vblank_ns) == 0;
+        const returned = nowNs();
+        trace.recordTargetQuery(started, returned, ok);
+        break :probe if (ok) .{ .sequence = vblank_sequence, .vblank_ns = vblank_ns, .queried_ns = returned } else null;
+    } else null;
+    const queued_at = nowNs();
+    if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) != 0) return null;
+    if (timing) |trace| trace.acceptedAtomic(kind, sample, queued_at, nowNs());
+    return queued_at;
+}
+
 pub const Live = struct {
     primary: ?Plane = null,
     overlay: ?Plane = null,
@@ -862,7 +882,7 @@ pub const Live = struct {
         return true;
     }
 
-    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, resizing: bool, allow_background: bool, commit_only: bool, allow_capacity: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque) bool {
+    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, resizing: bool, allow_background: bool, commit_only: bool, allow_capacity: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque, timing: ?*Timing.Trace) bool {
         var reason: Reject = undefined;
         const rect = liveBox(head, window, allow_window_clip, &reason) orelse return self.refuse(reason);
         if (head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen) return self.refuse(.mode);
@@ -911,8 +931,8 @@ pub const Live = struct {
                         defer c.drmModeAtomicFree(request);
                         const properties = self.overlay.?.positionSigned(request, @intCast(@as(i64, rect.x) - head.box.x), @intCast(@as(i64, rect.y) - head.box.y)) and
                             self.cursor.?.positionSigned(request, box.x, box.y);
-                        const queue_at = nowNs();
-                        if (properties and c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) == 0) {
+                        const queued = if (properties) queueLiveAtomic(fd, path.crtc, request, cookie, timing, .position) else null;
+                        if (queued) |queue_at| {
                             history.* = current;
                             self.last_rect = rect;
                             self.last_cursor = box;
@@ -1005,11 +1025,10 @@ pub const Live = struct {
             }
             if (test_result != 0) return self.refuseCapacity(cropped, .test_commit);
         }
-        const queue_at = nowNs();
-        const commit_result = c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie);
-        if (resizing) self.resize_commit_ns += nowNs() -| queue_at;
-        if (commit_result != 0) return self.refuseCapacity(cropped, .commit);
-        self.queued_ns = queue_at;
+        const commit_start = nowNs();
+        const queued = queueLiveAtomic(fd, path.crtc, request, cookie, timing, .rendered);
+        if (resizing) self.resize_commit_ns += nowNs() -| commit_start;
+        self.queued_ns = queued orelse return self.refuseCapacity(cropped, .commit);
         if (!self.active) {
             self.entered += 1;
             std.debug.print("clint-live-overlay enter id={d} plane={d} size={d}x{d}\n", .{ window.map_id, self.overlay.?.id, w, h });
@@ -1030,6 +1049,11 @@ pub const Live = struct {
         self.frames += 1;
         accepted = true;
         return true;
+    }
+
+    pub fn probeWindowFd(self: *const Live) c_int {
+        const slot = self.window_slots.pending orelse return -1;
+        return c.kms_overlay_probe_fd(self.slots[slot].window);
     }
 
     pub fn completeEdge(self: *Live) void {
@@ -1065,7 +1089,7 @@ pub const Live = struct {
 
     // The replacement primary contains the window AND software cursor.
     // Detach both auxiliary planes in the same flip, not in a separate ioctl.
-    pub fn demote(self: *Live, fd: c_int, fb: u32, cookie: *anyopaque) bool {
+    pub fn demote(self: *Live, fd: c_int, crtc: u32, fb: u32, cookie: *anyopaque, timing: ?*Timing.Trace) bool {
         const request: Request = c.drmModeAtomicAlloc() orelse return false;
         defer c.drmModeAtomicFree(request);
         const primary = self.primary.?;
@@ -1073,9 +1097,7 @@ pub const Live = struct {
         const arrow = self.cursor.?;
         if (fb == 0 or !primary.add(request, primary.fb, fb) or !overlay.add(request, overlay.fb, 0) or
             !overlay.add(request, overlay.crtc, 0) or !arrow.add(request, arrow.fb, 0) or !arrow.add(request, arrow.crtc, 0)) return false;
-        const queue_at = nowNs();
-        if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) != 0) return false;
-        self.queued_ns = queue_at;
+        self.queued_ns = queueLiveAtomic(fd, crtc, request, cookie, timing, .demote) orelse return false;
         self.active = false;
         self.position_only_pending = false;
         self.background_held_pending = false;

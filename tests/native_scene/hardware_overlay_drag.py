@@ -173,6 +173,29 @@ def drag_latency_summary(log, expected=HZ * SECONDS * len(PHASES)):
     return next(row for row in rows if "recording=0 " in row)
 
 
+def atomic_schedule_summary(log):
+    rows = [line for line in log.splitlines() if line.startswith("clint-kms-atomic ")]
+    targets = [line for line in log.splitlines() if line.startswith("clint-kms-target ")]
+    if len(rows) != 1 or len(targets) != 1:
+        raise RuntimeError("missing or repeated atomic/target evidence")
+    fields = lambda line: dict((k, int(v)) for k, v in (word.split("=", 1) for word in line.split()[1:]))
+    v, t = fields(rows[0]), fields(targets[0])
+    expected = {"head", "connector", "position", "rendered", "demote",
+                "position_evidence", "rendered_evidence", "demote_evidence"}
+    if set(v) != expected or any(n < 0 for n in v.values()) or (v["head"], v["connector"]) != (t["head"], t["connector"]):
+        raise RuntimeError("invalid single-head atomic evidence")
+    for kind in ("position", "rendered", "demote"):
+        if v[kind + "_evidence"] > v[kind]:
+            raise RuntimeError("atomic evidence exceeds completions")
+    if (v["position"] < 100 or v["rendered"] < 20 or v["demote"] < 3 or
+            v["position_evidence"] < 100 or v["rendered_evidence"] < 10):
+        raise RuntimeError("insufficient matched position-only or rendered writer evidence")
+    if t["matched"] + t["later"] + t["earlier"] + t["abandoned"] != t["eligible"] or t["earlier"]:
+        raise RuntimeError("incomplete or earlier-than-target presentation accounting")
+    return ("drag-atomic-PASS " + " ".join(f"{k}={v[k]}" for k in sorted(expected - {"head", "connector"})) +
+            f" matched={t['matched']} later={t['later']} unclassified={t['unclassified']}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fd", type=int, required=True)

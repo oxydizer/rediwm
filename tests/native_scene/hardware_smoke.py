@@ -178,6 +178,7 @@ def main() -> int:
     parser.add_argument("--resize-fixture", type=Path, default=ROOT / "zig-out/native-scene/resize-fixture",
                         help="Pinned checkout's standalone native resize client")
     overlay.add_argument("--overlay-drag-benchmark", choices=("legacy", "full", "reuse"), help="Fixed private fixture drag A/B: ordinary primary, full atomic overlay, or position-only reuse")
+    parser.add_argument("--overlay-drag-schedule", choices=("immediate", "fixed", "adaptive"), help="Matched 59 Hz overlay-reuse drag with target and writer evidence")
     parser.add_argument("--overlay-window-gpu", action="store_true", help="GPU-resident window render instead of CPU materialization for real-window TEST_ONLY")
     parser.add_argument("--overlay-window-clip", action="store_true", help="Qualify a partly off-screen window without cropping its source or moving its cursor")
     parser.add_argument("--overlay-edge-cursor", action="store_true", help="Allow a visible cursor at signed/clipped screen coordinates")
@@ -226,6 +227,8 @@ def main() -> int:
         args.xwayland_gl = True
         args.overlay_live = args.overlay_resize_benchmark not in ("legacy", "damage")
         args.overlay_resize = args.overlay_live
+    if args.overlay_drag_schedule and args.overlay_drag_benchmark != "reuse":
+        parser.error("--overlay-drag-schedule requires --overlay-drag-benchmark reuse")
     if args.overlay_drag_benchmark:
         if (not args.supervised or not args.xwayland_gl or args.duration < 70 or args.wlroots or
             args.benchmark or args.idle_benchmark or args.cursor_probe or args.late_schedule or
@@ -275,6 +278,14 @@ def main() -> int:
         parser.error("--gpu-capture requires the native benchmark without fresh SHM staging")
     if args.wlroots and (not args.benchmark or args.profile_kms or args.profile_kms_target or args.profile_kms_fence or args.fresh_capture_staging):
         parser.error("--wlroots requires --benchmark and does not use native KMS/capture profiling flags")
+    # Set internal profiling/scheduling only for this controlled workload,
+    # after validating that manual overlay probes cannot combine them.
+    if args.overlay_drag_schedule:
+        args.profile_kms = True
+        args.profile_kms_fence = True
+        args.late_schedule = args.overlay_drag_schedule != "immediate"
+        args.late_margin_ms = 5 if args.overlay_drag_schedule == "fixed" else None
+        args.adaptive_reserve = args.overlay_drag_schedule == "adaptive"
     if not args.wlroots and (args.profile_kms_fence or args.benchmark):
         args.profile_kms_target = True
     if args.benchmark and (not args.supervised or not args.xwayland_gl or args.duration < 80):
@@ -480,6 +491,8 @@ def main() -> int:
             print("\n".join(diagnostics), flush=True)
         if rows:
             print("\n".join(rows), flush=True)
+        if args.overlay_drag_schedule:
+            print("\n".join(line for line in lines if line.startswith("clint-kms-atomic ")), flush=True)
         if args.profile_kms_target:
             details = [line for line in lines if line.startswith(("clint-kms-outlier ", "clint-kms-fence-outlier "))]
             if details:
@@ -630,11 +643,13 @@ def main() -> int:
             print(f"late-schedule-FAIL: {err}", flush=True)
             workload_ok = False
     if args.overlay_drag_benchmark:
-        from hardware_overlay_drag import drag_latency_summary
+        from hardware_overlay_drag import drag_latency_summary, atomic_schedule_summary
         session_log = root / "state/rediwm-native/session.log"
         try:
             print(drag_latency_summary(session_log.read_text(errors="replace")), flush=True)
             print("drag-latency-PASS: complete request-to-presentation accounting", flush=True)
+            if args.overlay_drag_schedule:
+                print(atomic_schedule_summary(session_log.read_text(errors="replace")), flush=True)
         except (OSError, RuntimeError, ValueError, KeyError) as err:
             print(f"drag-latency-FAIL: {err}", flush=True)
             workload_ok = False

@@ -92,6 +92,38 @@ class DragTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             drag.resize_coverage([])
 
+    def test_atomic_evidence_rejects_missing_writer_and_position_samples(self):
+        row = ("clint-kms-atomic head=0 connector=1 position=1800 rendered=300 demote=3 "
+               "position_evidence=1790 rendered_evidence=290 demote_evidence=3")
+        target = "clint-kms-target head=0 connector=1 eligible=2105 matched=2104 later=1 earlier=0 abandoned=0 unclassified=5"
+        self.assertIn("drag-atomic-PASS", drag.atomic_schedule_summary(row + "\n" + target))
+        for bad in (row.replace("rendered_evidence=290", "rendered_evidence=0"),
+                    row.replace("position_evidence=1790", "position_evidence=0"),
+                    row.replace("rendered_evidence=290", "rendered_evidence=301")):
+            with self.assertRaises(RuntimeError):
+                drag.atomic_schedule_summary(bad + "\n" + target)
+        with self.assertRaises(RuntimeError):
+            drag.atomic_schedule_summary(row + "\n" + target.replace("matched=2104", "matched=2103"))
+
+    def test_schedule_comparison_checks_same_geometry_and_phases(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import hardware_overlay_schedule_compare as compare
+        logs = [
+            "drag-ready fixture=320x240 output=1920x1200 hz=59 path=240x120 pid=1",
+            "drag-phase=static requests=708 content_updates=0 cpu_s=0.01",
+            "drag-phase=changing requests=708 content_updates=118 cpu_s=0.02",
+            "drag-phase=static-again requests=708 content_updates=0 cpu_s=0.01",
+            "drag-compositor-cpu_s=0.04 elapsed_s=36.0",
+            "clint-move-latency head=0 connector=1 recording=0 requests=2124 presented=2121 coalesced=0 ipc_mean_us=12000 ipc_p95_upper_us=20000 ipc_p99_upper_us=21000 ipc_max_us=23000",
+            "drag-atomic-PASS matched=2100 later=0 unclassified=5",
+        ]
+        with redirect_stdout(StringIO()) as output:
+            compare.compare(dict.fromkeys(("immediate", "fixed", "adaptive"), logs))
+        self.assertIn("drag-schedule-comparison-PASS", output.getvalue())
+        with redirect_stdout(StringIO()), self.assertRaises(RuntimeError):
+            compare.compare({"immediate": logs, "adaptive": [line.replace("1920x1200", "1920x1080") for line in logs]})
+
     def test_session_drains_then_terminates_on_success(self):
         session = Mock()
         session.poll.return_value = None

@@ -50,6 +50,28 @@ pub const FenceObservation = union(enum) {
     signaled: u64,
 };
 
+pub const AtomicKind = enum { legacy, position, rendered, demote };
+
+// Require fresh evidence for every newly written plane. An old signal on
+// one reservation must not be hidden by a newer signal on the other.
+pub fn mergeWriterEvidence(a: FenceObservation, b: FenceObservation, begin_ns: u64) FenceObservation {
+    const validate = struct {
+        fn sample(value: FenceObservation, start: u64) FenceObservation {
+            return switch (value) {
+                .signaled => |t| if (start != 0 and t >= start) value else .untimed,
+                else => value,
+            };
+        }
+    }.sample;
+    const first = validate(a, begin_ns);
+    const second = validate(b, begin_ns);
+    if (first == .not_requested) return second;
+    if (second == .not_requested) return first;
+    if (first != .signaled) return first;
+    if (second != .signaled) return second;
+    return .{ .signaled = @max(first.signaled, second.signaled) };
+}
+
 pub const Outcome = enum { failed, kept, modeset, gpu, bypass, software };
 const Publication = struct { at_ns: u64, render_ns: u64, offscreen: bool };
 const Stages = struct {
@@ -61,6 +83,7 @@ const Stages = struct {
     ioctl_return_ns: u64 = 0,
     vblank_ns: u64 = 0,
     fence: FenceObservation = .not_requested,
+    atomic: AtomicKind = .legacy,
 };
 const Pending = struct { begin_ns: u64, queue_ns: u64, target: ?u32, finish_ns: u64, stages: Stages };
 const Outlier = struct {
@@ -128,6 +151,8 @@ pub const Trace = struct {
     fence_completion_wall: Metric = .{},
     // Per-completion reserve input. Zero denotes missing/unsafe evidence.
     adaptive_ready_ns: u64 = 0,
+    atomic_completed: [4]u64 = @splat(0),
+    atomic_evidence: [4]u64 = @splat(0),
     expected_sequence: ?u32 = null,
     target_queries: u64 = 0,
     target_query_failed: u64 = 0,
@@ -234,13 +259,18 @@ pub const Trace = struct {
     }
 
     // A failed ioctl must not carry a target into a later fallback.
-    // Called only after the corresponding legacy page flip succeeds.
+    // Called only after the corresponding page flip or atomic commit succeeds.
     pub fn acceptedTarget(self: *Trace, sample: ?SequenceSample, before_ns: u64, after_ns: u64) void {
         self.accepted(before_ns);
         self.stages.ioctl_return_ns = after_ns;
         self.stages.vblank_ns = if (sample) |value| value.vblank_ns else 0;
         self.expected_sequence = if (sample) |value| expectedNext(self.period_ns, value, before_ns, after_ns) else null;
         if (sample != null and self.expected_sequence == null) self.target_guard_rejected +|= 1;
+    }
+
+    pub fn acceptedAtomic(self: *Trace, kind: AtomicKind, sample: ?SequenceSample, before_ns: u64, after_ns: u64) void {
+        if (self.target_enabled) self.acceptedTarget(sample, before_ns, after_ns) else self.accepted(before_ns);
+        self.stages.atomic = kind;
     }
 
     pub fn fenceExport(self: *Trace, start_ns: u64, end_ns: u64, ok: bool) void {
@@ -386,6 +416,20 @@ pub const Trace = struct {
         const near_future = callback_known and callback_ns < kernel_ns and kernel_ns - callback_ns <= tolerance;
         const deadline_clock = queue_valid and (callback_valid or near_future) and
             submitted.begin_ns != 0 and submitted.queue_ns >= submitted.begin_ns and callback_ns >= submitted.queue_ns;
+        if (submitted.stages.atomic != .legacy) {
+            const kind = @intFromEnum(submitted.stages.atomic);
+            self.atomic_completed[kind] += 1;
+            // Position-only commits change no framebuffer contents. Their
+            // whole CPU submission is the cost, but only a matched, guarded
+            // target with a valid clock qualifies. Rendered/demotion frames
+            // still require fresh writer-fence evidence.
+            if (submitted.stages.atomic == .position and self.fence_enabled and
+                submitted.target != null and late == 0 and deadline_clock and
+                submitted.finish_ns >= submitted.begin_ns and submitted.finish_ns <= kernel_ns)
+                self.adaptive_ready_ns = @max(1, submitted.finish_ns - submitted.begin_ns);
+            if (!deadline_clock) self.adaptive_ready_ns = 0;
+            if (self.adaptive_ready_ns != 0) self.atomic_evidence[kind] += 1;
+        }
         // Validate each interval separately. A kernel timestamp preceding
         // submission may still give a usable callback-lag measurement.
         if (queue_valid) {
@@ -464,6 +508,11 @@ pub const Trace = struct {
         if (self.target_enabled) std.debug.print("clint-kms-target head={d} connector={d} queries={d} query_failed={d} query_samples={d} query_mean_us={d} query_max_us={d} guard_rejected={d} eligible={d} unclassified={d} matched={d} later={d} earlier={d} abandoned={d} max_late_sequences={d}\n", .{
             head, connector, self.target_queries, self.target_query_failed, self.target_query_wall.count, self.target_query_wall.meanUs(), self.target_query_wall.max_ns / 1000, self.target_guard_rejected, self.target_eligible, self.queued -| self.target_eligible, self.target_matched, self.target_later, self.target_earlier, self.target_abandoned, self.target_max_late,
         });
+        if (self.atomic_completed[1] + self.atomic_completed[2] + self.atomic_completed[3] != 0)
+            std.debug.print("clint-kms-atomic head={d} connector={d} position={d} rendered={d} demote={d} position_evidence={d} rendered_evidence={d} demote_evidence={d}\n", .{
+                head, connector, self.atomic_completed[1], self.atomic_completed[2], self.atomic_completed[3],
+                self.atomic_evidence[1], self.atomic_evidence[2], self.atomic_evidence[3],
+            });
         if (self.fence_enabled) std.debug.print("clint-kms-fence head={d} connector={d} attempts={d} export_failed={d} query_failed={d} active={d} errors={d} untimed={d} stale={d} abandoned={d} timed={d} before_queue={d} early={d} early_late={d} near={d} near_late={d} after={d} after_late={d} export_mean_us={d} export_max_us={d} query_mean_us={d} query_max_us={d} ready_mean_us={d} ready_p95_upper_us={d} ready_max_us={d}\n", .{
             head, connector, self.fence_attempts, self.fence_export_failures, self.fence_query_failures, self.fence_active, self.fence_errors, self.fence_untimed, self.fence_stale, self.fence_abandoned, self.fence_completion_wall.count, self.fence_before_queue, self.fence_early, self.fence_early_late, self.fence_near, self.fence_near_late, self.fence_after, self.fence_after_late, self.fence_export_wall.meanUs(), self.fence_export_wall.max_ns / 1000, self.fence_query_wall.meanUs(), self.fence_query_wall.max_ns / 1000, self.fence_completion_wall.meanUs(), self.fence_completion_wall.p95UpperUs(), self.fence_completion_wall.max_ns / 1000,
         });
@@ -760,5 +809,50 @@ test "adaptive evidence is fresh only on a matched early writer fence" {
     trace.acceptedTarget(.{ .sequence = 12, .vblank_ns = 140 * ms, .queried_ns = 142 * ms }, 142 * ms, 143 * ms);
     trace.finish(144 * ms, .gpu);
     trace.presented(13, 156 * ms + 666_667, 157 * ms);
+    try std.testing.expectEqual(@as(u64, 0), trace.adaptive_ready_ns);
+}
+
+
+test "paired writer evidence requires every new plane to signal freshly" {
+    const a: FenceObservation = .{ .signaled = 10 * ms };
+    const b: FenceObservation = .{ .signaled = 12 * ms };
+    try std.testing.expectEqualDeep(b, mergeWriterEvidence(a, b, 9 * ms));
+    try std.testing.expectEqualDeep(FenceObservation.untimed, mergeWriterEvidence(a, b, 11 * ms));
+    try std.testing.expectEqualDeep(FenceObservation.active, mergeWriterEvidence(a, .active, 9 * ms));
+    try std.testing.expectEqualDeep(a, mergeWriterEvidence(.not_requested, a, 9 * ms));
+}
+
+test "only matched guarded writerless atomic updates can train the reserve" {
+    var trace = Trace.init(ms, 60_000);
+    trace.target_enabled = true;
+    trace.fence_enabled = true;
+    trace.begin(101 * ms);
+    trace.acceptedAtomic(.position, .{ .sequence = 10, .vblank_ns = 100 * ms, .queried_ns = 102 * ms }, 102 * ms, 103 * ms);
+    trace.finish(104 * ms, .gpu);
+    trace.presented(11, 116 * ms + 666_667, 117 * ms);
+    try std.testing.expectEqual(@as(u64, 3 * ms), trace.adaptive_ready_ns);
+    try std.testing.expectEqual(@as(u64, 1), trace.atomic_evidence[1]);
+    trace.begin(141 * ms);
+    trace.acceptedAtomic(.position, null, 142 * ms, 143 * ms);
+    trace.finish(144 * ms, .gpu);
+    trace.presented(13, 156 * ms + 666_667, 157 * ms);
+    try std.testing.expectEqual(@as(u64, 0), trace.adaptive_ready_ns);
+    trace.begin(181 * ms);
+    trace.acceptedAtomic(.rendered, .{ .sequence = 14, .vblank_ns = 180 * ms, .queried_ns = 182 * ms }, 182 * ms, 183 * ms);
+    trace.finish(184 * ms, .gpu);
+    trace.presented(15, 196 * ms + 666_667, 197 * ms);
+    try std.testing.expectEqual(@as(u64, 0), trace.adaptive_ready_ns);
+    trace.begin(221 * ms);
+    trace.acceptedAtomic(.rendered, .{ .sequence = 16, .vblank_ns = 220 * ms, .queried_ns = 222 * ms }, 222 * ms, 223 * ms);
+    trace.fenceExport(223 * ms, 223 * ms + 100, true);
+    trace.finish(224 * ms, .gpu);
+    trace.fenceObserved(mergeWriterEvidence(.{ .signaled = 225 * ms }, .{ .signaled = 226 * ms }, 221 * ms), 237 * ms, 237 * ms + 100);
+    trace.presented(17, 236 * ms + 666_667, 237 * ms);
+    try std.testing.expectEqual(@as(u64, 5 * ms), trace.adaptive_ready_ns);
+    try std.testing.expectEqual(@as(u64, 1), trace.atomic_evidence[2]);
+    trace.begin(261 * ms);
+    trace.acceptedAtomic(.position, .{ .sequence = 18, .vblank_ns = 260 * ms, .queried_ns = 262 * ms }, 262 * ms, 263 * ms);
+    trace.finish(264 * ms, .gpu);
+    trace.presented(20, 293 * ms, 294 * ms);
     try std.testing.expectEqual(@as(u64, 0), trace.adaptive_ready_ns);
 }

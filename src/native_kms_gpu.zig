@@ -471,6 +471,13 @@ export fn kms_overlay_background(handle: ?*c.struct_kms_gpu, slot: c_uint, windo
     return if (c.gles_overlay_background(gpu.server, window, target.image, gpu.head)) target.fb else 0;
 }
 
+export fn kms_overlay_probe_fd(raw: ?*c.struct_kms_overlay_buffer) c_int {
+    const target: *Scan = @ptrCast(@alignCast(raw orelse return -1));
+    const bo = target.bo orelse return -1;
+    if (c.gbm_bo_get_plane_count(bo) != 1) return -1;
+    return c.gbm_bo_get_fd_for_plane(bo, 0);
+}
+
 export fn kms_overlay_fb(raw: ?*c.struct_kms_overlay_buffer) u32 {
     const target: *Scan = @ptrCast(@alignCast(raw orelse return 0));
     return target.fb;

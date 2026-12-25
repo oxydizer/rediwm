@@ -90,7 +90,7 @@ pub const Controller = struct {
     timing: Timing.Trace = .{},
     move_latency: @import("native_kms_move_latency.zig").Trace = .{},
     move_queue_ns: u64 = 0,
-    probe_fence: ?c_int = null,
+    probe_fences: [2]?c_int = @splat(null),
 
     fn head(self: *Controller) *c.struct_output_head {
         return &self.kms.server.heads[self.index];
@@ -291,21 +291,29 @@ pub const Controller = struct {
     }
 
     fn closeProbe(self: *Controller) void {
-        if (self.probe_fence) |fd| _ = c.close(fd);
-        self.probe_fence = null;
+        for (&self.probe_fences) |*probe| {
+            if (probe.*) |fd| _ = c.close(fd);
+            probe.* = null;
+        }
     }
 
-    // The accepted flip already exists. Export a READ sync-file snapshot of
-    // the target reservation (its writers), without changing its deadline.
-    fn probeAcceptedGpu(self: *Controller, slot: c_uint) void {
+    fn exportWriter(fd: c_int) ?c_int {
+        if (fd < 0) return null;
+        defer _ = c.close(fd);
+        return dmabuf_sync.exportFence(fd, false);
+    }
+
+    // A rendered atomic update can have two distinct new writers. Read
+    // both reservations only after acceptance; never wait or mutate them.
+    fn probeAcceptedWriters(self: *Controller, primary: bool, window: bool, slot: c_uint) void {
         self.closeProbe();
         const started = nowNs();
-        const fd = c.kms_gpu_probe_fd(self.gpu, slot);
-        if (fd >= 0) {
-            self.probe_fence = dmabuf_sync.exportFence(fd, false);
-            _ = c.close(fd);
-        }
-        self.timing.fenceExport(started, nowNs(), self.probe_fence != null);
+        if (primary) self.probe_fences[0] = exportWriter(c.kms_gpu_probe_fd(self.gpu, slot));
+        if (window) self.probe_fences[1] = exportWriter(self.live.probeWindowFd());
+        const ok = (primary or window) and (!primary or self.probe_fences[0] != null) and
+            (!window or self.probe_fences[1] != null);
+        if (!ok) self.closeProbe();
+        self.timing.fenceExport(started, nowNs(), ok);
     }
 
     fn cursorKey(stamp: c.struct_cursor_stamp) CursorLatency.Key {
@@ -370,10 +378,12 @@ pub const Controller = struct {
             const sample = if (resizing) self.live.resizeCandidate(&seat.*.grab) else null;
             if (!resizing or sample != null) {
                 c.kms_gpu_invalidate_repair(self.gpu);
-                if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, kms.overlay_window_clip, resizing, resizing and kms.overlay_background_reuse, kms.overlay_resize_commit_only, kms.overlay_resize_capacity, target, cursor, self)) {
+                if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, kms.overlay_window_clip, resizing, resizing and kms.overlay_background_reuse, kms.overlay_resize_commit_only, kms.overlay_resize_capacity, target, cursor, self, if (kms.timing_enabled) &self.timing else null)) {
                     if (sample) |frame| self.live.resizeAccepted(frame);
                     self.hardware_cursor = true;
                     self.noteAtomicQueue();
+                    if (self.timing.fence_enabled and !self.live.position_only_pending)
+                        self.probeAcceptedWriters(!self.live.background_held_pending, true, slot);
                     return true;
                 }
                 self.live.rejected += 1;
@@ -383,21 +393,19 @@ pub const Controller = struct {
         if (!self.live.active) return null;
         // Restore all scene content before detaching the overlay. The cursor
         // is in this primary image, so there can be no one-frame cursor gap.
-        if (!self.live.demote(kms.fd, c.kms_gpu_frame(self.gpu, slot, cursor), self)) {
+        if (!self.live.demote(kms.fd, self.path.crtc, c.kms_gpu_frame(self.gpu, slot, cursor), self, if (kms.timing_enabled) &self.timing else null)) {
             std.debug.print("clint-live-overlay FAIL atomic demotion errno={d}\n", .{std.c._errno().*});
             server.failed = 1;
             return false;
         }
         self.hardware_cursor = false;
         self.noteAtomicQueue();
+        if (self.timing.fence_enabled) self.probeAcceptedWriters(true, false, slot);
         return true;
     }
 
-    // Only base timing is qualified for the paired atomic path. The legacy
-    // target/fence probes require different reservation/plane accounting.
     fn noteAtomicQueue(self: *Controller) void {
         if (self.kms.move_probe_enabled) self.move_queue_ns = self.live.queued_ns;
-        if (self.kms.timing_enabled) self.timing.accepted(self.live.queued_ns);
     }
 
     fn tryGpu(self: *Controller, cursor: *const Cursor, damage: Box) bool {
@@ -425,7 +433,7 @@ pub const Controller = struct {
             c.kms_gpu_frame(self.gpu, slot, if (hardware) null else cursor);
         if (render_started != 0) self.timing.stages.gpu_render_ns = nowNs() -| render_started;
         if (self.submitGpu(rendered)) {
-            if (self.timing.fence_enabled and self.enabled and self.hdr == null) self.probeAcceptedGpu(slot);
+            if (self.timing.fence_enabled and self.enabled and self.hdr == null) self.probeAcceptedWriters(true, false, slot);
             return true;
         }
         const reason: []const u8 = if (rendered == 0) "renderer could not produce a target" else "DRM rejected the rendered framebuffer";
@@ -599,8 +607,11 @@ pub const Controller = struct {
 
     fn flipped(self: *Controller, sequence: u32, seconds: u32, ns: u32) void {
         const callback_ns = if (self.kms.timing_enabled) nowNs() else 0;
-        if (self.probe_fence) |fd| {
-            const observation = Fence.observe(fd);
+        if (self.probe_fences[0] != null or self.probe_fences[1] != null) {
+            var observation: Timing.FenceObservation = .not_requested;
+            if (self.probe_fences[0] != null and self.probe_fences[1] != null) {
+                observation = Timing.mergeWriterEvidence(Fence.observe(self.probe_fences[0].?), Fence.observe(self.probe_fences[1].?), self.timing.attempt_ns);
+            } else observation = Fence.observe(self.probe_fences[0] orelse self.probe_fences[1].?);
             self.timing.fenceObserved(observation, callback_ns, nowNs());
             self.closeProbe();
         }
