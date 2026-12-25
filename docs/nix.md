@@ -67,6 +67,7 @@ locally. The GitHub workflow keeps a separate dependency snapshot.
 ```sh
 nix flake check --print-build-logs
 nix build --print-build-logs
+nix build --no-link --print-build-logs .#unit-tests
 ```
 
 The checks build the package and evaluate the NixOS module's session, portal,
@@ -74,6 +75,13 @@ polkit and PAM configuration. The GitHub Nix workflow runs them independently
 of `scripts/make-release.sh`; Nix packages do not need a distro tarball.
 Real display-manager login, unlock, Xwayland and browser screen sharing still
 need a NixOS session acceptance check.
+
+`unit-tests` runs `zig build test` in the package's build environment
+(`nix/unit-tests.nix`), offline and with only the DejaVu fonts. It is not part
+of `nix flake check`; the workflow runs it as a separate job. Tests that need
+another font, a German or Russian locale, or realtime scheduling skip
+themselves there. The suites in `tests/` that start a compositor do not run in
+CI: they need a DRM render node.
 
 ### CI dependency snapshot
 
