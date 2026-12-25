@@ -6136,14 +6136,6 @@ msgstr "Корзина очищена"
 msgid "Trash is empty"
 msgstr "Корзина пуста"
 
-#: src/images/app_dialogs.zig
-msgid "Trash is unavailable: install gio to use it."
-msgstr "Корзина недоступна: установите gio."
-
-#: src/files/app_fileops.zig
-msgid "Trash unavailable (gio not installed)"
-msgstr "Корзина недоступна (gio не установлена)"
-
 #: src/start_menu/emoji_view.zig
 msgid "Travel"
 msgstr "Путешествия"
@@ -7549,10 +7541,6 @@ msgstr "Создать ключ"
 #. SSH settings draft; native review pending.
 msgid "Install OpenSSH to generate or change keys."
 msgstr "Установите OpenSSH для создания и изменения ключей."
-
-#. SSH settings draft; native review pending.
-msgid "Install gio to move keys to Trash."
-msgstr "Установите gio для перемещения ключей в корзину."
 
 #. SSH settings draft; native review pending.
 msgid "Keys & Certificates"

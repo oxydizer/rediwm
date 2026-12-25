@@ -6,9 +6,9 @@
 //! text/uri-list and allows *move* may drop here; a copy-only drag (a link, an
 //! archive member) is refused rather than deleting what the user meant to copy.
 //! The list is read on the event loop, because a client writes it at its own
-//! pace (a stalled one is dropped after `read_timeout_ms`); `gio trash` does the
-//! moving, as Files and the desktop do. The drag is finished when `gio` exits,
-//! so the source learns whether it worked.
+//! pace (a stalled one is dropped after `read_timeout_ms`). A thread does the
+//! moving (`files/trash_put.zig`), because a disk or network folder can be slow.
+//! The drag is finished when it is done, so the source learns whether it worked.
 const std = @import("std");
 const platform = @import("platform");
 const wl = @import("wayland").server.wl;
@@ -17,10 +17,9 @@ const i18n = @import("i18n");
 const Input = @import("Input.zig");
 const Server = @import("Server.zig");
 const Dock = @import("Dock.zig");
-const Child = @import("session/child.zig");
-const app_scope = @import("session/app_scope.zig");
 const DropTarget = @import("desktop_drop.zig").Target;
 const dnd = @import("desktop/dnd.zig");
+const trash_put = @import("files/trash_put.zig");
 const gpa = @import("main.zig").gpa;
 const Self = @This();
 
@@ -34,16 +33,16 @@ fd: i32 = -1,
 data: std.ArrayList(u8) = .empty,
 source: ?*wl.EventSource = null,
 timer: ?*wl.EventSource = null,
-/// The `gio trash` run that the drag waits for.
-child: ?*Child = null,
+/// The move that the drag waits for.
+move: ?*Move = null,
 
 pub fn deinit(self: *Self) void {
     self.stopReading();
     if (self.timer) |timer| timer.remove();
     self.timer = null;
-    // The process runs on, reaped by its watch; nothing may call back into us.
-    if (self.child) |child| child.detach();
-    self.child = null;
+    // The thread runs on; nothing may call back into us.
+    if (self.move) |move| move.detach();
+    self.move = null;
     self.data.deinit(gpa);
 }
 
@@ -63,7 +62,8 @@ pub fn hover(self: *Self, over_trash: bool) void {
 /// Call before the release reaches the seat (`desktop_drop.Target.take`).
 pub fn drop(self: *Self, dock: *Dock, x: f64, y: f64, button: u32) bool {
     const in = self.input();
-    if (in.server.locker != null or !dock.trashAt(x, y)) return false;
+    // One at a time: the last drag still waits for its move.
+    if (in.server.locker != null or self.move != null or !dock.trashAt(x, y)) return false;
     const taken = self.target.take(in.seat, button, .move, false) orelse return false;
     self.receive(taken.fd);
     return true;
@@ -139,7 +139,7 @@ fn received(self: *Self) void {
     defer arena.deinit();
     const paths = parse(arena.allocator(), self.data.items) catch &.{};
     if (paths.len == 0) return self.target.finish(false);
-    self.trash(arena.allocator(), paths);
+    self.trash(paths);
 }
 
 /// The local files in a text/uri-list; other URIs and comments are skipped.
@@ -154,34 +154,87 @@ fn parse(a: std.mem.Allocator, list: []const u8) ![]const []const u8 {
     return paths.items;
 }
 
-/// Starts `gio trash`. There is no prompt to answer: `gio` reads no input.
-fn trash(self: *Self, a: std.mem.Allocator, paths: []const []const u8) void {
+fn trash(self: *Self, paths: []const []const u8) void {
     const server = self.input().server;
-    var argv: std.ArrayList([]const u8) = .empty;
-    argv.appendSlice(a, &.{ "gio", "trash", "--" }) catch return self.failed();
-    argv.appendSlice(a, paths) catch return self.failed();
-    var env = server.environ.createMap(gpa) catch return self.failed();
-    defer env.deinit();
-    server.applyChildEnv(&env) catch return self.failed();
-    const started = std.process.spawn(server.io, .{ .argv = argv.items, .environ_map = &env, .stdin = .ignore }) catch |err| {
-        std.log.warn("could not run gio trash: {}", .{err});
-        return self.failed();
-    };
-    const pid = started.id orelse return self.failed();
-    app_scope.place(server, pid, "gio");
-    self.child = Child.watch(gpa, server.wl_server.getEventLoop(), pid, self, exited) catch {
-        // Nobody would collect it.
-        platform.child.killAndReap(pid);
+    self.move = Move.start(self, server.wl_server.getEventLoop(), server.environ, paths) catch |err| {
+        std.log.warn("could not move to Trash: {s}", .{@errorName(err)});
         return self.failed();
     };
 }
 
-fn exited(owner: ?*anyopaque, _: *Child, status: ?u32) void {
-    const self: *Self = @ptrCast(@alignCast(owner.?));
-    self.child = null;
-    const ok = if (status) |value| std.posix.W.IFEXITED(value) and std.posix.W.EXITSTATUS(value) == 0 else false;
-    if (ok) self.target.finish(true) else self.failed();
-}
+/// Items on their way to the Trash. The thread and the drop each hold it, and
+/// the last to let go frees it: a hung disk must not hold up a logout.
+const Move = struct {
+    /// Not `gpa`: the thread can outlive the compositor's allocator.
+    const a = std.heap.c_allocator;
+
+    arena: std.heap.ArenaAllocator,
+    drop: *Self,
+    paths: []const []const u8 = &.{},
+    home_files: []const u8 = "",
+    wake: std.posix.fd_t = -1,
+    source: ?*wl.EventSource = null,
+    /// Written by the thread before it wakes the loop.
+    ok: std.atomic.Value(bool) = .init(false),
+    holders: std.atomic.Value(u8) = .init(1),
+
+    fn start(owner: *Self, loop: *wl.EventLoop, environ: std.process.Environ, paths: []const []const u8) !*Move {
+        const self = try a.create(Move);
+        self.* = .{ .arena = .init(a), .drop = owner };
+        errdefer self.detach();
+        const arena = self.arena.allocator();
+        const home = environ.getPosix("HOME") orelse return error.NoHome;
+        self.home_files = try trash_put.filesPath(arena, environ, home);
+        const copies = try arena.alloc([]const u8, paths.len);
+        for (copies, paths) |*copy, path| copy.* = try arena.dupe(u8, path);
+        self.paths = copies;
+        self.wake = platform.wake.create() orelse return error.NoWake;
+        self.source = try loop.addFd(*Move, self.wake, .{ .readable = true }, finished, self);
+        _ = self.holders.fetchAdd(1, .monotonic);
+        const thread = std.Thread.spawn(.{}, run, .{self}) catch |err| {
+            _ = self.holders.fetchSub(1, .monotonic);
+            return err;
+        };
+        thread.detach();
+        return self;
+    }
+
+    fn run(self: *Move) void {
+        defer self.release();
+        // Not with the compositor's real-time priority.
+        platform.scheduling.setNormal() catch {};
+        var ok = true;
+        for (self.paths) |path| trash_put.put(a, self.home_files, path) catch |err| {
+            std.log.warn("could not move an item to Trash: {s}", .{@errorName(err)});
+            ok = false;
+        };
+        self.ok.store(ok, .release);
+        platform.wake.signal(self.wake);
+    }
+
+    fn finished(_: c_int, _: wl.EventMask, self: *Move) c_int {
+        const owner = self.drop;
+        const ok = self.ok.load(.acquire);
+        owner.move = null;
+        self.detach();
+        if (ok) owner.target.finish(true) else owner.failed();
+        return 0;
+    }
+
+    /// The drop lets go. Only on the event loop's thread.
+    fn detach(self: *Move) void {
+        if (self.source) |source| source.remove();
+        self.source = null;
+        self.release();
+    }
+
+    fn release(self: *Move) void {
+        if (self.holders.fetchSub(1, .acq_rel) != 1) return;
+        if (self.wake >= 0) _ = std.c.close(self.wake);
+        self.arena.deinit();
+        a.destroy(self);
+    }
+};
 
 /// The list never arrived whole.
 fn abandon(self: *Self) void {

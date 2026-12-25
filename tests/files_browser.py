@@ -32,11 +32,12 @@ def run(button_order):
         (browse_dir / 'sample.txt').write_text('hello world')
         (browse_dir / '.hidden_file').write_text('secret')
 
-        # Use a private default application for opening, and mock GIO trash.
+        # Use a private default application for opening, and the Trash under the
+        # scratch XDG_DATA_HOME.
         helpers = tmp / 'bin'
         helpers.mkdir()
         opened_marker = tmp / 'opened-file'
-        trash_marker = tmp / 'trashed-files'
+        trash = tmp / 'data/Trash'
         opener = helpers / 'record-open'
         opener.write_text(f'#!/bin/sh\nprintf "%s" "$1" > "{opened_marker}"\n')
         opener.chmod(0o755)
@@ -49,21 +50,6 @@ def run(button_order):
         config.mkdir()
         (config / 'mimeapps.list').write_text(
             '[Default Applications]\ntext/plain=rediwm-test-opener.desktop;\n')
-        gio_helper = helpers / 'gio'
-        gio_helper.write_text(f'''#!/bin/sh
-if [ "$1" = "trash" ]; then
-    shift
-    while [ "$1" != "" ]; do
-        if [ "$1" != "--" ]; then
-            printf "%s\\n" "$1" >> "{trash_marker}"
-            rm -rf "$1"
-        fi
-        shift
-    done
-fi
-''')
-        gio_helper.chmod(0o755)
-
         env = dict(
             os.environ,
             XDG_RUNTIME_DIR=str(tmp),
@@ -283,11 +269,10 @@ fi
             send_key(111)  # Delete -> trash confirmation dialog
             send_key(28)   # Enter -> confirms trash
             wait_for(lambda: not (browse_dir / 'r').exists(), 'Folder "r" was not trashed')
-            wait_for(trash_marker.exists, 'gio trash marker was not created')
-            assert str(browse_dir / 'r') in trash_marker.read_text(), 'Expected "r" in trash marker'
+            assert (trash / 'files/r').is_dir() and (trash / 'info/r.trashinfo').is_file(), '"r" is not in the Trash'
             print("Verified Trash confirmation and execution")
 
-            # Permanent deletion must skip gio, recurse, and leave symlink targets alone.
+            # Permanent deletion must skip the Trash, recurse, and leave symlink targets alone.
             doomed = browse_dir / '!Permanent'
             doomed.mkdir()
             (doomed / 'nested.txt').write_text('delete me')
@@ -312,7 +297,7 @@ fi
             send_key(28)
             wait_for(lambda: not doomed.exists(), 'Permanent folder deletion failed')
             assert survivor.read_text() == 'keep me', 'Deletion followed a symlink'
-            assert str(doomed) not in trash_marker.read_text(), 'Permanent deletion used Trash'
+            assert not (trash / 'files' / doomed.name).exists(), 'Permanent deletion used Trash'
             print("Verified cancellation, permanent deletion, and symlink safety")
 
             # Keep the original Files process alive while another launch

@@ -5155,10 +5155,6 @@ msgstr "安装"
 msgid "Install OpenSSH to generate or change keys."
 msgstr "请安装 OpenSSH 以生成或更改密钥。"
 
-#: src/control_center/sections/keys.zig
-msgid "Install gio to move keys to Trash."
-msgstr "请安装 gio 以便将密钥移到回收站。"
-
 #: src/control_center/sections/appearance_colors.zig
 msgid "Install qt5ct for Qt 5 apps or qt6ct for Qt 6 apps, then apply again."
 msgstr "Qt 5 应用请安装 qt5ct，Qt 6 应用请安装 qt6ct，然后再次应用。"
@@ -11050,14 +11046,6 @@ msgstr "回收站为空"
 #: src/files/properties.zig
 msgid "Trash is read-only"
 msgstr "回收站为只读"
-
-#: src/images/app_dialogs.zig
-msgid "Trash is unavailable: install gio to use it."
-msgstr "回收站不可用：请安装 gio 后使用。"
-
-#: src/files/app_service.zig
-msgid "Trash unavailable (gio not installed)"
-msgstr "回收站不可用（未安装 gio）"
 
 #: src/start_menu/emoji_view.zig
 msgid "Travel"

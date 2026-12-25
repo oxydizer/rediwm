@@ -5156,10 +5156,6 @@ msgstr ""
 msgid "Install OpenSSH to generate or change keys."
 msgstr ""
 
-#: src/control_center/sections/keys.zig
-msgid "Install gio to move keys to Trash."
-msgstr ""
-
 #: src/control_center/sections/appearance_colors.zig
 msgid "Install qt5ct for Qt 5 apps or qt6ct for Qt 6 apps, then apply again."
 msgstr ""
@@ -11040,14 +11036,6 @@ msgstr ""
 
 #: src/files/properties.zig
 msgid "Trash is read-only"
-msgstr ""
-
-#: src/images/app_dialogs.zig
-msgid "Trash is unavailable: install gio to use it."
-msgstr ""
-
-#: src/files/app_service.zig
-msgid "Trash unavailable (gio not installed)"
 msgstr ""
 
 #: src/start_menu/emoji_view.zig

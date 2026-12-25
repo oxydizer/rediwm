@@ -26,16 +26,24 @@ pub const Stat = struct {
 /// The identity, owner and mode of what `path` names (symbolic links
 /// followed), or null when it cannot be examined.
 pub fn stat(path: [*:0]const u8) ?Stat {
+    return statAt(cwd, path, true);
+}
+
+const cwd: c_int = std.posix.AT.FDCWD;
+
+/// `stat` of `path` below the open directory `dir`. Without `follow`, a
+/// symbolic link is examined itself.
+pub fn statAt(dir: c_int, path: [*:0]const u8, follow: bool) ?Stat {
     switch (builtin.os.tag) {
         .linux => {
             var info: linux.Statx = undefined;
-            const result = linux.statx(linux.AT.FDCWD, path, 0, .{ .UID = true, .MODE = true, .INO = true }, &info);
+            const result = linux.statx(dir, path, if (follow) 0 else linux.AT.SYMLINK_NOFOLLOW, .{ .UID = true, .MODE = true, .INO = true }, &info);
             if (linux.errno(result) != .SUCCESS) return null;
             return .{ .dev = @as(u64, info.dev_major) << 32 | info.dev_minor, .ino = info.ino, .uid = info.uid, .mode = info.mode };
         },
         .freebsd => {
             var info: std.c.Stat = undefined;
-            if (std.c.fstatat(std.c.AT.FDCWD, path, &info, 0) != 0) return null;
+            if (std.c.fstatat(dir, path, &info, if (follow) 0 else std.c.AT.SYMLINK_NOFOLLOW) != 0) return null;
             return .{ .dev = @intCast(info.dev), .ino = @intCast(info.ino), .uid = info.uid, .mode = info.mode };
         },
         else => unreachable,
@@ -213,6 +221,11 @@ pub fn renameNoReplaceAtomic(from: [*:0]const u8, to: [*:0]const u8) RenameError
 /// old name; a directory cannot be hard-linked and falls back to a check and
 /// `rename`, which a racing creator of `to` can beat.
 pub fn renameNoReplace(from: [*:0]const u8, to: [*:0]const u8) RenameError!void {
+    return renameNoReplaceAt(cwd, from, cwd, to);
+}
+
+/// `renameNoReplace` between names below two open directories.
+pub fn renameNoReplaceAt(from_dir: c_int, from: [*:0]const u8, to_dir: c_int, to: [*:0]const u8) RenameError!void {
     switch (builtin.os.tag) {
         .linux => {
             // Through libc when it is linked, so a test's LD_PRELOAD fault hook sees the call
@@ -222,27 +235,27 @@ pub fn renameNoReplace(from: [*:0]const u8, to: [*:0]const u8) RenameError!void 
                     extern "c" fn renameat2(c_int, [*:0]const u8, c_int, [*:0]const u8, c_uint) c_int;
                 };
                 const rename_noreplace = 1;
-                if (libc.renameat2(linux.AT.FDCWD, from, linux.AT.FDCWD, to, rename_noreplace) != 0)
+                if (libc.renameat2(from_dir, from, to_dir, to, rename_noreplace) != 0)
                     return classify(std.posix.errno(@as(c_int, -1)));
                 return;
             }
-            const result = linux.renameat2(linux.AT.FDCWD, from, linux.AT.FDCWD, to, .{ .NOREPLACE = true });
+            const result = linux.renameat2(from_dir, from, to_dir, to, .{ .NOREPLACE = true });
             if (linux.errno(result) != .SUCCESS) return classify(linux.errno(result));
         },
         .freebsd => {
             const c = std.c;
-            if (c.linkat(c.AT.FDCWD, from, c.AT.FDCWD, to, 0) == 0) {
-                if (c.unlink(from) == 0) return;
+            if (c.linkat(from_dir, from, to_dir, to, 0) == 0) {
+                if (c.unlinkat(from_dir, from, 0) == 0) return;
                 const failure = std.posix.errno(@as(c_int, -1));
-                _ = c.unlink(to);
+                _ = c.unlinkat(to_dir, to, 0);
                 return classify(failure);
             }
             const failure = std.posix.errno(@as(c_int, -1));
             if (failure != .PERM) return classify(failure);
             // EPERM: a directory. Look first, then rename.
             var existing: c.Stat = undefined;
-            if (c.fstatat(c.AT.FDCWD, to, &existing, c.AT.SYMLINK_NOFOLLOW) == 0) return error.PathAlreadyExists;
-            if (c.rename(from, to) != 0) return classify(std.posix.errno(@as(c_int, -1)));
+            if (c.fstatat(to_dir, to, &existing, c.AT.SYMLINK_NOFOLLOW) == 0) return error.PathAlreadyExists;
+            if (c.renameat(from_dir, from, to_dir, to) != 0) return classify(std.posix.errno(@as(c_int, -1)));
         },
         else => unreachable,
     }

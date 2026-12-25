@@ -6130,14 +6130,6 @@ msgstr "Lixeira esvaziada"
 msgid "Trash is empty"
 msgstr "A lixeira está vazia"
 
-#: src/images/app_dialogs.zig
-msgid "Trash is unavailable: install gio to use it."
-msgstr "Lixeira indisponível: instale o gio para usá-la."
-
-#: src/files/app_fileops.zig
-msgid "Trash unavailable (gio not installed)"
-msgstr "Lixeira indisponível (gio não instalado)"
-
 #: src/start_menu/emoji_view.zig
 msgid "Travel"
 msgstr "Viagens"
@@ -7534,10 +7526,6 @@ msgstr "Gerar chave"
 #. SSH settings draft; native review pending.
 msgid "Install OpenSSH to generate or change keys."
 msgstr "Instale o OpenSSH para gerar ou alterar chaves."
-
-#. SSH settings draft; native review pending.
-msgid "Install gio to move keys to Trash."
-msgstr "Instale o gio para mover chaves para a lixeira."
 
 #. SSH settings draft; native review pending.
 msgid "Keys & Certificates"

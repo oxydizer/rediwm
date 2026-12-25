@@ -158,7 +158,6 @@ pub fn failure(value: []const u8) []const u8 {
     if (std.mem.eql(u8, value, "InvalidPath")) return i18n.tr("Enter a filename without slashes or a leading dot.");
     if (std.mem.eql(u8, value, "MissingKeygen")) return i18n.tr("Install OpenSSH to generate or change keys.");
     if (std.mem.eql(u8, value, "InvalidText") or std.mem.eql(u8, value, "InvalidPassphrase")) return i18n.tr("Use at most 512 bytes without line breaks or control characters.");
-    if (std.mem.eql(u8, value, "MissingTrashTool")) return i18n.tr("Install gio to move keys to Trash.");
     return i18n.tr("The key operation could not be completed. Refresh and try again.");
 }
 pub const cancel = @import("keys_forms.zig").cancel;

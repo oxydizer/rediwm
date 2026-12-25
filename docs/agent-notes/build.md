@@ -88,7 +88,7 @@ python3 tests/startup_warmup.py --binary zig-out/glib-free/bin/rediwm
 A full install includes a short-lived `rediwm-gsettings` helper for proxy
 preferences and GTK button layout backup and restore. Use `-Dgsettings=false`
 with a fresh prefix to omit the helper. Proxy configuration is unavailable
-without it. External tools such as `gio trash` and `gsettings` for GTK theme
+without it. External tools such as `gsettings` for GTK theme
 notifications, bundled apps and test fixtures have their own dependencies.
 
 The native player, the torrent helper and Files' MPRIS link do not use GIO. Test direct ELF

@@ -6133,14 +6133,6 @@ msgstr "Corbeille vidée"
 msgid "Trash is empty"
 msgstr "La corbeille est vide"
 
-#: src/images/app_dialogs.zig
-msgid "Trash is unavailable: install gio to use it."
-msgstr "Corbeille indisponible : installez gio."
-
-#: src/files/app_fileops.zig
-msgid "Trash unavailable (gio not installed)"
-msgstr "Corbeille indisponible (gio non installé)"
-
 #: src/start_menu/emoji_view.zig
 msgid "Travel"
 msgstr "Voyages"
@@ -7537,10 +7529,6 @@ msgstr "Générer la clé"
 #. SSH settings draft; native review pending.
 msgid "Install OpenSSH to generate or change keys."
 msgstr "Installez OpenSSH pour générer ou modifier des clés."
-
-#. SSH settings draft; native review pending.
-msgid "Install gio to move keys to Trash."
-msgstr "Installez gio pour déplacer les clés vers la corbeille."
 
 #. SSH settings draft; native review pending.
 msgid "Keys & Certificates"

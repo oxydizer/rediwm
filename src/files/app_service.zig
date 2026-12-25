@@ -75,18 +75,18 @@ pub const Link = struct {
 /// service and reports back through this window's job records.
 pub fn submitDeletion(self: *App, kind: io_service.DeletionKind, paths: []const []const u8, trash_dir: ?[]const u8) void {
     const link = &self.service;
-    const handle = link.handle orelse return failNotice(self, kind, null);
+    const handle = link.handle orelse return failNotice(self, kind);
     if (link.deletion_count == max_deletions) return self.setStatusNotice(tr("Too many deletions running"), true);
     var command: io_service.Command = .{
         .kind = .submit_job,
         .submit_tag = link.next_tag,
         .payload = io_service.OwnedPayload.createDeletion(self.allocator, kind, paths, trash_dir) catch
-            return failNotice(self, kind, null),
+            return failNotice(self, kind),
     };
     defer command.deinitPayload();
     link.outbox.send(handle, &command) catch |err| {
         std.log.warn("Files deletion not submitted: {s}", .{@errorName(err)});
-        return failNotice(self, kind, null);
+        return failNotice(self, kind);
     };
     link.deletions[link.deletion_count] = .{ .tag = link.next_tag, .kind = kind };
     link.deletion_count += 1;
@@ -171,14 +171,12 @@ fn finishDeletion(self: *App, kind: io_service.DeletionKind, record: io_service.
             .empty_trash => tr("Trash emptied"),
         }, false),
         .canceled => self.setStatusNotice(tr("Canceled"), false),
-        else => failNotice(self, kind, record.error_code),
+        else => failNotice(self, kind),
     }
     self.refresh();
 }
 
-fn failNotice(self: *App, kind: io_service.DeletionKind, code: ?u8) void {
-    if (code == @backingInt(io_coordinator.RejectionCode.trash_unavailable))
-        return self.setStatusNotice(tr("Trash unavailable (gio not installed)"), true);
+fn failNotice(self: *App, kind: io_service.DeletionKind) void {
     self.setStatusNotice(switch (kind) {
         .delete, .delete_from_trash => tr("Could not delete all items"),
         .trash => tr("Could not move all items to Trash"),

@@ -116,38 +116,6 @@ pub fn deleteItems(io: std.Io, paths: []const []const u8) !void {
     if (result != .exited or result.exited != 0) return error.DeleteFailed;
 }
 
-/// Let GIO remove both trashed contents and their restore metadata.
-pub fn emptyTrash(io: std.Io) !void {
-    io_thread_guard.blocking("ops.emptyTrash");
-    var child = std.process.spawn(io, .{ .argv = &.{ "gio", "trash", "--empty" } }) catch |err| {
-        if (err == error.FileNotFound) return error.GioNotAvailable;
-        return error.TrashFailed;
-    };
-    const result = try child.wait(io);
-    if (result != .exited or result.exited != 0) return error.TrashFailed;
-}
-
-pub fn trashItems(io: std.Io, paths: []const []const u8) !void {
-    io_thread_guard.blocking("ops.trashItems");
-    if (paths.len == 0) return;
-    var args: std.ArrayList([]const u8) = .empty;
-    defer args.deinit(std.heap.c_allocator);
-
-    try args.append(std.heap.c_allocator, "gio");
-    try args.append(std.heap.c_allocator, "trash");
-    try args.append(std.heap.c_allocator, "--");
-    for (paths) |path| {
-        try args.append(std.heap.c_allocator, path);
-    }
-
-    var child = std.process.spawn(io, .{ .argv = args.items }) catch |err| {
-        if (err == error.FileNotFound) return error.GioNotAvailable;
-        return error.TrashFailed;
-    };
-    const res = try child.wait(io);
-    if (res != .exited or res.exited != 0) return error.TrashFailed;
-}
-
 pub fn isDescendantOrSame(src: []const u8, dst: []const u8) bool {
     if (std.mem.eql(u8, src, dst)) return true;
     if (std.mem.startsWith(u8, dst, src) and dst.len > src.len and dst[src.len] == '/') return true;

@@ -454,19 +454,6 @@ def run_trash():
             (home / name).mkdir()
         (home / "note.txt").write_text("trash me")
         trash = tmp / "data/Trash/files"
-        calls = tmp / "gio-calls"
-        helpers = tmp / "bin"
-        helpers.mkdir()
-        # A stand-in for gio: real trashing refuses the tmpfs this test lives on.
-        gio = helpers / "gio"
-        gio.write_text("#!/usr/bin/python3\n"
-                       "import pathlib, shutil, sys\n"
-                       f"pathlib.Path({str(calls)!r}).open('a').write(repr(sys.argv[1:]) + '\\n')\n"
-                       "assert sys.argv[1:3] == ['trash', '--'], sys.argv\n"
-                       f"dest = pathlib.Path({str(trash)!r})\n"
-                       "dest.mkdir(parents=True, exist_ok=True)\n"
-                       "for path in sys.argv[3:]: shutil.move(path, dest / pathlib.Path(path).name)\n")
-        gio.chmod(0o755)
         comp, log = spawn_compositor(tmp, config_content="[ipc]\nautomation = true\n[compositor]\nxwayland = false\n",
                                      renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
                                      env_extra={"HOME": str(home)})
@@ -478,8 +465,7 @@ def run_trash():
                 env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(tmp),
                            XDG_STATE_HOME=str(tmp / "state"), XDG_DATA_HOME=str(tmp / "data"), XDG_CONFIG_HOME=str(tmp / "config"),
                            REDIWM_CONFIG=str(tmp / "rediwm-config.toml"), WAYLAND_DISPLAY=display,
-                           DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent", REDIWM_FILES_DEVICES="0",
-                           PATH=f"{helpers}:{os.environ['PATH']}")
+                           DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent", REDIWM_FILES_DEVICES="0")
                 for key in ("DISPLAY", "REDIWM_SOCKET", "WAYLAND_DEBUG"):
                     env.pop(key, None)
                 with (tmp / "files.log").open("w") as out:
@@ -534,20 +520,18 @@ def run_trash():
                                  f"no outline on the {destination} row while hovering it")
                     button(False)
                     time.sleep(.5)
-                def gio_calls():
-                    return calls.read_text().splitlines() if calls.exists() else []
 
                 drag("note.txt", "Trash", outline=True)
                 wait_for(lambda: (trash / "note.txt").exists(), "the dropped file was not trashed")
                 assert not (home / "note.txt").exists()
-                assert gio_calls() == [repr(["trash", "--", str(home / "note.txt")])], gio_calls()
+                assert (trash.parent / "info/note.txt.trashinfo").is_file()
                 assert not accent_at("Trash"), "the Trash outline outlived the drop"
                 drag("trash folder", "Trash")
                 wait_for(lambda: (trash / "trash folder").is_dir(), "the dropped folder was not trashed")
                 # Dropping the existing Home folder onto Home must not trash it.
                 drag("keep folder", "Home")
                 time.sleep(.3)
-                assert len(gio_calls()) == 2, gio_calls()
+                assert sorted(p.name for p in trash.iterdir()) == ["note.txt", "trash folder"]
                 assert (home / "keep folder").is_dir()
                 assert files.poll() is None
                 print("PASS Files drag onto the Trash row trashes without a dialog; other rows do not")

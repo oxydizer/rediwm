@@ -134,7 +134,6 @@ pub fn syncOperation(self: *App) void {
         self.message(switch (err) {
             error.PathAlreadyExists => tr("That file already exists. Choose another name."),
             error.FileChanged => tr("The file changed. Please try again."),
-            error.GioNotAvailable => tr("Trash is unavailable: install gio to use it."),
             else => if (operation.kind == .save) tr("Could not save. Check the folder and permissions.") else if (operation.kind == .delete) tr("Could not delete. The file was kept.") else tr("Could not move to Trash. The file was kept."),
         });
         return;

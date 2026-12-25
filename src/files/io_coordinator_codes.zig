@@ -14,9 +14,8 @@ pub const RejectionCode = enum(u8) {
     overlapping_move_roots = 10,
     mounted_directory_move = 11,
     nothing_to_transfer = 12,
-    /// `gio` is not installed: Move to Trash and Empty Trash cannot run.
-    trash_unavailable = 13,
-    /// `rm`, `gio` or a Trash entry removal failed.
+    // 13 was "gio is not installed", which cannot happen any more.
+    /// `rm`, a move to the Trash or a Trash entry removal failed.
     deletion_failed = 14,
     folder_exists = 15,
     folder_create_failed = 16,
@@ -59,8 +58,6 @@ pub fn rejectionCode(err: anyerror) RejectionCode {
         .mounted_directory_move
     else if (err == error.TransferSourceEqualsDestination)
         .nothing_to_transfer
-    else if (err == error.GioNotAvailable)
-        .trash_unavailable
     else if (err == error.DeletionFailed or err == error.TrashFailed or err == error.MissingTrashDirectory)
         .deletion_failed
     else
