@@ -5,8 +5,10 @@
 wlroots_0_20.overrideAttrs (old: {
   version = "0.20.2";
   src = fetchurl {
-    url = "https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/0.20.2/wlroots-0.20.2.tar.gz";
-    sha256 = "972c7ac44b17828f4702bfae7cd8347346a3fb5b2c1076cfa2c3fcedac5ec343";
+    # The release file, not GitLab's /-/archive/: that one is generated, and
+    # GitLab sometimes answers with the bzip2 archive under the .tar.gz name.
+    url = "https://gitlab.freedesktop.org/wlroots/wlroots/-/releases/0.20.2/downloads/wlroots-0.20.2.tar.gz";
+    sha256 = "80c567d2ed4efb2cfa6b077f22c7a710d9c78ba4e185a75e8694001114af0733";
   };
   patches = (old.patches or [ ]) ++ [
     ../patches/wlroots/0001-repair-window-titles.patch
