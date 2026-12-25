@@ -137,6 +137,8 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const native_taskbar_raster_tests = b.addTest(.{ .root_module = module, .filters = &.{"native taskbar raster"} });
     const run_native_taskbar_raster_tests = b.addRunArtifact(native_taskbar_raster_tests);
     b.step("test-native-taskbar-raster", "Compare bounded native taskbar raster against the full paint").dependOn(&run_native_taskbar_raster_tests.step);
+    const properties_tests = b.addTest(.{ .root_module = module, .filters = &.{"native Desktop Properties"} });
+    b.step("test-native-desktop-properties", "Exercise native Desktop Properties worker and event-loop ownership").dependOn(&b.addRunArtifact(properties_tests).step);
     const native_start_tests = b.addTest(.{ .root_module = module, .filters = &.{"native Start view"} });
     const run_native_start_tests = b.addRunArtifact(native_start_tests);
     b.step("test-native-start-view", "Exercise the shared Start view on the native host").dependOn(&run_native_start_tests.step);

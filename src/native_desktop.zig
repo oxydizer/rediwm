@@ -308,6 +308,7 @@ const Host = struct {
     file_paste_pending: bool = false,
     text_paste: @import("clipboard_pipe.zig").Reader = .{},
     clipboard_writers: @import("clipboard_pipe.zig").WriterSet = .{},
+    properties: @import("native_desktop_properties.zig") = .{},
     monitor_pending_until: i64 = 0,
     transfer_client: ?*TransferClient = null,
     transfer_token: [33]u8 = @splat(0),
@@ -334,8 +335,20 @@ const Host = struct {
         table.pasteText = pasteText;
         table.cancelPaste = cancelPaste;
         table.launchAccepted = launchAccepted;
+        table.propertiesExecutor = propertiesExecutor;
         break :blk table;
     };
+
+    fn propertiesExecutor(context: ?*anyopaque) anyerror!*@import("desktop/properties_executor.zig").Executor {
+        const self = from(context);
+        const app = if (self.app) |*value| value else return error.Unavailable;
+        return self.properties.ensure(self.io, self.loop, .{ .app = app, .context = self, .changed = propertiesChanged });
+    }
+
+    fn propertiesChanged(context: *anyopaque) void {
+        const self = from(context);
+        if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
+    }
 
     fn newest(context: ?*anyopaque) u64 {
         return native.desktop_newest_window(from(context).server);
@@ -1122,6 +1135,8 @@ const Host = struct {
         const now = desktop.nowMs();
         const next = app.nextDeadline(now);
         delay.* = if (active) 16 else if (next) |at| @intCast(std.math.clamp(at - now, 1, 60000)) else 0;
+        if (self.properties.step(now)) |timeout|
+            delay.* = if (delay.* == 0) timeout else @min(delay.*, timeout);
         if (self.keys.key_repeat.timeoutMs(now)) |ms| {
             const timeout: c_int = @intCast(std.math.clamp(ms, 1, 60000));
             delay.* = if (delay.* == 0) timeout else @min(delay.*, timeout);
@@ -2153,6 +2168,7 @@ const Host = struct {
     fn stop(context: ?*anyopaque) callconv(.c) void {
         const self = from(context);
         const app = &self.app.?;
+        self.properties.retire();
         self.text_paste.cancel();
         self.clipboard_writers.cancel();
         self.closeBenchmark();
@@ -2276,6 +2292,7 @@ pub fn main(init: std.process.Init) u8 {
         host.benchmark_fd = fd;
     }
     defer Host.deinit();
+    defer host.properties.finish();
     host.preferences = host.loadPreferences();
     defer if (host.preferences) |*prefs| prefs.deinit();
     const callbacks = native.struct_desktop_host{
@@ -2372,6 +2389,7 @@ pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.s
 test {
     _ = @import("snap_model.zig");
     _ = @import("native_shortcut.zig");
+    _ = @import("native_desktop_properties.zig");
     _ = @import("native_shell_ime.zig");
     _ = @import("transfers/client_core.zig");
     _ = @import("taskbar/native_transfers.zig");

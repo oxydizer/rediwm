@@ -41,6 +41,34 @@ recovery, and capture. That is a separate qualification lane from the
 mock replays and it requires the normal nested-test dependencies. No
 actual DRM hardware is opened by the default batch.
 
+### Desktop icon Properties
+
+The native host reuses the shared Desktop Properties dialog and Files
+metadata/permission executor for an ordinary selected file or folder icon.
+The first request starts a bounded worker and registers its eventfd with the
+native event loop. Directory totals use the existing size pool; only an open
+dialog with unfinished totals asks the shell for a 100 ms deadline.
+Closing the dialog invalidates its generation; a stale reply cannot schedule
+a new paint. Shutdown removes event sources before retiring the helpers and
+joins them only after the display event loop has stopped.
+
+The deterministic `desktop-properties` lane opens the real App dialog using
+a disposable file and folder, changes a fixture permission, observes the
+Wayland completion event, checks directory totals, rejects late replies and
+retires a held worker. No private file or DRM device is accessed. Run it in
+Debug and ReleaseSafe with the pinned qualification batch:
+
+```sh
+python3 tests/native_scene/qualification_batch.py --head COMMIT --only desktop-properties
+python3 tests/native_scene/qualification_batch.py --head COMMIT --optimize ReleaseSafe --only desktop-properties
+```
+
+A visual follow-up may use Properties on a disposable Desktop icon in the
+private smoke session. Ordinary file, folder, and mixed-selection behavior
+comes from the shared App; Trash and mounted-volume Properties keep their
+existing separate paths. This increment does not change Settings ownership,
+the native compositor's opt-in status, or the wlroots host.
+
 ## 2. First physical test: direct desktop
 
 Record the VT number of your regular graphical login before leaving it:
