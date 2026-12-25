@@ -624,7 +624,10 @@ const LiveSlot = struct {
     }
 };
 
-fn liveBox(head: *const c.struct_output_head, window: *c.struct_surface, allow_clip: bool) ?c.struct_rediwm_snap {
+const Reject = enum { geometry, occluded, no_content, mode, no_cursor, planes, cursor_bounds, allocation, window_render, cursor_buffer, background, request, test_commit, commit };
+
+fn liveBox(head: *const c.struct_output_head, window: *c.struct_surface, allow_clip: bool, reason: *Reject) ?c.struct_rediwm_snap {
+    reason.* = .geometry;
     const server = head.server;
     var rect = windowBox(c.window_bounds(window));
     const output = windowBox(head.box);
@@ -651,9 +654,16 @@ fn liveBox(head: *const c.struct_output_head, window: *c.struct_surface, allow_c
         if (view.item.content.opacity == 0 or window_model.intersection(windowBox(view.box), visible) == null) continue;
         if (reuse.inGroup(view, window)) {
             seen = true;
-        } else if (seen) return null;
+        } else if (seen) {
+            reason.* = .occluded;
+            return null;
+        }
     }
-    return if (seen) .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height } else null;
+    if (!seen) {
+        reason.* = .no_content;
+        return null;
+    }
+    return .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
 }
 
 pub const Live = struct {
@@ -669,6 +679,7 @@ pub const Live = struct {
     frames: u64 = 0,
     exited: u64 = 0,
     rejected: u64 = 0,
+    reasons: [@intFromEnum(Reject.commit) + 1]u64 = @splat(0),
     completed: u64 = 0,
     restored: u64 = 0,
     history: ?*reuse.Snapshot = null,
@@ -716,13 +727,20 @@ pub const Live = struct {
         return true;
     }
 
+    fn refuse(self: *Live, reason: Reject) bool {
+        self.reasons[@intFromEnum(reason)] += 1;
+        return false;
+    }
+
     pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque) bool {
-        const rect = liveBox(head, window, allow_window_clip) orelse return false;
-        if (head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen or arrow.image == null) return false;
-        if (!self.init(fd, path)) return false;
+        var reason: Reject = undefined;
+        const rect = liveBox(head, window, allow_window_clip, &reason) orelse return self.refuse(reason);
+        if (head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen) return self.refuse(.mode);
+        if (arrow.image == null) return self.refuse(.no_cursor);
+        if (!self.init(fd, path)) return self.refuse(.planes);
         const box = arrow.stamp.position;
         const placement = window_model.cursorPlacement(.{ .x = 0, .y = 0, .width = head.pixels.width, .height = head.pixels.height },
-            windowBox(box), self.cw, self.ch, allow_edge) orelse return false;
+            windowBox(box), self.cw, self.ch, allow_edge) orelse return self.refuse(.cursor_bounds);
         const edge = placement == .clipped;
         if (edge) self.edge_attempted += 1;
         const window_clipped = !window_model.contains(windowBox(head.box), windowBox(rect));
@@ -786,7 +804,8 @@ pub const Live = struct {
             target.width = w;
             target.height = h;
         }
-        if (target.window == null or !c.kms_overlay_render_live(gpu, target.window, window, rect)) return false;
+        if (target.window == null) return self.refuse(.allocation);
+        if (!c.kms_overlay_render_live(gpu, target.window, window, rect)) return self.refuse(.window_render);
         if (target.arrow.fb == 0 or target.stamp.revision != arrow.stamp.revision or
             target.stamp.position.width != box.width or target.stamp.position.height != box.height) {
             target.arrow.destroy(fd);
@@ -794,20 +813,20 @@ pub const Live = struct {
             if (!target.arrow.create(fd, self.cw, self.ch, arrow, false)) {
                 target.arrow.destroy(fd);
                 target.arrow = .{};
-                return false;
+                return self.refuse(.cursor_buffer);
             }
             target.stamp = arrow.stamp;
         }
         const fb = c.kms_overlay_background(gpu, slot, window);
-        if (fb == 0) return false;
-        const request: Request = c.drmModeAtomicAlloc() orelse return false;
+        if (fb == 0) return self.refuse(.background);
+        const request: Request = c.drmModeAtomicAlloc() orelse return self.refuse(.request);
         defer c.drmModeAtomicFree(request);
         if (!self.primary.?.enable(request, path.crtc, fb, @intCast(head.pixels.width), @intCast(head.pixels.height), .{ .x = 0, .y = 0 }) or
             !self.overlay.?.enableSigned(request, path.crtc, c.kms_overlay_fb(target.window), w, h, @intCast(@as(i64, rect.x) - head.box.x), @intCast(@as(i64, rect.y) - head.box.y)) or
-            !self.cursor.?.enableSigned(request, path.crtc, target.arrow.fb, self.cw, self.ch, box.x, box.y)) return false;
-        if (!self.active and c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) return false;
+            !self.cursor.?.enableSigned(request, path.crtc, target.arrow.fb, self.cw, self.ch, box.x, box.y)) return self.refuse(.request);
+        if (!self.active and c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) return self.refuse(.test_commit);
         const queue_at = nowNs();
-        if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) != 0) return false;
+        if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie) != 0) return self.refuse(.commit);
         self.queued_ns = queue_at;
         if (!self.active) {
             self.entered += 1;
@@ -892,6 +911,9 @@ pub const Live = struct {
         self.history = null;
         for (&self.slots) |*slot| slot.clear(fd, gpu);
         if (self.primary != null) _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 0);
+        // One bounded summary per controller, not logging on each frame.
+        const r = self.reasons;
+        std.debug.print("clint-live-overlay rejections geometry={d} occluded={d} no_content={d} mode={d} no_cursor={d} planes={d} cursor_bounds={d} allocation={d} window_render={d} cursor_buffer={d} background={d} request={d} test_commit={d} commit={d}\n", .{ r[@intFromEnum(Reject.geometry)], r[@intFromEnum(Reject.occluded)], r[@intFromEnum(Reject.no_content)], r[@intFromEnum(Reject.mode)], r[@intFromEnum(Reject.no_cursor)], r[@intFromEnum(Reject.planes)], r[@intFromEnum(Reject.cursor_bounds)], r[@intFromEnum(Reject.allocation)], r[@intFromEnum(Reject.window_render)], r[@intFromEnum(Reject.cursor_buffer)], r[@intFromEnum(Reject.background)], r[@intFromEnum(Reject.request)], r[@intFromEnum(Reject.test_commit)], r[@intFromEnum(Reject.commit)] });
         std.debug.print("clint-live-overlay summary entered={d} frames={d} exited={d} rejected={d} completed={d} restored={d} repainted={d} reused={d} reused_completed={d} reuse_rejected={d} readbacks={d} readback_failed={d} edge_attempted={d} edge_accepted={d} edge_completed={d} edge_rejected={d} window_clip_attempted={d} window_clip_accepted={d} window_clip_completed={d} window_clip_rejected={d}\n", .{ self.entered, self.frames, self.exited, self.rejected, self.completed, self.restored, self.repainted, self.reused, self.reused_completed, self.reuse_rejected, self.readbacks, self.readback_failed, self.edge_attempted, self.edge_accepted, self.edge_completed, self.edge_rejected, self.clipped_window_attempted, self.clipped_window_accepted, self.clipped_window_completed, self.clipped_window_rejected });
     }
 };

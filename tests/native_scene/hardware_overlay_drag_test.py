@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Device-free checks for the fixed grab harness and strict latency accounting."""
 import socket
+import subprocess
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import hardware_overlay_drag as drag
+from hardware_smoke import finish_scripted_session
 
 
 class DragTests(unittest.TestCase):
@@ -58,6 +60,45 @@ class DragTests(unittest.TestCase):
                 drag.drag_latency_summary(bad + "\n" + b, 100)
         with self.assertRaises(RuntimeError):
             drag.drag_latency_summary(a + "\n" + row(1, 1, 1, 0, 0), 100)
+
+
+    def test_promotion_coverage_refuses_ordinary_path(self):
+        bad = "clint-live-overlay summary completed=2 rejected=2136 reused_completed=0"
+        with self.assertRaisesRegex(RuntimeError, "insufficient promoted frames"):
+            drag.promotion_coverage(bad, False)
+        valid = "clint-live-overlay summary completed=2119 rejected=3 reused_completed=1733"
+        self.assertIn("completed=2119", drag.promotion_coverage(valid, True))
+        with self.assertRaisesRegex(RuntimeError, "insufficient position-only reuse"):
+            drag.promotion_coverage(valid.replace("1733", "1"), True)
+        reasons = ("clint-live-overlay rejections geometry=0 occluded=0 no_content=0 mode=0 "
+                   "no_cursor=0 planes=0 cursor_bounds=0 allocation=0 window_render=0 cursor_buffer=3 "
+                   "background=0 request=0 test_commit=0 commit=0")
+        drag.check_rejections(valid, [reasons])
+        with self.assertRaisesRegex(RuntimeError, "does not balance"):
+            drag.check_rejections(valid, [reasons.replace("cursor_buffer=3", "cursor_buffer=2")])
+
+    def test_session_drains_then_terminates_on_success(self):
+        session = Mock()
+        session.poll.return_value = None
+        session.wait.side_effect = [subprocess.TimeoutExpired("timeout", 2), 0]
+        self.assertEqual(finish_scripted_session(session, True), 0)
+        session.terminate.assert_called_once()
+        session.wait.assert_any_call(timeout=2)
+
+    def test_session_failure_has_no_drain(self):
+        session = Mock()
+        session.poll.return_value = None
+        session.wait.return_value = 124
+        self.assertEqual(finish_scripted_session(session, False), 124)
+        session.terminate.assert_called_once()
+        session.wait.assert_called_once_with()
+
+    def test_session_already_exited_is_not_signaled(self):
+        session = Mock()
+        session.poll.return_value = 42
+        session.wait.return_value = 42
+        self.assertEqual(finish_scripted_session(session, True), 42)
+        session.terminate.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -98,6 +98,37 @@ class DragControl(Control):
         self.expect("drag-end")
 
 
+def overlay_fields(line):
+    return {key: int(value) for key, value in (word.split("=", 1) for word in line.split()[2:])}
+
+
+def check_rejections(summary, rows):
+    if len(rows) != 1:
+        raise RuntimeError("missing or repeated promotion-rejection summary")
+    values = overlay_fields(rows[0])
+    expected = {"geometry", "occluded", "no_content", "mode", "no_cursor", "planes",
+                "cursor_bounds", "allocation", "window_render", "cursor_buffer",
+                "background", "request", "test_commit", "commit"}
+    if set(values) != expected or any(value < 0 for value in values.values()):
+        raise RuntimeError("malformed promotion-rejection summary")
+    if sum(values.values()) != overlay_fields(summary)["rejected"]:
+        raise RuntimeError("promotion rejection accounting does not balance")
+
+
+def promotion_coverage(summary, reuse):
+    # A coverage gate, not attribution of every scanout to a move request.
+    # A few successful flips cannot qualify a mostly legacy benchmark.
+    values = overlay_fields(summary)
+    completed = values["completed"]
+    rejected = values["rejected"]
+    requested = HZ * SECONDS * len(PHASES)
+    if completed * 10 < requested * 9 or completed * 10 < (completed + rejected) * 9:
+        raise RuntimeError(f"insufficient promoted frames: {completed} completed, {rejected} rejected across {requested} requests")
+    if reuse and values["reused_completed"] * 4 < completed:
+        raise RuntimeError("insufficient position-only reuse for the static phases")
+    return f"drag-promotion-coverage completed={completed} rejected={rejected} requests={requested}"
+
+
 def drag_latency_summary(log, expected=HZ * SECONDS * len(PHASES)):
     rows = [line for line in log.splitlines() if line.startswith("clint-move-latency ")]
     if len(rows) != 2:

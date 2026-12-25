@@ -844,3 +844,36 @@ show nonzero `window_clip_accepted`, matching `window_clip_completed`
 and balanced attempted/accepted/rejected counters plus the existing
 frame, reuse, readback and restoration checks. The test does not
 authorize scaled/resized window content yet.
+
+### Scripted drag follow-up: coverage, cursor ownership and shutdown
+
+Physical Renoir at 1920×1200/60.001 Hz on `478008e9`:
+manual overlay accepted and completed 124 cursor-edge and 455 clipped-window
+flips, with no edge or window-clip rejects. All 707 promoted frames and 19
+promotion/demotion cycles completed. Adaptive scheduling matched 2903/2903
+next-vblank targets; its reserve moved from 8.333 to 4.333 ms, including two
+protective increases. All three 12-second idle phases had no rendering,
+submission or adaptive scheduling activity.
+
+The scripted drag comparison was **not qualified**: 2124 movement requests
+per mode, but both overlay modes completed only two promotion frames and
+rejected 2136 candidates. The legacy run also received some manual touchpad
+input. Do not compare those CPU or latency results as overlay performance.
+
+The synthetic grab has no physical button serial. It must retain compositor
+pointer focus during the grab, as a physical interactive grab does. The
+follow-up keeps the no-button grab from reentering the client on scene sync.
+It also reports exactly one bounded rejection-reason summary per output,
+covering each failed promotion. No eligibility or DRM safety check is removed.
+The scripted modes require at least 90% aggregate promotion coverage relative
+to the request count and candidate attempts, and the reuse variant must
+complete at least 25% position-only frames. These are coverage gates, not
+per-request presentation attribution or photon latency claims.
+
+The scripted worker still executes all of its original phases. Once it exits
+successfully, the runner gives pending presentations two seconds to drain
+and forwards TERM through the existing deadline wrapper. The normal supervisor
+exit must emit the same complete summaries. The original timeouts remain
+safety ceilings, not mandatory waits; manual runs still use the entire
+requested duration. Compare new runs only after all coverage, lifecycle and
+accounting gates pass.

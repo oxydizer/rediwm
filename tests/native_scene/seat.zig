@@ -926,6 +926,32 @@ test "native launch shortcut is guarded and restores singleton app without a dup
     locks_key = false;
 }
 
+test "private logical move grab retains compositor cursor until release" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    seat.buttons = 0;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    surfaces[0].xwayland = true;
+    seat.grab.target = &surfaces[0];
+    seat.grab.edges = 0;
+    seat.hover = null;
+    server.sync_focus.?(seat);
+    try expect(seat.grab.target == &surfaces[0]);
+    try expect(seat.hover == null and !seat.panel_hover);
+    seat.grab.target = null;
+    server.sync_focus.?(seat);
+    try expect(seat.hover == &surfaces[0]);
+}
+
 test "shell IME candidate wins pointer hit over the open panel and retirement restores panel hit" {
     const seat = try setup();
     defer c.seat_finish(seat);

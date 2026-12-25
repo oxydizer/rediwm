@@ -87,6 +87,21 @@ def valid_card(path: str) -> bool:
 
 
 
+def finish_scripted_session(session, result):
+    # The worker has closed its private clients, finished any recording and
+    # observed its final receipt. Leave a short drain period for the last
+    # presentation, then ask the GNU timeout wrapper to forward TERM just
+    # as it would at the hard deadline. The supervisor prints final metrics.
+    if result and session.poll() is None:
+        try:
+            return session.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+    if session.poll() is None:
+        session.terminate()
+    return session.wait()
+
+
 def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False, drag=False):
     # Connected capability, inherited through the native supervisor. No path
     # socket, public automation flag, or change to the real session.
@@ -142,9 +157,8 @@ def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=Fa
             except (OSError, RuntimeError) as err:
                 print(f"Scripted workload failed: {err}", flush=True)
             finally:
-                if not result and session.poll() is None:
-                    session.terminate()
-            return session.wait(), result
+                status = finish_scripted_session(session, result)
+            return status, result
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -422,6 +436,15 @@ def main() -> int:
             print("Live overlay qualification did not complete.", flush=True)
             return 1
         match = re.search(r"entered=(\d+) frames=(\d+) exited=(\d+) rejected=\d+ completed=(\d+) restored=(\d+)", summaries[-1])
+        reason_rows = [line for line in rows if line.startswith("clint-live-overlay rejections ")]
+        try:
+            from hardware_overlay_drag import check_rejections, promotion_coverage
+            check_rejections(summaries[-1], reason_rows)
+            if args.overlay_drag_benchmark:
+                print(promotion_coverage(summaries[-1], args.overlay_reuse), flush=True)
+        except (KeyError, ValueError, RuntimeError) as err:
+            print(f"overlay coverage-FAIL: {err}", flush=True)
+            return 1
         if not match or int(match[1]) == 0 or int(match[2]) <= int(match[1]) or match[1] != match[3] or match[2] != match[4] or match[3] != match[5]:
             print("No complete promoted movement and demotion cycle observed.", flush=True)
             return 1
