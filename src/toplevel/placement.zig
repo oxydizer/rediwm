@@ -110,12 +110,6 @@ pub fn currentIdentity(toplevel: *Toplevel) window_rules.WindowIdentity {
             .backend = .xwayland,
             .dialog = toplevel.parentWindow() != null or adapter.xsurface.parent != null,
         },
-        .shell => .{
-            .app_id = toplevel.appId(),
-            .title = toplevel.title(),
-            .backend = .xdg,
-            .dialog = false,
-        },
         .placeholder => |*placeholder| .{
             .app_id = placeholder.app_id,
             .title = placeholder.name,
@@ -155,6 +149,8 @@ pub fn resolveInitialRules(toplevel: *Toplevel) void {
     const resolved = window_rules.resolve(toplevel.server.config.window_rules, id);
     toplevel.open_rules = window_rules.OpenRules.fromResolved(resolved);
     toplevel.live_rules = window_rules.LiveRules.fromResolved(resolved);
+    // Settings opens in the middle, unless a rule places it.
+    if (toplevel.open_rules.center == null and @import("../session/settings_app.zig").isOurs(toplevel)) toplevel.open_rules.center = true;
     toplevel.matched_rules = resolved.matched_rules;
     @import("../window_stacking.zig").publish(toplevel);
 }
@@ -230,7 +226,7 @@ pub fn configureInitialXdgState(toplevel: *Toplevel) void {
     defer toplevel.syncXdgEdges();
     const adapter = switch (toplevel.backend) {
         .xdg => |*shell| shell,
-        .xwayland, .placeholder, .shell => return,
+        .xwayland, .placeholder => return,
     };
 
     const maybe_ph = toplevel.placeholder_source orelse toplevel.findMatchingPlaceholder();

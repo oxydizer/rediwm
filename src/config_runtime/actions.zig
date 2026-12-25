@@ -193,6 +193,11 @@ pub fn spawnProcess(server: *Server, cmd: []const u8) void {
     _ = spawnTracked(server, cmd, false, &.{ "/bin/sh", "-c", cmd });
 }
 
+/// Runs one of our own programs in its own app scope; its pid, or null.
+pub fn spawnApp(server: *Server, app_id: []const u8, argv: []const []const u8) ?i32 {
+    return spawnTracked(server, app_id, false, argv);
+}
+
 /// Runs `argv` directly, no shell, as `spawnProcess` would a command line.
 pub fn spawnArgv(server: *Server, argv: []const []const u8) void {
     _ = spawnTracked(server, argv[0], false, argv);

@@ -156,7 +156,6 @@ pub fn paste(owner: ?*anyopaque, id: usize) void {
     if (!server.clipboard_history.restore(id)) return;
     close(menu, 0);
     if (seat.keyboard_state.focused_surface == null) {
-        if (server.input.open_control_center) |cc| if (cc.hasKeyboardFocus()) return cc.pasteText();
         if (server.desktop) |desktop| if (desktop.keyboard_focused) desktop.app.paste();
         return;
     }

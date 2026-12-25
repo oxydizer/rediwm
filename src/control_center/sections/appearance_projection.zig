@@ -3,13 +3,13 @@
 //! (`effects/laser.zig`). Every control saves one `[compositor]` key and
 //! applies at once: the beam reads its look every frame, previews and popups
 //! opened afterwards take the new size and surface.
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const i18n = @import("i18n");
 const ui = @import("ui");
 const Widget = ui.layout.Widget;
-const main = @import("../../main.zig");
+const main = @import("memory");
 const setting_save = @import("config").setting_save;
 const loader = @import("config").loader;
 const PreviewSize = @import("config").types.PreviewSize;
@@ -112,8 +112,6 @@ fn EnumChoice(comptime key: []const u8, comptime _: []const u8) type {
                 return;
             };
             @field(server.config.compositor, key) = value;
-            @import("../../taskbar/preview.zig").closeAll(server);
-            server.scheduleFrames();
         }
     };
 }
@@ -141,13 +139,6 @@ fn syncWidgetFocus(out: *Section) void {
     toggle.markDirty();
 }
 
-/// The ribbon program follows whether any projection is on; the rest is read live.
-fn applied(server: anytype, was_wanted: bool) void {
-    const laser_scene = @import("../../effects/laser_scene.zig");
-    if (laser_scene.wanted(server.config.compositor) != was_wanted) @import("../../effects/window_move.zig").configure(server);
-    server.scheduleFrames();
-}
-
 fn Toggle(comptime key: []const u8, comptime _: []const u8) type {
     return struct {
         fn changed(owner: ?*anyopaque, _: usize, on: bool) void {
@@ -163,14 +154,11 @@ fn Toggle(comptime key: []const u8, comptime _: []const u8) type {
                 if (server.input.open_control_center) |cc| cc.refresh();
                 return;
             };
-            const was = @import("../../effects/laser_scene.zig").wanted(server.config.compositor);
             @field(server.config.compositor, key) = enabled;
-            if (comptime @import("../../taskbar/preview.zig").settingAffectsPreview(key)) @import("../../taskbar/preview.zig").closeAll(server);
             if (server.input.open_control_center) |cc| {
                 syncWidgetFocus(&cc.appearance);
                 syncSmokeControls(&cc.appearance, server.config.compositor.popup_material_enabled);
             }
-            applied(server, was);
         }
     };
 }
@@ -185,10 +173,8 @@ fn Slider(comptime idx: usize, comptime key: []const u8, comptime scale: f32, co
             const value: Value = if (Value == u32) @intFromFloat(@round(raw)) else @round(raw) / scale;
             if (@field(server.config.compositor, key) == value) return;
             @field(server.config.compositor, key) = value;
-            @import("../../taskbar/preview.zig").closeAll(server);
             self.px[idx].header_children[1].kind.text.content = std.fmt.bufPrint(&self.px[idx].value_buf, "{d}" ++ unit, .{@as(i32, @intFromFloat(@round(raw)))}) catch "?";
             self.px[idx].header_children[1].markDirty();
-            server.scheduleFrames();
             if (@import("../slider_live.zig").hold(self.cc, key)) return;
             save_jobs.queue(server, setting_save.saveCompositor, .{ key, value }, .{}) catch |err| {
                 std.log.warn("could not save " ++ key ++ ": {}", .{err});
@@ -208,8 +194,6 @@ fn onPreviewSizeChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 fn previewSizeSaved(server: *Server, value: PreviewSize, result: anyerror!void) void {
     if (result) |_| {
         server.config.compositor.preview_size = value;
-        @import("../../taskbar/preview.zig").closeAll(server);
-        server.scheduleFrames();
     } else |err| {
         std.log.warn("could not save preview size: {}", .{err});
         if (server.input.open_control_center) |cc| cc.refresh();

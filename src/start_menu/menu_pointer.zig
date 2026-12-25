@@ -19,7 +19,7 @@ pub fn onSettingsButtonClick(owner: ?*anyopaque, _: usize) void {
     const menu: *StartMenu = @ptrCast(@alignCast(owner orelse return));
     if (Output.fromWlr(menu.wlr_output)) |output| {
         output.closeStartMenu();
-        output.toggleControlCenter();
+        output.openSettings(.any);
     }
 }
 

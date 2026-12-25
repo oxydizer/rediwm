@@ -46,7 +46,7 @@ pub fn listeners(cc: *panel.ControlCenter, a: Allocator, status: *const model.St
         labels.width = .{ .flex = 1 };
         var verdict = text(verdictLabel(listener.verdict), 12, listener.verdict != .everywhere);
         if (listener.verdict == .everywhere) verdict.kind.text.color = panel.palette().danger;
-        verdict.width = .{ .fixed = @max(150, ui.measure.textNaturalAtScale(verdict.kind.text.content, .sans, verdict.kind.text.weight, 12, cc.toplevel.render_scale).w + 12) };
+        verdict.width = .{ .fixed = @max(150, ui.measure.textNaturalAtScale(verdict.kind.text.content, .sans, verdict.kind.text.weight, 12, cc.window.scale).w + 12) };
         var row: std.ArrayList(W) = .empty;
         try row.appendSlice(a, &.{ labels, verdict });
         if (edit and (listener.verdict == .everywhere or listener.verdict == .home)) {

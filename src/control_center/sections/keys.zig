@@ -7,7 +7,7 @@ const panel = @import("../panel.zig");
 const client = @import("../../keys/client.zig");
 const model = @import("keys").model;
 const secure = @import("../../network/secure_allocator.zig").allocator;
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const Widget = ui.layout.Widget;
 const Allocator = std.mem.Allocator;
 pub const Form = enum { none, generate, passphrase, comment, label, trash };
@@ -120,7 +120,7 @@ pub fn build(self: *Section, cc: *panel.ControlCenter) void {
     self.items = &.{};
     self.root = @import("keys_ssh.zig").tree(self, cc, self.arena.allocator()) catch panel.outOfMemory();
     const width = @max(80, @as(f32, @floatFromInt(cc.panel_box.width)) - panel.sidebarWidth(cc) - 80);
-    wrap(cc.toplevel.render_scale, self.arena.allocator(), &self.root, width) catch {};
+    wrap(cc.window.scale, self.arena.allocator(), &self.root, width) catch {};
 }
 /// Turns text wider than `width` into wrapped paragraphs (also used by the
 /// Firewall section).
@@ -138,7 +138,6 @@ pub fn wrap(scale: f32, a: Allocator, widget: *Widget, width: f32) !void {
     for (widget.children) |*child| try wrap(scale, a, child, share);
 }
 pub fn start(self: *Section, cc: *panel.ControlCenter) !void {
-    if (cc.server.greeter_mode) return error.Greeter;
     if (self.client == null) self.client = try client.Client.create(cc.server.io, cc.server.wl_server.getEventLoop(), cc, changed);
 }
 pub fn copyInventory(self: *Section, a: Allocator, inventory: model.Inventory) !void {

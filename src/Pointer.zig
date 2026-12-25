@@ -86,9 +86,7 @@ fn reapplyIdentityPeers(pointer: *const Pointer) void {
 }
 
 fn refreshSettings(input: *Input) void {
-    if (input.open_control_center) |cc| {
-        if (cc.showingPage(.input)) cc.refresh();
-    }
+    input.server.settingsChanged();
 }
 
 fn handleDestroy(listener: *wl.Listener(*wlr.InputDevice), _: *wlr.InputDevice) void {

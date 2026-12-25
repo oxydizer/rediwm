@@ -7,7 +7,7 @@ const W = ui.layout.Widget;
 const panel = @import("panel.zig");
 const CC = panel.ControlCenter;
 const index = @import("search_index.zig");
-const gpa = @import("../main.zig").gpa;
+const gpa = @import("memory").gpa;
 
 pub const State = struct {
     field: W = .{ .kind = .container },
@@ -83,7 +83,7 @@ pub const State = struct {
         state.count = 0;
         var scores: [index.entries.len]u32 = undefined;
         for (index.entries, 0..) |entry, id| {
-            if (entry.page == .services and (cc.server.greeter_mode or
+            if (entry.page == .services and (false or
                 (!state.services_available and std.mem.eql(u8, entry.target, "services_search")))) continue;
             const rank = index.scoreLocalized(id, state.query(), panel.pageLabel(@backingInt(entry.page))) orelse continue;
             var at = state.count;

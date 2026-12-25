@@ -1550,10 +1550,6 @@ msgstr "Не удалось сохранить Notify. Для редактиро
 msgid "Could not save Places"
 msgstr "Не удалось сохранить «Места»"
 
-#: src/control_center/sections/desktop.zig
-msgid "Could not save desktop mode."
-msgstr "Не удалось сохранить режим рабочего стола."
-
 #: src/control_center/sections/portals.zig
 msgid "Could not save portal preferences. Check your configuration directory."
 msgstr "Не удалось сохранить настройки порталов. Проверьте папку настроек."
@@ -1577,10 +1573,6 @@ msgstr "Не удалось сохранить параметр экрана."
 #: src/files/app.zig
 msgid "Could not save view preferences"
 msgstr "Не удалось сохранить параметры просмотра"
-
-#: src/control_center/sections/desktop.zig
-msgid "Could not save window spacing."
-msgstr "Не удалось сохранить расстояния между окнами."
 
 #: src/control_center/welcome.zig
 msgid "Could not save your layout. Please try again."
@@ -1621,6 +1613,10 @@ msgstr "Не удалось отсортировать имена папок"
 #: src/printing/admin.zig
 msgid "Could not start CUPS administration."
 msgstr "Не удалось запустить управление CUPS."
+
+#: src/session/settings_app.zig
+msgid "Could not start Settings."
+msgstr "Не удалось запустить «Настройки»."
 
 #: src/files/app_torrents.zig
 msgid "Could not start Transfers"
@@ -4368,10 +4364,6 @@ msgstr "Принтер добавлен, но включение или приё
 #: src/control_center/panel.zig
 msgid "Printers"
 msgstr "Принтеры"
-
-#: src/control_center/sections/printers.zig
-msgid "Printers are unavailable in the greeter."
-msgstr "Принтеры недоступны на экране входа."
 
 #: src/printing/cups.zig
 msgid "Printing"
@@ -8004,15 +7996,30 @@ msgctxt "desktop:Comment"
 msgid "Every RediWM control in every state, for checking themes"
 msgstr "Все элементы управления RediWM во всех состояниях для проверки тем"
 
+#: data/rediwm-settings.desktop
+msgctxt "desktop:Comment"
+msgid "Displays, devices, appearance and accounts"
+msgstr "Экраны, устройства, внешний вид и учётные записи"
+
 #: data/rediwm-widget-factory.desktop
 msgctxt "desktop:Keywords"
 msgid "theme;controls;widgets;preview;"
 msgstr "тема;элементы управления;виджеты;просмотр;"
 
+#: data/rediwm-settings.desktop
+msgctxt "desktop:Keywords"
+msgid "preferences;control center;configuration;display;sound;network;"
+msgstr "настройки;центр управления;конфигурация;экран;звук;сеть;"
+
 #: data/rediwm-widget-factory.desktop
 msgctxt "desktop:Name"
 msgid "Widget Factory"
 msgstr "Галерея элементов"
+
+#: data/rediwm-settings.desktop
+msgctxt "desktop:Name"
+msgid "Settings"
+msgstr "Настройки"
 
 #: src/battery_popup.zig
 msgid "No power profile service is running."
@@ -9093,10 +9100,6 @@ msgstr "Оформление окон"
 #: src/control_center/sections/appearance_chrome.zig
 msgid "Cursor theme did not load"
 msgstr "Тема указателя не загружена"
-
-#: src/control_center/sections/appearance_chrome.zig
-msgid "Cursor theme not saved"
-msgstr "Тема указателя не сохранена"
 
 #: src/control_center/sections/appearance_chrome.zig
 msgid "The selection is applied but could not be saved, so it is temporary. Pick it again to retry saving."

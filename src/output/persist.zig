@@ -17,8 +17,6 @@ pub const Request = struct {
 };
 
 pub const Reply = union(enum) {
-    settings: u64,
-    welcome: u64,
     wayland: u64,
     ipc: struct { client_id: u64, request_id: ?protocol.RequestId },
 };
@@ -288,18 +286,6 @@ fn finish(server: *Server, tx: *Transaction, failure: ?anyerror) void {
     }
     if (tx.carried.len > 0) server.scheduleFrames();
     switch (tx.reply) {
-        .settings, .welcome => |id| {
-            const cc = server.input.open_control_center orelse return;
-            if (cc.toplevel.id != id) return;
-            if (tx.reply == .welcome) {
-                if (failure != null) cc.welcome.message = @import("i18n").tr("Could not apply or save the display scale.");
-            } else {
-                const save_failed = if (failure) |err| err == error.OutputSaveFailed else false;
-                cc.display.failed = failure != null and !save_failed;
-                cc.display.save_failed = save_failed;
-            }
-            cc.refresh();
-        },
         .wayland => |serial| {
             if (server.output_management) |manager| manager.finishApply(serial, failure == null);
         },

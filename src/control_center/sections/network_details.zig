@@ -187,7 +187,7 @@ fn copyDetail(raw: ?*anyopaque, id: usize) void {
     };
     if (value.len == 0) return;
     var buffer: [256]u8 = undefined;
-    @import("../../clipboard.zig").copyText(cc.server, bare(&buffer, value));
+    cc.copyText(bare(&buffer, value));
     cc.network.copied = id;
     cc.refresh();
 }

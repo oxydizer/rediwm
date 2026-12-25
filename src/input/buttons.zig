@@ -4,7 +4,6 @@ const std = @import("std");
 const Input = @import("../Input.zig");
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
-const control_center = @import("../control_center/panel.zig");
 const Keyboard = @import("../Keyboard.zig");
 const Output = @import("../Output.zig");
 const Pointer = @import("../Pointer.zig");
@@ -417,10 +416,6 @@ pub fn processClientButton(
             const local = scene_data.toNodeLocal(&toast.buffer_node.node, input.cursor.x, input.cursor.y);
             toast.pointerButtonUp(local.x, local.y);
         }
-        if (input.open_control_center) |cc| {
-            const local = cc.localPoint(input.cursor.x, input.cursor.y);
-            control_center.pointerButtonUp(cc, local.x, local.y);
-        }
         // A drag onto the dock ends here; the menu must not see it as a click.
         if (!input.dock_drag.release(input, button)) if (input.open_start_menu) |menu| {
             const local = scene_data.toNodeLocal(&menu.buffer_node.node, input.cursor.x, input.cursor.y);
@@ -666,22 +661,6 @@ pub fn processClientButton(
         },
         .calendar => |res| {
             if (button == btn_left) res.calendar.press(res.sx, res.sy);
-        },
-        .control_center => |res| {
-            const toplevel = res.cc.toplevel;
-            input.server.world.focus(toplevel);
-            // Alt+drag moves and Alt+right-drag resizes, as over a client.
-            const alt = if (input.server.world.workspaces.active) input.isSuperHeld() else input.isAltHeld();
-            if (alt and button == btn_left) {
-                toplevel.beginMove();
-            } else if (alt and button == btn_right) {
-                const local = toplevel.frameLocal(input.cursor.x, input.cursor.y);
-                const edges = resize.selectEdgesFromQuadrant(local.x, local.y, 0, 0, toplevel.chrome_width, toplevel.chrome_height);
-                input.startResize(toplevel, edges.toWlr(), device, button);
-            } else if (button == btn_left) {
-                control_center.pointerButtonDown(res.cc, res.sx, res.sy, @import("targets.zig").isShiftHeld(input));
-            }
-            return;
         },
         .start_menu => |res| {
             res.menu.pointerButtonDown(res.sx, res.sy, @import("targets.zig").isShiftHeld(input), button == btn_left);

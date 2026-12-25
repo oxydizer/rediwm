@@ -39,7 +39,7 @@ pub fn launchResult(menu: *StartMenu, index: usize) void {
     if (result.is_settings) {
         if (Output.fromWlr(menu.wlr_output)) |output| {
             output.closeStartMenu();
-            output.toggleControlCenter();
+            output.openSettings(.any);
         }
         return;
     }

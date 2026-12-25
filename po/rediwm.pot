@@ -2378,7 +2378,7 @@ msgstr ""
 msgid "Could not apply app colors: {reason}. Check your configuration files and permissions."
 msgstr ""
 
-#: src/control_center/welcome.zig
+#: src/control_center/relayout.zig
 msgid "Could not apply or save the display scale."
 msgstr ""
 
@@ -2842,10 +2842,6 @@ msgstr ""
 msgid "Could not save command"
 msgstr ""
 
-#: src/control_center/sections/desktop.zig
-msgid "Could not save desktop mode."
-msgstr ""
-
 #: src/control_center/sections/input.zig
 msgid "Could not save or restore the previous settings."
 msgstr ""
@@ -2884,10 +2880,6 @@ msgstr ""
 
 #: src/files/app.zig
 msgid "Could not save view preferences"
-msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "Could not save window spacing."
 msgstr ""
 
 #: src/control_center/welcome.zig
@@ -2944,6 +2936,10 @@ msgstr ""
 
 #: src/desktop/transfers.zig
 msgid "Could not start Files; nothing was changed"
+msgstr ""
+
+#: src/session/settings_app.zig
+msgid "Could not start Settings."
 msgstr ""
 
 #: src/files/app_torrents.zig
@@ -3176,10 +3172,6 @@ msgstr ""
 
 #: src/control_center/sections/appearance_chrome.zig
 msgid "Cursor theme did not load"
-msgstr ""
-
-#: src/control_center/sections/appearance_chrome.zig
-msgid "Cursor theme not saved"
 msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
@@ -7916,10 +7908,6 @@ msgstr ""
 msgid "Printers"
 msgstr ""
 
-#: src/control_center/sections/printers.zig
-msgid "Printers are unavailable in the greeter."
-msgstr ""
-
 #: src/printing/cups.zig
 msgid "Printing"
 msgstr ""
@@ -8232,7 +8220,7 @@ msgstr ""
 msgid "RediWM Secret Service startup is disabled."
 msgstr ""
 
-#: src/toplevel/info.zig
+#: src/control_center/app.zig
 msgid "RediWM Settings"
 msgstr ""
 
@@ -11563,7 +11551,7 @@ msgstr ""
 msgid "Wednesday"
 msgstr ""
 
-#: src/control_center/welcome.zig
+#: src/control_center/app.zig
 msgid "Welcome to RediWM"
 msgstr ""
 
@@ -13246,6 +13234,11 @@ msgctxt "desktop:Comment"
 msgid "Create and change RediWM themes, flat or neumorphic"
 msgstr ""
 
+#: data/rediwm-settings.desktop
+msgctxt "desktop:Comment"
+msgid "Displays, devices, appearance and accounts"
+msgstr ""
+
 #: data/rediwm-transfers.desktop
 msgctxt "desktop:Comment"
 msgid "Download torrents and magnet links in Files"
@@ -13326,6 +13319,11 @@ msgctxt "desktop:Keywords"
 msgid "files;folder;browser;explorer;manager;"
 msgstr ""
 
+#: data/rediwm-settings.desktop
+msgctxt "desktop:Keywords"
+msgid "preferences;control center;configuration;display;sound;network;"
+msgstr ""
+
 #: data/rediwm-monitor.desktop
 msgctxt "desktop:Keywords"
 msgid "process;task;CPU;memory;performance;"
@@ -13399,6 +13397,11 @@ msgstr ""
 #: data/rediwm-files.desktop
 msgctxt "desktop:Name"
 msgid "RediWM Files"
+msgstr ""
+
+#: data/rediwm-settings.desktop
+msgctxt "desktop:Name"
+msgid "Settings"
 msgstr ""
 
 #: data/rediwm-monitor.desktop

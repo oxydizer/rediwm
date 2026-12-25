@@ -8,7 +8,6 @@ const sn = @import("node.zig");
 
 const Decoration = @import("Decoration.zig");
 const Server = @import("Server.zig");
-const ControlCenter = @import("control_center/panel.zig").ControlCenter;
 const chrome = @import("chrome.zig");
 const geometry = @import("geometry.zig");
 const tiling = @import("snap.zig");
@@ -106,24 +105,7 @@ pub const Backend = union(enum) {
     xdg: xdg,
     xwayland: xwayland_surface,
     placeholder: Placeholder,
-    shell: Shell,
 };
-
-/// A window whose content the compositor draws itself (Settings or Welcome).
-/// It has no wl_surface: keyboard focus is "first in the stack with no seat
-/// focus", and pointer input reaches the content through its own scene data.
-pub const Shell = struct {
-    /// Cleared before the window is destroyed; the content owns this window.
-    control_center: ?*ControlCenter,
-    /// Identity outlives the content, including unmap and the close animation.
-    welcome: bool = false,
-    client_width: i32,
-    client_height: i32,
-};
-
-pub const settings_title: [:0]const u8 = "RediWM Settings";
-pub const settings_app_id: [:0]const u8 = "rediwm-settings";
-pub const welcome_app_id: [:0]const u8 = "rediwm-welcome";
 
 /// Token returned by `requestSize`. xdg waits on a configure serial; X11
 /// waits on a surface commit. Never invent an xdg serial for X11.

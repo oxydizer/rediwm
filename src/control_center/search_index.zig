@@ -2,7 +2,7 @@
 const std = @import("std");
 const fold = @import("ui").fold;
 const i18n = @import("i18n");
-pub const Page = enum { general, input, displays, audio, network, appearance, shortcuts, desktop, bluetooth, region, users, printers, services, power, keys };
+pub const Page = @import("../ipc/protocol_settings.zig").Page;
 pub const Entry = struct {
     page: Page,
     title: []const u8,

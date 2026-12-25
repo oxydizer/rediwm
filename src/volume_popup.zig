@@ -506,8 +506,7 @@ pub const Popup = struct {
         if (!self.settings_pending) return;
         const output = self.output;
         self.close();
-        output.toggleControlCenter();
-        if (output.server.input.open_control_center) |cc| cc.selectPage(.audio);
+        output.openSettings(.{ .page = .audio });
     }
 
     fn mouseButton(self: *Popup, sx: f64, sy: f64, pressed: bool) void {

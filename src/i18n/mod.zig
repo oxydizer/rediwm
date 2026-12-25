@@ -173,6 +173,17 @@ pub fn msg(comptime msgid: []const u8) Message {
     return .{ .source = msgid, .key = comptime hash("", msgid) };
 }
 
+/// The translations of a fixed list, for a control that takes a slice.
+/// Refreshed by each call; each list has its own storage, so the slice stays
+/// valid.
+pub fn labels(comptime messages: []const Message) []const []const u8 {
+    const Storage = struct {
+        var values: [messages.len][]const u8 = undefined;
+    };
+    inline for (messages, 0..) |message, i| Storage.values[i] = message.get();
+    return &Storage.values;
+}
+
 pub fn trc(comptime context: []const u8, comptime msgid: []const u8) []const u8 {
     return lookup(context, msgid, comptime hash(context, msgid), null) orelse msgid;
 }

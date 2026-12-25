@@ -109,7 +109,7 @@ pub fn handleMapped(toplevel: *Toplevel) void {
 
     toplevel.resolveInitialRules();
     if (toplevel.open_rules.focus orelse true) @import("../window_visibility.zig").restoreOwners(toplevel);
-    const launch_origin = if (toplevel.backend != .placeholder and toplevel.backend != .shell) toplevel.server.launch_feedback.windowMapped(toplevel) else null;
+    const launch_origin = if (toplevel.backend != .placeholder) toplevel.server.launch_feedback.windowMapped(toplevel) else null;
 
     if (toplevel.open_rules.depth) |depth| {
         toplevel.setZoomOrigin(depth);
@@ -431,7 +431,7 @@ pub fn destroy(toplevel: *Toplevel) void {
         }
         switch (toplevel.backend) {
             .xwayland => |*adapter| adapter.xsurface.data = null,
-            .xdg, .placeholder, .shell => {},
+            .xdg, .placeholder => {},
         }
         toplevel.detachInput();
         if (toplevel.decoration) |decoration| {
@@ -469,7 +469,7 @@ pub fn tryDeferDestroy(toplevel: *Toplevel) bool {
 pub fn destroyNow(toplevel: *Toplevel) void {
     // A client window is freed only after its backend is destroyed: until then
     // its listeners are still attached and would run on freed memory.
-    std.debug.assert(toplevel.backend_gone or toplevel.backend == .placeholder or toplevel.backend == .shell);
+    std.debug.assert(toplevel.backend_gone or toplevel.backend == .placeholder);
     if (toplevel.in_world) {
         toplevel.in_world = false;
         toplevel.link.remove();
@@ -501,7 +501,6 @@ pub fn destroyNow(toplevel: *Toplevel) void {
                 }
                 placeholder.deinit();
             },
-            .shell => |*shell| std.debug.assert(shell.control_center == null),
         }
         toplevel.detachInput();
         if (toplevel.decoration) |decoration| {

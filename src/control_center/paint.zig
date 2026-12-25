@@ -1,12 +1,8 @@
 //! The frame tick, the sidebar's animated highlight and painting content.
 
 const std = @import("std");
-const pixman = @import("pixman");
-const gpa = @import("../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const anim = @import("ui").anim;
-const panel_buffer = @import("../panel_buffer.zig");
-const panel_present = @import("../panel_present.zig");
-const PanelBuffer = panel_buffer.PanelBuffer;
 const ui = @import("ui");
 const layout = ui.layout;
 const Widget = layout.Widget;
@@ -17,14 +13,14 @@ const palette = panel.palette;
 const pageClicked = panel.pageClicked;
 const ControlCenter = @import("ControlCenter.zig");
 
-/// Runs once per frame of `wlr_output` while anything is pending.
-/// Returns whether another frame should be scheduled.
+/// Lays out and steps what is due (`App.onLoop`); painting is `paintContent`.
+/// Returns whether an animation needs another frame.
 pub fn tick(cc: *ControlCenter, now_ms: i64) bool {
     cc.search.syncAvailability(cc);
     if (cc.search.pending_result != null) settings_search.apply(cc);
     // A live update must not wait for an open dropdown: that leaves the
     // page permanently unsettled. rebuildTree preserves compatible menus.
-    const scale_changed = cc.root.measured_scale != cc.toplevel.render_scale;
+    const scale_changed = cc.root.measured_scale != cc.window.scale;
     // Remeasure on the new output. Rebuild wrapped lines and fixed text
     // columns once a pressed control can release its widget.
     if (scale_changed) cc.refresh_pending = true;
@@ -37,7 +33,7 @@ pub fn tick(cc: *ControlCenter, now_ms: i64) bool {
     }
     if (cc.scroll_gliding) {
         const revision = ui.layout.paint_revision;
-        cc.scroll_gliding = ui.widgets.scroll_container.stepGlides(&cc.root, now_ms, anim.rasterPixelQuantum(cc.toplevel.render_scale));
+        cc.scroll_gliding = ui.widgets.scroll_container.stepGlides(&cc.root, now_ms, anim.rasterPixelQuantum(cc.window.scale));
         if (revision != ui.layout.paint_revision) cc.dirty = true;
     }
     {
@@ -45,18 +41,15 @@ pub fn tick(cc: *ControlCenter, now_ms: i64) bool {
         cc.bars = ui.widgets.scroll_container.stepBars(&cc.root, now_ms);
         if (revision != ui.layout.paint_revision) cc.dirty = true;
     }
-    const field_trace: ui.input.Dispatcher.FieldTraceStep = if (ui.input.current.tree == &cc.root)
-        @import("../effects/laser_scene.zig").stepFieldTrace(cc.server, &ui.input.current, now_ms, cc.hasKeyboardFocus())
-    else
-        .{};
+    const caret_moving = cc.focused and ui.input.current.focused != null and ui.input.current.caret.animating(now_ms);
+    if (caret_moving) cc.dirty = true;
     const nav_changed = cc.stepNavHighlights(now_ms);
-    if (field_trace.changed or nav_changed) cc.dirty = true;
-    if (cc.dirty) cc.paintContent();
+    if (nav_changed) cc.dirty = true;
     const selection_moving = anim.observeUnsettled(cc.nav_selection, now_ms);
     const hover_moving = anim.observeUnsettled(cc.nav_hover.row, now_ms);
     const hover_fading = anim.observeUnsettled(cc.nav_hover.alpha, now_ms);
     const nav_moving = selection_moving or hover_moving or hover_fading;
-    return cc.dirty or cc.layout_pending or ((cc.scroll_gliding or cc.bars.pending() or nav_moving or field_trace.active) and !anim.clockOverridden());
+    return cc.layout_pending or ((cc.scroll_gliding or cc.bars.pending() or nav_moving or caret_moving) and !anim.clockOverridden());
 }
 
 pub fn syncNavHover(cc: *ControlCenter) void {
@@ -77,7 +70,7 @@ pub fn stepNavHighlights(cc: *ControlCenter, now_ms: i64) bool {
     const list = &cc.sidebar_children[1];
     if (list.children.len == 0) return false;
     const pitch = panel.metrics.sidebar_row;
-    const quantum = anim.rasterPixelQuantum(cc.toplevel.render_scale) / pitch;
+    const quantum = anim.rasterPixelQuantum(cc.window.scale) / pitch;
     const pos = cc.nav_selection.value(now_ms);
     const selected = if (cc.nav_selection.settled(now_ms)) pos else @round(pos / quantum) * quantum;
     const before = cc.nav_hover.frame;
@@ -158,42 +151,44 @@ pub fn requestRepaint(cc: *ControlCenter) void {
     cc.scheduleFrame();
 }
 
+/// Device pixels of the body at the window's scale.
+pub fn pixelSize(cc: *const ControlCenter) struct { i32, i32 } {
+    const scale = cc.window.scale;
+    return .{
+        @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(cc.panel_box.width)) * scale)))),
+        @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(cc.panel_box.height)) * scale)))),
+    };
+}
+
+/// Paints what changed into `cc.pixels` and adds it to `cc.unshown`.
 pub fn paintContent(cc: *ControlCenter) void {
     if (cc.panel_box.width <= 0 or cc.panel_box.height <= 0) return;
-    // The window's chrome raster scale: the highest output scale it touches.
-    const scale = cc.toplevel.render_scale;
+    if (cc.built_page == null) cc.relayout();
+    const scale = cc.window.scale;
     if (cc.painted_scale != scale) cc.background.invalidate();
-    const buf = PanelBuffer.createRetained(cc.panel_box.width, cc.panel_box.height, scale, &cc.background) catch |err| {
-        log.err("ControlCenter.paintContent: could not create panel buffer: {}", .{err});
-        return;
-    };
-
-    const started = panel_present.nowNs();
-    var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
-    renderer.palette = palette();
-    cc.background.paintIncremental(gpa, &cc.root, &renderer, &buf.stamp);
-    const elapsed_ns = panel_present.nowNs() -| started;
-
-    // A world node reaches its projected view only with the damage we
-    // report (AGENTS.md, "Damage and retained pixels"); buffer-local, at the real raster scale.
-    var region: pixman.Region32 = undefined;
-    region.init();
-    defer region.deinit();
-    const full = cc.painted_scale != scale or cc.background.damage == null;
-    if (cc.background.damage) |box| {
-        const x: i32 = @intFromFloat(@floor(box.x * scale));
-        const y: i32 = @intFromFloat(@floor(box.y * scale));
-        const right: i32 = @intFromFloat(@ceil((box.x + box.w) * scale));
-        const bottom: i32 = @intFromFloat(@ceil((box.y + box.h) * scale));
-        _ = region.unionRect(&region, x, y, @intCast(@max(0, right - x)), @intCast(@max(0, bottom - y)));
+    const width, const height = cc.pixelSize();
+    const count = @as(usize, @intCast(width)) * @as(usize, @intCast(height));
+    if (cc.pixels.len != count) {
+        const pixels = gpa.alloc(u32, count) catch |err| {
+            log.err("could not paint Settings: {}", .{err});
+            return;
+        };
+        gpa.free(cc.pixels);
+        cc.pixels = pixels;
+        cc.pixel_stamp = .{};
+        cc.background.invalidate();
     }
-    _ = cc.server.world.projection.presentOwned(cc.buffer_node, cc.server.renderer, &buf.base, if (full) null else &region);
-    cc.buffer_node.setDestSize(cc.panel_box.width, cc.panel_box.height);
-    buf.base.drop();
-    cc.server.switcher.committed(cc.toplevel);
-    @import("../taskbar/preview.zig").committed(cc.server, cc.toplevel);
-    if (cc.server.input.open_start_menu) |menu| @import("../start_menu/menu_previews.zig").committed(menu, cc.toplevel);
-    panel_present.addPaint(elapsed_ns);
+    var renderer = ui.paint.Renderer.init(cc.pixels, width, height, scale);
+    renderer.palette = palette();
+    cc.background.paintIncremental(gpa, &cc.root, &renderer, &cc.pixel_stamp);
+    if (cc.painted_scale == scale) {
+        if (cc.background.damage) |box| cc.unshown.add(.{
+            .x = @intFromFloat(@floor(box.x)),
+            .y = @intFromFloat(@floor(box.y)),
+            .w = @intFromFloat(@ceil(box.w) + 1),
+            .h = @intFromFloat(@ceil(box.h) + 1),
+        }) else cc.unshown = .whole;
+    } else cc.unshown = .whole;
     cc.painted_scale = scale;
     cc.dirty = false;
     if (cc.idle_timer) |timer| timer.timerUpdate(idle_release_ms) catch {};
@@ -202,14 +197,12 @@ pub fn paintContent(cc: *ControlCenter) void {
 /// How long Settings keeps its repaint caches after its last paint.
 const idle_release_ms = 15_000;
 
-/// Settings left open keeps three window-sized images: the background and
-/// last complete image `Background` repairs from, and the pooled buffer last
-/// shown (about 27 MB at 1076x830 and scale 1.6, 2026-11-25). The node's
-/// texture keeps showing the window; an idle window gives them back, and the
-/// next change paints it whole once.
+/// Settings left open keeps three window-sized images; an idle window gives
+/// them back, and the next change paints it whole once.
 pub fn releaseIdlePixels(cc: *ControlCenter) void {
     if (cc.dirty) return;
     cc.background.deinit(gpa);
-    // Only buffers wlroots has let go of are pooled.
-    PanelBuffer.drainPool();
+    gpa.free(cc.pixels);
+    cc.pixels = &.{};
+    cc.pixel_stamp = .{};
 }

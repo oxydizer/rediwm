@@ -1,8 +1,7 @@
 //! Page selection, search pages and keyboard navigation.
 
 const std = @import("std");
-const wlr = @import("wlroots");
-const gpa = @import("../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const anim = @import("ui").anim;
 const ui = @import("ui");
 const appearance_section = @import("sections/appearance.zig");
@@ -10,7 +9,6 @@ const users_section = @import("sections/users.zig");
 const bluetooth_section = @import("sections/bluetooth.zig");
 const network_section = @import("sections/network.zig");
 const settings_search = @import("search.zig");
-const clipboard = @import("../clipboard.zig");
 const Page = @import("search_index.zig").Page;
 const panel = @import("panel.zig");
 const default_width = panel.default_width;
@@ -49,19 +47,19 @@ pub fn selectSearchPage(cc: *ControlCenter, page: Page) void {
     if (cc.page != page) if (cc.navIndex(page)) |row| cc.nav_selection.retargetTo(anim.nowMs(), @floatFromInt(row), anim.curveFor(.start_glide));
     cc.reveal_nav = true;
     cc.page = page;
-    if (page == .power) cc.server.keyboard_brightness.query(cc.server);
-    if (page == .bluetooth and !cc.server.greeter_mode) {
-        if (cc.panel_box.width == default_width) _ = cc.toplevel.requestSize(1120, cc.panel_box.height);
+    if (page == .power) cc.server.link.act(.query_brightness, null);
+    if (page == .bluetooth) {
+        if (cc.panel_box.width == default_width) _ = cc.window.requestSize(1120, cc.panel_box.height);
         if (cc.server.bluetooth) |manager| manager.opened() else cc.server.bluetooth = @import("../bluetooth.zig").Manager.create(cc.server) catch null;
     }
     if (page == .network or page == .printers) {
         // Start wide enough for the two columns; narrower resized windows
         // stack them and keep the same controls accessible.
-        if (cc.panel_box.width == default_width) _ = cc.toplevel.requestSize(1120, cc.panel_box.height);
+        if (cc.panel_box.width == default_width) _ = cc.window.requestSize(1120, cc.panel_box.height);
         if (page == .network) if (cc.server.network) |manager| manager.opened();
     }
     if (cc.panel_box.width < cc.minimumWidth() or cc.panel_box.height < cc.minimumHeight()) {
-        _ = cc.toplevel.requestSize(@max(cc.panel_box.width, cc.minimumWidth()), @max(cc.panel_box.height, cc.minimumHeight()));
+        _ = cc.window.requestSize(@max(cc.panel_box.width, cc.minimumWidth()), @max(cc.panel_box.height, cc.minimumHeight()));
     }
     cc.relayout();
     cc.scheduleFrame();
@@ -78,12 +76,11 @@ pub fn selectDisplayOutput(cc: *ControlCenter, name: []const u8) void {
     cc.refresh();
 }
 
-pub fn selectedDisplayOutput(cc: *ControlCenter) ?*wlr.Output {
+pub fn selectedDisplayOutput(cc: *const ControlCenter) *const @import("../ipc/protocol_settings.zig").Output {
     if (cc.selected_output_name_len > 0) {
-        const name = cc.selected_output_name[0..cc.selected_output_name_len];
-        if (cc.server.findOutputByName(name)) |output| return output.wlr_output;
+        if (cc.server.findOutput(cc.selected_output_name[0..cc.selected_output_name_len])) |output| return output;
     }
-    return cc.wlr_output;
+    return cc.homeOutput();
 }
 
 /// A search only covers the current page when there are no matches.
@@ -104,7 +101,7 @@ pub fn focusedTextField(cc: *const ControlCenter) ?*ui.layout.Widget {
 }
 
 pub fn cancelPaste(cc: *ControlCenter) void {
-    clipboard.cancelFor(cc);
+    cc.paste_requested = false;
     cc.paste_target = null;
 }
 
@@ -112,16 +109,24 @@ pub fn pasteText(cc: *ControlCenter) void {
     const target = cc.focusedTextField() orelse return;
     if (target.kind != .text_input) return;
     cc.paste_target = target;
-    clipboard.requestText(cc.server, *ControlCenter, onPasted, cc);
+    cc.paste_requested = true;
 }
 
-fn onPasted(cc: *ControlCenter, body: []const u8) void {
+/// The clipboard's text arrived (`app.zig`).
+pub fn pasted(cc: *ControlCenter, body: []const u8) void {
     const target = cc.paste_target orelse return;
     cc.paste_target = null;
-    if (cc.focusedTextField() != target or !cc.hasKeyboardFocus() or cc.server.locker != null or
-        cc.server.polkit_dialog != null or cc.server.input.open_start_menu != null) return;
+    if (cc.focusedTextField() != target or !cc.hasKeyboardFocus() or cc.server.locker != null) return;
     const line = body[0 .. std.mem.indexOfAny(u8, body, "\x00\r\n") orelse body.len];
     if (line.len > 0 and std.unicode.utf8ValidateSlice(line)) _ = cc.selectKey(.{ .paste = line }, false);
+}
+
+/// Puts text on the clipboard; the window host publishes it.
+pub fn copyText(cc: *ControlCenter, text: []const u8) void {
+    const owned = gpa.dupe(u8, text) catch return;
+    gpa.free(cc.copied);
+    cc.copied = owned;
+    cc.copied_revision += 1;
 }
 
 pub fn selectKey(cc: *ControlCenter, key: ui.input.Key, shift: bool) bool {
@@ -133,7 +138,7 @@ pub fn selectKey(cc: *ControlCenter, key: ui.input.Key, shift: bool) bool {
         const outcome = ui.input.current.keyEvent(gpa, key, .{ .shift = shift }) catch return true;
         if (outcome.copy) |body| {
             defer gpa.free(body);
-            clipboard.copyText(cc.server, body);
+            cc.copyText(body);
         }
         cc.requestWidgetRepaint();
         return true;

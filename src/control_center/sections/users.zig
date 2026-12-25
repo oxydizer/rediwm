@@ -6,7 +6,7 @@ const model = @import("../../accounts/model.zig");
 const validation = @import("../../accounts/validation.zig");
 const ui = @import("ui");
 const W = ui.layout.Widget;
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const secret_input = ui.widgets.secret_input;
 extern fn rediwm_polkit_secret_new() ?*anyopaque;
 extern fn rediwm_polkit_secret_free(*anyopaque) void;
@@ -190,10 +190,10 @@ fn problemRows(cc: *panel.ControlCenter, a: std.mem.Allocator, rows: []W, count:
     else
         i18n.fmt(&buffer, i18n.tr("Could not read {path}."), .{ .path = file.path() })) catch file.path();
     const width = @max(180, @as(f32, @floatFromInt(cc.panel_box.width)) - panel.sidebarWidth(cc) - 140);
-    const warning = try panel.paragraph(cc.toplevel.render_scale, a, try a.dupe(u8, headline), width, 12, false);
+    const warning = try panel.paragraph(cc.window.scale, a, try a.dupe(u8, headline), width, 12, false);
     for (warning.children) |*line| line.kind.text.color = panel.palette().danger;
     rows[count.*] = warning;
-    rows[count.* + 1] = try panel.paragraph(cc.toplevel.render_scale, a, effect, width, 12, true);
+    rows[count.* + 1] = try panel.paragraph(cc.window.scale, a, effect, width, 12, true);
     count.* += 2;
 }
 

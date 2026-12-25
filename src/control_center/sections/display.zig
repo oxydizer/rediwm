@@ -1,23 +1,19 @@
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const i18n = @import("i18n");
 // Editable output modes, including backend-tested lower resolutions. Apply
 // selections after input dispatch: a modeset rebuilds output-local trees.
 const std = @import("std");
-const wlr = @import("wlroots");
 
 const layout = @import("ui").layout;
 const theme = @import("ui").theme;
 const Widget = layout.Widget;
-const modes = @import("../../output_modes.zig");
-const main = @import("../../main.zig");
+const main = @import("memory");
 const panel = @import("../panel.zig");
 const setting_save = @import("config").setting_save;
 const output_transform = @import("config").output_transform;
-const Output = @import("../../Output.zig");
-const vrr = @import("../../output/vrr.zig");
-const hdr = @import("../../output/hdr.zig");
-const scroll_tiling = @import("../../scroll_tiling.zig");
+const types = @import("../../ipc/protocol_settings.zig");
+const Output = types.Output;
 const output_config = @import("config").output_config;
 const ScrollDirection = output_config.ScrollDirection;
 const display_arrangement = @import("display_arrangement.zig");
@@ -72,8 +68,8 @@ pub const Section = struct {
     rendering: @import("display_rendering.zig").Section = .{},
     cc: *panel.ControlCenter = undefined,
     arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
-    resolutions: []modes.Choice = &.{},
-    rates: []modes.Choice = &.{},
+    resolutions: []types.Mode = &.{},
+    rates: []types.Mode = &.{},
     initial_resolution: ?usize = null,
     initial_rate: ?usize = null,
     initial_scale: ?usize = null,
@@ -117,7 +113,7 @@ pub const Section = struct {
     sdr_white_value_buf: [32]u8 = undefined,
     hdr_rows: [3]Widget = undefined,
     hdr_row_count: usize = 0,
-    initial_hdr: ?hdr.Mode = null,
+    initial_hdr: ?output_config.Hdr = null,
     initial_sdr_white: ?f32 = null,
     tearing_group_children: [2]Widget = undefined,
     /// Shown only on machines with a lid switch.
@@ -140,23 +136,6 @@ pub const Section = struct {
     make_main: bool = false,
 };
 
-pub fn transformFromWl(transform: anytype) output_transform.Transform {
-    return switch (transform) {
-        .normal => .normal,
-        .@"90" => .@"90",
-        .@"180" => .@"180",
-        .@"270" => .@"270",
-        .flipped => .flipped,
-        .flipped_90 => .flipped_90,
-        .flipped_180 => .flipped_180,
-        .flipped_270 => .flipped_270,
-        else => .normal,
-    };
-}
-
-fn transformIndex(transform: output_transform.Transform) usize {
-    return @intFromEnum(transform);
-}
 
 pub const labelWidget = panel.settingLabel;
 
@@ -173,7 +152,7 @@ fn setRow(out: *Section, index: usize, label: []const u8, comptime fmt: []const 
 
 const rowWidget = panel.settingRow;
 
-pub fn build(out: *Section, cc: *panel.ControlCenter, wlr_output: *wlr.Output) void {
+pub fn build(out: *Section, cc: *panel.ControlCenter, output: *const Output) void {
     out.cc = cc;
     _ = out.arena.reset(.free_all);
     out.resolutions = &.{};
@@ -186,41 +165,34 @@ pub fn build(out: *Section, cc: *panel.ControlCenter, wlr_output: *wlr.Output) v
     out.monitor_labels = &.{};
     out.monitor_names = &.{};
     out.initial_monitor = null;
-    const name = std.mem.span(wlr_output.name);
+    const name = output.name;
     // Plain-text fallback; buildMonitors replaces it unless it bails early.
     setRow(out, row_monitor, i18n.tr("Monitor"), "{s}", .{name});
     buildMonitors(out, name);
-    if (wlr_output.current_mode) |mode| {
-        setRow(out, row_resolution, i18n.tr("Resolution"), "{d} × {d}", .{ mode.width, mode.height });
-        setRow(out, row_refresh, i18n.tr("Refresh rate"), "{d:.3} Hz", .{@as(f64, @floatFromInt(mode.refresh)) / 1000});
+    setRow(out, row_resolution, i18n.tr("Resolution"), "{d} × {d}", .{ output.width, output.height });
+    setRow(out, row_refresh, i18n.tr("Refresh rate"), "{d:.3} Hz", .{@as(f64, @floatFromInt(output.refresh_mhz)) / 1000});
+    if (output.scale == @round(output.scale)) {
+        setRow(out, row_scale, i18n.tr("Display scale"), "{d}×", .{@as(i32, @intFromFloat(output.scale))});
     } else {
-        setRow(out, row_resolution, i18n.tr("Resolution"), "{d} × {d}", .{ wlr_output.width, wlr_output.height });
-        setRow(out, row_refresh, i18n.tr("Refresh rate"), "{d:.3} Hz", .{@as(f64, @floatFromInt(wlr_output.refresh)) / 1000});
-    }
-    if (wlr_output.scale == @round(wlr_output.scale)) {
-        setRow(out, row_scale, i18n.tr("Display scale"), "{d}×", .{@as(i32, @intFromFloat(wlr_output.scale))});
-    } else {
-        setRow(out, row_scale, i18n.tr("Display scale"), "{d:.2}×", .{wlr_output.scale});
+        setRow(out, row_scale, i18n.tr("Display scale"), "{d:.2}×", .{output.scale});
     }
     setRow(out, row_xwayland, i18n.tr("Xwayland scale (global)"), "", .{});
-    const current_transform = transformFromWl(wlr_output.transform);
+    const current_transform = output.transform;
     setRow(out, row_transform, i18n.tr("Transform"), "{s}", .{output_transform.name(current_transform)});
     setRow(out, row_adaptive_sync, i18n.tr("Variable refresh rate"), "{s}", .{i18n.tr("Not supported by this display")});
     setRow(out, row_name, i18n.tr("Output name"), "{s}", .{name});
-    buildScales(out, wlr_output);
+    buildScales(out, output);
 
-    buildChoices(out, wlr_output) catch {
+    buildChoices(out, output) catch {
         out.resolutions = &.{};
         out.rates = &.{};
     };
     buildTransforms(out, current_transform);
-    const vrr_output = Output.fromWlr(wlr_output);
-    if (vrr_output) |output| buildAdaptiveSync(out, output);
+    buildAdaptiveSync(out, output);
     var shown: usize = 0;
     for (out.row_storage, 0..) |row, index| {
         if (index == row_xwayland) continue;
         if (index == row_scroll_direction) {
-            const output = vrr_output orelse continue;
             if (!scrollingInUse(out.cc)) continue;
             buildScrollDirection(out, output);
             out.shown_rows[shown] = out.row_storage[index];
@@ -228,12 +200,12 @@ pub fn build(out: *Section, cc: *panel.ControlCenter, wlr_output: *wlr.Output) v
         shown += 1;
     }
     out.shown_row_count = shown;
-    buildHdr(out, vrr_output);
-    const vrr_note = if (vrr_output) |output| output.vrr.needs_modeset and vrr.mode(output) == .auto else false;
+    buildHdr(out, output);
+    const vrr_note = output.adaptive_sync_needs_modeset and output.adaptive_sync == .auto;
     out.top_children = .{
         panel.sectionTitle(i18n.tr("Display mode")),
         .{ .kind = .container, .direction = .column, .gap = panel.metrics.row_gap, .children = out.shown_rows[0..shown] },
-        panel.description(if (out.failed) i18n.tr("Could not apply that display setting.") else if (out.save_failed) i18n.tr("Could not save the display setting.") else if (vrr_note) i18n.tr("This display changes variable refresh only with a mode switch: choose Always or Off.") else if (wlr_output.modes.empty()) i18n.tr("This output does not advertise editable display modes.") else ""),
+        panel.description(if (out.failed) i18n.tr("Could not apply that display setting.") else if (out.save_failed) i18n.tr("Could not save the display setting.") else if (vrr_note) i18n.tr("This display changes variable refresh only with a mode switch: choose Always or Off.") else if (output.modes.len == 0) i18n.tr("This output does not advertise editable display modes.") else ""),
     };
     buildNightLight(out);
     buildTearing(out);
@@ -272,7 +244,7 @@ pub fn appendPage(out: *Section, cc: *panel.ControlCenter) void {
 
 fn buildLid(out: *Section) void {
     const server = out.cc.server;
-    out.has_lid = server.input.lid.present();
+    out.has_lid = server.state.lid;
     if (!out.has_lid) return;
     const action = server.config.compositor.lid_close;
     out.initial_lid = @intFromEnum(action);
@@ -305,22 +277,17 @@ pub fn pendingLidAction(out: *Section) ?LidAction {
 
 fn buildMonitors(out: *Section, selected_name: []const u8) void {
     const server = out.cc.server;
-    var count: usize = 0;
-    var iterator = server.outputs.iterator(.forward);
-    while (iterator.next()) |_| count += 1;
+    const count = server.state.outputs.len;
     if (count == 0) return;
     const allocator = out.arena.allocator();
     out.monitor_labels = allocator.alloc([]const u8, count) catch return;
     out.monitor_names = allocator.alloc([]const u8, count) catch return;
-    iterator = server.outputs.iterator(.forward);
-    var index: usize = 0;
-    while (iterator.next()) |output| {
-        const output_name = std.mem.span(output.wlr_output.name);
+    for (server.state.outputs, 0..) |output, index| {
+        const output_name = output.name;
         const copy = allocator.dupe(u8, output_name) catch return;
         out.monitor_names[index] = copy;
         out.monitor_labels[index] = copy;
         if (std.mem.eql(u8, selected_name, output_name)) out.initial_monitor = index;
-        index += 1;
     }
     if (out.initial_monitor == null) out.initial_monitor = 0;
     out.row_children[row_monitor] = .{
@@ -344,11 +311,11 @@ fn onMonitorChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     cc.selectDisplayOutput(selected_section.monitor_names[index]);
 }
 
-fn buildScales(out: *Section, output: *wlr.Output) void {
+fn buildScales(out: *Section, output: *const Output) void {
     const server = out.cc.server;
     var configured: ?f32 = null;
     for (server.config.outputs) |config| {
-        if (std.mem.eql(u8, config.name, std.mem.span(output.name))) {
+        if (std.mem.eql(u8, config.name, output.name)) {
             configured = config.scale;
             break;
         }
@@ -364,7 +331,7 @@ fn buildScales(out: *Section, output: *wlr.Output) void {
         .labels = &scale_labels,
         .selected = out.initial_scale,
         .placeholder = placeholder,
-        .disabled = server.scale_override != null,
+        .disabled = server.state.scale_override != null,
     } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } };
     const configured_xwayland = server.config.compositor.xwayland_scale;
     out.initial_xwayland_scale = if (configured_xwayland == 0) 0 else null;
@@ -378,15 +345,19 @@ fn buildScales(out: *Section, output: *wlr.Output) void {
         .placeholder = xwayland_placeholder,
         .disabled = !server.config.compositor.xwayland,
     } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } };
-    const hint = if (server.xwaylandScalePending()) |pending|
-        i18n.fmt(&out.xwayland_hint_buf, i18n.tr("Xwayland: {active}× active. Restart the compositor to apply {pending}×."), .{ .active = server.xwaylandScale(), .pending = pending }) catch ""
+    const hint = if (server.state.xwayland_scale_pending) |pending|
+        i18n.fmt(&out.xwayland_hint_buf, i18n.tr("Xwayland: {active}× active. Restart the compositor to apply {pending}×."), .{ .active = server.state.xwayland_scale, .pending = pending }) catch ""
     else
-        i18n.fmt(&out.xwayland_hint_buf, i18n.tr("Xwayland: {active}× active. Changes require a compositor restart."), .{ .active = server.xwaylandScale() }) catch "";
+        i18n.fmt(&out.xwayland_hint_buf, i18n.tr("Xwayland: {active}× active. Changes require a compositor restart."), .{ .active = server.state.xwayland_scale }) catch "";
     out.xwayland_hint = labelWidget(hint);
     out.xwayland_hint.kind.text.font_size = 12;
-    if (server.scale_override != null) {
+    if (server.state.scale_override != null) {
         out.xwayland_hint.kind.text.content = i18n.tr("REDIWM_SCALE sets scaling; restart to apply Xwayland changes.");
     }
+}
+
+fn transformIndex(transform: output_transform.Transform) usize {
+    return @intFromEnum(transform);
 }
 
 fn scaleFactor(index: usize) f32 {
@@ -408,17 +379,17 @@ pub fn pendingTransform(out: *Section) ?output_transform.Transform {
     return @enumFromInt(selected);
 }
 
-fn buildAdaptiveSync(out: *Section, output: *Output) void {
+fn buildAdaptiveSync(out: *Section, output: *const Output) void {
     // An unsupported display keeps the text row, unless it is on anyway.
-    if (!vrr.supported(output) and !vrr.active(output)) return;
-    out.initial_adaptive_sync = @intFromEnum(vrr.mode(output));
+    if (!output.adaptive_sync_supported and !output.adaptive_sync_active) return;
+    out.initial_adaptive_sync = @intFromEnum(output.adaptive_sync);
     out.row_children[row_adaptive_sync][1] = .{ .name = "adaptive_sync", .kind = .{ .select = .{
         .labels = panel.translatedLabels(&adaptive_sync_labels),
         .selected = out.initial_adaptive_sync,
     } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } };
 }
 
-pub fn pendingAdaptiveSync(out: *Section) ?vrr.Mode {
+pub fn pendingAdaptiveSync(out: *Section) ?output_config.AdaptiveSync {
     if (out.row_children[row_adaptive_sync][1].kind != .select) return null;
     const selected = out.row_children[row_adaptive_sync][1].kind.select.selected orelse return null;
     if (selected == out.initial_adaptive_sync or selected >= adaptive_sync_labels.len) return null;
@@ -429,16 +400,14 @@ pub fn pendingAdaptiveSync(out: *Section) ?vrr.Mode {
 fn scrollingInUse(cc: *panel.ControlCenter) bool {
     const server = cc.server;
     if (server.config.compositor.desktop_mode == .scrolling) return true;
-    const spaces = &server.world.workspaces;
+    const spaces = &server.state.workspaces;
     if (!spaces.active) return false;
-    for (spaces.slots, 1..) |slot, id| {
-        if (slot.exists and spaces.layoutOf(@intCast(id)) == .scrolling) return true;
-    }
+    for (spaces.items) |space| if (space.exists and space.layout == .scrolling) return true;
     return false;
 }
 
-fn buildScrollDirection(out: *Section, output: *Output) void {
-    out.initial_scroll_direction = @intFromEnum(scroll_tiling.setting(output));
+fn buildScrollDirection(out: *Section, output: *const Output) void {
+    out.initial_scroll_direction = @intFromEnum(output.scroll_direction);
     out.row_children[row_scroll_direction] = .{ labelWidget(i18n.tr("Scrolling direction")), .{ .name = "scroll_direction", .kind = .{ .select = .{
         .labels = panel.translatedLabels(&scroll_direction_labels),
         .selected = out.initial_scroll_direction,
@@ -472,21 +441,20 @@ fn displaySliderRow(children: *[2]Widget, controls: *[2]Widget, readout: *[3]Wid
     return row;
 }
 
-fn buildHdr(out: *Section, maybe_output: ?*Output) void {
+fn buildHdr(out: *Section, output: *const Output) void {
     out.initial_hdr = null;
     out.initial_sdr_white = null;
     out.hdr_row_children = .{ labelWidget(i18n.tr("HDR")), valueWidget(i18n.tr("Not supported by this display")) };
     out.hdr_rows[0] = rowWidget(&out.hdr_row_children);
     out.hdr_row_count = 1;
-    const output = maybe_output orelse return;
     // An unsupported display keeps the text row, unless HDR is on anyway.
-    if (!hdr.supported(output) and !hdr.active(output)) return;
-    const mode = hdr.mode(output);
+    if (!output.hdr_supported and !output.hdr_active) return;
+    const mode = output.hdr;
     out.initial_hdr = mode;
     out.hdr_row_children[0] = panel.sectionTitle(i18n.tr("HDR"));
     out.hdr_row_children[1] = .{ .name = "hdr", .kind = .{ .toggle = .{ .style = .settings, .on = mode == .on, .on_change = &onHdrToggled } } };
     out.hdr_rows[0] = rowWidget(&out.hdr_row_children);
-    const nits = hdr.sdrWhite(output);
+    const nits = output.sdr_white;
     const slider_nits = nits;
     out.initial_sdr_white = slider_nits;
     const brightness = std.fmt.bufPrint(&out.sdr_white_value_buf, "{d:.0}", .{slider_nits}) catch "";
@@ -497,7 +465,7 @@ fn buildHdr(out: *Section, maybe_output: ?*Output) void {
     out.hdr_row_count += 1;
     // Report driver refusal, or explain the remaining experimental status.
     out.hdr_rows[out.hdr_row_count] = .{ .kind = .{ .text = .{
-        .content = if (mode == .on and hdr.refused(output))
+        .content = if (mode == .on and output.hdr_refused)
             i18n.tr("This display or its driver did not accept HDR in this mode, so it stays SDR.")
         else
             i18n.tr("HDR is experimental."),
@@ -516,10 +484,10 @@ fn onSdrWhiteChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     out.cc.requestRepaint();
 }
 
-pub fn pendingHdr(out: *Section) ?hdr.Mode {
+pub fn pendingHdr(out: *Section) ?output_config.Hdr {
     const initial = out.initial_hdr orelse return null;
     if (out.hdr_row_children[1].kind != .toggle) return null;
-    const mode: hdr.Mode = if (out.hdr_row_children[1].kind.toggle.on) .on else .off;
+    const mode: output_config.Hdr = if (out.hdr_row_children[1].kind.toggle.on) .on else .off;
     return if (mode != initial) mode else null;
 }
 
@@ -589,7 +557,6 @@ fn onNightLightToggled(owner: ?*anyopaque, _: usize, on: bool) void {
     const server = out.cc.server;
     if (server.config.night_light.enabled == on) return;
     server.config.night_light.enabled = on;
-    server.night_light.reconfigure(server.config.night_light);
     save_jobs.queue(server, setting_save.saveNightLight, .{ "enabled", on }, .{}) catch |err| {
         std.log.warn("could not save night_light enabled: {}", .{err});
     };
@@ -601,7 +568,6 @@ fn onNightLightTemperatureChanged(owner: ?*anyopaque, _: usize, value: f32) void
     const temp: u16 = @intFromFloat(@round(std.math.clamp(value, nl_temp_min, nl_temp_max)));
     if (server.config.night_light.temperature != temp) {
         server.config.night_light.temperature = temp;
-        server.night_light.reconfigure(server.config.night_light);
         if (!@import("../slider_live.zig").holdNightLight(section(owner).cc)) {
             save_jobs.queue(server, setting_save.saveNightLight, .{ "temperature", temp }, .{}) catch |err| {
                 std.log.warn("could not save night_light temperature: {}", .{err});
@@ -615,25 +581,24 @@ fn onNightLightTemperatureChanged(owner: ?*anyopaque, _: usize, value: f32) void
 }
 
 // Keep every advertised mode and any accepted lower-resolution candidates.
-fn buildChoices(out: *Section, output: *wlr.Output) !void {
+fn buildChoices(out: *Section, output: *const Output) !void {
     const allocator = out.arena.allocator();
-    var choices: std.ArrayList(modes.Choice) = .empty;
-    var iterator = output.modes.iterator(.forward);
-    while (iterator.next()) |mode| try choices.append(allocator, modes.Choice.fromMode(mode));
-    try modes.appendCustom(allocator, &choices, output);
+    var choices: std.ArrayList(types.Mode) = .empty;
+    try choices.appendSlice(allocator, output.modes);
+    try choices.appendSlice(allocator, output.custom_modes);
     const sorted = choices.items;
     const count = sorted.len;
-    const resolutions = try allocator.alloc(modes.Choice, count);
-    const rates = try allocator.alloc(modes.Choice, count);
+    const resolutions = try allocator.alloc(types.Mode, count);
+    const rates = try allocator.alloc(types.Mode, count);
     const resolution_labels = try allocator.alloc([]const u8, count);
     const rate_labels = try allocator.alloc([]const u8, count);
     var resolution_count: usize = 0;
     var rate_count: usize = 0;
-    std.mem.sort(modes.Choice, sorted, {}, struct {
-        fn less(_: void, left: modes.Choice, right: modes.Choice) bool {
+    std.mem.sort(types.Mode, sorted, {}, struct {
+        fn less(_: void, left: types.Mode, right: types.Mode) bool {
             if (left.width != right.width) return left.width > right.width;
             if (left.height != right.height) return left.height > right.height;
-            return left.refresh > right.refresh;
+            return left.refresh_mhz > right.refresh_mhz;
         }
     }.less);
     for (sorted) |mode| {
@@ -653,15 +618,15 @@ fn buildChoices(out: *Section, output: *wlr.Output) !void {
         if (mode.width != output.width or mode.height != output.height) continue;
         found = false;
         for (rates[0..rate_count]) |existing| {
-            if (existing.refresh == mode.refresh) {
+            if (existing.refresh_mhz == mode.refresh_mhz) {
                 found = true;
                 break;
             }
         }
         if (!found) {
             rates[rate_count] = mode;
-            rate_labels[rate_count] = try std.fmt.allocPrint(allocator, "{d:.3} Hz", .{@as(f64, @floatFromInt(mode.refresh)) / 1000});
-            if (mode.refresh == output.refresh) out.initial_rate = rate_count;
+            rate_labels[rate_count] = try std.fmt.allocPrint(allocator, "{d:.3} Hz", .{@as(f64, @floatFromInt(mode.refresh_mhz)) / 1000});
+            if (mode.refresh_mhz == output.refresh_mhz) out.initial_rate = rate_count;
             rate_count += 1;
         }
     }
@@ -674,7 +639,7 @@ fn buildChoices(out: *Section, output: *wlr.Output) !void {
 }
 
 /// Called after dispatch, so committing a mode can safely rebuild this tree.
-pub fn pendingMode(out: *Section, output: *wlr.Output) ?modes.Choice {
+pub fn pendingMode(out: *Section, output: *const Output) ?types.Mode {
     if (out.row_children[row_resolution][1].kind != .select) return null;
     const resolution = out.row_children[row_resolution][1].kind.select.selected;
     if (resolution != out.initial_resolution) {
@@ -682,12 +647,11 @@ pub fn pendingMode(out: *Section, output: *wlr.Output) ?modes.Choice {
         // Preserve the current refresh if possible; otherwise use the closest
         // supported rate, preferring the higher rate on a tie.
         var best = chosen;
-        var iterator = output.modes.iterator(.forward);
-        while (iterator.next()) |mode| {
+        for (output.modes) |mode| {
             if (mode.width != chosen.width or mode.height != chosen.height) continue;
-            const distance = @abs(@as(i64, mode.refresh) - output.refresh);
-            const best_distance = @abs(@as(i64, best.refresh) - output.refresh);
-            if (distance < best_distance or (distance == best_distance and mode.refresh > best.refresh)) best = modes.Choice.fromMode(mode);
+            const distance = @abs(@as(i64, mode.refresh_mhz) - output.refresh_mhz);
+            const best_distance = @abs(@as(i64, best.refresh_mhz) - output.refresh_mhz);
+            if (distance < best_distance or (distance == best_distance and mode.refresh_mhz > best.refresh_mhz)) best = mode;
         }
         return best;
     }

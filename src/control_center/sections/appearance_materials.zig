@@ -1,17 +1,16 @@
 //! Independent popup and taskbar material selectors.
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const i18n = @import("i18n");
 const Widget = @import("ui").layout.Widget;
-const main = @import("../../main.zig");
+const main = @import("memory");
 const setting_save = @import("config").setting_save;
 const types = @import("config").types;
 const panel = @import("../panel.zig");
 const appearance = @import("appearance.zig");
 const Section = appearance.Section;
 const section = @import("appearance_dock.zig").section;
-const laser_scene = @import("../../effects/laser_scene.zig");
 
 pub const px_popup_material_intensity = 28;
 const px_taskbar = appearance.px_taskbar_material_intensity;
@@ -69,13 +68,9 @@ fn Selection(comptime key: []const u8, comptime Preset: type) type {
                 return;
             };
             const c = &server.config.compositor;
-            const was_wanted = laser_scene.wanted(c.*);
             @field(c.*, key ++ "_enabled") = preset != null;
             if (preset) |value| @field(c.*, key) = value;
-            if (laser_scene.wanted(c.*) != was_wanted) @import("../../effects/window_move.zig").configure(server);
-            if (comptime std.mem.eql(u8, key, "taskbar_material")) server.refreshTaskbarsGeometry();
             if (server.input.open_control_center) |cc| cc.refresh();
-            server.scheduleFrames();
         }
     };
 }
@@ -96,7 +91,6 @@ fn Intensity(comptime key: []const u8, comptime idx: usize) type {
             @field(server.config.compositor, key) = value;
             const control = &self.px[idx];
             control.updateValue(std.fmt.bufPrint(&control.value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(raw)))}) catch "?");
-            server.scheduleFrames();
             if (@import("../slider_live.zig").hold(self.cc, key)) return;
             save_jobs.queue(server, setting_save.saveCompositor, .{ key, value }, .{}) catch |err| {
                 std.log.warn("could not save {s}: {}", .{ key, err });
@@ -108,7 +102,6 @@ fn Intensity(comptime key: []const u8, comptime idx: usize) type {
 fn animatedSaved(server: *Server, enabled: bool, result: anyerror!void) void {
     if (result) |_| {
         server.config.compositor.popup_material_animated = enabled;
-        server.scheduleFrames();
     } else |err| {
         std.log.warn("could not save popup material animation: {}", .{err});
     }

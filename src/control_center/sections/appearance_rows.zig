@@ -131,7 +131,7 @@ pub fn buildThemeRows(out: *Section, arena: std.mem.Allocator) ?usize {
 /// The app color buttons and the dark mode toggle.
 pub fn buildColorRows(out: *Section, arena: std.mem.Allocator, pal: theme.Theme) void {
     const following = out.cc.server.config.compositor.follow_app_colors;
-    const busy = out.cc.server.app_colors.job != null;
+    const busy = out.cc.server.state.app_colors.busy;
     out.follow_colors_children = .{
         labelWidget(i18n.tr("Follow RediWM application colors")),
         .{ .name = "follow_app_colors", .kind = .{ .toggle = .{ .on = following, .owner = out, .on_change = &appearance_colors.onFollowChanged } } },
@@ -304,14 +304,13 @@ pub fn MotionToggle(comptime key: []const u8) type {
             @import("../../config_runtime/save_jobs.zig").queueWith(server, @import("config").setting_save.saveCompositor, .{ key, on }, .{}, on, saved) catch |err| saved(server, on, err);
         }
 
-        fn saved(server: *@import("../../Server.zig"), enabled: bool, result: anyerror!void) void {
+        fn saved(server: *@import("../Host.zig"), enabled: bool, result: anyerror!void) void {
             result catch |err| {
                 std.log.warn("could not save " ++ key ++ ": {}", .{err});
                 if (server.input.open_control_center) |cc| cc.refresh();
                 return;
             };
             @field(server.config.compositor, key) = enabled;
-            server.scheduleFrames();
         }
     };
 }
@@ -396,7 +395,7 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, tokens: theme.Them
         for (cursor_options, labels) |option, *label| label.* = option.label(cursor_themes);
         cursor_labels = labels;
     } else |_| {}
-    const active_cursor = cursor_theme.choiceFor(out.cc.server.input.cursorThemeName(), out.cc.server.input.hyprcursorThemeName());
+    const active_cursor = cursor_theme.choiceFor(out.cc.server.cursorThemeName(), out.cc.server.hyprcursorThemeName());
     out.cursor_row_children = .{
         labelWidget(i18n.tr("Cursor theme")),
         .{

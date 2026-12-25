@@ -216,7 +216,7 @@ pub fn minimize(toplevel: *Toplevel) void {
             adapter.xsurface.restack(null, .below);
         },
         .xdg => |*adapter| setXdgSuspended(adapter, true),
-        .placeholder, .shell => {},
+        .placeholder => {},
     }
 
     // Move to the back of the stack so the taskbar's active-window mark and
@@ -296,7 +296,7 @@ pub fn restore(toplevel: *Toplevel) void {
     switch (toplevel.backend) {
         .xwayland => |*adapter| adapter.xsurface.setMinimized(false),
         .xdg => |*adapter| setXdgSuspended(adapter, false),
-        .placeholder, .shell => {},
+        .placeholder => {},
     }
     toplevel.server.world.focus(toplevel);
     @import("../effects/crt.zig").powerOn(toplevel);

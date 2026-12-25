@@ -132,10 +132,7 @@ pub const Previews = struct {
             const slot = self.claim(root, id) orelse continue;
             slot.id = id;
             slot.used = true;
-            const live = if (window.backend == .shell and slot.content.shown != 0)
-                true // The Settings paint path replaces this owned buffer on publication.
-            else
-                binding.followWindow(&slot.content, window) != null;
+            const live = binding.followWindow(&slot.content, window) != null;
             if (!live or !paintChrome(slot, card.row, box, menu.wlr_output.scale, self.chrome_stamp, menu.dispatcher.focused))
             {
                 slot.clear();
@@ -174,16 +171,6 @@ pub const Previews = struct {
         }
     }
 };
-
-/// Share a compositor-owned Settings body only when Settings publishes it.
-pub fn committed(menu: *StartMenu, window: *@import("../Toplevel.zig")) void {
-    if (window.backend != .shell or menu.state == .closing) return;
-    for (menu.previews.slots.items) |*slot| {
-        if (slot.id != window.id) continue;
-        if (binding.followWindow(&slot.content, window) == null) slot.clear();
-        menu.wlr_output.scheduleFrame();
-    }
-}
 
 fn noInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
     return false;

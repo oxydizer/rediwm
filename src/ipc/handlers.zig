@@ -34,7 +34,6 @@ pub const ClipRect = handlers_panels.ClipRect;
 pub const PanelRoot = handlers_panels.PanelRoot;
 pub const PanelRegistryEntry = handlers_panels.PanelRegistryEntry;
 pub const resolveStartMenu = handlers_panels.resolveStartMenu;
-pub const resolveControlCenter = handlers_panels.resolveControlCenter;
 pub const controlCenterState = handlers_panels.controlCenterState;
 pub const resolvePowerMenu = handlers_panels.resolvePowerMenu;
 pub const resolveDock = handlers_panels.resolveDock;
@@ -90,7 +89,7 @@ pub fn handleRequest(
     if (protocol.commands.requiresAutomation(request) and !automationEnabled(server))
         return .{ .err = "AutomationDisabled: set [ipc] automation = true and restart rediwm" };
     if (server.polkit_dialog != null) switch (request) {
-        .get_shell_state, .get_state, .get_input_state, .get_widget_tree, .outputs, .windows, .version, .capabilities, .event_stream, .event_stream_filtered => {},
+        .get_shell_state, .get_state, .get_input_state, .get_widget_tree, .get_settings_state, .outputs, .windows, .version, .capabilities, .event_stream, .event_stream_filtered => {},
         .action => |act| switch (act) {
             .wait_for_frame => {},
             else => return .{ .err = "AuthenticationActive" },
@@ -116,6 +115,7 @@ pub fn handleRequest(
         .get_processes => return @import("processes.zig").start(server, request_id, client),
         .get_keyboard_layouts => return .{ .ok = .{ .keyboard_layouts = try @import("../input/layouts.zig").inspect(server, allocator) } },
         .get_input_sources => return .{ .ok = .{ .input_sources = try inputSourcesData(server, allocator) } },
+        .get_settings_state => return @import("settings_state.zig").state(server, allocator),
         .get_touchscreens => {
             const touch = @import("../input/touch.zig");
             var list = std.ArrayList(protocol.TouchscreenData).empty;
@@ -270,6 +270,7 @@ pub fn handleAction(
             const pending = @import("settings.zig").setNightLight(server, args.enabled, args.temperature, args.persist, reply) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = if (pending and reply != null) .async_pending else .handled };
         },
+        .settings_action => |act| return @import("settings_state.zig").run(server, client, request_id, act),
         .open_appearance => {
             server.openAppearance();
             return .{ .ok = .handled };
@@ -362,9 +363,9 @@ pub fn handleAction(
             server.scheduleFrames();
             return .{ .ok = .handled };
         },
-        .open_control_center => {
+        .open_control_center => |args| {
             const output = server.getDefaultOutput() orelse return .{ .err = "NoOutput" };
-            output.toggleControlCenter();
+            output.openSettings(if (args.page) |page| .{ .page = page } else .any);
             server.scheduleFrames();
             return .{ .ok = .handled };
         },
@@ -381,7 +382,7 @@ pub fn handleAction(
                 return .{ .err = "UnknownPanel" };
             switch (panel) {
                 .start_menu => out.closeStartMenu(),
-                .control_center => out.closeControlCenter(),
+                .control_center => @import("../session/settings_app.zig").close(server),
                 .power_menu => out.closePowerMenu(),
             }
             server.scheduleFrames();
@@ -537,14 +538,12 @@ pub const DumpTarget = enum {
     titlebar,
     taskbar,
     start_menu,
-    control_center,
     power_menu,
 
     pub fn missingError(comptime target: DumpTarget) []const u8 {
         return switch (target) {
             .taskbar => "NoTaskbar",
             .start_menu => "StartMenuNotOpen",
-            .control_center => "ControlCenterNotOpen",
             .power_menu => "PowerMenuNotOpen",
             .titlebar => @compileError("window targets have no panel"),
         };

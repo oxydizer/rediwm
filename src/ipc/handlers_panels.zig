@@ -3,7 +3,7 @@
 const std = @import("std");
 const wlr = @import("wlroots");
 const Output = @import("../Output.zig");
-const ControlCenter = @import("../control_center/panel.zig").ControlCenter;
+const Server = @import("../Server.zig");
 const protocol = @import("protocol.zig");
 const ui = @import("ui");
 
@@ -70,21 +70,28 @@ pub fn resolveStartMenu(out: *Output) ?PanelRoot {
     return .{ .root = &start_menu.root, .box = start_menu.panel_box };
 }
 
-pub fn resolveControlCenter(out: *Output) ?PanelRoot {
-    const cc = out.server.input.open_control_center orelse return null;
-    return .{ .root = &cc.root, .box = cc.screenBox(), .toplevel = cc.toplevel };
-}
-
-pub fn controlCenterState(cc: *const ControlCenter, now: i64) protocol.PanelStateData {
-    const box = @import("../world/panorama.zig").layoutBoxFor(cc.toplevel, cc.screenBox());
-    const toplevel = cc.toplevel;
-    const opened = toplevel.map_motion.settled(now) and toplevel.map_opacity.settled(now);
+/// The Settings window, a client: where it is, not what it shows.
+pub fn controlCenterState(server: *Server, now: i64) ?protocol.PanelStateData {
+    const top = @import("../session/settings_app.zig").window(server) orelse return null;
+    const client = top.clientGeometry();
+    const left = top.clientLeft();
+    const above = top.titlebarHeight();
+    const from = top.frameWorld(@floatFromInt(left), @floatFromInt(above));
+    const to = top.frameWorld(@floatFromInt(left + client.width), @floatFromInt(above + client.height));
+    // As shown: a zoomed window's box is that much smaller.
+    const a = server.world.toLayout(from.x, from.y);
+    const b = server.world.toLayout(to.x, to.y);
+    const box = @import("../world/panorama.zig").layoutBoxFor(top, .{
+        .x = @intFromFloat(@round(a.x)),
+        .y = @intFromFloat(@round(a.y)),
+        .width = @intFromFloat(@round(b.x - a.x)),
+        .height = @intFromFloat(@round(b.y - a.y)),
+    });
     return .{
-        .state = if (toplevel.minimized) "minimized" else "open",
-        .progress = toplevel.map_opacity.value(now),
-        .is_settled = opened and cc.settled(),
+        .state = if (top.minimized) "minimized" else "open",
+        .progress = top.map_opacity.value(now),
+        .is_settled = top.map_motion.settled(now) and top.map_opacity.settled(now),
         .box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
-        .category = @tagName(cc.page),
     };
 }
 
@@ -167,7 +174,6 @@ pub const panel_registry = [_]PanelRegistryEntry{
     .{ .name = "window_picker", .resolve = resolveWindowPicker },
     .{ .name = "input_sources", .resolve = resolveInputSources },
     .{ .name = "start_menu", .resolve = resolveStartMenu },
-    .{ .name = "control_center", .resolve = resolveControlCenter },
     .{ .name = "power_menu", .resolve = resolvePowerMenu },
     .{ .name = "volume_popup", .resolve = resolveVolumePopup },
     .{ .name = "toast", .resolve = resolveToast },

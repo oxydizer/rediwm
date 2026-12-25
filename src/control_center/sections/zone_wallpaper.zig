@@ -2,11 +2,10 @@
 const std = @import("std");
 const ui = @import("ui");
 const i18n = @import("i18n");
-const gpa = @import("../../main.zig").gpa;
 const panel = @import("../panel.zig");
 const picker = @import("../folder_picker.zig");
-const zones = @import("../../hybrid_zones.zig");
-const ws = @import("../../workspaces.zig");
+const types = @import("../../ipc/protocol_settings.zig");
+const count = @import("config").workspace_layout.workspace_count;
 const CC = panel.ControlCenter;
 const W = ui.layout.Widget;
 
@@ -14,15 +13,20 @@ fn chooseName(first: bool) []const u8 {
     return if (first) "zone_a_wallpaper" else "zone_b_wallpaper";
 }
 
-pub fn open(out: *@import("../../Output.zig"), id: u8) void {
-    if (out.server.input.open_control_center) |cc| if (cc.is_welcome) return @import("../welcome.zig").openZoneSettings(cc, id);
-    out.toggleControlCenter();
-    if (out.server.input.open_control_center) |cc| show(cc, id);
+/// Slots above `count` are the first zones, of workspace `id - count`.
+fn ownerOf(id: u8) u8 {
+    return if (id > count) id - count else id;
+}
+
+pub fn zoneOf(cc: *CC, id: u8) ?types.Zone {
+    if (id == 0 or id > 2 * count or !cc.server.state.workspaces.active) return null;
+    const pair = cc.server.workspace(ownerOf(id)).zones orelse return null;
+    return pair[if (id > count) 0 else 1];
 }
 
 pub fn show(cc: *CC, id: u8) void {
-    if (zones.settings(&cc.server.world.workspaces, id) == null) return;
-    cc.desktop.selected_workspace = zones.owner(id);
+    if (zoneOf(cc, id) == null) return;
+    cc.desktop.selected_workspace = ownerOf(id);
     cc.desktop.header_zone = id;
     cc.desktop.message = "";
     cc.search.destination = null;
@@ -30,15 +34,12 @@ pub fn show(cc: *CC, id: u8) void {
 }
 
 pub fn controls(cc: *CC, a: std.mem.Allocator, id: u8) !W {
-    const first = id > ws.count;
-    const manager = &cc.server.world.workspaces;
-    const path = zones.settings(manager, id).?.wallpaper;
+    const first = id > count;
+    const zone = zoneOf(cc, id) orelse return error.NoZone;
+    const path = zone.wallpaper;
     const busy = picker.running();
     const title = if (first) i18n.tr("Zone A wallpaper") else i18n.tr("Zone B wallpaper");
-    const failed = if (path) |value| blk: {
-        const out = manager.slots[zones.owner(id) - 1].output orelse break :blk false;
-        break :blk out.workspace_id == zones.owner(id) and out.zone_headers.wallpapers.forZone(id).failed(value);
-    } else false;
+    const failed = zone.wallpaper_failed;
     const description = if (failed) i18n.tr("Could not load this wallpaper.") else if (path) |value| try a.dupe(u8, std.fs.path.basename(value)) else i18n.tr("Desktop wallpaper");
     const buttons = try a.dupe(W, &.{
         .{ .name = chooseName(first), .kind = .{ .button = .{ .label = i18n.tr("Choose image…"), .on_click = choose, .owner = cc, .id = id, .state = if (busy) .disabled else .idle } } },
@@ -59,9 +60,9 @@ pub fn back(raw: ?*anyopaque, _: usize) void {
 
 fn choose(raw: ?*anyopaque, id: usize) void {
     const cc: *CC = @ptrCast(@alignCast(raw orelse return));
-    const zone = zones.settings(&cc.server.world.workspaces, @intCast(id)) orelse return;
+    const zone = zoneOf(cc, @intCast(id)) orelse return;
     picker.startWithOptions(cc.server, .{
-        .title = if (id > ws.count) i18n.tr("Zone A wallpaper") else i18n.tr("Zone B wallpaper"),
+        .title = if (id > count) i18n.tr("Zone A wallpaper") else i18n.tr("Zone B wallpaper"),
         .accept_label = i18n.tr("Use wallpaper"),
         .current_folder = if (zone.wallpaper) |value| std.fs.path.dirname(value) orelse "" else "",
         .filters = &.{.{ .name = i18n.tr("Wallpaper images"), .rules = &.{
@@ -86,33 +87,12 @@ fn chosen(raw: ?*anyopaque, path: ?[]const u8) void {
     cc.refresh();
 }
 
-pub fn workspaceMerged(cc: *CC, id: u8) void {
-    if (cc.desktop.header_zone) |slot| if (zones.owner(slot) == id) {
-        cc.desktop.header_zone = null;
-    };
-    if (cc.desktop.picking_zone) |slot| if (zones.owner(slot) == id) {
-        picker.cancelFor(cc);
-        cc.desktop.picking_zone = null;
-    };
-}
-
 fn reset(raw: ?*anyopaque, id: usize) void {
     const cc: *CC = @ptrCast(@alignCast(raw orelse return));
     set(cc, @intCast(id), null);
 }
 
 fn set(cc: *CC, id: u8, path: ?[]const u8) void {
-    const server = cc.server;
-    const manager = &server.world.workspaces;
-    const zone = zones.edit(manager, id) orelse return;
-    const owned = if (path) |value| gpa.dupe(u8, value) catch return else null;
-    if (zone.wallpaper) |old| gpa.free(old);
-    zone.wallpaper = owned;
-    if (manager.slots[zones.owner(id) - 1].output) |out| {
-        if (out.workspace_id == zones.owner(id)) out.zone_headers.wallpapers.forZone(id).clear();
-    }
-    if (server.layout_autosave) |save| save.touch(&.{zones.owner(id)});
     cc.desktop.message = "";
-    cc.refresh();
-    server.scheduleFrames();
+    cc.server.link.act(.{ .zone_wallpaper = .{ .zone = id, .path = path } }, null);
 }
