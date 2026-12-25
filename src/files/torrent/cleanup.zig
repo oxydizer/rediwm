@@ -18,6 +18,8 @@ const Error = engine.Error;
 
 /// `platform/safe_fs.c`: opens a folder in `parent`, follows no link and enters no
 /// other file system.
+/// `rediwm_fs_open_root` opens an absolute path from "/", and follows no link.
+extern fn rediwm_fs_open_root(path: [*:0]const u8, out: *c_int) c_int;
 extern fn rediwm_fs_open_child(parent: c_int, name: [*:0]const u8, out: *c_int) c_int;
 
 pub fn run(arena: Allocator, transfer: *const Transfer, state_dir: []const u8, failure: *Failure) Error!void {
@@ -136,7 +138,7 @@ fn remove(arena: Allocator, transfer: *const Transfer, folder: [:0]const u8, fai
     if (c.fstat(root, &info) != 0 or info.st_uid != c.getuid() or !storage.isStorage(transfer, &info))
         return failure.refuse("Isolated torrent storage identity changed");
     try storage.protectSource(arena, transfer, place.path, failure);
-    const level: Level = .{ .folder = root, .info = &info, .parent = parent, .name = place.name, .above = null };
+    const level: Level = .{ .folder = root, .info = &info, .parent = parent, .name = place.name, .above = .{ .path = place.parent } };
     try removeContents(&level, failure);
     if (c.fsync(root) != 0) return failure.refuse("Cannot sync cleaned torrent storage");
     try level.check(failure);
@@ -150,16 +152,38 @@ const Level = struct {
     info: *const c.struct_stat,
     parent: c_int,
     name: [:0]const u8,
-    above: ?*const Level,
+    /// The folder above, or for the storage the path of the one that holds it.
+    above: union(enum) { level: *const Level, path: [:0]const u8 },
 
-    /// Refuses unless this folder and all above it are where they were, up to the
-    /// one that holds the storage. An open folder can be moved, and stays open: what
-    /// is in it is then not ours to delete any more. Linux has no call that checks
-    /// and removes at once, so a move in the moment between can cost one entry.
+    /// Refuses unless this folder and all above it, up to "/", are where they were.
+    /// An open folder can be moved, and stays open: what is in it is then not ours to
+    /// delete any more. Call it last before each removal. Linux has no call that
+    /// checks and removes at once, so a move in the moment between can cost one entry.
     fn check(self: *const Level, failure: *Failure) Error!void {
-        var next: ?*const Level = self;
-        while (next) |level| : (next = level.above) if (!same(level.info, look(level.parent, level.name)))
-            return failure.refuse(if (level.above == null) "Isolated torrent storage was replaced" else "Cleanup directory was replaced");
+        var level = self;
+        while (true) {
+            const here = same(level.info, look(level.parent, level.name));
+            switch (level.above) {
+                .level => |above| {
+                    if (!here) return failure.refuse("Cleanup directory was replaced");
+                    level = above;
+                },
+                .path => |path| {
+                    if (!here or !isAt(level.parent, path)) return failure.refuse("Isolated torrent storage was replaced");
+                    return;
+                },
+            }
+        }
+    }
+
+    fn isAt(folder: c_int, path: [:0]const u8) bool {
+        var fd: c_int = -1;
+        if (rediwm_fs_open_root(path, &fd) != 0) return false;
+        defer _ = c.close(fd);
+        var found: c.struct_stat = undefined;
+        var pinned: c.struct_stat = undefined;
+        return c.fstat(fd, &found) == 0 and c.fstat(folder, &pinned) == 0 and
+            found.st_dev == pinned.st_dev and found.st_ino == pinned.st_ino;
     }
 };
 
@@ -183,10 +207,10 @@ fn removeContents(level: *const Level, failure: *Failure) Error!void {
         if (std.mem.eql(u8, listed, ".") or std.mem.eql(u8, listed, "..")) continue;
         var buffer: [256]u8 = undefined;
         const name = std.fmt.bufPrintSentinel(&buffer, "{s}", .{listed}, 0) catch return failure.refuse("Cannot inspect torrent directory entry");
-        try level.check(failure);
         const found = look(folder, name);
         if (found != .entry) return failure.refuse("Cannot inspect torrent directory entry");
         if (!isFolder(&found.entry)) {
+            try level.check(failure);
             if (c.unlinkat(folder, name, 0) != 0) return failure.refuse("Cannot remove torrent directory entry");
             continue;
         }
@@ -194,7 +218,7 @@ fn removeContents(level: *const Level, failure: *Failure) Error!void {
         defer _ = c.close(child);
         var opened: c.struct_stat = undefined;
         if (c.fstat(child, &opened) != 0 or !same(&opened, found)) return failure.refuse("Cleanup directory identity changed");
-        const below: Level = .{ .folder = child, .info = &opened, .parent = folder, .name = name, .above = level };
+        const below: Level = .{ .folder = child, .info = &opened, .parent = folder, .name = name, .above = .{ .level = level } };
         try removeContents(&below, failure);
         try below.check(failure);
         if (c.unlinkat(folder, name, c.AT_REMOVEDIR) != 0) return failure.refuse("Cannot remove torrent subdirectory");
@@ -438,9 +462,10 @@ test "contents go, and what links name stays" {
     defer _ = c.close(folder);
     var info: c.struct_stat = undefined;
     try testing.expectEqual(0, c.fstat(folder, &info));
-    const path = try storage.join(a, root, "in");
-    try removeContents(&.{ .folder = folder, .info = &info, .parent = c.AT_FDCWD, .name = path, .above = null }, &failure);
-    try testing.expectEqual(0, c.unlinkat(c.AT_FDCWD, path, c.AT_REMOVEDIR));
+    const parent = try storage.openFolder(a, root, &failure);
+    defer _ = c.close(parent);
+    try removeContents(&.{ .folder = folder, .info = &info, .parent = parent, .name = "in", .above = .{ .path = root } }, &failure);
+    try testing.expectEqual(0, c.unlinkat(parent, "in", c.AT_REMOVEDIR));
     try tmp.dir.access(io, "out/kept/file", .{});
     // It opens a folder in the folder, and nothing by way of a link.
     try testing.expectEqual(0, c.symlink("kept", try storage.join(a, root, "out/link")));

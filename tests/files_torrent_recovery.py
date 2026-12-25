@@ -9,6 +9,7 @@ checks every file afterwards. Without peers or Python libtorrent:
 files_torrent_deletion.py deletes running downloads and crashes the helper on purpose.
 """
 import os
+from pathlib import Path
 import re
 import shutil
 import signal
@@ -473,12 +474,16 @@ def stops_at_an_undeletable_entry():
 
 
 def keeps_a_folder_that_was_moved_away():
-    """Someone moves a folder out of the storage while it is being emptied. What is
-    still in it then stays, whichever folder above was moved."""
+    """Someone moves a folder while the storage is being emptied: one in it, the
+    storage itself, or one that holds it. What is still in it then stays."""
     if missing := strace_missing():
         return missing
-    for moved in ('bundle/sub/deep', 'bundle/sub', 'bundle', '.'):
+    inside = ('bundle/sub/deep', 'bundle/sub', 'bundle')
+    for published, moved in (*((True, part) for part in (*inside, '.', '..')),
+                             (False, '.'), (False, '..'), (False, '../..')):
         with Deletion() as box:
+            if not published:
+                box.unpublish()
             for part in ('bundle/a.bin', 'bundle/sub/b.bin', 'unlisted.txt', 'link'):
                 (box.storage / part).unlink()
             deep = box.storage / 'bundle/sub/deep'
@@ -489,20 +494,27 @@ def keeps_a_folder_that_was_moved_away():
             # Each removal takes a while to return: time to move the folder.
             client = box.start_traced('-e', 'inject=unlinkat:delay_exit=500000')
             wait(lambda: deep.exists() and len(list(deep.iterdir())) < 20, 'the deletion did not start')
-            kept = (box.isolated / moved).rename(box.tmp / 'moved')
+            source = Path(os.path.normpath(box.isolated / moved))
+            kept = source.rename(box.tmp / 'moved')
             before = box.files(kept)
-            assert before, 'nothing to keep'
+            assert sum(Path(name).stem.isdigit() for name in before) == 19, 'moved too late'
             row = client.until(lambda r: r and r[0]['deletion_phase'] == 'failed', 'the deletion went on')[0]
+            assert box.files(kept) == before, (published, moved, len(before), len(box.files(kept)))
             assert row['error'].endswith(' was replaced'), row
-            assert box.files(kept) == before, (moved, len(before), len(box.files(kept)))
+            assert 'cleanup_completed=false' in box.manifest(box.torrent).read_text()
             client.close()
             box.process.wait(15)
-            if moved != '.':
+            if moved in inside:
                 # After a restart it finishes what is left, and only that.
                 box.completes()
                 assert not box.isolated.exists()
+            else:
+                # Nothing is left where the storage was, and it does not search.
+                client = box.start()
+                client.until(lambda r: r and r[0]['deletion_phase'] == 'failed', 'the deletion went on')
+                assert 'cleanup_completed=false' in box.manifest(box.torrent).read_text()
             assert box.files(kept) == before
-            box.check_surroundings()
+            assert box.files(box.outside) == {'keep.txt': b'keep'}
 
 
 def deletion_order():
