@@ -581,17 +581,17 @@ const Host = struct {
             const query = std.mem.eql(u8, command, "resize-window");
             const end_grab = std.mem.eql(u8, command, "resize-end");
             const begin_grab = std.mem.eql(u8, command, "resize-begin");
-            const step = std.mem.startsWith(u8, command, "resize-step ");
-            if (!query and !end_grab and !begin_grab and !step) return "invalid";
+            const resize_step = std.mem.startsWith(u8, command, "resize-step ");
+            if (!query and !end_grab and !begin_grab and !resize_step) return "invalid";
             var width: c_int = 320;
             var height: c_int = 240;
-            if (step) {
+            if (resize_step) {
                 var fields = std.mem.splitScalar(u8, command[12..], ' ');
                 width = std.fmt.parseInt(c_int, fields.next() orelse return "invalid", 10) catch return "invalid";
                 height = std.fmt.parseInt(c_int, fields.next() orelse return "invalid", 10) catch return "invalid";
                 if (fields.next() != null) return "invalid";
             }
-            const action: c_uint = if (query) 0 else if (begin_grab) 1 else if (step) 2 else 3;
+            const action: c_uint = if (query) 0 else if (begin_grab) 1 else if (resize_step) 2 else 3;
             var box: native.struct_desktop_capture_window = undefined;
             if (!native.desktop_benchmark_resize(self.server, &self.benchmark_drag_id, action, width, height, &box)) return "unavailable";
             if (end_grab) return "ok";
