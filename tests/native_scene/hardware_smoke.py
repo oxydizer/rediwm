@@ -103,7 +103,7 @@ def finish_scripted_session(session, result):
     return session.wait()
 
 
-def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False, drag=False, resize_fixture=None, resize_scene="simple", drag_background_fixture=None, changing_background=False, amd_validation=None):
+def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=False, drag=False, resize_fixture=None, resize_scene="simple", drag_background_fixture=None, changing_background=False, amd_validation=None, shm_probe=None):
     # Connected capability, inherited through the native supervisor. No path
     # socket, public automation flag, or change to the real session.
     parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -132,6 +132,8 @@ def scripted_session(launch, env, root, duration, stream, wlroots=False, idle=Fa
                     elif resize_fixture is not None:
                         command = [sys.executable, str(Path(__file__).with_name("hardware_resize.py")),
                                    "--fd", str(parent.fileno()), "--runtime", str(root / "runtime"), "--fixture", str(resize_fixture), "--scene", resize_scene]
+                        if shm_probe:
+                            command += ["--shm-probe", shm_probe]
                     elif drag:
                         command = [sys.executable, str(Path(__file__).with_name("hardware_overlay_drag.py")),
                                    "--fd", str(parent.fileno()), "--runtime", str(root / "runtime")]
@@ -185,6 +187,13 @@ def main() -> int:
     parser.add_argument("--writer-floor", action="store_true", help="Apply conservative independent writer reserve; position candidates remain ambiguous")
     parser.add_argument("--causal-schedule", action="store_true", help="Observe actual scheduler decisions and shadow class reserve without changing scheduling")
     parser.add_argument("--integrated-repair", action="store_true", help="Combine ordinary damage repair with qualified layer reuse and overlay damage; private scripted overlay only")
+    parser.add_argument("--overlay-modifier", choices=("linear", "0x0200000000401901", "0x0200000000000901"), help="Explicit ARGB window overlay modifier on matched capacity resize")
+    parser.add_argument("--overlay-modifier-proof", action="store_true", help="Sample both overlay slots against full linear premultiplied ARGB and transparent padding")
+    parser.add_argument("--primary-modifier", choices=("linear", "0x0200000000401901", "0x0200000000000901"), help="Explicit primary modifier A/B on isolated damage resize")
+    parser.add_argument("--shm-partial-proof", action="store_true", help="Read back exact pixels after every experimental partial upload (not timing)")
+    parser.add_argument("--shm-retired", action="store_true", help="Transfer only a fence-completed retired texture using exact recent damage ancestry")
+    parser.add_argument("--shm-partial", action="store_true", help="Experimental immutable GPU copy plus exact SHM subupload")
+    parser.add_argument("--shm-probe", choices=("small", "full"), help="Measure first-use immutable SHM upload opportunity in the fixed native fixture (diagnostic only)")
     parser.add_argument("--repair-proof", action="store_true", help="Compare sampled repaired primary pixels with full redraws, without timing GPU")
     parser.add_argument("--profile-resize-gpu", action="store_true", help="Require nonblocking GLES elapsed GPU query samples during the private resize grab")
     parser.add_argument("--resize-scene", choices=("simple", "complex"), default="simple", help="Use twelve static blended panels beneath the real Wayland resize fixture")
@@ -203,6 +212,7 @@ def main() -> int:
     parser.add_argument("--overlay-reuse", action="store_true", help="Require position-only paired overlay flips with unchanged scene")
     overlay.add_argument("--overlay-live", action="store_true", help="Experimental real-window atomic promotion/demotion with paired cursor")
     overlay.add_argument("--overlay-window-probe", action="store_true", help="TEST_ONLY actual grabbed application snapshot on an idle RGB overlay")
+    overlay.add_argument("--tiled-probe", action="store_true", help="Startup-only explicit AMD tiled allocation, pixel proof and atomic TEST_ONLY; no presentation")
     overlay.add_argument("--overlay-probe", action="store_true", help="Controlled startup-only RGB overlay motion on a single native output")
     overlay.add_argument("--overlay-pointer-probe", action="store_true", help="Follow real pointer with an atomic overlay bullseye and real cursor for eight seconds")
     parser.add_argument("--cursor-probe", choices=("frame", "immediate"), help="Physical manual pointer-to-hardware-cursor ioctl A/B; not photon timing")
@@ -224,10 +234,27 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.shm_partial_proof and (not (args.shm_partial or args.shm_retired) or args.shm_probe != "small"):
+        parser.error("--shm-partial-proof needs --shm-partial or --shm-retired with --shm-probe small")
+    if args.shm_retired and (args.shm_partial or not args.shm_probe):
+        parser.error("--shm-retired needs --shm-probe and cannot combine with --shm-partial")
+    if args.shm_partial and not args.shm_probe:
+        parser.error("--shm-partial needs --shm-probe")
+    if args.shm_probe and (args.overlay_resize_benchmark != "legacy" or args.resize_scene != "simple" or
+                           args.profile_resize_gpu or args.amd_validation):
+        parser.error("--shm-probe requires the simple legacy native resize harness, no other probes")
     if args.amd_validation and (args.overlay_drag_background or args.overlay_drag_window or args.overlay_drag_schedule or
                                 args.profile_resize_gpu or args.repair_proof or args.resize_scene != "simple" or
                                 (args.overlay_drag_benchmark != "reuse" and args.overlay_resize_benchmark not in ("capacity", "padded"))):
         parser.error("--amd-validation needs a pure reuse drag or capacity resize (simple scene)")
+    if args.overlay_modifier_proof and not args.overlay_modifier:
+        parser.error("--overlay-modifier-proof requires --overlay-modifier")
+    if args.overlay_modifier and (args.overlay_resize_benchmark != "capacity" or args.primary_modifier or args.amd_validation or
+                                  args.profile_resize_gpu == args.overlay_modifier_proof):
+        parser.error("--overlay-modifier requires isolated capacity resize with either GPU timing or untimed overlay proof")
+    if args.primary_modifier and (args.overlay_resize_benchmark != "damage" or args.amd_validation or
+                                  not (args.profile_resize_gpu or args.repair_proof)):
+        parser.error("--primary-modifier requires the isolated damage resize GPU timing or pixel proof")
     if args.repair_proof and (args.overlay_resize_benchmark != "damage" or args.profile_resize_gpu):
         parser.error("--repair-proof requires --overlay-resize-benchmark damage without --profile-resize-gpu")
     if args.profile_resize_gpu and not args.overlay_resize_benchmark:
@@ -271,6 +298,8 @@ def main() -> int:
             parser.error("--overlay-drag-benchmark requires private supervised native --xwayland-gl, duration >= 70 (background A/B: >=45) and no other workload or probe")
         args.overlay_live = args.overlay_drag_benchmark != "legacy"
         args.overlay_reuse = args.overlay_drag_benchmark == "reuse"
+    if args.tiled_probe and (not args.supervised or args.wlroots or args.idle_benchmark or args.benchmark or args.cursor_probe or args.late_schedule or args.xwayland or args.xwayland_gl or args.profile_kms or args.profile_kms_target or args.profile_kms_fence or args.profile_move_latency or args.gpu_capture):
+        parser.error("--tiled-probe requires an isolated native supervised startup without other workloads")
     if args.overlay_resize and not args.overlay_live:
         parser.error("--overlay-resize requires --overlay-live")
     if args.overlay_window_clip and not args.overlay_live:
@@ -381,6 +410,21 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_KMS_TIMING", None)
     env.pop("REDIWM_NATIVE_KMS_FENCE", None)
     env.pop("REDIWM_NATIVE_MOVE_LATENCY", None)
+    env.pop("REDIWM_NATIVE_SHM_PARTIAL_PROOF", None)
+    if args.shm_partial_proof:
+        env["REDIWM_NATIVE_SHM_PARTIAL_PROOF"] = "1"
+    env.pop("REDIWM_NATIVE_SHM_RETIRED_FORCE_OLDER", None)
+    if args.shm_retired and args.shm_partial_proof:
+        env["REDIWM_NATIVE_SHM_RETIRED_FORCE_OLDER"] = "1"
+    env.pop("REDIWM_NATIVE_SHM_RETIRED_UPLOAD", None)
+    if args.shm_retired:
+        env["REDIWM_NATIVE_SHM_RETIRED_UPLOAD"] = "1"
+    env.pop("REDIWM_NATIVE_SHM_PARTIAL_UPLOAD", None)
+    if args.shm_partial:
+        env["REDIWM_NATIVE_SHM_PARTIAL_UPLOAD"] = "1"
+    env.pop("REDIWM_NATIVE_SHM_UPLOAD_PROBE", None)
+    if args.shm_probe:
+        env["REDIWM_NATIVE_SHM_UPLOAD_PROBE"] = "1"
     env.pop("REDIWM_NATIVE_RESIZE_BENCH", None)
     env.pop("REDIWM_NATIVE_KMS_DAMAGE_REPAIR", None)
     if args.overlay_resize_benchmark == "damage" or args.integrated_repair:
@@ -389,6 +433,17 @@ def main() -> int:
     if args.repair_proof:
         env["REDIWM_NATIVE_KMS_REPAIR_PROOF"] = "1"
     env.pop("REDIWM_NATIVE_RESIZE_GPU_TIMING", None)
+    if args.overlay_modifier:
+        env["REDIWM_NATIVE_OVERLAY_MODIFIER"] = args.overlay_modifier
+        env["REDIWM_NATIVE_OVERLAY_MODIFIER_ALPHA"] = "1"
+        if args.overlay_modifier_proof:
+            env["REDIWM_NATIVE_OVERLAY_MODIFIER_PROOF"] = "1"
+        args.profile_kms_target = True
+        args.profile_kms_fence = True
+    if args.primary_modifier:
+        env["REDIWM_NATIVE_PRIMARY_MODIFIER"] = args.primary_modifier
+        args.profile_kms_target = True
+        args.profile_kms_fence = True
     if args.profile_resize_gpu:
         env["REDIWM_NATIVE_RESIZE_GPU_TIMING"] = "1"
     if args.overlay_resize_benchmark:
@@ -468,6 +523,8 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_OVERLAY_WINDOW", None)
     if args.overlay_window_probe:
         env["REDIWM_NATIVE_OVERLAY_WINDOW"] = "1"
+    if args.tiled_probe:
+        env["REDIWM_NATIVE_TILED_PROBE"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_PROBE", None)
     env.pop("REDIWM_NATIVE_OVERLAY_POINTER", None)
     if args.overlay_pointer_probe:
@@ -518,7 +575,7 @@ def main() -> int:
         stream.flush()
         try:
             if args.benchmark or args.idle_benchmark or args.overlay_drag_benchmark or args.overlay_resize_benchmark:
-                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots, args.idle_benchmark, bool(args.overlay_drag_benchmark), args.resize_fixture if args.overlay_resize_benchmark else None, args.resize_scene, args.resize_fixture if complex_drag else None, bool(args.overlay_drag_window), args.amd_validation)
+                status, workload_ok = scripted_session(launch, env, root, args.duration, stream, args.wlroots, args.idle_benchmark, bool(args.overlay_drag_benchmark), args.resize_fixture if args.overlay_resize_benchmark else None, args.resize_scene, args.resize_fixture if complex_drag else None, bool(args.overlay_drag_window), args.amd_validation, args.shm_probe)
             else:
                 status = subprocess.run(launch, cwd=root / "home", env=env, stdout=stream,
                                         stderr=subprocess.STDOUT, close_fds=True).returncode
@@ -569,6 +626,32 @@ def main() -> int:
         if not groups[0] or any(group != groups[0] for group in groups[1:]):
             print("Complete KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
             return 1
+    if args.shm_probe:
+        from hardware_shm_upload import coverage, actual_coverage, retired_coverage
+        session_log = root / "state/rediwm-native/session.log"
+        rows = [row for row in session_log.read_text(errors="replace").splitlines()
+                if row.startswith("clint-shm-upload ")] if session_log.exists() else []
+        print("\n".join(rows), flush=True)
+        try:
+            print(coverage(rows, args.shm_probe), flush=True)
+            all_rows = session_log.read_text(errors="replace").splitlines()
+            actual = [line for line in all_rows if line.startswith("clint-shm-actual ")]
+            print("\n".join(actual), flush=True)
+            print(actual_coverage(rows, actual, args.shm_probe, args.shm_partial or args.shm_retired, args.shm_partial_proof, args.shm_retired), flush=True)
+            if args.shm_retired:
+                pool_rows = [line for line in all_rows if line.startswith("clint-shm-retired ")]
+                print("\n".join(pool_rows), flush=True)
+                print(retired_coverage(pool_rows, actual, args.shm_probe, args.shm_partial_proof), flush=True)
+            from hardware_resize import gpu_pass_values
+            gpu_rows = [line for line in all_rows if line.startswith("clint-resize-gpu")]
+            print("\n".join(gpu_rows), flush=True)
+            if not args.shm_partial_proof:
+                gpu = gpu_pass_values(gpu_rows)
+                if gpu["primary"]["samples"] < 235 or any(gpu[key]["samples"] for key in ("window", "background", "proof")):
+                    raise RuntimeError("incomplete primary elapsed GPU accounting")
+        except (RuntimeError, ValueError, KeyError) as err:
+            print(f"shm-upload-FAIL: {err}", flush=True)
+            workload_ok = False
     if args.overlay_resize_benchmark == "damage":
         from hardware_resize import repair_coverage
         session_log = root / "state/rediwm-native/session.log"
@@ -579,6 +662,26 @@ def main() -> int:
             print(repair_coverage(repair_rows), flush=True)
         except (RuntimeError, ValueError, KeyError) as err:
             print(f"resize-repair-FAIL: {err}", flush=True)
+            workload_ok = False
+    if args.overlay_modifier:
+        from hardware_overlay_modifier import coverage
+        session_log = root / "state/rediwm-native/session.log"
+        rows = session_log.read_text(errors="replace").splitlines() if session_log.exists() else []
+        print("\n".join(row for row in rows if row.startswith("clint-overlay-modifier ")), flush=True)
+        try:
+            print(coverage(rows, args.overlay_modifier, args.overlay_modifier_proof), flush=True)
+        except (RuntimeError, ValueError, KeyError) as err:
+            print(f"overlay-modifier-FAIL: {err}", flush=True)
+            workload_ok = False
+    if args.primary_modifier:
+        from hardware_primary_modifier import coverage
+        session_log = root / "state/rediwm-native/session.log"
+        rows = session_log.read_text(errors="replace").splitlines() if session_log.exists() else []
+        print("\n".join(row for row in rows if row.startswith("clint-primary-modifier ")), flush=True)
+        try:
+            print(coverage(rows, args.primary_modifier), flush=True)
+        except (RuntimeError, ValueError, KeyError) as err:
+            print(f"primary-modifier-FAIL: {err}", flush=True)
             workload_ok = False
     if args.repair_proof:
         from hardware_resize import repair_proof_coverage
@@ -667,6 +770,14 @@ def main() -> int:
             print("\n".join(rows), flush=True)
         if not any(row.startswith("clint-window-overlay PASS ") for row in rows):
             print("No actual grabbed window passed overlay TEST_ONLY", flush=True)
+            return 1
+    if args.tiled_probe:
+        session_log = root / "state/rediwm-native/session.log"
+        lines = session_log.read_text(errors="replace").splitlines() if session_log.exists() else []
+        rows = [line for line in lines if line.startswith("clint-tile-")]
+        print("\n".join(rows), flush=True)
+        if not any(row.startswith("clint-tile-probe PASS ") for row in rows):
+            print("Tiled-layout probe did not complete with unchanged active scanout", flush=True)
             return 1
     if args.overlay_pointer_probe:
         session_log = root / "state/rediwm-native/session.log"

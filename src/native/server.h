@@ -167,6 +167,9 @@ struct update {
 struct scene_view {
   uint64_t image_serial, compared_serial;
   struct rediwm_snap changed_pixels;
+  // The immediate predecessor had a successful owned GLES upload. Evidence
+  // only: this does not grant ownership or authorize mutating that texture.
+  bool upload_predecessor;
   struct wl_list link;
   struct surface *surface;
   struct rediwm_buffer *buffer;

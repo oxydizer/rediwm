@@ -72,6 +72,7 @@ pub export fn image_changed(data: ?*anyopaque, buffer: *c.struct_rediwm_buffer, 
     server.image_serial +%= 1;
     view.image_serial = server.image_serial;
     view.compared_serial = 0;
+    view.upload_predecessor = false;
 }
 
 fn ownedPixels(image: ?*Image) bool {
@@ -87,6 +88,76 @@ fn ownedPixels(image: ?*Image) bool {
     return c.pixman_image_get_stride(pixels) == c.pixman_image_get_width(pixels) * 4;
 }
 
+// The pending attachment is software-readable like any owned image. It
+// retains at most one successfully uploaded predecessor (never a chain).
+fn dropPending(_: ?*Image, data: ?*anyopaque) callconv(.c) void {
+    const texture: *c.struct_texture = @ptrCast(@alignCast(data.?));
+    if (texture.upload_source != null) _ = c.pixman_image_unref(texture.upload_source);
+    std.heap.c_allocator.destroy(texture);
+}
+
+fn preparePartial(previous: *Image, image: *Image, patch: Box) void {
+    if (!@hasDecl(c, "REDIWM_NATIVE_GLES")) return;
+    const flag = std.c.getenv("REDIWM_NATIVE_SHM_PARTIAL_UPLOAD") orelse return;
+    if (!std.mem.eql(u8, std.mem.span(flag), "1")) return;
+    if (std.c.getenv("REDIWM_NATIVE_SHM_RETIRED_UPLOAD")) |retire| {
+        if (std.mem.eql(u8, std.mem.span(retire), "1")) return;
+    }
+    if (c.pixman_image_get_destroy_data(image) != null) return;
+    const prior: *const c.struct_texture = @ptrCast(@alignCast(c.pixman_image_get_destroy_data(previous) orelse return));
+    if (prior.upload_context == null or prior.upload_source != null) return;
+    const width = c.pixman_image_get_width(image);
+    const height = c.pixman_image_get_height(image);
+    const patch_size = @as(i64, patch.width) * patch.height;
+    // Limit CPU packing to 64 KiB and at most one quarter of the image.
+    if (patch_size < 0 or patch_size > 16384 or patch_size * 4 > @as(i64, width) * height) return;
+    const texture = std.heap.c_allocator.create(c.struct_texture) catch return;
+    texture.* = .{ .upload_source = c.pixman_image_ref(previous), .upload_patch = patch };
+    c.pixman_image_set_destroy_function(image, dropPending, texture);
+}
+
+// Globally unique revision IDs encode exact CPU-image ancestry. Unlike a
+// view pointer or independent sequence numbers on two views, they cannot
+// alias after a surface dies or after a shared image branches into two.
+var next_retire_serial: u64 = 1;
+
+fn prepareRetired(previous: ?*Image, image: *Image, compare: bool, patch: Box) void {
+    if (!@hasDecl(c, "REDIWM_NATIVE_GLES")) return;
+    const flag = std.c.getenv("REDIWM_NATIVE_SHM_RETIRED_UPLOAD") orelse return;
+    if (!std.mem.eql(u8, std.mem.span(flag), "1") or c.pixman_image_get_destroy_data(image) != null) return;
+    if (!ownedPixels(image) or next_retire_serial == 0) return;
+    const format = c.pixman_image_get_format(image);
+    if (format != c.PIXMAN_x8r8g8b8 and format != c.PIXMAN_a8r8g8b8) return;
+    const texture = std.heap.c_allocator.create(c.struct_texture) catch return;
+    texture.* = .{
+        .retire_pending = true,
+        .retire_serial = next_retire_serial,
+        .retire_width = c.pixman_image_get_width(image),
+        .retire_height = c.pixman_image_get_height(image),
+        .retire_format = format,
+    };
+    next_retire_serial +%= 1;
+    if (compare) {
+        if (c.pixman_image_get_destroy_data(previous)) |data| {
+            const prior: *c.struct_texture = @ptrCast(@alignCast(data));
+            if (prior.retire_serial != 0 and prior.buffer == null and prior.image == null) {
+                // Full/large damage cannot claim this predecessor. Avoid
+                // creating a retirement fence for normal full redraws.
+                const pixels = @as(i64, patch.width) * patch.height;
+                if (pixels >= 0 and pixels <= 16384 and pixels * 4 <= @as(i64, texture.retire_width) * texture.retire_height)
+                    prior.retire_requested = true;
+                texture.retire_ancestors[0] = prior.retire_serial;
+                texture.retire_deltas[0] = patch;
+                for (1..texture.retire_ancestors.len) |i| {
+                    texture.retire_ancestors[i] = prior.retire_ancestors[i - 1];
+                    texture.retire_deltas[i] = prior.retire_deltas[i - 1];
+                }
+            }
+        }
+    }
+    c.pixman_image_set_destroy_function(image, dropPending, texture);
+}
+
 pub export fn replace_image(view: *View, image: ?*Image) void {
     const previous = view.buffer.*.image;
     if (image == previous) return;
@@ -95,13 +166,26 @@ pub export fn replace_image(view: *View, image: ?*Image) void {
         c.pixman_image_get_format(previous) == c.pixman_image_get_format(image) and
         c.pixman_image_get_width(previous) == c.pixman_image_get_width(image) and
         c.pixman_image_get_height(previous) == c.pixman_image_get_height(image);
+    var upload_predecessor = false;
     if (compare) {
+        if (@hasDecl(c, "REDIWM_NATIVE_GLES")) {
+            if (c.pixman_image_get_destroy_data(previous)) |data| {
+                const texture: *const c.struct_texture = @ptrCast(@alignCast(data));
+                upload_predecessor = texture.uploaded and texture.buffer == null and texture.image == null and texture.name != 0;
+            }
+        }
         const box: Box = .{ .width = c.pixman_image_get_width(image), .height = c.pixman_image_get_height(image) };
         view.changed_pixels = output_damage(c.pixman_image_get_data(previous), image.?, box, box);
+        if (@hasDecl(c, "REDIWM_NATIVE_GLES") and upload_predecessor and view.surface != null)
+            preparePartial(previous.?, image.?, view.changed_pixels);
+    }
+    if (@hasDecl(c, "REDIWM_NATIVE_GLES") and view.surface != null) {
+        if (image) |pixels| prepareRetired(previous, pixels, compare, view.changed_pixels);
     }
     c.rediwm_buffer_set_image(view.buffer, image);
     // Only the immediate predecessor can use this difference.
     if (compare) view.compared_serial = serial;
+    view.upload_predecessor = upload_predecessor;
 }
 
 const State = struct {

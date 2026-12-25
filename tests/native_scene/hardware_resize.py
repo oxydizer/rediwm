@@ -423,10 +423,27 @@ def main():
     parser.add_argument("--fixture", type=Path, required=True)
     parser.add_argument("--scene", choices=("simple", "complex"), default="simple")
     parser.add_argument("--amd-validation", action="store_true")
+    parser.add_argument("--shm-probe", choices=("small", "full"))
     args = parser.parse_args()
     control = ResizeControl(args.fd)
     try:
-        run(control, args.fixture, args.runtime, args.scene, args.amd_validation)
+        if args.shm_probe:
+            display, _, _, pid = control.info(args.runtime)
+            env = dict(os.environ, WAYLAND_DISPLAY=display, XDG_RUNTIME_DIR=str(args.runtime))
+            env.pop("WAYLAND_SOCKET", None)
+            before = process_sample(pid)
+            start = time.monotonic_ns()
+            result = subprocess.run([str(args.fixture), "--shm-probe", args.shm_probe], env=env, check=True,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=22)
+            elapsed = (time.monotonic_ns() - start) / 1e9
+            cpu = process_sample(pid)["cpu_s"] - before["cpu_s"]
+            print(result.stdout, end="", flush=True)
+            expected = "shm-fixture-PASS updates=240 width=320 height=240 patch_pixels=" + ("256" if args.shm_probe == "small" else "76800")
+            if result.stdout.splitlines().count(expected) != 1:
+                raise RuntimeError("incomplete SHM fixture receipts")
+            print(f"shm-workload-PASS mode={args.shm_probe} updates=240 elapsed_s={elapsed:.3f} cpu_s={cpu:.3f}", flush=True)
+        else:
+            run(control, args.fixture, args.runtime, args.scene, args.amd_validation)
     finally:
         control.close()
 

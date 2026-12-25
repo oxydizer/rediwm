@@ -6,6 +6,8 @@ const builtin = @import("builtin");
 const c = @import("native_scene");
 const mapping = @import("native_texture_mapping.zig");
 const timing = @import("native_gles_timing.zig");
+const upload_probe = @import("native_upload_probe.zig");
+const retired = @import("native_gles_retired.zig");
 const images = @import("native_gles_image.zig");
 const readPixels = @import("native_gles_read.zig").readPixels;
 const alloc = std.heap.c_allocator;
@@ -43,6 +45,7 @@ pub const Graphics = struct {
     pack_rows: bool = false,
     read_bgra: bool = false,
     resize_timer: ?timing.Timer = null,
+    uploads: ?upload_probe.Stats = null,
     // Only fence-published passes collect inputs. The event loop cannot
     // replace a view during a pass; the fence publication then takes refs.
     sampled: std.ArrayList(*c.pixman_image_t) = .empty,
@@ -113,7 +116,26 @@ pub const Graphics = struct {
         c.uniform_2f(program, program.loc.target, float(self.width), float(self.height));
         if (convert) c.uniform_4fv(program, program.loc.source_color, 1, &color);
         const image = view.buffer.*.image;
-        const inverted = images.bindClient(image) orelse return false;
+        const measure = self.uploads != null and view.surface != null and
+            images.needsUpload(image);
+        const inverted = images.bindClient(image) orelse {
+            if (measure) self.uploads.?.failed +|= 1;
+            return false;
+        };
+        if (measure) {
+            self.uploads.?.observe(
+                c.pixman_image_get_width(image),
+                c.pixman_image_get_height(image),
+                view.upload_predecessor and view.compared_serial != 0,
+                .{ .x = view.changed_pixels.x, .y = view.changed_pixels.y, .w = view.changed_pixels.width, .h = view.changed_pixels.height },
+            );
+            const texture = images.attachment(image).?;
+            self.uploads.?.actual_bytes +|= texture.uploaded_bytes;
+            self.uploads.?.gpu_copy_bytes +|= texture.gpu_copy_bytes;
+            self.uploads.?.partial += @intFromBool(texture.partial_upload);
+            self.uploads.?.proofs += @intFromBool(texture.partial_proof);
+            self.uploads.?.proof_failed += @intFromBool(texture.partial_proof_failed);
+        }
         const corners = mapping.map(draw, inverted) orelse return false;
         c.uniform_4fv(program, program.loc.coords, 2, &corners.uv);
         c.uniform_4fv(program, program.loc.dst, 1, &corners.dst);
@@ -212,7 +234,12 @@ fn report(message: [*c]const u8) callconv(.c) void {
 export fn gles_finish(graphics: ?*c.struct_graphics) void {
     const self = Graphics.from(graphics) orelse return;
     if (self.formats != null) c.glFinish();
-    if (self.resize_timer) |*timer| timer.finish();
+    if (self.resize_timer) |*timer| {
+        if (self.uploads != null) timer.stop();
+        timer.finish();
+    }
+    if (self.uploads) |stats| stats.report();
+    retired.finish();
     c.dma_finish(self.formats);
     if (self.display) |display| {
         if (self.context) |context| {
@@ -293,6 +320,15 @@ export fn gles_start(server: *Server) ?*c.struct_graphics {
     self.read_bgra = std.mem.find(u8, driverText(c.GL_EXTENSIONS), "GL_EXT_read_format_bgra") != null;
     self.pack_rows = std.mem.startsWith(u8, driverText(c.GL_VERSION), "OpenGL ES 3.");
     self.formats = c.dma_start(server, handle);
+    if (std.c.getenv("REDIWM_NATIVE_SHM_RETIRED_UPLOAD")) |value| {
+        if (std.mem.eql(u8, std.mem.span(value), "1")) retired.start(self.display, self.context);
+    }
+    if (std.c.getenv("REDIWM_NATIVE_SHM_UPLOAD_PROBE")) |value| {
+        if (std.mem.eql(u8, std.mem.span(value), "1")) {
+            self.uploads = .{};
+            if (std.c.getenv("REDIWM_NATIVE_SHM_PARTIAL_PROOF") == null) self.resize_timer = timing.Timer.init();
+        }
+    }
     return handle;
 }
 
@@ -347,6 +383,39 @@ export fn gles_read_target(server: *Server, image: ?*c.struct_gpu_image, destina
     const ok = attach(target.name) and readPixels(destination, .{ .width = target.width, .height = target.height }, self);
     c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, 0, 0);
     return c.glGetError() == c.GL_NO_ERROR and ok;
+}
+
+// Qualification-only: two distinct colors, in vertical bands so readback
+// orientation cannot accidentally hide a mismatch. Never touch a live FB.
+export fn gles_probe_tiled_pattern(server: *Server, image: ?*c.struct_gpu_image) bool {
+    if (image == null) return false;
+    const target = images.Image.from(image);
+    if (target.width < 2 or target.height < 1) return false;
+    defer c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, 0, 0);
+    if (!attach(target.name)) return false;
+    c.glDisable(c.GL_SCISSOR_TEST);
+    c.glColorMask(c.GL_TRUE, c.GL_TRUE, c.GL_TRUE, c.GL_TRUE);
+    c.glClearColor(1, 0, 0, 1);
+    c.glClear(c.GL_COLOR_BUFFER_BIT);
+    const split = @divTrunc(target.width, 2);
+    c.glEnable(c.GL_SCISSOR_TEST);
+    c.glScissor(split, 0, target.width - split, target.height);
+    c.glClearColor(0, 1, 0, 1);
+    c.glClear(c.GL_COLOR_BUFFER_BIT);
+    c.glDisable(c.GL_SCISSOR_TEST);
+    if (c.glGetError() != c.GL_NO_ERROR) return false;
+    const pixels = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, target.width, target.height, null, 0) orelse return false;
+    defer _ = c.pixman_image_unref(pixels);
+    if (!gles_read_target(server, image, pixels)) return false;
+    const data = c.pixman_image_get_data(pixels);
+    const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(pixels), 4));
+    for (0..@as(usize, @intCast(target.height))) |y| {
+        for (0..@as(usize, @intCast(target.width))) |x| {
+            const expected: u32 = if (x < @as(usize, @intCast(split))) 0xff0000 else 0x00ff00;
+            if ((data[y * stride + x] & 0xffffff) != expected) return false;
+        }
+    }
+    return true;
 }
 
 // Copy the exact, already presented owned scanout into the recorder's
@@ -482,6 +551,10 @@ export fn gles_window_overlay_live(server: *Server, window: *c.struct_surface, d
 }
 
 export fn gles_window_overlay_padded(server: *Server, window: *c.struct_surface, destination: ?*c.struct_gpu_image, box: Box, wait: bool) bool {
+    return windowOverlay(server, window, destination, box, wait, true);
+}
+
+export fn gles_window_overlay_zero_padding(server: *Server, window: *c.struct_surface, destination: ?*c.struct_gpu_image, box: Box, wait: bool) bool {
     return windowOverlay(server, window, destination, box, wait, true);
 }
 

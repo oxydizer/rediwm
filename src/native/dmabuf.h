@@ -26,7 +26,20 @@ struct texture {
   struct dma_buffer *buffer;
   struct gpu_image *image;
   struct timeline_wait *wait;
-  bool inverted, copied;
+  bool inverted, copied, uploaded;
+  // A pending upload owns exactly one immutable, already uploaded source.
+  // Never transfer the source's GL name to the new image.
+  pixman_image_t *upload_source;
+  struct rediwm_snap upload_patch;
+  void *upload_context;
+  uint64_t uploaded_bytes, gpu_copy_bytes;
+  bool partial_upload, partial_proof, partial_proof_failed;
+  // Unique image revision, not a surface pointer or reusable buffer ID.
+  uint64_t retire_serial, retire_context_epoch, retire_ancestors[4];
+  struct rediwm_snap retire_deltas[4];
+  int retire_width, retire_height;
+  uint32_t retire_format;
+  bool retire_pending, retire_requested;
 };
 
 struct dma_formats *dma_start(struct server *, struct graphics *);

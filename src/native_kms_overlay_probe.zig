@@ -785,6 +785,14 @@ pub const Live = struct {
     move_window_completed: u64 = 0,
     move_window_readbacks: u64 = 0,
     move_window_readback_failed: u64 = 0,
+    overlay_modifier_experiment: bool = false,
+    overlay_modifier_proof: bool = false,
+    overlay_modifier_requests: [2]u64 = @splat(0),
+    overlay_modifier_presented: [2]u64 = @splat(0),
+    overlay_modifier_readbacks: [2]u64 = @splat(0),
+    overlay_modifier_actual: ?u64 = null,
+    overlay_modifier_mixed: bool = false,
+    overlay_modifier_failed: u64 = 0,
     resize_capacity_disabled: bool = false,
     resize_capacity_retire: bool = false,
     resize_capacity_refusals: u64 = 0,
@@ -999,6 +1007,23 @@ pub const Live = struct {
         self.resize_pending = null;
         self.resize_completed += 1;
         const visible = &self.slots[self.window_slots.front];
+        if (self.overlay_modifier_experiment) {
+            const slot = self.window_slots.front;
+            const actual = c.kms_overlay_modifier(visible.window);
+            if (self.overlay_modifier_actual) |previous| {
+                if (previous != actual) self.overlay_modifier_mixed = true;
+            } else self.overlay_modifier_actual = actual;
+            self.overlay_modifier_presented[slot] += 1;
+            // Check actual FB and 1:1 source/CRTC bounds on both alternating
+            // slots independently; the ordinary cadence can sample one slot.
+            if (self.overlay_modifier_presented[slot] % 64 == 1) {
+                if (!self.checkResizePlane(fd)) {
+                    self.overlay_modifier_failed += 1;
+                    return false;
+                }
+                self.overlay_modifier_readbacks[slot] += 1;
+            }
+        }
         const cropped = !visible.padded and (visible.capacity.width != visible.width or visible.capacity.height != visible.height);
         if (cropped) self.resize_capacity_cropped += 1;
         var verified_this_flip = false;
@@ -1069,6 +1094,13 @@ pub const Live = struct {
         if (head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen) return self.refuse(.mode);
         if (arrow.image == null) return self.refuse(.no_cursor);
         if (!self.init(fd, path)) return self.refuse(.planes);
+        if (!self.active) {
+            self.overlay_modifier_experiment = c.kms_gpu_overlay_experiment(gpu);
+            if (self.overlay_modifier_experiment) {
+                const value = c.getenv("REDIWM_NATIVE_OVERLAY_MODIFIER_PROOF");
+                self.overlay_modifier_proof = value != null and c.strcmp(value, "1") == 0;
+            }
+        }
         const box = arrow.stamp.position;
         const placement = window_model.cursorPlacement(.{ .x = 0, .y = 0, .width = head.pixels.width, .height = head.pixels.height },
             windowBox(box), self.cw, self.ch, allow_edge) orelse return self.refuse(.cursor_bounds);
@@ -1178,10 +1210,13 @@ pub const Live = struct {
         const plane_y: i32 = @intCast(@as(i64, rect.y) - head.box.y);
         const plane_changed = !std.meta.eql(plane_extent, visible_extent);
         if (!keep_window) {
-            if (target.window == null or !std.meta.eql(target.capacity, capacity)) {
+            const wrong_modifier = self.overlay_modifier_experiment and target.window != null and !c.kms_overlay_modifier_matches(gpu, target.window);
+            if (target.window == null or wrong_modifier or !std.meta.eql(target.capacity, capacity)) {
                 const started = if (resizing) nowNs() else 0;
                 c.kms_overlay_destroy(gpu, target.window);
-                target.window = c.kms_overlay_create(gpu, capacity.width, capacity.height);
+                target.window = if (self.overlay_modifier_experiment)
+                    c.kms_overlay_create_live(gpu, capacity.width, capacity.height, self.overlay.?.id)
+                else c.kms_overlay_create(gpu, capacity.width, capacity.height);
                 target.capacity = if (target.window != null) capacity else .{};
                 target.padded_proven = false;
                 target.padded_shrink_proven = false;
@@ -1211,6 +1246,9 @@ pub const Live = struct {
             // diagnostic cost separately from the normal live render samples.
             const shrink_proof = self.resize_capacity_proofs != 0 and self.resize_capacity_shrink_proofs == 0 and
                 std.meta.eql(previous, capacity) and (previous_actual.width > w or previous_actual.height > h);
+            const capacity_proof = cropped and (self.resize_capacity_proofs == 0 or shrink_proof);
+            const sample_proof = self.overlay_modifier_proof and !padded and resizing and self.overlay_modifier_requests[slot] % 32 == 0;
+            if (self.overlay_modifier_proof and !padded and resizing) self.overlay_modifier_requests[slot] += 1;
             const first_pad_proof = padded and !target.padded_proven;
             const pad_shrink_proof = padded and !first_pad_proof and !target.padded_shrink_proven and
                 std.meta.eql(previous, capacity) and (previous_actual.width > w or previous_actual.height > h);
@@ -1228,18 +1266,27 @@ pub const Live = struct {
                     self.resize_padded_shrink_slots |= bit;
                     self.resize_padded_shrink_proofs += 1;
                 }
-            } else if (cropped and (self.resize_capacity_proofs == 0 or shrink_proof)) {
+            } else if (capacity_proof or sample_proof) {
                 const proof_start = nowNs();
-                const proof = c.kms_overlay_validate_crop(gpu, target.window, window, rect);
+                const proof = if (sample_proof) c.kms_overlay_validate_modifier(gpu, target.window, window, rect, slot)
+                    else c.kms_overlay_validate_crop(gpu, target.window, window, rect);
                 self.resize_capacity_proof_ns += nowNs() -| proof_start;
-                if (!proof) return self.refuseCapacity(true, .window_render);
-                self.resize_capacity_proofs += 1;
-                if (shrink_proof) self.resize_capacity_shrink_proofs += 1;
+                if (!proof) {
+                    if (self.overlay_modifier_experiment) c.kms_gpu_overlay_refused(gpu);
+                    return self.refuseResize(padded, cropped, .window_render);
+                }
+                if (capacity_proof) {
+                    self.resize_capacity_proofs += 1;
+                    if (shrink_proof) self.resize_capacity_shrink_proofs += 1;
+                }
             } else {
                 const render_start = if (resizing) nowNs() else 0;
                 const rendered = if (padded) c.kms_overlay_render_padded(gpu, target.window, window, rect) else c.kms_overlay_render_live(gpu, target.window, window, rect);
                 if (resizing) self.resize_render_ns += nowNs() -| render_start;
-                if (!rendered) return self.refuseResize(padded, cropped, .window_render);
+                if (!rendered) {
+                    if (self.overlay_modifier_experiment) c.kms_gpu_overlay_refused(gpu);
+                    return self.refuseResize(padded, cropped, .window_render);
+                }
             }
             if (target.arrow.fb == 0 or target.stamp.revision != arrow.stamp.revision or
                 target.stamp.position.width != box.width or target.stamp.position.height != box.height) {
@@ -1290,12 +1337,18 @@ pub const Live = struct {
                 self.resize_test_calls += 1;
                 self.resize_test_ns += nowNs() -| test_start;
             }
-            if (test_result != 0) return self.refuseResize(padded, cropped, .test_commit);
+            if (test_result != 0) {
+                if (self.overlay_modifier_experiment) c.kms_gpu_overlay_refused(gpu);
+                return self.refuseResize(padded, cropped, .test_commit);
+            }
         }
         const commit_start = nowNs();
         const queued = queueLiveAtomic(fd, path.crtc, request, cookie, timing, .rendered, if (validation and resizing and self.active and size_changed) .{ .kind = .resize, .plane_changed = plane_changed } else null);
         if (resizing) self.resize_commit_ns += nowNs() -| commit_start;
-        self.queued_ns = queued orelse return self.refuseResize(padded, cropped, .commit);
+        self.queued_ns = queued orelse {
+            if (self.overlay_modifier_experiment) c.kms_gpu_overlay_refused(gpu);
+            return self.refuseResize(padded, cropped, .commit);
+        };
         if (resizing and self.active and size_changed) {
             if (plane_changed) self.resize_plane_changes += 1 else self.resize_plane_same += 1;
         }
@@ -1445,6 +1498,10 @@ pub const Live = struct {
         });
         std.debug.print("clint-live-overlay move-window repainted={d} reused={d} completed={d} readbacks={d} readback_failed={d} background_changed={d}\n", .{
             self.move_window_repainted, self.move_window_reused, self.move_window_completed, self.move_window_readbacks, self.move_window_readback_failed, self.move_window_background_changed,
+        });
+        if (self.overlay_modifier_experiment) std.debug.print("clint-overlay-modifier presented modifier={x} mixed={d} slot0={d} slot1={d} readback0={d} readback1={d} failed={d}\n", .{
+            self.overlay_modifier_actual orelse c.NATIVE_MOD_INVALID, @intFromBool(self.overlay_modifier_mixed),
+            self.overlay_modifier_presented[0], self.overlay_modifier_presented[1], self.overlay_modifier_readbacks[0], self.overlay_modifier_readbacks[1], self.overlay_modifier_failed,
         });
         std.debug.print("clint-live-overlay resize-capacity cropped={d} readbacks={d} refusals={d} disabled={d} peak_pixels={d} proofs={d} shrink_proofs={d} proof_us={d}\n", .{ self.resize_capacity_cropped, self.resize_capacity_readbacks, self.resize_capacity_refusals, @intFromBool(self.resize_capacity_disabled), self.resize_capacity_peak_pixels, self.resize_capacity_proofs, self.resize_capacity_shrink_proofs, self.resize_capacity_proof_ns / 1000 });
         std.debug.print("clint-live-overlay resize-padded completed={d} readbacks={d} refusals={d} disabled={d} blend={d} allocations={d} alloc_proofs={d} shrink_proofs={d} slots={d} shrink_slots={d} plane_proofs={d} readback_slots={d} proof_us={d} plane_changed={d} plane_same={d}\n", .{

@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 // Exercise the actual damage history, including transitions whose final
 // pixels a full-output screenshot alone cannot distinguish from a repaint.
 #include <assert.h>
@@ -122,8 +123,101 @@ static void imported_storage(void) {
 }
 #endif
 
+#ifdef REDIWM_NATIVE_GLES
+static unsigned old_drops;
+static void old_dropped(pixman_image_t *image, void *data) {
+  (void)image;
+  (void)data;
+  old_drops++;
+}
+
+static void upload_predecessor(void) {
+  struct server server = {0};
+  server.scene = rediwm_scene_create(NULL, &server);
+  assert(server.scene);
+  server.scene->buffer_damaged = image_changed;
+  struct scene_view view = {0};
+  bind_view(&server, &view, (struct rediwm_snap){0, 0, 4, 4}, PIXMAN_a8r8g8b8);
+  struct texture uploaded = {.name = 1, .uploaded = true};
+  pixman_image_set_destroy_function(view.buffer->image, NULL, &uploaded);
+  uint64_t old_serial = view.image_serial;
+  patch(&view, 3, 2);
+  assert(view.compared_serial == old_serial && view.upload_predecessor);
+  assert(view.changed_pixels.x == 3 && view.changed_pixels.y == 2 &&
+         view.changed_pixels.width == 1 && view.changed_pixels.height == 1);
+  // The immediate predecessor was never uploaded. Do not infer its pixels
+  // from the older successful upload, even though the dimensions still match.
+  patch(&view, 0, 0);
+  assert(view.compared_serial && !view.upload_predecessor);
+  struct texture failed = {.name = 2};
+  pixman_image_set_destroy_function(view.buffer->image, NULL, &failed);
+  patch(&view, 1, 1);
+  assert(view.compared_serial && !view.upload_predecessor);
+  pixman_image_set_destroy_function(view.buffer->image, NULL, &uploaded);
+  pixman_image_t *resized = pixman_image_create_bits(PIXMAN_a8r8g8b8, 5, 4, NULL, 0);
+  assert(resized);
+  replace_image(&view, resized);
+  assert(!view.compared_serial && !view.upload_predecessor);
+  pixman_image_unref(resized);
+  // A real pending source owns one predecessor until first use or
+  // destruction. Skipping its upload cannot build a chain of older images.
+  struct surface owner = {0};
+  view.surface = &owner;
+  struct texture lineage = {.name = 3, .uploaded = true, .upload_context = (void *)1};
+  pixman_image_t *old = view.buffer->image;
+  pixman_image_set_destroy_function(old, old_dropped, &lineage);
+  old_drops = 0;
+  assert(!setenv("REDIWM_NATIVE_SHM_PARTIAL_UPLOAD", "1", 1));
+  patch(&view, 1, 1);
+  const struct texture *pending = pixman_image_get_destroy_data(view.buffer->image);
+  assert(pending && pending->upload_source == old && !pending->name && !old_drops);
+  patch(&view, 2, 2);
+  assert(!pixman_image_get_destroy_data(view.buffer->image) && old_drops == 1);
+  assert(!unsetenv("REDIWM_NATIVE_SHM_PARTIAL_UPLOAD"));
+  rediwm_scene_destroy(server.scene);
+}
+
+static void retired_ancestry(void) {
+  struct server server = {0};
+  server.scene = rediwm_scene_create(NULL, &server);
+  assert(server.scene);
+  server.scene->buffer_damaged = image_changed;
+  struct scene_view view = {0};
+  struct surface owner = {0};
+  view.surface = &owner;
+  bind_view(&server, &view, (struct rediwm_snap){0, 0, 4, 4}, PIXMAN_a8r8g8b8);
+  assert(!setenv("REDIWM_NATIVE_SHM_RETIRED_UPLOAD", "1", 1));
+  patch(&view, 1, 1);
+  const struct texture *first = pixman_image_get_destroy_data(view.buffer->image);
+  assert(first && first->retire_pending && first->retire_serial && !first->retire_ancestors[0] && !first->upload_source);
+  const uint64_t first_serial = first->retire_serial;
+  patch(&view, 2, 1);
+  const struct texture *second = pixman_image_get_destroy_data(view.buffer->image);
+  assert(second && second->retire_serial != first_serial && second->retire_ancestors[0] == first_serial);
+  const uint64_t second_serial = second->retire_serial;
+  // Neither predecessor has uploaded, but exact pixel ancestry is retained.
+  patch(&view, 3, 2);
+  const struct texture *third = pixman_image_get_destroy_data(view.buffer->image);
+  assert(third && third->retire_ancestors[0] == second_serial && third->retire_ancestors[1] == first_serial);
+  assert(third->retire_deltas[0].x == 3 && third->retire_deltas[0].y == 2 &&
+         third->retire_deltas[1].x == 2 && third->retire_deltas[1].y == 1);
+  pixman_image_t *resized = pixman_image_create_bits(PIXMAN_a8r8g8b8, 5, 4, NULL, 0);
+  assert(resized);
+  replace_image(&view, resized);
+  const struct texture *fresh = pixman_image_get_destroy_data(resized);
+  assert(fresh && fresh->retire_serial && !fresh->retire_ancestors[0]);
+  pixman_image_unref(resized);
+  assert(!unsetenv("REDIWM_NATIVE_SHM_RETIRED_UPLOAD"));
+  rediwm_scene_destroy(server.scene);
+}
+#endif
+
 int main(void) {
   compare_bounds();
+#ifdef REDIWM_NATIVE_GLES
+  upload_predecessor();
+  retired_ancestry();
+#endif
 #ifdef REDIWM_NATIVE_GPU
   imported_storage();
 #endif
