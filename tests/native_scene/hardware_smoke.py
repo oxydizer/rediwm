@@ -172,6 +172,7 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
     overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "damage", "overlay", "cached", "fast", "capacity"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, entry-only TEST_ONLY, or reusable window capacity")
+    parser.add_argument("--repair-proof", action="store_true", help="Compare sampled repaired primary pixels with full redraws, without timing GPU")
     parser.add_argument("--profile-resize-gpu", action="store_true", help="Require nonblocking GLES elapsed GPU query samples during the private resize grab")
     parser.add_argument("--resize-scene", choices=("simple", "complex"), default="simple", help="Use twelve static blended panels beneath the real Wayland resize fixture")
     parser.add_argument("--resize-fixture", type=Path, default=ROOT / "zig-out/native-scene/resize-fixture",
@@ -205,6 +206,8 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.repair_proof and (args.overlay_resize_benchmark != "damage" or args.profile_resize_gpu):
+        parser.error("--repair-proof requires --overlay-resize-benchmark damage without --profile-resize-gpu")
     if args.profile_resize_gpu and not args.overlay_resize_benchmark:
         parser.error("--profile-resize-gpu requires --overlay-resize-benchmark")
     if args.resize_scene != "simple" and not args.overlay_resize_benchmark:
@@ -337,6 +340,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_KMS_DAMAGE_REPAIR", None)
     if args.overlay_resize_benchmark == "damage":
         env["REDIWM_NATIVE_KMS_DAMAGE_REPAIR"] = "1"
+    env.pop("REDIWM_NATIVE_KMS_REPAIR_PROOF", None)
+    if args.repair_proof:
+        env["REDIWM_NATIVE_KMS_REPAIR_PROOF"] = "1"
     env.pop("REDIWM_NATIVE_RESIZE_GPU_TIMING", None)
     if args.profile_resize_gpu:
         env["REDIWM_NATIVE_RESIZE_GPU_TIMING"] = "1"
@@ -494,6 +500,17 @@ def main() -> int:
             print(repair_coverage(repair_rows), flush=True)
         except (RuntimeError, ValueError, KeyError) as err:
             print(f"resize-repair-FAIL: {err}", flush=True)
+            workload_ok = False
+    if args.repair_proof:
+        from hardware_resize import repair_proof_coverage
+        session_log = root / "state/rediwm-native/session.log"
+        rows = [row for row in session_log.read_text(errors="replace").splitlines()
+                if row.startswith("clint-kms-repair-proof ")] if session_log.exists() else []
+        print("\n".join(rows), flush=True)
+        try:
+            print(repair_proof_coverage(rows), flush=True)
+        except (RuntimeError, ValueError, KeyError) as err:
+            print(f"resize-repair-proof-FAIL: {err}", flush=True)
             workload_ok = False
     if args.profile_resize_gpu:
         from hardware_resize import gpu_coverage

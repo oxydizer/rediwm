@@ -178,6 +178,14 @@ class ResizeTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 resize.repair_coverage(rows)
 
+    def test_repair_proof_requires_both_slots_and_no_failures(self):
+        line = "clint-kms-repair-proof head=0 slot0=12 slot1=11 failed=0"
+        self.assertIn("RGB=pixel-exact", resize.repair_proof_coverage([line]))
+        for rows in ([], [line, line], [line.replace("slot1=11", "slot1=0")],
+                     [line.replace("failed=0", "failed=1")]):
+            with self.assertRaises(RuntimeError):
+                resize.repair_proof_coverage(rows)
+
     def test_sparse_promotion_does_not_pass(self):
         row = "clint-live-overlay resize attempts=710 deferred=1 rejected=9 accepted=700 completed=700 size_changes=600 current=500 waiting=200 max_gap_px=5 readbacks=38 readback_failed=0"
         self.assertIn("resize-PASS", resize.benchmark_coverage([row]))

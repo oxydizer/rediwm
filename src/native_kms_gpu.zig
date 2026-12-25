@@ -35,6 +35,10 @@ const Gpu = struct {
     repair_clean: u64 = 0,
     repair_pixels: u64 = 0,
     repair_extent_pixels: u64 = 0,
+    proof_enabled: bool = false,
+    proof_partial: [2]u64 = @splat(0),
+    proof_passed: [2]u64 = @splat(0),
+    proof_failed: u64 = 0,
 
     fn drop(self: *Gpu, scan: *Scan) void {
         if (scan.fb != 0) _ = c.drmModeRmFB(self.fd, scan.fb);
@@ -48,6 +52,11 @@ const Gpu = struct {
         if (self.repair_full + self.repair_partial + self.repair_clean != 0) {
             std.debug.print("clint-kms-repair head={d} full={d} partial={d} clean={d} pixels={d} extent_pixels={d}\n", .{
                 self.head, self.repair_full, self.repair_partial, self.repair_clean, self.repair_pixels, self.repair_extent_pixels,
+            });
+        }
+        if (self.proof_enabled) {
+            std.debug.print("clint-kms-repair-proof head={d} slot0={d} slot1={d} failed={d}\n", .{
+                self.head, self.proof_passed[0], self.proof_passed[1], self.proof_failed,
             });
         }
         // The device is going away even if the kernel refuses to hide it.
@@ -253,6 +262,35 @@ const Gpu = struct {
         return client.fb;
     }
 
+    // The target is still private, not queued. Sample the repaired image,
+    // redraw from the same scene into that target, then compare all RGB pixels.
+    // Do not include these synchronous proof frames in a GPU timing run.
+    fn proveRepair(self: *Gpu, slot: c_uint, cursor: ?*const Cursor, whole: c.struct_rediwm_snap) bool {
+        if (!@hasDecl(c, "gles_read_target")) return false;
+        const repaired = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, whole.width, whole.height, null, 0) orelse return false;
+        defer _ = c.pixman_image_unref(repaired);
+        const reference = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, whole.width, whole.height, null, 0) orelse return false;
+        defer _ = c.pixman_image_unref(reference);
+        const target = self.targets[slot].image;
+        if (!c.gles_read_target(self.server, target, repaired) or self.frame(slot, cursor, whole) == 0 or
+            !c.gles_read_target(self.server, target, reference)) return false;
+        const width: usize = @intCast(whole.width);
+        const row_a: usize = @intCast(@divTrunc(c.pixman_image_get_stride(repaired), 4));
+        const row_b: usize = @intCast(@divTrunc(c.pixman_image_get_stride(reference), 4));
+        const a = c.pixman_image_get_data(repaired);
+        const b = c.pixman_image_get_data(reference);
+        for (0..@as(usize, @intCast(whole.height))) |y| {
+            for (0..width) |x| {
+                // XRGB8888 has no defined alpha channel.
+                if ((a[y * row_a + x] & 0xffffff) != (b[y * row_b + x] & 0xffffff)) {
+                    std.debug.print("clint-kms-repair-proof mismatch slot={d} x={d} y={d} actual={x} reference={x}\n", .{ slot, x, y, a[y * row_a + x], b[y * row_b + x] });
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     fn frame(self: *Gpu, slot: c_uint, cursor: ?*const Cursor, area: c.struct_rediwm_snap) u32 {
         const server = self.server;
         const target = &self.targets[slot];
@@ -324,6 +362,8 @@ export fn kms_gpu_create(server: *Server, fd: c_int, path: *const Path, head: c_
     };
     gpu.* = .{ .server = server, .fd = fd, .head = head, .crtc = path.crtc, .hdr_white = path.hdr_white };
     if (gpu.allocate(path)) {
+        const proof_env = c.getenv("REDIWM_NATIVE_KMS_REPAIR_PROOF");
+        gpu.proof_enabled = @hasDecl(c, "gles_read_target") and proof_env != null and std.mem.eql(u8, std.mem.span(@as([*:0]const u8, @ptrCast(proof_env))), "1");
         std.debug.print("native KMS GPU head={d} ready: format={x} modifier={x}\n", .{ head, c.gbm_bo_get_format(gpu.targets[0].bo), c.gbm_bo_get_modifier(gpu.targets[0].bo) });
         return @ptrCast(gpu);
     }
@@ -483,9 +523,22 @@ export fn kms_gpu_repair_frame(handle: ?*c.struct_kms_gpu, slot: c_uint, cursor:
     // A valid clean target can be presented without sampling the scene.
     const fb = if (area.width == 0 or area.height == 0) gpu.targets[slot].fb else gpu.frame(slot, cursor, area);
     if (fb != 0) {
-        gpu.repair.rendered(slot, cursor_box);
         const pixels_drawn = @as(u64, @intCast(area.width)) * @as(u64, @intCast(area.height));
         const extent_pixels = @as(u64, @intCast(whole.width)) * @as(u64, @intCast(whole.height));
+        if (gpu.proof_enabled and pixels_drawn > 0 and pixels_drawn < extent_pixels) {
+            const count = gpu.proof_partial[slot];
+            gpu.proof_partial[slot] += 1;
+            // Sample each alternating target separately, first and every 32.
+            if (count % 32 == 0) {
+                if (!gpu.proveRepair(slot, cursor, whole)) {
+                    gpu.proof_failed += 1;
+                    gpu.repair.invalidate();
+                    return 0;
+                }
+                gpu.proof_passed[slot] += 1;
+            }
+        }
+        gpu.repair.rendered(slot, cursor_box);
         if (pixels_drawn == 0) gpu.repair_clean += 1 else if (pixels_drawn == extent_pixels) gpu.repair_full += 1 else gpu.repair_partial += 1;
         gpu.repair_pixels += pixels_drawn;
         gpu.repair_extent_pixels += extent_pixels;

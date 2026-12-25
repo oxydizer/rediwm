@@ -337,6 +337,18 @@ export fn gpu_render(server: *Server, image: ?*c.struct_gpu_image, index: c_uint
     return c.glGetError() == c.GL_NO_ERROR and ok;
 }
 
+// Qualification only. glReadPixels waits for the target write, without
+// borrowing a displayed buffer or modifying scene ownership.
+export fn gles_read_target(server: *Server, image: ?*c.struct_gpu_image, destination: ?*c.pixman_image_t) bool {
+    const self = Graphics.from(server.graphics) orelse return false;
+    if (image == null or destination == null or self.disabled) return false;
+    const target = images.Image.from(image);
+    if (target.width != c.pixman_image_get_width(destination) or target.height != c.pixman_image_get_height(destination)) return false;
+    const ok = attach(target.name) and readPixels(destination, .{ .width = target.width, .height = target.height }, self);
+    c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, 0, 0);
+    return c.glGetError() == c.GL_NO_ERROR and ok;
+}
+
 // Copy the exact, already presented owned scanout into the recorder's
 // negotiated render target. No readback, no scene replay, no CPU atlas.
 fn captureQuad(self: *Graphics, name: c.GLuint, box: Box, solid: bool) void {

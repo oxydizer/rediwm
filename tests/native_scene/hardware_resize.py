@@ -196,6 +196,18 @@ def repair_coverage(rows):
             f"area_change_percent={(v['pixels']/v['extent_pixels']-1)*100:+.1f}")
 
 
+def repair_proof_coverage(rows):
+    if len(rows) != 1:
+        raise RuntimeError("missing, repeated or failed primary pixel proof")
+    values = dict(word.split("=", 1) for word in rows[0].split()[1:])
+    if set(values) != {"head", "slot0", "slot1", "failed"}:
+        raise RuntimeError("invalid primary pixel proof")
+    v = {key: int(value) for key, value in values.items()}
+    if v["failed"] != 0 or min(v["slot0"], v["slot1"]) < 8:
+        raise RuntimeError("insufficient matching full redraws on both slots or pixel mismatch")
+    return f"resize-repair-proof-PASS slot0={v['slot0']} slot1={v['slot1']} failed=0 RGB=pixel-exact"
+
+
 def gpu_coverage(rows, overlay):
     """Require complete, disjoint-free GPU pass accounting for the resize grab.
 

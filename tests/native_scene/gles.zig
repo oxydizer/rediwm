@@ -775,4 +775,14 @@ test "window-only GPU target clears transparent and avoids readback or backgroun
     c.gles_resize_timer_stop(&server);
     try expect(c.gles_window_overlay_live(&server, &window, capacity, selected.box));
     try std.testing.expectEqual(@as(u32, 35), query_begins);
+
+    // Proof reads only the selected target. A wrong extent is refused
+    // before a GL read, and a correct extent reads exactly once.
+    const proof_pixels = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 16, 12, null, 0);
+    defer _ = c.pixman_image_unref(proof_pixels);
+    const proof_reads = calls.count(.read);
+    try expect(!c.gles_read_target(&server, capacity, proof_pixels));
+    try std.testing.expectEqual(proof_reads, calls.count(.read));
+    try expect(c.gles_read_target(&server, destination, proof_pixels));
+    try std.testing.expectEqual(proof_reads + 1, calls.count(.read));
 }
