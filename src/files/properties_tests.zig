@@ -234,7 +234,9 @@ test "Properties permission batches unify the target bit and preserve special bi
     const second = try path(a, root, "second");
     try fixtures.writeTestFile(first, "first");
     try fixtures.writeTestFile(second, "second");
-    try std.testing.expectEqual(0, c.chmod(first, 0o7640));
+    // Nix's build sandbox refuses the setuid and setgid bits.
+    if (c.chmod(first, 0o7640) != 0 and std.c._errno().* == @backingInt(std.posix.E.PERM)) return error.SkipZigTest;
+    try std.testing.expectEqual(@as(c.mode_t, 0o7640), (try info(first)).st_mode & 0o7777);
     try std.testing.expectEqual(0, c.chmod(second, 0o740));
     var state = try properties.State.initSelection(allocator, &.{ first, second });
     defer state.deinit();

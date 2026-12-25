@@ -484,6 +484,8 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     lock_step.dependOn(&run_lock_tests.step);
     const auth_tests = b.addExecutable(.{ .name = "auth-tests", .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }) });
     auth_tests.root_module.addCSourceFile(.{ .file = b.path("tests/auth_test.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    // For the headers: the test defines the PAM functions itself.
+    auth_tests.root_module.linkSystemLibrary("pam", .{});
     const run_auth_tests = b.addRunArtifact(auth_tests);
     lock_step.dependOn(&run_auth_tests.step);
     test_step.dependOn(&run_auth_tests.step);
