@@ -101,11 +101,8 @@ pass all the others.
 same order, with no "improvements" on the way. See the rules below. Ask for a
 separate review of this PR.
 
-**Before step 5, in its own PR (#740; #739 for C++):** close the gap DOT found in the review of #732. A
-folder that is moved out of the storage while it is being deleted can lose its
-contents before the next check notices. The C++ helper has the same gap. See the
-removal in `src/platform/safe_fs.c`, and test it with a barrier between the system
-calls.
+**Before step 5: done** (#740; #739 for C++). A folder that is moved while it is being
+deleted keeps its files.
 
 **5. Switch.** Make Zig the default and only helper. Remove the C++ files except
 the bridge, the option, and `gio-unix-2.0` and `json-glib-1.0` from
