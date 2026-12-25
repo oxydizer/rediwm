@@ -427,3 +427,45 @@ test "linear recorder target is imported once and retired with its buffer" {
     trace.wl_resource_destroy(params_resource);
     try std.testing.expectEqual(@as(isize, 0), images_alive);
 }
+
+
+fn countReleased(_: ?*Image, data: ?*anyopaque) callconv(.c) void {
+    const count: *usize = @ptrCast(@alignCast(data.?));
+    count.* += 1;
+}
+
+test "sampled images outside the culled scene are retained through their fence" {
+    fence_fails = false;
+    timeline_fails = false;
+    try setup();
+    defer c.dma_finish(pool);
+    server.draws = .{};
+    var releases: usize = 0;
+    const hidden = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0).?;
+    c.pixman_image_set_destroy_function(hidden, countReleased, &releases);
+    const sampled = [_]*Image{hidden};
+    const fd = std.c.dup(0);
+    try expect(fd >= 0);
+    try expect(c.dma_publish_sampled(&server, 0, fd, @ptrCast(&sampled), sampled.len));
+    _ = c.pixman_image_unref(hidden);
+    try std.testing.expectEqual(@as(usize, 0), releases);
+    // The original surface has dropped its attachment. Only the fence
+    // retirement may release its last reference.
+    const source = for (sources) |source| {
+        if (source.callback != null and source.fd == fd) break source;
+    } else return error.NoFenceSource;
+    _ = source.callback.?(source.fd, c.WL_EVENT_READABLE, source.data);
+    try std.testing.expectEqual(@as(usize, 1), releases);
+    try expect(std.c.fcntl(fd, std.c.F.GETFD) < 0);
+    // A failed fence publication must not leak or silently claim success.
+    const failed = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0).?;
+    c.pixman_image_set_destroy_function(failed, countReleased, &releases);
+    const refused = [_]*Image{failed};
+    const refused_fd = std.c.dup(0);
+    fence_fails = true;
+    defer fence_fails = false;
+    try expect(!c.dma_publish_sampled(&server, 0, refused_fd, @ptrCast(&refused), refused.len));
+    try expect(std.c.fcntl(refused_fd, std.c.F.GETFD) < 0);
+    _ = c.pixman_image_unref(failed);
+    try std.testing.expectEqual(@as(usize, 2), releases);
+}

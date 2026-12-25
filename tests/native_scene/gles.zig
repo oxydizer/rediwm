@@ -433,6 +433,13 @@ export fn dma_offer(_: ?*c.struct_dma_formats, format: u32, modifier: u64) bool 
     log(.offer, .{ format, modifier });
     return !chance(200);
 }
+var sampled_images: [32]*Image = undefined;
+var sampled_count: usize = 0;
+export fn dma_publish_sampled(server: *Server, target: c_int, fence: c_int, sampled: [*]const *Image, count: usize) bool {
+    sampled_count = @min(count, sampled_images.len);
+    @memcpy(sampled_images[0..sampled_count], sampled[0..sampled_count]);
+    return dma_publish(server, target, fence);
+}
 export fn dma_publish(_: *Server, target: c_int, fence: c_int) bool {
     log(.publish, .{ target >= 0, fence >= 0 });
     if (fence >= 0) _ = std.c.close(fence);
@@ -670,8 +677,21 @@ test "window-only GPU target clears transparent and avoids readback or backgroun
     selected.item.height = 12;
     selected.item.content.src_box = .{ .width = 16, .height = 12 };
     selected.item.content.opacity = 1;
+    // Both the lifted window and the hidden view have their own imported
+    // client buffer. Neither is represented by the regular culled list.
+    const selected_import = c.gpu_import(server.graphics, &layout, false) orelse return error.ImportFailed;
+    defer c.gpu_drop(selected_import);
+    var selected_texture: c.struct_texture = .{ .buffer = @ptrCast(&word), .image = selected_import };
+    c.pixman_image_set_destroy_function(buffer.image, Scene.keep, &selected_texture);
+    const background_import = c.gpu_import(server.graphics, &layout, false) orelse return error.ImportFailed;
+    defer c.gpu_drop(background_import);
+    var hidden: c.struct_rediwm_buffer = .{ .image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 16, 12, null, 0) };
+    defer _ = c.pixman_image_unref(hidden.image);
+    var hidden_texture: c.struct_texture = .{ .buffer = @ptrCast(&word), .image = background_import };
+    c.pixman_image_set_destroy_function(hidden.image, Scene.keep, &hidden_texture);
     var background = selected;
     background.surface = &other;
+    background.buffer = &hidden;
     c.wl_list_init(&server.stack);
     c.wl_list_insert(&server.stack, &background.link);
     c.wl_list_insert(&background.link, &selected.link);
@@ -692,6 +712,8 @@ test "window-only GPU target clears transparent and avoids readback or backgroun
     defer c.gpu_drop(capacity);
     const before_capacity = draw_calls;
     try expect(c.gles_window_overlay_live(&server, &window, capacity, selected.box));
+    try std.testing.expectEqual(@as(usize, 1), sampled_count);
+    try std.testing.expect(sampled_images[0] == buffer.image);
     try std.testing.expectEqual(@as(u64, 1), draw_calls - before_capacity);
     try std.testing.expectEqualDeep([4]I{ 0, 0, 16, 12 }, viewport_box);
     try std.testing.expectEqualDeep(viewport_box, clear_clip);
@@ -720,6 +742,8 @@ test "window-only GPU target clears transparent and avoids readback or backgroun
     server.heads[0].pixels = selected.box;
     const background_draws = draw_calls;
     try expect(c.gles_overlay_background(&server, &window, destination, 0));
+    try std.testing.expectEqual(@as(usize, 1), sampled_count);
+    try std.testing.expect(sampled_images[0] == hidden.image);
     try std.testing.expectEqual(@as(u64, 1), draw_calls - background_draws);
     try std.testing.expectEqual(@as(f32, 1), clear_alpha);
     try std.testing.expectEqual(before_reads, calls.count(.read));

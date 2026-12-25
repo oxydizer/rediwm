@@ -170,7 +170,7 @@ fn retireReads(_: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
     return 0;
 }
 
-fn holdReads(server: *Server, formats: *Formats, fence: c_int) !void {
+fn holdDrawReads(server: *Server, formats: *Formats, fence: c_int) !void {
     const count = server.draws.size / @sizeOf(c.struct_scene_draw);
     const draws = if (count == 0) &.{} else @as([*]const c.struct_scene_draw, @ptrCast(@alignCast(server.draws.data)))[0..count];
     var images: std.ArrayList(*c.pixman_image_t) = try .initCapacity(alloc, count);
@@ -180,10 +180,16 @@ fn holdReads(server: *Server, formats: *Formats, fence: c_int) !void {
         const texture: *const c.struct_texture = @ptrCast(@alignCast(c.pixman_image_get_destroy_data(image) orelse continue));
         if (texture.buffer != null) images.appendAssumeCapacity(image.?);
     }
-    const reads = try alloc.create(PendingReads);
-    errdefer alloc.destroy(reads);
     const held = try images.toOwnedSlice(alloc);
     errdefer alloc.free(held);
+    try holdReads(server, formats, fence, held);
+}
+
+// Takes ownership of the slice on success; references are acquired before
+// returning to the event loop, and released only by the fence callback.
+fn holdReads(server: *Server, formats: *Formats, fence: c_int, held: []*c.pixman_image_t) !void {
+    const reads = try alloc.create(PendingReads);
+    errdefer alloc.destroy(reads);
     const source = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.display), fence, c.WL_EVENT_READABLE, retireReads, reads) orelse return error.NoEventSource;
     reads.* = .{ .server = server, .source = source, .fence = fence, .images = held };
     for (held) |image| _ = c.pixman_image_ref(image);
@@ -196,7 +202,22 @@ export fn dma_publish(server: *Server, target: c_int, fence: c_int) bool {
     if (fence < 0) return false;
     const formats = from(c.gpu_formats(server.graphics));
     if (formats != null and dmabuf_sync.importFence(target, fence, true)) {
-        if (holdReads(server, formats.?, fence)) return true else |_| {}
+        if (holdDrawReads(server, formats.?, fence)) return true else |_| {}
+    }
+    _ = std.c.close(fence);
+    return false;
+}
+
+// GLES passes may sample views absent from server.draws (lifted-window
+// and reconstructed-background passes). Keep the actual pass inputs alive,
+// not a second enumeration of the published scene.
+export fn dma_publish_sampled(server: *Server, target: c_int, fence: c_int, sampled: [*]const *c.pixman_image_t, count: usize) bool {
+    if (fence < 0) return false;
+    const formats = from(c.gpu_formats(server.graphics));
+    if (formats != null and dmabuf_sync.importFence(target, fence, true)) {
+        if (alloc.dupe(*c.pixman_image_t, sampled[0..count])) |held| {
+            if (holdReads(server, formats.?, fence, held)) return true else |_| alloc.free(held);
+        } else |_| {}
     }
     _ = std.c.close(fence);
     return false;

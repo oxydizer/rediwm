@@ -43,6 +43,32 @@ pub const Graphics = struct {
     pack_rows: bool = false,
     read_bgra: bool = false,
     resize_timer: ?timing.Timer = null,
+    // Only fence-published passes collect inputs. The event loop cannot
+    // replace a view during a pass; the fence publication then takes refs.
+    sampled: std.ArrayList(*c.pixman_image_t) = .empty,
+    tracking_reads: bool = false,
+    sampled_failed: bool = false,
+
+    fn beginReads(self: *Graphics) void {
+        self.sampled.clearRetainingCapacity();
+        self.sampled_failed = false;
+        self.tracking_reads = true;
+    }
+
+    fn endReads(self: *Graphics) void {
+        self.tracking_reads = false;
+        self.sampled.clearRetainingCapacity();
+    }
+
+    fn recordRead(self: *Graphics, image: ?*c.pixman_image_t) void {
+        if (!self.tracking_reads or self.sampled_failed) return;
+        const texture = images.attachment(image) orelse return;
+        if (texture.buffer == null) return;
+        self.sampled.append(alloc, image.?) catch {
+            // Do not publish an incomplete list. The caller waits for GL.
+            self.sampled_failed = true;
+        };
+    }
 
     fn beginPass(self: *Graphics, kind: timing.Kind) void {
         if (self.resize_timer) |*timer| timer.begin(kind);
@@ -93,6 +119,7 @@ pub const Graphics = struct {
         c.uniform_4fv(program, program.loc.dst, 1, &corners.dst);
         c.uniform_1f(program, program.loc.alpha, view.item.content.opacity);
         c.uniform_1f(program, program.loc.@"opaque", if (c.pixman_image_get_format(image) == c.PIXMAN_x8r8g8b8) 1 else 0);
+        self.recordRead(image);
         c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
         return true;
     }
@@ -125,13 +152,14 @@ pub const Graphics = struct {
     }
 
     fn publishFence(self: *Graphics, server: *Server, target: *const images.Image) bool {
+        if (self.sampled_failed) return false;
         const export_fence = self.export_fence orelse return false;
         if (target.fd < 0) return false;
         const sync = c.eglCreateSync(self.display, c.EGL_SYNC_NATIVE_FENCE_ANDROID, null) orelse return false;
         c.glFlush();
         const fd = export_fence(self.display, sync);
         _ = c.eglDestroySync(self.display, sync);
-        return c.dma_publish(server, target.fd, fd);
+        return c.dma_publish_sampled(server, target.fd, fd, @ptrCast(self.sampled.items.ptr), self.sampled.items.len);
     }
 
     // Blend in the same FP16 BT.2020 space as the production pass. The
@@ -200,6 +228,7 @@ export fn gles_finish(graphics: ?*c.struct_graphics) void {
         if (self.pbuffer) |pbuffer| _ = c.eglDestroySurface(display, pbuffer);
         _ = c.eglTerminate(display);
     }
+    self.sampled.deinit(alloc);
     alloc.free(self.readback);
     alloc.destroy(self);
 }
@@ -294,6 +323,8 @@ export fn gpu_render(server: *Server, image: ?*c.struct_gpu_image, index: c_uint
     self.width = head.pixels.width;
     self.height = head.pixels.height;
     self.hdr_white = hdr_white;
+    self.beginReads();
+    defer self.endReads();
     self.beginPass(.primary);
     const ok = attach(target.name) and
         (if (hdr_white != 0) self.hdrFrame(server, head, target.name) else self.drawArea(server, repair, head));
@@ -326,6 +357,8 @@ export fn gles_capture_copy(server: *Server, source: ?*c.struct_gpu_image, desti
     if (source == null or destination == null or source == destination or gpu_formats(server.graphics) == null) return false;
     const self = Graphics.from(server.graphics).?;
     const target = images.Image.from(destination);
+    self.beginReads();
+    defer self.endReads();
     // A previous CPU-backed frame may have cached its private FBO extent.
     defer {
         c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, 0, 0);
@@ -345,6 +378,7 @@ export fn gles_capture_copy(server: *Server, source: ?*c.struct_gpu_image, desti
             c.glFinish();
             return false;
         }
+        self.recordRead(pixels);
         captureQuad(self, images.attachment(pixels).?.name, cursor_box, false);
     }
     const ok = c.glGetError() == c.GL_NO_ERROR;
@@ -363,6 +397,8 @@ fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.st
     const self = Graphics.from(server.graphics).?;
     const backing = images.Image.from(destination);
     if (box.width > backing.width or box.height > backing.height) return false;
+    if (!wait) self.beginReads();
+    defer if (!wait) self.endReads();
     defer {
         c.glDisable(c.GL_SCISSOR_TEST);
         c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, 0, 0);
@@ -437,6 +473,8 @@ export fn gles_overlay_background(server: *Server, window: *c.struct_surface, de
     if (head.mode.scale != c.SCALE_UNIT or head.mode.transform != 0) return false;
     const self = Graphics.from(server.graphics).?;
     const target = images.Image.from(destination);
+    self.beginReads();
+    defer self.endReads();
     defer {
         c.glDisable(c.GL_SCISSOR_TEST);
         c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, 0, 0);

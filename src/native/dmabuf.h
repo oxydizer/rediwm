@@ -31,6 +31,10 @@ struct texture {
 
 struct dma_formats *dma_start(struct server *, struct graphics *);
 bool dma_publish(struct server *, int target, int fence);
+// The caller supplies the imported images actually sampled by this pass.
+// Takes ownership of the fence, including on failure.
+bool dma_publish_sampled(struct server *, int target, int fence,
+                         pixman_image_t *const *images, size_t count);
 void dma_finish(struct dma_formats *);
 bool dma_offer(struct dma_formats *, uint32_t format, uint64_t modifier);
 const char *dma_node(struct dma_formats *);
