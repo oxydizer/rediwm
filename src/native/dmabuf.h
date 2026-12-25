@@ -27,6 +27,13 @@ struct texture {
   struct gpu_image *image;
   struct timeline_wait *wait;
   bool inverted, copied, uploaded;
+  // A pending upload owns exactly one immutable, already uploaded source.
+  // Never transfer the source's GL name to the new image.
+  pixman_image_t *upload_source;
+  struct rediwm_snap upload_patch;
+  void *upload_context;
+  uint64_t uploaded_bytes, gpu_copy_bytes;
+  bool partial_upload, partial_proof, partial_proof_failed;
 };
 
 struct dma_formats *dma_start(struct server *, struct graphics *);

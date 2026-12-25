@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 // Exercise the actual damage history, including transitions whose final
 // pixels a full-output screenshot alone cannot distinguish from a repaint.
 #include <assert.h>
@@ -123,6 +124,13 @@ static void imported_storage(void) {
 #endif
 
 #ifdef REDIWM_NATIVE_GLES
+static unsigned old_drops;
+static void old_dropped(pixman_image_t *image, void *data) {
+  (void)image;
+  (void)data;
+  old_drops++;
+}
+
 static void upload_predecessor(void) {
   struct server server = {0};
   server.scene = rediwm_scene_create(NULL, &server);
@@ -151,6 +159,21 @@ static void upload_predecessor(void) {
   replace_image(&view, resized);
   assert(!view.compared_serial && !view.upload_predecessor);
   pixman_image_unref(resized);
+  // A real pending source owns one predecessor until first use or
+  // destruction. Skipping its upload cannot build a chain of older images.
+  struct surface owner = {0};
+  view.surface = &owner;
+  struct texture lineage = {.name = 3, .uploaded = true, .upload_context = (void *)1};
+  pixman_image_t *old = view.buffer->image;
+  pixman_image_set_destroy_function(old, old_dropped, &lineage);
+  old_drops = 0;
+  assert(!setenv("REDIWM_NATIVE_SHM_PARTIAL_UPLOAD", "1", 1));
+  patch(&view, 1, 1);
+  const struct texture *pending = pixman_image_get_destroy_data(view.buffer->image);
+  assert(pending && pending->upload_source == old && !pending->name && !old_drops);
+  patch(&view, 2, 2);
+  assert(!pixman_image_get_destroy_data(view.buffer->image) && old_drops == 1);
+  assert(!unsetenv("REDIWM_NATIVE_SHM_PARTIAL_UPLOAD"));
   rediwm_scene_destroy(server.scene);
 }
 #endif

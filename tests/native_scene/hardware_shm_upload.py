@@ -21,3 +21,23 @@ def coverage(rows, mode):
         raise RuntimeError("full damage unexpectedly qualified for partial upload")
     potential = values["eligible_bytes"] - values["patch_bytes"]
     return f"shm-upload-PASS mode={mode} uploads={values['uploads']} eligible={values['eligible']} actual_bytes={values['bytes']} potential_avoided_bytes={potential} upper_bound_percent={100*potential/values['bytes']:.2f}"
+
+
+def actual_coverage(probe_rows, rows, mode, enabled, proof=False):
+    if len(rows) != 1:
+        raise RuntimeError("missing actual transfer summary")
+    data = dict((k, int(v)) for k, v in (word.split("=", 1) for word in rows[0].split()[1:]))
+    probe = dict((k, int(v)) for k, v in (word.split("=", 1) for word in probe_rows[0].split()[1:]))
+    if set(data) != {"partial", "actual_bytes", "gpu_copy_bytes", "proofs", "proof_failed"} or min(data.values()) < 0:
+        raise RuntimeError("invalid actual transfer evidence")
+    if data["proof_failed"] or (proof and data["proofs"] != data["partial"]) or (not proof and data["proofs"]):
+        raise RuntimeError("source or destination proof missing or failed")
+    if enabled and mode == "small":
+        if data["partial"] < 230 or data["actual_bytes"] >= probe["bytes"] // 10:
+            raise RuntimeError("partial upload did not avoid actual CPU transfer")
+        if data["gpu_copy_bytes"] < data["partial"] * 320 * 240 * 4:
+            raise RuntimeError("missing full GPU copy accounting")
+    elif data["partial"] or data["gpu_copy_bytes"] or data["actual_bytes"] != probe["bytes"]:
+        raise RuntimeError("unexpected partial upload in full/baseline control")
+    return (f"shm-actual-PASS partial={data['partial']} actual_bytes={data['actual_bytes']} "
+            f"gpu_copy_bytes={data['gpu_copy_bytes']} proofs={data['proofs']}")

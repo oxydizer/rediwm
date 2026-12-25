@@ -88,6 +88,31 @@ fn ownedPixels(image: ?*Image) bool {
     return c.pixman_image_get_stride(pixels) == c.pixman_image_get_width(pixels) * 4;
 }
 
+// The pending attachment is software-readable like any owned image. It
+// retains at most one successfully uploaded predecessor (never a chain).
+fn dropPending(_: ?*Image, data: ?*anyopaque) callconv(.c) void {
+    const texture: *c.struct_texture = @ptrCast(@alignCast(data.?));
+    _ = c.pixman_image_unref(texture.upload_source);
+    std.heap.c_allocator.destroy(texture);
+}
+
+fn preparePartial(previous: *Image, image: *Image, patch: Box) void {
+    if (!@hasDecl(c, "REDIWM_NATIVE_GLES")) return;
+    const flag = std.c.getenv("REDIWM_NATIVE_SHM_PARTIAL_UPLOAD") orelse return;
+    if (!std.mem.eql(u8, std.mem.span(flag), "1")) return;
+    if (c.pixman_image_get_destroy_data(image) != null) return;
+    const prior: *const c.struct_texture = @ptrCast(@alignCast(c.pixman_image_get_destroy_data(previous) orelse return));
+    if (prior.upload_context == null or prior.upload_source != null) return;
+    const width = c.pixman_image_get_width(image);
+    const height = c.pixman_image_get_height(image);
+    const patch_size = @as(i64, patch.width) * patch.height;
+    // Limit CPU packing to 64 KiB and at most one quarter of the image.
+    if (patch_size < 0 or patch_size > 16384 or patch_size * 4 > @as(i64, width) * height) return;
+    const texture = std.heap.c_allocator.create(c.struct_texture) catch return;
+    texture.* = .{ .upload_source = c.pixman_image_ref(previous), .upload_patch = patch };
+    c.pixman_image_set_destroy_function(image, dropPending, texture);
+}
+
 pub export fn replace_image(view: *View, image: ?*Image) void {
     const previous = view.buffer.*.image;
     if (image == previous) return;
@@ -106,6 +131,8 @@ pub export fn replace_image(view: *View, image: ?*Image) void {
         }
         const box: Box = .{ .width = c.pixman_image_get_width(image), .height = c.pixman_image_get_height(image) };
         view.changed_pixels = output_damage(c.pixman_image_get_data(previous), image.?, box, box);
+        if (@hasDecl(c, "REDIWM_NATIVE_GLES") and upload_predecessor and view.surface != null)
+            preparePartial(previous.?, image.?, view.changed_pixels);
     }
     c.rediwm_buffer_set_image(view.buffer, image);
     // Only the immediate predecessor can use this difference.

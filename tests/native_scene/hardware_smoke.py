@@ -184,6 +184,8 @@ def main() -> int:
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
     overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "damage", "overlay", "cached", "fast", "capacity"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, entry-only TEST_ONLY, or reusable window capacity")
+    parser.add_argument("--shm-partial-proof", action="store_true", help="Read back source and destination pixels after every experimental copy (not timing)")
+    parser.add_argument("--shm-partial", action="store_true", help="Experimental immutable GPU copy plus exact SHM subupload")
     parser.add_argument("--shm-probe", choices=("small", "full"), help="Measure first-use immutable SHM upload opportunity in the fixed native fixture (diagnostic only)")
     parser.add_argument("--repair-proof", action="store_true", help="Compare sampled repaired primary pixels with full redraws, without timing GPU")
     parser.add_argument("--profile-resize-gpu", action="store_true", help="Require nonblocking GLES elapsed GPU query samples during the private resize grab")
@@ -224,6 +226,10 @@ def main() -> int:
     x.add_argument("--xwayland", action="store_true", help="Enable private rootless Xwayland")
     x.add_argument("--xwayland-gl", action="store_true", help="Enable private accelerated Xwayland")
     args = parser.parse_args()
+    if args.shm_partial_proof and (not args.shm_partial or args.shm_probe != "small"):
+        parser.error("--shm-partial-proof needs --shm-partial --shm-probe small")
+    if args.shm_partial and not args.shm_probe:
+        parser.error("--shm-partial needs --shm-probe")
     if args.shm_probe and (args.overlay_resize_benchmark != "legacy" or args.resize_scene != "simple" or
                            args.profile_resize_gpu or args.amd_validation):
         parser.error("--shm-probe requires the simple legacy native resize harness, no other probes")
@@ -378,6 +384,12 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_KMS_TIMING", None)
     env.pop("REDIWM_NATIVE_KMS_FENCE", None)
     env.pop("REDIWM_NATIVE_MOVE_LATENCY", None)
+    env.pop("REDIWM_NATIVE_SHM_PARTIAL_PROOF", None)
+    if args.shm_partial_proof:
+        env["REDIWM_NATIVE_SHM_PARTIAL_PROOF"] = "1"
+    env.pop("REDIWM_NATIVE_SHM_PARTIAL_UPLOAD", None)
+    if args.shm_partial:
+        env["REDIWM_NATIVE_SHM_PARTIAL_UPLOAD"] = "1"
     env.pop("REDIWM_NATIVE_SHM_UPLOAD_PROBE", None)
     if args.shm_probe:
         env["REDIWM_NATIVE_SHM_UPLOAD_PROBE"] = "1"
@@ -553,13 +565,24 @@ def main() -> int:
             print("Complete KMS timing summary NOT observed (process may have exited uncleanly).", flush=True)
             return 1
     if args.shm_probe:
-        from hardware_shm_upload import coverage
+        from hardware_shm_upload import coverage, actual_coverage
         session_log = root / "state/rediwm-native/session.log"
         rows = [row for row in session_log.read_text(errors="replace").splitlines()
                 if row.startswith("clint-shm-upload ")] if session_log.exists() else []
         print("\n".join(rows), flush=True)
         try:
             print(coverage(rows, args.shm_probe), flush=True)
+            all_rows = session_log.read_text(errors="replace").splitlines()
+            actual = [line for line in all_rows if line.startswith("clint-shm-actual ")]
+            print("\n".join(actual), flush=True)
+            print(actual_coverage(rows, actual, args.shm_probe, args.shm_partial, args.shm_partial_proof), flush=True)
+            from hardware_resize import gpu_pass_values
+            gpu_rows = [line for line in all_rows if line.startswith("clint-resize-gpu")]
+            print("\n".join(gpu_rows), flush=True)
+            if not args.shm_partial_proof:
+                gpu = gpu_pass_values(gpu_rows)
+                if gpu["primary"]["samples"] < 235 or any(gpu[key]["samples"] for key in ("window", "background", "proof")):
+                    raise RuntimeError("incomplete primary elapsed GPU accounting")
         except (RuntimeError, ValueError, KeyError) as err:
             print(f"shm-upload-FAIL: {err}", flush=True)
             workload_ok = False

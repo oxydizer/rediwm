@@ -85,11 +85,23 @@ fn void4(comptime name: []const u8, comptime A: type) void {
 }
 comptime {
     for (.{ "glEnableVertexAttribArray", "glUseProgram", "glCompileShader", "glLinkProgram" }) |name| void1(name, I);
-    for (.{ "glBindTexture", "glBlendFunc", "glAttachShader", "glDetachShader" }) |name| void2(name, I, I);
+    for (.{ "glBlendFunc", "glAttachShader", "glDetachShader" }) |name| void2(name, I, I);
     void2("glUniform1f", I, F);
     void2("glUniform1i", I, I);
     void3("glUniform2f", I, F, F);
     void3("glTexParameteri", I, I, I);
+}
+// A small exact RGBA model only for the opt-in copy test. Legacy replay
+// continues to mix the same calls and arguments as before.
+var pixel_model = false;
+var model_bound: usize = 0;
+var model_source: usize = 0;
+var reject_source_name: usize = 0;
+const model_extent = 16 * 12;
+var model_textures: [256][model_extent]u32 = @splat(@splat(0));
+export fn glBindTexture(target: I, name: I) void {
+    call("glBindTexture", .{ target, name });
+    if (pixel_model) model_bound = @intCast(name);
 }
 var viewport_box: [4]I = @splat(0);
 var scissor_box: [4]I = @splat(0);
@@ -139,6 +151,7 @@ export fn glBindFramebuffer(target: I, name: I) void {
 }
 export fn glFramebufferTexture2D(target: I, attachment: I, kind: I, texture: I, level: I) void {
     call("glFramebufferTexture2D", .{ target, attachment, kind, texture, level });
+    if (pixel_model) model_source = @intCast(texture);
 }
 export fn glVertexAttribPointer(index: I, size: I, kind: I, normalized: u8, stride: I, pointer: [*]const F) void {
     call("glVertexAttribPointer", .{ index, size, kind, normalized, stride });
@@ -146,7 +159,28 @@ export fn glVertexAttribPointer(index: I, size: I, kind: I, normalized: u8, stri
 }
 export fn glTexImage2D(target: I, level: I, internal: I, width: I, height: I, border: I, format: I, kind: I, pixels: ?[*]const u32) void {
     call("glTexImage2D", .{ target, level, internal, width, height, border, format, kind, pixels != null });
-    if (pixels) |words| mixPixels(words[0..@intCast(width * height)]);
+    if (pixels) |words| {
+        mixPixels(words[0..@intCast(width * height)]);
+        if (pixel_model and width * height == model_extent) @memcpy(&model_textures[model_bound], words[0..model_extent]);
+    }
+}
+export fn glCopyTexSubImage2D(target: I, level: I, x: I, y: I, src_x: I, src_y: I, width: I, height: I) void {
+    call("glCopyTexSubImage2D", .{ target, level, x, y, src_x, src_y, width, height });
+    if (pixel_model) {
+        std.debug.assert(width * height == model_extent and model_source != model_bound);
+        model_textures[model_bound] = model_textures[model_source];
+    }
+}
+export fn glTexSubImage2D(target: I, level: I, x: I, y: I, width: I, height: I, format: I, kind: I, pixels: [*]const u32) void {
+    call("glTexSubImage2D", .{ target, level, x, y, width, height, format, kind });
+    mixPixels(pixels[0..@intCast(width * height)]);
+    if (pixel_model) {
+        const row_width: usize = @intCast(width);
+        for (0..@intCast(height)) |row| {
+            const dst = (@as(usize, @intCast(y)) + row) * 16 + @as(usize, @intCast(x));
+            @memcpy(model_textures[model_bound][dst..][0..row_width], pixels[row * row_width ..][0..row_width]);
+        }
+    }
 }
 export fn glUniform4fv(location: I, count: I, values: [*]const F) void {
     log(.uniform, .{ location, count });
@@ -162,6 +196,12 @@ export fn glPixelStorei(name: I, value: I) void {
 }
 export fn glReadPixels(x: I, y: I, width: I, height: I, format: I, kind: I, pixels: [*]u32) void {
     log(.read, .{ x, y, width, height, format, kind });
+    if (pixel_model and width * height == model_extent) {
+        for (model_textures[model_source], pixels[0..model_extent]) |argb, *dst| {
+            dst.* = argb & 0xff00ff00 | (argb & 0xff) << 16 | (argb >> 16 & 0xff);
+        }
+        return;
+    }
     if (format == c.GL_BGRA_EXT and strict_bgra) {
         log(.bad_format, .{});
         pending_error = if (chance(2)) c.GL_INVALID_OPERATION else c.GL_INVALID_ENUM;
@@ -179,6 +219,7 @@ export fn glGetError() c.GLenum {
 }
 export fn glCheckFramebufferStatus(target: I) c.GLenum {
     call("glCheckFramebufferStatus", .{target});
+    if (pixel_model and reject_source_name != 0 and model_source == reject_source_name) return 0x8cd6;
     return if (chance(trouble)) 0x8cd6 else c.GL_FRAMEBUFFER_COMPLETE;
 }
 export fn glGetIntegerv(name: I, value: *I) void {
@@ -660,8 +701,13 @@ test "window-only GPU target clears transparent and avoids readback or backgroun
     try expect(server.graphics != null);
     defer c.gles_finish(server.graphics);
     const layout: c.struct_dma_layout = .{
-        .width = 16, .height = 12, .format = c.DRM_FORMAT_ARGB8888,
-        .modifier = 0, .planes = 1, .fd = .{ 2, -1, -1, -1 }, .stride = .{ 64, 0, 0, 0 },
+        .width = 16,
+        .height = 12,
+        .format = c.DRM_FORMAT_ARGB8888,
+        .modifier = 0,
+        .planes = 1,
+        .fd = .{ 2, -1, -1, -1 },
+        .stride = .{ 64, 0, 0, 0 },
     };
     const destination = c.gpu_import(server.graphics, &layout, true) orelse return error.ImportFailed;
     defer c.gpu_drop(destination);
@@ -785,4 +831,100 @@ test "window-only GPU target clears transparent and avoids readback or backgroun
     try std.testing.expectEqual(proof_reads, calls.count(.read));
     try expect(c.gles_read_target(&server, destination, proof_pixels));
     try std.testing.expectEqual(proof_reads + 1, calls.count(.read));
+}
+
+test "immutable GPU copy patches retained source without changing old pixels" {
+    trace.reset();
+    prng = .init(623);
+    trouble = 1_000_000_000;
+    pending_error = 0;
+    next_name = 1;
+    strict_bgra = false;
+    missing = 0;
+    extensions = all_extensions;
+    gl_extensions = "GL_EXT_read_format_bgra";
+    gl_version = "OpenGL ES 3.2 fixture";
+    node_path = "/dev/null";
+    _ = unsetenv("REDIWM_RENDER_DRM_DEVICE");
+    _ = setenv("REDIWM_NATIVE_SHM_PARTIAL_UPLOAD", "1", 1);
+    defer _ = unsetenv("REDIWM_NATIVE_SHM_PARTIAL_UPLOAD");
+    _ = setenv("REDIWM_NATIVE_SHM_PARTIAL_PROOF", "1", 1);
+    defer _ = unsetenv("REDIWM_NATIVE_SHM_PARTIAL_PROOF");
+    pixel_model = true;
+    defer pixel_model = false;
+    var server: Server = .{};
+    for (0..10) |_| {
+        server.graphics = c.gles_start(&server);
+        if (server.graphics != null and c.gpu_formats(server.graphics) != null) break;
+        c.gles_finish(server.graphics);
+        server.graphics = null;
+    }
+    try expect(server.graphics != null);
+    defer c.gles_finish(server.graphics);
+    const layout: c.struct_dma_layout = .{
+        .width = 16,
+        .height = 12,
+        .format = c.DRM_FORMAT_ARGB8888,
+        .modifier = 0,
+        .planes = 1,
+        .fd = .{ 2, -1, -1, -1 },
+        .stride = .{ 64, 0, 0, 0 },
+    };
+    const destination = c.gpu_import(server.graphics, &layout, true) orelse return error.ImportFailed;
+    defer c.gpu_drop(destination);
+    var window: c.struct_surface = .{};
+    window.root = &window;
+    const old = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 16, 12, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(old);
+    @memset(c.pixman_image_get_data(old)[0..model_extent], 0x80302010);
+    var buffer: c.struct_rediwm_buffer = .{ .image = old };
+    var selected: c.struct_scene_view = .{ .surface = &window, .buffer = &buffer, .box = .{ .width = 16, .height = 12 } };
+    selected.item.width = 16;
+    selected.item.height = 12;
+    selected.item.content.src_box = .{ .width = 16, .height = 12 };
+    selected.item.content.opacity = 1;
+    c.wl_list_init(&server.stack);
+    c.wl_list_insert(&server.stack, &selected.link);
+    try expect(c.gles_window_overlay(&server, &window, destination, selected.box));
+    const original: *c.struct_texture = @ptrCast(@alignCast(c.pixman_image_get_destroy_data(old).?));
+    try expect(original.uploaded);
+    const original_name = original.name;
+    const new = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 16, 12, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(new);
+    @memcpy(c.pixman_image_get_data(new)[0..model_extent], c.pixman_image_get_data(old)[0..model_extent]);
+    for (4..6) |y| for (6..9) |x| {
+        c.pixman_image_get_data(new)[y * 16 + x] = 0x70604020;
+    };
+    const pending = try std.heap.c_allocator.create(c.struct_texture);
+    pending.* = .{ .upload_source = c.pixman_image_ref(old), .upload_patch = .{ .x = 6, .y = 4, .width = 3, .height = 2 } };
+    c.pixman_image_set_destroy_function(new, Scene.keep, pending);
+    buffer.image = new;
+    try expect(c.gles_window_overlay(&server, &window, destination, selected.box));
+    const result: *c.struct_texture = @ptrCast(@alignCast(c.pixman_image_get_destroy_data(new).?));
+    try expect(result.partial_upload and result.partial_proof and !result.partial_proof_failed and result.uploaded);
+    try expect(result.name != original_name and original.name == original_name and result.upload_source == null);
+    try std.testing.expectEqual(@as(u64, 24), result.uploaded_bytes);
+    try std.testing.expectEqual(@as(u64, model_extent * 4), result.gpu_copy_bytes);
+    try std.testing.expectEqualSlices(u32, c.pixman_image_get_data(old)[0..model_extent], &model_textures[original_name]);
+    try std.testing.expectEqualSlices(u32, c.pixman_image_get_data(new)[0..model_extent], &model_textures[result.name]);
+
+    // Refuse the optional copy if the source is not framebuffer-complete.
+    // Retain the older image independently and verify exact full fallback.
+    const fallback = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 16, 12, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(fallback);
+    @memcpy(c.pixman_image_get_data(fallback)[0..model_extent], c.pixman_image_get_data(new)[0..model_extent]);
+    c.pixman_image_get_data(fallback)[1] = 0x50302010;
+    const second_pending = try std.heap.c_allocator.create(c.struct_texture);
+    second_pending.* = .{ .upload_source = c.pixman_image_ref(new), .upload_patch = .{ .x = 1, .width = 1, .height = 1 } };
+    c.pixman_image_set_destroy_function(fallback, Scene.keep, second_pending);
+    buffer.image = fallback;
+    reject_source_name = result.name;
+    defer reject_source_name = 0;
+    try expect(c.gles_window_overlay(&server, &window, destination, selected.box));
+    const full: *c.struct_texture = @ptrCast(@alignCast(c.pixman_image_get_destroy_data(fallback).?));
+    try expect(full.uploaded and !full.partial_upload and full.upload_source == null);
+    try std.testing.expectEqual(@as(u64, model_extent * 4), full.uploaded_bytes);
+    try std.testing.expectEqual(@as(u64, 0), full.gpu_copy_bytes);
+    try std.testing.expectEqualSlices(u32, c.pixman_image_get_data(fallback)[0..model_extent], &model_textures[full.name]);
+    try std.testing.expectEqualSlices(u32, c.pixman_image_get_data(new)[0..model_extent], &model_textures[result.name]);
 }

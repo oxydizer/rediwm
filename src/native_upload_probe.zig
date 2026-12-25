@@ -18,6 +18,11 @@ pub const Stats = struct {
     patch_bytes: u64 = 0,
     identical: u64 = 0,
     failed: u64 = 0,
+    actual_bytes: u64 = 0,
+    gpu_copy_bytes: u64 = 0,
+    partial: u64 = 0,
+    proofs: u64 = 0,
+    proof_failed: u64 = 0,
     // Unknown, resized, never-uploaded or full-damage predecessors are
     // charged conservatively as full transfers.
     pub fn observe(self: *Stats, width: i32, height: i32, predecessor: bool, patch: Patch) void {
@@ -36,6 +41,7 @@ pub const Stats = struct {
     }
 
     pub fn report(self: Stats) void {
+        std.debug.print("clint-shm-actual partial={d} actual_bytes={d} gpu_copy_bytes={d} proofs={d} proof_failed={d}\n", .{ self.partial, self.actual_bytes, self.gpu_copy_bytes, self.proofs, self.proof_failed });
         std.debug.print("clint-shm-upload uploads={d} bytes={d} eligible={d} eligible_bytes={d} patch_bytes={d} identical={d} failed={d}\n", .{ self.uploads, self.bytes, self.eligible, self.eligible_bytes, self.patch_bytes, self.identical, self.failed });
     }
 };

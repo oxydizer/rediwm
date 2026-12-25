@@ -116,17 +116,25 @@ pub const Graphics = struct {
         if (convert) c.uniform_4fv(program, program.loc.source_color, 1, &color);
         const image = view.buffer.*.image;
         const measure = self.uploads != null and view.surface != null and
-            images.attachment(image) == null;
+            images.needsUpload(image);
         const inverted = images.bindClient(image) orelse {
             if (measure) self.uploads.?.failed +|= 1;
             return false;
         };
-        if (measure) self.uploads.?.observe(
-            c.pixman_image_get_width(image),
-            c.pixman_image_get_height(image),
-            view.upload_predecessor and view.compared_serial != 0,
-            .{ .x = view.changed_pixels.x, .y = view.changed_pixels.y, .w = view.changed_pixels.width, .h = view.changed_pixels.height },
-        );
+        if (measure) {
+            self.uploads.?.observe(
+                c.pixman_image_get_width(image),
+                c.pixman_image_get_height(image),
+                view.upload_predecessor and view.compared_serial != 0,
+                .{ .x = view.changed_pixels.x, .y = view.changed_pixels.y, .w = view.changed_pixels.width, .h = view.changed_pixels.height },
+            );
+            const texture = images.attachment(image).?;
+            self.uploads.?.actual_bytes +|= texture.uploaded_bytes;
+            self.uploads.?.gpu_copy_bytes +|= texture.gpu_copy_bytes;
+            self.uploads.?.partial += @intFromBool(texture.partial_upload);
+            self.uploads.?.proofs += @intFromBool(texture.partial_proof);
+            self.uploads.?.proof_failed += @intFromBool(texture.partial_proof_failed);
+        }
         const corners = mapping.map(draw, inverted) orelse return false;
         c.uniform_4fv(program, program.loc.coords, 2, &corners.uv);
         c.uniform_4fv(program, program.loc.dst, 1, &corners.dst);
@@ -225,7 +233,10 @@ fn report(message: [*c]const u8) callconv(.c) void {
 export fn gles_finish(graphics: ?*c.struct_graphics) void {
     const self = Graphics.from(graphics) orelse return;
     if (self.formats != null) c.glFinish();
-    if (self.resize_timer) |*timer| timer.finish();
+    if (self.resize_timer) |*timer| {
+        if (self.uploads != null) timer.stop();
+        timer.finish();
+    }
     if (self.uploads) |stats| stats.report();
     c.dma_finish(self.formats);
     if (self.display) |display| {
@@ -308,7 +319,10 @@ export fn gles_start(server: *Server) ?*c.struct_graphics {
     self.pack_rows = std.mem.startsWith(u8, driverText(c.GL_VERSION), "OpenGL ES 3.");
     self.formats = c.dma_start(server, handle);
     if (std.c.getenv("REDIWM_NATIVE_SHM_UPLOAD_PROBE")) |value| {
-        if (std.mem.eql(u8, std.mem.span(value), "1")) self.uploads = .{};
+        if (std.mem.eql(u8, std.mem.span(value), "1")) {
+            self.uploads = .{};
+            if (std.c.getenv("REDIWM_NATIVE_SHM_PARTIAL_PROOF") == null) self.resize_timer = timing.Timer.init();
+        }
     }
     return handle;
 }
