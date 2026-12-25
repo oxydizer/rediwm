@@ -349,6 +349,39 @@ export fn gles_read_target(server: *Server, image: ?*c.struct_gpu_image, destina
     return c.glGetError() == c.GL_NO_ERROR and ok;
 }
 
+// Qualification-only: two distinct colors, in vertical bands so readback
+// orientation cannot accidentally hide a mismatch. Never touch a live FB.
+export fn gles_probe_tiled_pattern(server: *Server, image: ?*c.struct_gpu_image) bool {
+    if (image == null) return false;
+    const target = images.Image.from(image);
+    if (target.width < 2 or target.height < 1) return false;
+    defer c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, 0, 0);
+    if (!attach(target.name)) return false;
+    c.glDisable(c.GL_SCISSOR_TEST);
+    c.glColorMask(c.GL_TRUE, c.GL_TRUE, c.GL_TRUE, c.GL_TRUE);
+    c.glClearColor(1, 0, 0, 1);
+    c.glClear(c.GL_COLOR_BUFFER_BIT);
+    const split = @divTrunc(target.width, 2);
+    c.glEnable(c.GL_SCISSOR_TEST);
+    c.glScissor(split, 0, target.width - split, target.height);
+    c.glClearColor(0, 1, 0, 1);
+    c.glClear(c.GL_COLOR_BUFFER_BIT);
+    c.glDisable(c.GL_SCISSOR_TEST);
+    if (c.glGetError() != c.GL_NO_ERROR) return false;
+    const pixels = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, target.width, target.height, null, 0) orelse return false;
+    defer _ = c.pixman_image_unref(pixels);
+    if (!gles_read_target(server, image, pixels)) return false;
+    const data = c.pixman_image_get_data(pixels);
+    const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(pixels), 4));
+    for (0..@as(usize, @intCast(target.height))) |y| {
+        for (0..@as(usize, @intCast(target.width))) |x| {
+            const expected: u32 = if (x < @as(usize, @intCast(split))) 0xff0000 else 0x00ff00;
+            if ((data[y * stride + x] & 0xffffff) != expected) return false;
+        }
+    }
+    return true;
+}
+
 // Copy the exact, already presented owned scanout into the recorder's
 // negotiated render target. No readback, no scene replay, no CPU atlas.
 fn captureQuad(self: *Graphics, name: c.GLuint, box: Box, solid: bool) void {

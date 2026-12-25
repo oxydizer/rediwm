@@ -40,6 +40,7 @@ pub const Kms = struct {
     cursor_probe: bool = false,
     cursor_immediate: bool = false,
     overlay_probe: bool = false,
+    tiled_probe: bool = false,
     overlay_pointer: bool = false,
     overlay_window_probe: bool = false,
     overlay_window_gpu: bool = false,
@@ -256,6 +257,12 @@ pub const Kms = struct {
         c.lock_presented(server, c.lock_ticket(server));
         server.batch_frames = true;
         if (!self.started) {
+            if (self.tiled_probe) {
+                if (self.session == null or self.count != 1 or !self.outputs[0].probeModifiers()) {
+                    std.debug.print("clint-tile-probe FAIL\n", .{});
+                    return false;
+                }
+            }
             if (self.overlay_probe or self.overlay_pointer) {
                 // Only the isolated managed seat, with no queued primary
                 // frame. Hide the legacy cursor until the overlay is detached.
@@ -602,6 +609,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const cursor_env = c.getenv("REDIWM_NATIVE_CURSOR_PROBE");
     const overlay_env = c.getenv("REDIWM_NATIVE_OVERLAY_PROBE");
     const overlay_pointer_env = c.getenv("REDIWM_NATIVE_OVERLAY_POINTER");
+    const tiled_env = c.getenv("REDIWM_NATIVE_TILED_PROBE");
     const overlay_window_env = c.getenv("REDIWM_NATIVE_OVERLAY_WINDOW");
     const overlay_window_gpu_env = c.getenv("REDIWM_NATIVE_OVERLAY_WINDOW_GPU");
     const overlay_live_env = c.getenv("REDIWM_NATIVE_OVERLAY_LIVE");
@@ -646,6 +654,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .overlay_window_gpu = overlay_window_gpu_env != null and c.strcmp(overlay_window_gpu_env, "1") == 0,
         .overlay_window_probe = overlay_window_env != null and c.strcmp(overlay_window_env, "1") == 0,
         .overlay_pointer = overlay_pointer_env != null and c.strcmp(overlay_pointer_env, "1") == 0,
+        .tiled_probe = tiled_env != null and c.strcmp(tiled_env, "1") == 0,
         .overlay_probe = overlay_env != null and c.strcmp(overlay_env, "1") == 0,
         .cursor_probe = cursor_env != null and c.strcmp(cursor_env, "1") == 0,
         .cursor_immediate = cursor_immediate_env != null and c.strcmp(cursor_immediate_env, "1") == 0,

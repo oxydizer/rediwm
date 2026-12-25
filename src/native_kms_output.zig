@@ -136,6 +136,12 @@ pub const Controller = struct {
         return c.pixman_image_set_transform(self.rotated, &matrix) != 0;
     }
 
+    pub fn probeModifiers(self: *Controller) bool {
+        if (!has_gpu) return false;
+        if (!self.enabled or self.pending or !self.gpu_front or self.hdr != null or self.bypass or self.path.mode.transform != 0) return false;
+        return c.kms_gpu_probe_modifiers(self.gpu, &self.path, self.front);
+    }
+
     pub fn probeOverlay(self: *Controller, pointer: bool) bool {
         if (!has_gpu) return false;
         if (!self.enabled or self.pending or !self.gpu_front or self.hdr != null or self.bypass or self.path.mode.transform != 0) return false;

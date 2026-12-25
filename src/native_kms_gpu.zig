@@ -371,6 +371,131 @@ export fn kms_gpu_create(server: *Server, fd: c_int, path: *const Path, head: c_
     return null;
 }
 
+// A private TEST_ONLY probe. The normal allocation and active framebuffer
+// stay untouched. EGL advertisement is necessary, not proof of renderability.
+const modifier_model = @import("native_kms_modifiers.zig");
+fn planeProperty(fd: c_int, id: u32, name: [*:0]const u8) ?struct { id: u32, value: u64 } {
+    const props = c.drmModeObjectGetProperties(fd, id, c.DRM_MODE_OBJECT_PLANE) orelse return null;
+    defer c.drmModeFreeObjectProperties(props);
+    for (0..props.*.count_props) |i| {
+        const prop = c.drmModeGetProperty(fd, props.*.props[i]) orelse continue;
+        defer c.drmModeFreeProperty(prop);
+        if (c.strcmp(&prop.*.name, name) == 0) return .{ .id = prop.*.prop_id, .value = props.*.prop_values[i] };
+    }
+    return null;
+}
+
+fn candidate(gpu: *Gpu, plane: u32, path: *const Path, primary: bool, format: u32, modifier: u64) []const u8 {
+    if (!@hasDecl(c, "gles_probe_tiled_pattern")) return "renderer";
+    const width: u32 = if (primary) @intCast(path.mode.width) else @min(320, @as(u32, @intCast(path.mode.width)));
+    const height: u32 = if (primary) @intCast(path.mode.height) else @min(240, @as(u32, @intCast(path.mode.height)));
+    var scan: Scan = .{};
+    defer gpu.drop(&scan);
+    scan.bo = c.gbm_bo_create_with_modifiers2(gpu.device, width, height, format, &modifier, 1, c.GBM_BO_USE_RENDERING | c.GBM_BO_USE_SCANOUT) orelse return "allocation";
+    if (c.gbm_bo_get_modifier(scan.bo) != modifier or c.gbm_bo_get_format(scan.bo) != format or c.gbm_bo_get_width(scan.bo) != width or c.gbm_bo_get_height(scan.bo) != height) return "layout";
+    if (!gpu.register(&scan)) return "addfb";
+    var layout: c.struct_dma_layout = undefined;
+    if (!c.dma_export(scan.bo, &layout)) return "export";
+    defer c.dma_close(&layout);
+    scan.image = c.gpu_import(gpu.server.graphics, &layout, true) orelse return "import";
+    if (!c.gles_probe_tiled_pattern(gpu.server, scan.image)) return "pixel-proof";
+    const request = c.drmModeAtomicAlloc() orelse return "request";
+    defer c.drmModeAtomicFree(request);
+    const Property = struct { name: [*:0]const u8, value: u64 };
+    const properties = [_]Property{
+        .{ .name = "FB_ID", .value = scan.fb },
+        .{ .name = "CRTC_ID", .value = path.crtc },
+        .{ .name = "SRC_X", .value = 0 },
+        .{ .name = "SRC_Y", .value = 0 },
+        .{ .name = "SRC_W", .value = @as(u64, width) << 16 },
+        .{ .name = "SRC_H", .value = @as(u64, height) << 16 },
+        .{ .name = "CRTC_X", .value = 0 },
+        .{ .name = "CRTC_Y", .value = 0 },
+        .{ .name = "CRTC_W", .value = width },
+        .{ .name = "CRTC_H", .value = height },
+    };
+    for (properties) |prop| {
+        const id = (planeProperty(gpu.fd, plane, prop.name) orelse return "property").id;
+        if (c.drmModeAtomicAddProperty(request, plane, id, prop.value) < 0) return "request";
+    }
+    if (c.drmModeAtomicCommit(gpu.fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) return "test-only";
+    return "pass";
+}
+
+fn inventoryPlane(gpu: *Gpu, path: *const Path, plane: u32, primary: bool, format: u32) bool {
+    const fmt = planeProperty(gpu.fd, plane, "IN_FORMATS") orelse {
+        std.debug.print("clint-tile-plane plane={d} primary={d} format={x} unavailable=no-in-formats\n", .{ plane, @intFromBool(primary), format });
+        return true;
+    };
+    if (fmt.value == 0 or fmt.value > std.math.maxInt(u32)) return false;
+    const raw = c.drmModeGetPropertyBlob(gpu.fd, @intCast(fmt.value)) orelse return false;
+    defer c.drmModeFreePropertyBlob(raw);
+    if (raw.*.data == null) return false;
+    const bytes: [*]const u8 = @ptrCast(raw.*.data);
+    const blob = modifier_model.Blob.parse(bytes[0..raw.*.length]) orelse return false;
+    if (blob.modifiers > 256) return false;
+    const formats: *const @import("native_dmabuf.zig").Formats = @ptrCast(@alignCast(c.gpu_formats(gpu.server.graphics) orelse return false));
+    var offered: usize = 0;
+    var intersected: usize = 0;
+    var checked: usize = 0;
+    var passed: usize = 0;
+    for (0..blob.modifiers) |i| {
+        if (!blob.supports(i, format)) continue;
+        offered += 1;
+        const modifier = blob.modifier(i);
+        const egl = formats.supports(format, modifier);
+        if (egl) intersected += 1;
+        const eligible = egl and modifier_model.uncompressedAmdTile(modifier);
+        std.debug.print("clint-tile-layout plane={d} format={x} modifier={x} egl2d={d} candidate={d}\n", .{ plane, format, modifier, @intFromBool(egl), @intFromBool(eligible) });
+        if (!eligible) continue;
+        checked += 1;
+        const result = candidate(gpu, plane, path, primary, format, modifier);
+        if (std.mem.eql(u8, result, "pass")) passed += 1;
+        std.debug.print("clint-tile-result plane={d} format={x} modifier={x} status={s}\n", .{ plane, format, modifier, result });
+    }
+    std.debug.print("clint-tile-plane plane={d} primary={d} format={x} offered={d} intersection={d} checked={d} passed={d}\n", .{ plane, @intFromBool(primary), format, offered, intersected, checked, passed });
+    return true;
+}
+
+export fn kms_gpu_probe_modifiers(handle: ?*c.struct_kms_gpu, path: *const Path, slot: c_uint) bool {
+    if (!@hasDecl(c, "gles_probe_tiled_pattern")) return false;
+    const gpu = from(handle) orelse return false;
+    if (slot >= gpu.targets.len) return false;
+    const active_fb = gpu.targets[slot].fb;
+    if (path.mode.transform != 0 or path.hdr_white != 0 or path.crtc_index >= 32 or active_fb == 0 or
+        c.drmSetClientCap(gpu.fd, c.DRM_CLIENT_CAP_ATOMIC, 1) != 0) return false;
+    defer _ = c.drmSetClientCap(gpu.fd, c.DRM_CLIENT_CAP_ATOMIC, 0);
+    const planes = c.drmModeGetPlaneResources(gpu.fd) orelse return false;
+    defer c.drmModeFreePlaneResources(planes);
+    const mask = @as(u32, 1) << @intCast(path.crtc_index);
+    var primary_id: u32 = 0;
+    var overlays: usize = 0;
+    for (0..planes.*.count_planes) |i| {
+        const id = planes.*.planes[i];
+        const plane = c.drmModeGetPlane(gpu.fd, id) orelse return false;
+        defer c.drmModeFreePlane(plane);
+        if (plane.*.possible_crtcs & mask == 0) continue;
+        const kind = planeProperty(gpu.fd, id, "type") orelse return false;
+        const primary = kind.value == c.DRM_PLANE_TYPE_PRIMARY and plane.*.crtc_id == path.crtc and plane.*.fb_id == active_fb;
+        const overlay = kind.value == c.DRM_PLANE_TYPE_OVERLAY and plane.*.crtc_id == 0 and plane.*.fb_id == 0;
+        if (!primary and !overlay) continue;
+        if (primary) {
+            if (primary_id != 0) return false;
+            primary_id = id;
+        } else overlays += 1;
+        if (!inventoryPlane(gpu, path, id, primary, if (primary) c.DRM_FORMAT_XRGB8888 else c.DRM_FORMAT_ARGB8888)) return false;
+        const after = c.drmModeGetPlane(gpu.fd, id) orelse return false;
+        defer c.drmModeFreePlane(after);
+        if (after.*.fb_id != plane.*.fb_id or after.*.crtc_id != plane.*.crtc_id) return false;
+    }
+    if (primary_id == 0) return false;
+    const active = c.drmModeGetPlane(gpu.fd, primary_id) orelse return false;
+    defer c.drmModeFreePlane(active);
+    if (active.*.fb_id != active_fb or active.*.crtc_id != path.crtc) return false;
+    std.debug.print("clint-tile-probe PASS overlays={d} primary_unchanged=1 production_modifier={x}\n", .{ overlays, c.gbm_bo_get_modifier(gpu.targets[0].bo) });
+    return true;
+}
+
 export fn kms_overlay_create(handle: ?*c.struct_kms_gpu, width: c_uint, height: c_uint) ?*c.struct_kms_overlay_buffer {
     if (!@hasDecl(c, "gles_window_overlay")) return null;
     const gpu = from(handle) orelse return null;

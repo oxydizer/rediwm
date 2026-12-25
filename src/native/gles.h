@@ -11,6 +11,7 @@ bool gles_window_overlay(struct server *, struct surface *, struct gpu_image *, 
 bool gles_window_overlay_live(struct server *, struct surface *, struct gpu_image *, struct rediwm_snap);
 bool gles_overlay_background(struct server *, struct surface *, struct gpu_image *, unsigned head);
 // Private proof: read the completed RGB target while it is still off screen.
+bool gles_probe_tiled_pattern(struct server *, struct gpu_image *);
 bool gles_read_target(struct server *, struct gpu_image *, pixman_image_t *);
 // Private resize benchmark; no queries in the normal render path.
 bool gles_resize_timer_start(struct server *);

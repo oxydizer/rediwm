@@ -200,6 +200,7 @@ def main() -> int:
     parser.add_argument("--overlay-reuse", action="store_true", help="Require position-only paired overlay flips with unchanged scene")
     overlay.add_argument("--overlay-live", action="store_true", help="Experimental real-window atomic promotion/demotion with paired cursor")
     overlay.add_argument("--overlay-window-probe", action="store_true", help="TEST_ONLY actual grabbed application snapshot on an idle RGB overlay")
+    overlay.add_argument("--tiled-probe", action="store_true", help="Startup-only explicit AMD tiled allocation, pixel proof and atomic TEST_ONLY; no presentation")
     overlay.add_argument("--overlay-probe", action="store_true", help="Controlled startup-only RGB overlay motion on a single native output")
     overlay.add_argument("--overlay-pointer-probe", action="store_true", help="Follow real pointer with an atomic overlay bullseye and real cursor for eight seconds")
     parser.add_argument("--cursor-probe", choices=("frame", "immediate"), help="Physical manual pointer-to-hardware-cursor ioctl A/B; not photon timing")
@@ -262,6 +263,8 @@ def main() -> int:
             parser.error("--overlay-drag-benchmark requires private supervised native --xwayland-gl, duration >= 70 (background A/B: >=45) and no other workload or probe")
         args.overlay_live = args.overlay_drag_benchmark != "legacy"
         args.overlay_reuse = args.overlay_drag_benchmark == "reuse"
+    if args.tiled_probe and (not args.supervised or args.wlroots or args.idle_benchmark or args.benchmark or args.cursor_probe or args.late_schedule or args.xwayland or args.xwayland_gl or args.profile_kms or args.profile_kms_target or args.profile_kms_fence or args.profile_move_latency or args.gpu_capture):
+        parser.error("--tiled-probe requires an isolated native supervised startup without other workloads")
     if args.overlay_resize and not args.overlay_live:
         parser.error("--overlay-resize requires --overlay-live")
     if args.overlay_window_clip and not args.overlay_live:
@@ -444,6 +447,8 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_OVERLAY_WINDOW", None)
     if args.overlay_window_probe:
         env["REDIWM_NATIVE_OVERLAY_WINDOW"] = "1"
+    if args.tiled_probe:
+        env["REDIWM_NATIVE_TILED_PROBE"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_PROBE", None)
     env.pop("REDIWM_NATIVE_OVERLAY_POINTER", None)
     if args.overlay_pointer_probe:
@@ -636,6 +641,14 @@ def main() -> int:
             print("\n".join(rows), flush=True)
         if not any(row.startswith("clint-window-overlay PASS ") for row in rows):
             print("No actual grabbed window passed overlay TEST_ONLY", flush=True)
+            return 1
+    if args.tiled_probe:
+        session_log = root / "state/rediwm-native/session.log"
+        lines = session_log.read_text(errors="replace").splitlines() if session_log.exists() else []
+        rows = [line for line in lines if line.startswith("clint-tile-")]
+        print("\n".join(rows), flush=True)
+        if not any(row.startswith("clint-tile-probe PASS ") for row in rows):
+            print("Tiled-layout probe did not complete with unchanged active scanout", flush=True)
             return 1
     if args.overlay_pointer_probe:
         session_log = root / "state/rediwm-native/session.log"
