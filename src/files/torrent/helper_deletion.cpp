@@ -112,12 +112,14 @@ struct CleanupLevel {
   int parent;
   char const *name;
   CleanupLevel const *above;
+  // Only for the storage: where the folder that holds it is.
+  fs::path parent_path = {};
 };
 
 // An open folder can be moved, and stays open: what is in it is then not ours to
-// delete any more. So this folder and all above it must be where they were, up to
-// the one that holds the storage. Linux has no call that checks and removes at
-// once: a move in the moment between can cost one entry.
+// delete any more. So this folder and all above it, up to "/", must be where they
+// were. Call this last before each removal. Linux has no call that checks and
+// removes at once: a move in the moment between can cost one entry.
 static void check_cleanup_level(CleanupLevel const &deepest) {
   for (auto level = &deepest; level; level = level->above) {
     struct stat current {};
@@ -127,6 +129,19 @@ static void check_cleanup_level(CleanupLevel const &deepest) {
       throw std::runtime_error(level->above
                                    ? "Cleanup directory was replaced"
                                    : "Isolated torrent storage was replaced");
+    if (level->above)
+      continue;
+    struct stat pinned {};
+    bool found = false;
+    try {
+      int parent = open_deletion_root(level->parent_path);
+      found = !fstat(parent, &current);
+      close(parent);
+    } catch (std::exception const &) {
+    }
+    if (!found || fstat(level->parent, &pinned) ||
+        current.st_dev != pinned.st_dev || current.st_ino != pinned.st_ino)
+      throw std::runtime_error("Isolated torrent storage was replaced");
   }
 }
 
@@ -157,7 +172,6 @@ static void remove_directory_contents(CleanupLevel const &level) {
     if (name == "." || name == "..")
       continue;
 
-    check_cleanup_level(level);
     struct stat st {};
     if (fstatat(fd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW))
       throw std::runtime_error("Cannot inspect torrent directory entry");
@@ -183,6 +197,7 @@ static void remove_directory_contents(CleanupLevel const &level) {
       }
       close(child);
     } else {
+      check_cleanup_level(level);
       if (unlinkat(fd, name.c_str(), 0))
         throw std::runtime_error("Cannot remove torrent directory entry");
     }
@@ -290,7 +305,8 @@ static void remove_isolated_storage(Transfer const &t,
       throw std::runtime_error("Isolated torrent storage identity changed");
 
     protect_torrent_source(t, isolated);
-    CleanupLevel level{root, st, parent, name.c_str(), nullptr};
+    CleanupLevel level{root, st, parent, name.c_str(), nullptr,
+                       isolated.parent_path()};
     remove_directory_contents(level);
 
     if (fsync(root))
