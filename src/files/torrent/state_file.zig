@@ -11,18 +11,24 @@ const Allocator = std.mem.Allocator;
 const Failure = engine.Failure;
 const Error = engine.Error;
 
-/// One group of a key file, read as GLib does. key_file's reader trims the end of
-/// a line; GLib keeps it, and writes a space at the end of a path as it is.
+/// One group of a key file, read as GLib does. What GLib refuses is refused here
+/// too: a damaged file must never say what may be deleted. key_file's reader is made
+/// for desktop entries: it forgives more, and trims the end of a line, where GLib
+/// writes a space at the end of a path as it is.
 pub const Reader = struct {
     arena: Allocator,
     group: []const u8,
     content: []const u8,
 
+    /// g_ascii_isspace.
+    const space = " \t\n\r\x0c";
+
     /// Null if this is no key file: GLib then refuses all of it.
     pub fn init(arena: Allocator, group: []const u8, content: []const u8) ?Reader {
-        var lines = std.mem.splitScalar(u8, content, '\n');
+        if (std.mem.indexOfScalar(u8, content, 0) != null) return null;
+        var lines: Lines = .{ .rest = content };
         var inside = false;
-        while (lines.next()) |raw| switch (parse(raw)) {
+        while (lines.next()) |line| switch (line) {
             .nothing => {},
             .group => inside = true,
             .pair => if (!inside) return null,
@@ -33,24 +39,44 @@ pub const Reader = struct {
 
     const Line = union(enum) { nothing, invalid, group: []const u8, pair: [2][]const u8 };
 
+    const Lines = struct {
+        rest: ?[]const u8,
+
+        fn next(self: *Lines) ?Line {
+            const rest = self.rest orelse return null;
+            const end = std.mem.indexOfScalar(u8, rest, '\n') orelse {
+                self.rest = null;
+                return parse(rest);
+            };
+            self.rest = rest[end + 1 ..];
+            const line = rest[0..end];
+            return parse(if (std.mem.endsWith(u8, line, "\r")) line[0 .. line.len - 1] else line);
+        }
+    };
+
     fn parse(raw: []const u8) Line {
-        var line = std.mem.trimStart(u8, raw, " \t\r");
-        if (std.mem.endsWith(u8, line, "\r")) line = line[0 .. line.len - 1];
+        const line = std.mem.trimStart(u8, raw, space);
         if (line.len == 0 or line[0] == '#') return .nothing;
-        if (line[0] == '[') {
-            const end = std.mem.indexOfScalar(u8, line, ']') orelse return .invalid;
-            return .{ .group = line[1..end] };
+        if (line[0] == '[') header: {
+            const end = std.mem.indexOfScalar(u8, line, ']') orelse break :header;
+            if (std.mem.trim(u8, line[end + 1 ..], " \t").len > 0) break :header;
+            const name = line[1..end];
+            if (name.len == 0) return .invalid;
+            for (name) |byte| if (byte == '[' or std.ascii.isControl(byte)) return .invalid;
+            return .{ .group = name };
         }
         const equals = std.mem.indexOfScalar(u8, line, '=') orelse return .invalid;
-        if (equals == 0) return .invalid;
-        return .{ .pair = .{ std.mem.trimEnd(u8, line[0..equals], " \t"), std.mem.trimStart(u8, line[equals + 1 ..], " \t") } };
+        const key = std.mem.trimEnd(u8, line[0..equals], space);
+        // Nothing here writes a translated key, `name[de]`, or names an encoding.
+        if (key.len == 0 or std.mem.indexOfAny(u8, key, "[]") != null or std.mem.eql(u8, key, "Encoding")) return .invalid;
+        return .{ .pair = .{ key, std.mem.trimStart(u8, line[equals + 1 ..], space) } };
     }
 
     fn raw_value(self: Reader, key: []const u8) ?[]const u8 {
-        var lines = std.mem.splitScalar(u8, self.content, '\n');
+        var lines: Lines = .{ .rest = self.content };
         var inside = false;
         var result: ?[]const u8 = null;
-        while (lines.next()) |raw| switch (parse(raw)) {
+        while (lines.next()) |line| switch (line) {
             .group => |name| inside = std.mem.eql(u8, name, self.group),
             .pair => |pair| if (inside and std.mem.eql(u8, pair[0], key)) {
                 result = pair[1];
@@ -60,10 +86,34 @@ pub const Reader = struct {
         return result;
     }
 
-    /// Empty if it is missing or not text.
+    /// Null if an escape is none that GLib knows in a single text.
+    fn unescaped(arena: Allocator, raw: []const u8) Error!?[]const u8 {
+        var result: std.ArrayList(u8) = try .initCapacity(arena, raw.len);
+        var index: usize = 0;
+        while (index < raw.len) : (index += 1) {
+            var byte = raw[index];
+            if (byte == '\\') {
+                index += 1;
+                if (index == raw.len) return null;
+                byte = switch (raw[index]) {
+                    's' => ' ',
+                    'n' => '\n',
+                    't' => '\t',
+                    'r' => '\r',
+                    '\\' => '\\',
+                    else => return null,
+                };
+            }
+            result.appendAssumeCapacity(byte);
+        }
+        return result.items;
+    }
+
+    /// Empty if it is missing, damaged or not text.
     pub fn string(self: Reader, key: []const u8) Error![]const u8 {
-        const value = try key_file.unescape(self.arena, self.raw_value(key) orelse return "");
-        return if (std.unicode.utf8ValidateSlice(value)) value else "";
+        const raw = self.raw_value(key) orelse return "";
+        if (!std.unicode.utf8ValidateSlice(raw)) return "";
+        return try unescaped(self.arena, raw) orelse "";
     }
 
     pub fn boolean(self: Reader, key: []const u8) bool {
@@ -76,7 +126,7 @@ pub const Reader = struct {
 
     /// Null if it is missing or something else.
     pub fn maybeBoolean(self: Reader, key: []const u8) ?bool {
-        const value = std.mem.trimEnd(u8, self.raw_value(key) orelse return null, " \t");
+        const value = std.mem.trimEnd(u8, self.raw_value(key) orelse return null, space);
         if (std.mem.eql(u8, value, "true") or std.mem.eql(u8, value, "1")) return true;
         if (std.mem.eql(u8, value, "false") or std.mem.eql(u8, value, "0")) return false;
         return null;
@@ -84,7 +134,8 @@ pub const Reader = struct {
 
     /// Null if it is missing or something else.
     pub fn maybeInteger(self: Reader, comptime T: type, key: []const u8) ?T {
-        const value = std.mem.trimEnd(u8, self.raw_value(key) orelse return null, " \t");
+        // GLib forgives a space after an `int`, and more. Nothing writes one.
+        const value = self.raw_value(key) orelse return null;
         // parseInt allows "1_000".
         if (std.mem.indexOfScalar(u8, value, '_') != null) return null;
         return std.fmt.parseInt(T, value, 10) catch null;
@@ -199,8 +250,31 @@ test "what GLib wrote is read as it was" {
     try testing.expectEqual(-1, reader.integer(i32, "ratio"));
     try testing.expectEqual(0, reader.integer(i32, "limit"));
     try testing.expect(reader.boolean("pending") and reader.boolean("published") and !reader.boolean("none"));
-    for ([_][]const u8{ "not a key file", "key=before a group", "[transfer\nx=1", "[transfer]\n=1" }) |text|
-        try testing.expectEqual(null, Reader.init(arena.allocator(), "transfer", text));
+}
+
+test "what GLib refuses is refused" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{
+        "not a key file",        "key=before a group",     "[transfer\nx=1",      "[transfer]\n=1",
+        "[transfer]garbage\n",   "[transfer] # comment\n", "[transfer]]\n",       "[tr[ansfer]\n",
+        "[]\n",                  "[tr\x01ansfer]\n",       "[transfer]\nx]=1",    "[transfer]\nx=1\x00\n",
+        "[transfer]\n[x]y\nz=1", "[transfer]\n =1",        "[transfer]\n\x0bx\n", "[transfer]\nEncoding=latin1\n",
+    }) |text| testing.expectEqual(null, Reader.init(a, "transfer", text)) catch |err| {
+        std.debug.print("accepted: {s}\n", .{text});
+        return err;
+    };
+    // GLib allows space around a header.
+    try testing.expectEqualStrings("1", try Reader.init(a, "transfer", " [transfer] \t\nx=1").?.string("x"));
+    for ([_][]const u8{ "/a\\q", "/a\\;", "/a\\", "/a\\ b", "/a\\x20", "\xc3" }) |raw| {
+        const text = try std.fmt.allocPrint(a, "[transfer]\nx={s}\n", .{raw});
+        try testing.expectEqualStrings("", try Reader.init(a, "transfer", text).?.string("x"));
+    }
+    for ([_][]const u8{ "", "1 ", "1x", "1_0", "0x1", "-1", "18446744073709551616" }) |raw| {
+        const text = try std.fmt.allocPrint(a, "[transfer]\nx={s}\n", .{raw});
+        try testing.expectEqual(null, Reader.init(a, "transfer", text).?.maybeInteger(u64, "x"));
+    }
 }
 
 test "what is written is read back" {

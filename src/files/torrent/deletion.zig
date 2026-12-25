@@ -74,7 +74,9 @@ pub const Manifest = struct {
         const text = key_file.set(self.arena, self.values.content, group, key, .{ .raw = "true" }) catch |err|
             return if (err == error.OutOfMemory) error.OutOfMemory else failure.refuse("Cannot save transfer state");
         try state_file.replace(self.arena, self.path, text, failure);
-        self.values.content = text;
+        // Read back: a manifest that says it in an odd place is not believed.
+        self.values = state_file.Reader.init(self.arena, group, text) orelse return failure.refuse("Cannot save transfer state");
+        if (!try self.flag(key, failure)) return failure.refuse("Cannot save transfer state");
     }
 
     /// Refuses a manifest that does not fit the transfer in every point. The result
