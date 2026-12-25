@@ -110,10 +110,25 @@ static bool resting(Transfer const &t) {
          (!t.handle.is_valid() || s.errc ||
           s.state != lt::torrent_status::checking_resume_data);
 }
+// Finished, and known to be. While it checks what is on the disk, libtorrent can
+// call a torrent finished before it has looked, and does not always confirm a
+// pause then with the torrent_paused_alert that publishing waits for.
+static bool finished(lt::torrent_status const &s) {
+  return s.is_finished && s.state != lt::torrent_status::checking_files &&
+         s.state != lt::torrent_status::checking_resume_data;
+}
+
+// Finished, and not in its own folder yet: maintain() starts that. It may have
+// looked just before libtorrent knew that the torrent is finished.
+static bool publication_due(Transfer const &t, lt::torrent_status const &s) {
+  return t.handle.is_valid() && !t.pending && !t.configuring && finished(s) &&
+         !t.published && !t.moving && !s.errc && t.error.empty();
+}
 static bool active() {
   for (auto &[id, t] : transfers)
     if (t.deletion_active() ||
-        (!t.deleting() && (t.moving || t.configuring || !resting(t))))
+        (!t.deleting() && (t.moving || t.configuring || !resting(t) ||
+                         publication_due(t, t.status()))))
       return true;
   return false;
 }
@@ -148,14 +163,6 @@ void advance_deletion(Transfer &t) {
     t.deletion_phase = DeletionPhase::waiting_pause;
     t.handle.pause();
   }
-}
-
-// Finished, and known to be. While it checks what is on the disk, libtorrent can
-// call a torrent finished before it has looked, and does not always confirm a
-// pause then with the torrent_paused_alert that publishing waits for.
-static bool finished(lt::torrent_status const &s) {
-  return s.is_finished && s.state != lt::torrent_status::checking_files &&
-         s.state != lt::torrent_status::checking_resume_data;
 }
 
 static void maintain() {
@@ -198,8 +205,7 @@ static void maintain() {
     if (!session)
       continue;
     auto s = t.status();
-    if (!t.pending && !t.configuring && finished(s) && !t.published &&
-        !t.moving && !s.errc && t.error.empty()) {
+    if (publication_due(t, s)) {
       t.moving = true;
       t.resume_after_publish =
           !(s.flags & lt::torrent_flags::paused) && t.ratio != 0;
