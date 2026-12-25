@@ -173,6 +173,18 @@ def drag_latency_summary(log, expected=HZ * SECONDS * len(PHASES)):
     return next(row for row in rows if "recording=0 " in row)
 
 
+def adaptive_uncertainty_summary(lines):
+    rows = [row for row in lines if row.startswith("clint-adaptive-uncertainty ")]
+    if len(rows) != 1:
+        raise RuntimeError("missing uncertainty policy summary")
+    v = dict((k, int(n)) for k, n in (word.split("=", 1) for word in rows[0].split()[1:]))
+    if set(v) != {"observations", "escalated", "max_streak", "max_window"} or not all(n >= 0 for n in v.values()):
+        raise RuntimeError("malformed uncertainty policy summary")
+    if v["escalated"] > v["observations"] or v["max_streak"] > 3 or v["max_window"] > 12 or (v["escalated"] and v["max_streak"] != 3 and v["max_window"] != 12):
+        raise RuntimeError("invalid uncertainty escalation")
+    return rows[0]
+
+
 def atomic_schedule_summary(log):
     rows = [line for line in log.splitlines() if line.startswith("clint-kms-atomic ")]
     targets = [line for line in log.splitlines() if line.startswith("clint-kms-target ")]

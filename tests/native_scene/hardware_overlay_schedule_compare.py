@@ -47,8 +47,9 @@ def main():
     parser.add_argument("--prefix", required=True, type=Path)
     parser.add_argument("--card", required=True)
     parser.add_argument("--reverse", action="store_true")
+    parser.add_argument("--adaptive-policy-comparison", action="store_true", help="Strict versus uncertainty-aware adaptive, omit fixed and immediate")
     args = parser.parse_args()
-    modes = ["immediate", "fixed", "adaptive"]
+    modes = ["adaptive", "adaptive-aware"] if args.adaptive_policy_comparison else ["immediate", "fixed", "adaptive"]
     reports = {}
     failed = False
     for mode in reversed(modes) if args.reverse else modes:

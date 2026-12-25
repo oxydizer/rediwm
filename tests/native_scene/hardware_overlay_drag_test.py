@@ -124,6 +124,14 @@ class DragTests(unittest.TestCase):
         with redirect_stdout(StringIO()), self.assertRaises(RuntimeError):
             compare.compare({"immediate": logs, "adaptive": [line.replace("1920x1200", "1920x1080") for line in logs]})
 
+    def test_uncertainty_policy_requires_bounded_escalation(self):
+        good = "clint-adaptive-uncertainty observations=45 escalated=0 max_streak=2 max_window=6"
+        self.assertEqual(drag.adaptive_uncertainty_summary([good]), good)
+        for rows in ([], [good, good], [good.replace("max_streak=2", "max_streak=4")],
+                     [good.replace("escalated=0", "escalated=1")]):
+            with self.assertRaises(RuntimeError):
+                drag.adaptive_uncertainty_summary(rows)
+
     def test_session_drains_then_terminates_on_success(self):
         session = Mock()
         session.poll.return_value = None

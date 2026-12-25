@@ -56,6 +56,7 @@ pub const Kms = struct {
     late_enabled: bool = false,
     late_budget: Late.Budget = .{},
     late_adaptive: bool = false,
+    late_overlay_uncertainty: bool = false,
     adaptive: Late.Adaptive = .{},
     late_timer: ?*c.struct_wl_event_source = null,
     late_due_ns: u64 = 0,
@@ -115,7 +116,19 @@ pub const Kms = struct {
                 timing.fence_active +| timing.fence_errors +| timing.fence_stale +|
                 timing.fence_untimed +| timing.fence_export_failures +| timing.fence_query_failures;
             if (self.late_adaptive) {
-                if (self.adaptive.observe(timing.started_ns, timing.period_ns, timing.completed,
+                if (self.late_overlay_uncertainty and self.overlay_live) {
+                    // Unclassified target/fence samples force immediate
+                    // submission, but are not confirmed misses. Long queues,
+                    // genuine early-queue gaps and unsafe fences remain risks.
+                    const confirmed = timing.target_later +| timing.target_earlier +|
+                        timing.fence_near +| timing.fence_after +| timing.fence_active +| timing.fence_errors +|
+                        timing.failed +| timing.target_abandoned +| timing.fence_abandoned +|
+                        timing.long_queue_waits +| timing.early_queue_gaps +| timing.kernel_before_queue;
+                    const uncertain = timing.target_guard_rejected +| timing.target_query_failed +|
+                        timing.fence_stale +| timing.fence_untimed +| timing.fence_export_failures +| timing.fence_query_failures;
+                    if (self.adaptive.observeOverlay(timing.started_ns, timing.period_ns, timing.completed,
+                        confirmed, uncertain, timing.adaptive_ready_ns)) return false;
+                } else if (self.adaptive.observe(timing.started_ns, timing.period_ns, timing.completed,
                     risks +| timing.failed +| timing.target_abandoned +| timing.fence_abandoned, timing.adaptive_ready_ns)) return false;
             } else if (self.late_budget.observe(risks)) return false;
         }
@@ -289,6 +302,10 @@ pub const Kms = struct {
         if (self.late_adaptive) std.debug.print("clint-adaptive-reserve samples={d} healthy={d} risk_events={d} widened={d} tightened={d} epochs={d} min_us={d} max_us={d} final_us={d}\n",
             .{ self.adaptive.samples, self.adaptive.healthy, self.adaptive.risk_events, self.adaptive.widened, self.adaptive.tightened, self.adaptive.epochs,
                 self.adaptive.min_ns / 1000, self.adaptive.max_ns / 1000, self.adaptive.margin_ns / 1000 });
+        if (self.late_adaptive and self.late_overlay_uncertainty and self.overlay_live)
+            std.debug.print("clint-adaptive-uncertainty observations={d} escalated={d} max_streak={d} max_window={d}\n", .{
+                self.adaptive.uncertainty_events, self.adaptive.uncertainty_escalated, self.adaptive.uncertainty_max_streak, self.adaptive.uncertainty_max_window,
+            });
         c.desktop_stop_capture(server);
         c.direct_input_stop(self.input);
         self.input = null;
@@ -597,6 +614,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const fence_timing = fence_env != null and c.strcmp(fence_env, "1") == 0;
     const margin_env = c.getenv("REDIWM_NATIVE_LATE_MARGIN_MS");
     const adaptive_env = c.getenv("REDIWM_NATIVE_ADAPTIVE_RESERVE");
+    const uncertainty_env = c.getenv("REDIWM_NATIVE_OVERLAY_ADAPTIVE_UNCERTAINTY");
     const margin_ms: u32 = if (margin_env != null and fence_timing)
         std.fmt.parseInt(u32, std.mem.span(@as([*:0]const u8, @ptrCast(margin_env))), 10) catch 0
     else 0;
@@ -624,6 +642,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .cursor_immediate = cursor_immediate_env != null and c.strcmp(cursor_immediate_env, "1") == 0,
         .late_enabled = late_env != null and c.strcmp(late_env, "1") == 0,
         .late_budget = .{ .requested_ms = if (margin_ms >= 5 and margin_ms <= 25) margin_ms else 0 },
+        .late_overlay_uncertainty = uncertainty_env != null and c.strcmp(uncertainty_env, "1") == 0,
         .late_adaptive = margin_ms == 0 and adaptive_env != null and c.strcmp(adaptive_env, "1") == 0 and
             (fence_timing or (idle_env != null and c.strcmp(idle_env, "1") == 0)),
         .timing_enabled = target_timing or (timing_env != null and c.strcmp(timing_env, "1") == 0),

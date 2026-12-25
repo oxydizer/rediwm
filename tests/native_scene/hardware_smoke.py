@@ -178,7 +178,7 @@ def main() -> int:
     parser.add_argument("--resize-fixture", type=Path, default=ROOT / "zig-out/native-scene/resize-fixture",
                         help="Pinned checkout's standalone native resize client")
     overlay.add_argument("--overlay-drag-benchmark", choices=("legacy", "full", "reuse"), help="Fixed private fixture drag A/B: ordinary primary, full atomic overlay, or position-only reuse")
-    parser.add_argument("--overlay-drag-schedule", choices=("immediate", "fixed", "adaptive"), help="Matched 59 Hz overlay-reuse drag with target and writer evidence")
+    parser.add_argument("--overlay-drag-schedule", choices=("immediate", "fixed", "adaptive", "adaptive-aware"), help="Matched 59 Hz overlay-reuse drag with target and writer evidence")
     parser.add_argument("--overlay-window-gpu", action="store_true", help="GPU-resident window render instead of CPU materialization for real-window TEST_ONLY")
     parser.add_argument("--overlay-window-clip", action="store_true", help="Qualify a partly off-screen window without cropping its source or moving its cursor")
     parser.add_argument("--overlay-edge-cursor", action="store_true", help="Allow a visible cursor at signed/clipped screen coordinates")
@@ -285,7 +285,7 @@ def main() -> int:
         args.profile_kms_fence = True
         args.late_schedule = args.overlay_drag_schedule != "immediate"
         args.late_margin_ms = 5 if args.overlay_drag_schedule == "fixed" else None
-        args.adaptive_reserve = args.overlay_drag_schedule == "adaptive"
+        args.adaptive_reserve = args.overlay_drag_schedule in ("adaptive", "adaptive-aware")
     if not args.wlroots and (args.profile_kms_fence or args.benchmark):
         args.profile_kms_target = True
     if args.benchmark and (not args.supervised or not args.xwayland_gl or args.duration < 80):
@@ -371,6 +371,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_MOVE_SWEEP", None)
     env.pop("REDIWM_NATIVE_LATE_SCHEDULE", None)
     env.pop("REDIWM_NATIVE_LATE_MARGIN_MS", None)
+    env.pop("REDIWM_NATIVE_OVERLAY_ADAPTIVE_UNCERTAINTY", None)
+    if args.overlay_drag_schedule == "adaptive-aware":
+        env["REDIWM_NATIVE_OVERLAY_ADAPTIVE_UNCERTAINTY"] = "1"
     env.pop("REDIWM_NATIVE_ADAPTIVE_RESERVE", None)
     if args.adaptive_reserve:
         env["REDIWM_NATIVE_ADAPTIVE_RESERVE"] = "1"
@@ -450,7 +453,7 @@ def main() -> int:
           flush=True)
     workload_ok = True
     with log.open("wb") as stream:
-        stream.write((shlex.join(launch) + "\nWorkload: " + ("overlay-resize-" + args.overlay_resize_benchmark if args.overlay_resize_benchmark else "overlay-drag-" + args.overlay_drag_benchmark if args.overlay_drag_benchmark else "idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nResize scene: " + args.resize_scene + "\nLate scheduling: " + ("adaptive" if args.adaptive_reserve else f"fixed-{args.late_margin_ms}ms" if args.late_margin_ms is not None else "half-refresh" if args.late_schedule else "immediate") + "\nCursor path: " + (args.cursor_probe or "default") + "\nCapture cadence: " + ("grid" if args.capture_grid else "relative") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
+        stream.write((shlex.join(launch) + "\nWorkload: " + ("overlay-resize-" + args.overlay_resize_benchmark if args.overlay_resize_benchmark else "overlay-drag-" + args.overlay_drag_benchmark if args.overlay_drag_benchmark else "idle" if args.idle_benchmark else "comparison" if args.benchmark else "manual") + "\nResize scene: " + args.resize_scene + "\nLate scheduling: " + ("adaptive-aware" if args.overlay_drag_schedule == "adaptive-aware" else "adaptive" if args.adaptive_reserve else f"fixed-{args.late_margin_ms}ms" if args.late_margin_ms is not None else "half-refresh" if args.late_schedule else "immediate") + "\nCursor path: " + (args.cursor_probe or "default") + "\nCapture cadence: " + ("grid" if args.capture_grid else "relative") + "\nCapture staging: " + ("gpu" if args.gpu_capture else "fresh" if args.fresh_capture_staging else "reused") + "\n\n").encode())
         stream.flush()
         try:
             if args.benchmark or args.idle_benchmark or args.overlay_drag_benchmark or args.overlay_resize_benchmark:
@@ -639,6 +642,9 @@ def main() -> int:
             print(late_schedule_summary(lines, args.idle_benchmark, args.late_margin_ms or 0, args.adaptive_reserve), flush=True)
             if args.adaptive_reserve:
                 print(adaptive_reserve_summary(lines, args.idle_benchmark), flush=True)
+                if args.overlay_drag_schedule == "adaptive-aware":
+                    from hardware_overlay_drag import adaptive_uncertainty_summary
+                    print(adaptive_uncertainty_summary(lines), flush=True)
         except (KeyError, ValueError, RuntimeError) as err:
             print(f"late-schedule-FAIL: {err}", flush=True)
             workload_ok = False

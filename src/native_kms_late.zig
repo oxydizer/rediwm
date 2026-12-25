@@ -91,11 +91,20 @@ pub const Adaptive = struct {
     const guard = 2 * ms;
     const floor = 3 * ms;
     const step = ms / 2;
+    const uncertainty_limit = 3;
+    const uncertainty_window_limit = 12;
 
     epoch: u64 = 0,
     period: u64 = 0,
     completed: u64 = 0,
     risks: u64 = 0,
+    uncertainties: u64 = 0,
+    uncertainty_streak: u32 = 0,
+    uncertainty_events: u64 = 0,
+    uncertainty_escalated: u64 = 0,
+    uncertainty_max_streak: u32 = 0,
+    uncertainty_window: u32 = 0,
+    uncertainty_max_window: u32 = 0,
     margin_ns: u64 = 0,
     streak: u32 = 0,
     worst_ns: u64 = 0,
@@ -120,17 +129,32 @@ pub const Adaptive = struct {
     fn resetWindow(self: *Adaptive) void {
         self.streak = 0;
         self.worst_ns = 0;
+        self.uncertainty_window = 0;
     }
 
     // true means the reserve became more conservative: submit immediately
     // rather than permit an already armed, now-too-late deadline to stand.
     pub fn observe(self: *Adaptive, epoch: u64, period: u64, completed: u64, risks: u64, cost_ns: u64) bool {
+        return self.observePolicy(epoch, period, completed, risks, 0, cost_ns, false);
+    }
+
+    // Inconclusive guard/fence evidence is not a confirmed missed refresh.
+    // Never postpone the next dirty submission on an unknown sample. Only
+    // isolated unknowns preserve the verified window; repeated unknowns
+    // reset training and widen just like a confirmed risk.
+    pub fn observeOverlay(self: *Adaptive, epoch: u64, period: u64, completed: u64, risks: u64, uncertainties: u64, cost_ns: u64) bool {
+        return self.observePolicy(epoch, period, completed, risks, uncertainties, cost_ns, true);
+    }
+
+    fn observePolicy(self: *Adaptive, epoch: u64, period: u64, completed: u64, risks: u64, uncertainties: u64, cost_ns: u64, separate_unknown: bool) bool {
         if (epoch == 0 or period < 2 * ms or period > 50 * ms) return true;
-        if (self.epoch != epoch or self.period != period or completed < self.completed or risks < self.risks) {
+        if (self.epoch != epoch or self.period != period or completed < self.completed or risks < self.risks or uncertainties < self.uncertainties) {
             self.epoch = epoch;
             self.period = period;
             self.completed = completed;
             self.risks = risks;
+            self.uncertainties = uncertainties;
+            self.uncertainty_streak = 0;
             self.margin_ns = initial(period);
             self.resetWindow();
             self.epochs += 1;
@@ -139,11 +163,24 @@ pub const Adaptive = struct {
         }
         const fresh = completed != self.completed;
         const gap = completed - self.completed;
-        if (!fresh and risks == self.risks) return false;
-        const risk = risks != self.risks or (fresh and (gap != 1 or cost_ns == 0 or cost_ns +| guard > self.margin_ns));
+        if (!fresh and risks == self.risks and uncertainties == self.uncertainties) return separate_unknown and self.uncertainty_streak != 0;
+        const unknown = uncertainties != self.uncertainties or (fresh and (gap != 1 or cost_ns == 0));
+        var risk = risks != self.risks or (fresh and cost_ns != 0 and cost_ns +| guard > self.margin_ns) or (!separate_unknown and unknown);
         self.completed = completed;
         self.risks = risks;
+        self.uncertainties = uncertainties;
         if (fresh) self.samples += 1;
+        if (separate_unknown and unknown and !risk) {
+            self.uncertainty_events += 1;
+            self.uncertainty_streak = @min(uncertainty_limit, self.uncertainty_streak + @as(u32, @intCast(@min(uncertainty_limit, @max(1, gap)))));
+            self.uncertainty_max_streak = @max(self.uncertainty_max_streak, self.uncertainty_streak);
+            self.uncertainty_window += 1;
+            self.uncertainty_max_window = @max(self.uncertainty_max_window, self.uncertainty_window);
+            if (self.uncertainty_streak < uncertainty_limit and self.uncertainty_window < uncertainty_window_limit) return true;
+            self.uncertainty_escalated += 1;
+            risk = true;
+        }
+        self.uncertainty_streak = 0;
         if (risk) {
             self.risk_events += 1;
             self.resetWindow();
@@ -200,4 +237,64 @@ test "missing evidence, expensive frames and a layout epoch fail conservative" {
     try std.testing.expectEqual(@as(u64, 2), adapt.epochs);
     try std.testing.expect(adapt.observe(2, 6 * ms, 2, 0, ms)); // missed sample
     try std.testing.expectEqual(@as(u64, 5 * ms), adapt.margin_ns);
+}
+
+
+test "isolated unknown overlay evidence skips holding without training or widening" {
+    var adapt: Adaptive = .{};
+    const period = 16 * ms;
+    try std.testing.expect(adapt.observeOverlay(1, period, 0, 0, 0, 0));
+    var completed: u64 = 0;
+    var unknowns: u64 = 0;
+    for (0..120) |i| {
+        if (i % 20 == 0) {
+            completed += 1;
+            unknowns += 1;
+            try std.testing.expect(adapt.observeOverlay(1, period, completed, 0, unknowns, 0));
+            try std.testing.expect(adapt.observeOverlay(1, period, completed, 0, unknowns, 0)); // immediate until fresh evidence, no extra sample
+        }
+        completed += 1;
+        try std.testing.expect(!adapt.observeOverlay(1, period, completed, 0, unknowns, ms));
+    }
+    try std.testing.expectEqual(@as(u64, 126), adapt.samples);
+    try std.testing.expectEqual(@as(u64, 120), adapt.healthy);
+    try std.testing.expectEqual(@as(u64, 6), adapt.uncertainty_events);
+    try std.testing.expectEqual(@as(u64, 0), adapt.widened);
+    try std.testing.expectEqual(@as(u64, 7500 * std.time.ns_per_us), adapt.margin_ns);
+}
+
+test "repeated unknown overlay evidence and confirmed risk widen immediately" {
+    var adapt: Adaptive = .{};
+    const period = 16 * ms;
+    _ = adapt.observeOverlay(1, period, 0, 0, 0, 0);
+    for (1..3) |i| {
+        try std.testing.expect(adapt.observeOverlay(1, period, i, 0, i, 0));
+        try std.testing.expectEqual(@as(u64, 8 * ms), adapt.margin_ns);
+    }
+    try std.testing.expect(adapt.observeOverlay(1, period, 3, 0, 3, 0));
+    try std.testing.expectEqual(@as(u64, 10 * ms), adapt.margin_ns);
+    try std.testing.expectEqual(@as(u64, 1), adapt.uncertainty_escalated);
+    try std.testing.expect(adapt.observeOverlay(1, period, 4, 1, 3, ms));
+    try std.testing.expectEqual(@as(u64, 12 * ms), adapt.margin_ns);
+    try std.testing.expect(adapt.observeOverlay(1, period, 5, 1, 3, 15 * ms));
+    try std.testing.expectEqual(period, adapt.margin_ns);
+    try std.testing.expect(adapt.observeOverlay(2, 8 * ms, 0, 0, 0, 0));
+    try std.testing.expectEqual(@as(u64, 4 * ms), adapt.margin_ns);
+    try std.testing.expectEqual(@as(u32, 0), adapt.uncertainty_streak);
+}
+
+
+test "dense alternating unknown overlay samples cannot train a smaller margin" {
+    var adapt: Adaptive = .{};
+    const period = 16 * ms;
+    _ = adapt.observeOverlay(1, period, 0, 0, 0, 0);
+    for (1..13) |i| {
+        try std.testing.expect(adapt.observeOverlay(1, period, i * 2 - 1, 0, i, 0));
+        try std.testing.expect(!adapt.observeOverlay(1, period, i * 2, 0, i, ms));
+    }
+    try std.testing.expectEqual(@as(u64, 1), adapt.uncertainty_escalated);
+    try std.testing.expectEqual(@as(u32, 1), adapt.uncertainty_max_streak);
+    try std.testing.expectEqual(@as(u32, 12), adapt.uncertainty_max_window);
+    try std.testing.expectEqual(@as(u64, 10 * ms), adapt.margin_ns);
+    try std.testing.expectEqual(@as(u32, 1), adapt.streak);
 }
