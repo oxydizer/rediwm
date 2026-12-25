@@ -181,7 +181,7 @@ def main() -> int:
     parser.add_argument("--duration", type=int, default=120, help="Automatic exit after 30–600 seconds")
     parser.add_argument("--supervised", action="store_true", help="Use the experimental native supervisor")
     overlay = parser.add_mutually_exclusive_group()
-    overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "damage", "overlay", "cached", "fast", "capacity"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, entry-only TEST_ONLY, or reusable window capacity")
+    overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "damage", "overlay", "cached", "fast", "capacity", "padded"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, entry-only TEST_ONLY, or reusable window capacity")
     parser.add_argument("--repair-proof", action="store_true", help="Compare sampled repaired primary pixels with full redraws, without timing GPU")
     parser.add_argument("--profile-resize-gpu", action="store_true", help="Require nonblocking GLES elapsed GPU query samples during the private resize grab")
     parser.add_argument("--resize-scene", choices=("simple", "complex"), default="simple", help="Use twelve static blended panels beneath the real Wayland resize fixture")
@@ -223,7 +223,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.amd_validation and (args.overlay_drag_background or args.overlay_drag_window or args.overlay_drag_schedule or
                                 args.profile_resize_gpu or args.repair_proof or args.resize_scene != "simple" or
-                                (args.overlay_drag_benchmark != "reuse" and args.overlay_resize_benchmark != "capacity")):
+                                (args.overlay_drag_benchmark != "reuse" and args.overlay_resize_benchmark not in ("capacity", "padded"))):
         parser.error("--amd-validation needs a pure reuse drag or capacity resize (simple scene)")
     if args.repair_proof and (args.overlay_resize_benchmark != "damage" or args.profile_resize_gpu):
         parser.error("--repair-proof requires --overlay-resize-benchmark damage without --profile-resize-gpu")
@@ -424,14 +424,17 @@ def main() -> int:
     if args.overlay_drag_window == "cached":
         env["REDIWM_NATIVE_OVERLAY_WINDOW_REUSE"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_BACKGROUND_REUSE", None)
-    if args.overlay_resize_benchmark in ("cached", "fast", "capacity") or args.overlay_drag_background == "cached":
+    if args.overlay_resize_benchmark in ("cached", "fast", "capacity", "padded") or args.overlay_drag_background == "cached":
         env["REDIWM_NATIVE_OVERLAY_BACKGROUND_REUSE"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_RESIZE_COMMIT_ONLY", None)
-    if args.overlay_resize_benchmark in ("fast", "capacity"):
+    if args.overlay_resize_benchmark in ("fast", "capacity", "padded"):
         env["REDIWM_NATIVE_OVERLAY_RESIZE_COMMIT_ONLY"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_RESIZE_CAPACITY", None)
-    if args.overlay_resize_benchmark == "capacity":
+    if args.overlay_resize_benchmark in ("capacity", "padded"):
         env["REDIWM_NATIVE_OVERLAY_RESIZE_CAPACITY"] = "1"
+    env.pop("REDIWM_NATIVE_OVERLAY_RESIZE_PADDED", None)
+    if args.overlay_resize_benchmark == "padded":
+        env["REDIWM_NATIVE_OVERLAY_RESIZE_PADDED"] = "1"
     env.pop("REDIWM_NATIVE_OVERLAY_RESIZE", None)
     if args.overlay_resize:
         env["REDIWM_NATIVE_OVERLAY_RESIZE"] = "1"
@@ -589,7 +592,7 @@ def main() -> int:
         match = re.search(r"entered=(\d+) frames=(\d+) exited=(\d+) rejected=\d+ completed=(\d+) restored=(\d+)", summaries[-1])
         reason_rows = [line for line in rows if line.startswith("clint-live-overlay rejections ")]
         try:
-            from hardware_overlay_drag import check_rejections, promotion_coverage, resize_coverage
+            from hardware_overlay_drag import check_rejections, promotion_coverage, resize_coverage, overlay_fields
             check_rejections(summaries[-1], reason_rows)
             if args.overlay_drag_benchmark:
                 from hardware_overlay_drag import HZ, SECONDS, PHASES
@@ -597,13 +600,18 @@ def main() -> int:
             if args.overlay_resize:
                 resize_rows = [line for line in rows if line.startswith("clint-live-overlay resize ")]
                 if args.overlay_resize_benchmark:
-                    from hardware_resize import benchmark_coverage, cost_coverage, capacity_coverage
+                    from hardware_resize import benchmark_coverage, cost_coverage, capacity_coverage, padded_coverage
                     print(benchmark_coverage(resize_rows), flush=True)
                     cost_rows = [line for line in rows if line.startswith("clint-live-overlay resize-cost ")]
-                    print(cost_coverage(resize_rows, cost_rows, args.overlay_resize_benchmark in ("cached", "fast", "capacity"),
-                                        summary=summaries[-1], fast=args.overlay_resize_benchmark in ("fast", "capacity")), flush=True)
+                    print(cost_coverage(resize_rows, cost_rows, args.overlay_resize_benchmark in ("cached", "fast", "capacity", "padded"),
+                                        summary=summaries[-1], fast=args.overlay_resize_benchmark in ("fast", "capacity", "padded")), flush=True)
                     capacity_rows = [line for line in rows if line.startswith("clint-live-overlay resize-capacity ")]
-                    print(capacity_coverage(resize_rows, cost_rows, capacity_rows, args.overlay_resize_benchmark == "capacity"), flush=True)
+                    print(capacity_coverage(resize_rows, cost_rows, capacity_rows, args.overlay_resize_benchmark in ("capacity", "padded"),
+                                            padded=args.overlay_resize_benchmark == "padded"), flush=True)
+                    if args.overlay_resize_benchmark in ("capacity", "padded"):
+                        padded_rows = [line for line in rows if line.startswith("clint-live-overlay resize-padded ")]
+                        print(padded_coverage(resize_rows, padded_rows, args.overlay_resize_benchmark == "padded",
+                                              baseline_proof_us=overlay_fields(capacity_rows[0])["proof_us"]), flush=True)
                 else:
                     print(resize_coverage(resize_rows), flush=True)
         except (KeyError, ValueError, RuntimeError) as err:
@@ -721,7 +729,14 @@ def main() -> int:
                 raise RuntimeError("missing unique overlay completion summary")
             expected = rows[0]["reused_completed" if kind == "position" else "size_changes"]
             trace = (root / "amd-validation.trace").read_text(errors="strict") if args.amd_validation == "trace" else ""
-            print(summarize(session, workload, trace, args.amd_validation, kind, expected), flush=True)
+            result = summarize(session, workload, trace, args.amd_validation, kind, expected)
+            if kind == "resize":
+                plane_rows = [overlay_fields(line) for line in session.splitlines() if line.startswith("clint-live-overlay resize-padded ")]
+                counts = dict(word.split("=", 1) for word in result.split() if "=" in word)
+                if (len(plane_rows) != 1 or int(counts["plane_changed_samples"]) != plane_rows[0]["plane_changed"] or
+                        int(counts["plane_same_samples"]) != plane_rows[0]["plane_same"]):
+                    raise RuntimeError("measured atomic plane dimensions do not match accepted frame accounting")
+            print(result, flush=True)
         except (OSError, RuntimeError, ValueError, KeyError) as err:
             print(f"amd-validation-FAIL: {err}", flush=True)
             workload_ok = False

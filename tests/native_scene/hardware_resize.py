@@ -154,7 +154,7 @@ def cost_coverage(resize_rows, cost_rows, cached, *, summary=None, fast=False):
             f"test_calls={values['test_calls']} test_total_us={values['test_total_us']}")
 
 
-def capacity_coverage(resize_rows, cost_rows, capacity_rows, enabled):
+def capacity_coverage(resize_rows, cost_rows, capacity_rows, enabled, padded=False):
     if len(capacity_rows) != 1:
         raise RuntimeError("missing or repeated resize capacity summary")
     values = overlay_fields(capacity_rows[0])
@@ -168,7 +168,11 @@ def capacity_coverage(resize_rows, cost_rows, capacity_rows, enabled):
         raise RuntimeError("invalid cropped-plane completion accounting")
     if values["refusals"] or values["disabled"]:
         raise RuntimeError("capacity mode refused; no performance qualification")
-    if enabled:
+    if padded:
+        if (not enabled or not 0 < allocations <= completed // 10 or not 0 < values["peak_pixels"] <= 2 * 640 * 384 or
+                any(values[name] for name in ("cropped", "readbacks", "proofs", "shrink_proofs", "proof_us"))):
+            raise RuntimeError("padded scanout unexpectedly cropped or exceeded capacity budget")
+    elif enabled:
         # Fixture maximum 560x360; two 640x384 bucketed ARGB images.
         if (not 0 < allocations <= completed // 10 or
                 values["cropped"] * 4 < completed * 3 or not values["readbacks"] or
@@ -179,6 +183,34 @@ def capacity_coverage(resize_rows, cost_rows, capacity_rows, enabled):
         raise RuntimeError("baseline unexpectedly used cropped capacity")
     return (f"resize-capacity-PASS allocations={allocations} cropped={values['cropped']}/{completed} "
             f"readbacks={values['readbacks']} peak_pixels={values['peak_pixels']} proofs={values['proofs']} proof_us={values['proof_us']}")
+
+
+def padded_coverage(resize_rows, padded_rows, padded, baseline_proof_us=0):
+    if len(padded_rows) != 1:
+        raise RuntimeError("missing plane-dimension and padded proof accounting")
+    values = overlay_fields(padded_rows[0])
+    expected = {"completed", "readbacks", "refusals", "disabled", "blend", "allocations", "alloc_proofs",
+                "shrink_proofs", "slots", "shrink_slots", "plane_proofs", "readback_slots", "proof_us", "plane_changed", "plane_same"}
+    if set(values) != expected or any(v < 0 for v in values.values()):
+        raise RuntimeError("invalid padded-plane summary")
+    resize = overlay_fields(resize_rows[0])
+    if values["plane_changed"] + values["plane_same"] != resize["size_changes"]:
+        raise RuntimeError("actual plane changes do not account for committed window size changes")
+    if padded:
+        if (values["completed"] != resize["completed"] or values["readbacks"] != resize["readbacks"] or
+                values["refusals"] or values["disabled"] or values["blend"] != 1 or
+                not 0 < values["allocations"] <= values["alloc_proofs"] <= values["allocations"] + 2 or
+                values["shrink_proofs"] < 2 or values["slots"] != 3 or values["shrink_slots"] != 3 or
+                values["plane_proofs"] != values["alloc_proofs"] or values["readback_slots"] != 3 or
+                not values["proof_us"] or not values["plane_changed"] or
+                values["plane_same"] * 10 < resize["size_changes"] * 9):
+            raise RuntimeError("padded-plane fallback, incomplete per-slot transparency proof, or unstable plane dimensions")
+    elif values["plane_same"] or any(values[name] for name in expected - {"plane_changed", "plane_same"}):
+        raise RuntimeError("cropped baseline unexpectedly padded or held plane dimensions")
+    return (f"resize-padded-PASS mode={'padded' if padded else 'capacity'} completed={values['completed']} "
+            f"readbacks={values['readbacks']} plane_changed={values['plane_changed']} plane_same={values['plane_same']} "
+            f"alloc_proofs={values['alloc_proofs']} shrink_proofs={values['shrink_proofs']} plane_proofs={values['plane_proofs']} "
+            f"proof_us={values['proof_us'] if padded else baseline_proof_us}")
 
 
 def repair_coverage(rows):

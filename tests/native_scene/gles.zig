@@ -727,6 +727,17 @@ test "window-only GPU target clears transparent and avoids readback or backgroun
     try std.testing.expectEqualDeep(viewport_box, clear_clip);
     try std.testing.expectEqualDeep(viewport_box, draw_clip);
     try expect(!scissor_enabled);
+    // Fixed-size plane: clear the entire backing, then constrain writes to
+    // current content; shrinking must not expose stale pixels from this BO.
+    for ([_]Box{ selected.box, smaller }) |box| {
+        try expect(c.gles_window_overlay_padded(&server, &window, capacity, box, false));
+        try std.testing.expectEqualDeep([4]I{ -1, -1, -1, -1 }, clear_clip);
+        try std.testing.expectEqualDeep([4]I{ 0, 0, box.width, box.height }, viewport_box);
+        try std.testing.expectEqualDeep(viewport_box, draw_clip);
+        try std.testing.expectEqual(@as(f32, 0), clear_alpha);
+        try std.testing.expectEqual(@as(usize, 1), sampled_count);
+        try expect(sampled_images[0] == buffer.image and !scissor_enabled);
+    }
     var too_large = selected.box;
     too_large.width = 33;
     const before_reject = draw_calls;

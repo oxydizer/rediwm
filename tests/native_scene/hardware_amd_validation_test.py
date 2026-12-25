@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from pathlib import Path
 
 from hardware_amd_validation import Check, Trace, pairs, replay_directory, summarize
-from hardware_amd_validation_compare import compare
+from hardware_amd_validation_compare import compare, compare_padded
 
 
 def trace(events):
@@ -78,6 +78,38 @@ class Validation(unittest.TestCase):
             summarize(session, work, trace(events), "trace", "position", 700)
         with self.assertRaises(RuntimeError):
             summarize(session, work, trace(events).replace("res=0", "res=-1", 1), "trace", "position", 500)
+
+    def test_plane_dimensions_classified_and_grouped_by_actual_ioctl(self):
+        receipts, events = [], []
+        for i in range(500):
+            start = 12_000_000_000 + i * 1_000_000
+            klass = int(i < 3)
+            receipts.append(f"clint-validation-ioctl kind=resize begin_ns={start} end_ns={start+50_000} result=0 plane_changed={klass}")
+            stamp = lambda n: f"{n//1_000_000_000}.{n%1_000_000_000//1000:06d}"
+            events.extend([event("begin", stamp(start+3000)), event("finish", stamp(start+40000))])
+        session = "\n".join(receipts)
+        result = summarize(session, "amd-validation-ready pid=1234", trace(events), "trace", "resize", 500)
+        self.assertIn("plane_changed_samples=3 plane_same_samples=497", result)
+        self.assertIn("driver_same_p50_us=37.000", result)
+        self.assertIn("driver_changed_p50_us=37.000", result)
+        with self.assertRaises(RuntimeError):
+            summarize(session.replace(" plane_changed=1", "", 1), "amd-validation-ready pid=1234", trace(events), "trace", "resize", 500)
+
+    def test_padded_compare_requires_same_bucket_and_matching_plane_counts(self):
+        traces = {}
+        for kind, changed, same in (("capacity", 720, 0), ("padded", 3, 717)):
+            traces[kind] = [f"amd-validation-PASS mode=resize evidence=driver expected=720 samples=720 driver_samples=720 driver_p50_us=30 driver_p95_us=40 driver_max_us=50 driver_same_p50_us=5 driver_same_p95_us=7 driver_same_max_us=8 plane_changed_samples={changed} plane_same_samples={same}",
+                            "clint-kms head=0 connector=128 refresh_mhz=60001",
+                            "resize-workload output=1920x1200",
+                            "resize-compositor-cpu_s=0.2 elapsed_s=12.2",
+                            "resize-client-metrics requests=720 matched=720 unmatched=0 unmatched_client=0",
+                            f"resize-padded-PASS mode={kind} plane_changed={changed} plane_same={same} proof_us=30"]
+        with redirect_stdout(StringIO()) as out:
+            compare_padded(traces, False)
+        self.assertIn("amd-padded-comparison-PASS", out.getvalue())
+        traces["padded"][-1] = traces["padded"][-1].replace("plane_changed=3", "plane_changed=4")
+        with self.assertRaises(RuntimeError):
+            compare_padded(traces, False)
 
     def test_replay_archive_uses_original_workload_with_no_privileged_calls(self):
         receipts, events = [], []

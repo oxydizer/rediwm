@@ -23,6 +23,25 @@ fn property(fd: c_int, plane: u32, name: [*:0]const u8) ?Property {
     return null;
 }
 
+// Explicit hardware blend mode is mandatory for padding. A transparent
+// pixel must pass the background through, not become a black rectangle.
+fn premultipliedPlane(fd: c_int, plane: u32) bool {
+    const props: *c.drmModeObjectProperties = c.drmModeObjectGetProperties(fd, plane, c.DRM_MODE_OBJECT_PLANE) orelse return false;
+    defer c.drmModeFreeObjectProperties(props);
+    var premultiplied = false;
+    for (0..props.count_props) |i| {
+        const entry: *c.drmModePropertyRes = c.drmModeGetProperty(fd, props.props[i]) orelse return false;
+        defer c.drmModeFreeProperty(entry);
+        if (c.strcmp(&entry.name, "alpha") == 0 and props.prop_values[i] != 0xffff) return false;
+        if (c.strcmp(&entry.name, "pixel blend mode") == 0) {
+            for (0..@as(usize, @intCast(entry.count_enums))) |j| {
+                if (entry.enums[j].value == props.prop_values[i] and c.strcmp(&entry.enums[j].name, "Pre-multiplied") == 0) premultiplied = true;
+            }
+        }
+    }
+    return premultiplied;
+}
+
 const Chosen = struct { overlay: u32, primary: u32, framebuffer: u32 };
 fn select(fd: c_int, path: *const Path, format: u32, allow_cursor: bool) ?Chosen {
     if (path.crtc_index >= 32) return null;
@@ -616,6 +635,11 @@ const LiveSlot = struct {
     width: u32 = 0,
     height: u32 = 0,
     capacity: window_model.Extent = .{},
+    plane_extent: window_model.Extent = .{},
+    padded: bool = false,
+    padded_proven: bool = false,
+    padded_shrink_proven: bool = false,
+    padded_plane_verified: bool = false,
     arrow: Buffer = .{},
     stamp: c.struct_cursor_stamp = .{},
 
@@ -668,10 +692,29 @@ fn liveBox(head: *const c.struct_output_head, window: *c.struct_surface, allow_c
     return .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
 }
 
+// Require the padded envelope to be fully on this output and free of
+// any non-group view above the lifted group, even in transparent padding.
+// Ordinary cropped promotion remains available on refusal.
+fn paddedEligible(head: *const c.struct_output_head, window: *c.struct_surface, rect: c.struct_rediwm_snap, capacity: window_model.Extent) bool {
+    const padded = window_model.paddedBox(windowBox(rect), capacity, windowBox(head.box)) orelse return false;
+    const server = head.server;
+    var seen = false;
+    var link = server.*.stack.next;
+    while (link != &server.*.stack) {
+        const node: *c.struct_wl_list = link;
+        link = node.next;
+        const view: *c.struct_scene_view = @fieldParentPtr("link", node);
+        if (view.item.content.opacity == 0 or window_model.intersection(windowBox(view.box), padded) == null) continue;
+        if (reuse.inGroup(view, window)) seen = true else if (seen) return false;
+    }
+    return seen;
+}
+
 // One read-only next-sequence sample immediately before the real atomic
 // ioctl. A rejected attempt cannot leave an accepted target behind.
 const ValidationKind = enum { position, resize };
-fn queueLiveAtomic(fd: c_int, crtc: u32, request: Request, cookie: *anyopaque, timing: ?*Timing.Trace, kind: Timing.AtomicKind, validation: ?ValidationKind) ?u64 {
+const ValidationReceipt = struct { kind: ValidationKind, plane_changed: bool };
+fn queueLiveAtomic(fd: c_int, crtc: u32, request: Request, cookie: *anyopaque, timing: ?*Timing.Trace, kind: Timing.AtomicKind, validation: ?ValidationReceipt) ?u64 {
     const sample: ?Timing.SequenceSample = if (timing) |trace| probe: {
         if (!trace.target_enabled) break :probe null;
         var vblank_sequence: u64 = 0;
@@ -687,8 +730,8 @@ fn queueLiveAtomic(fd: c_int, crtc: u32, request: Request, cookie: *anyopaque, t
     // Only the private opt-in probe emits exact ioctl brackets. Exclude
     // TEST_ONLY, entry/demotion, unchanged-size and other redraws.
     const returned = if (validation != null or timing != null) nowNs() else 0;
-    if (validation) |measured| std.debug.print("clint-validation-ioctl kind={s} begin_ns={d} end_ns={d} result={d}\n", .{
-        @tagName(measured), queued_at, returned, result,
+    if (validation) |measured| std.debug.print("clint-validation-ioctl kind={s} begin_ns={d} end_ns={d} result={d} plane_changed={d}\n", .{
+        @tagName(measured.kind), queued_at, returned, result, @intFromBool(measured.plane_changed),
     });
     if (result != 0) return null;
     if (timing) |trace| trace.acceptedAtomic(kind, sample, queued_at, returned);
@@ -743,6 +786,23 @@ pub const Live = struct {
     resize_capacity_proofs: u64 = 0,
     resize_capacity_shrink_proofs: u64 = 0,
     resize_capacity_proof_ns: u64 = 0,
+    resize_padded_disabled: bool = false,
+    resize_padded_blend: bool = false,
+    resize_padded_refusals: u64 = 0,
+    resize_padded_allocations: u64 = 0,
+    resize_padded_completed: u64 = 0,
+    resize_padded_readbacks: u64 = 0,
+    resize_padded_plane_proofs: u64 = 0,
+    resize_padded_readback_slots: u8 = 0,
+    resize_padded_alloc_proofs: u64 = 0,
+    resize_padded_shrink_proofs: u64 = 0,
+    resize_padded_slots: u8 = 0,
+    resize_padded_shrink_slots: u8 = 0,
+    resize_padded_proof_ns: u64 = 0,
+    resize_plane_changes: u64 = 0,
+    resize_plane_same: u64 = 0,
+    plane_x: i32 = 0,
+    plane_y: i32 = 0,
     resize_allocations: u64 = 0,
     resize_alloc_ns: u64 = 0,
     resize_render_ns: u64 = 0,
@@ -822,6 +882,19 @@ pub const Live = struct {
         return self.refuse(reason);
     }
 
+    fn refusePadded(self: *Live, padded: bool, reason: Reject) bool {
+        if (padded) {
+            self.resize_padded_disabled = true;
+            self.resize_padded_refusals += 1;
+        }
+        return self.refuse(reason);
+    }
+
+    fn refuseResize(self: *Live, padded: bool, cropped: bool, reason: Reject) bool {
+        if (padded) return self.refusePadded(true, reason);
+        return self.refuseCapacity(cropped, reason);
+    }
+
     pub fn resizeCandidate(self: *Live, grab: *const c.struct_grab) ?window_model.ResizeFrame {
         self.resize_attempts += 1;
         const window: *c.struct_surface = grab.target;
@@ -849,14 +922,16 @@ pub const Live = struct {
 
     // Sample the actual DRM state after completion, not just a request.
     // Compare cached property IDs in one read, including both source and
-    // destination size. A resize always uses a 1:1 committed-size buffer.
+    // destination size. Both cropped and padded scanout use 1:1 geometry.
     fn checkResizePlane(self: *Live, fd: c_int) bool {
         const plane = self.overlay.?;
         const props: *c.drmModeObjectProperties = c.drmModeObjectGetProperties(fd, plane.id, c.DRM_MODE_OBJECT_PLANE) orelse return false;
         defer c.drmModeFreeObjectProperties(props);
         const visible = &self.slots[self.window_slots.front];
-        const ids = [_]u32{ plane.fb, plane.src_x, plane.src_y, plane.src_w, plane.src_h, plane.w, plane.h };
-        const values = [_]u64{ c.kms_overlay_fb(visible.window), 0, 0, @as(u64, visible.width) << 16, @as(u64, visible.height) << 16, visible.width, visible.height };
+        const extent = visible.plane_extent;
+        const ids = [_]u32{ plane.fb, plane.src_x, plane.src_y, plane.src_w, plane.src_h, plane.w, plane.h, plane.x, plane.y };
+        const values = [_]u64{ c.kms_overlay_fb(visible.window), 0, 0, @as(u64, extent.width) << 16, @as(u64, extent.height) << 16,
+            extent.width, extent.height, window_model.signedCoordinate(self.plane_x), window_model.signedCoordinate(self.plane_y) };
         var checked: usize = 0;
         for (0..props.count_props) |i| {
             for (ids, values) |id, expected| {
@@ -865,7 +940,7 @@ pub const Live = struct {
                 checked += 1;
             }
         }
-        return checked == ids.len;
+        return checked == ids.len and (!visible.padded or premultipliedPlane(fd, plane.id));
     }
 
     // A changing lifted window may still share the already presented
@@ -916,20 +991,38 @@ pub const Live = struct {
         self.resize_pending = null;
         self.resize_completed += 1;
         const visible = &self.slots[self.window_slots.front];
-        const cropped = visible.capacity.width != visible.width or visible.capacity.height != visible.height;
+        const cropped = !visible.padded and (visible.capacity.width != visible.width or visible.capacity.height != visible.height);
         if (cropped) self.resize_capacity_cropped += 1;
+        var verified_this_flip = false;
+        if (visible.padded) {
+            self.resize_padded_completed += 1;
+            // A periodic sample alone can miss one alternating slot, or a
+            // capacity transition. Verify every newly qualified allocation
+            // on its first actual scanout, including entry at an unchanged size.
+            if (!visible.padded_plane_verified) {
+                if (!self.checkResizePlane(fd)) {
+                    self.resize_readback_failed += 1;
+                    return false;
+                }
+                visible.padded_plane_verified = true;
+                verified_this_flip = true;
+                self.resize_padded_plane_proofs += 1;
+                self.resize_padded_readback_slots |= @as(u8, 1) << self.window_slots.front;
+            }
+        }
         self.resize_max_gap_px = @max(self.resize_max_gap_px, frame.gap_px);
         if (frame.gap_px == 0) self.resize_current += 1 else self.resize_waiting += 1;
         if (!self.resize_changed) return true;
         self.resize_size_changes += 1;
         // One bounded readback on the first changed size, then every 16.
         if ((self.resize_size_changes - 1) % 16 != 0) return true;
-        if (!self.checkResizePlane(fd)) {
+        if (!verified_this_flip and !self.checkResizePlane(fd)) {
             self.resize_readback_failed += 1;
             return false;
         }
         self.resize_readbacks += 1;
         if (cropped) self.resize_capacity_readbacks += 1;
+        if (visible.padded) self.resize_padded_readbacks += 1;
         if (self.background_held_pending) {
             const actual: *c.drmModePlane = c.drmModeGetPlane(fd, self.primary.?.id) orelse {
                 self.background_readback_failed += 1;
@@ -945,7 +1038,7 @@ pub const Live = struct {
         return true;
     }
 
-    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, resizing: bool, allow_background: bool, allow_window: bool, validation: bool, commit_only: bool, allow_capacity: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque, timing: ?*Timing.Trace) bool {
+    pub fn promote(self: *Live, fd: c_int, path: *const Path, head: *const c.struct_output_head, gpu: ?*c.struct_kms_gpu, front: u1, allow_reuse: bool, allow_edge: bool, allow_window_clip: bool, resizing: bool, allow_background: bool, allow_window: bool, validation: bool, commit_only: bool, allow_capacity: bool, allow_padded: bool, window: *c.struct_surface, arrow: *const c.struct_direct_cursor, cookie: *anyopaque, timing: ?*Timing.Trace) bool {
         var reason: Reject = undefined;
         const rect = liveBox(head, window, allow_window_clip, &reason) orelse return self.refuse(reason);
         if (head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen) return self.refuse(.mode);
@@ -990,10 +1083,10 @@ pub const Live = struct {
                     visible.stamp.position.width == box.width and visible.stamp.position.height == box.height;
                 // If the background is retained, the ordinary redraw still
                 // needs a fresh window writer unless position-only reuse wins.
-                background_changed = !resizing and self.active and visible.window != null and cursor_matches and
+                background_changed = !resizing and self.active and visible.window != null and !visible.padded and cursor_matches and
                     history.windowMatches(&current) and !history.backgroundMatches(&current);
                 keep_window = allow_window and background_changed;
-                if (allow_reuse and self.active and history.matches(&current) and visible.window != null and
+                if (allow_reuse and self.active and history.matches(&current) and visible.window != null and !visible.padded and
                     cursor_matches and
                     (rect.x != self.last_rect.x or rect.y != self.last_rect.y or box.x != self.last_cursor.x or box.y != self.last_cursor.y)) {
                     const request: Request = c.drmModeAtomicAlloc();
@@ -1001,10 +1094,12 @@ pub const Live = struct {
                         defer c.drmModeAtomicFree(request);
                         const properties = self.overlay.?.positionSigned(request, @intCast(@as(i64, rect.x) - head.box.x), @intCast(@as(i64, rect.y) - head.box.y)) and
                             self.cursor.?.positionSigned(request, box.x, box.y);
-                        const queued = if (properties) queueLiveAtomic(fd, path.crtc, request, cookie, timing, .position, if (validation) .position else null) else null;
+                        const queued = if (properties) queueLiveAtomic(fd, path.crtc, request, cookie, timing, .position, if (validation) .{ .kind = .position, .plane_changed = false } else null) else null;
                         if (queued) |queue_at| {
                             history.* = current;
                             self.last_rect = rect;
+                            self.plane_x = @intCast(@as(i64, rect.x) - head.box.x);
+                            self.plane_y = @intCast(@as(i64, rect.y) - head.box.y);
                             self.last_cursor = box;
                             self.position_only_pending = true;
                             self.queued_ns = queue_at;
@@ -1025,24 +1120,52 @@ pub const Live = struct {
         const needed: window_model.Extent = .{ .width = w, .height = h };
         const previous = if (target.window != null) target.capacity else window_model.Extent{};
         const previous_actual: window_model.Extent = .{ .width = target.width, .height = target.height };
-        const capacity = window_model.bufferExtent(previous, needed, c.MAX_SIDE,
+        const visible_extent = self.slots[self.window_slots.front].plane_extent;
+        var padded = resizing and allow_capacity and allow_padded and !self.resize_capacity_disabled and !self.resize_padded_disabled;
+        var capacity = window_model.bufferExtent(previous, needed, c.MAX_SIDE,
             resizing and allow_capacity and !self.resize_capacity_disabled, self.active) orelse return self.refuse(.allocation);
-        const cropped = !std.meta.eql(capacity, needed);
+        if (padded) {
+            const candidate = window_model.paddedExtent(visible_extent, needed, c.MAX_SIDE, self.active);
+            if (!self.resize_padded_blend) self.resize_padded_blend = premultipliedPlane(fd, self.overlay.?.id);
+            if (candidate == null or !self.resize_padded_blend or !paddedEligible(head, window, rect, candidate.?)) {
+                // Fall back to ordinary cropped capacity, even while an old
+                // padded framebuffer is still the visible front.
+                padded = false;
+                self.resize_padded_disabled = true;
+                self.resize_padded_refusals += 1;
+            } else capacity = candidate.?;
+        }
+        const cropped = !padded and !std.meta.eql(capacity, needed);
+        const plane_extent = if (keep_window) target.plane_extent else if (padded) capacity else needed;
+        const plane_x: i32 = @intCast(@as(i64, rect.x) - head.box.x);
+        const plane_y: i32 = @intCast(@as(i64, rect.y) - head.box.y);
+        const plane_changed = !std.meta.eql(plane_extent, visible_extent);
         if (!keep_window) {
             if (target.window == null or !std.meta.eql(target.capacity, capacity)) {
                 const started = if (resizing) nowNs() else 0;
                 c.kms_overlay_destroy(gpu, target.window);
                 target.window = c.kms_overlay_create(gpu, capacity.width, capacity.height);
                 target.capacity = if (target.window != null) capacity else .{};
+                target.padded_proven = false;
+                target.padded_shrink_proven = false;
+                target.padded_plane_verified = false;
+                if (padded) self.resize_padded_allocations += 1;
                 if (resizing) {
                     self.resize_allocations += 1;
                     self.resize_alloc_ns += nowNs() -| started;
                 }
             }
-            if (target.window == null) return self.refuseCapacity(cropped, .allocation);
+            if (target.window == null) return self.refuseResize(padded, cropped, .allocation);
             target.width = w;
             target.height = h;
-            if (cropped) self.resize_capacity_retire = true;
+            target.plane_extent = plane_extent;
+            target.padded = padded;
+            if (!padded) {
+                target.padded_proven = false;
+                target.padded_shrink_proven = false;
+                target.padded_plane_verified = false;
+            }
+            if (cropped or padded) self.resize_capacity_retire = true;
             if (resizing) self.resize_capacity_peak_pixels = @max(self.resize_capacity_peak_pixels,
                 self.slots[0].capacity.area() + self.slots[1].capacity.area());
             // At most two pixel proofs per controller: once at entry and once
@@ -1051,7 +1174,24 @@ pub const Live = struct {
             // diagnostic cost separately from the normal live render samples.
             const shrink_proof = self.resize_capacity_proofs != 0 and self.resize_capacity_shrink_proofs == 0 and
                 std.meta.eql(previous, capacity) and (previous_actual.width > w or previous_actual.height > h);
-            if (cropped and (self.resize_capacity_proofs == 0 or shrink_proof)) {
+            const first_pad_proof = padded and !target.padded_proven;
+            const pad_shrink_proof = padded and !first_pad_proof and !target.padded_shrink_proven and
+                std.meta.eql(previous, capacity) and (previous_actual.width > w or previous_actual.height > h);
+            if (first_pad_proof or pad_shrink_proof) {
+                const proof_start = nowNs();
+                const proof = c.kms_overlay_validate_padded(gpu, target.window, window, rect);
+                self.resize_padded_proof_ns += nowNs() -| proof_start;
+                if (!proof) return self.refuseResize(true, false, .window_render);
+                const bit = @as(u8, 1) << slot;
+                target.padded_proven = true;
+                self.resize_padded_slots |= bit;
+                if (first_pad_proof) self.resize_padded_alloc_proofs += 1;
+                if (pad_shrink_proof) {
+                    target.padded_shrink_proven = true;
+                    self.resize_padded_shrink_slots |= bit;
+                    self.resize_padded_shrink_proofs += 1;
+                }
+            } else if (cropped and (self.resize_capacity_proofs == 0 or shrink_proof)) {
                 const proof_start = nowNs();
                 const proof = c.kms_overlay_validate_crop(gpu, target.window, window, rect);
                 self.resize_capacity_proof_ns += nowNs() -| proof_start;
@@ -1060,9 +1200,9 @@ pub const Live = struct {
                 if (shrink_proof) self.resize_capacity_shrink_proofs += 1;
             } else {
                 const render_start = if (resizing) nowNs() else 0;
-                const rendered = c.kms_overlay_render_live(gpu, target.window, window, rect);
+                const rendered = if (padded) c.kms_overlay_render_padded(gpu, target.window, window, rect) else c.kms_overlay_render_live(gpu, target.window, window, rect);
                 if (resizing) self.resize_render_ns += nowNs() -| render_start;
-                if (!rendered) return self.refuseCapacity(cropped, .window_render);
+                if (!rendered) return self.refuseResize(padded, cropped, .window_render);
             }
             if (target.arrow.fb == 0 or target.stamp.revision != arrow.stamp.revision or
                 target.stamp.position.width != box.width or target.stamp.position.height != box.height) {
@@ -1071,7 +1211,7 @@ pub const Live = struct {
                 if (!target.arrow.create(fd, self.cw, self.ch, arrow, false)) {
                     target.arrow.destroy(fd);
                     target.arrow = .{};
-                    return self.refuse(.cursor_buffer);
+                    return self.refusePadded(padded, .cursor_buffer);
                 }
                 target.stamp = arrow.stamp;
             }
@@ -1079,12 +1219,12 @@ pub const Live = struct {
         const background_start = if (resizing and !keep_background) nowNs() else 0;
         const fb = if (keep_background) self.primary_fb else c.kms_overlay_background(gpu, primary_slot, window);
         if (resizing and !keep_background) self.resize_background_ns += nowNs() -| background_start;
-        if (fb == 0) return self.refuse(.background);
-        const request: Request = c.drmModeAtomicAlloc() orelse return self.refuse(.request);
+        if (fb == 0) return self.refusePadded(padded, .background);
+        const request: Request = c.drmModeAtomicAlloc() orelse return self.refusePadded(padded, .request);
         defer c.drmModeAtomicFree(request);
         if (!self.primary.?.enable(request, path.crtc, fb, @intCast(head.pixels.width), @intCast(head.pixels.height), .{ .x = 0, .y = 0 }) or
-            !self.overlay.?.enableSigned(request, path.crtc, c.kms_overlay_fb(target.window), w, h, @intCast(@as(i64, rect.x) - head.box.x), @intCast(@as(i64, rect.y) - head.box.y)) or
-            !self.cursor.?.enableSigned(request, path.crtc, target.arrow.fb, self.cw, self.ch, box.x, box.y)) return self.refuse(.request);
+            !self.overlay.?.enableSigned(request, path.crtc, c.kms_overlay_fb(target.window), plane_extent.width, plane_extent.height, plane_x, plane_y) or
+            !self.cursor.?.enableSigned(request, path.crtc, target.arrow.fb, self.cw, self.ch, box.x, box.y)) return self.refusePadded(padded, .request);
         const size_changed = rect.width != self.last_rect.width or rect.height != self.last_rect.height;
         // The real atomic commit still validates every new configuration.
         // On refusal, ownership stays unchanged and tryLive restores the
@@ -1096,12 +1236,15 @@ pub const Live = struct {
                 self.resize_test_calls += 1;
                 self.resize_test_ns += nowNs() -| test_start;
             }
-            if (test_result != 0) return self.refuseCapacity(cropped, .test_commit);
+            if (test_result != 0) return self.refuseResize(padded, cropped, .test_commit);
         }
         const commit_start = nowNs();
-        const queued = queueLiveAtomic(fd, path.crtc, request, cookie, timing, .rendered, if (validation and resizing and self.active and size_changed) .resize else null);
+        const queued = queueLiveAtomic(fd, path.crtc, request, cookie, timing, .rendered, if (validation and resizing and self.active and size_changed) .{ .kind = .resize, .plane_changed = plane_changed } else null);
         if (resizing) self.resize_commit_ns += nowNs() -| commit_start;
-        self.queued_ns = queued orelse return self.refuseCapacity(cropped, .commit);
+        self.queued_ns = queued orelse return self.refuseResize(padded, cropped, .commit);
+        if (resizing and self.active and size_changed) {
+            if (plane_changed) self.resize_plane_changes += 1 else self.resize_plane_same += 1;
+        }
         if (!self.active) {
             self.entered += 1;
             std.debug.print("clint-live-overlay enter id={d} plane={d} size={d}x{d}\n", .{ window.map_id, self.overlay.?.id, w, h });
@@ -1119,6 +1262,8 @@ pub const Live = struct {
             if (keep_window) self.move_window_reused += 1 else self.move_window_repainted += 1;
         }
         self.last_rect = rect;
+        self.plane_x = plane_x;
+        self.plane_y = plane_y;
         self.last_cursor = box;
         if (self.history) |history| history.* = current;
         self.primary_fb = fb;
@@ -1196,6 +1341,11 @@ pub const Live = struct {
             c.kms_overlay_destroy(gpu, slot.window);
             slot.window = null;
             slot.capacity = .{};
+            slot.plane_extent = .{};
+            slot.padded = false;
+            slot.padded_proven = false;
+            slot.padded_shrink_proven = false;
+            slot.padded_plane_verified = false;
             slot.width = 0;
             slot.height = 0;
         }
@@ -1225,6 +1375,10 @@ pub const Live = struct {
             self.move_window_repainted, self.move_window_reused, self.move_window_completed, self.move_window_readbacks, self.move_window_readback_failed, self.move_window_background_changed,
         });
         std.debug.print("clint-live-overlay resize-capacity cropped={d} readbacks={d} refusals={d} disabled={d} peak_pixels={d} proofs={d} shrink_proofs={d} proof_us={d}\n", .{ self.resize_capacity_cropped, self.resize_capacity_readbacks, self.resize_capacity_refusals, @intFromBool(self.resize_capacity_disabled), self.resize_capacity_peak_pixels, self.resize_capacity_proofs, self.resize_capacity_shrink_proofs, self.resize_capacity_proof_ns / 1000 });
+        std.debug.print("clint-live-overlay resize-padded completed={d} readbacks={d} refusals={d} disabled={d} blend={d} allocations={d} alloc_proofs={d} shrink_proofs={d} slots={d} shrink_slots={d} plane_proofs={d} readback_slots={d} proof_us={d} plane_changed={d} plane_same={d}\n", .{
+            self.resize_padded_completed, self.resize_padded_readbacks, self.resize_padded_refusals, @intFromBool(self.resize_padded_disabled), @intFromBool(self.resize_padded_blend),
+            self.resize_padded_allocations, self.resize_padded_alloc_proofs, self.resize_padded_shrink_proofs, self.resize_padded_slots, self.resize_padded_shrink_slots, self.resize_padded_plane_proofs, self.resize_padded_readback_slots, self.resize_padded_proof_ns / 1000, self.resize_plane_changes, self.resize_plane_same,
+        });
         std.debug.print("clint-live-overlay resize-cost allocations={d} alloc_total_us={d} window_render_total_us={d} background_repainted={d} background_reused={d} background_completed={d} background_total_us={d} background_readbacks={d} background_readback_failed={d} test_calls={d} test_total_us={d} commit_total_us={d}\n", .{ self.resize_allocations, self.resize_alloc_ns / 1000, self.resize_render_ns / 1000, self.background_repainted, self.background_reused, self.background_completed, self.resize_background_ns / 1000, self.background_readbacks, self.background_readback_failed, self.resize_test_calls, self.resize_test_ns / 1000, self.resize_commit_ns / 1000 });
         std.debug.print("clint-live-overlay resize attempts={d} deferred={d} rejected={d} accepted={d} completed={d} size_changes={d} current={d} waiting={d} max_gap_px={d} readbacks={d} readback_failed={d}\n", .{ self.resize_attempts, self.resize_deferred, self.resize_rejected, self.resize_accepted, self.resize_completed, self.resize_size_changes, self.resize_current, self.resize_waiting, self.resize_max_gap_px, self.resize_readbacks, self.resize_readback_failed });
         std.debug.print("clint-live-overlay summary entered={d} frames={d} exited={d} rejected={d} completed={d} restored={d} repainted={d} reused={d} reused_completed={d} reuse_rejected={d} readbacks={d} readback_failed={d} edge_attempted={d} edge_accepted={d} edge_completed={d} edge_rejected={d} window_clip_attempted={d} window_clip_accepted={d} window_clip_completed={d} window_clip_rejected={d}\n", .{ self.entered, self.frames, self.exited, self.rejected, self.completed, self.restored, self.repainted, self.reused, self.reused_completed, self.reuse_rejected, self.readbacks, self.readback_failed, self.edge_attempted, self.edge_accepted, self.edge_completed, self.edge_rejected, self.clipped_window_attempted, self.clipped_window_accepted, self.clipped_window_completed, self.clipped_window_rejected });

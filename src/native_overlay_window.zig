@@ -211,3 +211,94 @@ test "capacity buckets retain a writable slot across shrink and growth without s
     try std.testing.expect(bufferExtent(.{}, .{ .width = 4097, .height = 1 }, 4096, true, true) == null);
     try std.testing.expect(bufferExtent(.{}, .{ .width = 0, .height = 1 }, 4096, true, true) == null);
 }
+
+// A padded plane uses the currently visible capacity as its minimum while
+// a grab is active. Both alternating slots then converge to the same size:
+// growth crosses a bucket once, and shrinking never alternates dimensions.
+pub fn paddedExtent(visible: Extent, needed: Extent, limit: u32, active: bool) ?Extent {
+    var result = bufferExtent(.{}, needed, limit, true, false) orelse return null;
+    if (active) {
+        if (visible.width > limit or visible.height > limit) return null;
+        result.width = @max(result.width, visible.width);
+        result.height = @max(result.height, visible.height);
+    }
+    return result;
+}
+
+pub fn paddedBox(actual: Box, capacity: Extent, output: Box) ?Box {
+    if (actual.width <= 0 or actual.height <= 0 or capacity.width < @as(u32, @intCast(actual.width)) or capacity.height < @as(u32, @intCast(actual.height)) or
+        capacity.width > std.math.maxInt(i32) or capacity.height > std.math.maxInt(i32)) return null;
+    const plane: Box = .{ .x = actual.x, .y = actual.y, .width = @intCast(capacity.width), .height = @intCast(capacity.height) };
+    return if (contains(output, plane)) plane else null;
+}
+
+pub fn mappedBytes(stride: usize, width: u32, height: u32) ?usize {
+    if (width == 0 or height == 0) return null;
+    const row = std.math.mul(usize, width, 4) catch return null;
+    if (stride < row) return null;
+    const prefix = std.math.mul(usize, stride, height - 1) catch return null;
+    return std.math.add(usize, prefix, row) catch null;
+}
+
+// Exact-size BGRA reference, plus transparent black in every additional
+// pixel of the padded linear scanout. Neither row-stride gaps nor unused
+// memory beyond the visible plane are part of the comparison.
+pub fn equalPaddedPixels(padded: []const u8, padded_stride: usize, capacity: Extent,
+    exact: []const u8, exact_stride: usize, actual: Extent) bool {
+    if (!capacity.fits(actual)) return false;
+    const capacity_bytes = mappedBytes(padded_stride, capacity.width, capacity.height) orelse return false;
+    const exact_bytes = mappedBytes(exact_stride, actual.width, actual.height) orelse return false;
+    if (padded.len < capacity_bytes or exact.len < exact_bytes) return false;
+    const row_bytes: usize = @as(usize, actual.width) * 4;
+    const capacity_row: usize = @as(usize, capacity.width) * 4;
+    var nonempty = false;
+    for (0..capacity.height) |y| {
+        const dest = padded[y * padded_stride ..][0..capacity_row];
+        const content = if (y < actual.height) row_bytes else 0;
+        if (content != 0) {
+            const reference = exact[y * exact_stride ..][0..row_bytes];
+            if (!std.mem.eql(u8, dest[0..content], reference)) return false;
+            for (0..actual.width) |x| {
+                if (reference[x * 4 + 3] != 0) nonempty = true;
+            }
+        }
+        for (dest[content..]) |byte| if (byte != 0) return false;
+    }
+    return nonempty;
+}
+
+test "padded scanout capacity grows once and stays fixed across shrink or slot flip" {
+    const initial: Extent = .{ .width = 320, .height = 240 };
+    const bucket = paddedExtent(.{}, initial, 4096, false).?;
+    try std.testing.expectEqualDeep(Extent{ .width = 384, .height = 256 }, bucket);
+    try std.testing.expectEqualDeep(bucket, paddedExtent(bucket, .{ .width = 380, .height = 250 }, 4096, true).?);
+    const grown = paddedExtent(bucket, .{ .width = 385, .height = 257 }, 4096, true).?;
+    try std.testing.expectEqualDeep(Extent{ .width = 512, .height = 384 }, grown);
+    try std.testing.expectEqualDeep(grown, paddedExtent(grown, initial, 4096, true).?);
+    try std.testing.expectEqualDeep(bucket, paddedExtent(grown, initial, 4096, false).?);
+    const output: Box = .{ .x = 0, .y = 0, .width = 1920, .height = 1200 };
+    try std.testing.expectEqualDeep(Box{ .x = 100, .y = 100, .width = 512, .height = 384 },
+        paddedBox(.{ .x = 100, .y = 100, .width = 320, .height = 240 }, grown, output).?);
+    try std.testing.expect(paddedBox(.{ .x = 1500, .y = 100, .width = 320, .height = 240 }, grown, output) == null);
+    try std.testing.expect(paddedBox(.{ .x = -1, .y = 100, .width = 320, .height = 240 }, grown, output) == null);
+}
+
+test "padded proof rejects stale transparent RGB, alpha changes, and bottom rows" {
+    const actual: Extent = .{ .width = 2, .height = 2 };
+    const capacity: Extent = .{ .width = 3, .height = 3 };
+    const exact = [_]u8{ 20, 30, 40, 128, 0, 0, 0, 0, 255, 255, 255, 255,
+        10, 20, 30, 60, 1, 2, 3, 4, 255, 255, 255, 255 };
+    var pixels: [48]u8 = @splat(0);
+    @memcpy(pixels[0..8], exact[0..8]);
+    @memcpy(pixels[16..24], exact[12..20]);
+    try std.testing.expect(equalPaddedPixels(&pixels, 16, capacity, &exact, 12, actual));
+    pixels[8] = 1;
+    try std.testing.expect(!equalPaddedPixels(&pixels, 16, capacity, &exact, 12, actual));
+    pixels[8] = 0;
+    pixels[3] = 127;
+    try std.testing.expect(!equalPaddedPixels(&pixels, 16, capacity, &exact, 12, actual));
+    pixels[3] = 128;
+    pixels[32 + 3] = 1;
+    try std.testing.expect(!equalPaddedPixels(&pixels, 16, capacity, &exact, 12, actual));
+    try std.testing.expect(!equalPaddedPixels(pixels[0..16], 16, capacity, &exact, 12, actual));
+}

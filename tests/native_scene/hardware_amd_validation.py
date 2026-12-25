@@ -23,7 +23,7 @@ EVENTS = ("amdgpu_dm_atomic_check_begin", "amdgpu_dm_atomic_check_finish")
 FMT = re.compile(r"^\s*.*-(\d+)\s+\[\d+\]\s+\S+\s+(\d+)\.(\d{1,9}):\s+(?:amdgpu_dm:)?(amdgpu_dm_atomic_check_(?:begin|finish)):\s+(.*)$")
 STATE = re.compile(r"(?:^|\s)state=([0-9a-fA-F]+)(?:\s|$)")
 RESULT = re.compile(r"(?:^|\s)res=(-?\d+)(?:\s|$)")
-BRACKET = re.compile(r"clint-validation-ioctl kind=(position|resize) begin_ns=(\d+) end_ns=(\d+) result=(-?\d+)")
+BRACKET = re.compile(r"clint-validation-ioctl kind=(position|resize) begin_ns=(\d+) end_ns=(\d+) result=(-?\d+)(?: plane_changed=([01]))?")
 READY = re.compile(r"amd-validation-ready pid=(\d+)")
 
 
@@ -240,20 +240,34 @@ def summarize(session, workload, trace, mode, expected_kind, expected):
     if not rows or not all(rows):
         raise RuntimeError("missing or malformed real atomic ioctl brackets")
     intervals = []
+    plane_classes = []
     for row in rows:
-        kind, start, end, result = row.groups()
+        kind, start, end, result, plane_changed = row.groups()
         start, end, result = int(start), int(end), int(result)
         if kind != expected_kind or result or start <= 0 or end <= start or (intervals and start < intervals[-1][1]):
             raise RuntimeError("wrong atomic class, rejected ioctl, or invalid bracket")
         intervals.append((start, end))
+        plane_classes.append(None if plane_changed is None else int(plane_changed))
     # The whole single grab is measured; size_changes uses client geometry
     # while the ioctl probe sees actual plane dimensions. Allow a small
     # difference for entry and geometry/decoration adjustments, never sparse.
     if expected < 500 or len(intervals) * 100 < expected * 95 or len(intervals) * 100 > expected * 105:
         raise RuntimeError("atomic ioctl sample coverage does not match completed workload")
+    classified = all(value is not None for value in plane_classes)
+    if not classified and any(value is not None for value in plane_classes):
+        raise RuntimeError("incomplete plane-dimension classification")
+    if expected_kind == "position" and classified and any(plane_classes):
+        raise RuntimeError("position-only ioctl changed plane dimensions")
     ioctls = [end - start for start, end in intervals]
     label = f"amd-validation-PASS mode={expected_kind} evidence={'driver' if mode == 'trace' else 'ioctl-only'} expected={expected} samples={len(ioctls)}"
     label += " " + distribution("ioctl", ioctls)
+    if classified:
+        changed = sum(plane_classes)
+        label += f" plane_changed_samples={changed} plane_same_samples={len(ioctls)-changed}"
+        for value, name in ((0, "same"), (1, "changed")):
+            subset = [elapsed for elapsed, klass in zip(ioctls, plane_classes) if klass == value]
+            if subset:
+                label += " " + distribution(f"ioctl_{name}", subset)
     if mode == "trace":
         ready = [READY.fullmatch(line) for line in workload.splitlines() if line.startswith("amd-validation-ready ")]
         if len(ready) != 1 or not ready[0]:
@@ -275,6 +289,11 @@ def summarize(session, workload, trace, mode, expected_kind, expected):
             durations.append(check.end - check.begin)
         label += (f" driver_samples={len(durations)} trace_checks={len(checks)} "
                   f"outside_legacy_unpaired={outside_legacy_unpaired} " + distribution("driver", durations))
+        if classified:
+            for value, name in ((0, "same"), (1, "changed")):
+                subset = [elapsed for elapsed, klass in zip(durations, plane_classes) if klass == value]
+                if subset:
+                    label += " " + distribution(f"driver_{name}", subset)
     return label
 
 

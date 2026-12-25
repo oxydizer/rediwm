@@ -404,7 +404,7 @@ export fn gles_capture_copy(server: *Server, source: ?*c.struct_gpu_image, desti
 // a private ARGB GPU buffer. Do not copy already-composited background pixels
 // or change the published clipped/cull draw list. This qualification variant
 // waits for rendering to complete before the caller tests and drops the FB.
-fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.struct_gpu_image, box: Box, wait: bool) bool {
+fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.struct_gpu_image, box: Box, wait: bool, padded: bool) bool {
     if (destination == null or box.width <= 0 or box.height <= 0 or gpu_formats(server.graphics) == null) return false;
     const self = Graphics.from(server.graphics).?;
     const backing = images.Image.from(destination);
@@ -425,15 +425,20 @@ fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.st
     c.glViewport(0, 0, box.width, box.height);
     // The shared shader maps logical row zero to GL row zero, just like
     // drawArea and Pixman readback. Keep that origin for the DRM source.
-    // An oversized FBO must clip both transparent clear and shaped draws
-    // to the actual extent; the unused pixels never enter the plane.
-    if (backing.width != box.width or backing.height != box.height) {
+    // Cropped scanout only clears content. A padded plane scans the
+    // entire backing, so clear all pixels before clipping the actual draw.
+    const oversized = backing.width != box.width or backing.height != box.height;
+    if (oversized and !padded) {
         c.glEnable(c.GL_SCISSOR_TEST);
         c.glScissor(0, 0, box.width, box.height);
     } else c.glDisable(c.GL_SCISSOR_TEST);
     c.glEnable(c.GL_BLEND);
     c.glClearColor(0, 0, 0, 0);
     c.glClear(c.GL_COLOR_BUFFER_BIT);
+    if (oversized and padded) {
+        c.glEnable(c.GL_SCISSOR_TEST);
+        c.glScissor(0, 0, box.width, box.height);
+    }
     var found = false;
     var link = server.stack.next;
     while (link != &server.stack) {
@@ -469,11 +474,15 @@ fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.st
 }
 
 export fn gles_window_overlay(server: *Server, window: *c.struct_surface, destination: ?*c.struct_gpu_image, box: Box) bool {
-    return windowOverlay(server, window, destination, box, true);
+    return windowOverlay(server, window, destination, box, true, false);
 }
 
 export fn gles_window_overlay_live(server: *Server, window: *c.struct_surface, destination: ?*c.struct_gpu_image, box: Box) bool {
-    return windowOverlay(server, window, destination, box, false);
+    return windowOverlay(server, window, destination, box, false, false);
+}
+
+export fn gles_window_overlay_padded(server: *Server, window: *c.struct_surface, destination: ?*c.struct_gpu_image, box: Box, wait: bool) bool {
+    return windowOverlay(server, window, destination, box, wait, true);
 }
 
 // Render the unculled stack without the lifted group. Lower views hidden

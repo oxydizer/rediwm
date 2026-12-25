@@ -88,6 +88,25 @@ class ResizeTests(unittest.TestCase):
         baseline = good.replace("cropped=730", "cropped=0").replace("readbacks=44", "readbacks=0").replace("proofs=2", "proofs=0").replace("shrink_proofs=1", "shrink_proofs=0").replace("proof_us=2000", "proof_us=0")
         self.assertIn("cropped=0", resize.capacity_coverage(rows, costs, [baseline], False))
 
+    def test_padded_capacity_requires_alpha_and_every_slot_proof(self):
+        rows = ["clint-live-overlay resize completed=738 readbacks=45 size_changes=720"]
+        costs = ["clint-live-overlay resize-cost allocations=8"]
+        capacity = "clint-live-overlay resize-capacity cropped=0 readbacks=0 refusals=0 disabled=0 peak_pixels=491520 proofs=0 shrink_proofs=0 proof_us=0"
+        self.assertIn("allocations=8", resize.capacity_coverage(rows, costs, [capacity], True, padded=True))
+        good = ("clint-live-overlay resize-padded completed=738 readbacks=45 refusals=0 disabled=0 blend=1 allocations=8 "
+                "alloc_proofs=8 shrink_proofs=2 slots=3 shrink_slots=3 plane_proofs=8 readback_slots=3 proof_us=3000 plane_changed=3 plane_same=717")
+        self.assertIn("plane_same=717", resize.padded_coverage(rows, [good], True))
+        for bad in (good.replace("blend=1", "blend=0"), good.replace("readback_slots=3", "readback_slots=1"),
+                    good.replace("shrink_slots=3", "shrink_slots=1"), good.replace("plane_proofs=8", "plane_proofs=7"),
+                    good.replace("alloc_proofs=8", "alloc_proofs=7"), good.replace("refusals=0", "refusals=1"),
+                    good.replace("completed=738", "completed=737"), good.replace("plane_same=717", "plane_same=716"),
+                    good.replace("plane_changed=3 plane_same=717", "plane_changed=200 plane_same=520")):
+            with self.assertRaises(RuntimeError):
+                resize.padded_coverage(rows, [bad], True)
+        baseline = ("clint-live-overlay resize-padded completed=0 readbacks=0 refusals=0 disabled=0 blend=0 allocations=0 "
+                    "alloc_proofs=0 shrink_proofs=0 slots=0 shrink_slots=0 plane_proofs=0 readback_slots=0 proof_us=0 plane_changed=720 plane_same=0")
+        self.assertIn("proof_us=2000", resize.padded_coverage(rows, [baseline], False, 2000))
+
     def test_static_background_requires_all_presented_panels(self):
         panels = resize.background_panels(1920, 1200)
         self.assertEqual(panels[0], (24, 24, 864, 600))

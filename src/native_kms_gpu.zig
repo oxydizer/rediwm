@@ -3,6 +3,7 @@
 const std = @import("std");
 const c = @import("native_scene");
 const alloc = std.heap.c_allocator;
+const window_model = @import("native_overlay_window.zig");
 const Server = c.struct_server;
 const Path = c.struct_kms_path;
 const Cursor = c.struct_direct_cursor;
@@ -418,6 +419,13 @@ export fn kms_overlay_render_live(handle: ?*c.struct_kms_gpu, raw: ?*c.struct_km
     return c.gles_window_overlay_live(gpu.server, window, target.image, box);
 }
 
+export fn kms_overlay_render_padded(handle: ?*c.struct_kms_gpu, raw: ?*c.struct_kms_overlay_buffer, window: *c.struct_surface, box: c.struct_rediwm_snap) bool {
+    if (!@hasDecl(c, "gles_window_overlay_padded")) return false;
+    const gpu = from(handle) orelse return false;
+    const target: *Scan = @ptrCast(@alignCast(raw orelse return false));
+    return c.gles_window_overlay_padded(gpu.server, window, target.image, box, false);
+}
+
 // The probe maps only the two private, fully rendered linear BOs before
 // either is queued. It does not read an active scanout or the unused padding.
 fn equalCrop(a: *Bo, b: *Bo, w: u32, h: u32) bool {
@@ -461,6 +469,37 @@ export fn kms_overlay_validate_crop(handle: ?*c.struct_kms_gpu, raw: ?*c.struct_
     if (!kms_overlay_render(handle, exact, window, box) or !kms_overlay_render(handle, raw, window, box)) return false;
     const reference: *Scan = @ptrCast(@alignCast(exact));
     return equalCrop(padded, reference.bo orelse return false, w, h);
+}
+
+// Compare a private nonqueued padded image to an exact render, including
+// every transparent pixel of the full source/destination plane.
+export fn kms_overlay_validate_padded(handle: ?*c.struct_kms_gpu, raw: ?*c.struct_kms_overlay_buffer, window: *c.struct_surface, box: c.struct_rediwm_snap) bool {
+    if (!@hasDecl(c, "gles_window_overlay_padded")) return false;
+    const gpu = from(handle) orelse return false;
+    if (box.width <= 0 or box.height <= 0 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return false;
+    const target: *Scan = @ptrCast(@alignCast(raw orelse return false));
+    const bo = target.bo orelse return false;
+    const actual: window_model.Extent = .{ .width = @intCast(box.width), .height = @intCast(box.height) };
+    const capacity: window_model.Extent = .{ .width = c.gbm_bo_get_width(bo), .height = c.gbm_bo_get_height(bo) };
+    if (!capacity.fits(actual)) return false;
+    const exact = kms_overlay_create(handle, actual.width, actual.height) orelse return false;
+    defer kms_overlay_destroy(handle, exact);
+    if (!kms_overlay_render(handle, exact, window, box) or !c.gles_window_overlay_padded(gpu.server, window, target.image, box, true)) return false;
+    const reference: *Scan = @ptrCast(@alignCast(exact));
+    const reference_bo = reference.bo orelse return false;
+    var stride_a: u32 = 0;
+    var stride_b: u32 = 0;
+    var cookie_a: ?*anyopaque = null;
+    var cookie_b: ?*anyopaque = null;
+    const map_a = c.gbm_bo_map(bo, 0, 0, capacity.width, capacity.height, c.GBM_BO_TRANSFER_READ, &stride_a, &cookie_a) orelse return false;
+    defer c.gbm_bo_unmap(bo, cookie_a);
+    const map_b = c.gbm_bo_map(reference_bo, 0, 0, actual.width, actual.height, c.GBM_BO_TRANSFER_READ, &stride_b, &cookie_b) orelse return false;
+    defer c.gbm_bo_unmap(reference_bo, cookie_b);
+    const a: [*]const u8 = @ptrCast(map_a);
+    const b: [*]const u8 = @ptrCast(map_b);
+    const length_a = window_model.mappedBytes(stride_a, capacity.width, capacity.height) orelse return false;
+    const length_b = window_model.mappedBytes(stride_b, actual.width, actual.height) orelse return false;
+    return window_model.equalPaddedPixels(a[0..length_a], stride_a, capacity, b[0..length_b], stride_b, actual);
 }
 
 export fn kms_overlay_background(handle: ?*c.struct_kms_gpu, slot: c_uint, window: *c.struct_surface) u32 {
