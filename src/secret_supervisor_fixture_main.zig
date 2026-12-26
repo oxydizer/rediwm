@@ -106,7 +106,13 @@ pub fn main(init: std.process.Init) !u8 {
         }
         const event = std.enums.fromInt(protocol.Event, byte[0]) orelse return error.FixtureControlFailed;
         switch (event) {
-            .ready_unlocked, .screen_locked, .suspended => try owned.report(event),
+            .ready_unlocked, .screen_locked, .suspended => {
+                try owned.report(event);
+                // Fixture-only delivery receipt: packet accepted by socket,
+                // not an acknowledgement of provider dispatch or unlock.
+                try stdout.interface.print("REPORTED {d}\n", .{byte[0]});
+                try stdout.interface.flush();
+            },
             .compositor_lost, .bus_lost, .session_ended => return exitCode(try owned.stop(event)),
         }
     }
