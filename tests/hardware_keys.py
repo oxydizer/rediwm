@@ -90,7 +90,7 @@ print('fixture,backlight,700,70%,1000')
             Image.new('RGB', (8, 8)).save(tmp / 'black.png')
             config = (f'[compositor]\nwallpaper = "{tmp / "black.png"}"\n'
                       '[keybinds]\n"F12" = "quit"\n"super+space" = "toggle_start_menu"\n')
-            process, log = spawn_compositor(tmp, scale=scale, outputs='2' if scale == '1.5' else '1', config_content=config, env_extra=env)
+            process, log = spawn_compositor(tmp, audio=True, scale=scale, outputs='2' if scale == '1.5' else '1', config_content=config, env_extra=env)
             try:
                 with IPCClient(tmp) as client:
                     client.wait_for('wallpaper_presented', timeout_ms=10000)

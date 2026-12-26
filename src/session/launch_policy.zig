@@ -55,3 +55,44 @@ pub fn wantsBassFilter(flag: ?[]const u8, seat_session: bool) bool {
     if (isFalsy(flag)) return false;
     return seat_session;
 }
+
+// A harness can opt out of unrelated services only in an explicit private
+// renderer/seat fixture. No normal seat login changes its reconnect policy.
+pub fn simulatedKmsFixture(environ: std.process.Environ) bool {
+    return std.mem.eql(u8, environ.getPosix("LIBSEAT_BACKEND") orelse "", "fixture") and
+        environ.getPosix("REDIWM_TEST_KMS_CASE") != null and environ.getPosix("REDIWM_TEST_SEAT_FD") != null;
+}
+
+pub fn fixtureDisablesService(environ: std.process.Environ, flag: []const u8, live_session: bool) bool {
+    if (live_session or !std.mem.eql(u8, environ.getPosix(flag) orelse "", "1")) return false;
+    const backends = environ.getPosix("WLR_BACKENDS") orelse "";
+    if (std.mem.indexOf(u8, backends, "headless") != null or std.mem.indexOf(u8, backends, "wayland") != null) return true;
+    if (isTruthy(environ.getPosix("REDIWM_NESTED"))) return true;
+    // The native KMS interposer supplies a simulated libseat connection
+    // and its private descriptor, not an actual hardware or login seat.
+    return simulatedKmsFixture(environ);
+}
+
+pub fn fixtureDisablesAudio(environ: std.process.Environ, live_session: bool) bool {
+    // A dedicated native private audio fixture must keep its real backend,
+    // including recovery from a missing or restarted server.
+    if (isTruthy(environ.getPosix("REDIWM_NATIVE_AUDIO_TEST_PRIVATE"))) return false;
+    return fixtureDisablesService(environ, "REDIWM_TEST_NO_AUDIO", live_session);
+}
+
+test "native audio service fixture skip requires explicit private backend and never changes live login" {
+    const headless: std.process.Environ = .{ .block = .{ .slice = &.{ "REDIWM_TEST_NO_AUDIO=1", "WLR_BACKENDS=headless" } } };
+    const fake_seat: std.process.Environ = .{ .block = .{ .slice = &.{ "REDIWM_TEST_NO_AUDIO=1", "LIBSEAT_BACKEND=fixture", "REDIWM_TEST_KMS_CASE=input", "REDIWM_TEST_SEAT_FD=8" } } };
+    const real: std.process.Environ = .{ .block = .{ .slice = &.{ "REDIWM_TEST_NO_AUDIO=1", "WLR_BACKENDS=drm" } } };
+    const audio: std.process.Environ = .{ .block = .{ .slice = &.{ "REDIWM_TEST_NO_AUDIO=1", "REDIWM_NATIVE_AUDIO_TEST_PRIVATE=1", "WLR_BACKENDS=wayland" } } };
+    try std.testing.expect(fixtureDisablesAudio(headless, false));
+    try std.testing.expect(fixtureDisablesAudio(fake_seat, false));
+    try std.testing.expect(!fixtureDisablesAudio(headless, true));
+    try std.testing.expect(!fixtureDisablesAudio(fake_seat, true));
+    try std.testing.expect(!fixtureDisablesAudio(real, false));
+    try std.testing.expect(!fixtureDisablesAudio(audio, false));
+    try std.testing.expect(!fixtureDisablesAudio(.empty, false));
+    try std.testing.expect(!fixtureDisablesService(fake_seat, "REDIWM_TEST_NO_LOGIN_MANAGER", false));
+    try std.testing.expect(simulatedKmsFixture(fake_seat));
+    try std.testing.expect(!simulatedKmsFixture(real));
+}

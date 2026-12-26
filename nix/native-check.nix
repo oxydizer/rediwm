@@ -143,6 +143,7 @@ stdenv.mkDerivation {
 
     echo "Native qualification lane: $lane"
     if [ "$lane" = debug ] || [ "$lane" = release-safe ]; then
+      python3 tests/audio_fixture_policy_test.py
       make -j"$NIX_BUILD_CORES" -C tests/native_scene nested input-preferences motion-precision touch-mapping
       if [ "$lane" = debug ]; then
         mode=Debug

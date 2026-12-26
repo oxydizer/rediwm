@@ -21,7 +21,7 @@ def run(scale):
             pactl("load-module", "module-null-sink", "sink_name=balance_surround", "channels=6",
                   "channel_map=front-left,front-right,rear-left,rear-right,front-center,lfe")
             env = {key: audio_env[key] for key in ("PIPEWIRE_RUNTIME_DIR", "PULSE_SERVER", "DBUS_SESSION_BUS_ADDRESS")}
-            process, log = spawn_compositor(tmp, scale=scale,
+            process, log = spawn_compositor(tmp, audio=True, scale=scale,
                 config_content='[animations]\nreduced_motion = "on"\n', env_extra=env)
             try:
                 with IPCClient(tmp) as ipc:
