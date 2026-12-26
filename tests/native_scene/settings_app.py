@@ -1,4 +1,5 @@
 """The real rediwm-settings against Clint, on simulated displays and pointers."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -11,12 +12,14 @@ import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ipc_client import IPCClient
+from touch_mapping import TouchPeer
 
 SEGMENT = 8 << 20  # one scanout slot, as in kms_fixture.c
 PITCH = 1280 * 4 + 64
 KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
 LEFT = 0x110
 KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 108, 103, 28, 14
+KEY_1, KEY_2, KEY_SUPER = 2, 3, 125
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
 # Continues the harness's [input] section.
 CONFIG = """pointer_speed = 0.25
@@ -89,7 +92,10 @@ class Settings:
     def __init__(self, path, source, launch, command, env):
         self.path = path.with_name("settings." + path.name)
         self.source = source
-        self.process = launch(command, env=env)
+        # What Clint tells it, to see when a keymap really arrives.
+        self.log = path.with_name("settings.log")
+        with self.log.open("w") as log:
+            self.process = launch(command, env=dict(env, WAYLAND_DEBUG="client"), stderr=log)
         self.fills(1280)
         # Drawn is not mapped yet: until then a click goes to the desktop.
         wait(self.takes_input, "the window takes input", 30)
@@ -102,6 +108,9 @@ class Settings:
         self.click("settings_search")
         time.sleep(.1)
         return self.widget("settings_search")["is_focused"]
+
+    def keymaps(self):
+        return sum("wl_keyboard" in line and ".keymap(" in line for line in self.log.read_text(errors="replace").splitlines())
 
     def tree(self):
         try:
@@ -310,6 +319,10 @@ def check_output_requests(clint, displays):
         reply = clint.ask({"output": patch})
         assert reply == error if error else reply, (patch, reply)
         assert clint.config.read_bytes() == before, patch
+    # A name that is wrong from the start stops all of it, not only its part.
+    place = clint.output("NATIVE-1")["x"], clint.output("NATIVE-1")["y"]
+    assert clint.ask({"arrange": [{"name": "NATIVE-1", "x": 64, "y": 32}, {"name": "NATIVE-9", "x": 0, "y": 0}]}) == "UnknownOutput"
+    assert (clint.output("NATIVE-1")["x"], clint.output("NATIVE-1")["y"]) == place, "part of a wrong arrangement was applied"
     for placements in ([], [{"name": "NATIVE-9", "x": 0, "y": 0}], [{"name": "NATIVE-1", "x": 0, "y": 0}] * 33):
         assert clint.ask({"arrange": placements}), placements
     assert clint.config.read_bytes() == before
@@ -385,9 +398,24 @@ def check_pointer_requests(clint, ui, record):
     assert values()["pointer_speed"] == -.5
     assert clint.ask({"pointer_restore": mouse["id"]}) is None
     assert abs(values()["pointer_speed"] - record()["pointer_speed"]) < .001
-    # Never under a held button.
+    # Never under a held button. Hold it where it clicks nothing: Settings must
+    # not save while this test edits the file.
+    view = ui.widget("settings_content", "scroll_container")["box"]
+    ui.inject("p", view["x"] + 6, TITLEBAR + view["y"] + 6)
     ui.inject("b", LEFT, 1)
     wait(lambda: clint.ask({"pointer": {"id": mouse["id"], "values": {"pointer_speed": 0}}}) == "Busy", "a held button refuses")
+    # Nor its undo. Settings asks for that once, so the release does it.
+    ui.inject("b", LEFT, 0)
+    wait(lambda: clint.ask({"pointer": {"id": mouse["id"], "values": {"pointer_speed": -.5}}}) is None, "released")
+    ui.inject("b", LEFT, 1)
+    wait(lambda: clint.ask({"pointer": {"id": mouse["id"], "values": {"pointer_speed": -.5}}}) == "Busy", "held again")
+    assert clint.ask({"pointer_restore": mouse["id"]}) == "Busy"
+    assert values()["pointer_speed"] == -.5, "restored under a held button"
+    ui.inject("b", LEFT, 0)
+    wait(lambda: abs(values()["pointer_speed"] - record()["pointer_speed"]) < .001, "restored after the release")
+    assert clint.ask({"pointer_restore": mouse["id"]}) is None
+    ui.inject("b", LEFT, 1)
+    wait(lambda: clint.ask({"pointer": {"id": mouse["id"], "values": {"pointer_speed": 0}}}) == "Busy", "held once more")
     # A saved change waits for the release instead.
     clint.edit("key_repeat_rate = 30", "key_repeat_rate = 30\npointer_speed_touchpad = 0.75")
     wait(lambda: clint.state()["key_repeat_rate"] == 30, "read")
@@ -522,6 +550,142 @@ def check_live_look(clint, ui, displays, storage):
     clint.edit('\nxkb_layout = "de"\ncursor_size = 48', "")
 
 
+def check_held_keys(clint, ui, commands):
+    """A new keymap waits for the last key to come up, whoever consumed it."""
+    base = clint.config.read_text()
+    rate = clint.state()["key_repeat_rate"]
+
+    def hold_consumed():
+        # Super+2 belongs to Clint. With Super up again no client holds a key.
+        ui.inject("k", KEY_SUPER, 1)
+        ui.inject("k", KEY_2, 1)
+        ui.inject("k", KEY_SUPER, 0)
+        wait(lambda: clint.state()["active_workspace"] == 2, "Clint took the shortcut")
+
+    def layout(name):
+        # The other value shows when the file has been applied.
+        nonlocal rate
+        rate += 1
+        text = base.replace(next(line for line in base.splitlines() if line.startswith("key_repeat_rate")),
+                            f'key_repeat_rate = {rate}\nxkb_layout = "{name}"')
+        before = ui.keymaps()
+        clint.write(text)
+        wait(lambda: clint.state()["key_repeat_rate"] == rate, "file applied")
+        time.sleep(.3)
+        assert ui.keymaps() == before, "the keymap changed under a held key"
+        return before
+
+    def back():
+        ui.inject("k", KEY_SUPER, 1)
+        ui.inject("k", KEY_1, 1)
+        ui.inject("k", KEY_1, 0)
+        ui.inject("k", KEY_SUPER, 0)
+        wait(lambda: clint.state()["active_workspace"] == 1, "first workspace")
+
+    hold_consumed()
+    before = layout("de")
+    ui.inject("k", KEY_2, 0)
+    # Nothing else happens here: the release itself has to bring it.
+    wait(lambda: ui.keymaps() > before, "new keymap after the consumed release")
+    back()
+    # Unplugged with the key down, and no release ever reported.
+    hold_consumed()
+    before = layout("gb")
+    ui.inject("r", KEYBOARD)
+    ui.inject("a", KEYBOARD)
+    wait(lambda: ui.keymaps() > before, "new keymap with the keyboard back")
+    back()
+    # Another session comes to the front with the key down.
+    hold_consumed()
+    before = layout("es")
+    commands.sendall(b"d")
+    assert commands.recv(32) == b"paused"
+    commands.sendall(b"e")
+    wait(lambda: ui.keymaps() > before, "new keymap after the return")
+    wait(lambda: len(clint.state()["pointers"]) == 2, "devices after the return")
+    back()
+    clint.write(base)
+    wait(lambda: clint.saved()["input"]["key_repeat_rate"] == clint.state()["key_repeat_rate"], "file as before")
+
+
+def check_held_touch(clint, ui, runtime):
+    """Assigning a touchscreen to another display ends the contacts it holds."""
+    base = clint.config.read_text()
+    screen = clint.state()["touchscreens"][0]
+    target = lambda: clint.state()["touchscreens"][0]["target"]
+    peer = TouchPeer(runtime, "native-kms")
+    try:
+        peer.wait("ready")
+        peer.wait("touch-bound")
+        # Tiled beside Settings: find a point that reaches it.
+        x = next(x for x in (1100, 200, 640) if touches(ui, peer, x))
+        downs, ups, cancels = (peer.text().count(kind) for kind in ("touch-down", "touch-up", "touch-cancel"))
+        ui.inject("d", x, 300)
+        wait(lambda: peer.text().count("touch-down") == downs + 1, "contact")
+        clint.write(base + f'\n[[input_device]]\nid = "{screen["persistent_id"]}"\noutput = "ABSENT-1"\n')
+        wait(lambda: target() == "suspended", "assigned to a display that is not there")
+        wait(lambda: peer.text().count("touch-cancel") == cancels + 1, "the held contact ended")
+        # The finger lifts: nothing is left to end, for this client or the seat.
+        ui.inject("u")
+        peer.sync()
+        assert peer.text().count("touch-up") == ups and peer.text().count("touch-cancel") == cancels + 1
+        # An assigned screen that is away takes no new contacts.
+        ui.inject("d", x, 300)
+        ui.inject("u")
+        peer.sync()
+        assert peer.text().count("touch-down") == downs + 1
+        clint.write(base)
+        wait(lambda: target() != "suspended", "assignment removed")
+        ui.inject("d", x, 300)
+        ui.inject("u")
+        wait(lambda: peer.text().count("touch-up") == ups + 1, "a later contact is whole")
+        assert peer.text().count("touch-down") == downs + 2
+    finally:
+        peer.close()
+    ui.fills(1280)
+
+
+def touches(ui, peer, x):
+    before = peer.text().count("touch-up")
+    ui.inject("d", x, 300)
+    ui.inject("u")
+    time.sleep(.3)
+    return peer.text().count("touch-up") == before + 1
+
+
+def check_preview_theme(clint, displays, storage):
+    """A display change saved during a preview ends it, its colors included."""
+    before = taskbar_color(clint, displays, storage)
+    x = clint.output("NATIVE-2")["x"]
+    with IPCClient(clint.path) as other:
+        text = clint.config.read_text() + '\n[taskbar_theme]\ntaskbar_bg = "#123456"\ntaskbar_surface = "#123456"\n'
+        assert clint.ask({"preview": text}, other) is None
+        wait(lambda: taskbar_color(clint, displays, storage) != before, "previewed color")
+        assert clint.ask({"arrange": [{"name": "NATIVE-2", "x": x + 8, "y": 800}]}) is None
+        wait(lambda: taskbar_color(clint, displays, storage) == before, "saved color after the display change")
+    assert clint.ask({"arrange": [{"name": "NATIVE-2", "x": x, "y": 800}]}) is None
+
+
+def check_preview_race(clint, runtime):
+    """A step that was still being read when another client took over is dropped."""
+    text = clint.config.read_text()
+    rate = clint.state()["key_repeat_rate"]
+    line = f"key_repeat_rate = {rate}"
+    assert text.count(line) == 1
+    with IPCClient(clint.path) as first, IPCClient(clint.path) as second, (runtime / "rediwm-config.lock").open("a") as lock:
+        # Clint's worker reads the config under this lock, so both queue behind it.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert clint.ask({"preview": text.replace(line, "key_repeat_rate = 77")}, first) is None
+        # The newer one cannot be read, so it does not hide the older one.
+        assert clint.ask({"preview": "[input\nkey_repeat_rate = = 9"}, second) is None
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            assert clint.state()["key_repeat_rate"] == rate, "a preview nobody holds any more was shown"
+            time.sleep(.01)
+    wait(lambda: clint.state()["key_repeat_rate"] == rate, "saved settings")
+
+
 def check_spawn(clint, root):
     made = root / "made by spawn"
     clint.ipc.request(raw_cmd={"version": 1, "id": 5, "command": "spawn", "params": {"argv": ["touch", str(made)]}})
@@ -606,7 +770,7 @@ def check_idle(server, displays):
     raise AssertionError(f"never idle; (flips, wakeups) per 3 s: {seen}")
 
 
-def check(root, env, binary, server, control, storage, source, launch, locker):
+def check(root, env, binary, server, control, storage, source, commands, launch, locker):
     displays = Displays(control)
     displays.start()
     path = Path(env["XDG_RUNTIME_DIR"]) / "rediwm-native-kms.sock"
@@ -627,6 +791,10 @@ def check(root, env, binary, server, control, storage, source, launch, locker):
     check_live_look(clint, ui, displays, storage)
     check_spawn(clint, root)
     check_preview(clint)
+    check_preview_theme(clint, displays, storage)
+    check_preview_race(clint, path.parent)
+    check_held_keys(clint, ui, commands)
+    check_held_touch(clint, ui, path.parent)
     check_nonsense(clint, server)
     check_lock(clint, launch, env, locker)
     check_idle(server, displays)

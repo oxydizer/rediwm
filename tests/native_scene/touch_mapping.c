@@ -34,10 +34,12 @@ static void info(void *context, void *raw, struct touch_info *result) {
   }
 }
 
+static const char *chosen_output = "DP-1";
 static bool configured(void *context, const char *id, char *name, size_t capacity) {
   (void)context;
   if (strcmp(id, "touch-v1:chosen")) return false;
-  snprintf(name, capacity, "DP-1");
+  if (!chosen_output) return false;
+  snprintf(name, capacity, "%s", chosen_output);
   return true;
 }
 
@@ -129,6 +131,16 @@ int main(void) {
   assert(direct_touch_added(&touches, &chosen, &collision) && !collision);
   assert(direct_touch_mapping(&touches, &chosen, &server, &mapping));
   expect(mapping, server.heads[2].box, true);
+
+  // The host ends held contacts exactly when a saved assignment moves them.
+  assert(!direct_touches_refresh(&touches));
+  chosen_output = "absent";
+  assert(direct_touches_refresh(&touches) && !direct_touches_refresh(&touches));
+  assert(!direct_touch_mapping(&touches, &chosen, &server, &mapping));
+  chosen_output = NULL;
+  assert(direct_touches_refresh(&touches));
+  assert(direct_touch_mapping(&touches, &chosen, &server, &mapping));
+  expect(mapping, server.heads[0].box, true);
   direct_touches_finish(&touches);
   assert(wl_list_empty(&touches.devices) && !chosen.refs && !duplicate.refs);
   puts("Native touchscreen mapping passed: stored, reported, builtin, layout, suspended, collision, reconnect and all eight output transforms");

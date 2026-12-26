@@ -737,7 +737,7 @@ def run(binary, directory, scenario, driver, editor):
         else:
             Observer(server).expect("ready native-kms")
         if scenario == "settings-app":
-            settings_app.check(root, env, binary, server, control, storage, source, launch, driver.parent / "security/fixture")
+            settings_app.check(root, env, binary, server, control, storage, source, commands, launch, driver.parent / "security/fixture")
             assert not (root / child).exists()
             return
         front = display.event("enabled")
