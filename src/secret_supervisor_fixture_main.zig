@@ -52,7 +52,10 @@ pub fn main(init: std.process.Init) !u8 {
     if (!std.fs.path.isAbsolute(provider) or !std.mem.eql(u8, std.fs.path.basename(provider), "rediwm-secret-vault-daemon-fixture") or
         !std.fs.path.isAbsolute(prompt) or !std.mem.eql(u8, std.fs.path.basename(prompt), "rediwm-secret-prompt-ui-fixture"))
         return error.ExplicitFixtureRequired;
-    const mode = std.meta.stringToEnum(enum { enabled, disabled, unverified, unqualified, conflict }, std.mem.span(args[10])) orelse return error.ExplicitFixtureRequired;
+    const Mode = enum { enabled, disabled, unverified, unqualified, conflict };
+    const mode = for (std.enums.values(Mode)) |candidate| {
+        if (std.mem.eql(u8, std.mem.span(args[10]), @tagName(candidate))) break candidate;
+    } else return error.ExplicitFixtureRequired;
 
     var bus: FixtureBus = .{ .conflict_detected = mode == .conflict };
     var lease = try Lease.init(init.gpa, &bus, runtime, "synthetic-local-login");
