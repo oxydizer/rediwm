@@ -169,37 +169,54 @@ def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None, wait_
                 assert len(found) == 1, response
                 call(a, found[0], prompt_iface, "Prompt", "('',)")
                 return found[0], wait_child(found[0])
+            def open_must_stay_locked():
+                call(a, ROOT, IFACE, "OpenSession",
+                     "('dh-ietf1024-sha256-aes128-cbc-pkcs7', <@ay [0x02]>)",
+                     expected_error="IsLocked")
+            def authenticate(previous):
+                good_prompt, good_pid = offer()
+                assert good_prompt != previous
+                submit(good_prompt)
+                deadline = time.monotonic() + 15
+                while locked() and time.monotonic() < deadline:
+                    time.sleep(.025)
+                assert not locked(), "new local synthetic authentication did not unlock"
+                reap(good_pid)
+                return good_prompt
             assert locked()
             call(a, ROOT, IFACE, "Unlock", f"([objectpath '{ALIAS}'],)", expected_error="AccessDenied")
             send(1)  # verified desktop ready; not an unlock
-            old_session, _ = open_session(a)
             assert locked()
+            open_must_stay_locked()
             retired_prompt, retired_pid = offer()
             submit_then_lock(retired_prompt)  # real prompt frame and trusted lock both queued before dispatch
             assert locked()
             reap(retired_pid)
-            call(a, old_session, session_iface, "Close", expected_error="UnknownMethod")
             call(a, retired_prompt, prompt_iface, "Prompt", "('',)", expected_error="UnknownMethod")
             call(a, ROOT, IFACE, "Unlock", f"([objectpath '{ALIAS}'],)", expected_error="AccessDenied")
             send(1)
             assert locked()
-            good_prompt, good_pid = offer()
-            assert good_prompt != retired_prompt
-            submit(good_prompt)
-            deadline = time.monotonic() + 15
-            while locked() and time.monotonic() < deadline:
-                time.sleep(.025)
-            assert not locked(), "new local synthetic authentication did not unlock"
-            reap(good_pid)
+            open_must_stay_locked()
+
+            # The model deliberately refuses OpenSession on a locked vault.
+            # Establish real session/item routes only after fresh local
+            # authentication, then prove both lock and suspend retire them.
+            previous_prompt = retired_prompt
+            previous_session = None
             item_path = COLLECTION + "/1"
-            call(a, item_path, PROPS, "Get", "('org.freedesktop.Secret.Item', 'Label')")
-            new_session, _ = open_session(a)
-            send(3)  # suspend retires unlocked item and session paths
-            assert locked()
-            call(a, item_path, PROPS, "Get", "('org.freedesktop.Secret.Item', 'Label')", expected_error="UnknownMethod")
-            call(a, new_session, session_iface, "Close", expected_error="UnknownMethod")
-            send(1)
-            assert locked(), "resume unlocked without local consent"
+            for event in (2, 3):  # verified screen lock, then suspend
+                previous_prompt = authenticate(previous_prompt)
+                call(a, item_path, PROPS, "Get", "('org.freedesktop.Secret.Item', 'Label')")
+                session, _ = open_session(a)
+                assert session != previous_session
+                previous_session = session
+                send(event)
+                assert locked()
+                call(a, item_path, PROPS, "Get", "('org.freedesktop.Secret.Item', 'Label')", expected_error="UnknownMethod")
+                call(a, session, session_iface, "Close", expected_error="UnknownMethod")
+                send(1)
+                assert locked(), "resume unlocked without local consent"
+                open_must_stay_locked()
             _, final_pid = offer()
             close_control()  # supervisor EOF while a real child exists
             reap(final_pid)
