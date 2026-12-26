@@ -905,11 +905,22 @@ def check_bus_eof(tmp_dir):
                                        Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
                 ipc.move_cursor(32, 32)
                 wait_for(lambda: UIDriver(ipc).widgets("toast"), "EOF fixture preview")
-                wait_for(lambda: not UIDriver(ipc).widgets("toast"), "EOF fixture folded", timeout=8)
+                def folded_idle():
+                    # Widget inspection retreats at the start of folding.
+                    # The manager still owns the fading toast until folding
+                    # completes; require its actual retirement as well.
+                    state = ipc.get_notifications()
+                    if state["toasts"] or UIDriver(ipc).widgets("toast"):
+                        return None
+                    return state
+
+                idle_state = wait_for(folded_idle, "EOF fixture folded and scene retired", timeout=8)
+                retained = next((h for h in idle_state["history"] if h["id"] == uid), None)
+                assert retained is not None and not retained["closed"], idle_state
+                assert not idle_state["toasts"], "hidden default kept a scene"
+
                 def record():
                     return next(h for h in ipc.get_notifications()["history"] if h["id"] == uid)
-                assert not record()["closed"]
-                assert not ipc.get_notifications()["toasts"], "hidden default kept a scene"
                 # Keep the sender connected until the daemon itself closes.
                 # No mouse input or expiry is needed to retire the quiet action.
                 stop_process(daemon)
