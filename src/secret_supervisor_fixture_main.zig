@@ -110,7 +110,7 @@ pub fn main(init: std.process.Init) !u8 {
                 try owned.report(event);
                 // Fixture-only delivery receipt: packet accepted by socket,
                 // not an acknowledgement of provider dispatch or unlock.
-                try stdout.interface.print("REPORTED {d}\n", .{byte[0]});
+                try stdout.interface.print("REPORTED {d} {d}\n", .{ owned.sender.sequence.next - 1, byte[0] });
                 try stdout.interface.flush();
             },
             .compositor_lost, .bus_lost, .session_ended => return exitCode(try owned.stop(event)),
