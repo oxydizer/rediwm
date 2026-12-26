@@ -98,6 +98,9 @@ pub const Controller = struct {
     gamma: Gamma = .{},
     vrr: Vrr = .{},
     route: ?Frame.Route = null,
+    was_busy: bool = false,
+    // The rate that the timing samples are about.
+    timed_variable: bool = false,
     // The display went from HDR to SDR, which has a table again.
     gamma_due: bool = false,
     feedback: c.struct_wl_list = .{},
@@ -119,16 +122,7 @@ pub const Controller = struct {
         const fd = self.kms.fd;
         const cursor_diag = c.getenv("REDIWM_NATIVE_CURSOR_DIAGNOSTICS");
         self.cursor_diagnostics = cursor_diag != null and c.strcmp(cursor_diag, "1") == 0;
-        if (self.kms.timing_enabled) {
-            self.timing = Timing.Trace.init(nowNs(), @intCast(@max(0, self.path.mode.refresh_mhz)));
-            self.timing.target_enabled = self.kms.target_timing_enabled;
-            if (self.kms.move_probe_enabled and self.path.mode.refresh_mhz > 0)
-                self.move_latency.period_ns = 1_000_000_000_000 / @as(u64, @intCast(self.path.mode.refresh_mhz));
-            self.timing.fence_enabled = self.kms.fence_timing_enabled;
-            self.timing.causal_enabled = self.kms.causal_enabled;
-            self.timing.availability_enabled = self.kms.availability_enabled;
-            self.timing.origin_enabled = self.kms.origin_enabled;
-        }
+        if (self.kms.timing_enabled) self.startTiming();
         if (has_gpu) {
             self.hdr = c.kms_hdr_create(fd, &self.path, &self.limits);
             self.path.hdr_white = if (self.hdr != null) self.limits.white else 0;
@@ -143,6 +137,29 @@ pub const Controller = struct {
         return self.prepareImage() and
             self.buffers[0].allocate(fd, @intCast(mode.width), @intCast(mode.height)) and
             self.buffers[1].allocate(fd, @intCast(mode.width), @intCast(mode.height));
+    }
+
+    fn startTiming(self: *Controller) void {
+        self.move_latency = .{};
+        self.timing = Timing.Trace.init(nowNs(), @intCast(@max(0, self.path.mode.refresh_mhz)));
+        self.timing.target_enabled = self.kms.target_timing_enabled;
+        if (self.kms.move_probe_enabled and self.path.mode.refresh_mhz > 0)
+            self.move_latency.period_ns = 1_000_000_000_000 / @as(u64, @intCast(self.path.mode.refresh_mhz));
+        self.timing.fence_enabled = self.kms.fence_timing_enabled;
+        self.timing.causal_enabled = self.kms.causal_enabled;
+        self.timing.availability_enabled = self.kms.availability_enabled;
+        self.timing.origin_enabled = self.kms.origin_enabled;
+    }
+
+    fn reportTiming(self: *Controller) void {
+        if (!self.kms.timing_enabled or self.timing.started_ns == 0) return;
+        if (self.kms.move_probe_enabled) {
+            self.move_latency.stop();
+            self.move_latency.report(self.index, self.path.connector);
+        }
+        self.timing.stop();
+        self.timing.report(self.index, self.path.connector, nowNs());
+        self.timing.started_ns = 0;
     }
 
     // Keep the desktop and its capture upright. The rotated source aliases
@@ -191,7 +208,8 @@ pub const Controller = struct {
     /// After the first frame of a mode, which waited for the hardware too.
     pub fn startExtras(self: *Controller) void {
         self.route = Frame.Route.init(self.kms.fd, &self.path);
-        self.vrr.start(self.kms.fd, &self.path, @fromBackingInt(self.path.vrr));
+        self.vrr.start(self.kms.fd, &self.path, @fromBackingInt(self.path.vrr), self.route != null);
+        if (self.vrr.on) self.segmentTiming();
         self.gamma.init(self.kms.fd, &self.path, self.route != null);
         if (self.hdr != null) self.gamma.cleared(self.kms.fd) else self.gamma.setNow(self.kms.fd, &self.path, self.gammaSource(false));
     }
@@ -226,15 +244,7 @@ pub const Controller = struct {
             self.cursor_latency.stop();
             self.cursor_latency.report(self.index, self.path.connector, self.kms.cursor_immediate);
         }
-        if (self.kms.timing_enabled and self.timing.started_ns != 0) {
-            if (self.kms.move_probe_enabled) {
-                self.move_latency.stop();
-                self.move_latency.report(self.index, self.path.connector);
-            }
-            self.timing.stop();
-            self.timing.report(self.index, self.path.connector, nowNs());
-            self.timing.started_ns = 0;
-        }
+        self.reportTiming();
         if (has_gpu and self.kms.overlay_live and !self.live.stop(self.kms.fd)) server.failed = 1;
         c.complete_frames(server, self.index, false);
         c.discard_samples(&self.feedback, false);
@@ -346,8 +356,9 @@ pub const Controller = struct {
             break :probe if (queried) .{ .sequence = sequence, .vblank_ns = vblank_ns, .queried_ns = returned } else null;
         } else null;
         const queued_at = if (self.kms.timing_enabled) nowNs() else 0;
-        const ok = Frame.flip(self.kms.fd, &self.path, self.route, fb, &self.gamma, &self.vrr, self) or
-            c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self) == 0;
+        const ok = Frame.flip(self.kms.fd, &self.path, self.route, fb, &self.gamma, &self.vrr, &self.was_busy, self) or
+            c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self) == 0 or
+            Frame.flipWaiting(self.kms.fd, &self.path, self.route, fb, self.was_busy, self);
         if (ok and self.kms.move_probe_enabled) self.move_queue_ns = queued_at;
         if (ok and self.kms.timing_enabled) {
             if (self.timing.target_enabled) self.timing.acceptedTarget(sample, queued_at, nowNs()) else self.timing.accepted(queued_at);
@@ -661,7 +672,10 @@ pub const Controller = struct {
             else
                 c.output_damage(c.pixman_image_get_data(self.previous), server.output, box, self.pending_damage);
             self.pending_damage = .{};
-            if (self.hdr == null) self.vrr.decide(self.showsGame(), nowNs());
+            if (self.hdr == null) {
+                self.vrr.decide(self.showsGame(), nowNs());
+                if (self.vrr.wake_ns) |at| self.kms.wakeAt(at);
+            }
             if (damage.width == 0 and !(has_gpu and self.kms.overlay_live and self.live.active) and !self.gamma.pending() and self.vrr.next == null and !self.hasObligations() and self.keepsFrame(&cursor)) {
                 if (kms.move_probe_enabled) self.move_latency.accepted(false, 0);
                 outcome = .kept;
@@ -830,13 +844,27 @@ pub const Controller = struct {
             self.gamma_due = false;
             self.updateGamma();
         }
-        // This frame could not take the table: it was a frame of the overlay,
+        // This frame could not take the table or the switch: it was a frame of the overlay,
         // or the controller was busy. During a move the overlay goes first.
-        if (self.gamma.pending() and !(has_gpu and self.kms.overlay_live and self.live.active)) self.dirty = true;
+        if ((self.gamma.pending() or self.vrr.next != null) and !(has_gpu and self.kms.overlay_live and self.live.active)) self.dirty = true;
         self.confirmCoverage();
         c.pacing_latched(server, self.index, self.barrier_serial);
         c.complete_frames(server, self.index, true);
         if (self.timing.availability_enabled) self.timing.last_callback_done_ns = nowNs();
+        if (self.timed_variable != self.vrr.on) {
+            self.segmentTiming();
+        } else self.vrr.settling = false;
+    }
+
+    // Samples at a variable rate say nothing about missed refreshes at a fixed
+    // one, so each has counters of its own. No frame is on its way here.
+    fn segmentTiming(self: *Controller) void {
+        self.timed_variable = self.vrr.on;
+        if (!self.kms.timing_enabled) return;
+        self.reportTiming();
+        std.debug.print("clint-refresh-rate head={d} variable={d}\n", .{ self.index, @intFromBool(self.vrr.on) });
+        self.startTiming();
+        self.kms.timingRestarted();
     }
 
     pub fn pageFlipped(fd: c_int, sequence: c_uint, seconds: c_uint, usec: c_uint, data: ?*anyopaque) callconv(.c) void {

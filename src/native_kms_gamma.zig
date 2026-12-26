@@ -4,11 +4,13 @@
 //! after a mode change and the way out, which wait anyway, set it directly.
 //!
 //! A driver without atomic commits, or without GAMMA_LUT, gets its table at the
-//! next mode change only: its call can wait for a refresh.
+//! next mode change only: its call can wait for a refresh. A driver that
+//! refuses the neutral table on the way out leaves ours to the next session.
 const std = @import("std");
 const c = @import("native_scene");
 const Path = c.struct_kms_path;
-const property = @import("native_kms_frame.zig").property;
+const Frame = @import("native_kms_frame.zig");
+const property = Frame.property;
 const Gamma = @This();
 const a = std.heap.c_allocator;
 const largest = 65536;
@@ -64,6 +66,16 @@ pub fn init(self: *Gamma, fd: c_int, path: *const Path, atomic: bool) void {
 /// Waits for the hardware. For a display that just started, or is about to stop.
 pub fn setNow(self: *Gamma, fd: c_int, path: *Path, source: Source) void {
     self.forget(fd);
+    if (self.atomic) |atomic| {
+        if (!self.prepare(fd, path, source)) return;
+        const next = self.next.?;
+        const result = Frame.commit(fd, path, .{ .table = .{ .id = atomic.lut, .blob = next.blob } }, 0, null);
+        if (result == 0) {
+            self.current = next.table;
+            return self.forget(fd);
+        }
+        self.forget(fd);
+    }
     var values = Values.create(self.legacy_size) orelse return;
     defer values.destroy();
     const table = values.fill(path, source);
@@ -110,11 +122,11 @@ pub fn accepted(self: *Gamma, fd: c_int) void {
     self.forget(fd);
 }
 
-/// The driver did not take the table. `result` is a negative errno.
+/// The driver did not take it. The table is given up, except while the
+/// controller is at work: then the frame after this one asks again.
 pub fn rejected(self: *Gamma, fd: c_int, path: *const Path, result: c_int) void {
     const next = self.next orelse return;
-    // The controller is still at work, so the frame after this one asks again.
-    if (result == -@as(c_int, @backingInt(std.posix.E.BUSY)) and self.busy < 3) {
+    if (result == Frame.busy and self.busy < Frame.busy_limit) {
         self.busy += 1;
         return;
     }

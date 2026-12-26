@@ -20,36 +20,60 @@ pub const Route = struct {
     }
 };
 
+pub const busy = -@as(c_int, @backingInt(std.posix.E.BUSY));
+/// How often a table or a switch is offered to a controller at work.
+pub const busy_limit = 3;
+
 /// False: the ordinary flip has to do it, because there is nothing to take
-/// along or the driver does not want it.
-pub fn flip(fd: c_int, path: *const Path, route: ?Route, fb: u32, gamma: *Gamma, vrr: *Vrr, cookie: *anyopaque) bool {
+/// along or the driver does not want it. One thing at a time, so that a
+/// refusal is about that one.
+pub fn flip(fd: c_int, path: *const Path, route: ?Route, fb: u32, gamma: *Gamma, vrr: *Vrr, was_busy: *bool, cookie: *anyopaque) bool {
+    was_busy.* = false;
     const to = route orelse return false;
-    if (gamma.next == null and vrr.next == null) return false;
-    // The modifier and overlay probes switch this off when they are done.
-    _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 1);
-    const flags = c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT;
-    // Many drivers switch the rate only with a new mode. Asked alone, so that
-    // the answer is about the rate and not about the colors.
-    if (vrr.next != null and commit(fd, path, to, fb, null, vrr, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) vrr.rejected();
-    if (gamma.next == null and vrr.next == null) return false;
-    const result = commit(fd, path, to, fb, gamma, vrr, flags, cookie);
-    if (result != 0) {
-        gamma.rejected(fd, path, result);
-        return false;
-    }
-    gamma.accepted(fd);
-    vrr.accepted();
-    return true;
+    var change: Change = .{ .frame = .{ .route = to, .fb = fb } };
+    if (gamma.next) |next| {
+        change.table = .{ .id = gamma.atomic.?.lut, .blob = next.blob };
+    } else if (vrr.next) |on| {
+        change.rate = .{ .id = vrr.property.?, .on = on };
+        // Many drivers switch the rate only with a new mode, and say so here.
+        const answer = commit(fd, path, change, c.DRM_MODE_ATOMIC_TEST_ONLY, null);
+        if (answer != 0) {
+            vrr.rejected(answer, true);
+            return false;
+        }
+    } else return false;
+    const result = commit(fd, path, change, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie);
+    was_busy.* = result == busy;
+    if (change.table != null) {
+        if (result == 0) gamma.accepted(fd) else gamma.rejected(fd, path, result);
+    } else if (result == 0) vrr.accepted() else vrr.rejected(result, false);
+    return result == 0;
 }
 
-fn commit(fd: c_int, path: *const Path, to: Route, fb: u32, gamma: ?*const Gamma, vrr: *const Vrr, flags: u32, cookie: ?*anyopaque) c_int {
-    const request: ?*c.drmModeAtomicReq = c.drmModeAtomicAlloc() orelse return -1;
+/// The controller was busy for the change and then for the ordinary flip too.
+/// Waits for it, two refreshes at most, since nothing would tell when it is
+/// done; losing the frame would end the session.
+pub fn flipWaiting(fd: c_int, path: *const Path, route: ?Route, fb: u32, was_busy: bool, cookie: *anyopaque) bool {
+    if (!was_busy) return false;
+    return commit(fd, path, .{ .frame = .{ .route = route orelse return false, .fb = fb } }, c.DRM_MODE_PAGE_FLIP_EVENT, cookie) == 0;
+}
+
+pub const Change = struct {
+    frame: ?struct { route: Route, fb: u32 } = null,
+    table: ?struct { id: u32, blob: u32 } = null,
+    rate: ?struct { id: u32, on: bool } = null,
+};
+
+/// Zero, or a negative errno.
+pub fn commit(fd: c_int, path: *const Path, change: Change, flags: u32, cookie: ?*anyopaque) c_int {
+    const no_memory = -@as(c_int, @backingInt(std.posix.E.NOMEM));
+    const request: ?*c.drmModeAtomicReq = c.drmModeAtomicAlloc() orelse return no_memory;
     defer c.drmModeAtomicFree(request);
-    if (c.drmModeAtomicAddProperty(request, to.plane, to.fb, fb) < 0) return -1;
-    if (gamma) |colors| if (colors.next) |next| {
-        if (c.drmModeAtomicAddProperty(request, path.crtc, colors.atomic.?.lut, next.blob) < 0) return -1;
-    };
-    if (vrr.next) |on| if (c.drmModeAtomicAddProperty(request, path.crtc, vrr.property.?, @intFromBool(on)) < 0) return -1;
+    if (change.frame) |frame| if (c.drmModeAtomicAddProperty(request, frame.route.plane, frame.route.fb, frame.fb) < 0) return no_memory;
+    if (change.table) |table| if (c.drmModeAtomicAddProperty(request, path.crtc, table.id, table.blob) < 0) return no_memory;
+    if (change.rate) |rate| if (c.drmModeAtomicAddProperty(request, path.crtc, rate.id, @intFromBool(rate.on)) < 0) return no_memory;
+    // The modifier and overlay probes switch this off when they are done.
+    _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 1);
     return c.drmModeAtomicCommit(fd, request, flags, cookie);
 }
 

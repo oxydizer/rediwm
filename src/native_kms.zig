@@ -68,6 +68,8 @@ pub const Kms = struct {
     late_overlay_uncertainty: bool = false,
     adaptive: Late.Adaptive = .{},
     late_timer: ?*c.struct_wl_event_source = null,
+    // One shot: a display wants a frame then, to end its variable rate.
+    rate_timer: ?*c.struct_wl_event_source = null,
     late_due_ns: u64 = 0,
     causal_enabled: bool = false,
     availability_enabled: bool = false,
@@ -123,8 +125,8 @@ pub const Kms = struct {
             !self.server.capture_suspended and self.server.locker == null and output.enabled and output.usesGpu() and
             output.hdr == null and output.path.mode.transform == 0 and !output.bypass and
             !c.capture_needs_cpu(self.server, output.index) and
-            // The next refresh is not at a known time.
-            !output.vrr.on;
+            // At a variable rate the next refresh is not at a known time.
+            output.vrr.steady();
     }
 
     fn captureGuard(self: *Kms, output: *Controller, at: u64, eligible: bool) void {
@@ -444,6 +446,8 @@ pub const Kms = struct {
         self.cancelLate();
         if (self.late_timer) |timer| _ = c.wl_event_source_remove(timer);
         self.late_timer = null;
+        if (self.rate_timer) |timer| _ = c.wl_event_source_remove(timer);
+        self.rate_timer = null;
         self.late_move_ns = 0;
         if (self.late_enabled) std.debug.print("clint-late-schedule arms={d} fires={d} cancelled={d} errors={d} max_delay_ms={d} margin_ms={d} backed_off={d}\n",
             .{ self.late_arms, self.late_fires, self.late_cancelled, self.late_errors, self.late_max_delay_ms, self.late_budget.requested_ms, @intFromBool(self.late_budget.backed_off) });
@@ -516,6 +520,25 @@ pub const Kms = struct {
             }
         }
         return true;
+    }
+
+    /// For the soonest of the displays; a frame before that decides again.
+    pub fn wakeAt(self: *Kms, at_ns: u64) void {
+        if (self.rate_timer == null)
+            self.rate_timer = c.wl_event_loop_add_timer(c.wl_display_get_event_loop(self.server.display), rateWake, self);
+        const timer = self.rate_timer orelse return;
+        var soonest = at_ns;
+        for (self.active()) |*output| if (output.vrr.wake_ns) |other| {
+            soonest = @min(soonest, other);
+        };
+        const delay = (soonest -| monotonicNs()) / std.time.ns_per_ms + 1;
+        _ = c.wl_event_source_timer_update(timer, @intCast(@min(delay, 1000)));
+    }
+
+    /// The samples start again, and what was learned from them with them.
+    pub fn timingRestarted(self: *Kms) void {
+        self.cancelLate();
+        self.late_budget.baseline = null;
     }
 
     // Needs no other mode, and goes with the next frame.
@@ -765,6 +788,23 @@ fn lateWake(data: ?*anyopaque) callconv(.c) c_int {
         return 0;
     } // its publication owns the next submit
     if (!kms.submitReady(false)) kms.fail() else c.schedule_callbacks(kms.server);
+    return 0;
+}
+
+fn rateWake(data: ?*anyopaque) callconv(.c) c_int {
+    const kms = from(data);
+    const now = monotonicNs();
+    var later: ?u64 = null;
+    for (kms.active()) |*output| if (output.vrr.wake_ns) |at| {
+        if (at <= now) {
+            output.dirty = true;
+            output.vrr.wake_ns = null;
+        } else later = at;
+    };
+    if (later) |at| kms.wakeAt(at);
+    // With a drawing on its way, that frame decides.
+    if (kms.server.render_idle != null) return 0;
+    if (!kms.submit()) kms.fail() else c.schedule_callbacks(kms.server);
     return 0;
 }
 

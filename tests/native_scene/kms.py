@@ -682,8 +682,8 @@ def run(binary, directory, scenario, driver, editor):
         if scenario not in ("sleep", "login"):
             driver_env["REDIWM_TEST_NO_LOGIN_MANAGER"] = "1"
         if scenario == "settings-app":
-            driver_env["REDIWM_TEST_REFUSE_COLOR"] = str(root / settings_app.REFUSE_COLOR)
-            driver_env["REDIWM_TEST_REFUSE_VRR"] = str(root / settings_app.REFUSE_VRR)
+            for name, file in settings_app.REFUSALS.items():
+                driver_env[name] = str(root / file)
         if rotation or scenario in ("input", "acceleration", "hotplug", "stacked", "capture", "plane"):
             from theme_packs import cursor_bytes
             icons = root / "icons"
