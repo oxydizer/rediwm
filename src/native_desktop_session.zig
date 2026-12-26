@@ -12,13 +12,17 @@ const notificationChanged = Host.notificationChanged;
 const benchmarkFd = Host.benchmarkFd;
 
 pub fn x11Settings(context: ?*anyopaque, highest: u32, result: [*c]native.struct_x11_settings) callconv(.c) void {
-    const prefs = if (from(context).preferences) |*value| value else return;
-    const config_x = &prefs.compositor;
-    if (!config_x.xwayland_native_scaling and config_x.xwayland_scale == 0) return;
+    const self = from(context);
+    const prefs = if (self.preferences) |*value| value else null;
     const scale = @import("xwayland_scale.zig");
-    result.*.scale = scale.renderFactor(config_x.xwayland_scale, config_x.xwayland_native_scaling, @as(f64, @floatFromInt(highest)) / 120);
-    const theme = @import("cursor_theme.zig").managerTheme(prefs.input.cursor_theme);
-    const hints = scale.resourceManager(&result.*.resources, result.*.scale, theme) catch return;
+    const factor: ?f64 = if (prefs) |loaded| blk: {
+        const cfg = &loaded.compositor;
+        if (!cfg.xwayland_native_scaling and cfg.xwayland_scale == 0) break :blk null;
+        break :blk scale.renderFactor(cfg.xwayland_scale, cfg.xwayland_native_scaling, @as(f64, @floatFromInt(highest)) / 120);
+    } else null;
+    result.*.scale = factor orelse 1;
+    const cursor = @import("native_session.zig").cursorSelection(self.env, prefs);
+    const hints = scale.nativeCursorResources(&result.*.resources, factor, cursor.name, cursor.size) catch return;
     result.*.length = hints.len;
 }
 

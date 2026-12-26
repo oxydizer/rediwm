@@ -129,6 +129,9 @@ timelines: gles
 desktop: nested
 	cd ../.. && zig build -Dnative-desktop=pixman --prefix zig-out/native-desktop-pixman
 	python3 smoke.py $(out) --nested --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop
+	@for case in tilde name unset default invalid corrupt theme override; do \
+		python3 smoke.py $(out) --nested --desktop ../../zig-out/native-desktop-pixman/bin/rediwm-native-desktop --wallpaper-case "$case" || exit $?; \
+	done
 	cd ../.. && zig build -Dnative-desktop=gles --prefix zig-out/native-desktop-gles
 	python3 smoke.py $(out) --nested --desktop ../../zig-out/native-desktop-gles/bin/rediwm-native-desktop
 

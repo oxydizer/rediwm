@@ -29,7 +29,21 @@ pub fn applyRegion(env: std.process.Environ, prefs: ?*const config.loader.Config
     }
 }
 
+pub const CursorSelection = struct {
+    name: []const u8,
+    size: u32,
+};
+
+/// Use the same selection for compositor-owned, client-rendered and X11 cursors.
+pub fn cursorSelection(env: std.process.Environ, prefs: ?*const config.loader.Config) CursorSelection {
+    const input = if (prefs) |loaded| loaded.input else config.loader.InputConfig{};
+    const inherited = env.getPosix("XCURSOR_THEME") orelse "default";
+    const name = if (input.cursor_theme.len == 0 or std.mem.eql(u8, input.cursor_theme, "default")) inherited else input.cursor_theme;
+    return .{ .name = if (name.len == 0) "default" else name, .size = input.cursor_size };
+}
+
 pub fn childEnvironment(env: std.process.Environ, prefs: ?*const config.loader.Config, socket: []const u8, managed: bool, app_scopes: bool) !std.process.Environ.Map {
+    const cursor = cursorSelection(env, prefs);
     var child = try env.createMap(a);
     errdefer child.deinit();
     try @import("child_env.zig").apply(&child, .{
@@ -37,6 +51,9 @@ pub fn childEnvironment(env: std.process.Environ, prefs: ?*const config.loader.C
         .region = region(prefs),
         .input_method = if (managed and prefs != null) prefs.?.input_method.env else .none,
         .app_scopes = app_scopes,
+        .cursor_theme = cursor.name,
+        .cursor_size = cursor.size,
+        .cursor_path = @import("cursor_theme.zig").childSearchPath(),
     });
     _ = child.swapRemove("REDIWM_SOCKET");
     _ = child.swapRemove("REDIWM_NATIVE_BENCH_FD");
@@ -114,4 +131,20 @@ test "native autostart children inherit region and scope policy" {
     try std.testing.expectEqualStrings("de_DE.UTF-8", env.get("LC_MESSAGES").?);
     try std.testing.expectEqualStrings("en_NZ.UTF-8", env.get("LC_TIME").?);
     try std.testing.expectEqualStrings("1", env.get("REDIWM_APP_SCOPES").?);
+}
+
+test "native children use the same explicit handed cursor theme and size as the desktop" {
+    var prefs = try config.loader.parse(std.testing.allocator,
+        \\[input]
+        \\cursor_theme = "phinger-cursors-dark-left"
+        \\cursor_size = 48
+    , "config.toml");
+    defer prefs.deinit();
+    const cursor = cursorSelection(.empty, &prefs);
+    var child = try childEnvironment(.empty, &prefs, "native-child", true, true);
+    defer child.deinit();
+    try std.testing.expectEqualStrings("phinger-cursors-dark-left", cursor.name);
+    try std.testing.expectEqual(@as(u32, 48), cursor.size);
+    try std.testing.expectEqualStrings(cursor.name, child.get("XCURSOR_THEME").?);
+    try std.testing.expectEqualStrings("48", child.get("XCURSOR_SIZE").?);
 }

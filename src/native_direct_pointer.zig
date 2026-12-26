@@ -13,6 +13,7 @@ const Pointer = struct {
     device: ?*Device,
     info: c.struct_pointer_info,
     ambiguous: bool,
+    strict: bool = false,
 
     fn release(self: *Pointer) void {
         c.wl_list_remove(&self.link);
@@ -42,6 +43,7 @@ fn apply(pointers: *Pointers, pointer: *Pointer) void {
     const host = pointers.host;
     var settings: c.struct_pointer_settings = undefined;
     host.*.pointer_settings.?(host.*.context, id, pointer.info.touchpad, &settings);
+    pointer.strict = pointer.info.touchpad and settings.strict_disable_while_typing;
     if (c.libinput_device_config_accel_is_available(device) != 0)
         applied(c.libinput_device_config_accel_set_speed(device, settings.speed), "pointer_speed");
     if (c.libinput_device_config_left_handed_is_available(device) != 0)
@@ -94,6 +96,12 @@ export fn direct_pointer_added(pointers: *Pointers, device: ?*Device) bool {
 export fn direct_pointer_removed(pointers: *Pointers, device: ?*Device) void {
     var it = Iterator.init(&pointers.devices);
     while (it.next()) |pointer| if (pointer.device == device) return pointer.release();
+}
+
+pub fn strictEnabled(pointers: *Pointers, device: ?*Device) bool {
+    var it = Iterator.init(&pointers.devices);
+    while (it.next()) |pointer| if (pointer.device == device) return pointer.strict;
+    return false;
 }
 
 // Re-resolve each device from current host preferences. This retains both

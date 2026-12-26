@@ -26,6 +26,8 @@
   libGL,
   libgbm,
   ffmpeg,
+  dbus,
+  glib,
   libva,
   libdrm,
   vulkan-loader,
@@ -67,6 +69,9 @@ stdenv.mkDerivation {
     pkg-config
     wayland-scanner
     ffmpeg
+    dbus
+    glib # gdbus is a private-bus test tool, not a compositor link dependency.
+    systemd # busctl is a private-bus test tool; strictDeps needs it on PATH.
     autoPatchelfHook
     xz
   ];
@@ -146,7 +151,7 @@ stdenv.mkDerivation {
         mode=ReleaseSafe
       fi
       zig build -Dnative-desktop=pixman -Doptimize="$mode" -Dcpu=baseline \
-        test-clipboard-pipe test-dbus-auth test-native-session-launch test-native-suite
+        test-clipboard-pipe test-dbus-auth test-native-session-launch test-native-suite test-native-strict-dwt test-native-settings-portal-bus
       # Socket-free renderer/server/X11 replays. These intentionally retain
       # their independent driver-call records and require no GPU or X server.
       make -C src/native out="../../zig-out/native-replay-ci-$mode" \

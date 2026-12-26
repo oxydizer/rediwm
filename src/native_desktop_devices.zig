@@ -56,8 +56,9 @@ pub fn inputSettings(context: ?*anyopaque, result: [*c]native.struct_input_setti
         @ptrCast(config.keymap.compile(a, input) catch return false);
     if (self.cursor_theme == null) {
         var options = ui.xcursor.Theme.Options.environment();
-        options.name = input.cursor_theme;
-        options.size = input.cursor_size;
+        const cursor = @import("native_session.zig").cursorSelection(self.env, if (self.preferences) |*prefs| prefs else null);
+        options.name = cursor.name;
+        options.size = cursor.size;
         self.cursor_theme = ui.xcursor.Theme.init(a, options) catch null;
     }
     const arrow = if (self.cursor_theme) |*theme| theme.get("default") orelse ui.client_cursor.arrow else ui.client_cursor.arrow;
@@ -115,6 +116,7 @@ pub fn pointerSettings(context: ?*anyopaque, id: [*c]const u8, touchpad: bool, r
             .single_two_three => native.DESKTOP_TAP_DRAG_SINGLE_TWO_THREE,
         },
         .disable_while_typing = effective.disable_while_typing,
+        .strict_disable_while_typing = touchpad and input.strict_disable_while_typing,
     };
 }
 

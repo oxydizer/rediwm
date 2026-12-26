@@ -113,6 +113,12 @@ pub const RimTrace = struct {
         return .{ .reading_ms = reading, .strength = strength };
     }
 
+    /// Includes the first, still-transparent sample of a new rise.
+    pub fn active(self: RimTrace, now_ms: i64) bool {
+        const input = self.input_ms orelse return false;
+        return now_ms - input < hold_ms + settle_ms;
+    }
+
     pub fn noteInput(self: *RimTrace, now_ms: i64) void {
         const before = self.sample(now_ms);
         // An input during fade-out returns smoothly from the current
@@ -131,18 +137,23 @@ test "rim dot pulses then vanishes and reappears at the saved phase" {
     const equal = std.testing.expectEqual;
     var rim: RimTrace = .{};
     try equal(@as(f32, 0), rim.sample(0).strength);
+    try expect(!rim.active(0));
     rim.noteInput(1000);
+    try expect(rim.active(1000));
     try equal(@as(i64, 0), rim.sample(1000 + RimTrace.rise_ms).reading_ms);
     try equal(@as(f32, 1), rim.sample(1000 + RimTrace.rise_ms).strength);
     const hold = 1000 + hold_ms;
     try equal(@as(f32, 1), rim.sample(hold).strength);
     try equal(RimTrace.peak, rim.sample(hold + RimTrace.pulse_ms).strength);
     try expect(rim.sample(hold + settle_ms - 1).strength > 0);
+    try expect(rim.active(hold + settle_ms - 1));
+    try expect(!rim.active(hold + settle_ms));
     const hidden = rim.sample(hold + settle_ms);
     try equal(@as(f32, 0), hidden.strength);
     try equal(hidden, rim.sample(hold + 60000));
     const resumed = hold + 60000;
     rim.noteInput(resumed);
+    try expect(rim.active(resumed));
     try equal(hidden, rim.sample(resumed));
     const halfway = rim.sample(resumed + @divExact(RimTrace.rise_ms, 2));
     try expect(halfway.strength > 0 and halfway.strength < 1);

@@ -14,6 +14,23 @@ pub fn resourceManager(buffer: []u8, factor: f64, theme: ?[]const u8) ![]const u
         std.fmt.bufPrint(buffer, "Xft.dpi:\t{d}\nXcursor.size:\t24\n", .{dpi});
 }
 
+/// Native Xwayland always receives cursor preferences, even when DPI scaling
+/// is not configured. Keep the ordinary scaling-only resource API unchanged.
+pub fn nativeCursorResources(buffer: []u8, factor: ?f64, theme: []const u8, size: u32) ![]const u8 {
+    if (std.mem.indexOfAny(u8, theme, "\r\n\x00") != null) return error.InvalidCursorTheme;
+    return if (factor) |value|
+        std.fmt.bufPrint(buffer, "Xft.dpi:\t{d}\nXcursor.size:\t{d}\nXcursor.theme:\t{s}\n", .{ 96 * value, size, theme })
+    else
+        std.fmt.bufPrint(buffer, "Xcursor.size:\t{d}\nXcursor.theme:\t{s}\n", .{ size, theme });
+}
+
+test "native X11 cursor preferences do not depend on configured scaling" {
+    var buffer: [256]u8 = undefined;
+    try std.testing.expectEqualStrings("Xcursor.size:\t48\nXcursor.theme:\tphinger-cursors-dark-left\n", try nativeCursorResources(&buffer, null, "phinger-cursors-dark-left", 48));
+    try std.testing.expectEqualStrings("Xft.dpi:\t192\nXcursor.size:\t48\nXcursor.theme:\tphinger-cursors-dark-left\n", try nativeCursorResources(&buffer, 2, "phinger-cursors-dark-left", 48));
+    try std.testing.expectError(error.InvalidCursorTheme, nativeCursorResources(&buffer, null, "one\ntwo", 48));
+}
+
 // Round both edges against the combined origin so adjacent X outputs
 // share an edge even with a fractional rendering factor.
 pub fn outputBox(box: anytype, origin_x: f64, origin_y: f64, factor: f64) @TypeOf(box) {

@@ -306,7 +306,7 @@ pub fn setHover(bar: *Taskbar, target: Target, to: f32, now_ms: i64) void {
             }
         },
         .tray => |i| {
-            bar.tray[i].hover.retargetTo(now_ms, to, anim.curveFor(.taskbar_hover));
+            bar.tray_clock.retarget(&bar.tray[i].hover, now_ms, to, anim.curveFor(.taskbar_hover));
             bar.tray_dirty[i] = true;
         },
         .capture_indicator, .capture_folder => {

@@ -11,6 +11,7 @@ const session_activation = @import("session/activation.zig");
 const wl = kit.wayland.server.wl;
 const scopes = @import("session/app_scope.zig");
 const native_session = @import("native_session.zig");
+pub const SettingsPortal = @import("session/native_settings_portal.zig");
 const desktop = @import("desktop/app.zig");
 const watcher = @import("desktop/watcher.zig");
 const desktop_host = @import("desktop/host.zig");
@@ -136,6 +137,7 @@ pub const Host = struct {
     managed_seat: bool,
     supervised_session: bool = false,
     session_clients: native_session.Clients = .{},
+    settings_portal: SettingsPortal.Service = .{},
     xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
@@ -295,7 +297,7 @@ pub const Host = struct {
         errdefer if (self.app_scopes) |scope| scope.destroy();
         var child_env = try native_session.childEnvironment(self.env, if (self.preferences) |*prefs| prefs else null, self.socket, self.managed_seat, self.app_scopes != null);
         errdefer child_env.deinit();
-        const worker = try watcher.Worker.init(self.io, self.env, child_env);
+        const worker = try watcher.Worker.initNative(self.io, self.env, child_env);
         if (self.icon_service) |service| worker.updateTheme(service.cfg);
         self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
         if (self.bar.sections.shown(.transfers)) {
@@ -405,6 +407,9 @@ pub const Host = struct {
                 std.log.warn("native login manager unavailable: {t}", .{err});
             };
         }
+        // Begin before activation publication or autostart can launch a client.
+        self.settings_portal.start(self.verifiedLogin(), self.loop, self.io, self.env, if (self.preferences) |*prefs| prefs.compositor.dark_mode else false) catch |err|
+            std.log.warn("native Settings portal unavailable: {t}", .{err});
     }
 
     pub fn start(context: ?*anyopaque, loop: ?*anyopaque, server: ?*anyopaque) callconv(.c) c_int {
@@ -530,6 +535,7 @@ pub const Host = struct {
         self.capture_disk = null;
         self.readiness.deinit();
         self.session_clients.deinit();
+        self.settings_portal.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
         self.brightness.deinit(self);
@@ -645,6 +651,8 @@ pub fn main(init: std.process.Init) u8 {
         host.benchmark_fd = fd;
     }
     defer Host.deinit();
+    @import("cursor_theme.zig").init(a, init.io);
+    defer @import("cursor_theme.zig").deinit(a);
     defer host.properties.finish();
     host.preferences = native_session.loadPreferences(env, init.io);
     defer if (host.preferences) |*prefs| prefs.deinit();
@@ -744,6 +752,7 @@ test {
     _ = @import("snap_model.zig");
     _ = @import("native_shortcut.zig");
     _ = @import("native_desktop_properties.zig");
+    _ = SettingsPortal;
     _ = @import("native_shell_ime.zig");
     _ = @import("transfers/client_core.zig");
     _ = @import("taskbar/native_transfers.zig");
