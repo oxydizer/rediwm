@@ -152,11 +152,14 @@ fn describe(fd: c_int, connector: *const c.drmModeConnector, index: usize, host:
     return path;
 }
 
-fn drivenBy(fd: c_int, connector: *const c.drmModeConnector, crtcs: []const u32) u32 {
+// The controller that lights a connector, as a bit. Zero: none does. Null: the
+// driver did not say, so any of them could.
+fn drivenBy(fd: c_int, connector: *const c.drmModeConnector, crtcs: []const u32) ?u32 {
     if (connector.encoder_id == 0) return 0;
-    const encoder: *c.drmModeEncoder = c.drmModeGetEncoder(fd, connector.encoder_id) orelse return 0;
+    const encoder: *c.drmModeEncoder = c.drmModeGetEncoder(fd, connector.encoder_id) orelse return null;
     defer c.drmModeFreeEncoder(encoder);
-    const index = std.mem.findScalar(u32, crtcs, encoder.crtc_id) orelse return 0;
+    if (encoder.crtc_id == 0) return 0;
+    const index = std.mem.findScalar(u32, crtcs, encoder.crtc_id) orelse return null;
     return @as(u32, 1) << @intCast(index);
 }
 
@@ -196,8 +199,10 @@ fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MA
         var first = false;
         const described = try describe(fd, connector, i, host, &first, inventory);
         if (policy == .managed_takeover) {
-            const lit = drivenBy(fd, connector, crtcs);
-            if (described == null and refusals != null and refusals.?.isOff(id)) for_refused |= lit else for_others |= lit;
+            const refused = described == null and refusals != null and refusals.?.isOff(id);
+            if (drivenBy(fd, connector, crtcs)) |lit| {
+                if (refused) for_refused |= lit else for_others |= lit;
+            } else for_others = available;
         }
         const path = described orelse continue;
         if (count == c.MAX_HEADS) return error.Unavailable;

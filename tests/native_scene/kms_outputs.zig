@@ -16,6 +16,7 @@ var missing_connector: ?u32 = null;
 var wanted: c.struct_monitor_settings = .{};
 var live: usize = 0;
 var switched_off: ?u32 = null;
+var missing_encoder: ?u32 = null;
 const crtc_base = 40;
 
 fn give(comptime T: type, value: T) *T {
@@ -66,6 +67,7 @@ export fn drmModeGetConnector(_: c_int, id: u32) ?*c.drmModeConnector {
     });
 }
 export fn drmModeGetEncoder(_: c_int, id: u32) ?*c.drmModeEncoder {
+    if (missing_encoder == id - 100) return null;
     return give(c.drmModeEncoder, .{ .encoder_id = id, .crtc_id = connectors[id - 100].lit.? });
 }
 export fn drmModeFreeEncoder(value: ?*c.drmModeEncoder) void {
@@ -202,6 +204,7 @@ test "managed takeover clears only a display known to refuse its modes" {
         busy_fb = null;
         master = false;
         switched_off = null;
+        missing_encoder = null;
         wanted = .{};
     }
     crtcs = 2;
@@ -224,6 +227,20 @@ test "managed takeover clears only a display known to refuse its modes" {
     try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
     connectors = &.{ .{ .possible = 2, .lit = crtc_base + 1 }, .{ .possible = 1 } };
     try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
+    // The driver does not say what lights a third one: it could be the same.
+    connectors = &.{ .{ .possible = 2, .lit = crtc_base + 1 }, .{ .possible = 1, .lit = crtc_base }, .{ .connected = false, .lit = crtc_base } };
+    missing_encoder = 2;
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
+    // Nor what lights the refused one: the controller can be anyone's.
+    connectors = &.{ .{ .possible = 2, .lit = crtc_base + 1 }, .{ .possible = 1, .lit = crtc_base } };
+    missing_encoder = 1;
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
+    missing_encoder = null;
+    connectors = &.{ .{ .possible = 2, .lit = crtc_base + 1 }, .{ .possible = 1, .lit = crtc_base }, .{ .connected = false, .lit = 999 } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
+    // An encoder without a controller lights nothing.
+    connectors = &.{ .{ .possible = 2, .lit = crtc_base + 1 }, .{ .possible = 1, .lit = crtc_base }, .{ .connected = false, .lit = 0 } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == 1 and switched_off == crtc_base);
 }
 
 test "mode selection prefers an exact request, then the fastest match, then the preferred timing" {
