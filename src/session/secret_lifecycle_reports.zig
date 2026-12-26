@@ -4,11 +4,17 @@
 const std = @import("std");
 
 pub const opt_in = "REDIWM_SECRET_LIFECYCLE";
+// One-shot terminal barrier, not ordinary lock/resume. A positive reply
+// means the owned provider exited cleanly and its private group is empty.
+// It is not a capture/presentation acknowledgement.
+pub const retirement_ack = "secret-retired";
+pub const retirement_refused = "secret-retire-refused";
 pub const Report = enum {
     authority_ready,
     suspended,
     authority_lost,
     session_ended,
+    retire_barrier,
 
     pub fn packet(self: Report) []const u8 {
         return switch (self) {
@@ -16,6 +22,7 @@ pub const Report = enum {
             .suspended => "secret-suspended",
             .authority_lost => "secret-authority-lost",
             .session_ended => "secret-session-ended",
+            .retire_barrier => "secret-retire-barrier",
         };
     }
 };

@@ -237,6 +237,23 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             continue;
         }
         if (lifecycle_reports.parse(packet[0..got])) |report| {
+            if (report == .retire_barrier) {
+                // The sole inherited compositor endpoint is the requester.
+                // No positive response for missing, ambiguous or already
+                // retired ownership. Retire even when authority was lost.
+                const primary = maybe_publication != null and maybe_publication.?.hasPrimaryLease();
+                const retired = if (secret) |relay| relay.retirementBarrier(primary) catch |err| blk: {
+                    sys.diagnostic("secret retirement barrier failed: {t}", .{err});
+                    break :blk false;
+                } else false;
+                const verified = retired and maybe_publication != null and maybe_publication.?.hasPrimaryLease();
+                const reply: []const u8 = if (verified) lifecycle_reports.retirement_ack else lifecycle_reports.retirement_refused;
+                const sent = c.sendto(parent, reply.ptr, reply.len, std.posix.MSG.DONTWAIT | std.posix.MSG.NOSIGNAL, null, 0);
+                if (sent != reply.len) {
+                    _ = c.shutdown(parent, c.SHUT.WR);
+                }
+                continue;
+            }
             if (secret) |relay| switch (report) {
                 .authority_ready => {
                     if (maybe_publication != null and maybe_publication.?.hasPrimaryLease())
@@ -246,6 +263,7 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
                 .suspended => try relay.suspended(),
                 .authority_lost => try relay.stop(.bus_lost),
                 .session_ended => try relay.stop(.session_ended),
+                .retire_barrier => unreachable,
             };
             continue;
         }

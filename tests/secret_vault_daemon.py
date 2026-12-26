@@ -827,6 +827,8 @@ os.close(4)
         if session_loop:
             compositor.write_text(f"#!{sys.executable}\n" + r'''
 import os, socket
+from pathlib import Path
+root = Path(os.environ["XDG_RUNTIME_DIR"])
 assert os.environ.get("REDIWM_SECRET_LIFECYCLE") == "1"
 fd = int(os.environ["REDIWM_SESSION_FD"])
 assert fd >= 3
@@ -850,6 +852,26 @@ while True:
         continue
     if value == b"\x08":
         report(b"x" * 16385)  # one byte beyond supervisor packet buffer
+        continue
+    if value == b"\x09":
+        report(b"secret-retire-barrier")
+        channel.settimeout(8)
+        reply = channel.recv(128)
+        channel.settimeout(None)
+        if reply == b"secret-retired":
+            provider, prompt = map(int, (root / "barrier-processes").read_text().split())
+            # Check at receipt, not later after an eventual cleanup wait.
+            assert not Path(f"/proc/{provider}").exists()
+            assert not Path(f"/proc/{prompt}").exists()
+            try:
+                os.killpg(provider, 0)
+            except ProcessLookupError:
+                pass
+            else:
+                raise AssertionError("provider group survived positive retirement receipt")
+        temporary = root / "barrier-reply.tmp"
+        temporary.write_bytes(reply)
+        temporary.replace(root / "barrier-reply")
         continue
     packets = {1: b"unlocked", 2: b"locked", 3: b"secret-suspended",
                5: b"secret-authority-lost", 6: b"secret-session-ended"}
@@ -1083,6 +1105,67 @@ channel.close()
                     daemon.stdout.close()
                     reap(provider_pid)
                 if session_loop:
+                    # Preserve the preceding active-prompt EOF lane. Run a
+                    # separate actual-supervisor barrier with a fresh actor
+                    # and its final prompt child still running.
+                    for pattern in ("child-*", "submit-*", "sent-*"):
+                        for marker in root.glob(pattern):
+                            marker.unlink()
+                    daemon, provider_pid = start_supervised()
+                    sequence = 0
+                    last_prompt_pid = None
+                    def track_child(path):
+                        nonlocal last_prompt_pid
+                        last_prompt_pid = wait_child(path)
+                        return last_prompt_pid
+                    def barrier(expected):
+                        reply_path = root / "barrier-reply"
+                        reply_path.unlink(missing_ok=True)
+                        daemon.stdin.write(bytes([9]))
+                        daemon.stdin.flush()
+                        deadline = time.monotonic() + 10
+                        while not reply_path.exists() and time.monotonic() < deadline:
+                            assert daemon.poll() is None, "desktop stopped before retirement reply"
+                            time.sleep(.025)
+                        assert reply_path.exists(), "no retirement reply"
+                        assert reply_path.read_bytes() == expected
+                    def retire_barrier():
+                        assert last_prompt_pid is not None
+                        (root / "barrier-processes").write_text(f"{provider_pid} {last_prompt_pid}")
+                        barrier(b"secret-retired")
+                        assert daemon.poll() is None
+                        # The provider is gone at acknowledgement. The actual
+                        # private bus must independently confirm no owner.
+                        reply = subprocess.run(["gdbus", "call", "--address", address, "--dest", "org.freedesktop.DBus",
+                                                "--object-path", "/org/freedesktop/DBus",
+                                                "--method", "org.freedesktop.DBus.NameHasOwner", SERVICE],
+                                               capture_output=True, text=True, timeout=5)
+                        assert reply.returncode == 0 and "false" in reply.stdout, reply
+                        barrier(b"secret-retire-refused")  # one-shot, cannot reuse
+                    persistent_sessions(address, None, lifecycle=(send, track_child, reap, submit, submit_then_lock, retire_barrier))
+                    assert daemon.poll() is None
+                    daemon.stdin.close()
+                    assert daemon.wait(timeout=10) == 0
+                    daemon.stdout.close()
+                    # A stopped provider cannot supply a clean retirement.
+                    # Escalated kill is not a positive acknowledgement.
+                    daemon, provider_pid = start_supervised()
+                    os.kill(provider_pid, signal.SIGSTOP)
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        status = Path(f"/proc/{provider_pid}/status").read_text()
+                        if re.search(r"^State:\s+T", status, re.MULTILINE):
+                            break
+                        time.sleep(.01)
+                    else:
+                        raise AssertionError("fixture provider did not stop before barrier")
+                    barrier(b"secret-retire-refused")
+                    reap(provider_pid)
+                    assert daemon.poll() is None
+                    daemon.stdin.close()
+                    assert daemon.wait(timeout=10) == 0
+                    daemon.stdout.close()
+                    print("PASS: actual supervisor terminal retirement barrier; provider and prompt reaped, group absent at receipt; replay and forced kill refused")
                     # Defensive authority loss, EOF while the compositor is
                     # still alive, and an oversized private packet each retire
                     # provider custody without restarting the desktop.

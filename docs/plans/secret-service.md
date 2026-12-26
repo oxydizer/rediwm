@@ -609,3 +609,52 @@ The supervisor handles exact packets on the inherited compositor socket, rejects
 The `test-secret-vault-session-loop` lane uses the real session supervisor, its actual private compositor exec socket, an acquired disposable Publication lock and in-memory login-manager publication backend. It exercises the earlier actor's actual private-bus route and prompt-child tests while verifying readiness/authority fencing, exact ordered lifecycle delivery, lock/suspend, stale prompt-frame retirement, logout, compositor loss, live-compositor channel EOF, oversized packet retirement, and real provider bus loss without terminating the desktop. This lane is included in Debug and ReleaseSafe Nix unit-test qualification alongside all previous private fixtures. No real login manager, session bus, user vault or installed provider participates.
 
 Production activation remains disabled. Before any standard service is installed or claimed, establish an independently verified lifecycle monitoring subscription and login-state evidence, securely bind owner identity to the actual verified primary session, and coordinate lock/suspend/prompt retirement acknowledgements with the relevant screen/capture and inhibitor boundaries (packet send alone does not prove retirement). Implement the protected mask-only local setup/unlock and capture/inspection restrictions on both compositor backends, then independently review and qualify the actual installed path using disposable data. No PAM or real user migration.
+
+
+### Terminal retirement fence before protected input or suspend (private prerequisite)
+
+The login supervisor now has a one-shot terminal retirement request on its
+existing inherited compositor socket. Ordinary session publication is not
+trusted input readiness. A positive response requires a previously established
+primary lease and explicit authority, successful clean exit of the owned
+provider, collected leader, and absence of its private process group. The
+supervisor signals the group only while its leader identity is reserved;
+after collection it queries and reaps only that group, within a deadline.
+Missing authority, expired lease, ambiguous group status, timeout, forced
+termination, repeated request, or lost transport cannot authorize a positive
+response. The provider does not restart in this login after the request.
+
+This gate is deliberately conservative and private. A suspended or captured
+session with a real future provider must not expose secrets because a
+supervisor merely accepted a control packet. The existing nonterminal lock
+and suspend fixture reports do not constitute this fence. No production
+caller requests it yet. The fixture calls the actual supervisor with an
+isolated process group, synthetic vault, private bus and synthetic prompt.
+Positive receipt requires the provider and prompt to be gone at receipt;
+the separate existing EOF, lock/suspend and bus-loss tests remain.
+
+This is **not** a capture or display-presentation acknowledgement, and
+group absence only covers contained descendants. It does not qualify a
+helper that escapes the group. Before a live provider may start, qualify
+trusted login/power/lock subscription and delay-inhibitor ownership;
+query authoritative current session state after subscription and retire
+on errors, owner changes or ambiguous state. A protected-input gate needs
+a separate renderer/capture epoch and output-presented fence on both
+backends, retirement of active capture/preview/inspection and foreign
+input routes, and generation-bound physical input capability. Resume does
+not unlock. Do not make the terminal barrier a default suspend action;
+the eventual resumable path must await actual prompt child reaping, vault
+key/data retirement and capture fence completion before acknowledgement.
+
+A compositor-owned mask-only modal can enforce the input and capture
+barrier atomically, but putting plaintext in its renderer broadens the
+trusted computing base. Prefer a separately owned prompt capability on a
+private inherited channel if the compositor can restrict input to that
+capability, present only mask count, and enforce capture exclusion before
+admission. A normal Wayland toplevel, app identifier, public IPC selector
+or ordinary readiness token cannot supply this trust. No reveal,
+clipboard, IME/password accessibility exposure, injection, or shared
+app-kit password painting. Separate setup and unlock generations and
+wipe/retire on focus, lock, suspend, display loss and logout. The final
+architecture needs independent security review before real vault access,
+public service ownership or login unlock.

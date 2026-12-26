@@ -81,6 +81,31 @@ pub const Owned = struct {
         }
     }
 
+    /// Verify the isolated process group is absent after leader collection.
+    /// The login supervisor is a subreaper; collect adopted members of this
+    /// group only. Never send a signal after the leader PID was released.
+    /// An unexpected/ambiguous group query, reused PGID or timeout refuses
+    /// the barrier. This does not qualify a child that escapes the group.
+    fn groupRetired(self: *const Owned) bool {
+        if (self.handle != null or self.status == null) return false;
+        const deadline = platform.clock.monotonicMs() + kill_grace_ms;
+        while (platform.clock.monotonicMs() < deadline) {
+            var status: c_int = 0;
+            const result = c.waitpid(-self.pid, &status, c.W.NOHANG);
+            if (result > 0) continue;
+            if (result < 0) switch (std.posix.errno(result)) {
+                .INTR => continue,
+                .CHILD => {},
+                else => return false,
+            };
+            const probe_result = c.kill(-self.pid, @enumFromInt(0));
+            if (probe_result < 0) return std.posix.errno(probe_result) == .SRCH;
+            var fds = [_]std.posix.pollfd{.{ .fd = -1, .events = 0, .revents = 0 }};
+            _ = c.poll(&fds, 1, 10);
+        }
+        return false;
+    }
+
     pub fn deinit(self: *Owned) void {
         _ = self.stop(null) catch {};
         // A stuck provider must never cause a replacement launch; caller
@@ -179,6 +204,17 @@ pub const Relay = struct {
         // Resume is never an automatic unlock. Only a separate verified
         // compositor unlock report can make a new local prompt possible.
         try self.forward(.suspended);
+    }
+
+    /// A deliberately terminal retirement fence. Refuse a positive reply
+    /// unless the caller already verified primary lease and authority,
+    /// the provider exited cleanly, and its isolated group is gone. This
+    /// never restarts the provider, even after later ready/unlock reports.
+    pub fn retirementBarrier(self: *Relay, primary: bool) !bool {
+        const qualified = primary and self.active() and self.published and self.authority;
+        try self.stop(.session_ended);
+        const status = self.owned.status orelse return false;
+        return qualified and std.posix.W.IFEXITED(status) and std.posix.W.EXITSTATUS(status) == 0 and self.owned.groupRetired();
     }
 
     pub fn stop(self: *Relay, event: ?protocol.Event) !void {
