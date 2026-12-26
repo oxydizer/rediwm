@@ -35,7 +35,8 @@ rediwm.overrideAttrs (old: {
     runHook preBuild
     export HOME="$TMPDIR/home"
     mkdir -p "$HOME"
-    zig build test --summary all -Dcpu=baseline -j"$NIX_BUILD_CORES"
+    zig build test-secret-private-editor -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES"
+    zig build test test-secret-private-editor --summary all -Dcpu=baseline -j"$NIX_BUILD_CORES"
     runHook postBuild
   '';
   installPhase = ''

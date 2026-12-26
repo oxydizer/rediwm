@@ -394,6 +394,23 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     prompt_test.addArtifactArg(prompt_fixture);
     b.step("test-secret-prompt-transport", "Qualify the private synthetic prompt pipe").dependOn(&prompt_test.step);
 
+    const editor_fixture = b.addExecutable(.{
+        .name = "rediwm-private-editor-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_editor_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    editor_fixture.root_module.addImport("platform", ctx.platform_mod);
+    const editor_test = b.addSystemCommand(&.{"python3"});
+    editor_test.addFileArg(b.path("tests/secret_private_editor.py"));
+    editor_test.addArtifactArg(editor_fixture);
+    b.step("test-secret-private-editor", "Exec isolated synthetic editor and worker with separate descriptors").dependOn(&editor_test.step);
+
     const prompt_ui_fixture = b.addExecutable(.{
         .name = "rediwm-secret-prompt-ui-fixture",
         .root_module = b.createModule(.{
