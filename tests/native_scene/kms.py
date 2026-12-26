@@ -710,7 +710,9 @@ def run(binary, directory, scenario, driver, editor):
             node = str(args.gpu.resolve(strict=True))
             assert node.startswith("/dev/dri/renderD")
             driver_env.update(REDIWM_TEST_GPU_NODE=node, REDIWM_RENDER_DRM_DEVICE=node)
-        server = launch([binary, *backend, child], env=driver_env, pass_fds=descriptors)
+        supervised = scenario in ("sleep", "login")
+        command = [binary] if supervised else [binary, *backend, child]
+        server = launch(command, env=driver_env, pass_fds=descriptors)
         device.close()
 
         display = Scanout(control, storage, server, scenario)
@@ -721,9 +723,12 @@ def run(binary, directory, scenario, driver, editor):
             assert not (root / child).exists()
             return
 
-        Observer(server).expect("ready native-kms")
+        if supervised:
+            child = sleep.acknowledge(server, reports)
+        else:
+            Observer(server).expect("ready native-kms")
         front = display.event("enabled")
-        if scenario in ("sleep", "login"):
+        if supervised:
             sleep.check(display, scenario, lines, reports)
             assert not (root / child).exists()
             return

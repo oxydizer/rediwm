@@ -1,4 +1,5 @@
 """Private login-manager tests. No real login bus, GPU, input device or suspend."""
+import json
 import select
 import socket
 
@@ -21,11 +22,23 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
     stack.enter_context(endpoint)
     reports.settimeout(5)
     descriptors.append(endpoint.fileno())
-    driver_env["REDIWM_SESSION_FD"] = str(endpoint.fileno())
+    # Lock reports are sent only over a supervised session. Use the same
+    # private parent socket and explicit target as rediwm-native-session.
+    driver_env.update(REDIWM_SESSION_FD=str(endpoint.fileno()),
+                      REDIWM_NATIVE_CARD="/dev/dri/by-path/fixture-only-card")
+    driver_env.pop("WAYLAND_DISPLAY")
     with open(env["REDIWM_CONFIG"], "a") as config:
         config.write(f'[compositor]\nlock_on_suspend = {"true" if scenario == "sleep" else "false"}\n'
                      '[theme]\nlock_bg = "#183756"\n')
     return FakeLines(mock), reports
+
+
+def acknowledge(server, reports):
+    ready = json.loads(reports.recv(16384))
+    child = f"native-session-{server.pid}"
+    assert ready["WAYLAND_DISPLAY"] == child, ready
+    reports.sendall(b"ready")
+    return child
 
 
 def check(display, scenario, lines, reports):
