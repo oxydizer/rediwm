@@ -658,7 +658,8 @@ def check_preview_theme(clint, displays, storage):
     before = taskbar_color(clint, displays, storage)
     x = clint.output("NATIVE-2")["x"]
     with IPCClient(clint.path) as other:
-        text = clint.config.read_text() + '\n[taskbar_theme]\ntaskbar_bg = "#123456"\ntaskbar_surface = "#123456"\n'
+        # `[taskbar_theme]` comes with the preferences, `[theme]` on its own.
+        text = clint.config.read_text() + '\n[theme]\ntaskbar_bg = "#123456"\ntaskbar_surface = "#123456"\n'
         assert clint.ask({"preview": text}, other) is None
         wait(lambda: taskbar_color(clint, displays, storage) != before, "previewed color")
         assert clint.ask({"arrange": [{"name": "NATIVE-2", "x": x + 8, "y": 800}]}) is None
