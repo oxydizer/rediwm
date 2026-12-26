@@ -60,8 +60,9 @@ def run(helper, tmp):
     assert start("older.test", 540).wait(10) == 0 and saved() == "newest.test"
     assert start("next.test", 560).wait(10) == 0 and saved() == "next.test"
     # Whoever cannot read the note stores nothing.
-    (runtime / "rediwm-proxy.lock").write_text("half a no")
-    assert start("unordered.test", 570).wait(10) != 0 and saved() == "next.test"
+    for note in ("half a no", "550", "%021d" % 550, "+%019d" % 550):
+        (runtime / "rediwm-proxy.lock").write_text(note)
+        assert start("unordered.test", 570).wait(10) != 0 and saved() == "next.test", note
     (runtime / "rediwm-proxy.lock").write_text("")
     # One that hangs ends by itself, and is no success.
     fcntl.flock(lock, fcntl.LOCK_EX)

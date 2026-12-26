@@ -63,7 +63,9 @@ const Order = struct {
         const got = std.c.pread(self.fd, &text, text.len, 0);
         if (got < 0) return error.LockFailed;
         if (got != 0) {
-            const last = try std.fmt.parseInt(u64, text[0..@intCast(got)], 10);
+            if (got != digits) return error.InvalidNote;
+            for (text[0..digits]) |digit| if (!std.ascii.isDigit(digit)) return error.InvalidNote;
+            const last = try std.fmt.parseInt(u64, text[0..digits], 10);
             if (last > applied) return false;
         }
         const line = try std.fmt.bufPrint(&text, "{d:0>20}", .{applied});
