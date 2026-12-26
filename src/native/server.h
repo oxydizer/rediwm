@@ -253,6 +253,7 @@ struct surface {
   struct wl_array serials;
   struct window_state pending_window, window;
   struct rediwm_snap restore, automatic_box;
+  struct window_restore_drag drag_restore;
   uint32_t automatic_edges, automatic_output;
   bool automatic_floating, automatic_override;
   uint32_t window_rules;

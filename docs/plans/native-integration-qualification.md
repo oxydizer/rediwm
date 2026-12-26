@@ -1221,3 +1221,28 @@ X11 rules; pinned Wayland windows still stack above managed ordinary X11
 windows. Manual pin menu/client protocol, tag-based identity, automatic
 focus suppression, hot config reload, and other window-rule properties
 remain separate parity work. No physical visual or latency evidence is implied.
+
+### Manual fixed-window drag-to-restore (Clint desktop parity, #799)
+
+A physical, serial-authorized move of a committed maximized or manually
+half/quarter-tiled XDG window waits for the same 12 logical-pixel travel
+threshold as the classic compositor. Native client-side decorations supply
+no compositor titlebar extent: keep the fractional horizontal grab and
+the vertical offset (clamped to the restored client size). Request the
+remembered floating size without moving the old buffer; the tagged client
+configure acknowledgement places the actual committed size under the
+latest pointer. Release before acknowledgement retains the final position.
+Escape or seat cancellation re-requests the original layout on the original
+output if it still exists. Duplicate or superseded tagged replies cannot
+reset the window position. No additional timers or overlay promotion while
+this new restore grab is active.
+
+Run `test-seat` and `test-protocols` from `src/native` in both Debug and
+ReleaseSafe, as for the existing native fixture qualification. Manual:
+drag a maximized and then a snapped Wayland window across the desktop and
+across outputs; release before and after the client resizes, and press
+Escape before and after the restore commit. Check that a click without the
+threshold leaves the placement unchanged, fullscreen remains fixed, and
+the pointer stays within the restored window. Automatic split tiling,
+Xwayland, missing restore data, and pointer edge-snap/drop-preview remain
+separate work.

@@ -14,6 +14,7 @@ struct grab {
   struct surface *target;
   struct rediwm_snap initial, requested;
   uint32_t edges;
+  bool restore_mode, restore_started;
 };
 
 struct seat {

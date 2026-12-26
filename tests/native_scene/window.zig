@@ -387,3 +387,150 @@ test "configured floating rules and explicit native window override share actual
     c.desktop_layout_sync(&server);
     try expect(!surface.automatic_override and !surface.automatic_floating);
 }
+
+test "manual maximize drag follows the latest pointer on a delayed acknowledged client size" {
+    var server: c.struct_server = .{ .head_count = 2 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].box = .{ .x = -800, .width = 800, .height = 600 };
+    server.heads[0].usable = .{ .x = -800, .width = 800, .height = 560 };
+    server.heads[0].mode.identity = 11;
+    server.heads[1].box = .{ .width = 640, .height = 480 };
+    server.heads[1].mode.identity = 12;
+    var tree: c.struct_rediwm_tree = .{};
+    tree.node.x = -800;
+    const role = h.entries[1].handle();
+    var s: c.struct_surface = .{
+        .server = &server,
+        .tree = &tree,
+        .base = role,
+        .role = role,
+        .top = h.entries[2].handle(),
+        .map_id = 1,
+        .phase = c.ACKED,
+        .maximized = true,
+        .restore = .{ .x = -600, .y = 80, .width = 400, .height = 300 },
+    };
+    s.root = &s;
+    s.window.geometry = .{ .width = 800, .height = 560 };
+    s.window.ack.state = c.XDG_TOPLEVEL_STATE_MAXIMIZED;
+    c.wl_list_insert(&server.surfaces, &s.link);
+    defer c.wl_array_release(&s.serials);
+    try expect(c.window_drag_restore_can(&s));
+    s.pending_window.ack = .{ .serial = 1, .state = 0 };
+    try expect(!c.window_drag_restore_can(&s));
+    s.pending_window.ack = .{};
+    try expect(c.window_drag_restore_start(&s, -400, 20, 50, 70));
+    try expect(!s.maximized and s.drag_restore.pending and tree.node.x == -800);
+    try expect(entries(&s).len == 1 and entries(&s)[0].restore_drag != 0 and entries(&s)[0].box.width == 400);
+    const first = entries(&s)[0].serial;
+    c.window_focus(&server, &s);
+    try expect(entries(&s).len == 2 and entries(&s)[1].restore_drag == entries(&s)[0].restore_drag);
+    const duplicate = entries(&s)[1].serial;
+    c.window_drag_restore_update(&s, 100, 90);
+    try expect(tree.node.x == -800 and entries(&s).len == 2);
+    c.window_drag_restore_end(&s, false);
+    try expect(s.drag_restore.pending and !s.drag_restore.held);
+    try expect(c.window_take_configure(&s, first));
+    var update: c.struct_update = .{ .window = s.pending_window, .image = @ptrCast(&tree) };
+    update.window.geometry = .{ .x = 3, .y = 4, .width = 380, .height = 280 };
+    c.window_apply(&s, &update);
+    var box = c.window_bounds(&s);
+    try expect(box.x == -90 and box.y == 70 and box.width == 380 and !s.drag_restore.pending and s.restore.width == 0);
+    // A later ordinary move wins over a previously queued activation reply.
+    tree.node.x += 20;
+    try expect(c.window_take_configure(&s, duplicate));
+    update.window.ack = s.pending_window.ack;
+    update.window.geometry.x += 2;
+    c.window_apply(&s, &update);
+    box = c.window_bounds(&s);
+    try expect(box.x == -70 and box.y == 70);
+}
+
+test "manual tile restore cancel supersedes stale acknowledgments and returns to original output" {
+    var server: c.struct_server = .{ .head_count = 2 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    server.heads[0].usable = .{ .width = 800, .height = 560 };
+    server.heads[0].mode.identity = 11;
+    server.heads[1].box = .{ .x = 800, .width = 640, .height = 480 };
+    server.heads[1].mode.identity = 12;
+    var tree: c.struct_rediwm_tree = .{};
+    const role = h.entries[1].handle();
+    const saved: c.struct_rediwm_snap = .{ .x = 100, .y = 80, .width = 300, .height = 240 };
+    var s: c.struct_surface = .{ .server = &server, .tree = &tree, .base = role, .role = role, .top = h.entries[2].handle(), .map_id = 1, .phase = c.ACKED, .tile = 1, .restore = saved };
+    s.root = &s;
+    s.window.geometry = .{ .width = 400, .height = 560 };
+    const tiled = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT | c.XDG_TOPLEVEL_RESIZE_EDGE_TOP | c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    s.window.ack.tiled_edges = tiled;
+    c.wl_list_insert(&server.surfaces, &s.link);
+    defer c.wl_array_release(&s.serials);
+    s.fullscreen = true;
+    try expect(!c.window_drag_restore_can(&s));
+    s.fullscreen = false;
+    server.locker = @ptrCast(&tree);
+    try expect(!c.window_drag_restore_start(&s, 200, 10, 220, 30));
+    server.locker = null;
+    s.automatic_box = .{ .width = 400, .height = 560 };
+    try expect(!c.window_drag_restore_can(&s));
+    s.automatic_box = .{};
+    try expect(c.window_drag_restore_start(&s, 200, 10, 240, 50));
+    const stale = entries(&s)[0].serial;
+    // The next motion while the session is locked must cancel, not update
+    // the pending anchor; the real seat reset uses the same cancel path.
+    server.locker = @ptrCast(&tree);
+    c.window_drag_restore_update(&s, 260, 70);
+    server.locker = null;
+    try expect(s.tile == 1 and !s.drag_restore.pending and std.meta.eql(s.restore, saved));
+    const cancel = entries(&s)[1].serial;
+    try expect(c.window_take_configure(&s, stale));
+    var update: c.struct_update = .{ .window = s.pending_window, .image = @ptrCast(&tree) };
+    update.window.geometry = .{ .width = 300, .height = 240 };
+    c.window_apply(&s, &update);
+    try expect(tree.node.x == 0 and tree.node.y == 0 and s.tile == 1);
+    try expect(c.window_take_configure(&s, cancel));
+    update.window.ack = s.pending_window.ack;
+    update.window.geometry = .{ .width = 400, .height = 560 };
+    c.window_apply(&s, &update);
+    s.pending_window.ack = .{};
+    try expect(s.window.ack.tiled_edges == tiled and c.window_drag_restore_can(&s));
+
+    try expect(c.window_drag_restore_start(&s, 200, 10, 850, 70));
+    try expect(c.window_take_configure(&s, entries(&s)[0].serial));
+    update.window.ack = s.pending_window.ack;
+    update.window.geometry = .{ .width = 300, .height = 240 };
+    c.window_apply(&s, &update);
+    try expect(tree.node.x == 700 and tree.node.y == 60);
+    c.window_drag_restore_update(&s, 1000, 90);
+    try expect(tree.node.x == 850 and tree.node.y == 80);
+    s.visual.primary = 1;
+    c.window_drag_restore_end(&s, true);
+    try expect(entries(&s)[0].box.x == 0 and entries(&s)[0].box.width == 400 and s.tile == 1);
+    try expect(c.window_take_configure(&s, entries(&s)[0].serial));
+    update.window.ack = s.pending_window.ack;
+    update.window.geometry = .{ .width = 400, .height = 560 };
+    c.window_apply(&s, &update);
+    try expect(tree.node.x == 0 and tree.node.y == 0 and std.meta.eql(s.restore, saved));
+
+    // A client request for a new cover supersedes the held restore.
+    s.pending_window.ack = .{};
+    s.visual.primary = 0;
+    try expect(c.window_drag_restore_start(&s, 200, 10, 300, 90));
+    const superseded = entries(&s)[0].serial;
+    h.entries[2].data = &s;
+    defer h.entries[2].data = null;
+    c.window_requests.set_maximized.?(null, s.top);
+    try expect(s.maximized and !s.drag_restore.pending and !s.drag_restore.held and std.meta.eql(s.restore, saved));
+    const cover = entries(&s)[1].serial;
+    try expect(c.window_take_configure(&s, superseded));
+    update.window.ack = s.pending_window.ack;
+    update.window.geometry = .{ .width = 300, .height = 240 };
+    c.window_apply(&s, &update);
+    try expect(tree.node.x == 0 and tree.node.y == 0);
+    try expect(c.window_take_configure(&s, cover));
+    update.window.ack = s.pending_window.ack;
+    update.window.geometry = .{ .width = 800, .height = 560 };
+    c.window_apply(&s, &update);
+    try expect(s.window.ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED and tree.node.x == 0 and tree.node.y == 0);
+}

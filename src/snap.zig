@@ -33,7 +33,7 @@ pub const OpenEdges = struct {
 /// The pointer snaps within this many layout px of an open output edge.
 pub const edge_px = 2;
 /// A maximized or tiled window stays put until a drag travels this far.
-pub const unsnap_px = 12;
+pub const unsnap_px = model.unsnap_px;
 /// A press on a control band segment is a click until the pointer travels
 /// this far (layout px); then it moves the window.
 pub const click_slop_px = 5;

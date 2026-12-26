@@ -2,6 +2,7 @@
 // part of the logical client box, so there are no frame insets.
 const c = @import("native_scene");
 const resize = @import("resize.zig");
+const snap = @import("snap_model.zig");
 const focus = @import("native_seat_focus.zig");
 const Seat = c.struct_seat;
 const Surface = c.struct_surface;
@@ -52,6 +53,15 @@ pub fn update(seat: *Seat) void {
     const surface: *Surface = grab.target;
     const dx = c.wl_fixed_to_double(seat.x) - c.wl_fixed_to_double(seat.press_x);
     const dy = c.wl_fixed_to_double(seat.y) - c.wl_fixed_to_double(seat.press_y);
+    if (grab.restore_mode) {
+        const x = c.wl_fixed_to_double(seat.x);
+        const y = c.wl_fixed_to_double(seat.y);
+        if (!grab.restore_started) {
+            if (@abs(dx) < snap.unsnap_px and @abs(dy) < snap.unsnap_px) return;
+            grab.restore_started = c.window_drag_restore_start(surface, c.wl_fixed_to_double(seat.press_x), c.wl_fixed_to_double(seat.press_y), x, y);
+        } else c.window_drag_restore_update(surface, x, y);
+        return;
+    }
     if (grab.edges == 0) {
         var box = grab.initial;
         box.x = offset(box.x, @intFromFloat(@round(dx)));
@@ -68,6 +78,10 @@ pub fn end(seat: *Seat, cancel: bool) void {
     const grab = seat.grab;
     seat.grab = .{};
     if (grab.target == null) return;
+    if (grab.restore_mode) {
+        if (grab.restore_started) c.window_drag_restore_end(grab.target, cancel);
+        return;
+    }
     if (grab.edges != 0)
         c.window_resize(grab.target, if (cancel) grab.initial else grab.requested, grab.edges, false)
     else if (cancel) moveTo(grab.target, grab.initial);
@@ -82,21 +96,22 @@ fn fixedLayout(surface: *const Surface) bool {
 pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, edges: u32) callconv(.c) void {
     const surface: *Surface = raw;
     const seat: *Seat = surface.server.*.seat;
-    if (fixedLayout(surface)) return;
+    const restore_mode = fixedLayout(surface);
+    if (restore_mode and (edges != 0 or !c.window_drag_restore_can(surface))) return;
     if (c.wl_resource_get_user_data(binding) != @as(?*anyopaque, seat) or seat.buttons == 0 or event != seat.press_serial or
         seat.hover == null or seat.hover.*.root != raw or !focus.mapped(surface)) return;
     const box = c.window_bounds(surface);
     if (box.width < 1 or box.height < 1 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return;
-    startGrab(seat, surface, box, edges);
+    startGrab(seat, surface, box, edges, restore_mode);
 }
 
-fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32) void {
+fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode: bool) void {
     seat.press_serial = 0;
-    seat.grab = .{ .target = surface, .initial = box, .edges = edges };
+    seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode };
     focus.hover(seat, null);
     c.pointer_sync(seat);
     c.window_raise(surface);
-    if (edges != 0) @import("native_repaint_origin.zig").emit(surface.server, .seat_grab_start_grab);
+    if (edges != 0 or restore_mode) @import("native_repaint_origin.zig").emit(surface.server, .seat_grab_start_grab);
     update(seat);
 }
 
@@ -136,7 +151,7 @@ pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action:
             seat.y = py;
             seat.press_x = px;
             seat.press_y = py;
-            startGrab(seat, surface, box, edges);
+            startGrab(seat, surface, box, edges, false);
             return true;
         }
         if (seat.grab.target != target or seat.grab.edges != edges or seat.grab.initial.x != 128 or seat.grab.initial.y != 128) return false;
@@ -158,7 +173,7 @@ pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action:
         seat.y = py;
         seat.press_x = px;
         seat.press_y = py;
-        startGrab(seat, surface, box, 0);
+        startGrab(seat, surface, box, 0, false);
         return true;
     }
     if (action != 2 or seat.grab.target != target or seat.grab.edges != 0) return false;

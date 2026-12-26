@@ -28,6 +28,7 @@ fn resetRole(surface: *Surface) void {
     surface.pending_window = .{};
     surface.window = .{};
     surface.restore = .{};
+    surface.drag_restore = .{};
     surface.fullscreen_head = null;
     surface.maximized = false;
     surface.tile = 0;

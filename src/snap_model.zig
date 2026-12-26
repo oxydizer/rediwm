@@ -1,6 +1,9 @@
 //! Renderer-independent half/quarter tile model and key transitions.
 const std = @import("std");
 
+/// Shared logical-pixel threshold for dragging out of a fixed placement.
+pub const unsnap_px = 12;
+
 pub const Tile = enum { left, right, top_left, top_right, bottom_left, bottom_right };
 
 pub const Layout = union(enum) {

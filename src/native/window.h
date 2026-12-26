@@ -12,8 +12,18 @@ struct size_limits {
 };
 
 struct window_configure {
-  uint32_t serial, edges, state, tiled_edges;
+  uint32_t serial, edges, state, tiled_edges, restore_drag;
   struct rediwm_snap box;
+};
+
+/* A manual fixed-layout drag waits for a tagged floating configure commit.
+ * The anchor is in logical coordinates, independent of buffer scale. */
+struct window_restore_drag {
+  uint32_t generation, tile;
+  bool pending, held, maximized, automatic_override, automatic_floating;
+  uint64_t output_id;
+  struct rediwm_snap original_restore, initial;
+  double fraction_x, offset_y, pointer_x, pointer_y;
 };
 
 struct window_state {
@@ -48,4 +58,8 @@ void window_geometry(struct wl_client *client, struct wl_resource *resource,
 void window_apply(struct surface *surface, struct update *update);
 struct rediwm_snap window_bounds(struct surface *surface);
 void window_resize(struct surface *surface, struct rediwm_snap box, uint32_t edges, bool active);
+bool window_drag_restore_can(struct surface *);
+bool window_drag_restore_start(struct surface *, double press_x, double press_y, double x, double y);
+void window_drag_restore_update(struct surface *, double x, double y);
+void window_drag_restore_end(struct surface *, bool cancel);
 extern const struct xdg_toplevel_interface window_requests;
