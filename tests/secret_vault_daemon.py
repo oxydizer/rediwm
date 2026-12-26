@@ -6,6 +6,8 @@ import hmac
 import os
 import re
 import shutil
+import socket
+import struct
 from pathlib import Path
 import subprocess
 import sys
@@ -56,7 +58,7 @@ def synthetic_encrypt(key, value):
         destroy(ctx)
 
 
-def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None, wait_reaped=None):
+def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None, wait_reaped=None, lifecycle=None):
     gio = C.CDLL("libgio-2.0.so.0")
     P = C.c_void_p
     S = C.c_char_p
@@ -153,6 +155,52 @@ def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None, wait_
     b = None
     try:
         b = peer()
+        if lifecycle is not None:
+            send, wait_child, reap, submit, close_control = lifecycle
+            prompt_iface = "org.freedesktop.Secret.Prompt"
+            def locked():
+                return "<true>" in call(a, ALIAS, PROPS, "Get", f"('{COLLECTION_IFACE}', 'Locked')")
+            def offer():
+                response = call(a, ROOT, IFACE, "Unlock", f"([objectpath '{ALIAS}'],)")
+                found = re.findall(re.escape(ROOT) + r"/prompt/[0-9]+", response)
+                assert len(found) == 1, response
+                call(a, found[0], prompt_iface, "Prompt", "('',)")
+                return found[0], wait_child(found[0])
+            assert locked()
+            call(a, ROOT, IFACE, "Unlock", f"([objectpath '{ALIAS}'],)", expected_error="AccessDenied")
+            send(1)  # verified desktop ready; not an unlock
+            old_session, _ = open_session(a)
+            assert locked()
+            retired_prompt, retired_pid = offer()
+            send(2)  # screen lock while child is waiting on its private pipes
+            assert locked()
+            reap(retired_pid)
+            call(a, old_session, session_iface, "Close", expected_error="UnknownMethod")
+            call(a, retired_prompt, prompt_iface, "Prompt", "('',)", expected_error="UnknownMethod")
+            call(a, ROOT, IFACE, "Unlock", f"([objectpath '{ALIAS}'],)", expected_error="AccessDenied")
+            send(1)
+            assert locked()
+            good_prompt, good_pid = offer()
+            assert good_prompt != retired_prompt
+            submit(good_prompt)
+            deadline = time.monotonic() + 15
+            while locked() and time.monotonic() < deadline:
+                time.sleep(.025)
+            assert not locked(), "new local synthetic authentication did not unlock"
+            reap(good_pid)
+            item_path = COLLECTION + "/1"
+            call(a, item_path, PROPS, "Get", "('org.freedesktop.Secret.Item', 'Label')")
+            new_session, _ = open_session(a)
+            send(3)  # suspend retires unlocked item and session paths
+            assert locked()
+            call(a, item_path, PROPS, "Get", "('org.freedesktop.Secret.Item', 'Label')", expected_error="UnknownMethod")
+            call(a, new_session, session_iface, "Close", expected_error="UnknownMethod")
+            send(1)
+            assert locked(), "resume unlocked without local consent"
+            _, final_pid = offer()
+            close_control()  # supervisor EOF while a real child exists
+            reap(final_pid)
+            return
         if prompt_accept is not None:
             signal_type = C.CFUNCTYPE(None, P, S, S, S, S, P, P)
             subscribe = bind("g_dbus_connection_signal_subscribe", C.c_uint,
