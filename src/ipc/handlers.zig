@@ -74,6 +74,7 @@ pub fn handleRequest(
     allocator: std.mem.Allocator,
     client: ?*Client,
 ) !protocol.Response {
+    if (server.prompt_capture.blocked) return .{ .err = "AuthenticationActive" };
     if (server.locker != null) return .{ .err = "SessionLocked" };
     if (client) |c_ptr| {
         if (c_ptr.sandbox) |sandbox| {

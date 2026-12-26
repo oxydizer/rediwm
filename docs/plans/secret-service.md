@@ -677,3 +677,59 @@ unlocked state. Before enabling a live provider, lose the desktop authority
 fail closed on channel error and either require the next compositor to start
 locked or end the session. Test the failed-lock-report + crash/restart path
 with synthetic inputs in the separate trusted authority increment.
+
+
+### Login/power observation and crash fence (private authority prerequisite)
+
+The real login supervisor now starts any replacement compositor locked if
+the predecessor had an attached private provider relay. This conservative
+rule runs after final reports are drained, including process-exit-before-EOF
+and stale unlocked reports. The retired provider is not restarted. An
+ordinary login with no relay keeps its existing restart policy. The actual
+private session-loop fixture makes a compositor lose its control write
+side and crash after a stale unlock, then proves its replacement receives
+the lock request before readiness and has no provider reporting selector.
+
+Successful ordinary publication creates a new generation. Re-publication
+retires prior interactive routes, clears old authority and cannot open a
+prompt on an unlocked report alone. The fixture-only explicit confirmation
+is bound to the currently published generation; it is not a live input
+attestation. The test exercises the actual private actor and bus before
+and after re-publication.
+
+The actual power link now accepts an owner observation only from the bus
+daemon's complete GetNameOwner reply with a unique name. Selected session
+paths come only from a complete GetSession reply from that exact owner and
+the current generation, with backend-specific canonical paths (CK2 also
+requires its exact selected path). Owner reset invalidates pending and
+observed generations; matching Lock signals must have the current owner,
+selected path and complete empty payload. Malformed/ambiguous replies,
+subscription enqueue errors, malformed owner changes, disconnect and
+signal identity failures report defensive loss only. Saturation cannot
+reuse an observation generation. The existing power test suite adds an
+invalid path followed by a new owner and valid selected path.
+
+This is not a positive production authority claim: a queued AddMatch is not
+a subscription acknowledgement, a returned path alone does not establish
+current Active/local/session identity, and LockedHint is a write, not an
+unlock proof. Before live activation, verify actual subscription replies,
+query current selected identity/Active after successful subscription,
+retire on owner/path/session removal and ambiguous state, bind that observed
+generation to the supervisor's verified lease, hold the real delay
+inhibitor until bounded retirement, and qualify protected input/capture
+fences independently. No ordinary readiness or resume unlocks a vault.
+
+
+Independent review: a valid or malformed owner change must invalidate the
+old sender, selected path, pending replies and generation before any
+fallible signal-handler registration. The shared retirement helper is tested
+with a failed re-registration; stale work cannot remain current.
+
+The existing authority-ready packet is only a synthetic fixture assertion:
+it carries no generation or verified lease attestation. A delayed future
+positive observation requires a protocol-bound generation and confirmed
+lease identity, not merely the receiver's current counter. Before public
+provider exposure, retire the previous authority and sensitive routes
+**before** publishing a replacement activation environment, not after
+publication. These remain production gates; the current fixture-only
+re-publication test does not qualify that ordering for a live provider.

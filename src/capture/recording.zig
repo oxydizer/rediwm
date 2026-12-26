@@ -15,6 +15,7 @@ const Self = @This();
 client: ?*wl.Client = null,
 client_destroy: wl.Listener(*wl.Client) = .init(disconnected),
 child: ?*Child = null,
+prompt_retired: bool = false,
 timer: ?*wl.EventSource = null,
 /// The frozen default-destination base; the actual published path (collision
 /// suffix included) arrives from the recorder over `publish_fd`.
@@ -41,7 +42,7 @@ pub fn startWindow(self: *Self, server: *Server, output: *Output, id: u64) void 
 }
 
 fn launch(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box, window_id: ?u64) !void {
-    if (server.greeter_mode or server.locker != null or server.polkit_dialog != null or
+    if (server.greeter_mode or server.prompt_capture.blocked or server.locker != null or server.polkit_dialog != null or
         server.capture_mgr == null or !output.isAvailable()) return error.CaptureUnavailable;
     if (self.child != null) return error.RecordingInProgress;
     const identifier = if (window_id) |id| blk: {
@@ -118,6 +119,7 @@ fn launch(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box, window_
     publish_write = -1;
     const pid = child.id orelse return error.NoChildProcess;
     @import("../session/app_scope.zig").place(server, pid, "rediwm-recorder");
+    self.prompt_retired = false;
     self.child = try Child.watch(gpa, loop, pid, self, exited);
     self.client = client;
     self.window_id = window_id;
@@ -156,7 +158,7 @@ pub fn deinit(self: *Self) void {
 }
 
 pub fn toggle(server: *Server) void {
-    if (server.greeter_mode or server.locker != null or server.polkit_dialog != null) return;
+    if (server.greeter_mode or server.prompt_capture.blocked or server.locker != null or server.polkit_dialog != null) return;
     if (server.recording.child != null) {
         server.recording.stop();
         return;
@@ -210,6 +212,7 @@ fn exited(owner: ?*anyopaque, _: *Child, status: ?u32) void {
         if (result_fd >= 0) _ = c.close(result_fd);
         gpa.free(base);
     }
+    if (self.prompt_retired or server.prompt_capture.blocked) return;
     if (status) |value| {
         if (std.posix.W.IFEXITED(value) and std.posix.W.EXITSTATUS(value) == 0) {
             // The recorder reported the destination it actually published;

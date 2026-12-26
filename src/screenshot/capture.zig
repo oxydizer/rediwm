@@ -36,7 +36,6 @@ pub const Manager = struct {
     allocator: std.mem.Allocator,
     worker_pool: *worker.WorkerPool,
     pending_jobs: std.ArrayList(PendingJob),
-    next_job_id: u64 = 1,
     frame_seq: u64 = 1,
 
     pub fn create(server: *Server, allocator: std.mem.Allocator) !*Manager {
@@ -66,6 +65,13 @@ pub const Manager = struct {
         mgr.pending_jobs.deinit(mgr.allocator);
         global_mgr = null;
         mgr.allocator.destroy(mgr);
+    }
+
+    pub fn cancelForPrompt(mgr: *Manager) void {
+        while (mgr.pending_jobs.pop()) |pending| {
+            var job = pending;
+            failJob(&job, "AuthenticationActive");
+        }
     }
 
     pub fn cancelForOutput(mgr: *Manager, output: *Output) void {
@@ -117,7 +123,7 @@ pub const Manager = struct {
         auto_path: bool,
     ) !protocol.Response {
         if (mgr.server.locker != null) return .{ .err = "SessionLocked" };
-        if (mgr.server.polkit_dialog != null) return .{ .err = "AuthenticationActive" };
+        if (mgr.server.prompt_capture.blocked or mgr.server.polkit_dialog != null) return .{ .err = "AuthenticationActive" };
         if (mgr.pending_jobs.items.len + mgr.worker_pool.outstanding >= worker.WorkerPool.max_jobs) {
             return .{ .err = "Busy" };
         }
@@ -268,8 +274,7 @@ pub const Manager = struct {
             } else |_| {}
         };
 
-        const job_id = mgr.next_job_id;
-        mgr.next_job_id += 1;
+        const job_id = mgr.server.prompt_capture.admitScreenshot() catch |err| return .{ .err = @errorName(err) };
 
         const out_name = std.mem.span(target_output.wlr_output.name);
         const dup_out_name = try mgr.allocator.dupe(u8, out_name);
@@ -413,7 +418,7 @@ pub const Manager = struct {
     }
 
     fn processPendingJob(mgr: *Manager, job: *PendingJob) void {
-        if (mgr.server.polkit_dialog != null) {
+        if (mgr.server.prompt_capture.blocked or mgr.server.polkit_dialog != null) {
             failJob(job, "AuthenticationActive");
             return;
         }
@@ -606,6 +611,11 @@ fn failJob(job: *PendingJob, err_msg: []const u8) void {
 }
 
 fn onWorkerComplete(res: worker.Result) void {
+    const mgr = global_mgr orelse return;
+    mgr.server.prompt_capture.deliver(res, publishResult);
+}
+
+fn publishResult(res: worker.Result) void {
     const mgr = global_mgr orelse return;
     if (res.client_id == null) {
         const picker = @import("selector.zig");

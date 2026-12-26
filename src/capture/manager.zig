@@ -120,7 +120,7 @@ pub const Manager = struct {
 
     fn handleNewSession(listener: *wl.Listener(*wlr.ExtImageCopyCaptureSessionV1), session: *wlr.ExtImageCopyCaptureSessionV1) void {
         const mgr: *Manager = @fieldParentPtr("new_session", listener);
-        if (mgr.server.polkit_dialog != null or mgr.server.locker != null) {
+        if (mgr.server.prompt_capture.blocked or mgr.server.polkit_dialog != null or mgr.server.locker != null) {
             // Reject before allocation, so OOM cannot bypass authentication.
             // Wayland disconnects the failed client without dispatching a
             // queued frame request; no wlroots object is freed on its own stack.
@@ -169,6 +169,7 @@ pub const Manager = struct {
         request: *wlr.ExtForeignToplevelImageCaptureSourceManagerV1.Request,
     ) void {
         const mgr: *Manager = @fieldParentPtr("new_toplevel_request", listener);
+        if (mgr.server.prompt_capture.blocked) return;
         const toplevel = mgr.server.findToplevelByForeignHandle(request.toplevel_handle) orelse {
             if (mgr.server.recording.client == request.client and mgr.server.recording.window_id != null)
                 request.client.postImplementationError("selected window unavailable");
@@ -297,7 +298,7 @@ pub const Manager = struct {
     /// wlroots copies in its own commit listener, so refusing means
     /// disconnecting the client first, as `handleNewSession` does.
     pub fn guardScreencopy(mgr: *Manager, output: *wlr.Output) void {
-        const refuse = mgr.server.polkit_dialog != null or mgr.server.locker != null;
+        const refuse = mgr.server.prompt_capture.blocked or mgr.server.polkit_dialog != null or mgr.server.locker != null;
         var copying = false;
         var iterator = mgr.screencopy.frames.safeIterator(.forward);
         while (iterator.next()) |frame| {

@@ -207,7 +207,8 @@ pub fn start(lease: anytype, enabled: bool, qualified_provider_installed: bool, 
 pub const Relay = struct {
     owned: *Owned,
     published: bool = false,
-    authority: bool = false,
+    publication_generation: u64 = 0,
+    authority_generation: ?u64 = null,
     retired: bool = false,
     receipt: ?*const fn (u64, protocol.Event) void = null,
     authority_receipt: ?*const fn () void = null,
@@ -223,14 +224,24 @@ pub const Relay = struct {
     pub fn publishResult(self: *Relay, ok: bool) !void {
         if (!self.active()) return;
         if (!ok) return self.stop(.bus_lost);
+        // A new publication is not a continuation of an older authority.
+        // Retire previous interactive routes before accepting another
+        // observation; no ordinary readiness grants input authority.
+        if (self.published) try self.forward(.screen_locked);
+        self.publication_generation = std.math.add(u64, self.publication_generation, 1) catch return self.stop(.bus_lost);
+        self.authority_generation = null;
         self.published = true;
     }
 
     pub fn confirmAuthority(self: *Relay) void {
         if (self.active() and self.published) {
-            self.authority = true;
+            self.authority_generation = self.publication_generation;
             if (self.authority_receipt) |receipt| receipt();
         }
+    }
+
+    fn authorityCurrent(self: *const Relay) bool {
+        return self.published and self.authority_generation != null and self.authority_generation.? == self.publication_generation;
     }
 
     fn forward(self: *Relay, event: protocol.Event) !void {
@@ -241,7 +252,7 @@ pub const Relay = struct {
 
     pub fn lockChanged(self: *Relay, locked: bool) !void {
         if (locked) return self.forward(.screen_locked);
-        if (self.published and self.authority) try self.forward(.ready_unlocked);
+        if (self.authorityCurrent()) try self.forward(.ready_unlocked);
     }
 
     pub fn suspended(self: *Relay) !void {
@@ -256,13 +267,13 @@ pub const Relay = struct {
     /// and the isolated group is gone. This
     /// never restarts the provider, even after later ready/unlock reports.
     pub fn retirementBarrier(self: *Relay, primary: bool) !bool {
-        const qualified = primary and self.active() and self.published and self.authority;
+        const qualified = primary and self.active() and self.authorityCurrent();
         if (!qualified) {
             try self.stop(.session_ended);
             return false;
         }
         self.retired = true;
-        self.authority = false;
+        self.authority_generation = null;
         self.published = false;
         _ = try self.owned.stopImpl(.session_ended, true);
         const evidence = self.owned.stop_evidence orelse return false;
@@ -271,7 +282,7 @@ pub const Relay = struct {
 
     pub fn stop(self: *Relay, event: ?protocol.Event) !void {
         self.retired = true;
-        self.authority = false;
+        self.authority_generation = null;
         self.published = false;
         if (self.owned.handle != null) _ = try self.owned.stop(event);
     }

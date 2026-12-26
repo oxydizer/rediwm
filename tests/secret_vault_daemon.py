@@ -826,14 +826,25 @@ os.close(4)
         compositor = root / "rediwm-secret-compositor-fixture"
         if session_loop:
             compositor.write_text(f"#!{sys.executable}\n" + r'''
-import os, socket
+import os, resource, signal, socket
 from pathlib import Path
 root = Path(os.environ["XDG_RUNTIME_DIR"])
-assert os.environ.get("REDIWM_SECRET_LIFECYCLE") == "1"
 fd = int(os.environ["REDIWM_SESSION_FD"])
 assert fd >= 3
 channel = socket.socket(fileno=fd)
 assert channel.type == socket.SOCK_SEQPACKET
+if (root / "restart-expected").exists():
+    # A fresh child, not a new authority source; provider must stay retired.
+    assert os.environ.get("REDIWM_SECRET_LIFECYCLE") is None
+    assert channel.recv(32) == b"lock", "replacement compositor received no lock fence"
+    ready = b'{"WAYLAND_DISPLAY":"synthetic-only","XDG_CURRENT_DESKTOP":"rediwm"}'
+    assert channel.send(ready) == len(ready)
+    assert channel.recv(32) == b"ready"
+    (root / "restart-observed").touch()
+    assert os.read(0, 1) == b""
+    channel.close()
+    raise SystemExit(0)
+assert os.environ.get("REDIWM_SECRET_LIFECYCLE") == "1"
 # Emulate exactly the private compositor readiness exchange, not a public
 # command or logind identity. Before authority, even an explicit unlock
 # report must not make a prompt possible.
@@ -853,6 +864,24 @@ while True:
     if value == b"\x08":
         report(b"x" * 16385)  # one byte beyond supervisor packet buffer
         continue
+    if value == b"\x0b":
+        report(b'{"WAYLAND_DISPLAY":"synthetic-only","XDG_CURRENT_DESKTOP":"rediwm"}')
+        assert channel.recv(32) == b"ready"
+        report(b"unlocked")
+        (root / "republished").touch()
+        continue
+    if value == b"\x0c":
+        report(b"secret-authority-ready")
+        continue
+    if value == b"\x0a":
+        # Leave a stale unlocked report queued, lose the channel as the
+        # actual failed lock-report path does, then crash without a lock.
+        report(b"unlocked")
+        (root / "restart-expected").touch()
+        channel.shutdown(socket.SHUT_WR)
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        os.kill(os.getpid(), signal.SIGABRT)
+        raise AssertionError("SIGABRT did not terminate fixture")
     if value == b"\x09":
         report(b"secret-retire-barrier")
         channel.settimeout(8)
@@ -1252,6 +1281,49 @@ else:
                         if mode == "barrier_group_member":
                             reap(int((root / (mode + "-orphan")).read_text()))
                     print("PASS: terminal send failure, SIGTERM escalation or surviving group member refuses ACK even with exit status zero; voluntary ACK without group cleanup")
+                    # A failed lock delivery followed by a crash must restart
+                    # locked even when stale unlocked data won the poll race.
+                    daemon, provider_pid = start_supervised()
+                    # Ordinary publication creates a new lease generation;
+                    # even an unlock report cannot inherit old authority.
+                    daemon.stdin.write(bytes([11]))
+                    daemon.stdin.flush()
+                    assert receipt(daemon, timeout=10) == "REPORTED 1 2"
+                    deadline = time.monotonic() + 10
+                    while not (root / "republished").exists() and time.monotonic() < deadline:
+                        assert daemon.poll() is None
+                        time.sleep(.025)
+                    assert (root / "republished").exists()
+                    denied = subprocess.run(["gdbus", "call", "--address", address, "--dest", SERVICE,
+                                             "--object-path", ROOT, "--method", IFACE + ".Unlock",
+                                             f"[objectpath '{ALIAS}']", "--timeout", "2"],
+                                            capture_output=True, text=True, timeout=4)
+                    assert denied.returncode != 0 and "AccessDenied" in denied.stderr, denied
+                    # No ready_unlocked receipt may arrive from republishing.
+                    assert not select.select([daemon.stdout], [], [], .1)[0]
+                    daemon.stdin.write(bytes([12]))
+                    daemon.stdin.flush()
+                    assert receipt(daemon, timeout=10) == "AUTHORITY_READY"
+                    daemon.stdin.write(bytes([1]))
+                    daemon.stdin.flush()
+                    assert receipt(daemon, timeout=10) == "REPORTED 2 1"
+                    (root / "republished").unlink()
+                    print("PASS: re-publication retires prior authority; only separately confirmed synthetic generation permits interaction")
+                    daemon.stdin.write(bytes([10]))
+                    daemon.stdin.flush()
+                    deadline = time.monotonic() + 15
+                    while not (root / "restart-observed").exists() and time.monotonic() < deadline:
+                        assert daemon.poll() is None, "supervisor stopped instead of locked replacement"
+                        time.sleep(.025)
+                    assert (root / "restart-observed").exists(), "replacement never demonstrated lock-before-ready"
+                    reap(provider_pid)
+                    assert daemon.poll() is None
+                    daemon.stdin.close()
+                    assert daemon.wait(timeout=10) == 0
+                    daemon.stdout.close()
+                    (root / "restart-expected").unlink()
+                    (root / "restart-observed").unlink()
+                    print("PASS: lifecycle EOF/crash with stale unlock restarts locked; no provider restart")
                     # Defensive authority loss, EOF while the compositor is
                     # still alive, and an oversized private packet each retire
                     # provider custody without restarting the desktop.
