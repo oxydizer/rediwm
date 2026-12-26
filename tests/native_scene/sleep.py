@@ -166,6 +166,23 @@ def check_keyboard_light(display, lines, source, commands):
     source.sendall(struct.pack("=iii", ord("a"), 0, 0))
     assert told() == [3], "back, with the charger in"
 
+    # The charger and the session change at nearly the same time. Whatever was
+    # cut short, the light is right once this session is back.
+    for turn in range(8):
+        charger = bool(turn % 2)
+        laptop.plug(charger)
+        time.sleep(turn * .004)
+        commands.sendall(b"d")
+        assert commands.recv(32) == b"paused"
+        while display.control.recv(128).decode().split()[0] != "released":
+            pass
+        commands.sendall(b"e")
+        display.event("enabled")
+        display.event("enabled")
+        source.sendall(struct.pack("=iii", ord("a"), 0, 0))
+        asked = told()
+        assert laptop.light.read_text() == str(3 * charger) and len(asked) <= 1, (turn, asked, laptop.light.read_text())
+
     # Only a change by the firmware shows on the screen.
     time.sleep(1.5)
     display.drain_heads()

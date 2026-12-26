@@ -43,6 +43,14 @@ pub fn For(comptime Host: type, comptime Hooks: type) type {
         server: ?*Host = null,
         pending: ?Request = null,
         active: ?Request = null,
+        /// They come from the settings, not from the user at this moment.
+        pending_auto: bool = false,
+        active_auto: bool = false,
+        /// The settings no longer ask for the active one.
+        withdrawn: bool = false,
+        /// It ended before the device was asked: the session or the settings
+        /// changed. Says nothing about the device.
+        interrupted: bool = false,
         timer: ?*wl.EventSource = null,
         failed: bool = false,
         level: ?f32 = null,
@@ -64,16 +72,35 @@ pub fn For(comptime Host: type, comptime Hooks: type) type {
         len: usize = 0,
 
         pub fn query(self: *Brightness, server: *Host) void {
-            if (self.pending == null) self.pending = .query;
+            if (self.pending == null) {
+                self.pending = .query;
+                self.pending_auto = false;
+            }
             self.start(server);
         }
 
         pub fn set(self: *Brightness, server: *Host, level: f32) void {
             if (self.kind == .screen) Hooks.manual(server);
-            self.setAuto(server, level);
+            self.ask(server, level, false);
         }
 
         pub fn setAuto(self: *Brightness, server: *Host, level: f32) void {
+            self.ask(server, level, true);
+        }
+
+        /// Takes back what `setAuto` asked, unless the device was asked already.
+        pub fn cancelAuto(self: *Brightness) void {
+            if (self.pending_auto) self.pending = null;
+            self.pending_auto = false;
+            if (self.active_auto and self.active != null) self.withdrawn = true;
+        }
+
+        pub fn busy(self: *const Brightness) bool {
+            return self.active != null or self.pending != null;
+        }
+
+        fn ask(self: *Brightness, server: *Host, level: f32, auto: bool) void {
+            self.pending_auto = auto;
             const percent: u32 = @intFromFloat(@round(std.math.clamp(level, 0, 1) * 100));
             self.pending = .{ .percent = if (self.kind == .screen) @max(1, percent) else percent };
             self.start(server);
@@ -82,6 +109,7 @@ pub fn For(comptime Host: type, comptime Hooks: type) type {
         pub fn adjust(self: *Brightness, server: *Host, steps: i32) void {
             if (self.kind == .screen) Hooks.manual(server);
             const pending = self.pending orelse .query;
+            self.pending_auto = false;
             if (pending == .percent) {
                 const percent = @as(i64, pending.percent) + steps * step_percent;
                 self.pending = .{ .percent = @intCast(std.math.clamp(percent, 1, 100)) };
@@ -97,12 +125,17 @@ pub fn For(comptime Host: type, comptime Hooks: type) type {
             if (!Hooks.allowed(server)) {
                 // A pending key repeat must not survive a retired login.
                 self.pending = null;
+                self.pending_auto = false;
                 return;
             }
             if (self.active != null or self.pending == null) return;
             self.server = server;
             self.active = self.pending;
+            self.active_auto = self.pending_auto;
             self.pending = null;
+            self.pending_auto = false;
+            self.withdrawn = false;
+            self.interrupted = false;
             self.device = null;
             self.failed = false;
             if (Hooks.link(server)) |link| {
@@ -145,6 +178,17 @@ pub fn For(comptime Host: type, comptime Hooks: type) type {
                 if (link.owner_generation != self.generation) return self.discardStale();
                 return self.finish(if (self.snapshot) |device| device.level() else null);
             }
+            if (self.active_auto) {
+                // A newer level is known by now: only that one is written.
+                if (self.pending) |newer| if (newer == .percent) {
+                    self.active = newer;
+                    self.active_auto = self.pending_auto;
+                    self.pending = null;
+                    self.pending_auto = false;
+                    self.withdrawn = false;
+                };
+                if (self.withdrawn) return self.interrupt();
+            }
             const device = self.snapshot orelse return self.fallback();
             if (self.active.? == .query or self.active.?.target(self.kind, device) == device.current)
                 return self.finish(device.level());
@@ -167,7 +211,7 @@ pub fn For(comptime Host: type, comptime Hooks: type) type {
         fn writeNative(self: *Brightness) void {
             const link = Hooks.link(self.server.?) orelse return self.finish(null);
             const device = &self.device.?;
-            if (!Hooks.active(self.server.?)) return self.finish(null);
+            if (self.withdrawn or !Hooks.active(self.server.?)) return self.interrupt();
             const path = link.session_path orelse return self.fallback();
             const sender = link.signal_sender orelse return self.fallback();
             self.generation = link.owner_generation;
@@ -206,7 +250,10 @@ pub fn For(comptime Host: type, comptime Hooks: type) type {
 
         fn fallback(self: *Brightness) void {
             const server = self.server.?;
-            if (!Hooks.active(server) or !Hooks.allowHelper(server)) return self.finish(null);
+            if (self.withdrawn or !Hooks.active(server)) return self.interrupt();
+            // A helper cannot be stopped for sure when the session changes.
+            const helper_for_auto = !@hasDecl(Hooks, "automatic_helper") or Hooks.automatic_helper;
+            if (!Hooks.allowHelper(server) or (self.active_auto and !helper_for_auto)) return self.finish(null);
             self.startHelper(server) catch |err| {
                 std.log.warn("brightnessctl: {}", .{err});
                 self.finish(null);
@@ -319,6 +366,11 @@ pub fn For(comptime Host: type, comptime Hooks: type) type {
             self.start(self.server.?);
         }
 
+        fn interrupt(self: *Brightness) void {
+            self.interrupted = true;
+            self.finish(null);
+        }
+
         fn finish(self: *Brightness, level: ?f32) void {
             const server = self.server.?;
             const request = self.active.?;
@@ -417,4 +469,76 @@ test "backlight steps move coarse devices, clamp at the limits and never turn th
     const panel: Device = .{ .current = 19000, .maximum = 19200 };
     try std.testing.expectEqual(19200, up.target(.screen, panel));
     try std.testing.expectEqual(18040, down.target(.screen, panel));
+}
+
+test "an automatic level gives way to a newer one, a withdrawal and another session" {
+    const Fake = struct {
+        const Self = @This();
+        const Light = For(Self, struct {
+            pub const automatic_helper = false;
+            pub fn allowed(self: *Self) bool {
+                return self.in_front;
+            }
+            pub fn active(self: *Self) bool {
+                return self.in_front;
+            }
+            pub fn allowHelper(_: *Self) bool {
+                return true;
+            }
+            // Never reached by what is tested here.
+            pub fn link(_: *Self) ?*Link {
+                return null;
+            }
+            pub fn closing(_: *Self) bool {
+                return false;
+            }
+            pub fn io(_: *Self) std.Io {
+                return std.testing.io;
+            }
+            pub fn loop(_: *Self) *wl.EventLoop {
+                unreachable;
+            }
+            pub fn allocator(_: *Self) std.mem.Allocator {
+                return std.testing.allocator;
+            }
+            pub fn manual(_: *Self) void {}
+            pub fn changed(self: *Self, _: Kind, request: Request, level: ?f32) void {
+                self.results.append(std.testing.allocator, .{ .request = request, .level = level, .interrupted = self.light.interrupted }) catch unreachable;
+            }
+        });
+        in_front: bool = true,
+        results: std.ArrayList(struct { request: Request, level: ?f32, interrupted: bool }) = .empty,
+        light: Light = .{ .kind = .keyboard },
+        /// As if the device was being read for `percent`.
+        fn reading(self: *Self, percent: u32) void {
+            self.results.clearRetainingCapacity();
+            self.light = .{ .kind = .keyboard, .server = self, .active = .{ .percent = percent }, .active_auto = true };
+            self.light.snapshot = .{ .current = 1, .maximum = 100 };
+        }
+    };
+    const t = std.testing;
+    var fake: Fake = .{};
+    defer fake.results.deinit(t.allocator);
+    // Withdrawn while the device is read: it is never asked.
+    fake.reading(50);
+    fake.light.cancelAuto();
+    fake.light.onRead();
+    try t.expect(fake.results.items.len == 1 and fake.results.items[0].interrupted);
+    // Another session is in front when it is time to write.
+    fake.reading(50);
+    fake.in_front = false;
+    fake.light.writeNative();
+    try t.expect(fake.results.items.len == 1 and fake.results.items[0].interrupted and !fake.light.busy());
+    fake.in_front = true;
+    // The newer level takes the place of the older one.
+    fake.reading(50);
+    fake.light.pending = .{ .percent = 1 };
+    fake.light.pending_auto = true;
+    fake.light.onRead();
+    try t.expect(fake.results.items.len == 1 and fake.results.items[0].request.percent == 1);
+    try t.expectEqual(@as(?f32, 0.01), fake.results.items[0].level);
+    // No helper for an automatic level; and that is a real failure.
+    fake.reading(50);
+    fake.light.fallback();
+    try t.expect(fake.results.items.len == 1 and !fake.results.items[0].interrupted and fake.results.items[0].level == null);
 }

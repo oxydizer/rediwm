@@ -13,9 +13,13 @@ const a = std.heap.c_allocator;
 
 const Wanted = struct { source: cfg.Source, level: ?u32 };
 
+/// From the saved file: a preview changes no hardware.
+power: cfg.Config = .{},
 source: ?cfg.Source = null,
-/// What was asked last. Not yet asked while another session is in front.
-asked: ?Wanted = null,
+/// Asked, and not finished yet.
+sent: ?Wanted = null,
+/// Finished, well or not. Asked again only when something changes.
+done: ?Wanted = null,
 /// The last change did not work.
 failed: bool = false,
 watch: ?*Watch = null,
@@ -29,24 +33,39 @@ pub fn deinit(self: *Light) void {
     self.* = .{};
 }
 
-/// Called often: a comparison, unless there is something to set.
+/// Called often: a comparison, unless there is something to set. A level that
+/// could not be set because another session came to the front is asked again
+/// when this one is back.
 pub fn update(self: *Light, host: *Host) void {
-    const prefs = if (host.preferences) |*prefs| prefs else return;
-    if (prefs.power.enabled == false) return;
     const battery = host.battery.state;
     if (!battery.valid) return;
     self.source = if (!battery.present) .plugged_in else if (battery.external_power) |external| (if (external) .plugged_in else .on_battery) else self.source;
     const source = self.source orelse return;
-    const wanted: Wanted = .{ .source = source, .level = prefs.power.profile(source).keyboard_brightness };
-    if (std.meta.eql(self.asked, @as(?Wanted, wanted))) return;
+    const wanted: Wanted = .{ .source = source, .level = if (self.power.enabled == false) null else self.power.profile(source).keyboard_brightness };
     const level = wanted.level orelse {
-        self.asked = wanted;
+        if (self.sent != null) host.keyboard_brightness.cancelAuto();
+        self.sent = null;
+        self.done = wanted;
         self.failed = false;
         return;
     };
+    if (self.sent) |sent| {
+        if (std.meta.eql(sent, wanted) and host.keyboard_brightness.busy()) return;
+    } else if (std.meta.eql(self.done, @as(?Wanted, wanted))) return;
     if (!host.brightnessAllowed()) return;
-    self.asked = wanted;
+    self.sent = wanted;
     host.keyboard_brightness.setAuto(host, @as(f32, @floatFromInt(level)) / 100);
+}
+
+/// The device answered, or was not asked after all.
+pub fn finished(self: *Light, host: *Host, level: ?f32) void {
+    const sent = self.sent orelse return;
+    // A newer one is on its way.
+    if (host.keyboard_brightness.busy()) return;
+    self.sent = null;
+    if (host.keyboard_brightness.interrupted) return;
+    self.done = sent;
+    self.failed = level == null;
 }
 
 fn shown(context: *anyopaque, current: u32, maximum: u32) void {

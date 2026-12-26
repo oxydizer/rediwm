@@ -217,7 +217,8 @@ pub fn setSettingsBrightness(context: *anyopaque, level: f32) void {
 }
 
 pub fn brightnessAllowed(self: *Host) bool {
-    return self.managed_seat and native.desktop_hardware_active(self.server) and
+    // Input ends a moment after the displays do when the session changes.
+    return self.managed_seat and native.desktop_hardware_active(self.server) and native.desktop_in_front(self.server) and
         self.localLogin() and
         self.power != null and self.power.?.loginSessionId() != null;
 }
