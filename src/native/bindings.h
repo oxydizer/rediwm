@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "primary-selection-server.h"
+#include "ext-data-control-server.h"
 #include "drag.h"
 #include "xdg-client.h"
 #include "viewporter-client.h"

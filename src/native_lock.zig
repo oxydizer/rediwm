@@ -115,6 +115,7 @@ fn release(server: *Server) void {
     server.reset_input.?(server.seat);
     server.pending_focus = server.locker.*.restore_id;
     server.locker = null;
+    if (server.clipboard_access_changed) |notify| notify(server.seat);
     const host = server.desktop_input;
     host.*.announce_lock.?(host.*.context, false);
     c.desktop_windows_changed(server);
@@ -137,6 +138,7 @@ fn engage(server: *Server, origin: c.enum_lock_origin) void {
     const host = server.desktop_input;
     host.*.announce_lock.?(host.*.context, true);
     server.locker = &server.guard;
+    if (server.clipboard_access_changed) |notify| notify(server.seat);
     c.desktop_stop_capture(server);
     server.lock_epoch +%= 1;
     server.guard = .{ .origin = origin, .restore_id = server.focused_window, .epoch = server.lock_epoch };

@@ -107,7 +107,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     if "--security" in sys.argv:
         assert desktop_binary
         rules = root / "security.toml"
-        rules.write_text('[[sandbox_allow]]\napp_id = "org.example.List"\nengine = "org.rediwm.test"\nallow = ["windows"]\n')
+        rules.write_text('[[sandbox_allow]]\napp_id = "org.example.List"\nengine = "org.rediwm.test"\nallow = ["windows"]\n[[sandbox_allow]]\napp_id = "org.example.Clipboard"\nengine = "org.rediwm.test"\nallow = ["clipboard"]\n')
         palette = ("10284d", "f6df26") if "--contrast" in sys.argv else ("753264", "36ffad")
         with rules.open("a") as settings:
             settings.write(f'[taskbar_theme]\ndanger = "#{palette[0]}"\nwindow_close_fg = "#{palette[1]}"\n')

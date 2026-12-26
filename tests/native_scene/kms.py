@@ -641,7 +641,9 @@ def run(binary, directory, scenario, driver, editor):
                                'disable_while_typing_touchpad = true\n'
                                f'[[input_device]]\nid = "{key}"\npointer_speed = -0.45\n'
                                'left_handed = true\nnatural_scroll = false\ntap_to_click = false\n'
-                               'tap_drag = false\ndisable_while_typing = false\n')
+                               'tap_drag = false\ndisable_while_typing = false\n'
+                               '[[sandbox_allow]]\napp_id = "org.example.Clipboard"\n'
+                               'engine = "org.rediwm.test"\nallow = ["clipboard"]\n')
         if scenario == "settings":
             with Path(env["REDIWM_CONFIG"]).open("a") as settings:
                 settings.write('[[outputs]]\nname = "NATIVE-2"\nenabled = false\n'
@@ -766,6 +768,24 @@ def run(binary, directory, scenario, driver, editor):
             assert pointer.process.wait(timeout=5) == 0
             if editor:
                 check_editor(display, source, launch, env, editor, root)
+            # CVB operates without focus or serials. Exercise actual protocol
+            # peers in this private KMS session, including scoped sandbox clients.
+            def broker(name, app):
+                path = root / name
+                peer = Observer(launch([driver.parent / "security/fixture", "security-context",
+                                        str(path), "org.rediwm.test", app], env=env))
+                peer.expect("listening")
+                return path, peer.process
+            denied, denied_broker = broker("clipboard-denied.sock", "org.example.Denied")
+            allowed, allowed_broker = broker("clipboard-allowed.sock", "org.example.Clipboard")
+            control = Observer(launch([driver.parent / "security/data-control", "basic",
+                                       str(denied), str(allowed)], env=env))
+            control.expect("data-control-PASS:")
+            assert control.process.wait(timeout=5) == 0
+            for peer in (denied_broker, allowed_broker):
+                peer.stdin.write("exit\n")
+                peer.stdin.flush()
+                assert peer.wait(timeout=5) == 0
             display.settle(front)
             server.terminate()
             assert server.wait(timeout=6) == 0
@@ -878,11 +898,13 @@ if __name__ == "__main__":
         pointer_dir = tmp / "pointer"
         pointer_dir.mkdir()
         compile_client(pointer_dir)
+        from security import compile_data_control
+        from wlr_protocols import compile_fixture
+        security_dir = tmp / "security"
+        security_dir.mkdir()
+        compile_fixture(security_dir)
+        compile_data_control(security_dir)
         if not args.input_only:
-            from wlr_protocols import compile_fixture
-            security_dir = tmp / "security"
-            security_dir.mkdir()
-            compile_fixture(security_dir)
             from capture_fixture import build_client as build_capture
             capture_dir = tmp / "capture"
             capture_dir.mkdir()

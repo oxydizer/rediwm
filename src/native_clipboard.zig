@@ -25,7 +25,7 @@ export fn source_send(source: ?*Source, mime: Mime, fd: i32) void {
         if (source_advertised(s, mime)) {
             if (s.send_local) |send_local| return send_local(s, mime, fd);
             if (s.receive) |forward| return forward(s, fd);
-            if (s.clipboard.*.primary) c.zwp_primary_selection_source_v1_send_send(s.resource, mime, fd) else c.wl_data_source_send_send(s.resource, mime, fd);
+            if (s.control) c.ext_data_control_source_v1_send_send(s.resource, mime, fd) else if (s.clipboard.*.primary) c.zwp_primary_selection_source_v1_send_send(s.resource, mime, fd) else c.wl_data_source_send_send(s.resource, mime, fd);
         }
     }
     _ = close(fd);
@@ -110,11 +110,12 @@ fn changed(clip: *Clip) void {
     clip.revision +%= 1;
     if (clip.changed) |notify| notify(clip);
     publish(clip);
+    controlPublish(clip);
 }
 fn sourceGone(r: R) callconv(.c) void {
     const source = wl.owner(Source, r).?;
     const clip: *Clip = source.clipboard;
-    if (!clip.primary) c.drag_source_gone(source);
+    if (!clip.primary and !source.control) c.drag_source_gone(source);
     if (clip.source == source) {
         clip.source = null;
         changed(clip);
@@ -155,7 +156,7 @@ fn createSource(client: Client, manager: R, id: u32) callconv(.c) void {
     if (source.resource == null) alloc.destroy(source);
 }
 fn cancel(source: *Source) void {
-    if (source.clipboard.*.primary) c.zwp_primary_selection_source_v1_send_cancelled(source.resource) else c.wl_data_source_send_cancelled(source.resource);
+    if (source.control) c.ext_data_control_source_v1_send_cancelled(source.resource) else if (source.clipboard.*.primary) c.zwp_primary_selection_source_v1_send_cancelled(source.resource) else c.wl_data_source_send_cancelled(source.resource);
 }
 export fn clipboard_replace(clip: *Clip, source: [*c]Source) void {
     const old: ?*Source = clip.source;
@@ -214,8 +215,146 @@ export fn clipboard_init(seat: *c.struct_seat, display: ?*c.struct_wl_display) b
         clip.primary = clip == &seat.primary;
         c.wl_list_init(&clip.devices);
         c.wl_list_init(&clip.offers);
+        c.wl_list_init(&clip.control_devices);
+        c.wl_list_init(&clip.control_offers);
     }
-    return c.wl_global_create(display, &c.wl_data_device_manager_interface, 3, &seat.clipboard, bind) != null and c.wl_global_create(display, &c.zwp_primary_selection_device_manager_v1_interface, 1, &seat.primary, bind) != null;
+    if (seat.server != null) seat.server.*.clipboard_access_changed = controlRefresh;
+    return c.wl_global_create(display, &c.wl_data_device_manager_interface, 3, &seat.clipboard, bind) != null and c.wl_global_create(display, &c.zwp_primary_selection_device_manager_v1_interface, 1, &seat.primary, bind) != null and c.wl_global_create(display, &c.ext_data_control_manager_v1_interface, 1, seat, controlBind) != null;
+}
+
+// Privileged data-control peers share the ordinary selection sources but not
+// their focus-scoped offers. A retained control offer loses authority on any
+// replacement or protected-seat transition, including one followed by unlock.
+const Seat = c.struct_seat;
+const ControlOffer = struct {
+    clip: ?*Clip,
+    device: R,
+};
+fn controlAccess(seat: *Seat) bool {
+    const server: *Server = seat.server orelse return false;
+    return seat.active and server.locker == null and !server.capture_suspended and server.publish != null;
+}
+fn controlAllowed(client: Client) bool {
+    return @import("native_security.zig").allowsGlobal(client, "ext_data_control_manager_v1");
+}
+fn controlReceive(client: Client, resource: R, mime: Mime, fd: i32) callconv(.c) void {
+    const offer = wl.owner(ControlOffer, resource).?;
+    const clip = offer.clip orelse return source_send(null, mime, fd);
+    if (!controlAccess(clip.seat) or !controlAllowed(client)) return source_send(null, mime, fd);
+    source_send(clip.source, mime, fd);
+}
+fn controlOfferGone(resource: R) callconv(.c) void {
+    const offer = wl.owner(ControlOffer, resource).?;
+    unlink(resource);
+    alloc.destroy(offer);
+}
+const control_offers = c.struct_ext_data_control_offer_v1_interface{ .receive = controlReceive, .destroy = wl.destroy_request };
+fn controlInvalidate(resource: R) void {
+    const offer = wl.owner(ControlOffer, resource).?;
+    unlink(resource);
+    c.wl_list_init(c.wl_resource_get_link(resource));
+    offer.clip = null;
+    offer.device = null;
+}
+fn controlSend(clip: *Clip, device: R) void {
+    const client = c.wl_resource_get_client(device);
+    var offer: R = null;
+    if (controlAccess(clip.seat) and controlAllowed(client)) if (clip.source) |source| {
+        const state = alloc.create(ControlOffer) catch return c.wl_client_post_no_memory(client);
+        state.* = .{ .clip = clip, .device = device };
+        offer = wl.create_resource(client, 0, &c.ext_data_control_offer_v1_interface, &control_offers, state, controlOfferGone);
+        if (offer == null) {
+            alloc.destroy(state);
+            return;
+        }
+        c.wl_list_insert(&clip.control_offers, c.wl_resource_get_link(offer));
+        c.ext_data_control_device_v1_send_data_offer(device, offer);
+        for (types(source)) |mime| c.ext_data_control_offer_v1_send_offer(offer, mime);
+    };
+    if (clip.primary) c.ext_data_control_device_v1_send_primary_selection(device, offer) else c.ext_data_control_device_v1_send_selection(device, offer);
+}
+fn controlPublish(clip: *Clip) void {
+    var old = Resources.init(&clip.control_offers);
+    while (old.next()) |offer| controlInvalidate(offer);
+    var devices = Resources.init(&clip.seat.*.clipboard.control_devices);
+    while (devices.next()) |device| controlSend(clip, device);
+}
+fn controlRefresh(seat_ptr: [*c]Seat) callconv(.c) void {
+    const seat: *Seat = seat_ptr;
+    const current = controlAccess(seat);
+    if (seat.clipboard.control_available == current) return;
+    seat.clipboard.control_available = current;
+    controlPublish(&seat.clipboard);
+    controlPublish(&seat.primary);
+}
+fn controlAddType(client: Client, resource: R, mime: Mime) callconv(.c) void {
+    if (wl.owner(Source, resource).?.used) return c.wl_resource_post_error(resource, c.EXT_DATA_CONTROL_SOURCE_V1_ERROR_INVALID_OFFER, "source already used");
+    addType(client, resource, mime);
+}
+const control_sources = c.struct_ext_data_control_source_v1_interface{ .offer = controlAddType, .destroy = wl.destroy_request };
+fn controlCreateSource(client: Client, manager: R, id: u32) callconv(.c) void {
+    const seat = wl.owner(Seat, manager).?;
+    const source = alloc.create(Source) catch return c.wl_client_post_no_memory(client);
+    source.* = .{ .clipboard = &seat.clipboard, .control = true };
+    c.wl_array_init(&source.types);
+    source.resource = wl.create_resource(client, id, &c.ext_data_control_source_v1_interface, &control_sources, source, sourceGone);
+    if (source.resource == null) alloc.destroy(source);
+}
+fn controlSelect(client: Client, device: R, resource: R, primary: bool) void {
+    const seat = wl.owner(Seat, device).?;
+    const clip = if (primary) &seat.primary else &seat.clipboard;
+    const source = if (resource != null) wl.owner(Source, resource) else null;
+    if (source) |s| {
+        if (s.used) return c.wl_resource_post_error(device, c.EXT_DATA_CONTROL_DEVICE_V1_ERROR_USED_SOURCE, "source already used");
+        s.used = true;
+        s.clipboard = clip;
+    }
+    if (!controlAccess(seat) or !controlAllowed(client)) {
+        if (source) |s| cancel(s);
+        return;
+    }
+    // No input serial belongs to a privileged asynchronous selection.
+    clip.owner_serial = 0;
+    clipboard_replace(clip, source);
+}
+fn controlSelectClipboard(client: Client, device: R, source: R) callconv(.c) void {
+    controlSelect(client, device, source, false);
+}
+fn controlSelectPrimary(client: Client, device: R, source: R) callconv(.c) void {
+    controlSelect(client, device, source, true);
+}
+fn controlDeviceGone(device: R) callconv(.c) void {
+    const seat = wl.owner(Seat, device).?;
+    for ([_]*Clip{ &seat.clipboard, &seat.primary }) |clip| {
+        var offers_iter = Resources.init(&clip.control_offers);
+        while (offers_iter.next()) |offer| {
+            if (wl.owner(ControlOffer, offer).?.device == device) controlInvalidate(offer);
+        }
+    }
+    unlink(device);
+}
+const control_devices = c.struct_ext_data_control_device_v1_interface{
+    .set_selection = controlSelectClipboard,
+    .set_primary_selection = controlSelectPrimary,
+    .destroy = wl.destroy_request,
+};
+fn controlGetDevice(client: Client, manager: R, id: u32, resource: R) callconv(.c) void {
+    const seat = wl.owner(Seat, manager).?;
+    if (wl.owner(Seat, resource) != seat) return c.wl_resource_post_error(manager, 0, "foreign seat");
+    controlRefresh(seat);
+    const device = wl.create_resource(client, id, &c.ext_data_control_device_v1_interface, &control_devices, seat, controlDeviceGone);
+    if (device == null) return;
+    c.wl_list_insert(&seat.clipboard.control_devices, c.wl_resource_get_link(device));
+    controlSend(&seat.clipboard, device);
+    controlSend(&seat.primary, device);
+}
+const control_managers = c.struct_ext_data_control_manager_v1_interface{
+    .create_data_source = controlCreateSource,
+    .get_data_device = controlGetDevice,
+    .destroy = wl.destroy_request,
+};
+fn controlBind(client: Client, data: ?*anyopaque, version: u32, id: u32) callconv(.c) void {
+    _ = wl.create_version(client, id, version, &c.ext_data_control_manager_v1_interface, &control_managers, data, null);
 }
 
 const Server = c.struct_server;

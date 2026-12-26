@@ -73,8 +73,15 @@ fn visible(client: ?*const c.struct_wl_client, global: ?*const c.struct_wl_globa
     const server: *Server = @ptrCast(@alignCast(data.?));
     if (global == server.xwayland_shell) return client == server.xwayland;
     const ctx = lookup(client) orelse return true;
+    return contextAllows(ctx, c.wl_global_get_interface(global).*.name);
+}
+pub fn allowsGlobal(client: ?*const c.struct_wl_client, name: [*c]const u8) bool {
+    const ctx = lookup(client) orelse return true;
+    return contextAllows(ctx, name);
+}
+fn contextAllows(ctx: *Context, name: [*c]const u8) bool {
     const host = ctx.server.desktop_input;
-    return host != null and host.*.allow_global.?(host.*.context, ctx.engine, ctx.app, c.wl_global_get_interface(global).*.name);
+    return host != null and host.*.allow_global != null and host.*.allow_global.?(host.*.context, ctx.engine, ctx.app, name);
 }
 const closing = c.WL_EVENT_HANGUP | c.WL_EVENT_ERROR;
 fn closed(_: i32, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
