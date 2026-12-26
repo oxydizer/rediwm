@@ -744,7 +744,7 @@ def run(binary, directory, scenario, driver, editor):
             return
         front = display.event("enabled")
         if supervised:
-            sleep.check(display, scenario, lines, reports, source, root, commands)
+            sleep.check(display, scenario, lines, reports, source, root, commands, Path(env["REDIWM_CONFIG"]))
             assert not (root / child).exists()
             return
         if scenario in ("dual", "settings", "hotplug", "stacked", "lock"):

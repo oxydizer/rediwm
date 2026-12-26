@@ -64,7 +64,9 @@ pub fn networkChanged(context: *anyopaque) void {
 }
 
 pub fn profileManual(context: *anyopaque) void {
-    from(context).power_policy.mode.manual();
+    const self = from(context);
+    self.power_policy.mode.manual();
+    if (self.power_profiles) |service| service.forgetAuto();
 }
 
 pub fn profileChanged(context: *anyopaque) void {

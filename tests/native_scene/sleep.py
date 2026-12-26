@@ -152,7 +152,7 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
     return lines, reports
 
 
-def check_power_source(display, lines, source, commands):
+def check_power_source(display, lines, source, commands, config):
     """Brightness, keyboard light and power mode for each power source, and
     the firmware's own keys."""
     laptop = lines.laptop
@@ -258,8 +258,13 @@ def check_power_source(display, lines, source, commands):
     # The service says no: the Power page does, too, until a change works.
     root = laptop.light.parents[2]
     def message():
-        with IPCClient(str(root / f"rediwm-native-session-{display.server.pid}.sock")) as ipc:
-            return ipc.request(raw_cmd={"version": 1, "id": 2, "command": "get_settings_state"})["power"]["message"]
+        # The path itself can be too long for a socket address.
+        folder = os.open(root, os.O_PATH)
+        try:
+            with IPCClient(f"/proc/self/fd/{folder}/rediwm-native-session-{display.server.pid}.sock") as ipc:
+                return ipc.request(raw_cmd={"version": 1, "id": 2, "command": "get_settings_state"})["power"]["message"]
+        finally:
+            os.close(folder)
 
     assert message() == ""
     (root / "refuse mode").touch()
@@ -274,7 +279,22 @@ def check_power_source(display, lines, source, commands):
     assert laptop.mode() == "power-saver"
     told()
     assert message() == ""
+    # The answer to a request that nobody wants any more says nothing.
+    (root / "refuse mode").write_text("1.5")
     laptop.plug(True)
+    assert laptop.mode() == "performance"
+    saved = config.read_text()
+    config.write_text(saved.replace("[power]\n", "[power]\nenabled = false\n"))
+    time.sleep(2)
+    told()
+    assert message() == "", message()
+    (root / "refuse mode").unlink()
+    config.write_text(saved)
+    time.sleep(.5)
+    laptop.plug(False)
+    laptop.plug(True)
+    while laptop.mode():
+        pass
     told()
 
     # Only a change by the firmware shows on the screen.
@@ -366,10 +386,10 @@ def check_poweroff(display, lines, source, root, commands, verified):
     print("Native power menu passed: " + ("Restart and Power Off reach the login manager's tool" if verified else "nothing in a login that is not verified"))
 
 
-def check(display, scenario, lines, reports, source, root, commands):
+def check(display, scenario, lines, reports, source, root, commands, config):
     display.event("enabled")  # second controller
     if scenario == "keylight":
-        return check_power_source(display, lines, source, commands)
+        return check_power_source(display, lines, source, commands, config)
     if scenario in ("poweroff", "unproven"):
         return check_poweroff(display, lines, source, root, commands, scenario == "poweroff")
     inhibit = {"method": "Inhibit", "what": "sleep", "mode": "delay"}

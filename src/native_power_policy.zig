@@ -40,6 +40,7 @@ pub fn deinit(self: *Policy) void {
 pub fn update(self: *Policy, host: *Host) void {
     // Without a known battery too: what is on its way must not be written.
     if (self.power.enabled == false) {
+        if (host.power_profiles) |service| service.forgetAuto();
         self.screen.withdraw(&host.brightness, null);
         self.keyboard.withdraw(&host.keyboard_brightness, null);
         self.mode = .{};
@@ -59,6 +60,7 @@ pub fn update(self: *Policy, host: *Host) void {
     const now: PowerMode.Now = .of(host.power_profiles);
     if (self.mode_for == null or self.mode_for.?.source != source or self.mode_for.?.mode != saved.mode) {
         self.mode_for = .{ .source = source, .mode = saved.mode };
+        if (host.power_profiles) |service| service.forgetAuto();
         self.mode_failure = null;
         self.mode.follow(saved.mode, now);
     }
