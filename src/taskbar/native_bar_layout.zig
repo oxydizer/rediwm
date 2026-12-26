@@ -13,6 +13,68 @@ const Taskbar = @import("../Taskbar.zig");
 const Bar = @import("native.zig");
 const Box = Bar.Box;
 
+const button_gap = 4;
+
+const Buttons = struct {
+    side: bool,
+    center: i32,
+    size: i32,
+
+    fn at(self: Buttons, position: i32) Box {
+        return .{
+            .x = if (self.side) self.center else position,
+            .y = if (self.side) position else self.center,
+            .width = self.size,
+            .height = self.size,
+        };
+    }
+
+    fn place(self: Buttons, offset: ?f32) Box {
+        return self.at(@intFromFloat(@round(offset orelse return .{})));
+    }
+};
+
+const Capture = struct {
+    thickness: i32,
+    band: i32,
+    label: i32,
+    duration: i32,
+    completion: i32,
+
+    fn place(self: Capture, bar: *Bar, buttons: Buttons, offset: ?f32) void {
+        bar.capture_box = .{};
+        bar.recording_duration_box = .{};
+        bar.capture_folder_box = .{};
+        bar.capture_dismiss_box = .{};
+        const position: i32 = @intFromFloat(@round(offset orelse return));
+        if (bar.capturing and bar.recording_status == .idle) {
+            bar.capture_box = if (buttons.side)
+                .{ .x = @divTrunc(self.thickness - self.label, 2), .y = position, .width = self.label, .height = self.band }
+            else
+                .{ .x = position, .width = self.label, .height = self.thickness };
+            return;
+        }
+        if (!bar.capturing and !bar.capture_completed) return;
+
+        // The duration becomes the folder button. Its partner remains one
+        // square button, stepped along the bar's long axis.
+        const span = if (bar.capturing) self.duration else self.completion - buttons.size - button_gap;
+        const width = if (buttons.side) @min(self.thickness, span) else span;
+        const first: Box = if (buttons.side)
+            .{ .x = @divTrunc(self.thickness - width, 2), .y = position, .width = width, .height = if (bar.capturing) self.band else buttons.size }
+        else
+            .{ .x = position, .y = buttons.center, .width = width, .height = buttons.size };
+        const second = buttons.at(position + (if (buttons.side) self.band else width + button_gap));
+        if (bar.capturing) {
+            bar.recording_duration_box = first;
+            bar.capture_box = second;
+        } else {
+            bar.capture_folder_box = first;
+            bar.capture_dismiss_box = second;
+        }
+    }
+};
+
 pub fn arrange(self: *Bar) void {
     const side = self.position.vertical();
     const axis = if (side) Box{ .width = self.output.height, .height = self.output.width } else self.output;
@@ -46,31 +108,31 @@ pub fn arrange(self: *Bar) void {
     const clock_width = clock.measureColumn(time, date, 1, self.clock_cell, !side and self.region.clock_date_position == .beside) catch 0;
     const length: f32 = @floatFromInt(box.width);
     var widths: [items.count]f32 = @splat(0);
-    const sid = @backingInt(items.Item.start);
+    const start_index = @backingInt(items.Item.start);
     const button_size = metrics.buttonSize();
-    const workspace_span: i32 = if (self.workspace_available) button_size + 4 else 0;
-    widths[sid] = @floatFromInt(button_size + workspace_span);
-    const wid = @backingInt(items.Item.windows);
-    const cid = @backingInt(items.Item.clock);
-    widths[wid] = @as(f32, @floatFromInt(count)) * (if (side) @as(f32, @floatFromInt(layout.rowPitch())) else preferred) +
+    const workspace_span: i32 = if (self.workspace_available) button_size + button_gap else 0;
+    widths[start_index] = @floatFromInt(button_size + workspace_span);
+    const windows_index = @backingInt(items.Item.windows);
+    const clock_index = @backingInt(items.Item.clock);
+    widths[windows_index] = @as(f32, @floatFromInt(count)) * (if (side) @as(f32, @floatFromInt(layout.rowPitch())) else preferred) +
         (if (side) 0 else @as(f32, @floatFromInt(count -| 1)) * gap);
     const share = @backingInt(items.Item.capture);
     const label_width = ui.text.measureWidth(Taskbar.capture_label, .manrope, chip_text.capture_text_size, 1) catch 0;
     const capture_width = layout.captureWidthFor(label_width, if (side) box.height else null);
     const duration_width = @max(button_size, (ui.text.measureWidth("999:59", .manrope, 12, 1) catch 48) + 12);
     const geometry = @import("../capture/controls_geometry.zig");
-    const completion_width = geometry.completionWidth(button_size, duration_width, 4, self.completion_progress);
-    const recording_width = geometry.completionWidth(button_size, duration_width, 4, 0);
+    const completion_width = geometry.completionWidth(button_size, duration_width, button_gap, self.completion_progress);
+    const recording_width = geometry.completionWidth(button_size, duration_width, button_gap, 0);
     if (self.recording_status != .idle) widths[share] = @floatFromInt(if (side) 2 * band else recording_width) else if (self.capturing) widths[share] = @floatFromInt(if (side) band else capture_width) else if (self.capture_completed) widths[share] = @floatFromInt(if (side) 2 * band else completion_width);
-    widths[cid] = if (side) @floatFromInt(band) else clock_width;
-    const nid = @backingInt(items.Item.notifications);
+    widths[clock_index] = if (side) @floatFromInt(band) else clock_width;
+    const notices_index = @backingInt(items.Item.notifications);
     const transfer = @backingInt(items.Item.transfers);
     if (self.network_presence.transfers) widths[transfer] = @floatFromInt(button_size);
     self.notices.enabled = self.sections.shown(.notifications);
-    if (self.notices.enabled) widths[nid] = @floatFromInt(button_size);
-    const bid = @backingInt(items.Item.battery);
+    if (self.notices.enabled) widths[notices_index] = @floatFromInt(button_size);
+    const battery_index = @backingInt(items.Item.battery);
     const badge_width = @min(Taskbar.battery_width, box.height);
-    if (self.battery.state.percent != null) widths[bid] = @floatFromInt(if (side) band else Taskbar.battery_width);
+    if (self.battery.state.percent != null) widths[battery_index] = @floatFromInt(if (side) band else Taskbar.battery_width);
     const wifi = @backingInt(items.Item.wifi);
     const wired = @backingInt(items.Item.wired);
     if (self.network.manager != null) {
@@ -81,14 +143,14 @@ pub fn arrange(self: *Bar) void {
     if (self.sources.model) |model| if (model.activeLabel().len != 0) {
         widths[source] = @floatFromInt(button_size);
     };
-    const vid = @backingInt(items.Item.volume);
-    widths[vid] = @floatFromInt(button_size);
-    const pid = @backingInt(items.Item.power);
-    widths[pid] = @floatFromInt(button_size);
+    const volume_index = @backingInt(items.Item.volume);
+    widths[volume_index] = @floatFromInt(button_size);
+    const power_index = @backingInt(items.Item.power);
+    widths[power_index] = @floatFromInt(button_size);
     const inset: f32 = @floatFromInt(metrics.startButtonGap());
     const end: f32 = @floatFromInt(Taskbar.edge_pad);
     const effective = self.sections.effective(self.network_presence);
-    const tid = @backingInt(items.Item.tray);
+    const tray_index = @backingInt(items.Item.tray);
     const tray_cell = metrics.trayHit();
     const tray_pitch = tray_cell + Taskbar.tray_gap;
     var occupied: f32 = inset + end + min_width + 2 * Taskbar.clock_gap;
@@ -97,108 +159,54 @@ pub fn arrange(self: *Bar) void {
         const size = widths[@backingInt(item)];
         if (size > 0) occupied += size + @max(Taskbar.tray_gap, Taskbar.clock_gap);
     }
-    if (effective.shown(.tray)) widths[tid] = @floatFromInt(self.tray.preferred(side, box.height, @intFromFloat(@max(0, length - occupied)), tray_pitch, tray_cell));
+    if (effective.shown(.tray)) widths[tray_index] = @floatFromInt(self.tray.preferred(side, box.height, @intFromFloat(@max(0, length - occupied)), tray_pitch, tray_cell));
     const arranged = items.arrange(effective, inset, @max(inset, length - end), length / 2, widths, Taskbar.tray_gap, Taskbar.clock_gap);
-    self.tray.arrange(side, box.height, arranged.x[tid], arranged.widths[tid], tray_pitch, tray_cell);
-    self.capture_box = .{};
-    self.recording_duration_box = .{};
-    if (self.capturing) if (arranged.x[share]) |offset| {
-        const pos: i32 = @intFromFloat(@round(offset));
-        if (self.recording_status != .idle) {
-            const center = @divTrunc(box.height - button_size, 2);
-            const vertical_duration = @min(box.height, duration_width);
-            self.recording_duration_box = if (side)
-                .{ .x = @divTrunc(box.height - vertical_duration, 2), .y = pos, .width = vertical_duration, .height = band }
-            else
-                .{ .x = pos, .y = center, .width = duration_width, .height = button_size };
-            self.capture_box = .{ .x = if (side) center else pos + duration_width + 4, .y = if (side) pos + band else center, .width = button_size, .height = button_size };
-        } else self.capture_box = if (side)
-            .{ .x = @divTrunc(box.height - capture_width, 2), .y = pos, .width = capture_width, .height = band }
-        else
-            .{ .x = pos, .width = capture_width, .height = box.height };
+    self.tray.arrange(side, box.height, arranged.x[tray_index], arranged.widths[tray_index], tray_pitch, tray_cell);
+    const buttons: Buttons = .{ .size = button_size, .side = side, .center = @divTrunc(box.height - button_size, 2) };
+    const capture: Capture = .{
+        .thickness = box.height,
+        .band = band,
+        .label = capture_width,
+        .duration = duration_width,
+        .completion = completion_width,
     };
-    self.capture_folder_box = .{};
-    self.capture_dismiss_box = .{};
-    if (self.capture_completed and !self.capturing) if (arranged.x[share]) |offset| {
-        const pos: i32 = @intFromFloat(@round(offset));
-        const center = @divTrunc(box.height - button_size, 2);
-        const first = if (side) @min(box.height, completion_width - button_size - 4) else completion_width - button_size - 4;
-        self.capture_folder_box = .{ .x = if (side) @divTrunc(box.height - first, 2) else pos, .y = if (side) pos else center, .width = first, .height = button_size };
-        self.capture_dismiss_box = .{ .x = if (side) center else pos + first + 4, .y = if (side) pos + band else center, .width = button_size, .height = button_size };
-    };
-    self.start_box = .{};
+    capture.place(self, buttons, arranged.x[share]);
+    self.start_box = buttons.place(arranged.x[start_index]);
     self.workspace_box = .{};
-    if (arranged.x[sid]) |offset| {
-        const pos: i32 = @intFromFloat(@round(offset));
-        const center = @divTrunc(box.height - button_size, 2);
-        self.start_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
-        if (self.workspace_available and arranged.widths[sid] >= @as(f32, @floatFromInt(button_size + workspace_span))) {
-            self.workspace_box = .{ .x = if (side) center else pos + workspace_span, .y = if (side) pos + workspace_span else center, .width = button_size, .height = button_size };
-        }
+    if (self.workspace_available and arranged.widths[start_index] >= @as(f32, @floatFromInt(button_size + workspace_span))) {
+        if (arranged.x[start_index]) |offset| self.workspace_box = buttons.at(@as(i32, @intFromFloat(@round(offset))) + workspace_span);
     }
-    self.transfer_box = .{};
-    if (arranged.x[transfer]) |offset| {
-        const pos: i32 = @intFromFloat(@round(offset));
-        const center = @divTrunc(box.height - button_size, 2);
-        self.transfer_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
-    }
-    self.notice_box = .{};
-    if (arranged.x[nid]) |offset| {
-        const pos: i32 = @intFromFloat(@round(offset));
-        const center = @divTrunc(box.height - button_size, 2);
-        self.notice_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
-    }
+    self.transfer_box = buttons.place(arranged.x[transfer]);
+    self.notice_box = buttons.place(arranged.x[notices_index]);
+    self.wifi_box = buttons.place(arranged.x[wifi]);
+    self.wired_box = buttons.place(arranged.x[wired]);
+    self.source_box = buttons.place(arranged.x[source]);
+    self.volume_box = buttons.place(arranged.x[volume_index]);
+    self.power_box = buttons.place(arranged.x[power_index]);
+    if (self.network.open and (if (self.network.mode == .wifi) self.wifi_box.width <= 0 else self.wired_box.width <= 0)) self.network.dismiss();
+    if (self.sources.open and self.source_box.width <= 0) self.sources.dismiss();
     self.battery_box = .{};
-    if (arranged.x[bid]) |offset| {
+    if (arranged.x[battery_index]) |offset| {
         const pos: i32 = @intFromFloat(@round(offset));
         self.battery_box = if (side)
             .{ .x = @divTrunc(box.height - badge_width, 2), .y = pos, .width = badge_width, .height = band }
         else
             .{ .x = pos, .width = Taskbar.battery_width, .height = box.height };
     }
-    self.wifi_box = .{};
-    self.wired_box = .{};
-    for ([_]usize{ wifi, wired }, [_]*Box{ &self.wifi_box, &self.wired_box }) |index, target| {
-        if (arranged.x[index]) |offset| {
-            const pos: i32 = @intFromFloat(@round(offset));
-            const center = @divTrunc(box.height - button_size, 2);
-            target.* = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
-        }
-    }
-    if (self.network.open and (if (self.network.mode == .wifi) self.wifi_box.width <= 0 else self.wired_box.width <= 0)) self.network.dismiss();
-    self.source_box = .{};
-    if (arranged.x[source]) |offset| {
-        const pos: i32 = @intFromFloat(@round(offset));
-        const center = @divTrunc(box.height - button_size, 2);
-        self.source_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
-    }
-    if (self.sources.open and self.source_box.width <= 0) self.sources.dismiss();
-    self.volume_box = .{};
-    if (arranged.x[vid]) |offset| {
-        const pos: i32 = @intFromFloat(@round(offset));
-        const center = @divTrunc(box.height - button_size, 2);
-        self.volume_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
-    }
-    self.power_box = .{};
-    if (arranged.x[pid]) |offset| {
-        const pos: i32 = @intFromFloat(@round(offset));
-        const center = @divTrunc(box.height - button_size, 2);
-        self.power_box = .{ .x = if (side) center else pos, .y = if (side) pos else center, .width = button_size, .height = button_size };
-    }
     self.clock_box = .{};
-    if (arranged.x[cid]) |offset| {
+    if (arranged.x[clock_index]) |offset| {
         const pos: i32 = @intFromFloat(@round(offset));
         self.clock_box = if (side) .{ .y = pos, .width = box.height, .height = band } else .{ .x = pos, .width = @intFromFloat(clock_width), .height = box.height };
     }
     self.layoutMenu();
-    const each = layout.fitChipWidth(preferred, count, arranged.widths[wid]);
+    const each = layout.fitChipWidth(preferred, count, arranged.widths[windows_index]);
     for (self.chips.items, 0..) |*chip, index| {
         chip.box = .{};
-        const first = arranged.x[wid] orelse continue;
+        const first = arranged.x[windows_index] orelse continue;
         const pitch = if (side) @as(f32, @floatFromInt(layout.rowPitch())) else each + gap;
         const start = first + @as(f32, @floatFromInt(index)) * pitch;
         const extent = if (side) @as(f32, @floatFromInt(band)) else each;
-        if (start + extent > first + arranged.widths[wid] + 0.5) continue;
+        if (start + extent > first + arranged.widths[windows_index] + 0.5) continue;
         const pos: i32 = @intFromFloat(@round(start));
         chip.box = if (side)
             .{ .x = 0, .y = pos, .width = box.height, .height = band }

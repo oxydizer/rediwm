@@ -153,6 +153,16 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
         .capture_press = if (self.pressed == capture_id) Taskbar.press_scale else 1,
     }).render(pixels, width, height, true);
     for (self.chips.items) |chip| try self.drawChip(chip, pixels);
+    paintCapture(self, pixels);
+    paintWorkspaceAndClock(self, pixels);
+    paintStatus(self, pixels);
+    self.dirty = false;
+}
+
+fn paintCapture(self: *Bar, pixels: []u32) void {
+    const width = self.box.width;
+    const height = self.box.height;
+    const capture = self.capture_box;
     if (capture.width > 0 and self.recording_status == .idle) chip_text.drawCaptureLabel(pixels, width, height, Taskbar.capture_label, capture.x, capture.width, capture.height, 0, -capture.y, 1);
     if (capture.width > 0 and self.recording_status != .idle) {
         var renderer = ui.paint.Renderer.init(pixels, width, height, 1);
@@ -181,6 +191,11 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
             }
         }
     }
+}
+
+fn paintWorkspaceAndClock(self: *Bar, pixels: []u32) void {
+    const width = self.box.width;
+    const height = self.box.height;
     if (self.workspace_box.width > 0) {
         const area_w = self.workspace_box;
         const palette = ui.theme.shellPalette();
@@ -205,6 +220,11 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
         const date = std.mem.sliceTo(&self.clock_date, 0);
         chip_text.drawClock(pixels, width, height, 1, date, clock.makeLine(time, 1, self.clock_cell) catch null, area.x, area.width, area.height, 0, -area.y, !self.position.vertical() and self.region.clock_date_position == .beside);
     }
+}
+
+fn paintStatus(self: *Bar, pixels: []u32) void {
+    const width = self.box.width;
+    const height = self.box.height;
     if (self.transfer_box.width > 0) if (self.transfer_model) |model| {
         var r = ui.paint.Renderer.init(pixels, width, height, 1);
         const palette = ui.theme.shellPalette();
@@ -317,5 +337,4 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
     }
     var tray_renderer = ui.paint.Renderer.init(pixels, width, height, 1);
     self.tray.paintIcons(&tray_renderer, self.icon_service);
-    self.dirty = false;
 }
