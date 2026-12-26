@@ -952,7 +952,7 @@ const Host = struct {
     }
 
     fn init(self: *Host) !void {
-        @import("i18n").init(self.env);
+        @import("i18n").init(self.env, &@import("ui").text.canDraw);
         self.screenshot.port = .{ .server = self.server, .loop = self.loop, .io = self.io, .env = self.env, .context = self, .changed = captureChanged, .report = captureReport };
         self.recording.port = .{ .server = self.server, .loop = self.loop, .io = self.io, .env = self.env, .context = self, .history = &self.screenshot.history, .changed = captureChanged, .report = recordingReport, .scope = recordingScope };
         settings.loadTheme(a, self.io, self.env);
