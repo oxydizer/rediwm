@@ -52,7 +52,7 @@ pub fn Options(comptime Publication: type) type {
 pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 {
     const allocator = options.allocator;
     const secret = options.secret_relay;
-    defer if (secret) |relay| relay.stop(.session_ended) catch |err|
+    defer if (secret) |relay| relay.shutdown(.session_ended, options.publication) catch |err|
         sys.diagnostic("secret provider retirement incomplete: {t}", .{err});
     if (secret) |relay| {
         if (options.publication == null or !options.publication.?.hasPrimaryLease())
@@ -136,7 +136,7 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
             defer {
                 // Retire the independently owned provider before generic
                 // compositor descendant cleanup or any crash restart.
-                if (secret) |relay| relay.stop(if (stopping) .session_ended else .compositor_lost) catch |err| {
+                if (secret) |relay| relay.shutdown(if (stopping) .session_ended else .compositor_lost, options.publication) catch |err| {
                     secret_stop_failed = true;
                     sys.diagnostic("secret provider retirement incomplete: {t}", .{err});
                 };
@@ -179,10 +179,23 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
 
 const RendererState = @import("renderer_state.zig");
 
+fn reapUnprotected(compositor: Pid, secret: ?*secret_supervision.Relay) void {
+    // Preserve the entire process-group snapshot while the worker inspects
+    // the unreaped leader. Its completion wake retries skipped SIGCHLD work.
+    if (secret) |relay| {
+        if (relay.retirement) |job| {
+            if (job.thread != null and !job.done.load(.acquire)) return;
+        }
+    }
+    const protected: ?Pid = if (secret) |relay| if (relay.owned.handle != null) relay.owned.pid else null else null;
+    login_process.reapAdoptedExcept(compositor, protected);
+}
+
 /// Serves readiness handshakes and records lock reports until the compositor
 /// exits (false) or the supervisor is asked to stop (true).
 fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, process: Handle, signals: *login_process.Signals, maybe_publication: anytype, locked: *bool, renderer_state: *RendererState, secret: ?*secret_supervision.Relay) !bool {
     const readiness_deadline = sys.monotonicMs() + readiness_timeout_ms;
+    const retirement = if (secret) |relay| relay.retirement else null;
     var parent_open = true;
     var packet: [16384]u8 = undefined;
     while (true) {
@@ -192,11 +205,26 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             .{ .fd = if (parent_open) parent else -1, .events = std.posix.POLL.IN, .revents = 0 },
             .{ .fd = if (secret) |relay| relay.fd() else -1, .events = std.posix.POLL.IN, .revents = 0 },
             .{ .fd = if (secret) |relay| relay.observationFd() else -1, .events = std.posix.POLL.IN, .revents = 0 },
+            .{ .fd = if (retirement) |job| job.fd() else -1, .events = std.posix.POLL.IN, .revents = 0 },
         };
         const deadline = if (renderer_state.ready) renderer_state.frame_deadline else readiness_deadline;
-        const timeout: i32 = if (deadline) |at| @intCast(@max(0, at - sys.monotonicMs())) else -1;
-        const ready = try sys.retry(c.poll, .{ &fds, fds.len, timeout });
+        const cutoff = if (retirement) |job| job.deadline else null;
+        const next = if (cutoff) |at| @min(at, deadline orelse at) else deadline;
+        const timeout: i32 = if (next) |at| @intCast(@max(0, at - sys.monotonicMs())) else -1;
+        const ready = if (cutoff != null) blk: {
+            // An interrupt must not restart the full retirement budget.
+            const n = c.poll(&fds, fds.len, timeout);
+            if (n < 0 and std.posix.errno(n) == .INTR) continue;
+            break :blk try sys.check(n);
+        } else try sys.retry(c.poll, .{ &fds, fds.len, timeout });
+        const completed = fds[5].revents & std.posix.POLL.IN != 0;
+        if (retirement) |job| {
+            const current = if (maybe_publication) |target| target.verifiedLease() else null;
+            job.dispatch(secret.?.publication_generation, current, completed, fds[2].revents != 0);
+            if (completed and job.consumed) reapUnprotected(compositor, secret);
+        }
         if (ready == 0) {
+            if (cutoff != null and (deadline == null or sys.monotonicMs() < deadline.?)) continue;
             if (renderer_state.ready) {
                 if (parent_open) drainReports(parent, locked, renderer_state);
                 if (renderer_state.frame_deadline == null) continue;
@@ -216,8 +244,7 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
         if (fds[1].revents != 0) {
             const sig = signals.next() orelse continue;
             if (sig == .CHLD) {
-                const protected: ?Pid = if (secret) |relay| if (relay.owned.handle != null) relay.owned.pid else null else null;
-                login_process.reapAdoptedExcept(compositor, protected);
+                reapUnprotected(compositor, secret);
                 continue;
             }
             return true;
@@ -312,6 +339,9 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             continue;
         }
         if (renderer_state.report(packet[0..got])) continue;
+        // Drop both X11 retirement and replacement readiness in this
+        // private lane. Neither the transaction nor a send may block here.
+        if (secret) |relay| if (try relay.refusePublication()) continue;
         if (std.mem.eql(u8, packet[0..got], publication.x11_stopped)) {
             if (maybe_publication) |target| target.retireX11() catch |err|
                 sys.diagnostic("Xwayland activation cleanup failed: {t}", .{err});

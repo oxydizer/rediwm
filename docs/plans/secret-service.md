@@ -904,3 +904,39 @@ not cover the interval before acquisition, negotiate a host delay budget
 or establish host logind authorization. Live integration still needs
 independent protected input, prompt and capture retirement, containment
 and a nonblocking budget shared with screen lock before sleep.
+
+### Private nonblocking retirement
+
+The opt-in `relay_delay_async` fixture binds a single retirement worker
+to one supervised child. A negative observation fences the relay and
+cancels its observer before handing terminal delivery, escalation,
+group inspection and collection to the worker. The supervisor defers
+adopted-child reaping until completion so it cannot change that snapshot.
+The worker never owns the delay descriptor or grants input.
+
+The supervisor polls the completion wake alongside its other descriptors.
+It uses the earlier of the existing renderer deadline and the original
+four-second delay cutoff. Only a matching watch and publication with a
+voluntary terminal receipt before cutoff can close the delay early.
+A missing, stale or late receipt cannot acknowledge a barrier. Timeout
+releases the delay while cleanup remains terminal. Teardown settles the
+same cutoff and joins before generic descendant cleanup. Worker startup
+failure falls back to synchronous cleanup with the original cutoff.
+
+The disposable host holds the terminal sink open until the compositor
+receives a refusal on its inherited session socket. A synchronous waiter
+cannot complete this exchange voluntarily. The offline test checks a
+real worker wake without a child, repeated refusal, stale generation
+and timeout on a pipe. Existing synchronous fixtures remain separate.
+
+This tests retirement after private FD acquisition only. It does not
+supply a host sleep budget, pre-acquisition coverage, production process
+containment, protected input or a presentation and capture fence.
+
+During private asynchronous delay custody, the supervisor drops replacement
+readiness and X11 retirement packets without running a publication transaction
+or sending a readiness reply. Either packet disqualifies early release.
+The poll loop checks the current verified lease before accepting completion,
+and teardown checks again after waiting. Loss or replacement stays disqualifying
+even if a later sample matches. The original cutoff is a poll-loop deadline.
+Scheduling and unrelated loop work can still delay actual FD closure.
