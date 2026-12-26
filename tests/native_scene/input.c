@@ -323,10 +323,17 @@ static void selection(void *data, struct wl_data_device *device, struct wl_data_
       assert(total <= 64 * 1024 * 1024);
       assert(fwrite(buffer, 1, (size_t)count, file) == (size_t)count);
     }
-    assert(total > 8);
     close(fds[0]);
     assert(fclose(file) == 0);
-    assert(rename(staging, target->png_path) == 0);
+    // Refocusing the client can offer the previous PNG just before the new
+    // selection retires it. A revoked offer sends EOF without any bytes.
+    // Never replace the last complete file with such an empty transfer.
+    if (total == 0) {
+      assert(unlink(staging) == 0);
+    } else {
+      assert(total > 8);
+      assert(rename(staging, target->png_path) == 0);
+    }
     free(staging);
   }
   if (offer) wl_data_offer_destroy(offer);

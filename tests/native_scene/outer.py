@@ -23,7 +23,9 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     root = Path(runtime)
     config = root / "config.toml"
     config.write_text('[compositor]\nxwayland = false\nother_app_chrome = "never"\n'
-                      '[animations]\nenabled = false\n[keybinds]\n')
+                      # The host inherits Ctrl+period even with an empty bindings table.
+                      # Pass it through to the nested emoji picker.
+                      '[animations]\nenabled = false\n[keybinds]\n"Ctrl+period" = "noop"\n')
     x11_scale = sys.argv[sys.argv.index("--x11-scale") + 1] if "--x11-scale" in sys.argv else None
     if x11_scale:
         assert "--xwayland" in sys.argv
