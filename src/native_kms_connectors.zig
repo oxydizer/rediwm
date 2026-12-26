@@ -92,7 +92,7 @@ fn record(fd: c_int, inventory: ?*c.struct_kms_inventory, connector: *const c.dr
     info.physical_width = @intCast(connector.mmWidth);
     info.physical_height = @intCast(connector.mmHeight);
     if (@hasDecl(c, "kms_hdr_offered")) info.hdr_supported = c.kms_hdr_offered(fd, connector.connector_id);
-    info.vrr_supported = @import("native_kms_vrr.zig").offered(fd, connector.connector_id);
+    info.vrr_supported = @import("native_kms_frame.zig").variableOffered(fd, connector.connector_id);
     listModes(connector, info);
     known.count += 1;
 }

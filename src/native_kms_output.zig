@@ -208,7 +208,7 @@ pub const Controller = struct {
     /// After the first frame of a mode, which waited for the hardware too.
     pub fn startExtras(self: *Controller) void {
         self.route = Frame.Route.init(self.kms.fd, &self.path);
-        self.vrr.start(self.kms.fd, &self.path, @fromBackingInt(self.path.vrr), self.route != null);
+        Frame.startRate(&self.vrr, self.kms.fd, &self.path, @fromBackingInt(self.path.vrr), self.route != null);
         if (self.vrr.on) self.segmentTiming();
         self.gamma.init(self.kms.fd, &self.path, self.route != null);
         if (self.hdr != null) self.gamma.cleared(self.kms.fd) else self.gamma.setNow(self.kms.fd, &self.path, self.gammaSource(false));
@@ -229,7 +229,7 @@ pub const Controller = struct {
     pub fn stop(self: *Controller) void {
         const server = self.kms.server;
         // The next session must not inherit our colors.
-        if (self.enabled) self.vrr.stop(self.kms.fd, &self.path);
+        if (self.enabled) Frame.stopRate(&self.vrr, self.kms.fd, &self.path);
         self.gamma.forget(self.kms.fd);
         if (self.enabled and self.hdr == null and self.gamma.tinted()) self.gamma.setNow(self.kms.fd, &self.path, self.gammaSource(true));
         self.closeProbe();

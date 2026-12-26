@@ -20,9 +20,8 @@ pub const Route = struct {
     }
 };
 
-pub const busy = -@as(c_int, @backingInt(std.posix.E.BUSY));
-/// How often a table or a switch is offered to a controller at work.
-pub const busy_limit = 3;
+pub const busy = Vrr.busy_error;
+pub const busy_limit = Vrr.busy_limit;
 
 /// False: the ordinary flip has to do it, because there is nothing to take
 /// along or the driver does not want it. One thing at a time, so that a
@@ -75,6 +74,37 @@ pub fn commit(fd: c_int, path: *const Path, change: Change, flags: u32, cookie: 
     // The modifier and overlay probes switch this off when they are done.
     _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 1);
     return c.drmModeAtomicCommit(fd, request, flags, cookie);
+}
+
+/// Whether Settings can offer it.
+pub fn variableOffered(fd: c_int, connector: u32) bool {
+    const capable = property(fd, connector, c.DRM_MODE_OBJECT_CONNECTOR, "vrr_capable") orelse return false;
+    return capable.value == 1;
+}
+
+/// After the first modeset. Waits for the hardware, like that one. `atomic`:
+/// a switch can go with a frame.
+pub fn startRate(self: *Vrr, fd: c_int, path: *const Path, mode: Vrr.Mode, atomic: bool) void {
+    self.* = .{ .mode = mode };
+    const enabled = property(fd, path.crtc, c.DRM_MODE_OBJECT_CRTC, "VRR_ENABLED") orelse return;
+    self.on = enabled.value != 0;
+    const capable = variableOffered(fd, path.connector);
+    if (capable or self.on) setRate(self, fd, path, enabled.id, capable and mode == .always);
+    if (capable or self.on) self.property = enabled.id;
+    self.needs_modeset = !atomic;
+}
+
+/// The next session must not inherit it.
+pub fn stopRate(self: *Vrr, fd: c_int, path: *const Path) void {
+    if (self.property) |id| setRate(self, fd, path, id, false);
+    self.* = .{};
+}
+
+fn setRate(self: *Vrr, fd: c_int, path: *const Path, id: u32, on: bool) void {
+    if (self.on == on) return;
+    if (c.drmModeObjectSetProperty(fd, path.crtc, c.DRM_MODE_OBJECT_CRTC, id, @intFromBool(on)) == 0) {
+        self.on = on;
+    } else std.debug.print("native KMS: {s} keeps its refresh rate, errno={d}\n", .{ std.mem.sliceTo(&path.mode.name, 0), std.c._errno().* });
 }
 
 pub const Property = struct { id: u32, value: u64 };

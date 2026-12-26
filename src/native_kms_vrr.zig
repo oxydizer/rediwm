@@ -1,14 +1,15 @@
 //! Variable refresh rate of one display, by the rule of the classic session
 //! (`output/vrr_policy.zig`): Automatic is on while a game fills the display.
 //! The switch goes with a frame. A driver that needs a new mode for it says
-//! no; then Always and Off count from the next mode change on.
+//! no; then Always and Off count from the next mode change on. Only the
+//! decisions are here; `native_kms_frame.zig` asks the display.
 const std = @import("std");
-const c = @import("native_scene");
 const Debounce = @import("output/vrr_policy.zig").Debounce;
-const Frame = @import("native_kms_frame.zig");
-const property_ = Frame.property;
-const Path = c.struct_kms_path;
 const Vrr = @This();
+
+/// How often something is offered to a controller at work.
+pub const busy_limit = 3;
+pub const busy_error = -@as(c_int, @backingInt(std.posix.E.BUSY));
 
 /// As the config numbers them.
 pub const Mode = enum(u8) { off, auto, always, _ };
@@ -29,37 +30,6 @@ debounce: Debounce = .{},
 wake_ns: ?u64 = null,
 /// Just back at a fixed rate: the next refresh is not yet known.
 settling: bool = false,
-
-/// Whether Settings can offer it.
-pub fn offered(fd: c_int, connector: u32) bool {
-    const capable = property_(fd, connector, c.DRM_MODE_OBJECT_CONNECTOR, "vrr_capable") orelse return false;
-    return capable.value == 1;
-}
-
-/// After the first modeset. Waits for the hardware, like that one. `atomic`:
-/// a switch can go with a frame.
-pub fn start(self: *Vrr, fd: c_int, path: *const Path, mode: Mode, atomic: bool) void {
-    self.* = .{ .mode = mode };
-    const enabled = property_(fd, path.crtc, c.DRM_MODE_OBJECT_CRTC, "VRR_ENABLED") orelse return;
-    self.on = enabled.value != 0;
-    const capable = offered(fd, path.connector);
-    if (capable or self.on) self.setNow(fd, path, enabled.id, capable and mode == .always);
-    if (capable or self.on) self.property = enabled.id;
-    self.needs_modeset = !atomic;
-}
-
-/// The next session must not inherit it.
-pub fn stop(self: *Vrr, fd: c_int, path: *const Path) void {
-    if (self.property) |id| self.setNow(fd, path, id, false);
-    self.* = .{};
-}
-
-fn setNow(self: *Vrr, fd: c_int, path: *const Path, id: u32, on: bool) void {
-    if (self.on == on) return;
-    if (c.drmModeObjectSetProperty(fd, path.crtc, c.DRM_MODE_OBJECT_CRTC, id, @intFromBool(on)) == 0) {
-        self.on = on;
-    } else std.debug.print("native KMS: {s} keeps its refresh rate, errno={d}\n", .{ std.mem.sliceTo(&path.mode.name, 0), std.c._errno().* });
-}
 
 /// True when a frame is wanted, to look at it again.
 pub fn setMode(self: *Vrr, mode: Mode) bool {
@@ -108,7 +78,7 @@ pub fn accepted(self: *Vrr) void {
 /// after this one asks again.
 pub fn rejected(self: *Vrr, result: c_int, tested: bool) void {
     const wanted = self.next orelse return;
-    if (result == Frame.busy and self.busy < Frame.busy_limit) {
+    if (result == busy_error and self.busy < busy_limit) {
         self.busy += 1;
         // The half second is over already.
         if (!wanted) self.debounce.off_since_ns = 1;
@@ -124,20 +94,20 @@ pub fn rejected(self: *Vrr, result: c_int, tested: bool) void {
     }
 }
 
-test "a switch is bounded, whatever the driver says" {
+test "native refresh rate switch is bounded, whatever the driver says" {
     const t = std.testing;
     const second = std.time.ns_per_s;
     const no_memory = -@as(c_int, @backingInt(std.posix.E.NOMEM));
     const invalid = -@as(c_int, @backingInt(std.posix.E.INVAL));
     // Busy three times is offered again, and the fourth time given up.
     var vrr: Vrr = .{ .property = 1, .mode = .auto };
-    for (0..Frame.busy_limit) |_| {
+    for (0..busy_limit) |_| {
         vrr.decide(true, second);
         try t.expectEqual(@as(?bool, true), vrr.next);
-        vrr.rejected(Frame.busy, true);
+        vrr.rejected(busy_error, true);
         try t.expect(vrr.next != null);
     }
-    vrr.rejected(Frame.busy, true);
+    vrr.rejected(busy_error, true);
     try t.expect(vrr.next == null and vrr.gave_up == true and !vrr.needs_modeset);
     vrr.decide(true, second);
     try t.expect(vrr.next == null);
@@ -158,7 +128,7 @@ test "a switch is bounded, whatever the driver says" {
     try t.expect(vrr.next == null and vrr.wake_ns == second + second / 2);
     vrr.decide(false, second + second / 2);
     try t.expect(vrr.next == false and vrr.wake_ns == null);
-    vrr.rejected(Frame.busy, false);
+    vrr.rejected(busy_error, false);
     vrr.decide(false, second + second / 2 + 1);
     try t.expect(vrr.next == false);
     vrr.accepted();
