@@ -223,6 +223,9 @@ pub const Retirement = struct {
     delay: *Delay = undefined,
     generation: u64 = 0,
     publication: u64 = 0,
+    // Borrowed from the supervisor publication until shutdown joins.
+    lease: ?authority.Lease = null,
+    invalidated: bool = false,
     done: std.atomic.Value(bool) = .init(false),
     voluntary: bool = false,
     failure: ?anyerror = null,
@@ -258,22 +261,26 @@ pub const Retirement = struct {
         return if (self.consumed) -1 else self.wake_fd;
     }
 
-    fn verified(self: *const Retirement, publication: u64) bool {
-        return self.done.load(.acquire) and self.voluntary and self.generation != 0 and
-            self.generation == self.delay.generation and self.publication != 0 and self.publication == publication;
+    fn verified(self: *Retirement, publication: u64, current: ?authority.Lease) bool {
+        if (self.lease == null or current == null or !self.lease.?.matches(current.?) or
+            self.publication == 0 or self.publication != publication or self.generation == 0 or
+            self.generation != self.delay.generation) self.invalidated = true;
+        return !self.invalidated and self.done.load(.acquire) and self.voluntary;
     }
 
-    pub fn dispatch(self: *Retirement, publication: u64, readable: bool) void {
-        if (readable) {
+    pub fn dispatch(self: *Retirement, publication: u64, current: ?authority.Lease, readable: bool, input_pending: bool) void {
+        // Process queued session packets before trusting a simultaneous
+        // completion. Leave its wake readable, but still enforce cutoff.
+        if (readable and !input_pending) {
             platform.wake.drain(self.wake_fd);
             self.consumed = true;
         }
         const cutoff = self.deadline orelse return;
-        if (self.delay.advance(self.verified(publication), cutoff)) self.deadline = null;
+        if (self.delay.advance(self.verified(publication, current) and !input_pending, cutoff)) self.deadline = null;
     }
 
     // Only after leaving the poll loop, before descendant cleanup or restart.
-    fn join(self: *Retirement, publication: u64) !void {
+    fn join(self: *Retirement, publication: u64, target: anytype) !void {
         const thread = self.thread orelse return;
         // Even if teardown wins the race, a slow worker must not extend
         // the delay budget. Join only after settling descriptor custody.
@@ -285,7 +292,8 @@ pub const Retirement = struct {
                 const n = c.poll(&fds, 1, @intCast(left));
                 if (n < 0 and std.posix.errno(n) != .INTR) break;
             }
-            self.delay.finish(self.verified(publication), cutoff);
+            const current = if (target) |source| source.verifiedLease() else null;
+            self.delay.finish(self.verified(publication, current), cutoff);
             self.deadline = null;
         }
         thread.join();
@@ -364,11 +372,23 @@ pub const Relay = struct {
         if (!self.bound(target.verifiedLease())) return self.stop(.bus_lost);
     }
 
+    /// Private delay custody excludes synchronous publication and its
+    /// readiness reply. Pin the refusal even if the worker completes later.
+    pub fn refusePublication(self: *Relay) !bool {
+        const job = self.retirement orelse return false;
+        const delay = self.delayCustody() orelse return false;
+        if (delay.fd == null and (job.thread == null or job.consumed)) return false;
+        job.invalidated = true;
+        try self.stop(.session_ended);
+        return true;
+    }
+
     /// Revoke before invoking the actual publication transaction. The
     /// private actor fences dispatch before reading/writing bus traffic.
     /// Live exposure additionally requires completed retirement ACK before
     /// publication; queued control is not a production acknowledgement.
     pub fn beforePublication(self: *Relay) !void {
+        if (try self.refusePublication()) return error.RetirementPending;
         const was_published = self.published_lease != null;
         if (was_published and self.delayCustody() != null) return self.stop(.session_ended);
         self.revoke();
@@ -378,6 +398,7 @@ pub const Relay = struct {
     }
 
     pub fn publishResult(self: *Relay, ok: bool, lease: ?authority.Lease) !void {
+        if (try self.refusePublication()) return;
         if (!self.active()) return;
         if (!ok or lease == null) return self.stop(.bus_lost);
         // A caller must revoke prior authority before publication.
@@ -475,13 +496,14 @@ pub const Relay = struct {
         return self.owned.terminalReceipt(.session_ended);
     }
 
-    pub fn shutdown(self: *Relay, event: protocol.Event) !void {
+    pub fn shutdown(self: *Relay, event: protocol.Event, target: anytype) !void {
         try self.stop(event);
-        if (self.retirement) |job| try job.join(self.publication_generation);
+        if (self.retirement) |job| try job.join(self.publication_generation, target);
     }
 
     pub fn stop(self: *Relay, event: ?protocol.Event) !void {
         if (self.retirement) |job| if (job.thread != null) return;
+        if (self.retirement) |job| job.lease = self.published_lease;
         const generation = if (self.watch) |watch| blk: {
             const challenge = watch.observer.challenge orelse break :blk 0;
             const lease = self.published_lease orelse break :blk 0;
@@ -505,7 +527,8 @@ pub const Relay = struct {
                 // Only this opt-in private lane holds a delay. The same
                 // terminal proof gates early close, never a positive ACK.
                 var receipt = false;
-                defer delay.finish(receipt and generation != 0 and generation == delay.generation, deadline);
+                defer delay.finish(receipt and generation != 0 and generation == delay.generation and
+                    self.retirement == null, deadline);
                 if (self.owned.handle != null) receipt = try self.owned.terminalReceipt(event);
                 return;
             }

@@ -52,7 +52,7 @@ pub fn Options(comptime Publication: type) type {
 pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 {
     const allocator = options.allocator;
     const secret = options.secret_relay;
-    defer if (secret) |relay| relay.shutdown(.session_ended) catch |err|
+    defer if (secret) |relay| relay.shutdown(.session_ended, options.publication) catch |err|
         sys.diagnostic("secret provider retirement incomplete: {t}", .{err});
     if (secret) |relay| {
         if (options.publication == null or !options.publication.?.hasPrimaryLease())
@@ -136,7 +136,7 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
             defer {
                 // Retire the independently owned provider before generic
                 // compositor descendant cleanup or any crash restart.
-                if (secret) |relay| relay.shutdown(if (stopping) .session_ended else .compositor_lost) catch |err| {
+                if (secret) |relay| relay.shutdown(if (stopping) .session_ended else .compositor_lost, options.publication) catch |err| {
                     secret_stop_failed = true;
                     sys.diagnostic("secret provider retirement incomplete: {t}", .{err});
                 };
@@ -218,8 +218,11 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             break :blk try sys.check(n);
         } else try sys.retry(c.poll, .{ &fds, fds.len, timeout });
         const completed = fds[5].revents & std.posix.POLL.IN != 0;
-        if (retirement) |job| job.dispatch(secret.?.publication_generation, completed);
-        if (completed) reapUnprotected(compositor, secret);
+        if (retirement) |job| {
+            const current = if (maybe_publication) |target| target.verifiedLease() else null;
+            job.dispatch(secret.?.publication_generation, current, completed, fds[2].revents != 0);
+            if (completed and job.consumed) reapUnprotected(compositor, secret);
+        }
         if (ready == 0) {
             if (cutoff != null and (deadline == null or sys.monotonicMs() < deadline.?)) continue;
             if (renderer_state.ready) {
@@ -336,6 +339,9 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             continue;
         }
         if (renderer_state.report(packet[0..got])) continue;
+        // Drop both X11 retirement and replacement readiness in this
+        // private lane. Neither the transaction nor a send may block here.
+        if (secret) |relay| if (try relay.refusePublication()) continue;
         if (std.mem.eql(u8, packet[0..got], publication.x11_stopped)) {
             if (maybe_publication) |target| target.retireX11() catch |err|
                 sys.diagnostic("Xwayland activation cleanup failed: {t}", .{err});

@@ -932,3 +932,11 @@ and timeout on a pipe. Existing synchronous fixtures remain separate.
 This tests retirement after private FD acquisition only. It does not
 supply a host sleep budget, pre-acquisition coverage, production process
 containment, protected input or a presentation and capture fence.
+
+During private asynchronous delay custody, the supervisor drops replacement
+readiness and X11 retirement packets without running a publication transaction
+or sending a readiness reply. Either packet disqualifies early release.
+The poll loop checks the current verified lease before accepting completion,
+and teardown checks again after waiting. Loss or replacement stays disqualifying
+even if a later sample matches. The original cutoff is a poll-loop deadline.
+Scheduling and unrelated loop work can still delay actual FD closure.

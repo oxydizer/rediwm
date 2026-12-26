@@ -10,7 +10,7 @@ import tempfile
 import time
 
 
-MODES = ("relay_delay_async", "relay_delay_session", "relay_delay_lock", "relay_delay_sleep", "relay_delay_owner", "relay_delay_disconnect", "relay_delay_timeout", "relay_delay_wrong", "relay_delay_reader", "relay_delay_stale",
+MODES = ("relay_delay_replace", "relay_delay_async", "relay_delay_session", "relay_delay_lock", "relay_delay_sleep", "relay_delay_owner", "relay_delay_disconnect", "relay_delay_timeout", "relay_delay_wrong", "relay_delay_reader", "relay_delay_stale",
          "relay_session", "relay_lock", "relay_sleep", "relay_owner", "relay_disconnect", "relay_lease", "relay_stale",
          "events", "wrong_sender", "wrong_serial", "wrong_path",
          "wrong_identity", "inactive", "stale_reply", "denied_subscription",
@@ -75,7 +75,7 @@ def run(binary, mode):
                     assert bus.poll() is None, log.read_text()
                     time.sleep(.025)
                 assert (root / "bus").exists(), log.read_text()
-                if mode in ("relay_session", "relay_delay_session", "relay_delay_async"):
+                if mode in ("relay_session", "relay_delay_session", "relay_delay_async", "relay_delay_replace"):
                     compositor = root / "rediwm-secret-compositor-fixture"
                     compositor.write_text(f"#!{sys.executable}\n" + r"""
 import os, socket
@@ -86,10 +86,16 @@ assert channel.recv(32) == b"ready"
 channel.sendall(b"unlocked")
 assert os.read(0, 1) == b"x"
 """)
-                    if mode == "relay_delay_async":
+                    if mode in ("relay_delay_async", "relay_delay_replace"):
                         control, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
                         control.settimeout(15)
                         with compositor.open("a") as script:
+                            if mode == "relay_delay_replace":
+                                # No ready reply may precede the barrier refusal.
+                                script.write(r"""
+channel.sendall(b'{"WAYLAND_DISPLAY":"replacement-only","XDG_CURRENT_DESKTOP":"rediwm"}')
+channel.sendall(b"x11-stopped")
+""")
                             script.write(r"""
 channel.sendall(b"secret-retire-barrier")
 assert channel.recv(64) == b"secret-retire-refused"
@@ -102,7 +108,7 @@ assert os.read(0, 1) == b"x"
                      "--mode", mode], env=env,
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=peer or subprocess.PIPE,
                 )
-                if mode in ("relay_session", "relay_delay_session", "relay_delay_async"):
+                if mode in ("relay_session", "relay_delay_session", "relay_delay_async", "relay_delay_replace"):
                     # The compositor stays alive until the owned lifecycle
                     # endpoint closes. Process exit cannot drive revocation.
                     if control is not None:
