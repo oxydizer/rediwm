@@ -165,7 +165,7 @@ pub fn closeReadFds(self: *Connection) void {
 pub fn readWithFds(self: *Connection) !void {
     // Never cross a message boundary: ancillary FDs belong to this frame.
     // Bound each event's work, and close even unclaimed or malformed replies.
-    const target = (try wire.frameLength(self.read_buf.items)) orelse 16;
+    const target = if (self.discard_bytes > 0) self.discard_bytes else (try wire.frameLength(self.read_buf.items)) orelse 16;
     var buf: [16384]u8 = undefined;
     var iov: std.posix.iovec = .{ .base = &buf, .len = @min(buf.len, target - self.read_buf.items.len) };
     var control: [cmsg_data + 16 * @sizeOf(c_int)]u8 align(@alignOf(c.cmsghdr)) = undefined;
@@ -202,12 +202,22 @@ pub fn readWithFds(self: *Connection) !void {
     }
     if (overflow or msg.flags & std.posix.MSG.CTRUNC != 0) return error.TooManyFds;
     if (got == 0) return error.Disconnected;
+    if (self.discard_bytes > 0) {
+        self.discard_bytes -= @intCast(got);
+        return self.closeReadFds();
+    }
     try self.read_buf.appendSlice(self.allocator, buf[0..@intCast(got)]);
     const len = (try wire.frameLength(self.read_buf.items)) orelse return;
+    if (len > self.incoming_limit) {
+        discard(self, len, self.read_buf.items.len);
+        self.read_buf.clearRetainingCapacity();
+        return self.closeReadFds();
+    }
     if (self.read_buf.items.len < len) return;
     defer self.closeReadFds();
     try self.dispatch(try wire.decodeWithFds(self.read_buf.items, self.read_fds[0..self.read_fd_count]));
     self.read_buf.clearRetainingCapacity();
+    releaseReadBuffer(self);
 }
 
 pub fn read(self: *Connection) !void {
@@ -221,12 +231,19 @@ pub fn read(self: *Connection) !void {
         return error.ReadFailed;
     }
     if (got == 0) return error.Disconnected;
-    if (@as(usize, @intCast(got)) > wire.max_message - self.read_buf.items.len) return error.TooLarge;
-    try self.read_buf.appendSlice(self.allocator, buf[0..@intCast(got)]);
+    const skipped = @min(self.discard_bytes, @as(usize, @intCast(got)));
+    self.discard_bytes -= skipped;
+    try self.read_buf.appendSlice(self.allocator, buf[skipped..@intCast(got)]);
     var consumed: usize = 0;
     while (!self.closed) {
         const bytes = self.read_buf.items[consumed..];
         const len = (try wire.frameLength(bytes)) orelse break;
+        if (len > self.incoming_limit) {
+            const have = @min(bytes.len, len);
+            discard(self, len, have);
+            consumed += have;
+            continue;
+        }
         if (bytes.len < len) break;
         try self.dispatch(try wire.decode(bytes[0..len]));
         consumed += len;
@@ -234,6 +251,20 @@ pub fn read(self: *Connection) !void {
     const rest = self.read_buf.items[consumed..];
     std.mem.copyForwards(u8, self.read_buf.items[0..rest.len], rest);
     self.read_buf.items.len = rest.len;
+    releaseReadBuffer(self);
+}
+
+fn discard(self: *Connection, len: usize, have: usize) void {
+    std.log.scoped(.dbus).warn("skipped a message of {d} MiB; the limit is {d}", .{ len >> 20, self.incoming_limit >> 20 });
+    self.discard_bytes = len - have;
+}
+
+/// One large message must not keep its memory for the rest of the session.
+/// Locked buffers are small and wiped on close, so they stay.
+fn releaseReadBuffer(self: *Connection) void {
+    const keep = 1 << 20;
+    if (self.read_buf.items.len == 0 and self.read_buf.capacity > keep and !self.wipe_buffers)
+        self.read_buf.clearAndFree(self.allocator);
 }
 
 /// Try to drain queued output without waiting or dispatching callbacks.
