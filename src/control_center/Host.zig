@@ -71,7 +71,9 @@ proxy_available: bool = false,
 proxy_wake: ?c_int = null,
 proxy_saving: bool = false,
 /// Applied while another one was being stored.
-proxy_next: ?proxy_mod.Config = null,
+proxy_next: ?ProxyChange = null,
+
+const ProxyChange = struct { config: proxy_mod.Config, applied: u64 };
 
 pub fn create(io: std.Io, environ: std.process.Environ) !*Host {
     const loop = try wl.EventLoop.create();
@@ -265,24 +267,25 @@ pub fn systemProxy(server: *Host) *proxy_mod.Config {
 /// compositor hears of it afterwards: what it read before would be the old one.
 pub fn saveProxy(server: *Host, config: proxy_mod.Config) void {
     server.proxy = config;
-    if (server.proxy_saving) {
-        server.proxy_next = config;
-        return;
-    }
-    server.storeProxy(config) catch |err| {
+    const change: ProxyChange = .{ .config = config, .applied = platform.clock.monotonicNs() };
+    if (server.proxy_saving) server.proxy_next = change else server.startProxy(change);
+}
+
+fn startProxy(server: *Host, change: ProxyChange) void {
+    server.storeProxy(change) catch |err| {
         log.warn("could not store the system proxy: {t}", .{err});
         server.proxyDone(false);
     };
 }
 
-fn storeProxy(server: *Host, config: proxy_mod.Config) !void {
+fn storeProxy(server: *Host, change: ProxyChange) !void {
     if (server.proxy_wake == null) {
         const fd = platform.wake.create() orelse return error.NoWakeDescriptor;
         errdefer _ = std.posix.system.close(fd);
         _ = try server.wl_server.loop.addFd(*Host, fd, .{ .readable = true }, proxyStored, server);
         server.proxy_wake = fd;
     }
-    try @import("../settings_bridge.zig").writeAsync(config, server.proxy_wake.?);
+    try @import("../settings_bridge.zig").writeAsync(change.config, change.applied, server.proxy_wake.?);
     server.proxy_saving = true;
 }
 
@@ -290,10 +293,11 @@ fn proxyStored(fd: c_int, _: wl.EventMask, server: *Host) c_int {
     platform.wake.drain(fd);
     server.proxy_saving = false;
     const stored = @import("../settings_bridge.zig").stored();
-    if (stored) server.link.act(.proxy_changed, null);
-    if (server.proxy_next) |config| {
+    // After a failure too: only what is saved now counts, and that is read.
+    server.link.act(.proxy_changed, null);
+    if (server.proxy_next) |change| {
         server.proxy_next = null;
-        server.saveProxy(config);
+        server.startProxy(change);
     } else server.proxyDone(stored);
     return 0;
 }

@@ -680,6 +680,11 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     gtk_controls_integration.addArtifactArg(settings_helper);
     b.step("test-gtk-window-controls", "Verify GTK window controls with an isolated GSettings backend").dependOn(&gtk_controls_integration.step);
 
+    const proxy_store = b.addSystemCommand(&.{"python3"});
+    proxy_store.addFileArg(b.path("tests/proxy_store.py"));
+    proxy_store.addArtifactArg(settings_helper);
+    b.step("test-proxy-store", "Test that the proxy is stored in order, with an isolated GSettings backend").dependOn(&proxy_store.step);
+
     const settings_portal_integration = b.addSystemCommand(&.{"python3"});
     settings_portal_integration.addFileArg(b.path("tests/settings_portal.py"));
     const settings_portal_step = b.step("test-settings-portal", "Test the dark_mode Settings portal backend on a private bus");

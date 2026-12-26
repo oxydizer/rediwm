@@ -18,6 +18,8 @@ extern fn g_settings_get_strv(settings: *anyopaque, key: [*:0]const u8) [*:null]
 extern fn g_settings_set_string(settings: *anyopaque, key: [*:0]const u8, value: [*:0]const u8) c_int;
 extern fn g_settings_set_int(settings: *anyopaque, key: [*:0]const u8, value: c_int) c_int;
 extern fn g_settings_set_strv(settings: *anyopaque, key: [*:0]const u8, value: ?[*:null]const ?[*:0]const u8) c_int;
+extern fn g_settings_delay(settings: *anyopaque) void;
+extern fn g_settings_apply(settings: *anyopaque) void;
 extern fn g_settings_sync() void;
 extern fn g_free(memory: ?*anyopaque) void;
 extern fn g_strfreev(strings: [*:null]?[*:0]u8) void;
@@ -76,9 +78,7 @@ fn accepted(result: c_int) !void {
     if (result == 0) return error.NotWritable;
 }
 
-fn writeEndpoint(id: [*:0]const u8, value: proxy.Endpoint) !void {
-    const settings = g_settings_new(id);
-    defer g_object_unref(settings);
+fn writeEndpoint(settings: *anyopaque, value: proxy.Endpoint) !void {
     var host: [129]u8 = undefined;
     @memcpy(host[0..value.host.len], value.host.slice());
     host[value.host.len] = 0;
@@ -86,11 +86,16 @@ fn writeEndpoint(id: [*:0]const u8, value: proxy.Endpoint) !void {
     try accepted(g_settings_set_int(settings, "port", value.port));
 }
 
-/// Stores `config`. Blocks until the backend has it, so call it off the main thread.
+/// Stores `config`: all of it, or nothing if a key cannot be written. Blocks
+/// until the backend has it, so call it off the main thread.
 pub fn write(config: *const proxy.Config) !void {
     if (!available()) return error.NoSchemas;
-    const settings = g_settings_new(base);
-    defer g_object_unref(settings);
+    // Held back in this process until every key was accepted.
+    var all: [schemas.len]*anyopaque = undefined;
+    for (schemas, &all) |id, *object| object.* = g_settings_new(id);
+    defer for (all) |object| g_object_unref(object);
+    for (all) |object| g_settings_delay(object);
+    const settings, const http, const https, const socks = all;
     try accepted(g_settings_set_string(settings, "mode", switch (config.mode) {
         .off => "none",
         .manual => "manual",
@@ -117,8 +122,10 @@ pub fn write(config: *const proxy.Config) !void {
         len += entry.len + 1;
     }
     try accepted(g_settings_set_strv(settings, "ignore-hosts", &pointers));
-    try writeEndpoint(base ++ ".http", config.http);
-    try writeEndpoint(base ++ ".https", config.https);
-    try writeEndpoint(base ++ ".socks", config.socks);
+    try writeEndpoint(http, config.http);
+    try writeEndpoint(https, config.https);
+    try writeEndpoint(socks, config.socks);
+    // The mode last: it is what makes the others count.
+    for ([_]*anyopaque{ http, https, socks, settings }) |object| g_settings_apply(object);
     g_settings_sync();
 }
