@@ -303,9 +303,25 @@ def check_default_body_after_fold(ipc):
         assert closes.count((uid, 2)) == 1
         # The X is a separate control, even on a live grouped front card.
         dismissed = post(client, "Dismiss via X")
-        dismiss = wait_for(lambda: find("notification_dismiss"), "live front X")
+        before = ipc.get_notifications()["history"]
+        assert before[-1]["id"] == dismissed and not before[-1]["closed"], before
+        expected = {entry["id"] for entry in before} - {dismissed}
+        # All cards in this fixture belong to the same deck. Its newest
+        # record is the front card; hit-test must not advertise the old
+        # front's X while the new history revision is awaiting paint.
+        dismiss = wait_for(lambda: find("notification_dismiss"), "newly painted front X")
         ipc.click_at(*dismiss)
-        wait_for(lambda: record(dismissed) is None, "X dismisses selected record")
+        try:
+            wait_for(lambda: record(dismissed) is None, "X dismisses selected record")
+        except TimeoutError as error:
+            raise AssertionError(
+                f"X at {dismiss} did not remove newest id {dismissed}; "
+                f"expected remaining {sorted(expected)}, "
+                f"actual {ipc.get_notifications()['history']}") from error
+        remaining = {entry["id"] for entry in ipc.get_notifications()["history"]}
+        assert remaining == expected, (dismissed, expected, remaining)
+        wait_for(lambda: (drain() is not None) and (dismissed, 2) in closes, "X emits close")
+        assert closes.count((dismissed, 2)) == 1, closes
         assert actions == [(uid, "default")], drain()
         # Explicit close and timed expiry must not leave stale action hits.
         ipc.clear_notifications("all")

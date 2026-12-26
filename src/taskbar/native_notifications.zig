@@ -74,7 +74,7 @@ pub fn tick(self: *Popup, delay: *c_int) bool {
     self.revision = m.history_revision;
     if (m.nextDelay(now)) |next| updateDelay(delay, next);
     if (self.open) {
-        if (self.focus) |f| if ((f.focus == .notification_action or f.focus == .notification_read) and self.paint_revision != m.history_revision) {
+        if (self.focus) |f| if (view.recordHit(f.focus) and self.paint_revision != m.history_revision) {
             self.focus = null;
         };
         if (self.center.step(now, self.manager)) changed = true;
@@ -284,7 +284,7 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     if (!self.open and colors.notification_bg == null) colors.notification_bg = colors.popup_bg orelse colors.window_bg;
     renderer.palette = colors;
     self.hit_count = 0;
-    if (self.focus) |f| if ((f.focus == .notification_action or f.focus == .notification_read) and self.paint_revision != m.history_revision) {
+    if (self.focus) |f| if (view.recordHit(f.focus) and self.paint_revision != m.history_revision) {
         self.focus = null;
     };
     self.paint_revision = m.history_revision;
@@ -566,4 +566,37 @@ test "native preview dispatch accepts fresh explicit buttons and rejects stale r
     try std.testing.expect(!m.history.items[m.historyIndex(id).?].closed);
     try clickTest(&popup, .notification_action, @as(u64, id) << 32);
     try std.testing.expectEqual(@as(?u32, 2), m.history.items[m.historyIndex(id).?].close_reason);
+}
+
+test "shared notification X and chevron reject a cached front after a newer card arrives" {
+    var m: Manager = .{ .allocator = std.testing.allocator };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "default", .label = "" }};
+    const older = try m.postNotification("Browser", 0, "", "Older", "", &actions, 1, false, false, -1, "browser", null);
+    const front = try m.postNotification("Browser", 0, "", "Front", "", &actions, 1, false, false, -1, "browser", null);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.show();
+    try renderForTest(&popup, work, anchor);
+    try pointAt(&popup, .deck_toggle, front);
+    const cached_fold = popup.hitAt().?;
+    try pointAt(&popup, .notification_dismiss, front);
+    const cached_x = popup.hitAt().?;
+    popup.focus = cached_x;
+
+    const newest = try m.postNotification("Browser", 0, "", "New front", "", &actions, 1, false, false, -1, "browser", null);
+    // Classic dispatches the painted hit directly into State.run. Neither
+    // stale row control may act on the deck before its new front is painted.
+    popup.center.run(cached_fold, popup.manager, ui.anim.nowMs());
+    popup.center.run(cached_x, popup.manager, ui.anim.nowMs());
+    try std.testing.expect(!popup.center.slots[0].open);
+    try std.testing.expect(m.historyIndex(older) != null and m.historyIndex(front) != null and m.historyIndex(newest) != null);
+
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(popup.focus == null);
+    try clickTest(&popup, .notification_dismiss, newest);
+    try std.testing.expect(m.historyIndex(newest) == null);
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(front).len);
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(older).len);
 }

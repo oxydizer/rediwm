@@ -252,9 +252,9 @@ pub const Popup = struct {
             i -= 1;
             const h = self.hits[i];
             // Other outputs may still hold their previous painted revision
-            // after a history change. Do not advertise its stale action/body
-            // as an interactive target until that output has repainted.
-            if (self.mode == .notifications and (h.focus == .notification_action or h.focus == .notification_read)) {
+            // after a history change. Do not advertise any stale row target
+            // (including its X and chevron) before that output repaints.
+            if (self.mode == .notifications and center_view.recordHit(h.focus)) {
                 const mgr = self.output.server.notifications orelse continue;
                 if (self.center.revision != mgr.history_revision) continue;
             }
@@ -434,9 +434,11 @@ pub const Popup = struct {
         self.list_top = header + (if (has_live) graph_height else 0);
         const previous_center_revision = self.center.revision;
         if (self.mode == .notifications) {
-            if (self.focus == .notification_action or self.focus == .notification_read) {
-                if (self.output.server.notifications) |mgr| {
-                    if (self.center.revision != mgr.history_revision) self.focus = null;
+            if (self.focus) |focus| {
+                if (center_view.recordHit(focus)) {
+                    if (self.output.server.notifications) |mgr| {
+                        if (self.center.revision != mgr.history_revision) self.focus = null;
+                    }
                 }
             }
             self.center.prepare(self.output.server.notifications);

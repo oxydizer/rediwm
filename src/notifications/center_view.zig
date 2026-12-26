@@ -35,6 +35,15 @@ pub fn invokeDefault(m: anytype, id: u32) bool {
     return false;
 }
 
+/// These targets identify a specific displayed history row, not a global
+/// center command. All must belong to the actual painted revision.
+pub fn recordHit(focus: panel.Focus) bool {
+    return switch (focus) {
+        .deck_toggle, .notification_read, .notification_action, .notification_dismiss => true,
+        else => false,
+    };
+}
+
 pub const State = struct {
     grouping: model.Grouping = .by_app,
     projection: model.Projection = .{},
@@ -111,7 +120,7 @@ pub const State = struct {
         const m = mgr orelse return;
         // A cached hit describes the painted content, not a later replacement
         // that reused its ID. The next paint supplies a fresh action target.
-        if ((h.focus == .notification_action or h.focus == .notification_read) and self.revision != m.history_revision) return;
+        if (recordHit(h.focus) and self.revision != m.history_revision) return;
         switch (h.focus) {
             .deck_toggle => {
                 for (&self.slots) |*slot| {
