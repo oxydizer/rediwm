@@ -801,7 +801,8 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     client.expect(f"mode {width} {height}")
     client.expect("output-done")
     membership = [event for event in client.events if event in ("output-enter", "output-leave")]
-    expected = ["output-enter"] + ["output-leave", "output-enter"] * 2 if desktop_binary else ["output-enter"]
+    # The taskbar test minimizes and restores by chip, keyboard and menu.
+    expected = ["output-enter"] + ["output-leave", "output-enter"] * 3 if desktop_binary else ["output-enter"]
     assert membership == expected, membership
     if desktop_binary:
         import desktop

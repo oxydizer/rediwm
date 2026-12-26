@@ -96,6 +96,7 @@ struct server {
   bool (*ime_order)(struct server *);
   struct wl_event_source *ime_refresh_idle;
   bool ime_dirty;
+  void (*show_window_menu)(struct surface *, struct wl_resource *, uint32_t serial, int x, int y);
   bool (*allow_popup)(struct surface *, struct wl_resource *, uint32_t);
   void (*begin_grab)(struct surface *, struct wl_resource *, uint32_t serial, uint32_t edges);
   bool (*publish)(struct server *);

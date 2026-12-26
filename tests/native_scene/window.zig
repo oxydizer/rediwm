@@ -133,6 +133,44 @@ test "native compositor mode shortcut shares configure intent and preserves floa
     try expect(!c.window_toggle_mode(&s, false) and entries(&s).len == 4);
 }
 
+test "pointer drops respect the preference, shared seams and the target work area" {
+    var host: c.struct_desktop_host = .{};
+    var server: c.struct_server = .{ .head_count = 2, .desktop_input = &host };
+    server.heads[0].box = .{ .x = -400, .width = 400, .height = 300 };
+    server.heads[1].index = 1;
+    server.heads[1].box = .{ .width = 501, .height = 300 };
+    server.heads[1].usable = .{ .y = 20, .width = 501, .height = 280 };
+    const origin: c.struct_rediwm_snap = .{ .x = -250, .y = 40, .width = 160, .height = 90 };
+    var tree: c.struct_rediwm_tree = .{};
+    var surface: c.struct_surface = .{
+        .server = &server,
+        .tree = &tree,
+        .window = .{ .geometry = origin },
+        .top = h.entries[2].handle(),
+        .role = h.entries[1].handle(),
+        .phase = c.ACKED,
+        .visual = .{ .outputs = 1 },
+    };
+    surface.root = &surface;
+    defer c.wl_array_release(&surface.serials);
+    c.window_snap_at(&surface, origin, 500, 150);
+    try expect(surface.serials.size == 0);
+    host.snap_to_edges = true;
+    c.window_snap_at(&surface, origin, -1, 150);
+    c.window_snap_at(&surface, origin, 0, 150);
+    try expect(surface.serials.size == 0);
+    c.window_snap_at(&surface, origin, 500, 0);
+    const quarter = entries(&surface)[0];
+    try expect(quarter.box.x == 250 and quarter.box.y == 20 and quarter.box.width == 251 and quarter.box.height == 140);
+    try expect(quarter.tiled_edges == c.XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT);
+    try expect(std.meta.eql(origin, surface.restore));
+    surface.tile = 0;
+    surface.restore = .{};
+    c.window_snap_at(&surface, origin, 250, 0);
+    const top = entries(&surface)[1];
+    try expect(top.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED and std.meta.eql(top.box, server.heads[1].usable));
+}
+
 test "native snap steps queue tiled edges, preserve activation and restore through fullscreen and commits" {
     const gap = struct {
         fn get(_: ?*anyopaque) callconv(.c) u32 {

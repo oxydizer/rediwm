@@ -245,6 +245,7 @@ export fn seat_init(server: *Server) bool {
     server.begin_grab = grab.begin;
     server.benchmark_grab = grab.benchmark;
     server.allow_popup = allowPopup;
+    server.show_window_menu = @import("native_seat_windows.zig").showMenu;
     return c.idle_init(seat) and c.activation_init(seat) and c.clipboard_init(seat, server.display) and
         c.wl_global_create(server.display, &c.wl_seat_interface, seat_version, seat, bind) != null;
 }

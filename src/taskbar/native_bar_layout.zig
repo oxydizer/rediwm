@@ -219,6 +219,7 @@ pub fn layoutMenu(self: *Bar) void {
     const anchor = self.outputBox(self.start_box);
     self.start.layout(self.work, anchor, self.output);
     const workspace_anchor = self.outputBox(self.workspace_box);
+    self.window_menu.layout(self.work);
     self.workspace_menu.layout(self.work, workspace_anchor, self.workspace_state);
     if (self.notices.manager) |m| m.setPresentation(m.locked, self.menuOpen(), m.game_dnd);
     const notice_anchor = self.outputBox(self.notice_box);

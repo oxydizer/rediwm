@@ -259,6 +259,7 @@ export fn window_owner(surface: [*c]Surface) [*c]Surface {
 export fn window_close(surface: [*c]Surface) void {
     log(.window_close, .{index(surface)});
 }
+export fn window_snap_at(_: *Surface, _: c.struct_rediwm_snap, _: f64, _: f64) void {}
 var tile_action: c_int = 0;
 export fn window_tile_step(surface: [*c]Surface, action: c_int) bool {
     if (surface == null) return false;

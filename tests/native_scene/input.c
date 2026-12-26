@@ -95,6 +95,9 @@ static void button(void *data, struct wl_pointer *pointer, uint32_t serial, uint
     if (!window->device) window->device = wp_cursor_shape_manager_v1_get_pointer(window->shapes, pointer);
     wp_cursor_shape_device_v1_set_shape(window->device, window->enter_serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT);
   }
+  enum { window_menu = 0x115, invalid_menu = 0x116 };
+  if (code == window_menu || code == invalid_menu)
+    xdg_toplevel_show_window_menu(window->top, window->seat, code == window_menu ? serial : 0, 1, 1);
   if (code == side) open_popup(window, serial);
   if (code == middle) {
     if (window->maximized) xdg_toplevel_unset_maximized(window->top);
