@@ -6,5 +6,6 @@ pub const presentation = @import("media/presentation.zig");
 pub const Lifecycle = @import("media/lifecycle.zig").Lifecycle;
 
 pub const Action = @import("media/selection.zig").Action;
+pub const keyAction = @import("media/selection.zig").hardwareAction;
 
 pub const nowMs = @import("dbus").connection.nowMs;

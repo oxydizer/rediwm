@@ -354,7 +354,9 @@ pub const BarBuffer = struct {
 /// One chip raster's inputs, sampled once: the chip, where it is, the button
 /// palette and the button state its curves and the pointer stand for.
 pub const ChipPaint = struct {
-    chip: *const ChipState,
+    width: f32,
+    kind: AppKind,
+    icon: ?icon_service.Entry,
     x: f32,
     bar_height: i32,
     palette: ui_theme.Theme,
@@ -364,7 +366,9 @@ pub const ChipPaint = struct {
     pub fn init(bar: *Taskbar, now_ms: i64, chip: *const ChipState) ChipPaint {
         const press_strength = std.math.clamp((1 - chip.press.value(now_ms)) / (1 - press_scale), 0, 1);
         return .{
-            .chip = chip,
+            .width = chip.width,
+            .kind = chip.kind,
+            .icon = chip.icon,
             .x = if (bar.position.vertical()) @floatFromInt(bar.chipLocalBox(chip, now_ms).x) else chip.renderX(now_ms),
             .bar_height = bar.partHeight(),
             .icons_only = bar.icons_only,
@@ -380,7 +384,7 @@ pub const ChipPaint = struct {
     }
 
     pub fn tileX(paint: *const ChipPaint) f32 {
-        const inset = if (paint.icons_only) (paint.chip.width - @as(f32, @floatFromInt(tileSize()))) / 2 else @as(f32, @floatFromInt(chipPad()));
+        const inset = if (paint.icons_only) (paint.width - @as(f32, @floatFromInt(tileSize()))) / 2 else @as(f32, @floatFromInt(chipPad()));
         return paint.x + inset;
     }
 
@@ -391,7 +395,7 @@ pub const ChipPaint = struct {
         return .{
             .x = paint.x - @as(f32, @floatFromInt(origin_x)),
             .y = chip_y - @as(f32, @floatFromInt(origin_y)),
-            .w = paint.chip.width,
+            .w = paint.width,
             .h = @floatFromInt(chipSize()),
         };
     }

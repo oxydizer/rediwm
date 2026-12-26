@@ -11,12 +11,12 @@ static GLint counter_bits = 64;
 static EGLContext current = (EGLContext)(uintptr_t)7;
 static const EGLContext renderer_context = (EGLContext)(uintptr_t)8;
 
-bool wlr_renderer_is_gles2(struct wlr_renderer *renderer) { (void)renderer; return is_gles; }
-struct wlr_egl *wlr_gles2_renderer_get_egl(struct wlr_renderer *renderer) {
-    (void)renderer; return (struct wlr_egl *)(uintptr_t)1;
+bool gles_context_get(struct wlr_renderer *renderer, struct gles_context *context) {
+    (void)renderer;
+    context->display = (EGLDisplay)(uintptr_t)2;
+    context->context = renderer_context;
+    return is_gles;
 }
-EGLDisplay wlr_egl_get_display(struct wlr_egl *egl) { (void)egl; return (EGLDisplay)(uintptr_t)2; }
-EGLContext wlr_egl_get_context(struct wlr_egl *egl) { (void)egl; return renderer_context; }
 EGLDisplay eglGetCurrentDisplay(void) { return (EGLDisplay)(uintptr_t)2; }
 EGLContext eglGetCurrentContext(void) { return current; }
 EGLSurface eglGetCurrentSurface(EGLint which) { (void)which; return EGL_NO_SURFACE; }

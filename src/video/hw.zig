@@ -17,6 +17,12 @@ pub const Device = struct {
         return .{ .ref = ref.?, .display = avvaapi_device_context.display };
     }
 
+    /// The NVDEC VA driver runs CUDA event threads even without a codec.
+    pub fn wakesWhileIdle(self: Device) bool {
+        const vendor = c.vaQueryVendorString(self.display) orelse return false;
+        return std.mem.indexOf(u8, std.mem.span(vendor), "NVDEC") != null;
+    }
+
     pub fn deinit(self: *Device) void {
         var ref: ?*c.AVBufferRef = self.ref;
         c.av_buffer_unref(&ref);

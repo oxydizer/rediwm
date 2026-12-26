@@ -78,16 +78,13 @@ pub fn refresh(self: *Self) void {
 /// A snapshot's state with the remaining time measured over recent snapshots
 /// instead of one reading of the firmware's present rate.
 fn estimate(self: *Self, snapshot: battery.Snapshot) battery.State {
-    var state = snapshot.state();
-    if (snapshot.count == 1 and snapshot.driver_time) {
-        self.rate.reset();
-        return state;
-    }
     var timespec: std.posix.timespec = undefined;
-    if (std.posix.errno(std.posix.system.clock_gettime(@import("platform").system.boot_clock, &timespec)) != .SUCCESS) return state;
+    if (std.posix.errno(std.posix.system.clock_gettime(@import("platform").system.boot_clock, &timespec)) != .SUCCESS) {
+        if (snapshot.count == 1 and snapshot.driver_time) self.rate.reset();
+        return snapshot.state();
+    }
     const seconds = @as(f64, @floatFromInt(timespec.sec)) + @as(f64, @floatFromInt(timespec.nsec)) / std.time.ns_per_s;
-    state.remaining_minutes = self.rate.feed(seconds, snapshot.level(), BatteryRate.directionOf(state)) orelse state.remaining_minutes;
-    return state;
+    return self.rate.estimateSnapshot(snapshot, seconds);
 }
 
 pub fn update(self: *Self, state: battery.State) void {
@@ -114,7 +111,7 @@ pub fn reload(self: *Self) void {
     self.apply(false);
     if (!self.enabled()) {
         Output.applyLid(self.server.?);
-        if (self.server.?.power) |manager| manager.syncInhibitors();
+        if (self.server.?.power) |manager| manager.link.syncInhibitors();
     }
     self.batteryActions();
     self.serviceReady();
@@ -173,7 +170,7 @@ fn apply(self: *Self, changed: bool) void {
         self.saver_restore = null;
         self.pending_mode = mode(next.mode) orelse restore;
     }
-    if (server.power) |power| power.syncInhibitors();
+    if (server.power) |power| power.link.syncInhibitors();
     Output.applyLid(server);
 }
 
@@ -287,7 +284,7 @@ pub fn reconcileLid(self: *Self) void {
                 self.lid_action = null;
                 return;
             };
-            if (manager.lid_fd == null) {
+            if (manager.link.lid_fd == null) {
                 self.lid_action = null;
                 return;
             }
@@ -298,7 +295,7 @@ pub fn reconcileLid(self: *Self) void {
                 self.lid_action = null;
                 return;
             };
-            if (manager.lid_fd == null) {
+            if (manager.link.lid_fd == null) {
                 self.lid_action = null;
                 return;
             }

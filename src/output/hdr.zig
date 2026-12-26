@@ -39,7 +39,8 @@ fn fourcc(code: *const [4]u8) u32 {
     return @as(u32, code[0]) | @as(u32, code[1]) << 8 | @as(u32, code[2]) << 16 | @as(u32, code[3]) << 24;
 }
 const format_sdr = fourcc("XR24"); // DRM_FORMAT_XRGB8888, wlroots' default
-const formats_10bit = [_]u32{ fourcc("XR30"), fourcc("XB30") }; // XRGB2101010, XBGR2101010
+const xr30 = fourcc("XR30"); // XRGB2101010
+const xb30 = fourcc("XB30"); // XBGR2101010
 
 /// HDR is opt-in. With a shown account's published list, the greeter sends
 /// the signal only where that account's session committed it on the same
@@ -170,7 +171,7 @@ pub fn prepare(output: *Output, state: *wlr.Output.State) bool {
         if (on) {
             readEdid(output);
             const description = imageDescription(output);
-            if (enableFormat(out, state, &description, null)) {
+            if (enableFormat(out, state, &description, null, output.server.renderer_policy.prefer_xb30)) {
                 changes = true;
             } else {
                 policy.refuse(&output.hdr.policy);
@@ -255,7 +256,7 @@ pub fn commitEnabling(server: *Server, out: *wlr.Output, base: *wlr.Output.State
             result.edid_read = true;
         }
         const description = describe(result.edid);
-        if (attempt.copy(base) and enableFormat(out, &attempt, &description, base)) {
+        if (attempt.copy(base) and enableFormat(out, &attempt, &description, base, server.renderer_policy.prefer_xb30)) {
             if (commitWith(out, &attempt, result.inherited)) {
                 result.on = out.image_description != null;
                 // Accepted but not shown: refused, as `policy.committed` would.
@@ -337,8 +338,9 @@ pub fn commitEnablingOutput(output: *Output, state: *wlr.Output.State) bool {
 // without a buffer (wlroots allocates one for a render format change). The
 // test carries only the switch, or with `base` also what `base` commits (the
 // mode and enable of a commit that turns the output on).
-fn enableFormat(out: *wlr.Output, state: *wlr.Output.State, description: *const wlr.Output.ImageDescription, base: ?*const wlr.Output.State) bool {
-    for (formats_10bit) |format| {
+fn enableFormat(out: *wlr.Output, state: *wlr.Output.State, description: *const wlr.Output.ImageDescription, base: ?*const wlr.Output.State, prefer_xb30: bool) bool {
+    const formats = if (prefer_xb30) [_]u32{ xb30, xr30 } else [_]u32{ xr30, xb30 };
+    for (formats) |format| {
         var copy = wlr.Output.State.init();
         defer copy.finish();
         if (base) |whole| if (!copy.copy(whole)) return false;
@@ -402,7 +404,7 @@ pub fn sync(output: *Output) void {
     // wlroots converts a hardware cursor using the transfer function's
     // reference luminance. Our custom white level and night-light matrix
     // require drawing it into the same linear image as the desktop.
-    const software = active(output) and (!server.renderer_hdr_cursor or
+    const software = active(output) and (!server.renderer_policy.hdr_cursor or
         sdrWhiteSent(output) != output_config.sdr_white_default or server.night_light.outputTemperature(output) != 6500);
     if (software != output.hdr.cursor_locked) {
         output.wlr_output.lockSoftwareCursors(software);

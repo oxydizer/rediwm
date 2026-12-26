@@ -1,0 +1,167 @@
+// Interactive move and resize. Native client-side decorations are already
+// part of the logical client box, so there are no frame insets.
+const c = @import("native_scene");
+const resize = @import("resize.zig");
+const focus = @import("native_seat_focus.zig");
+const Seat = c.struct_seat;
+const Surface = c.struct_surface;
+const Box = c.struct_rediwm_snap;
+
+fn moveTo(surface: *Surface, box: Box) void {
+    const geometry = surface.window.geometry;
+    c.rediwm_node_set_position(
+        &surface.tree.*.node,
+        c.rediwm_node_coordinate(@as(i64, box.x) - geometry.x),
+        c.rediwm_node_coordinate(@as(i64, box.y) - geometry.y),
+    );
+    @import("native_repaint_origin.zig").emit(surface.server, .seat_grab_move_to);
+}
+
+fn offset(base: c_int, delta: i64) c_int {
+    return c.rediwm_node_coordinate(base + delta);
+}
+
+fn capped(limit: i32) i32 {
+    return if (limit == 0 or limit > c.MAX_SIDE) c.MAX_SIDE else limit;
+}
+
+fn resized(initial: Box, edges: u32, limits: c.struct_size_limits, dx: f64, dy: f64) Box {
+    const snapshot = resize.createSnapshot(0, 0, 0, 0, initial.width, initial.height, 0, 0, 0, .{
+        .top = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_TOP != 0,
+        .bottom = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM != 0,
+        .left = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT != 0,
+        .right = edges & c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT != 0,
+    });
+    const size = resize.computeDesiredClientSize(snapshot, dx, dy, .{
+        .min_width = limits.min_width,
+        .min_height = limits.min_height,
+        .max_width = capped(limits.max_width),
+        .max_height = capped(limits.max_height),
+    });
+    const moved = resize.computeFramePosition(snapshot, size.width, size.height);
+    return .{
+        .x = offset(initial.x, moved.x),
+        .y = offset(initial.y, moved.y),
+        .width = size.width,
+        .height = size.height,
+    };
+}
+
+pub fn update(seat: *Seat) void {
+    const grab = &seat.grab;
+    const surface: *Surface = grab.target;
+    const dx = c.wl_fixed_to_double(seat.x) - c.wl_fixed_to_double(seat.press_x);
+    const dy = c.wl_fixed_to_double(seat.y) - c.wl_fixed_to_double(seat.press_y);
+    if (grab.edges == 0) {
+        var box = grab.initial;
+        box.x = offset(box.x, @intFromFloat(@round(dx)));
+        box.y = offset(box.y, @intFromFloat(@round(dy)));
+        return moveTo(surface, box);
+    }
+    const box = resized(grab.initial, grab.edges, surface.window.limits, dx, dy);
+    if (box.width == grab.requested.width and box.height == grab.requested.height) return;
+    grab.requested = box;
+    c.window_resize(surface, box, grab.edges, true);
+}
+
+pub fn end(seat: *Seat, cancel: bool) void {
+    const grab = seat.grab;
+    seat.grab = .{};
+    if (grab.target == null) return;
+    if (grab.edges != 0)
+        c.window_resize(grab.target, if (cancel) grab.initial else grab.requested, grab.edges, false)
+    else if (cancel) moveTo(grab.target, grab.initial);
+}
+
+fn fixedLayout(surface: *const Surface) bool {
+    const state = surface.window.ack.state;
+    return surface.maximized or surface.fullscreen or surface.tile != 0 or surface.automatic_box.width != 0 or surface.window.ack.tiled_edges != 0 or
+        state == c.XDG_TOPLEVEL_STATE_MAXIMIZED or state == c.XDG_TOPLEVEL_STATE_FULLSCREEN;
+}
+
+pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, edges: u32) callconv(.c) void {
+    const surface: *Surface = raw;
+    const seat: *Seat = surface.server.*.seat;
+    if (fixedLayout(surface)) return;
+    if (c.wl_resource_get_user_data(binding) != @as(?*anyopaque, seat) or seat.buttons == 0 or event != seat.press_serial or
+        seat.hover == null or seat.hover.*.root != raw or !focus.mapped(surface)) return;
+    const box = c.window_bounds(surface);
+    if (box.width < 1 or box.height < 1 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return;
+    startGrab(seat, surface, box, edges);
+}
+
+fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32) void {
+    seat.press_serial = 0;
+    seat.grab = .{ .target = surface, .initial = box, .edges = edges };
+    focus.hover(seat, null);
+    c.pointer_sync(seat);
+    c.window_raise(surface);
+    if (edges != 0) @import("native_repaint_origin.zig").emit(surface.server, .seat_grab_start_grab);
+    update(seat);
+}
+
+// Not a client protocol or a general input injection endpoint. The host
+// gates the private connected capability; the shell selects one fixed
+// test fixture. Run the ordinary grab update, without manufacturing input
+// serials or giving a client authority to issue other input actions.
+pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action: c_uint, x: i32, y: i32) callconv(.c) bool {
+    const server: *c.struct_server = raw;
+    const seat: *Seat = server.seat orelse return false;
+    if (action == 3) {
+        if (id != 0 and seat.grab.target != null and seat.grab.target.*.map_id == id) {
+            end(seat, false);
+            focus.sync(seat);
+            @import("native_repaint_origin.zig").emit(server, .seat_grab_benchmark);
+        }
+        return true;
+    }
+    const surface: *Surface = target orelse return false;
+    if (server.move_probe == null or server.locker != null or !seat.active or !seat.inside or seat.buttons != 0 or
+        seat.transfer != null or c.popup_grab(server) != null or seat.desktop_grab or seat.panel_grab or
+        seat.touch.emulating or !focus.mapped(surface) or fixedLayout(surface)) return false;
+    var box = c.window_bounds(surface);
+    if (id == 0 or surface.map_id != id) return false;
+    if (action == 4 or action == 5) {
+        const edges = c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT;
+        if (surface.top == null or surface.xwayland or x < 320 or x > 560 or y < 240 or y > 360) return false;
+        const px = c.wl_fixed_from_int(128 + x);
+        const py = c.wl_fixed_from_int(128 + y);
+        if (action == 4) {
+            if (seat.grab.target != null or box.width != 320 or box.height != 240 or x != 320 or y != 240) return false;
+            box.x = 128;
+            box.y = 128;
+            moveTo(surface, box);
+            c.seat_activate_window(seat, surface);
+            seat.x = px;
+            seat.y = py;
+            seat.press_x = px;
+            seat.press_y = py;
+            startGrab(seat, surface, box, edges);
+            return true;
+        }
+        if (seat.grab.target != target or seat.grab.edges != edges or seat.grab.initial.x != 128 or seat.grab.initial.y != 128) return false;
+        c.seat_motion(seat, null, 0, px, py);
+        return seat.grab.requested.width == x and seat.grab.requested.height == y;
+    }
+    if (box.width != 320 or box.height != 240) return false;
+    // Bounded fixture positions and a constant anchor already validated by
+    // the caller. Seat motion is logical, never host-device injection.
+    const px = c.wl_fixed_from_int(x + 16);
+    const py = c.wl_fixed_from_int(y + 16);
+    if (action == 1) {
+        if (seat.grab.target != null) return false;
+        box.x = x;
+        box.y = y;
+        moveTo(surface, box);
+        c.seat_activate_window(seat, surface);
+        seat.x = px;
+        seat.y = py;
+        seat.press_x = px;
+        seat.press_y = py;
+        startGrab(seat, surface, box, 0);
+        return true;
+    }
+    if (action != 2 or seat.grab.target != target or seat.grab.edges != 0) return false;
+    c.seat_motion(seat, null, 0, px, py);
+    return true;
+}

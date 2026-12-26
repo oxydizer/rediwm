@@ -11,10 +11,12 @@ const login = @import("session/login_manager.zig");
 const login_bus = @import("session/login_bus.zig");
 const publication = @import("session/publication.zig");
 const supervisor = @import("session/supervisor.zig");
+const native_launch = @import("session/native_launch.zig");
 
 const Publication = if (login.owns_session) @import("session/private_publication.zig").Publication(login_bus.Bus) else publication.Publication(login_bus.Bus);
 const user_bus = @import("session/user_bus.zig");
 const allocator = std.heap.c_allocator;
+const native = !@import("builtin").is_test and @import("session_options").native;
 
 pub fn main(init: std.process.Init) !u8 {
     // The compositor refuses root too; fail here instead of crash-restarting it.
@@ -27,6 +29,7 @@ pub fn main(init: std.process.Init) !u8 {
     var env = try environ.createMap(allocator);
     defer env.deinit();
     for ([_][]const u8{ "REDIWM_LOGIN_SESSION", "REDIWM_SESSION_PRIMARY", "REDIWM_SESSION_FD" }) |key| _ = env.swapRemove(key);
+    if (native) native_launch.clearSelectors(&env);
     if (login.owns_session) {
         _ = env.swapRemove("XDG_SESSION_COOKIE");
         _ = env.swapRemove("XDG_SESSION_ID");
@@ -35,6 +38,25 @@ pub fn main(init: std.process.Init) !u8 {
     var arena_state: std.heap.ArenaAllocator = .init(allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
+
+    if (native) {
+        const args = init.minimal.args.vector;
+        const available = @import("session_options");
+        const choice = native_launch.parse(args[1..], available.kms, available.xwayland, environ.getPosix("WAYLAND_SOCKET") != null) catch |err| {
+            sys.diagnostic("invalid native session target: {t}", .{err});
+            sys.diagnostic("usage: rediwm-native-session {s}PARENT{s} (unset WAYLAND_SOCKET)", .{
+                if (available.xwayland) "[--xwayland | --xwayland-gl] " else "",
+                if (available.kms) " | --seat-card /dev/dri/cardN" else "",
+            });
+            return 2;
+        };
+        try native_launch.apply(choice, &env);
+        // A nested comparison session never claims a login or publishes
+        // activation state, even when launched from a verified login.
+        if (choice.target.nestedSession()) return launch(init.io, arena, &env, null);
+        // Physical selection is explicit. Verification and publication below
+        // still use the same login-manager checks as the regular supervisor.
+    }
 
     const runtime_env = environ.getPosix("XDG_RUNTIME_DIR");
     const user_address = environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse
@@ -61,8 +83,12 @@ pub fn main(init: std.process.Init) !u8 {
         }
     };
 
-    const exe_dir = try std.process.executableDirPathAlloc(init.io, arena);
-    const compositor = try std.fs.path.joinZ(arena, &.{ exe_dir, "rediwm" });
+    return launch(init.io, arena, &env, if (lease) |*held| held else null);
+}
+
+fn launch(io: std.Io, arena: std.mem.Allocator, env: *std.process.Environ.Map, lease: ?*Publication) !u8 {
+    const exe_dir = try std.process.executableDirPathAlloc(io, arena);
+    const compositor = try std.fs.path.joinZ(arena, &.{ exe_dir, if (native) "rediwm-native-desktop" else "rediwm" });
     try env.put("PATH", try std.fmt.allocPrint(arena, "{s}:{s}", .{ exe_dir, env.get("PATH") orelse "/usr/bin:/bin" }));
     const prefix = std.fs.path.dirname(exe_dir) orelse "/";
     try env.put("XDG_DATA_DIRS", try dataDirs(arena, try std.fmt.allocPrint(arena, "{s}/share", .{prefix}), env.get("XDG_DATA_DIRS")));
@@ -70,10 +96,12 @@ pub fn main(init: std.process.Init) !u8 {
     try env.put("XDG_SESSION_TYPE", "wayland");
     for ([_][]const u8{ "DISPLAY", "WAYLAND_DISPLAY", "WLR_BACKENDS", "WLR_WL_OUTPUTS", "WLR_HEADLESS_OUTPUTS", "REDIWM_NESTED", "REDIWM_SCALE" }) |key| _ = env.swapRemove(key);
 
+    if (native and env.get("REDIWM_NATIVE_PARENT") != null) try env.put("REDIWM_NESTED", "1");
+    const state_dir = if (native) "rediwm-native" else "rediwm";
     const state = if (env.get("XDG_STATE_HOME")) |dir|
-        try std.fs.path.join(arena, &.{ dir, "rediwm" })
+        try std.fs.path.join(arena, &.{ dir, state_dir })
     else
-        try std.fs.path.join(arena, &.{ env.get("HOME") orelse return error.NoHome, ".local/state/rediwm" });
+        try std.fs.path.join(arena, &.{ env.get("HOME") orelse return error.NoHome, ".local/state", state_dir });
     try makePath(arena, state);
     const log_path = try std.fs.path.joinZ(arena, &.{ state, "session.log" });
     const previous_path = try std.fs.path.joinZ(arena, &.{ state, "session.previous.log" });
@@ -87,9 +115,9 @@ pub fn main(init: std.process.Init) !u8 {
     return supervisor.supervise(Publication, .{
         .allocator = allocator,
         .compositor = compositor,
-        .env = &env,
+        .env = env,
         .log_fd = log_fd,
-        .publication = if (lease) |*held| held else null,
+        .publication = lease,
     });
 }
 
@@ -164,4 +192,5 @@ test {
     _ = publication;
     _ = supervisor;
     _ = login_bus;
+    _ = native_launch;
 }

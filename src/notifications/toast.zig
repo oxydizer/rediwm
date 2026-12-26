@@ -191,10 +191,7 @@ pub const Toast = struct {
         toast.expire_at_ms = expiry(urgency, expire_timeout_ms, now_ms);
     }
 
-    pub fn expiry(urgency: u8, timeout_ms: i32, now_ms: i64) ?i64 {
-        if (urgency == 2 or timeout_ms == 0) return null;
-        return now_ms + if (timeout_ms > 0) timeout_ms else 5000;
-    }
+    pub const expiry = @import("policy.zig").expiry;
 
     pub fn setIcon(toast: *Toast, icon: ?icon_service_mod.Entry) void {
         toast.icon_entry = icon;

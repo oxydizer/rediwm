@@ -1,0 +1,276 @@
+//! Notification history and protocol endpoint for the opt-in native shell.
+//! A preview is a presentation of a live record, never its lifetime owner.
+const std = @import("std");
+const wl = @import("wayland").server.wl;
+const dbus = @import("dbus");
+const wire = dbus.wire;
+const anim = @import("ui").anim;
+const config = @import("config");
+const history_mod = @import("history.zig");
+const model = @import("center_model.zig");
+const policy = @import("policy.zig");
+const handlers = @import("dbus_handlers.zig");
+const toast = @import("toast.zig");
+const image_mod = @import("image.zig");
+const log = std.log.scoped(.native_notifications);
+
+pub const Manager = struct {
+    allocator: std.mem.Allocator,
+    rules: []const config.loader.NotificationRule = &.{},
+    history: std.ArrayList(history_mod.NotificationRecord) = .empty,
+    history_revision: u64 = 0,
+    next_id: u32 = 1,
+    dnd: bool = false,
+    locked: bool = false,
+    game_dnd: bool = false,
+    center_open: bool = false,
+    preview: model.Preview = .{},
+    preview_image: ?image_mod.DecodedImage = null,
+    conn: ?*dbus.Connection = null,
+    context: ?*anyopaque = null,
+    changed: ?*const fn (?*anyopaque) void = null,
+
+    const History = history_mod.Operations(Manager);
+    pub const reserveHistory = History.reserveHistory;
+    pub const prepareHistory = History.prepareHistory;
+    pub const commitHistory = History.commitHistory;
+    pub const historyIndex = History.historyIndex;
+    pub const updateHistoryClosed = History.updateHistoryClosed;
+    pub const markHistoryRead = History.markHistoryRead;
+    pub const markAllHistoryRead = History.markAllHistoryRead;
+    pub const dismissHistory = History.dismissHistory;
+    pub const unreadCount = History.unreadCount;
+    pub const centerProjection = History.centerProjection;
+    pub const clearHistory = History.clearHistory;
+    pub const expireQuiet = History.expireQuiet;
+    pub const quietWake = History.quietWake;
+
+    pub fn deinit(self: *Manager) void {
+        if (self.conn) |conn| conn.destroy();
+        self.clearPreview();
+        for (self.history.items) |record| record.deinit(self.allocator);
+        self.history.deinit(self.allocator);
+    }
+
+    pub fn historyChanged(self: *Manager) void {
+        if (self.preview.id) |id| if (self.historyIndex(id) == null) self.clearPreview();
+        self.history_revision +%= 1;
+        if (self.changed) |callback| callback(self.context);
+    }
+
+    pub fn connect(self: *Manager, loop: *wl.EventLoop, env: std.process.Environ, external_daemon: bool) !void {
+        // Nested/test sessions must not steal the running desktop's service.
+        const force = if (env.getPosix("REDIWM_FORCE_DBUS")) |value| !std.mem.eql(u8, value, "0") else false;
+        const activation = @import("../session/activation.zig");
+        if (external_daemon or (!force and !activation.shouldPublish(activation.viewFromEnviron(env)))) return;
+        const conn = try dbus.Connection.openSession(self.allocator, loop, env);
+        errdefer conn.destroy();
+        const method = handlers.For(Manager);
+        const interface = "org.freedesktop.Notifications";
+        const path = "/org/freedesktop/Notifications";
+        try conn.register(.{ .path = path, .interface = interface, .member = "GetCapabilities", .owner = self, .callback = method.handleGetCapabilities });
+        try conn.register(.{ .path = path, .interface = interface, .member = "GetServerInformation", .owner = self, .callback = method.handleGetServerInformation });
+        try conn.register(.{ .path = path, .interface = interface, .member = "Notify", .owner = self, .callback = method.handleNotify });
+        try conn.register(.{ .path = path, .interface = interface, .member = "CloseNotification", .owner = self, .callback = method.handleCloseNotification });
+        _ = try conn.hello(self, onHello);
+        self.conn = conn;
+    }
+
+    fn onHello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+        _ = result catch |err| {
+            log.warn("Hello failed: {t}", .{err});
+            return;
+        };
+        // DO_NOT_QUEUE: never replace an existing daemon.
+        _ = conn.requestName("org.freedesktop.Notifications", 4, owner, onName) catch |err| {
+            log.warn("RequestName failed: {t}", .{err});
+        };
+    }
+
+    fn onName(_: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+        const message = result catch return;
+        var body = message.body;
+        const status = body.uint32() catch return;
+        if (status != 1 and status != 4) log.info("notification service already owned", .{});
+    }
+
+    pub fn postNotification(self: *Manager, app_name: []const u8, replaces_id: u32, app_icon: []const u8, summary: []const u8, body: []const u8, actions: []const toast.ActionPair, urgency_arg: u8, resident: bool, _: bool, timeout_ms: i32, desktop_entry: []const u8, image: ?image_mod.DecodedImage) !u32 {
+        return self.postAt(app_name, replaces_id, app_icon, summary, body, actions, urgency_arg, resident, timeout_ms, desktop_entry, image, anim.nowMs());
+    }
+
+    pub fn postAt(self: *Manager, app_name: []const u8, replaces_id: u32, app_icon: []const u8, summary: []const u8, body: []const u8, actions: []const toast.ActionPair, urgency_arg: u8, resident: bool, timeout_ms: i32, desktop_entry: []const u8, image: ?image_mod.DecodedImage, now: i64) !u32 {
+        var owned_image = image;
+        defer if (owned_image) |*decoded| decoded.deinit(self.allocator);
+        const decision = policy.decide(self.rules, app_name, desktop_entry, urgency_arg, self.dnd or self.game_dnd);
+        const replacement = if (self.historyIndex(replaces_id)) |index| self.history.items[index].quiet != null else false;
+        const id = if (replacement) replaces_id else self.next_id;
+        const content: toast.Content = .{ .app_name = app_name, .app_icon = app_icon, .summary = summary, .body = body, .actions = actions };
+        try self.reserveHistory(id);
+        var record = try self.prepareHistory(id, content, decision.urgency, now, desktop_entry);
+        errdefer record.deinit(self.allocator);
+        record.quiet = try history_mod.Quiet.init(self.allocator, actions, resident, policy.expiry(decision.urgency, timeout_ms, now));
+        if (!replacement) {
+            self.next_id +%= 1;
+            if (self.next_id == 0) self.next_id = 1;
+        }
+        self.commitHistory(record);
+        if (decision.show and !self.locked and !self.center_open) {
+            self.clearPreview();
+            self.preview.show(id, now, 5000, true);
+            self.preview_image = owned_image;
+            owned_image = null;
+        } else if (self.preview.id == id) self.clearPreview();
+        return id;
+    }
+
+    fn clearPreview(self: *Manager) void {
+        self.preview.clear();
+        if (self.preview_image) |*image| image.deinit(self.allocator);
+        self.preview_image = null;
+    }
+
+    pub fn closeNotification(self: *Manager, id: u32, reason: u32) void {
+        const index = self.historyIndex(id) orelse return;
+        const record = &self.history.items[index];
+        const live = record.quiet orelse return;
+        record.quiet = null;
+        live.deinit();
+        if (self.preview.id == id) {
+            // Expiry closes application actions but still allows the card
+            // to fold into the retained deck. Explicit dismissal removes
+            // the presentation immediately.
+            if (reason == 1 and self.preview.phase == .showing)
+                self.preview.deadline_ms = 0
+            else if (reason != 1) self.clearPreview();
+        }
+        self.updateHistoryClosed(id, reason);
+        handlers.emitNotificationClosed(self.allocator, self.conn, id, reason);
+    }
+
+    pub fn liveActions(self: *Manager, id: u32) []const toast.ActionPair {
+        const index = self.historyIndex(id) orelse return &.{};
+        const live = self.history.items[index].quiet orelse return &.{};
+        return live.actions;
+    }
+
+    pub fn invokeAction(self: *Manager, id: u32, key: []const u8) void {
+        if (self.locked) return;
+        const index = self.historyIndex(id) orelse return;
+        const live = self.history.items[index].quiet orelse return;
+        for (live.actions) |action| if (std.mem.eql(u8, action.key, key)) {
+            handlers.emitActionInvoked(self.allocator, self.conn, id, key);
+            if (!live.resident) self.closeNotification(id, 2);
+            return;
+        };
+    }
+
+    pub fn setDnd(self: *Manager, enabled: bool) void {
+        if (self.dnd == enabled) return;
+        self.dnd = enabled;
+        if (enabled) self.retireForQuiet();
+        self.historyChanged();
+    }
+
+    fn retireForQuiet(self: *Manager) void {
+        if (self.preview.id) |id| if (self.historyIndex(id)) |index| {
+            if (self.history.items[index].urgency != 2) self.clearPreview();
+        };
+    }
+
+    pub fn setPresentation(self: *Manager, locked: bool, center_open: bool, game_dnd: bool) void {
+        const old = self.preview.id;
+        self.locked = locked;
+        self.center_open = center_open;
+        self.game_dnd = game_dnd;
+        if (locked or center_open) self.clearPreview() else if (game_dnd) self.retireForQuiet();
+        if (old != self.preview.id) self.historyChanged();
+    }
+
+    pub fn clearNotifications(self: *Manager, which: []const u8) void {
+        if (std.mem.eql(u8, which, "active") or std.mem.eql(u8, which, "all")) {
+            for (self.history.items) |record| self.closeNotification(record.id, 2);
+        }
+        if (std.mem.eql(u8, which, "history") or std.mem.eql(u8, which, "all")) self.clearHistory();
+    }
+
+    pub fn tick(self: *Manager, now: i64, reduced_motion: bool) bool {
+        const before = self.history_revision;
+        self.expireQuiet(now);
+        const transitioned = self.preview.advance(now, reduced_motion);
+        if (transitioned and self.preview.phase == .idle) self.clearPreview();
+        if (transitioned) self.historyChanged();
+        return before != self.history_revision or self.preview.needsAnimation();
+    }
+
+    pub fn nextDelay(self: *const Manager, now: i64) ?i64 {
+        var delay = self.quietWake(now);
+        switch (self.preview.phase) {
+            .idle => {},
+            .showing => delay = @min(delay orelse 60000, @max(1, self.preview.deadline_ms - now)),
+            .folding => delay = @min(delay orelse 16, 16),
+        }
+        return delay;
+    }
+};
+
+test "native notification model preserves independent preview and action lifetime" {
+    var m: Manager = .{ .allocator = std.testing.allocator };
+    defer m.deinit();
+    const actions = [_]toast.ActionPair{.{ .key = "open", .label = "Open" }};
+    const id = try m.postAt("Files", 0, "folder", "First", "Body", &actions, 1, false, 20000, "rediwm-files", null, 0);
+    try std.testing.expectEqual(id, m.preview.id.?);
+    try std.testing.expectEqual(@as(?i64, 5000), m.nextDelay(0));
+    try std.testing.expect(m.tick(5000, false));
+    try std.testing.expect(m.preview.needsAnimation());
+    try std.testing.expect(m.tick(5180, false));
+    try std.testing.expect(m.preview.id == null);
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(id).len);
+    try std.testing.expectEqual(id, try m.postAt("Files", id, "folder", "Replacement", "Body", &actions, 1, false, 20000, "rediwm-files", null, 6000));
+    try std.testing.expectEqual(@as(usize, 1), m.history.items.len);
+    m.setPresentation(true, false, false);
+    try std.testing.expect(m.preview.id == null);
+    m.invokeAction(id, "open");
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(id).len);
+    m.setPresentation(false, true, false);
+    m.invokeAction(id, "invalid");
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(id).len);
+    m.invokeAction(id, "open");
+    try std.testing.expectEqual(@as(usize, 0), m.liveActions(id).len);
+    try std.testing.expectEqual(@as(?u32, 2), m.history.items[0].close_reason);
+}
+
+test "native notification model quiet history expires and bounds records" {
+    var m: Manager = .{ .allocator = std.testing.allocator, .dnd = true };
+    defer m.deinit();
+    const actions = [_]toast.ActionPair{.{ .key = "open", .label = "Open" }};
+    const id = try m.postAt("Files", 0, "", "Quiet", "", &actions, 1, true, 100, "files", null, 0);
+    try std.testing.expect(m.preview.id == null);
+    try std.testing.expectEqual(@as(usize, 1), m.unreadCount());
+    try std.testing.expect(m.tick(100, false));
+    try std.testing.expectEqual(@as(?u32, 1), m.history.items[0].close_reason);
+    try std.testing.expectEqual(@as(usize, 0), m.liveActions(id).len);
+    for (0..model.capacity + 2) |_| _ = try m.postAt("Files", 0, "", "Another", "", &actions, 1, true, 0, "files", null, 200);
+    try std.testing.expectEqual(@as(usize, model.capacity), m.history.items.len);
+    const projection = m.centerProjection(.by_app);
+    try std.testing.expectEqual(@as(usize, 1), projection.len);
+    try std.testing.expectEqual(@as(usize, model.capacity), projection.decks[0].len);
+    m.markAllHistoryRead();
+    try std.testing.expectEqual(@as(usize, 0), m.unreadCount());
+    m.clearNotifications("all");
+    try std.testing.expectEqual(@as(usize, 0), m.history.items.len);
+}
+
+test "native notification model expiry folds a retained card and does not claim an external daemon" {
+    var m: Manager = .{ .allocator = std.testing.allocator };
+    defer m.deinit();
+    try m.connect(undefined, .empty, true);
+    try std.testing.expect(m.conn == null);
+    const id = try m.postAt("Files", 0, "", "Short lived", "", &.{}, 1, false, 100, "files", null, 10);
+    try std.testing.expect(m.tick(110, false));
+    try std.testing.expect(m.preview.needsAnimation());
+    try std.testing.expectEqual(id, m.preview.id.?);
+    try std.testing.expectEqual(@as(?u32, 1), m.history.items[0].close_reason);
+    try std.testing.expect(m.tick(290, false));
+    try std.testing.expect(m.preview.id == null);
+    try std.testing.expectEqual(@as(usize, 1), m.history.items.len);
+}

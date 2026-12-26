@@ -17,7 +17,7 @@ pub const Section = struct {
         self.cc = cc;
         const server = cc.server;
         const available = selection.available(server);
-        const active = selection.name(server.renderer);
+        const vulkan = server.usesVulkan();
         // TRANSLATORS: Shown beside the graphics renderer currently running.
         const in_use = i18n.tr("(in use)");
         const choices = [3]ui.widgets.radio_list.Choice{
@@ -27,14 +27,14 @@ pub const Section = struct {
                 .title = i18n.tr("Vulkan"),
                 .badge = i18n.tr("Experimental"),
                 .description = if (available) i18n.tr("Modern graphics interface for current hardware.") else i18n.tr("Not available on this system"),
-                .active_label = if (std.mem.eql(u8, active, "vulkan")) in_use else "",
+                .active_label = if (vulkan) in_use else "",
                 .enabled = available,
             },
             .{
                 .name = "renderer_gles2",
                 .title = i18n.tr("OpenGL ES 2.0"),
                 .description = i18n.tr("Compatibility with older graphics hardware."),
-                .active_label = if (std.mem.eql(u8, active, "gles2")) in_use else "",
+                .active_label = if (!vulkan) in_use else "",
             },
         };
         self.children = .{
@@ -51,9 +51,9 @@ pub const Section = struct {
         if (server.renderer_fallback and setting != .gles2)
             return i18n.tr("Vulkan didn't start, so OpenGL ES 2.0 is in use.");
         if (server.environ.getPosix("WLR_RENDERER") != null) {
-            return if (server.renderer.isGles2()) i18n.tr("In use: OpenGL ES 2.0. WLR_RENDERER overrides the saved setting.") else i18n.tr("In use: Vulkan. WLR_RENDERER overrides the saved setting.");
+            return if (!server.usesVulkan()) i18n.tr("In use: OpenGL ES 2.0. WLR_RENDERER overrides the saved setting.") else i18n.tr("In use: Vulkan. WLR_RENDERER overrides the saved setting.");
         }
-        if (server.renderer.isGles2()) {
+        if (!server.usesVulkan()) {
             if (setting == .vulkan) return i18n.tr("In use: OpenGL ES 2.0. Vulkan starts the next time you sign in.");
             return i18n.tr("In use: OpenGL ES 2.0. Changes apply the next time you sign in.");
         }

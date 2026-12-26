@@ -77,6 +77,8 @@ pub const Spec = struct {
     /// The centered launcher names the key that switches views.
     tab_hint: bool = false,
     placeholder: ?[]const u8 = null,
+    settings_available: bool = true,
+    power_available: bool = true,
     callbacks: Callbacks,
 };
 
@@ -361,6 +363,7 @@ fn row(a: Allocator, spec: Spec, item: Item, selected: bool, paired: bool, theme
     if (item.window_count_label.len > 0) try kids.append(a, countSlot(item.window_count_label));
     if (item.hint.len > 0) try kids.append(a, .{ .kind = .{ .text = .{ .content = item.hint, .font_size = 10.5, .family = .mono, .color = theme.faint } } });
     try kids.append(a, emptySlot("slot_right"));
+    const own_highlight = paired or spec.callbacks.highlights == null;
     return .{
         .name = "app_row",
         .automation_id = if (item.desktop_id) |id| try std.fmt.allocPrint(a, "app_row_{s}", .{id}) else null,
@@ -369,10 +372,10 @@ fn row(a: Allocator, spec: Spec, item: Item, selected: bool, paired: bool, theme
             .id = item.index,
             .on_click = spec.callbacks.open_row,
             .selected = selected,
-            .underlay = !paired,
-            .background = if (paired) .{ .color = .{ 0, 0, 0, 0 }, .radius = theme.radius } else null,
-            .hover_background = if (paired) tileStyle(theme, selected) else null,
-            .hover_with_children = paired,
+            .underlay = !own_highlight,
+            .background = if (own_highlight) .{ .color = if (selected and !paired) theme.start_menu_selected_bg else .{ 0, 0, 0, 0 }, .radius = theme.radius } else null,
+            .hover_background = if (own_highlight) tileStyle(theme, selected) else null,
+            .hover_with_children = own_highlight,
         } },
         .direction = .row,
         .@"align" = .center,
@@ -534,8 +537,8 @@ fn footer(a: Allocator, spec: Spec, theme: Theme) !Widget {
         viewButton("view_all", i18n.tr("All"), !home, spec.callbacks.show_all, spec.callbacks.owner),
     });
     const actions = try a.dupe(Widget, &.{
-        iconButton("settings", .settings, i18n.tr("Settings"), spec.callbacks.settings, spec.callbacks.owner),
-        iconButton("power", .power, i18n.tr("Power"), spec.callbacks.power, spec.callbacks.owner),
+        footerAction("settings", .settings, i18n.tr("Settings"), spec.callbacks.settings, spec.callbacks.owner, spec.settings_available),
+        footerAction("power", .power, i18n.tr("Power"), spec.callbacks.power, spec.callbacks.owner, spec.power_available),
     });
     return .{
         .name = "footer",
@@ -578,6 +581,12 @@ fn viewButton(name: []const u8, label: []const u8, chosen: bool, on_click: Callb
         } },
         .height = .{ .fixed = 26 },
     };
+}
+
+fn footerAction(name: []const u8, icon: layout.IconId, label: []const u8, on_click: Callback, owner: ?*anyopaque, available: bool) Widget {
+    var button = iconButton(name, icon, label, on_click, owner);
+    if (!available) button.kind.button.state = .disabled;
+    return button;
 }
 
 fn iconButton(name: []const u8, icon: layout.IconId, label: []const u8, on_click: Callback, owner: ?*anyopaque) Widget {

@@ -77,6 +77,11 @@ ext-session-lock) are in the root `AGENTS.md`.
   no input on the way out. Without rediwm-dm's pipe, logout terminates at
   once.
 
+* `power_link.zig` shares the pinned login-manager connection, inhibitor
+  lifetime and lock reports. The production host owns its lid policy and
+  power commands. Native seats opt in only with local PAM and libseat.
+  A nested native supervisor never publishes login state or takes a sleep
+  inhibitor. Check both hosts against private buses (`TESTING.md`).
 * `Lock.covered()` releases the lock-before-sleep inhibitor; the builtin lock
   also sets `Output.lock_commit_pending`.
 
@@ -85,7 +90,7 @@ ext-session-lock) are in the root `AGENTS.md`.
   single- and two-output failure cases run in `tests/idle.py`.
 
 * **The lock never polls.** Its one timer redraws the clock at the next minute
-  boundary; the PAM worker (`auth.c`) signals an eventfd that `Lock.authReady`
+  boundary; the PAM worker (`auth.c`) signals an eventfd that `lock_auth.zig`
   watches only while an attempt runs. Don't add a periodic tick (a 100 ms one
   cost ~10 wakeups/s for as long as the session stayed locked).
 * **Brightness** (`src/brightness.zig`): the power manager wakes pending

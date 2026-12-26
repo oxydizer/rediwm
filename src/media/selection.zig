@@ -3,7 +3,12 @@
 const std = @import("std");
 
 pub const Action = enum {
-    play_pause, play, pause, stop, next, previous,
+    play_pause,
+    play,
+    pause,
+    stop,
+    next,
+    previous,
 
     pub fn method(self: Action) []const u8 {
         return switch (self) {
@@ -16,6 +21,18 @@ pub const Action = enum {
         };
     }
 };
+
+/// XF86 media keys are fallback commands, not configurable shortcut IDs.
+pub fn hardwareAction(sym: u32) ?Action {
+    return switch (sym) {
+        0x1008ff14 => .play_pause,
+        0x1008ff31 => .pause,
+        0x1008ff15 => .stop,
+        0x1008ff17 => .next,
+        0x1008ff16 => .previous,
+        else => null,
+    };
+}
 
 pub const Playback = enum { unknown, playing, paused, stopped };
 

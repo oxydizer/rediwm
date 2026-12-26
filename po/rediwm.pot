@@ -700,7 +700,7 @@ msgstr ""
 msgid "App streams"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Appearance"
 msgstr ""
 
@@ -768,12 +768,20 @@ msgstr ""
 msgid "Apply to all"
 msgstr ""
 
+#: src/taskbar/native_settings.zig
+msgid "Apply to supported devices without custom settings."
+msgstr ""
+
 #: src/control_center/sections/printers_details.zig
 msgid "Apply value"
 msgstr ""
 
 #: src/control_center/sections/appearance_colors.zig
 msgid "Applying app colors…"
+msgstr ""
+
+#: src/taskbar/native_settings.zig
+msgid "Applying pointer settings…"
 msgstr ""
 
 #: src/printing/admin.zig
@@ -876,7 +884,7 @@ msgstr ""
 msgid "Arrangement"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Arrangement, resolution, refresh rate and scaling."
 msgstr ""
 
@@ -908,7 +916,7 @@ msgstr ""
 msgid "Attempt {attempt} of 3"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Audio"
 msgstr ""
 
@@ -928,7 +936,7 @@ msgstr ""
 msgid "Audio output device"
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "Audio server unavailable"
 msgstr ""
 
@@ -972,7 +980,7 @@ msgstr ""
 msgid "Authentication service unavailable."
 msgstr ""
 
-#: src/session/lock_input.zig
+#: src/session/lock_auth.zig
 msgid "Authentication unavailable. Try again."
 msgstr ""
 
@@ -1132,7 +1140,7 @@ msgstr ""
 msgid "Bass boost"
 msgstr ""
 
-#: src/widget_factory/pages.zig
+#: src/taskbar/native.zig
 msgid "Battery"
 msgstr ""
 
@@ -1140,7 +1148,7 @@ msgstr ""
 msgid "Battery health: {percent}%"
 msgstr ""
 
-#: src/server/wakeups.zig
+#: src/native_desktop.zig
 msgid "Battery is at {percent}%. Plug in your charger."
 msgstr ""
 
@@ -1224,7 +1232,7 @@ msgstr ""
 msgid "Blue"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Bluetooth"
 msgstr ""
 
@@ -1304,7 +1312,7 @@ msgstr ""
 msgid "Brief placeholder while apps start"
 msgstr ""
 
-#: src/control_center/search_index.zig
+#: src/control_center/presentation.zig
 msgid "Brightness"
 msgstr ""
 
@@ -1760,7 +1768,7 @@ msgstr ""
 msgid "Checkbox"
 msgstr ""
 
-#: src/control_center/tree.zig
+#: src/control_center/presentation.zig
 msgid "Checking backlight…"
 msgstr ""
 
@@ -1768,7 +1776,7 @@ msgstr ""
 msgid "Checking for a Secret Service provider…"
 msgstr ""
 
-#: src/session/lock_input.zig
+#: src/session/lock_auth.zig
 msgid "Checking password…"
 msgstr ""
 
@@ -1860,7 +1868,7 @@ msgstr ""
 msgid "Choose the files to download"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Choose the keys for your everyday actions."
 msgstr ""
 
@@ -1916,7 +1924,7 @@ msgstr ""
 msgid "Clear all"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "Clear finished ({count})"
 msgstr ""
 
@@ -2172,7 +2180,7 @@ msgstr ""
 msgid "Configure this network with a network tool"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Configure your desktop canvas and panning area."
 msgstr ""
 
@@ -2216,7 +2224,7 @@ msgstr ""
 msgid "Connect"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Connect and manage your Bluetooth devices."
 msgstr ""
 
@@ -2446,7 +2454,7 @@ msgstr ""
 msgid "Could not copy archive members"
 msgstr ""
 
-#: src/screenshot/capture.zig
+#: src/native_screenshot_host.zig
 msgid "Could not copy screenshot to clipboard"
 msgstr ""
 
@@ -2706,7 +2714,7 @@ msgstr ""
 msgid "Could not reach logind."
 msgstr ""
 
-#: src/session/power_bus.zig
+#: src/session/native_power_actions.zig
 msgid "Could not reach the system's power service."
 msgstr ""
 
@@ -3232,7 +3240,7 @@ msgstr ""
 msgid "Cycle to the previous existing workspace."
 msgstr ""
 
-#: src/battery_popup.zig
+#: src/battery_view.zig
 msgid "Cycles"
 msgstr ""
 
@@ -3388,7 +3396,7 @@ msgstr ""
 msgid "Describe your changes…"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Desktop"
 msgstr ""
 
@@ -3572,7 +3580,7 @@ msgstr ""
 msgid "Display settings"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Displays"
 msgstr ""
 
@@ -4664,7 +4672,7 @@ msgstr ""
 msgid "Free"
 msgstr ""
 
-#: src/calendar.zig
+#: src/calendar_view.zig
 msgid "Fri"
 msgstr ""
 
@@ -4684,7 +4692,7 @@ msgstr ""
 msgid "Full Screen"
 msgstr ""
 
-#: src/battery_popup.zig
+#: src/battery_view.zig
 msgid "Full capacity"
 msgstr ""
 
@@ -4732,7 +4740,7 @@ msgstr ""
 msgid "Gather smoke from below into the opening window"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "General"
 msgstr ""
 
@@ -4884,7 +4892,7 @@ msgstr ""
 msgid "Headset · Audio and microphone"
 msgstr ""
 
-#: src/battery_popup.zig
+#: src/battery_view.zig
 msgid "Health"
 msgstr ""
 
@@ -5116,7 +5124,7 @@ msgstr ""
 msgid "Initialize Git repository"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Input"
 msgstr ""
 
@@ -5368,7 +5376,7 @@ msgstr ""
 msgid "Keep zoom"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Keyboard Shortcuts"
 msgstr ""
 
@@ -5388,7 +5396,7 @@ msgstr ""
 msgid "Keyboard shortcuts"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Keys & Certificates"
 msgstr ""
 
@@ -5742,7 +5750,7 @@ msgstr ""
 msgid "Log In"
 msgstr ""
 
-#: src/power_menu.zig
+#: src/power_menu_view.zig
 msgid "Log Out"
 msgstr ""
 
@@ -5786,7 +5794,7 @@ msgstr ""
 msgid "Low"
 msgstr ""
 
-#: src/server/wakeups.zig
+#: src/native_desktop.zig
 msgid "Low battery"
 msgstr ""
 
@@ -5810,11 +5818,11 @@ msgstr ""
 msgid "Make main display"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Make your mouse and keyboard feel right."
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Manage desktop and system services."
 msgstr ""
 
@@ -6022,7 +6030,7 @@ msgstr ""
 msgid "Modified"
 msgstr ""
 
-#: src/calendar.zig
+#: src/calendar_view.zig
 msgid "Mon"
 msgstr ""
 
@@ -6084,6 +6092,10 @@ msgstr ""
 
 #: src/files/app_places.zig
 msgid "Mounting…"
+msgstr ""
+
+#: src/taskbar/native_settings.zig
+msgid "Mouse pointer speed"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
@@ -6222,7 +6234,7 @@ msgstr ""
 msgid "Mute or unmute the microphone."
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "Mute output"
 msgstr ""
 
@@ -6282,7 +6294,7 @@ msgstr ""
 msgid "Neither test produced output: check the backend, connection, printer and loaded paper."
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Network"
 msgstr ""
 
@@ -6462,6 +6474,10 @@ msgstr ""
 msgid "No Bluetooth adapter found"
 msgstr ""
 
+#: src/taskbar/native_network.zig
+msgid "No Ethernet adapters found"
+msgstr ""
+
 #: src/control_center/sections/keys_ssh.zig
 msgid "No SSH agent socket is configured."
 msgstr ""
@@ -6486,7 +6502,7 @@ msgstr ""
 msgid "No active jobs"
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "No active playback streams"
 msgstr ""
 
@@ -6550,7 +6566,7 @@ msgstr ""
 msgid "No images in this folder"
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "No input device"
 msgstr ""
 
@@ -6642,7 +6658,7 @@ msgstr ""
 msgid "No outline in document"
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "No output device"
 msgstr ""
 
@@ -6714,7 +6730,7 @@ msgstr ""
 msgid "No supported SSH keys found."
 msgstr ""
 
-#: src/control_center/tree.zig
+#: src/control_center/presentation.zig
 msgid "No supported backlight"
 msgstr ""
 
@@ -6822,7 +6838,7 @@ msgstr ""
 msgid "Not available on this system"
 msgstr ""
 
-#: src/session/power_requests.zig
+#: src/native_desktop.zig
 msgid "Not available on this system."
 msgstr ""
 
@@ -6850,7 +6866,7 @@ msgstr ""
 msgid "Not enough memory to open this document."
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Not enough memory to show this page."
 msgstr ""
 
@@ -6930,7 +6946,7 @@ msgstr ""
 msgid "Notify setting saved. Applies on the next service start."
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "Now Playing"
 msgstr ""
 
@@ -7035,7 +7051,7 @@ msgstr ""
 msgid "Open File Manager"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "Open Files"
 msgstr ""
 
@@ -7423,7 +7439,7 @@ msgstr ""
 msgid "Pause"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "Pause all"
 msgstr ""
 
@@ -7552,7 +7568,7 @@ msgstr ""
 msgid "Play a chime for timers and alarms"
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "Playback stream"
 msgstr ""
 
@@ -7564,7 +7580,7 @@ msgstr ""
 msgid "Please wait for the file operation to finish."
 msgstr ""
 
-#: src/server/wakeups.zig
+#: src/native_desktop.zig
 msgid "Plug in your charger."
 msgstr ""
 
@@ -7574,6 +7590,10 @@ msgstr ""
 
 #: src/control_center/sections/power.zig
 msgid "Plugged in"
+msgstr ""
+
+#: src/taskbar/native_settings.zig
+msgid "Pointer defaults"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -7612,7 +7632,7 @@ msgstr ""
 msgid "Power"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Power & Battery"
 msgstr ""
 
@@ -7620,7 +7640,7 @@ msgstr ""
 msgid "Power & Battery settings"
 msgstr ""
 
-#: src/power_menu.zig
+#: src/power_menu_view.zig
 msgid "Power Off"
 msgstr ""
 
@@ -7632,7 +7652,7 @@ msgstr ""
 msgid "Power Saver"
 msgstr ""
 
-#: src/session/power_requests.zig
+#: src/native_desktop.zig
 msgid "Power action failed"
 msgstr ""
 
@@ -7900,7 +7920,7 @@ msgstr ""
 msgid "Printer sharing (IPP)"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Printer status, jobs and connection diagnostics."
 msgstr ""
 
@@ -7912,7 +7932,7 @@ msgstr ""
 msgid "Printer was added, but enabling or accepting jobs failed. Refresh, then resume it and allow jobs."
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Printers"
 msgstr ""
 
@@ -8268,7 +8288,7 @@ msgstr ""
 msgid "Region"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Region & Language"
 msgstr ""
 
@@ -8630,7 +8650,7 @@ msgstr ""
 msgid "Resume"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "Resume all"
 msgstr ""
 
@@ -8654,7 +8674,7 @@ msgstr ""
 msgid "Revert"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Review login accounts and automatic-login settings."
 msgstr ""
 
@@ -8754,7 +8774,7 @@ msgstr ""
 msgid "Same folder, or enter an absolute path."
 msgstr ""
 
-#: src/calendar.zig
+#: src/calendar_view.zig
 msgid "Sat"
 msgstr ""
 
@@ -8922,6 +8942,10 @@ msgstr ""
 msgid "Saving…"
 msgstr ""
 
+#: src/taskbar/native_network.zig
+msgid "Scan"
+msgstr ""
+
 #: src/control_center/sections/appearance_projection.zig
 msgid "Scan in"
 msgstr ""
@@ -8950,7 +8974,7 @@ msgstr ""
 msgid "Screen sharing (VNC)"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Screen, sleep and power-source preferences."
 msgstr ""
 
@@ -8966,7 +8990,7 @@ msgstr ""
 msgid "Screenshot Region"
 msgstr ""
 
-#: src/screenshot/capture.zig
+#: src/native_screenshot_host.zig
 msgid "Screenshot copied"
 msgstr ""
 
@@ -8974,15 +8998,15 @@ msgstr ""
 msgid "Screenshot destination"
 msgstr ""
 
-#: src/screenshot/capture.zig
+#: src/native_desktop.zig
 msgid "Screenshot failed"
 msgstr ""
 
-#: src/screenshot/capture.zig
+#: src/native_screenshot_host.zig
 msgid "Screenshot saved and copied"
 msgstr ""
 
-#: src/screenshot/capture.zig
+#: src/native_screenshot_host.zig
 msgid "Screenshot saved; clipboard failed"
 msgstr ""
 
@@ -9258,7 +9282,7 @@ msgstr ""
 msgid "Service changes are unlocked for this session."
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Services"
 msgstr ""
 
@@ -9894,7 +9918,7 @@ msgstr ""
 msgid "Suggested supported resolution: {x} × {y} dpi"
 msgstr ""
 
-#: src/calendar.zig
+#: src/calendar_view.zig
 msgid "Sun"
 msgstr ""
 
@@ -10794,7 +10818,7 @@ msgstr ""
 msgid "Three-finger Canvas pan"
 msgstr ""
 
-#: src/calendar.zig
+#: src/calendar_view.zig
 msgid "Thu"
 msgstr ""
 
@@ -10994,6 +11018,10 @@ msgstr ""
 msgid "Touch input spans the whole desktop."
 msgstr ""
 
+#: src/taskbar/native_settings.zig
+msgid "Touchpad pointer speed"
+msgstr ""
+
 #: src/control_center/sections/input.zig
 msgid "Touchscreen"
 msgstr ""
@@ -11010,7 +11038,7 @@ msgstr ""
 msgid "Transfer request could not be sent. Please retry."
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "Transfers"
 msgstr ""
 
@@ -11066,7 +11094,7 @@ msgstr ""
 msgid "Try one language sample…"
 msgstr ""
 
-#: src/calendar.zig
+#: src/calendar_view.zig
 msgid "Tue"
 msgstr ""
 
@@ -11166,7 +11194,7 @@ msgstr ""
 msgid "Unable to prepare deletion"
 msgstr ""
 
-#: src/session/lock_input.zig
+#: src/session/lock_auth.zig
 msgid "Unable to unlock. Try again."
 msgstr ""
 
@@ -11174,7 +11202,7 @@ msgstr ""
 msgid "Unassign shortcut"
 msgstr ""
 
-#: src/battery_popup.zig
+#: src/battery_view.zig
 msgid "Unavailable"
 msgstr ""
 
@@ -11254,7 +11282,7 @@ msgstr ""
 msgid "Unmanaged"
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "Unmute output"
 msgstr ""
 
@@ -11302,11 +11330,11 @@ msgstr ""
 msgid "Updating permissions…"
 msgstr ""
 
-#: src/power_menu.zig
+#: src/power_menu_view.zig
 msgid "Uptime unavailable"
 msgstr ""
 
-#: src/power_menu.zig
+#: src/power_menu_view.zig
 msgid "Uptime {hours}h {minutes}m"
 msgstr ""
 
@@ -11394,7 +11422,7 @@ msgstr ""
 msgid "Username"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Users"
 msgstr ""
 
@@ -11458,7 +11486,7 @@ msgstr ""
 msgid "Volume Up"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Volume, microphones and output devices."
 msgstr ""
 
@@ -11555,7 +11583,7 @@ msgstr ""
 msgid "Web server (HTTPS)"
 msgstr ""
 
-#: src/calendar.zig
+#: src/calendar_view.zig
 msgid "Wed"
 msgstr ""
 
@@ -11747,7 +11775,7 @@ msgstr ""
 msgid "WireGuard server"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Wired and wireless connections."
 msgstr ""
 
@@ -11795,7 +11823,7 @@ msgstr ""
 msgid "Workspaces"
 msgstr ""
 
-#: src/calendar.zig
+#: src/calendar_view.zig
 msgid "World Clock"
 msgstr ""
 
@@ -11875,7 +11903,7 @@ msgstr ""
 msgid "You're online."
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Your SSH keys, public identities and passphrases."
 msgstr ""
 
@@ -11891,7 +11919,7 @@ msgstr ""
 msgid "Your default printer"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Your language, regional formats and calendar preferences."
 msgstr ""
 
@@ -12915,7 +12943,7 @@ msgstr ""
 msgid "{band} · channel {channel}"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "{count} active"
 msgstr ""
 
@@ -12977,7 +13005,7 @@ msgstr[1] ""
 msgid "{count} peers"
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "{count} playing"
 msgstr ""
 
@@ -12985,7 +13013,7 @@ msgstr ""
 msgid "{count} rules"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "{count} seeding"
 msgstr ""
 
@@ -13221,12 +13249,12 @@ msgctxt "date"
 msgid "%A, %B %-d"
 msgstr ""
 
-#: src/calendar.zig
+#: src/calendar_view.zig
 msgctxt "date"
 msgid "%A, %B %-d, %Y"
 msgstr ""
 
-#: src/calendar.zig
+#: src/calendar_view.zig
 msgctxt "date"
 msgid "%B %Y"
 msgstr ""

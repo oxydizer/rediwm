@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <wlr/render/vulkan.h>
+#include <wlr/render/gles2.h>
 #include <wlr/types/wlr_output.h>
 
 bool wlr_output_commit_state(struct wlr_output *output, const struct wlr_output_state *state) {
@@ -15,7 +15,9 @@ bool wlr_output_commit_state(struct wlr_output *output, const struct wlr_output_
     if (!commit) commit = dlsym(RTLD_NEXT, "wlr_output_commit_state");
     assert(commit);
     const char *failure = getenv("REDIWM_TEST_OUTPUT_FAILURE");
-    if (failure && strcmp(output->name, "HEADLESS-1") == 0 && output->renderer && wlr_renderer_is_vk(output->renderer)) {
+    // This fixture starts one of the two Vulkan renderers. The recovery
+    // renderer is always wlroots GLES2, even with an environment override.
+    if (failure && strcmp(output->name, "HEADLESS-1") == 0 && output->renderer && !wlr_renderer_is_gles2(output->renderer)) {
         static unsigned rejected;
         bool modeset = (state->committed & WLR_OUTPUT_STATE_ENABLED) && state->enabled;
         bool scene = (state->committed & WLR_OUTPUT_STATE_BUFFER) && !modeset;

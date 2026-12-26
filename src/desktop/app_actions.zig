@@ -292,6 +292,8 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
                 self.edit = .none;
                 return;
             };
+            self.ime_generation +%= 1;
+            _ = self.setPreedit("", 0);
             self.deselect();
             self.icons.items[i].selected = true;
             self.pressed = null;
@@ -307,6 +309,8 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
             self.edit = .none;
             return;
         };
+        self.ime_generation +%= 1;
+        _ = self.setPreedit("", 0);
         if (kind == .file) self.rename_editor.field.kind.text_input.selection_mode = .filename;
         const preferred = self.newFileCell();
         self.menu_cell = @import("app_transfer.zig").nearestFree(self, preferred, null) orelse preferred;
@@ -485,11 +489,7 @@ pub fn finishEdit(self: *App) void {
                 picker.message = "Could not prepare this application launch.";
                 return;
             } orelse return;
-            self.open_with_token = self.nextLaunchToken();
-            self.launch_after_id = self.host.newestWindow();
-            self.launched = null;
-            self.launching_until = @import("app_draw.zig").nowMs() + 30000;
-            self.syncCursor();
+            self.open_with_token = self.beginLaunch();
             self.open_with_launch_pending = self.worker.enqueueLaunchIntent(intent, self.open_with_token);
             if (!self.open_with_launch_pending) {
                 self.endLaunch();

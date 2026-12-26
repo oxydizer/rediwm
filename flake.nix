@@ -37,6 +37,11 @@
 
       checks = forAllSystems (system: {
         package = self.packages.${system}.rediwm;
+        native-compositor = nixpkgs.legacyPackages.${system}.callPackage ./nix/native-check.nix {
+          source = self.packages.${system}.rediwm.src;
+          inherit (self.packages.${system}.rediwm) version;
+          zigDeps = self.packages.${system}.rediwm.zigDeps;
+        };
         module = import ./nix/module-check.nix {
           inherit nixpkgs system;
           rediwmModule = self.nixosModules.rediwm;

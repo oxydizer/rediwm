@@ -3,7 +3,6 @@
 const i18n = @import("i18n");
 const std = @import("std");
 const Child = @import("child.zig");
-const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
 const xkb = @import("xkbcommon");
 const Output = @import("../Output.zig");
@@ -17,10 +16,6 @@ const Greeter = greeter_mod.Greeter;
 const text_field = ui.widgets.field;
 const lock_mod = @import("lock.zig");
 const Lock = lock_mod.Lock;
-const rediwm_auth_start = lock_mod.rediwm_auth_start;
-const rediwm_auth_poll = lock_mod.rediwm_auth_poll;
-const rediwm_auth_fd = lock_mod.rediwm_auth_fd;
-const rediwm_auth_destroy = lock_mod.rediwm_auth_destroy;
 const focus_account = lock_mod.focus_account;
 const focus_session = lock_mod.focus_session;
 const Geometry = lock_mod.Geometry;
@@ -28,43 +23,9 @@ const lock_view = @import("lock_view.zig");
 const field_options = lock_mod.field_options;
 const powerExited = Lock.powerExited;
 
-/// The PAM worker finished: its eventfd became readable.
-pub fn authReady(_: c_int, _: wl.EventMask, self: *Lock) c_int {
-    const auth = self.auth orelse return 0;
-    const result = rediwm_auth_poll(auth);
-    if (result == 0) return 0;
-    // Removing a source inside its own callback is safe: libwayland defers the free.
-    if (self.auth_source) |source| source.remove();
-    self.auth_source = null;
-    rediwm_auth_destroy(auth);
-    self.auth = null;
-    self.clear();
-    if (result == 1) {
-        self.release();
-        return 0;
-    }
-    self.status = i18n.tr("Unable to unlock. Try again.");
-    self.retry_at = anim.nowMs() + 1500;
-    self.changed();
-    return 0;
-}
-
 pub fn submit(self: *Lock) void {
     if (self.greeter) |greeter| return self.submitGreeter(greeter);
-    if (self.auth != null or self.input.len == 0 or anim.nowMs() < self.retry_at) return;
-    self.auth = rediwm_auth_start(&self.password);
-    self.clear();
-    if (self.auth) |auth| {
-        self.auth_source = self.server.wl_server.getEventLoop().addFd(*Lock, rediwm_auth_fd(auth), .{ .readable = true }, authReady, self) catch null;
-        if (self.auth_source == null) {
-            // Nothing would ever report the result. Joining waits for PAM
-            // to finish, which is acceptable on this resource-exhaustion path.
-            rediwm_auth_destroy(auth);
-            self.auth = null;
-        }
-    }
-    self.status = if (self.auth != null) i18n.tr("Checking password…") else i18n.tr("Authentication unavailable. Try again.");
-    self.changed();
+    @import("lock_auth.zig").submit(self, self.server.wl_server.getEventLoop());
 }
 
 pub fn submitGreeter(self: *Lock, greeter: *Greeter) void {

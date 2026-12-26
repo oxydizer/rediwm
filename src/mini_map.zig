@@ -44,7 +44,7 @@ const Cache = struct { map: geo.Map, bounds: @import("camera.zig").Bounds, scale
 const MarkerCache = struct { width: i32, height: i32, scale: f32, accent: [4]f32, fill_alpha: f32 = 0.12, border_alpha: f32 = 0.85, radius: f32 = 4 };
 
 fn blocked(server: *Server) bool {
-    if (server.tray) |tray| if (tray.menu_item != 0) return true;
+    if (server.tray) |tray| if (tray.service.menu_item != 0) return true;
     return server.greeter_mode or server.locker != null or server.polkit_dialog != null or
         server.screenshot_selector.output != null or server.switcher.active() or
         server.input.open_start_menu != null or

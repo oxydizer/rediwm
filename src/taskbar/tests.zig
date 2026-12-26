@@ -214,7 +214,7 @@ test "start button gap and icon size are theme-driven and icon is capped to the 
 }
 
 fn testChipPaint(chip: *const ChipState, x: f32, sample: chip_button.Sample) ChipPaint {
-    return .{ .chip = chip, .x = x, .bar_height = default_bar_height, .palette = chip_button.palette(), .sample = sample };
+    return .{ .width = chip.width, .kind = chip.kind, .icon = chip.icon, .x = x, .bar_height = default_bar_height, .palette = chip_button.palette(), .sample = sample };
 }
 
 test "chip rasters keep the icon tile over the button body" {

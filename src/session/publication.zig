@@ -7,7 +7,7 @@ const c = std.c;
 const sys = @import("login_sys.zig");
 
 pub const owner_key = "REDIWM_ACTIVATION_OWNER";
-pub const allowlist = [_][]const u8{ "WAYLAND_DISPLAY", "DISPLAY", "REDIWM_SOCKET", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "PATH", "QT_QPA_PLATFORMTHEME", "QT_QPA_PLATFORMTHEME_QT6", "QT_STYLE_OVERRIDE", "QT_PLUGIN_PATH", owner_key };
+pub const allowlist = [_][]const u8{ "WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "REDIWM_SOCKET", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "PATH", "QT_QPA_PLATFORMTHEME", "QT_QPA_PLATFORMTHEME_QT6", "QT_STYLE_OVERRIDE", "QT_PLUGIN_PATH", owner_key };
 
 pub const Env = std.StringArrayHashMapUnmanaged([]const u8);
 pub const Pair = struct { key: []const u8, value: []const u8 };
@@ -418,4 +418,27 @@ test "unrestricted publication is rejected" {
     defer f.deinit();
     try testing.expectError(error.InvalidActivationEnvironment, f.owner.publish(&.{.{ .key = "SECRET", .value = "never publish" }}));
     try testing.expectError(error.InvalidActivationEnvironment, f.owner.publish(&.{.{ .key = owner_key, .value = "forged" }}));
+}
+
+test "native Xwayland authority lease restores the prior path and preserves a newer owner value" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    try f.bus.systemd(&.{.{ .key = "XAUTHORITY", .value = "/old/cookie" }}, &.{});
+    try f.owner.publish(&.{
+        .{ .key = "DISPLAY", .value = ":14" },
+        .{ .key = "XAUTHORITY", .value = "/private/native-xauthority" },
+    });
+    try testing.expectEqualStrings("/private/native-xauthority", f.bus.env.get("XAUTHORITY").?);
+    try testing.expectEqualStrings("/private/native-xauthority", f.bus.activated.get("XAUTHORITY").?);
+    try f.owner.restore();
+    try testing.expectEqualStrings("/old/cookie", f.bus.env.get("XAUTHORITY").?);
+    try testing.expectEqualStrings("/old/cookie", f.bus.activated.get("XAUTHORITY").?);
+
+    // Explicit no-Xwayland mode clears the prior path while this lease runs.
+    try f.owner.publish(&.{.{ .key = "XAUTHORITY", .value = "" }});
+    try testing.expectEqualStrings("", f.bus.env.get("XAUTHORITY").?);
+    try f.bus.systemd(&.{.{ .key = "XAUTHORITY", .value = "/new-owner/cookie" }}, &.{});
+    try f.owner.restore();
+    try testing.expectEqualStrings("/new-owner/cookie", f.bus.env.get("XAUTHORITY").?);
 }

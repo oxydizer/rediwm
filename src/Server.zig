@@ -103,7 +103,7 @@ wl_server: *wl.Server,
 backend: *wlr.Backend,
 renderer: *wlr.Renderer,
 renderer_fallback: bool = false,
-renderer_hdr_cursor: bool = false,
+renderer_policy: @import("server/renderer.zig").DriverPolicy = .{},
 renderer_device_lost: bool = false,
 renderer_lost: wl.Listener(void) = .init(@import("server/renderer.zig").deviceLost),
 vulkan_available: ?bool = null,
@@ -155,8 +155,8 @@ taskbar_hold_pending: bool = false,
 overlay_tree: *sn.Tree,
 ime_tree: *sn.Tree,
 lock_tree: *sn.Tree,
-brightness: @import("brightness.zig") = .{},
-keyboard_brightness: @import("brightness.zig") = .{ .kind = .keyboard },
+brightness: @import("brightness.zig").Wlr = .{},
+keyboard_brightness: @import("brightness.zig").Wlr = .{ .kind = .keyboard },
 power_policy: @import("session/power_policy.zig") = .{},
 switcher: @import("Switcher.zig") = .{},
 night_light: @import("night_light/NightLight.zig").NightLight = .{},
@@ -339,6 +339,8 @@ pub fn findToplevelById(server: *Server, id: u64) ?*@import("Toplevel.zig") {
     }
     return null;
 }
+
+pub const usesVulkan = @import("server/renderer.zig").usesVulkan;
 
 /// Raw CLOCK_MONOTONIC milliseconds for the undo coalescing window.
 /// Must NOT use anim.nowMs() — integration tests pin that clock to a fixed

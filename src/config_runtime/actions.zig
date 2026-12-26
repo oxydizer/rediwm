@@ -243,16 +243,12 @@ fn spawnTracked(server: *Server, cmd: []const u8, helper: bool, argv: []const []
 }
 
 pub fn spawnAutostartCommand(server: *Server, cmd: []const u8) void {
-    if (std.mem.eql(u8, cmd, server.config.notifications.daemon)) return;
-    if (std.mem.eql(u8, cmd, "dunst") and server.config.notifications.daemon.len == 0) {
-        log.warn("ignoring legacy dunst autostart; use [notifications] daemon to select an external daemon", .{});
-        return;
+    switch (@import("../session/autostart_policy.zig").decide(cmd, server.config.notifications.daemon, @import("config").loader.isDesktopClient(cmd))) {
+        .notification_daemon => return,
+        .legacy_dunst => log.warn("ignoring legacy dunst autostart; use [notifications] daemon to select an external daemon", .{}),
+        .retired_desktop => log.warn("ignoring rediwm-desktop autostart: the compositor draws the desktop; use [desktop] enabled", .{}),
+        .launch => spawnHelper(server, cmd),
     }
-    if (@import("config").loader.isDesktopClient(cmd)) {
-        log.warn("ignoring rediwm-desktop autostart: the compositor draws the desktop; use [desktop] enabled", .{});
-        return;
-    }
-    spawnHelper(server, cmd);
 }
 
 // Only a real login restores alarms. Clock checks its own state and exits
@@ -349,7 +345,7 @@ fn cameraZoomReset(server: *Server) void {
     server.world.setZoom(0, server.input.cursor.x, server.input.cursor.y);
 }
 
-const Dir = enum { left, right, up, down };
+const Dir = @import("../snap_model.zig").Direction;
 
 fn directionalCenter(top: *Toplevel) struct { x: i32, y: i32 } {
     const x = top.x + @divTrunc(top.chrome_width, 2);
@@ -377,31 +373,16 @@ fn focusDirection(server: *Server, dir: Dir) void {
     const fx = origin.x;
     const fy = origin.y;
     var best: ?*Toplevel = null;
-    var best_score: i64 = std.math.maxInt(i64);
+    var best_score: u128 = std.math.maxInt(u128);
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |toplevel| {
         if (!@import("../workspaces.zig").visible(toplevel) or toplevel == focused or toplevel.minimized) continue;
         const center = directionalCenter(toplevel);
         const tx = center.x;
         const ty = center.y;
-        const dx = tx - fx;
-        const dy = ty - fy;
-        const on_axis = switch (dir) {
-            .left => dx < 0,
-            .right => dx > 0,
-            .up => dy < 0,
-            .down => dy > 0,
-        };
-        if (!on_axis) continue;
-        const primary: i64 = switch (dir) {
-            .left, .right => @intCast(@abs(dx)),
-            .up, .down => @intCast(@abs(dy)),
-        };
-        const secondary: i64 = switch (dir) {
-            .left, .right => @intCast(@abs(dy)),
-            .up, .down => @intCast(@abs(dx)),
-        };
-        const score = primary + secondary * 2;
+        const dx = @as(i64, tx) - fx;
+        const dy = @as(i64, ty) - fy;
+        const score = @import("../snap_model.zig").directionalScore(dx, dy, dir) orelse continue;
         if (score < best_score) {
             best_score = score;
             best = toplevel;

@@ -9,8 +9,9 @@ const wlr = @import("wlroots");
 const sn = @import("node.zig");
 const col = @import("color.zig");
 const theme = @import("ui").theme;
+const model = @import("snap_model.zig");
 
-pub const Tile = enum { left, right, top_left, top_right, bottom_left, bottom_right };
+pub const Tile = model.Tile;
 
 /// What releasing a dragged window at the pointer does.
 pub const Target = union(enum) {
@@ -19,16 +20,7 @@ pub const Target = union(enum) {
 };
 
 /// Compositor-owned window placement, as undo records it.
-pub const Layout = union(enum) {
-    floating,
-    maximized,
-    tiled: Tile,
-    automatic,
-
-    pub fn eql(first: Layout, second: Layout) bool {
-        return std.meta.eql(first, second);
-    }
-};
+pub const Layout = model.Layout;
 
 /// Output edges the pointer can't cross into another output.
 pub const OpenEdges = struct {
@@ -93,29 +85,7 @@ pub fn targetAt(x: f64, y: f64, output: wlr.Box, usable: wlr.Box, open: OpenEdge
 /// The frame rectangle of `tile` inside `usable`, with `gap` px around and
 /// between tiles. Adjacent tiles share the split exactly, whatever the parity.
 pub fn tileRect(usable: wlr.Box, tile: Tile, gap: u32) wlr.Box {
-    const limit = @divTrunc(@max(0, @min(usable.width, usable.height) - 2), 3);
-    const spacing: i32 = @min(@as(i32, @intCast(@min(gap, std.math.maxInt(i32)))), limit);
-    const inner_w = usable.width - 3 * spacing;
-    const inner_h = usable.height - 3 * spacing;
-    const left_w = @divTrunc(inner_w, 2);
-    const top_h = @divTrunc(inner_h, 2);
-
-    const left_x = usable.x + spacing;
-    const right_x = left_x + left_w + spacing;
-    const top_y = usable.y + spacing;
-    const bottom_y = top_y + top_h + spacing;
-    const full_h = usable.height - 2 * spacing;
-    const right_w = inner_w - left_w;
-    const bottom_h = inner_h - top_h;
-
-    return switch (tile) {
-        .left => .{ .x = left_x, .y = top_y, .width = left_w, .height = full_h },
-        .right => .{ .x = right_x, .y = top_y, .width = right_w, .height = full_h },
-        .top_left => .{ .x = left_x, .y = top_y, .width = left_w, .height = top_h },
-        .top_right => .{ .x = right_x, .y = top_y, .width = right_w, .height = top_h },
-        .bottom_left => .{ .x = left_x, .y = bottom_y, .width = left_w, .height = bottom_h },
-        .bottom_right => .{ .x = right_x, .y = bottom_y, .width = right_w, .height = bottom_h },
-    };
+    return model.tileRect(wlr.Box, usable, tile, gap);
 }
 
 pub fn targetRect(usable: wlr.Box, target: Target, gap: u32) wlr.Box {
@@ -131,20 +101,7 @@ pub fn targetRect(usable: wlr.Box, target: Target, gap: u32) wlr.Box {
 /// first column, on the left), so a snap that lands elsewhere is not the
 /// tile it was asked for.
 pub fn landsIn(rect: wlr.Box, area: wlr.Box, tile: Tile) bool {
-    const center_x = 2 * rect.x + rect.width;
-    const center_y = 2 * rect.y + rect.height;
-    const middle_x = 2 * area.x + area.width;
-    const middle_y = 2 * area.y + area.height;
-    const horizontal = switch (tile) {
-        .left, .top_left, .bottom_left => center_x < middle_x,
-        .right, .top_right, .bottom_right => center_x > middle_x,
-    };
-    const vertical = switch (tile) {
-        .left, .right => true,
-        .top_left, .top_right => center_y < middle_y,
-        .bottom_left, .bottom_right => center_y > middle_y,
-    };
-    return horizontal and vertical;
+    return model.landsIn(wlr.Box, rect, area, tile);
 }
 
 /// Edges a tile touches, for xdg-shell's tiled states (clients drop their
@@ -160,65 +117,8 @@ pub fn tiledEdges(tile: Tile) wlr.Edges {
     };
 }
 
-pub const Direction = enum { left, right, up, down };
-
-/// Super+Shift+arrow: the layout one step in `dir`. Opposite halves and
-/// maximize pass through floating; up/down split a half into its quarters and
-/// join quarters back into halves.
-pub fn step(layout: Layout, dir: Direction) Layout {
-    return switch (layout) {
-        .floating, .automatic => switch (dir) {
-            .left => .{ .tiled = .left },
-            .right => .{ .tiled = .right },
-            .up => .maximized,
-            .down => .floating,
-        },
-        .maximized => switch (dir) {
-            .left => .{ .tiled = .left },
-            .right => .{ .tiled = .right },
-            .up => .maximized,
-            .down => .floating,
-        },
-        .tiled => |tile| switch (tile) {
-            .left => switch (dir) {
-                .left => layout,
-                .right => .floating,
-                .up => .{ .tiled = .top_left },
-                .down => .{ .tiled = .bottom_left },
-            },
-            .right => switch (dir) {
-                .left => .floating,
-                .right => layout,
-                .up => .{ .tiled = .top_right },
-                .down => .{ .tiled = .bottom_right },
-            },
-            .top_left => switch (dir) {
-                .left => layout,
-                .right => .{ .tiled = .top_right },
-                .up => .maximized,
-                .down => .{ .tiled = .left },
-            },
-            .top_right => switch (dir) {
-                .left => .{ .tiled = .top_left },
-                .right => layout,
-                .up => .maximized,
-                .down => .{ .tiled = .right },
-            },
-            .bottom_left => switch (dir) {
-                .left => layout,
-                .right => .{ .tiled = .bottom_right },
-                .up => .{ .tiled = .left },
-                .down => .floating,
-            },
-            .bottom_right => switch (dir) {
-                .left => .{ .tiled = .bottom_left },
-                .right => layout,
-                .up => .{ .tiled = .right },
-                .down => .floating,
-            },
-        },
-    };
-}
+pub const Direction = model.Direction;
+pub const step = model.step;
 
 /// The drop target shown while dragging: an accent-tinted fill with an
 /// outline, above windows so it stays visible over whatever it will cover.

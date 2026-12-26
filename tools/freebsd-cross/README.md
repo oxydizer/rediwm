@@ -8,6 +8,14 @@ layer; this loop is cheap, a tester's round trip is not.
     tools/freebsd-cross/check.sh                          # Debug
     tools/freebsd-cross/check.sh -Doptimize=ReleaseSafe
     tools/freebsd-cross/check.sh test                     # compiles the tests
+    tools/freebsd-cross/check.sh -Dnative-desktop=pixman -Dnative-xwayland=true
+    tools/freebsd-cross/check.sh -Dnative-desktop=gles -Dnative-kms=true -Dnative-session=true -Dnative-apps=true -Dnative-xwayland=true
+
+The native archive is built with `zig cc` for the requested target. Its local
+cache is under the writable work directory. The KMS check covers compilation
+against the available DRM, input and seat headers. Test device access and
+session handling on FreeBSD separately. Linux disk attachment events are
+unavailable there, so the volume monitor leaves disk sequence IDs unset.
 
 It needs Arch Linux (pacman says which headers are libc's), `bwrap`,
 `pkg-config`, `python3` and `zig`. State is in `~/.cache/rediwm-freebsd-cross`

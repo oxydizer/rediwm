@@ -90,7 +90,7 @@ pub fn renderAppTray(bar: *Taskbar) void {
     const width = area.?.width;
     const height = area.?.height;
     bar.app_tray_node.node.setPosition(left, top);
-    if (bar.app_tray_generation == mgr.generation and !bar.background_dirty) return;
+    if (bar.app_tray_generation == mgr.service.generation and !bar.background_dirty) return;
     const scale = bar.wlr_output.scale;
     const buf = BarBuffer.forPart(bar, left, top, width, height) catch return;
     defer buf.base.drop();
@@ -152,5 +152,5 @@ pub fn renderAppTray(bar: *Taskbar) void {
     }
     bar.app_tray_node.setBuffer(&buf.base);
     bar.app_tray_node.setDestSize(width, height);
-    bar.app_tray_generation = mgr.generation;
+    bar.app_tray_generation = mgr.service.generation;
 }

@@ -452,7 +452,7 @@ fn presentScene(output: *Output, scene_output: *SceneOutput, timing: *trace.Fram
         if (output.frame_retry.delay_ms != 0) output.frame_retry.reset();
         stats.recordPresentedFrame(commit_duration, output.wlr_output.refresh);
         @import("../startup.zig").notePresented(@intCast(output.server.outputs.length()), output.server.maxOutputScale());
-        if (!output.server.session_startup.presented and output.server.renderer.isGles2())
+        if (!output.server.session_startup.presented and !output.server.usesVulkan())
             output.server.session_startup.onPresented();
         // Headless backends can acknowledge synchronously inside commit.
         if (output.startup_presented) output.startupVisible();

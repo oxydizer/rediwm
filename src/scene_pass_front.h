@@ -1,5 +1,6 @@
 // Shared validation and draw geometry. Coordinates are in buffer pixels.
 #pragma once
+#include "surface_transform.h"
 // The shape's uniforms. A degenerate or non-finite shape is the caller's bug;
 // it fails the pass at submit like any other bad draw.
 static inline bool shape_usable(const struct rediwm_pass_shape *s) {
@@ -43,18 +44,7 @@ static inline bool scene_texture_coords(const struct wlr_render_texture_options 
             wlr_output_transform_invert(shape->sector_texture_transform)) : o->transform;
     for (int i = 0; i < 4; i++) {
         double x = positions[2 * i], y = positions[2 * i + 1], u, v;
-        // Map destination corners back to the untransformed source rectangle.
-        switch (source_transform) {
-        case WL_OUTPUT_TRANSFORM_NORMAL: u = x; v = y; break;
-        case WL_OUTPUT_TRANSFORM_90: u = 1 - y; v = x; break;
-        case WL_OUTPUT_TRANSFORM_180: u = 1 - x; v = 1 - y; break;
-        case WL_OUTPUT_TRANSFORM_270: u = y; v = 1 - x; break;
-        case WL_OUTPUT_TRANSFORM_FLIPPED: u = 1 - x; v = y; break;
-        case WL_OUTPUT_TRANSFORM_FLIPPED_90: u = y; v = x; break;
-        case WL_OUTPUT_TRANSFORM_FLIPPED_180: u = x; v = 1 - y; break;
-        case WL_OUTPUT_TRANSFORM_FLIPPED_270: u = 1 - y; v = 1 - x; break;
-        default: return false;
-        }
+        if (!surface_source_uv(source_transform, x, y, &u, &v)) return false;
         uv[2 * i] = (src->x + u * src->width) / o->texture->width;
         uv[2 * i + 1] = (src->y + v * src->height) / o->texture->height;
     }

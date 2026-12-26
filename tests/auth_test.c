@@ -1,6 +1,13 @@
 /* Link-time fake PAM only in this standalone test executable. Production
  * builds link libpam and have no runtime auth override. */
+#ifdef REDIWM_AUTH_EXTERNAL_WORKER
+#define _GNU_SOURCE
+#include <security/pam_appl.h>
+#include <stdlib.h>
+#include <string.h>
+#else
 #include "../src/session/auth.c"
+#endif
 #include <assert.h>
 #include <stdio.h>
 #include <time.h>
@@ -24,18 +31,28 @@ int pam_authenticate(pam_handle_t *handle, int flags) {
     int rc = conversation->conv(1, messages, &response, conversation->appdata_ptr);
     if (scenario == 4) { assert(rc == PAM_CONV_ERR); return rc; }
     assert(rc == PAM_SUCCESS);
-    assert(!strcmp(response[0].resp, "fixture-password"));
+    int matches = !strcmp(response[0].resp, "fixture-password");
+    assert(matches);
     explicit_bzero(response[0].resp, strlen(response[0].resp));
     free(response[0].resp);
     free(response);
-    return scenario == 1 ? PAM_AUTH_ERR : PAM_SUCCESS;
+    return !matches || scenario == 1 ? PAM_AUTH_ERR : PAM_SUCCESS;
 }
 int pam_acct_mgmt(pam_handle_t *handle, int flags) {
     (void)handle; (void)flags;
     ++accounts;
     return scenario == 2 ? PAM_ACCT_EXPIRED : PAM_SUCCESS;
 }
-int pam_end(pam_handle_t *handle, int status) { (void)handle; (void)status; return PAM_SUCCESS; }
+int pam_end(pam_handle_t *handle, int status) {
+    (void)handle;
+#ifdef REDIWM_AUTH_EXTERNAL_WORKER
+    puts(status == PAM_SUCCESS ? "accepted" : "rejected");
+    fflush(stdout);
+#else
+    (void)status;
+#endif
+    return PAM_SUCCESS;
+}
 
 void rediwm_test_auth_scenario(int value) { scenario = value; accounts = 0; }
 

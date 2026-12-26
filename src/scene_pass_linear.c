@@ -16,9 +16,7 @@
 // Glass samples these images bilinearly, which ES 2 allows only with
 // OES_texture_half_float_linear.
 static bool probe_half(struct rediwm_scene_renderer *r) {
-    const char *version = (const char *)glGetString(GL_VERSION);
-    const bool es3 = version && strncmp(version, "OpenGL ES ", 10) == 0 && version[10] >= '3';
-    if (!es3 && !wlr_gles2_renderer_check_ext(r->renderer, "GL_OES_texture_half_float_linear")) return false;
+    if (!gles_is_es3() && !gles_extension(r->renderer, "GL_OES_texture_half_float_linear")) return false;
     const struct { GLint internal; GLenum type; } candidates[] = {
         {GL_RGBA16F_EXT, GL_HALF_FLOAT}, {GL_RGBA16F_EXT, GL_HALF_FLOAT_OES}, {GL_RGBA, GL_HALF_FLOAT_OES},
     };

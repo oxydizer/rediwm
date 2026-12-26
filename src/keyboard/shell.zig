@@ -96,7 +96,7 @@ pub fn currentShellTarget(keyboard: *Keyboard) ?ShellTarget {
 /// The unlocked session's part of `currentShellTarget`, whichever keyboard.
 pub fn panelTarget(server: *Server) ?ShellTarget {
     if (server.screenshot_selector.output != null or server.switcher.active()) return null;
-    if (server.tray) |tray| if (tray.menu_item != 0) return null;
+    if (server.tray) |tray| if (tray.service.menu_item != 0) return null;
     const input = &server.input;
     if (input.window_menu.node != null) return null;
     if (input.open_wifi) |popup| return .{ .wifi = popup };

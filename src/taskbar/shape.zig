@@ -22,17 +22,25 @@ pub const Spec = struct {
     top: bool = false,
 };
 
-pub const Placement = struct {
-    box: wlr.Box,
-    /// What the bar claims from the output edge: its height and its gap.
-    reserved: i32,
-};
+pub const Placement = PlacementFor(wlr.Box);
+
+pub fn PlacementFor(comptime Box: type) type {
+    return struct {
+        box: Box,
+        /// What the bar claims from the output edge: its height and its gap.
+        reserved: i32,
+    };
+}
 
 pub fn transpose(box: wlr.Box) wlr.Box {
     return .{ .x = box.y, .y = box.x, .width = box.height, .height = box.width };
 }
 
 pub fn place(output: wlr.Box, spec: Spec) Placement {
+    return placeIn(wlr.Box, output, spec);
+}
+
+pub fn placeIn(comptime Box: type, output: Box, spec: Spec) PlacementFor(Box) {
     const percent = std.math.clamp(spec.length, 20, 100);
     const wanted: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(output.width)) * percent / 100));
     const width = std.math.clamp(wanted, @min(output.width, spec.min_length), output.width);
@@ -54,7 +62,7 @@ pub fn place(output: wlr.Box, spec: Spec) Placement {
 
 /// Flush means the original bar: edge to edge, on the output's edge, square.
 /// It keeps its single hairline on the side facing the windows.
-pub fn flush(output: wlr.Box, placed: wlr.Box, radius: f32, outlined: bool) bool {
+pub fn flush(output: anytype, placed: @TypeOf(output), radius: f32, outlined: bool) bool {
     return !outlined and radius <= 0 and placed.width >= output.width and placed.x == output.x and
         (placed.y == output.y or placed.y + placed.height == output.y + output.height);
 }

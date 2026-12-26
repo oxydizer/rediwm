@@ -135,7 +135,9 @@ def run():
                 assert (win["width"], win["height"]) == (320, 240), win
                 wait_for(lambda: "frame 1\n" in client_log.read_text(), "frame callback missing")
                 ipc.action("move_window_to", {"id": win["id"], "x": 100, "y": 100})
-                ipc.move_cursor(0, 0)
+                ipc.wait_for("window_geometry_settled", window_id=win["id"])
+                # A pointer at the output corner continuously pans the canvas.
+                ipc.move_cursor(600, 350)
                 commands = 0
                 captures = 0
 
@@ -174,10 +176,21 @@ def run():
                     actual = pixel(image, x, y)
                     assert all(abs(a - b) <= 1 for a, b in zip(actual, rgb)), (x, y, actual, rgb)
 
-                image = capture()
-                expect(image, 20, 20, (0, 0, 255))
-                for x, y in ((45, 55), (100, 100), (195, 145)):
-                    expect(image, x, y, (255, 0, 0))
+                # The first callback precedes the move. Wait for the parent and
+                # synchronized child to appear together at the new location.
+                ipc.wait_for("window_geometry_settled", window_id=win["id"])
+
+                def initial_frame():
+                    image = capture()
+                    try:
+                        expect(image, 20, 20, (0, 0, 255))
+                        for x, y in ((45, 55), (100, 100), (195, 145)):
+                            expect(image, x, y, (255, 0, 0))
+                    except AssertionError:
+                        return False
+                    return True
+
+                wait_for(initial_frame, "initial parent and child pixels did not settle")
 
                 # Replacement damage, channel order, premultiplied alpha and zero alpha.
                 for rgba, expected in (

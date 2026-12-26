@@ -5,9 +5,10 @@ const std = @import("std");
 const layout = @import("ui").layout;
 const ui_slider = @import("ui").widgets.slider;
 const theme = @import("ui").theme;
-const panel = @import("../panel.zig");
+const panel = @import("../presentation.zig");
 const Widget = layout.Widget;
 const audio = @import("../../audio/pipewire.zig");
+const snapshot = @import("../../volume_snapshot.zig");
 
 const max_apps = 8;
 const row_height: f32 = 28;
@@ -61,12 +62,19 @@ pub const Section = struct {
     app_name_bufs: [max_apps][40]u8 = undefined,
     app_name_lens: [max_apps]usize = undefined,
     app_percent_bufs: [max_apps][6]u8 = undefined,
+    app_volume_names: [max_apps][32]u8 = undefined,
+    app_mute_names: [max_apps][32]u8 = undefined,
     app_indices: [max_apps]u32 = undefined,
     app_volumes: [max_apps]f32 = undefined,
     app_muted: [max_apps]bool = undefined,
     app_count: usize = 0,
 
     audio_mgr: ?*audio.AudioManager = null,
+    // The native host can retain a tree while an external server replaces
+    // devices or streams. The wlroots host keeps its existing behavior.
+    guard_targets: bool = false,
+    displayed: snapshot.Snapshot = .{},
+    refresh_requested: bool = false,
 };
 
 fn dimLabel(content: []const u8) Widget {
@@ -161,8 +169,18 @@ fn unavailableRow(out: *Section) Widget {
     return .{ .kind = .container, .height = .{ .fixed = row_height }, .children = &out.unavailable_children };
 }
 
+fn buildUnavailable(out: *Section) void {
+    out.available = false;
+    out.body_children[0] = unavailableRow(out);
+    out.top_children[1] = .{ .name = "sound", .kind = .container, .direction = .column, .gap = 12, .children = out.body_children[0..1] };
+    out.root = .{ .name = "sound", .kind = .container, .direction = .column, .gap = 8, .children = &out.top_children };
+    out.root.linkParents();
+}
+
 pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
     out.audio_mgr = audio_mgr;
+    out.refresh_requested = false;
+    out.displayed = .{};
     out.output_desc_len = 0;
     out.input_desc_len = 0;
     out.app_count = 0;
@@ -171,10 +189,7 @@ pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
 
     out.available = if (audio_mgr) |manager| manager.connected() else false;
     const mgr = (if (out.available) audio_mgr else null) orelse {
-        out.body_children[0] = unavailableRow(out);
-        out.top_children[1] = .{ .name = "sound", .kind = .container, .direction = .column, .gap = 12, .children = out.body_children[0..1] };
-        out.root = .{ .name = "sound", .kind = .container, .direction = .column, .gap = 8, .children = &out.top_children };
-        out.root.linkParents();
+        buildUnavailable(out);
         return;
     };
 
@@ -186,6 +201,14 @@ pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
     var input_muted = false;
 
     mgr.lock();
+    if (out.guard_targets) {
+        _ = out.displayed.refresh(mgr);
+        if (!out.displayed.connected) {
+            mgr.unlock();
+            buildUnavailable(out);
+            return;
+        }
+    }
     for (mgr.sinks.items) |sink| {
         if (!sink.is_default) continue;
         master_volume = sink.volume;
@@ -210,6 +233,9 @@ pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
         out.app_name_lens[i] = @min(sink_input.name.len, out.app_name_bufs[i].len);
         @memcpy(out.app_name_bufs[i][0..out.app_name_lens[i]], sink_input.name[0..out.app_name_lens[i]]);
     }
+    if (out.guard_targets) if (snapshot.defaultDevice(out.displayed.outputs())) |index| {
+        master_muted = out.displayed.sinks[index].muted;
+    };
     mgr.unlock();
 
     out.balance_children = .{
@@ -276,6 +302,17 @@ pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
         &onInputVolumeChanged,
     );
 
+    if (out.guard_targets) {
+        if (snapshot.defaultDevice(out.displayed.outputs()) == null) {
+            out.output_row_children[1] = valueWidget(i18n.tr("Unavailable"));
+            out.body_children[1] = .{ .kind = .container };
+        }
+        if (snapshot.defaultDevice(out.displayed.inputs()) == null) {
+            out.input_row_children[1] = valueWidget(i18n.tr("Unavailable"));
+            out.body_children[6] = .{ .kind = .container };
+        }
+    }
+
     for (0..out.app_count) |i| {
         out.app_row_children[i][0] = .{
             .kind = .{ .text = .{ .content = out.app_name_bufs[i][0..out.app_name_lens[i]], .font_size = 13, .weight = 600, .color = panel.palette().fg } },
@@ -288,6 +325,10 @@ pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
         out.app_row_children[i][2] = pillWidget(formatPercent(&out.app_percent_bufs[i], out.app_volumes[i]), 12);
         out.app_row_children[i][2].width = .{ .fixed = 48 };
         out.app_row_children[i][3] = muteButton(out, &out.app_mute_icon_child[i], layout.volumeIcon(out.app_volumes[i], out.app_muted[i]), out.app_muted[i], 2 + i);
+        if (out.guard_targets) {
+            out.app_row_children[i][1].name = std.fmt.bufPrint(&out.app_volume_names[i], "stream_volume_{d}", .{out.app_indices[i]}) catch unreachable;
+            out.app_row_children[i][3].name = std.fmt.bufPrint(&out.app_mute_names[i], "stream_mute_{d}", .{out.app_indices[i]}) catch unreachable;
+        }
         out.apps_list[i] = .{
             .kind = .container,
             .direction = .row,
@@ -317,9 +358,33 @@ pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
     out.root.linkParents();
 }
 
+fn lockCurrent(section: *Section) ?*audio.AudioManager {
+    const mgr = section.audio_mgr orelse return null;
+    if (!section.guard_targets) return mgr;
+    section.refresh_requested = true;
+    mgr.lock();
+    var fresh: snapshot.Snapshot = .{};
+    _ = fresh.refresh(mgr);
+    if (!fresh.connected or !section.displayed.sameTargets(&fresh)) {
+        mgr.unlock();
+        return null;
+    }
+    return mgr;
+}
+
+fn unlockCurrent(section: *Section, mgr: *audio.AudioManager) void {
+    if (section.guard_targets) mgr.unlock();
+}
+
+fn displayedDevice(section: *const Section, input: bool) ?*const snapshot.Device {
+    const devices = if (input) section.displayed.inputs() else section.displayed.outputs();
+    return &devices[snapshot.defaultDevice(devices) orelse return null];
+}
+
 fn onAppVolumeChanged(owner: ?*anyopaque, index: usize, value: f32) void {
     const section: *Section = @ptrCast(@alignCast(owner orelse return));
-    const mgr = section.audio_mgr orelse return;
+    const mgr = lockCurrent(section) orelse return;
+    defer unlockCurrent(section, mgr);
     if (index >= section.app_count) return;
     mgr.setSinkInputVolume(section.app_indices[index], value);
     section.app_volumes[index] = value;
@@ -337,8 +402,12 @@ fn formatBalance(buf: []u8, balance: f32) []const u8 {
 
 fn onBalanceChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const section: *Section = @ptrCast(@alignCast(owner orelse return));
-    const mgr = section.audio_mgr orelse return;
-    mgr.setMasterBalance(value);
+    const mgr = lockCurrent(section) orelse return;
+    defer unlockCurrent(section, mgr);
+    if (section.guard_targets) {
+        const device = displayedDevice(section, false) orelse return;
+        mgr.setDisplayedBalance(device.index, device.name(), value);
+    } else mgr.setMasterBalance(value);
     section.balance_children[4].kind.text.content = formatBalance(&section.balance_value_buf, value);
     section.balance_children[4].markDirty();
 }
@@ -352,6 +421,10 @@ fn formatBass(buf: []u8, bass: audio.BassState) []const u8 {
 fn onBassChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const section: *Section = @ptrCast(@alignCast(owner orelse return));
     const mgr = section.audio_mgr orelse return;
+    if (section.guard_targets and !mgr.connected()) {
+        section.refresh_requested = true;
+        return;
+    }
     const applied = mgr.setBass(value);
     const bass = mgr.getBass();
     section.bass_children[1].kind.slider.value = bass.gain;
@@ -369,6 +442,10 @@ fn formatTreble(buf: []u8, bass: audio.BassState) []const u8 {
 fn onTrebleChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const section: *Section = @ptrCast(@alignCast(owner orelse return));
     const mgr = section.audio_mgr orelse return;
+    if (section.guard_targets and !mgr.connected()) {
+        section.refresh_requested = true;
+        return;
+    }
     const applied = mgr.setTreble(value);
     const bass = mgr.getBass();
     section.treble_children[1].kind.slider.value = bass.treble;
@@ -379,8 +456,12 @@ fn onTrebleChanged(owner: ?*anyopaque, _: usize, value: f32) void {
 
 fn onMasterVolumeChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const section: *Section = @ptrCast(@alignCast(owner orelse return));
-    const mgr = section.audio_mgr orelse return;
-    mgr.setMasterVolume(value);
+    const mgr = lockCurrent(section) orelse return;
+    defer unlockCurrent(section, mgr);
+    if (section.guard_targets) {
+        const device = displayedDevice(section, false) orelse return;
+        mgr.setDisplayedOutputLevel(device.index, device.name(), value);
+    } else mgr.setMasterVolume(value);
     section.master_children[2].kind.text.content = formatPercent(&section.master_percent_buf, value);
     section.master_children[2].markDirty();
     const muted = mgr.isMasterMuted();
@@ -390,7 +471,9 @@ fn onMasterVolumeChanged(owner: ?*anyopaque, _: usize, value: f32) void {
 
 fn onInputVolumeChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const section: *Section = @ptrCast(@alignCast(owner orelse return));
-    const mgr = section.audio_mgr orelse return;
+    const mgr = lockCurrent(section) orelse return;
+    defer unlockCurrent(section, mgr);
+    if (section.guard_targets and displayedDevice(section, true) == null) return;
     mgr.setInputVolume(value);
     section.input_vol_children[2].kind.text.content = formatPercent(&section.input_percent_buf, value);
     section.input_vol_children[2].markDirty();
@@ -398,9 +481,15 @@ fn onInputVolumeChanged(owner: ?*anyopaque, _: usize, value: f32) void {
 
 fn onMuteRowClick(owner: ?*anyopaque, id: usize) void {
     const section: *Section = @ptrCast(@alignCast(owner orelse return));
-    const mgr = section.audio_mgr orelse return;
+    const mgr = lockCurrent(section) orelse return;
+    defer unlockCurrent(section, mgr);
     const pal = panel.palette();
     if (id == 0) {
+        if (section.guard_targets) {
+            const device = displayedDevice(section, false) orelse return;
+            mgr.toggleDisplayedMute(false, device.index, device.name());
+            return;
+        }
         mgr.toggleMasterMute();
         const muted = mgr.isMasterMuted();
         section.master_icon_child[0].kind.icon.id = layout.volumeIcon(mgr.getMasterVolume(), muted);
@@ -409,6 +498,11 @@ fn onMuteRowClick(owner: ?*anyopaque, id: usize) void {
         return;
     }
     if (id == 1) {
+        if (section.guard_targets) {
+            const device = displayedDevice(section, true) orelse return;
+            mgr.toggleDisplayedMute(true, device.index, device.name());
+            return;
+        }
         mgr.toggleInputMute();
         const muted = mgr.isInputMuted();
         section.input_icon_child[0].kind.icon.id = if (muted) .mic_muted else .mic_outline;
@@ -418,6 +512,13 @@ fn onMuteRowClick(owner: ?*anyopaque, id: usize) void {
     }
     const index = id - 2;
     if (index >= section.app_count) return;
+    if (section.guard_targets) {
+        for (mgr.sink_inputs.items) |stream| if (stream.index == section.app_indices[index]) {
+            mgr.setSinkInputMute(stream.index, !stream.muted);
+            return;
+        };
+        return;
+    }
     const new_muted = !section.app_muted[index];
     mgr.setSinkInputMute(section.app_indices[index], new_muted);
     section.app_muted[index] = new_muted;

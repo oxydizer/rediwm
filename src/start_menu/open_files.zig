@@ -97,6 +97,16 @@ const Activation = struct {
     }
 };
 
+/// Return false only when the application rejected or could not receive the request.
+pub fn activate(a: A, env: std.process.Environ, id: []const u8, uris: []const []const u8) !bool {
+    var activation: Activation = .{ .a = a, .id = id, .uris = uris };
+    return switch (activation.open(env)) {
+        .accepted => true,
+        .unavailable => false,
+        .uncertain => error.ActivationUncertain,
+    };
+}
+
 pub fn open(host: Host, a: A, app: *const apps.AppEntry, paths: []const []const u8, started: *Started) !void {
     if (paths.len == 0) return error.InvalidPaths;
     started.name = std.fs.path.stem(app.id);
@@ -106,12 +116,7 @@ pub fn open(host: Host, a: A, app: *const apps.AppEntry, paths: []const []const 
         uris[index] = try clipboard.encodeLocalUri(a, path);
     }
     if (app.dbus_activatable) {
-        var activation: Activation = .{ .a = a, .id = app.id, .uris = uris };
-        switch (activation.open(host.environ)) {
-            .accepted => return,
-            .uncertain => return error.ActivationUncertain,
-            .unavailable => {},
-        }
+        if (try activate(a, host.environ, app.id, uris)) return;
     }
     const terminal = if (app.terminal)
         try (host.terminal_prefix orelse return error.TerminalUnavailable)(a, host.io, host.environ)

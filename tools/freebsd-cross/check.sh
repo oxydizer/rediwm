@@ -24,6 +24,7 @@ sandboxed() {
         --ro-bind /usr/include "$WORK/hostinc" --ro-bind "$WORK/inc" /usr/include \
         --tmpfs /usr/local/include \
         --setenv PATH "$WORK/bin:$PATH" --setenv ZIG_GLOBAL_CACHE_DIR "$WORK/zglobal" \
+        --setenv ZIG_LOCAL_CACHE_DIR "$WORK/zlocal" \
         --dev /dev --proc /proc --chdir "$ROOT" "$@"
 }
 

@@ -1,0 +1,654 @@
+// Replays the desktop adapter on the real scene graph: App steps, panel and
+// menu, the lock prompt, stacking and window queries. The expected hash was
+// recorded from the original desktop.c at 49a3a2cd.
+const std = @import("std");
+const c = @import("native_scene");
+const trace = @import("trace.zig");
+const expect = std.testing.expect;
+const Surface = c.struct_surface;
+const Server = c.struct_server;
+const Box = c.struct_rediwm_snap;
+const recorded: u64 = 8090313188135461364;
+
+const calls = trace.Log(enum { start, stop, step, panel_step, paint, panel_paint, menu_paint, guard_paint, motion, panel_motion, visibility, foreign, arrange, image, repaint, terminate, security, timer, idle, remove, window, node, state });
+const log = calls.log;
+
+var server: Server = undefined;
+var guard: c.struct_lock = undefined;
+var surfaces: [4]Surface = undefined;
+var images: [4]c.struct_rediwm_buffer = undefined;
+var layer: c.struct_layer = undefined;
+var word: u64 align(16) = 0;
+// What the App answers next.
+var panel: c.struct_panel_box = .{};
+var delays: [2]c_int = .{ 0, 0 };
+var dirty = false;
+var bar_dirty = false;
+var paint_fails = false;
+var menu_open = false;
+var fullscreen = false;
+var other_output = false;
+var selection_retired = false;
+var retirement_calls: usize = 0;
+var repick_during_repaint = false;
+var last_timer_delay: c_int = 0;
+var observed_site: u32 = 0;
+var observed_detail: u32 = 0;
+var observed_calls: usize = 0;
+var panel_probe: bool = false;
+
+const App = struct {
+    fn start(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.c) c_int {
+        log(.start, .{});
+        return 0;
+    }
+    fn stop(_: ?*anyopaque) callconv(.c) void {
+        // The selection callback still has a live desktop owner here.
+        std.debug.assert(selection_retired);
+        selection_retired = false;
+        log(.stop, .{});
+    }
+    fn step(_: ?*anyopaque, width: c_int, height: c_int, wake: bool, delay: [*c]c_int) callconv(.c) bool {
+        log(.step, .{ width, height, wake, delay.* });
+        delay.* = delays[0];
+        return dirty;
+    }
+    fn panelStep(_: ?*anyopaque, width: c_int, height: c_int, revision: u64, box: [*c]c.struct_panel_box, delay: [*c]c_int) callconv(.c) bool {
+        log(.panel_step, .{ width, height, revision, delay.* });
+        panel_probe = box.*.repaint_probe;
+        box.* = panel;
+        delay.* = delays[1];
+        return bar_dirty;
+    }
+    fn paint(_: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
+        log(.paint, .{pixels[0]});
+        return !paint_fails;
+    }
+    fn panelPaint(_: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
+        log(.panel_paint, .{pixels[0]});
+        return !paint_fails;
+    }
+    fn menuPaint(_: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
+        log(.menu_paint, .{pixels[0]});
+        return !paint_fails;
+    }
+    fn guardPaint(_: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int) callconv(.c) bool {
+        log(.guard_paint, .{ pixels[0], width, height });
+        return !paint_fails;
+    }
+    fn motion(_: ?*anyopaque, x: f64, y: f64, inside: bool) callconv(.c) void {
+        log(.motion, .{ x, y, inside });
+    }
+    fn panelMotion(_: ?*anyopaque, x: f64, y: f64, inside: bool, changed: [*c]bool) callconv(.c) bool {
+        log(.panel_motion, .{ x, y, inside, changed.* });
+        changed.* = x > 20;
+        return y > 20;
+    }
+    fn visibility(_: ?*anyopaque, visible: bool) callconv(.c) void {
+        log(.visibility, .{visible});
+    }
+    fn menuOpen(_: ?*anyopaque) callconv(.c) bool {
+        return menu_open;
+    }
+    fn retireClipboard(_: ?*anyopaque) callconv(.c) void {
+        std.debug.assert(server.desktop_input != null);
+        std.debug.assert(!selection_retired);
+        selection_retired = true;
+        retirement_calls += 1;
+    }
+    const host: c.struct_desktop_host = .{
+        .clipboard_retire = retireClipboard,
+        .xwayland_fd = -1,
+        .start = start,
+        .stop = stop,
+        .step = step,
+        .paint = paint,
+        .panel_step = panelStep,
+        .panel_paint = panelPaint,
+        .menu_paint = menuPaint,
+        .guard_paint = guardPaint,
+        .motion = motion,
+        .panel_motion = panelMotion,
+        .panel_visibility = visibility,
+        .menu_open = menuOpen,
+    };
+};
+
+export fn foreign_sync(_: *Server) void {
+    log(.foreign, .{});
+}
+export fn layer_arrange(_: *Server, force: bool) void {
+    log(.arrange, .{ server.work_area.x, server.work_area.width, force });
+}
+export fn replace_image(view: *c.struct_scene_view, image: ?*c.pixman_image_t) void {
+    log(.image, .{ c.pixman_image_get_width(image), c.pixman_image_get_height(image), view.buffer.*.node.x });
+}
+export fn repaint(s: *Server) void {
+    if (s.causal_origin) |observe| {
+        const site = s.causal_origin_site;
+        const detail = s.causal_origin_detail;
+        s.causal_origin_site = 0;
+        s.causal_origin_detail = 0;
+        if (s.publish != null and s.failed == 0) observe(s, site, detail);
+    }
+    log(.repaint, .{});
+    if (repick_during_repaint) _ = c.desktop_panel_motion(s, 25, 25, true);
+}
+export fn wl_display_terminate(_: ?*c.struct_wl_display) void {
+    log(.terminate, .{});
+}
+export fn security_init(_: *Server) bool {
+    return true;
+}
+export fn security_finish(_: *Server) void {
+    log(.security, .{});
+}
+export fn foreign_init(_: *Server) bool {
+    return true;
+}
+export fn lock_init(_: *Server) bool {
+    return true;
+}
+export fn capture_init(_: *Server) bool {
+    return true;
+}
+export fn window_owner(surface: *Surface) *Surface {
+    return if (surface.owner != null) surface.owner else surface;
+}
+// Other native window collaborators are normally linked from native_window
+// and native_dialog. The isolated shell object also queries them for picking.
+export fn window_visible(surface: ?*Surface) bool {
+    const s = surface orelse return false;
+    return !s.minimized and s.base != null and s.top != null and s.visual.buffer.*.image != null;
+}
+export fn window_bounds(surface: *Surface) Box {
+    var box = surface.window.geometry;
+    box.x += @intCast(surface.tree.*.node.x);
+    box.y += @intCast(surface.tree.*.node.y);
+    return box;
+}
+export fn window_fullscreen(_: *const Surface) bool {
+    return fullscreen;
+}
+export fn output_area(_: *Surface, whole: bool) Box {
+    std.debug.assert(whole);
+    return .{ .x = if (other_output) 640 else server.heads[0].box.x, .y = server.heads[0].box.y };
+}
+export fn wl_client_get_credentials(client: ?*const c.struct_wl_client, pid: *c.pid_t, _: ?*c.uid_t, _: ?*c.gid_t) void {
+    pid.* = @intCast(@intFromPtr(client) >> 4);
+}
+
+const Source = struct { word: u64 = 0, data: ?*anyopaque = null };
+var sources: [3]Source = undefined;
+var timer: c.wl_event_loop_timer_func_t = null;
+var worker: c.wl_event_loop_fd_func_t = null;
+var idle: c.wl_event_loop_idle_func_t = null;
+export fn wl_display_get_event_loop(_: ?*c.struct_wl_display) ?*c.struct_wl_event_loop {
+    return null;
+}
+export fn wl_event_loop_add_timer(_: ?*c.struct_wl_event_loop, callback: c.wl_event_loop_timer_func_t, data: ?*anyopaque) ?*c.struct_wl_event_source {
+    timer = callback;
+    sources[0].data = data;
+    return @ptrCast(&sources[0]);
+}
+export fn wl_event_loop_add_fd(_: ?*c.struct_wl_event_loop, _: c_int, _: u32, callback: c.wl_event_loop_fd_func_t, data: ?*anyopaque) ?*c.struct_wl_event_source {
+    worker = callback;
+    sources[1].data = data;
+    return @ptrCast(&sources[1]);
+}
+export fn wl_event_loop_add_idle(_: ?*c.struct_wl_event_loop, callback: c.wl_event_loop_idle_func_t, data: ?*anyopaque) ?*c.struct_wl_event_source {
+    log(.idle, .{});
+    idle = callback;
+    sources[2].data = data;
+    return @ptrCast(&sources[2]);
+}
+export fn wl_event_source_timer_update(_: ?*c.struct_wl_event_source, delay: c_int) c_int {
+    last_timer_delay = delay;
+    log(.timer, .{delay});
+    return 0;
+}
+export fn wl_event_source_remove(source: ?*c.struct_wl_event_source) c_int {
+    const index = (@intFromPtr(source) - @intFromPtr(&sources)) / @sizeOf(Source);
+    log(.remove, .{index});
+    if (index == 2) idle = null;
+    return 0;
+}
+
+fn publish(_: [*c]Server) callconv(.c) bool {
+    return true;
+}
+
+fn setup() !void {
+    try setupWithHost(&App.host);
+}
+
+fn setupWithHost(host: *const c.struct_desktop_host) !void {
+    trace.reset();
+    idle = null;
+    server = .{ .publish = publish, .head_count = 1, .scene = c.rediwm_scene_create(null, null) };
+    try expect(server.scene != null);
+    server.heads[0].box = .{ .width = 32, .height = 24 };
+    server.logical = .{ .width = 40, .height = 24 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.stack);
+    layer = .{};
+    for (&surfaces, &images, 0..) |*surface, *image, i| {
+        surface.* = .{ .server = &server, .root = surface, .map_id = i + 1 };
+        surface.tree = c.rediwm_tree_create(&server.scene.*.tree);
+        surface.tree.*.node.data = surface;
+        image.* = .{ .image = @ptrCast(&word) };
+        surface.visual.buffer = image;
+        surface.top = &trace.slots[i].resource;
+        surface.base = surface.top;
+        // The client's address stands for its process id.
+        trace.slots[i].resource.client = @ptrFromInt((100 + i / 2) << 4);
+        c.wl_list_insert(server.surfaces.prev, &surface.link);
+    }
+    surfaces[1].owner = &surfaces[0];
+    surfaces[0].app_id = @constCast("editor");
+    surfaces[2].app_id = @constCast("files");
+    surfaces[2].title = @constCast("Home");
+    try expect(c.desktop_configure(&server, null) and server.desktop == null);
+    c.desktop_changed(&server);
+    c.desktop_motion(&server, 1, 1, true);
+    try expect(c.desktop_configure(&server, host));
+}
+
+fn record() void {
+    // Bottom to top, compositor nodes and client trees alike.
+    var link = server.scene.*.tree.children.next;
+    while (link != &server.scene.*.tree.children) : (link = link.*.next) {
+        const node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, link));
+        const client: usize = for (&surfaces, 0..) |*surface, i| {
+            if (node.data == @as(?*anyopaque, @ptrCast(surface))) break i;
+        } else 9;
+        log(.node, .{ client, node.type, node.enabled, node.x, node.y });
+    }
+    log(.state, .{ server.guard_view != null, server.failed, server.windows_revision, server.pending_focus, server.work_area.x, server.work_area.width });
+}
+
+fn queries(random: std.Random) void {
+    var out: [4]c.struct_desktop_window = undefined;
+    const capacity = random.uintLessThan(usize, 5);
+    server.focused_window = random.uintLessThan(u64, 6);
+    server.newest_window = random.int(u8);
+    const count = c.desktop_windows(&server, &out, capacity);
+    log(.window, .{ count, c.desktop_newest_window(&server) });
+    for (out[0..@min(count, capacity)]) |window| {
+        log(.window, .{ window.id, window.active, window.minimized, std.mem.span(window.title).len, std.mem.span(window.app_id).len });
+    }
+    const wanted = ([_][]const u8{ "files", "file", "", "editor" })[random.uintLessThan(usize, 4)];
+    const pid: i32 = if (random.boolean()) 99 + random.uintLessThan(u31, 4) else 0;
+    log(.window, .{c.desktop_window_appeared(&server, pid, wanted.ptr, wanted.len, random.uintLessThan(u64, 5))});
+}
+
+fn change(random: std.Random) void {
+    const surface = &surfaces[random.uintLessThan(usize, surfaces.len)];
+    switch (random.uintLessThan(u32, 16)) {
+        0 => panel = .{
+            .x = random.int(i4),
+            .width = random.uintLessThan(u31, 3) * 16,
+            .height = 6,
+            .menu_y = 8,
+            .menu_width = random.uintLessThan(u31, 2) * 8,
+            .menu_height = 8,
+            .work_x = random.int(u1),
+            .work_width = 30,
+            .work_height = 20,
+        },
+        1 => delays = .{ random.int(u2), random.int(u2) },
+        2 => dirty = random.boolean(),
+        3 => bar_dirty = random.boolean(),
+        4 => paint_fails = random.uintLessThan(u32, 6) == 0,
+        5 => menu_open = random.boolean(),
+        6 => fullscreen = random.boolean(),
+        7 => other_output = random.uintLessThan(u32, 3) == 0,
+        8, 9 => {
+            guard = .{ .origin = if (random.uintLessThan(u32, 4) == 0) c.LOCK_CLIENT else c.LOCK_BUILTIN };
+            server.locker = if (random.boolean()) &guard else null;
+        },
+        10 => {
+            server.heads[0].box.x = random.int(u3);
+            server.logical.x = random.int(i3);
+        },
+        11 => server.layer_count = random.int(u1),
+        12 => c.rediwm_node_set_enabled(&surface.tree.*.node, random.boolean()),
+        13 => c.rediwm_node_raise_to_top(&surface.tree.*.node),
+        14 => switch (random.uintLessThan(u32, 6)) {
+            0 => surface.drag_role = random.boolean(),
+            1 => surface.layer = if (random.boolean()) &layer else null,
+            2 => surface.x_unmanaged = random.boolean(),
+            3 => surface.top = if (random.boolean()) surface.base else null,
+            4 => surface.minimized = random.boolean(),
+            else => surface.visual.buffer.*.image = if (random.boolean()) @ptrCast(&word) else null,
+        },
+        else => {
+            server.publish = if (random.uintLessThan(u32, 4) == 0) null else publish;
+            server.head_count = if (random.uintLessThan(u32, 6) == 0) 0 else 1;
+            server.failed = 0;
+        },
+    }
+}
+
+fn advance(random: std.Random) void {
+    switch (random.uintLessThan(u32, 16)) {
+        0...6 => change(random),
+        7 => _ = timer.?(sources[0].data),
+        8 => _ = worker.?(0, 1, sources[1].data),
+        9 => if (idle) |ready| {
+            idle = null;
+            ready(sources[2].data);
+        },
+        10 => c.desktop_motion(&server, @floatFromInt(random.int(u2)), 3, random.boolean()),
+        11 => log(.state, .{c.desktop_panel_motion(&server, @floatFromInt(random.int(u6)), @floatFromInt(random.int(u6)), random.boolean())}),
+        12 => c.desktop_windows_changed(&server),
+        13 => c.desktop_guard_changed(&server),
+        14 => queries(random),
+        else => {
+            log(.state, .{c.desktop_configure(&server, &App.host)});
+        },
+    }
+    c.desktop_order(&server);
+}
+
+test "the desktop adapter replays the recorded steps, painting and stacking" {
+    try setup();
+    var prng = std.Random.DefaultPrng.init(541);
+    for (0..60_000) |_| {
+        advance(prng.random());
+        record();
+    }
+    c.desktop_finish(&server);
+    c.desktop_finish(&server);
+    try expect(server.desktop == null and server.desktop_input == null);
+    try expect(retirement_calls > 0 and !selection_retired);
+    // Only the client trees remain in the scene.
+    try expect(c.wl_list_length(&server.scene.*.tree.children) == surfaces.len);
+    c.rediwm_node_destroy(&server.scene.*.tree.node);
+    try calls.expectComplete();
+    try std.testing.expectEqual(recorded, trace.hash);
+}
+
+test "trusted picker selects a visible stable window, never an obscured or stale source" {
+    const Helper = struct {
+        fn open(_: ?*anyopaque) callconv(.c) bool {
+            return true;
+        }
+    };
+    var host = App.host;
+    host.capture_picker_open = Helper.open;
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = true;
+    selection_retired = false;
+    panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 24, .work_width = 32, .work_height = 18 };
+    try setupWithHost(&host);
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    server.capture_layout_revision = 5;
+    for (surfaces[0..2]) |*surface| {
+        surface.window.geometry = .{ .x = 4, .y = 5, .width = 16, .height = 12 };
+        surface.visual.box = surface.window.geometry;
+        surface.visual.surface = surface;
+        surface.visual.outputs = 1;
+        c.wl_list_insert(server.stack.prev, &surface.visual.link);
+    }
+    var selected: c.struct_desktop_capture_window = .{};
+    try expect(c.desktop_capture_window_at(&server, 0, 5, 7, 7, &selected));
+    try expect(selected.id == 2 and selected.width == 16 and selected.height == 12);
+    try expect(!c.desktop_capture_window_at(&server, 0, 4, 7, 7, &selected));
+    surfaces[1].minimized = true;
+    try expect(!c.desktop_capture_window_at(&server, 0, 5, 7, 7, &selected));
+    surfaces[1].visual.outputs = 0;
+    try expect(c.desktop_capture_window_at(&server, 0, 5, 7, 7, &selected));
+    try expect(selected.id == 1);
+    var blocker: c.struct_scene_view = .{ .box = .{ .x = 5, .y = 6, .width = 8, .height = 8 }, .outputs = 1 };
+    c.wl_list_insert(server.stack.prev, &blocker.link);
+    try expect(!c.desktop_capture_window_at(&server, 0, 5, 7, 7, &selected));
+    c.wl_list_remove(&blocker.link);
+    guard = .{};
+    server.locker = &guard;
+    try expect(!c.desktop_capture_window_at(&server, 0, 5, 7, 7, &selected));
+}
+
+test "capture picker scene and pointer use the chosen output origin independently of taskbar" {
+    const Helper = struct {
+        var active = false;
+        var x: f64 = 0;
+        var y: f64 = 0;
+        var inside = false;
+        fn open(_: ?*anyopaque) callconv(.c) bool {
+            return active;
+        }
+        fn head(_: ?*anyopaque) callconv(.c) u32 {
+            return 1;
+        }
+        fn motion(_: ?*anyopaque, px: f64, py: f64, on_output: bool, changed: [*c]bool) callconv(.c) bool {
+            x = px;
+            y = py;
+            inside = on_output;
+            changed.* = false;
+            return true;
+        }
+    };
+    var host = App.host;
+    host.capture_picker_open = Helper.open;
+    host.capture_picker_head = Helper.head;
+    host.panel_motion = Helper.motion;
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = true;
+    selection_retired = false;
+    menu_open = true;
+    fullscreen = false;
+    panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 24, .work_width = 32, .work_height = 18 };
+    try setupWithHost(&host);
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    server.head_count = 2;
+    server.heads[1].global = @ptrCast(&word);
+    server.heads[1].index = 1;
+    server.heads[1].box = .{ .x = -50, .y = -20, .width = 50, .height = 40 };
+    panel.menu_width = 50;
+    panel.menu_height = 40;
+    Helper.active = true;
+    try expect(c.desktop_configure(&server, &host));
+    c.desktop_order(&server);
+    const menu_node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, server.scene.*.tree.children.prev));
+    try expect(menu_node.enabled and menu_node.x == -50 and menu_node.y == -20);
+    try expect(c.desktop_panel_motion(&server, -40, -13, true));
+    try expect(Helper.inside and Helper.x == 10 and Helper.y == 7);
+    Helper.active = false;
+    // A new notification could make menu_visible true before its pixels
+    // replace the old capture selector. Retirement must hide the old node.
+    menu_open = true;
+    c.desktop_capture_picker_retire(&server);
+    c.desktop_order(&server);
+    try expect(!menu_node.enabled);
+    try expect(c.desktop_configure(&server, &host));
+    c.desktop_order(&server);
+    try expect(menu_node.enabled);
+    menu_open = false;
+    c.desktop_order(&server);
+    try expect(!menu_node.enabled);
+    try expect(c.desktop_panel_motion(&server, 10, 7, true));
+    try expect(Helper.x == 10 and Helper.y == 7);
+}
+
+test "repaint-induced pointer changes yield to input before the next shell dispatch" {
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = true;
+    selection_retired = false;
+    delays = .{ 50, 25 };
+    panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 18, .work_width = 32, .work_height = 18 };
+    try setup();
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    defer repick_during_repaint = false;
+
+    // A button press queues the shell; the repaint's focus sync reports
+    // a second change. Old code appended a fresh idle indefinitely.
+    c.desktop_changed(&server);
+    const ready = idle.?;
+    idle = null;
+    repick_during_repaint = true;
+    ready(sources[2].data);
+    try expect(idle == null);
+    try std.testing.expectEqual(@as(c_int, 1), last_timer_delay);
+
+    // The next real event-loop turn may now deliver the matching release.
+    // The following dispatch consumes the retained damage without spinning.
+    repick_during_repaint = false;
+    bar_dirty = false;
+    dirty = false;
+    _ = timer.?(sources[0].data);
+    try expect(idle == null);
+    try std.testing.expectEqual(@as(c_int, 25), last_timer_delay);
+}
+
+test "private drag capability refuses unknown and ambiguous windows and retires its token" {
+    const Helper = struct {
+        fn measure(_: [*c]Server, _: bool, request_ns: u64) callconv(.c) bool {
+            return request_ns != 0;
+        }
+
+        fn drag(_: [*c]Server, surface: [*c]Surface, id: u64, action: c_uint, x: c_int, y: c_int) callconv(.c) bool {
+            if (action == 3) return id != 0;
+            if (surface == null or surface.*.map_id != id) return false;
+            c.rediwm_node_set_position(&surface.*.tree.*.node, x, y);
+            return true;
+        }
+    };
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = true;
+    selection_retired = false;
+    try setup();
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    c.wl_list_init(&server.captures);
+    server.heads[0].mode.scale = c.SCALE_UNIT;
+    server.logical = .{ .width = 1920, .height = 1200 };
+    var token: u64 = 0;
+    var box: c.struct_desktop_capture_window = .{};
+    try expect(!c.desktop_benchmark_drag(&server, &token, 0, 0, 0, 0, &box));
+    server.move_probe = Helper.measure;
+    server.benchmark_grab = Helper.drag;
+    try expect(!c.desktop_benchmark_drag(&server, &token, 0, 0, 0, 0, &box));
+    surfaces[0].xwayland = true;
+    surfaces[0].title = @constCast("clint-overlay-benchmark");
+    surfaces[0].window.geometry = .{ .width = 320, .height = 240 };
+    try expect(c.desktop_benchmark_drag(&server, &token, 0, 0, 0, 0, &box));
+    try expect(box.id == surfaces[0].map_id and token == 0);
+    try expect(!c.desktop_benchmark_drag(&server, &token, 2, 1, 32, 32, &box));
+    try expect(c.desktop_benchmark_drag(&server, &token, 1, 0, 32, 32, &box));
+    try expect(token == surfaces[0].map_id);
+    try expect(!c.desktop_benchmark_drag(&server, &token, 1, 0, 32, 32, &box));
+    try expect(!c.desktop_benchmark_drag(&server, &token, 2, 1, 1900, 32, &box));
+    try expect(!c.desktop_benchmark_drag(&server, &token, 2, 0, 64, 32, &box));
+    try expect(c.desktop_benchmark_drag(&server, &token, 2, 1, 64, 32, &box));
+    try expect(box.x == 64);
+    surfaces[2].xwayland = true;
+    surfaces[2].title = @constCast("clint-overlay-benchmark");
+    surfaces[2].window.geometry = .{ .width = 320, .height = 240 };
+    try expect(!c.desktop_benchmark_drag(&server, &token, 0, 0, 0, 0, &box));
+    try expect(c.desktop_benchmark_drag(&server, &token, 3, 0, 0, 0, &box));
+    try expect(token == 0);
+}
+
+test "private resize capability selects only one native fixture and bounds its logical grab" {
+    const Helper = struct {
+        fn measure(_: [*c]Server, _: bool, _: u64) callconv(.c) bool {
+            return true;
+        }
+        fn drag(_: [*c]Server, surface: [*c]Surface, id: u64, action: c_uint, width: c_int, height: c_int) callconv(.c) bool {
+            if (action == 3) return id != 0;
+            if (surface == null or surface.*.map_id != id or (action != 4 and action != 5)) return false;
+            c.rediwm_node_set_position(&surface.*.tree.*.node, 128, 128);
+            surface.*.window.geometry = .{ .width = width, .height = height };
+            return true;
+        }
+    };
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = true;
+    selection_retired = false;
+    try setup();
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    c.wl_list_init(&server.captures);
+    server.heads[0].mode.scale = c.SCALE_UNIT;
+    server.logical = .{ .width = 1920, .height = 1200 };
+    var token: u64 = 0;
+    var box: c.struct_desktop_capture_window = .{};
+    server.move_probe = Helper.measure;
+    server.benchmark_grab = Helper.drag;
+    surfaces[0].title = @constCast("clint-resize-benchmark");
+    surfaces[0].window.geometry = .{ .width = 320, .height = 240 };
+    try expect(!c.desktop_benchmark_resize(&server, &token, 0, 0, 0, &box));
+    surfaces[0].app_id = @constCast("clint-resize-benchmark");
+    try expect(c.desktop_benchmark_resize(&server, &token, 0, 0, 0, &box));
+    try expect(!c.desktop_benchmark_resize(&server, &token, 2, 560, 360, &box));
+    try expect(c.desktop_benchmark_resize(&server, &token, 1, 320, 240, &box));
+    try expect(token == surfaces[0].map_id and box.x == 128 and box.y == 128);
+    try expect(!c.desktop_benchmark_resize(&server, &token, 2, 561, 360, &box));
+    try expect(!c.desktop_benchmark_resize(&server, &token, 1, 320, 240, &box));
+    try expect(c.desktop_benchmark_resize(&server, &token, 2, 560, 360, &box));
+    try expect(box.width == 560 and box.height == 360);
+    surfaces[2].title = @constCast("clint-resize-benchmark");
+    surfaces[2].app_id = @constCast("clint-resize-benchmark");
+    surfaces[2].window.geometry = .{ .width = 320, .height = 240 };
+    try expect(!c.desktop_benchmark_resize(&server, &token, 0, 0, 0, &box));
+    try expect(c.desktop_benchmark_resize(&server, &token, 3, 0, 0, &box));
+    try expect(token == 0);
+}
+
+
+test "actual shell deadline worker and idle dispatch retain dirty-view and producer detail" {
+    const Observe = struct {
+        fn origin(_: [*c]Server, site: u32, detail: u32) callconv(.c) void {
+            observed_site = site;
+            observed_detail = detail;
+            observed_calls += 1;
+        }
+    };
+    paint_fails = false;
+    dirty = false;
+    bar_dirty = true;
+    selection_retired = false;
+    panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 18, .work_width = 32, .work_height = 18 };
+    try setup();
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    observed_calls = 0;
+    server.causal_origin = Observe.origin;
+    // The fixture supplies actual panel-detail bits from its host step.
+    // IDs and masks are the public diagnostic dictionary in native_repaint_origin.
+    panel.repaint_detail = 1 << 5; // panel_clock
+    _ = timer.?(sources[0].data);
+    try expect(panel_probe);
+    try std.testing.expectEqual(@as(u32, 42), observed_site); // shell_deadline
+    try std.testing.expectEqual(@as(u32, (1 << 5) | 1), observed_detail);
+    panel.repaint_detail = 0;
+    bar_dirty = false;
+    dirty = true;
+    _ = worker.?(0, 1, sources[1].data);
+    try std.testing.expectEqual(@as(u32, 43), observed_site); // shell_worker
+    try std.testing.expectEqual(@as(u32, 2), observed_detail);
+    c.desktop_changed(&server);
+    const ready = idle.?;
+    idle = null;
+    ready(sources[2].data);
+    try std.testing.expectEqual(@as(u32, 44), observed_site); // shell_idle
+    try std.testing.expectEqual(@as(usize, 3), observed_calls);
+    dirty = false;
+    _ = timer.?(sources[0].data);
+    try std.testing.expectEqual(@as(usize, 3), observed_calls);
+    server.causal_origin = null;
+    dirty = true;
+    _ = timer.?(sources[0].data);
+    try expect(!panel_probe);
+    try std.testing.expectEqual(@as(usize, 3), observed_calls);
+    try std.testing.expectEqual(@as(u32, 0), server.causal_origin_site);
+}
