@@ -8,6 +8,7 @@ const session_supervisor = @import("session/supervisor.zig");
 const publication = @import("session/publication.zig");
 const protocol = @import("secret_service/lifecycle_channel.zig");
 const c = std.c;
+const platform = @import("platform");
 
 const bus_name = "org.rediwm.SecretService.VaultFixture";
 const FixtureBus = struct {
@@ -63,7 +64,7 @@ pub fn main(init: std.process.Init) !u8 {
     if (!std.fs.path.isAbsolute(provider) or !std.mem.eql(u8, std.fs.path.basename(provider), "rediwm-secret-vault-daemon-fixture") or
         !std.fs.path.isAbsolute(prompt) or !std.mem.eql(u8, std.fs.path.basename(prompt), "rediwm-secret-prompt-ui-fixture"))
         return error.ExplicitFixtureRequired;
-    const Mode = enum { enabled, disabled, unverified, unqualified, conflict, session_loop };
+    const Mode = enum { enabled, disabled, unverified, unqualified, conflict, session_loop, barrier_term, barrier_send_failed, barrier_group_member };
     const mode = for (std.enums.values(Mode)) |candidate| {
         if (std.mem.eql(u8, std.mem.span(args[10]), @tagName(candidate))) break candidate;
     } else return error.ExplicitFixtureRequired;
@@ -93,6 +94,10 @@ pub fn main(init: std.process.Init) !u8 {
         "--locked-prompt-controlled", prompt.ptr, "--lifecycle-fd", "3",
     };
 
+    // The orphan-member regression deliberately leaves a synthetic child
+    // in the isolated group. Adopt it here so the fixture can collect it,
+    // not the host's init process. The real supervisor already does this.
+    if (mode == .barrier_group_member) try platform.process.setChildSubreaper(true);
     var owned = (try supervisor.start(@as(?*Lease, &lease), mode != .disabled, mode != .unqualified, init.gpa, address, bus_name, provider, &argv, envp.slice.ptr)) orelse {
         try stdout.interface.print("SUPERVISOR_DISABLED\n", .{});
         try stdout.interface.flush();
@@ -101,6 +106,44 @@ pub fn main(init: std.process.Init) !u8 {
     defer owned.deinit();
     try stdout.interface.print("SUPERVISED {d}\n", .{owned.pid});
     try stdout.interface.flush();
+
+    if (mode == .barrier_term or mode == .barrier_send_failed or mode == .barrier_group_member) {
+        // This isolated fixture lane uses a non-serving synthetic child, not
+        // a real provider or login authority. It exercises the exact stop
+        // and barrier implementation with the verified synthetic lease.
+        var trigger: [1]u8 = undefined;
+        while (true) {
+            const got = c.read(0, &trigger, 1);
+            if (got == 1 and trigger[0] == 1) break;
+            if (got < 0 and std.posix.errno(got) == .INTR) continue;
+            return error.FixtureControlFailed;
+        }
+        var relay: supervisor.Relay = .{ .owned = &owned, .published = true, .authority = true };
+        const acknowledged = try relay.retirementBarrier(lease.hasPrimaryLease());
+        const evidence = owned.stop_evidence orelse return error.FixtureControlFailed;
+        if (mode == .barrier_group_member) {
+            // Only this disposable fixture adopts the deliberate orphan.
+            // The provider leader is already collected. Wait for any
+            // remaining fixture child without using its released PGID.
+            const deadline = platform.clock.monotonicMs() + 2000;
+            while (true) {
+                var status: c_int = 0;
+                const got = c.waitpid(-1, &status, c.W.NOHANG);
+                if (got < 0 and std.posix.errno(got) == .CHILD) break;
+                if (got < 0 and std.posix.errno(got) != .INTR) return error.FixtureControlFailed;
+                if (platform.clock.monotonicMs() >= deadline) return error.FixtureControlFailed;
+                if (got == 0) {
+                    var fds = [_]std.posix.pollfd{.{ .fd = -1, .events = 0, .revents = 0 }};
+                    _ = c.poll(&fds, 1, 10);
+                }
+            }
+        }
+        try stdout.interface.print("BARRIER {s} delivered={d} escalated={d} group_leader_only={d} status={d}\n", .{
+            if (acknowledged) "ack" else "refused", @intFromBool(evidence.terminal_delivered), @intFromBool(evidence.escalated), @intFromBool(evidence.group_leader_only), evidence.status,
+        });
+        try stdout.interface.flush();
+        return 0;
+    }
 
     if (compositor) |path| {
         // The actual supervisor forks the disposable compositor, which

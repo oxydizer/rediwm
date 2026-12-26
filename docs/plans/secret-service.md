@@ -616,11 +616,19 @@ Production activation remains disabled. Before any standard service is installed
 The login supervisor now has a one-shot terminal retirement request on its
 existing inherited compositor socket. Ordinary session publication is not
 trusted input readiness. A positive response requires a previously established
-primary lease and explicit authority, successful clean exit of the owned
-provider, collected leader, and absence of its private process group. The
-supervisor signals the group only while its leader identity is reserved;
-after collection it queries and reaps only that group, within a deadline.
-Missing authority, expired lease, ambiguous group status, timeout, forced
+primary lease and explicit authority, successful terminal packet delivery,
+voluntary zero-status exit in the first grace interval without any supervisor
+TERM/KILL escalation attempt, collected leader, and absence of its private
+process group. A clean exit code alone does not establish voluntary retirement:
+a TERM handler can exit zero, and a closed peer can exit zero after failed send. The
+supervisor takes a bounded group-membership snapshot while the unreaped
+leader reserves its identity. Any known additional group member or ambiguous
+snapshot prevents positive acknowledgement. It requests cleanup before
+leader collection and afterward performs only an immediate read-only group
+absence query, never a group signal or wait on a potentially recycled PGID.
+This process-table snapshot is not a general production containment proof;
+qualification of actor post-child-reap acknowledgement or reserved group
+custody remains required. Missing authority, expired lease, ambiguous group status, timeout, forced
 termination, repeated request, or lost transport cannot authorize a positive
 response. The provider does not restart in this login after the request.
 
@@ -658,3 +666,10 @@ app-kit password painting. Separate setup and unlock generations and
 wipe/retire on focus, lock, suspend, display loss and logout. The final
 architecture needs independent security review before real vault access,
 public service ownership or login unlock.
+
+Production blocker: if a lock report cannot be delivered and shuts down the
+compositor's lifecycle write side, the existing restart path can retain stale
+unlocked state. Before enabling a live provider, lose the desktop authority
+fail closed on channel error and either require the next compositor to start
+locked or end the session. Test the failed-lock-report + crash/restart path
+with synthetic inputs in the separate trusted authority increment.

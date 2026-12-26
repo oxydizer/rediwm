@@ -1166,6 +1166,90 @@ channel.close()
                     assert daemon.wait(timeout=10) == 0
                     daemon.stdout.close()
                     print("PASS: actual supervisor terminal retirement barrier; provider and prompt reaped, group absent at receipt; replay and forced kill refused")
+                    # Exercise the real custody/retirement code with three
+                    # non-serving synthetic children. All exit status zero;
+                    # neither may qualify as voluntary terminal retirement.
+                    for mode, evidence in (
+                        ("barrier_term", "BARRIER refused delivered=1 escalated=1 group_leader_only=0 status=0"),
+                        ("barrier_send_failed", "BARRIER refused delivered=0 escalated=0 group_leader_only=0 status=0"),
+                        ("barrier_group_member", "BARRIER refused delivered=1 escalated=0 group_leader_only=0 status=0"),
+                    ):
+                        child_dir = root / mode
+                        child_dir.mkdir()
+                        probe = child_dir / "rediwm-secret-vault-daemon-fixture"
+                        probe.write_text(f"#!{sys.executable}\n" + r'''
+import os, signal, sys, time
+from pathlib import Path
+root = Path(os.environ["XDG_RUNTIME_DIR"])
+mode = Path(sys.argv[0]).parent.name
+assert root.name.startswith("rediwm-vault-daemon-")
+assert sys.argv[1:] == ["--fixture-bus", "unix:path=" + str(root / "bus"),
+                        "--fixture-dir", str(root / "vault"),
+                        "--locked-prompt-controlled", str(root / "rediwm-secret-prompt-ui-fixture"),
+                        "--lifecycle-fd", "3"]
+if mode == "barrier_term":
+    # Do not consume a terminal packet; terminate cleanly only after
+    # supervisor escalation. Installing the handler precedes readiness.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+elif mode == "barrier_send_failed":
+    os.close(3)
+else:
+    assert mode == "barrier_group_member"
+    orphan = os.fork()
+    if orphan == 0:
+        os.close(3)
+        (root / (mode + "-orphan")).write_text(str(os.getpid()))
+        while True:
+            signal.pause()
+    deadline = time.monotonic() + 5
+    while not (root / (mode + "-orphan")).exists():
+        if time.monotonic() >= deadline:
+            raise SystemExit(3)
+        time.sleep(.005)
+(root / (mode + "-ready")).touch()
+if mode == "barrier_term":
+    while True:
+        signal.pause()
+elif mode == "barrier_group_member":
+    os.set_blocking(3, True)
+    packet = os.read(3, 16)
+    assert packet[:6] == b"RDSL\x01\x06" and len(packet) == 16
+    raise SystemExit(0)
+else:
+    deadline = time.monotonic() + 15
+    while not (root / (mode + "-exit")).exists():
+        if time.monotonic() >= deadline:
+            raise SystemExit(3)
+        time.sleep(.005)
+    raise SystemExit(0)
+''')
+                        probe.chmod(0o700)
+                        args = list(supervisor_args)
+                        args[args.index("--provider") + 1] = str(probe)
+                        with log.open("wb") as output:
+                            daemon = subprocess.Popen(args + ["--mode", mode], env=env,
+                                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                      stderr=output, bufsize=0)
+                        found = re.fullmatch(r"SUPERVISED ([0-9]+)", receipt(daemon, timeout=20))
+                        assert found
+                        provider_pid = int(found[1])
+                        deadline = time.monotonic() + 10
+                        while not (root / (mode + "-ready")).exists() and time.monotonic() < deadline:
+                            assert daemon.poll() is None
+                            time.sleep(.01)
+                        assert (root / (mode + "-ready")).exists()
+                        daemon.stdin.write(bytes([1]))
+                        daemon.stdin.flush()
+                        if mode == "barrier_send_failed":
+                            (root / (mode + "-exit")).touch()
+                        assert receipt(daemon, timeout=10) == evidence
+                        assert daemon.wait(timeout=10) == 0
+                        daemon.stdin.close()
+                        daemon.stdout.close()
+                        reap(provider_pid)
+                        if mode == "barrier_group_member":
+                            reap(int((root / (mode + "-orphan")).read_text()))
+                    print("PASS: terminal send failure, SIGTERM escalation or surviving group member refuses ACK even with exit status zero")
                     # Defensive authority loss, EOF while the compositor is
                     # still alive, and an oversized private packet each retire
                     # provider custody without restarting the desktop.
