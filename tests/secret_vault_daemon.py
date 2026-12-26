@@ -6,6 +6,7 @@ import hmac
 import os
 import re
 import shutil
+import select
 import signal
 import socket
 import struct
@@ -878,13 +879,30 @@ os.close(4)
                                    capture_output=True, text=True, timeout=5)
             assert reply.returncode == 0, reply
             return SERVICE in reply.stdout
+        def receipt(child, timeout=5):
+            # A dedicated pipe is owned solely by the supervisor. Do not
+            # infer packet delivery from a shared seekable diagnostic file.
+            deadline = time.monotonic() + timeout
+            line = bytearray()
+            while len(line) < 128:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([child.stdout], [], [], remaining)[0]:
+                    raise AssertionError(f"supervisor receipt timed out: {bytes(line)!r}")
+                byte = os.read(child.stdout.fileno(), 1)
+                if not byte:
+                    raise AssertionError(f"supervisor closed receipt pipe: {bytes(line)!r}")
+                if byte == b"\n":
+                    return line.decode("ascii")
+                line.extend(byte)
+            raise AssertionError("oversized supervisor receipt")
         def start_supervised():
             with log.open("wb") as output:
                 child = subprocess.Popen(supervisor_args + ["--mode", "enabled"], env=env,
-                                         stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT)
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=output,
+                                         bufsize=0)
             try:
+                found = re.fullmatch(r"SUPERVISED ([0-9]+)", receipt(child, timeout=20))
                 ready(child)
-                found = re.search(r"^SUPERVISED ([0-9]+)$", log.read_text(), re.MULTILINE)
                 assert found, "supervisor did not report its owned child"
                 pid = int(found[1])
                 reply = subprocess.run(["gdbus", "call", "--address", address, "--dest", "org.freedesktop.DBus",
@@ -896,6 +914,7 @@ os.close(4)
             except BaseException:
                 child.stdin.close()
                 stop(child)
+                child.stdout.close()
                 raise
         try:
             if supervisor is not None:
@@ -958,14 +977,8 @@ os.close(4)
                 else:
                     daemon.stdin.write(bytes([event]))
                     daemon.stdin.flush()
-                    deadline = time.monotonic() + 5
-                    while time.monotonic() < deadline:
-                        if log.read_text().count("REPORTED ") >= sequence:
-                            break
-                        assert daemon.poll() is None, "supervisor exited before sending control"
-                        time.sleep(.01)
-                    else:
-                        raise AssertionError("supervisor did not send control packet")
+                    actual = receipt(daemon)
+                    assert actual == f"REPORTED {sequence} {event}", actual
             def wait_child(path):
                 marker = root / ("child-" + path.rsplit("/", 1)[-1])
                 deadline = time.monotonic() + 10
@@ -1017,6 +1030,7 @@ os.close(4)
             assert log.read_text().count("synthetic prompt child reaped (collected)") >= 2
             print("PASS: lifecycle exec custody; actual session, item and prompt route retirement; child kill/reap; fresh synthetic auth only; suspend/resume locked; supervisor EOF drops private name")
             if supervisor is not None:
+                daemon.stdout.close()
                 reap(provider_pid)
                 # Distinct terminal reports and real bus loss must also stop
                 # and reap the exact owned provider without a replacement.
@@ -1026,12 +1040,14 @@ os.close(4)
                     daemon.stdin.flush()
                     assert daemon.wait(timeout=10) == 0
                     daemon.stdin.close()
+                    daemon.stdout.close()
                     reap(provider_pid)
                 daemon, provider_pid = start_supervised()
                 stop(bus)
                 bus = None
                 assert daemon.wait(timeout=10) == 0
                 daemon.stdin.close()
+                daemon.stdout.close()
                 reap(provider_pid)
                 print("PASS: acquired synthetic lease, disabled/unverified/unqualified/conflicting admission, missing/running/activatable bus refusal without activation, exact child owner PID, terminal and real bus-loss reaping")
         finally:
@@ -1042,6 +1058,8 @@ os.close(4)
                 daemon.stdin.close()
             for child in (daemon, seed, bus):
                 stop(child)
+            if supervisor is not None and daemon is not None and daemon.stdout is not None:
+                daemon.stdout.close()
             if log.exists():
                 print(log.read_text())
 
