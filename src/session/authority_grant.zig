@@ -76,8 +76,21 @@ const Text = struct {
 
 pub const Subscription = enum(u3) { owner_change, selected_state, selected_lock, session_removed, sleep, shutdown };
 pub const Field = enum(u3) { id, uid, active, remote, locked_hint };
-const all_subscriptions: u8 = (1 << @typeInfo(Subscription).@"enum".fields.len) - 1;
-const all_fields: u8 = (1 << @typeInfo(Field).@"enum".fields.len) - 1;
+// Keep the required sets explicit. Zig 0.17 changed enum reflection;
+// verify the actual enumerated bits using the typed values API instead.
+const all_subscriptions: u8 = 0b0011_1111;
+const all_fields: u8 = 0b0001_1111;
+
+fn mask(comptime E: type) u8 {
+    var result: u8 = 0;
+    for (std.enums.values(E)) |value| result |= @as(u8, 1) << @backingInt(value);
+    return result;
+}
+
+comptime {
+    if (mask(Subscription) != all_subscriptions or mask(Field) != all_fields)
+        @compileError("authority required observation masks must cover exactly the declared fields");
+}
 
 pub const Ticket = struct {
     challenge: Challenge,
