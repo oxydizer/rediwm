@@ -75,13 +75,12 @@ def test_webp(helper):
         assert len(sample.stdout) == 20 + fit[0] * fit[1] * 4
 
     for result, code in [
-        (run(animation), 5),  # existing app loader retains static animation handling
         (run(still[:12]), 1),
         (run(still, limit=7), 4),
         (run(still, format_name="other"), 1),
     ]:
         assert result.returncode == code and not result.stdout, result
-    print("PASS: isolated WebP alpha, exact fit, source metadata, fallback and rejection")
+    print("PASS: isolated WebP alpha, exact fit, source metadata and rejection")
 
 
 def test_rasters(helper):
@@ -108,7 +107,7 @@ def test_rasters(helper):
         ("tiff", tiff, (1, 2), (0x80800000, 0xff00ff00)),
     ]:
         full = run(kind, data)
-        # libtiff < 4.5 is deliberately a fallback, not a weakened decoder.
+        # libtiff < 4.5 is deliberately unsupported, not a weakened decoder.
         if kind == "tiff" and full.returncode == 5 and "--allow-old-tiff" in sys.argv:
             print("SKIP: libtiff does not support the isolated first-page decoder")
             continue
@@ -122,8 +121,8 @@ def test_rasters(helper):
         over = run(kind, data, limit=1)
         assert over.returncode == 4 and not over.stdout, (kind, over)
         wrong = run(kind, b"not an image")
-        assert wrong.returncode == 5 and not wrong.stdout, (kind, wrong)
-        print(f"PASS: isolated {kind.upper()} pixels, thumbnail, bounds and fallback")
+        assert wrong.returncode in (1, 5) and not wrong.stdout, (kind, wrong)
+        print(f"PASS: isolated {kind.upper()} pixels, thumbnail and bounds")
 
 
 if __name__ == "__main__":

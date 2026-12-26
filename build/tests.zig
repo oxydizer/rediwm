@@ -28,7 +28,7 @@ pub const ZigTests = struct {
 
 /// The unit test binaries and the `test` step, and the integration suites
 /// (tests/*.py) with their `test-*` steps.
-pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").CompositorTests, settings_helper: *std.Build.Step.Compile) ZigTests {
+pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").CompositorTests, settings_helper: *std.Build.Step.Compile, image_worker: ?*std.Build.Step.Compile) ZigTests {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
@@ -680,8 +680,11 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     b.step("test-editor", "Test text document editing and saving").dependOn(&run_editor_tests.step);
 
     const images_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/images_tests.zig"), .target = target, .optimize = optimize, .link_libc = true }) });
-    inline for (.{ "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0", "xkbcommon" }) |lib| images_tests.root_module.linkSystemLibrary(lib, .{});
-    const run_images_tests = b.addRunArtifact(images_tests);
+    images_tests.root_module.linkSystemLibrary("xkbcommon", .{});
+    support.linkPixbuf(images_tests.root_module);
+    const run_images_tests = b.addSystemCommand(&.{"env"});
+    if (image_worker) |worker| run_images_tests.addPrefixedArtifactArg("REDIWM_TEST_IMAGE_DECODE=", worker);
+    run_images_tests.addArtifactArg(images_tests);
     test_step.dependOn(&run_images_tests.step);
     const test_images_step = b.step("test-images", "Test image viewer geometry and loading");
     test_images_step.dependOn(&run_images_tests.step);
@@ -695,7 +698,7 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
 
     const files_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/files_tests.zig"), .target = target, .optimize = optimize, .link_libc = true }) });
     files_tests.root_module.linkSystemLibrary("xkbcommon", .{});
-    inline for (.{ "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| files_tests.root_module.linkSystemLibrary(lib, .{});
+    support.linkPixbuf(files_tests.root_module);
     files_tests.root_module.linkSystemLibrary("libarchive", .{});
     files_tests.root_module.addImport("c_archive", ctx.c.archive);
     files_tests.root_module.addImport("dbus", dbus_mod);
@@ -704,6 +707,7 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     addVolumes(b, files_tests.root_module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     addFilesTerminal(b, files_tests.root_module, true);
     const run_files_tests = b.addSystemCommand(&.{"env"});
+    if (image_worker) |worker| run_files_tests.addPrefixedArtifactArg("REDIWM_TEST_IMAGE_DECODE=", worker);
     run_files_tests.addArtifactArg(files_tests);
     test_step.dependOn(&run_files_tests.step);
     b.step("test-files", "Test Files editing, navigation, transfers and layout").dependOn(&run_files_tests.step);

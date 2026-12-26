@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <webp/decode.h>
+#include <webp/demux.h>
 
 enum {
     IMAGE_WEBP_OK,
@@ -79,4 +80,34 @@ int rediwm_image_webp_decode(const uint8_t *data, size_t len, int box_w, int box
     }
     *out = (image_webp_result){ .pixels = pixels, .w = w, .h = h, .src_w = src_w, .src_h = src_h };
     return IMAGE_WEBP_OK;
+}
+
+/* The first frame of an animation on its canvas, premultiplied. `out` is a
+ * malloc'd canvas of the size WebPGetFeatures reports. */
+int rediwm_image_webp_first_frame(const uint8_t *data, size_t len, int64_t max_pixels, image_webp_result *out) {
+    memset(out, 0, sizeof *out);
+    WebPBitstreamFeatures features;
+    if (WebPGetFeatures(data, len, &features) != VP8_STATUS_OK || features.width <= 0 || features.height <= 0)
+        return IMAGE_WEBP_INVALID;
+    if ((int64_t)features.width * features.height > max_pixels) return IMAGE_WEBP_TOO_LARGE;
+    WebPAnimDecoderOptions options;
+    if (!WebPAnimDecoderOptionsInit(&options)) return IMAGE_WEBP_INVALID;
+    options.color_mode = MODE_bgrA;
+    options.use_threads = 0;
+    const WebPData input = { data, len };
+    WebPAnimDecoder *decoder = WebPAnimDecoderNew(&input, &options);
+    if (!decoder) return IMAGE_WEBP_INVALID;
+    WebPAnimInfo info;
+    uint8_t *canvas = NULL;
+    int timestamp = 0, status = IMAGE_WEBP_INVALID;
+    if (WebPAnimDecoderGetInfo(decoder, &info) && info.canvas_width == (uint32_t)features.width &&
+        info.canvas_height == (uint32_t)features.height && WebPAnimDecoderGetNext(decoder, &canvas, &timestamp)) {
+        const size_t size = (size_t)features.width * features.height * sizeof(uint32_t);
+        uint32_t *pixels = malloc(size);
+        if (pixels) memcpy(pixels, canvas, size);
+        *out = (image_webp_result){ .pixels = pixels, .w = features.width, .h = features.height, .src_w = features.width, .src_h = features.height };
+        status = pixels ? IMAGE_WEBP_OK : IMAGE_WEBP_NOMEM;
+    }
+    WebPAnimDecoderDelete(decoder);
+    return status;
 }

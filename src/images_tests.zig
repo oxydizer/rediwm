@@ -5,6 +5,7 @@ test {
     _ = @import("images/view.zig");
     _ = @import("images/app.zig");
     _ = @import("images/cache.zig");
+    _ = @import("images/metadata.zig");
 }
 test "decoder handles alpha and rejects corrupt images" {
     var path = "/tmp/rediwm-images-test-XXXXXX".*;
@@ -19,7 +20,7 @@ test "decoder handles alpha and rejects corrupt images" {
     c.cairo_set_source_rgba(cr, 1, 0, 0, 0.5);
     c.cairo_paint(cr);
     try std.testing.expectEqual(@as(c_uint, c.CAIRO_STATUS_SUCCESS), c.cairo_surface_write_to_png(surface, &path));
-    const image = try loader.load(std.mem.sliceTo(&path, 0), false);
+    const image = try loader.load(std.testing.io, std.mem.sliceTo(&path, 0), false);
     defer image.deinit();
     try std.testing.expectEqual(@as(i32, 2), image.w);
     try std.testing.expectEqual(@as(i32, 3), image.h);
@@ -27,11 +28,11 @@ test "decoder handles alpha and rejects corrupt images" {
     const reused = try loader.makeThumbnail(image);
     defer reused.deinit();
     try std.testing.expectEqual(@as(u32, 0x80800000), reused.pixels[0]);
-    const thumb = try loader.load(std.mem.sliceTo(&path, 0), true);
+    const thumb = try loader.load(std.testing.io, std.mem.sliceTo(&path, 0), true);
     defer thumb.deinit();
     try std.testing.expect(thumb.w <= 240 and thumb.h <= 160);
     try std.testing.expectEqual(@as(c_int, 0), c.ftruncate(fd, 0));
-    try std.testing.expectError(error.UnsupportedImage, loader.load(std.mem.sliceTo(&path, 0), false));
+    try std.testing.expectError(error.UnsupportedImage, loader.load(std.testing.io, std.mem.sliceTo(&path, 0), false));
 }
 
 test "decoder worker replaces pending navigation and wakes without polling" {
@@ -62,8 +63,8 @@ test "streaming decoder enforces dimensions before full raster allocation" {
     try std.testing.expect(fd >= 0);
     defer _ = c.close(fd);
     defer _ = c.unlink(&path);
-    // PPM exposes dimensions in its header, before any pixel data arrives. Some
-    // gdk-pixbuf builds ship without the PNM loader (FreeBSD's port): a 1x1
+    // PPM exposes dimensions in its header, before any pixel data arrives. On
+    // FreeBSD some gdk-pixbuf builds ship without the PNM loader (FreeBSD's port): a 1x1
     // picture that cannot load there means the test has nothing to measure.
     {
         var probe = "/tmp/rediwm-images-probe-XXXXXX".*;
@@ -73,11 +74,11 @@ test "streaming decoder enforces dimensions before full raster allocation" {
         defer _ = c.unlink(&probe);
         const tiny = "P6\n1 1\n255\n\x00\x00\x00";
         try std.testing.expectEqual(@as(isize, tiny.len), c.write(probe_fd, tiny.ptr, tiny.len));
-        _ = loader.load(std.mem.sliceTo(&probe, 0), false) catch return error.SkipZigTest;
+        _ = loader.load(std.testing.io, std.mem.sliceTo(&probe, 0), false) catch return error.SkipZigTest;
     }
     const header = "P6\n32769 1\n255\n";
     try std.testing.expectEqual(@as(isize, header.len), c.write(fd, header.ptr, header.len));
     const raster = @as([32769 * 3]u8, @splat(0));
     try std.testing.expectEqual(@as(isize, raster.len), c.write(fd, &raster, raster.len));
-    try std.testing.expectError(error.ImageTooLarge, loader.load(std.mem.sliceTo(&path, 0), false));
+    try std.testing.expectError(error.ImageTooLarge, loader.load(std.testing.io, std.mem.sliceTo(&path, 0), false));
 }

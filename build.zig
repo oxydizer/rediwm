@@ -249,7 +249,8 @@ pub fn build(b: *std.Build) void {
     const run_clipboard_pipe_tests = b.addRunArtifact(clipboard_pipe_tests);
     b.step("test-clipboard-pipe", "Test bounded clipboard receive, send and cancellation").dependOn(&run_clipboard_pipe_tests.step);
 
-    const image_worker_step = apps.addImageWorker(ctx);
+    const image_worker = apps.addImageWorker(ctx);
+    const image_worker_step = if (image_worker) |worker| &worker.step else null;
 
     if (native_renderer) |renderer| {
         const desktop_module = b.createModule(.{
@@ -354,7 +355,7 @@ pub fn build(b: *std.Build) void {
     theme_helper.root_module.addImport("i18n", i18n_mod);
     theme_helper.root_module.addImport("platform", platform_mod);
     theme_helper.root_module.addCSourceFile(.{ .file = b.path("src/theme_helper/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    inline for (.{ "libarchive", "glib-2.0" }) |lib| theme_helper.root_module.linkSystemLibrary(lib, .{});
+    theme_helper.root_module.linkSystemLibrary("libarchive", .{});
     addThumbCodec(b, theme_helper.root_module);
     theme_helper.root_module.linkSystemLibrary("libwebp", .{});
     b.installArtifact(theme_helper);
@@ -533,7 +534,7 @@ pub fn build(b: *std.Build) void {
     inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| settings_helper.root_module.linkSystemLibrary(lib, .{});
     if (b.option(bool, "gsettings", "Install GTK window control and proxy integration") orelse true) b.installArtifact(settings_helper);
 
-    const zig_tests = tests.addZig(ctx, session, backend, settings_helper);
+    const zig_tests = tests.addZig(ctx, session, backend, settings_helper, if (image_worker) |worker| worker.artifact else null);
     zig_tests.test_step.dependOn(&run_clipboard_pipe_tests.step);
     const appimage_registration = b.createModule(.{ .root_source_file = b.path("src/appimage_registration_tests.zig"), .target = target, .optimize = optimize, .link_libc = true });
     appimage_registration.addImport("key_file", key_file_mod);

@@ -6,5 +6,5 @@ Exec=@BINDIR@/rediwm-images %F
 Icon=image-x-generic
 Terminal=false
 Categories=Graphics;Viewer;
-MimeType=image/png;image/jpeg;image/gif;image/bmp;image/tiff;
+MimeType=image/png;image/jpeg;image/gif;image/bmp;image/tiff;image/webp;image/svg+xml;image/svg+xml-compressed;image/avif;image/heic;image/heif;image/vnd.microsoft.icon;image/x-icon;image/x-win-bitmap;image/x-portable-anymap;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;
 NoDisplay=true

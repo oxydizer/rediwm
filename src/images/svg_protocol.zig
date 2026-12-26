@@ -6,7 +6,7 @@ pub const max_edge = 32768;
 pub const max_pixels = 32 * 1024 * 1024;
 /// JPEG reduces while decoding, so a source may be larger than any raster.
 pub const max_jpeg_pixels = 128 * 1024 * 1024;
-/// A full-size wallpaper, for callers that ask for it: about 400 MiB.
+/// The most a caller may ask for at full size, as wallpapers do: about 400 MiB.
 pub const max_full_pixels = 100 * 1024 * 1024;
 
 // Keep the wire format independent of the renderer module: apps already
@@ -25,9 +25,9 @@ pub const Size = struct {
         return @as(u64, self.width) * self.height;
     }
 };
-pub const max_input_bytes = 16 << 20;
-/// The photo decoders stream their input, which is mapped, not copied.
-pub const max_photo_bytes = 1 << 30;
+/// The input is mapped, not copied. An SVG is parsed into a tree many times its size.
+pub const max_input_bytes = 1 << 30;
+pub const max_svg_bytes = 16 << 20;
 pub const header_len = 20;
 pub const Format = enum {
     svg,
@@ -37,14 +37,11 @@ pub const Format = enum {
     tiff,
     jpeg,
     png,
+    ico,
+    pnm,
+    heif,
 
-    /// Every kind of these decodes in the worker, so nothing it answers may
-    /// send the file to an unsandboxed decoder.
-    pub fn complete(self: Format) bool {
-        return self == .jpeg or self == .png;
-    }
-
-    /// Formats of photos and wallpapers: mapped input, and larger limits.
+    /// Formats of wallpapers, which may be larger at full size.
     pub fn photo(self: Format) bool {
         return self == .jpeg or self == .png or self == .webp;
     }
@@ -57,13 +54,29 @@ pub const Format = enum {
         if (starts(u8, header, "\x89PNG\r\n\x1a\n")) return .png;
         if (starts(u8, header, "GIF87a") or starts(u8, header, "GIF89a")) return .gif;
         if (starts(u8, header, "II*\x00") or starts(u8, header, "MM\x00*")) return .tiff;
-        return if (starts(u8, header, "BM")) .bmp else null;
+        if (starts(u8, header, "II+\x00") or starts(u8, header, "MM\x00+")) return .tiff;
+        if (starts(u8, header, "BM")) return .bmp;
+        if (header.len >= 6 and (starts(u8, header, "\x00\x00\x01\x00") or starts(u8, header, "\x00\x00\x02\x00")) and header[4] != 0) return .ico;
+        if (header.len >= 3 and header[0] == 'P' and header[1] >= '1' and header[1] <= '6' and
+            (std.ascii.isWhitespace(header[2]) or header[2] == '#')) return .pnm;
+        if (header.len >= 12 and std.mem.eql(u8, header[4..8], "ftyp")) {
+            inline for (.{ "heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1", "avif", "avis" }) |brand| {
+                if (std.mem.eql(u8, header[8..12], brand)) return .heif;
+            }
+        }
+        return null;
+    }
+
+    /// How long the worker may take. libheif decodes on one thread here.
+    pub fn seconds(self: Format, limit: usize, reduced: bool) u32 {
+        return if (self == .heif or (limit > max_pixels and !reduced)) 20 else 5;
     }
 
     /// The largest source this format may have when reduced to a box.
     pub fn sourceLimit(self: Format, reduced: bool) usize {
-        if (self == .jpeg and reduced) return max_jpeg_pixels;
-        return if (self.photo()) max_full_pixels else max_pixels;
+        // JPEG decodes at a fraction, HEIC usually from its own small preview.
+        if ((self == .jpeg or self == .heif) and reduced) return max_jpeg_pixels;
+        return if (self.photo() or self == .heif) max_full_pixels else max_pixels;
     }
 };
 pub const Exit = enum(u8) { success = 0, bad_image = 1, unavailable = 3, too_large = 4, unsupported_format = 5 };

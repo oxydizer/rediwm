@@ -143,7 +143,7 @@ test "service shares thumbnails through the freedesktop cache" {
     const older: c.struct_timespec = .{ .tv_sec = @intCast(st.mtime - 100), .tv_nsec = 0 };
     try std.testing.expectEqual(@as(c_int, 0), c.utimensat(c.AT_FDCWD, image.ptr, &[2]c.struct_timespec{ older, older }, 0));
     const changed = try statOf(image);
-    const stale = decode.generate(.{ .cache_dir = cache }, image, changed.mtime, changed.bytes, false, decode.box);
+    const stale = decode.generate(.{ .cache_dir = cache, .io = std.testing.io }, image, changed.mtime, changed.bytes, false, decode.box);
     defer switch (stale) {
         .ok => |d| d.deinit(),
         else => {},

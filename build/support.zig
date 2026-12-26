@@ -145,6 +145,12 @@ pub fn addThumbCodec(build: *std.Build, module: *std.Build.Module) void {
     inline for (.{ "libjpeg", "libpng16" }) |lib| module.linkSystemLibrary(lib, .{});
 }
 
+// FreeBSD's pictures (src/images/pixbuf.zig). Linux has the isolated worker.
+pub fn linkPixbuf(module: *std.Build.Module) void {
+    if (module.resolved_target.?.result.os.tag == .linux) return;
+    inline for (.{ "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| module.linkSystemLibrary(lib, .{});
+}
+
 // Whole images through libjpeg, libpng and libwebp (src/wallpaper_codec.c): the
 // image worker, the terminals' PNG graphics, and FreeBSD's compositor.
 pub fn addWallpaperCodec(build: *std.Build, module: *std.Build.Module) void {
