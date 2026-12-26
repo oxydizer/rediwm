@@ -1,4 +1,5 @@
 """Private login-manager tests. No real login bus, GPU, input device or suspend."""
+import os
 import select
 import socket
 import time
@@ -82,8 +83,8 @@ def startup_steps(log):
     return [(step, int(login.removeprefix("login_ms="))) for step, _, login in lines]
 
 
-def check_startup(display, commands, reports, log):
-    """Another session is in front until the seat becomes active."""
+def check_startup(display, commands, reports, log, told):
+    """The greeter is in front until this session asks rediwm-dm for its VT."""
     from supervised import acknowledge
 
     def reached(step):
@@ -92,11 +93,16 @@ def check_startup(display, commands, reports, log):
             assert time.monotonic() < deadline and display.server.poll() is None, (step, log.read_text()[-2000:])
             time.sleep(.02)
 
+    def message(timeout):
+        return os.read(told, 8) if select.select([told], [], [], timeout)[0] else b""
+
+    assert message(6) == b"V", "asked for its VT"
     reached("seat_open")
-    time.sleep(.3)
+    assert not message(.3), "no first frame while the greeter is in front"
     assert [step for step, _ in startup_steps(log)] == ["seat_open"], "nothing is drawn before the seat is active"
     commands.sendall(b"e")
     display.event("enabled")
+    assert message(6) == b"R", "the first frame is on screen"
     acknowledge(display.server, reports)
     display.drain_heads()
     reached("wallpaper")
@@ -105,7 +111,7 @@ def check_startup(display, commands, reports, log):
     commands.sendall(b"d")
     assert commands.recv(32) == b"paused"
     commands.sendall(b"e")
-    time.sleep(.3)
+    assert not message(.3), "told rediwm-dm twice"
     display.server.terminate()
     assert display.server.wait(timeout=6) == 0
     steps, times = zip(*startup_steps(log))
