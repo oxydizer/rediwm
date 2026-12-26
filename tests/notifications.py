@@ -194,10 +194,18 @@ def check_center_actions(ipc, tmp_dir, quiet=False):
     assert find_action() is None, "retired action was still present"
     if quiet:
         timed = bus_call("Notify", "susssasa{sv}i", "Action app", 0, "", "Quiet timeout", "Expires silently",
-                         2, "review", "Review", 0, 650)
+                         2, "review", "Review", 0, 2000)
         timed_id = int(timed.stdout.split()[1])
+        # Establish that the action really was present while its explicit
+        # timeout was live. The longer interval only gives the IPC hit scan
+        # time to find it on slow hardware; expiry still occurs unaided.
+        wait_for(find_action, "live timed quiet action")
+        assert any(h["id"] == timed_id and not h["closed"]
+                   for h in ipc.get_notifications()["history"]), "timed quiet action was never live"
         wait_for(lambda: any(h["id"] == timed_id and h["closed"] and h["close_reason"] == 1
                              for h in ipc.get_notifications()["history"]), "quiet notification expiry")
+        # This remains an immediate assertion after model closure, not a
+        # wait for a later scene frame to hide a stale action.
         assert find_action() is None, "expired quiet action was still present"
     ipc.click_at(x, by + bell["height"] // 2)
     ipc.clear_notifications("all")

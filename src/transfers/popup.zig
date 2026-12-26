@@ -251,6 +251,13 @@ pub const Popup = struct {
         while (i > 0) {
             i -= 1;
             const h = self.hits[i];
+            // Other outputs may still hold their previous painted revision
+            // after a history change. Do not advertise its stale action/body
+            // as an interactive target until that output has repainted.
+            if (self.mode == .notifications and (h.focus == .notification_action or h.focus == .notification_read)) {
+                const mgr = self.output.server.notifications orelse continue;
+                if (self.center.revision != mgr.history_revision) continue;
+            }
             if (!fixed(h.focus) and (y < self.list_top or y >= self.height - self.footer_height)) continue;
             if (x >= h.box.x and x < h.box.x + h.box.w and y >= h.box.y and y < h.box.y + h.box.h) return i;
         }
