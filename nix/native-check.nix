@@ -71,6 +71,7 @@ stdenv.mkDerivation {
     ffmpeg
     dbus
     glib # gdbus is a private-bus test tool, not a compositor link dependency.
+    systemd # busctl is a private-bus test tool; strictDeps needs it on PATH.
     autoPatchelfHook
     xz
   ];
