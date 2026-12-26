@@ -223,6 +223,7 @@ export fn layer_accepts_focus(surface: *Surface) bool {
     return surface.layer == null or exclusive != null;
 }
 export fn remember_input(_: *Seat, resource: Resource, serial: u32) void {
+    if (RimProbe.enabled and (number(resource) == 12 or number(resource) == 13)) RimProbe.remembered[number(resource) - 12] += 1;
     log(.remember, .{ number(resource), serial });
 }
 export fn seat_reset_scroll(_: *Seat) void {
@@ -306,6 +307,13 @@ export fn window_focus(_: *Server, surface: [*c]Surface) void {
 export fn window_minimize(surface: [*c]Surface) void {
     log(.window_minimize, .{index(surface)});
     surface.*.minimized = true;
+    // Match window_minimize -> repaint -> sceneChanged before returning.
+    if (RimProbe.enabled and surface == &surfaces[0]) {
+        under = 1;
+        surface.*.root = null;
+        server.seat.*.selected = &surfaces[1];
+        server.sync_focus.?(server.seat);
+    }
 }
 export fn window_raise(surface: [*c]Surface) void {
     log(.window_raise, .{index(surface)});
@@ -1718,4 +1726,94 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     shortcut = c.SHORTCUT_NONE;
     under = 0;
     Fixture.mods = 0;
+}
+
+const RimProbe = struct {
+    var enabled = false;
+    var wire: [2]usize = .{ 0, 0 };
+    var remembered: [2]usize = .{ 0, 0 };
+    fn event(id: usize, opcode: u32) usize {
+        if ((id == 12 or id == 13) and opcode == c.WL_POINTER_BUTTON) wire[id - 12] += 1;
+        return 0;
+    }
+    fn button(seat: *Seat, code: u32, down: bool) void {
+        c.seat_button(seat, null, 0, 1, code, @intFromBool(down));
+    }
+};
+export fn bottom_control() ?*Surface {
+    return if (RimProbe.enabled) &surfaces[0] else null;
+}
+
+test "minimizing A by its rim cannot give B a release or input serial" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    const saved = trace.event_arguments;
+    trace.event_arguments = RimProbe.event;
+    defer trace.event_arguments = saved;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    popup = null;
+    panel = false;
+    menu = false;
+    modal = null;
+    exclusive = null;
+    under = null;
+    defer under = null;
+    surfaces[1].owner = null;
+    seat.observed |= c.WL_SEAT_CAPABILITY_POINTER;
+    device(0, 0);
+    device(0, 1);
+    RimProbe.enabled = true;
+    defer RimProbe.enabled = false;
+    RimProbe.wire = @splat(0);
+    RimProbe.remembered = @splat(0);
+    // Losing the target or keyboard cancels the action, not ownership.
+    const Cancel = enum { unmap, keyboard, lock };
+    for (std.enums.values(Cancel)) |why| {
+        RimProbe.button(seat, 272, true);
+        try expect(seat.band_buttons and seat.grab.target == &surfaces[0]);
+        switch (why) {
+            .unmap => server.forget_grab.?(seat, &surfaces[0]),
+            .keyboard => c.seat_keyboard_events.leave.?(seat, null, 0, null),
+            .lock => {
+                server.locker = &server.guard;
+                server.reset_input.?(seat);
+            },
+        }
+        try expect(seat.band_buttons and seat.buttons == 1 and seat.grab.target == null);
+        RimProbe.button(seat, 272, false);
+        try expect(!seat.band_buttons and seat.buttons == 0 and !surfaces[0].minimized);
+        server.locker = null;
+        seat.active = true;
+        server.sync_focus.?(seat);
+    }
+    // Parent leave resets the entire pointer stream, including ownership.
+    RimProbe.button(seat, 272, true);
+    c.seat_leave(seat, null, 0, null);
+    try expect(!seat.band_buttons and seat.buttons == 0 and seat.grab.target == null);
+    c.seat_enter(seat, null, 1, null, 0, 0);
+    // A chord cancels the click but all its buttons remain compositor-owned.
+    for ([_]bool{ false, true }) |left_first| {
+        RimProbe.button(seat, 272, true);
+        RimProbe.button(seat, 273, true);
+        RimProbe.button(seat, if (left_first) 272 else 273, false);
+        try expect(seat.buttons == 1);
+        RimProbe.button(seat, if (left_first) 273 else 272, false);
+        try expect(seat.buttons == 0 and seat.grab.target == null and !surfaces[0].minimized);
+    }
+    RimProbe.button(seat, 272, true);
+    try expect(seat.grab.target == &surfaces[0] and seat.buttons == 1);
+    RimProbe.button(seat, 272, false);
+    try expect(surfaces[0].minimized and seat.hover == &surfaces[1] and seat.focus == &surfaces[1]);
+    try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.wire);
+    try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.remembered);
+    try expect(seat.menu_release_serial == 0 and seat.buttons == 0);
+    // A regular press and release still go to B after the consumed interval.
+    RimProbe.button(seat, 272, true);
+    try expect(seat.press_serial != 0);
+    RimProbe.button(seat, 272, false);
+    try std.testing.expectEqualDeep([2]usize{ 0, 2 }, RimProbe.wire);
+    try std.testing.expectEqualDeep([2]usize{ 0, 2 }, RimProbe.remembered);
 }

@@ -281,7 +281,8 @@ fn resetInput(raw: [*c]Seat) callconv(.c) void {
     windows.resetMenu(seat);
     seat.touch.emulating = false;
     c.seat_touch_events.cancel.?(&seat.touch, null);
-    seat.buttons = 0;
+    // A cancelled rim grab still owns its outstanding physical releases.
+    if (!seat.band_buttons) seat.buttons = 0;
     seat.press_serial = 0;
     inline for (.{ "panel_hover", "panel_grab", "desktop_grab", "dismiss_grab", "consumed_escape" }) |flag| @field(seat, flag) = false;
     seat.keys.size = 0;

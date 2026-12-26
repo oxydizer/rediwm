@@ -65,7 +65,7 @@ struct seat {
   struct text_relay text;
   uint32_t input_serials[INPUT_HISTORY];
   unsigned input_next, input_count, primary_count;
-  bool dismiss_grab, scrolling;
+  bool dismiss_grab, band_buttons, scrolling;
   int32_t wheel_remainder[2];
   int32_t panel_v120;
   uint64_t selection_id, selection_generation;

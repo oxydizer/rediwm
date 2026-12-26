@@ -53,6 +53,7 @@ pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window)
     grab.end(seat, true);
     seat.press_serial = 0;
     seat.buttons = 0;
+    seat.band_buttons = false;
     seat.dismiss_grab = false;
     seat.desktop_grab = false;
     seat.panel_grab = false;
@@ -183,16 +184,30 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     if (seat.hover != null and seat.hover.*.root != null and seat.hover.*.root.*.ime_role and !seat.hover.*.root.*.ime_visible) focus.sync(seat);
     const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
     if (pressed) windows.clearMenuSerial(seat);
+    // Ownership survives Escape, unmap and lock, even if the grab no
+    // longer has a target. Ending the grab may synchronously repick a
+    // different client. Never issue a button or input serial to it.
+    if (seat.band_buttons) {
+        if (seat.grab.target != null and (pressed or code != 0x110)) grab.band.mark(seat.grab.target, null);
+        count(seat, pressed);
+        if (seat.buttons == 0) {
+            seat.band_buttons = false;
+            grab.end(seat, false);
+            focus.sync(seat);
+        }
+        return;
+    }
     if (shellButton(seat, code, pressed)) return;
-    if (comptime @hasDecl(@import("root"), "Host")) {
-        const band = @import("native_band.zig");
-        if (seat.grab.target != null and (pressed or code != 0x110)) band.mark(seat.grab.target, null);
+    if (comptime @hasDecl(@import("root"), "Host") or @hasDecl(@import("root"), "seat_band_fixture")) {
+        const band = grab.band;
         if (pressed and seat.active and seat.inside and seat.buttons == 0 and seat.hover == null and seat.grab.target == null and seat.xdg_menu_target == 0 and !seat.touch.emulating) {
             if (band.hit(seat.server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y))) |target| {
+                seat.band_buttons = true;
+                seat.press_serial = 0;
                 count(seat, true);
                 if (code == 0x110 and focus.mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
                     grab.beginBand(seat, target);
-                } else seat.dismiss_grab = true;
+                }
                 return;
             }
         }
