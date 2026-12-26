@@ -21,6 +21,9 @@ export fn desktop_windows_changed(_: *Server) void {
     windows += 1;
 }
 export fn desktop_stop_capture(_: *Server) void {}
+export fn desktop_session_failed(server: *Server) void {
+    server.failed = 1;
+}
 export fn schedule_callbacks(_: *Server) void {}
 export fn discard_frames(frames: *c.struct_wl_list) void {
     c.wl_list_init(frames);
@@ -512,4 +515,119 @@ test "live native Wayland pinning preserves owner order, focus, geometry and loc
     try expect(server.focused_window == surfaces[3].map_id);
     server.head_count = 0;
     try fixture.deinit();
+}
+
+test "actual snap preview scene produces exact scaled pixels, damage and transparent input" {
+    const Box = c.struct_rediwm_snap;
+    const Policy = struct {
+        var wanted: bool = true;
+        var pointer_x: f64 = 0.25;
+        var pointer_y: f64 = 0.25;
+        var window: *Surface = undefined;
+
+        fn enabled(_: ?*anyopaque) callconv(.c) bool {
+            return wanted;
+        }
+        fn candidate(_: [*c]Server, result: [*c]c.struct_edge_snap) callconv(.c) bool {
+            return c.window_edge_target(window, pointer_x, pointer_y, result);
+        }
+        fn frame(server: *Server) !Box {
+            c.snap_preview_sync(server);
+            c.tree_stack(server);
+            try expect(c.render_layout_scene(server));
+            c.cull_covered(server);
+            server.damage = c.frame_damage(server);
+            if (server.damage.width != 0) c.software_frame(server);
+            try expect(server.failed == 0);
+            return server.damage;
+        }
+    };
+    var fixture: Fixture = .{};
+    try fixture.init();
+    defer fixture.deinit() catch unreachable;
+    const server = &fixture.server;
+    c.wl_array_init(&server.draws);
+    defer c.wl_array_release(&server.draws);
+    c.wl_array_init(&server.draw_history);
+    defer c.wl_array_release(&server.draw_history);
+    // Actual globally unique scene image revisions, including preview leaf.
+    server.scene.*.buffer_damaged = c.image_changed;
+    server.scene.*.changed_data = server;
+    c.wl_list_init(&server.output_bindings);
+    server.head_count = 1;
+    server.heads[0].box = .{ .width = 100, .height = 80 };
+    server.heads[0].usable = server.heads[0].box;
+    server.heads[0].pixels = .{ .width = 125, .height = 100 };
+    server.heads[0].mode.identity = 19;
+    server.logical = server.heads[0].box;
+    server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 125, 100, null, 0).?;
+    defer _ = c.pixman_image_unref(server.output);
+    defer c.snap_preview_finish(server);
+
+    var host: c.struct_desktop_host = .{ .snap_to_edges = Policy.enabled };
+    server.desktop_input = &host;
+    const surface = &fixture.surfaces[0];
+    const image = fixture.attach(0);
+    @memset(c.pixman_image_get_data(image)[0..64], 0xffffffff);
+    c.tree_commit(surface, true);
+    surface.phase = c.ACKED;
+    surface.window.geometry = .{ .width = 8, .height = 8 };
+    Policy.window = surface;
+    Policy.wanted = true;
+    Policy.pointer_x = 0.25;
+    Policy.pointer_y = 0.25;
+    server.full_repaint = true;
+    _ = try Policy.frame(server);
+    const data = c.pixman_image_get_data(server.output);
+    const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(server.output), 4));
+    try expect(data[3 * stride + 3] == 0xffffffff and data[30 * stride + 20] == 0xff000000);
+    var sx: c.wl_fixed_t = undefined;
+    var sy: c.wl_fixed_t = undefined;
+    const at = 3 * 256;
+    try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
+
+    server.snap_preview_target = Policy.candidate;
+    const first = try Policy.frame(server);
+    try expect(std.meta.eql(first, @as(Box, .{ .width = 63, .height = 50 })));
+    try expect(server.snap_preview.kind == 4 and server.snap_preview.output_id == 19);
+    const view = server.snap_preview_view;
+    try expect(view != null and view.*.surface == null and view.*.buffer.*.node.enabled);
+    const pixel = view.*.buffer.*.image;
+    try expect(c.pixman_image_get_width(pixel) == 1 and c.pixman_image_get_height(pixel) == 1);
+    try expect(data[3 * stride + 3] == 0xffd7faf4 and data[30 * stride + 20] == 0xff183b35);
+    try expect(data[49 * stride + 62] == 0xff183b35 and data[50 * stride + 62] == 0xff000000 and data[49 * stride + 63] == 0xff000000);
+    try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
+    try expect((try Policy.frame(server)).width == 0 and server.snap_preview_view == view and view.*.buffer.*.image == pixel);
+
+    // Only the old and new target areas require repair when moving to a
+    // different corner, with the same 1x1 immutable backing image.
+    Policy.pointer_y = 79.5;
+    const second = try Policy.frame(server);
+    try expect(std.meta.eql(second, @as(Box, .{ .width = 63, .height = 100 })));
+    try expect(view.*.buffer.*.image == pixel and data[3 * stride + 3] == 0xffffffff and data[70 * stride + 20] == 0xff183b35);
+    Policy.wanted = false;
+    const hidden = try Policy.frame(server);
+    try expect(std.meta.eql(hidden, @as(Box, .{ .y = 50, .width = 63, .height = 50 })));
+    try expect(server.snap_preview.kind == 0 and !view.*.buffer.*.node.enabled and data[70 * stride + 20] == 0xff000000);
+    try expect((try Policy.frame(server)).width == 0);
+
+    Policy.wanted = true;
+    _ = try Policy.frame(server);
+    server.locker = @ptrCast(&fixture);
+    c.snap_preview_sync(server);
+    c.tree_stack(server);
+    try expect(server.snap_preview.kind == 0 and c.wl_list_empty(&server.stack) != 0);
+    server.locker = null;
+    _ = try Policy.frame(server);
+    server.head_count = 0;
+    c.snap_preview_sync(server);
+    try expect(server.snap_preview.kind == 0 and !view.*.buffer.*.node.enabled);
+    server.head_count = 1;
+    server.snap_preview_target = null; // seat retirement
+    _ = try Policy.frame(server);
+    try expect(server.snap_preview.kind == 0 and !view.*.buffer.*.node.enabled);
+    c.snap_preview_finish(server);
+    c.tree_stack(server);
+    try expect(server.snap_preview_view == null and server.snap_preview.kind == 0);
+    try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
 }

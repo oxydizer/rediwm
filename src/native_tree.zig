@@ -104,7 +104,7 @@ pub export fn surface_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy: *F
     var link: *c.struct_wl_list = server.stack.prev;
     while (link != &server.stack) : (link = link.prev) {
         const view: *View = @fieldParentPtr("link", link);
-        if (view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view)) continue;
+        if (view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view) or view == @as(?*View, server.snap_preview_view)) continue;
         const surface: *Surface = view.surface orelse {
             // A compositor-owned leaf blocks everything beneath it.
             if (c.rediwm_snap_contains(view.box, px, py)) return null;

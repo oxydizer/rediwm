@@ -384,7 +384,7 @@ pub const Controller = struct {
         const server = kms.server;
         const seat = server.seat;
         if (!kms.overlay_live or !kms.overlay_reuse or seat == null or seat.*.grab.edges != 0 or
-            seat.*.grab.target == null or seat.*.grab.restore_mode or kms.session == null or kms.count != 1 or !self.enabled or
+            seat.*.grab.target == null or seat.*.grab.restore_mode or server.snap_preview.kind != 0 or kms.session == null or kms.count != 1 or !self.enabled or
             !self.usesGpu() or !self.gpu_front or self.hdr != null or self.bypass or server.capture_suspended or
             server.locker != null or c.desktop_capturing(server) or c.capture_requested(server, self.index) or
             seat.*.transfer != null or c.popup_grab(server) != null) return false;
@@ -400,7 +400,7 @@ pub const Controller = struct {
         const server = kms.server;
         const seat = server.seat;
         const resizing = kms.overlay_resize and seat != null and seat.*.grab.edges != 0 and seat.*.grab.target != null;
-        const target = if (seat != null and !seat.*.grab.restore_mode and (seat.*.grab.edges == 0 or resizing)) seat.*.grab.target else null;
+        const target = if (seat != null and !seat.*.grab.restore_mode and server.snap_preview.kind == 0 and (seat.*.grab.edges == 0 or resizing)) seat.*.grab.target else null;
         if (!resizing) self.live.resize_id = 0;
         const slot = 1 - self.front;
         if (target != null and kms.session != null and kms.count == 1 and self.enabled and self.usesGpu() and self.gpu_front and
@@ -553,7 +553,7 @@ pub const Controller = struct {
         if (!has_gpu or !self.kms.overlay_window_probe) return;
         const server = self.kms.server;
         const seat = server.seat;
-        const target = if (seat != null and !seat.*.grab.restore_mode and seat.*.grab.edges == 0) seat.*.grab.target else null;
+        const target = if (seat != null and !seat.*.grab.restore_mode and server.snap_preview.kind == 0 and seat.*.grab.edges == 0) seat.*.grab.target else null;
         const id = if (target != null) target.*.map_id else 0;
         if (!self.overlay_window_gate.observe(id)) return;
         if (!self.enabled or !self.gpu_front or !self.hardware_front or self.hdr != null or self.bypass or

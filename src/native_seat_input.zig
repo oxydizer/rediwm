@@ -95,8 +95,10 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
     if (!c.pointer_constrain(seat, &x, &y)) return;
     const dx = c.wl_fixed_to_int(x) - c.wl_fixed_to_int(seat.x);
     const dy = c.wl_fixed_to_int(y) - c.wl_fixed_to_int(seat.y);
+    const stationary_real_grab = seat.grab.target != null and seat.grab.interactive and x == seat.x and y == seat.y;
     seat.x = x;
     seat.y = y;
+    if (stationary_real_grab) return;
     if (seat.transfer != null) {
         c.drag_motion(seat, time);
         return moveIcon(seat, dx, dy);

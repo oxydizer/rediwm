@@ -181,6 +181,11 @@ export fn discard_feedback(list: *c.struct_wl_list) void {
     c.wl_list_init(list);
 }
 export fn image_changed(_: ?*anyopaque, _: *c.struct_rediwm_buffer, _: ?*const c.pixman_region32_t) void {}
+// The original replay has no pointer seat/preview; pixel ownership is
+// exercised by the real transaction fixture, not this fake collaborator.
+export fn replace_image(_: *c.struct_scene_view, _: ?*Image) void {
+    unreachable;
+}
 export fn snapshot_presented(_: *Server) void {
     log(.publish, .{1});
 }

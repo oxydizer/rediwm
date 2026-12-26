@@ -468,6 +468,11 @@ pub const Host = struct {
         return if (self.preferences) |*prefs| prefs.compositor.windowGap() else if (native.desktop_layout_enabled(self.server)) 8 else 0;
     }
 
+    fn snapToEdges(context: ?*anyopaque) callconv(.c) bool {
+        const self = from(context);
+        return if (self.preferences) |*prefs| prefs.compositor.snap_to_edges else true;
+    }
+
     fn floatApp(context: ?*anyopaque, app_id: [*c]const u8) callconv(.c) bool {
         const self = from(context);
         const prefs = if (self.preferences) |*value| value else return false;
@@ -696,6 +701,7 @@ pub fn main(init: std.process.Init) u8 {
         .modifiers = Host.modifiers,
         .repeat = Host.repeatInfo,
         .window_gap = Host.windowGap,
+        .snap_to_edges = Host.snapToEdges,
         .float_app = Host.floatApp,
         .window_rules = Host.windowRules,
         .shortcut = Host.shortcut,

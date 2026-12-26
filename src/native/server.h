@@ -71,6 +71,9 @@ struct server {
   struct scene_view *guard_view;
   struct scene_view *osd_view; // noninteractive, never a pointer target
   struct scene_view *tooltip_view; // noninteractive, never a pointer target
+  struct scene_view *snap_preview_view;
+  struct edge_snap snap_preview;
+  bool (*snap_preview_target)(struct server *, struct edge_snap *);
   const struct desktop_host *desktop_input;
   bool desktop_selected;
   bool workspace_enabled, automatic_layout;
@@ -85,6 +88,7 @@ struct server {
   bool presentation_available;
   struct seat *seat;
   void (*reset_input)(struct seat *);
+  void (*forget_grab)(struct seat *, struct surface *);
   // Set only by the physical input backend; a nested seat observes its parent.
   void *direct_input_owner;
   bool (*change_keyboard_group)(void *, uint32_t);
@@ -124,6 +128,9 @@ void repaint(struct server *server);
 void desktop_layout_finish(struct server *server);
 void desktop_layout_sync(struct server *server);
 void software_frame(struct server *server);
+bool render_layout_scene(struct server *);
+void snap_preview_sync(struct server *);
+void snap_preview_finish(struct server *);
 int run_server(const char *socket, const struct native_output *backend);
 
 // Region and position hints travel with the commit that captures them.
@@ -254,6 +261,7 @@ struct surface {
   struct window_state pending_window, window;
   struct rediwm_snap restore, automatic_box;
   struct window_restore_drag drag_restore;
+  uint64_t manual_snap_output;
   uint32_t automatic_edges, automatic_output;
   bool automatic_floating, automatic_override;
   uint32_t window_rules;

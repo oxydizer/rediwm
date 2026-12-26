@@ -122,6 +122,7 @@ struct desktop_host {
   void (*modifiers)(void *context, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
   void (*repeat)(void *context, int rate, int delay);
   uint32_t (*window_gap)(void *context);
+  bool (*snap_to_edges)(void *context);
   bool (*float_app)(void *context, const char *app_id);
   uint32_t (*window_rules)(void *context, const char *app_id, const char *title, bool dialog);
   int (*shortcut)(void *context, uint32_t key);

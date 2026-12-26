@@ -257,10 +257,13 @@ export fn window_configure(s: *Surface) void {
     if (xwayland and s.xwindow != null) return c.xwm_reconfigure(s);
     if (s.popup.parent != null) return configure(s, c.popup_placement(s), 0, 0, 0, 0);
     if (s.phase == c.INITIAL) advertise(s);
+    // Preserve an accepted edge-drop anchor through a transient disconnect
+    // of every output. There is no live replacement geometry yet.
+    if (s.manual_snap_output != 0 and s.server.*.head_count == 0 and !s.fullscreen and (s.maximized or s.tile != 0)) return;
     const state: u32 = if (s.fullscreen) c.XDG_TOPLEVEL_STATE_FULLSCREEN else if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0;
     const tile: ?snap.Tile = if (state == 0 and s.tile != 0) @fromBackingInt(@intCast(s.tile - 1)) else null;
-    const box = if (state != 0) c.output_area(s, s.fullscreen) else if (tile) |t|
-        snap.tileRect(Box, c.output_area(s, false), t, windowGap(s))
+    const box = if (state != 0) (if (s.fullscreen) c.output_area(s, true) else manualArea(s)) else if (tile) |t|
+        snap.tileRect(Box, manualArea(s), t, windowGap(s))
     else if (s.automatic_box.width != 0)
         s.automatic_box
     else
@@ -274,6 +277,92 @@ fn windowGap(s: *Surface) u32 {
     const host = s.server.*.desktop_input;
     if (host != null) if (host.*.window_gap) |gap| return gap(host.*.context);
     return 0;
+}
+
+fn headArea(server: *Server, head: *const c.struct_output_head) Box {
+    if (head.usable.width > 0 and head.usable.height > 0) return head.usable;
+    if (head.index == 0 and server.work_area.width > 0 and server.work_area.height > 0) return server.work_area;
+    return head.box;
+}
+
+fn pinnedHead(s: *Surface) ?*c.struct_output_head {
+    if (s.manual_snap_output == 0) return null;
+    for (s.server.*.heads[0..s.server.*.head_count]) |*head| {
+        if (head.mode.identity == s.manual_snap_output) return head;
+    }
+    return null;
+}
+
+fn manualArea(s: *Surface) Box {
+    if (pinnedHead(s)) |head| return headArea(s.server, head);
+    // A disconnected target may fall back only after an accepted drop.
+    // With no live output, keep the connector anchor for reconnection.
+    if (s.server.*.head_count != 0) s.manual_snap_output = 0;
+    return c.output_area(s, false);
+}
+
+fn containsOutput(server: *const Server, x: f64, y: f64) bool {
+    return c.output_contains(server, x, y);
+}
+
+fn freePlacement(entry: Entry) bool {
+    return entry.state == 0 and entry.tiled_edges == 0 and entry.edges == 0 and (entry.box.width == 0 or entry.restore_drag != 0);
+}
+
+fn edgeEligible(s: *Surface) bool {
+    const server = s.server;
+    const host = server.*.desktop_input;
+    if (server.*.locker != null or server.*.automatic_layout or host == null or host.*.snap_to_edges == null or
+        !host.*.snap_to_edges.?(host.*.context) or s.top == null or s.xwayland or s.owner != null or s.root != s or
+        s.base == null or s.map_id == 0 or s.phase == c.INITIAL or s.minimized or s.maximized or s.fullscreen or s.tile != 0 or
+        s.automatic_box.width != 0 or s.drag_restore.pending or s.restore.width != 0 or s.blocked or !c.window_visible(s)) return false;
+    // Applied resize edges describe the completed anchor, not a live grab.
+    if (s.window.ack.state != 0 or s.window.ack.tiled_edges != 0) return false;
+    if (s.pending_window.ack.serial != 0 and !freePlacement(s.pending_window.ack)) return false;
+    for (queue(s)) |entry| if (!freePlacement(entry)) return false;
+    return true;
+}
+
+// This function has no scene or window state side effects. Both hover and
+// release use the same live head, usable area, config and constraints.
+export fn window_edge_target(s: *Surface, x: f64, y: f64, result: *c.struct_edge_snap) bool {
+    result.* = .{};
+    if (!edgeEligible(s)) return false;
+    const server = s.server;
+    for (server.*.heads[0..server.*.head_count]) |*head| {
+        if (!c.rediwm_snap_contains(head.box, x, y)) continue;
+        if (head.mode.identity == 0) return false;
+        const area = headArea(server, head);
+        const open = snap.openEdgesAt(head.box, x, y, server, containsOutput);
+        const target = snap.targetAt(x, y, head.box, area, open) orelse return false;
+        const box = snap.targetRect(Box, area, target, windowGap(s));
+        if (!validRestoreSize(box)) return false;
+        const limits = s.window.limits;
+        if (box.width < limits.min_width or box.height < limits.min_height or
+            (limits.max_width != 0 and box.width > limits.max_width) or
+            (limits.max_height != 0 and box.height > limits.max_height)) return false;
+        result.* = .{ .output_id = head.mode.identity, .box = box, .kind = switch (target) {
+            .maximize => 1,
+            .tile => |tile| @as(u32, @backingInt(tile)) + 2,
+        } };
+        return true;
+    }
+    return false;
+}
+
+export fn window_edge_drop(s: *Surface, x: f64, y: f64, expected: *const c.struct_edge_snap) bool {
+    var target: c.struct_edge_snap = .{};
+    if (!window_edge_target(s, x, y, &target) or !std.meta.eql(target, expected.*)) return false;
+    // Capture the actual floating box only on release. Until the configure
+    // commits, the window remains at its current floating location.
+    const before = window_bounds(s);
+    if (!validRestoreSize(before)) return false;
+    s.restore = before;
+    s.manual_snap_output = target.output_id;
+    s.maximized = target.kind == 1;
+    s.tile = if (s.maximized) 0 else target.kind - 1;
+    configure(s, target.box, 0, if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0, if (s.tile != 0) tiledEdges(@fromBackingInt(@intCast(s.tile - 1))) else 0, 0);
+    return true;
 }
 
 fn tiledEdges(tile: snap.Tile) u32 {
@@ -342,7 +431,7 @@ export fn window_drag_restore_start(s: *Surface, press_x: f64, press_y: f64, x: 
     const initial = window_bounds(s);
     if (!validRestoreSize(initial)) return false;
     const generation = s.drag_restore.generation +% 1;
-    const head = &s.server.*.heads[if (s.visual.primary < s.server.*.head_count) s.visual.primary else 0];
+    const head = pinnedHead(s) orelse &s.server.*.heads[if (s.visual.primary < s.server.*.head_count) s.visual.primary else 0];
     s.drag_restore = .{
         .generation = if (generation == 0) 1 else generation,
         .pending = true,
@@ -352,6 +441,7 @@ export fn window_drag_restore_start(s: *Surface, press_x: f64, press_y: f64, x: 
         .automatic_override = s.automatic_override,
         .automatic_floating = s.automatic_floating,
         .output_id = head.mode.identity,
+        .original_snap_output = s.manual_snap_output,
         .original_restore = s.restore,
         .initial = initial,
         .fraction_x = std.math.clamp((press_x - float(initial.x)) / float(initial.width), 0, 1),
@@ -361,6 +451,7 @@ export fn window_drag_restore_start(s: *Surface, press_x: f64, press_y: f64, x: 
     };
     s.maximized = false;
     s.tile = 0;
+    s.manual_snap_output = 0;
     if (s.server.*.automatic_layout) {
         s.automatic_override = true;
         s.automatic_floating = true;
@@ -417,6 +508,7 @@ export fn window_drag_restore_end(s: *Surface, cancel: bool) void {
     if (!cancel) return; // A delayed acknowledge uses the last pointer sample.
     drag.pending = false;
     s.restore = drag.original_restore;
+    s.manual_snap_output = drag.original_snap_output;
     s.maximized = drag.maximized;
     s.tile = drag.tile;
     s.automatic_override = drag.automatic_override;
@@ -478,6 +570,7 @@ export fn window_tile_step(target: ?*Surface, action: c_int) bool {
     s.automatic_override = s.server.*.automatic_layout;
     s.automatic_floating = s.automatic_override;
     s.maximized = next == .maximized;
+    if (next == .floating) s.manual_snap_output = 0;
     s.tile = if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0;
     window_configure(s);
     return true;
@@ -492,6 +585,7 @@ fn mode(s: *Surface, full: bool, enabled: bool) void {
     } else {
         s.maximized = enabled;
         if (enabled) s.tile = 0;
+        if (!enabled and s.tile == 0) s.manual_snap_output = 0;
     }
     if (s.phase != c.INITIAL) window_configure(s);
 }

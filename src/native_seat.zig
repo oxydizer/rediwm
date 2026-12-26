@@ -243,6 +243,8 @@ export fn seat_init(server: *Server) bool {
     server.reset_input = resetInput;
     server.sync_focus = input.sceneChanged;
     server.begin_grab = grab.begin;
+    server.snap_preview_target = grab.previewTarget;
+    server.forget_grab = grab.forget;
     server.benchmark_grab = grab.benchmark;
     server.allow_popup = allowPopup;
     return c.idle_init(seat) and c.activation_init(seat) and c.clipboard_init(seat, server.display) and
@@ -253,7 +255,9 @@ export fn seat_finish(finished: ?*Seat) void {
     const seat = finished orelse return;
     // Child resources have already been destroyed.
     seat.server.*.benchmark_grab = null;
-    seat.grab.target = null;
+    seat.server.*.snap_preview_target = null;
+    seat.server.*.forget_grab = null;
+    seat.grab = .{};
     seat.hover = null;
     seat.focus = null;
     seat.selected = null;

@@ -1266,3 +1266,51 @@ on a Clint pointer grab. Native scene preview, its damage and overlay
 promotion interactions, honoring the configuration, and applying the drop
 through the existing configure/ack transaction remain a distinct increment.
 No extra timers, rendering or changes to the tested drag-restore path.
+
+### Native pointer edge-preview and drop (Clint desktop parity, #799)
+
+On an actual serial-authorized move of a floating Wayland toplevel, the
+compositor evaluates the shared Classic edge-target model in logical output
+coordinates. A click without travel, an experimental/benchmark grab, a
+transient, fullscreen or automatic placement, a lock, an incompatible client
+size limit, a client placement transaction still awaiting acknowledgement,
+a root blocked at its sample/acquire gate, or `snap_to_edges = false` cannot
+activate a target. A fixed-window drag
+becomes eligible only after its tagged floating configure has committed.
+
+The preview is a noninteractive 1x1 repeated premultiplied pixel in the
+ordinary scene tree. It uses the shared view clipping and per-buffer frame
+damage code; moving within the same zone does not change its geometry,
+image or damage. It has no timer. Lock, seat loss, cancel, unmap or loss of
+the target output removes the preview. Position-only/live overlay promotion
+and overlay preflight are not eligible while the preview is in the scene.
+The image is retired before graphics teardown.
+
+Only release with a valid current target identical to the scene's preview
+requests a fixed placement. The chosen live connector identity and exact
+logical rectangle remain authoritative across configure/ack and subsequent
+reconfigure before the client moves; a removed target refuses a stale
+release. After an accepted drop, a disconnected connector may fall back to a
+remaining output. If all outputs disconnect temporarily, keep the accepted
+connector anchor and issue no replacement geometry until a live output exists.
+Cancel restores the original fixed layout and its connector pin. The normal
+floating restore box is preserved, and old tagged restore acknowledgements
+cannot displace the new snap. Xwayland, automatic strip snapping, compositor
+window decoration/menu parity and outputs without a stable identity remain
+separate work. Physical KMS provides connector identities; the current nested
+single-output backend reports identity 0, so this feature is conservatively
+disabled there. It is not a claim of nested physical parity.
+
+Qualify `test-protocols`, `test-seat`, `test-server` and `test-transactions`
+from `src/native`, plus actual native Pixman headless/nested builds, in Debug
+and ReleaseSafe. The transaction fixture runs the production scene stack,
+view clipping, damage history and software compositing at 1.25x; it checks
+exact repaired pixels, old/new target damage, no stationary damage, one
+backing pixel, input pass-through, config/lock/seat/output retirement. The
+view functions were moved without algorithm changes; the original server
+golden replay must remain identical. A supervised physical KMS visual
+qualification is still required: drag an ordinary and previously fixed
+Wayland window to left/right/top/corner edges, a shared output seam and
+outside an edge, then release, Escape, unplug the preview output, or disable
+snap. Check preview and actual configure placement, cursor quality and
+overlay demotion/recovery. Do not infer physical latency from the fixture.

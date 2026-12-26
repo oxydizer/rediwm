@@ -20,6 +20,8 @@ fn versionOf(resource: Resource) u32 {
 }
 
 fn resetRole(surface: *Surface) void {
+    const server = surface.server;
+    if (server.*.forget_grab) |forget| forget(server.*.seat, surface);
     c.popup_close_children(surface);
     c.window_unparent(surface);
     c.wl_array_release(&surface.serials);
@@ -29,6 +31,7 @@ fn resetRole(surface: *Surface) void {
     surface.window = .{};
     surface.restore = .{};
     surface.drag_restore = .{};
+    surface.manual_snap_output = 0;
     surface.fullscreen_head = null;
     surface.maximized = false;
     surface.tile = 0;
