@@ -733,3 +733,54 @@ provider exposure, retire the previous authority and sensitive routes
 **before** publishing a replacement activation environment, not after
 publication. These remain production gates; the current fixture-only
 re-publication test does not qualify that ordering for a live provider.
+
+
+### One-use lease/publication challenge and independent observation model
+
+The previously generationless synthetic authority-ready packet is now
+refused. The actual login supervisor issues a fresh random challenge only
+for an acquired Publication identity and a current publication generation.
+The fixed private packet binds lease acquisition generation, publication,
+monotonic challenge serial and nonce. The response is an echo, not proof:
+an independent verifier must also supply checked observation of the same
+ticket and selected session. No installed verifier or positive sender is
+wired, and the normal session still supplies no provider relay.
+
+The observation model copies a complete unique-owner reply, checks exact
+subscription acknowledgements (owner change before path resolution; selected
+state, lock, session removal, sleep and shutdown before properties), exact
+selected-session path reply, and property replies from the same unique
+owner and pending request path/generation. It requires selected identity,
+matching UID, active state, non-remote session and a non-locked hint. The
+last is only a negative gate, not input proof. A separate trusted input
+confirmation is mandatory. Any malformed, duplicate, stale or negative
+result retires the observation. The current model qualifies only Linux
+logind wire shapes; CK2 must receive its own checked backend adapter.
+An actual D-Bus caller must correlate each pending serial and path with
+the supplied ticket; neither a caller-provided property field nor a
+self-reported compositor packet proves provenance.
+
+Lock, suspend, loss, EOF and publication change revoke pending and accepted
+challenges. Resume/ordinary readiness does not grant authority or unlock
+the vault. In the private fixture the new publish transaction invalidates
+the old grant and enqueues a lock **before** environment writes; the mock
+Publication checks those writes cannot occur with old authority present.
+For a real exposed service, complete actor retirement acknowledgement
+must precede publication, not merely the enqueue.
+
+The actual supervised private-bus fixture uses an explicitly noninstalled
+synthetic observation verifier and raw mock D-Bus replies, not the host's
+login manager or a real user's input. Its genuine private actor requires a
+new challenge after lock/suspend, refuses a replay, a stale publication or
+pending lock/suspend callback, wrong lease/nonce, truncated and old static
+packets, and all eleven negative observation cases even when the echo is
+correct. The dedicated model tests also require identity/generation matches
+and reject an echo without independent proof. Non-synthetic login-manager
+authority remains unqualified: the existing blocking login_bus reply drops
+sender metadata, while the existing power path only queues subscriptions.
+Production must maintain confirmed, ongoing owner/path/property/signal
+observations and revocation tied to the actual verified lease, then obtain
+separate protected physical input and capture/presentation proofs. A
+one-shot query, selected path, LockedHint, generation token or synthetic
+fixture success does not implement that proof. No user vault, standard
+service claim, Signal, password, PAM or SSH integration is authorized here.

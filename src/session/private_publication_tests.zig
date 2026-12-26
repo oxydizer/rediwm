@@ -66,3 +66,17 @@ test "owned private bus clears only a native authority path this lease published
     try lease.restore();
     try t.expectEqualStrings("", bus.authority);
 }
+
+test "private bus lease generation rechecks on publication and fails closed" {
+    var bus: Bus = .{};
+    var lease = try Private(Bus).init(t.allocator, &bus, "", "ours");
+    defer lease.deinit();
+    try lease.acquire();
+    const first = lease.verifiedLease().?;
+    try lease.publish(&.{.{ .key = "WAYLAND_DISPLAY", .value = "ours" }});
+    const second = lease.verifiedLease().?;
+    try t.expect(!first.matches(second));
+    bus.other_login = true;
+    try t.expectError(error.GraphicalSessionConflict, lease.publish(&.{.{ .key = "WAYLAND_DISPLAY", .value = "ours" }}));
+    try t.expect(lease.verifiedLease() == null);
+}
