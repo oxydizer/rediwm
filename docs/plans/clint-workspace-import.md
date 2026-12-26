@@ -95,3 +95,78 @@ generation revocation, and check existing shared parser/claim regressions.
 The reusable module is exported from the config root and has no compositor
 or Settings dependency. Runtime wiring and physical qualification remain
 separate.
+
+
+## Explicit regular-file worker custody prerequisite
+
+The native-only incremental loader in `src/native_workspace_loader.zig`
+does not replace the Classic decoder or wire a real startup import. It
+accepts an already authorized, open directory descriptor and one chosen
+basename (not an arbitrary path). The main-thread admission owner issues
+a monotonic one-use selection token, duplicates the directory descriptor
+with CLOEXEC, copies the names/current topology lease, then moves the
+request to the worker. No file path is opened or read in the main-thread
+constructor. The actual fixture executes the request on a separate
+`std.Thread`; its join is test-host-only. Production must enqueue the
+move-only request and publish its completion through the existing
+`desktop/watcher.Worker` immutable result/wake path. That shared
+queue is intentionally not changed here; no installed caller exists.
+
+Worker-side custody checks: a user-owned, non-group/other-writable
+directory, a single-component regular user-owned file, no writable
+group/other mode or hardlink, nofollow/nonblocking/close-on-exec open,
+selected name versus descriptor device/inode verification, size bound
+before allocation, exact positional read plus end-of-file check,
+post-read metadata/name/descriptor and directory recheck. No write,
+repair, follow-symlink, alternate name or Classic fallback. This is an
+explicit owner-selected local snapshot, not an untrusted upload scanner
+or a guarantee against a hostile same-UID process modifying the file in
+place. Same-size in-place writes may evade metadata-only size checks;
+production selection must use a stable local file and avoid concurrent
+writers. After read, parsed data is owned and never references the live
+path. A remote filesystem stall must never block a compositor callback;
+future worker lifecycle needs bounded/cancellable I/O policy before
+wiring arbitrary selected network paths.
+
+The consumer takes the completed Plan only if its admission token is
+still current and the exact single-output lease still matches. New
+selection/cancel revokes earlier results, including work already in
+flight. Failed, stale or dropped result must be freed by the queue;
+no result makes geometry or focus changes by itself. The test covers
+actual directory descriptor/name copying and closure before dispatch,
+duplicate completion, replacement and revocation, normal one-use claims
+and unchanged source bytes, symlink/FIFO/directory/hardlink/unsafe
+mode/directory/oversize/traversal refusal. Test command:
+
+```sh
+zig build test-native-workspace-loader -Doptimize=Debug
+zig build test-native-workspace-loader -Doptimize=ReleaseSafe
+```
+
+### Remaining map authority before placement
+
+Native output layout has `capture_layout_revision` (changes at head
+or geometry replacement), and output mode identity separate from reusable
+head index. A restore lease must additionally retire on usable-area
+changes, layout/config preview/change, lock/seat/session retirement,
+output disconnect/reconnect and explicit user movement/deadline.
+Do not silently substitute capture generation without proving all those
+events. The current Xwayland WM_CLASS parser preserves the class as
+application ID but discards instance; anonymous X11 falls back to
+"X11". Persisted Xwayland rows cannot be safely matched until exact
+class/instance handling is added at actual metadata/map boundary.
+XDG application ID, title and managed root eligibility must be captured
+before the first claim; owner/transient and unmanaged windows are not
+independent roots.
+
+`native_tree.map_content` commits new runtime map ID and current
+workspace, then reconciles rule/visibility and notifies desktop. The
+pending import must be admitted and revoked before this publication;
+a successful Plan claim is only proposed stable membership/order,
+not a geometry/configure or focus transaction. A single-output
+floating lane still requires geometry bounds, real XDG configure/ack
+or Xwayland committed geometry, no overriding window rules or user
+movement, proper hidden-slot visibility/focus, and all-or-nothing
+validation before the import starts. Split trees additionally need
+per-head reconstruction. Keep the file loader separate until these
+constraints can be jointly tested against real native maps.
