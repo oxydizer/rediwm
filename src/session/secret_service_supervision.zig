@@ -141,6 +141,7 @@ pub const Relay = struct {
     authority: bool = false,
     retired: bool = false,
     receipt: ?*const fn (u64, protocol.Event) void = null,
+    authority_receipt: ?*const fn () void = null,
 
     pub fn active(self: *const Relay) bool {
         return !self.retired and self.owned.handle != null;
@@ -157,7 +158,10 @@ pub const Relay = struct {
     }
 
     pub fn confirmAuthority(self: *Relay) void {
-        if (self.active() and self.published) self.authority = true;
+        if (self.active() and self.published) {
+            self.authority = true;
+            if (self.authority_receipt) |receipt| receipt();
+        }
     }
 
     fn forward(self: *Relay, event: protocol.Event) !void {
