@@ -6,6 +6,7 @@ const wire = dbus.wire;
 const log = std.log.scoped(.power);
 const power_mod = @import("power_link.zig");
 const login = @import("login_manager.zig");
+const activation = @import("activation.zig");
 const Manager = power_mod;
 const call_timeout_ms = power_mod.call_timeout_ms;
 const OwnerRequest = Manager.OwnerRequest;
@@ -85,6 +86,7 @@ pub fn syncLockedHint(self: *Manager) void {
 
 pub fn onDisconnect(owner: ?*anyopaque) void {
     const self: *Manager = @ptrCast(@alignCast(owner orelse return));
+    if (!self.closing) activation.reportSecretLifecycle(self.environ, .authority_lost);
     self.resetSignalOwner();
     self.hello_done = false;
 }
@@ -93,6 +95,7 @@ pub fn onOwnerChanged(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Mess
     const self: *Manager = @ptrCast(@alignCast(owner orelse return));
     if (self.closing) return;
     const next = try login.changedOwner(msg) orelse return;
+    activation.reportSecretLifecycle(self.environ, .authority_lost);
     self.owner_changed = true;
     conn.unregisterSignalsByOwner(self);
     try self.watchSignalOwner(conn);
