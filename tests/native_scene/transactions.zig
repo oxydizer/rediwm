@@ -517,6 +517,8 @@ test "live native Wayland pinning preserves owner order, focus, geometry and loc
     try fixture.deinit();
 }
 
+extern fn fixtureAccent(enabled: bool) void;
+
 test "actual snap preview scene produces exact scaled pixels, damage and transparent input" {
     const Box = c.struct_rediwm_snap;
     const Policy = struct {
@@ -599,12 +601,22 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
     try expect((try Policy.frame(server)).width == 0 and server.snap_preview_view == view and view.*.buffer.*.image == pixel);
 
+    fixtureAccent(true);
+    defer fixtureAccent(false);
+    try expect((try Policy.frame(server)).width == 63);
+    try expect(data[30 * stride + 20] == 0xff290000 and data[49 * stride + 62] == 0xff9e0000);
+    try expect(c.surface_at(server, 256, 256, &sx, &sy) == @as([*c]Surface, surface));
+    try expect((try Policy.frame(server)).width == 0);
+    fixtureAccent(false);
+    _ = try Policy.frame(server);
+    const restored = view.*.buffer.*.image;
+
     // Only the old and new target areas require repair when moving to a
     // different corner, with the same 1x1 immutable backing image.
     Policy.pointer_y = 79.5;
     const second = try Policy.frame(server);
     try expect(std.meta.eql(second, @as(Box, .{ .width = 63, .height = 100 })));
-    try expect(view.*.buffer.*.image == pixel and data[3 * stride + 3] == 0xffffffff and data[70 * stride + 20] == 0xff183b35);
+    try expect(view.*.buffer.*.image == restored and data[3 * stride + 3] == 0xffffffff and data[70 * stride + 20] == 0xff183b35);
     Policy.wanted = false;
     const hidden = try Policy.frame(server);
     try expect(std.meta.eql(hidden, @as(Box, .{ .y = 50, .width = 63, .height = 50 })));
