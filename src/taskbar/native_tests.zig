@@ -1,0 +1,394 @@
+//! Native taskbar integration and raster tests.
+
+const std = @import("std");
+const ui = @import("ui");
+const config = @import("config");
+const metrics = @import("metrics.zig");
+const BatteryDecoration = @import("native_battery_decoration.zig");
+const Taskbar = @import("../Taskbar.zig");
+const icons = @import("../icon_service.zig");
+const start_button = @import("start_button.zig");
+const Bar = @import("native.zig");
+const capture_folder_id = Bar.capture_folder_id;
+const transfer_id = Bar.transfer_id;
+const workspace_id = Bar.workspace_id;
+const Box = Bar.Box;
+const StripPaint = Bar.StripPaint;
+
+test "native taskbar raster clips transparent foreground without changing pixels" {
+    const allocator = std.testing.allocator;
+    const width = 1920;
+    const height = 52;
+    const output = try allocator.alloc(u32, width * height);
+    defer allocator.free(output);
+    const reference = try allocator.alloc(u32, width * height);
+    defer allocator.free(reference);
+    const logo_pixels = [_]u32{ 0xffff0000, 0x80008000, 0x40000040, 0 };
+    const logo: icons.Entry = .{ .id = 1, .pixels = &logo_pixels, .size = 2 };
+    const button_extent = metrics.buttonSize();
+    const nowNs = @import("platform").clock.monotonicNs;
+    var full_ns: u64 = 0;
+    var clipped_ns: u64 = 0;
+    for ([_]bool{ false, true }) |vertical| {
+        const w: i32 = if (vertical) height else width;
+        const h: i32 = if (vertical) width else height;
+        for ([_]bool{ false, true }) |flush| {
+            for ([_]start_button.Paint{
+                .{ .hover = 0, .open_amt = 0 },
+                .{ .hover = 1, .open_amt = 0 },
+                .{ .hover = 0.4, .open_amt = 1 },
+            }, 0..) |sample, index| {
+                const painter: StripPaint = .{
+                    .look = .{ .width = @floatFromInt(w), .height = @floatFromInt(h), .radius = 12, .outline = 1, .flush = flush, .top = false, .side = if (vertical) .left else null },
+                    .start = .{ .x = 4, .y = 4, .width = button_extent, .height = button_extent },
+                    .logo = if (index == 0) null else logo,
+                    .sample = sample,
+                    .capture = .{ .x = if (vertical) 2 else 260, .y = if (vertical) 240 else 0, .width = if (vertical) height - 4 else 118, .height = if (vertical) button_extent else height },
+                    .capture_hover = sample.hover,
+                    .capture_press = if (index == 2) Taskbar.press_scale else 1,
+                };
+                var started = nowNs();
+                painter.render(reference, w, h, false);
+                full_ns += nowNs() - started;
+                started = nowNs();
+                painter.render(output, w, h, true);
+                clipped_ns += nowNs() - started;
+                try std.testing.expectEqualSlices(u32, reference, output);
+            }
+        }
+    }
+    std.debug.print("\nnative taskbar strip: full {d} us, clipped {d} us (12 paints each)\n", .{ full_ns / 1000, clipped_ns / 1000 });
+}
+
+test "native settings entry requests switch retained hosts after dispatch" {
+    var bar: Bar = .{ .work = .{ .width = 960, .height = 700 } };
+    defer bar.deinit();
+    bar.start.settings_requested = true;
+    bar.runMenuRequests();
+    try std.testing.expect(bar.settings.open and bar.menuOpen());
+    try std.testing.expectEqual(@import("native_settings.zig").Page.general, bar.settings.page);
+    bar.dismiss();
+    try std.testing.expect(!bar.menuOpen());
+    bar.volume.show();
+    try std.testing.expect(bar.volume.open);
+    bar.volume.settings_requested = true;
+    bar.runMenuRequests();
+    try std.testing.expect(!bar.volume.open and bar.settings.open);
+    try std.testing.expectEqual(@import("native_settings.zig").Page.audio, bar.settings.page);
+    bar.dismiss();
+    try std.testing.expect(!bar.menuOpen());
+}
+
+test "native capture receipt fits each bar edge and does not replace active capture control" {
+    var bar: Bar = .{ .output = .{ .width = 1000, .height = 800 }, .capture_completed = true };
+    defer bar.deinit();
+    for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.position = position;
+        bar.arrange();
+        const folder = bar.capture_folder_box;
+        const dismiss_box = bar.capture_dismiss_box;
+        try std.testing.expect(folder.width > 0 and dismiss_box.width > 0);
+        try std.testing.expect(folder.x >= 0 and folder.y >= 0 and folder.x + folder.width <= bar.box.width and folder.y + folder.height <= bar.box.height);
+        try std.testing.expect(dismiss_box.x >= 0 and dismiss_box.y >= 0 and dismiss_box.x + dismiss_box.width <= bar.box.width and dismiss_box.y + dismiss_box.height <= bar.box.height);
+        if (position.vertical()) try std.testing.expect(folder.y + folder.height <= dismiss_box.y) else try std.testing.expect(folder.x + folder.width <= dismiss_box.x);
+        try std.testing.expectEqual(@as(i32, 0), bar.capture_box.width);
+    }
+    bar.capturing = true;
+    bar.arrange();
+    try std.testing.expect(bar.capture_box.width > 0);
+    try std.testing.expectEqual(@as(i32, 0), bar.capture_folder_box.width);
+    bar.capturing = false;
+    bar.capture_completed = false;
+    bar.arrange();
+    try std.testing.expectEqual(@as(i32, 0), bar.capture_folder_box.width);
+    try std.testing.expectEqual(@as(i32, 0), bar.capture_dismiss_box.width);
+}
+
+test "native capture tooltip follows actual symbolic controls and dismisses with the receipt" {
+    var history: @import("../capture/folder_history.zig").History = .{};
+    try std.testing.expect(history.remember(.screenshots, "/tmp/capture.png"));
+    var bar: Bar = .{
+        .output = .{ .width = 1000, .height = 800 },
+        .capture_history = &history,
+        .capture_completed = true,
+        .visible = true,
+    };
+    defer bar.deinit();
+    for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.position = position;
+        bar.arrange();
+        bar.hover = capture_folder_id;
+        const target = bar.captureTooltip().?;
+        try std.testing.expectEqualStrings(@import("i18n").tr("Open screenshots folder"), target.label);
+        try std.testing.expect(target.anchor.contains(@floatFromInt(bar.box.x + bar.capture_folder_box.x + 1), @floatFromInt(bar.box.y + bar.capture_folder_box.y + 1)));
+        bar.pressed = capture_folder_id;
+        try std.testing.expect(bar.captureTooltip() == null);
+        bar.pressed = 0;
+    }
+    try std.testing.expect(history.dismiss());
+    try std.testing.expect(bar.captureTooltip() == null);
+}
+
+test "native capture multihead picker stays sized to the selected secondary output" {
+    var bar: Bar = .{ .output = .{ .width = 1000, .height = 600 } };
+    defer bar.deinit();
+    bar.picker.show(.{ .head = 1, .x = -800, .y = -120, .width = 800, .height = 900, .layout_revision = 32 }, true);
+    bar.arrange();
+    try std.testing.expect(bar.picker.open);
+    try std.testing.expectEqual(@as(i32, 800), bar.picker.box.width);
+    try std.testing.expectEqual(@as(i32, 900), bar.picker.box.height);
+    try std.testing.expectEqual(@as(u32, 1), bar.picker.output.?.head);
+    try std.testing.expectEqual(@as(i32, 1000), bar.output.width);
+    _ = bar.picker.motion(100, 200, true, null);
+    bar.picker.button(0x110, true);
+    _ = bar.picker.motion(900, 920, true, null);
+    bar.picker.button(0x110, false);
+    const request = bar.picker.take().?.region;
+    try std.testing.expectEqual(@as(u32, 1), request.output.head);
+    try std.testing.expectEqual(@as(i32, -800), request.output.x);
+    try std.testing.expectEqual(@as(i32, 700), request.box.width);
+    try std.testing.expectEqual(@as(i32, 700), request.box.height);
+}
+
+test "native recording controls keep duration and stop separate, then collapse receipt" {
+    var bar: Bar = .{ .output = .{ .width = 1000, .height = 800 }, .capturing = true, .recording_status = .recording };
+    defer bar.deinit();
+    for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.position = position;
+        bar.arrange();
+        try std.testing.expect(bar.recording_duration_box.width > 0 and bar.capture_box.width > 0);
+        if (position.vertical()) try std.testing.expect(bar.recording_duration_box.y + bar.recording_duration_box.height <= bar.capture_box.y) else try std.testing.expect(bar.recording_duration_box.x + bar.recording_duration_box.width <= bar.capture_box.x);
+    }
+    bar.position = .bottom;
+    bar.capturing = false;
+    bar.recording_status = .idle;
+    bar.capture_completed = true;
+    bar.completion_progress = 0;
+    bar.arrange();
+    const large = bar.capture_folder_box.width;
+    bar.completion_progress = 1;
+    bar.arrange();
+    try std.testing.expect(bar.capture_folder_box.width < large);
+    try std.testing.expect(bar.capture_folder_box.x + bar.capture_folder_box.width <= bar.capture_dismiss_box.x);
+}
+
+test "native battery badge follows hardware presence and paints the shared details at all edges" {
+    var bar: Bar = .{ .output = .{ .width = 900, .height = 650 } };
+    defer bar.deinit();
+    bar.arrange();
+    try std.testing.expectEqual(@as(i32, 0), bar.battery_box.width);
+    const state: @import("battery.zig").State = .{ .valid = true, .present = true, .percent = 42, .discharging = true, .health = 90, .full_wh = 49.2, .cycles = 30, .remaining_minutes = 75 };
+    try std.testing.expect(bar.applyBattery(state));
+    try std.testing.expect(!bar.applyBattery(state));
+    for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.position = position;
+        bar.arrange();
+        const badge = bar.battery_box;
+        try std.testing.expect(badge.width > 0 and badge.height > 0);
+        try std.testing.expect(badge.x >= 0 and badge.y >= 0 and badge.x + badge.width <= bar.box.width and badge.y + badge.height <= bar.box.height);
+        const pixels = try std.testing.allocator.alloc(u32, @intCast(bar.box.width * bar.box.height));
+        defer std.testing.allocator.free(pixels);
+        try bar.paint(pixels.ptr);
+        try std.testing.expect(pixels[@intCast((badge.y + @divTrunc(badge.height, 2)) * bar.box.width + badge.x + @divTrunc(badge.width, 2))] != 0);
+        bar.battery.show();
+        bar.layoutMenu();
+        try std.testing.expect(bar.menuOpen());
+        const popup = bar.battery.box;
+        try std.testing.expect(popup.width > 0 and popup.height > 0);
+        try std.testing.expect(popup.x >= bar.work.x and popup.y >= bar.work.y and popup.x + popup.width <= bar.work.x + bar.work.width and popup.y + popup.height <= bar.work.y + bar.work.height);
+        const menu_pixels = try std.testing.allocator.alloc(u32, @intCast(popup.width * popup.height));
+        defer std.testing.allocator.free(menu_pixels);
+        try std.testing.expect(bar.menuPaint(menu_pixels.ptr));
+        try std.testing.expect(menu_pixels[menu_pixels.len / 2 + @as(usize, @intCast(@divTrunc(popup.width, 2)))] != 0);
+        _ = bar.battery.motion(-1, -1, false);
+        bar.battery.button(true);
+        try std.testing.expect(!bar.menuOpen());
+    }
+    bar.battery.show();
+    try std.testing.expect(bar.applyBattery(.{ .valid = true }));
+    try std.testing.expect(!bar.menuOpen());
+    bar.arrange();
+    try std.testing.expectEqual(@as(i32, 0), bar.battery_box.width);
+    _ = bar.applyBattery(state);
+    bar.sections.setVisible(.battery, false);
+    bar.arrange();
+    try std.testing.expectEqual(@as(i32, 0), bar.battery_box.width);
+}
+
+test "native network view automatic tray presence and removal close the correct anchor" {
+    const t = std.testing;
+    const network_module = @import("../network/manager.zig");
+    const manager = try t.allocator.create(network_module.Manager);
+    defer t.allocator.destroy(manager);
+    manager.* = .{ .port = undefined, .available = true };
+    var bar: Bar = .{ .output = .{ .width = 900, .height = 650 } };
+    defer bar.deinit();
+    bar.arrange();
+    try t.expectEqual(@as(i32, 0), bar.wifi_box.width);
+    bar.network.manager = manager;
+    bar.network_presence = .{ .wifi = true, .wired = true };
+    for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.position = position;
+        bar.arrange();
+        for ([_]Box{ bar.wifi_box, bar.wired_box }) |bounds| {
+            try t.expect(bounds.width > 0 and bounds.height > 0);
+            try t.expect(bounds.x >= 0 and bounds.y >= 0 and bounds.x + bounds.width <= bar.box.width and bounds.y + bounds.height <= bar.box.height);
+        }
+    }
+    bar.network.open = true;
+    bar.network.mode = .wired;
+    bar.arrange();
+    try t.expect(bar.network.open and bar.network.box.width > 0);
+    bar.network_presence.wired = false;
+    bar.arrange();
+    try t.expect(!bar.network.open);
+    try t.expectEqual(@as(i32, 0), bar.wired_box.width);
+    try t.expect(bar.wifi_box.width > 0);
+}
+
+test "native input source model tray is automatic and its selector fits all taskbar edges" {
+    const t = std.testing;
+    const Model = @import("../input_sources/native.zig");
+    const Source = @import("../input_sources/model.zig").Source;
+    const source_list = [_]Source{
+        .{ .kind = .xkb, .id = "us", .name = "English (US)", .label = "EN", .group = 0 },
+        .{ .kind = .xkb, .id = "de", .name = "German", .label = "DE", .group = 1 },
+    };
+    var model: Model = .{ .list = &source_list, .layout_count = 2, .group = 0, .managed = true, .can_change = true };
+    defer model.deinit();
+    var bar: Bar = .{ .output = .{ .width = 900, .height = 650 } };
+    defer bar.deinit();
+    bar.sources.model = &model;
+    bar.network_presence.input_sources = true;
+    for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.position = position;
+        bar.arrange();
+        try t.expect(bar.source_box.width > 0);
+        bar.sources.show();
+        bar.arrange();
+        const popup = bar.sources.box;
+        try t.expect(popup.width > 0 and popup.height > 0);
+        try t.expect(popup.x >= bar.work.x and popup.y >= bar.work.y and popup.x + popup.width <= bar.work.x + bar.work.width and popup.y + popup.height <= bar.work.y + bar.work.height);
+        bar.dismiss();
+    }
+    bar.network_presence.input_sources = false;
+    bar.arrange();
+    try t.expectEqual(@as(i32, 0), bar.source_box.width);
+}
+
+test "native transfer panel tray follows real model on all taskbar edges and opens the shared view" {
+    const t = std.testing;
+    var bar: Bar = .{};
+    defer bar.deinit();
+    var app: @import("../desktop/app.zig").App = .{ .worker = undefined };
+    defer app.deinit();
+    var model: @import("../transfers/model.zig").Model = .{};
+    bar.output = .{ .width = 900, .height = 700 };
+    bar.arrange();
+    try t.expect(bar.transfer_box.width == 0);
+    try t.expect(try model.applyLine(t.allocator, "{\"version\":1,\"event\":\"snapshot\",\"sequence\":1,\"jobs\":[{\"id\":5,\"kind\":\"copy\",\"state\":\"running\",\"label\":\"file\"}]}"));
+    bar.applyTransfers(&model, 17);
+    for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.position = position;
+        bar.arrange();
+        try t.expect(bar.transfer_box.width > 0 and bar.transfer_box.height > 0);
+        try t.expect(bar.transfer_box.x >= 0 and bar.transfer_box.x + bar.transfer_box.width <= bar.box.width);
+        try t.expect(bar.transfer_box.y >= 0 and bar.transfer_box.y + bar.transfer_box.height <= bar.box.height);
+    }
+    bar.hover = transfer_id;
+    _ = bar.button(@ptrCast(&bar), 0x110, true, &app);
+    _ = bar.button(@ptrCast(&bar), 0x110, false, &app);
+    try t.expect(bar.transfers.open and bar.menuOpen() and bar.transfers.box.width > 0);
+    const pixels = try t.allocator.alloc(u32, @intCast(bar.transfers.box.width * bar.transfers.box.height));
+    defer t.allocator.free(pixels);
+    try t.expect(bar.menuPaint(pixels.ptr));
+    model.disconnected();
+    bar.applyTransfers(&model, 18);
+    bar.arrange();
+    try t.expect(!bar.transfers.open and bar.transfer_box.width == 0);
+}
+
+test "native workspace selector follows Start section and opens actual numbered cells" {
+    const t = std.testing;
+    var bar: Bar = .{ .workspace_available = true, .workspace_state = .{ .enabled = true, .current = 4, .existing = 9, .occupied = 8 } };
+    defer bar.deinit();
+    var app: @import("../desktop/app.zig").App = .{ .worker = undefined };
+    defer app.deinit();
+    bar.output = .{ .width = 900, .height = 700 };
+    for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.position = position;
+        bar.arrange();
+        try t.expect(bar.workspace_box.width > 0 and bar.workspace_box.height > 0);
+        try t.expect(bar.workspace_box.x >= 0 and bar.workspace_box.x + bar.workspace_box.width <= bar.box.width);
+        try t.expect(bar.workspace_box.y >= 0 and bar.workspace_box.y + bar.workspace_box.height <= bar.box.height);
+    }
+    bar.hover = workspace_id;
+    _ = bar.button(@ptrCast(&bar), 0x110, true, &app);
+    _ = bar.button(@ptrCast(&bar), 0x110, false, &app);
+    try t.expect(bar.workspace_menu.open and bar.menuOpen() and bar.workspace_menu.box.width > 0);
+    const pixels = try t.allocator.alloc(u32, @intCast(bar.workspace_menu.box.width * bar.workspace_menu.box.height));
+    defer t.allocator.free(pixels);
+    try t.expect(bar.menuPaint(pixels.ptr));
+    const selected = bar.workspace_menu.cellGlobal(12);
+    _ = bar.workspace_menu.motion(@floatFromInt(selected.x + 4), @floatFromInt(selected.y + 4), true);
+    _ = bar.button(@ptrCast(&bar), 0x110, true, &app);
+    _ = bar.button(@ptrCast(&bar), 0x110, false, &app);
+    try t.expectEqual(@as(?u32, 12), bar.workspace_selection);
+}
+
+test "native battery real retained taskbar does not request decoration-only frames" {
+    ui.anim.setNowMs(100);
+    defer ui.anim.setNowMs(null);
+    const state: @import("battery.zig").State = .{ .valid = true, .present = true, .percent = 42, .discharging = true };
+    var bar: Bar = .{};
+    defer bar.deinit();
+    try std.testing.expect(bar.applyBattery(state));
+    try std.testing.expect(bar.dirty);
+    bar.dirty = false;
+    var plugged = state;
+    plugged.plugged = true;
+    plugged.discharging = false;
+    plugged.charging = true;
+    try std.testing.expect(bar.applyBattery(plugged));
+    try std.testing.expect(bar.dirty and bar.battery.state.plugged and bar.battery.state.charging);
+    bar.dirty = false;
+    var delay: c_int = 60_000;
+    for (0..80) |index| {
+        const now = 100 + @as(i64, @intCast(index)) * 16;
+        try std.testing.expect(!bar.stepBatteryDecoration(now, &delay));
+        try std.testing.expect(!bar.dirty);
+        try std.testing.expectEqual(@as(c_int, 60_000), delay);
+        try std.testing.expectEqual(@as(f32, 1), BatteryDecoration.value(bar.battery_decoration, &bar.battery_shimmer, now));
+    }
+    try std.testing.expect(!bar.applyBattery(plugged));
+    try std.testing.expect(!bar.dirty);
+    plugged.percent = 43;
+    try std.testing.expect(bar.applyBattery(plugged));
+    try std.testing.expect(bar.dirty and bar.battery.state.percent == 43);
+    bar.dirty = false;
+    try std.testing.expect(bar.applyBattery(state));
+    try std.testing.expect(bar.dirty and !bar.battery.state.plugged);
+    bar.dirty = false;
+    try std.testing.expect(bar.applyBattery(.{}));
+    try std.testing.expect(bar.dirty and bar.battery.state.percent == null);
+}
+
+test "native battery private legacy control still starts the real connection sweep" {
+    ui.anim.setNowMs(100);
+    defer ui.anim.setNowMs(null);
+    const prior_reduced = ui.anim.reducedMotion();
+    ui.anim.setReducedMotion(false);
+    defer ui.anim.setReducedMotion(prior_reduced);
+    var bar: Bar = .{};
+    defer bar.deinit();
+    bar.configureBatteryDiagnostic("legacy", true, true, true);
+    try std.testing.expect(bar.applyBattery(.{ .valid = true, .present = true, .percent = 42, .plugged = true, .charging = true }));
+    bar.dirty = false;
+    var delay: c_int = 60_000;
+    // A real animation is active before its first sampling tick.
+    try std.testing.expect(!bar.battery_shimmer.sweep.settled(500));
+    _ = bar.stepBatteryDecoration(500, &delay);
+    try std.testing.expectEqual(@as(c_int, 16), delay);
+    try std.testing.expect(bar.battery_diagnostic.?.armed == 1);
+    try std.testing.expect(BatteryDecoration.value(bar.battery_decoration, &bar.battery_shimmer, 500) < 1);
+}

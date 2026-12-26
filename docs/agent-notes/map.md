@@ -24,6 +24,10 @@ shared widget state lives in `src/ipc/widget_tree.zig`.
 
 The rules for splitting are in the root [AGENTS.md](../../AGENTS.md).
 
+The native taskbar host in `taskbar/native.zig` keeps the model and frame step.
+Layout, painting, input and inspection live in `taskbar/native_bar_*.zig`,
+with the integration tests in `taskbar/native_tests.zig`.
+
 Large types are spread over sibling files by concern. A TitleCase host keeps
 its methods in a lowercase directory: `Toplevel.zig` (`toplevel/`),
 `Input.zig` (`input/`), `Taskbar.zig` (`taskbar/`), `Server.zig` (`server/`),
