@@ -21,37 +21,29 @@ def check_desktop_mode_menu(ipc, cfg):
                        '"right:tray","right:battery","~right:wifi","right:volume","right:clock"]\n'
                        '[animations]\nenabled = false\n')
         ipc.reload_config()
+        ui = UIDriver(ipc)
         def mode_item():
-            return next((w for w in ipc.get_widget_tree('taskbar')['widgets']
-                         if w['name'] == 'desktop_mode'), None)
-        b = wait_for(mode_item, 'desktop mode item')['global_box']
-        x, y = round(b['x'] + b['width'] / 2), round(b['y'] + b['height'] / 2)
+            return ui.panel_target('taskbar', 'tray_desktop_mode')
         def open_menu():
-            ipc.click_at(x, y, button=0x111)
+            ui.panel_click('taskbar', 'tray_desktop_mode', button=0x111)
             ipc.wait_for_frame()
         def check_mode(mode):
             assert mode_item()['label'] == mode
             assert (ipc.get_workspaces()[0]['name'] == 'Canvas') == (mode == 'Canvas')
-            # The mode applies at once and is saved a moment later.
             wait_for(lambda: tomllib.loads(cfg.read_text())['compositor']['desktop_mode'] == mode.lower(),
-                     f'{mode} saved')
+                     f'{mode} saved on {edge} taskbar')
 
         open_menu()
         ipc.key_press('Escape')
         check_mode('Canvas')
         open_menu()
-        # Classic, Canvas, Tiling and Scrolling, in that order from the top.
-        modes = ('Classic', 'Canvas', 'Tiling', 'Scrolling')
-        def row_y(mode):
-            index = modes.index(mode)
-            return b['y'] + b['height'] + 26 + 34 * index if edge == 'top' else b['y'] - 26 - 34 * (len(modes) - 1 - index)
-        ipc.click_at(x, row_y('Tiling'))
+        ui.panel_click('taskbar', 'desktop_mode_tiling')
         check_mode('Tiling')
         open_menu()
-        ipc.click_at(x, row_y('Tiling'))
+        ui.panel_click('taskbar', 'desktop_mode_tiling')
         check_mode('Tiling')  # choosing the checked row is idempotent
         open_menu()
-        ipc.click_at(x, row_y('Scrolling'))
+        ui.panel_click('taskbar', 'desktop_mode_scrolling')
         check_mode('Scrolling')
         assert ipc.get_workspaces()[0]['layout'] == 'scrolling', ipc.get_workspaces()
         open_menu()
@@ -217,11 +209,13 @@ def run():
                     assert zone_of(name) == expected, name
                 # Each row's Left/Center/Right buttons move the item like a drop.
                 for zone, fraction in ((0, 1 / 6), (1, 0.5), (2, 5 / 6)):
-                    segmented = ui.scroll_into_view('taskbar_wired_section')['global_box']
-                    ipc.click_at(int(segmented['x'] + segmented['width'] * fraction), int(segmented['y'] + segmented['height'] / 2))
+                    segmented = ui.scroll_into_view('taskbar_wired_section', panel='control_center')
+                    ui.panel_click('control_center', segmented['path'], at={'x': fraction, 'y': 0.5})
                     ipc.wait_for_panel_settled('control_center')
-                    assert zone_of('wired') == zone, f'wired moved to {zones[zone]} by its buttons'
-                    assert f'{zones[zone]}:wired' in [entry.lstrip('-~') for entry in tomllib.loads(cfg.read_text())['compositor']['taskbar_items']]
+                    wait_for(lambda: zone_of('wired') == zone, f'wired moved to {zones[zone]} by its buttons')
+                    wait_for(lambda: f'{zones[zone]}:wired' in [
+                        entry.lstrip('-~') for entry in tomllib.loads(cfg.read_text())['compositor']['taskbar_items']
+                    ], f'wired saved in {zones[zone]}')
                 for name in ('wifi', 'wired'):
                     assert not ui.scroll_into_view(f'taskbar_{name}_visible')['on'], f'{name} is off without its hardware'
                 toggle = ui.scroll_into_view('taskbar_capture_visible')

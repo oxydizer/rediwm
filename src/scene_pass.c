@@ -1,6 +1,8 @@
 // Stage 3 drawing backend. No output, scene traversal or geometry policy here.
 #include "scene_pass_internal.h"
-#include <gles_sources.h>
+#include "scene_dmabuf.h"
+#include <drm_fourcc.h>
+#include "scene_program_build.h"
 
 // The parts: this file holds the renderer, its GL state and programs;
 // scene_pass_draw.c the pass and its draws (rects, textures, shapes, shadows,
@@ -15,8 +17,7 @@ static bool scene_pass_is_own(const struct gl_state *s, EGLContext own) {
 }
 bool scene_pass_enter(struct rediwm_scene_renderer *r, struct gl_state *s) {
     if (r->vk) return true;
-    struct wlr_egl *egl = wlr_gles2_renderer_get_egl(r->renderer);
-    s->display = wlr_egl_get_display(egl);
+    s->display = r->egl.display;
     s->previous_display = eglGetCurrentDisplay();
     s->context = eglGetCurrentContext();
     s->draw = eglGetCurrentSurface(EGL_DRAW);
@@ -25,7 +26,7 @@ bool scene_pass_enter(struct rediwm_scene_renderer *r, struct gl_state *s) {
     // wlroots upload and pass saves the current context and restores it; restoring
     // "none" unbinds, which makes Mesa flush and rebind on the next call (6% of a
     // frame's instructions, kernel time on top). Bound, the restores are no-ops.
-    const EGLContext own = wlr_egl_get_context(egl);
+    const EGLContext own = r->egl.context;
     if (s->context == EGL_NO_CONTEXT) {
         s->previous_display = s->display;
         s->context = own;
@@ -89,77 +90,33 @@ void scene_pass_leave(struct rediwm_scene_renderer *r, struct gl_state *s) {
     glBlendEquationSeparate(s->equation_rgb, s->equation_alpha);
     (s->blend ? glEnable : glDisable)(GL_BLEND);
     (s->scissor ? glEnable : glDisable)(GL_SCISSOR_TEST);
-    if (scene_pass_is_own(s, wlr_egl_get_context(wlr_gles2_renderer_get_egl(r->renderer)))) return;
+    if (scene_pass_is_own(s, r->egl.context)) return;
     if (s->previous_display != EGL_NO_DISPLAY)
         eglMakeCurrent(s->previous_display, s->draw, s->read, s->context);
     else
         eglMakeCurrent(s->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 }
 
-static GLuint shader(GLenum type, const char *prefix, const char *source) {
-    GLuint id = glCreateShader(type);
-    if (!id) return 0;
-    const char *strings[] = {prefix, source};
-    glShaderSource(id, 2, strings, NULL);
-    glCompileShader(id);
-    GLint ok;
-    glGetShaderiv(id, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        char log[512];
-        glGetShaderInfoLog(id, sizeof(log), NULL, log);
-        wlr_log(WLR_ERROR, "scene pass shader: %s", log);
-        glDeleteShader(id);
-        return 0;
-    }
-    return id;
+static void report_shader_error(const char *log) {
+    wlr_log(WLR_ERROR, "scene pass shader: %s", log);
 }
 bool scene_pass_program_init(struct rediwm_scene_renderer *r, struct program *p, unsigned bit, enum shader_family family, unsigned flags) {
-    *p = (struct program){0};
-    p->bit = bit;
-    p->family = family;
-    p->flags = flags;
-    p->packed = r->vk != NULL;
-    if (p->packed) {
-        p->id = 1 + 16 * family + flags;
-        get_locations(p, family, flags);
-        return true;
-    }
-    const struct shader_sources *source = &shader_sources[family];
-    const char *prefix = source->prefix[flags];
-    GLuint vs = shader(GL_VERTEX_SHADER, prefix, source->vert);
-    GLuint fs = shader(GL_FRAGMENT_SHADER, prefix, source->frag);
-    if (vs && fs) {
-        p->id = glCreateProgram();
-        glAttachShader(p->id, vs);
-        glAttachShader(p->id, fs);
-        glBindAttribLocation(p->id, 0, "position");
-        glLinkProgram(p->id);
-        GLint ok;
-        glGetProgramiv(p->id, GL_LINK_STATUS, &ok);
-        // The linked executable owns everything needed for draws. Deleting an
-        // attached shader only marks it for deletion; detach it as well so the
-        // driver can release its source and compiler IR now.
-        glDetachShader(p->id, vs);
-        glDetachShader(p->id, fs);
-        if (!ok) {
-            glDeleteProgram(p->id);
-            p->id = 0;
-        }
-    }
-    glDeleteShader(vs);
-    glDeleteShader(fs);
-    if (!p->id) return false;
-    get_locations(p, family, flags);
-    // Samplers default to unit 0, and two of different types there (the external
-    // program's `tex` and `front`) make every draw invalid: `front` is unit 1.
-    if (p->loc.front.location >= 0) {
-        glUseProgram(p->id);
-        glUniform1i(p->loc.front.location, 1);
-    }
-    return true;
+    return scene_program_build(p, bit, family, flags, r->vk != NULL, report_shader_error);
 }
 #ifndef REDIWM_HAS_VULKAN
 const struct scene_vk_backend scene_vk = {0};
+struct wlr_renderer *rediwm_owned_vulkan_create(struct wlr_backend *backend) {
+    (void)backend;
+    return NULL;
+}
+struct wlr_allocator *rediwm_owned_vulkan_allocator(struct wlr_renderer *renderer) {
+    (void)renderer;
+    return NULL;
+}
+bool rediwm_renderer_is_owned_vulkan(struct wlr_renderer *renderer) {
+    (void)renderer;
+    return false;
+}
 #endif
 bool rediwm_vulkan_automatic_candidate(void) {
     return scene_vk.automatic_candidate && scene_vk.automatic_candidate();
@@ -172,7 +129,8 @@ bool rediwm_vulkan_available(int drm_fd, struct wlr_allocator *allocator) {
 }
 bool rediwm_vulkan_built(void) { return scene_vk.matches != NULL; }
 struct rediwm_upload_observer rediwm_scene_renderer_upload_observer(struct rediwm_scene_renderer *r) {
-    return r->vk ? (struct rediwm_upload_observer){r->vk, scene_vk.uploaded} : (struct rediwm_upload_observer){0};
+    if (!r->vk || rediwm_renderer_is_owned_vulkan(r->renderer)) return (struct rediwm_upload_observer){0};
+    return (struct rediwm_upload_observer){r->vk, scene_vk.uploaded};
 }
 struct wl_signal *rediwm_scene_renderer_busy(struct rediwm_scene_renderer *r) {
     return r->vk ? scene_vk.busy(r->vk) : NULL;
@@ -183,27 +141,39 @@ bool rediwm_renderer_is_vulkan(struct wlr_renderer *renderer) {
 
 struct rediwm_scene_renderer *rediwm_scene_renderer_create_for_output(struct wlr_renderer *renderer,
         struct wlr_allocator *allocator, struct wl_event_loop *loop) {
-    if (!rediwm_renderer_is_vulkan(renderer)) return rediwm_scene_renderer_create(renderer);
+    if (!rediwm_renderer_is_vulkan(renderer)) {
+        struct rediwm_scene_renderer *gles = rediwm_scene_renderer_create(renderer);
+        if (gles && allocator && gles->has_sync && rediwm_renderer_is_owned_gles(renderer)) {
+            struct wlr_buffer *probe = rediwm_scene_allocate_buffer(gles, allocator, DRM_FORMAT_ARGB8888, 64, 64);
+            gles->exchange_fences = scene_dmabuf_exchange_supported(probe);
+            wlr_buffer_drop(probe);
+            if (!gles->exchange_fences)
+                wlr_log(WLR_INFO, "DMA-BUF sync file exchange unavailable, using driver implicit sync");
+        }
+        return gles;
+    }
     struct rediwm_scene_renderer *r = calloc(1, sizeof(*r));
     if (!r) return NULL;
     r->renderer = renderer;
-    r->vk = scene_vk.create(renderer, allocator, loop);
+    r->vk = scene_vk.create(r, allocator, loop);
     if (!r->vk) { free(r); return NULL; }
     r->has_sync = renderer->features.timeline;
     r->has_shapes = r->shapes_tried = scene_pass_program_init(r, &r->shaped, PROGRAM_BIT_SHAPED, SHADER_SHAPED, 0);
     return r;
 }
 struct rediwm_scene_renderer *rediwm_scene_renderer_create(struct wlr_renderer *renderer) {
-    if (!wlr_renderer_is_gles2(renderer)) return NULL;
+    struct gles_context egl;
+    if (!gles_context_get(renderer, &egl)) return NULL;
     struct rediwm_scene_renderer *r = calloc(1, sizeof(*r));
     if (!r) return NULL;
     r->renderer = renderer;
+    r->egl = egl;
     wl_list_init(&r->yuv_images);
-    r->has_external = wlr_gles2_renderer_check_ext(renderer, "GL_OES_EGL_image_external");
+    r->has_external = gles_extension(renderer, "GL_OES_EGL_image_external");
     r->gen_vertex_arrays = (PFNGLGENVERTEXARRAYSOESPROC)eglGetProcAddress("glGenVertexArraysOES");
     r->bind_vertex_array = (PFNGLBINDVERTEXARRAYOESPROC)eglGetProcAddress("glBindVertexArrayOES");
     r->delete_vertex_arrays = (PFNGLDELETEVERTEXARRAYSOESPROC)eglGetProcAddress("glDeleteVertexArraysOES");
-    r->has_vao = wlr_gles2_renderer_check_ext(renderer, "GL_OES_vertex_array_object") &&
+    r->has_vao = gles_extension(renderer, "GL_OES_vertex_array_object") &&
         r->gen_vertex_arrays && r->bind_vertex_array && r->delete_vertex_arrays;
     r->create_sync = (PFNEGLCREATESYNCKHRPROC)eglGetProcAddress("eglCreateSyncKHR");
     r->destroy_sync = (PFNEGLDESTROYSYNCKHRPROC)eglGetProcAddress("eglDestroySyncKHR");
@@ -213,6 +183,8 @@ struct rediwm_scene_renderer *rediwm_scene_renderer_create(struct wlr_renderer *
         r->destroy_sync && r->wait_sync && r->dup_fence;
     struct gl_state state;
     if (!scene_pass_enter(r, &state)) { free(r); return NULL; }
+    const char *vendor = (const char *)glGetString(GL_VENDOR);
+    r->split_linear_yuv = vendor && strstr(vendor, "NVIDIA");
     GLint texture_limit = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &texture_limit);
     glGetIntegerv(GL_MAX_VIEWPORT_DIMS, r->target_limit);
@@ -241,12 +213,16 @@ struct rediwm_scene_renderer *rediwm_scene_renderer_create(struct wlr_renderer *
     }
     scene_pass_leave(r, &state);
     if (!ok) { free(r); return NULL; }
+    gles_set_scene(renderer, r);
     return r;
 }
 void rediwm_scene_renderer_destroy(struct rediwm_scene_renderer *r) {
     if (!r) return;
     assert(!r->active);
-    if (!r->vk) scene_pass_yuv_finish(r);
+    if (!r->vk) {
+        gles_set_scene(r->renderer, NULL);
+        scene_pass_yuv_finish(r);
+    }
     struct gl_state state;
     if (scene_pass_enter(r, &state)) {
         if (!r->vk) {

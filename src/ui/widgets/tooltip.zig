@@ -7,6 +7,7 @@ const Renderer = @import("../paint.zig").Renderer;
 const Rect = @import("field.zig").Rect;
 
 pub const radius: f32 = 8;
+pub const delay_ms = 1500;
 const padding_x: f32 = 10;
 const padding_y: f32 = 6;
 const line_height: f32 = 18;

@@ -15,20 +15,18 @@ pub const Apps = struct {
     calculator: *std.Build.Step.Compile,
     widget_factory: *std.Build.Step.Compile,
     theme_editor: *std.Build.Step.Compile,
-    settings: *std.Build.Step.Compile,
+    settings: ?*std.Build.Step.Compile,
     clock: *std.Build.Step.Compile,
     rediterm: *std.Build.Step.Compile,
     editor: *std.Build.Step.Compile,
     pdf: *std.Build.Step.Compile,
     share_picker: *std.Build.Step.Compile,
-    /// Null where there is no isolated decoder (FreeBSD).
-    install_image_worker: ?*std.Build.Step,
 };
 
 /// Files (with its terminal and transfers helpers), Images, System Monitor,
 /// Calculator, Clock, RediTerm, the text editor, the PDF viewer and the share picker, with
 /// their desktop entries and build steps.
-pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
+pub fn add(ctx: Context, video_install_step: *std.Build.Step, include_settings: bool, image_worker_step: ?*std.Build.Step) Apps {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
@@ -203,44 +201,9 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     files_step.dependOn(&install_images.step);
     files_step.dependOn(&images_entry.step);
 
-    var image_worker_step: ?*std.Build.Step = null;
-    if (target.result.os.tag == .linux) {
-        const image_worker = b.addExecutable(.{
-            .name = "rediwm-image-decode",
-            .root_module = b.createModule(.{
-                .root_source_file = b.path("src/svg_decode_main.zig"),
-                .target = target,
-                .optimize = optimize,
-                .link_libc = true,
-            }),
-            .use_llvm = use_llvm,
-            .use_lld = use_llvm,
-        });
-        image_worker.root_module.addImport("platform", ctx.platform_mod);
-        support.linkSvg(image_worker.root_module, ctx.target_svg);
-        inline for (.{ "webp", "gif", "tiff" }, .{ "libwebp", "gif", "libtiff-4" }) |codec, lib| {
-            image_worker.root_module.addCSourceFile(.{ .file = b.path("src/images/" ++ codec ++ "_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-            image_worker.root_module.linkSystemLibrary(lib, .{});
-        }
-        image_worker.root_module.addCSourceFile(.{ .file = b.path("src/images/icc_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-        image_worker.root_module.linkSystemLibrary("lcms2", .{});
-        support.addThumbCodec(b, image_worker.root_module);
-        support.addWallpaperCodec(b, image_worker.root_module);
-        const install_image_worker = b.addInstallArtifact(image_worker, .{});
-        image_worker_step = &install_image_worker.step;
-        b.getInstallStep().dependOn(&install_image_worker.step);
-        files_step.dependOn(&install_image_worker.step);
-        images_step.dependOn(&install_image_worker.step);
-        const svg_decode_tests = b.addSystemCommand(&.{"python3"});
-        svg_decode_tests.addFileArg(b.path("tests/svg_decode.py"));
-        svg_decode_tests.addArtifactArg(image_worker);
-        const photo_decode_tests = b.addSystemCommand(&.{"python3"});
-        photo_decode_tests.addFileArg(b.path("tests/photo_decode.py"));
-        photo_decode_tests.addArtifactArg(image_worker);
-        const test_image_decode_step = b.step("test-image-decode", "Exercise the isolated image decoder");
-        test_image_decode_step.dependOn(&svg_decode_tests.step);
-        test_image_decode_step.dependOn(&photo_decode_tests.step);
-        b.step("test-svg-decode", "Exercise the isolated image decoder").dependOn(&svg_decode_tests.step);
+    if (image_worker_step) |step| {
+        files_step.dependOn(step);
+        images_step.dependOn(step);
     }
 
     const monitor = utility(ctx, "monitor", "system_monitor", "System Monitor");
@@ -250,7 +213,8 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     // Theme packs: the Material, each item's tokens, the TOML, a nested preview session.
     const theme_editor = utility(ctx, "theme-editor", "theme_editor", "Theme Editor");
     const clock = utility(ctx, "clock", "clock", "Clock");
-    const settings = utility(ctx, "settings", "settings", "Settings");
+    // Native retains its supported interim Settings until the standalone IPC contract is ported.
+    const settings = if (include_settings) utility(ctx, "settings", "settings", "Settings") else null;
 
     // RediTerm runs the Files terminal engine and its PTY helper.
     const rediterm = b.addExecutable(.{
@@ -328,7 +292,67 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     share_picker.root_module.addImport("wayland", wayland);
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| share_picker.root_module.linkSystemLibrary(lib, .{});
     b.installArtifact(share_picker);
-    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .widget_factory = widget_factory, .theme_editor = theme_editor, .settings = settings, .clock = clock, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker, .install_image_worker = image_worker_step };
+    inline for (.{ files, images }) |app| app.root_module.addImport("key_file", ctx.key_file_mod);
+    inline for (.{ files, images, editor, pdf, share_picker, monitor, calculator, widget_factory, theme_editor, clock, rediterm }) |app|
+        ctx.appImports(app.root_module);
+    ctx.clockImports(clock.root_module);
+    if (settings) |artifact| {
+        ctx.appImports(artifact.root_module);
+        ctx.clockImports(artifact.root_module);
+        artifact.root_module.addImport("key_file", ctx.key_file_mod);
+        artifact.root_module.addImport("xkbcommon", ctx.xkbcommon);
+        artifact.root_module.addImport("c_pulse", ctx.c.pulse);
+        artifact.root_module.addImport("c_png", ctx.c.png);
+        artifact.root_module.linkSystemLibrary("png16", .{});
+        artifact.root_module.linkSystemLibrary("libpulse", .{});
+        if (target.result.os.tag != .linux) support.addWallpaperCodec(b, artifact.root_module);
+        artifact.root_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    }
+    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .widget_factory = widget_factory, .theme_editor = theme_editor, .settings = settings, .clock = clock, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
+}
+
+/// The native desktop needs this worker even without the standalone apps.
+/// Non-Linux builds retain their existing codec path.
+pub fn addImageWorker(ctx: Context) ?*std.Build.Step {
+    const b = ctx.b;
+    const target = ctx.target;
+    const optimize = ctx.optimize;
+    const use_llvm = ctx.use_llvm;
+    if (target.result.os.tag != .linux) return null;
+    const image_worker = b.addExecutable(.{
+        .name = "rediwm-image-decode",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/svg_decode_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    image_worker.root_module.addImport("platform", ctx.platform_mod);
+    support.linkSvg(image_worker.root_module, ctx.target_svg);
+    inline for (.{ "webp", "gif", "tiff" }, .{ "libwebp", "gif", "libtiff-4" }) |codec, lib| {
+        image_worker.root_module.addCSourceFile(.{ .file = b.path("src/images/" ++ codec ++ "_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+        image_worker.root_module.linkSystemLibrary(lib, .{});
+    }
+    image_worker.root_module.addCSourceFile(.{ .file = b.path("src/images/icc_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    image_worker.root_module.linkSystemLibrary("lcms2", .{});
+    support.addThumbCodec(b, image_worker.root_module);
+    support.addWallpaperCodec(b, image_worker.root_module);
+    const install_image_worker = b.addInstallArtifact(image_worker, .{});
+    b.getInstallStep().dependOn(&install_image_worker.step);
+    const svg_decode_tests = b.addSystemCommand(&.{"python3"});
+    svg_decode_tests.addFileArg(b.path("tests/svg_decode.py"));
+    svg_decode_tests.addArtifactArg(image_worker);
+    const photo_decode_tests = b.addSystemCommand(&.{"python3"});
+    photo_decode_tests.addFileArg(b.path("tests/photo_decode.py"));
+    photo_decode_tests.addArtifactArg(image_worker);
+    const test_image_decode_step = b.step("test-image-decode", "Exercise the isolated image decoder");
+    test_image_decode_step.dependOn(&svg_decode_tests.step);
+    test_image_decode_step.dependOn(&photo_decode_tests.step);
+    b.step("test-svg-decode", "Exercise the isolated image decoder").dependOn(&svg_decode_tests.step);
+    return &install_image_worker.step;
 }
 
 /// App-kit utilities have matching desktop IDs, executable and icon names.

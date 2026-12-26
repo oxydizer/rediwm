@@ -25,7 +25,7 @@ pub fn start(self: *Startup, server: *Server) !void {
     var env = try server.environ.createMap(gpa);
     defer env.deinit();
     try server.applyChildEnv(&env);
-    try self.readiness.start(gpa, server.io, server.environ, &env, server.wl_server.getEventLoop(), self, onReady);
+    try self.readiness.start(gpa, server.io, server.environ, &env, server.wl_server.getEventLoop(), self, onReady, .wlroots);
     self.refreshFrameWait();
 }
 
@@ -50,7 +50,7 @@ pub fn refreshFrameWait(self: *Startup) void {
     const server = self.server orelse return;
     if (server.shutting_down or server.greeter_mode or self.launched) return;
     if (server.outputs.length() == 0 and !self.output_failed) self.schedule();
-    if (server.renderer.isGles2()) return;
+    if (!server.usesVulkan()) return;
     const waiting = !self.presented and self.expectsFrame(server);
     if (waiting == self.waiting_for_frame) return;
     self.waiting_for_frame = waiting;

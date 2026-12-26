@@ -109,10 +109,6 @@ fn layoutChanged(layer: *wlr.LayerSurfaceV1) void {
 }
 
 // A preceding panel can leave less space than a stretched surface's margins.
-fn stretchedSize(extent: i32, leading: i32, trailing: i32) i32 {
-    return @intCast(std.math.clamp(@as(i64, extent) - leading - trailing, 1, std.math.maxInt(i32)));
-}
-
 fn place(self: *Self, full: *const wlr.Box, usable: *wlr.Box) void {
     const parent = switch (self.layer.current.layer) {
         .background, .bottom => self.server.desktop_tree,
@@ -122,57 +118,23 @@ fn place(self: *Self, full: *const wlr.Box, usable: *wlr.Box) void {
     };
     self.tree.node.reparent(parent);
     const state = &self.layer.current;
-    // An exclusive zone of -1 takes the whole output, otherwise what is left.
-    const bounds: wlr.Box = if (state.exclusive_zone == -1) full.* else usable.*;
-    const margin = state.margin;
-    const anchor = state.anchor;
-    var box: wlr.Box = .{ .x = 0, .y = 0, .width = @bitCast(state.desired_width), .height = @bitCast(state.desired_height) };
-
-    if (box.width == 0) {
-        box.x = bounds.x +% margin.left;
-        box.width = stretchedSize(bounds.width, margin.left, margin.right);
-    } else if (anchor.left and anchor.right) {
-        box.x = bounds.x +% @divTrunc(bounds.width, 2) -% @divTrunc(box.width, 2);
-    } else if (anchor.left) {
-        box.x = bounds.x +% margin.left;
-    } else if (anchor.right) {
-        box.x = bounds.x +% bounds.width -% box.width -% margin.right;
-    } else {
-        box.x = bounds.x +% @divTrunc(bounds.width, 2) -% @divTrunc(box.width, 2);
-    }
-
-    if (box.height == 0) {
-        box.y = bounds.y +% margin.top;
-        box.height = stretchedSize(bounds.height, margin.top, margin.bottom);
-    } else if (anchor.top and anchor.bottom) {
-        box.y = bounds.y +% @divTrunc(bounds.height, 2) -% @divTrunc(box.height, 2);
-    } else if (anchor.top) {
-        box.y = bounds.y +% margin.top;
-    } else if (anchor.bottom) {
-        box.y = bounds.y +% bounds.height -% box.height -% margin.bottom;
-    } else {
-        box.y = bounds.y +% @divTrunc(bounds.height, 2) -% @divTrunc(box.height, 2);
-    }
-
+    const layout = @import("layer_layout.zig");
+    const box = layout.place(full.*, usable, .{
+        .width = state.desired_width,
+        .height = state.desired_height,
+        .anchor = @bitCast(state.anchor),
+        .edge = @bitCast(self.layer.getExclusiveEdge()),
+        .zone = state.exclusive_zone,
+        .top = state.margin.top,
+        .right = state.margin.right,
+        .bottom = state.margin.bottom,
+        .left = state.margin.left,
+    }, self.layer.surface.mapped);
     self.tree.node.setPosition(box.x, box.y);
     const size = [2]u32{ @bitCast(box.width), @bitCast(box.height) };
     if (self.configured_size == null or !std.meta.eql(self.configured_size.?, size)) {
         _ = self.layer.configure(size[0], size[1]);
         self.configured_size = size;
-    }
-
-    if (self.layer.surface.mapped and state.exclusive_zone > 0) {
-        const zone = state.exclusive_zone;
-        const edge = self.layer.getExclusiveEdge();
-        if (edge.top or edge.bottom) {
-            const reserve = std.math.clamp(zone +| (if (edge.top) margin.top else margin.bottom), 0, @max(0, usable.height - 1));
-            if (edge.top) usable.y +|= reserve;
-            usable.height -= reserve;
-        } else if (edge.left or edge.right) {
-            const reserve = std.math.clamp(zone +| (if (edge.left) margin.left else margin.right), 0, @max(0, usable.width - 1));
-            if (edge.left) usable.x +|= reserve;
-            usable.width -= reserve;
-        }
     }
 }
 

@@ -4,9 +4,8 @@ const i18n = @import("i18n");
 const std = @import("std");
 const dbus = @import("dbus");
 const wire = dbus.wire;
-const service_host = @import("../service_host.zig");
-const Server = service_host.Server;
-const gpa = @import("../main.zig").gpa;
+const gpa = @import("memory").gpa;
+const wl = @import("wayland").server.wl;
 const secure = @import("secure_allocator.zig").allocator;
 pub const nm = "org.freedesktop.NetworkManager";
 pub const root = "/org/freedesktop/NetworkManager";
@@ -137,8 +136,21 @@ pub const PasswordUpdate = struct {
     len: usize,
 };
 
+/// All presentation and event-loop ownership stay in the host adapter.
+pub const Port = struct {
+    loop: *wl.EventLoop,
+    env: std.process.Environ,
+    context: *anyopaque,
+    presenceChanged: *const fn (*anyopaque, Presence) void,
+    offlineChanged: *const fn (*anyopaque, bool) void,
+    refresh: *const fn (*anyopaque) void,
+    interested: *const fn (*anyopaque) bool,
+    async_connect: bool = false,
+};
+
 pub const Manager = struct {
-    server: *Server,
+    port: Port,
+    opener: dbus.Opener = .{},
     conn: ?*dbus.Connection = null,
     owner: Path = .{},
     epoch: u64 = 0,
@@ -187,14 +199,15 @@ pub const Manager = struct {
     /// Likewise for `publishPresence`.
     presence_published: Presence = .{},
 
-    pub fn create(server: *Server) !*Manager {
+    pub fn create(port: Port) !*Manager {
         const self = try gpa.create(Manager);
-        self.* = .{ .server = server };
+        self.* = .{ .port = port };
         self.connect();
         return self;
     }
     pub fn destroy(self: *Manager) void {
         self.closing = true;
+        self.opener.cancel();
         if (self.join_timer) |timer| timer.remove();
         self.join_timer = null;
         if (self.scan_timer) |timer| timer.remove();
@@ -205,7 +218,11 @@ pub const Manager = struct {
         gpa.destroy(self);
     }
     pub fn opened(self: *Manager) void {
-        self.scan_pending = true;
+        self.openedFor(true);
+    }
+
+    pub fn openedFor(self: *Manager, request_scan: bool) void {
+        self.scan_pending = self.scan_pending or request_scan;
         if (self.conn == null or self.conn.?.closed) self.connect() else self.fetch();
     }
     /// NetworkManager reports no connection at all (state ASLEEP or DISCONNECTED;
@@ -227,28 +244,20 @@ pub const Manager = struct {
         const now = self.presence();
         if (std.meta.eql(now, self.presence_published)) return;
         self.presence_published = now;
-        if (!service_host.in_settings) {
-            var iterator = self.server.outputs.iterator(.forward);
-            while (iterator.next()) |output| if (output.taskbar) |bar| bar.applyNetworkPresence(now);
-        }
-        // Settings lists the items as shown.
-        self.server.settingsChanged();
+        self.port.presenceChanged(self.port.context, now);
     }
     /// Only a flip reaches the taskbars, so an idle session stays idle.
     pub fn publishOffline(self: *Manager) void {
         const now = self.offline();
         if (now == self.offline_published) return;
         self.offline_published = now;
-        if (service_host.in_settings) return;
-        var iterator = self.server.outputs.iterator(.forward);
-        while (iterator.next()) |output| if (output.taskbar) |bar| bar.applyNetwork(now);
+        self.port.offlineChanged(self.port.context, now);
     }
     pub fn refresh(self: *Manager) void {
         if (self.closing) return;
         self.publishOffline();
         self.publishPresence();
-        if (!service_host.in_settings) if (self.server.input.open_wifi) |popup| popup.changed();
-        if (self.server.settingsShows(.network)) self.server.settingsChanged();
+        self.port.refresh(self.port.context);
     }
     pub fn reset(self: *Manager) void {
         self.epoch +%= 1;

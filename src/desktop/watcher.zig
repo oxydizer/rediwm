@@ -121,9 +121,10 @@ pub const VolumeCapacityResult = struct {
 };
 
 pub const Command = struct {
-    kind: enum { launch, launch_intent, open_with_discover, volume_capacity, volume_eject, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, volume_drop, catalog, settings, send, trust },
+    kind: enum { launch, shortcut_launch, reveal_capture, launch_intent, open_with_discover, volume_capacity, volume_eject, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, volume_drop, catalog, catalog_launch, settings, send, trust },
     path: []const u8,
     value: []const u8 = "",
+    shortcut_kind: @import("shortcut_launch.zig").Kind = .shell,
     terminal: bool = false,
     folder: bool = false,
     fd: i32 = -1,
@@ -423,7 +424,7 @@ pub const Worker = struct {
     pub fn cloneChildEnv(self: *Worker) !std.process.Environ.Map {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        return self.child_env.clone(a);
+        return (if (self.pending_child_env) |*next| next else &self.child_env).clone(a);
     }
 
     pub fn takeVolumeCapacityResult(self: *Worker) ?VolumeCapacityResult {
@@ -496,6 +497,14 @@ pub const Worker = struct {
     }
     pub fn enqueue(self: *Worker, cmd: Command) void {
         _ = self.enqueueOwned(cmd);
+    }
+
+    pub fn launchShortcut(self: *Worker, kind: @import("shortcut_launch.zig").Kind, command: []const u8, token: u64) bool {
+        return self.enqueueOwned(.{ .kind = .shortcut_launch, .shortcut_kind = kind, .path = command, .value = command, .token = token });
+    }
+
+    pub fn revealCapture(self: *Worker, path: []const u8) bool {
+        return self.enqueueOwned(.{ .kind = .reveal_capture, .path = path, .folder = true });
     }
 
     pub fn enqueueFile(self: *Worker, path: []const u8, cell: grid.Cell) bool {

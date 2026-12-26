@@ -8,21 +8,18 @@ pub fn configuredXwaylandNativeScaling(server: *Server) bool {
 }
 
 pub fn computeXwaylandScale(server: *Server) f64 {
-    if (server.config.compositor.xwayland_scale != 0) return server.config.compositor.xwayland_scale;
-    if (!server.config.compositor.xwayland_native_scaling) return 1;
-    var factor: f64 = 1;
+    const config = &server.config.compositor;
+    var highest: f64 = 1;
     var have_output = false;
     var iterator = server.outputs.iterator(.forward);
     while (iterator.next()) |output| {
         if (output.isLogicallyEnabled() and output.wlr_output.enabled) {
             have_output = true;
-            factor = @max(factor, @as(f64, @ceil(output.wlr_output.scale)));
+            highest = @max(highest, output.wlr_output.scale);
         }
     }
-    if (!have_output and server.config.compositor.xwayland_native_scaling) {
-        if (server.scale_override) |scale| factor = @ceil(scale);
-    }
-    return factor;
+    if (!have_output) highest = server.scale_override orelse 1;
+    return @import("../xwayland_scale.zig").renderFactor(config.xwayland_scale, config.xwayland_native_scaling, highest);
 }
 
 pub fn xwaylandScale(server: *Server) f64 {

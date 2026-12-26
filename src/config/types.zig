@@ -88,6 +88,18 @@ pub const AccelCurve = struct {
         }
     }
 
+    /// Compositor multiplier on libinput's already accelerated relative
+    /// motion. Absolute input and the unaccelerated client deltas bypass it.
+    pub fn multiplier(self: *const AccelCurve, profile: AccelProfile, dx: f64, dy: f64) f64 {
+        switch (profile) {
+            .flat => return 1.0,
+            .bezier => {
+                const speed: f32 = @floatCast(std.math.hypot(dx, dy));
+                return @floatCast(self.lookup(speed / self.max_speed));
+            },
+        }
+    }
+
     pub fn lookup(self: *const AccelCurve, norm_speed: f32) f32 {
         if (!std.math.isFinite(norm_speed) or norm_speed <= 0.0) {
             return self.lut[0];
@@ -153,3 +165,12 @@ pub const LidAction = enum {
 };
 
 pub const InputMethod = enum { none, fcitx, ibus };
+
+test "relative motion multiplier shares flat and linear bezier profiles" {
+    const curve = AccelCurve.init(.{ 1.0 / 3.0, 1.0 / 3.0 }, .{ 2.0 / 3.0, 2.0 / 3.0 }, 8.0);
+    try std.testing.expectEqual(@as(f64, 1.0), curve.multiplier(.flat, 2, 0));
+    try std.testing.expectApproxEqAbs(@as(f64, 0.25), curve.multiplier(.bezier, 2, 0), 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.625), curve.multiplier(.bezier, 3, 4), 0.00001);
+    try std.testing.expectEqual(@as(f64, 1.0), curve.multiplier(.bezier, 8, 0));
+    try std.testing.expectEqual(@as(f64, 0.0), curve.multiplier(.bezier, 0, 0));
+}

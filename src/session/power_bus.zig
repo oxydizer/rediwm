@@ -1,13 +1,12 @@
 //! The logind connection: Hello, the signal owner, subscriptions, PrepareForSleep/PrepareForShutdown and API introspection.
 
-const i18n = @import("i18n");
 const std = @import("std");
 const dbus = @import("dbus");
 const wire = dbus.wire;
 const log = std.log.scoped(.power);
-const power_mod = @import("power.zig");
+const power_mod = @import("power_link.zig");
 const login = @import("login_manager.zig");
-const Manager = power_mod.Manager;
+const Manager = power_mod;
 const call_timeout_ms = power_mod.call_timeout_ms;
 const onDisconnect = Manager.onDisconnect;
 
@@ -19,12 +18,9 @@ pub fn connection(self: *Manager) !*dbus.Connection {
         self.resetSignalOwner();
         self.owner_changed = false;
         self.hello_done = false;
-        self.introspect_done = false;
-        self.has_with_flags = false;
-        self.has_list_inhibitors = false;
+        if (self.reset) |reset| reset(self.context);
     }
-    const loop = self.server.wl_server.getEventLoop();
-    const conn = try dbus.Connection.openSystemWithFds(self.allocator, loop, self.server.environ);
+    const conn = try dbus.Connection.openSystemWithFds(self.allocator, self.loop, self.environ);
     errdefer conn.destroy();
     _ = try conn.hello(self, onHello);
     conn.on_disconnect = .{ .owner = self, .callback = onDisconnect };
@@ -37,14 +33,11 @@ pub fn onHello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connecti
     if (self.closing) return;
     _ = result catch |err| {
         conn.close();
-        const req = self.pending orelse return;
-        if (login.usesCommand(req.kind.loginAction())) return;
-        self.pending = null;
-        self.failed(req.kind, i18n.tr("Could not reach the system's power service."), err);
+        if (self.unavailable) |unavailable| unavailable(self.context, err);
         return;
     };
     self.hello_done = true;
-    self.inspectApi(conn);
+    if (self.inspect) |inspect| inspect(self.context, conn);
     self.watchSignalOwner(conn) catch return;
     _ = conn.addMatch(login.owner_match, null, null) catch return;
     _ = login.call(conn, .owner, null, self, onSignalOwner, call_timeout_ms) catch |err| {
@@ -84,11 +77,11 @@ pub fn onPrepareForSleep(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Mess
     if (sleep_starting) {
         log.info("PrepareForSleep(true): system is suspending; preparing session", .{});
         self.lockForSleep();
-        self.server.deactivateSession();
+        if (self.sleep) |sleep| sleep(self.context, true);
     } else {
         log.info("PrepareForSleep(false): system resumed from sleep; restoring session", .{});
         if (self.sleep_waiting) self.finishSleepWait();
-        self.server.reactivateSession();
+        if (self.sleep) |sleep| sleep(self.context, false);
         // Delay the next sleep too.
         self.syncInhibitors();
     }
@@ -111,27 +104,4 @@ pub fn onPrepareForShutdown(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.M
     } else {
         log.info("PrepareForShutdown(false): shutdown canceled", .{});
     }
-}
-
-pub fn inspectApi(self: *Manager, conn: *dbus.Connection) void {
-    _ = login.call(conn, .inspect, null, self, onIntrospect, call_timeout_ms) catch {
-        // If Introspect fails immediately, proceed with legacy methods
-        self.introspect_done = true;
-        self.maybeProbe();
-        if (self.pending) |req| self.queryCapability(conn, req);
-    };
-}
-
-pub fn onIntrospect(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
-    const self: *Manager = @ptrCast(@alignCast(owner orelse return));
-    if (self.closing) return;
-    self.introspect_done = true;
-    if (result) |msg| {
-        const api = login.readApi(msg);
-        self.has_with_flags = api.with_flags;
-        self.has_list_inhibitors = api.list_inhibitors;
-    } else |_| {}
-    self.maybeProbe();
-    const req = self.pending orelse return;
-    self.queryCapability(conn, req);
 }

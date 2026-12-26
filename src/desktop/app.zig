@@ -92,6 +92,7 @@ pub const App = struct {
     rename_editor: rename.Editor = .{},
     /// What an input method is composing in the focused text field.
     preedit: @import("ui").input.Preedit = .{},
+    ime_generation: u64 = 0,
     last_click: i64 = 0,
     last_icon: ?usize = null,
     menu: bool = false,
@@ -410,6 +411,7 @@ pub const App = struct {
     pub const button = app_pointer.button;
     pub const pointerButton = app_pointer.pointerButton;
     pub const openSelected = app_pointer.openSelected;
+    pub const beginLaunch = app_pointer.beginLaunch;
     pub const endLaunch = app_pointer.endLaunch;
     pub const wantedCursor = app_pointer.wantedCursor;
     pub const syncCursor = app_pointer.syncCursor;

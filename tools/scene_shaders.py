@@ -106,7 +106,10 @@ def std140_members(program):
         if f.type == "sampler2D":
             continue
         alignment = 16 if f.count > 1 else alignments[f.type]
-        offset = (offset + alignment - 1) // alignment * alignment
+        # Name the gaps. Zig's C translation misplaces members after implicit ones.
+        gap = -offset % alignment
+        padding = f"    float _pad{offset}[{gap // 4}];\n" if gap else ""
+        offset += gap
         scalar = "int32_t" if f.type in ("int", "bool") else "float"
         width = widths[f.type]
         if f.count > 1:
@@ -116,7 +119,7 @@ def std140_members(program):
             suffix = "[3][4]"
         else:
             suffix = f"[{width}]" if width > 1 else ""
-        yield f, offset, f"    _Alignas({alignment}) {scalar} {f.name}{suffix};"
+        yield f, offset, f"{padding}    _Alignas({alignment}) {scalar} {f.name}{suffix};"
         offset += 4 * width * f.count
 
 
@@ -186,8 +189,10 @@ def headers(directory, binaries):
     (directory / "draw_uniforms.h").write_text("\n".join(layouts) + "\n")
 
     modules = ["/* Generated SPIR-V words, in host byte order. */"]
+    # Every slot in order. Zig's C translation misplaces designated entries.
     table = []
     for program in PROGRAMS:
+        slots = ["{0, 0, 0, 0}"] * 8
         for flags in variants(program, "vulkan"):
             name = variant_name(program, flags)
             for stage in STAGES:
@@ -197,8 +202,9 @@ def headers(directory, binaries):
                 modules.extend(",".join(words[i:i + 8]) + "," for i in range(0, len(words), 8))
                 modules.append("};")
             index = sum(FLAG_BITS[f] for f in flags)
-            table.append(f"    [SHADER_{program.upper()}][{index}] = {{spv_{name}_vert, sizeof(spv_{name}_vert), "
-                         f"spv_{name}_frag, sizeof(spv_{name}_frag)}},")
+            slots[index] = (f"{{spv_{name}_vert, sizeof(spv_{name}_vert), "
+                            f"spv_{name}_frag, sizeof(spv_{name}_frag)}}")
+        table.extend([f"    {{  // SHADER_{program.upper()}", *(f"        {slot}," for slot in slots), "    },"])
     modules.extend(["static const struct shader_pair { const uint32_t *vert; size_t vert_bytes;",
                     "    const uint32_t *frag; size_t frag_bytes; } shader_modules[][8] = {", *table, "};"])
     (directory / "shader_modules.h").write_text("\n".join(modules) + "\n")

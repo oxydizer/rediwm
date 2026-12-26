@@ -80,7 +80,9 @@ pub const Window = struct {
     configured: bool = false,
     closed: bool = false,
 
-    shown: ?Frame = null,
+    // The decoder and wl_buffer can retire while the surface is paused.
+    // Only the viewport geometry survives presentation.
+    shown_crop: ?[4]i32 = null,
     sent_coefficients: ?Coefficients = null,
     sent_range: ?Range = null,
 
@@ -151,7 +153,7 @@ pub const Window = struct {
 
     pub fn playing(self: *Window, active: bool) void {
         const mgr = self.idle_manager orelse return;
-        const want = active and self.configured and self.shown != null;
+        const want = active and self.configured and self.shown_crop != null;
         if (want and self.inhibitor == null) self.inhibitor = mgr.createInhibitor(self.video) catch null;
         if (!want and self.inhibitor != null) {
             self.inhibitor.?.destroy();
@@ -204,12 +206,12 @@ pub const Window = struct {
         const video = self.video;
         video.attach(frame.buffer, 0, 0);
         video.damageBuffer(0, 0, std.math.maxInt(i32), std.math.maxInt(i32));
-        const old = self.shown;
-        if (old == null or old.?.crop_x != frame.crop_x or old.?.crop_y != frame.crop_y or old.?.crop_w != frame.crop_w or old.?.crop_h != frame.crop_h) {
+        const crop = [4]i32{ frame.crop_x, frame.crop_y, frame.crop_w, frame.crop_h };
+        if (self.shown_crop == null or !std.meta.eql(self.shown_crop.?, crop)) {
             self.video_viewport.setSource(.fromInt(@intCast(frame.crop_x)), .fromInt(@intCast(frame.crop_y)), .fromInt(@intCast(frame.crop_w)), .fromInt(@intCast(frame.crop_h)));
         }
         self.setEncoding(frame.coefficients, frame.range);
-        self.shown = frame;
+        self.shown_crop = crop;
         if (target) |ns| self.pacing.timestamp(ns);
         video.commit();
     }

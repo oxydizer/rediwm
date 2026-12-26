@@ -42,6 +42,17 @@ pub fn directionOf(state: battery.State) ?Direction {
     return null;
 }
 
+/// Prefer an explicit pack time; otherwise estimate using recent level samples.
+pub fn estimateSnapshot(self: *Self, snapshot: battery.Snapshot, seconds: f64) battery.State {
+    var state = snapshot.state();
+    if (snapshot.count == 1 and snapshot.driver_time) {
+        self.reset();
+        return state;
+    }
+    state.remaining_minutes = self.feed(seconds, snapshot.level(), directionOf(state)) orelse state.remaining_minutes;
+    return state;
+}
+
 /// Records a reading taken at `t` seconds on the boot clock and returns the
 /// minutes until empty (discharging) or full (charging), or null when the
 /// battery is neither or the level cannot say.

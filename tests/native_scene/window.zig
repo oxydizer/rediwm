@@ -1,0 +1,381 @@
+const std = @import("std");
+const expect = std.testing.expect;
+const c = @import("native_scene");
+const h = @import("protocols.zig");
+const Entry = c.struct_window_configure;
+fn entries(s: *c.struct_surface) []const Entry {
+    const data: [*]const Entry = @ptrCast(@alignCast(s.serials.data.?));
+    return data[0 .. s.serials.size / @sizeOf(Entry)];
+}
+
+test "focus preserves latest resize, ack consumes a prefix and commit anchors the opposite corner" {
+    var server: c.struct_server = .{};
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    var tree: c.struct_rediwm_tree = .{};
+    const role = h.entries[1].handle();
+    var s: c.struct_surface = .{ .server = &server, .tree = &tree, .base = role, .role = role, .top = h.entries[2].handle(), .map_id = 44 };
+    s.root = &s;
+    h.entries[1].data = &s;
+    defer h.entries[1] = .{};
+    c.wl_list_insert(&server.surfaces, &s.link);
+    defer c.wl_array_release(&s.serials);
+    c.window_resize(&s, .{ .width = 90, .height = 70 }, 0, true);
+    const first = entries(&s)[0].serial;
+    c.window_resize(&s, .{ .x = 5, .y = 10, .width = 80, .height = 60 }, 5, true);
+    const second = entries(&s)[1].serial;
+    c.window_focus(&server, &s);
+    try expect(server.focused_window == 44 and s.last_active == 44);
+    try expect(entries(&s).len == 3 and entries(&s)[2].edges == 5 and entries(&s)[2].box.width == 80);
+    const third = entries(&s)[2].serial;
+    c.window_ack(null, role, second);
+    try expect(s.phase == c.ACKED and entries(&s).len == 1 and entries(&s)[0].serial == third);
+    c.window_ack(null, role, first);
+    try expect(h.last_error == c.XDG_SURFACE_ERROR_INVALID_SERIAL and s.pending_window.ack.serial == second);
+    c.window_geometry(null, role, 2, 3, 70, 51);
+    var update: c.struct_update = .{ .window = s.pending_window, .image = @ptrCast(&tree) };
+    c.window_apply(&s, &update);
+    try expect(tree.node.x == 13 and tree.node.y == 16);
+    try expect(c.window_take_configure(&s, third) and s.serials.size == 0);
+}
+
+test "floating bounds survive maximize and fullscreen until restore commits" {
+    var server: c.struct_server = .{};
+    server.heads[0].box = .{ .width = 100, .height = 80 };
+    c.wl_list_init(&server.popups);
+    var tree: c.struct_rediwm_tree = .{};
+    tree.node.x = 11;
+    tree.node.y = 14;
+    const top = h.entries[1].handle();
+    var s: c.struct_surface = .{ .server = &server, .tree = &tree, .top = top, .role = h.entries[2].handle() };
+    s.root = &s;
+    s.window.geometry = .{ .x = 1, .y = 2, .width = 40, .height = 30 };
+    h.entries[1].data = &s;
+    defer h.entries[1] = .{};
+    defer c.wl_array_release(&s.serials);
+    const ops = &c.window_requests;
+    ops.set_maximized.?(null, top);
+    ops.set_fullscreen.?(null, top, null);
+    try expect(s.restore.x == 12 and s.restore.y == 16 and s.serials.size == 0);
+    c.window_configure(&s);
+    try expect(!c.window_fullscreen(&s) and c.window_take_configure(&s, entries(&s)[0].serial));
+    var update: c.struct_update = .{ .window = s.pending_window, .image = @ptrCast(&tree) };
+    update.window.geometry = .{ .width = 100, .height = 80 };
+    c.window_apply(&s, &update);
+    try expect(c.window_fullscreen(&s));
+    update.window.ack = .{};
+    c.window_apply(&s, &update);
+    try expect(c.window_fullscreen(&s));
+    ops.unset_fullscreen.?(null, top);
+    ops.unset_maximized.?(null, top);
+    try expect(entries(&s).len == 2 and entries(&s)[1].box.width == 40);
+    try expect(c.window_take_configure(&s, entries(&s)[1].serial));
+    update.window.ack = s.pending_window.ack;
+    update.window.geometry = .{ .x = 1, .y = 2, .width = 40, .height = 30 };
+    c.window_apply(&s, &update);
+    try expect(!c.window_fullscreen(&s) and s.restore.width == 0 and tree.node.x == 11 and tree.node.y == 14);
+}
+
+var focused: ?*c.struct_surface = null;
+var closed: ?*c.struct_surface = null;
+export fn xwm_focus(_: *c.struct_server, target: ?*c.struct_surface) void {
+    focused = target;
+}
+export fn xwm_close(target: *c.struct_surface) void {
+    closed = target;
+}
+test "Xwayland hooks follow the build option, root focus and close" {
+    var server: c.struct_server = .{};
+    c.wl_list_init(&server.surfaces);
+    server.xwm = @ptrCast(&server);
+    var root: c.struct_surface = .{ .server = &server, .map_id = 45, .xwindow = @ptrCast(&server) };
+    root.root = &root;
+    var child: c.struct_surface = .{ .server = &server, .root = &root };
+    focused = null;
+    closed = null;
+    c.window_focus(&server, &child);
+    c.window_close(&root);
+    const enabled = @hasDecl(c, "REDIWM_NATIVE_XWAYLAND");
+    try expect((focused == &root) == enabled and (closed == &root) == enabled);
+    c.window_focus(&server, null);
+    try expect(focused == null);
+}
+
+test "native compositor mode shortcut shares configure intent and preserves floating restore" {
+    var server: c.struct_server = .{ .head_count = 1 };
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    server.heads[0].usable = .{ .width = 800, .height = 552 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    var tree: c.struct_rediwm_tree = .{};
+    const role = h.entries[1].handle();
+    var s: c.struct_surface = .{ .server = &server, .tree = &tree, .base = role, .role = role, .top = h.entries[2].handle(), .map_id = 44, .phase = c.ACKED };
+    s.root = &s;
+    s.window.geometry = .{ .x = 2, .y = 3, .width = 320, .height = 240 };
+    tree.node.x = 100;
+    tree.node.y = 50;
+    h.entries[1].data = &s;
+    defer h.entries[1] = .{};
+    defer c.wl_array_release(&s.serials);
+    try expect(c.window_toggle_mode(&s, false));
+    try expect(s.maximized and !s.fullscreen and entries(&s)[0].state == c.XDG_TOPLEVEL_STATE_MAXIMIZED);
+    try expect(entries(&s)[0].box.height == 552 and s.restore.x == 102 and s.restore.y == 53);
+    // Enter and leave fullscreen before any client ack; preserve pending
+    // maximize intent and the original floating geometry.
+    try expect(c.window_toggle_mode(&s, true));
+    try expect(s.fullscreen and entries(&s)[1].state == c.XDG_TOPLEVEL_STATE_FULLSCREEN and entries(&s)[1].box.height == 600);
+    try expect(c.window_toggle_mode(&s, true));
+    try expect(!s.fullscreen and entries(&s)[2].state == c.XDG_TOPLEVEL_STATE_MAXIMIZED);
+    try expect(c.window_toggle_mode(&s, false));
+    try expect(!s.maximized and entries(&s)[3].state == 0 and entries(&s)[3].box.width == 320);
+    try expect(entries(&s)[3].box.x == 102 and entries(&s)[3].box.y == 53);
+    server.locker = @ptrCast(@alignCast(&server));
+    try expect(!c.window_toggle_mode(&s, false) and entries(&s).len == 4);
+}
+
+test "native snap steps queue tiled edges, preserve activation and restore through fullscreen and commits" {
+    const gap = struct {
+        fn get(_: ?*anyopaque) callconv(.c) u32 {
+            return 8;
+        }
+    };
+    const host: c.struct_desktop_host = .{ .window_gap = gap.get };
+    var server: c.struct_server = .{ .head_count = 1, .desktop_input = &host };
+    server.heads[0].box = .{ .x = -100, .y = 20, .width = 801, .height = 601 };
+    server.heads[0].usable = .{ .x = -100, .y = 20, .width = 801, .height = 553 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    var tree: c.struct_rediwm_tree = .{};
+    tree.node.x = 100;
+    tree.node.y = 50;
+    const role = h.entries[1].handle();
+    var s: c.struct_surface = .{ .server = &server, .tree = &tree, .base = role, .role = role, .top = h.entries[2].handle(), .map_id = 44, .phase = c.ACKED };
+    s.root = &s;
+    s.window.geometry = .{ .x = 2, .y = 3, .width = 320, .height = 240 };
+    h.entries[1].data = &s;
+    h.entries[2].version = c.XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION;
+    h.watch_toplevel = h.entries[2].handle();
+    defer {
+        h.watch_toplevel = null;
+        h.entries[2] = .{};
+    }
+    defer h.entries[1] = .{};
+    defer c.wl_array_release(&s.serials);
+    c.wl_list_insert(&server.surfaces, &s.link);
+    const l = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+    const t = c.XDG_TOPLEVEL_RESIZE_EDGE_TOP;
+    const b = c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    try expect(c.window_tile_step(&s, c.SHORTCUT_TILE_LEFT));
+    try expect(entries(&s)[0].box.x == -92 and entries(&s)[0].box.y == 28);
+    try expect(entries(&s)[0].box.width == 388 and entries(&s)[0].box.height == 537);
+    try expect(entries(&s)[0].tiled_edges == l | t | b);
+    try expect(std.mem.eql(u32, h.toplevel_states[0..h.toplevel_state_count], &.{ c.XDG_TOPLEVEL_STATE_TILED_LEFT, c.XDG_TOPLEVEL_STATE_TILED_TOP, c.XDG_TOPLEVEL_STATE_TILED_BOTTOM }));
+    try expect(c.window_tile_step(&s, c.SHORTCUT_TILE_UP));
+    const quarter = entries(&s)[1];
+    try expect(quarter.box.height == 264 and quarter.tiled_edges == l | t);
+    c.window_focus(&server, &s);
+    try expect(entries(&s)[2].tiled_edges == quarter.tiled_edges);
+    try expect(std.mem.eql(u32, h.toplevel_states[0..h.toplevel_state_count], &.{ c.XDG_TOPLEVEL_STATE_TILED_LEFT, c.XDG_TOPLEVEL_STATE_TILED_TOP, c.XDG_TOPLEVEL_STATE_ACTIVATED }));
+    try expect(c.window_take_configure(&s, quarter.serial));
+    var update: c.struct_update = .{ .window = s.pending_window, .image = @ptrCast(&tree) };
+    update.window.geometry = .{ .width = quarter.box.width, .height = quarter.box.height };
+    c.window_apply(&s, &update);
+    try expect(s.restore.x == 102 and s.restore.width == 320 and tree.node.x == -92);
+    update.window.ack = .{};
+    c.window_apply(&s, &update);
+    try expect(s.window.ack.tiled_edges == l | t);
+    try expect(c.window_toggle_mode(&s, true));
+    try expect(entries(&s)[1].state == c.XDG_TOPLEVEL_STATE_FULLSCREEN and entries(&s)[1].tiled_edges == 0);
+    try expect(!c.window_tile_step(&s, c.SHORTCUT_TILE_RIGHT));
+    try expect(c.window_toggle_mode(&s, true));
+    try expect(entries(&s)[2].tiled_edges == quarter.tiled_edges);
+    try expect(std.mem.eql(u32, h.toplevel_states[0..h.toplevel_state_count], &.{ c.XDG_TOPLEVEL_STATE_TILED_LEFT, c.XDG_TOPLEVEL_STATE_TILED_TOP, c.XDG_TOPLEVEL_STATE_ACTIVATED }));
+    try expect(c.window_tile_step(&s, c.SHORTCUT_TILE_DOWN));
+    try expect(entries(&s)[3].tiled_edges == l | t | b);
+    try expect(c.window_tile_step(&s, c.SHORTCUT_TILE_RIGHT));
+    const floating = entries(&s)[4];
+    try expect(floating.tiled_edges == 0 and floating.box.x == 102 and floating.box.width == 320);
+    try expect(c.window_take_configure(&s, floating.serial));
+    update.window.ack = s.pending_window.ack;
+    update.window.geometry = .{ .x = 2, .y = 3, .width = 320, .height = 240 };
+    c.window_apply(&s, &update);
+    try expect(s.restore.width == 0 and s.tile == 0 and tree.node.x == 100 and tree.node.y == 50);
+    h.entries[2].version = 1;
+    try expect(c.window_tile_step(&s, c.SHORTCUT_TILE_LEFT));
+    try expect(std.mem.eql(u32, h.toplevel_states[0..h.toplevel_state_count], &.{c.XDG_TOPLEVEL_STATE_ACTIVATED}));
+    server.locker = @ptrCast(@alignCast(&server));
+    try expect(!c.window_tile_step(&s, c.SHORTCUT_TILE_RIGHT));
+}
+
+test "automatic placement preserves floating bounds across configure, cover and retirement" {
+    var server: c.struct_server = .{ .head_count = 1 };
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    var tree: c.struct_rediwm_tree = .{};
+    tree.node.x = 90;
+    tree.node.y = 70;
+    var s: c.struct_surface = .{ .server = &server, .tree = &tree, .base = h.entries[1].handle(), .role = h.entries[1].handle(), .top = h.entries[2].handle(), .map_id = 7, .phase = c.ACKED };
+    s.root = &s;
+    s.window.geometry = .{ .width = 320, .height = 240 };
+    h.entries[1].data = &s;
+    defer h.entries[1] = .{};
+    defer c.wl_array_release(&s.serials);
+    c.wl_list_insert(&server.surfaces, &s.link);
+    const box: c.struct_rediwm_snap = .{ .x = 8, .y = 8, .width = 388, .height = 584 };
+    const edge = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+    try expect(c.window_auto_place(&s, box, edge));
+    try expect(!c.window_auto_place(&s, box, edge) and entries(&s).len == 1);
+    try expect(s.restore.x == 90 and s.restore.width == 320);
+    c.window_focus(&server, &s);
+    try expect(entries(&s)[1].tiled_edges == edge);
+    try expect(c.window_take_configure(&s, entries(&s)[1].serial));
+    var update: c.struct_update = .{ .window = s.pending_window, .image = @ptrCast(&tree) };
+    update.window.geometry = .{ .width = box.width, .height = box.height };
+    c.window_apply(&s, &update);
+    try expect(tree.node.x == 8 and s.restore.x == 90);
+    try expect(c.window_toggle_mode(&s, true));
+    const other: c.struct_rediwm_snap = .{ .x = 400, .y = 8, .width = 392, .height = 584 };
+    try expect(c.window_auto_place(&s, other, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT));
+    try expect(entries(&s).len == 1 and entries(&s)[0].state == c.XDG_TOPLEVEL_STATE_FULLSCREEN);
+    try expect(c.window_toggle_mode(&s, true));
+    try expect(entries(&s)[1].box.x == 400);
+    try expect(c.window_auto_place(&s, .{}, 0));
+    const restored = entries(&s)[2];
+    try expect(restored.box.x == 90 and restored.box.width == 320 and restored.tiled_edges == 0);
+    try expect(c.window_take_configure(&s, restored.serial));
+    update.window.ack = s.pending_window.ack;
+    update.window.geometry = .{ .width = 320, .height = 240 };
+    c.window_apply(&s, &update);
+    try expect(s.restore.width == 0 and tree.node.x == 90 and tree.node.y == 70);
+}
+
+test "native split policy places real XDG windows per workspace and head, with stable quiet reflow" {
+    var server: c.struct_server = .{ .head_count = 2, .workspace_enabled = true, .workspace_id = 1 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].mode.identity = 11;
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    server.heads[0].usable = .{ .width = 800, .height = 552 };
+    server.heads[1].mode.identity = 12;
+    server.heads[1].box = .{ .x = 800, .width = 640, .height = 480 };
+    var trees: [3]c.struct_rediwm_tree = @splat(.{});
+    var windows: [3]c.struct_surface = @splat(.{});
+    for (&windows, &trees, 0..) |*s, *tree, i| {
+        s.* = .{ .server = &server, .tree = tree, .base = h.entries[1 + i * 2].handle(), .role = h.entries[1 + i * 2].handle(), .top = h.entries[2 + i * 2].handle(), .map_id = i + 1, .workspace_id = 1, .phase = c.ACKED };
+        s.root = s;
+        s.window.geometry = .{ .width = 320, .height = 240 };
+        tree.node.x = @intCast(i * 80 + 30);
+        if (i == 2) {
+            tree.node.x = 820;
+            s.visual.primary = 1;
+        }
+        c.wl_list_insert(&server.surfaces, &s.link);
+    }
+    defer for (&windows) |*s| {
+        c.wl_array_release(&s.serials);
+    };
+    defer c.desktop_layout_finish(&server);
+
+    c.desktop_layout_set(&server, true);
+    try expect(c.desktop_layout_enabled(&server));
+    c.desktop_layout_sync(&server);
+    const first = windows[0].automatic_box;
+    const second = windows[1].automatic_box;
+    try expect(first.x == 8 and first.width == 388 and first.height == 536);
+    try expect(second.x == first.x + first.width + 8 and second.width == 388);
+    try expect(windows[2].automatic_box.x == 808 and windows[2].automatic_box.width == 624);
+    for (&windows) |*s| try expect(entries(s).len == 1);
+    c.desktop_layout_sync(&server);
+    for (&windows) |*s| try expect(entries(s).len == 1);
+
+    try expect(c.window_layout_action(&windows[0], c.SHORTCUT_LAYOUT_SWAP_RIGHT));
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, second));
+    try expect(c.window_layout_action(&windows[0], c.SHORTCUT_LAYOUT_SWAP_LEFT));
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, first));
+    try expect(c.window_layout_action(&windows[0], c.SHORTCUT_LAYOUT_ROTATE));
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 784 and windows[0].automatic_box.height < first.height);
+    try expect(c.window_layout_action(&windows[0], c.SHORTCUT_LAYOUT_ROTATE));
+    c.desktop_layout_sync(&server);
+    try expect(c.window_layout_action(&windows[0], c.SHORTCUT_LAYOUT_RESIZE_RIGHT));
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width > first.width);
+    try expect(c.window_layout_action(&windows[0], c.SHORTCUT_LAYOUT_RESIZE_LEFT));
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, first));
+    try expect(c.desktop_layout_workspace_toggle(&server));
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 0 and windows[2].automatic_box.width == 0);
+    try expect(!c.window_layout_action(&windows[0], c.SHORTCUT_LAYOUT_ROTATE));
+    try expect(c.desktop_layout_workspace_toggle(&server));
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, first) and std.meta.eql(windows[1].automatic_box, second));
+
+    const second_before_minimize = entries(&windows[1]).len;
+    windows[1].minimized = true;
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 784 and entries(&windows[1]).len == second_before_minimize);
+    windows[1].minimized = false;
+    c.desktop_layout_sync(&server);
+    try expect(std.meta.eql(windows[0].automatic_box, first) and std.meta.eql(windows[1].automatic_box, second));
+    // Moving one window to another workspace removes it from the split;
+    // switching workspaces reconciles the moved window independently.
+    windows[1].workspace_id = 2;
+    c.desktop_layout_sync(&server);
+    try expect(windows[0].automatic_box.width == 784);
+    server.workspace_id = 2;
+    c.desktop_layout_sync(&server);
+    try expect(windows[1].automatic_box.width == 784);
+    server.locker = @ptrCast(@alignCast(&server));
+    c.desktop_layout_set(&server, false);
+    c.desktop_layout_sync(&server);
+    try expect(windows[1].automatic_box.width == 784);
+    server.locker = null;
+    c.desktop_layout_sync(&server);
+    for (&windows) |*s| {
+        try expect(s.automatic_box.width == 0);
+        const queued = entries(s);
+        try expect(queued[queued.len - 1].box.width == 320 and queued[queued.len - 1].tiled_edges == 0);
+    }
+    try expect(server.automatic_layout_state == null);
+}
+
+test "configured floating rules and explicit native window override share actual split policy" {
+    const Rules = struct {
+        fn floating(_: ?*anyopaque, id: [*c]const u8) callconv(.c) bool {
+            return std.mem.eql(u8, std.mem.span(id), "dialog");
+        }
+    };
+    const host: c.struct_desktop_host = .{ .float_app = Rules.floating };
+    var server: c.struct_server = .{ .head_count = 1, .desktop_input = &host, .workspace_enabled = true, .workspace_id = 1 };
+    c.wl_list_init(&server.surfaces);
+    c.wl_list_init(&server.popups);
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    var tree: c.struct_rediwm_tree = .{};
+    var surface: c.struct_surface = .{ .server = &server, .tree = &tree, .base = h.entries[1].handle(), .role = h.entries[1].handle(), .top = h.entries[2].handle(), .map_id = 1, .workspace_id = 1, .phase = c.ACKED };
+    var app_id = "dialog".*;
+    surface.app_id = &app_id;
+    surface.root = &surface;
+    surface.window.geometry = .{ .width = 320, .height = 240 };
+    c.wl_list_insert(&server.surfaces, &surface.link);
+    defer c.wl_array_release(&surface.serials);
+    defer c.desktop_layout_finish(&server);
+    c.desktop_layout_set(&server, true);
+    c.desktop_layout_sync(&server);
+    try expect(surface.automatic_box.width == 0 and surface.serials.size == 0);
+    try expect(c.window_toggle_floating(&surface));
+    c.desktop_layout_sync(&server);
+    try expect(surface.automatic_override and !surface.automatic_floating and surface.automatic_box.width == 784);
+    try expect(c.window_toggle_floating(&surface));
+    c.desktop_layout_sync(&server);
+    try expect(surface.automatic_floating and surface.automatic_box.width == 0);
+    server.locker = @ptrCast(@alignCast(&server));
+    try expect(!c.window_toggle_floating(&surface) and surface.automatic_floating);
+    server.locker = null;
+    c.desktop_layout_set(&server, false);
+    c.desktop_layout_sync(&server);
+    try expect(!surface.automatic_override and !surface.automatic_floating);
+}

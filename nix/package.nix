@@ -112,7 +112,7 @@ stdenv.mkDerivation {
     cargo
     rustc
     rustPlatform.cargoSetupHook
-    python3
+    (python3.withPackages (ps: [ ps.pillow ]))
     dbus # Private bus for the storage transport fixture.
     glib # Isolated GSettings fixture tools.
     pkg-config
@@ -199,10 +199,16 @@ stdenv.mkDerivation {
         exit 1
       fi
     done
+    if readelf -d "$out/bin/rediwm" | grep -E 'NEEDED.*(libjpeg|libwebp)'; then
+      echo "Unexpected foreign image codec in the compositor" >&2
+      exit 1
+    fi
     zig build test-svg -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES"
     zig build test-storage-transport test-clock test-gtk-window-controls test-terminal-scope test-terminal-scope-bus test-appimage-registration test-native-file-launch build-ui-tests -Doptimize=Debug -j"$NIX_BUILD_CORES"
     # Exercise the renderer fallback build in CI alongside the packaged binary.
     zig build rediwm -Dvulkan=false -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" -Dinstall-prefix="$out"
+    zig build test-scene-completion -Doptimize=ReleaseSafe -j"$NIX_BUILD_CORES"
+    zig build build-scene-pass-tests -Doptimize=Debug -j"$NIX_BUILD_CORES"
     runHook postBuild
   '';
   installPhase = ''
@@ -253,6 +259,7 @@ stdenv.mkDerivation {
     runHook preInstallCheck
     "$out/bin/rediwm-msg" --help > /dev/null
     python3 tests/svg_decode.py "$out/bin/rediwm-image-decode"
+    python3 tests/photo_decode.py "$out/bin/rediwm-image-decode"
     test -x "$out/bin/rediwm-session"
     grep -Fx "Exec=$out/bin/rediwm-session" "$out/share/wayland-sessions/rediwm.desktop"
     grep -Fx "TryExec=$out/bin/rediwm-session" "$out/share/wayland-sessions/rediwm.desktop"

@@ -191,6 +191,9 @@ static void frame_done(void *data, struct wl_callback *callback,
   (void)data;
   (void)time;
   wl_callback_destroy(callback);
+  // An outstanding frame can complete during the unmap roundtrip.
+  // Another empty commit would request the remap configure too early.
+  if (test_unmapped) return;
   printf("frame %d\n", ++frames);
   const char *live_file = getenv("REDIWM_TEST_LIVE_FILE");
   if (live_file) {

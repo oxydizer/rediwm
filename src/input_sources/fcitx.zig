@@ -41,6 +41,7 @@ pub const Client = struct {
     loop: *@import("wayland").server.wl.EventLoop,
     environ: std.process.Environ,
     conn: ?*dbus.Connection = null,
+    opener: dbus.Opener = .{},
     owner: ?[]u8 = null,
     owner_rule_buf: [128]u8 = undefined,
     owner_rule_len: usize = 0,
@@ -72,8 +73,20 @@ pub const Client = struct {
         return self;
     }
 
+    /// Native shell must not wait for session-bus authentication in its loop.
+    pub fn createAsync(allocator: std.mem.Allocator, loop: anytype, environ: std.process.Environ) !*Client {
+        const self = try allocator.create(Client);
+        self.* = .{ .allocator = allocator, .loop = loop, .environ = environ, .arena = .init(allocator) };
+        if (environ.getPosix("DBUS_SESSION_BUS_ADDRESS")) |address| {
+            self.opener.start(allocator, loop, address, false, self, opened) catch |err|
+                log.info("no session bus, Fcitx input methods unavailable: {}", .{err});
+        }
+        return self;
+    }
+
     pub fn destroy(self: *Client) void {
         self.closing = true;
+        self.opener.cancel();
         if (self.conn) |conn| conn.destroy();
         if (self.owner) |owner| self.allocator.free(owner);
         self.arena.deinit();
@@ -98,34 +111,51 @@ pub const Client = struct {
     }
 
     pub fn select(self: *Client, name: []const u8) void {
-        var body = self.writer();
-        defer body.deinit();
-        body.string(name) catch return;
-        self.send("SetCurrentIM", "s", &body);
-        // Fcitx answers with a tray update as well; ask directly in case it does not.
-        self.queryCurrent();
+        _ = self.trySelect(name);
+    }
+
+    pub fn trySelect(self: *Client, name: []const u8) bool {
+        for (self.methods) |method| {
+            if (!std.mem.eql(u8, method.name, name)) continue;
+            var body = self.writer();
+            defer body.deinit();
+            body.string(name) catch return false;
+            if (!self.send("SetCurrentIM", "s", &body)) return false;
+            // Fcitx answers with a tray update as well; ask directly in case it does not.
+            self.queryCurrent();
+            return true;
+        }
+        return false;
     }
 
     /// Back to plain keyboard input: Fcitx's inactive state passes keys to the
     /// layout RediWM chose.
     pub fn deactivate(self: *Client) void {
         if (self.activeMethod() == null) return;
+        _ = self.tryDeactivate();
+    }
+
+    pub fn tryDeactivate(self: *Client) bool {
         var body = self.writer();
         defer body.deinit();
-        self.send("Deactivate", "", &body);
+        if (!self.send("Deactivate", "", &body)) return false;
         self.queryCurrent();
+        return true;
     }
 
     fn writer(self: *Client) wire.Writer {
         return .{ .allocator = self.allocator };
     }
 
-    fn send(self: *Client, member: []const u8, signature: []const u8, body: *const wire.Writer) void {
-        const conn = self.conn orelse return;
-        if (conn.closed or self.owner == null) return;
-        _ = conn.call(bus_name, object_path, interface, member, signature, body, null, null, call_timeout_ms) catch |err| {
+    fn send(self: *Client, member: []const u8, signature: []const u8, body: *const wire.Writer) bool {
+        const conn = self.conn orelse return false;
+        const owner = self.owner orelse return false;
+        if (conn.closed) return false;
+        _ = conn.call(owner, object_path, interface, member, signature, body, null, null, call_timeout_ms) catch |err| {
             log.warn("fcitx {s} failed: {}", .{ member, err });
+            return false;
         };
+        return true;
     }
 
     fn notify(self: *Client) void {
@@ -138,6 +168,20 @@ pub const Client = struct {
             log.info("no session bus, Fcitx input methods unavailable: {}", .{err});
             return;
         };
+        self.attach(conn);
+    }
+
+    fn opened(context: ?*anyopaque, result: anyerror!*dbus.Connection) void {
+        const self: *Client = @ptrCast(@alignCast(context.?));
+        const conn = result catch return;
+        if (self.closing) {
+            conn.destroy();
+            return;
+        }
+        self.attach(conn);
+    }
+
+    fn attach(self: *Client, conn: *dbus.Connection) void {
         _ = conn.hello(self, onHello) catch |err| {
             log.warn("could not register on the session bus: {}", .{err});
             conn.destroy();
@@ -185,9 +229,9 @@ pub const Client = struct {
         const self: *Client = @ptrCast(@alignCast(owner orelse return));
         if (self.closing) return;
         var msg = result catch return;
-        if (msg.kind != .method_return) return; // Fcitx is not running yet.
+        if (msg.kind != .method_return or !std.mem.eql(u8, msg.headers.sender orelse "", "org.freedesktop.DBus") or !std.mem.eql(u8, msg.headers.signature, "s")) return; // Fcitx is not running yet.
         const unique = msg.body.string() catch return;
-        if (self.owner != null) return; // NameOwnerChanged was first.
+        if (self.epoch != 0) return; // NameOwnerChanged already superseded this initial query.
         self.setOwner(unique);
     }
 
@@ -219,6 +263,10 @@ pub const Client = struct {
         self.refreshing = false;
         self.refresh_again = false;
         if (unique) |name| {
+            if (name.len < 2 or name[0] != ':') {
+                self.notify();
+                return;
+            }
             self.owner = self.allocator.dupe(u8, name) catch null;
             if (self.owner != null) {
                 log.info("Fcitx5 is running ({s})", .{name});
@@ -254,9 +302,10 @@ pub const Client = struct {
 
     fn call(self: *Client, member: []const u8, signature: []const u8, body: *const wire.Writer, callback: dbus.Connection.Callback) bool {
         const conn = self.conn orelse return false;
-        if (conn.closed or self.owner == null) return false;
+        const destination = self.owner orelse return false;
+        if (conn.closed) return false;
         const req = self.request() orelse return false;
-        _ = conn.call(bus_name, object_path, interface, member, signature, body, req, callback, call_timeout_ms) catch {
+        _ = conn.call(destination, object_path, interface, member, signature, body, req, callback, call_timeout_ms) catch {
             self.allocator.destroy(req);
             return false;
         };
@@ -344,6 +393,7 @@ pub const Client = struct {
         if (msg.kind != .method_return or !self.fromOwner(msg) or !std.mem.eql(u8, msg.headers.signature, "sa(ss)")) return self.refreshDone();
         _ = self.arena.reset(.retain_capacity);
         self.methods = parseGroup(self.arena.allocator(), &msg.body) catch &.{};
+        self.notify();
         var body = self.writer();
         defer body.deinit();
         if (!self.call("AvailableInputMethods", "", &body, onAvailable)) {
@@ -438,4 +488,34 @@ test "group entries skip Fcitx keyboards and pick up names and labels" {
     try std.testing.expectEqualStrings("あ", methods[0].label);
     try std.testing.expectEqualStrings("ja", methods[0].language);
     try std.testing.expectEqualStrings("pinyin", methods[1].display);
+}
+
+test "native input source model retires Fcitx replies on owner transition and ignores foreign current method" {
+    const t = std.testing;
+    var client: Client = .{ .allocator = t.allocator, .loop = undefined, .environ = undefined, .arena = .init(t.allocator) };
+    defer {
+        client.setOwner(null);
+        client.arena.deinit();
+    }
+    client.setOwner(":1.2");
+    const old = client.request().?;
+    client.setOwner(":1.3");
+    var body: wire.Writer = .{ .allocator = t.allocator };
+    defer body.deinit();
+    try body.string("pinyin");
+    var reply: wire.Message = .{ .kind = .method_return, .serial = 1, .headers = .{ .sender = ":1.2", .signature = "s" }, .body = .{ .bytes = body.bytes.items } };
+    Client.onCurrent(old, undefined, reply);
+    try t.expect(client.current() == null);
+    Client.onCurrent(client.request().?, undefined, reply);
+    try t.expect(client.current() == null);
+    reply.headers.sender = ":1.3";
+    Client.onCurrent(client.request().?, undefined, reply);
+    try t.expectEqualStrings("pinyin", client.current().?);
+    client.setOwner(null);
+    body.bytes.clearRetainingCapacity();
+    try body.string(":1.2");
+    reply.body = .{ .bytes = body.bytes.items };
+    reply.headers.sender = "org.freedesktop.DBus";
+    Client.onNameOwner(&client, undefined, reply);
+    try t.expect(!client.running() and client.current() == null);
 }

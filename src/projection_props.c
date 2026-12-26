@@ -2,28 +2,28 @@
 // one addon per source tree (see struct tree_props). Part of projection.c.
 #include "projection_internal.h"
 
-static void destroy_tree_props(struct wlr_addon *addon) {
+static void destroy_tree_props(struct rediwm_attachment *addon) {
   struct tree_props *props = wl_container_of(addon, props, addon);
   if (props->slot) *props->slot = NULL;
-  wlr_addon_finish(addon);
+  rediwm_attachment_finish(addon);
   free(props);
 }
-const struct wlr_addon_interface projection_tree_props_impl = {
+const struct rediwm_attachment_type projection_tree_props_impl = {
     .name = "rediwm tree presentation", .destroy = destroy_tree_props};
-static struct tree_props *tree_props_get(struct wlr_addon_set *set, void **slot) {
+static struct tree_props *tree_props_get(struct wl_list *set, void **slot) {
   struct tree_props *props = tree_props_find(set, slot);
   if (props) return props;
   props = calloc(1, sizeof(*props));
   if (!props) return NULL;
   props->slot = slot;
   if (slot) *slot = props;
-  wlr_addon_init(&props->addon, set, NULL, &projection_tree_props_impl);
+  rediwm_attachment_init(&props->addon, set, NULL, &projection_tree_props_impl);
   return props;
 }
 // Set by a setter that changed something, so the wrappers below ask for a frame only
 // then: a window's zoom and clip are applied every frame and mostly unchanged.
 static bool props_changed;
-static bool set_tree_zoom(struct wlr_addon_set *set, void **slot, double scale) {
+static bool set_tree_zoom(struct wl_list *set, void **slot, double scale) {
   struct tree_props *props = tree_props_get(set, slot);
   if (!props) return false;
   if (!props->has_zoom || props->zoom != scale) props_changed = true;
@@ -31,7 +31,7 @@ static bool set_tree_zoom(struct wlr_addon_set *set, void **slot, double scale) 
   props->has_zoom = true;
   return true;
 }
-static bool set_tree_scale(struct wlr_addon_set *set, void **slot, double factor) {
+static bool set_tree_scale(struct wl_list *set, void **slot, double factor) {
   if (factor <= 0) return false;
   struct tree_props *props = tree_props_get(set, slot);
   if (!props) return false;
@@ -86,7 +86,7 @@ static bool valid_polygon(const double v[][2], int count, int width, int height)
   }
   return true;
 }
-static bool set_tree_clip(struct wlr_addon_set *set, void **slot,
+static bool set_tree_clip(struct wl_list *set, void **slot,
                                      const struct rediwm_clip_spec *spec) {
   if (!spec) {
     struct tree_props *props = tree_props_find(set, slot);
@@ -113,7 +113,7 @@ static bool set_tree_clip(struct wlr_addon_set *set, void **slot,
   props->has_clip = true;
   return true;
 }
-static bool set_tree_shadow(struct wlr_addon_set *set, void **slot,
+static bool set_tree_shadow(struct wl_list *set, void **slot,
                                        const struct rediwm_shadow_spec *spec) {
   if (!spec) {
     struct tree_props *props = tree_props_find(set, slot);
@@ -134,7 +134,7 @@ static bool set_tree_shadow(struct wlr_addon_set *set, void **slot,
   props->has_shadow = true;
   return true;
 }
-static bool set_tree_dim(struct wlr_addon_set *set, void **slot, float brightness, float saturation) {
+static bool set_tree_dim(struct wl_list *set, void **slot, float brightness, float saturation) {
   if (!isfinite(brightness) || !isfinite(saturation) || brightness < 0 || brightness > 1 ||
       saturation < 0 || saturation > 1)
     return false;
@@ -152,14 +152,14 @@ static bool set_tree_dim(struct wlr_addon_set *set, void **slot, float brightnes
   props->has_dim = true;
   return true;
 }
-static bool set_tree_unclipped(struct wlr_addon_set *set, void **slot, bool unclipped) {
+static bool set_tree_unclipped(struct wl_list *set, void **slot, bool unclipped) {
   struct tree_props *props = unclipped ? tree_props_get(set, slot) : tree_props_find(set, slot);
   if (unclipped && !props) return false;
   if (props && props->unclipped != unclipped) props_changed = true;
   if (props) props->unclipped = unclipped;
   return true;
 }
-static bool set_tree_inert(struct wlr_addon_set *set, void **slot, bool inert) {
+static bool set_tree_inert(struct wl_list *set, void **slot, bool inert) {
   struct tree_props *props = inert ? tree_props_get(set, slot) : tree_props_find(set, slot);
   if (inert && !props) return false;
   if (props && props->inert != inert) props_changed = true;
@@ -189,7 +189,7 @@ void rediwm_projection_motion_point(const struct rediwm_node *node, double *x, d
   }
 }
 bool rediwm_projection_set_liquid(struct rediwm_node *node, const struct rediwm_liquid *flow) {
-  struct tree_props *props = tree_props_get(&node->addons, &node->props);
+  struct tree_props *props = tree_props_get(&node->attachments, &node->props);
   if (!props) return false;
   if (flow) {
     if (flow->frame.width <= 0 || flow->frame.height <= 0) return false;
@@ -208,7 +208,7 @@ bool rediwm_projection_set_tree_motion(struct rediwm_node *node, double sx, doub
         isfinite(pin) && isfinite(span) && span >= 0)) return false;
   if (bend) for (int i = 0; i < REDIWM_CLOTH_SEGMENTS; i++)
     if (!(fabs(bend[i]) <= 64)) return false;
-  struct tree_props *props = tree_props_get(&node->addons, &node->props);
+  struct tree_props *props = tree_props_get(&node->attachments, &node->props);
   if (!props) return false;
   if (props->stretch_x == sx - 1 && props->stretch_y == sy - 1 && props->bend == (bend != NULL) &&
       (!bend || !memcmp(props->offsets, bend, sizeof(props->offsets))) &&
@@ -223,16 +223,16 @@ bool rediwm_projection_set_tree_motion(struct rediwm_node *node, double sx, doub
   rediwm_node_touch(node);
   return true;
 }
-bool rediwm_projection_set_tree_zoom(struct rediwm_node *node, double scale) { props_changed = false; bool ok = set_tree_zoom(&node->addons, &node->props, scale); if (props_changed) rediwm_node_touch(node); return ok; }
-bool rediwm_projection_set_tree_scale(struct rediwm_node *node, double factor) { props_changed = false; bool ok = set_tree_scale(&node->addons, &node->props, factor); if (props_changed) rediwm_node_touch(node); return ok; }
-bool rediwm_projection_set_tree_clip(struct rediwm_node *node, const struct rediwm_clip_spec *spec) { props_changed = false; bool ok = set_tree_clip(&node->addons, &node->props, spec); if (props_changed) rediwm_node_touch(node); return ok; }
-bool rediwm_projection_set_tree_shadow(struct rediwm_node *node, const struct rediwm_shadow_spec *spec) { props_changed = false; bool ok = set_tree_shadow(&node->addons, &node->props, spec); if (props_changed) rediwm_node_touch(node); return ok; }
-bool rediwm_projection_set_tree_dim(struct rediwm_node *node, float brightness, float saturation) { props_changed = false; bool ok = set_tree_dim(&node->addons, &node->props, brightness, saturation); if (props_changed) rediwm_node_touch(node); return ok; }
-bool rediwm_projection_set_tree_unclipped(struct rediwm_node *node, bool unclipped) { props_changed = false; bool ok = set_tree_unclipped(&node->addons, &node->props, unclipped); if (props_changed) rediwm_node_touch(node); return ok; }
+bool rediwm_projection_set_tree_zoom(struct rediwm_node *node, double scale) { props_changed = false; bool ok = set_tree_zoom(&node->attachments, &node->props, scale); if (props_changed) rediwm_node_touch(node); return ok; }
+bool rediwm_projection_set_tree_scale(struct rediwm_node *node, double factor) { props_changed = false; bool ok = set_tree_scale(&node->attachments, &node->props, factor); if (props_changed) rediwm_node_touch(node); return ok; }
+bool rediwm_projection_set_tree_clip(struct rediwm_node *node, const struct rediwm_clip_spec *spec) { props_changed = false; bool ok = set_tree_clip(&node->attachments, &node->props, spec); if (props_changed) rediwm_node_touch(node); return ok; }
+bool rediwm_projection_set_tree_shadow(struct rediwm_node *node, const struct rediwm_shadow_spec *spec) { props_changed = false; bool ok = set_tree_shadow(&node->attachments, &node->props, spec); if (props_changed) rediwm_node_touch(node); return ok; }
+bool rediwm_projection_set_tree_dim(struct rediwm_node *node, float brightness, float saturation) { props_changed = false; bool ok = set_tree_dim(&node->attachments, &node->props, brightness, saturation); if (props_changed) rediwm_node_touch(node); return ok; }
+bool rediwm_projection_set_tree_unclipped(struct rediwm_node *node, bool unclipped) { props_changed = false; bool ok = set_tree_unclipped(&node->attachments, &node->props, unclipped); if (props_changed) rediwm_node_touch(node); return ok; }
 bool rediwm_projection_set_tree_popup(struct rediwm_node *node, bool popup) {
   struct tree_props *props = popup
-      ? tree_props_get(&node->addons, &node->props)
-      : tree_props_find(&node->addons, &node->props);
+      ? tree_props_get(&node->attachments, &node->props)
+      : tree_props_find(&node->attachments, &node->props);
   if (!props) return !popup;
   if (props->popup != popup) {
     props->popup = popup;
@@ -240,7 +240,7 @@ bool rediwm_projection_set_tree_popup(struct rediwm_node *node, bool popup) {
   }
   return true;
 }
-bool rediwm_projection_set_tree_inert(struct rediwm_node *node, bool inert) { props_changed = false; bool ok = set_tree_inert(&node->addons, &node->props, inert); if (props_changed) rediwm_node_touch(node); return ok; }
+bool rediwm_projection_set_tree_inert(struct rediwm_node *node, bool inert) { props_changed = false; bool ok = set_tree_inert(&node->attachments, &node->props, inert); if (props_changed) rediwm_node_touch(node); return ok; }
 
 bool rediwm_projection_set_reveal_clip(struct rediwm_node *node, const struct wlr_box *box) {
   if (node->type == REDIWM_NODE_TREE || (box && (box->width < 0 || box->height < 0))) return false;
@@ -252,7 +252,7 @@ bool rediwm_projection_set_reveal_clip(struct rediwm_node *node, const struct wl
     }
     return true;
   }
-  if (!props) props = tree_props_get(&node->addons, &node->props);
+  if (!props) props = tree_props_get(&node->attachments, &node->props);
   if (!props) return false;
   if (!props->has_reveal || !wlr_box_equal(&props->reveal, box)) {
     props->reveal = *box;
@@ -263,7 +263,7 @@ bool rediwm_projection_set_reveal_clip(struct rediwm_node *node, const struct wl
 }
 
 bool rediwm_projection_set_tree_viewport(struct rediwm_node *node, const struct wlr_box *viewport, double scale, double tx, double ty) {
-  struct tree_props *props = viewport ? tree_props_get(&node->addons, &node->props) : node->props;
+  struct tree_props *props = viewport ? tree_props_get(&node->attachments, &node->props) : node->props;
   if (!props) return viewport == NULL;
   const struct wlr_box box = viewport ? *viewport : (struct wlr_box){0};
   if (!wlr_box_equal(&props->viewport, &box) || (viewport && (props->view.scale != scale ||
@@ -276,7 +276,7 @@ bool rediwm_projection_set_tree_viewport(struct rediwm_node *node, const struct 
 }
 
 bool rediwm_projection_set_tree_output(struct rediwm_node *node, struct rediwm_scene_output *out) {
-  struct tree_props *props = out ? tree_props_get(&node->addons, &node->props) : node->props;
+  struct tree_props *props = out ? tree_props_get(&node->attachments, &node->props) : node->props;
   if (!props) return out == NULL;
   const uint64_t home = out ? out->serial : 0;
   if (props->home_output != home) {
@@ -293,7 +293,7 @@ bool rediwm_projection_set_tree_pane(struct rediwm_node *node, unsigned pane) {
   struct tree_props *props = node->props;
   if (!props && !pane) return true;
   if (props && props->pane == pane) return true;
-  if (!props) props = tree_props_get(&node->addons, &node->props);
+  if (!props) props = tree_props_get(&node->attachments, &node->props);
   if (!props) return false;
   props->pane = pane;
   rediwm_node_touch(node);

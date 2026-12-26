@@ -101,10 +101,32 @@ pub fn create(io: std.Io, environ: std.process.Environ) !*Host {
     _ = loop.addFd(*Host, catalog.wakeFd(), .{ .readable = true }, catalogReady, server) catch null;
     catalog.attachWatch(loop);
     server.startAudio();
-    server.network = Network.create(server) catch null;
+    server.network = Network.create(.{
+        .loop = loop,
+        .env = environ,
+        .context = server,
+        .presenceChanged = networkPresence,
+        .offlineChanged = networkOffline,
+        .refresh = networkRefresh,
+        .interested = networkInterested,
+    }) catch null;
     server.input_sources = InputSources.create(server) catch null;
     if (server.input_sources) |sources| sources.startServices();
     return server;
+}
+
+fn networkPresence(ctx: *anyopaque, _: @import("config").taskbar_items.Presence) void {
+    const server: *Host = @ptrCast(@alignCast(ctx));
+    server.settingsChanged();
+}
+fn networkOffline(_: *anyopaque, _: bool) void {}
+fn networkRefresh(ctx: *anyopaque) void {
+    const server: *Host = @ptrCast(@alignCast(ctx));
+    if (server.settingsShows(.network)) server.settingsChanged();
+}
+fn networkInterested(ctx: *anyopaque) bool {
+    const server: *Host = @ptrCast(@alignCast(ctx));
+    return server.settingsShows(.network);
 }
 
 pub fn destroy(server: *Host) void {

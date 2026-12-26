@@ -1,6 +1,26 @@
 // Each program keeps its latest std140 parameters. GLES loose uniforms keep
 // their values across binds, so only changes reach the driver.
 #pragma once
+#include <assert.h>
+#include <stdbool.h>
+#include <string.h>
+#include <GLES2/gl2.h>
+#include <draw_uniforms.h>
+
+struct program {
+    GLuint id;
+    GLint yuv_coefficients, chroma_sampler; // GLES external samplers only
+    unsigned bit; // which bit of pass.targets_set tracks this program's target size
+    enum shader_family family;
+    unsigned flags;
+    bool packed;
+    union shader_params params;
+    struct shader_locations loc;
+    float dim_brightness, dim_saturation;
+};
+
+#include "scene_quad.h"
+
 static inline bool uniform_changed(struct program *g, struct uniform_slot slot,
         const void *value, size_t bytes) {
     if (slot.location < 0) return false;

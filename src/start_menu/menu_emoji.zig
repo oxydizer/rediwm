@@ -11,30 +11,7 @@ const clipboard = @import("../clipboard.zig");
 const shell_input = @import("../input/shell_text_input.zig");
 const view = @import("emoji_view.zig");
 
-pub const Picker = struct {
-    focus_generation: u64 = 0,
-    shell_field: ?shell_input.Field = null,
-    category: catalog.Category = .smileys,
-    tones: bool = false,
-    query: [256]u8 = undefined,
-    length: usize = 0,
-    selected: usize = 0,
-    column_count: usize = 1,
-    result: catalog.Result = .{},
-    navigating: bool = false,
-    secondary_id: usize = 0,
-
-    pub fn text(self: *const Picker) []const u8 {
-        return self.query[0..self.length];
-    }
-
-    pub fn update(self: *Picker, history: *const catalog.History) void {
-        self.result = catalog.filter(history, self.category, self.text(), self.tones, self.result.page);
-        if (std.mem.indexOfScalar(usize, self.result.visible(), self.selected) == null) {
-            self.selected = if (self.result.len > 0) self.result.ids[0] else 0;
-        }
-    }
-};
+pub const Picker = catalog.Picker(shell_input.Field);
 
 pub fn prepare(menu: *StartMenu) void {
     const server = menu.server;
@@ -65,36 +42,14 @@ fn refresh(menu: *StartMenu, reveal: bool) void {
 
 pub fn search(menu: *StartMenu, value: []const u8) void {
     const picker = &menu.emoji_picker;
-    var len = @min(value.len, picker.query.len);
-    while (len > 0 and len < value.len and value[len] & 0xc0 == 0x80) len -= 1;
-    @memcpy(picker.query[0..len], value[0..len]);
-    picker.length = len;
-    picker.result.page = 0;
-    picker.selected = 0;
-    picker.navigating = false;
+    picker.setQuery(value);
     menu.buildTree();
     menu.requestRepaint();
 }
 
 fn move(menu: *StartMenu, delta: isize) void {
     const picker = &menu.emoji_picker;
-    const result = &picker.result;
-    if (result.len == 0) return;
-    const index = std.mem.indexOfScalar(usize, result.visible(), picker.selected) orelse 0;
-    const at = @as(isize, @intCast(index)) + delta;
-    if (at < 0 and result.page > 0) {
-        result.page -= 1;
-        picker.update(&menu.server.emoji_history);
-        picker.selected = picker.result.ids[picker.result.len - 1];
-    } else if (at >= result.len and (result.page + 1) * catalog.page_size < result.total) {
-        result.page += 1;
-        picker.update(&menu.server.emoji_history);
-        picker.selected = picker.result.ids[0];
-    } else {
-        const safe = std.math.clamp(at, 0, @as(isize, @intCast(result.len - 1)));
-        picker.selected = result.ids[@intCast(safe)];
-    }
-    picker.navigating = true;
+    picker.move(&menu.server.emoji_history, delta);
     refresh(menu, true);
 }
 
@@ -153,14 +108,7 @@ pub fn toggleTones(owner: ?*anyopaque, _: usize) void {
 pub fn page(owner: ?*anyopaque, next: usize) void {
     const menu = host(owner);
     const picker = &menu.emoji_picker;
-    if (next != 0) {
-        if ((picker.result.page + 1) * catalog.page_size >= picker.result.total) return;
-        picker.result.page += 1;
-    } else {
-        if (picker.result.page == 0) return;
-        picker.result.page -= 1;
-    }
-    picker.selected = 0;
+    if (!picker.turnPage(next != 0)) return;
     menu.buildTree();
     menu.requestRepaint();
 }

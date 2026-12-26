@@ -39,7 +39,7 @@ pub const State = struct {
         return null;
     }
 
-    pub fn prepare(self: *State, mgr: ?*manager.Manager) void {
+    pub fn prepare(self: *State, mgr: anytype) void {
         const m = mgr orelse {
             self.projection = .{};
             self.slots = @splat(.{});
@@ -64,7 +64,7 @@ pub const State = struct {
         self.slots = kept;
     }
 
-    pub fn step(self: *State, now: i64, mgr: ?*manager.Manager) bool {
+    pub fn step(self: *State, now: i64, mgr: anytype) bool {
         var changed = if (mgr) |m| m.history_revision != self.revision or m.dnd != self.dnd else self.projection.len != 0;
         for (&self.slots) |*slot| {
             if (slot.anchor == 0) continue;
@@ -96,7 +96,7 @@ pub const State = struct {
         return h;
     }
 
-    pub fn run(self: *State, h: panel.Hit, mgr: ?*manager.Manager, now: i64) void {
+    pub fn run(self: *State, h: panel.Hit, mgr: anytype, now: i64) void {
         const m = mgr orelse return;
         switch (h.focus) {
             .deck_toggle => {
@@ -130,7 +130,7 @@ pub const State = struct {
     }
 };
 
-pub fn paintHeader(popup: *Popup, renderer: *ui.paint.Renderer) void {
+pub fn paintHeader(popup: anytype, renderer: *ui.paint.Renderer) void {
     const colors = renderer.palette.?;
     renderer.drawText(24, 10, 208, 30, .{ .content = i18n.tr("Notifications"), .font_size = 20, .weight = 700, .color = colors.window_fg });
     var count_buf: [48]u8 = undefined;
@@ -147,7 +147,7 @@ pub fn paintHeader(popup: *Popup, renderer: *ui.paint.Renderer) void {
     renderer.fillRect(20, panel.header - 1, width - 40, 1, .{ .color = colors.border });
 }
 
-pub fn paintFooter(popup: *Popup, renderer: *ui.paint.Renderer) void {
+pub fn paintFooter(popup: anytype, renderer: *ui.paint.Renderer) void {
     const colors = renderer.palette.?;
     const top = popup.height - popup.footer_height;
     renderer.fillRect(20, top + 2, width - 40, 1, .{ .color = colors.border });
@@ -157,23 +157,26 @@ pub fn paintFooter(popup: *Popup, renderer: *ui.paint.Renderer) void {
     button.paint(renderer, clear_box, .{ .variant = .ghost, .leading_icon = .trash, .label = i18n.tr("Clear all") }, popup.hitGlow(clear_box, .notifications_clear, 0, null));
 }
 
-fn actionCount(m: *manager.Manager, id: u32) usize {
+fn actionCount(m: anytype, id: u32) usize {
     return @min(m.liveActions(id).len, max_actions);
 }
 
-fn cardHeight(m: *manager.Manager, id: u32) f32 {
+pub fn cardHeight(m: anytype, id: u32) f32 {
     const rows = (actionCount(m, id) + 1) / 2;
     return card_height + @as(f32, @floatFromInt(rows)) * (action_height + action_gap);
 }
 
-fn recordFor(m: *const manager.Manager, id: u32) ?*const manager.NotificationRecord {
+fn recordFor(m: anytype, id: u32) ?*const manager.NotificationRecord {
     for (m.history.items) |*record| if (record.id == id) return record;
     return null;
 }
 
 pub fn paintList(popup: *Popup, renderer: *ui.paint.Renderer) void {
+    paintListFor(popup, renderer, popup.output.server.notifications, popup.output.wlr_output.scale);
+}
+
+pub fn paintListFor(popup: anytype, renderer: *ui.paint.Renderer, mgr: anytype, scale: f32) void {
     const colors = renderer.palette.?;
-    const mgr = popup.output.server.notifications;
     const state = &popup.center;
     var y = popup.list_top - popup.scroll + deck_gap;
     if (state.projection.len == 0 or mgr == null) {
@@ -195,7 +198,7 @@ pub fn paintList(popup: *Popup, renderer: *ui.paint.Renderer) void {
                 .radius = colors.notification_radius,
             });
         }
-        if (recordFor(m, deck.ids[0])) |record| paintCard(popup, renderer, record, y, visual.front_height, visual.front_height, if (deck.len > 1) deck.len else 0, state.slots[i].open);
+        if (recordFor(m, deck.ids[0])) |record| paintCard(popup, renderer, m, scale, record, y, visual.front_height, visual.front_height, if (deck.len > 1) deck.len else 0, state.slots[i].open, null);
         const visible = visual.visibleOlderHeight();
         if (visible > 0) {
             const previous_clip = renderer.clip;
@@ -210,7 +213,7 @@ pub fn paintList(popup: *Popup, renderer: *ui.paint.Renderer) void {
                     // Partial cards paint during the reveal, but only the
                     // exposed part accepts pointer input.
                     const hit_h = @max(0, @min(row_height, clip_bottom - older_y));
-                    if (recordFor(m, id)) |record| paintCard(popup, renderer, record, older_y, row_height, hit_h, 0, false);
+                    if (recordFor(m, id)) |record| paintCard(popup, renderer, m, scale, record, older_y, row_height, hit_h, 0, false, null);
                     older_y += row_height + geometry.row_gap;
                 }
                 renderer.clip = previous_clip;
@@ -220,7 +223,7 @@ pub fn paintList(popup: *Popup, renderer: *ui.paint.Renderer) void {
     }
 }
 
-fn paintCard(popup: *Popup, renderer: *ui.paint.Renderer, record: *const manager.NotificationRecord, y: f32, row_height: f32, hit_h: f32, count: usize, expanded: bool) void {
+pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale: f32, record: *const manager.NotificationRecord, y: f32, row_height: f32, hit_h: f32, count: usize, expanded: bool, artwork: ?ui.paint.Image) void {
     const colors = renderer.palette.?;
     const box: Rect = .{ .x = inset, .y = y, .w = width - inset * 2, .h = hit_h };
     const role: panel.Focus = if (count > 1) .deck_toggle else .notification_read;
@@ -233,18 +236,18 @@ fn paintCard(popup: *Popup, renderer: *ui.paint.Renderer, record: *const manager
     }
     const sample = popup.addGlow(box, true, colors.notification_radius, popup.listClip());
     ui.interaction_surface.paintGlow(renderer, card, colors.notification_radius, sample);
-    renderer.drawIcon(card.x + 12, y + 10, 20, 20, .{ .id = .notification, .color = colors.window_dim });
+    if (artwork) |image| renderer.drawImageSmooth(card.x + 12, y + 10, 20, 20, 3, image) else renderer.drawIcon(card.x + 12, y + 10, 20, 20, .{ .id = .notification, .color = colors.window_dim });
     renderer.drawText(card.x + 40, y + 6, card.w - 120, 20, .{ .content = record.app_name, .font_size = 11, .color = colors.window_dim });
     renderer.drawText(card.x + 40, y + 28, card.w - 60, 22, .{ .content = record.summary, .font_size = 14, .weight = 700, .color = colors.window_fg });
     const body_style: ui.layout.TextStyle = .{ .content = record.body, .font_size = 12, .color = colors.window_dim };
-    var wrapped = ui.measure.TextLines.init(body_style, card.w - 60, popup.output.wlr_output.scale);
+    var wrapped = ui.measure.TextLines.init(body_style, card.w - 60, scale);
     for (0..2) |line_no| {
         const line = wrapped.next() orelse break;
         renderer.drawText(card.x + 40, y + 50 + @as(f32, @floatFromInt(line_no)) * 18, card.w - 60, 18, .{ .content = line, .font_size = 12, .color = colors.window_dim });
     }
     // Actions remain on the live notification after its temporary card folds.
     // Index and notification id are checked again immediately before dispatch.
-    if (popup.output.server.notifications) |m| {
+    {
         const actions = m.liveActions(record.id);
         if (actions.len != 0) {
             const n = actionCount(m, record.id);

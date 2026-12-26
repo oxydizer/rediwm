@@ -5,7 +5,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def build_client(tmp):
+def build_client(tmp, *, shm_only=False):
     protocols = Path(subprocess.check_output(
         ["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], text=True).strip())
     sources = []
@@ -26,7 +26,9 @@ def build_client(tmp):
             subprocess.run(["wayland-scanner", mode, str(protocols / path),
                             str(tmp / f"{name}-{suffix}")], check=True)
         sources.append(str(tmp / f"{name}-protocol.c"))
-    readback_flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "wlroots-0.20"], text=True).split()
+    readback_flags = ["-DCAPTURE_SHM_ONLY"] if shm_only else [
+        "-lgbm", *subprocess.check_output(
+            ["pkg-config", "--cflags", "--libs", "wlroots-0.20"], text=True).split()]
     subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{tmp}",
                     str(ROOT / "tests/capture_client.c"), *sources,
-                    "-lwayland-client", "-lgbm", *readback_flags, "-o", str(tmp / "client")], check=True)
+                    "-lwayland-client", *readback_flags, "-o", str(tmp / "client")], check=True)

@@ -34,10 +34,11 @@ const glyphs = @import("glyphs.zig");
 const center_view = @import("../notifications/center_view.zig");
 pub const Mode = enum { transfers, notifications };
 
-pub const width: f32 = 400;
-pub const header: f32 = 64;
-pub const graph_height: f32 = 108;
-pub const footer: f32 = 60;
+const contract = @import("panel_contract.zig");
+pub const width = contract.width;
+pub const header = contract.header;
+pub const graph_height = contract.graph_height;
+pub const footer = contract.footer;
 const slide_distance: f32 = 20;
 const popup_tail: f32 = 12;
 
@@ -53,8 +54,8 @@ test "footer reserves the bottom pointer outside the controls" {
     try std.testing.expectEqual(footer, footerHeight(true, true));
 }
 
-pub const Focus = enum { pause_all, row, pause, @"resume", cancel, resolve, choose, stop_seeding, destination, done_row, dismiss_done, show, open_files, clear_done, deck_toggle, notification_read, notification_action, notification_dismiss, notifications_mark_all, notifications_clear, notifications_dnd, notifications_grouping };
-pub const Hit = struct { box: Rect, focus: Focus, id: u64 = 0 };
+pub const Focus = contract.Focus;
+pub const Hit = contract.Hit;
 
 pub const Popup = struct {
     output: *Output,
@@ -472,45 +473,15 @@ pub const Popup = struct {
     }
 
     pub fn paintHeader(self: *Popup, renderer: *paint.Renderer, summary: model_mod.Summary) void {
-        const palette = renderer.palette.?;
-        const title = i18n.tr("Transfers");
-        renderer.drawText(24, 14, 200, 38, .{ .content = title, .font_size = 21, .color = palette.window_fg, .weight = 700 });
-        const title_w = renderer.textWidth(.{ .content = title, .font_size = 21, .weight = 700, .color = palette.window_fg });
-        var count_buf: [64]u8 = undefined;
-        const count = if (summary.active == 0 and summary.seeding == 0)
-            i18n.tr("Idle")
-        else if (summary.active == 0)
-            i18n.fmt(&count_buf, i18n.tr("{count} seeding"), .{ .count = summary.seeding }) catch ""
-        else
-            i18n.fmt(&count_buf, i18n.tr("{count} active"), .{ .count = summary.active }) catch "";
-        renderer.drawText(24 + title_w + 10, 17, 140, 34, .{ .content = count, .font_size = 12, .color = palette.window_dim, .family = .mono });
-        if (summary.pausable > 0) {
-            const resume_all = summary.all_paused;
-            const box: Rect = .{ .x = width - 24 - 120, .y = 16, .w = 120, .h = 32 };
-            button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .label = if (resume_all) i18n.tr("Resume all") else i18n.tr("Pause all"), .leading_icon = if (resume_all) .play else .pause }, self.hitGlow(box, .pause_all, 0, null));
-        }
-        renderer.fillRect(20, header - 1, width - 40, 1, .{ .color = palette.border });
+        rows.paintHeader(self, renderer, summary);
     }
 
     pub fn paintFooter(self: *Popup, renderer: *paint.Renderer, model: *const model_mod.Model) void {
-        const palette = renderer.palette.?;
-        const top = self.height - self.footer_height;
-        renderer.fillRect(20, top + 2, width - 40, 1, .{ .color = palette.border });
-        const files_box: Rect = .{ .x = 22, .y = top + 10, .w = 150, .h = 40 };
-        button.paint(renderer, files_box, .{ .variant = .ghost, .leading_icon = .folder, .label = i18n.tr("Open Files"), .alignment = .left }, self.hitGlow(files_box, .open_files, 0, null));
-        const done = model.doneJobs().len;
-        if (done == 0) return;
-        var label_buf: [64]u8 = undefined;
-        const label = i18n.fmt(&label_buf, i18n.tr("Clear finished ({count})"), .{ .count = done }) catch "";
-        const clear_box: Rect = .{ .x = width - 22 - 176, .y = top + 10, .w = 176, .h = 40 };
-        button.paint(renderer, clear_box, .{ .variant = .ghost, .leading_icon = .trash, .label = label }, self.hitGlow(clear_box, .clear_done, 0, null));
+        rows.paintFooter(self, renderer, model);
     }
 };
 
-/// `$HOME`, where Files opens without a better place.
-pub fn home() []const u8 {
-    return if (std.c.getenv("HOME")) |value| std.mem.span(value) else "/";
-}
+pub const home = contract.home;
 
 comptime {
     _ = glyphs;

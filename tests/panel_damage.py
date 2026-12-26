@@ -136,9 +136,10 @@ def run(scale):
                     box = ipc.get_shell_state()[panel]["box"]
                     padding = (box["x"] + 10, box["y"] + 10)
                     ipc.move_cursor(*padding)
-                    # Allow the real icon worker to finish; animation time is
-                    # frozen independently of wall time.
-                    time.sleep(.8)
+                    # Allow the real icon worker to finish. Start the power
+                    # menu snapshots just after its first one-second uptime
+                    # refresh, which runs independently of the pinned clock.
+                    time.sleep(1.1 if panel == "power_menu" else .8)
 
                     def stats():
                         return ipc.action('get_panel_stats')["paints"]
@@ -169,6 +170,7 @@ def run(scale):
                         time.sleep(.04)
                         ipc.move_cursor(*padding)
                         time.sleep(.04)
+                    ipc.wait_for_frame()
                     restored = capture("restored")
                     assert ImageChops.difference(baseline, restored).getbbox() is None, (panel, "hover left stale pixels")
                     if panel != "control_center":

@@ -14,7 +14,6 @@ const toast_mod = @import("toast.zig");
 const center_model = @import("center_model.zig");
 const image_mod = @import("image.zig");
 const dbus_handlers = @import("dbus_handlers.zig");
-const window_rules = @import("config").window_rules;
 const protocol = @import("../ipc/protocol.zig");
 const ipc_events = @import("../ipc/events.zig");
 
@@ -26,55 +25,9 @@ pub const bus_name = "org.freedesktop.Notifications";
 pub const bus_path = "/org/freedesktop/Notifications";
 pub const bus_interface = "org.freedesktop.Notifications";
 
-/// Quiet notifications have no scene node. Their application-owned lifetime
-/// still exists just like a presented notification, until close or expiry.
-const Quiet = struct {
-    arena: std.heap.ArenaAllocator,
-    actions: []const ActionPair,
-    resident: bool,
-    expire_at_ms: ?i64,
-
-    fn init(allocator: std.mem.Allocator, actions: []const ActionPair, resident: bool, expire_at_ms: ?i64) !Quiet {
-        var arena: std.heap.ArenaAllocator = .init(allocator);
-        errdefer arena.deinit();
-        const a = arena.allocator();
-        const owned = try a.alloc(ActionPair, actions.len);
-        for (actions, 0..) |action, i| owned[i] = .{
-            .key = try a.dupe(u8, action.key),
-            .label = try a.dupe(u8, action.label),
-        };
-        return .{ .arena = arena, .actions = owned, .resident = resident, .expire_at_ms = expire_at_ms };
-    }
-
-    fn deinit(self: Quiet) void {
-        var arena = self.arena;
-        arena.deinit();
-    }
-};
-
-pub const NotificationRecord = struct {
-    id: u32,
-    app_name: []const u8,
-    summary: []const u8,
-    body: []const u8,
-    app_icon: []const u8,
-    urgency: u8,
-    time_ms: i64,
-    closed: bool = false,
-    close_reason: ?u32 = null,
-    app_key: []const u8 = "",
-    unread: bool = true,
-    quiet: ?Quiet = null,
-
-    pub fn deinit(self: NotificationRecord, allocator: std.mem.Allocator) void {
-        allocator.free(self.app_name);
-        allocator.free(self.summary);
-        allocator.free(self.body);
-        allocator.free(self.app_icon);
-        allocator.free(self.app_key);
-        if (self.quiet) |quiet| quiet.deinit();
-    }
-};
+const history_mod = @import("history.zig");
+const Quiet = history_mod.Quiet;
+pub const NotificationRecord = history_mod.NotificationRecord;
 
 pub const Rule = struct {
     app_name: ?[]const []const u8 = null,
@@ -102,6 +55,21 @@ pub const Manager = struct {
     timer: ?*wl.EventSource = null,
 
     const preview_hold_ms: u32 = 5000;
+    const History = history_mod.Operations(Manager);
+    pub const expireQuiet = History.expireQuiet;
+    pub const quietWake = History.quietWake;
+    pub const historyIndex = History.historyIndex;
+    pub const reserveHistory = History.reserveHistory;
+    pub const prepareHistory = History.prepareHistory;
+    pub const commitHistory = History.commitHistory;
+    pub const addHistory = History.addHistory;
+    pub const updateHistoryClosed = History.updateHistoryClosed;
+    pub const markHistoryRead = History.markHistoryRead;
+    pub const markAllHistoryRead = History.markAllHistoryRead;
+    pub const dismissHistory = History.dismissHistory;
+    pub const unreadCount = History.unreadCount;
+    pub const centerProjection = History.centerProjection;
+    pub const clearHistory = History.clearHistory;
 
     pub fn create(server: *Server, allocator: std.mem.Allocator) !*Manager {
         const mgr = try allocator.create(Manager);
@@ -194,40 +162,9 @@ pub const Manager = struct {
             .image = image,
         };
         const now_ms = anim.nowMs();
-        var urgency = urgency_arg;
-        var muted = false;
-        var dnd_bypass = false;
-
-        // Apply notification rules from config
-        for (self.server.config.notification_rules) |rule| {
-            var matched = false;
-            if (rule.app_name) |pats| {
-                for (pats) |pat| {
-                    if (window_rules.matchGlob(pat, app_name)) {
-                        matched = true;
-                        break;
-                    }
-                }
-            }
-            if (!matched and rule.desktop_entry != null and desktop_entry.len > 0) {
-                for (rule.desktop_entry.?) |pat| {
-                    if (window_rules.matchGlob(pat, desktop_entry)) {
-                        matched = true;
-                        break;
-                    }
-                }
-            }
-            if (matched) {
-                if (rule.mute) |mute| muted = mute;
-                if (rule.urgency) |urgency_value| urgency = urgency_value;
-                if (rule.dnd_bypass) |dnd_bypass_value| dnd_bypass = dnd_bypass_value;
-            }
-        }
-
-        // DND policy: if DND is enabled, suppress toast unless critical (urgency=2) or bypassed.
-        // A game where toasts appear counts as DND.
-        const suppressed_by_dnd = (self.dnd or self.gameShown()) and !dnd_bypass and urgency != 2;
-        const should_show_toast = !muted and !suppressed_by_dnd;
+        const decision = @import("policy.zig").decide(self.server.config.notification_rules, app_name, desktop_entry, urgency_arg, self.dnd or self.gameShown());
+        const urgency = decision.urgency;
+        const should_show_toast = decision.show;
 
         // In-place update for replaces_id
         if (replaces_id != 0) {
@@ -539,7 +476,8 @@ pub const Manager = struct {
         while (i < self.toasts.items.len) {
             const toast = self.toasts.items[i];
             if (toast.closing and (self.preview.id != toast.id or
-                (self.preview.phase != .folding and toast.finishedClosing(now_ms)))) {
+                (self.preview.phase != .folding and toast.finishedClosing(now_ms))))
+            {
                 if (self.preview.id == toast.id) self.clearPreview();
                 _ = self.toasts.orderedRemove(i);
                 removed_any = true;
@@ -604,26 +542,6 @@ pub const Manager = struct {
         return animating;
     }
 
-    fn expireQuiet(self: *Manager, now_ms: i64) void {
-        for (self.history.items) |record| {
-            if (record.quiet) |quiet| {
-                if (quiet.expire_at_ms) |at| {
-                    if (now_ms >= at) self.closeNotification(record.id, 1);
-                }
-            }
-        }
-    }
-
-    fn quietWake(self: *const Manager, now_ms: i64) ?i64 {
-        var delay: ?i64 = null;
-        for (self.history.items) |record| {
-            if (record.quiet) |quiet| {
-                if (quiet.expire_at_ms) |at| delay = @min(delay orelse 60000, @max(1, at - now_ms));
-            }
-        }
-        return delay;
-    }
-
     fn onTimer(self: *Manager) c_int {
         self.server.scheduleFrames();
         return 0;
@@ -657,99 +575,6 @@ pub const Manager = struct {
         }
     }
 
-    fn historyIndex(self: *const Manager, id: u32) ?usize {
-        for (self.history.items, 0..) |record, i| {
-            if (record.id == id) return i;
-        }
-        return null;
-    }
-
-    fn reserveHistory(self: *Manager, id: u32) !void {
-        if (self.historyIndex(id) == null and self.history.items.len < @import("center_model.zig").capacity)
-            try self.history.ensureUnusedCapacity(self.allocator, 1);
-    }
-
-    fn prepareHistory(self: *Manager, id: u32, content: toast_mod.Content, urgency: u8, time_ms: i64, desktop_entry: []const u8) !NotificationRecord {
-        const app_name = try self.allocator.dupe(u8, content.app_name);
-        errdefer self.allocator.free(app_name);
-        const summary = try self.allocator.dupe(u8, content.summary);
-        errdefer self.allocator.free(summary);
-        const body = try self.allocator.dupe(u8, content.body);
-        errdefer self.allocator.free(body);
-        const app_icon = try self.allocator.dupe(u8, content.app_icon);
-        errdefer self.allocator.free(app_icon);
-        const app_key = try self.allocator.dupe(u8, if (desktop_entry.len != 0) desktop_entry else content.app_name);
-
-        return .{
-            .id = id,
-            .app_name = app_name,
-            .summary = summary,
-            .body = body,
-            .app_icon = app_icon,
-            .urgency = urgency,
-            .time_ms = time_ms,
-            .app_key = app_key,
-        };
-    }
-
-    // The capacity check and string copies have already succeeded. Commit
-    // the new record at the end so replacements become the newest card.
-    fn commitHistory(self: *Manager, record: NotificationRecord) void {
-        if (self.historyIndex(record.id)) |i| {
-            self.history.orderedRemove(i).deinit(self.allocator);
-        } else if (self.history.items.len >= @import("center_model.zig").capacity) {
-            const oldest = self.history.items[0];
-            if (oldest.quiet != null) self.closeNotification(oldest.id, 1);
-            self.history.orderedRemove(0).deinit(self.allocator);
-        }
-        self.history.appendAssumeCapacity(record);
-        self.historyChanged();
-    }
-
-    fn addHistory(self: *Manager, id: u32, content: toast_mod.Content, urgency: u8, time_ms: i64, desktop_entry: []const u8) !void {
-        try self.reserveHistory(id);
-        const record = try self.prepareHistory(id, content, urgency, time_ms, desktop_entry);
-        self.commitHistory(record);
-    }
-
-    fn updateHistoryClosed(self: *Manager, id: u32, reason: u32) void {
-        const i = self.historyIndex(id) orelse return;
-        const rec = &self.history.items[i];
-        if (rec.closed and rec.close_reason == reason) return;
-        rec.closed = true;
-        rec.close_reason = reason;
-        self.historyChanged();
-    }
-
-    pub fn markHistoryRead(self: *Manager, id: u32) void {
-        const i = self.historyIndex(id) orelse return;
-        if (!self.history.items[i].unread) return;
-        self.history.items[i].unread = false;
-        self.historyChanged();
-    }
-
-    pub fn markAllHistoryRead(self: *Manager) void {
-        var changed = false;
-        for (self.history.items) |*record| {
-            changed = changed or record.unread;
-            record.unread = false;
-        }
-        if (changed) self.historyChanged();
-    }
-
-    pub fn dismissHistory(self: *Manager, id: u32) void {
-        const i = self.historyIndex(id) orelse return;
-        self.closeNotification(id, 2);
-        self.history.orderedRemove(i).deinit(self.allocator);
-        self.historyChanged();
-    }
-
-    pub fn unreadCount(self: *const Manager) usize {
-        var unread: usize = 0;
-        for (self.history.items) |record| unread += @intFromBool(record.unread);
-        return unread;
-    }
-
     fn refreshTray(self: *Manager) void {
         const unread = self.unreadCount();
         var iterator = self.server.outputs.iterator(.forward);
@@ -759,41 +584,17 @@ pub const Manager = struct {
         self.server.scheduleFrames();
     }
 
-    fn historyChanged(self: *Manager) void {
+    pub fn historyChanged(self: *Manager) void {
         self.history_revision +%= 1;
         self.refreshTray();
     }
 
-    pub fn centerProjection(self: *const Manager, grouping: @import("center_model.zig").Grouping) @import("center_model.zig").Projection {
-        const model = @import("center_model.zig");
-        var entries: [model.capacity]model.Entry = undefined;
-        for (self.history.items, 0..) |record, i| {
-            entries[i] = .{
-                .id = record.id,
-                .app_key = record.app_key,
-                .unread = record.unread,
-                .critical = record.urgency == 2,
-            };
-        }
-        return model.Projection.build(entries[0..self.history.items.len], grouping);
-    }
-
     fn emitNotificationClosed(self: *Manager, id: u32, reason: u32) void {
-        const conn = self.conn orelse return;
-        var body: wire.Writer = .{ .allocator = self.allocator };
-        defer body.deinit();
-        body.uint32(id) catch return;
-        body.uint32(reason) catch return;
-        conn.signal(bus_path, bus_interface, "NotificationClosed", "uu", &body) catch {};
+        dbus_handlers.emitNotificationClosed(self.allocator, self.conn, id, reason);
     }
 
     fn emitActionInvoked(self: *Manager, id: u32, action_key: []const u8) void {
-        const conn = self.conn orelse return;
-        var body: wire.Writer = .{ .allocator = self.allocator };
-        defer body.deinit();
-        body.uint32(id) catch return;
-        body.string(action_key) catch return;
-        conn.signal(bus_path, bus_interface, "ActionInvoked", "us", &body) catch {};
+        dbus_handlers.emitActionInvoked(self.allocator, self.conn, id, action_key);
     }
 
     fn broadcastShown(self: *Manager, id: u32, app_name: []const u8, summary: []const u8, urgency: u8) void {
@@ -850,16 +651,6 @@ pub const Manager = struct {
             .dnd = self.dnd,
         };
     }
-
-    pub fn clearHistory(self: *Manager) void {
-        if (self.history.items.len == 0) return;
-        for (self.history.items) |rec| {
-            if (rec.quiet != null) self.closeNotification(rec.id, 2);
-        }
-        for (self.history.items) |rec| rec.deinit(self.allocator);
-        self.history.clearRetainingCapacity();
-        self.historyChanged();
-    }
 };
 
 // --- D-Bus Service Method Handlers ---
@@ -876,10 +667,7 @@ fn onHello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.F
             log.warn("notifications: RequestName failed: {}", .{err});
         };
     } else {
-        var body = wire.Writer{ .allocator = mgr.allocator };
-        defer body.deinit();
-        body.string(bus_interface) catch return;
-        _ = conn.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", &body, mgr, externalOwner, 5000) catch |err| {
+        dbus_handlers.queryOwner(mgr.allocator, conn, mgr, externalOwner) catch |err| {
             log.warn("notification daemon ownership lookup failed: {}", .{err});
         };
     }
@@ -895,11 +683,8 @@ fn onHello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.F
 
 fn externalOwner(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
     const mgr: *Manager = @ptrCast(@alignCast(owner orelse return));
-    const message = result catch return;
-    if (message.kind != .method_return) return;
-    var body = message.body;
-    if (body.boolean() catch true) return;
-    @import("../config_runtime/actions.zig").spawnHelper(mgr.server, mgr.server.config.notifications.daemon);
+    if (dbus_handlers.unowned(result))
+        @import("../config_runtime/actions.zig").spawnHelper(mgr.server, mgr.server.config.notifications.daemon);
 }
 
 fn onRequestName(_: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {

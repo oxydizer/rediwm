@@ -1,0 +1,64 @@
+#pragma once
+#include "server.h"
+#include "capture-copy-server.h"
+#include "capture-source-server.h"
+#include "color-management-server.h"
+#include "single-pixel-buffer-server.h"
+#include "alpha-modifier-server.h"
+#include "../surface_transform.h"
+#include "viewporter-server.h"
+#include <time.h>
+#include "fifo-server.h"
+#include "commit-timing-server.h"
+#include "presentation-protocol-server.h"
+#include "fractional-scale-server.h"
+#include "xdg-output-server.h"
+#include "ext-foreign-list-server.h"
+#include "xdg-server.h"
+#include "xdg-dialog-server.h"
+#ifdef REDIWM_NATIVE_GPU
+#include <drm_fourcc.h>
+#include <gbm.h>
+#include <xf86drm.h>
+#include "dmabuf.h"
+#include "linux-dmabuf-server.h"
+#include "sync.h"
+#include "syncobj-server.h"
+// The token-pasting macros have no direct Zig translation.
+static const uint64_t NATIVE_MOD_INVALID = DRM_FORMAT_MOD_INVALID, NATIVE_MOD_LINEAR = DRM_FORMAT_MOD_LINEAR;
+#endif
+#include "desktop.h"
+#ifdef REDIWM_NATIVE_XWAYLAND
+#include <xcb/composite.h>
+#include <xcb/xfixes.h>
+#include "xselection.h"
+#include "xwayland-shell-server.h"
+#endif
+#include "session-lock-server.h"
+#include "security-context-server.h"
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#ifdef REDIWM_NATIVE_GLES
+#include "gles.h"
+#define EGL_NO_X11
+#include <fcntl.h>
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES2/gl2.h>
+#include <GLES2/gl2ext.h>
+#include "../scene_dma_image.h"
+#include "../scene_program_build.h"
+#include "../scene_quad.h"
+#include "../surface_transform.h"
+#elif defined(REDIWM_NATIVE_VULKAN)
+#include "vulkan.h"
+#include "../vk/dma_layout.h"
+#include "../vk/pipeline_build.h"
+#include "../scene_quad.h"
+#include "../surface_transform.h"
+#endif
+#include <poll.h>
+#include <fcntl.h>
+#include <errno.h>
+#include "layer-shell-server.h"

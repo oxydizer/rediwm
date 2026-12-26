@@ -75,6 +75,8 @@ const Player = struct {
     pipe: ?*Pipeline = null,
     hardware: bool,
     device: ?hw.Device = null,
+    park_at: ?i64 = null,
+    park_on_idle: bool = false,
     cache: ?Cache = null,
     pool: Pool = .{},
     // A shm release may be needed before this frame can be committed.
@@ -120,14 +122,15 @@ const Player = struct {
 
     fn decodeDevice(self: *Player) ?*const hw.Device {
         // Keep a software fallback in effect across movie changes.
-        if (self.pipe) |pipe| return pipe.device;
         if (!self.hardware) return null;
+        if (self.pipe) |pipe| if (!pipe.parked) return pipe.device;
         if (self.device) |*device| return device;
         const dmabuf = self.window.dmabuf orelse return null;
         const dev = self.window.feedback.main_device orelse return null;
         var buf: [64]u8 = undefined;
         const node = hw.renderNode(dev, &buf) orelse return null;
         self.device = hw.Device.open(node) orelse return null;
+        self.park_on_idle = self.device.?.wakesWhileIdle();
         self.cache = .{ .display = self.window.display, .dmabuf = dmabuf, .va = self.device.?.display };
         return &self.device.?;
     }
@@ -150,6 +153,7 @@ const Player = struct {
         const pipe = try Pipeline.init(media, self.decodeDevice(), target, paused, self.pipe);
         self.closeMovie();
         self.pipe = pipe;
+        self.park_at = null;
         self.audio_track = media.default_track;
         self.path = owned;
         self.track_generation += 1;
@@ -277,9 +281,16 @@ const Player = struct {
         if (self.chooser) |*dlg| dlg.deinit(self.io);
         self.closeMovie();
         self.pool.deinit();
-        if (self.cache) |*cache| cache.deinit();
-        if (self.device) |*device| device.deinit();
+        self.releaseDevice();
         std.log.info("dropped {d} late video frames", .{self.dropped});
+    }
+
+    fn releaseDevice(self: *Player) void {
+        if (self.cache) |*cache| cache.deinit();
+        self.cache = null;
+        if (self.device) |*device| device.deinit();
+        self.device = null;
+        self.park_on_idle = false;
     }
 
     fn position(self: *Player, now: i64) i64 {
@@ -307,7 +318,9 @@ const Player = struct {
         const pipe = self.pipe.?;
         const target = clampSeek(pipe.media, pos);
         self.seek_serial +%= 1;
-        pipe.seek(target, software, self.paused, mode);
+        self.park_at = null;
+        if (software) self.hardware = false;
+        pipe.seek(target, self.decodeDevice(), self.paused, mode);
         self.clock.set(target, clocks.now(), false);
         self.preview = true;
         self.started = false;
@@ -405,7 +418,8 @@ const Player = struct {
         self.paused = !playing;
         // A paused seek primes only video. Otherwise an audio lead longer
         // than both bounded queues could block delivery of the still frame.
-        if (!self.paused and pipe.preview_only and pipe.output != null) {
+        self.park_at = null;
+        if (!self.paused and (pipe.parked or (pipe.preview_only and pipe.output != null))) {
             self.seek(pos, false);
             return;
         }
@@ -585,6 +599,16 @@ const Player = struct {
     }
 
     fn advance(self: *Player, pipe: *Pipeline) !?i64 {
+        if (pipe.parked) {
+            pipe.lock();
+            const done = pipe.video_parked;
+            if (done) pipe.device = null;
+            pipe.unlock();
+            // The submitted DMA-BUF stays with the compositor. With its
+            // decoder gone there can be no more writes to that storage.
+            if (done and self.device != null) self.releaseDevice();
+            return null;
+        }
         const now = clocks.now();
         pipe.lock();
         const err = pipe.failure;
@@ -660,6 +684,19 @@ const Player = struct {
         if (exhausted and (pipe.output == null or self.audio_finished) and !self.ended and !self.paused) {
             self.ended = true;
             self.clock.set(pos, now, false);
+        }
+        if (self.park_on_idle and (self.paused or self.ended) and !self.preview and
+            self.pending == null and self.scrub_playing == null)
+        {
+            // Coalesce repeated frame steps. This is a single deadline,
+            // cancelled by playback or a new seek.
+            const grace_ns = 150 * std.time.ns_per_ms;
+            const due = self.park_at orelse now +| grace_ns;
+            self.park_at = due;
+            if (now >= due) {
+                pipe.park();
+                self.park_at = null;
+            } else deadline = earlier(deadline, due);
         }
         return deadline;
     }

@@ -30,7 +30,10 @@ def run():
         # Geometry is independent of the selected material and theme palette.
         config = ('[compositor]\nxwayland = false\nfocus_zoom = "keep"\n'
                   'taskbar_material_enabled = false\npopup_material_enabled = false\n'
-                  'taskbar_items = ["left:start","-left:windows","-right:tray","-right:battery","-right:network","-right:volume","right:clock"]\n'
+                  'taskbar_items = ["left:start", "-left:windows", "-right:tray", '
+                  '"-right:battery", "-right:wifi", "-right:volume", "right:clock", '
+                  '"-right:power", "-right:capture", "-right:wired", '
+                  '"-right:input_source", "-right:desktop_mode", "-right:transfers"]\n'
                   '[desktop]\nenabled = false\n[animations]\nenabled = false\n'
                   '[theme]\ntaskbar_bg = "#181c22"\nshadow = "#00000000"\n')
         env_extra = {"DBUS_SESSION_BUS_ADDRESS": "", "XDG_DATA_HOME": str(tmp / "data"), "REDIWM_NO_GLASS": "1"}
@@ -72,13 +75,16 @@ def run():
                 full = ipc.get_window_debug(win_id)["chrome_box"]
                 assert full["y"] + full["height"] == output["h"] - BAR, full
 
-                def slider(name, fraction):
-                    widget = ui.scroll_into_view(name)
-                    box = widget["global_box"]
-                    ipc.click_at(round(box["x"] + min(box["width"] - 1, box["width"] * fraction)),
-                                 round(box["y"] + box["height"] / 2))
+                def adjust(name, fraction):
+                    widget = ui.scroll_into_view(name, panel="control_center")
+                    ui.panel_click("control_center", widget["path"], at={"x": fraction, "y": .5})
                     ipc.wait_for_panel_settled("control_center")
-                    return tomllib.loads(config_path.read_text())["theme"][name]
+
+                def slider(name, fraction):
+                    adjust(name, fraction)
+                    # Persistence completes on the settings worker.
+                    return wait_for(lambda: tomllib.loads(config_path.read_text())["theme"].get(name),
+                                    f"{name} was not saved")
 
                 ipc.action("open_appearance")
                 ipc.wait_for_panel_settled("control_center")
@@ -92,15 +98,12 @@ def run():
 
                 # Inline choices move the whole bar and survive a page rebuild.
                 assert ui.find("taskbar_alignment")["selected_index"] == 1
-                for alignment, index in (("left", 0), ("right", 2), ("center", 1)):
-                    widget = ui.scroll_into_view("taskbar_alignment")
-                    box = widget["global_box"]
-                    ipc.click_at(round(box["x"] + box["width"] * (index + .5) / 3),
-                                 round(box["y"] + box["height"] / 2))
-                    ipc.wait_for_panel_settled("control_center")
+                for alignment, fraction, index in (("left", .1, 0), ("right", .9, 2), ("center", .5, 1)):
+                    adjust("taskbar_alignment", fraction)
                     wait_for(lambda: bar_box() == expected_box(output, gap, length, alignment=alignment),
                              f"taskbar alignment {alignment}")
-                    assert tomllib.loads(config_path.read_text())["compositor"]["taskbar_alignment"] == alignment
+                    wait_for(lambda: tomllib.loads(config_path.read_text())["compositor"].get("taskbar_alignment") == alignment,
+                             f"taskbar alignment {alignment} was not saved")
                     ipc.close_panel("control_center")
                     ipc.action("open_appearance")
                     ipc.wait_for_panel_settled("control_center")

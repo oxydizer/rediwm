@@ -98,7 +98,7 @@ pub fn processAxis(
         return;
     }
     if (input.server.tray) |tray| {
-        if (tray.menu_item != 0) {
+        if (tray.service.menu_item != 0) {
             tray.menuScroll(delta);
             return;
         }

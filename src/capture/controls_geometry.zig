@@ -9,6 +9,10 @@ pub fn completionWidth(icon_width: i32, duration_width: i32, gap: i32, progress:
     return first + gap + icon_width;
 }
 
+pub fn durationLabel(seconds: u64, storage: []u8) []const u8 {
+    return std.fmt.bufPrint(storage, "{d:0>2}:{d:0>2}", .{ seconds / 60, seconds % 60 }) catch "00:00";
+}
+
 test "completion width contracts from duration to two icons" {
     try std.testing.expectEqual(@as(i32, 90), completionWidth(30, 56, 4, 0));
     try std.testing.expectEqual(@as(i32, 77), completionWidth(30, 56, 4, 0.5));

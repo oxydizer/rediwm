@@ -47,8 +47,13 @@ jobs:
       - name: Ensure project outputs will be built from this checkout
         run: |
           package=$(nix eval --raw .#rediwm.outPath)
-          module=$(nix eval --raw .#checks.x86_64-linux.module.outPath)
-          for output in "$package" "$module"; do
+          checks=$(nix eval --raw .#checks.x86_64-linux --apply 'checks: builtins.concatStringsSep "\n" (builtins.attrNames checks)')
+          outputs=("$package")
+          while IFS= read -r check; do
+            test -n "$check" || continue
+            outputs+=("$(nix eval --raw ".#checks.x86_64-linux.$check.outPath")")
+          done <<< "$checks"
+          for output in "${outputs[@]}"; do
             if test -e "$output"; then
               echo "::error::Dependency cache contains a RediWM output: $output"
               exit 1
@@ -64,22 +69,46 @@ jobs:
         with:
           name: pinned-spirv
           path: ${{ runner.temp }}/spirv
-      - run: nix flake check --print-build-logs
+      # Keep flake-wide output evaluation, then run all checks except the
+      # native derivations, which have their own concurrent jobs below.
+      - run: nix flake check --no-build --print-build-logs
+      - name: Build regular flake checks
+        run: |
+          checks=$(nix eval --raw .#checks.x86_64-linux --apply 'checks: builtins.concatStringsSep "\n" (builtins.attrNames checks)')
+          targets=()
+          while IFS= read -r check; do
+            test -n "$check" || continue
+            case "$check" in native-compositor*) continue ;; esac
+            targets+=(".#checks.x86_64-linux.$check")
+          done <<< "$checks"
+          if (( ${#targets[@]} )); then
+            nix build --no-link --print-build-logs "${targets[@]}"
+          fi
       - run: nix build --print-build-logs
       - run: ./result/bin/rediwm-msg --help
-      # Save only after every original qualification step has passed. Remove
-      # just this checkout's outputs; do not garbage-collect build inputs.
+      # Save only after the regular qualification steps have passed. The
+      # independent native and unit-test jobs never write this snapshot.
+      # Remove just this checkout's outputs; keep build inputs.
       - name: Remove RediWM outputs from the dependency snapshot
         id: clean-project
         continue-on-error: true
         if: env.SAVES_SNAPSHOT == 'true' && steps.nix-cache.outputs.hit-primary-key != 'true'
         run: |
           package=$(nix eval --raw .#rediwm.outPath)
-          module=$(nix eval --raw .#checks.x86_64-linux.module.outPath)
+          checks=$(nix eval --raw .#checks.x86_64-linux --apply 'checks: builtins.concatStringsSep "\n" (builtins.attrNames checks)')
+          outputs=("$package")
+          while IFS= read -r check; do
+            test -n "$check" || continue
+            output=$(nix eval --raw ".#checks.x86_64-linux.$check.outPath")
+            if test -e "$output" && test "$output" != "$package"; then
+              outputs+=("$output")
+            fi
+          done <<< "$checks"
           rm -f result
-          nix store delete "$package" "$module"
-          test ! -e "$package"
-          test ! -e "$module"
+          nix store delete "${outputs[@]}"
+          for output in "${outputs[@]}"; do
+            test ! -e "$output"
+          done
           du -sh /nix/store
       - name: Save successful Nix dependency snapshot
         if: steps.clean-project.outcome == 'success'
@@ -87,6 +116,43 @@ jobs:
         continue-on-error: true
         with:
           primary-key: nix-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'patches/wlroots/**', 'build.zig.zon') }}
+
+  # Each native mode/renderer has its own runner. All gates must pass.
+  # Nothing in these jobs saves a snapshot: only build owns the cache.
+  native-compositor:
+    name: native compositor (${{ matrix.lane }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [debug, release-safe, gles, vulkan]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: nixbuild/nix-quick-install-action@v35
+      - name: Restore Nix dependency snapshot
+        uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        continue-on-error: true
+        with:
+          primary-key: nix-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'patches/wlroots/**', 'build.zig.zon') }}
+          restore-prefixes-first-match: nix-deps-v1-${{ runner.os }}-${{ runner.arch }}-
+          save: false
+      - name: Build and qualify the native compositor
+        run: |
+          checks=$(nix eval --raw .#checks.x86_64-linux --apply 'checks: builtins.concatStringsSep "\n" (builtins.attrNames checks)')
+          target="native-compositor-${{ matrix.lane }}"
+          if ! grep -Fxq "$target" <<< "$checks"; then
+            echo "::error::Missing native qualification lane: $target"
+            exit 1
+          fi
+          output=$(nix eval --raw ".#checks.x86_64-linux.$target.outPath")
+          if test -e "$output"; then
+            echo "::error::Dependency cache contains a RediWM native output: $output"
+            exit 1
+          fi
+          nix build --no-link --print-build-logs ".#checks.x86_64-linux.$target"
 
   # The unit tests report on their own, beside the package build.
   unit-tests:
