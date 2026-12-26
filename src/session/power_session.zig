@@ -130,17 +130,11 @@ pub fn onOwnerChanged(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Mess
     if (self.closing or self.conn != conn) return;
     const next = login.changedOwner(msg) catch {
         activation.reportSecretLifecycle(self.environ, .authority_lost);
-        self.owner_changed = true;
-        conn.unregisterSignalsByOwner(self);
-        self.resetSignalOwner();
-        try self.watchSignalOwner(conn);
+        try login.authority.retireOwnerAndWatch(self, conn);
         return;
     } orelse return;
     activation.reportSecretLifecycle(self.environ, .authority_lost);
-    self.owner_changed = true;
-    conn.unregisterSignalsByOwner(self);
-    try self.watchSignalOwner(conn);
-    self.resetSignalOwner();
+    try login.authority.retireOwnerAndWatch(self, conn);
     if (next.len == 0 or self.owner_generation == std.math.maxInt(u64)) return;
     self.signal_sender = try self.allocator.dupe(u8, next);
     self.subscribeSignals(conn);

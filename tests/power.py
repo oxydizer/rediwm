@@ -1193,6 +1193,7 @@ def test_authority_observation(system_bus_address):
                 assert lines.next() == {"method": "GetSession", "id": "1"}
                 assert lines.next() == {"method": "SetLockedHint", "locked": False}
                 lines.signal("Lock", None, path=invalid, interface=interface)
+                assert not lines.pending and not select.select([fake.stdout], [], [], .25)[0], "old invalid path produced a lock hint after owner change"
                 ipc.get_state()
                 lines.signal("Lock", None, path=valid, interface=interface)
                 assert lines.next() == {"method": "SetLockedHint", "locked": True}

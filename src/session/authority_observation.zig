@@ -78,6 +78,17 @@ pub fn current(generation: u64, observed: ?u64) bool {
     return generation != std.math.maxInt(u64) and observed != null and observed.? == generation;
 }
 
+/// Shared by valid and malformed owner-change callbacks. Re-registration
+/// can fail (including allocation failure); retiring the old generation and
+/// all of its owned observations must happen before that fallible operation.
+/// The ordinary generation check then rejects late async replies.
+pub fn retireOwnerAndWatch(manager: anytype, conn: anytype) !void {
+    manager.owner_changed = true;
+    conn.unregisterSignalsByOwner(manager);
+    manager.resetSignalOwner();
+    try manager.watchSignalOwner(conn);
+}
+
 pub fn lockSignal(msg: wire.Message, owner: []const u8, path: []const u8) bool {
     if (!uniqueOwner(owner) or !senderMatches(msg, owner) or
         msg.kind != .signal or !std.mem.eql(u8, msg.headers.path orelse "", path) or
@@ -158,4 +169,45 @@ test "owner changes accept only complete bus-daemon identity transitions" {
     try body.uint32(0);
     msg.body = .{ .bytes = body.bytes.items };
     try std.testing.expectError(error.InvalidMessage, changedOwner(msg, "org.freedesktop.login1"));
+}
+
+test "owner re-registration failure cannot preserve a departed generation" {
+    const Context = struct {
+        owner_changed: bool = false,
+        generation: u64 = 8,
+        sender: ?[]const u8 = ":1.42",
+        path: ?[]const u8 = "/org/freedesktop/login1/session/_31",
+        observed_generation: ?u64 = 8,
+        pending: bool = true,
+
+        pub fn resetSignalOwner(self: *@This()) void {
+            self.generation += 1;
+            self.sender = null;
+            self.path = null;
+            self.observed_generation = null;
+            self.pending = false;
+        }
+
+        pub fn watchSignalOwner(self: *@This(), conn: anytype) !void {
+            try std.testing.expect(conn.removed);
+            try std.testing.expect(self.owner_changed);
+            try std.testing.expect(self.sender == null and self.path == null and !self.pending);
+            try std.testing.expect(!current(self.generation, 8));
+            return error.OutOfMemory;
+        }
+    };
+    const Connection = struct {
+        removed: bool = false,
+
+        pub fn unregisterSignalsByOwner(self: *@This(), owner: *Context) void {
+            std.debug.assert(owner.owner_changed);
+            self.removed = true;
+        }
+    };
+    var manager: Context = .{};
+    var conn: Connection = .{};
+    try std.testing.expectError(error.OutOfMemory, retireOwnerAndWatch(&manager, &conn));
+    try std.testing.expect(manager.sender == null and manager.path == null and manager.observed_generation == null);
+    try std.testing.expect(!current(manager.generation, 8));
+    try std.testing.expect(!current(manager.generation, manager.observed_generation));
 }

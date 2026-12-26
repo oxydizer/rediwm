@@ -718,3 +718,18 @@ retire on owner/path/session removal and ambiguous state, bind that observed
 generation to the supervisor's verified lease, hold the real delay
 inhibitor until bounded retirement, and qualify protected input/capture
 fences independently. No ordinary readiness or resume unlocks a vault.
+
+
+Independent review: a valid or malformed owner change must invalidate the
+old sender, selected path, pending replies and generation before any
+fallible signal-handler registration. The shared retirement helper is tested
+with a failed re-registration; stale work cannot remain current.
+
+The existing authority-ready packet is only a synthetic fixture assertion:
+it carries no generation or verified lease attestation. A delayed future
+positive observation requires a protocol-bound generation and confirmed
+lease identity, not merely the receiver's current counter. Before public
+provider exposure, retire the previous authority and sensitive routes
+**before** publishing a replacement activation environment, not after
+publication. These remain production gates; the current fixture-only
+re-publication test does not qualify that ordering for a live provider.
