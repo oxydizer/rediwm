@@ -11,7 +11,7 @@ from PIL import Image, ImageChops, ImageCms, ImageOps
 
 MAX_PIXELS = 32 << 20
 MAX_FULL_PIXELS = 100 << 20
-MAX_JPEG_PIXELS = 128 << 20
+MAX_REDUCED_PIXELS = 128 << 20
 
 
 def run(helper, kind, data, box=(0, 0), limit=MAX_PIXELS, pipe=False):
@@ -22,6 +22,15 @@ def run(helper, kind, data, box=(0, 0), limit=MAX_PIXELS, pipe=False):
         stream.write(data)
         stream.seek(0)
         return subprocess.run(args, stdin=stream, capture_output=True, timeout=7)
+
+
+def wide_png(interlace):
+    """120 megapixels of gray, small as a file."""
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    header = struct.pack(">IIBBBBB", 12000, 10000, 8, 0, 0, 0, interlace)
+    rows = zlib.compress(bytes(12001) * 10000, 1)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", rows) + chunk(b"IEND", b"")
 
 
 def pixels(result):
@@ -169,7 +178,7 @@ def main(helper):
     print("PASS: still WebP with an orientation or a profile")
 
     large = save(Image.new("RGB", (8000, 6000), (200, 40, 30)), "JPEG")
-    source, got = pixels(run(helper, "jpeg", large, (128, 128), MAX_JPEG_PIXELS))
+    source, got = pixels(run(helper, "jpeg", large, (128, 128), MAX_REDUCED_PIXELS))
     assert source == (8000, 6000) and got.size == (128, 96)
     # The same picture at full size, for a caller that asks for wallpapers.
     with tempfile.TemporaryFile() as stream, tempfile.TemporaryFile() as answer:
@@ -177,13 +186,17 @@ def main(helper):
         stream.seek(0)
         subprocess.run([helper, "0", "0", str(MAX_FULL_PIXELS), "jpeg"], stdin=stream, stdout=answer, check=True, timeout=20)
         assert answer.seek(0, 2) == 20 + 4 * 8000 * 6000
+    # A PNG over any full-size limit still gives a thumbnail, row by row.
+    source, got = pixels(run(helper, "png", wide_png(0), (128, 128), MAX_REDUCED_PIXELS))
+    assert source == (12000, 10000) and got.size == (128, 107)
     padded = save(rgb, "JPEG") + bytes(20 << 20)  # Over the other formats' 16 MiB.
     assert run(helper, "jpeg", padded).returncode == 0
     for result, code in (
         (run(helper, "jpeg", large), 4), (run(helper, "jpeg", large, (128, 128)), 4),
         (run(helper, "png", pngs["rgb"], limit=300 * 200 - 1), 4),
-        (run(helper, "jpeg", large, limit=MAX_JPEG_PIXELS), 1),  # A full raster never may be that large.
-        (run(helper, "png", pngs["rgb"], (9, 9), MAX_JPEG_PIXELS), 1),
+        (run(helper, "jpeg", large, limit=MAX_REDUCED_PIXELS), 1),  # A full raster never may be that large.
+        (run(helper, "webp", pngs["rgb"], (9, 9), MAX_REDUCED_PIXELS), 1),  # Only JPEG, PNG and HEIC reduce cheaply.
+        (run(helper, "png", wide_png(1), (128, 128), MAX_REDUCED_PIXELS), 4),  # Interlaced: whole or not at all.
         (run(helper, "png", jpegs["color"]), 1), (run(helper, "jpeg", pngs["rgb"]), 1),
         (run(helper, "png", pngs["rgb"][:400]), 1), (run(helper, "png", pngs["rgb"][:20]), 1),
         (run(helper, "jpeg", b"\xff\xd8\xff\xe0 not a jpeg"), 1), (run(helper, "jpeg", b"", (9, 9)), 1),

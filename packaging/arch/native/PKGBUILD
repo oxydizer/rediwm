@@ -10,15 +10,15 @@ arch=('x86_64')
 url='https://github.com/oxydizer/rediwm'
 license=('MIT' 'Apache-2.0')
 depends=(
-  'cairo' 'ffmpeg' 'fontconfig' 'freetype2' 'gdk-pixbuf2' 'giflib' 'glib2' 'glibc'
+  'cairo' 'ffmpeg' 'fontconfig' 'freetype2' 'giflib' 'glib2' 'glibc'
   'harfbuzz' 'lcms2' 'libarchive' 'libdrm' 'libglvnd' 'libinput' 'libjpeg-turbo'
   'libpipewire' 'libpulse' 'libtiff'
-  'libpng' 'librsvg' 'libva' 'libwebp' 'libxau' 'libxcb' 'libxkbcommon' 'mesa' 'pam'
+  'libpng' 'libva' 'libwebp' 'libxau' 'libxcb' 'libxkbcommon' 'mesa' 'pam'
   'pango' 'pixman' 'poppler-glib' 'readline' 'seatd' 'systemd-libs'
   'wayland' 'xkeyboard-config'
 )
 makedepends=('cargo' 'git' 'glib2-devel' 'patch' 'pkgconf' 'python' 'wayland-protocols' 'xorgproto' 'zig>=0.17.0')
-optdepends=('xorg-xwayland: optional rootless X11 applications')
+optdepends=('libheif: HEIC and AVIF pictures' 'xorg-xwayland: optional rootless X11 applications')
 # The native C archive is linked with Zig's LLD, which cannot consume GCC LTO.
 options=('!debug' '!lto')
 

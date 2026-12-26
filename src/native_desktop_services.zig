@@ -1,0 +1,218 @@
+//! Audio, power, input sources and network service callbacks.
+
+const c = @import("c_gfx");
+const native = @import("c_native");
+const ui = @import("ui");
+const config = @import("config");
+const watcher = @import("desktop/watcher.zig");
+const Host = @import("native_desktop.zig").Host;
+const from = Host.from;
+const notificationChanged = Host.notificationChanged;
+const notify = Host.notify;
+
+pub fn mediaChanged(context: ?*anyopaque) void {
+    const self = from(context);
+    self.bar.dirty = true;
+    if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
+}
+
+pub fn sourceSelect(context: *anyopaque, group: u32) bool {
+    const self = from(context);
+    return self.managed_seat and native.desktop_set_keyboard_group(self.server, group);
+}
+
+pub fn sourceChanged(context: *anyopaque) void {
+    const self = from(context);
+    self.bar.network_presence.input_sources = self.sources.list.len > 1;
+    self.bar.sources.changed();
+    if (self.guard) |guard| guard.setLayoutLabel(self.sources.activeLayoutLabel());
+    notificationChanged(context);
+}
+
+pub fn updateSourceAuthorization(self: *Host) void {
+    self.sources.authorize(self.managed_seat and native.desktop_keyboard_group_available(self.server));
+    self.sources.authorizeMethods(native.desktop_hardware_active(self.server));
+}
+
+pub fn networkPresence(context: *anyopaque, presence: config.taskbar_items.Presence) void {
+    const self = from(context);
+    var next = presence;
+    next.input_sources = self.bar.network_presence.input_sources;
+    next.transfers = self.bar.network_presence.transfers;
+    self.bar.network_presence = next;
+    notificationChanged(context);
+}
+
+pub fn networkOffline(context: *anyopaque, offline: bool) void {
+    const self = from(context);
+    self.bar.network_offline = offline;
+    notificationChanged(context);
+}
+
+pub fn networkInterested(context: *anyopaque) bool {
+    return from(context).bar.network.open;
+}
+
+pub fn networkChanged(context: *anyopaque) void {
+    const self = from(context);
+    const available = if (self.network) |m| m.available else false;
+    const availability_changed = available != self.network_last_available;
+    self.network_last_available = available;
+    if (self.bar.network.open) self.bar.network.changed();
+    if (availability_changed or self.bar.network.open) notificationChanged(context);
+}
+
+pub fn profileManual(_: *anyopaque) void {}
+
+pub fn profileChanged(context: *anyopaque) void {
+    const self = from(context);
+    self.bar.battery.changed();
+    if (self.bar.battery.open) notificationChanged(context);
+}
+
+pub fn profileConfirmed(context: *anyopaque, _: @import("power_profiles.zig").Profile) void {
+    const self = from(context);
+    self.bar.battery.failure = null;
+}
+
+pub fn profileFailed(context: *anyopaque, message: []const u8) void {
+    const self = from(context);
+    if (self.bar.battery.open) {
+        self.bar.battery.failure = message;
+        notificationChanged(context);
+    } else if (self.network_private or (self.managed_seat and native.desktop_hardware_active(self.server))) {
+        notify(context, message);
+    }
+}
+
+pub fn profileAnnounced(context: *anyopaque, profile: @import("power_profiles.zig").Profile) void {
+    const self = from(context);
+    if (self.network_private or (self.managed_seat and native.desktop_hardware_active(self.server))) {
+        self.osd.show(.{ .kind = .power_profile, .profile = profile }, ui.anim.nowMs());
+        notificationChanged(context);
+    }
+}
+
+pub fn updateNetworkAuthorization(self: *Host) void {
+    const allowed = self.network_private or (self.managed_seat and native.desktop_hardware_active(self.server));
+    if (self.bar.battery.can_change != allowed) {
+        self.bar.battery.can_change = allowed;
+        self.bar.battery.changed();
+        self.bar.dirty = true;
+    }
+    if (self.bar.network.can_change != allowed) {
+        self.bar.network.can_change = allowed;
+        self.bar.network.changed();
+        self.bar.dirty = true;
+    }
+}
+
+pub fn batteryChanged(context: *anyopaque, state: @import("taskbar/battery.zig").State) void {
+    const self = from(context);
+    _ = self.bar.applyBattery(state);
+    const i18n = @import("i18n");
+    switch (self.battery_warning.update(state)) {
+        .none => {},
+        .clear => {
+            if (self.battery_warning_id) |id| self.notifications.closeNotification(id, 3);
+            self.battery_warning_id = null;
+        },
+        .show => {
+            var buf: [256]u8 = undefined;
+            const body = i18n.fmt(&buf, i18n.tr("Battery is at {percent}%. Plug in your charger."), .{ .percent = state.percent.? }) catch i18n.tr("Plug in your charger.");
+            self.battery_warning_id = self.notifications.postNotification("RediWM", 0, "battery-caution", i18n.tr("Low battery"), body, &.{}, 2, false, false, 0, "", null) catch blk: {
+                self.battery_warning.notified = false;
+                break :blk null;
+            };
+        },
+    }
+    if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
+}
+
+pub fn audioChanged(context: ?*anyopaque) void {
+    const self = from(context);
+    self.osd.refreshAudio(&self.audio.snapshot);
+    self.bar.dirty = true;
+    if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
+}
+
+pub fn audioKey(context: ?*anyopaque, code: u32) callconv(.c) bool {
+    const self = from(context);
+    const state = self.keys.xkb_state orelse return false;
+    const logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+    const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+    const mods = .{ .ctrl = self.target.ctrl, .alt = self.target.alt, .shift = self.target.shift, .logo = logo };
+    const action: config.keybinds.Action = if (self.preferences) |*prefs| blk: {
+        break :blk prefs.lookupKeybind(mods, @fromBackingInt(sym)) orelse return false;
+    } else blk: {
+        if (mods.ctrl or mods.alt or mods.shift or mods.logo) return false;
+        break :blk switch (sym) {
+            c.XKB_KEY_XF86AudioRaiseVolume => .volume_up,
+            c.XKB_KEY_XF86AudioLowerVolume => .volume_down,
+            c.XKB_KEY_XF86AudioMute => .volume_mute,
+            c.XKB_KEY_XF86AudioMicMute => .mic_mute,
+            c.XKB_KEY_XF86MonBrightnessUp => .brightness_up,
+            c.XKB_KEY_XF86MonBrightnessDown => .brightness_down,
+            else => return false,
+        };
+    };
+    if (action == .input_source_next or action == .input_source_prev) {
+        self.updateSourceAuthorization();
+        return self.sources.cycle(action == .input_source_next);
+    }
+    if (action == .power_profile_cycle) {
+        self.updateNetworkAuthorization();
+        const manager = self.power_profiles orelse return false;
+        if (!self.bar.battery.can_change) return false;
+        if (!manager.isAvailable() or manager.available.count() == 0) {
+            manager.refreshConnection();
+            return true;
+        }
+        manager.cycle();
+        return true;
+    }
+    if (action == .brightness_up or action == .brightness_down) {
+        if (!self.brightnessAllowed()) return false;
+        self.brightness.adjust(self, if (action == .brightness_up) 1 else -1);
+        return true;
+    }
+    const hardware = @import("audio/native_service.zig").keyAction(action) orelse return false;
+    if (!self.audio.hardware(hardware)) return false;
+    if (@import("taskbar/native_osd.zig").audioState(&self.audio.snapshot, hardware == .mic_mute)) |feedback|
+        self.osd.show(feedback, ui.anim.nowMs());
+    return true;
+}
+
+pub fn mediaKey(context: ?*anyopaque, code: u32) callconv(.c) bool {
+    const self = from(context);
+    const state = self.keys.xkb_state orelse return false;
+    const logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+    const mods = .{ .ctrl = self.target.ctrl, .shift = self.target.shift, .alt = self.target.alt, .logo = logo };
+    if (mods.ctrl or mods.shift or mods.alt or mods.logo) return false;
+    const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+    if (self.preferences) |*prefs| if (prefs.lookupKeybind(mods, @fromBackingInt(sym)) != null) return false;
+    const action = @import("media").keyAction(sym) orelse return false;
+    return self.media.command(null, .{ .playback = action });
+}
+
+pub fn settingsBrightness(context: *anyopaque) @import("taskbar/native_settings.zig").BrightnessState {
+    const self = from(context);
+    if (!self.brightnessAllowed()) return .{};
+    return .{ .level = self.brightness.level, .failed = self.brightness.failed };
+}
+
+pub fn querySettingsBrightness(context: *anyopaque) void {
+    const self = from(context);
+    if (self.brightnessAllowed()) self.brightness.query(self);
+}
+
+pub fn setSettingsBrightness(context: *anyopaque, level: f32) void {
+    const self = from(context);
+    if (self.brightnessAllowed()) self.brightness.set(self, level);
+}
+
+pub fn brightnessAllowed(self: *Host) bool {
+    return self.managed_seat and native.desktop_hardware_active(self.server) and
+        self.verifiedLogin() and
+        self.power != null and self.power.?.loginSessionId() != null;
+}

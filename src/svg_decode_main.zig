@@ -7,6 +7,9 @@ const metadata = @import("images/metadata.zig");
 const svg = @import("ui/svg.zig");
 const bmp = @import("images/bmp.zig");
 const gif = @import("images/gif.zig");
+const heif = @import("images/heif.zig");
+const ico = @import("images/ico.zig");
+const pnm = @import("images/pnm.zig");
 const photo = @import("images/photo.zig");
 const tiff = @import("images/tiff.zig");
 const webp = @import("images/webp.zig");
@@ -36,7 +39,9 @@ fn run(init: std.process.Init.Minimal) wire.Exit {
     // A file is mapped, so its size is not taken from the decoder's budget.
     // The map must exist before the sandbox, which allows only anonymous ones.
     const mapped = mapInput();
-    const large = limit > wire.max_pixels and width == 0;
+    // Its library and plugins are files, so they are opened now.
+    if (format == .heif) heif_library = heif.Library.open() orelse return .unsupported_format;
+    const large = format == .heif or (limit > wire.max_pixels and width == 0);
     const budget: usize = if (large) 1536 * 1024 * 1024 else 768 * 1024 * 1024;
     const memory_limit = budget + (if (mapped) |bytes| bytes.len else 0);
     if (c.setrlimit(.AS, &.{ .cur = memory_limit, .max = memory_limit }) != 0) return .unavailable;
@@ -44,10 +49,10 @@ fn run(init: std.process.Init.Minimal) wire.Exit {
     const answer_limit = wire.header_len + limit * 4;
     if (c.setrlimit(.FSIZE, &.{ .cur = answer_limit, .max = answer_limit }) != 0) return .unavailable;
     // The parent may rely on this deadline: the sandbox allows no way to lift it.
-    _ = c.alarm(if (large) 20 else 5);
-    sandbox() catch return .unavailable;
+    _ = c.alarm(format.seconds(limit, width != 0));
+    sandbox(format == .heif) catch return .unavailable;
 
-    const max_input: usize = if (format.photo()) wire.max_photo_bytes else wire.max_input_bytes;
+    const max_input: usize = if (format == .svg) wire.max_svg_bytes else wire.max_input_bytes;
     const box: ?wire.Size = if (width == 0) null else .{ .width = width, .height = height };
     if (mapped) |bytes| return if (bytes.len > max_input) .too_large else decode(format, bytes, box, limit);
 
@@ -79,14 +84,30 @@ fn decode(format: wire.Format, input: []const u8, box: ?wire.Size, limit: usize)
     return switch (format) {
         .svg => decodeSvg(input, box, limit),
         .webp => decodeWebp(input, box, limit),
-        .bmp, .gif, .tiff => decodeRaster(format, input, box, limit),
+        .gif => decodeGif(input, box, limit),
+        .tiff => decodeTiff(input, box, limit),
+        .bmp => reduced(bmp.load(a, input, limit), box, null),
+        .pnm => reduced(pnm.load(a, input, limit), box, null),
+        .ico => switch (ico.largest(input) catch return .bad_image) {
+            .png => |png| decodePhoto(png, box, limit),
+            .bitmap => |bitmap| reduced(bmp.loadIcon(a, bitmap, limit), box, null),
+        },
+        .heif => {
+            var source: wire.Size = undefined;
+            const whole = heif_library.?.load(a, input, box, limit, &source) catch |err| return rasterError(err);
+            return reduced(whole, box, source);
+        },
         .jpeg => if (metadata.isJpeg(input)) decodePhoto(input, box, limit) else .bad_image,
         .png => if (metadata.isPng(input)) decodePhoto(input, box, limit) else .bad_image,
     };
 }
 
 fn decodePhoto(input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {
-    const image = photo.load(input, box, limit) catch |err| return rasterError(err);
+    return emitPhoto(photo.load(input, box, limit), box);
+}
+
+fn emitPhoto(result: anyerror!photo.Photo, box: ?wire.Size) wire.Exit {
+    const image = result catch |err| return rasterError(err);
     defer a.free(image.pixels);
     return emitRaster(@intCast(image.source.width), @intCast(image.source.height), @intCast(image.raster.width), @intCast(image.raster.height), box, image.pixels);
 }
@@ -109,7 +130,7 @@ fn decodeWebp(input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {
         error.ImageTooLarge, error.OutOfMemory => .too_large,
         else => .bad_image,
     };
-    // A still with an orientation or a profile; only animations stay unsupported.
+    // An animation, or a still with an orientation or a profile.
     const image = decoded orelse return decodePhoto(input, box, limit);
     defer image.deinit();
     return emit(
@@ -119,34 +140,30 @@ fn decodeWebp(input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {
     );
 }
 
-fn decodeRaster(format: wire.Format, input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {
+var heif_library: ?heif.Library = null;
+
+fn reduced(whole: anyerror!photo.Whole, box: ?wire.Size, source: ?wire.Size) wire.Exit {
+    const picture = whole catch |err| return rasterError(err);
+    return emitPhoto(photo.reduce(picture, box, source), box);
+}
+
+fn decodeGif(input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {
     const w: i32 = if (box) |bounds| @intCast(bounds.width) else 0;
     const h: i32 = if (box) |bounds| @intCast(bounds.height) else 0;
-    const budget: i64 = @intCast(limit);
-    switch (format) {
-        .bmp => {
-            const decoded = bmp.load(a, input, if (box != null) .{ .w = w, .h = h } else null, budget) catch |err| return rasterError(err);
-            const image = decoded orelse return .unsupported_format;
-            defer a.free(image.pixels);
-            return emitRaster(image.src_w, image.src_h, image.w, image.h, box, image.pixels);
-        },
-        .gif => {
-            const decoded = gif.load(input, w, h, budget) catch |err| return rasterError(err);
-            const image = decoded orelse return .unsupported_format;
-            defer a.free(image.pixels);
-            return emitRaster(image.src_w, image.src_h, image.w, image.h, box, image.pixels);
-        },
-        .tiff => {
-            const decoded = tiff.load(input, if (box != null) .{ .w = w, .h = h } else null, budget) catch |err| return rasterError(err);
-            const image = decoded orelse return .unsupported_format;
-            if (image.w <= 0 or image.h <= 0) return .bad_image;
-            const image_size = (wire.Size{ .width = @intCast(image.w), .height = @intCast(image.h) }).pixelCount() orelse return .bad_image;
-            const pixels = (image.pixels orelse return .bad_image)[0..image_size];
-            defer a.free(pixels);
-            return emitRaster(image.src_w, image.src_h, image.w, image.h, box, pixels);
-        },
-        else => unreachable,
-    }
+    const decoded = gif.load(input, w, h, @intCast(limit)) catch |err| return rasterError(err);
+    const image = decoded orelse return .unsupported_format;
+    defer a.free(image.pixels);
+    return emitRaster(image.src_w, image.src_h, image.w, image.h, box, image.pixels);
+}
+
+fn decodeTiff(input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {
+    const bounds: ?tiff.Box = if (box) |size| .{ .w = @intCast(size.width), .h = @intCast(size.height) } else null;
+    const decoded = tiff.load(input, bounds, @intCast(limit)) catch |err| return rasterError(err);
+    const image = decoded orelse return reduced(tiff.loadAny(input, limit), box, null);
+    if (image.w <= 0 or image.h <= 0) return .bad_image;
+    const pixels = (image.pixels orelse return .bad_image)[0 .. @as(usize, @intCast(image.w)) * @as(usize, @intCast(image.h))];
+    defer a.free(pixels);
+    return emitRaster(image.src_w, image.src_h, image.w, image.h, box, pixels);
 }
 
 fn rasterError(err: anyerror) wire.Exit {
@@ -183,7 +200,7 @@ fn writeAll(bytes: []const u8) bool {
     return true;
 }
 
-fn sandbox() !void {
+fn sandbox(threads: bool) !void {
     const seccomp = platform.seccomp;
     var buffer: [128]seccomp.Insn = undefined;
     var filter = try seccomp.Builder.init(&buffer);
@@ -194,6 +211,19 @@ fn sandbox() !void {
     try filter.ruleArg(seccomp.number("mmap").?, seccomp.allow, .{ .index = 3, .mask = anonymous, .value = anonymous });
     inline for (.{ "brk", "munmap", "mremap", "madvise", "futex", "getrandom", "clock_gettime", "exit", "exit_group", "rt_sigreturn" }) |name| {
         if (seccomp.number(name)) |number| try filter.rule(number, seccomp.allow);
+    }
+    if (threads) {
+        // libheif's HEVC decoder always starts a thread, and waits forever for
+        // one that did not start. Threads only: never a process, and no memory
+        // turned executable. glibc's signal masking stays refused, which it
+        // ignores, so nothing in here can hold off the alarm.
+        const linux = std.os.linux;
+        try filter.ruleArg(seccomp.number("clone").?, seccomp.allow, .{ .index = 0, .mask = linux.CLONE.THREAD, .value = linux.CLONE.THREAD });
+        try filter.rule(seccomp.number("clone3").?, seccomp.errno(.NOSYS)); // Its flags are out of a filter's sight.
+        try filter.ruleArg(seccomp.number("mprotect").?, seccomp.allow, .{ .index = 2, .mask = 4, .value = 0 }); // PROT_EXEC
+        inline for (.{ "set_robust_list", "rseq", "gettid", "sched_yield" }) |name| {
+            if (seccomp.number(name)) |number| try filter.rule(number, seccomp.allow);
+        }
     }
     try platform.process.noNewPrivileges();
     try seccomp.install(try filter.finish(seccomp.errno(.PERM)));

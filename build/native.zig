@@ -140,120 +140,14 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     support.addBassDsp(b, target);
     support.addVolumes(b, module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     inline for (.{ "wayland-server", "wayland-client", "pixman-1", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
-    const native_taskbar_raster_tests = b.addTest(.{ .root_module = module, .filters = &.{"native taskbar raster"} });
-    const run_native_taskbar_raster_tests = b.addRunArtifact(native_taskbar_raster_tests);
-    b.step("test-native-taskbar-raster", "Compare bounded native taskbar raster against the full paint").dependOn(&run_native_taskbar_raster_tests.step);
-    const properties_tests = b.addTest(.{ .root_module = module, .filters = &.{"native Desktop Properties"} });
-    b.step("test-native-desktop-properties", "Exercise native Desktop Properties worker and event-loop ownership").dependOn(&b.addRunArtifact(properties_tests).step);
-    const native_start_tests = b.addTest(.{ .root_module = module, .filters = &.{"native Start view"} });
-    const run_native_start_tests = b.addRunArtifact(native_start_tests);
-    b.step("test-native-start-view", "Exercise the shared Start view on the native host").dependOn(&run_native_start_tests.step);
-    const notification_tests = b.addTest(.{ .root_module = module, .filters = &.{"native notification model"} });
-    const run_notification_tests = b.addRunArtifact(notification_tests);
-    b.step("test-native-notification-model", "Exercise notification history and lifetime on the native host").dependOn(&run_notification_tests.step);
-    const center_tests = b.addTest(.{ .root_module = module, .filters = &.{"native notification center"} });
-    const run_center_tests = b.addRunArtifact(center_tests);
-    b.step("test-native-notification-center", "Paint and operate the native notification center").dependOn(&run_center_tests.step);
-    const power_tests = b.addTest(.{ .root_module = module, .filters = &.{"native power actions"} });
-    const run_power_tests = b.addRunArtifact(power_tests);
-    b.step("test-native-power-actions", "Exercise native session power authorization gates").dependOn(&run_power_tests.step);
-    const power_menu_tests = b.addTest(.{ .root_module = module, .filters = &.{"native power menu"} });
-    const run_power_menu_tests = b.addRunArtifact(power_menu_tests);
-    b.step("test-native-power-menu", "Paint and exercise the shared power card menu").dependOn(&run_power_menu_tests.step);
-    const emoji_tests = b.addTest(.{ .root_module = module, .filters = &.{"native emoji view"} });
-    const run_emoji_tests = b.addRunArtifact(emoji_tests);
-    b.step("test-native-emoji", "Paint and operate the shared native emoji view").dependOn(&run_emoji_tests.step);
-    const calendar_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native calendar", "calendar leap", "calendar dates", "calendar controls" } });
-    const run_calendar_tests = b.addRunArtifact(calendar_tests);
-    b.step("test-native-calendar", "Paint and exercise the shared calendar").dependOn(&run_calendar_tests.step);
-    const audio_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native audio service", "snapshot owns device", "mixer topology" } });
-    const run_audio_tests = b.addRunArtifact(audio_tests);
-    b.step("test-native-audio-service", "Exercise native audio service policy and confirmed device availability").dependOn(&run_audio_tests.step);
-    const mixer_tests = b.addTest(.{ .root_module = module, .filters = &.{"native volume view"} });
-    const run_mixer_tests = b.addRunArtifact(mixer_tests);
-    b.step("test-native-volume", "Exercise shared production mixer widgets").dependOn(&run_mixer_tests.step);
-    const brightness_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native brightness", "brightness result", "backlight steps" } });
-    const run_brightness_tests = b.addRunArtifact(brightness_tests);
-    b.step("test-native-brightness", "Exercise shared brightness request and native authorization policy").dependOn(&run_brightness_tests.step);
-    const osd_tests = b.addTest(.{ .root_module = module, .filters = &.{"native OSD"} });
-    const run_osd_tests = b.addRunArtifact(osd_tests);
-    b.step("test-native-osd", "Exercise native confirmed hardware feedback and idle deadlines").dependOn(&run_osd_tests.step);
-    const media_tests = b.addTest(.{ .root_module = module, .filters = &.{"native media service"} });
-    const run_media_tests = b.addRunArtifact(media_tests);
-    b.step("test-native-media", "Exercise native media service routing and private bus policy").dependOn(&run_media_tests.step);
-    const settings_tests = b.addTest(.{ .root_module = module, .filters = &.{"native settings"} });
-    const run_settings_tests = b.addRunArtifact(settings_tests);
-    b.step("test-native-settings", "Exercise retained native Settings and service guards").dependOn(&run_settings_tests.step);
-    const capture_grant_tests = b.addTest(.{ .root_module = module, .filters = &.{"native capture clipboard"} });
-    const run_capture_grant_tests = b.addRunArtifact(capture_grant_tests);
-    b.step("test-native-capture-clipboard", "Exercise capture clipboard grant retirement").dependOn(&run_capture_grant_tests.step);
-    const capture_worker_tests = b.addTest(.{ .root_module = module, .filters = &.{"native screenshot worker"} });
-    const run_capture_worker_tests = b.addRunArtifact(capture_worker_tests);
-    b.step("test-native-screenshot-worker", "Exercise shared screenshot worker publication and callback lifetime").dependOn(&run_capture_worker_tests.step);
-    const picker_tests = b.addTest(.{ .root_module = module, .filters = &.{"native screenshot picker"} });
-    const run_picker_tests = b.addRunArtifact(picker_tests);
-    b.step("test-native-screenshot-picker", "Exercise native screenshot selection geometry and stable window tokens").dependOn(&run_picker_tests.step);
-    const preference_tests = b.addTest(.{ .root_module = module, .filters = &.{"native screenshot preference"} });
-    const run_preference_tests = b.addRunArtifact(preference_tests);
-    b.step("test-native-screenshot-preference", "Exercise atomic native screenshot setting and readback").dependOn(&run_preference_tests.step);
-    const receipt_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native capture receipt", "only the latest actual publication" } });
-    const run_receipt_tests = b.addRunArtifact(receipt_tests);
-    b.step("test-native-capture-receipt", "Exercise native capture history and taskbar geometry").dependOn(&run_receipt_tests.step);
-    const tip_tests = b.addTest(.{ .root_module = module, .filters = &.{"native capture tooltip"} });
-    const run_tip_tests = b.addRunArtifact(tip_tests);
-    b.step("test-native-capture-tooltip", "Exercise delayed noninteractive native capture tooltips").dependOn(&run_tip_tests.step);
-    const multihead_capture_tests = b.addTest(.{ .root_module = module, .filters = &.{"native capture multihead"} });
-    const run_multihead_capture_tests = b.addRunArtifact(multihead_capture_tests);
-    b.step("test-native-capture-multihead", "Exercise secondary-output picker geometry").dependOn(&run_multihead_capture_tests.step);
-    const recording_receipt_tests = b.addTest(.{ .root_module = module, .filters = &.{"recording receipt"} });
-    const run_recording_receipt_tests = b.addRunArtifact(recording_receipt_tests);
-    b.step("test-native-recording-receipt", "Exercise bounded recorder publication receipt").dependOn(&run_recording_receipt_tests.step);
-    const recording_manager_tests = b.addTest(.{ .root_module = module, .filters = &.{"native recording manager"} });
-    const run_recording_manager_tests = b.addRunArtifact(recording_manager_tests);
-    b.step("test-native-recording-manager", "Exercise private recording connection, child receipt and stale preparation").dependOn(&run_recording_manager_tests.step);
-    const recording_control_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native recording controls", "native recording picker" } });
-    const run_recording_control_tests = b.addRunArtifact(recording_control_tests);
-    b.step("test-native-recording-controls", "Exercise recording picker and taskbar controls").dependOn(&run_recording_control_tests.step);
+    addDesktopTests(b, module);
+    const strict_dwt_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/input/strict_dwt.zig"), .target = target, .optimize = module.optimize.? }) });
+    b.step("test-native-strict-dwt", "Test strict physical touchpad event filtering and sequence lifetimes").dependOn(&b.addRunArtifact(strict_dwt_tests).step);
+    addSettingsPortalTest(b, module, use_llvm);
+    // Requires a separate installed recorder and private Wayland connection.
     const real_recording_tests = b.addTest(.{ .root_module = module, .filters = &.{"native recording real private protocol"} });
     const run_real_recording_tests = b.addRunArtifact(real_recording_tests);
     b.step("test-native-recording-real", "Exercise the actual installed recorder over a private Wayland connection").dependOn(&run_real_recording_tests.step);
-    const battery_tests = b.addTest(.{ .root_module = module, .filters = &.{"native battery"} });
-    const run_battery_tests = b.addRunArtifact(battery_tests);
-    b.step("test-native-battery", "Exercise native power-supply snapshots and taskbar state").dependOn(&run_battery_tests.step);
-    const network_tests = b.addTest(.{ .root_module = module, .filters = &.{"native network host"} });
-    const run_network_tests = b.addRunArtifact(network_tests);
-    b.step("test-native-network-host", "Exercise shared NetworkManager host and private protocol").dependOn(&run_network_tests.step);
-    const network_view_tests = b.addTest(.{ .root_module = module, .filters = &.{"native network view"} });
-    const run_network_view_tests = b.addRunArtifact(network_view_tests);
-    b.step("test-native-network-view", "Exercise retained native Wi-Fi and Ethernet controls").dependOn(&run_network_view_tests.step);
-    const profile_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native power profile host", "profiles round-trip", "cycling wraps", "properties parse the active profile" } });
-    const run_profile_tests = b.addRunArtifact(profile_tests);
-    b.step("test-native-power-profiles", "Exercise power profile wire protocol and host boundary").dependOn(&run_profile_tests.step);
-    const group_tests = b.addTest(.{ .root_module = module, .filters = &.{"native keyboard group"} });
-    const run_group_tests = b.addRunArtifact(group_tests);
-    b.step("test-native-keyboard-group", "Exercise actual XKB group switching and modifier retention").dependOn(&run_group_tests.step);
-    const source_tests = b.addTest(.{ .root_module = module, .filters = &.{"native input source model"} });
-    const run_source_tests = b.addRunArtifact(source_tests);
-    b.step("test-native-input-sources", "Exercise shared source labels and actual keymap observation").dependOn(&run_source_tests.step);
-    const tray_service_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native tray service", "native app tray", "SNI " } });
-    const run_tray_service_tests = b.addRunArtifact(tray_service_tests);
-    b.step("test-native-tray-service", "Exercise the shared StatusNotifier and D-Bus menu protocol").dependOn(&run_tray_service_tests.step);
-    const pointer_preference_tests = b.addTest(.{ .root_module = module, .filters = &.{"native pointer preference"} });
-    b.step("test-native-pointer-preferences", "Test native scalar pointer defaults and checked async persistence").dependOn(&b.addRunArtifact(pointer_preference_tests).step);
-    const autostart_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native autostart", "native shortcut launch" } });
-    b.step("test-native-autostart", "Exercise verified native session autostart and shared launcher policy").dependOn(&b.addRunArtifact(autostart_tests).step);
-    const shortcut_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native shortcut mapping", "native shortcut launch" } });
-    const run_shortcut_tests = b.addRunArtifact(shortcut_tests);
-    b.step("test-native-shortcuts", "Exercise configured native compositor shortcut policy").dependOn(&run_shortcut_tests.step);
-    const snap_model_tests = b.addTest(.{ .root_module = module, .filters = &.{"shared snap model"} });
-    const run_snap_model_tests = b.addRunArtifact(snap_model_tests);
-    b.step("test-native-snap-model", "Exercise shared window geometry and keyboard transitions").dependOn(&run_snap_model_tests.step);
-    const shell_ime_tests = b.addTest(.{ .root_module = module, .filters = &.{"native shell IME"} });
-    b.step("test-native-shell-ime", "Exercise native shell text-field composition and lifetime").dependOn(&b.addRunArtifact(shell_ime_tests).step);
-    const transfer_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native transfer subscriber", "native transfer panel" } });
-    b.step("test-native-transfer-subscriber", "Exercise shared Files subscription over a private stream").dependOn(&b.addRunArtifact(transfer_tests).step);
-    const workspace_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native workspace selector", "native workspace layout controls" } });
-    b.step("test-native-workspaces", "Exercise native workspace indicator and selector").dependOn(&b.addRunArtifact(workspace_tests).step);
     if (auth) addLockTest(b, module, use_llvm);
     b.installArtifact(b.addExecutable(.{
         .name = "rediwm-native-desktop",
@@ -261,6 +155,85 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
         .use_llvm = use_llvm,
         .use_lld = use_llvm,
     }));
+}
+
+/// Focused steps build just their own selection. The CI suite compiles the
+/// union once, so overlapping filters run the same test only once.
+fn addDesktopTests(b: *std.Build, module: *std.Build.Module) void {
+    const Group = struct {
+        name: []const u8,
+        description: []const u8,
+        filters: []const []const u8,
+    };
+    const groups = [_]Group{
+        .{ .name = "test-native-taskbar-raster", .description = "Compare bounded native taskbar raster against the full paint", .filters = &.{"native taskbar raster"} },
+        .{ .name = "test-native-desktop-properties", .description = "Exercise native Desktop Properties worker and event-loop ownership", .filters = &.{"native Desktop Properties"} },
+        .{ .name = "test-native-start-view", .description = "Exercise the shared Start view on the native host", .filters = &.{"native Start view"} },
+        .{ .name = "test-native-notification-model", .description = "Exercise notification history and lifetime on the native host", .filters = &.{"native notification model"} },
+        .{ .name = "test-native-notification-center", .description = "Paint and operate the native notification center", .filters = &.{"native notification center"} },
+        .{ .name = "test-native-power-actions", .description = "Exercise native session power authorization gates", .filters = &.{"native power actions"} },
+        .{ .name = "test-native-power-menu", .description = "Paint and exercise the shared power card menu", .filters = &.{"native power menu"} },
+        .{ .name = "test-native-emoji", .description = "Paint and operate the shared native emoji view", .filters = &.{"native emoji view"} },
+        .{ .name = "test-native-calendar", .description = "Paint and exercise the shared calendar", .filters = &.{ "native calendar", "calendar leap", "calendar dates", "calendar controls" } },
+        .{ .name = "test-native-audio-service", .description = "Exercise native audio service policy and confirmed device availability", .filters = &.{ "native audio service", "snapshot owns device", "mixer topology" } },
+        .{ .name = "test-native-volume", .description = "Exercise shared production mixer widgets", .filters = &.{"native volume view"} },
+        .{ .name = "test-native-brightness", .description = "Exercise shared brightness request and native authorization policy", .filters = &.{ "native brightness", "brightness result", "backlight steps" } },
+        .{ .name = "test-native-osd", .description = "Exercise native confirmed hardware feedback and idle deadlines", .filters = &.{"native OSD"} },
+        .{ .name = "test-native-media", .description = "Exercise native media service routing and private bus policy", .filters = &.{"native media service"} },
+        .{ .name = "test-native-settings", .description = "Exercise retained native Settings and service guards", .filters = &.{"native settings"} },
+        .{ .name = "test-native-settings-portal", .description = "Exercise native Settings portal session authority and live scheme", .filters = &.{"native settings portal"} },
+        .{ .name = "test-native-capture-clipboard", .description = "Exercise capture clipboard grant retirement", .filters = &.{"native capture clipboard"} },
+        .{ .name = "test-native-screenshot-worker", .description = "Exercise shared screenshot worker publication and callback lifetime", .filters = &.{"native screenshot worker"} },
+        .{ .name = "test-native-screenshot-picker", .description = "Exercise native screenshot selection geometry and stable window tokens", .filters = &.{"native screenshot picker"} },
+        .{ .name = "test-native-screenshot-preference", .description = "Exercise atomic native screenshot setting and readback", .filters = &.{"native screenshot preference"} },
+        .{ .name = "test-native-capture-receipt", .description = "Exercise native capture history and taskbar geometry", .filters = &.{ "native capture receipt", "only the latest actual publication" } },
+        .{ .name = "test-native-capture-tooltip", .description = "Exercise delayed noninteractive native capture tooltips", .filters = &.{"native capture tooltip"} },
+        .{ .name = "test-native-capture-multihead", .description = "Exercise secondary-output picker geometry", .filters = &.{"native capture multihead"} },
+        .{ .name = "test-native-recording-receipt", .description = "Exercise bounded recorder publication receipt", .filters = &.{"recording receipt"} },
+        .{ .name = "test-native-recording-manager", .description = "Exercise private recording connection, child receipt and stale preparation", .filters = &.{"native recording manager"} },
+        .{ .name = "test-native-recording-controls", .description = "Exercise recording picker and taskbar controls", .filters = &.{ "native recording controls", "native recording picker" } },
+        .{ .name = "test-native-battery", .description = "Exercise native power-supply snapshots and taskbar state", .filters = &.{"native battery"} },
+        .{ .name = "test-native-network-host", .description = "Exercise shared NetworkManager host and private protocol", .filters = &.{"native network host"} },
+        .{ .name = "test-native-network-view", .description = "Exercise retained native Wi-Fi and Ethernet controls", .filters = &.{"native network view"} },
+        .{ .name = "test-native-power-profiles", .description = "Exercise power profile wire protocol and host boundary", .filters = &.{ "native power profile host", "profiles round-trip", "cycling wraps", "properties parse the active profile" } },
+        .{ .name = "test-native-keyboard-group", .description = "Exercise actual XKB group switching and modifier retention", .filters = &.{"native keyboard group"} },
+        .{ .name = "test-native-input-sources", .description = "Exercise shared source labels and actual keymap observation", .filters = &.{"native input source model"} },
+        .{ .name = "test-native-tray-service", .description = "Exercise the shared StatusNotifier and D-Bus menu protocol", .filters = &.{ "native tray service", "native app tray", "SNI " } },
+        .{ .name = "test-native-pointer-preferences", .description = "Test native scalar pointer defaults and checked async persistence", .filters = &.{"native pointer preference"} },
+        .{ .name = "test-native-autostart", .description = "Exercise verified native session autostart and shared launcher policy", .filters = &.{ "native autostart", "native shortcut launch" } },
+        .{ .name = "test-native-shortcuts", .description = "Exercise configured native compositor shortcut policy", .filters = &.{ "native shortcut mapping", "native shortcut launch" } },
+        .{ .name = "test-native-snap-model", .description = "Exercise shared window geometry and keyboard transitions", .filters = &.{"shared snap model"} },
+        .{ .name = "test-native-shell-ime", .description = "Exercise native shell text-field composition and lifetime", .filters = &.{"native shell IME"} },
+        .{ .name = "test-native-transfer-subscriber", .description = "Exercise shared Files subscription over a private stream", .filters = &.{ "native transfer subscriber", "native transfer panel" } },
+        .{ .name = "test-native-workspaces", .description = "Exercise native workspace indicator and selector", .filters = &.{ "native workspace selector", "native workspace layout controls" } },
+    };
+    var filters: std.ArrayList([]const u8) = .empty;
+    for (groups) |group| {
+        const tests = b.addTest(.{ .root_module = module, .filters = group.filters });
+        b.step(group.name, group.description).dependOn(&b.addRunArtifact(tests).step);
+        filters.appendSlice(b.allocator, group.filters) catch @panic("OOM");
+    }
+    const suite = b.addTest(.{ .root_module = module, .filters = filters.items });
+    b.step("test-native-suite", "Run the native desktop unit tests together").dependOn(&b.addRunArtifact(suite).step);
+}
+
+fn addSettingsPortalTest(b: *std.Build, module: *std.Build.Module, use_llvm: bool) void {
+    const fixture = b.addExecutable(.{
+        .name = "native-settings-portal-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/native_settings_portal_fixture.zig"),
+            .target = module.resolved_target.?,
+            .optimize = module.optimize.?,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    fixture.root_module.addImport("desktop", module);
+    const run = b.addSystemCommand(&.{"python3"});
+    run.addFileArg(b.path("tests/native_settings_portal.py"));
+    run.addArtifactArg(fixture);
+    b.step("test-native-settings-portal-bus", "Exercise native appearance portal over a fresh private D-Bus daemon").dependOn(&run.step);
 }
 
 fn addLockTest(b: *std.Build, module: *std.Build.Module, use_llvm: bool) void {

@@ -71,6 +71,7 @@ enum desktop_tap_drag_fingers { DESKTOP_TAP_DRAG_DEFAULT, DESKTOP_TAP_DRAG_SINGL
 struct pointer_settings {
   double speed;
   bool natural_scroll, left_handed, tap, tap_drag, disable_while_typing, click_lock;
+  bool strict_disable_while_typing;
   enum desktop_tap_map tap_map;
   enum desktop_tap_drag_fingers tap_drag_fingers;
 };

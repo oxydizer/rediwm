@@ -54,10 +54,50 @@ def check(binary, path, env, launch, send, expect):
     width, height = 320, 240
     background = 0xff305070
     Image.new("RGB", (width, height), (48, 80, 112)).save(wallpaper)
-    (config / "config.toml").write_text(f'wallpaper = "{wallpaper}"\nbottom_exclusion = 0\n')
+    # Legacy desktop-local wallpaper must not override compositor selection.
+    legacy = root / "legacy.png"
+    Image.new("RGB", (width, height), (255, 0, 0)).save(legacy)
+    (config / "config.toml").write_text(f'wallpaper = "{legacy}"\nbottom_exclusion = 0\n')
     env.update(XDG_DATA_HOME=str(root / "data"), XDG_STATE_HOME=str(root / "state"),
                XDG_CACHE_HOME=str(root / "cache"), REDIWM_DESKTOP_BUILTINS="0")
     disable_clock(root, env)
+    case = sys.argv[sys.argv.index("--wallpaper-case") + 1] if "--wallpaper-case" in sys.argv else "absolute"
+    user_wallpapers = root / "data/rediwm/wallpapers"
+    user_wallpapers.mkdir(parents=True)
+    fallback = user_wallpapers / "default.png"
+    # Different fallback color detects silent use in the named/theme cases.
+    fallback_color = (48, 80, 112) if case in ("default", "unset", "invalid", "corrupt") else (255, 0, 0)
+    Image.new("RGB", (width, height), fallback_color).save(fallback)
+    settings = Path(env["REDIWM_CONFIG"])
+    with settings.open("a") as file:
+        if case == "absolute":
+            file.write(f'wallpaper = "{wallpaper}" # inline comment\n')
+        elif case == "tilde":
+            file.write('wallpaper = "~/background.png"\n')
+        elif case == "name":
+            Image.open(wallpaper).save(user_wallpapers / "named.png")
+            file.write('wallpaper = "named.png"\n')
+        elif case == "invalid":
+            file.write('wallpaper = "/nonexistent/native-wallpaper.png"\n')
+        elif case == "corrupt":
+            broken = root / "broken.png"
+            broken.write_bytes(b"not an image")
+            file.write(f'wallpaper = "{broken}"\n')
+        elif case == "default":
+            file.write('wallpaper = ""\n')
+        elif case == "unset":
+            pass
+        elif case in ("theme", "override"):
+            pack = root / "data/rediwm/themes/native-wallpaper-fixture"
+            (pack / "wallpapers").mkdir(parents=True)
+            color = (48, 80, 112) if case == "theme" else (255, 0, 0)
+            Image.new("RGB", (width, height), color).save(pack / "wallpapers/pack.png")
+            (pack / "theme.toml").write_text('[meta]\nname = "Wallpaper fixture"\n[assets]\nwallpaper = "pack.png"\n')
+            if case == "override":
+                file.write(f'wallpaper = "{wallpaper}"\n')
+            file.write('[theme]\nbase = "native-wallpaper-fixture"\n')
+        else:
+            raise AssertionError(f"unknown wallpaper case {case}")
     if "--session" in sys.argv:
         from supervised import ready_socket
         env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={root}/no-user-bus"

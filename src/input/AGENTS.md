@@ -146,3 +146,26 @@
 * **IPC `scroll`** sends its `dy` as the Wayland axis value, uninverted:
   positive scrolls down (`ipc/handlers_input.zig`); only real libinput devices
   follow natural scrolling.
+
+* **Strict disable while typing (native KMS only):** independent opt-in
+  `[input] strict_disable_while_typing = true` or the native Settings toggle.
+  This is additional to libinput DWT, not a replacement or a copy of its
+  private keyboard-pairing policy. On the same libinput seat, actual udev
+  `ID_INPUT_KEYBOARD=1` devices with non-virtual kernel paths activate it;
+  only actual `ID_INPUT_TOUCHPAD=1` physical pointers are filtered (never
+  pointing sticks, mice or virtual keyboards). Any held non-modifier
+  keyboard key and 500 ms from its release suppress pointer motion, scrolling
+  and new button presses. Existing forwarded button releases and scroll stops
+  always complete. Suppressed presses stay suppressed through their matching
+  release even if the window expires or Settings disables the option.
+  No additional timer or idle wake, key log, compositor-wide pointer disable,
+  or new synthetic presses. Disconnected devices discard their
+  own held-key state and settle previously forwarded pointer sequences.
+  Classic wlroots and nested input retain the standard libinput behavior.
+  Run `zig build -Dnative-desktop=pixman test-native-strict-dwt` in Debug
+  and ReleaseSafe, and build the real KMS native desktop. Physical check:
+  enable Strict disable while typing, type ordinary text while brushing or
+  clicking the touchpad, hold a non-modifier key longer than 500 ms, release
+  and wait 500 ms, and check resumed motion. Check a mouse during typing,
+  hold/release a touchpad click across typing, and lift a touchpad scroll
+  during typing. Virtual input cannot qualify the physical device policy.

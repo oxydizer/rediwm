@@ -1148,7 +1148,7 @@ msgstr ""
 msgid "Battery health: {percent}%"
 msgstr ""
 
-#: src/native_desktop.zig
+#: src/native_desktop_services.zig
 msgid "Battery is at {percent}%. Plug in your charger."
 msgstr ""
 
@@ -5017,7 +5017,7 @@ msgid "Image"
 msgstr ""
 
 #: src/images/app_thumbs.zig
-msgid "Image exceeds the 32 megapixel preview limit"
+msgid "Image is too large to open"
 msgstr ""
 
 #: src/images/app_thumbs.zig
@@ -5786,7 +5786,7 @@ msgstr ""
 msgid "Low"
 msgstr ""
 
-#: src/native_desktop.zig
+#: src/native_desktop_services.zig
 msgid "Low battery"
 msgstr ""
 
@@ -6830,7 +6830,7 @@ msgstr ""
 msgid "Not available on this system"
 msgstr ""
 
-#: src/native_desktop.zig
+#: src/native_desktop_panel.zig
 msgid "Not available on this system."
 msgstr ""
 
@@ -7572,7 +7572,7 @@ msgstr ""
 msgid "Please wait for the file operation to finish."
 msgstr ""
 
-#: src/native_desktop.zig
+#: src/native_desktop_services.zig
 msgid "Plug in your charger."
 msgstr ""
 
@@ -7644,7 +7644,7 @@ msgstr ""
 msgid "Power Saver"
 msgstr ""
 
-#: src/native_desktop.zig
+#: src/native_desktop_panel.zig
 msgid "Power action failed"
 msgstr ""
 
@@ -8986,7 +8986,7 @@ msgstr ""
 msgid "Screenshot destination"
 msgstr ""
 
-#: src/native_desktop.zig
+#: src/native_desktop_capture.zig
 msgid "Screenshot failed"
 msgstr ""
 

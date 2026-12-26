@@ -3,11 +3,11 @@
 //! context, so the worker threads in `thumbs.zig` and the tests share them;
 //! nothing here touches Cairo or Wayland.
 const std = @import("std");
+const builtin = @import("builtin");
 const c = @import("c_gfx");
 const decode = @import("../images/decode.zig");
 const metadata = @import("../images/metadata.zig");
 const scale = @import("../images/scale.zig");
-const worker = @import("../images/svg_client.zig");
 const tc = @import("c_thumb_codec");
 const platform = @import("platform");
 
@@ -18,6 +18,9 @@ const max_video_png_bytes: usize = 4 << 20;
 pub const box: i32 = 128;
 /// Formats that cannot scale while decoding hold the whole raster briefly.
 const max_pixels: i64 = 16 << 20;
+/// PNG reduces row by row, so this bounds work, not memory. The worker has the
+/// same limit; interlaced files keep a smaller one.
+const max_native_png_pixels: i64 = 128 << 20;
 /// JPEG decodes at a fraction of its size, so a large photo costs little.
 const max_pixels_jpeg: i64 = 128 << 20;
 const max_file_bytes: i64 = 1 << 30;
@@ -223,6 +226,31 @@ fn testVideoInput(dir: std.Io.Dir) !struct {
     };
 }
 
+test "a large PNG gets a thumbnail without holding its whole raster" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const data = try @import("../image_test_fixtures.zig").largePngFixture();
+    defer std.testing.allocator.free(data);
+    try tmp.dir.writeFile(io, .{ .sub_path = "large.png", .data = data });
+    const path = try tmp.dir.realPathFileAlloc(io, "large.png", a);
+    defer a.free(path);
+    var stat: c.struct_stat = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.stat(path, &stat));
+    const outcome = generate(.{ .io = io }, path, stat.st_mtim.tv_sec, stat.st_size, false, box);
+    switch (outcome) {
+        .ok => |decoded| {
+            defer decoded.deinit();
+            try std.testing.expectEqual(@as(i32, 128), decoded.w);
+            try std.testing.expectEqual(@as(i32, 64), decoded.h);
+            try std.testing.expectEqual(@as(u32, 0xff125cc9), decoded.pixels[0]);
+            try std.testing.expectEqual(@as(u32, 0xffd35721), decoded.pixels[decoded.pixels.len - 1]);
+            try std.testing.expect(decoded.cacheable);
+        },
+        else => return error.ExpectedDecodedThumbnail,
+    }
+}
+
 test "video helper output is decoded through the normal thumbnail codec" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -394,17 +422,17 @@ test "video helper timeout terminates the child process" {
 }
 
 fn fromOriginal(io: ?std.Io, path: [:0]const u8, edge: i32) ?Outcome {
-    // Foreign files belong in the isolated worker, one process each. Without it
-    // the codecs run here, ahead of the slower GdkPixbuf.
-    if (io == null or !worker.installed()) {
+    // Foreign files belong in the isolated worker, one process each. FreeBSD has
+    // none, so the codecs run here, ahead of the slower GdkPixbuf.
+    if (builtin.os.tag != .linux) {
         if (decodeNative(path, edge)) |result| return result;
     }
     var meta: decode.Meta = .{};
     const image = decode.loadWith(path, .{
-        .io = io,
+        .io = io orelse return null,
         .box = .{ .w = edge, .h = edge },
         .max_pixels = max_pixels,
-        .max_pixels_jpeg = max_pixels_jpeg,
+        .max_pixels_photo = max_pixels_jpeg,
         .meta = &meta,
     }) catch return null;
     var result: Decoded = .{
@@ -454,7 +482,7 @@ fn decodeNative(path: [:0]const u8, edge: i32) ?Outcome {
     const status = if (jpeg)
         tc.tc_jpeg(file.data.ptr, file.data.len, edge, edge, max_pixels_jpeg, &image)
     else
-        tc.tc_png(file.data.ptr, file.data.len, edge, edge, max_pixels, &image);
+        tc.tc_png(file.data.ptr, file.data.len, edge, edge, max_native_png_pixels, &image);
     switch (status) {
         tc.TC_OK => {},
         tc.TC_TOO_LARGE, tc.TC_NOMEM => return .failed,

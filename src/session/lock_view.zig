@@ -211,7 +211,7 @@ pub const View = struct {
                 .radius = text_field.metrics(.lg, ui.theme.shellPalette()).radius * geo.s, .scale = scale };
         } else null;
         if (self.revision == lock.revision and self.width == cached.width and self.height == cached.height and self.scale == scale) {
-            const tracing = self.trace.frame(now, if (self.content_ready) target else null);
+            const tracing = self.trace.frame(now, out.server.laser.rim, if (self.content_ready) target else null);
             return self.caret.frame(now) or tracing;
         }
         // Drop stale pixels before a failed resize allocation.
@@ -250,7 +250,7 @@ pub const View = struct {
         self.width = cached.width;
         self.height = cached.height;
         self.scale = scale;
-        const tracing = self.trace.frame(now, target);
+        const tracing = self.trace.frame(now, out.server.laser.rim, target);
         return self.caret.frame(now) or tracing;
     }
 };

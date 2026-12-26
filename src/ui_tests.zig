@@ -102,6 +102,7 @@ test {
     _ = @import("panel_buffer.zig");
     _ = @import("popup_foreground.zig");
     _ = @import("caret_overlay.zig");
+    _ = @import("field_trace_overlay.zig");
     _ = @import("panel_paint.zig");
     _ = @import("resize.zig");
     _ = @import("camera.zig");

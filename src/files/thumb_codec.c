@@ -307,7 +307,10 @@ int tc_png(const uint8_t *data, size_t len, int box_w, int box_h, int64_t max_pi
     png_get_IHDR(png, info, &w, &h, &depth, &color, &interlace, NULL, NULL);
     out->src_w = (int)w;
     out->src_h = (int)h;
-    if (w == 0 || h == 0 || w > 0x7fffffff || h > 0x7fffffff || (int64_t)w * (int64_t)h > max_pixels) {
+    /* Match the shared decoder's geometry bound; one transformed RGBA row
+     * is at most 128 KiB. max_pixels is a source-work limit, not the
+     * allocation size of the thumbnail. */
+    if (w == 0 || h == 0 || w > 32768 || h > 32768 || (int64_t)w * (int64_t)h > max_pixels) {
         status = TC_TOO_LARGE;
         png_destroy_read_struct(&png, &info, NULL);
         return status;

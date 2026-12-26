@@ -24,33 +24,20 @@ const app_colors = @import("../config_runtime/app_colors.zig");
 
 const log = std.log.scoped(.settings_portal);
 
-/// Must match `DBusName` in `data/rediwm.portal`.
-pub const bus_name = "org.freedesktop.impl.portal.desktop.rediwm";
-pub const object_path = "/org/freedesktop/portal/desktop";
-pub const interface = "org.freedesktop.impl.portal.Settings";
-
-pub const appearance_namespace = "org.freedesktop.appearance";
-pub const color_scheme_key = "color-scheme";
-pub const gnome_interface_namespace = "org.gnome.desktop.interface";
-pub const enable_animations_key = "enable-animations";
-pub const gtk_theme_key = "gtk-theme";
+const protocol = @import("settings_portal_protocol.zig");
+pub const bus_name = protocol.bus_name;
+pub const object_path = protocol.object_path;
+pub const interface = protocol.interface;
+pub const appearance_namespace = protocol.appearance_namespace;
+pub const color_scheme_key = protocol.color_scheme_key;
+pub const gnome_interface_namespace = protocol.gnome_interface_namespace;
+pub const enable_animations_key = protocol.enable_animations_key;
+pub const gtk_theme_key = protocol.gtk_theme_key;
 const portal_frontend_name = "org.freedesktop.portal.Desktop";
 const portal_frontend_iface = "org.freedesktop.portal.Settings";
-const not_found_error = "org.freedesktop.portal.Error.NotFound";
-
-/// `org.freedesktop.appearance` `color-scheme` values.
-pub const ColorScheme = enum(u32) {
-    no_preference = 0,
-    prefer_dark = 1,
-    prefer_light = 2,
-};
-
-/// Off is an explicit light preference rather than "no preference": the
-/// latter lets gtk's gsettings value through, and a desktop that exports no
-/// preference at all is exactly what browsers read as dark.
-pub fn colorScheme(dark_mode: bool) ColorScheme {
-    return if (dark_mode) .prefer_dark else .prefer_light;
-}
+const not_found_error = protocol.not_found_error;
+pub const ColorScheme = protocol.ColorScheme;
+pub const colorScheme = protocol.colorScheme;
 
 /// Handler registration only; call `requestName` once Hello has completed.
 pub fn register(conn: *dbus.Connection, server: *Server) !void {
@@ -143,62 +130,9 @@ pub fn emitGtkTheme(server: *Server) void {
     };
 }
 
-/// Namespace patterns as xdg-desktop-portal documents them: an empty list or
-/// an empty string matches everything, and a trailing `*` matches a prefix.
-pub fn namespaceMatches(pattern: []const u8, namespace: []const u8) bool {
-    if (pattern.len == 0) return true;
-    if (pattern[pattern.len - 1] == '*') return std.mem.startsWith(u8, namespace, pattern[0 .. pattern.len - 1]);
-    return std.mem.eql(u8, pattern, namespace);
-}
-
-/// `a{sa{sv}}` for ReadAll. `patterns` is the request's `as` array reader.
-fn writeReadAll(body: *wire.Writer, patterns: wire.Reader, scheme: ColorScheme, enable_animations: ?bool, gtk_theme: ?[]const u8) !void {
-    var reader = patterns;
-    var match_appearance = reader.offset == reader.bytes.len;
-    var match_gnome = match_appearance;
-    while (reader.offset < reader.bytes.len) {
-        const pattern = try reader.string();
-        if (namespaceMatches(pattern, appearance_namespace)) match_appearance = true;
-        if (namespaceMatches(pattern, gnome_interface_namespace)) match_gnome = true;
-    }
-    const namespaces = try body.beginArray(8);
-    if (match_appearance) {
-        try body.alignTo(8);
-        try body.string(appearance_namespace);
-        const values = try body.beginArray(8);
-        try body.alignTo(8);
-        try body.string(color_scheme_key);
-        try body.variant("u");
-        try body.uint32(@backingInt(scheme));
-        try body.endArray(values);
-    }
-    if (match_gnome and (enable_animations != null or gtk_theme != null)) {
-        try body.alignTo(8);
-        try body.string(gnome_interface_namespace);
-        const values = try body.beginArray(8);
-        if (enable_animations) |enabled| {
-            try body.alignTo(8);
-            try body.string(enable_animations_key);
-            try body.variant("b");
-            try body.boolean(enabled);
-        }
-        if (gtk_theme) |name| {
-            try body.alignTo(8);
-            try body.string(gtk_theme_key);
-            try body.variant("s");
-            try body.string(name);
-        }
-        try body.endArray(values);
-    }
-    try body.endArray(namespaces);
-}
-
-fn writeSettingChanged(body: *wire.Writer, scheme: ColorScheme) !void {
-    try body.string(appearance_namespace);
-    try body.string(color_scheme_key);
-    try body.variant("u");
-    try body.uint32(@backingInt(scheme));
-}
+pub const namespaceMatches = protocol.namespaceMatches;
+const writeReadAll = protocol.writeReadAll;
+const writeSettingChanged = protocol.writeSettingChanged;
 
 fn writeEnableAnimationsChanged(body: *wire.Writer, enabled: bool) !void {
     try body.string(gnome_interface_namespace);
@@ -232,9 +166,8 @@ fn handleRead(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Message)
     const key = try args.string();
     var body: wire.Writer = .{ .allocator = conn.allocator };
     defer body.deinit();
-    if (std.mem.eql(u8, namespace, appearance_namespace) and std.mem.eql(u8, key, color_scheme_key)) {
-        try body.variant("u");
-        try body.uint32(@backingInt(colorScheme(server.config.compositor.dark_mode)));
+    if (protocol.isColorScheme(namespace, key)) {
+        try protocol.writeColorScheme(&body, colorScheme(server.config.compositor.dark_mode));
         try conn.reply(request, "v", &body);
         return;
     }

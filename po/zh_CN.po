@@ -5008,8 +5008,8 @@ msgid "Image"
 msgstr "图像"
 
 #: src/images/app_thumbs.zig
-msgid "Image exceeds the 32 megapixel preview limit"
-msgstr "图像超出 3200 万像素的预览上限"
+msgid "Image is too large to open"
+msgstr "图像太大，无法打开"
 
 #: src/images/app_thumbs.zig
 msgid "Images ({position}/{count})"

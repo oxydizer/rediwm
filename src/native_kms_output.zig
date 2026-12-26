@@ -14,7 +14,7 @@ const Cursor = c.struct_direct_cursor;
 const Image = ?*c.pixman_image_t;
 pub const has_gpu = @hasDecl(c, "kms_gpu_create");
 const Gpu = if (has_gpu) ?*c.struct_kms_gpu else ?*anyopaque;
-const LiveOverlay = if (has_gpu) @import("native_kms_overlay_probe.zig").Live else struct {};
+const LiveOverlay = if (has_gpu) @import("native_kms_overlay.zig").Live else struct {};
 const Hdr = if (has_gpu) ?*c.struct_kms_hdr else ?*anyopaque;
 
 const Scanout = struct {
@@ -69,6 +69,12 @@ pub const Controller = struct {
     disabled: bool = false,
     hardware_cursor: bool = false,
     hardware_front: bool = false,
+    cursor_diagnostics: bool = false,
+    cursor_hardware_frames: u64 = 0,
+    cursor_software_frames: u64 = 0,
+    cursor_hidden_frames: u64 = 0,
+    cursor_promoted_frames: u64 = 0,
+    cursor_demoted_frames: u64 = 0,
     live: LiveOverlay = .{},
     overlay_window_gate: @import("native_overlay_window.zig").Gate = .{},
     cursor_latency: CursorLatency.Trace = .{},
@@ -98,6 +104,8 @@ pub const Controller = struct {
 
     pub fn prepare(self: *Controller) bool {
         const fd = self.kms.fd;
+        const cursor_diag = c.getenv("REDIWM_NATIVE_CURSOR_DIAGNOSTICS");
+        self.cursor_diagnostics = cursor_diag != null and c.strcmp(cursor_diag, "1") == 0;
         if (self.kms.timing_enabled) {
             self.timing = Timing.Trace.init(nowNs(), @intCast(@max(0, self.path.mode.refresh_mhz)));
             self.timing.target_enabled = self.kms.target_timing_enabled;
@@ -172,6 +180,13 @@ pub const Controller = struct {
     pub fn stop(self: *Controller) void {
         const server = self.kms.server;
         self.closeProbe();
+        if (self.cursor_diagnostics) {
+            const mode = self.path.mode;
+            std.debug.print("clint-cursor-frames head={d} width={d} height={d} scale120={d} hardware={d} software={d} hidden={d} promoted={d} demoted={d}\n", .{
+                self.index,                mode.width,                  mode.height,                mode.scale, self.cursor_hardware_frames, self.cursor_software_frames,
+                self.cursor_hidden_frames, self.cursor_promoted_frames, self.cursor_demoted_frames,
+            });
+        }
         if (self.kms.cursor_probe) {
             self.cursor_latency.stop();
             self.cursor_latency.report(self.index, self.path.connector, self.kms.cursor_immediate);
@@ -333,8 +348,7 @@ pub const Controller = struct {
     }
 
     fn cursorKey(stamp: c.struct_cursor_stamp) CursorLatency.Key {
-        return .{ .x = stamp.position.x, .y = stamp.position.y, .width = stamp.position.width,
-            .height = stamp.position.height, .revision = stamp.revision };
+        return .{ .x = stamp.position.x, .y = stamp.position.y, .width = stamp.position.width, .height = stamp.position.height, .revision = stamp.revision };
     }
 
     fn updateHardwareCursor(self: *Controller, cursor: *const Cursor) bool {
@@ -362,8 +376,7 @@ pub const Controller = struct {
         const same_image = applied.revision == cursor.stamp.revision and
             applied.position.width == cursor.stamp.position.width and applied.position.height == cursor.stamp.position.height;
         const dragging = kms.server.seat.*.grab.target != null;
-        const marked = self.cursor_latency.observe(if (eligible and same_image) cursorKey(cursor.stamp) else null,
-            cursorKey(applied), event_ns, dispatch_ns, seated_ns, dragging);
+        const marked = self.cursor_latency.observe(if (eligible and same_image) cursorKey(cursor.stamp) else null, cursorKey(applied), event_ns, dispatch_ns, seated_ns, dragging);
         if (!marked or !kms.cursor_immediate) return;
         if (!c.kms_cursor_move_only(self.gpu, &cursor)) {
             self.cursor_latency.rejected();
@@ -406,11 +419,36 @@ pub const Controller = struct {
         if (target != null and kms.session != null and kms.count == 1 and self.enabled and self.usesGpu() and self.gpu_front and
             self.hdr == null and !self.bypass and !server.capture_suspended and server.locker == null and
             !c.desktop_capturing(server) and !c.capture_requested(server, self.index) and
-            seat.*.transfer == null and c.popup_grab(server) == null) {
+            seat.*.transfer == null and c.popup_grab(server) == null)
+        {
             const sample = if (resizing) self.live.resizeCandidate(&seat.*.grab) else null;
             if (!resizing or sample != null) {
                 c.kms_gpu_invalidate_repair(self.gpu);
-                if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, kms.overlay_window_clip, resizing, kms.overlay_background_reuse, kms.overlay_window_reuse, kms.overlay_validation_probe, kms.overlay_resize_commit_only, kms.overlay_resize_capacity, kms.overlay_resize_padded, kms.overlay_background_damage, kms.overlay_background_proof, target, cursor, self, if (kms.timing_enabled) &self.timing else null)) {
+                if (self.live.promote(.{
+                    .fd = kms.fd,
+                    .path = &self.path,
+                    .head = self.head(),
+                    .gpu = self.gpu,
+                    .front = self.front,
+                    .resizing = resizing,
+                    .window = target,
+                    .arrow = cursor,
+                    .cookie = self,
+                    .timing = if (kms.timing_enabled) &self.timing else null,
+                    .options = .{
+                        .reuse = kms.overlay_reuse,
+                        .edge_cursor = kms.overlay_edge_cursor,
+                        .window_clip = kms.overlay_window_clip,
+                        .background_reuse = kms.overlay_background_reuse,
+                        .window_reuse = kms.overlay_window_reuse,
+                        .validation_probe = kms.overlay_validation_probe,
+                        .resize_commit_only = kms.overlay_resize_commit_only,
+                        .resize_capacity = kms.overlay_resize_capacity,
+                        .resize_padded = kms.overlay_resize_padded,
+                        .background_damage = kms.overlay_background_damage,
+                        .background_proof = kms.overlay_background_proof,
+                    },
+                })) {
                     if (sample) |frame| self.live.resizeAccepted(frame);
                     self.hardware_cursor = true;
                     self.noteAtomicQueue();
@@ -534,7 +572,8 @@ pub const Controller = struct {
         if (!self.overlay_window_gate.observe(id)) return;
         if (!self.enabled or !self.gpu_front or !self.hardware_front or self.hdr != null or self.bypass or
             self.kms.count != 1 or server.locker != null or server.capture_suspended or c.desktop_capturing(server) or
-            c.capture_requested(server, self.index)) {
+            c.capture_requested(server, self.index))
+        {
             std.debug.print("clint-window-overlay SKIP id={d} reason=output-or-capture-state\n", .{id});
             return;
         }
@@ -585,6 +624,19 @@ pub const Controller = struct {
             // Neither CPU slot tracks damage while GPU buffers are on screen.
             if (self.gpu_front) damage = whole;
             if (!self.submitSoftware(buffer, &cursor, damage)) return false;
+        }
+        if (self.cursor_diagnostics) {
+            const hardware = self.gpu_pending and self.hardware_cursor;
+            if (cursor.image == null) {
+                self.cursor_hidden_frames += 1;
+            } else if (hardware) {
+                self.cursor_hardware_frames += 1;
+            } else {
+                self.cursor_software_frames += 1;
+            }
+            if (self.enabled and self.hardware_front != hardware) {
+                if (hardware) self.cursor_promoted_frames += 1 else self.cursor_demoted_frames += 1;
+            }
         }
         if (!self.enabled) {
             self.pending_damage = .{};

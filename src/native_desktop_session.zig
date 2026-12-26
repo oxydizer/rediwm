@@ -1,0 +1,173 @@
+//! Xwayland, supervisor readiness, lock and login service callbacks.
+
+const std = @import("std");
+const c = @import("c_gfx");
+const native = @import("c_native");
+const session_activation = @import("session/activation.zig");
+const a = std.heap.c_allocator;
+const PowerLink = @import("session/power_link.zig");
+const Host = @import("native_desktop.zig").Host;
+const from = Host.from;
+const notificationChanged = Host.notificationChanged;
+const benchmarkFd = Host.benchmarkFd;
+
+pub fn x11Settings(context: ?*anyopaque, highest: u32, result: [*c]native.struct_x11_settings) callconv(.c) void {
+    const self = from(context);
+    const prefs = if (self.preferences) |*value| value else null;
+    const scale = @import("xwayland_scale.zig");
+    const factor: ?f64 = if (prefs) |loaded| blk: {
+        const cfg = &loaded.compositor;
+        if (!cfg.xwayland_native_scaling and cfg.xwayland_scale == 0) break :blk null;
+        break :blk scale.renderFactor(cfg.xwayland_scale, cfg.xwayland_native_scaling, @as(f64, @floatFromInt(highest)) / 120);
+    } else null;
+    result.*.scale = factor orelse 1;
+    const cursor = @import("native_session.zig").cursorSelection(self.env, prefs);
+    const hints = scale.nativeCursorResources(&result.*.resources, factor, cursor.name, cursor.size) catch return;
+    result.*.length = hints.len;
+}
+
+pub fn startX11(context: ?*anyopaque, sockets: [*c]c_int) callconv(.c) bool {
+    const self = from(context);
+    self.xserver.start(self.app.?.worker, self.loop, self.io, sockets) catch |err| {
+        std.log.err("starting Xwayland: {t}", .{err});
+        return false;
+    };
+    return true;
+}
+
+pub fn x11Display(context: ?*anyopaque, number: [*c]const u8) callconv(.c) bool {
+    const self = from(context);
+    if (number == null and self.verifiedLogin()) session_activation.reportX11Stopped(self.env);
+    self.xserver.publish(self.app.?.worker, number) catch |err| {
+        std.log.err("updating Xwayland display: {t}", .{err});
+        return false;
+    };
+    return true;
+}
+
+pub fn sessionReady(context: ?*anyopaque) callconv(.c) bool {
+    const self = from(context);
+    var map = self.app.?.worker.cloneChildEnv() catch return false;
+    defer map.deinit();
+    self.readiness.start(a, self.io, self.env, &map, self.loop, self, acknowledged, .native) catch return false;
+    return true;
+}
+
+pub fn acknowledged(context: *anyopaque, result: session_activation.Readiness.Failure!void) void {
+    const self = from(context);
+    result catch return native.desktop_session_failed(self.server);
+    std.log.info("native session ready on {s}", .{self.socket});
+    self.session_clients.start(self.verifiedLogin(), if (self.preferences) |*prefs| prefs else null, self.app.?.worker, self.loop, self.env);
+    if (self.benchmark_fd) |fd| {
+        self.benchmark_source = self.loop.addFd(*Host, fd, .{ .readable = true }, benchmarkFd, self) catch blk: {
+            self.closeBenchmark();
+            break :blk null;
+        };
+    }
+}
+
+pub fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
+    const self = from(context);
+    // The supervisor must know before any teardown callback can run.
+    if (self.supervised_session) session_activation.reportLocked(self.env, locked);
+    if (locked) {
+        self.closeBenchmark();
+        self.screenshot.retire();
+        self.recording.retire();
+        self.text_paste.cancel();
+        self.clipboard_writers.cancel();
+        self.bar.dismiss();
+        self.osd.cancel();
+        self.notifications.setPresentation(true, false, false);
+    }
+    if (self.power) |*power| power.lockChanged(locked);
+}
+
+pub fn wantsInhibitor(context: *anyopaque, which: PowerLink.Inhibitor) bool {
+    if (which != .sleep) return false;
+    return if (from(context).preferences) |*prefs| prefs.compositor.lock_on_suspend else true;
+}
+
+pub fn lockForSleep(context: *anyopaque) bool {
+    return native.desktop_lock_pending(from(context).server);
+}
+
+pub fn scheduleCover(context: *anyopaque) void {
+    native.desktop_request_cover(from(context).server);
+}
+
+pub fn powerInspect(context: *anyopaque, conn: *@import("dbus").Connection) void {
+    if (from(context).power_actions) |*actions| actions.inspect(conn);
+}
+
+pub fn powerReset(context: *anyopaque) void {
+    if (from(context).power_actions) |*actions| actions.reset();
+}
+
+pub fn powerUnavailable(context: *anyopaque, err: @import("dbus").Connection.Failure) void {
+    if (from(context).power_actions) |*actions| actions.unavailable(err);
+}
+
+pub fn powerSessionResolved(context: *anyopaque) void {
+    from(context).brightness.sessionResolved();
+    powerChanged(context);
+}
+
+pub fn powerChanged(context: *anyopaque) void {
+    notificationChanged(context);
+}
+
+pub fn powerFailure(context: *anyopaque, title: []const u8, why: []const u8) void {
+    const self = from(context);
+    _ = self.notifications.postNotification(@import("i18n").tr("Power"), 0, "", title, why, &.{}, 1, false, true, 4000, "", null) catch {};
+}
+
+pub fn lockCovered(context: ?*anyopaque) callconv(.c) void {
+    if (from(context).power) |*power| power.lockCovered();
+}
+
+pub fn allowGlobal(context: ?*anyopaque, engine: [*c]const u8, app: [*c]const u8, name: [*c]const u8) callconv(.c) bool {
+    const policy = @import("global_filter.zig");
+    const allowed = if (from(context).preferences) |*prefs|
+        prefs.sandboxAllowGroups(if (app != null) std.mem.span(app) else null, if (engine != null) std.mem.span(engine) else null)
+    else
+        policy.GroupSet.empty;
+    return policy.pureFilterDecision(null, true, allowed, std.mem.span(name));
+}
+
+pub fn guardPaint(context: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int) callconv(.c) bool {
+    const guard = from(context).guard orelse return false;
+    guard.paint(pixels, width, height);
+    return true;
+}
+
+pub fn guardKey(context: ?*anyopaque, code: u32) callconv(.c) void {
+    if (code > std.math.maxInt(u32) - 8) return;
+    const self = from(context);
+    const state = self.keys.xkb_state orelse return;
+    // While locked, only a configured plain XKB layout action is allowed.
+    // No input-method or other shell action receives these password keys.
+    if (self.preferences) |*prefs| {
+        const logo = c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+        const mods = .{ .ctrl = self.target.ctrl, .alt = self.target.alt, .shift = self.target.shift, .logo = logo };
+        const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+        if (prefs.lookupKeybind(mods, @fromBackingInt(sym))) |action| {
+            if (action == .input_source_next or action == .input_source_prev) {
+                self.updateSourceAuthorization();
+                _ = self.sources.cycleLayouts(action == .input_source_next);
+                return;
+            }
+        }
+    }
+    self.guard.?.key(state, self.target.ctrl or self.target.alt, code);
+}
+
+pub fn guardClear(context: ?*anyopaque) callconv(.c) void {
+    const guard = from(context).guard orelse return;
+    guard.clear();
+    guard.changed();
+}
+
+pub fn verifiedLogin(self: *const Host) bool {
+    return self.supervised_session and self.managed_seat and session_activation.shouldPublish(session_activation.viewFromEnviron(self.env));
+}

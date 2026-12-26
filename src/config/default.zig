@@ -119,6 +119,7 @@ pub const source =
     \\tap_drag_fingers  = "device_default" # single, single_two, single_two_three
     \\disable_while_typing = true
     \\disable_while_typing_touchpad = true
+    \\strict_disable_while_typing = false # native KMS: all physical keyboards on the same seat, 500 ms
     \\# Empty XKB names use XKB_DEFAULT_* or system defaults.
     \\# Several layouts are input sources (at most 4): the taskbar shows the active
     \\# one and switches on click; super+shift+space cycles them.

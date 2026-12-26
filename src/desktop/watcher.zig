@@ -218,6 +218,7 @@ pub const Worker = struct {
     dir: []const u8,
     layout: []const u8,
     theme_cfg: theme.Config,
+    native_wallpaper: bool = false,
     pending_theme: ?theme.Config = null,
     theme_owned: bool = false,
     mutex: c.pthread_mutex_t = undefined,
@@ -260,12 +261,20 @@ pub const Worker = struct {
     wake_main: c_int = -1,
     /// Takes ownership of the host's immutable session environment on success.
     pub fn init(io: std.Io, env: std.process.Environ, child_env: std.process.Environ.Map) !*Worker {
+        return initMode(io, env, child_env, false);
+    }
+
+    pub fn initNative(io: std.Io, env: std.process.Environ, child_env: std.process.Environ.Map) !*Worker {
+        return initMode(io, env, child_env, true);
+    }
+
+    fn initMode(io: std.Io, env: std.process.Environ, child_env: std.process.Environ.Map, native_wallpaper: bool) !*Worker {
         const self = try a.create(Worker);
         const home = env.getPosix("HOME") orelse return error.NoHome;
         const dir = if (env.getPosix("REDIWM_DESKTOP_DIR")) |value| try a.dupe(u8, value) else try std.fmt.allocPrint(a, "{s}/Desktop", .{home});
         const config_home = env.getPosix("XDG_CONFIG_HOME") orelse try std.fmt.allocPrint(a, "{s}/.config", .{home});
         defer if (env.getPosix("XDG_CONFIG_HOME") == null) a.free(config_home);
-        self.* = .{ .io = io, .environ = env, .child_env = child_env, .dir = dir, .layout = try std.fmt.allocPrint(a, "{s}/rediwm-desktop/layout.toml", .{config_home}), .theme_cfg = try theme.resolveConfig(a, env) };
+        self.* = .{ .io = io, .environ = env, .child_env = child_env, .dir = dir, .layout = try std.fmt.allocPrint(a, "{s}/rediwm-desktop/layout.toml", .{config_home}), .theme_cfg = try theme.resolveConfig(a, env), .native_wallpaper = native_wallpaper };
         if (c.pthread_mutex_init(&self.mutex, null) != 0) return error.MutexFailed;
         self.wake_worker = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
         self.wake_main = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
@@ -627,7 +636,9 @@ pub const Worker = struct {
                 wallpaper_path = parsed.value;
             } else if (std.mem.eql(u8, key, "wallpaper_mode")) wallpaper_mode = std.meta.stringToEnum(@import("wallpaper.zig").Mode, std.mem.trim(u8, value, "\"")) orelse .fill else if (std.mem.eql(u8, key, "bottom_exclusion")) snap.bottom = std.math.clamp(std.fmt.parseInt(i32, value, 10) catch 64, 0, 4096) else if (std.mem.eql(u8, key, "icon_only_input")) snap.icon_only = std.mem.eql(u8, value, "true");
         }
-        if (wallpaper_path.len > 0) snap.wallpaper = @import("wallpaper.zig").load(mem, self.io, wallpaper_path, wallpaper_mode) catch null;
+        if (self.native_wallpaper) {
+            snap.wallpaper = @import("native_wallpaper.zig").load(mem, self.io, self.environ);
+        } else if (wallpaper_path.len > 0) snap.wallpaper = @import("wallpaper.zig").load(mem, self.io, wallpaper_path, wallpaper_mode) catch null;
 
         const saved = std.Io.Dir.cwd().readFileAlloc(self.io, self.layout, mem, .limited(4 * 1024 * 1024)) catch "";
         try self.appendBuiltins(mem, &list, saved, snap.trash_state);

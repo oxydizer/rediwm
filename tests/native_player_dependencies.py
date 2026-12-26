@@ -17,8 +17,8 @@ def main():
         "rediwm": ("libgio-", "libglib-", "libgobject-"),
         "rediwm-player": ("libgio-", "libglib-", "libgobject-"),
         "rediwm-transfers": ("libgio-", "libglib-", "libgobject-", "libjson-glib-"),
-        # GdkPixbuf's image fallback still needs GLib and GObject.
-        "rediwm-files": ("libgio-",),
+        "rediwm-files": ("libgio-", "libglib-", "libgobject-", "libgdk_pixbuf-"),
+        "rediwm-images": ("libgio-", "libglib-", "libgobject-", "libgdk_pixbuf-"),
         # Poppler's own interface is GLib's.
         "rediwm-pdf": ("libgio-",),
     }
