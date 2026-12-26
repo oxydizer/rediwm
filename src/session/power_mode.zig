@@ -43,7 +43,8 @@ pub fn follow(self: *Self, wanted: cfg.Mode, now: Now) void {
 /// `wanted`: the mode saved for the present power source.
 pub fn level(self: *Self, state: battery.State, saver_percent: u32, wanted: cfg.Mode, now: Now) void {
     const percent = state.percent orelse return;
-    const draining = state.discharging and !state.charging;
+    // Some firmware says "Discharging" with the charger in.
+    const draining = state.discharging and !state.charging and state.external_power != true;
     const low = draining and saver_percent > 0 and percent <= saver_percent;
     const recovered = !draining or saver_percent == 0 or percent > @min(100, saver_percent + 5);
     if (low and !self.saver_active) {
@@ -79,7 +80,13 @@ pub fn send(self: *Self, manager: ?*profiles.Manager) error{Unsupported}!void {
     if (!service.isAvailable()) return;
     self.pending = null;
     if (!service.supports(wanted)) return error.Unsupported;
+    self.replacing(service.active);
     service.selectAuto(wanted);
+}
+
+/// The service may have come after the battery was low already.
+fn replacing(self: *Self, active: ?Profile) void {
+    if (self.saver_active and self.saver_restore == null) self.saver_restore = active;
 }
 
 test "native power mode follows the source, and Power Saver gives back what it replaced" {
@@ -109,6 +116,24 @@ test "native power mode follows the source, and Power Saver gives back what it r
     mode.pending = null;
     mode.follow(.unchanged, .{ .active = .power_saver });
     try t.expectEqual(@as(?Profile, .performance), mode.pending);
+    // Low with the charger in, whatever the firmware calls it.
+    mode = .{};
+    var plugged = draining(10);
+    plugged.external_power = true;
+    mode.level(plugged, 15, .performance, .{ .active = .performance });
+    try t.expect(mode.pending == null and !mode.saver_active);
+    mode.level(draining(10), 15, .unchanged, .{ .active = .balanced });
+    mode.pending = null;
+    mode.level(plugged, 15, .unchanged, .{ .active = .power_saver });
+    try t.expect(mode.pending == .balanced and !mode.saver_active);
+    // Low before the service was there.
+    mode = .{};
+    mode.level(draining(10), 15, .unchanged, .{});
+    try t.expect(mode.pending == .power_saver and mode.saver_restore == null);
+    mode.pending = null;
+    mode.replacing(.balanced);
+    mode.level(draining(40), 15, .unchanged, .{ .active = .power_saver });
+    try t.expectEqual(@as(?Profile, .balanced), mode.pending);
     // The user's choice stays.
     mode = .{};
     mode.level(draining(10), 15, .balanced, .{ .active = .balanced });

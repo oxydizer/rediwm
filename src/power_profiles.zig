@@ -97,9 +97,11 @@ pub const Manager = struct {
     available: std.EnumSet(Profile) = .empty,
     closing: bool = false,
     pending_sets: usize = 0,
+    /// During `Port.failed`: nobody chose the mode that failed.
+    failed_auto: bool = false,
     owner_epoch: u64 = 0,
 
-    const SetRequest = struct { manager: *Manager, epoch: u64 };
+    const SetRequest = struct { manager: *Manager, epoch: u64, interactive: bool };
 
     pub fn create(port: Port, allocator: std.mem.Allocator) !*Manager {
         const self = try allocator.create(Manager);
@@ -181,11 +183,12 @@ pub const Manager = struct {
         // power-profiles-daemon checks the switch-profile polkit action, which
         // active local sessions normally hold without a prompt.
         const owner = self.service_owner orelse return;
+        self.failed_auto = !interactive;
         const pending = self.allocator.create(SetRequest) catch {
             self.port.failed(self.port.context, i18n.tr("Power mode could not be changed."));
             return;
         };
-        pending.* = .{ .manager = self, .epoch = self.owner_epoch };
+        pending.* = .{ .manager = self, .epoch = self.owner_epoch, .interactive = interactive };
         self.pending_sets += 1;
         _ = conn.callWithFlags(owner, object_path, properties_interface, "Set", "ssv", &body, pending, onSet, call_timeout_ms, if (interactive) wire.flag_allow_interactive_authorization else 0) catch |err| {
             self.allocator.destroy(pending);
@@ -202,6 +205,7 @@ pub const Manager = struct {
         if (pending.epoch != self.owner_epoch) return;
         self.pending_sets -|= 1;
         if (self.closing) return;
+        self.failed_auto = !pending.interactive;
         const msg = result catch |err| {
             log.warn("power profile change failed: {}", .{err});
             self.port.failed(self.port.context, i18n.tr("Power mode could not be changed."));

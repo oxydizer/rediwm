@@ -78,12 +78,16 @@ pub fn profileChanged(context: *anyopaque) void {
 
 pub fn profileConfirmed(context: *anyopaque, profile: @import("power_profiles.zig").Profile) void {
     const self = from(context);
-    self.power_policy.mode.confirmed(profile);
+    self.power_policy.modeConfirmed(profile);
     self.bar.battery.failure = null;
 }
 
 pub fn profileFailed(context: *anyopaque, message: []const u8) void {
     const self = from(context);
+    if (self.power_profiles) |manager| if (manager.failed_auto) {
+        self.power_policy.modeFailed(message);
+        @import("native_settings.zig").changed(self);
+    };
     if (self.bar.battery.open) {
         self.bar.battery.failure = message;
         notificationChanged(context);

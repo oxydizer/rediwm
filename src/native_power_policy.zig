@@ -22,7 +22,8 @@ screen: Level = .{},
 keyboard: Level = .{},
 mode: PowerMode = .{},
 mode_for: ?struct { source: cfg.Source, mode: cfg.Mode } = null,
-mode_failed: bool = false,
+/// Why the last automatic change of the mode did not work.
+mode_failure: ?[]const u8 = null,
 watch: ?*Watch = null,
 
 pub fn start(self: *Policy, host: *Host) void {
@@ -43,7 +44,7 @@ pub fn update(self: *Policy, host: *Host) void {
         self.keyboard.withdraw(&host.keyboard_brightness, null);
         self.mode = .{};
         self.mode_for = null;
-        self.mode_failed = false;
+        self.mode_failure = null;
         return;
     }
     const battery = host.battery.state;
@@ -58,20 +59,30 @@ pub fn update(self: *Policy, host: *Host) void {
     const now: PowerMode.Now = .of(host.power_profiles);
     if (self.mode_for == null or self.mode_for.?.source != source or self.mode_for.?.mode != saved.mode) {
         self.mode_for = .{ .source = source, .mode = saved.mode };
-        self.mode_failed = false;
+        self.mode_failure = null;
         self.mode.follow(saved.mode, now);
     }
     self.mode.level(battery, self.power.power_saver_percent, saved.mode, now);
     self.mode.send(host.power_profiles) catch {
-        self.mode_failed = true;
+        self.mode_failure = i18n.tr("The configured power mode is unavailable.");
     };
+}
+
+/// The service refused, or did not answer.
+pub fn modeFailed(self: *Policy, reason: []const u8) void {
+    self.mode_failure = reason;
+}
+
+/// The mode is another one now, whoever changed it.
+pub fn modeConfirmed(self: *Policy, now: @import("power_profiles.zig").Profile) void {
+    self.mode_failure = null;
+    self.mode.confirmed(now);
 }
 
 /// For the Power page.
 pub fn message(self: *const Policy) ?[]const u8 {
     if (self.screen.failed or self.keyboard.failed) return i18n.tr("Brightness could not be changed. Check backlight support and permissions.");
-    if (self.mode_failed) return i18n.tr("The configured power mode is unavailable.");
-    return null;
+    return self.mode_failure;
 }
 
 /// One backlight.

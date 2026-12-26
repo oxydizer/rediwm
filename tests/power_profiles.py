@@ -66,7 +66,7 @@ def get_property(c, sender, path, iface, prop):
 def set_property(c, sender, path, iface, prop, value):
     profile = value.get_string()
     print(json.dumps({"set": profile}), flush=True)
-    if profile not in offered:
+    if profile not in offered or os.path.exists(os.environ.get("FAKE_PPD_REFUSE", "/nonexistent")):
         return False
     state["active"] = profile
     changed(conn, profile)
