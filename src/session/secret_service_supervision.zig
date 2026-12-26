@@ -8,6 +8,7 @@ const platform = @import("platform");
 const probe = @import("../secret_service/startup_probe.zig");
 const socket = @import("../secret_service/lifecycle_socket.zig");
 const protocol = @import("../secret_service/lifecycle_channel.zig");
+const transport = @import("authority_observer.zig");
 const authority = @import("authority_grant.zig");
 const proc = @import("../system_monitor/proc.zig");
 
@@ -211,6 +212,10 @@ pub const Relay = struct {
     publication_generation: u64 = 0,
     published_lease: ?authority.Lease = null,
     grant: authority.Gate = .{},
+    // Private observation only. The caller owns a stable observer and
+    // dedicated event loop for the lifetime of this relay.
+    watch: ?struct { observer: *transport.Observer, address: []const u8 } = null,
+    watch_generation: ?u64 = null,
     // Null in installed paths. The private fixture explicitly installs a
     // synthetic observation verifier; no echo or ambient token proves input.
     verifier: ?*const fn (authority.Challenge, authority.Lease) ?authority.Verification = null,
@@ -226,13 +231,45 @@ pub const Relay = struct {
         return if (self.active()) self.owned.handle.?.fd else -1;
     }
 
+    fn revoke(self: *Relay) void {
+        self.grant.revoke();
+        self.watch_generation = null;
+        if (self.watch) |watch| watch.observer.cancel();
+    }
+
+    pub fn observationFd(self: *const Relay) c_int {
+        if (!self.active() or self.watch_generation == null) return -1;
+        return self.watch.?.observer.loop.getFd();
+    }
+
+    fn bound(self: *const Relay, lease: ?authority.Lease) bool {
+        const observer = self.watch.?.observer;
+        const challenge = observer.challenge orelse return false;
+        const selected = observer.lease orelse return false;
+        return self.currentLease(lease) and selected.matches(lease.?) and
+            self.watch_generation == observer.generation and
+            challenge.publication_generation == self.publication_generation and
+            (observer.status == .checking or observer.status == .observed);
+    }
+
+    /// Sample the actual lease on both sides of callback dispatch. Never
+    /// tear down a connection from inside its own D-Bus callbacks.
+    pub fn dispatchObservation(self: *Relay, target: anytype, events: i16) !void {
+        if (self.watch_generation == null) return;
+        if (!self.bound(target.verifiedLease()) or events & ~@as(i16, std.posix.POLL.IN) != 0)
+            return self.stop(.bus_lost);
+        if (events == 0) return;
+        self.watch.?.observer.loop.dispatch(0) catch return self.stop(.bus_lost);
+        if (!self.bound(target.verifiedLease())) return self.stop(.bus_lost);
+    }
+
     /// Revoke before invoking the actual publication transaction. The
     /// private actor fences dispatch before reading/writing bus traffic.
     /// Live exposure additionally requires completed retirement ACK before
     /// publication; queued control is not a production acknowledgement.
     pub fn beforePublication(self: *Relay) !void {
         const was_published = self.published_lease != null;
-        self.grant.revoke();
+        self.revoke();
         self.published = false;
         self.published_lease = null;
         if (was_published) try self.forward(.screen_locked);
@@ -244,9 +281,24 @@ pub const Relay = struct {
         // A caller must revoke prior authority before publication.
         if (self.published or self.published_lease != null) return self.stop(.bus_lost);
         self.publication_generation = std.math.add(u64, self.publication_generation, 1) catch return self.stop(.bus_lost);
-        self.grant.revoke();
+        self.revoke();
         self.published_lease = lease;
         self.published = true;
+        if (self.watch) |watch| {
+            // Observation cannot mint a response ticket or coexist with
+            // synthetic positive verification. One query per publication.
+            if (self.verifier != null) return self.stop(.bus_lost);
+            var nonce: [16]u8 = undefined;
+            @import("login_sys.zig").random(&nonce) catch return self.stop(.bus_lost);
+            watch.observer.start(watch.address, transport.fixture_service, lease.?, .{
+                .serial = self.publication_generation,
+                .publication_generation = self.publication_generation,
+                .lease_generation = lease.?.generation,
+                .nonce = nonce,
+            }) catch return self.stop(.bus_lost);
+            self.watch_generation = watch.observer.generation;
+            if (self.observationFd() < 0) return self.stop(.bus_lost);
+        }
     }
 
     fn currentLease(self: *const Relay, lease: ?authority.Lease) bool {
@@ -255,7 +307,7 @@ pub const Relay = struct {
 
     pub fn requestAuthority(self: *Relay, lease: ?authority.Lease, nonce: [16]u8) !?authority.Challenge {
         if (!self.active()) return null;
-        if (self.verifier == null or !self.currentLease(lease)) {
+        if (self.watch != null or self.verifier == null or !self.currentLease(lease)) {
             try self.stop(.bus_lost);
             return null;
         }
@@ -276,7 +328,7 @@ pub const Relay = struct {
     }
 
     fn authorityCurrent(self: *const Relay, lease: ?authority.Lease) bool {
-        return self.currentLease(lease) and self.grant.current(lease.?, self.publication_generation);
+        return self.watch == null and self.currentLease(lease) and self.grant.current(lease.?, self.publication_generation);
     }
 
     fn forward(self: *Relay, event: protocol.Event) !void {
@@ -287,7 +339,7 @@ pub const Relay = struct {
 
     pub fn lockChanged(self: *Relay, locked: bool, lease: ?authority.Lease) !void {
         if (locked) {
-            self.grant.revoke();
+            self.revoke();
             return self.forward(.screen_locked);
         }
         if (self.published and !self.currentLease(lease)) return self.stop(.bus_lost);
@@ -297,7 +349,7 @@ pub const Relay = struct {
     pub fn suspended(self: *Relay) !void {
         // Resume is never an automatic unlock. Only a separate verified
         // compositor unlock report can make a new local prompt possible.
-        self.grant.revoke();
+        self.revoke();
         try self.forward(.suspended);
     }
 
@@ -313,7 +365,7 @@ pub const Relay = struct {
             return false;
         }
         self.retired = true;
-        self.grant.revoke();
+        self.revoke();
         self.published_lease = null;
         self.published = false;
         _ = try self.owned.stopImpl(.session_ended, true);
@@ -323,7 +375,7 @@ pub const Relay = struct {
 
     pub fn stop(self: *Relay, event: ?protocol.Event) !void {
         self.retired = true;
-        self.grant.revoke();
+        self.revoke();
         self.published_lease = null;
         self.published = false;
         if (self.owned.handle != null) _ = try self.owned.stop(event);

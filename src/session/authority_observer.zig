@@ -68,6 +68,13 @@ pub const Observer = struct {
         self.releaseTransport();
     }
 
+    /// Called by the supervisor outside dispatch. Retire callbacks before
+    /// destroying their connection and preserve any lifecycle fence.
+    pub fn cancel(self: *Observer) void {
+        self.invalidate(.stale_request);
+        self.releaseTransport();
+    }
+
     fn releaseTransport(self: *Observer) void {
         const old = self.conn;
         self.conn = null;

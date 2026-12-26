@@ -191,6 +191,7 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             .{ .fd = signals.fd, .events = std.posix.POLL.IN, .revents = 0 },
             .{ .fd = if (parent_open) parent else -1, .events = std.posix.POLL.IN, .revents = 0 },
             .{ .fd = if (secret) |relay| relay.fd() else -1, .events = std.posix.POLL.IN, .revents = 0 },
+            .{ .fd = if (secret) |relay| relay.observationFd() else -1, .events = std.posix.POLL.IN, .revents = 0 },
         };
         const deadline = if (renderer_state.ready) renderer_state.frame_deadline else readiness_deadline;
         const timeout: i32 = if (deadline) |at| @intCast(@max(0, at - sys.monotonicMs())) else -1;
@@ -208,6 +209,9 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
         if (fds[3].revents != 0) {
             if (secret) |relay| try relay.stop(null);
             // Provider loss does not end the desktop or restart the provider.
+        }
+        if (secret) |relay| {
+            if (maybe_publication) |target| try relay.dispatchObservation(target, fds[4].revents);
         }
         if (fds[1].revents != 0) {
             const sig = signals.next() orelse continue;

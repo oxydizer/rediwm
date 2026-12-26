@@ -396,6 +396,16 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     authority_observer_fixture.root_module.addImport("dbus", dbus_mod);
     authority_observer_fixture.root_module.addImport("wayland", wayland);
     authority_observer_fixture.root_module.linkSystemLibrary("wayland-server", .{});
+    authority_observer_fixture.root_module.addImport("c", ctx.c.libc);
+    authority_observer_fixture.root_module.addCSourceFile(.{
+        .file = b.path("src/secret_service/supervisor_spawn.c"),
+        .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" },
+    });
+    const observer_offline = b.addSystemCommand(&.{"python3"});
+    observer_offline.addFileArg(b.path("tests/secret_authority_observer.py"));
+    observer_offline.addArtifactArg(authority_observer_fixture);
+    observer_offline.addArg("--offline");
+    b.step("test-secret-observer-revocation", "Exercise supervisor revocation without a bus").dependOn(&observer_offline.step);
     const authority_observer_run = b.addSystemCommand(&.{"python3"});
     authority_observer_run.addFileArg(b.path("tests/secret_authority_observer.py"));
     authority_observer_run.addArtifactArg(authority_observer_fixture);
