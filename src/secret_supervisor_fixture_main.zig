@@ -7,6 +7,14 @@ const supervisor = @import("session/secret_service_supervision.zig");
 const session_supervisor = @import("session/supervisor.zig");
 const publication = @import("session/publication.zig");
 const protocol = @import("secret_service/lifecycle_channel.zig");
+const fixture_evidence = @import("secret_service/authority_fixture_evidence.zig");
+const authority = @import("session/authority_grant.zig");
+var synthetic_fault: fixture_evidence.Fault = .none;
+
+fn verifyFixtureAuthority(challenge: authority.Challenge, lease: authority.Lease) ?authority.Verification {
+    if (!std.mem.eql(u8, lease.session, "synthetic-local-login") or lease.uid != std.c.getuid()) return null;
+    return fixture_evidence.build(challenge, lease, synthetic_fault);
+}
 const c = std.c;
 const platform = @import("platform");
 
@@ -16,6 +24,14 @@ const FixtureBus = struct {
     allow_publication: bool = false,
     arena: std.heap.ArenaAllocator,
     env: publication.Env = .empty,
+    audit_revoke: ?*supervisor.Relay = null,
+
+    fn requireRevokedBeforeWrite(self: *FixtureBus) !void {
+        if (self.audit_revoke) |relay| {
+            if (relay.published or relay.grant.pending != null or relay.grant.accepted != null)
+                return error.AuthorityNotRevokedBeforePublication;
+        }
+    }
     pub fn conflict(self: *FixtureBus, _: std.mem.Allocator, _: []const u8) !?[]const u8 {
         return if (self.conflict_detected) "synthetic-other-login" else null;
     }
@@ -30,19 +46,21 @@ const FixtureBus = struct {
     }
     pub fn systemd(self: *FixtureBus, pairs: []const publication.Pair, absent: []const []const u8) !void {
         if (!self.allow_publication) return error.FixturePublicationForbidden;
+        try self.requireRevokedBeforeWrite();
         const a = self.arena.allocator();
         for (pairs) |pair| try self.env.put(a, try a.dupe(u8, pair.key), try a.dupe(u8, pair.value));
         for (absent) |key| _ = self.env.orderedRemove(key);
     }
     pub fn activation(self: *FixtureBus, _: []const publication.Pair) !void {
         if (!self.allow_publication) return error.FixturePublicationForbidden;
+        try self.requireRevokedBeforeWrite();
     }
 };
 const Lease = publication.Publication(FixtureBus);
 
 pub fn main(init: std.process.Init) !u8 {
     const args = init.minimal.args.vector;
-    if ((args.len != 11 and args.len != 13) or !std.mem.eql(u8, std.mem.span(args[1]), "--fixture-bus") or
+    if ((args.len != 11 and args.len != 13 and args.len != 15) or !std.mem.eql(u8, std.mem.span(args[1]), "--fixture-bus") or
         !std.mem.eql(u8, std.mem.span(args[3]), "--fixture-dir") or
         !std.mem.eql(u8, std.mem.span(args[5]), "--provider") or
         !std.mem.eql(u8, std.mem.span(args[7]), "--prompt") or
@@ -69,7 +87,14 @@ pub fn main(init: std.process.Init) !u8 {
         if (std.mem.eql(u8, std.mem.span(args[10]), @tagName(candidate))) break candidate;
     } else return error.ExplicitFixtureRequired;
 
-    if ((mode == .session_loop) != (args.len == 13)) return error.ExplicitFixtureRequired;
+    if ((mode == .session_loop) != (args.len == 13 or args.len == 15)) return error.ExplicitFixtureRequired;
+    if (args.len == 15) {
+        if (!std.mem.eql(u8, std.mem.span(args[13]), "--authority-fault")) return error.ExplicitFixtureRequired;
+        synthetic_fault = for (std.enums.values(fixture_evidence.Fault)) |fault| {
+            if (std.mem.eql(u8, std.mem.span(args[14]), @tagName(fault))) break fault;
+        } else return error.ExplicitFixtureRequired;
+        if (synthetic_fault == .none) return error.ExplicitFixtureRequired;
+    }
     const compositor: ?[:0]const u8 = if (mode == .session_loop) blk: {
         if (!std.mem.eql(u8, std.mem.span(args[11]), "--compositor")) return error.ExplicitFixtureRequired;
         const path = std.mem.span(args[12]);
@@ -118,10 +143,12 @@ pub fn main(init: std.process.Init) !u8 {
             if (got < 0 and std.posix.errno(got) == .INTR) continue;
             return error.FixtureControlFailed;
         }
-        var relay: supervisor.Relay = .{ .owned = &owned };
-        try relay.publishResult(true);
-        relay.confirmAuthority();
-        const acknowledged = try relay.retirementBarrier(lease.hasPrimaryLease());
+        var relay: supervisor.Relay = .{ .owned = &owned, .verifier = fixture_evidence.verifySynthetic };
+        const verified_lease = lease.verifiedLease();
+        try relay.publishResult(true, verified_lease);
+        const challenge = (try relay.requestAuthority(verified_lease, @splat(0x5a))) orelse return error.FixtureControlFailed;
+        try relay.confirmAuthority(challenge, verified_lease);
+        const acknowledged = try relay.retirementBarrier(verified_lease);
         const evidence = owned.stop_evidence orelse return error.FixtureControlFailed;
         if (mode == .barrier_group_member) {
             // Only this disposable fixture adopts the deliberate orphan.
@@ -150,7 +177,14 @@ pub fn main(init: std.process.Init) !u8 {
     if (compositor) |path| {
         // The actual supervisor forks the disposable compositor, which
         // reports through its inherited private seqpacket endpoint.
-        var relay: supervisor.Relay = .{ .owned = &owned, .receipt = relayReceipt, .authority_receipt = relayAuthorityReceipt };
+        var relay: supervisor.Relay = .{ .owned = &owned, .verifier = verifyFixtureAuthority, .receipt = relayReceipt, .authority_receipt = relayAuthorityReceipt };
+        bus.audit_revoke = &relay;
+        defer bus.audit_revoke = null;
+        // Negative evidence tests wait until the real private provider owns
+        // its name before asking for authority. This fixture-only flag can
+        // only delay a request; it cannot grant a verifier or authority.
+        _ = env.swapRemove("REDIWM_FIXTURE_DELAY_AUTHORITY");
+        if (synthetic_fault != .none) try env.put("REDIWM_FIXTURE_DELAY_AUTHORITY", "1");
         return session_supervisor.supervise(Lease, .{
             .allocator = init.gpa,
             .compositor = path,

@@ -826,7 +826,7 @@ os.close(4)
         compositor = root / "rediwm-secret-compositor-fixture"
         if session_loop:
             compositor.write_text(f"#!{sys.executable}\n" + r'''
-import os, resource, signal, socket
+import os, resource, signal, socket, struct
 from pathlib import Path
 root = Path(os.environ["XDG_RUNTIME_DIR"])
 fd = int(os.environ["REDIWM_SESSION_FD"])
@@ -850,10 +850,26 @@ assert os.environ.get("REDIWM_SECRET_LIFECYCLE") == "1"
 # report must not make a prompt possible.
 def report(packet):
     assert channel.send(packet) == len(packet)
+def fresh_response():
+    report(b"secret-authority-request")
+    packet = channel.recv(64)
+    magic, version, kind, lease, publication, serial, nonce = struct.unpack("<4sBB2xQQQ16s", packet)
+    assert magic == b"RDAU" and version == 1 and kind == 1
+    assert lease and publication and serial and any(nonce)
+    return struct.pack("<4sBB2xQQQ16s", magic, version, 2, lease, publication, serial, nonce)
+
+def establish_authority():
+    response = fresh_response()
+    report(response)
+    return response
+
 report(b'{"WAYLAND_DISPLAY":"synthetic-only","XDG_CURRENT_DESKTOP":"rediwm"}')
 assert channel.recv(32) == b"ready"
 report(b"unlocked")
-report(b"secret-authority-ready")
+if os.environ.get("REDIWM_FIXTURE_DELAY_AUTHORITY") == "1":
+    assert os.read(0, 1) == b"\x16"
+last_response = establish_authority()
+authorized = True
 while True:
     value = os.read(0, 1)
     if not value or value == b"\x04":
@@ -868,10 +884,54 @@ while True:
         report(b'{"WAYLAND_DISPLAY":"synthetic-only","XDG_CURRENT_DESKTOP":"rediwm"}')
         assert channel.recv(32) == b"ready"
         report(b"unlocked")
+        authorized = False
         (root / "republished").touch()
         continue
     if value == b"\x0c":
-        report(b"secret-authority-ready")
+        last_response = establish_authority()
+        authorized = True
+        continue
+    if value == b"\x0d":
+        # A stale response from a previous publication cannot pay the new
+        # challenge, even with the same selected login and same lease.
+        old = last_response
+        report(b'{"WAYLAND_DISPLAY":"synthetic-only","XDG_CURRENT_DESKTOP":"rediwm"}')
+        assert channel.recv(32) == b"ready"
+        response = fresh_response()
+        assert response != old
+        report(old)
+        continue
+    if value == b"\x0e":
+        report(last_response)  # one-use replay
+        continue
+    if value in (b"\x0f", b"\x10", b"\x12"):
+        report(b"locked")
+        report(b"unlocked")  # bare unlock cannot authorize an old grant
+        response = bytearray(fresh_response())
+        if value == b"\x0f":
+            response[8] ^= 1  # wrong lease generation
+        elif value == b"\x10":
+            response[32] ^= 1  # wrong nonce
+        else:
+            response = response[:-1]  # short positive packet
+        report(response)
+        continue
+    if value == b"\x11":
+        report(b"secret-authority-ready")  # retired generationless protocol
+        continue
+    if value == b"\x13":
+        report(b"locked")
+        report(last_response)  # proof was revoked by lock
+        continue
+    if value in (b"\x14", b"\x15"):
+        report(b"locked")
+        report(b"unlocked")
+        response = fresh_response()
+        # Revoke a pending challenge before the independent observation
+        # could arrive: delayed positive work cannot resurrect authority.
+        report(b"locked" if value == b"\x14" else b"secret-suspended")
+        report(b"unlocked")
+        report(response)
         continue
     if value == b"\x0a":
         # Leave a stale unlocked report queued, lose the channel as the
@@ -904,7 +964,15 @@ while True:
         continue
     packets = {1: b"unlocked", 2: b"locked", 3: b"secret-suspended",
                5: b"secret-authority-lost", 6: b"secret-session-ended"}
+    if value == b"\x01" and not authorized:
+        # Start a fresh independent synthetic observation only after an
+        # explicit unlock report; this first report cannot grant access.
+        report(b"unlocked")
+        last_response = establish_authority()
+        authorized = True
     report(packets[value[0]])
+    if value in (b"\x02", b"\x03"):
+        authorized = False
     if value == b"\x06":
         break
 channel.close()
@@ -1069,6 +1137,8 @@ channel.close()
                     daemon.stdin.write(bytes([event]))
                     daemon.stdin.flush()
                     actual = receipt(daemon)
+                    if session_loop and event == 1 and actual == "AUTHORITY_READY":
+                        actual = receipt(daemon)
                     assert actual == f"REPORTED {sequence} {event}", actual
             def wait_child(path):
                 marker = root / ("child-" + path.rsplit("/", 1)[-1])
@@ -1324,6 +1394,43 @@ else:
                     (root / "restart-expected").unlink()
                     (root / "restart-observed").unlink()
                     print("PASS: lifecycle EOF/crash with stale unlock restarts locked; no provider restart")
+                    # Stale, replayed, wrong-lease/nonce and malformed grants
+                    # all retire the provider, never granting the new scope.
+                    for event in (13, 14, 15, 16, 17, 18, 19, 20, 21):
+                        daemon, provider_pid = start_supervised()
+                        daemon.stdin.write(bytes([event]))
+                        daemon.stdin.flush()
+                        reap(provider_pid)
+                        assert daemon.poll() is None, "desktop stopped after refused authority grant"
+                        daemon.stdin.close()
+                        assert daemon.wait(timeout=10) == 0
+                        daemon.stdout.close()
+                    print("PASS: actual supervisor refuses stale publication, replay, wrong lease/nonce, short/static and pending lock/suspend-revoked authority packets")
+                    # The same actual supervisor and private actor reject a
+                    # correct echo if the independent synthetic observation
+                    # has any missing, stale or negative prerequisite.
+                    for fault in ("stale_callback", "stale_observation", "failed_subscription", "wrong_owner", "wrong_path",
+                                  "inactive", "remote", "locked", "wrong_identity", "wrong_uid", "missing_input"):
+                        with log.open("wb") as output:
+                            daemon = subprocess.Popen(supervisor_args + ["--mode", "session_loop",
+                                                      "--compositor", str(compositor), "--authority-fault", fault],
+                                                      env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                      stderr=output, bufsize=0)
+                        found = re.fullmatch(r"SUPERVISED ([0-9]+)", receipt(daemon, timeout=20))
+                        assert found
+                        provider_pid = int(found[1])
+                        ready(daemon)
+                        daemon.stdin.write(bytes([22]))
+                        daemon.stdin.flush()
+                        reap(provider_pid)
+                        # Refused evidence must never produce a positive
+                        # authority receipt even though the echo was exact.
+                        assert daemon.poll() is None, fault
+                        assert not select.select([daemon.stdout], [], [], .1)[0], fault
+                        daemon.stdin.close()
+                        assert daemon.wait(timeout=10) == 0
+                        daemon.stdout.close()
+                    print("PASS: actual supervisor rejects all eleven negative synthetic observation prerequisites")
                     # Defensive authority loss, EOF while the compositor is
                     # still alive, and an oversized private packet each retire
                     # provider custody without restarting the desktop.
