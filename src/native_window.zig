@@ -2,6 +2,7 @@
 // acquire fences. Focus changes must preserve outstanding placement.
 const std = @import("std");
 const c = @import("native_scene");
+const band = @import("native_band.zig");
 const snap = @import("snap_model.zig");
 const wl = @import("native_resource.zig");
 const rules = @import("native_window_rules.zig");
@@ -279,7 +280,8 @@ export fn window_configure(s: *Surface) void {
     if (tile != null and (box.width <= 0 or box.height <= 0)) return;
     if (s.visual.outputs == 0) c.scale_membership(s, 0);
     const restore_drag = if (s.drag_restore.pending and state == 0 and tile == null and s.automatic_box.width == 0) s.drag_restore.generation else 0;
-    configure(s, box, 0, state, if (tile) |t| tiledEdges(t) else if (state == 0) s.automatic_edges else 0, restore_drag);
+    const client = if (s.maximized or tile != null or s.automatic_box.width != 0) band.inset(s, box) else box;
+    configure(s, client, 0, state, if (tile) |t| tiledEdges(t) else if (state == 0) s.automatic_edges else 0, restore_drag);
 }
 fn windowGap(s: *Surface) u32 {
     const host = s.server.*.desktop_input;
@@ -356,13 +358,14 @@ export fn window_edge_target(s: *Surface, x: f64, y: f64, result: *c.struct_edge
         const area = headArea(server, head);
         const open = snap.openEdgesAt(head.box, x, y, server, containsOutput);
         const target = snap.targetAt(x, y, head.box, area, open) orelse return false;
-        const box = snap.targetRect(Box, area, target, windowGap(s));
+        const outer = snap.targetRect(Box, area, target, windowGap(s));
+        const box = band.inset(s, outer);
         if (!validRestoreSize(box)) return false;
         const limits = s.window.limits;
         if (box.width < limits.min_width or box.height < limits.min_height or
             (limits.max_width != 0 and box.width > limits.max_width) or
             (limits.max_height != 0 and box.height > limits.max_height)) return false;
-        result.* = .{ .output_id = output_id, .box = box, .kind = switch (target) {
+        result.* = .{ .output_id = output_id, .box = outer, .kind = switch (target) {
             .maximize => 1,
             .tile => |tile| @as(u32, @backingInt(tile)) + 2,
         } };
@@ -386,7 +389,7 @@ export fn window_edge_drop(s: *Surface, x: f64, y: f64, expected: *const c.struc
     s.manual_snap_output = target.output_id;
     s.maximized = target.kind == 1;
     s.tile = if (s.maximized) 0 else target.kind - 1;
-    configure(s, target.box, 0, if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0, if (s.tile != 0) tiledEdges(@fromBackingInt(@intCast(s.tile - 1))) else 0, 0);
+    configure(s, band.inset(s, target.box), 0, if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0, if (s.tile != 0) tiledEdges(@fromBackingInt(@intCast(s.tile - 1))) else 0, 0);
     return true;
 }
 
@@ -521,8 +524,8 @@ fn cancelledBox(s: *Surface) Box {
         break;
     }
     if (area.width <= 0 or area.height <= 0) return s.drag_restore.initial;
-    if (s.maximized) return area;
-    return snap.tileRect(Box, area, @fromBackingInt(@intCast(s.tile - 1)), windowGap(s));
+    if (s.maximized) return band.inset(s, area);
+    return band.inset(s, snap.tileRect(Box, area, @fromBackingInt(@intCast(s.tile - 1)), windowGap(s)));
 }
 
 export fn window_drag_restore_end(s: *Surface, cancel: bool) void {
@@ -587,6 +590,20 @@ export fn window_tile_step(target: ?*Surface, action: c_int) bool {
     const next = snap.step(old, direction);
     if (old.eql(next)) return true;
     if (x11) return c.xwm_apply_snap(s, if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0, next == .maximized);
+    applyLayout(s, next);
+    return true;
+}
+
+pub fn bandTile(s: *Surface, tile: snap.Tile) void {
+    if (s.owner != null or s.fullscreen or s.minimized or s.top == null or s.root == null or s.server.*.locker != null) return;
+    const restore = s.tile == @as(u32, @backingInt(tile)) + 1 and !s.maximized;
+    const box = band.inset(s, snap.tileRect(Box, manualArea(s), tile, windowGap(s)));
+    const limits = s.window.limits;
+    if (!restore and (!validRestoreSize(box) or box.width < limits.min_width or box.height < limits.min_height or (limits.max_width != 0 and box.width > limits.max_width) or (limits.max_height != 0 and box.height > limits.max_height))) return;
+    applyLayout(s, if (restore) .floating else .{ .tiled = tile });
+}
+
+fn applyLayout(s: *Surface, next: snap.Layout) void {
     interruptRestoreDrag(s);
     rememberFloating(s);
     s.automatic_box = .{};
@@ -598,7 +615,6 @@ export fn window_tile_step(target: ?*Surface, action: c_int) bool {
     if (next == .floating) s.manual_snap_output = 0;
     s.tile = if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0;
     window_configure(s);
-    return true;
 }
 
 fn mode(s: *Surface, full: bool, enabled: bool) void {

@@ -108,6 +108,7 @@ pub fn end(seat: *Seat, cancel: bool) void {
     const drop = !cancel and visible.kind != 0 and candidate(seat, &target) and std.meta.eql(visible, target);
     seat.grab = .{};
     if (grab.target == null) return;
+    @import("native_band.zig").release(grab.target, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), !cancel and !grab.moved and seat.active and seat.inside and seat.selected == grab.target and seat.buttons == 0 and c.popup_grab(server) == null);
     if (grab.restore_mode) {
         if (grab.restore_started) c.window_drag_restore_end(grab.target, cancel);
     } else if (grab.edges != 0) {
@@ -138,7 +139,20 @@ pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, ed
     startGrab(seat, surface, box, edges, restore_mode, true);
 }
 
+pub fn beginBand(seat: *Seat, target: @import("native_band.zig").Hit) void {
+    const s = target.surface;
+    seat.press_x = seat.x;
+    seat.press_y = seat.y;
+    seat.desktop_grab = false;
+    seat.server.*.desktop_selected = false;
+    seat.selected = s;
+    startGrab(seat, s, c.window_bounds(s), 0, fixedLayout(s), true);
+    @import("native_band.zig").mark(s, target.slot);
+    focus.sync(seat);
+}
+
 fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode: bool, interactive: bool) void {
+    @import("native_band.zig").mark(surface, null);
     seat.press_serial = 0;
     seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode, .interactive = interactive };
     focus.hover(seat, null);

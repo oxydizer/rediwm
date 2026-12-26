@@ -83,7 +83,10 @@ fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaqu
 pub export fn tree_stack(server: *Server) void {
     c.wl_list_init(&server.stack);
     var surfaces = wl.Surfaces.init(&server.surfaces);
-    while (surfaces.next()) |surface| surface.root = null;
+    while (surfaces.next()) |surface| {
+        @import("native_band.zig").sync(surface);
+        surface.root = null;
+    }
     c.rediwm_node_for_each_buffer(&server.scene.*.tree.node, collect, server);
 }
 

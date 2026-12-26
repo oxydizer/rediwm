@@ -517,9 +517,33 @@ test "live native Wayland pinning preserves owner order, focus, geometry and loc
     try fixture.deinit();
 }
 
+// These resources are fixture slots. Inspect the actual configure queue
+// rather than handing synthetic resource pointers to libwayland.
+export fn wl_display_next_serial(_: ?*c.struct_wl_display) u32 {
+    const Serial = struct {
+        var next: u32 = 0;
+    };
+    Serial.next += 1;
+    return Serial.next;
+}
+export fn wl_resource_get_version(_: Resource) c_int {
+    return 6;
+}
+export fn wl_resource_post_event(_: Resource, _: u32, ...) void {}
+extern fn bandClick(server: *Server, x: f64, y: f64, up_x: f64, click: bool) void;
+extern fn fixtureBand(enabled: bool) void;
+extern fn bandHit(server: *Server, x: f64, y: f64) i32;
 extern fn fixtureAccent(enabled: bool) void;
 
 test "actual snap preview scene produces exact scaled pixels, damage and transparent input" {
+    try scaledWindow(false);
+}
+
+test "border rim covers only exterior pixels and click queues inset tile then exact floating restore" {
+    try scaledWindow(true);
+}
+
+fn scaledWindow(controls: bool) !void {
     const Box = c.struct_rediwm_snap;
     const Policy = struct {
         var wanted: bool = true;
@@ -587,6 +611,33 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
     var sy: c.wl_fixed_t = undefined;
     const at = 3 * 256;
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
+
+    if (controls) {
+        fixtureBand(true);
+        defer fixtureBand(false);
+        c.rediwm_node_set_position(&surface.tree.*.node, 16, 16);
+        _ = try Policy.frame(server);
+        try expect(data[25 * stride + 13] == 0xffff0000 and data[25 * stride + 16] == 0xff00ff00 and data[25 * stride + 19] == 0xff0000ff);
+        try expect(bandHit(server, 10, 20) == 3 and bandHit(server, 15.99, 20) == 3 and bandHit(server, 16, 20) == -1);
+        try expect(bandHit(server, 10, 10) == 0 and bandHit(server, 30, 20) == -1);
+        try expect((try Policy.frame(server)).width == 0);
+        bandClick(server, 10, 20, 10, false);
+        bandClick(server, 10, 20, 26, true);
+        try expect(surface.serials.size == 0);
+        defer c.wl_array_release(&surface.serials);
+        bandClick(server, 10, 20, 10, true);
+        try expect(surface.tile != 0 and surface.serials.size == @sizeOf(c.struct_window_configure));
+        const entries: [*]c.struct_window_configure = @ptrCast(@alignCast(surface.serials.data.?));
+        try expect(std.meta.eql(entries[0].box, @as(Box, .{ .x = 6, .y = 6, .width = 38, .height = 68 })));
+        bandClick(server, 10, 20, 10, true);
+        try expect(surface.tile == 0 and surface.serials.size == 2 * @sizeOf(c.struct_window_configure));
+        const restored_entries: [*]c.struct_window_configure = @ptrCast(@alignCast(surface.serials.data.?));
+        try expect(std.meta.eql(restored_entries[1].box, c.window_bounds(surface)));
+        surface.fullscreen = true;
+        _ = try Policy.frame(server);
+        try expect(bandHit(server, 10, 20) == -1 and data[25 * stride + 16] == 0xff000000);
+        return;
+    }
 
     server.snap_preview_target = Policy.candidate;
     const first = try Policy.frame(server);

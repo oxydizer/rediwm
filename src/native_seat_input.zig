@@ -184,6 +184,19 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
     if (pressed) windows.clearMenuSerial(seat);
     if (shellButton(seat, code, pressed)) return;
+    if (comptime @hasDecl(@import("root"), "Host")) {
+        const band = @import("native_band.zig");
+        if (seat.grab.target != null and (pressed or code != 0x110)) band.mark(seat.grab.target, null);
+        if (pressed and seat.active and seat.inside and seat.buttons == 0 and seat.hover == null and seat.grab.target == null and seat.xdg_menu_target == 0 and !seat.touch.emulating) {
+            if (band.hit(seat.server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y))) |target| {
+                count(seat, true);
+                if (code == 0x110 and focus.mapped(target.surface) and c.window_modal(target.surface) == target.surface) {
+                    grab.beginBand(seat, target);
+                } else seat.dismiss_grab = true;
+                return;
+            }
+        }
+    }
     const completed_press = seat.menu_press_serial;
     if (pressed) {
         if (seat.buttons == 0) selectPressed(seat);
