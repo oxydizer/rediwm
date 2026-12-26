@@ -12,9 +12,12 @@ const Host = @import("native_desktop.zig").Host;
 const from = Host.from;
 const notificationChanged = Host.notificationChanged;
 
+/// A change being tried, then the settings kept after a refused file, then
+/// the file.
 pub fn monitor(self: *Host, name: [*c]const u8) ?config.loader.OutputConfig {
-    const prefs = if (self.preferences) |*value| value else return null;
-    for (prefs.outputs) |output| {
+    const outputs: []const config.loader.OutputConfig = self.output_trial orelse
+        if (self.config_reload.fallback) |*kept| kept.outputs else if (self.preferences) |*prefs| prefs.outputs else return null;
+    for (outputs) |output| {
         if (std.mem.eql(u8, output.name, std.mem.span(name))) return output;
     }
     return null;

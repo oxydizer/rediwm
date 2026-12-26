@@ -223,6 +223,11 @@ pub fn runMenuRequests(self: *Bar) void {
 
 pub fn openSettings(self: *Bar, page: @import("native_settings.zig").Page) void {
     self.dismiss();
+    if (self.settings_app) |app| {
+        self.layoutMenu();
+        self.dirty = true;
+        return app.open(app.context, page);
+    }
     self.settings.show(page);
     self.layoutMenu();
     self.dirty = true;

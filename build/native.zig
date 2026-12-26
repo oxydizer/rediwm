@@ -4,13 +4,14 @@ const support = @import("support.zig");
 
 pub const Renderer = enum { pixman, gles, vulkan };
 
-pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, renderer: Renderer, kms: bool, xwayland: bool, recorder: bool, use_llvm: bool, sysconfdir: []const u8) void {
+pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, renderer: Renderer, kms: bool, xwayland: bool, recorder: bool, use_llvm: bool, sysconfdir: []const u8) *std.Build.Step.Compile {
     const b = ctx.b;
     const auth = b.option(bool, "native-auth", "Enable local PAM unlock for the native desktop") orelse false;
     const options = b.addOptions();
     options.addOption(bool, "auth", auth);
     if (auth) support.addSessionAuth(b, module, sysconfdir);
     options.addOption(bool, "kms", kms);
+    options.addOption(bool, "vulkan", renderer == .vulkan);
     options.addOption(bool, "xwayland", xwayland);
     options.addOption(bool, "recorder", recorder);
     module.addOptions("native_options", options);
@@ -149,12 +150,14 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const run_real_recording_tests = b.addRunArtifact(real_recording_tests);
     b.step("test-native-recording-real", "Exercise the actual installed recorder over a private Wayland connection").dependOn(&run_real_recording_tests.step);
     if (auth) addLockTest(b, module, use_llvm);
-    b.installArtifact(b.addExecutable(.{
+    const desktop = b.addExecutable(.{
         .name = "rediwm-native-desktop",
         .root_module = module,
         .use_llvm = use_llvm,
         .use_lld = use_llvm,
-    }));
+    });
+    b.installArtifact(desktop);
+    return desktop;
 }
 
 /// Focused steps build just their own selection. The CI suite compiles the
@@ -203,6 +206,7 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module) void {
         .{ .name = "test-native-autostart", .description = "Exercise verified native session autostart and shared launcher policy", .filters = &.{ "native autostart", "native shortcut launch" } },
         .{ .name = "test-native-shortcuts", .description = "Exercise configured native compositor shortcut policy", .filters = &.{ "native shortcut mapping", "native shortcut launch" } },
         .{ .name = "test-native-window-rules", .description = "Exercise shared native Wayland live window-rule resolution", .filters = &.{"native window rules"} },
+        .{ .name = "test-native-settings-ipc", .description = "Exercise Clint's IPC transport, output plans and pointer rollback for rediwm-settings", .filters = &.{ "native settings IPC", "native output change", "a refused pointer change" } },
         .{ .name = "test-native-snap-model", .description = "Exercise shared window geometry and keyboard transitions", .filters = &.{"shared snap model"} },
         .{ .name = "test-native-shell-ime", .description = "Exercise native shell text-field composition and lifetime", .filters = &.{"native shell IME"} },
         .{ .name = "test-native-transfer-subscriber", .description = "Exercise shared Files subscription over a private stream", .filters = &.{ "native transfer subscriber", "native transfer panel" } },

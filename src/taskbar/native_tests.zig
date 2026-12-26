@@ -79,6 +79,23 @@ test "native settings entry requests switch retained hosts after dispatch" {
     try std.testing.expect(!bar.menuOpen());
 }
 
+test "native settings entry opens the Settings app where it is installed" {
+    var bar: Bar = .{ .work = .{ .width = 960, .height = 700 } };
+    defer bar.deinit();
+    const Page = @import("native_settings.zig").Page;
+    var opened: ?Page = null;
+    bar.settings_app = .{ .context = &opened, .open = struct {
+        fn open(context: *anyopaque, page: Page) void {
+            @as(*?Page, @ptrCast(@alignCast(context))).* = page;
+        }
+    }.open };
+    bar.volume.show();
+    bar.volume.settings_requested = true;
+    bar.runMenuRequests();
+    try std.testing.expectEqual(@as(?Page, .audio), opened);
+    try std.testing.expect(!bar.settings.open and !bar.menuOpen());
+}
+
 test "native capture receipt fits each bar edge and does not replace active capture control" {
     var bar: Bar = .{ .output = .{ .width = 1000, .height = 800 }, .capture_completed = true };
     defer bar.deinit();

@@ -70,6 +70,7 @@ const NativeBrightness = backlight.For(Host, struct {
     }
     pub fn manual(_: *Host) void {}
     pub fn changed(host: *Host, _: backlight.Kind, request: backlight.Request, level: ?f32) void {
+        @import("native_settings.zig").changed(host);
         if (level) |confirmed| {
             if (request == .steps and allowed(host)) host.osd.show(.{ .kind = .brightness, .level = confirmed }, ui.anim.nowMs());
         }
@@ -112,7 +113,9 @@ const TransferHooks = struct {
     }
     pub fn changed(self: *Host, model: *const @import("transfers/model.zig").Model) void {
         const client = self.transfer_client orelse return;
+        const present = self.bar.network_presence.transfers;
         self.bar.applyTransfers(model, client.connection_epoch);
+        if (present != self.bar.network_presence.transfers) @import("native_settings.zig").changed(self);
         if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
     }
 };
@@ -121,6 +124,15 @@ pub const Host = struct {
     bar: Bar = .{},
     notifications: @import("notifications/native_manager.zig").Manager = .{ .allocator = a, .locked = true },
     preferences: ?config.loader.Config = null,
+    config_reload: @import("native_config_reload.zig").State = .{},
+    /// rediwm-settings' connection to this desktop.
+    ipc: ?*@import("ipc/native_server.zig") = null,
+    session_locked: bool = false,
+    /// Display settings on trial, not saved yet. Borrowed from the trial.
+    output_trial: ?[]const config.loader.OutputConfig = null,
+    /// Radios as Settings' airplane mode found them.
+    settings_bass: @import("ipc/protocol_settings.zig").Bass = .{},
+    radios_before: @FieldType(@import("ipc/protocol_settings.zig").State, "radios_before") = null,
     accel_profile: config.types.AccelProfile = .flat,
     accel_curve: config.types.AccelCurve = undefined,
     cursor_theme: ?ui.xcursor.Theme = null,
@@ -162,6 +174,7 @@ pub const Host = struct {
     pointer_override: ?@import("native_pointer_preference.zig").Snapshot = null,
     pointer_pref_pending: bool = false,
     pointer_refresh_pending: bool = false,
+    keyboard_refresh_pending: bool = false,
     pointer_pref_failed: bool = false,
     emoji_target: native.struct_emoji_target = .{},
     emoji_note: ?u64 = null,
@@ -264,6 +277,8 @@ pub const Host = struct {
 
     const startIcons = desktop_view.startIcons;
     const stopIcons = desktop_view.stopIcons;
+    pub const reloadIcons = desktop_view.reloadIcons;
+    pub const refreshSources = desktop_view.refreshSources;
     pub const step = desktop_view.step;
     pub const paint = desktop_view.paint;
     pub const menuPaint = desktop_view.menuPaint;
@@ -300,13 +315,7 @@ pub const Host = struct {
         const worker = try watcher.Worker.initNative(self.io, self.env, child_env);
         if (self.icon_service) |service| worker.updateTheme(service.cfg);
         self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
-        if (self.bar.sections.shown(.transfers)) {
-            self.transfer_client = TransferClient.create(self) catch |err| blk: {
-                std.log.warn("native Transfers subscriber unavailable: {t}", .{err});
-                break :blk null;
-            };
-            if (self.transfer_client) |client| self.bar.applyTransfers(&client.model, client.connection_epoch);
-        }
+        if (self.bar.sections.shown(.transfers)) self.startTransfers();
         self.target = .{ .model = &self.app.?, .bar = &self.bar, .host = self };
         self.keys = .{ .app = &self.target, .locale = ui.compose.localeFromEnviron(self.env) };
         self.sources.init(self.loop, .{ .context = self, .changed = sourceChanged, .change_group = sourceSelect });
@@ -364,6 +373,7 @@ pub const Host = struct {
             self.bar.battery.can_change = self.bar.network.can_change;
         }
         self.bar.volume.service = &self.audio;
+        if (@import("native_settings.zig").installed()) self.bar.settings_app = .{ .context = self, .open = @import("native_settings.zig").open };
         self.bar.settings.service = &self.audio;
         self.bar.settings.brightness = .{ .context = self, .read = settingsBrightness, .query = querySettingsBrightness, .set = setSettingsBrightness };
         self.bar.settings.pointer_port = .{ .context = self, .read = settingsPointer, .set = setSettingsPointer };
@@ -415,6 +425,15 @@ pub const Host = struct {
             std.log.warn("native Settings portal unavailable: {t}", .{err});
     }
 
+    pub fn startTransfers(self: *Host) void {
+        self.transfer_client = TransferClient.create(self) catch |err| {
+            std.log.warn("native Transfers subscriber unavailable: {t}", .{err});
+            return;
+        };
+        const client = self.transfer_client.?;
+        self.bar.applyTransfers(&client.model, client.connection_epoch);
+    }
+
     pub fn start(context: ?*anyopaque, loop: ?*anyopaque, server: ?*anyopaque) callconv(.c) c_int {
         const self = from(context);
         self.server = server.?;
@@ -426,9 +445,13 @@ pub const Host = struct {
         if (self.preferences) |*prefs| {
             // Native automatic split layout is available; scrolling and
             // canvas remain separate, not aliases for a different policy.
+            self.config_reload.saved_mode = prefs.compositor.desktop_mode;
             native.desktop_layout_set(self.server, prefs.compositor.desktop_mode == .tiling);
             if (prefs.compositor.desktop_mode == .scrolling) prefs.compositor.desktop_mode = .classic;
         }
+        const reload = @import("native_config_reload.zig");
+        reload.start(self) catch |err| std.log.warn("saved settings are not followed: {t}", .{err});
+        @import("native_settings.zig").start(self) catch |err| std.log.warn("the Settings connection is unavailable: {t}", .{err});
         return self.app.?.worker.wake_main;
     }
 
@@ -543,6 +566,9 @@ pub const Host = struct {
     pub fn stop(context: ?*anyopaque) callconv(.c) void {
         const self = from(context);
         const app = &self.app.?;
+        @import("native_config_reload.zig").stop(self);
+        if (self.ipc) |ipc| ipc.destroy();
+        self.ipc = null;
         self.properties.retire();
         self.text_paste.cancel();
         self.clipboard_writers.cancel();
@@ -674,6 +700,7 @@ pub fn main(init: std.process.Init) u8 {
     defer host.properties.finish();
     host.preferences = native_session.loadPreferences(env, init.io);
     defer if (host.preferences) |*prefs| prefs.deinit();
+    defer @import("native_config_reload.zig").deinit(&host);
     native_session.applyRegion(env, if (host.preferences) |*prefs| prefs else null);
     const callbacks = native.struct_desktop_host{
         .context = &host,
@@ -704,6 +731,7 @@ pub fn main(init: std.process.Init) u8 {
         .pointer_multiplier = if (kms) Host.pointerMultiplier else null,
         .touch_info = if (kms) Host.touchInfo else null,
         .touch_output = if (kms) Host.touchOutput else null,
+        .state_changed = @import("native_settings.zig").stateChanged,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,
@@ -772,6 +800,10 @@ pub export fn native_hdr_limits(data: [*]const u8, len: usize, limits: *native.s
 }
 
 test {
+    _ = @import("ipc/native_server.zig");
+    _ = @import("native_output_change.zig");
+    _ = @import("native_config_reload.zig");
+    _ = @import("pointer_change.zig");
     _ = @import("snap_model.zig");
     _ = @import("native_shortcut.zig");
     _ = @import("native_desktop_properties.zig");
