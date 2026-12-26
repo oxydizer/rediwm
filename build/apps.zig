@@ -20,6 +20,8 @@ pub const Apps = struct {
     editor: *std.Build.Step.Compile,
     pdf: *std.Build.Step.Compile,
     share_picker: *std.Build.Step.Compile,
+    /// Null where there is no isolated decoder (FreeBSD).
+    install_image_worker: ?*std.Build.Step,
 };
 
 /// Files (with its terminal and transfers helpers), Images, System Monitor,
@@ -200,6 +202,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     files_step.dependOn(&install_images.step);
     files_step.dependOn(&images_entry.step);
 
+    var image_worker_step: ?*std.Build.Step = null;
     if (target.result.os.tag == .linux) {
         const image_worker = b.addExecutable(.{
             .name = "rediwm-image-decode",
@@ -223,6 +226,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         support.addThumbCodec(b, image_worker.root_module);
         support.addWallpaperCodec(b, image_worker.root_module);
         const install_image_worker = b.addInstallArtifact(image_worker, .{});
+        image_worker_step = &install_image_worker.step;
         b.getInstallStep().dependOn(&install_image_worker.step);
         files_step.dependOn(&install_image_worker.step);
         images_step.dependOn(&install_image_worker.step);
@@ -322,7 +326,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     share_picker.root_module.addImport("wayland", wayland);
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| share_picker.root_module.linkSystemLibrary(lib, .{});
     b.installArtifact(share_picker);
-    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .widget_factory = widget_factory, .theme_editor = theme_editor, .clock = clock, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
+    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .widget_factory = widget_factory, .theme_editor = theme_editor, .clock = clock, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker, .install_image_worker = image_worker_step };
 }
 
 /// App-kit utilities have matching desktop IDs, executable and icon names.

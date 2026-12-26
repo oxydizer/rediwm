@@ -1,4 +1,4 @@
-//! What a JPEG or PNG says about its pixels besides the pixels: the EXIF
+//! What a JPEG, PNG or WebP says about its pixels besides the pixels: the EXIF
 //! orientation and the embedded ICC profile. Bounded parsing only; anything
 //! malformed counts as absent, so a damaged tag never loses the picture.
 const std = @import("std");
@@ -28,9 +28,14 @@ pub fn isPng(bytes: []const u8) bool {
     return std.mem.startsWith(u8, bytes, png_signature);
 }
 
+pub fn isWebp(bytes: []const u8) bool {
+    return bytes.len >= 12 and std.mem.startsWith(u8, bytes, "RIFF") and std.mem.eql(u8, bytes[8..12], "WEBP");
+}
+
 pub fn read(a: std.mem.Allocator, bytes: []const u8) Metadata {
     if (isJpeg(bytes)) return readJpeg(a, bytes);
     if (isPng(bytes)) return readPng(a, bytes);
+    if (isWebp(bytes)) return readWebp(a, bytes);
     return .{};
 }
 
@@ -90,6 +95,25 @@ fn readPng(a: std.mem.Allocator, bytes: []const u8) Metadata {
             result.icc = inflateProfile(a, body);
         } else if (std.mem.eql(u8, kind, "IEND")) break;
         at += length + 12;
+    }
+    return result;
+}
+
+fn readWebp(a: std.mem.Allocator, bytes: []const u8) Metadata {
+    var result: Metadata = .{};
+    var at: usize = 12;
+    while (at + 8 <= bytes.len) {
+        const length: usize = std.mem.readInt(u32, bytes[at + 4 ..][0..4], .little);
+        if (length > bytes.len - at - 8) break;
+        const kind = bytes[at..][0..4];
+        const body = bytes[at + 8 ..][0..length];
+        if (std.mem.eql(u8, kind, "EXIF")) {
+            // The prefix belongs to JPEG, but some writers keep it.
+            result.orientation = orientationTag(if (std.mem.startsWith(u8, body, exif_prefix)) body[exif_prefix.len..] else body);
+        } else if (std.mem.eql(u8, kind, "ICCP") and result.icc == null and length <= max_icc_bytes) {
+            result.icc = a.dupe(u8, body) catch null;
+        }
+        at += 8 + length + (length & 1);
     }
     return result;
 }

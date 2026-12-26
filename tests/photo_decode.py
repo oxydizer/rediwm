@@ -10,6 +10,7 @@ import zlib
 from PIL import Image, ImageChops, ImageCms, ImageOps
 
 MAX_PIXELS = 32 << 20
+MAX_FULL_PIXELS = 100 << 20
 MAX_JPEG_PIXELS = 128 << 20
 
 
@@ -157,9 +158,25 @@ def main(helper):
         assert worst(got.convert("RGB"), rgb) == 0
     print("PASS: a wide-gamut profile becomes sRGB; sRGB and damaged ones change nothing")
 
+    for orientation, options in ((6, {"exif": exif(6)}), (1, {"icc_profile": profile})):
+        data = save(rgb, "WEBP", lossless=True, **options)
+        wanted = rgb.transpose(Image.Transpose.ROTATE_270) if orientation == 6 else ImageCms.profileToProfile(rgb, wide, ImageCms.createProfile("sRGB"), renderingIntent=0)
+        for box in ((0, 0), (240, 160)):
+            source, got = pixels(run(helper, "webp", data, box))
+            assert source == wanted.size
+            if box == (0, 0):
+                assert worst(got.convert("RGB"), wanted) <= 2, orientation
+    print("PASS: still WebP with an orientation or a profile")
+
     large = save(Image.new("RGB", (8000, 6000), (200, 40, 30)), "JPEG")
     source, got = pixels(run(helper, "jpeg", large, (128, 128), MAX_JPEG_PIXELS))
     assert source == (8000, 6000) and got.size == (128, 96)
+    # The same picture at full size, for a caller that asks for wallpapers.
+    with tempfile.TemporaryFile() as stream, tempfile.TemporaryFile() as answer:
+        stream.write(large)
+        stream.seek(0)
+        subprocess.run([helper, "0", "0", str(MAX_FULL_PIXELS), "jpeg"], stdin=stream, stdout=answer, check=True, timeout=20)
+        assert answer.seek(0, 2) == 20 + 4 * 8000 * 6000
     padded = save(rgb, "JPEG") + bytes(20 << 20)  # Over the other formats' 16 MiB.
     assert run(helper, "jpeg", padded).returncode == 0
     for result, code in (

@@ -1,5 +1,5 @@
-//! JPEG and PNG for the isolated image worker: libjpeg and libpng, then the
-//! embedded profile and the EXIF orientation. Never link this into an app;
+//! JPEG, PNG and still WebP for the isolated image worker: the codec library,
+//! then the embedded profile and the EXIF orientation. Never link this into an app;
 //! the point is that these libraries see foreign files only in the sandbox.
 const std = @import("std");
 const metadata = @import("metadata.zig");
@@ -50,6 +50,7 @@ fn turned(size: wire.Size) wire.Size {
 /// decoders cannot (interlaced PNG, CMYK JPEG) or no reduction is wanted.
 fn reduced(bytes: []const u8, box: ?wire.Size, limit: usize) !?Photo {
     const bounds = box orelse return null;
+    if (metadata.isWebp(bytes)) return null;
     var image: thumb.tc_image = undefined;
     const decode = if (metadata.isJpeg(bytes)) &thumb.tc_jpeg else &thumb.tc_png;
     switch (decode(bytes.ptr, bytes.len, @intCast(bounds.width), @intCast(bounds.height), @intCast(limit), &image)) {
@@ -60,7 +61,7 @@ fn reduced(bytes: []const u8, box: ?wire.Size, limit: usize) !?Photo {
     }
     const raster: wire.Size = .{ .width = @intCast(image.w), .height = @intCast(image.h) };
     return .{
-        .pixels = image.pixels[0..raster.pixelCount().?],
+        .pixels = image.pixels[0..@intCast(raster.area())],
         .source = .{ .width = @intCast(image.src_w), .height = @intCast(image.src_h) },
         .raster = raster,
     };
@@ -71,8 +72,8 @@ fn whole(a: std.mem.Allocator, bytes: []const u8, box: ?wire.Size, limit: usize)
     try check(full.wc_probe(bytes.ptr, bytes.len, &size));
     if (size.w <= 0 or size.h <= 0) return error.InvalidImage;
     const source: wire.Size = .{ .width = @intCast(size.w), .height = @intCast(size.h) };
-    const count = source.pixelCount() orelse return error.ImageTooLarge;
-    if (count > limit) return error.ImageTooLarge;
+    if (source.width > wire.max_edge or source.height > wire.max_edge or source.area() > limit) return error.ImageTooLarge;
+    const count: usize = @intCast(source.area());
     const pixels = try a.alloc(u32, count);
     errdefer a.free(pixels);
     var has_alpha: c_int = 0;
@@ -88,6 +89,7 @@ fn check(status: c_int) !void {
     return switch (status) {
         full.WC_OK => {},
         full.WC_TOO_LARGE, full.WC_NOMEM => error.ImageTooLarge,
+        full.WC_UNSUPPORTED => error.UnsupportedFormat,
         else => error.InvalidImage,
     };
 }

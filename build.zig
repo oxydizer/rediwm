@@ -296,7 +296,8 @@ pub fn build(b: *std.Build) void {
     compositor.root_module.linkSystemLibrary("libinput", .{});
     compositor.root_module.linkSystemLibrary("libudev", .{});
     compositor.root_module.linkSystemLibrary("png16", .{});
-    support.addWallpaperCodec(b, compositor.root_module);
+    // On Linux wallpapers and clipboard previews decode in rediwm-image-decode.
+    if (target.result.os.tag != .linux) support.addWallpaperCodec(b, compositor.root_module);
     support.addVolumes(b, compositor.root_module, dbus_mod, wayland, platform_mod);
     // PipeWire's PulseAudio-compat client library — see src/audio/pipewire.zig.
     compositor.root_module.linkSystemLibrary("libpulse", .{});
@@ -333,7 +334,7 @@ pub fn build(b: *std.Build) void {
     b.getInstallStep().dependOn(&install_compositor.step);
     const unicode_license = b.addInstallFileWithDir(b.path("src/emoji/UNICODE-LICENSE.txt"), .prefix, "share/licenses/rediwm/UNICODE-LICENSE.txt");
     b.getInstallStep().dependOn(&unicode_license.step);
-    const install_compositor_only = b.step("install-compositor", "Install only the compositor executable and its Unicode data license");
+    const install_compositor_only = b.step("install-compositor", "Install only the compositor, its image decoder and its Unicode data license");
     install_compositor_only.dependOn(&install_compositor.step);
     install_compositor_only.dependOn(&unicode_license.step);
     if (b.option(bool, "private-input-text", "Look for private HarfBuzz and libinput beside the compositor") orelse false)
@@ -409,6 +410,7 @@ pub fn build(b: *std.Build) void {
     b.getInstallStep().dependOn(&install_recorder.step);
     b.step("recorder", "Build the screen recorder").dependOn(&install_recorder.step);
     const app = apps.add(ctx, video.install_step);
+    if (app.install_image_worker) |step| install_compositor_only.dependOn(step); // Wallpapers need it.
     player_build.add(ctx);
     qt_style.add(ctx);
     const files = app.files;

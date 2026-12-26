@@ -34,6 +34,37 @@ pub fn load(io: std.Io, fd: std.posix.fd_t, format: Format, box: ?wire.Size, max
     return loadUsing(io, helper, fd, format, box, max_pixels);
 }
 
+/// Decodes at full size into the file `answer`, for callers that own it. The
+/// worker has exited when this returns, so nothing changes the file any more.
+pub fn runInto(io: std.Io, fd: std.posix.fd_t, answer: std.posix.fd_t, format: Format, max_pixels: usize) !void {
+    if (builtin.os.tag != .linux) return error.NotInstalled;
+    var exe_buf: [platform.exe.max_path]u8 = undefined;
+    const helper = platform.exe.sibling(&exe_buf, helper_name) orelse return error.NotInstalled;
+    var limit: [24]u8 = undefined;
+    var child = std.process.spawn(io, .{
+        .argv = &.{ helper, "0", "0", try std.fmt.bufPrint(&limit, "{d}", .{max_pixels}), @tagName(format) },
+        .stdin = .{ .file = .{ .handle = fd, .flags = .{ .nonblocking = false } } },
+        .stdout = .{ .file = .{ .handle = answer, .flags = .{ .nonblocking = false } } },
+        .stderr = .ignore,
+    }) catch |err| switch (err) {
+        error.FileNotFound => return error.NotInstalled,
+        else => |failure| return failure,
+    };
+    defer child.kill(io);
+    return checkExit(try child.wait(io));
+}
+
+fn checkExit(term: std.process.Child.Term) !void {
+    if (term != .exited) return error.DecodeFailed;
+    return switch (term.exited) {
+        @backingInt(wire.Exit.success) => {},
+        @backingInt(wire.Exit.unavailable) => error.Unavailable,
+        @backingInt(wire.Exit.too_large) => error.ImageTooLarge,
+        @backingInt(wire.Exit.unsupported_format) => error.LegacyFormat,
+        else => error.UnsupportedImage,
+    };
+}
+
 fn loadUsing(io: std.Io, helper: []const u8, fd: std.posix.fd_t, format: Format, box: ?wire.Size, max_pixels: usize) !Result {
     var width: [12]u8 = undefined;
     var height: [12]u8 = undefined;
@@ -73,15 +104,7 @@ fn loadUsing(io: std.Io, helper: []const u8, fd: std.posix.fd_t, format: Format,
         else => |failure| return failure,
     }
     try output.checkAnyError();
-    const term = try child.wait(io);
-    if (term != .exited) return error.DecodeFailed;
-    switch (term.exited) {
-        @backingInt(wire.Exit.success) => {},
-        @backingInt(wire.Exit.unavailable) => return error.Unavailable,
-        @backingInt(wire.Exit.too_large) => return error.ImageTooLarge,
-        @backingInt(wire.Exit.unsupported_format) => return error.LegacyFormat,
-        else => return error.UnsupportedImage,
-    }
+    try checkExit(try child.wait(io));
 
     const bytes = reader.buffered();
     const header = try wire.Header.parse(bytes, box, max_pixels);

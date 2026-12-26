@@ -36,13 +36,18 @@ fn run(init: std.process.Init.Minimal) wire.Exit {
     // A file is mapped, so its size is not taken from the decoder's budget.
     // The map must exist before the sandbox, which allows only anonymous ones.
     const mapped = mapInput();
-    const memory_limit = 768 * 1024 * 1024 + (if (mapped) |bytes| bytes.len else 0);
+    const large = limit > wire.max_pixels and width == 0;
+    const budget: usize = if (large) 1536 * 1024 * 1024 else 768 * 1024 * 1024;
+    const memory_limit = budget + (if (mapped) |bytes| bytes.len else 0);
     if (c.setrlimit(.AS, &.{ .cur = memory_limit, .max = memory_limit }) != 0) return .unavailable;
-    // Also cap the worker when invoked without the parent-side pipe deadline.
-    _ = c.alarm(5);
+    // Bounds an answer written to a file (images/full_client.zig).
+    const answer_limit = wire.header_len + limit * 4;
+    if (c.setrlimit(.FSIZE, &.{ .cur = answer_limit, .max = answer_limit }) != 0) return .unavailable;
+    // The parent may rely on this deadline: the sandbox allows no way to lift it.
+    _ = c.alarm(if (large) 20 else 5);
     sandbox() catch return .unavailable;
 
-    const max_input: usize = if (format.complete()) wire.max_photo_bytes else wire.max_input_bytes;
+    const max_input: usize = if (format.photo()) wire.max_photo_bytes else wire.max_input_bytes;
     const box: ?wire.Size = if (width == 0) null else .{ .width = width, .height = height };
     if (mapped) |bytes| return if (bytes.len > max_input) .too_large else decode(format, bytes, box, limit);
 
@@ -75,12 +80,12 @@ fn decode(format: wire.Format, input: []const u8, box: ?wire.Size, limit: usize)
         .svg => decodeSvg(input, box, limit),
         .webp => decodeWebp(input, box, limit),
         .bmp, .gif, .tiff => decodeRaster(format, input, box, limit),
-        .jpeg, .png => decodePhoto(format, input, box, limit),
+        .jpeg => if (metadata.isJpeg(input)) decodePhoto(input, box, limit) else .bad_image,
+        .png => if (metadata.isPng(input)) decodePhoto(input, box, limit) else .bad_image,
     };
 }
 
-fn decodePhoto(format: wire.Format, input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {
-    if (!(if (format == .jpeg) metadata.isJpeg(input) else metadata.isPng(input))) return .bad_image;
+fn decodePhoto(input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {
     const image = photo.load(input, box, limit) catch |err| return rasterError(err);
     defer a.free(image.pixels);
     return emitRaster(@intCast(image.source.width), @intCast(image.source.height), @intCast(image.raster.width), @intCast(image.raster.height), box, image.pixels);
@@ -104,7 +109,8 @@ fn decodeWebp(input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {
         error.ImageTooLarge, error.OutOfMemory => .too_large,
         else => .bad_image,
     };
-    const image = decoded orelse return .unsupported_format;
+    // A still with an orientation or a profile; only animations stay unsupported.
+    const image = decoded orelse return decodePhoto(input, box, limit);
     defer image.deinit();
     return emit(
         .{ .width = @intCast(image.src_w), .height = @intCast(image.src_h) },
@@ -146,6 +152,7 @@ fn decodeRaster(format: wire.Format, input: []const u8, box: ?wire.Size, limit: 
 fn rasterError(err: anyerror) wire.Exit {
     return switch (err) {
         error.ImageTooLarge, error.OutOfMemory => .too_large,
+        error.UnsupportedFormat => .unsupported_format,
         else => .bad_image,
     };
 }
@@ -156,7 +163,7 @@ fn emitRaster(sw: i32, sh: i32, w: i32, h: i32, box: ?wire.Size, pixels: []const
     const raster: wire.Size = .{ .width = @intCast(w), .height = @intCast(h) };
     const fit = wire.fit(source, box);
     if (raster.width != fit.width or raster.height != fit.height or
-        pixels.len != (raster.pixelCount() orelse return .bad_image)) return .bad_image;
+        pixels.len != raster.area() or (box != null and raster.pixelCount() == null)) return .bad_image;
     return emit(source, raster, pixels);
 }
 

@@ -6,6 +6,8 @@ pub const max_edge = 32768;
 pub const max_pixels = 32 * 1024 * 1024;
 /// JPEG reduces while decoding, so a source may be larger than any raster.
 pub const max_jpeg_pixels = 128 * 1024 * 1024;
+/// A full-size wallpaper, for callers that ask for it: about 400 MiB.
+pub const max_full_pixels = 100 * 1024 * 1024;
 
 // Keep the wire format independent of the renderer module: apps already
 // import that module through shared UI, but the decode client needs no SVG ABI.
@@ -42,9 +44,26 @@ pub const Format = enum {
         return self == .jpeg or self == .png;
     }
 
+    /// Formats of photos and wallpapers: mapped input, and larger limits.
+    pub fn photo(self: Format) bool {
+        return self == .jpeg or self == .png or self == .webp;
+    }
+
+    /// Recognizes a file by its first bytes (12 are enough). SVG has none.
+    pub fn sniff(header: []const u8) ?Format {
+        const starts = std.mem.startsWith;
+        if (header.len >= 12 and starts(u8, header, "RIFF") and std.mem.eql(u8, header[8..12], "WEBP")) return .webp;
+        if (starts(u8, header, "\xff\xd8\xff")) return .jpeg;
+        if (starts(u8, header, "\x89PNG\r\n\x1a\n")) return .png;
+        if (starts(u8, header, "GIF87a") or starts(u8, header, "GIF89a")) return .gif;
+        if (starts(u8, header, "II*\x00") or starts(u8, header, "MM\x00*")) return .tiff;
+        return if (starts(u8, header, "BM")) .bmp else null;
+    }
+
     /// The largest source this format may have when reduced to a box.
     pub fn sourceLimit(self: Format, reduced: bool) usize {
-        return if (self == .jpeg and reduced) max_jpeg_pixels else max_pixels;
+        if (self == .jpeg and reduced) return max_jpeg_pixels;
+        return if (self.photo()) max_full_pixels else max_pixels;
     }
 };
 pub const Exit = enum(u8) { success = 0, bad_image = 1, unavailable = 3, too_large = 4, unsupported_format = 5 };
@@ -64,6 +83,19 @@ pub const Header = struct {
     }
 
     pub fn parse(bytes: []const u8, box: ?Size, limit: usize) !Header {
+        const header = try parseSizes(bytes, box, limit);
+        if (bytes.len != header.packetLen()) return error.InvalidImage;
+        return header;
+    }
+
+    /// The whole answer: header and pixels.
+    pub fn packetLen(self: Header) usize {
+        return header_len + 4 * @as(usize, @intCast(self.raster.area()));
+    }
+
+    /// `bytes` may be the header alone. The raster is bounded: it is the
+    /// source, or fits the box.
+    pub fn parseSizes(bytes: []const u8, box: ?Size, limit: usize) !Header {
         if (bytes.len < header_len or !std.mem.eql(u8, bytes[0..4], "RSV1")) return error.InvalidImage;
         const source: Size = .{
             .width = std.mem.readInt(u32, bytes[4..8], .little),
@@ -78,8 +110,7 @@ pub const Header = struct {
         if (source.area() > limit) return error.ImageTooLarge;
         const want = fit(source, box);
         if (raster.width != want.width or raster.height != want.height) return error.InvalidImage;
-        if (bytes.len != header_len + 4 * (raster.pixelCount() orelse return error.InvalidImage))
-            return error.InvalidImage;
+        if (box != null and raster.pixelCount() == null) return error.InvalidImage;
         return .{ .source = source, .raster = raster };
     }
 };

@@ -22,12 +22,16 @@ a file to an unsandboxed loader: a hostile file could cause that answer. New
 formats should end up the same way (`Format.complete`).
 
 A regular file is mapped before the sandbox closes instead of being copied.
-JPEG and PNG may be up to 1 GiB, other formats 16 MiB. A JPEG reduced to a box
-may have 128 megapixels, everything else 32.
+JPEG, PNG and WebP may be up to 1 GiB, other formats 16 MiB. A JPEG reduced to a
+box may have 128 megapixels, everything else 32.
 
-As in the still-WebP pilot, animated WebP and files carrying EXIF or ICC
-metadata stay on the existing path during migration. Unsupported BMP,
-GIF, and TIFF variants also keep the existing loader. The TIFF source
+The compositor uses the same worker for wallpapers and clipboard previews
+(`src/images/full_client.zig`). It asks for up to 100 megapixels and passes a
+memfd as stdout. The worker limits that file's size and its own time before the
+sandbox closes, and the compositor reads the file only after the worker exits.
+
+Animated WebP and unsupported BMP, GIF, and TIFF variants also keep the
+existing loader during migration. The TIFF source
 dimensions in the response reflect orientation, so both callers agree
 on the fit before accepting the pixel buffer.
 

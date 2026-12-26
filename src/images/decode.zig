@@ -98,15 +98,7 @@ pub fn load(path: [:0]const u8, thumbnail: bool) !Image {
 fn workerFormat(fd: c_int, path: []const u8) ?worker.Format {
     var header: [12]u8 = undefined;
     const count = c.pread(fd, &header, header.len, 0);
-    if (count == header.len and std.mem.eql(u8, header[0..4], "RIFF") and
-        std.mem.eql(u8, header[8..12], "WEBP")) return .webp;
-    if (count >= 3 and std.mem.eql(u8, header[0..3], "\xff\xd8\xff")) return .jpeg;
-    if (count >= 8 and std.mem.eql(u8, header[0..8], "\x89PNG\r\n\x1a\n")) return .png;
-    if (count >= 6 and (std.mem.eql(u8, header[0..6], "GIF87a") or
-        std.mem.eql(u8, header[0..6], "GIF89a"))) return .gif;
-    if (count >= 4 and (std.mem.eql(u8, header[0..4], "II*\x00") or
-        std.mem.eql(u8, header[0..4], "MM\x00*"))) return .tiff;
-    if (count >= 2 and std.mem.eql(u8, header[0..2], "BM")) return .bmp;
+    if (count > 0) if (worker.Format.sniff(header[0..@intCast(count)])) |format| return format;
     return if (worker.isSvg(path)) .svg else null;
 }
 
@@ -124,7 +116,7 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
                 break :block .{ .width = @as(u32, @intCast(bounds.w)), .height = @as(u32, @intCast(bounds.h)) };
             } else null;
             const budget = if (selected == .jpeg) options.max_pixels_jpeg else options.max_pixels;
-            const limit: usize = @intCast(std.math.clamp(budget, 1, selected.sourceLimit(box != null)));
+            const limit: usize = @intCast(std.math.clamp(budget, 1, if (selected == .jpeg and box != null) selected.sourceLimit(true) else 32 * 1024 * 1024));
             if (worker.load(io, fd, selected, box, limit)) |result| {
                 if (options.meta) |meta| meta.* = .{
                     .src_w = @intCast(result.header.source.width),

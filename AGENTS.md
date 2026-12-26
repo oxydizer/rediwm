@@ -260,7 +260,8 @@ Details: [build notes](docs/agent-notes/build.md).
   `src/c/`, and a module links nothing, so artifacts link their libraries.
   Never translate glib/gobject/gio/librsvg; hand-declare the ABI. No runtime
   `parseColor()` in comptime defaults.
-* **The compositor never calls GdkPixbuf** (wallpapers decode in-process;
+* **The compositor decodes no foreign image files and never calls GdkPixbuf**
+  (`images/full_client.zig` asks the sandboxed worker;
   see build notes).
 * **wlroots bindings** are in `src/wlr/`; read `src/wlr/AGENTS.md` before
   extending them.
