@@ -14,6 +14,7 @@ pub const Change = union(enum) {
     tap_drag: bool,
     click_lock: bool,
     disable_while_typing_touchpad: bool,
+    strict_disable_while_typing: bool,
     tap_button_map: Input.TapButtonMap,
     tap_drag_fingers: Input.TapDragFingers,
 
@@ -58,6 +59,7 @@ pub const Snapshot = struct {
     tap_drag: bool,
     click_lock: bool,
     disable_while_typing_touchpad: bool,
+    strict_disable_while_typing: bool,
     tap_button_map: Input.TapButtonMap,
     tap_drag_fingers: Input.TapDragFingers,
 
@@ -112,12 +114,15 @@ test "native pointer preference snapshot modifies only validated scalar defaults
     const t = std.testing;
     var input: Input = .{ .xkb_layout = "de,us", .pointer_speed = 0.4, .pointer_speed_touchpad = -0.2 };
     const before = Snapshot.fromInput(input);
-    const next = before.changed(.{ .pointer_speed_touchpad = 0.7 }).changed(.{ .tap_button_map = .lrn });
+    try t.expect(!before.strict_disable_while_typing);
+    const next = before.changed(.{ .pointer_speed_touchpad = 0.7 }).changed(.{ .tap_button_map = .lrn }).changed(.{ .strict_disable_while_typing = true });
     next.apply(&input);
     try t.expectEqual(@as(f32, 0.4), input.pointer_speed);
     try t.expectEqual(@as(f32, 0.7), input.pointer_speed_touchpad);
     try t.expectEqual(Input.TapButtonMap.lrn, input.tap_button_map);
     try t.expectEqualStrings("de,us", input.xkb_layout);
+    try t.expect(input.strict_disable_while_typing);
+    try t.expect(input.disable_while_typing_touchpad);
     try t.expect(std.meta.eql(next, next.changed(.{ .pointer_speed = std.math.nan(f32) })));
     try t.expect(!(@as(Change, .{ .pointer_speed = 2 })).valid());
 }
@@ -161,10 +166,16 @@ test "native pointer preference tasks create and patch checked config with readb
     defer loaded.deinit();
     try t.expectEqual(@as(f32, 0.6), loaded.input.pointer_speed);
     try t.expectEqual(Input.TapDragFingers.single, loaded.input.tap_drag_fingers);
+    try t.expect(!loaded.input.strict_disable_while_typing);
+    var strict = Task(Owner){ .path = try a.dupe(u8, path), .change = .{ .strict_disable_while_typing = true } };
+    defer strict.deinit();
+    strict.run(io);
+    strict.complete(&owner);
+    try t.expect(owner.failed == null and owner.accepted.?.strict_disable_while_typing);
     var rejected = Task(Owner){ .path = try a.dupe(u8, path), .change = .{ .pointer_speed = 9 } };
     defer rejected.deinit();
     rejected.run(io);
     rejected.complete(&owner);
     try t.expect(owner.failed != null and owner.failed.? == error.InvalidPreference);
-    try t.expectEqual(Input.TapDragFingers.single, owner.accepted.?.tap_drag_fingers);
+    try t.expect(owner.accepted.?.strict_disable_while_typing);
 }

@@ -238,6 +238,8 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const tray_service_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native tray service", "native app tray", "SNI " } });
     const run_tray_service_tests = b.addRunArtifact(tray_service_tests);
     b.step("test-native-tray-service", "Exercise the shared StatusNotifier and D-Bus menu protocol").dependOn(&run_tray_service_tests.step);
+    const strict_dwt_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/input/strict_dwt.zig"), .target = target, .optimize = module.optimize.? }) });
+    b.step("test-native-strict-dwt", "Test strict physical touchpad event filtering and sequence lifetimes").dependOn(&b.addRunArtifact(strict_dwt_tests).step);
     const pointer_preference_tests = b.addTest(.{ .root_module = module, .filters = &.{"native pointer preference"} });
     b.step("test-native-pointer-preferences", "Test native scalar pointer defaults and checked async persistence").dependOn(&b.addRunArtifact(pointer_preference_tests).step);
     const autostart_tests = b.addTest(.{ .root_module = module, .filters = &.{ "native autostart", "native shortcut launch" } });

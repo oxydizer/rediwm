@@ -43,8 +43,8 @@ pub const PointerPort = struct {
     read: *const fn (*anyopaque) PointerState,
     set: *const fn (*anyopaque, pointer_pref.Change) void,
 };
-const BoolSetting = enum { natural_scroll, left_handed, tap_to_click, tap_drag, disable_while_typing_touchpad, click_lock };
-const bool_names = [_][]const u8{ "natural_scroll", "left_handed", "tap_to_click", "tap_drag", "disable_while_typing_touchpad", "click_lock" };
+const BoolSetting = enum { natural_scroll, left_handed, tap_to_click, tap_drag, disable_while_typing_touchpad, click_lock, strict_disable_while_typing };
+const bool_names = [_][]const u8{ "natural_scroll", "left_handed", "tap_to_click", "tap_drag", "disable_while_typing_touchpad", "click_lock", "strict_disable_while_typing" };
 const map_names = [_][]const u8{ "tap_map_default", "tap_map_lrm", "tap_map_lmr", "tap_map_lrn" };
 const drag_names = [_][]const u8{ "tap_drag_default", "tap_drag_single", "tap_drag_single_two", "tap_drag_single_two_three" };
 
@@ -61,11 +61,11 @@ const Tree = struct {
     brightness_children: [2]Widget = undefined,
     brightness_row: [3]Widget = undefined,
     brightness_percent: [8]u8 = undefined,
-    input_card: [12]Widget = undefined,
+    input_card: [13]Widget = undefined,
     input_speed_rows: [2][2]Widget = undefined,
     input_speed_controls: [2][2]Widget = undefined,
     input_speed_values: [2][16]u8 = undefined,
-    input_bool_rows: [6][2]Widget = undefined,
+    input_bool_rows: [7][2]Widget = undefined,
     input_choices: [2][3]Widget = undefined,
     input_drag_card: [1]Widget = undefined,
     input_choice_buttons: [2][2][2]Widget = undefined,
@@ -236,7 +236,7 @@ fn buildInput(self: *Settings, tree: *Tree) Widget {
             .kind = .{ .slider = .{ .value = speed, .min = -1, .max = 1, .step = 0.05, .disabled = !usable, .owner = self, .id = i, .on_change = speedChanged } },
         }, std.fmt.bufPrint(&tree.input_speed_values[i], "{d:.2}", .{speed}) catch "");
     }
-    const bool_labels = [_][]const u8{ i18n.tr("Natural scroll"), i18n.tr("Left-handed mode"), i18n.tr("Tap to click"), i18n.tr("Tap and drag"), i18n.tr("Disable while typing"), i18n.tr("Click Lock") };
+    const bool_labels = [_][]const u8{ i18n.tr("Natural scroll"), i18n.tr("Left-handed mode"), i18n.tr("Tap to click"), i18n.tr("Tap and drag"), i18n.tr("Disable while typing"), i18n.tr("Click Lock"), i18n.tr("Strict disable while typing") };
     inline for (bool_names, 0..) |name, i| {
         tree.input_bool_rows[i] = .{ view.settingLabel(bool_labels[i]), .{
             .name = name,
@@ -268,7 +268,7 @@ fn buildInput(self: *Settings, tree: *Tree) Widget {
             .children = &tree.input_choice_buttons[group][row],
         };
     }
-    tree.input_card[11] = .{ .kind = .container, .direction = .column, .gap = view.metrics.row_gap, .children = &tree.input_choices[0] };
+    tree.input_card[12] = .{ .kind = .container, .direction = .column, .gap = view.metrics.row_gap, .children = &tree.input_choices[0] };
     tree.input_drag_card[0] = .{ .kind = .container, .direction = .column, .gap = view.metrics.row_gap, .children = &tree.input_choices[1] };
     return view.card(&tree.input_card);
 }
@@ -651,11 +651,21 @@ test "native settings input defaults stage pointer drag, await readback and reje
     _ = shell.tick(&delay);
     shell.layout(.{ .width = 640, .height = 420 });
     try std.testing.expect(find(&shell.tree.?.root, "tap_map_lrn").?.kind.button.selected);
+    const strict = find(&shell.tree.?.root, "strict_disable_while_typing").?;
+    try std.testing.expect(!strict.kind.toggle.on);
+    shell.dispatcher.focus(&shell.tree.?.root, strict);
+    shell.key(c.XKB_KEY_space, false);
+    try std.testing.expectEqual(@as(usize, 4), fake.writes);
+    try std.testing.expect(fake.last.?.strict_disable_while_typing);
+    fake.complete(true);
+    try std.testing.expect(shell.tick(&delay));
+    shell.layout(.{ .width = 640, .height = 420 });
+    try std.testing.expect(find(&shell.tree.?.root, "strict_disable_while_typing").?.kind.toggle.on);
     fake.state.available = false;
     // The live state rejects callbacks even before the next layout pass.
     boolChanged(&shell, @backingInt(BoolSetting.click_lock), true);
     shell.apply();
-    try std.testing.expectEqual(@as(usize, 3), fake.writes);
+    try std.testing.expectEqual(@as(usize, 4), fake.writes);
     try std.testing.expect(shell.tick(&delay));
     try std.testing.expect(find(&shell.tree.?.root, "pointer_speed") == null);
 }

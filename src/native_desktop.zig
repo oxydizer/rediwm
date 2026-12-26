@@ -880,6 +880,7 @@ const Host = struct {
                 .single_two_three => native.DESKTOP_TAP_DRAG_SINGLE_TWO_THREE,
             },
             .disable_while_typing = effective.disable_while_typing,
+            .strict_disable_while_typing = touchpad and input.strict_disable_while_typing,
         };
     }
 
