@@ -6,6 +6,7 @@ const wl = @import("app_kit").wayland.server.wl;
 const Host = @import("native_desktop.zig").Host;
 const color = @import("night_light/color.zig");
 const plan = @import("night_light/plan.zig");
+const loader = @import("config").loader;
 const c_time = @import("c");
 const log = std.log.scoped(.night_light);
 
@@ -45,10 +46,18 @@ fn expired(self: *Host) c_int {
     return 0;
 }
 
+/// Always from the saved file. Displays that refuse its mode keep the previous
+/// one, but a color cannot be refused together with it.
+fn saved(self: *Host, name: []const u8) loader.OutputConfig {
+    const outputs = if (self.preferences) |*prefs| prefs.outputs else return .{};
+    for (outputs) |output| if (std.mem.eql(u8, output.name, name)) return output;
+    return .{};
+}
+
 /// False: the display is shown as it is.
 pub fn table(context: ?*anyopaque, name: [*c]const u8, size: u32, r: [*c]u16, g: [*c]u16, b: [*c]u16) callconv(.c) bool {
     const self = Host.from(context);
-    const output = self.monitor(name) orelse @import("config").loader.OutputConfig{};
+    const output = saved(self, std.mem.span(name));
     const temperature = if (output.night_light) self.night_light.now.temperature else plan.neutral;
     if (size < 2 or (temperature == plan.neutral and output.gamma == 1)) return false;
     // Steps nobody can see are not worth a write to the controller.

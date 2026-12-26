@@ -307,10 +307,10 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     native.desktop_window_rules_refresh(self.server);
     if (self.ipc) |ipc| ipc.checkAllowances();
 
-    if (!loader.nightLightEql(old.night_light, now.night_light) or !loader.outputsColorEql(old.outputs, now.outputs) or region_changed)
-        @import("native_night_light.zig").update(self);
-
+    const color_changed = !loader.nightLightEql(old.night_light, now.night_light) or !loader.outputsColorEql(old.outputs, now.outputs) or region_changed;
     const kept = applyOutputs(self, &old, now);
+    // On the displays as they are now.
+    if (color_changed) @import("native_night_light.zig").update(self);
     if (!kept) old.deinit();
     if (self.app) |*app| Worker.signal(app.worker.wake_main);
     live.changed(self);

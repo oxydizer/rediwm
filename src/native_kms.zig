@@ -381,7 +381,7 @@ pub const Kms = struct {
         server.batch_frames = false;
         @import("native_repaint_origin.zig").emit(server, .kms_show_first_frame);
         if (server.failed != 0 or !self.outputs[0].enabled) return false;
-        for (self.active()) |*output| output.updateGamma();
+        for (self.active()) |*output| output.startGamma();
         // The first frame used synchronous modesets on all heads. Subsequent
         // coverage is confirmed by the last pending page flip instead.
         c.lock_presented(server, c.lock_ticket(server));
@@ -772,7 +772,10 @@ fn listOutputs(server: [*c]Server, out: [*c]c.struct_desktop_output_info, capaci
 }
 
 fn refreshGamma(server: [*c]Server) callconv(.c) void {
-    for (backend(server).active()) |*output| output.updateGamma();
+    const kms = backend(server);
+    for (kms.active()) |*output| output.updateGamma();
+    // A frame that is already being drawn takes the colors with it.
+    if (kms.started and server.*.render_idle == null and !kms.submit()) kms.fail();
 }
 
 fn applyOutputs(server: [*c]Server) callconv(.c) c_int {

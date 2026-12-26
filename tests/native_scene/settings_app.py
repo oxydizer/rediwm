@@ -1,4 +1,5 @@
 """The real rediwm-settings against Clint, on simulated displays and pointers."""
+import errno
 import fcntl
 import json
 import os
@@ -20,6 +21,7 @@ KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
 LEFT = 0x110
 KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 108, 103, 28, 14
 KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
+REFUSE_COLOR = "refuse color"
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
 # Continues the harness's [input] section.
 CONFIG = """pointer_speed = 0.25
@@ -758,7 +760,7 @@ def check_lost_keyboard(clint, ui, runtime):
     ui.fills(1280)
 
 
-def check_night_light(clint, ui, displays, server, commands):
+def check_night_light(clint, ui, displays, server, commands, root):
     """The color of the displays, which is in their controllers and in no frame."""
     WHITE = (65535, 65535, 65535)
 
@@ -789,11 +791,45 @@ def check_night_light(clint, ui, displays, server, commands):
     on = base + '\n[night_light]\nschedule = "always"\ntemperature = 3400\n'
     clint.write(on)
     wait(lambda: color("NATIVE-1")[2] < soft[2] and color("NATIVE-2") == color("NATIVE-1"), "warmer")
+    # A running display is never waited for: each table came with a frame.
+    waited = displays.count("waited")
+    assert displays.count("carried") >= 6 and displays.count("gamma") == waited + displays.count("carried")
+    refuse, before = root / REFUSE_COLOR, color("NATIVE-1")
+    # Busy for two frames, and then the newest color.
+    refuse.write_text(f"{errno.EBUSY} 2 ")
+    clint.write(on.replace("temperature = 3400", "temperature = 3000"))
+    wait(lambda: color("NATIVE-1")[2] < before[2] and color("NATIVE-2") == color("NATIVE-1"), "after two busy frames")
+    # Refused: the frames go on without it, and it is not asked again.
+    refuse.write_text(f"{errno.EINVAL} 2 ")
+    count = displays.count("gamma")
+    clint.write(on.replace("temperature = 3400", "temperature = 2500"))
+    wait(lambda: refuse.read_text().split()[1] == "0", "both displays refused")
+    check_idle(server, displays)
+    assert displays.count("gamma") == count
+    clint.write(on)
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == before, "the next color is taken")
+    assert displays.count("waited") == waited
     # The same color again is no work for the controller, and no timer runs.
     count = displays.count("gamma")
     clint.write(on.replace("temperature = 3400", "temperature = 3401"))
     check_idle(server, displays)
     assert displays.count("gamma") == count
+    # Saved together with a mode that the driver refuses: the display keeps its
+    # mode, and has the new color. The way back needs no new mode, either.
+    def with_mode(text, width, height):
+        head, name, rest = text.partition('name = "NATIVE-1"\n')
+        entry, rest = (rest.split("\n[", 1) + [""])[:2]
+        entry = [line for line in entry.splitlines() if line.split(" ")[0] not in ("width", "height", "refresh_mhz")]
+        return head + name + "\n".join([*entry, f"width = {width}", f"height = {height}", "refresh_mhz = 60000"]) + "\n[" + rest
+
+    size = lambda: (clint.output("NATIVE-1")["width"], clint.output("NATIVE-1")["height"])
+    refused, was = displays.count("refused"), size()
+    clint.write(with_mode(on, 800, 600).replace("temperature = 3400", "temperature = 2800"))
+    wait(lambda: displays.count("refused") > refused, "the mode is refused")
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") and color("NATIVE-1")[2] < before[2], "its color is not")
+    assert size() == was
+    clint.write(on)
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == before and size() == was, "the previous file")
     # Another session gets its own colors, and ours come back with us.
     commands.sendall(b"d")
     assert commands.recv(32) == b"paused"
@@ -924,7 +960,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_workspaces(clint, ui)
     check_outside_changes(clint, ui, displays)
     check_live_look(clint, ui, displays, storage)
-    check_night_light(clint, ui, displays, server, commands)
+    check_night_light(clint, ui, displays, server, commands, root)
     check_spawn(clint, root)
     check_preview(clint)
     check_preview_theme(clint, displays, storage)

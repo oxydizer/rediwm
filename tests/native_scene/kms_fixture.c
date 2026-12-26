@@ -95,13 +95,24 @@ drmModeResPtr drmModeGetResources(int fd) {
 }
 
 // Reports the last entry of each channel, which is what white becomes.
+// "carried": with a frame, so nothing waited for the hardware.
 enum { GAMMA = 256 };
-int drmModeCrtcSetGamma(int fd, uint32_t crtc, uint32_t size, const uint16_t *r, const uint16_t *g, const uint16_t *b) {
-  assert(fd == card && settings_app && size == GAMMA && !r[0] && !g[0] && !b[0]);
+extern uint64_t fixture_table[2] __attribute__((weak));
+void fixture_gamma(uint32_t crtc, bool carried, const uint16_t *r, const uint16_t *g, const uint16_t *b, uint32_t size);
+void fixture_gamma(uint32_t crtc, bool carried, const uint16_t *r, const uint16_t *g, const uint16_t *b, uint32_t size) {
+  assert(!r[0] && !g[0] && !b[0]);
   for (unsigned i = 1; i < size; i++) assert(r[i] >= r[i - 1] && g[i] >= g[i - 1] && b[i] >= b[i - 1]);
+  event(carried ? "carried" : "waited", crtc - CRTC);
   event("gamma", crtc - CRTC);
   event("red", r[size - 1]); event("green", g[size - 1]); event("blue", b[size - 1]);
   event("middle", r[size / 2]);
+}
+
+int drmModeCrtcSetGamma(int fd, uint32_t crtc, uint32_t size, const uint16_t *r, const uint16_t *g, const uint16_t *b) {
+  assert(fd == card && settings_app && size == GAMMA);
+  // The kernel keeps it as a table too, also a neutral one.
+  if (fixture_table) fixture_table[crtc - CRTC] = 1;
+  fixture_gamma(crtc, false, r, g, b, size);
   return 0;
 }
 

@@ -681,6 +681,8 @@ def run(binary, directory, scenario, driver, editor):
         # inhibitor protocol. Keep their real private mock service active.
         if scenario not in ("sleep", "login"):
             driver_env["REDIWM_TEST_NO_LOGIN_MANAGER"] = "1"
+        if scenario == "settings-app":
+            driver_env["REDIWM_TEST_REFUSE_COLOR"] = str(root / settings_app.REFUSE_COLOR)
         if rotation or scenario in ("input", "acceleration", "hotplug", "stacked", "capture", "plane"):
             from theme_packs import cursor_bytes
             icons = root / "icons"
@@ -914,7 +916,7 @@ if __name__ == "__main__":
         if subprocess.run(["pkg-config", "--atleast-version=1.33.0", "libinput"]).returncode == 0:
             flags.append("-DREDIWM_LIBINPUT_133")
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,
-                        HERE / "kms_fixture.c", HERE / "input_fixture.c", *([HERE / "hdr_fixture.c"] if args.gpu else []),
+                        HERE / "kms_fixture.c", HERE / "input_fixture.c", HERE / ("hdr_fixture.c" if args.gpu else "gamma_fixture.c"),
                         "-o", driver, "-ldl", "-lgbm"], check=True)
         for name in args.binaries:
             binary = Path(name).resolve(strict=True)
