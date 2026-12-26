@@ -1246,3 +1246,23 @@ threshold leaves the placement unchanged, fullscreen remains fixed, and
 the pointer stays within the restored window. Automatic split tiling,
 Xwayland, missing restore data, and pointer edge-snap/drop-preview remain
 separate work.
+
+### Shared pointer edge-target policy (Clint desktop parity, #799)
+
+Classic edge snapping and its drop-preview geometry now call the shared pure
+snap model. The model retains the 2 logical-pixel edge threshold, quarter
+corner length (one sixth of the shorter output side, clamped to 16–96 logical
+pixels), taskbar-aware corner zones, top maximize and bottom-corner-only
+rules. The host still chooses the containing output and supplies its own
+live-output lookup: on a partial seam, only the touching segment is closed.
+
+The native protocol fixture uses the real output containment, usable area and
+logical-to-physical scaling functions with a negative-origin mixed-scale
+three-output layout. It checks partial right and top seams, disappearance of
+neighbors, bottom behavior and the tile preview rectangle. Run
+`zig test src/snap_model.zig -O Debug` and `-O ReleaseSafe`, and the native
+`test-protocols` target in both modes. This increment does not activate snap
+on a Clint pointer grab. Native scene preview, its damage and overlay
+promotion interactions, honoring the configuration, and applying the drop
+through the existing configure/ack transaction remain a distinct increment.
+No extra timers, rendering or changes to the tested drag-restore path.

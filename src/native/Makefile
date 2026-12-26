@@ -244,4 +244,4 @@ test-serial test-scroll: test-%: $(out)/seat.zig
 .PHONY: test-protocols
 test-protocols: $(out)/seat.zig $(out)/tablet.o $(out)/node.o $(foreach name,$(scene_protocols) $(seat_protocols),$(out)/$(name).o)
 	zig build-obj $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_seat_protocols.zig -Mnative_scene=$< -femit-bin=$(out)/protocols-test.o
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/protocols.zig -Mnative_scene=$< $(out)/protocols-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1)
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep snap_model -Mroot=../../tests/native_scene/protocols.zig -Mnative_scene=$< -Msnap_model=../snap_model.zig $(out)/protocols-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1)
