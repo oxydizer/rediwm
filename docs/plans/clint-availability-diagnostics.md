@@ -129,3 +129,91 @@ Do not activate the probe for default production sessions. Keep the
 dictionary stable for parsing archived receipts. If a future source
 requires an additional bit, extend both the fixed-width mask and parser
 dictionary together. The diagnostic does not change Settings behavior.
+
+## Native battery decoration admission
+
+The #780 physical origin comparison identified a previously unknown
+producer in the two retained outliers (immediate sequence 254541 and
+adaptive-aware sequence 257038): the source mask was only shell deadline,
+with panel and panel-battery-shimmer detail. In the adaptive-aware run,
+46 of the 47 no-move-only completions included shimmer detail. This is
+evidence for these two runs, not evidence about previously unattributed
+misses.
+
+The native connection effect was a one-shot 1,100 ms decorative border
+sweep, started when a valid battery snapshot first reported external
+power. Sampling it dirtied the retained panel and shortened its next
+deadline to 16 ms. Even when no app needed a new buffer, this could force
+a primary submission at an arbitrary point in the refresh interval.
+
+The native desktop now uses the same static badge, percent and charging
+bolt with shimmer progress fixed at 1 (no visible highlight). It does
+not start or sample a decoration, shorten a deadline, or request a render.
+A real plug/unplug, state/percentage change, missing battery, warning,
+power-profile change, and the regular power-service worker/uevent/minute
+deadline retain their existing publication paths. An opportunistic
+animated frame is not used: the retained panel is not already painted
+during a position-only overlay update, and sampling an unfinished sweep
+on a rare unrelated panel update can leave a stale decorative highlight
+until the next real event. No general animation-clock, scheduler, guard,
+Settings, shared battery widget, or wlroots behavior changes here.
+
+The original native sweep is retained **only as a private physical
+comparison control**. The session must be supervised, physical, in the
+scripted drag workload, and have the origin diagnostic enabled. The
+harness clears inherited selectors; the explicit
+`REDIWM_NATIVE_BATTERY_DIAGNOSTIC=legacy`/ `static` selector is set only
+when running this comparison. Without those prerequisites, normal native
+behavior stays static. The diagnostic receipt is emitted at teardown,
+not on individual frames. Other #780/#777 test modes remain unchanged
+apart from the intended native-only removal of the decoration.
+
+### Qualify
+
+The existing `test-native-battery` target includes real retained taskbar
+state/decoration tests. `qualification_batch.py --only battery-decoration`
+runs just that target. The linked shell adapter replay tests the same
+admission policy with a simulated plug/unplug, actual shell dispatch,
+one real state-driven publication, no short decoration deadline, and a
+working legacy control. Run both Debug and ReleaseSafe. The focused
+policy test is also available with
+`zig test src/taskbar/native_battery_decoration.zig -O ReleaseSafe`.
+
+Plug in the laptop and leave it on AC; no touchpad or manual window drag
+during either run. Use the exact built revision and private VT:
+
+```sh
+python3 tests/native_scene/hardware_overlay_schedule_compare.py --head "$(git rev-parse HEAD)" --prefix "$PWD/zig-out/native-hardware-move-latency" --card /dev/dri/card1 --battery-comparison | tee "$HOME/clint-battery.log"
+```
+
+```sh
+grep -E '^(=== Overlay drag scheduling:|clint-battery-policy |clint-origin-(coverage|detail|outlier)|clint-kms-target |clint-kms-fence |repaint-origin-|battery-|drag-schedule-result)' "$HOME/clint-battery.log"
+```
+
+The two arms are identical adaptive-aware integrated 36-second / 2,124
+request sweeps, differing only in the legacy/static decoration selector.
+The actual native battery receipt must prove a present known battery with
+continuous plugged-in state and matched charging/full state, without
+reporting the battery percentage. The legacy arm must actually exercise
+the sweep, its timer/dirty entitlement and completed no-move-only shimmer
+frames, otherwise the comparison fails. The static arm must have zero
+decoration timer requests, dirty marks and completed shimmer frames. All
+existing guard, causal, target, fence and origin checks remain enabled.
+The static arm's separate zero-classified-late goal fails if any
+classified target is late or early or an accepted flip is abandoned;
+unclassified targets remain explicit. The source-removal receipt and
+goal are reported separately so an unrelated miss is neither hidden nor
+misattributed. This proves only the measured workload, not a universal
+zero-miss guarantee.
+
+### General animation work (separate ownership)
+
+Audit other independent decorative requests in the native retained shell,
+rather than dropping all deadline-driven work: recording completion badge
+collapse in `taskbar/native.zig::syncRecording`; hover and caret in
+`native_start.zig`; notification preview/deck transitions in
+`native_notifications.zig`; scrollbar feedback in `native_volume.zig`
+and `native_settings.zig`; emoji caret/hover; OSD and tooltip fades.
+Distinguish real time/expiry/visibility/status updates, accessibility
+caret and input feedback from optional motion. The shared animation clock
+and these producers are explicitly outside this increment.

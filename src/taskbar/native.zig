@@ -9,6 +9,7 @@ const metrics = @import("metrics.zig");
 const shape = @import("shape.zig");
 const clock = @import("clock.zig");
 const Origin = @import("../native_repaint_origin.zig");
+const BatteryDecoration = @import("native_battery_decoration.zig");
 const raster = @import("raster.zig");
 const types = @import("types.zig");
 const chip_text = @import("chip_text.zig");
@@ -123,6 +124,16 @@ volume_box: Box = .{},
 battery: @import("native_battery.zig") = .{},
 battery_box: Box = .{},
 battery_shimmer: @import("battery_highlight.zig").Highlight = .{},
+battery_decoration: BatteryDecoration.Mode = .static,
+battery_diagnostic: ?struct {
+    updates: u64 = 0,
+    known: u64 = 0,
+    plugged: u64 = 0,
+    charging: u64 = 0,
+    full: u64 = 0,
+    dirty: u64 = 0,
+    armed: u64 = 0,
+} = null,
 network: @import("native_network.zig") = .{},
 network_presence: items.Presence = .{},
 network_offline: bool = false,
@@ -184,6 +195,9 @@ fn lookup(self: *Bar, name: []const u8, pixels: i32) ?icons.Entry {
 }
 
 pub fn deinit(self: *Bar) void {
+    if (self.battery_diagnostic) |receipt| std.debug.print("clint-battery-policy mode={s} updates={d} known={d} plugged={d} charging={d} full={d} dirty={d} armed={d}\n", .{
+        @tagName(self.battery_decoration), receipt.updates, receipt.known, receipt.plugged, receipt.charging, receipt.full, receipt.dirty, receipt.armed,
+    });
     if (self.clock_locale) |locale| c.freelocale(locale);
     self.start.deinit();
     self.emoji.deinit();
@@ -494,12 +508,38 @@ pub fn applyTransfers(self: *Bar, model: ?*const @import("../transfers/model.zig
     self.dirty = true;
 }
 
+pub fn configureBatteryDiagnostic(self: *Bar, value: ?[]const u8, managed: bool, drag: bool, origin: bool) void {
+    if (BatteryDecoration.diagnosticMode(value, managed, drag, origin)) |mode| {
+        self.battery_decoration = mode;
+        self.battery_diagnostic = .{};
+    }
+}
+
 pub fn applyBattery(self: *Bar, state: @import("battery.zig").State) bool {
     const prior = self.battery.state;
     if (!self.battery.update(state)) return false;
-    self.battery_shimmer.update(prior, state, ui.anim.nowMs());
+    if (self.battery_decoration == .legacy) BatteryDecoration.update(self.battery_decoration, &self.battery_shimmer, prior, state, ui.anim.nowMs());
+    if (self.battery_diagnostic) |*receipt| {
+        receipt.updates +|= 1;
+        if (state.valid and state.present and state.percent != null) {
+            receipt.known +|= 1;
+            if (state.plugged) receipt.plugged +|= 1;
+            if (state.charging) receipt.charging +|= 1;
+            if (state.full) receipt.full +|= 1;
+        }
+    }
     self.dirty = true;
     return true;
+}
+
+fn stepBatteryDecoration(self: *Bar, now: i64, delay: *c_int) bool {
+    const result = BatteryDecoration.step(self.battery_decoration, &self.battery_shimmer, now, ui.anim.quantum_alpha, delay);
+    if (self.battery_diagnostic) |*receipt| {
+        if (result.dirty) receipt.dirty +|= 1;
+        if (result.armed) receipt.armed +|= 1;
+    }
+    if (result.dirty) self.dirty = true;
+    return result.dirty;
 }
 
 pub fn dismiss(self: *Bar) void {
@@ -675,12 +715,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         self.dirty = true;
         if (origin_probe) detail |= Origin.detailBit(.panel_volume);
     }
-    const now = ui.anim.nowMs();
-    if (self.battery_shimmer.sweep.sampleChanged(now, ui.anim.quantum_alpha)) {
-        self.dirty = true;
-        if (origin_probe) detail |= Origin.detailBit(.panel_battery_shimmer);
-    }
-    if (!self.battery_shimmer.sweep.settled(now)) delay.* = if (delay.* <= 0) 16 else @min(delay.*, 16);
+    if (self.battery_decoration == .legacy and self.stepBatteryDecoration(ui.anim.nowMs(), delay) and origin_probe) detail |= Origin.detailBit(.panel_battery_shimmer);
     if (self.settings.tick(delay)) {
         self.dirty = true;
         if (origin_probe) detail |= Origin.detailBit(.panel_settings);
@@ -919,7 +954,7 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
         badge.paint(&r, x / scale, (y + (bh - badge.default_height * scale) / 2) / scale, .{
             .percent = percent,
             .plugged = self.battery.state.plugged,
-            .shimmer = self.battery_shimmer.sweep.value(ui.anim.nowMs()),
+            .shimmer = BatteryDecoration.value(self.battery_decoration, &self.battery_shimmer, if (self.battery_decoration == .legacy) ui.anim.nowMs() else 0),
         });
     };
     for ([_]Box{ self.wifi_box, self.wired_box }, [_]u64{ wifi_id, wired_id }, [_]ui.layout.IconId{ .wifi, .ethernet }) |b, id, icon| {
@@ -1689,4 +1724,61 @@ test "native workspace selector follows Start section and opens actual numbered 
     _ = bar.button(@ptrCast(&bar), 0x110, true, &app);
     _ = bar.button(@ptrCast(&bar), 0x110, false, &app);
     try t.expectEqual(@as(?u32, 12), bar.workspace_selection);
+}
+
+test "native battery real retained taskbar does not request decoration-only frames" {
+    ui.anim.setNowMs(100);
+    defer ui.anim.setNowMs(null);
+    const state: @import("battery.zig").State = .{ .valid = true, .present = true, .percent = 42, .discharging = true };
+    var bar: Bar = .{};
+    defer bar.deinit();
+    try std.testing.expect(bar.applyBattery(state));
+    try std.testing.expect(bar.dirty);
+    bar.dirty = false;
+    var plugged = state;
+    plugged.plugged = true;
+    plugged.discharging = false;
+    plugged.charging = true;
+    try std.testing.expect(bar.applyBattery(plugged));
+    try std.testing.expect(bar.dirty and bar.battery.state.plugged and bar.battery.state.charging);
+    bar.dirty = false;
+    var delay: c_int = 60_000;
+    for (0..80) |index| {
+        const now = 100 + @as(i64, @intCast(index)) * 16;
+        try std.testing.expect(!bar.stepBatteryDecoration(now, &delay));
+        try std.testing.expect(!bar.dirty);
+        try std.testing.expectEqual(@as(c_int, 60_000), delay);
+        try std.testing.expectEqual(@as(f32, 1), BatteryDecoration.value(bar.battery_decoration, &bar.battery_shimmer, now));
+    }
+    try std.testing.expect(!bar.applyBattery(plugged));
+    try std.testing.expect(!bar.dirty);
+    plugged.percent = 43;
+    try std.testing.expect(bar.applyBattery(plugged));
+    try std.testing.expect(bar.dirty and bar.battery.state.percent == 43);
+    bar.dirty = false;
+    try std.testing.expect(bar.applyBattery(state));
+    try std.testing.expect(bar.dirty and !bar.battery.state.plugged);
+    bar.dirty = false;
+    try std.testing.expect(bar.applyBattery(.{}));
+    try std.testing.expect(bar.dirty and bar.battery.state.percent == null);
+}
+
+test "native battery private legacy control still starts the real connection sweep" {
+    ui.anim.setNowMs(100);
+    defer ui.anim.setNowMs(null);
+    const prior_reduced = ui.anim.reducedMotion();
+    ui.anim.setReducedMotion(false);
+    defer ui.anim.setReducedMotion(prior_reduced);
+    var bar: Bar = .{};
+    defer bar.deinit();
+    bar.configureBatteryDiagnostic("legacy", true, true, true);
+    try std.testing.expect(bar.applyBattery(.{ .valid = true, .present = true, .percent = 42, .plugged = true, .charging = true }));
+    bar.dirty = false;
+    var delay: c_int = 60_000;
+    // A real animation is active before its first sampling tick.
+    try std.testing.expect(!bar.battery_shimmer.sweep.settled(500));
+    _ = bar.stepBatteryDecoration(500, &delay);
+    try std.testing.expectEqual(@as(c_int, 16), delay);
+    try std.testing.expect(bar.battery_diagnostic.?.armed == 1);
+    try std.testing.expect(BatteryDecoration.value(bar.battery_decoration, &bar.battery_shimmer, 500) < 1);
 }

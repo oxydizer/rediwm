@@ -164,7 +164,7 @@ test-transactions: $(out)/seat.zig $(out)/node.o $(foreach name,$(scene_protocol
 .PHONY: test-shell test-server
 test-shell test-server: test-%: $(out)/seat.zig $(out)/node.o $(out)/xdg.o
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_$*.zig -Mnative_scene=$< -femit-bin=$(out)/$*-test.o
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/$*.zig -Mnative_scene=$< $(out)/$*-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1)
+	zig test $(ZIG_FLAGS) -lc --dep native_scene $(if $(filter shell,$*),--dep battery_decoration) -Mroot=../../tests/native_scene/$*.zig -Mnative_scene=$< $(if $(filter shell,$*),-Mbattery_decoration=../taskbar/native_battery_decoration.zig) $(out)/$*-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1)
 
 nested_test_protocols := $(addprefix $(out)/,$(addsuffix .o,xdg viewporter fractional-scale presentation-protocol linux-dmabuf))
 .PHONY: test-nested test-nested-gpu

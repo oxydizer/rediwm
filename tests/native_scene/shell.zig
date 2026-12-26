@@ -4,6 +4,7 @@
 const std = @import("std");
 const c = @import("native_scene");
 const trace = @import("trace.zig");
+const Decoration = @import("battery_decoration");
 const expect = std.testing.expect;
 const Surface = c.struct_surface;
 const Server = c.struct_server;
@@ -36,6 +37,28 @@ var observed_site: u32 = 0;
 var observed_detail: u32 = 0;
 var observed_calls: usize = 0;
 var panel_probe: bool = false;
+// A controlled battery producer uses the exact native decoration policy in
+// the real shell event-loop adapter; the production Bar has its own tests.
+const BatteryFixture = struct {
+    mode: ?Decoration.Mode = null,
+    connected: bool = false,
+    state_dirty: bool = false,
+    now: i64 = 0,
+    sweep: struct {
+        active: bool = false,
+        pub fn sampleChanged(self: *@This(), _: i64, _: f32) bool { return self.active; }
+        pub fn settled(self: *const @This(), _: i64) bool { return !self.active; }
+    } = .{},
+    pub fn update(self: *@This(), previous: bool, next: bool, _: i64) void {
+        self.sweep.active = next and !previous;
+    }
+    fn change(self: *@This(), connected: bool) void {
+        self.state_dirty = self.connected != connected;
+        if (self.state_dirty) Decoration.update(self.mode.?, self, self.connected, connected, self.now);
+        self.connected = connected;
+    }
+};
+var battery_fixture: BatteryFixture = .{};
 
 const App = struct {
     fn start(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.c) c_int {
@@ -58,6 +81,13 @@ const App = struct {
         panel_probe = box.*.repaint_probe;
         box.* = panel;
         delay.* = delays[1];
+        if (battery_fixture.mode) |mode| {
+            const was_dirty = battery_fixture.state_dirty;
+            battery_fixture.state_dirty = false;
+            const result = Decoration.step(mode, &battery_fixture, battery_fixture.now, 0.01, delay);
+            if (result.dirty and panel_probe) box.*.repaint_detail |= 1 << 16; // panel_battery_shimmer
+            return was_dirty or result.dirty;
+        }
         return bar_dirty;
     }
     fn paint(_: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
@@ -651,4 +681,54 @@ test "actual shell deadline worker and idle dispatch retain dirty-view and produ
     try expect(!panel_probe);
     try std.testing.expectEqual(@as(usize, 3), observed_calls);
     try std.testing.expectEqual(@as(u32, 0), server.causal_origin_site);
+}
+
+test "native shell battery state publishes once but static decoration owns no short timer or repaint" {
+    const Observe = struct {
+        fn origin(_: [*c]Server, site: u32, detail: u32) callconv(.c) void {
+            observed_site = site;
+            observed_detail = detail;
+            observed_calls += 1;
+        }
+    };
+    paint_fails = false;
+    dirty = false;
+    bar_dirty = false;
+    selection_retired = false;
+    delays = .{ 60_000, 60_000 };
+    panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 18, .work_width = 32, .work_height = 18 };
+    battery_fixture = .{ .mode = .static };
+    defer battery_fixture = .{};
+    try setup();
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    observed_calls = 0;
+    server.causal_origin = Observe.origin;
+
+    // An actual charging transition is ordinary state damage.
+    battery_fixture.change(true);
+    _ = worker.?(0, 1, sources[1].data);
+    try std.testing.expectEqual(@as(usize, 1), observed_calls);
+    try std.testing.expectEqual(@as(c_int, 60_000), last_timer_delay);
+    // Other already-needed dispatches must not acquire decoration damage
+    // or shorten their own deadline. The policy never sampled the sweep.
+    for (0..80) |index| {
+        battery_fixture.now = @as(i64, @intCast(index)) * 16;
+        _ = timer.?(sources[0].data);
+        try std.testing.expectEqual(@as(usize, 1), observed_calls);
+        try std.testing.expectEqual(@as(c_int, 60_000), last_timer_delay);
+    }
+    // Unplug remains visible, while the decorative clock stays inactive.
+    battery_fixture.change(false);
+    _ = worker.?(0, 1, sources[1].data);
+    try std.testing.expectEqual(@as(usize, 2), observed_calls);
+    try std.testing.expectEqual(@as(c_int, 60_000), last_timer_delay);
+    battery_fixture.mode = .legacy;
+    battery_fixture.change(true);
+    _ = worker.?(0, 1, sources[1].data);
+    try std.testing.expectEqual(@as(usize, 3), observed_calls);
+    try std.testing.expectEqual(@as(c_int, 16), last_timer_delay);
+    _ = timer.?(sources[0].data);
+    try std.testing.expectEqual(@as(usize, 4), observed_calls);
+    try std.testing.expectEqual(@as(c_int, 16), last_timer_delay);
 }

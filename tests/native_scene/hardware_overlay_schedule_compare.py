@@ -307,6 +307,63 @@ def origin_coverage(lines):
     return f"repaint-origin-PASS sampled={sampled} none={none} mixed={mixed} calls={calls} no_move_only={no_move} no_move_none={no_move_none} retained={len(origins)}"
 
 
+
+def battery_coverage(lines, mode):
+    """Check real hardware state and the actual decorative frame entitlement."""
+    def unique(prefix):
+        rows = [fields(row) for row in lines if row.startswith(prefix)]
+        if len(rows) != 1:
+            raise RuntimeError(f"missing unique {prefix} evidence")
+        return rows[0]
+
+    receipt = unique("clint-battery-policy ")
+    updates, known, plugged, charging, full, dirty, armed = (
+        int(receipt[key]) for key in ("updates", "known", "plugged", "charging", "full", "dirty", "armed"))
+    if (receipt["mode"] != mode or mode not in ("legacy", "static") or
+            not 0 < known == updates or plugged != known or charging not in (0, known) or full not in (0, known)):
+        raise RuntimeError("battery comparison requires continuously known plugged-in state with stable charging/full status")
+    detail_rows = [fields(row) for row in lines if row.startswith("clint-origin-detail ")]
+    shimmer = [row for row in detail_rows if row["detail"] == "panel_battery_shimmer"]
+    if len(shimmer) != 1:
+        raise RuntimeError("battery decoration source accounting unavailable")
+    completed, no_move = (int(shimmer[0][key]) for key in ("completed", "no_move_only"))
+    if not 0 <= no_move <= completed <= dirty or min(dirty, armed) < 0:
+        raise RuntimeError("battery decoration accounting inconsistent")
+    if mode == "legacy" and not (dirty > 0 and armed > 0 and completed > 0 and no_move > 0):
+        raise RuntimeError("legacy battery connection sweep did not exercise independent no-move repaint")
+    if mode == "static" and any((dirty, armed, completed, no_move)):
+        raise RuntimeError("static battery decoration still requested independent repaint or timer")
+    target = unique("clint-kms-target ")
+    kms = unique("clint-kms ")
+    matched, later, earlier, abandoned, unclassified = (
+        int(target[key]) for key in ("matched", "later", "earlier", "abandoned", "unclassified"))
+    if matched <= 0 or min(later, earlier, abandoned, unclassified) < 0:
+        raise RuntimeError("battery comparison presentation accounting unavailable")
+    goal = later == earlier == abandoned == int(kms["abandoned"]) == 0
+    return (f"battery-policy-PASS mode={mode} updates={updates} known={known} plugged={plugged} "
+            f"charging={int(charging == known)} full={int(full == known)} dirty={dirty} armed={armed} "
+            f"completed={completed} no_move_only={no_move} matched={matched} later={later} earlier={earlier} "
+            f"abandoned={abandoned} unclassified={unclassified}"), goal
+
+
+def battery_compare(reports):
+    modes = ("battery-legacy", "battery-static")
+    results = {}
+    for mode in modes:
+        rows = [fields(line) for line in reports[mode] if line.startswith("battery-policy-PASS ")]
+        if len(rows) != 1 or rows[0]["mode"] != mode.removeprefix("battery-"):
+            raise RuntimeError(f"{mode}: missing genuine battery policy receipt")
+        results[mode] = rows[0]
+    old, new = (results[mode] for mode in modes)
+    if any(old[key] != new[key] for key in ("charging", "full")):
+        raise RuntimeError("charging/full state differed across battery comparison")
+    if int(old["completed"]) <= 0 or int(old["no_move_only"]) <= 0 or any(int(new[key]) for key in ("dirty", "armed", "completed", "no_move_only")):
+        raise RuntimeError("battery comparison did not remove the proven decorative frame source")
+    print(f"battery-comparison-PASS legacy_shimmer={old['completed']} static_shimmer=0 "
+          f"legacy_no_move={old['no_move_only']} static_no_move=0 "
+          f"legacy_late={old['later']} static_late={new['later']}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--head", required=True)
@@ -319,12 +376,15 @@ def main():
     comparison.add_argument("--integrated-comparison", action="store_true", help="Immediate overlay versus adaptive-aware with combined repair and layer reuse")
     comparison.add_argument("--causal-comparison", action="store_true", help="Matched immediate, integrated adaptive baseline and diagnostic shadow-only adaptive")
     comparison.add_argument("--writer-floor-comparison", action="store_true", help="Immediate, integrated adaptive-aware, conservative writer floor; all causal diagnostics enabled")
+    comparison.add_argument("--battery-comparison", action="store_true", help="Matched adaptive-aware native battery decoration legacy/static on known AC")
     comparison.add_argument("--origin-comparison", action="store_true", help="Matched integrated immediate/adaptive-aware with repaint provenance")
     comparison.add_argument("--availability-comparison", action="store_true", help="Matched integrated immediate/adaptive-aware guard and availability diagnostics")
     args = parser.parse_args()
+    if args.battery_comparison:
+        args.origin_comparison = True
     if args.origin_comparison:
         args.availability_comparison = True
-    modes = (["immediate", "adaptive-aware"] if args.availability_comparison else ["immediate", "adaptive-aware", "writer-floor"] if args.writer_floor_comparison else ["immediate", "adaptive-aware", "adaptive-diagnostic"] if args.causal_comparison else ["legacy", "immediate", "adaptive-aware"] if args.integrated_comparison else ["adaptive-aware", "adaptive-guard4"] if args.guard_comparison else
+    modes = (["battery-legacy", "battery-static"] if args.battery_comparison else ["immediate", "adaptive-aware"] if args.availability_comparison else ["immediate", "adaptive-aware", "writer-floor"] if args.writer_floor_comparison else ["immediate", "adaptive-aware", "adaptive-diagnostic"] if args.causal_comparison else ["legacy", "immediate", "adaptive-aware"] if args.integrated_comparison else ["adaptive-aware", "adaptive-guard4"] if args.guard_comparison else
              ["adaptive", "adaptive-aware"] if args.adaptive_policy_comparison else ["immediate", "fixed", "adaptive"])
     reports = {}
     failed = False
@@ -334,7 +394,7 @@ def main():
                    "--head", args.head, "--prefix", str(args.prefix), "--card", args.card, "--supervised",
                    "--xwayland-gl", "--overlay-drag-benchmark", "legacy" if mode == "legacy" else "reuse", "--duration", "70"]
         if mode != "legacy":
-            command += ["--overlay-drag-schedule", "adaptive-aware" if mode in ("adaptive-diagnostic", "writer-floor") else mode]
+            command += ["--overlay-drag-schedule", "adaptive-aware" if mode in ("adaptive-diagnostic", "writer-floor", "battery-legacy", "battery-static") else mode]
         if args.availability_comparison or (args.integrated_comparison and mode == "adaptive-aware") or ((args.causal_comparison or args.writer_floor_comparison) and mode != "immediate"):
             command.append("--integrated-repair")
         if args.availability_comparison or args.writer_floor_comparison or (args.causal_comparison and mode in ("immediate", "adaptive-diagnostic")):
@@ -343,6 +403,8 @@ def main():
             command.append("--availability-probe")
         if args.origin_comparison:
             command.append("--origin-probe")
+        if args.battery_comparison:
+            command += ["--battery-decoration", mode.removeprefix("battery-")]
         if mode == "writer-floor":
             command.append("--writer-floor")
         reports[mode] = []
@@ -350,7 +412,7 @@ def main():
                               text=True, errors="replace", bufsize=1) as child:
             for line in child.stdout:
                 print(line, end="", flush=True)
-                if line.startswith(("drag-ready ", "drag-phase=", "drag-compositor-cpu_s=", "clint-move-latency ", "drag-atomic-PASS ")):
+                if line.startswith(("drag-ready ", "drag-phase=", "drag-compositor-cpu_s=", "clint-move-latency ", "drag-atomic-PASS ", "battery-policy-PASS ")):
                     reports[mode].append(line.rstrip("\n"))
             code = child.wait()
         if code:
@@ -358,6 +420,8 @@ def main():
             failed = True
     try:
         compare(reports, not failed)
+        if args.battery_comparison:
+            battery_compare(reports)
     except (RuntimeError, ValueError, KeyError) as err:
         print(f"drag-schedule-comparison-FAIL: {err}", flush=True)
         return 1
