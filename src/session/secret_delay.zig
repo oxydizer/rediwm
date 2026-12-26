@@ -9,6 +9,7 @@ const c = std.c;
 
 pub const Delay = struct {
     fd: ?c_int = null,
+    generation: u64 = 0,
     outcome: enum { pending, retired, timed_out } = .pending,
 
     pub fn accept(self: *Delay, msg: wire.Message, owner: []const u8, serial: u32, generation: u64, current: u64) !void {
@@ -34,20 +35,27 @@ pub const Delay = struct {
         const copy = c.fcntl(borrowed, std.posix.F.DUPFD_CLOEXEC, @as(c_int, 3));
         if (copy < 0) return error.InhibitorDupFailed;
         self.fd = copy;
+        self.generation = generation;
     }
 
-    /// A missing receipt keeps the delay until the absolute cutoff. No
-    /// retries of the provider, new authorization, or success on timeout.
+    /// A negative result must leave the descriptor in custody until cutoff.
+    pub fn advance(self: *Delay, voluntary: bool, deadline: i64) bool {
+        const fd = self.fd orelse return true;
+        const expired = clock.monotonicMs() >= deadline;
+        if (!voluntary and !expired) return false;
+        self.outcome = if (expired) .timed_out else .retired;
+        self.fd = null;
+        _ = c.close(fd);
+        return true;
+    }
+
+    /// Synchronous fixtures and final teardown reuse the original cutoff.
     pub fn finish(self: *Delay, voluntary: bool, deadline: i64) void {
-        const fd = self.fd orelse return;
-        while (!voluntary) {
+        while (!self.advance(voluntary, deadline)) {
             const left = deadline - clock.monotonicMs();
-            if (left <= 0) break;
+            if (left <= 0) continue;
             var ignored = [_]std.posix.pollfd{.{ .fd = -1, .events = 0, .revents = 0 }};
             _ = c.poll(&ignored, 1, @intCast(left));
         }
-        self.outcome = if (voluntary and clock.monotonicMs() < deadline) .retired else .timed_out;
-        self.fd = null;
-        _ = c.close(fd);
     }
 };

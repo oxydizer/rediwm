@@ -8,6 +8,7 @@ const platform = @import("platform");
 const probe = @import("../secret_service/startup_probe.zig");
 const socket = @import("../secret_service/lifecycle_socket.zig");
 const protocol = @import("../secret_service/lifecycle_channel.zig");
+const Delay = @import("secret_delay.zig").Delay;
 const transport = @import("authority_observer.zig");
 const authority = @import("authority_grant.zig");
 const proc = @import("../system_monitor/proc.zig");
@@ -211,6 +212,90 @@ pub fn start(lease: anytype, enabled: bool, qualified_provider_installed: bool, 
     return .{ .pid = pid, .handle = handle, .sender = sender };
 }
 
+/// One private watch, one owned child and one terminal operation. The worker
+/// alone accesses mutable Owned fields until it publishes completion. The
+/// polling thread alone holds and releases the delay. No reply can grant input.
+pub const Retirement = struct {
+    thread: ?std.Thread = null,
+    wake_fd: c_int = -1,
+    consumed: bool = false,
+    deadline: ?i64 = null,
+    delay: *Delay = undefined,
+    generation: u64 = 0,
+    publication: u64 = 0,
+    done: std.atomic.Value(bool) = .init(false),
+    voluntary: bool = false,
+    failure: ?anyerror = null,
+
+    fn begin(self: *Retirement, owned: *Owned, event: ?protocol.Event, delay: *Delay, generation: u64, publication: u64, deadline: i64) !void {
+        if (self.thread != null or self.done.load(.acquire)) return error.RetirementConsumed;
+        self.wake_fd = platform.wake.create() orelse return error.NoRetirementWake;
+        errdefer {
+            _ = c.close(self.wake_fd);
+            self.wake_fd = -1;
+            self.deadline = null;
+        }
+        self.delay = delay;
+        self.generation = generation;
+        self.publication = publication;
+        self.deadline = deadline;
+        self.thread = try std.Thread.spawn(.{}, run, .{ self, owned, event });
+    }
+
+    fn run(self: *Retirement, owned: *Owned, event: ?protocol.Event) void {
+        defer {
+            self.done.store(true, .release);
+            platform.wake.signal(self.wake_fd);
+        }
+        if (owned.handle != null) self.voluntary = owned.terminalReceipt(event) catch |err| {
+            self.failure = err;
+            return;
+        };
+    }
+
+    pub fn fd(self: *const Retirement) c_int {
+        // A late wake still unblocks deferred orphan reaping.
+        return if (self.consumed) -1 else self.wake_fd;
+    }
+
+    fn verified(self: *const Retirement, publication: u64) bool {
+        return self.done.load(.acquire) and self.voluntary and self.generation != 0 and
+            self.generation == self.delay.generation and self.publication != 0 and self.publication == publication;
+    }
+
+    pub fn dispatch(self: *Retirement, publication: u64, readable: bool) void {
+        if (readable) {
+            platform.wake.drain(self.wake_fd);
+            self.consumed = true;
+        }
+        const cutoff = self.deadline orelse return;
+        if (self.delay.advance(self.verified(publication), cutoff)) self.deadline = null;
+    }
+
+    // Only after leaving the poll loop, before descendant cleanup or restart.
+    fn join(self: *Retirement, publication: u64) !void {
+        const thread = self.thread orelse return;
+        // Even if teardown wins the race, a slow worker must not extend
+        // the delay budget. Join only after settling descriptor custody.
+        if (self.deadline) |cutoff| {
+            while (!self.done.load(.acquire)) {
+                const left = cutoff - platform.clock.monotonicMs();
+                if (left <= 0) break;
+                var fds = [_]std.posix.pollfd{.{ .fd = self.wake_fd, .events = std.posix.POLL.IN, .revents = 0 }};
+                const n = c.poll(&fds, 1, @intCast(left));
+                if (n < 0 and std.posix.errno(n) != .INTR) break;
+            }
+            self.delay.finish(self.verified(publication), cutoff);
+            self.deadline = null;
+        }
+        thread.join();
+        self.thread = null;
+        _ = c.close(self.wake_fd);
+        self.wake_fd = -1;
+        if (self.failure) |err| return err;
+    }
+};
+
 /// Opt-in bridge inside the real login supervisor's poll loop. The caller
 /// must already own both the verified primary lease and the provider handle.
 /// Generic activation readiness is NOT an attestation of unlocked input.
@@ -218,6 +303,7 @@ pub fn start(lease: anytype, enabled: bool, qualified_provider_installed: bool, 
 /// only the synthetic compositor exercises that assertion in this increment.
 pub const Relay = struct {
     owned: *Owned,
+    retirement: ?*Retirement = null,
     published: bool = false,
     publication_generation: u64 = 0,
     published_lease: ?authority.Lease = null,
@@ -389,7 +475,20 @@ pub const Relay = struct {
         return self.owned.terminalReceipt(.session_ended);
     }
 
+    pub fn shutdown(self: *Relay, event: protocol.Event) !void {
+        try self.stop(event);
+        if (self.retirement) |job| try job.join(self.publication_generation);
+    }
+
     pub fn stop(self: *Relay, event: ?protocol.Event) !void {
+        if (self.retirement) |job| if (job.thread != null) return;
+        const generation = if (self.watch) |watch| blk: {
+            const challenge = watch.observer.challenge orelse break :blk 0;
+            const lease = self.published_lease orelse break :blk 0;
+            if (challenge.publication_generation != self.publication_generation or challenge.lease_generation != lease.generation)
+                break :blk 0;
+            break :blk self.watch_generation orelse 0;
+        } else 0;
         const custody = self.delayCustody();
         const deadline = if (custody != null) platform.clock.monotonicMs() + first_grace_ms + term_grace_ms + kill_grace_ms else 0;
         self.retired = true;
@@ -398,10 +497,15 @@ pub const Relay = struct {
         self.published = false;
         if (custody) |delay| {
             if (delay.fd != null) {
+                if (self.retirement) |job| {
+                    // If worker creation fails retain the original synchronous
+                    // cleanup path and its deadline. Never abandon custody.
+                    if (job.begin(self.owned, event, delay, generation, self.publication_generation, deadline)) |_| return else |_| {}
+                }
                 // Only this opt-in private lane holds a delay. The same
                 // terminal proof gates early close, never a positive ACK.
                 var receipt = false;
-                defer delay.finish(receipt, deadline);
+                defer delay.finish(receipt and generation != 0 and generation == delay.generation, deadline);
                 if (self.owned.handle != null) receipt = try self.owned.terminalReceipt(event);
                 return;
             }

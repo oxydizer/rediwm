@@ -3,13 +3,14 @@
 import os
 from pathlib import Path
 import select
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 
 
-MODES = ("relay_delay_session", "relay_delay_lock", "relay_delay_sleep", "relay_delay_owner", "relay_delay_disconnect", "relay_delay_timeout", "relay_delay_wrong", "relay_delay_reader", "relay_delay_stale",
+MODES = ("relay_delay_async", "relay_delay_session", "relay_delay_lock", "relay_delay_sleep", "relay_delay_owner", "relay_delay_disconnect", "relay_delay_timeout", "relay_delay_wrong", "relay_delay_reader", "relay_delay_stale",
          "relay_session", "relay_lock", "relay_sleep", "relay_owner", "relay_disconnect", "relay_lease", "relay_stale",
          "events", "wrong_sender", "wrong_serial", "wrong_path",
          "wrong_identity", "inactive", "stale_reply", "denied_subscription",
@@ -60,6 +61,7 @@ def run(binary, mode):
   </policy>
 </busconfig>
 """)
+        control = peer = None
         bus = fixture = None
         log = root / "bus.log"
         with log.open("wb") as errors:
@@ -73,7 +75,7 @@ def run(binary, mode):
                     assert bus.poll() is None, log.read_text()
                     time.sleep(.025)
                 assert (root / "bus").exists(), log.read_text()
-                if mode in ("relay_session", "relay_delay_session"):
+                if mode in ("relay_session", "relay_delay_session", "relay_delay_async"):
                     compositor = root / "rediwm-secret-compositor-fixture"
                     compositor.write_text(f"#!{sys.executable}\n" + r"""
 import os, socket
@@ -84,17 +86,36 @@ assert channel.recv(32) == b"ready"
 channel.sendall(b"unlocked")
 assert os.read(0, 1) == b"x"
 """)
+                    if mode == "relay_delay_async":
+                        control, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+                        control.settimeout(15)
+                        with compositor.open("a") as script:
+                            script.write(r"""
+channel.sendall(b"secret-retire-barrier")
+assert channel.recv(64) == b"secret-retire-refused"
+os.write(2, b"REFUSED\n")
+assert os.read(0, 1) == b"x"
+""")
                     compositor.chmod(0o700)
                 fixture = subprocess.Popen(
                     [binary, "--fixture-bus", address, "--fixture-dir", str(root),
                      "--mode", mode], env=env,
-                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=peer or subprocess.PIPE,
                 )
-                if mode in ("relay_session", "relay_delay_session"):
+                if mode in ("relay_session", "relay_delay_session", "relay_delay_async"):
                     # The compositor stays alive until the owned lifecycle
                     # endpoint closes. Process exit cannot drive revocation.
-                    assert select.select([fixture.stderr], [], [], 15)[0], "sink still running"
-                    marker = fixture.stderr.readline()
+                    if control is not None:
+                        peer.close()
+                        assert control.recv(128) == b"SINK_WAITING\n"
+                        fixture.stdin.write(b"x")
+                        fixture.stdin.flush()
+                        assert control.recv(128) == b"REFUSED\n"
+                        control.sendall(b"y")
+                        marker = control.recv(128)
+                    else:
+                        assert select.select([fixture.stderr], [], [], 15)[0], "sink still running"
+                        marker = fixture.stderr.readline()
                     assert marker == b"SINK_CLOSED\n", marker
                     fixture.stdin.write(b"x")
                     fixture.stdin.flush()
@@ -104,11 +125,14 @@ assert os.read(0, 1) == b"x"
                     stop(bus)  # actual EOF on the observer connection
                 out, err = fixture.communicate(timeout=45)
                 assert fixture.returncode == 0, (mode, out.decode(errors="replace"),
-                                                  err.decode(errors="replace"), log.read_text())
+                                                  (err or b"").decode(errors="replace"), log.read_text())
                 line = out.decode().strip()
                 assert line.startswith(f"PASS {mode} "), (mode, line, err)
                 print(line)
             finally:
+                if control is not None:
+                    control.close()
+                    peer.close()
                 stop(fixture)
                 stop(bus)
 
