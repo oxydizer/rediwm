@@ -32,12 +32,24 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
                       REDIWM_NATIVE_CARD="/dev/dri/by-path/fixture-only-card")
     driver_env.pop("WAYLAND_DISPLAY")
     with open(env["REDIWM_CONFIG"], "a") as config:
-        config.write(f'[compositor]\nlock_on_suspend = {"true" if scenario in ("sleep", "dark") else "false"}\n'
+        config.write(f'[compositor]\nlock_on_suspend = {"true" if scenario in ("sleep", "dark", "stuck") else "false"}\n'
                      '[theme]\nlock_bg = "#183756"\n')
+    if scenario == "deaf":
+        # A session bus that does not say who leaves.
+        folder = root / "deaf"
+        folder.mkdir()
+        (folder / "bus.conf").write_text(f"""<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:path={root}/deaf/bus</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/>
+<deny send_interface="org.freedesktop.DBus" send_member="AddMatch"/></policy></busconfig>""")
+        other = launch(["dbus-daemon", f"--config-file={folder}/bus.conf", "--nofork", "--nopidfile", "--print-address=1"], env=env)
+        assert select.select([other.stdout], [], [], 5)[0] and other.stdout.readline()
+        driver_env.update(REDIWM_SESSION_PRIMARY="1", DBUS_SESSION_BUS_ADDRESS=f"unix:path={root}/deaf/bus")
     if scenario in ("awake", "dark"):
         # A verified login, whose apps are on the same private bus.
         driver_env.update(REDIWM_SESSION_PRIMARY="1", DBUS_SESSION_BUS_ADDRESS=address)
-    if scenario in ("dark", "record"):
+    if scenario in ("dark", "record", "stuck"):
         with open(env["REDIWM_CONFIG"], "a") as config:
             config.write('[idle]\nblank_after_seconds = 1\n[keybinds]\n"F9" = "lock_screen"\n')
     return FakeLines(mock), reports
@@ -95,9 +107,22 @@ for line in sys.stdin:
     else:
         if app not in apps:
             apps[app] = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
+        bus = "org.freedesktop.DBus"
+        ask = lambda method, sig, args: apps[app].call_sync(bus, "/org/freedesktop/DBus", bus, method, GLib.Variant(sig, args), None, Gio.DBusCallFlags.NONE, 3000, None).unpack()
+        if member == "take":
+            print(json.dumps(ask("RequestName", "(su)", (name, 6))), flush=True)
+            continue
+        if member == "owner":
+            print(json.dumps(ask("GetNameOwner", "(s)", (name,))), flush=True)
+            continue
+        if member == "everyone":
+            print(json.dumps([n for n in apps[app].call_sync(bus, "/org/freedesktop/DBus", bus, "ListNames", None, None, Gio.DBusCallFlags.NONE, 3000, None).unpack()[0]
+                              if n[0] == ":" and n != apps[app].get_unique_name()]), flush=True)
+            continue
+        to, _, member = member.rpartition(" ")
         value = GLib.Variant(signature, tuple(arguments)) if signature else None
         try:
-            reply = apps[app].call_sync(name, path, name, member, value, None, Gio.DBusCallFlags.NONE, 3000, None).unpack()
+            reply = apps[app].call_sync(to or name, path, name, member, value, None, Gio.DBusCallFlags.NONE, 3000, None).unpack()
         except GLib.Error as error:
             reply = error.message
     print(json.dumps(reply), flush=True)
@@ -178,14 +203,22 @@ def check_awake(display, launch, env, child, address):
     # One app cannot ask without end.
     assert all(ask("game", "Inhibit", "(ss)", "a", "b") for _ in range(256))
     assert "Too many" in ask("game", "Inhibit", "(ss)", "a", "b")
-    ask("game", "leave")
+    # Another program takes the name over: nobody can take back what they asked
+    # for here, so it is void. A call to the old address changes nothing.
+    old, = ask("game", "owner")
+    expect("resumed")
+    assert ask("other", "take") == [1]
+    expect("idled")
+    answer = ask("game", old + " Inhibit", "(ss)", "a", "b")
+    assert "Not the screen saver" in answer, answer
+    quiet()
     watcher.process.terminate()
     display.server.terminate()
     while display.server.poll() is None:
         if select.select([display.control], [], [], .1)[0]:
             display.control.recv(128)
     assert display.server.wait() == 0
-    print("Native keep-awake passed: two apps, someone else's cookie, a client that leaves, activity and the limit")
+    print("Native keep-awake passed: two apps, someone else's cookie, a client that leaves, activity, the limit and a lost name")
 
 
 def check_dark(display, launch, env, reports, lines, source, commands, monitor, address):
@@ -208,7 +241,7 @@ def check_dark(display, launch, env, reports, lines, source, commands, monitor, 
 
     def dark(began):
         assert events(1.6) == [("disabled", 0), ("disabled", 1)]
-        assert time.monotonic() - began > 1
+        assert time.monotonic() - began > .9
 
     def attach():
         """The input devices, for a seat that was just opened."""
@@ -223,8 +256,44 @@ def check_dark(display, launch, env, reports, lines, source, commands, monitor, 
 
     display.event("enabled")
     attach()
+    # Nobody touches anything after the login.
+    dark(time.monotonic())
+    key(30, 1)
+    lit()
+    key(30, 0)
     apps = Apps(launch, env, address)
     apps.wait_for_name()
+
+    def frame():
+        """One is on its way when the time is over, and the driver takes long."""
+        source.sendall(struct.pack("=iii", ord("m"), 3, 3))
+        heads = []
+        while select.select([display.control], [], [], .2)[0]:
+            heads.append((display.event("queued") - 1) // 2)
+        assert heads
+        time.sleep(1.2)
+        return heads
+
+    # Input at that moment, or an app: they stay on, for the full time.
+    for wanted in ("input", "app"):
+        heads = frame()
+        began = time.monotonic()
+        if wanted == "input":
+            key(30, 1)
+            key(30, 0)
+        else:
+            cookie, = apps.ask("game", "Inhibit", "(ss)", "a game", "")
+            time.sleep(.1)
+        for head in heads:
+            display.complete(head)
+        if wanted == "input":
+            dark(began)
+            key(30, 1)
+            lit()
+            key(30, 0)
+        else:
+            assert events(1.4) == []
+            apps.ask("game", "UnInhibit", "(u)", cookie)
     # An app keeps them on; they get their full time after it.
     cookie, = apps.ask("game", "Inhibit", "(ss)", "a game", "")
     assert events(1.6) == []
@@ -236,10 +305,14 @@ def check_dark(display, launch, env, reports, lines, source, commands, monitor, 
     for connected in (b"1", b"2"):
         monitor.sendall(connected)
         assert events(.7) == [], connected
-    # The key that wakes them does nothing else, also when it is let go.
-    key(F9, 1)
+    # The keys that wake them do nothing else, also when they are let go. Nor
+    # does a click, a turn of the wheel or a finger that comes with them.
+    for code in (F9, 58, 56):
+        key(code, 1)
+    source.sendall(struct.pack("=iii", ord("b"), 0x110, 1))
     lit()
-    key(F9, 0)
+    for code in (56, 58, F9):
+        key(code, 0)
     assert not select.select([reports], [], [], .2)[0], "the first key was a shortcut"
     assert apps.ask("game", "GetActive") == [False]
     # An app that starts to play lights them, too.
@@ -314,3 +387,38 @@ def check_recorded(display, launch, env, child, client):
     display.server.terminate()
     assert display.server.wait(timeout=6) == 0
     print("Native recording passed: the displays stay on for it, and go off some time after it")
+
+
+def check_deaf(display, launch, env, address):
+    """Without news of departing clients, Clint does not take requests."""
+    apps = launch([sys.executable, "-c", SAVER, address], env=env)
+
+    def ask(member, *rest):
+        apps.stdin.write(json.dumps(["game", member, "/org/freedesktop/ScreenSaver", *(rest or (None, []))]) + "\n")
+        apps.stdin.flush()
+        assert select.select([apps.stdout], [], [], 5)[0], member
+        return json.loads(apps.stdout.readline())
+
+    time.sleep(1)
+    everyone = ask("everyone")
+    assert everyone, "Clint is not on the bus"
+    answers = [ask(name + " Inhibit", "(ss)", ["a", "b"]) for name in everyone]
+    assert any("Not the screen saver" in answer for answer in answers) and not any(isinstance(answer, list) for answer in answers), answers
+    assert isinstance(ask("Inhibit", "(ss)", ["a", "b"]), str), "the name has an owner"
+    display.drain_heads()
+    display.server.terminate()
+    assert display.server.wait(timeout=6) == 0
+    print("Native keep-awake passed: nothing is promised without news of departing clients")
+
+
+def check_stuck(display, lines, reports):
+    """A display that cannot be switched off still shows the desktop. The
+    session ends, and nobody hears that a lock covers it."""
+    while (message := display.control.recv(128).decode().split())[0] == "queued":
+        display.complete()
+    assert message == ["stuck", "0"], message
+    assert display.server.wait(timeout=6) == 1
+    while lines.pending or select.select([lines.fake.stdout], [], [], .2)[0]:
+        assert lines.next() != {"method": "SetLockedHint", "locked": True}
+    assert not select.select([reports], [], [], 0)[0] or reports.recv(32) == b""
+    print("Native screen off passed: a display that stays on ends the session")

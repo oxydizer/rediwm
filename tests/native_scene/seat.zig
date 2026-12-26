@@ -145,10 +145,6 @@ export fn clipboard_init(_: *Seat, _: ?*c.struct_wl_display) bool {
 export fn idle_activity(_: *Seat) void {
     log(.idle_activity, .{});
 }
-/// The displays are always on here.
-export fn idle_takes(_: *Seat, _: u32, _: bool) bool {
-    return false;
-}
 export fn idle_sync(_: *Seat) void {
     log(.idle_sync, .{});
 }

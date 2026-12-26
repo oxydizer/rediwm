@@ -93,7 +93,7 @@ const Inhibitor = struct {
 const Watches = wl.Iterator(Watch, "link");
 pub export fn idle_activity(seat: *Seat) void {
     seat.last_input_ns = c.frame_time_ns();
-    if (seat.server.*.displays_dark) desktop_set_displays_dark(seat.server, false);
+    if (seat.server.*.displays_dark or seat.server.*.displays_darkening) desktop_set_displays_dark(seat.server, false);
     if (seat.server.*.locker != null or c.wl_list_empty(&seat.watches) != 0) return;
     const now = c.frame_time_ns();
     var watches = Watches.init(&seat.watches);
@@ -134,7 +134,7 @@ export fn desktop_note_activity(server: *c.struct_server) void {
     if (@as(?*Seat, server.seat)) |seat| idle_activity(seat);
 }
 
-fn idleChanged(server: *c.struct_server) void {
+pub fn idleChanged(server: *c.struct_server) void {
     const host: *const c.struct_desktop_host = server.desktop_input orelse return;
     if (host.idle_changed) |notify| notify(host.context);
 }
@@ -144,16 +144,6 @@ pub fn returned(server: *c.struct_server) void {
     const seat: *Seat = server.seat orelse return;
     seat.last_input_ns = c.frame_time_ns();
     idleChanged(server);
-}
-
-pub export fn idle_takes(seat: *Seat, code: u32, pressed: bool) bool {
-    if (pressed and seat.server.*.displays_dark) {
-        seat.wake_code = code;
-        return true;
-    }
-    if (pressed or code != seat.wake_code) return false;
-    seat.wake_code = 0;
-    return true;
 }
 
 export fn desktop_idle_ns(server: *c.struct_server, held: *bool) u64 {
@@ -167,7 +157,7 @@ export fn desktop_idle_ns(server: *c.struct_server, held: *bool) u64 {
 }
 
 export fn desktop_displays_dark(server: *c.struct_server) bool {
-    return server.displays_dark;
+    return server.displays_dark or server.displays_darkening;
 }
 
 export fn desktop_set_displays_dark(server: *c.struct_server, dark: bool) void {

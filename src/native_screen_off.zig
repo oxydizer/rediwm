@@ -35,7 +35,7 @@ pub fn update(self: *ScreenOff, host: *Host) void {
     const idle_ns = native.desktop_idle_ns(host.server, &held);
     const limit = if (host.preferences) |*prefs| limitMs(prefs, host.battery.state) else 0;
     if (native.desktop_displays_dark(host.server)) {
-        // Also when the user switched this off in the file meanwhile.
+        // Off, or about to. Also when the user switched this off in the file meanwhile.
         if (held or limit == 0) native.desktop_set_displays_dark(host.server, false);
         return;
     }

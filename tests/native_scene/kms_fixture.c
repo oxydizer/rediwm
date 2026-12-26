@@ -331,6 +331,13 @@ int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
     event("enabled", front[index]);
   } else {
     assert(front[index] && !count && !mode);
+    static bool refused;
+    if (!strcmp(scenario, "stuck") && !refused) {
+      refused = true;
+      event("stuck", index);
+      errno = EIO;
+      return -1;
+    }
     queued[index] = front[index] = 0;
     event("disabled", index);
   }

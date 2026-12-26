@@ -63,8 +63,6 @@ struct seat {
   uint64_t last_input_ns;
   /* Someone records or shares the screen, which needs lit displays. */
   bool recorded;
-  /* The key or button that switched the displays on. */
-  uint32_t wake_code;
   struct activation activation;
   struct pointer_protocols protocols;
   struct cursor cursor;
@@ -91,8 +89,6 @@ bool seat_take_serial(struct seat *, struct wl_client *, uint32_t serial, enum s
 bool idle_init(struct seat *);
 void idle_activity(struct seat *);
 void idle_sync(struct seat *);
-/* True for a press that only switches the displays on, and for its release. */
-bool idle_takes(struct seat *, uint32_t code, bool pressed);
 bool seat_init(struct server *server);
 void seat_bind_parent(struct seat *seat, struct wl_registry *registry, uint32_t name, uint32_t version);
 void seat_remove_parent(struct seat *seat, uint32_t name);

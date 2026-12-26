@@ -34,8 +34,6 @@ pub const Kms = struct {
     device_id: c_int = -1,
     requested: bool = false,
     started: bool = false,
-    /// Idle: the displays are to go off, once no frame is on its way.
-    darkening: bool = false,
     /// Idle: they are to come back, outside of the input that asked for it.
     relighting: bool = false,
     cpu_stale: bool = false,
@@ -273,10 +271,14 @@ pub const Kms = struct {
         const self = backend(server);
         if (self.session == null or self.fd < 0 or !self.started) return;
         if (dark) {
-            self.darkening = !server.*.displays_dark;
+            server.*.displays_darkening = !server.*.displays_dark;
             self.darken();
         } else {
-            self.darkening = false;
+            if (server.*.displays_darkening) {
+                // Still on, so nothing has to come back.
+                server.*.displays_darkening = false;
+                return @import("native_idle.zig").idleChanged(server);
+            }
             if (!server.*.displays_dark or self.relighting) return;
             // The hot-plug path looks for the displays afresh. It closes the
             // input devices, too, which an event of theirs must not do.
@@ -286,9 +288,9 @@ pub const Kms = struct {
     }
 
     fn darken(self: *Kms) void {
-        if (!self.darkening) return;
+        if (!self.server.displays_darkening) return;
         for (self.active()) |*output| if (output.pending) return;
-        self.darkening = false;
+        self.server.displays_darkening = false;
         self.cancelLate();
         const server = self.server;
         // As in front of another session: nothing is shown, so nothing can be
@@ -467,6 +469,7 @@ pub const Kms = struct {
                 @import("native_repaint_origin.zig").emit(server, .kms_show_first_frame_2);
             }
             self.started = true;
+            @import("native_idle.zig").returned(server);
             c.ready(server);
             return true;
         }
@@ -482,7 +485,7 @@ pub const Kms = struct {
         if (self.fd < 0) return;
         const server = self.server;
         server.displays_dark = false;
-        self.darkening = false;
+        server.displays_darkening = false;
         self.relighting = false;
         server.capture_suspended = true;
         if (server.clipboard_access_changed) |notify| notify(server.seat);

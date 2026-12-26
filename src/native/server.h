@@ -55,6 +55,8 @@ struct server {
   bool capture_suspended;
   /* Off because the session is idle. Null without displays of our own. */
   bool displays_dark;
+  /* As soon as no frame is on its way. */
+  bool displays_darkening;
   void (*set_dark)(struct server *, bool);
   // Enabled only for a physical benchmark with KMS timing.
   bool (*idle_probe)(struct server *, struct desktop_idle_sample *);

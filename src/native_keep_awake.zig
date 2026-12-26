@@ -19,7 +19,7 @@ inhibitors: @import("session/bus_inhibitors.zig") = .{},
 pub fn start(self: *KeepAwake, host: *Host) !void {
     if (!host.verifiedLogin()) return;
     const address = host.env.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return;
-    self.port = .{ .context = host, .inhibit = inhibit, .release = release, .left = left, .activity = activity, .active = active };
+    self.port = .{ .context = host, .inhibit = inhibit, .release = release, .left = left, .activity = activity, .active = active, .lost = lost };
     try self.opener.start(a, host.loop, address, false, self, opened);
 }
 
@@ -47,11 +47,15 @@ fn hello(context: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.F
     service.start(conn, &self.port);
 }
 
-/// Nobody can take back what they asked for any more.
 fn disconnected(context: ?*anyopaque) void {
     const self: *KeepAwake = @ptrCast(@alignCast(context.?));
-    self.inhibitors.clear(a);
-    apply(Host.from(self.port.context));
+    service.stop(&self.port);
+}
+
+fn lost(context: *anyopaque) void {
+    const host = Host.from(context);
+    host.keep_awake.inhibitors.clear(a);
+    apply(host);
 }
 
 fn apply(host: *Host) void {
