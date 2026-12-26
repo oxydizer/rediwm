@@ -290,7 +290,11 @@ fn power(self: *Host, a: A) !settings.Power {
         .health = battery.health,
         .status = if (battery.present) battery.status() else "",
         .source = if (battery.external_power) |external| (if (external) .plugged_in else .on_battery) else null,
+        .charge_supported = self.battery.charge.supported,
+        .charge_writable = self.battery.charge.writable,
+        .charge_percent = self.battery.charge.percent,
     };
+    if (self.battery.limit_failed) result.message = @import("i18n").tr("Charging limit could not be changed. Check hardware support, permissions and the start threshold.");
     var buffer: [192]u8 = undefined;
     if (battery.estimate(&buffer)) |text| result.estimate = try a.dupe(u8, text);
     if (self.power_profiles) |manager| {

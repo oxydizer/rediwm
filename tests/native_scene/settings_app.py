@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -20,12 +21,15 @@ KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
 LEFT = 0x110
 KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 108, 103, 28, 14
 KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
+LIMIT = "charge_control_end_threshold"
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
 # Continues the harness's [input] section.
 CONFIG = """pointer_speed = 0.25
 key_repeat_rate = 30
 [animations]
 reduced_motion = "on"
+[power]
+charge_limit = 90
 """
 
 
@@ -42,6 +46,20 @@ def prepare(directory, env):
     # the window is its place on the screen.
     text = text.replace("[compositor]\n", '[compositor]\ndesktop_mode = "tiling"\nwindow_gap = 0\n')
     config.write_text(text + CONFIG)
+
+
+def laptop(root, driver, env):
+    """A battery whose firmware can stop charging early."""
+    hook = driver.with_name("battery_hook.so")
+    subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                    Path(__file__).resolve().parent.parent / "battery_hook.c", "-ldl", "-o", hook], check=True)
+    battery = root / "power_supply/BAT0"
+    battery.mkdir(parents=True)
+    (battery / "type").write_text("Battery\n")
+    (battery / "uevent").write_text("POWER_SUPPLY_NAME=BAT0\nPOWER_SUPPLY_TYPE=Battery\nPOWER_SUPPLY_PRESENT=1\n"
+                                    "POWER_SUPPLY_STATUS=Not charging\nPOWER_SUPPLY_CAPACITY=64\n")
+    (battery / LIMIT).write_text("100\n")
+    env.update(LD_PRELOAD=f"{driver} {hook}", REDIWM_TEST_BATTERY_DIR=str(battery.parent))
 
 
 def wait(predicate, description, timeout=15):
@@ -765,6 +783,35 @@ def check_spawn(clint, root):
     assert "Err" in clint.ipc.send_raw(json.dumps({"version": 1, "id": 5, "command": "spawn", "params": {"argv": []}}))
 
 
+def check_charge_limit(clint, ui, root):
+    """The firmware gets the limit at login and from Settings, not more often."""
+    limit = root / "power_supply/BAT0" / LIMIT
+    firmware = lambda: int(limit.read_text() or 0)
+    power = lambda: clint.state()["power"]
+    assert firmware() == 90, "the saved limit at login"
+    assert power()["battery"] and power()["charge_supported"] and power()["charge_writable"], power()
+    ui.page("power")
+    ui.choose("power_charge_limit", "80%")
+    wait(lambda: firmware() == 80 and power()["charge_percent"] == 80, "80%, and Settings knows")
+    assert clint.saved()["power"]["charge_limit"] == 80 and power()["message"] == ""
+    # Another save does not ask again, and what another program set stays.
+    limit.write_text("55\n")
+    rate = clint.state()["key_repeat_rate"]
+    clint.edit(f"key_repeat_rate = {rate}", f"key_repeat_rate = {rate + 1}")
+    wait(lambda: clint.state()["key_repeat_rate"] == rate + 1, "file applied")
+    clint.edit(f"key_repeat_rate = {rate + 1}", f"key_repeat_rate = {rate}")
+    wait(lambda: clint.state()["key_repeat_rate"] == rate, "file applied")
+    assert firmware() == 55
+    limit.chmod(0o400)
+    clint.edit("charge_limit = 80", "charge_limit = 70")
+    wait(lambda: power()["message"] and not power()["charge_writable"], "the firmware cannot be told")
+    assert power()["charge_percent"] == 55 and firmware() == 55
+    limit.chmod(0o600)
+    clint.edit("charge_limit = 70", "charge_limit = 0")
+    wait(lambda: not power()["message"] and power()["charge_writable"], "nothing to tell it")
+    assert firmware() == 55, "Off leaves the firmware alone"
+
+
 def check_preview(clint):
     before = clint.config.read_text()
     with IPCClient(clint.path) as other:
@@ -862,6 +909,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_outside_changes(clint, ui, displays)
     check_live_look(clint, ui, displays, storage)
     check_spawn(clint, root)
+    check_charge_limit(clint, ui, root)
     check_preview(clint)
     check_preview_theme(clint, displays, storage)
     check_preview_race(clint, path.parent)

@@ -289,6 +289,7 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     self.notifications.rules = now.notification_rules;
     if (old.notifications.dnd != now.notifications.dnd) self.notifications.setDnd(now.notifications.dnd);
     self.battery_warning.threshold = now.power.low_battery_percent;
+    self.battery.setChargeLimit(now.power.chargeLimit());
 
     const region_changed = !loader.regionEql(old.region, now.region);
     if (region_changed) applyRegion(self);

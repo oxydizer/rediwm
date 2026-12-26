@@ -677,6 +677,8 @@ def run(binary, directory, scenario, driver, editor):
         backend = ["--drm-fd", str(device.fileno())]
         driver_env = dict(env, LD_PRELOAD=str(driver), REDIWM_TEST_KMS_CASE=scenario,
                           REDIWM_TEST_SCANOUT_FD=str(storage.fileno()), REDIWM_TEST_NO_AUDIO="1")
+        if scenario == "settings-app":
+            settings_app.laptop(root, driver, driver_env)
         # Only these two lanes exercise the native login-manager and sleep
         # inhibitor protocol. Keep their real private mock service active.
         if scenario not in ("sleep", "login"):
