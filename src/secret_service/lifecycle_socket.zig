@@ -279,7 +279,7 @@ test "unexpected ancillary rights retire the channel instead of accepting a desc
     var lifecycle: protocol.Lifecycle = .{};
     const packet = try protocol.encode(1, .ready_unlocked);
     var iov: posix.iovec_const = .{ .base = &packet, .len = packet.len };
-    const header_data = std.mem.alignForward(usize, @sizeOf(c.cmsghdr), @sizeOf(usize));
+    const header_data = comptime std.mem.alignForward(usize, @sizeOf(c.cmsghdr), @sizeOf(usize));
     var control: [std.mem.alignForward(usize, header_data + @sizeOf(c_int), @sizeOf(usize))]u8 align(@alignOf(c.cmsghdr)) = @splat(0);
     const header: *c.cmsghdr = @ptrCast(&control);
     header.* = .{ .len = header_data + @sizeOf(c_int), .level = posix.SOL.SOCKET, .type = c.SCM.RIGHTS };
