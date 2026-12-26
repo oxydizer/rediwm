@@ -13,6 +13,7 @@
 struct graphics;
 struct gpu_image;
 struct desktop_idle_sample;
+struct desktop_window;
 
 enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
 struct server;
@@ -85,6 +86,7 @@ struct server {
   uint64_t workspace_focus[NATIVE_WORKSPACE_COUNT];
   bool workspace_desktop[NATIVE_WORKSPACE_COUNT];
   uint64_t newest_window, windows_revision, focused_window, pending_focus;
+  uint64_t focus_sequence;
   struct rediwm_snap work_area;
   struct lock guard, *locker;
   uint64_t lock_epoch;
@@ -99,6 +101,7 @@ struct server {
   uint32_t direct_keyboard_group; // confirmed locked layout across seat pauses
   struct surface *drag_icon;
   void (*sync_focus)(struct seat *);
+  bool (*switcher_valid)(struct seat *);
   // Seat-owned IME overlay ordering, absent from headless/nested backends.
   bool (*ime_order)(struct server *);
   struct wl_event_source *ime_refresh_idle;
@@ -129,6 +132,9 @@ bool compose_window(struct surface *, pixman_image_t *, struct rediwm_snap);
 uint32_t frame_time_ms(void);
 void ready(struct server *server);
 void repaint(struct server *server);
+bool desktop_switcher_draw(struct server *, struct rediwm_snap, const struct desktop_window *,
+                           size_t count, size_t total, size_t selected);
+void desktop_switcher_hide(struct server *);
 void desktop_layout_finish(struct server *server);
 void desktop_layout_sync(struct server *server);
 void software_frame(struct server *server);
@@ -235,7 +241,7 @@ struct surface {
   struct wl_resource *base, *shell, *role, *top, *pending;
   struct wl_listener buffer_destroy;
   char *app_id, *title;
-  uint64_t map_id, last_active;
+  uint64_t map_id, last_active, focus_order;
   uint32_t workspace_id;
   struct layer *layer;
   bool layer_role;

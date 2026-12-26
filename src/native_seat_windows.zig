@@ -25,7 +25,7 @@ fn presentAny(surface: *Surface) bool {
     return surface.map_id != 0 and isWindow(surface) and surface.base != null and surface.visual.buffer.*.image != null;
 }
 
-fn present(surface: *Surface) bool {
+pub fn present(surface: *Surface) bool {
     return presentAny(surface) and workspace.visible(surface);
 }
 
@@ -161,7 +161,7 @@ pub fn showMenu(raw: [*c]Surface, client: ?*c.struct_wl_client, binding: wl.Reso
     const show = host.*.show_window_menu orelse return;
     if (host.*.xdg_window_menu == null or host.*.dismiss_xdg_window_menu == null) return;
     const seat: *Seat = server.seat orelse return;
-    if (serial == 0 or client == null or binding == null or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or
+    if (serial == 0 or client == null or binding == null or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or seat.switcher_pointer_grab or
         wl.owner(Seat, binding) != seat or c.wl_resource_get_client(binding) != client or
         !xdgRootAllowed(seat, surface) or c.wl_resource_get_client(surface.base) != client or
         seat.panel_grab or seat.desktop_grab or seat.dismiss_grab or host.*.menu_open.?(host.*.context) or

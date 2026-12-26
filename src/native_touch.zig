@@ -133,7 +133,7 @@ fn down(data: Data, _: Parent, _: u32, time: u32, _: ?*c.struct_wl_surface, id: 
     c.idle_activity(server.seat);
     // An unsupported touch opener must not click through a just-retired
     // XDG window menu. Ordinary taskbar touch behavior is unchanged.
-    if (server.seat.*.xdg_menu_target != 0 or server.seat.*.xdg_menu_opener_grab) {
+    if (server.seat.*.switcher.count != 0 or server.seat.*.switcher_pointer_grab or server.seat.*.xdg_menu_target != 0 or server.seat.*.xdg_menu_opener_grab) {
         _ = c.seat_touch_focus(server.seat, null);
         return;
     }
