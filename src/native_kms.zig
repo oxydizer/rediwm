@@ -519,12 +519,21 @@ pub const Kms = struct {
             const offered = for (self.known[0..self.inventory.count]) |*info| {
                 if (c.strcmp(&info.name, &mode.name) == 0) break info.modes[0..info.mode_count];
             } else &.{};
-            const more = self.refusals.add(output.path.connector, &settings, .{ .width = mode.width, .height = mode.height, .refresh_mhz = mode.refresh_mhz }, offered);
+            const next = self.refusals.add(output.path.connector, &settings, .{ .width = mode.width, .height = mode.height, .refresh_mhz = mode.refresh_mhz }, offered);
             std.debug.print("native KMS: {s} refused {d}x{d} at {d} mHz; {s}\n", .{
                 std.mem.sliceTo(&mode.name, 0), mode.width, mode.height, mode.refresh_mhz,
-                if (more) "trying another mode" else "it stays off",
+                switch (next) {
+                    .another_mode => "trying another mode",
+                    .stays_off => "it stays off",
+                    .no_room => "too many displays refuse their modes",
+                },
             });
-            if (more) left = true else self.leaveScanout(output);
+            switch (next) {
+                .another_mode => left = true,
+                .stays_off => self.leaveScanout(output),
+                // Every retry has to exclude one more mode, or it never ends.
+                .no_room => return false,
+            }
         }
         return refused and left;
     }

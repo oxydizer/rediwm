@@ -134,6 +134,7 @@ drmModeConnectorPtr drmModeGetConnector(int fd, uint32_t id) {
     unsigned index = id - CONNECTOR;
     connector->mmWidth = 338;
     connector->mmHeight = 211;
+    if (inherited[1 - index]) connector->encoder_id = index + 1;
     connector->count_modes = index ? 2 : 4;
     connector->modes = calloc(connector->count_modes, sizeof(drmModeModeInfo));
     for (int i = 0; i < connector->count_modes; i++)
@@ -159,6 +160,14 @@ drmModeConnectorPtr drmModeGetConnector(int fd, uint32_t id) {
     connector->modes[1].clock = 7500;
   }
   return connector;
+}
+
+// Only the first controller can drive the second display (see below).
+drmModeEncoderPtr drmModeGetEncoder(int fd, uint32_t id) {
+  assert(fd == card && (id == 1 || id == 2));
+  drmModeEncoderPtr encoder = calloc(1, sizeof *encoder);
+  encoder->crtc_id = CRTC + 2 - id;
+  return encoder;
 }
 
 uint32_t drmModeConnectorGetPossibleCrtcs(int fd, const drmModeConnector *connector) {
@@ -462,6 +471,8 @@ int libseat_dispatch(struct libseat *seat, int timeout) {
   } else {
     assert(command == 'd' && seat->active);
     seat->listener->disable_seat(seat, seat->owner);
+    // The other session uses both displays.
+    if (!strncmp(scenario, "refused", 7)) inherited[0] = inherited[1] = true;
   }
   return 1;
 }

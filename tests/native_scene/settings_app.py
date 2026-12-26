@@ -981,6 +981,14 @@ def check_refused(env, binary, server, control, source, commands, monitor, launc
         assert refused() == 2 and ("disabled", 0) in displays.events, displays.events
         assert clint.config.read_bytes() == before
         assert clint.ask({"output": {"output": "NATIVE-2", "enabled": True}}) == "RejectedMode"
+        # Another session lights it. The first display comes back anyway, and
+        # that session's picture does not stay on the second one.
+        pause()
+        away = len(displays.events)
+        commands.sendall(b"e")
+        wait(lambda: mode() == (True, 1280, 800, 60000), "the display that works")
+        assert not mode("NATIVE-2")[0] and refused() == 2
+        assert ("disabled", 0) in displays.events[away:], displays.events[away:]
         # A new cable: plugging it in again is a new start.
         refusals.set()
         monitor.sendall(b"1")

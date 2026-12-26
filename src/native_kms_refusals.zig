@@ -77,6 +77,21 @@ pub const List = struct {
         return null;
     }
 
+    /// `present`: every connector the card has now. A dock takes its
+    /// connectors with it, and gets new ones when it comes back.
+    pub fn retain(self: *List, present: []const u32) void {
+        var i: usize = 0;
+        while (i < self.count) {
+            const connector = self.items[i].connector;
+            if (std.mem.findScalar(u32, present, connector) == null) self.forget(connector) else i += 1;
+        }
+    }
+
+    pub fn isOff(self: *const List, connector: u32) bool {
+        for (self.items[0..self.count]) |*item| if (item.connector == connector) return item.off;
+        return false;
+    }
+
     /// Unplugged, or its settings changed and work: next time is a new start.
     pub fn forget(self: *List, connector: u32) void {
         for (self.items[0..self.count], 0..) |*item, i| {
@@ -87,11 +102,18 @@ pub const List = struct {
         }
     }
 
-    /// `offered`: all modes of the display. False when none is left to try.
-    pub fn add(self: *List, connector: u32, settings: *const Settings, mode: Mode, offered: []const Mode) bool {
+    pub const Next = enum {
+        another_mode,
+        stays_off,
+        /// Not remembered: the next attempt would be the same one again.
+        no_room,
+    };
+
+    /// `offered`: all modes of the display.
+    pub fn add(self: *List, connector: u32, settings: *const Settings, mode: Mode, offered: []const Mode) Next {
         const item = self.find(connector, settings) orelse new: {
             self.forget(connector);
-            if (self.count == self.items.len) return false;
+            if (self.count == self.items.len) return .no_room;
             self.items[self.count] = .{ .connector = connector, .width = settings.width, .height = settings.height, .refresh_mhz = settings.refresh_mhz };
             self.count += 1;
             break :new &self.items[self.count - 1];
@@ -101,7 +123,7 @@ pub const List = struct {
             item.count += 1;
         }
         item.off = item.count == item.modes.len or item.best(offered, Refused.any) == null;
-        return !item.off;
+        return if (item.off) .stays_off else .another_mode;
     }
 };
 
@@ -121,7 +143,8 @@ test "native KMS refusals step down to a mode that works" {
     try t.expect(list.find(7, &settings) == null);
     const steps = [_]usize{ 0, 2, 1, 5, 6 };
     for (steps, 0..) |refused, i| {
-        try t.expectEqual(i + 1 < steps.len, list.add(7, &settings, modes[refused], &modes));
+        const next: List.Next = if (i + 1 < steps.len) .another_mode else .stays_off;
+        try t.expectEqual(next, list.add(7, &settings, modes[refused], &modes));
         const item = list.find(7, &settings).?;
         // Preferred is 4K at 120 Hz: not modest, but the display's own choice.
         if (i + 1 < steps.len) try t.expectEqual(steps[i + 1], item.choose(&modes, 1).?);
@@ -131,7 +154,7 @@ test "native KMS refusals step down to a mode that works" {
     var other = settings;
     other.refresh_mhz = 119_880;
     try t.expect(list.find(7, &other) == null);
-    try t.expect(list.add(7, &other, modes[1], &modes) and list.count == 1);
+    try t.expect(list.add(7, &other, modes[1], &modes) == .another_mode and list.count == 1);
     // Position, scale and brightness say nothing about the mode.
     other.x = 50;
     other.hdr_white = 200;
@@ -145,7 +168,23 @@ test "native KMS refusals end when a display has nothing else" {
     const modes = [_]Mode{ .{ .width = 800, .height = 600, .refresh_mhz = 60_000 }, .{ .width = 640, .height = 480, .refresh_mhz = 60_000 } };
     const settings: Settings = .{ .enabled = true };
     var list: List = .{};
-    try t.expect(list.add(1, &settings, modes[0], &modes));
+    try t.expectEqual(.another_mode, list.add(1, &settings, modes[0], &modes));
     try t.expectEqual(1, list.find(1, &settings).?.choose(&modes, 0).?);
-    try t.expect(!list.add(1, &settings, modes[1], &modes));
+    try t.expectEqual(.stays_off, list.add(1, &settings, modes[1], &modes));
+    try t.expect(list.isOff(1) and !list.isOff(2));
+}
+
+test "native KMS refusals make room when connectors are gone" {
+    const t = std.testing;
+    const modes = [_]Mode{.{ .width = 800, .height = 600, .refresh_mhz = 60_000 }};
+    const settings: Settings = .{ .enabled = true };
+    var list: List = .{};
+    for (0..c.MAX_HEADS) |i| try t.expectEqual(.stays_off, list.add(@intCast(10 + i), &settings, modes[0], &modes));
+    // Full is not "off": nothing was remembered, so it must not be retried.
+    try t.expectEqual(.no_room, list.add(99, &settings, modes[0], &modes));
+    try t.expect(!list.isOff(99));
+    // The dock came back with other connectors; one display stayed.
+    list.retain(&.{ 12, 99 });
+    try t.expect(list.count == 1 and list.isOff(12));
+    try t.expectEqual(.stays_off, list.add(99, &settings, modes[0], &modes));
 }

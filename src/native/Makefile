@@ -155,7 +155,7 @@ $(out)/kms.zig: $(out)/direct.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmab
 .PHONY: test-kms
 test-kms: $(out)/kms.zig
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_kms_modules.zig -Mnative_scene=$< -femit-bin=$(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1)
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/kms_outputs.zig -Mnative_scene=$< $(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1)
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep kms_refusals -Mroot=../../tests/native_scene/kms_outputs.zig --dep native_scene -Mkms_refusals=../native_kms_refusals.zig -Mnative_scene=$< $(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1)
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_kms_repair.zig -Mnative_scene=$<
 
 .PHONY: test-transactions

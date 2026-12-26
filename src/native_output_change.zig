@@ -170,7 +170,10 @@ const Task = struct {
                 }
                 // Refused before, at login for example: another mode is shown
                 // for it, and that is not what was asked for.
-                if (!inEffect(try live.list(host, change.arena.allocator()), wanted)) {
+                // On the stack: with the trial applied, nothing may fail
+                // between here and `restore`.
+                var shown: [max_outputs]Info = undefined;
+                if (!inEffect(shown[0..native.desktop_outputs(host.server, &shown, shown.len)], wanted)) {
                     restore(host);
                     return error.RejectedMode;
                 }

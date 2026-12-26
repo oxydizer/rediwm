@@ -152,6 +152,14 @@ fn describe(fd: c_int, connector: *const c.drmModeConnector, index: usize, host:
     return path;
 }
 
+fn drivenBy(fd: c_int, connector: *const c.drmModeConnector, crtcs: []const u32) u32 {
+    if (connector.encoder_id == 0) return 0;
+    const encoder: *c.drmModeEncoder = c.drmModeGetEncoder(fd, connector.encoder_id) orelse return 0;
+    defer c.drmModeFreeEncoder(encoder);
+    const index = std.mem.findScalar(u32, crtcs, encoder.crtc_id) orelse return 0;
+    return @as(u32, 1) << @intCast(index);
+}
+
 const DiscoveryPolicy = enum { idle_only, probe, managed_takeover };
 
 fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MAX_HEADS]Path, inventory: ?*c.struct_kms_inventory) Error!usize {
@@ -172,21 +180,40 @@ fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MA
         }
         available |= bit;
     }
-    var routing: Routing = .{ .preferred = if (policy != .idle_only) active else 0 };
+    const connector_ids: []const u32 = if (resources.count_connectors > 0) resources.connectors[0..@intCast(resources.count_connectors)] else &.{};
+    const refusals = refusalsOf(inventory);
+    if (refusals) |list| list.retain(connector_ids);
+    // Controllers lit for a display that refused all its modes here, and
+    // those lit for any other one.
+    var for_refused: u32 = 0;
+    var for_others: u32 = 0;
+    var possible: [c.MAX_HEADS]u32 = @splat(0);
     var count: usize = 0;
     var primary: ?usize = null;
-    for (0..@intCast(@max(0, resources.count_connectors))) |i| {
-        const connector: *c.drmModeConnector = c.drmModeGetConnector(fd, resources.connectors[i]) orelse return error.Unavailable;
+    for (connector_ids, 0..) |id, i| {
+        const connector: *c.drmModeConnector = c.drmModeGetConnector(fd, id) orelse return error.Unavailable;
         defer c.drmModeFreeConnector(connector);
         var first = false;
-        const path = try describe(fd, connector, i, host, &first, inventory) orelse continue;
+        const described = try describe(fd, connector, i, host, &first, inventory);
+        if (policy == .managed_takeover) {
+            const lit = drivenBy(fd, connector, crtcs);
+            if (described == null and refusals != null and refusals.?.isOff(id)) for_refused |= lit else for_others |= lit;
+        }
+        const path = described orelse continue;
         if (count == c.MAX_HEADS) return error.Unavailable;
         if (first and primary == null) primary = count;
         paths[count] = path;
-        routing.possible[count] = c.drmModeConnectorGetPossibleCrtcs(fd, connector) & available;
-        var seen: u32 = 0;
-        if (!routing.assign(count, &seen)) return error.Unavailable;
+        possible[count] = c.drmModeConnectorGetPossibleCrtcs(fd, connector) & available;
         count += 1;
+    }
+    // Another session can light a display that stays off here. That one is
+    // known, so it does not stand in the way of the displays that work.
+    const stale = active & for_refused & ~for_others;
+    active &= ~stale;
+    var routing: Routing = .{ .preferred = if (policy != .idle_only) active else 0, .possible = possible };
+    for (0..count) |output| {
+        var seen: u32 = 0;
+        if (!routing.assign(output, &seen)) return error.Unavailable;
     }
     // Never leave a previous session's scanout on an unmanaged head.
     // Refuse before any modeset if an active controller is not covered by
@@ -195,6 +222,12 @@ fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MA
         for (routing.owner[0..crtcs.len], 0..) |owner, i| {
             if (active & (@as(u32, 1) << @intCast(i)) != 0 and owner == null) return error.Unavailable;
         }
+    }
+    // Nothing is refused from here on. A stale one that gets a new owner is
+    // replaced by its modeset.
+    for (crtcs, routing.owner[0..crtcs.len], 0..) |id, owner, i| {
+        if (stale & (@as(u32, 1) << @intCast(i)) != 0 and owner == null and
+            c.drmModeSetCrtc(fd, id, 0, 0, 0, null, 0, null) != 0) return error.Unavailable;
     }
     for (crtcs, routing.owner[0..crtcs.len], 0..) |id, owner, i| {
         const path = &paths[owner orelse continue];
