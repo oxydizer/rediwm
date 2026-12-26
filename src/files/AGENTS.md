@@ -480,8 +480,8 @@ configuration is not checked).
   Files. The worker reads JPEG and PNG through `thumb_codec.c`, which decodes
   JPEG at 1/2–1/8 inside libjpeg's DCT and streams PNG rows into an
   area-averaging downscaler, so no full raster exists. Files itself calls that
-  codec only for the shared cache, the video helper's output, and originals
-  when no worker is installed (FreeBSD). Re-measure before changing this.
+  codec only for the shared cache, the video helper's output, and originals on
+  FreeBSD, which has no worker. Re-measure before changing this.
 * **One thumbnail service per process** (`thumbs.zig`): two nice'd workers
   and a single eventfd. The UI gathers current viewport requests from all
   windows, queues visible rows before nearby prefetch, and reserves at most

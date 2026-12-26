@@ -16,8 +16,8 @@ The file manager. Space opens images, PDFs and text files.
   Name clashes ask Skip/Rename/Cancel, nothing is overwritten, and paths
   outside the destination are rejected. No passworded archives, links or
   special files yet.
-- **Thumbnails:** JPEG and PNG are decoded without GdkPixbuf (it's slow and
-  goes through sandboxed loaders). Shared freedesktop cache in
+- **Thumbnails:** every picture is decoded in a separate sandboxed process.
+  HEIC and AVIF need `libheif`. Shared freedesktop cache in
   `$XDG_CACHE_HOME/thumbnails`. `REDIWM_FILES_THUMBNAILS=0` turns them off.
 - **Devices:** USB sticks and drives show up via UDisks2. Eject means unmount,
   the device stays listed, dimmed. `REDIWM_FILES_DEVICES=0` disables it.

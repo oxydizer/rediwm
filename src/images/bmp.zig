@@ -1,159 +1,214 @@
-//! Bounded Windows 24-bit BI_RGB decoding. Other BMP variants remain with the
-//! host's loader. Input rows contain BGR triples and are padded to four bytes.
+//! Windows bitmaps: every BMP header since OS/2 1.x, 1 to 32 bits per pixel,
+//! bit masks and run-length encoding, and the same data inside ICO files.
 const std = @import("std");
+const Whole = @import("photo.zig").Whole;
 
-pub const Box = struct { w: i32, h: i32 };
-pub const Raster = struct { pixels: []u32, w: i32, h: i32, src_w: i32, src_h: i32 };
+pub fn load(a: std.mem.Allocator, bytes: []const u8, limit: usize) !Whole {
+    if (bytes.len < 18 or !std.mem.startsWith(u8, bytes, "BM")) return error.InvalidImage;
+    const offset = std.mem.readInt(u32, bytes[10..14], .little);
+    if (offset < 14) return error.InvalidImage;
+    return decode(a, bytes[14..], offset - 14, limit);
+}
 
-pub fn load(a: std.mem.Allocator, bytes: []const u8, box: ?Box, max_pixels: i64) !?Raster {
-    if (bytes.len < 2 or !std.mem.eql(u8, bytes[0..2], "BM")) return null;
-    if (bytes.len < 18) return error.InvalidImage;
-    // BITMAPINFOHEADER only: leave palettes, bit masks and color profiles on
-    // the compatibility path rather than silently ignoring them.
-    if (std.mem.readInt(u32, bytes[14..18], .little) != 40) return null;
-    if (bytes.len < 54) return error.InvalidImage;
-    if (std.mem.readInt(u16, bytes[28..30], .little) != 24 or std.mem.readInt(u32, bytes[30..34], .little) != 0) return null;
-    if (std.mem.readInt(u16, bytes[26..28], .little) != 1) return error.InvalidImage;
+/// The bitmap of an ICO entry: no file header, twice the height, and a 1-bit
+/// mask after the pixels.
+pub fn loadIcon(a: std.mem.Allocator, dib: []const u8, limit: usize) !Whole {
+    return decode(a, dib, null, limit);
+}
 
-    const width = std.mem.readInt(i32, bytes[18..22], .little);
-    const height = std.mem.readInt(i32, bytes[22..26], .little);
-    if (width <= 0 or height == 0) return error.InvalidImage;
-    const abs_height: i64 = if (height < 0) -@as(i64, height) else height;
-    if (width > 32768 or abs_height > 32768 or @as(i64, width) * abs_height > @min(max_pixels, 32 << 20)) return error.ImageTooLarge;
+fn decode(a: std.mem.Allocator, dib: []const u8, pixel_offset: ?usize, limit: usize) !Whole {
+    const icon = pixel_offset == null;
+    if (dib.len < 4) return error.InvalidImage;
+    const header_len: usize = std.mem.readInt(u32, dib[0..4], .little);
+    if (header_len != 12 and (header_len < 40 or header_len > 1024)) return error.UnsupportedFormat;
+    if (dib.len < header_len) return error.InvalidImage;
+    const old = header_len == 12;
+    const width: i64 = if (old) std.mem.readInt(u16, dib[4..6], .little) else std.mem.readInt(i32, dib[4..8], .little);
+    var height: i64 = if (old) std.mem.readInt(u16, dib[6..8], .little) else std.mem.readInt(i32, dib[8..12], .little);
+    const depth = std.mem.readInt(u16, if (old) dib[10..12] else dib[14..16], .little);
+    const compression: u32 = if (old) 0 else std.mem.readInt(u32, dib[16..20], .little);
+    const top_down = height < 0;
+    if (top_down) height = -height;
+    if (icon) height = @divTrunc(height, 2);
+    if (width <= 0 or height <= 0) return error.InvalidImage;
+    if (width > 32768 or height > 32768 or width * height > limit) return error.ImageTooLarge;
+    const w: usize = @intCast(width);
+    const h: usize = @intCast(height);
 
-    const sw: usize = @intCast(width);
-    const sh: usize = @intCast(abs_height);
-    const stride = (sw * 3 + 3) & ~@as(usize, 3);
-    const offset: usize = std.mem.readInt(u32, bytes[10..14], .little);
-    if (offset < 54 or offset > bytes.len or sh > (bytes.len - offset) / stride) return error.InvalidImage;
-    const data = bytes[offset..][0 .. stride * sh];
-
-    var dw = sw;
-    var dh = sh;
-    if (box) |bounds| {
-        if (bounds.w <= 0 or bounds.h <= 0) return error.InvalidImage;
-        const bw = @min(sw, @as(usize, @intCast(bounds.w)));
-        const bh = @min(sh, @as(usize, @intCast(bounds.h)));
-        if (bw * sh <= bh * sw) {
-            dw = bw;
-            dh = @max(1, (sh * dw + sw / 2) / sw);
-        } else {
-            dh = bh;
-            dw = @max(1, (sw * dh + sh / 2) / sh);
-        }
+    var red: u32 = 0;
+    var green: u32 = 0;
+    var blue: u32 = 0;
+    var alpha: u32 = 0;
+    var tables = header_len;
+    const run_length = compression == 1 or compression == 2;
+    switch (compression) {
+        0 => switch (depth) {
+            1, 4, 8, 24 => {},
+            16 => {
+                red = 0x7c00;
+                green = 0x03e0;
+                blue = 0x001f;
+            },
+            32 => {
+                red = 0xff0000;
+                green = 0xff00;
+                blue = 0xff;
+                // The fourth byte is unused in a BMP and is alpha in an icon.
+                if (icon) alpha = 0xff000000;
+            },
+            else => return error.InvalidImage,
+        },
+        1 => if (depth != 8) return error.InvalidImage,
+        2 => if (depth != 4) return error.InvalidImage,
+        3, 6 => {
+            if (depth != 16 and depth != 32) return error.InvalidImage;
+            // A 40-byte header has the masks after it; a longer one, inside.
+            const with_alpha = if (header_len == 40) compression == 6 else header_len >= 56;
+            const masks_end: usize = if (with_alpha) 56 else 52;
+            if (dib.len < masks_end) return error.InvalidImage;
+            tables = @max(tables, masks_end);
+            red = std.mem.readInt(u32, dib[40..44], .little);
+            green = std.mem.readInt(u32, dib[44..48], .little);
+            blue = std.mem.readInt(u32, dib[48..52], .little);
+            if (with_alpha) alpha = std.mem.readInt(u32, dib[52..56], .little);
+        },
+        else => return error.UnsupportedFormat, // A JPEG or PNG for printers.
     }
 
-    const pixels = try a.alloc(u32, dw * dh);
-    const result: Raster = .{ .pixels = pixels, .w = @intCast(dw), .h = @intCast(dh), .src_w = width, .src_h = @intCast(sh) };
-    if (sw == dw and sh == dh) {
-        for (0..sh) |y| {
-            const row = (if (height < 0) y else sh - 1 - y) * stride;
-            for (pixels[y * sw ..][0..sw], 0..) |*dest, x| {
-                const p = row + x * 3;
-                dest.* = 0xff000000 | (@as(u32, data[p + 2]) << 16) | (@as(u32, data[p + 1]) << 8) | data[p];
+    var palette: [256]u32 = @splat(0xff000000);
+    if (depth <= 8) {
+        const all = @as(usize, 1) << @intCast(depth);
+        const used: usize = if (old) 0 else std.mem.readInt(u32, dib[32..36], .little);
+        const count = if (used == 0 or used > all) all else used;
+        const entry_len: usize = if (old) 3 else 4;
+        const end = tables + count * entry_len;
+        if (end > dib.len) return error.InvalidImage;
+        for (0..count) |index| {
+            const entry = dib[tables + index * entry_len ..];
+            palette[index] = opaquePixel(entry[2], entry[1], entry[0]);
+        }
+        tables = end;
+    }
+    const start = pixel_offset orelse tables;
+    if (start > dib.len) return error.InvalidImage;
+    const data = dib[start..];
+
+    const pixels = try a.alloc(u32, w * h);
+    errdefer a.free(pixels);
+    if (run_length) {
+        if (top_down) return error.InvalidImage;
+        @memset(pixels, palette[0]);
+        runLength(data, depth == 4, pixels, w, h, &palette);
+        return .{ .pixels = pixels, .w = w, .h = h };
+    }
+    const stride = (w * depth + 31) / 32 * 4;
+    if (data.len / stride < h) return error.InvalidImage;
+    var any_alpha = false;
+    for (0..h) |y| {
+        const row = data[(if (top_down) y else h - 1 - y) * stride ..][0..stride];
+        const out = pixels[y * w ..][0..w];
+        switch (depth) {
+            1 => for (out, 0..) |*pixel, x| {
+                pixel.* = palette[(row[x / 8] >> @intCast(7 - x % 8)) & 1];
+            },
+            4 => for (out, 0..) |*pixel, x| {
+                pixel.* = palette[if (x % 2 == 0) row[x / 2] >> 4 else row[x / 2] & 15];
+            },
+            8 => for (out, row[0..w]) |*pixel, index| {
+                pixel.* = palette[index];
+            },
+            24 => for (out, 0..) |*pixel, x| {
+                pixel.* = opaquePixel(row[x * 3 + 2], row[x * 3 + 1], row[x * 3]);
+            },
+            else => for (out, 0..) |*pixel, x| {
+                const value: u32 = if (depth == 16) std.mem.readInt(u16, row[x * 2 ..][0..2], .little) else std.mem.readInt(u32, row[x * 4 ..][0..4], .little);
+                const a8: u32 = if (alpha == 0) 255 else channel(value, alpha);
+                any_alpha = any_alpha or a8 != 0;
+                pixel.* = a8 << 24 | channel(value, red) << 16 | channel(value, green) << 8 | channel(value, blue);
+            },
+        }
+    }
+    // Many writers declare an alpha channel and leave it zero.
+    const real_alpha = alpha != 0 and any_alpha;
+    if (alpha != 0) for (pixels) |*pixel| {
+        pixel.* = if (real_alpha) premultiply(pixel.*) else pixel.* | 0xff000000;
+    };
+    if (icon and !real_alpha) {
+        const mask_stride = (w + 31) / 32 * 4;
+        const mask = data[stride * h ..];
+        // Some files leave the mask out; then the icon is opaque.
+        if (mask.len / mask_stride >= h) for (0..h) |y| {
+            const row = mask[(if (top_down) y else h - 1 - y) * mask_stride ..][0..mask_stride];
+            for (pixels[y * w ..][0..w], 0..) |*pixel, x| {
+                if ((row[x / 8] >> @intCast(7 - x % 8)) & 1 != 0) pixel.* = 0;
             }
-        }
-        return result;
+        };
     }
-    // Read the mapped source rows directly. Only allocate the output raster,
-    // and average each source pixel once for reduced sizes.
-    for (0..dh) |y| {
-        const first_y = edge(y, sh, dh);
-        const last_y = edge(y + 1, sh, dh);
-        for (0..dw) |x| {
-            const first_x = edge(x, sw, dw);
-            const last_x = edge(x + 1, sw, dw);
-            var r: u64 = 0;
-            var g: u64 = 0;
-            var b: u64 = 0;
-            for (first_y..last_y) |sy| {
-                const row = (if (height < 0) sy else sh - 1 - sy) * stride;
-                for (first_x..last_x) |sx| {
-                    const p = row + sx * 3;
-                    b += data[p];
-                    g += data[p + 1];
-                    r += data[p + 2];
+    return .{ .pixels = pixels, .w = w, .h = h };
+}
+
+/// Fills what the runs cover; the rest stays as it is. Damaged data stops it.
+fn runLength(data: []const u8, nibbles: bool, pixels: []u32, w: usize, h: usize, palette: *const [256]u32) void {
+    var x: usize = 0;
+    var y: usize = 0; // From the bottom.
+    var at: usize = 0;
+    while (at + 2 <= data.len and y < h) {
+        const count: usize = data[at];
+        const value = data[at + 1];
+        at += 2;
+        const row = pixels[(h - 1 - y) * w ..][0..w];
+        if (count > 0) {
+            for (0..count) |i| {
+                if (x == w) break;
+                row[x] = palette[if (!nibbles) value else if (i % 2 == 0) value >> 4 else value & 15];
+                x += 1;
+            }
+            continue;
+        }
+        switch (value) {
+            0 => {
+                x = 0;
+                y += 1;
+            },
+            1 => return,
+            2 => {
+                if (at + 2 > data.len) return;
+                x = @min(w, x + data[at]);
+                y += data[at + 1];
+                at += 2;
+            },
+            else => {
+                const literal: usize = value;
+                const len = if (nibbles) (literal + 1) / 2 else literal;
+                if (at + len > data.len) return;
+                for (0..literal) |i| {
+                    if (x == w) break;
+                    const byte = data[at + if (nibbles) i / 2 else i];
+                    row[x] = palette[if (!nibbles) byte else if (i % 2 == 0) byte >> 4 else byte & 15];
+                    x += 1;
                 }
-            }
-            const count: u64 = (last_x - first_x) * (last_y - first_y);
-            pixels[y * dw + x] = 0xff000000 | (channel(r, count) << 16) | (channel(g, count) << 8) | channel(b, count);
+                at += len + len % 2;
+            },
         }
     }
-    return result;
 }
 
-fn edge(index: usize, source: usize, dest: usize) usize {
-    return (index * source + dest - 1) / dest;
+fn opaquePixel(r: u8, g: u8, b: u8) u32 {
+    return 0xff000000 | @as(u32, r) << 16 | @as(u32, g) << 8 | b;
 }
 
-fn channel(sum: u64, count: u64) u32 {
-    return @intCast((sum + count / 2) / count);
+fn channel(value: u32, mask: u32) u32 {
+    if (mask == 0) return 0;
+    const shift: u5 = @intCast(@ctz(mask));
+    const max: u64 = mask >> shift;
+    return @intCast((@as(u64, (value & mask) >> shift) * 255 + max / 2) / max);
 }
 
-/// A 3x2 BI_RGB image with three padding bytes per stored row.
-pub fn testFixture(top_down: bool) [78]u8 {
-    var bytes: [78]u8 = @splat(0);
-    bytes[0..2].* = "BM".*;
-    std.mem.writeInt(u32, bytes[2..6], bytes.len, .little);
-    std.mem.writeInt(u32, bytes[10..14], 54, .little);
-    std.mem.writeInt(u32, bytes[14..18], 40, .little);
-    std.mem.writeInt(i32, bytes[18..22], 3, .little);
-    std.mem.writeInt(i32, bytes[22..26], if (top_down) -2 else 2, .little);
-    std.mem.writeInt(u16, bytes[26..28], 1, .little);
-    std.mem.writeInt(u16, bytes[28..30], 24, .little);
-    const top = [12]u8{ 0, 0, 255, 0, 255, 0, 255, 0, 0, 11, 22, 33 };
-    const bottom = [12]u8{ 0, 0, 0, 255, 255, 255, 0, 255, 255, 33, 22, 11 };
-    bytes[54..66].* = if (top_down) top else bottom;
-    bytes[66..78].* = if (top_down) bottom else top;
-    return bytes;
-}
-
-test "24-bit BMP handles padded bottom-up and top-down rows" {
-    const a = std.testing.allocator;
-    for ([_]bool{ false, true }) |top_down| {
-        const bytes = testFixture(top_down);
-        const full = (try load(a, &bytes, .{ .w = 8, .h = 8 }, 6)).?;
-        defer a.free(full.pixels);
-        try std.testing.expectEqual(@as(i32, 3), full.w);
-        try std.testing.expectEqual(@as(i32, 2), full.h);
-        try std.testing.expectEqualSlices(u32, &.{ 0xffff0000, 0xff00ff00, 0xff0000ff, 0xff000000, 0xffffffff, 0xffffff00 }, full.pixels);
-    }
-}
-
-test "BMP thumbnail scales once, keeps source dimensions and averages the pixels" {
-    const a = std.testing.allocator;
-    const bytes = testFixture(false);
-    const scaled = (try load(a, &bytes, .{ .w = 2, .h = 1 }, 6)).?;
-    defer a.free(scaled.pixels);
-    try std.testing.expectEqual(@as(i32, 3), scaled.src_w);
-    try std.testing.expectEqual(@as(i32, 2), scaled.src_h);
-    try std.testing.expectEqual(@as(i32, 2), scaled.w);
-    try std.testing.expectEqual(@as(i32, 1), scaled.h);
-    try std.testing.expectEqualSlices(u32, &.{ 0xff808040, 0xff808080 }, scaled.pixels);
-}
-
-test "BMP checks the supported header, source budget and complete padded rows" {
-    const a = std.testing.allocator;
-    var bytes = testFixture(false);
-    try std.testing.expectEqual(null, try load(a, "PNG", null, 6));
-    try std.testing.expectError(error.ImageTooLarge, load(a, &bytes, .{ .w = 1, .h = 1 }, 5));
-    try std.testing.expectError(error.InvalidImage, load(a, bytes[0 .. bytes.len - 1], null, 6));
-    std.mem.writeInt(u32, bytes[10..14], 53, .little);
-    try std.testing.expectError(error.InvalidImage, load(a, &bytes, null, 6));
-    std.mem.writeInt(u32, bytes[10..14], 54, .little);
-    std.mem.writeInt(i32, bytes[22..26], std.math.minInt(i32), .little);
-    try std.testing.expectError(error.ImageTooLarge, load(a, &bytes, null, 6));
-}
-
-test "other BMP variants are left for the legacy loader" {
-    const a = std.testing.allocator;
-    var bytes = testFixture(false);
-    std.mem.writeInt(u16, bytes[28..30], 32, .little);
-    try std.testing.expectEqual(null, try load(a, &bytes, null, 6));
-    std.mem.writeInt(u16, bytes[28..30], 24, .little);
-    std.mem.writeInt(u32, bytes[30..34], 3, .little);
-    try std.testing.expectEqual(null, try load(a, &bytes, null, 6));
-    std.mem.writeInt(u32, bytes[30..34], 0, .little);
-    std.mem.writeInt(u32, bytes[14..18], 124, .little);
-    try std.testing.expectEqual(null, try load(a, &bytes, null, 6));
+pub fn premultiply(pixel: u32) u32 {
+    const alpha = pixel >> 24;
+    if (alpha == 255) return pixel;
+    const r = (((pixel >> 16) & 0xff) * alpha + 127) / 255;
+    const g = (((pixel >> 8) & 0xff) * alpha + 127) / 255;
+    const b = ((pixel & 0xff) * alpha + 127) / 255;
+    return alpha << 24 | r << 16 | g << 8 | b;
 }
