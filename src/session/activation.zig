@@ -104,7 +104,7 @@ pub fn takeRequest(environ: std.process.Environ, request: []const u8) bool {
 const secret_reports = @import("secret_lifecycle_reports.zig");
 
 pub fn reportLocked(environ: std.process.Environ, locked: bool) void {
-    const report = if (locked) "locked" else "unlocked";
+    const report: []const u8 = if (locked) "locked" else "unlocked";
     if (secretReportsRequested(environ)) {
         reportSecretPacket(environ, report);
         return;
