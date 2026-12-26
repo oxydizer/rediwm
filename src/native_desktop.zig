@@ -273,7 +273,7 @@ const Host = struct {
     guard: ?*Guard = null,
     managed_seat: bool,
     supervised_session: bool = false,
-    autostart_gate: @import("session/autostart_policy.zig").Gate = .{},
+    session_clients: native_session.Clients = .{},
     xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
@@ -517,7 +517,7 @@ const Host = struct {
         const self = from(context);
         result catch return native.desktop_session_failed(self.server);
         std.log.info("native session ready on {s}", .{self.socket});
-        self.launchSessionClients();
+        self.session_clients.start(self.verifiedLogin(), if (self.preferences) |*prefs| prefs else null, self.app.?.worker, self.loop, self.env);
         if (self.benchmark_fd) |fd| {
             self.benchmark_source = self.loop.addFd(*Host, fd, .{ .readable = true }, benchmarkFd, self) catch blk: {
                 self.closeBenchmark();
@@ -685,22 +685,6 @@ const Host = struct {
         const reply = self.benchmarkReply(command[0..@intCast(got)], &response);
         if (std.posix.system.send(fd, reply.ptr, reply.len, std.posix.MSG.DONTWAIT | std.posix.MSG.NOSIGNAL) != reply.len) self.closeBenchmark();
         return 0;
-    }
-
-    fn launchSessionClients(self: *Host) void {
-        const app = if (self.app) |*value| value else return;
-        // The first physical frame and supervisor acknowledgment are already
-        // established. Enqueue work on the desktop worker, never run a
-        // configured shell or read disk on the compositor dispatch thread.
-        const policy = @import("session/autostart_policy.zig");
-        const prefs = if (self.preferences) |*value| value else null;
-        policy.dispatch(&self.autostart_gate, self.verifiedLogin(), true, if (prefs) |value| value.autostart else &.{}, if (prefs) |value| value.notifications.daemon else "", config.loader.isDesktopClient, app.worker, enqueueAutostart);
-    }
-
-    fn enqueueAutostart(context: *anyopaque, kind: @import("session/autostart_policy.zig").Launch, command: []const u8) void {
-        const worker: *watcher.Worker = @ptrCast(@alignCast(context));
-        if (!worker.launchShortcut(if (kind == .restore_alarms) .restore_alarms else .shell, command, 0))
-            std.log.warn("could not queue native session client", .{});
     }
 
     fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
@@ -2167,6 +2151,7 @@ const Host = struct {
         if (self.capture_disk) |disk| disk.destroy();
         self.capture_disk = null;
         self.readiness.deinit();
+        self.session_clients.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
         self.brightness.deinit(self);

@@ -5,6 +5,21 @@ const wire = dbus.wire;
 const ActionPair = @import("toast.zig").ActionPair;
 const image_mod = @import("image.zig");
 
+/// Both hosts check for an existing service before starting a configured daemon.
+pub fn queryOwner(allocator: std.mem.Allocator, conn: *dbus.Connection, owner: *anyopaque, callback: dbus.Connection.Callback) !void {
+    var body = wire.Writer{ .allocator = allocator };
+    defer body.deinit();
+    try body.string("org.freedesktop.Notifications");
+    _ = try conn.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", &body, owner, callback, 5000);
+}
+
+pub fn unowned(result: dbus.Connection.Failure!wire.Message) bool {
+    const message = result catch return false;
+    if (message.kind != .method_return) return false;
+    var body = message.body;
+    return !(body.boolean() catch true);
+}
+
 pub fn For(comptime Manager: type) type {
     return struct {
         pub fn handleGetCapabilities(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) anyerror!void {

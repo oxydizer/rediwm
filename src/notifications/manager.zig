@@ -667,10 +667,7 @@ fn onHello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.F
             log.warn("notifications: RequestName failed: {}", .{err});
         };
     } else {
-        var body = wire.Writer{ .allocator = mgr.allocator };
-        defer body.deinit();
-        body.string(bus_interface) catch return;
-        _ = conn.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", &body, mgr, externalOwner, 5000) catch |err| {
+        dbus_handlers.queryOwner(mgr.allocator, conn, mgr, externalOwner) catch |err| {
             log.warn("notification daemon ownership lookup failed: {}", .{err});
         };
     }
@@ -686,11 +683,8 @@ fn onHello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.F
 
 fn externalOwner(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
     const mgr: *Manager = @ptrCast(@alignCast(owner orelse return));
-    const message = result catch return;
-    if (message.kind != .method_return) return;
-    var body = message.body;
-    if (body.boolean() catch true) return;
-    @import("../config_runtime/actions.zig").spawnHelper(mgr.server, mgr.server.config.notifications.daemon);
+    if (dbus_handlers.unowned(result))
+        @import("../config_runtime/actions.zig").spawnHelper(mgr.server, mgr.server.config.notifications.daemon);
 }
 
 fn onRequestName(_: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {

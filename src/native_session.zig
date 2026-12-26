@@ -3,6 +3,11 @@ const std = @import("std");
 const config = @import("config");
 const i18n = @import("i18n");
 const a = std.heap.c_allocator;
+const dbus = @import("dbus");
+const wl = @import("wayland").server.wl;
+const policy = @import("session/autostart_policy.zig");
+const notifications = @import("notifications/dbus_handlers.zig");
+const Worker = @import("desktop/watcher.zig").Worker;
 
 pub fn loadPreferences(env: std.process.Environ, io: std.Io) ?config.loader.Config {
     const path = config.path.resolvePath(env, a) catch return null;
@@ -39,6 +44,60 @@ pub fn childEnvironment(env: std.process.Environ, prefs: ?*const config.loader.C
     @import("session/native_launch.zig").clearSelectors(&child);
     return child;
 }
+
+/// The desktop owns both the worker and the preferences until after deinit.
+pub const Clients = struct {
+    gate: policy.Gate = .{},
+    opener: dbus.Opener = .{},
+    connection: ?*dbus.Connection = null,
+    worker: ?*Worker = null,
+    daemon: []const u8 = "",
+
+    /// Called only after the supervisor acknowledges display publication.
+    pub fn start(self: *Clients, verified: bool, prefs: ?*const config.loader.Config, worker: *Worker, loop: *wl.EventLoop, env: std.process.Environ) void {
+        if (!verified or self.gate.launched) return;
+        self.worker = worker;
+        self.daemon = if (prefs) |value| value.notifications.daemon else "";
+        policy.dispatch(&self.gate, verified, true, if (prefs) |value| value.autostart else &.{}, self.daemon, config.loader.isDesktopClient, worker, enqueue);
+        // The ordinary autostart list filters this command to avoid duplicates.
+        if (self.daemon.len == 0) return;
+        const address = env.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return;
+        self.opener.start(a, loop, address, false, self, opened) catch |err|
+            std.log.warn("notification daemon bus unavailable: {t}", .{err});
+    }
+
+    pub fn deinit(self: *Clients) void {
+        self.worker = null;
+        self.opener.cancel();
+        if (self.connection) |conn| conn.destroy();
+    }
+
+    fn enqueue(context: *anyopaque, kind: policy.Launch, command: []const u8) void {
+        const worker: *Worker = @ptrCast(@alignCast(context));
+        if (!worker.launchShortcut(if (kind == .restore_alarms) .restore_alarms else .shell, command, 0))
+            std.log.warn("could not queue native session client", .{});
+    }
+
+    fn opened(context: ?*anyopaque, result: anyerror!*dbus.Connection) void {
+        const self: *Clients = @ptrCast(@alignCast(context.?));
+        const conn = result catch return;
+        self.connection = conn;
+        _ = conn.hello(self, hello) catch conn.close();
+    }
+
+    fn hello(context: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!dbus.wire.Message) void {
+        const message = result catch return conn.close();
+        if (message.kind != .method_return) return conn.close();
+        notifications.queryOwner(a, conn, context.?, ownerReply) catch conn.close();
+    }
+
+    fn ownerReply(context: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!dbus.wire.Message) void {
+        const self: *Clients = @ptrCast(@alignCast(context.?));
+        defer conn.close();
+        const worker = self.worker orelse return;
+        if (notifications.unowned(result)) enqueue(worker, .shell, self.daemon);
+    }
+};
 
 test "native autostart children inherit region and scope policy" {
     var prefs = try config.loader.parse(std.testing.allocator,
