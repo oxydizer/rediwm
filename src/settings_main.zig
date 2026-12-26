@@ -56,4 +56,9 @@ pub fn main(init: std.process.Init) !void {
         .min_width = ControlCenter.min_width,
         .min_height = ControlCenter.min_height,
     });
+    // Another launch must get a window of its own from here on.
+    single.detach();
+    single.close();
+    cc.flushSliderLive();
+    server.finishSaves();
 }

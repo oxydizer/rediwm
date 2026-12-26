@@ -8,9 +8,11 @@ import signal
 import socket
 import tempfile
 import time
+import tomllib
 
 from hardware_keys import wait
 from ipc_client import IPCClient, settings_process, spawn_compositor, stop_process
+from ui_driver import UIDriver
 
 CONFIG = """[compositor]
 xwayland = false
@@ -18,6 +20,7 @@ xwayland = false
 reduced_motion = "on"
 [input]
 key_repeat_rate = 30
+cursor_theme = "phinger-cursors-light"
 """
 
 
@@ -84,6 +87,21 @@ def check_preview(ipc, process, tmp):
     assert config.read_text() == before
 
 
+def check_close_after_change(ipc, tmp):
+    """The compositor loads a cursor theme before Settings saves it: closing
+    right after the click must not lose the second step."""
+    config = tmp / "rediwm-config.toml"
+    ui = UIDriver(ipc)
+    for index, name in ((1, "dark"), (0, "light"), (1, "dark")):
+        ipc.action("open_control_center", {"page": "appearance"})
+        wait(lambda: ipc.settings_tree()["page"] == "appearance", "Appearance page")
+        ui.wait_settled("control_center")
+        ui.click(ui.scroll_into_view("cursor_appearance"), fraction=(index + .5) / 2)
+        ipc.close_panel("control_center")
+        wait(lambda: tomllib.loads(config.read_text()).get("input", {}).get("cursor_theme", "").endswith(name),
+             f"{name} cursor saved although Settings closed")
+
+
 def check_nonsense(ipc, process):
     big = 2**31 - 1
     output = state(ipc)["outputs"][0]["name"]
@@ -135,6 +153,7 @@ def main():
                 check_killed(ipc, process)
                 check_frozen(ipc, process)
                 check_preview(ipc, process, tmp)
+                check_close_after_change(ipc, tmp)
                 check_nonsense(ipc, process)
                 check_instance_socket(ipc, process)
                 pid = settings_process(process.pid)

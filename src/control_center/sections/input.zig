@@ -80,6 +80,8 @@ pub const Section = struct {
     selected_id: ?u64 = null,
     device_save_pending: ?u64 = null,
     dragged_speed: ?struct { id: usize, value: f32 } = null,
+    /// Waiting for the compositor or the disk; the first is under way.
+    changes: std.ArrayList(DeviceChange) = .empty,
     status: enum { none, unavailable, apply_failed, save_failed, rollback_failed, reset_failed, reset_restore_failed } = .none,
     server: *Server = undefined,
 };
@@ -387,48 +389,32 @@ fn buildDeviceChoice(
     return row(&section.choice_row_children[index]);
 }
 
-/// Saves one field of the device's record. The compositor applies it from the
-/// file and reports what the device now does.
+/// The compositor tries the values on the device, and only what the device
+/// took is saved. One at a time: each step waits for the one before.
+const DeviceChange = struct {
+    id: u64,
+    identity: []u8,
+    values: types.PointerValues,
+    reset: bool,
+
+    pub fn free(change: DeviceChange) void {
+        gpa.free(change.identity);
+    }
+};
+
 fn changeDevice(section: *Section, id: usize, comptime key: []const u8, value: config.input_device.Value(key)) bool {
     const pointer = selected(section, id) orelse {
         refresh(section);
         return false;
     };
-    const identity = pointer.persistent_id orelse {
-        section.status = .unavailable;
-        refresh(section);
-        return false;
-    };
-    if (@field(pointer.values, key) == null) {
+    if (pointer.persistent_id == null or @field(pointer.values, key) == null) {
         section.status = .unavailable;
         refresh(section);
         return false;
     }
-    const Save = struct {
-        fn write(a: std.mem.Allocator, io: std.Io, path: []const u8, stable_id: []const u8, chosen: config.input_device.Value(key)) !void {
-            try config.setting_save.saveInputDevice(a, io, path, stable_id, key, chosen);
-        }
-
-        fn done(server: *Server, pointer_id: u64, result: anyerror!void) void {
-            const current = deviceSaved(server, pointer_id) orelse return;
-            result catch |err| {
-                std.log.warn("could not save device setting '{s}': {}", .{ key, err });
-                current.status = .save_failed;
-                return refresh(current);
-            };
-            current.status = .none;
-            markCustom(current, key);
-            refresh(current);
-        }
-    };
-    save_jobs.queueWith(section.server, Save.write, .{ identity, value }, .{ .reload = true }, pointer.id, Save.done) catch |err| {
-        std.log.warn("could not queue device setting '{s}': {}", .{ key, err });
-        section.status = .save_failed;
-        refresh(section);
-        return false;
-    };
-    deviceSaveStarted(section, pointer);
-    return true;
+    var values: types.PointerValues = .{};
+    @field(values, key) = value;
+    return queueChange(section, pointer, values, false);
 }
 
 fn onResetDevice(owner: ?*anyopaque, id: usize) void {
@@ -436,19 +422,76 @@ fn onResetDevice(owner: ?*anyopaque, id: usize) void {
     const pointer = selected(section, id) orelse return refresh(section);
     const identity = pointer.persistent_id orelse return refresh(section);
     if (!config.input_device.hasOverrides(section.server.config.input_devices, identity)) return refresh(section);
-    save_jobs.queueWith(section.server, config.setting_save.resetInputDevice, .{identity}, .{ .reload = true }, pointer.id, resetSaved) catch |err| {
-        std.log.warn("could not queue device reset: {}", .{err});
-        section.status = .save_failed;
-        return refresh(section);
-    };
-    deviceSaveStarted(section, pointer);
+    const defaults = config.input_device.resolve(section.server.config.input, &.{}, null, pointer.kind == .touchpad);
+    var values: types.PointerValues = .{};
+    inline for (@typeInfo(types.PointerValues).@"struct".field_names) |key| {
+        if (@field(pointer.values, key)) |now| {
+            if (now != @field(defaults, key)) @field(values, key) = @field(defaults, key);
+        }
+    }
+    _ = queueChange(section, pointer, values, true);
 }
 
-fn resetSaved(server: *Server, pointer_id: u64, result: anyerror!void) void {
-    const current = deviceSaved(server, pointer_id) orelse return;
-    current.status = if (result) |_| .none else |err| blk: {
-        std.log.warn("could not reset device settings: {}", .{err});
-        break :blk .save_failed;
+fn queueChange(section: *Section, pointer: *const Pointer, values: types.PointerValues, reset: bool) bool {
+    const identity = gpa.dupe(u8, pointer.persistent_id.?) catch return false;
+    section.changes.append(gpa, .{ .id = pointer.id, .identity = identity, .values = values, .reset = reset }) catch {
+        gpa.free(identity);
+        return false;
+    };
+    deviceSaveStarted(section, pointer);
+    if (section.changes.items.len == 1) tryChange(section);
+    return true;
+}
+
+fn tryChange(section: *Section) void {
+    const change = section.changes.items[0];
+    section.server.link.act(.{ .pointer = .{ .id = change.id, .values = change.values } }, changeTried);
+}
+
+fn changeTried(server: *Server, result: anyerror!void) void {
+    const section = &(server.input.open_control_center orelse return).input;
+    if (section.changes.items.len == 0) return;
+    const change = section.changes.items[0];
+    result catch |err| return changeEnded(section, switch (err) {
+        error.DeviceUnsupported => .unavailable,
+        error.DeviceNotRestored => if (change.reset) .reset_restore_failed else .rollback_failed,
+        else => if (change.reset) .reset_failed else .apply_failed,
+    });
+    const Save = struct {
+        fn write(a: std.mem.Allocator, io: std.Io, path: []const u8, identity: []const u8, values: types.PointerValues, reset: bool) !void {
+            if (reset) return config.setting_save.resetInputDevice(a, io, path, identity);
+            inline for (@typeInfo(types.PointerValues).@"struct".field_names) |key| {
+                if (@field(values, key)) |value| try config.setting_save.saveInputDevice(a, io, path, identity, key, if (@TypeOf(value) == f64) @floatCast(value) else value);
+            }
+        }
+    };
+    save_jobs.queueWith(server, Save.write, .{ change.identity, change.values, change.reset }, .{ .reload = true }, {}, changeSaved) catch |err| changeSaved(server, {}, err);
+}
+
+fn changeSaved(server: *Server, _: void, result: anyerror!void) void {
+    const section = &(server.input.open_control_center orelse return).input;
+    if (section.changes.items.len == 0) return;
+    result catch |err| {
+        std.log.warn("could not save device settings: {}", .{err});
+        return server.link.act(.{ .pointer_restore = section.changes.items[0].id }, changeUndone);
+    };
+    changeEnded(section, .none);
+}
+
+fn changeUndone(server: *Server, result: anyerror!void) void {
+    const section = &(server.input.open_control_center orelse return).input;
+    if (section.changes.items.len == 0) return;
+    changeEnded(section, if (result) |_| .save_failed else |_| .rollback_failed);
+}
+
+fn changeEnded(section: *Section, status: @FieldType(Section, "status")) void {
+    const change = section.changes.orderedRemove(0);
+    defer change.free();
+    if (section.changes.items.len > 0) tryChange(section);
+    const current = deviceSaved(section.server, change.id) orelse return;
+    current.status = status;
+    if (status == .none and !change.reset) inline for (@typeInfo(types.PointerValues).@"struct".field_names) |key| {
+        if (@field(change.values, key) != null) markCustom(current, key);
     };
     refresh(current);
 }
@@ -462,6 +505,8 @@ fn deviceSaveStarted(section: *Section, pointer: *const Pointer) void {
 /// The section, if it still shows the device a finished save was for.
 fn deviceSaved(server: *Server, id: u64) ?*Section {
     const cc = server.input.open_control_center orelse return null;
+    // The label stays while another change for the same device waits.
+    for (cc.input.changes.items) |waiting| if (waiting.id == id) return null;
     if (cc.input.device_save_pending == id) cc.input.device_save_pending = null;
     return if (cc.input.selected_id == id) &cc.input else null;
 }

@@ -98,7 +98,7 @@ pub fn connected(self: *const Link) bool {
 }
 
 pub fn idle(self: *const Link) bool {
-    return !self.asked and !self.stale and self.waiting.items.len == 0;
+    return !self.asked and !self.stale and self.waiting.items.len == 0 and self.output.items.len == 0;
 }
 
 pub fn refresh(self: *Link) void {
@@ -261,7 +261,7 @@ fn take(self: *Link, line: []const u8) !void {
 }
 
 fn failure(message: []const u8) anyerror {
-    inline for (.{ error.OutputSaveFailed, error.SessionLocked, error.UnknownOutput, error.Busy }) |err|
+    inline for (.{ error.OutputSaveFailed, error.SessionLocked, error.UnknownOutput, error.Busy, error.DeviceRefused, error.DeviceUnsupported, error.DeviceNotRestored }) |err|
         if (std.mem.eql(u8, message, @errorName(err))) return err;
     return error.Refused;
 }

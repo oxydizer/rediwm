@@ -172,6 +172,8 @@ const char *udev_device_get_sysattr_value(struct udev_device *device, const char
     int i = index_of(device);
     if (i >= 0) {
         if (strcmp(key, "bInterfaceNumber") == 0) return "00";
+        /* Read instead of libinput_device_get_id_bustype before libinput 1.26. */
+        if (strcmp(key, "id/bustype") == 0) return "0003";
         if (strcmp(key, "bInterfaceClass") == 0) return "03";
         if (strcmp(key, "bInterfaceProtocol") == 0) return i == 7 || i == 9 || i == 10 ? "01" : "00";
         return NULL;

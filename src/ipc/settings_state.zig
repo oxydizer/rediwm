@@ -15,6 +15,7 @@ const hdr = @import("../output/hdr.zig");
 const modes = @import("../output_modes.zig");
 const jobs = @import("../config_runtime/save_jobs.zig");
 const transformFromWl = @import("../output_transform_wl.zig").fromWl;
+const config_apply = @import("../config_runtime/apply.zig");
 const A = std.mem.Allocator;
 
 pub fn state(server: *Server, a: A) !protocol.Response {
@@ -256,6 +257,33 @@ fn appColors(server: *Server) settings.AppColors {
     return result;
 }
 
+fn setPointer(pointer: *Pointer, values: settings.PointerValues) !void {
+    var before: settings.PointerValues = .{};
+    inline for (config_apply.pointer_settings) |field| {
+        if (@field(values, field[0])) |value| {
+            @field(before, field[0]) = field[1](pointer.device) orelse {
+                try restorePointer(pointer, before);
+                return error.DeviceUnsupported;
+            };
+            if (field[2](pointer.device, value) != .applied) {
+                @field(before, field[0]) = null;
+                try restorePointer(pointer, before);
+                return error.DeviceRefused;
+            }
+        }
+    }
+}
+
+fn restorePointer(pointer: *Pointer, before: settings.PointerValues) !void {
+    var restored = true;
+    inline for (config_apply.pointer_settings) |field| {
+        if (@field(before, field[0])) |value| {
+            if (field[2](pointer.device, value) != .applied) restored = false;
+        }
+    }
+    if (!restored) return error.DeviceNotRestored;
+}
+
 pub fn run(server: *Server, client: ?*Client, request_id: ?protocol.RequestId, action: settings.Action) !protocol.Response {
     const caller = client orelse return .{ .err = "ClientRequired" };
     const reply: @import("../output/persist.zig").Reply = .{ .ipc = .{ .client_id = caller.id, .request_id = request_id } };
@@ -282,6 +310,14 @@ pub fn run(server: *Server, client: ?*Client, request_id: ?protocol.RequestId, a
             server.keyboard_brightness.query(server);
         },
         .desktop_mode => |mode| @import("../config_runtime/workspace_controls.zig").mode(server, mode, false) catch |err| return .{ .err = @errorName(err) },
+        .pointer => |change| {
+            const pointer = Pointer.find(&server.input, change.id) orelse return .{ .err = "UnknownDevice" };
+            setPointer(pointer, change.values) catch |err| return .{ .err = @errorName(err) };
+        },
+        .pointer_restore => |id| {
+            const pointer = Pointer.find(&server.input, id) orelse return .{ .err = "UnknownDevice" };
+            if (!config_apply.applyPointerDevice(pointer)) return .{ .err = "DeviceNotRestored" };
+        },
         .workspace_layout => |choice| @import("../config_runtime/workspace_controls.zig").layout(server, choice.workspace, choice.layout),
         .zone_arrangement => |choice| zones.setArrangement(server, choice.workspace, choice.choice),
         .zone_wallpaper => |choice| {

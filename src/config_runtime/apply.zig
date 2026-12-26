@@ -382,7 +382,7 @@ pub fn applyInputConfig(server: *Server, cfg: InputConfig) void {
     server.input.updateAccel(cfg.accel_profile, cfg.accel_p1, cfg.accel_p2, cfg.accel_max_speed);
 
     var pit = server.input.pointers.iterator(.forward);
-    while (pit.next()) |pointer| applyPointerDevice(pointer);
+    while (pit.next()) |pointer| _ = applyPointerDevice(pointer);
 
     var kit = server.input.keyboards.iterator(.forward);
     while (kit.next()) |keyboard| {
@@ -390,27 +390,37 @@ pub fn applyInputConfig(server: *Server, cfg: InputConfig) void {
     }
 }
 
-pub fn applyPointerDevice(pointer: *Pointer) void {
+/// Every per-device setting: its config key, and how the device reads and takes it.
+pub const pointer_settings = .{
+    .{ "pointer_speed", libinput.getPointerSpeed, libinput.setPointerSpeed },
+    .{ "natural_scroll", libinput.getNaturalScroll, libinput.setNaturalScroll },
+    .{ "left_handed", libinput.getLeftHanded, libinput.setLeftHanded },
+    .{ "tap_to_click", libinput.getTapToClick, libinput.setTapToClick },
+    .{ "tap_drag", libinput.getTapDrag, libinput.setTapDrag },
+    .{ "click_lock", libinput.getClickLock, libinput.setClickLock },
+    .{ "tap_button_map", libinput.getTapButtonMap, libinput.setTapButtonMap },
+    .{ "tap_drag_fingers", libinput.getTapDragFingers, libinput.setTapDragFingers },
+    .{ "disable_while_typing", libinput.getDisableWhileTyping, libinput.setDisableWhileTyping },
+};
+
+/// False when the device refused a setting it supports.
+pub fn applyPointerDevice(pointer: *Pointer) bool {
     const config = &pointer.input.server.config;
     const device = pointer.device;
     const effective = @import("config").input_device.resolve(config.input, config.input_devices, pointer.persistentId(), libinput.isTouchpad(device));
-    inline for (.{
-        .{ "pointer_speed", libinput.setPointerSpeed },
-        .{ "natural_scroll", libinput.setNaturalScroll },
-        .{ "left_handed", libinput.setLeftHanded },
-        .{ "tap_to_click", libinput.setTapToClick },
-        .{ "tap_drag", libinput.setTapDrag },
-        .{ "click_lock", libinput.setClickLock },
-        .{ "tap_button_map", libinput.setTapButtonMap },
-        .{ "tap_drag_fingers", libinput.setTapDragFingers },
-        .{ "disable_while_typing", libinput.setDisableWhileTyping },
-    }) |setting| {
+    var applied = true;
+    inline for (pointer_settings) |setting| {
         // Unsupported settings inherit harmlessly; rejected supported values
         // are logged, and Settings reads the actual backend state.
-        if (setting[1](device, @field(effective, setting[0])) == .failed) {
+        const wanted = @field(effective, setting[0]);
+        // Every save reloads: leave the devices it is not about alone.
+        const same = if (setting[1](device)) |now| now == wanted else false;
+        if (!same and setting[2](device, wanted) == .failed) {
+            applied = false;
             log.warn("could not apply pointer setting '{s}' to '{s}'", .{ setting[0], libinput.getName(device) orelse "pointer" });
         }
     }
+    return applied;
 }
 
 /// Validate the connected output on the main thread. The serialized save

@@ -32,7 +32,7 @@ pub fn create(input: *Input, device: *wlr.InputDevice) !void {
     device.events.destroy.add(&pointer.destroy);
     input.pointers.append(pointer);
     pointer.markIdentityCollisions();
-    config_apply.applyPointerDevice(pointer);
+    _ = config_apply.applyPointerDevice(pointer);
     // A second indistinguishable device invalidates the first device's match,
     // too. Reset just those peers to defaults rather than sharing an override.
     pointer.reapplyIdentityPeers();
@@ -80,7 +80,7 @@ fn reapplyIdentityPeers(pointer: *const Pointer) void {
     while (iterator.next()) |other| {
         if (other == pointer) continue;
         if (other.identity) |other_identity| {
-            if (std.mem.eql(u8, identity.text(), other_identity.text())) config_apply.applyPointerDevice(other);
+            if (std.mem.eql(u8, identity.text(), other_identity.text())) _ = config_apply.applyPointerDevice(other);
         }
     }
 }

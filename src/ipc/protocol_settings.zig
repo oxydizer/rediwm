@@ -195,6 +195,10 @@ pub const Action = union(enum) {
     query_brightness,
     /// Without saving: the mode to use once it equals the saved one again.
     desktop_mode: config.loader.DesktopMode,
+    /// Set these on the device, all or none. Settings saves them only then.
+    pointer: struct { id: u64, values: PointerValues },
+    /// Back to what the config says: the save after `pointer` failed.
+    pointer_restore: u64,
     workspace_layout: struct { workspace: u8, layout: ?config.workspace_layout.Layout = null },
     zone_arrangement: struct { workspace: u8, choice: u8 },
     /// Zone A of workspace n is n + 32, zone B is n.

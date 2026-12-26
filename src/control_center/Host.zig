@@ -236,6 +236,21 @@ pub fn settingsShows(server: *const Host, page: Page) bool {
     return cc.showingPage(page) and !cc.window.suspended;
 }
 
+/// After the window is gone: a change can take several steps (a cursor theme
+/// loads in the compositor before it is saved), and closing must not drop the
+/// later ones. Bounded, so a stopped compositor cannot keep this process.
+pub fn finishSaves(server: *Host) void {
+    const io = server.io;
+    const started = std.Io.Clock.awake.now(io);
+    while (true) {
+        server.wl_server.loop.dispatch(0) catch return;
+        server.wl_server.loop.dispatchIdle();
+        if (server.idle() and server.theme_job == null) return;
+        if (started.durationTo(std.Io.Clock.awake.now(io)).toMilliseconds() > 5000) return log.warn("closed with a change still pending", .{});
+        server.wl_server.loop.dispatch(20) catch return;
+    }
+}
+
 /// Nothing is being saved and no answer from the compositor is due.
 pub fn idle(server: *const Host) bool {
     const disk = server.config_disk orelse return server.link.idle();

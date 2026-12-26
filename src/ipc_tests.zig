@@ -359,6 +359,8 @@ test "Settings requests carry every action both ways" {
         .{ .brightness = 0.5 },
         .query_brightness,
         .{ .workspace_layout = .{ .workspace = 2 } },
+        .{ .pointer = .{ .id = 3, .values = .{ .pointer_speed = -0.25, .tap_button_map = .lrn } } },
+        .{ .pointer_restore = 3 },
         .{ .zone_wallpaper = .{ .zone = 34, .path = "/tmp/a b.png" } },
         .{ .remember_radios = null },
         .{ .preview = "[theme]\naccent = \"#ff0000\"\n" },

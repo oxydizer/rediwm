@@ -281,6 +281,8 @@ pub fn destroy(cc: *ControlCenter) void {
     cc.search.deinit();
     for (&cc.appearance.px) |*control| control.editor.deinit();
     cc.input.arena.deinit();
+    for (cc.input.changes.items) |change| change.free();
+    cc.input.changes.deinit(gpa);
     cc.input_sources.deinit();
     cc.services.deinit();
     cc.printers.deinit();
