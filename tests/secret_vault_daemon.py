@@ -6,6 +6,7 @@ import hmac
 import os
 import re
 import shutil
+import signal
 import socket
 import struct
 from pathlib import Path
@@ -156,7 +157,7 @@ def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None, wait_
     try:
         b = peer()
         if lifecycle is not None:
-            send, wait_child, reap, submit, close_control = lifecycle
+            send, wait_child, reap, submit, submit_then_lock, close_control = lifecycle
             prompt_iface = "org.freedesktop.Secret.Prompt"
             def locked():
                 return "<true>" in call(a, ALIAS, PROPS, "Get", f"('{COLLECTION_IFACE}', 'Locked')")
@@ -172,7 +173,7 @@ def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None, wait_
             old_session, _ = open_session(a)
             assert locked()
             retired_prompt, retired_pid = offer()
-            send(2)  # screen lock while child is waiting on its private pipes
+            submit_then_lock(retired_prompt)  # real prompt frame and trusted lock both queued before dispatch
             assert locked()
             reap(retired_pid)
             call(a, old_session, session_iface, "Close", expected_error="UnknownMethod")
@@ -789,6 +790,7 @@ password = b"synthetic private-bus vault password"
 frame = struct.pack("<8sBB2xQHH", b"RDIPRM\x01\x00", 1, 1, generation, len(password), 0) + password
 assert os.write(3, frame) == len(frame)
 os.close(3)
+(root / ("sent-" + str(generation))).touch()
 while time.monotonic() < deadline:
     try:
         if os.read(4, 128):
@@ -867,7 +869,29 @@ os.close(4)
                 assert not Path(f"/proc/{pid}").exists(), "owned child still running or unreaped"
             def submit(path):
                 (root / ("submit-" + path.rsplit("/", 1)[-1])).touch()
-            persistent_sessions(address, None, lifecycle=(send, wait_child, reap, submit, parent.close))
+            def submit_then_lock(path):
+                # Suspend just this disposable daemon, not the compositor or
+                # the user session. Queue a complete correct prompt frame and
+                # trusted lock before it can dispatch either event.
+                os.kill(daemon.pid, signal.SIGSTOP)
+                try:
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        status = Path(f"/proc/{daemon.pid}/status").read_text()
+                        if re.search(r"^State:\s+T", status, re.MULTILINE):
+                            break
+                        time.sleep(.01)
+                    else:
+                        raise AssertionError("fixture did not stop")
+                    submit(path)
+                    sent = root / ("sent-" + path.rsplit("/", 1)[-1])
+                    while time.monotonic() < deadline and not sent.exists():
+                        time.sleep(.01)
+                    assert sent.exists(), "child did not queue synthetic frame"
+                    send(2)
+                finally:
+                    os.kill(daemon.pid, signal.SIGCONT)
+            persistent_sessions(address, None, lifecycle=(send, wait_child, reap, submit, submit_then_lock, parent.close))
             assert daemon.wait(timeout=10) == 0
             reply = subprocess.run(
                 ["gdbus", "call", "--address", address, "--dest", SERVICE,
