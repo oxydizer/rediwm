@@ -388,3 +388,11 @@ pub fn runEmojiSelection(self: *Host) void {
     self.bar.layoutMenu();
     self.bar.dirty = true;
 }
+
+pub fn switcherModifiers(context: ?*anyopaque) callconv(.c) u32 {
+    const state = from(context).keys.xkb_state orelse return 0;
+    var result: u32 = 0;
+    if (c.xkb_state_mod_name_is_active(state, "Mod1", c.XKB_STATE_MODS_DEPRESSED) > 0) result |= native.SWITCHER_ALT;
+    if (c.xkb_state_mod_name_is_active(state, "Control", c.XKB_STATE_MODS_DEPRESSED) > 0) result |= native.SWITCHER_CTRL;
+    return result;
+}

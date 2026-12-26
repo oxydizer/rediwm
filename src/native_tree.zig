@@ -130,6 +130,7 @@ pub export fn map_content(surface: *Surface) void {
     if (enabled and surface.map_id == 0 and isWindow(surface)) {
         server.newest_window += 1;
         surface.map_id = server.newest_window;
+        surface.focus_order = 0;
         surface.workspace_id = if (surface.owner != null) workspace.slot(surface.owner) else workspace.active(server);
         server.workspace_existing |= workspace.bit(surface.workspace_id);
         if (@hasDecl(c, "xwm_mapped")) {

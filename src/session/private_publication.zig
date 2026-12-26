@@ -10,6 +10,7 @@ pub fn Publication(comptime Bus: type) type {
         session: []const u8,
         published: bool = false,
         primary_verified: bool = false,
+        lease_generation: u64 = 0,
         published_xauthority: bool = false,
         const Self = @This();
         pub fn init(allocator: std.mem.Allocator, bus: *Bus, _: []const u8, session: []const u8) !Self {
@@ -18,22 +19,33 @@ pub fn Publication(comptime Bus: type) type {
         pub fn acquire(self: *Self) !void {
             self.primary_verified = false;
             if (self.bus.owns_user_bus) {
+                self.lease_generation = try std.math.add(u64, self.lease_generation, 1);
                 self.primary_verified = true;
                 return;
             }
             var arena: std.heap.ArenaAllocator = .init(self.allocator);
             defer arena.deinit();
             if (try self.bus.conflict(arena.allocator(), self.session) != null) return error.GraphicalSessionConflict;
+            self.lease_generation = try std.math.add(u64, self.lease_generation, 1);
             self.primary_verified = true;
         }
         pub fn hasPrimaryLease(self: *const Self) bool {
             return self.primary_verified;
+        }
+
+        /// Borrowed identity of this verified lease, not a credential or
+        /// independently observed login state. New acquisitions have a
+        /// different generation; loss cannot yield a positive identity.
+        pub fn verifiedLease(self: *const Self) ?@import("lease_identity.zig").Identity {
+            if (!self.hasPrimaryLease() or self.lease_generation == 0 or self.session.len == 0) return null;
+            return .{ .generation = self.lease_generation, .session = self.session, .uid = std.c.getuid() };
         }
         pub fn deinit(self: *Self) void {
             self.primary_verified = false;
             self.restore() catch {};
         }
         pub fn publish(self: *Self, values: []const publication.Pair) !void {
+            errdefer self.primary_verified = false;
             for (values) |pair| {
                 if (std.mem.eql(u8, pair.key, publication.owner_key)) return error.InvalidActivationEnvironment;
                 var allowed = false;

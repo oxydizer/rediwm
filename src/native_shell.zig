@@ -25,6 +25,8 @@ const Shell = struct {
     view: View = .{},
     panel: View = .{},
     menu: View = .{},
+    switcher: View = .{},
+    switcher_visible: bool = false,
     osd: View = .{},
     osd_visible: bool = false,
     tooltip: View = .{},
@@ -268,6 +270,11 @@ const Shell = struct {
         if (self.server.locker != null) self.osd_visible = false;
         if (self.osd.buffer != null) show(nodeOf(&self.osd), self.osd_visible and self.server.locker == null);
         if (self.tooltip.buffer != null) show(nodeOf(&self.tooltip), self.tooltip_visible and self.server.locker == null and self.host.tooltip_visible.?(self.host.context));
+        if (self.switcher.buffer != null) {
+            const valid = if (self.server.switcher_valid) |check| self.server.seat != null and check(self.server.seat) else false;
+            if (!valid or self.server.locker != null) self.switcher_visible = false;
+            show(nodeOf(&self.switcher), self.switcher_visible);
+        }
     }
 
     fn destroy(self: *Shell) void {
@@ -286,7 +293,7 @@ const Shell = struct {
         }
         server.osd_view = null;
         server.tooltip_view = null;
-        for ([_]*View{ &self.prompt, &self.tooltip, &self.osd, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
+        for ([_]*View{ &self.prompt, &self.switcher, &self.tooltip, &self.osd, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
             if (view.buffer != null) c.rediwm_node_destroy(nodeOf(view));
         }
         alloc.destroy(self);
@@ -329,6 +336,40 @@ fn paintView(view: *View, box: Box, paint: Paint, context: ?*anyopaque) error{Fa
     c.replace_image(view, image);
     c.rediwm_buffer_set_source(view.buffer, .{ .width = @floatFromInt(box.width), .height = @floatFromInt(box.height) });
     c.rediwm_buffer_set_dest_size(view.buffer, box.width, box.height);
+}
+
+const SwitcherPaint = struct {
+    host: *const Host,
+    rows: [*c]const c.struct_desktop_window,
+    count: usize,
+    total: usize,
+    selected: usize,
+    box: Box,
+
+    fn paint(data: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
+        const args: *SwitcherPaint = @ptrCast(@alignCast(data.?));
+        return args.host.switcher_paint.?(args.host.context, args.rows, args.count, args.total, args.selected, args.box.width, args.box.height, pixels);
+    }
+};
+
+export fn desktop_switcher_draw(server: *Server, box: Box, rows: [*c]const c.struct_desktop_window, count: usize, total: usize, selected: usize) bool {
+    const shell = of(server) orelse return false;
+    if (server.locker != null or shell.host.switcher_paint == null or rows == null or count == 0 or total < count or selected >= total or box.width < 1 or box.height < 1) return false;
+    if (shell.switcher.buffer == null and !shell.addView(&shell.switcher)) return false;
+    var context: SwitcherPaint = .{ .host = shell.host, .rows = rows, .count = count, .total = total, .selected = selected, .box = box };
+    paintView(&shell.switcher, box, SwitcherPaint.paint, &context) catch {
+        desktop_switcher_hide(server);
+        return false;
+    };
+    shell.switcher_visible = true;
+    show(nodeOf(&shell.switcher), true);
+    return true;
+}
+
+export fn desktop_switcher_hide(server: *Server) void {
+    const shell = of(server) orelse return;
+    shell.switcher_visible = false;
+    if (shell.switcher.buffer != null) show(nodeOf(&shell.switcher), false);
 }
 
 fn paintPrompt(data: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {

@@ -166,7 +166,7 @@ pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action:
     const surface: *Surface = target orelse return false;
     if (server.move_probe == null or server.locker != null or !seat.active or !seat.inside or seat.buttons != 0 or
         seat.transfer != null or c.popup_grab(server) != null or seat.desktop_grab or seat.panel_grab or
-        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or
+        seat.switcher.count != 0 or seat.switcher_pointer_grab or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or
         seat.touch.emulating or !focus.mapped(surface) or fixedLayout(surface)) return false;
     var box = c.window_bounds(surface);
     if (id == 0 or surface.map_id != id) return false;

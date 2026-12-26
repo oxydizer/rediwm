@@ -38,6 +38,7 @@ pub fn Publication(comptime Bus: type) type {
         temp_path: [:0]u8,
         lock: ?i32 = null,
         primary_verified: bool = false,
+        lease_generation: u64 = 0,
         record: ?Journal = null,
         record_arena: std.heap.ArenaAllocator,
 
@@ -83,6 +84,7 @@ pub fn Publication(comptime Bus: type) type {
                 sys.diagnostic("graphical session {s} already uses this user bus", .{other});
                 return error.GraphicalSessionConflict;
             }
+            self.lease_generation = try std.math.add(u64, self.lease_generation, 1);
             self.primary_verified = true;
         }
 
@@ -90,6 +92,14 @@ pub fn Publication(comptime Bus: type) type {
         /// The supervisor must still own the verified local login.
         pub fn hasPrimaryLease(self: *const Self) bool {
             return self.primary_verified and self.lock != null;
+        }
+
+        /// Borrowed identity of this verified lease, not a credential or
+        /// independently observed login state. New acquisitions have a
+        /// different generation; loss cannot yield a positive identity.
+        pub fn verifiedLease(self: *const Self) ?@import("lease_identity.zig").Identity {
+            if (!self.hasPrimaryLease() or self.lease_generation == 0 or self.session.len == 0) return null;
+            return .{ .generation = self.lease_generation, .session = self.session, .uid = std.c.getuid() };
         }
 
         fn loadJournal(self: *Self) !bool {
@@ -484,4 +494,21 @@ test "native Xwayland authority lease restores the prior path and preserves a ne
     try f.owner.retireX11();
     try f.owner.restore();
     try testing.expectEqualStrings("/new-owner/cookie", f.bus.env.get("XAUTHORITY").?);
+}
+
+test "verified lease generation changes on new acquisition and vanishes on loss" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const first = fixture.owner.verifiedLease() orelse return error.NoVerifiedLease;
+    try testing.expectEqualStrings("c1", first.session);
+    try fixture.owner.close();
+    try testing.expect(fixture.owner.verifiedLease() == null);
+    try fixture.owner.acquire();
+    const second = fixture.owner.verifiedLease() orelse return error.NoVerifiedLease;
+    try testing.expect(!first.matches(second));
+    try fixture.publish();
+    try testing.expect(second.matches(fixture.owner.verifiedLease().?));
+    try testing.expectError(error.InvalidActivationEnvironment, fixture.owner.publish(&.{.{ .key = owner_key, .value = "not-owner" }}));
+    try testing.expect(fixture.owner.verifiedLease() == null);
 }

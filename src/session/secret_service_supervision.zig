@@ -8,6 +8,7 @@ const platform = @import("platform");
 const probe = @import("../secret_service/startup_probe.zig");
 const socket = @import("../secret_service/lifecycle_socket.zig");
 const protocol = @import("../secret_service/lifecycle_channel.zig");
+const authority = @import("authority_grant.zig");
 const proc = @import("../system_monitor/proc.zig");
 
 const Pid = platform.child.Pid;
@@ -208,7 +209,11 @@ pub const Relay = struct {
     owned: *Owned,
     published: bool = false,
     publication_generation: u64 = 0,
-    authority_generation: ?u64 = null,
+    published_lease: ?authority.Lease = null,
+    grant: authority.Gate = .{},
+    // Null in installed paths. The private fixture explicitly installs a
+    // synthetic observation verifier; no echo or ambient token proves input.
+    verifier: ?*const fn (authority.Challenge, authority.Lease) ?authority.Verification = null,
     retired: bool = false,
     receipt: ?*const fn (u64, protocol.Event) void = null,
     authority_receipt: ?*const fn () void = null,
@@ -221,27 +226,57 @@ pub const Relay = struct {
         return if (self.active()) self.owned.handle.?.fd else -1;
     }
 
-    pub fn publishResult(self: *Relay, ok: bool) !void {
+    /// Revoke before invoking the actual publication transaction. The
+    /// private actor fences dispatch before reading/writing bus traffic.
+    /// Live exposure additionally requires completed retirement ACK before
+    /// publication; queued control is not a production acknowledgement.
+    pub fn beforePublication(self: *Relay) !void {
+        const was_published = self.published_lease != null;
+        self.grant.revoke();
+        self.published = false;
+        self.published_lease = null;
+        if (was_published) try self.forward(.screen_locked);
+    }
+
+    pub fn publishResult(self: *Relay, ok: bool, lease: ?authority.Lease) !void {
         if (!self.active()) return;
-        if (!ok) return self.stop(.bus_lost);
-        // A new publication is not a continuation of an older authority.
-        // Retire previous interactive routes before accepting another
-        // observation; no ordinary readiness grants input authority.
-        if (self.published) try self.forward(.screen_locked);
+        if (!ok or lease == null) return self.stop(.bus_lost);
+        // A caller must revoke prior authority before publication.
+        if (self.published or self.published_lease != null) return self.stop(.bus_lost);
         self.publication_generation = std.math.add(u64, self.publication_generation, 1) catch return self.stop(.bus_lost);
-        self.authority_generation = null;
+        self.grant.revoke();
+        self.published_lease = lease;
         self.published = true;
     }
 
-    pub fn confirmAuthority(self: *Relay) void {
-        if (self.active() and self.published) {
-            self.authority_generation = self.publication_generation;
-            if (self.authority_receipt) |receipt| receipt();
-        }
+    fn currentLease(self: *const Relay, lease: ?authority.Lease) bool {
+        return self.published and self.published_lease != null and lease != null and self.published_lease.?.matches(lease.?);
     }
 
-    fn authorityCurrent(self: *const Relay) bool {
-        return self.published and self.authority_generation != null and self.authority_generation.? == self.publication_generation;
+    pub fn requestAuthority(self: *Relay, lease: ?authority.Lease, nonce: [16]u8) !?authority.Challenge {
+        if (!self.active()) return null;
+        if (self.verifier == null or !self.currentLease(lease)) {
+            try self.stop(.bus_lost);
+            return null;
+        }
+        return self.grant.begin(lease.?, self.publication_generation, nonce) catch {
+            try self.stop(.compositor_lost);
+            return null;
+        };
+    }
+
+    pub fn confirmAuthority(self: *Relay, response: authority.Challenge, lease: ?authority.Lease) !void {
+        if (!self.active()) return;
+        if (!self.currentLease(lease) or !self.grant.expected(response)) return self.stop(.compositor_lost);
+        // Only a separate verifier may produce evidence. The response
+        // contains no booleans or claims about trust or current input state.
+        const verifier = self.verifier orelse return self.stop(.compositor_lost);
+        if (!self.grant.accept(response, lease.?, verifier(response, lease.?))) return self.stop(.compositor_lost);
+        if (self.authority_receipt) |receipt| receipt();
+    }
+
+    fn authorityCurrent(self: *const Relay, lease: ?authority.Lease) bool {
+        return self.currentLease(lease) and self.grant.current(lease.?, self.publication_generation);
     }
 
     fn forward(self: *Relay, event: protocol.Event) !void {
@@ -250,14 +285,19 @@ pub const Relay = struct {
         if (self.receipt) |receipt| receipt(self.owned.sender.sequence.next - 1, event);
     }
 
-    pub fn lockChanged(self: *Relay, locked: bool) !void {
-        if (locked) return self.forward(.screen_locked);
-        if (self.authorityCurrent()) try self.forward(.ready_unlocked);
+    pub fn lockChanged(self: *Relay, locked: bool, lease: ?authority.Lease) !void {
+        if (locked) {
+            self.grant.revoke();
+            return self.forward(.screen_locked);
+        }
+        if (self.published and !self.currentLease(lease)) return self.stop(.bus_lost);
+        if (self.authorityCurrent(lease)) try self.forward(.ready_unlocked);
     }
 
     pub fn suspended(self: *Relay) !void {
         // Resume is never an automatic unlock. Only a separate verified
         // compositor unlock report can make a new local prompt possible.
+        self.grant.revoke();
         try self.forward(.suspended);
     }
 
@@ -266,14 +306,15 @@ pub const Relay = struct {
     /// terminal delivery succeeded, exit was voluntary without escalation,
     /// and the isolated group is gone. This
     /// never restarts the provider, even after later ready/unlock reports.
-    pub fn retirementBarrier(self: *Relay, primary: bool) !bool {
-        const qualified = primary and self.active() and self.authorityCurrent();
+    pub fn retirementBarrier(self: *Relay, lease: ?authority.Lease) !bool {
+        const qualified = self.active() and self.authorityCurrent(lease);
         if (!qualified) {
             try self.stop(.session_ended);
             return false;
         }
         self.retired = true;
-        self.authority_generation = null;
+        self.grant.revoke();
+        self.published_lease = null;
         self.published = false;
         _ = try self.owned.stopImpl(.session_ended, true);
         const evidence = self.owned.stop_evidence orelse return false;
@@ -282,7 +323,8 @@ pub const Relay = struct {
 
     pub fn stop(self: *Relay, event: ?protocol.Event) !void {
         self.retired = true;
-        self.authority_generation = null;
+        self.grant.revoke();
+        self.published_lease = null;
         self.published = false;
         if (self.owned.handle != null) _ = try self.owned.stop(event);
     }

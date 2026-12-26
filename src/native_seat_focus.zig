@@ -3,6 +3,7 @@
 const std = @import("std");
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
+const switcher = @import("native_switcher.zig");
 const windows = @import("native_seat_windows.zig");
 const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
@@ -93,6 +94,7 @@ fn desktopFocus(seat: *Seat, target: ?*Surface) void {
 pub fn focus(seat: *Seat, target: ?*Surface) void {
     desktopFocus(seat, target);
     if (seat.focus != @as([*c]Surface, target)) {
+        _ = switcher.cancel(seat);
         const leave = nextSerial(seat);
         const enter = nextSerial(seat);
         var leaving = Devices.init(&seat.keyboards);
@@ -149,6 +151,13 @@ pub fn selectable(surface: *Surface) bool {
 }
 
 fn syncPointer(seat: *Seat, popup: ?*Surface) void {
+    if (switcher.active(seat) or seat.switcher_pointer_grab) {
+        seat.panel_hover = false;
+        _ = c.desktop_panel_motion(seat.server, 0, 0, false);
+        hover(seat, null);
+        c.desktop_motion(seat.server, 0, 0, false);
+        return;
+    }
     const px = c.wl_fixed_to_double(seat.x);
     const py = c.wl_fixed_to_double(seat.y);
     if (seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab) {
@@ -206,9 +215,11 @@ pub fn sync(seat: *Seat) void {
     const server: *Server = seat.server;
     c.touch_sync(&seat.touch);
     if (server.locker != null) {
+        _ = switcher.cancel(seat);
         windows.dismissXdgMenu(seat);
         return syncLock(seat);
     }
+    _ = switcher.sync(seat);
     const xdg_menu = windows.syncXdgMenu(seat);
     c.drag_sync(seat);
     // A disappearing grab owner must not redirect its releases to a sibling.
@@ -237,6 +248,10 @@ export fn seat_touch_focus(seat: *Seat, touched: ?*Surface) bool {
         seat.selected = target.root;
         syncLock(seat);
         return true;
+    }
+    if (switcher.active(seat) or seat.switcher_pointer_grab) {
+        switcher.dismiss(seat);
+        return false;
     }
     if (seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab) {
         windows.dismissXdgMenu(seat);

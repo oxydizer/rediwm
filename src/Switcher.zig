@@ -15,10 +15,11 @@ const theme = @import("ui").theme;
 const circular = @import("switcher/circular.zig");
 const preview_binding = @import("switcher/preview.zig");
 const cover_flow = @import("switcher/cover_flow.zig");
-const card_w = 224;
-const card_h = 220;
-const stride = 244;
-const height = 284;
+const linear = @import("switcher/linear_layout.zig");
+const card_w = linear.card_width;
+const card_h = linear.card_height;
+const stride = linear.stride;
+const height = linear.panel_height;
 
 pub const Card = struct {
     id: u64,
@@ -260,7 +261,7 @@ fn open(self: *Self, server: *Server) !void {
 fn expectedWidth(self: *const Self, box: wlr.Box) i32 {
     if (self.cover.enabled) return box.width;
     if (self.circle.enabled) return circular.layout.diameter(box.width, box.height);
-    return @min(1500, box.width - 32);
+    return @min(linear.max_width, box.width - 2 * linear.margin);
 }
 
 pub fn makeNode(self: *Self, buffer: *wlr.Buffer, w: i32, h: i32) !*sn.Buffer {

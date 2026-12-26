@@ -10,7 +10,9 @@ pub const opt_in = "REDIWM_SECRET_LIFECYCLE";
 pub const retirement_ack = "secret-retired";
 pub const retirement_refused = "secret-retire-refused";
 pub const Report = enum {
+    // Old generationless packet is recognized only to refuse it.
     authority_ready,
+    authority_request,
     suspended,
     authority_lost,
     session_ended,
@@ -19,6 +21,7 @@ pub const Report = enum {
     pub fn packet(self: Report) []const u8 {
         return switch (self) {
             .authority_ready => "secret-authority-ready",
+            .authority_request => "secret-authority-request",
             .suspended => "secret-suspended",
             .authority_lost => "secret-authority-lost",
             .session_ended => "secret-session-ended",

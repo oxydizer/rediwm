@@ -25,7 +25,9 @@ test "focus preserves latest resize, ack consumes a prefix and commit anchors th
     c.window_resize(&s, .{ .x = 5, .y = 10, .width = 80, .height = 60 }, 5, true);
     const second = entries(&s)[1].serial;
     c.window_focus(&server, &s);
-    try expect(server.focused_window == 44 and s.last_active == 44);
+    try expect(server.focused_window == 44 and s.last_active == 44 and s.focus_order == 1);
+    c.window_focus(&server, &s);
+    try expect(server.focus_sequence == 1 and s.focus_order == 1);
     try expect(entries(&s).len == 3 and entries(&s)[2].edges == 5 and entries(&s)[2].box.width == 80);
     const third = entries(&s)[2].serial;
     c.window_ack(null, role, second);

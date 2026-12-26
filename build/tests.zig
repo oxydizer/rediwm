@@ -360,6 +360,15 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     authority_tests.root_module.addImport("dbus", dbus_mod);
     b.step("test-secret-authority-observation", "Test checked login owner, session path and generation observations").dependOn(&b.addRunArtifact(authority_tests).step);
 
+    const authority_grant_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/secret_authority_grant_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    authority_grant_tests.root_module.addImport("dbus", dbus_mod);
+    b.step("test-secret-authority-grant", "Test one-use lease-bound authority challenge and checked synthetic observations").dependOn(&b.addRunArtifact(authority_grant_tests).step);
+
     const secret_vault_step = b.step("test-secret-vault", "Test encrypted vault snapshots and atomic storage");
     secret_vault_step.dependOn(&b.addRunArtifact(secret_vault_tests).step);
     // Keep the original filesystem helper tests when the vault imports the

@@ -15,5 +15,6 @@ void touch_capability(struct touch *touch, struct wl_seat *parent, bool present)
 void touch_bind(struct touch *touch, struct wl_client *client, struct wl_resource *binding, uint32_t id);
 void touch_interrupt(struct touch *touch);
 void touch_sync(struct touch *touch);
+bool touch_active(struct touch *touch);
 bool seat_touch_focus(struct seat *seat, struct surface *target);
 void remember_input(struct seat *seat, struct wl_resource *device, uint32_t serial);

@@ -5,6 +5,7 @@ const c = @import("native_scene");
 const snap = @import("snap_model.zig");
 const wl = @import("native_resource.zig");
 const rules = @import("native_window_rules.zig");
+const isWindow = @import("native_surface_role.zig").isWindow;
 const R = wl.Resource;
 const Client = wl.Client;
 const Surface = c.struct_surface;
@@ -63,7 +64,13 @@ export fn window_focus(server: *Server, target: ?*Surface) void {
     if (next == previous) return;
     server.focused_window = next;
     if (xwayland and server.xwm != null) c.xwm_focus(server, if (target) |s| s.root else null);
-    if (target) |s| c.window_owner(s.root).*.last_active = next;
+    if (target) |s| {
+        c.window_owner(s.root).*.last_active = next;
+        if (isWindow(s.root)) {
+            server.focus_sequence +|= 1;
+            s.root.*.focus_order = server.focus_sequence;
+        }
+    }
     var it = wl.Surfaces.init(&server.surfaces);
     while (it.next()) |s| {
         if (s.base == null or s.top == null or s.map_id == 0) continue;

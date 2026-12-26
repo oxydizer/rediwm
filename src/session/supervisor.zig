@@ -12,6 +12,7 @@ const publication = @import("publication.zig");
 const platform = @import("platform");
 const secret_supervision = @import("secret_service_supervision.zig");
 const lifecycle_reports = @import("secret_lifecycle_reports.zig");
+const authority = @import("authority_grant.zig");
 
 const Pid = std.posix.pid_t;
 const Handle = platform.child.Handle;
@@ -238,9 +239,23 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
         if (lockReport(packet[0..got])) |state| {
             locked.* = state;
             if (secret) |relay| {
-                if (maybe_publication == null or !maybe_publication.?.hasPrimaryLease()) {
+                const lease = if (maybe_publication) |target| target.verifiedLease() else null;
+                if (lease == null) {
                     try relay.stop(.bus_lost);
-                } else try relay.lockChanged(state);
+                } else try relay.lockChanged(state, lease);
+            }
+            continue;
+        }
+        if (authority.isAuthorityPacket(packet[0..got])) {
+            if (secret) |relay| {
+                const response = authority.decode(packet[0..got], .response) catch {
+                    try relay.stop(.compositor_lost);
+                    continue;
+                };
+                const lease = if (maybe_publication) |target| target.verifiedLease() else null;
+                if (locked.*) {
+                    try relay.stop(.compositor_lost);
+                } else try relay.confirmAuthority(response, lease);
             }
             continue;
         }
@@ -249,12 +264,13 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
                 // The sole inherited compositor endpoint is the requester.
                 // No positive response for missing, ambiguous or already
                 // retired ownership. Retire even when authority was lost.
-                const primary = maybe_publication != null and maybe_publication.?.hasPrimaryLease();
-                const retired = if (secret) |relay| relay.retirementBarrier(primary) catch |err| blk: {
+                const lease = if (maybe_publication) |target| target.verifiedLease() else null;
+                const retired = if (secret) |relay| relay.retirementBarrier(lease) catch |err| blk: {
                     sys.diagnostic("secret retirement barrier failed: {t}", .{err});
                     break :blk false;
                 } else false;
-                const verified = retired and maybe_publication != null and maybe_publication.?.hasPrimaryLease();
+                const current_lease = if (maybe_publication) |target| target.verifiedLease() else null;
+                const verified = retired and lease != null and current_lease != null and lease.?.matches(current_lease.?);
                 const reply: []const u8 = if (verified) lifecycle_reports.retirement_ack else lifecycle_reports.retirement_refused;
                 const sent = c.sendto(parent, reply.ptr, reply.len, std.posix.MSG.DONTWAIT | std.posix.MSG.NOSIGNAL, null, 0);
                 if (sent != reply.len) {
@@ -263,10 +279,26 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
                 continue;
             }
             if (secret) |relay| switch (report) {
-                .authority_ready => {
-                    if (maybe_publication != null and maybe_publication.?.hasPrimaryLease())
-                        relay.confirmAuthority()
-                    else try relay.stop(.bus_lost);
+                .authority_ready => try relay.stop(.compositor_lost),
+                .authority_request => {
+                    if (locked.*) {
+                        try relay.stop(.compositor_lost);
+                        continue;
+                    }
+                    const lease = if (maybe_publication) |target| target.verifiedLease() else null;
+                    var nonce: [16]u8 = undefined;
+                    sys.random(&nonce) catch {
+                        try relay.stop(.bus_lost);
+                        continue;
+                    };
+                    if (try relay.requestAuthority(lease, nonce)) |challenge| {
+                        const grant_packet = authority.encode(.challenge, challenge);
+                        const sent = c.sendto(parent, &grant_packet, grant_packet.len, std.posix.MSG.DONTWAIT | std.posix.MSG.NOSIGNAL, null, 0);
+                        if (sent != grant_packet.len) {
+                            try relay.stop(.compositor_lost);
+                            _ = c.shutdown(parent, c.SHUT.WR);
+                        }
+                    } else _ = c.shutdown(parent, c.SHUT.WR);
                 },
                 .suspended => try relay.suspended(),
                 .authority_lost => try relay.stop(.bus_lost),
@@ -281,8 +313,15 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
                 sys.diagnostic("Xwayland activation cleanup failed: {t}", .{err});
             continue;
         }
+        // Invalidate the previous authority and enqueue its lock before any
+        // publication mutation, not after the new environment is visible.
+        // A production service will additionally require the retirement ACK.
+        if (secret) |relay| try relay.beforePublication();
         const published = if (maybe_publication) |target| publish(allocator, target, packet[0..got]) else false;
-        if (secret) |relay| try relay.publishResult(published);
+        if (secret) |relay| {
+            const lease = if (maybe_publication) |target| target.verifiedLease() else null;
+            try relay.publishResult(published, lease);
+        }
         _ = sys.retry(c.sendto, .{ parent, "ready", 5, std.posix.MSG.NOSIGNAL, null, 0 }) catch |err| switch (err) {
             error.BrokenPipe, error.ConnectionReset => return false,
             else => return err,
