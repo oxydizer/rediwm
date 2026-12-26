@@ -102,6 +102,7 @@ startup_commit_seq: ?u32 = null,
 startup_committing: bool = false,
 startup_presented: bool = false,
 animation_budget: anim.FrameBudget = .{},
+taskbar_clock: @import("ui").frame_clock.Clock = .{},
 idle_blanked: bool = false,
 lid_blanked: bool = false,
 /// Turned off by a wlr-output-power-management client (`output_power.zig`):

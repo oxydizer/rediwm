@@ -25,7 +25,9 @@ const trayHit = Taskbar.trayHit;
 
 // Runs once per output frame while anything is unsettled. Returns whether
 // the caller should schedule another frame to keep the animation going.
-pub fn tick(bar: *Taskbar, now_ms: i64) bool {
+pub fn tick(bar: *Taskbar, sample: @import("ui").frame_clock.Frame) bool {
+    var frame = sample;
+    const now_ms = frame.ms;
     const was_parked = bar.parked;
     const revealing = reveal.syncReveal(bar, now_ms);
     if (bar.parked != was_parked) {
@@ -174,15 +176,14 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
     // where it now is; a pointer that left clears them.
     if (bar.syncProximity(now_ms)) causes |= paint_chips | paint_hover;
     for (&bar.tray, 0..) |*item, i| {
-        const hover_moved = item.hover.sampleChanged(now_ms, anim.rasterAlphaQuantum());
-        const press_moved = item.press.sampleChanged(now_ms, press_quantum / @as(f32, @floatFromInt(trayHit())));
+        const hover_moved = frame.transition(&item.hover, anim.rasterAlphaQuantum());
+        const press_moved = frame.transition(&item.press, press_quantum / @as(f32, @floatFromInt(trayHit())));
         if (hover_moved or press_moved) {
             causes |= paint_tray;
             if (hover_moved) causes |= paint_hover;
             if (press_moved) causes |= paint_press;
             bar.tray_dirty[i] = true;
         }
-        if (!item.hover.settled(now_ms) or !item.press.settled(now_ms)) animating = true;
     }
     const cap_hover = bar.capture_hover.sampleChanged(now_ms, anim.rasterAlphaQuantum());
     const cap_press = bar.capture_press.sampleChanged(now_ms, press_quantum / @as(f32, @floatFromInt(@max(bar.captureWidth(), trayHit()))));
@@ -234,7 +235,7 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
     }
     reveal.applyReveal(bar, now_ms);
     @import("paint.zig").syncMaterial(bar);
-    return animating or revealing;
+    return frame.needs_next or animating or revealing;
 }
 
 pub fn captureAnimations(

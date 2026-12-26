@@ -249,7 +249,10 @@ pub fn runFrame(output: *Output) void {
     if (output.server.input.open_control_center) |cc| cc.applyAppearancePreview();
     const taskbar_started = if (observing) stats.nowNs() else 0;
     var bar_animating = false;
-    if (output.taskbar) |bar| bar_animating = bar.tick(now_ms);
+    if (output.taskbar) |bar| {
+        const target = if (late_plan) |plan| plan.vblank_ns else null;
+        bar_animating = bar.tick(output.taskbar_clock.frame(frame_started, target, anim.override_ms));
+    }
     if (observing) stats.global_stats.taskbar_cpu.record(stats.nowNs() -% taskbar_started);
     const chrome_started = if (observing) stats.nowNs() else 0;
     const edge_panning = output.server.world.edge_pan.tick(output, now_ms);
