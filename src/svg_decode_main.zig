@@ -3,9 +3,11 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("platform");
+const metadata = @import("images/metadata.zig");
 const svg = @import("ui/svg.zig");
 const bmp = @import("images/bmp.zig");
 const gif = @import("images/gif.zig");
+const photo = @import("images/photo.zig");
 const tiff = @import("images/tiff.zig");
 const webp = @import("images/webp.zig");
 const wire = @import("images/svg_protocol.zig");
@@ -28,14 +30,21 @@ fn run(init: std.process.Init.Minimal) wire.Exit {
     else
         .svg;
     if (args.next() != null or width > wire.max_edge or height > wire.max_edge or
-        (width == 0) != (height == 0) or limit == 0 or limit > wire.max_pixels)
+        (width == 0) != (height == 0) or limit == 0 or limit > format.sourceLimit(width != 0))
         return .bad_image;
 
-    const memory_limit = 768 * 1024 * 1024;
+    // A file is mapped, so its size is not taken from the decoder's budget.
+    // The map must exist before the sandbox, which allows only anonymous ones.
+    const mapped = mapInput();
+    const memory_limit = 768 * 1024 * 1024 + (if (mapped) |bytes| bytes.len else 0);
     if (c.setrlimit(.AS, &.{ .cur = memory_limit, .max = memory_limit }) != 0) return .unavailable;
     // Also cap the worker when invoked without the parent-side pipe deadline.
     _ = c.alarm(5);
     sandbox() catch return .unavailable;
+
+    const max_input: usize = if (format.complete()) wire.max_photo_bytes else wire.max_input_bytes;
+    const box: ?wire.Size = if (width == 0) null else .{ .width = width, .height = height };
+    if (mapped) |bytes| return if (bytes.len > max_input) .too_large else decode(format, bytes, box, limit);
 
     var input: std.ArrayList(u8) = .empty;
     defer input.deinit(a);
@@ -45,16 +54,36 @@ fn run(init: std.process.Init.Minimal) wire.Exit {
         if (n == 0) break;
         if (n < 0) return .bad_image;
         const len: usize = @intCast(n);
-        if (len > wire.max_input_bytes - input.items.len) return .too_large;
+        if (len > max_input - input.items.len) return .too_large;
         input.appendSlice(a, buffer[0..len]) catch return .too_large;
     }
+    return decode(format, input.items, box, limit);
+}
 
-    const box: ?wire.Size = if (width == 0) null else .{ .width = width, .height = height };
+/// The whole of stdin when it is a file. If it shrinks meanwhile, only this
+/// process dies of it.
+fn mapInput() ?[]const u8 {
+    const size = c.lseek(0, 0, c.SEEK.END);
+    if (size <= 0 or c.lseek(0, 0, c.SEEK.SET) != 0) return null;
+    const map = c.mmap(null, @intCast(size), .{ .READ = true }, .{ .TYPE = .PRIVATE }, 0, 0);
+    if (map == c.MAP_FAILED) return null;
+    return @as([*]const u8, @ptrCast(map))[0..@intCast(size)];
+}
+
+fn decode(format: wire.Format, input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {
     return switch (format) {
-        .svg => decodeSvg(input.items, box, limit),
-        .webp => decodeWebp(input.items, box, limit),
-        .bmp, .gif, .tiff => decodeRaster(format, input.items, box, limit),
+        .svg => decodeSvg(input, box, limit),
+        .webp => decodeWebp(input, box, limit),
+        .bmp, .gif, .tiff => decodeRaster(format, input, box, limit),
+        .jpeg, .png => decodePhoto(format, input, box, limit),
     };
+}
+
+fn decodePhoto(format: wire.Format, input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {
+    if (!(if (format == .jpeg) metadata.isJpeg(input) else metadata.isPng(input))) return .bad_image;
+    const image = photo.load(input, box, limit) catch |err| return rasterError(err);
+    defer a.free(image.pixels);
+    return emitRaster(@intCast(image.source.width), @intCast(image.source.height), @intCast(image.raster.width), @intCast(image.raster.height), box, image.pixels);
 }
 
 fn decodeSvg(input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {

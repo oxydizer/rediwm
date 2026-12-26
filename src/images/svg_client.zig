@@ -9,6 +9,8 @@ const a = std.heap.c_allocator;
 pub const Size = wire.Size;
 pub const Format = wire.Format;
 
+const helper_name = "rediwm-image-decode";
+
 pub const Result = struct { pixels: []u32, header: wire.Header };
 
 pub fn isSvg(path: []const u8) bool {
@@ -16,10 +18,19 @@ pub fn isSvg(path: []const u8) bool {
         std.ascii.endsWithIgnoreCase(path, ".svgz") or std.ascii.endsWithIgnoreCase(path, ".svg.gz");
 }
 
-pub fn load(io: std.Io, fd: std.posix.fd_t, format: Format, box: ?wire.Size, max_pixels: usize) !Result {
-    if (builtin.os.tag != .linux) return error.Unavailable;
+/// Whether this build has the isolated decoder beside it.
+pub fn installed() bool {
+    if (builtin.os.tag != .linux) return false;
     var exe_buf: [platform.exe.max_path]u8 = undefined;
-    const helper = platform.exe.sibling(&exe_buf, "rediwm-image-decode") orelse return error.Unavailable;
+    return !std.mem.eql(u8, platform.exe.siblingOrName(&exe_buf, helper_name), helper_name);
+}
+
+/// `error.NotInstalled` means nothing ran. Everything else is the worker's own
+/// answer or its failure, which a hostile file may have caused.
+pub fn load(io: std.Io, fd: std.posix.fd_t, format: Format, box: ?wire.Size, max_pixels: usize) !Result {
+    if (builtin.os.tag != .linux) return error.NotInstalled;
+    var exe_buf: [platform.exe.max_path]u8 = undefined;
+    const helper = platform.exe.sibling(&exe_buf, helper_name) orelse return error.NotInstalled;
     return loadUsing(io, helper, fd, format, box, max_pixels);
 }
 
@@ -41,7 +52,7 @@ fn loadUsing(io: std.Io, helper: []const u8, fd: std.posix.fd_t, format: Format,
         .stdout = .pipe,
         .stderr = .ignore,
     }) catch |err| switch (err) {
-        error.FileNotFound => return error.Unavailable,
+        error.FileNotFound => return error.NotInstalled,
         else => |failure| return failure,
     };
     defer child.kill(io);

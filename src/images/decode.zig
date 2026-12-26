@@ -100,6 +100,8 @@ fn workerFormat(fd: c_int, path: []const u8) ?worker.Format {
     const count = c.pread(fd, &header, header.len, 0);
     if (count == header.len and std.mem.eql(u8, header[0..4], "RIFF") and
         std.mem.eql(u8, header[8..12], "WEBP")) return .webp;
+    if (count >= 3 and std.mem.eql(u8, header[0..3], "\xff\xd8\xff")) return .jpeg;
+    if (count >= 8 and std.mem.eql(u8, header[0..8], "\x89PNG\r\n\x1a\n")) return .png;
     if (count >= 6 and (std.mem.eql(u8, header[0..6], "GIF87a") or
         std.mem.eql(u8, header[0..6], "GIF89a"))) return .gif;
     if (count >= 4 and (std.mem.eql(u8, header[0..4], "II*\x00") or
@@ -121,7 +123,8 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
                 if (bounds.w <= 0 or bounds.h <= 0) return error.InvalidImage;
                 break :block .{ .width = @as(u32, @intCast(bounds.w)), .height = @as(u32, @intCast(bounds.h)) };
             } else null;
-            const limit: usize = @intCast(std.math.clamp(options.max_pixels, 1, 32 * 1024 * 1024));
+            const budget = if (selected == .jpeg) options.max_pixels_jpeg else options.max_pixels;
+            const limit: usize = @intCast(std.math.clamp(budget, 1, selected.sourceLimit(box != null)));
             if (worker.load(io, fd, selected, box, limit)) |result| {
                 if (options.meta) |meta| meta.* = .{
                     .src_w = @intCast(result.header.source.width),
@@ -133,9 +136,10 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
                     .h = @intCast(result.header.raster.height),
                 };
             } else |err| {
-                // Keep the existing loader during rollout on unsupported
-                // platforms or builds that do not yet ship the helper.
-                if (err != error.Unavailable and err != error.LegacyFormat) return err;
+                // The loaders below run unsandboxed. They remain for builds
+                // without the helper, and for the variants it does not know yet.
+                const legacy = !selected.complete() and (err == error.Unavailable or err == error.LegacyFormat);
+                if (err != error.NotInstalled and !legacy) return err;
             }
         }
     }

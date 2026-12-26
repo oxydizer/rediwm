@@ -29,16 +29,17 @@ typedef struct {
     uint32_t *out;    /* dw * dh */
 } avg_t;
 
-static void fit(int sw, int sh, int box, int *dw, int *dh) {
-    if (sw <= box && sh <= box) {
+/* Rounds as `fit` in images/svg_protocol.zig does; the client checks that. */
+static void fit(int sw, int sh, int box_w, int box_h, int *dw, int *dh) {
+    if (sw <= box_w && sh <= box_h) {
         *dw = sw;
         *dh = sh;
-    } else if (sw >= sh) {
-        *dw = box;
-        *dh = (int)(((int64_t)sh * box + sw / 2) / sw);
+    } else if ((int64_t)box_w * sh <= (int64_t)box_h * sw) {
+        *dw = box_w;
+        *dh = (int)(((int64_t)sh * box_w + sw / 2) / sw);
     } else {
-        *dh = box;
-        *dw = (int)(((int64_t)sw * box + sh / 2) / sh);
+        *dh = box_h;
+        *dw = (int)(((int64_t)sw * box_h + sh / 2) / sh);
     }
     if (*dw < 1) *dw = 1;
     if (*dh < 1) *dh = 1;
@@ -142,7 +143,6 @@ static void avg_finish(avg_t *av, tc_image *out) {
 
 static void image_init(tc_image *out) {
     memset(out, 0, sizeof *out);
-    out->orientation = 1;
     out->thumb_mtime = -1;
     out->thumb_size = -1;
 }
@@ -172,39 +172,7 @@ static void jpeg_silent(j_common_ptr cinfo) {
     (void)cinfo;
 }
 
-static unsigned rd16(const uint8_t *p, int big) {
-    return big ? (unsigned)(p[0] << 8 | p[1]) : (unsigned)(p[1] << 8 | p[0]);
-}
-
-static unsigned rd32(const uint8_t *p, int big) {
-    return big ? (unsigned)p[0] << 24 | (unsigned)p[1] << 16 | (unsigned)p[2] << 8 | p[3]
-               : (unsigned)p[3] << 24 | (unsigned)p[2] << 16 | (unsigned)p[1] << 8 | p[0];
-}
-
-/* The Orientation tag of an Exif APP1 segment, 1 when absent or malformed. */
-static int exif_orientation(const uint8_t *d, size_t n) {
-    if (n < 14 || memcmp(d, "Exif\0\0", 6) != 0) return 1;
-    const uint8_t *t = d + 6;
-    size_t tn = n - 6;
-    int big;
-    if (t[0] == 'M' && t[1] == 'M') big = 1;
-    else if (t[0] == 'I' && t[1] == 'I') big = 0;
-    else return 1;
-    if (rd16(t + 2, big) != 42) return 1;
-    size_t ifd = rd32(t + 4, big);
-    if (ifd > tn || tn - ifd < 2) return 1;
-    unsigned count = rd16(t + ifd, big);
-    for (unsigned i = 0; i < count; i++) {
-        size_t entry = ifd + 2 + (size_t)i * 12;
-        if (entry > tn || tn - entry < 12) return 1;
-        if (rd16(t + entry, big) != 0x0112) continue;
-        unsigned value = rd16(t + entry + 8, big);
-        return value >= 1 && value <= 8 ? (int)value : 1;
-    }
-    return 1;
-}
-
-int tc_jpeg(const uint8_t *data, size_t len, int box, int64_t max_pixels, tc_image *out) {
+int tc_jpeg(const uint8_t *data, size_t len, int box_w, int box_h, int64_t max_pixels, tc_image *out) {
     image_init(out);
     if (len < 4 || data[0] != 0xff || data[1] != 0xd8) return TC_UNSUPPORTED;
     struct jpeg_decompress_struct cinfo;
@@ -226,7 +194,6 @@ int tc_jpeg(const uint8_t *data, size_t len, int box, int64_t max_pixels, tc_ima
     }
     jpeg_create_decompress(&cinfo);
     jpeg_mem_src(&cinfo, data, (unsigned long)len);
-    jpeg_save_markers(&cinfo, JPEG_APP0 + 1, 0xffff);
     jpeg_read_header(&cinfo, TRUE);
     int sw = (int)cinfo.image_width, sh = (int)cinfo.image_height;
     out->src_w = sw;
@@ -241,14 +208,8 @@ int tc_jpeg(const uint8_t *data, size_t len, int box, int64_t max_pixels, tc_ima
         jpeg_destroy_decompress(&cinfo);
         return status;
     }
-    for (jpeg_saved_marker_ptr m = cinfo.marker_list; m; m = m->next) {
-        if (m->marker == JPEG_APP0 + 1) {
-            out->orientation = exif_orientation(m->data, m->data_length);
-            break;
-        }
-    }
     int dw, dh;
-    fit(sw, sh, box, &dw, &dh);
+    fit(sw, sh, box_w, box_h, &dw, &dh);
     if (!avg_fits(sw, sh, dw, dh)) {
         status = TC_UNSUPPORTED;
         jpeg_destroy_decompress(&cinfo);
@@ -310,7 +271,7 @@ static void png_quiet(png_structp png, png_const_charp message) {
     (void)message;
 }
 
-int tc_png(const uint8_t *data, size_t len, int box, int64_t max_pixels, tc_image *out) {
+int tc_png(const uint8_t *data, size_t len, int box_w, int box_h, int64_t max_pixels, tc_image *out) {
     image_init(out);
     if (len < 8 || png_sig_cmp(data, 0, 8) != 0) return TC_UNSUPPORTED;
     png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, png_quiet, png_quiet);
@@ -379,7 +340,7 @@ int tc_png(const uint8_t *data, size_t len, int box, int64_t max_pixels, tc_imag
         return status;
     }
     int dw, dh;
-    fit((int)w, (int)h, box, &dw, &dh);
+    fit((int)w, (int)h, box_w, box_h, &dw, &dh);
     if (!avg_fits((int)w, (int)h, dw, dh)) {
         status = TC_UNSUPPORTED;
         png_destroy_read_struct(&png, &info, NULL);

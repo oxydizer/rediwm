@@ -151,7 +151,7 @@ def run(prefix, allow_old_tiff):
                     proc.wait(timeout=5)
                     wait_for(lambda: window(name) is None, f"{name} still mapped")
 
-                for kind in ("svg", "webp", "bmp", "gif", "tiff"):
+                for kind in ("jpeg", "png", "svg", "webp", "bmp", "gif", "tiff"):
                     source = fixture(tmp, kind)
                     if kind == "tiff" and allow_old_tiff:
                         with source.open("rb") as stream:

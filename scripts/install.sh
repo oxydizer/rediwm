@@ -239,7 +239,7 @@ case "$FAMILY" in
     arch)
         deps="python vulkan-headers vulkan-icd-loader wayland wayland-protocols pixman libxkbcommon \
             freetype2 harfbuzz fontconfig cargo gdk-pixbuf2 cairo pango libinput poppler-glib \
-            libarchive libwebp giflib libtiff libpng libjpeg-turbo libpulse pipewire pam libcups mesa pkgconf git readline gcc boost libtorrent-rasterbar \
+            libarchive libwebp giflib libtiff lcms2 libpng libjpeg-turbo libpulse pipewire pam libcups mesa pkgconf git readline gcc boost libtorrent-rasterbar \
             ffmpeg libva \
             xorg-xwayland xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk"
         if [ "$PRIVATE_WLROOTS" = no ]; then
@@ -250,7 +250,7 @@ case "$FAMILY" in
             # system's are too old. Not the system wlroots: the build must use
             # the private one.
             deps="$deps base-devel meson ninja glslang patchelf libdrm libglvnd \
-                seatd lcms2 hwdata libxcb xcb-util-wm xcb-util-renderutil xcb-util-errors \
+                seatd hwdata libxcb xcb-util-wm xcb-util-renderutil xcb-util-errors \
                 curl"
         fi
         ;;
@@ -276,7 +276,7 @@ case "$FAMILY" in
     fedora)
         deps="python3 vulkan-loader-devel vulkan-headers wayland-devel wayland-protocols-devel pixman-devel libxkbcommon-devel \
             freetype-devel harfbuzz-devel fontconfig-devel cargo rust gdk-pixbuf2-devel cairo-devel pango-devel libinput-devel \
-            libarchive-devel libwebp-devel giflib-devel libtiff-devel libpng-devel libjpeg-turbo-devel pulseaudio-libs-devel pipewire-devel pam-devel cups-devel poppler-glib-devel \
+            libarchive-devel libwebp-devel giflib-devel libtiff-devel lcms2-devel libpng-devel libjpeg-turbo-devel pulseaudio-libs-devel pipewire-devel pam-devel cups-devel poppler-glib-devel \
             mesa-libEGL-devel mesa-libGLES-devel glibc-devel readline-devel gcc-c++ \
             pkgconf-pkg-config git rb_libtorrent-devel $video_deps_rpm \
             xorg-x11-server-Xwayland \
@@ -285,7 +285,7 @@ case "$FAMILY" in
             deps="wlroots-devel $deps"
         else
             deps="$deps gcc meson ninja-build glslang patchelf patch binutils curl \
-                libdrm-devel mesa-libgbm-devel libseat-devel systemd-devel lcms2-devel hwdata-devel \
+                libdrm-devel mesa-libgbm-devel libseat-devel systemd-devel hwdata-devel \
                 libxcb-devel xcb-util-wm-devel xcb-util-renderutil-devel xcb-util-errors-devel \
                 expat-devel libffi-devel xorg-x11-server-Xwayland-devel"
         fi
@@ -293,7 +293,7 @@ case "$FAMILY" in
     opensuse)
         deps="python3 vulkan-devel wlroots-devel wayland-devel wayland-protocols-devel libpixman-1-0-devel libxkbcommon-devel \
             freetype2-devel harfbuzz-devel fontconfig-devel cargo rust gdk-pixbuf-devel cairo-devel pango-devel libinput-devel \
-            libarchive-devel libwebp-devel giflib-devel libtiff-devel libpng16-devel libjpeg8-devel libpulse-devel pipewire-devel pam-devel cups-devel libpoppler-glib-devel \
+            libarchive-devel libwebp-devel giflib-devel libtiff-devel liblcms2-devel libpng16-devel libjpeg8-devel libpulse-devel pipewire-devel pam-devel cups-devel libpoppler-glib-devel \
             Mesa-libEGL-devel Mesa-libGLESv2-devel glibc-devel readline-devel gcc-c++ \
             pkg-config git libtorrent-rasterbar-devel $video_deps_rpm \
             xwayland \
@@ -302,7 +302,7 @@ case "$FAMILY" in
     gentoo)
         deps="dev-lang/python media-libs/vulkan-loader dev-util/vulkan-headers gui-libs/wlroots dev-libs/wayland dev-libs/wayland-protocols x11-libs/pixman x11-libs/libxkbcommon \
             media-libs/freetype media-libs/harfbuzz media-libs/fontconfig dev-lang/rust x11-libs/gdk-pixbuf x11-libs/cairo x11-libs/pango dev-libs/libinput \
-            app-arch/libarchive media-libs/libwebp media-libs/giflib media-libs/tiff media-libs/libpng media-libs/libjpeg-turbo media-libs/libpulse media-video/pipewire sys-libs/pam net-print/cups \
+            app-arch/libarchive media-libs/libwebp media-libs/giflib media-libs/tiff media-libs/lcms media-libs/libpng media-libs/libjpeg-turbo media-libs/libpulse media-video/pipewire sys-libs/pam net-print/cups \
             media-libs/mesa sys-libs/readline net-libs/libtorrent-rasterbar sys-devel/gcc \
             virtual/pkgconfig dev-vcs/git media-video/ffmpeg media-libs/libva \
             x11-base/xwayland \

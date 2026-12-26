@@ -4,6 +4,8 @@
 const std = @import("std");
 pub const max_edge = 32768;
 pub const max_pixels = 32 * 1024 * 1024;
+/// JPEG reduces while decoding, so a source may be larger than any raster.
+pub const max_jpeg_pixels = 128 * 1024 * 1024;
 
 // Keep the wire format independent of the renderer module: apps already
 // import that module through shared UI, but the decode client needs no SVG ABI.
@@ -13,13 +15,38 @@ pub const Size = struct {
 
     pub fn pixelCount(self: Size) ?usize {
         if (self.width == 0 or self.height == 0 or self.width > max_edge or self.height > max_edge) return null;
-        const count = @as(u64, self.width) * self.height;
+        const count = self.area();
         return if (count <= max_pixels) @intCast(count) else null;
+    }
+
+    pub fn area(self: Size) u64 {
+        return @as(u64, self.width) * self.height;
     }
 };
 pub const max_input_bytes = 16 << 20;
+/// The photo decoders stream their input, which is mapped, not copied.
+pub const max_photo_bytes = 1 << 30;
 pub const header_len = 20;
-pub const Format = enum { svg, webp, bmp, gif, tiff };
+pub const Format = enum {
+    svg,
+    webp,
+    bmp,
+    gif,
+    tiff,
+    jpeg,
+    png,
+
+    /// Every kind of these decodes in the worker, so nothing it answers may
+    /// send the file to an unsandboxed decoder.
+    pub fn complete(self: Format) bool {
+        return self == .jpeg or self == .png;
+    }
+
+    /// The largest source this format may have when reduced to a box.
+    pub fn sourceLimit(self: Format, reduced: bool) usize {
+        return if (self == .jpeg and reduced) max_jpeg_pixels else max_pixels;
+    }
+};
 pub const Exit = enum(u8) { success = 0, bad_image = 1, unavailable = 3, too_large = 4, unsupported_format = 5 };
 
 pub const Header = struct {
@@ -46,7 +73,9 @@ pub const Header = struct {
             .width = std.mem.readInt(u32, bytes[12..16], .little),
             .height = std.mem.readInt(u32, bytes[16..20], .little),
         };
-        if ((source.pixelCount() orelse return error.InvalidImage) > limit) return error.ImageTooLarge;
+        if (source.width == 0 or source.height == 0 or source.width > max_edge or source.height > max_edge)
+            return error.InvalidImage;
+        if (source.area() > limit) return error.ImageTooLarge;
         const want = fit(source, box);
         if (raster.width != want.width or raster.height != want.height) return error.InvalidImage;
         if (bytes.len != header_len + 4 * (raster.pixelCount() orelse return error.InvalidImage))
