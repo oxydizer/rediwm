@@ -30,7 +30,7 @@ def run():
         # Geometry is independent of the selected material and theme palette.
         config = ('[compositor]\nxwayland = false\nfocus_zoom = "keep"\n'
                   'taskbar_material_enabled = false\npopup_material_enabled = false\n'
-                  'taskbar_items = ["left:start","right:clock"]\n'
+                  'taskbar_items = ["left:start","-left:windows","-right:tray","-right:battery","-right:network","-right:volume","right:clock"]\n'
                   '[desktop]\nenabled = false\n[animations]\nenabled = false\n'
                   '[theme]\ntaskbar_bg = "#181c22"\nshadow = "#00000000"\n')
         env_extra = {"DBUS_SESSION_BUS_ADDRESS": "", "XDG_DATA_HOME": str(tmp / "data"), "REDIWM_NO_GLASS": "1"}

@@ -381,10 +381,10 @@ def run(scale, gold=False, top=False, popup_only=False, date_position_only=False
                 wait_region_save(ipc, cfg_path, generation, "timezone", lambda value: value == "UTC")
                 ipc.wait_for_frame()
                 after_zone = capture()
-                clock_crop = tuple(round(v * float(scale)) for v in
+                clock_area = tuple(round(v * float(scale)) for v in
                                    (clock_box["x"], bar["y"],
                                     clock_box["x"] + clock_box["width"], bar["y"] + bar["height"]))
-                assert ImageChops.difference(before_zone.crop(clock_crop), after_zone.crop(clock_crop)).getbbox(), "clock did not follow timezone"
+                assert ImageChops.difference(before_zone.crop(clock_area), after_zone.crop(clock_area)).getbbox(), "clock did not follow timezone"
                 marker = tmp / "child-env.json"
                 script = "import json,os; from pathlib import Path; Path(" + repr(str(marker)) + ").write_text(json.dumps(dict(os.environ)))"
                 ipc.action("spawn", {"argv": [sys.executable, "-c", script]})

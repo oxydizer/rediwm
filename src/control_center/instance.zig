@@ -189,7 +189,7 @@ fn inspect(server: *Host, client: c_int) !void {
     const a = arena.allocator();
     var nodes: std.ArrayList(@import("../ipc/protocol.zig").WidgetNodeData) = .empty;
     try tree.walkWidgetTree(&cc.root, &nodes, a, "control_center", null, 0, 0, null);
-    const text = try std.json.Stringify.valueAlloc(a, .{ .panel = "control_center", .page = @tagName(cc.page), .width = cc.panel_box.width, .settled = cc.settled() and server.idle(), .widgets = nodes.items }, .{});
+    const text = try std.json.Stringify.valueAlloc(a, .{ .panel = "control_center", .page = @tagName(cc.page), .width = cc.panel_box.width, .height = cc.panel_box.height, .settled = cc.settled() and server.idle(), .widgets = nodes.items }, .{});
     // A reader that stops reading must not hold the window.
     const limit: std.posix.timeval = .{ .sec = 1, .usec = 0 };
     _ = std.c.setsockopt(client, std.posix.SOL.SOCKET, std.posix.SO.SNDTIMEO, &limit, @sizeOf(std.posix.timeval));

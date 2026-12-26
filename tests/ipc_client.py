@@ -274,12 +274,13 @@ class IPCClient:
             raise IPCError("PanelNotOpen")
         tree = json.loads(data)
         shown = state["box"]
-        zoom = shown["width"] / tree["width"]
+        # Panorama squeezes a window sideways only.
+        zoom_x, zoom_y = shown["width"] / tree["width"], shown["height"] / tree["height"]
         for node in tree["widgets"]:
             box = node["box"]
             node["global_box"] = {
-                "x": round(shown["x"] + box["x"] * zoom), "y": round(shown["y"] + box["y"] * zoom),
-                "width": round(box["width"] * zoom), "height": round(box["height"] * zoom)}
+                "x": round(shown["x"] + box["x"] * zoom_x), "y": round(shown["y"] + box["y"] * zoom_y),
+                "width": round(box["width"] * zoom_x), "height": round(box["height"] * zoom_y)}
         tree["is_settled"] = tree["settled"] and state["is_settled"]
         return tree
 
