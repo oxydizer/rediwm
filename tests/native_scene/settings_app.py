@@ -941,6 +941,16 @@ def check_adaptive_sync(clint, ui, displays, server, commands, root):
     assert left(REFUSE_VRR_TEST) == left(REFUSE_VRR) == 0
     pick("Off")
     wait(lambda: rate() == "fixed" and not active(), "off again")
+    # At work for the question and then for the ordinary flip as well: the frame
+    # is offered again until it is taken, and the next one asks once more.
+    (root / REFUSE_VRR_TEST).write_text(f"{errno.EBUSY} 1 ")
+    (root / REFUSE_FLIP).write_text(f"{errno.EBUSY} 4 ")
+    count = displays.count("flip-busy")
+    pick("Always")
+    wait(lambda: rate() == "variable" and active(), "after a frame that had to wait")
+    assert displays.count("flip-busy") == count + 4 and left(REFUSE_VRR_TEST) == left(REFUSE_FLIP) == 0
+    pick("Off")
+    wait(lambda: rate() == "fixed" and not active(), "off once more")
     # Accepted as a question, refused with the frame: given up, and quiet.
     (root / REFUSE_VRR).write_text(f"{errno.ENOMEM} 9 ")
     pick("Always")

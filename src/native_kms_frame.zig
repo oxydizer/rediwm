@@ -37,6 +37,7 @@ pub fn flip(fd: c_int, path: *const Path, route: ?Route, fb: u32, gamma: *Gamma,
         // Many drivers switch the rate only with a new mode, and say so here.
         const answer = commit(fd, path, change, c.DRM_MODE_ATOMIC_TEST_ONLY, null);
         if (answer != 0) {
+            was_busy.* = answer == busy;
             vrr.rejected(answer, true);
             return false;
         }

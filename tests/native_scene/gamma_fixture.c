@@ -155,7 +155,9 @@ static int refusal(const char *name) {
 int drmModeAtomicCommit(int fd, drmModeAtomicReq *request, uint32_t flags, void *data) {
   if (flags == DRM_MODE_ATOMIC_TEST_ONLY) {
     assert(request->fb && request->rate && !request->colors && !data);
-    return -refusal("REDIWM_TEST_REFUSE_VRR_TEST");
+    int error = refusal("REDIWM_TEST_REFUSE_VRR_TEST");
+    at_work[request->crtc - CRTC] = error == EBUSY;
+    return -error;
   }
   assert(request->colors || request->rate);
   bool carried = request->fb;
