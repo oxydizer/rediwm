@@ -419,6 +419,9 @@ def check_pointer_requests(clint, ui, record):
     for rate in (31, 30):
         clint.edit(f"key_repeat_rate = {61 - rate}", f"key_repeat_rate = {rate}")
         wait(lambda: clint.state()["key_repeat_rate"] == rate, "a later save")
+    # Those saves can have restored it already.
+    assert clint.ask({"pointer": {"id": mouse["id"], "values": {"pointer_speed": -.5}}}) is None
+    assert values()["pointer_speed"] == -.5
     assert clint.ask({"pointer_restore": mouse["id"]}) is None
     assert abs(values()["pointer_speed"] - record()["pointer_speed"]) < .001
     # Never under a held button. Hold it where it clicks nothing: Settings must

@@ -220,7 +220,7 @@ test "native battery worker coalesces reads and publishes only changed snapshots
     try std.testing.expect(!fixture.last.present);
 }
 
-test "the charge limit is asked for once per change, and again when a battery with one appears" {
+test "native battery charge limit is asked for once per change, and again when a battery with one appears" {
     const Fixture = struct {
         var firmware: charge_limit.State = .{};
         var writes: u32 = 0;
