@@ -543,6 +543,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     result.menu_y = menu.y;
     result.menu_width = menu.width;
     result.menu_height = menu.height;
+    result.menu_physical_raster = self.activeMenu() == .start;
     result.repaint_detail = detail;
     return self.dirty;
 }

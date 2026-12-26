@@ -171,6 +171,15 @@ pub fn guardClear(context: ?*anyopaque) callconv(.c) void {
     guard.changed();
 }
 
+/// The supervisor asked the login manager about this login: a local Wayland
+/// login of this user and desktop. Another graphical session of the user may
+/// be the primary one.
+pub fn localLogin(self: *const Host) bool {
+    const view = session_activation.viewFromEnviron(self.env);
+    return self.supervised_session and self.managed_seat and !session_activation.isNested(view) and session_activation.isTruthy(view.login_session);
+}
+
+/// The primary login: it also owns what the user's sessions share.
 pub fn verifiedLogin(self: *const Host) bool {
     return self.supervised_session and self.managed_seat and session_activation.shouldPublish(session_activation.viewFromEnviron(self.env));
 }
