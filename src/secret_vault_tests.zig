@@ -5,6 +5,7 @@ const persistence = @import("secret_service/vault_store.zig");
 test {
     _ = @import("secret_service/vault_envelope.zig");
     _ = persistence;
+    _ = @import("secret_service/production_path.zig");
     _ = records;
     _ = @import("secret_service/vault_items.zig");
     _ = @import("secret_service/provider_policy.zig");
