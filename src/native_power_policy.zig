@@ -37,21 +37,23 @@ pub fn deinit(self: *Policy) void {
 /// Called often: comparisons, unless there is something to set. What another
 /// session in front made impossible is done when this one is back.
 pub fn update(self: *Policy, host: *Host) void {
-    const battery = host.battery.state;
-    if (!battery.valid) return;
-    self.source = if (!battery.present) .plugged_in else if (battery.external_power) |external| (if (external) .plugged_in else .on_battery) else self.source;
-    const source = self.source orelse return;
-    const on = self.power.enabled != false;
-    const saved = self.power.profile(source);
-    const allowed = host.brightnessAllowed();
-    self.screen.update(host, &host.brightness, source, if (on and saved.brightness != 0) saved.brightness else null, allowed);
-    self.keyboard.update(host, &host.keyboard_brightness, source, if (on) saved.keyboard_brightness else null, allowed);
-    if (!on) {
+    // Without a known battery too: what is on its way must not be written.
+    if (self.power.enabled == false) {
+        self.screen.withdraw(&host.brightness, null);
+        self.keyboard.withdraw(&host.keyboard_brightness, null);
         self.mode = .{};
         self.mode_for = null;
         self.mode_failed = false;
         return;
     }
+    const battery = host.battery.state;
+    if (!battery.valid) return;
+    self.source = if (!battery.present) .plugged_in else if (battery.external_power) |external| (if (external) .plugged_in else .on_battery) else self.source;
+    const source = self.source orelse return;
+    const saved = self.power.profile(source);
+    const allowed = host.brightnessAllowed();
+    self.screen.update(host, &host.brightness, source, if (saved.brightness != 0) saved.brightness else null, allowed);
+    self.keyboard.update(host, &host.keyboard_brightness, source, saved.keyboard_brightness, allowed);
     if (!allowed) return;
     const now: PowerMode.Now = .of(host.power_profiles);
     if (self.mode_for == null or self.mode_for.?.source != source or self.mode_for.?.mode != saved.mode) {
@@ -85,17 +87,25 @@ pub const Level = struct {
 
     fn update(self: *Level, host: *Host, device: anytype, source: cfg.Source, percent: ?u32, allowed: bool) void {
         const wanted: Wanted = .{ .source = source, .percent = percent };
-        const value = percent orelse {
-            if (self.sent != null) device.cancelAuto();
-            self.* = .{ .done = wanted };
-            return;
-        };
+        const value = percent orelse return self.withdraw(device, wanted);
         if (self.sent) |sent| {
-            if (std.meta.eql(sent, wanted) and device.busy()) return;
+            if (std.meta.eql(sent, wanted)) {
+                if (device.busy()) return;
+            } else {
+                // Out of date from now on, also if the new one has to wait.
+                device.cancelAuto();
+                self.sent = null;
+            }
         } else if (std.meta.eql(self.done, @as(?Wanted, wanted))) return;
         if (!allowed) return;
         self.sent = wanted;
         device.setAuto(host, @as(f32, @floatFromInt(value)) / 100);
+    }
+
+    /// Nothing is wanted any more.
+    fn withdraw(self: *Level, device: anytype, done: ?Wanted) void {
+        if (self.sent != null) device.cancelAuto();
+        self.* = .{ .done = done };
     }
 
     /// The device answered an automatic level, or was not asked after all.

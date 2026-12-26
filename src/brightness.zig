@@ -531,6 +531,17 @@ test "an automatic level gives way to a newer one, a withdrawal and another sess
     fake.light.writeNative();
     try t.expect(fake.results.items.len == 1 and fake.results.items[0].interrupted and !fake.light.busy());
     fake.in_front = true;
+    // Read already, and waiting for the login manager when a newer one comes:
+    // the older one is not written, and the newer one starts over.
+    fake.reading(50);
+    fake.light.device = fake.light.snapshot;
+    fake.light.waiting_session = true;
+    fake.light.cancelAuto();
+    fake.light.setAuto(&fake, 0.7);
+    try t.expect(fake.results.items.len == 0);
+    fake.light.writeNative();
+    try t.expect(fake.results.items.len == 2 and fake.results.items[0].interrupted and fake.results.items[0].request.percent == 50);
+    try t.expect(fake.results.items[1].request.percent == 70);
     // The newer level takes the place of the older one.
     fake.reading(50);
     fake.light.pending = .{ .percent = 1 };
