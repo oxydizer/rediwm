@@ -3,6 +3,7 @@
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
 const workspace = @import("native_workspace.zig");
+const rules = @import("native_window_rules.zig");
 const wl = @import("native_resource.zig");
 const Surface = c.struct_surface;
 const Server = c.struct_server;
@@ -76,6 +77,7 @@ pub export fn window_raise(surface: *Surface) void {
     while (items.next()) |item| {
         if (item.owner != null and window_owner(item) == root) orderOwners(item);
     }
+    rules.reconcile(surface.server);
 }
 
 pub export fn window_set_owner(surface: *Surface, requested: ?*Surface) bool {
@@ -91,6 +93,8 @@ pub export fn window_set_owner(surface: *Surface, requested: ?*Surface) bool {
     if (surface.map_id != 0) {
         if (surface.server.*.focused_window == surface.map_id) window_owner(surface).last_active = surface.map_id;
         orderOwners(surface);
+        _ = rules.update(surface);
+        rules.reconcile(surface.server);
         window_refresh(surface.server);
     }
     return true;
@@ -116,10 +120,13 @@ pub export fn window_unparent(surface: *Surface) void {
         if (child.owner == surface) {
             child.workspace_id = slot;
             child.owner = surface.owner;
+            _ = rules.update(child);
         }
     }
     surface.workspace_id = slot;
     surface.owner = null;
+    _ = rules.update(surface);
+    rules.reconcile(server);
     window_refresh(server);
 }
 
