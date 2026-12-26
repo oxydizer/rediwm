@@ -845,6 +845,12 @@ while True:
     value = os.read(0, 1)
     if not value or value == b"\x04":
         break
+    if value == b"\x07":
+        channel.shutdown(socket.SHUT_WR)
+        continue
+    if value == b"\x08":
+        report(b"x" * 16385)  # one byte beyond supervisor packet buffer
+        continue
     packets = {1: b"unlocked", 2: b"locked", 3: b"secret-suspended",
                5: b"secret-authority-lost", 6: b"secret-session-ended"}
     report(packets[value[0]])
@@ -1076,6 +1082,19 @@ channel.close()
                     daemon.stdin.close()
                     daemon.stdout.close()
                     reap(provider_pid)
+                if session_loop:
+                    # Defensive authority loss, EOF while the compositor is
+                    # still alive, and an oversized private packet each retire
+                    # provider custody without restarting the desktop.
+                    for event in (5, 7, 8):
+                        daemon, provider_pid = start_supervised()
+                        daemon.stdin.write(bytes([event]))
+                        daemon.stdin.flush()
+                        reap(provider_pid)
+                        assert daemon.poll() is None, "desktop stopped after defensive retirement"
+                        daemon.stdin.close()
+                        assert daemon.wait(timeout=10) == 0
+                        daemon.stdout.close()
                 daemon, provider_pid = start_supervised()
                 stop(bus)
                 bus = None
