@@ -28,12 +28,6 @@ pub fn snapshot(server: *Server, allocator: std.mem.Allocator) ![]const protocol
         }
     }
 
-    if (server.input.open_control_center) |cc| {
-        try appendLive(allocator, &list, "control_center.selection", cc.nav_selection, now_ms);
-        try appendLive(allocator, &list, "control_center.hover", cc.nav_hover.row, now_ms);
-        try appendLive(allocator, &list, "control_center.hover_alpha", cc.nav_hover.alpha, now_ms);
-    }
-
     if (server.switcher.active()) {
         try appendLive(allocator, &list, "switcher.scroll", server.switcher.scroll, now_ms);
         if (server.switcher.circle.enabled) {
@@ -168,12 +162,6 @@ fn captureLive(server: *Server, allocator: std.mem.Allocator, now_ms: i64) ![]an
         if (output.osd.state != null) {
             try anim.captureIfLive(allocator, &list, &output.osd.level_anim, .osd_level, now_ms);
         }
-    }
-
-    if (server.input.open_control_center) |cc| {
-        try anim.captureIfLive(allocator, &list, &cc.nav_selection, .start_glide, now_ms);
-        try anim.captureIfLive(allocator, &list, &cc.nav_hover.row, .hover_glide, now_ms);
-        try anim.captureIfLive(allocator, &list, &cc.nav_hover.alpha, .start_glide_fade, now_ms);
     }
 
     if (server.switcher.active()) {

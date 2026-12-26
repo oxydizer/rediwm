@@ -50,6 +50,7 @@ pub fn run(comptime App: type, comptime Client: type, app: *App, init: std.proce
                 if (@hasDecl(App, "themeChanged")) window.app.themeChanged();
             }
             window.syncTitle();
+            window.syncRequests();
             if (Client.has_tabs) window.app.publishTitlebarTabs(&window.tabs);
             window.syncClipboard();
             if (Client.has_text_input) window.text_input.sync(window.titlebarHeight());

@@ -59,12 +59,6 @@ pub fn handleFrameAction(
                     scale = toplevel.render_scale;
                     target_buf = toplevel.titlebar_buffer.getBuffer();
                 },
-                // Each tag names the Output field holding that panel.
-                .control_center => {
-                    const cc = server.input.open_control_center orelse return .{ .err = comptime DumpTarget.control_center.missingError() };
-                    scale = cc.painted_scale;
-                    target_buf = cc.buffer_node.getBuffer();
-                },
                 inline .taskbar, .start_menu, .power_menu => |tag| {
                     const out = if (args.output) |name| findOutputByName(server, name) else server.getDefaultOutput();
                     const target_out = out orelse return .{ .err = "NoOutput" };

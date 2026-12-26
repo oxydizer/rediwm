@@ -109,7 +109,10 @@ pub const Operation = struct {
                 if (self.kind == .delete) {
                     try @import("../files/ops.zig").deleteItems(self.io, &.{self.path});
                 } else {
-                    try @import("../files/ops.zig").trashItems(self.io, &.{self.path});
+                    const trash_put = @import("../files/trash_put.zig");
+                    const home_files = try trash_put.processFilesPath(a) orelse return error.NoTrash;
+                    defer a.free(home_files);
+                    try trash_put.put(a, home_files, self.path);
                 }
             },
         }

@@ -36,7 +36,7 @@ pub const hide_delay_ms = 400;
 pub const slide_distance = 20;
 /// How long the pointer rests on an icon before its tooltip (the window title)
 /// shows.
-pub const tooltip_delay_ms = 1500;
+pub const tooltip_delay_ms = ui.widgets.tooltip.delay_ms;
 
 /// Scale the original 68px layout in logical pixels, independently of output scale.
 pub const Metrics = struct {

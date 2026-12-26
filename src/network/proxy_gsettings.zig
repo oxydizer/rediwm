@@ -6,7 +6,6 @@
 const std = @import("std");
 const proxy = @import("proxy.zig");
 const Text = @import("types.zig").Text;
-const a = std.heap.c_allocator;
 
 extern fn g_settings_schema_source_get_default() ?*anyopaque;
 extern fn g_settings_schema_source_lookup(source: *anyopaque, schema_id: [*:0]const u8, recursive: c_int) ?*anyopaque;
@@ -117,22 +116,4 @@ pub fn write(config: *const proxy.Config) void {
     writeEndpoint(base ++ ".https", config.https);
     writeEndpoint(base ++ ".socks", config.socks);
     g_settings_sync();
-}
-
-const Job = struct { config: proxy.Config };
-
-fn work(job: *Job) void {
-    defer a.destroy(job);
-    write(&job.config);
-}
-
-/// `write` on a short-lived thread: a dconf write talks to the session bus.
-pub fn writeAsync(config: proxy.Config) void {
-    const job = a.create(Job) catch return;
-    job.* = .{ .config = config };
-    const thread = std.Thread.spawn(.{}, work, .{job}) catch {
-        a.destroy(job);
-        return;
-    };
-    thread.detach();
 }

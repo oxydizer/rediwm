@@ -11,8 +11,9 @@ import time
 
 from PIL import Image
 
-from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
+from ipc_client import IPCClient, spawn_compositor, stop_process
 from desktop_zoom import build_client
+from ui_driver import UIDriver
 from xwayland_support import wayland_display_name
 
 NAME = "org.freedesktop.Notifications"
@@ -62,6 +63,209 @@ def check_live_icon_reload(ipc, tmp_dir):
         ipc.action("theme.apply", {"id": theme_id})
         wait_for(lambda: has_icon(color), f"notification icon refreshed for {theme_id}")
         assert ipc.get_notifications()["toasts"][0]["id"] == live_id
+    return live_id
+
+
+def check_follows_taskbar(ipc, config_path):
+    """A preview follows its bell to each taskbar edge."""
+    def notify():
+        return int(bus_call("Notify", "susssasa{sv}i", "Mail", 0, "", "Stays",
+                            "until closed", 0, 0, 0).stdout.split()[1])
+
+    def placed(edge):
+        out = ipc.get_outputs()[0]
+        bar = next(p for p in ipc.list_panels()["panels"] if p["name"] == "taskbar")["box"]
+        beside = bar["height"] > bar["width"]
+        actual = (("left" if bar["x"] == out["x"] else "right") if beside
+                  else "top" if bar["y"] == out["y"] else "bottom")
+        if actual != edge:
+            return False
+        bell = UIDriver(ipc).panel_target("taskbar", "tray_notifications")["global_box"]
+        x = bell["x"] + bell["width"] // 2
+        y = bell["y"] + bell["height"] // 2
+        if edge == "top":
+            y = bar["y"] + bar["height"] + 20
+        elif edge == "bottom":
+            y = bar["y"] - 20
+        elif edge == "left":
+            x = bar["x"] + bar["width"] + 20
+        else:
+            x = bar["x"] - 20
+        return ipc.hit_test(x, y)["target_type"] == "toast"
+
+    config = config_path.read_text()
+    assert config.count("[compositor]\n") == 1 and "taskbar_position" not in config, config
+    for edge in ("bottom", "top", "right", "left", "bottom"):
+        uid = notify()
+        config_path.write_text(config.replace("[compositor]\n", f'[compositor]\ntaskbar_position = "{edge}"\n'))
+        ipc.reload_config()
+        wait_for(lambda: placed(edge), f"preview follows bell to {edge}")
+        bus_call("CloseNotification", "u", uid)
+        wait_for(lambda: not ipc.get_notifications()["toasts"], "notification closed")
+    config_path.write_text(config)
+    ipc.reload_config()
+    for theme_id, edge in (("gold", "top"), ("rediwm-dark", "bottom")):
+        uid = notify()
+        ipc.action("theme.apply", {"id": theme_id})
+        wait_for(lambda: placed(edge), f"preview follows bell with {theme_id} theme")
+        bus_call("CloseNotification", "u", uid)
+        wait_for(lambda: not ipc.get_notifications()["toasts"], "notification closed")
+    ipc.clear_notifications("all")
+
+
+def check_preview_retirement(ipc):
+    """A resident notification remains active after its presentation folds."""
+    ipc.clear_notifications("all")
+    ipc.move_cursor(32, 32)
+    first = int(bus_call("Notify", "susssasa{sv}i", "Preview", 0, "", "First", "Retained",
+                         0, 0, 0).stdout.split()[1])
+    second = int(bus_call("Notify", "susssasa{sv}i", "Preview", 0, "", "Second", "Retained",
+                          0, 0, 0).stdout.split()[1])
+    assert first != second
+    assert len(ipc.get_notifications()["toasts"]) == 2
+    wait_for(lambda: any(w.get("label") == "Second" for w in UIDriver(ipc).widgets("toast")), "latest preview")
+    wait_for(lambda: not UIDriver(ipc).widgets("toast"), "preview folded", timeout=7)
+    state = ipc.get_notifications()
+    assert {t["id"] for t in state["toasts"]} == {first, second}, state
+    assert {h["id"] for h in state["history"]} == {first, second}, state
+    bell = UIDriver(ipc).panel_target("taskbar", "tray_notifications")["global_box"]
+    ipc.click_at(bell["x"] + bell["width"] // 2, bell["y"] + bell["height"] // 2)
+    time.sleep(0.3)
+    third = int(bus_call("Notify", "susssasa{sv}i", "Preview", 0, "", "Third", "In center",
+                         0, 0, 0).stdout.split()[1])
+    assert third in {h["id"] for h in ipc.get_notifications()["history"]}
+    assert not UIDriver(ipc).widgets("toast")
+    ipc.click_at(bell["x"] + bell["width"] // 2, bell["y"] + bell["height"] // 2)
+    ipc.clear_notifications("all")
+    wait_for(lambda: not ipc.get_notifications()["toasts"], "active records cleared")
+    
+
+def check_center_actions(ipc, tmp_dir, quiet=False):
+    """Invoke a current application action from the history deck, not from a toast."""
+    ipc.clear_notifications("all")
+    ipc.set_dnd(quiet)
+    bus = bus_call("Notify", "susssasa{sv}i", "Action app", 0, "", "Ready", "Open the job",
+                   2, "old", "Old action", 0, 0)
+    uid = int(bus.stdout.split()[1])
+    if quiet:
+        assert not ipc.get_notifications()["toasts"]
+        assert not UIDriver(ipc).widgets("toast")
+    bell = UIDriver(ipc).panel_target("taskbar", "tray_notifications")["global_box"]
+    x = bell["x"] + bell["width"] // 2
+    by = bell["y"]
+    ipc.click_at(x, by + bell["height"] // 2)
+
+    def find_action():
+        h = ipc.hit_test(x, by - 40)
+        if h["target_type"] != "notification_center":
+            return None
+        left = int(x - h["local_x"])
+        top = int(by - 40 - h["local_y"])
+        for yy in range(max(0, top + 4), by - 12, 8):
+            for xx in range(max(0, left + 10), left + 390, 18):
+                target = ipc.hit_test(xx, yy)
+                if target["target_type"] == "notification_center" and target.get("widget") == "notification_action":
+                    return xx, yy
+        return None
+
+    wait_for(find_action, "live application action in the center")
+    assert not UIDriver(ipc).widgets("toast"), "opening center left a preview"
+    # Replace the card while the center is open. The same UI slot must use
+    # the current action, not the key from the retired version.
+    replacement = bus_call("Notify", "susssasa{sv}i", "Action app", uid, "", "Updated", "Review the job",
+                           2, "review", "Review", 0, 0)
+    assert int(replacement.stdout.split()[1]) == uid
+    log = tmp_dir / "center-action-signal.log"
+    with log.open("w") as output:
+        monitor = subprocess.Popen(["dbus-monitor", "--session",
+                                    f"type='signal',interface='{IFACE}',member='ActionInvoked'"],
+                                   stdout=output, stderr=subprocess.DEVNULL)
+        try:
+            time.sleep(0.2)
+            target = wait_for(find_action, "replacement action")
+            ipc.click_at(*target)
+            wait_for(lambda: f"uint32 {uid}" in log.read_text() and 'string "review"' in log.read_text(),
+                     "correct current D-Bus action", timeout=3)
+        finally:
+            monitor.terminate()
+            monitor.wait(timeout=2)
+    wait_for(lambda: not ipc.get_notifications()["toasts"], "nonresident action retired")
+    assert any(h["id"] == uid and h["closed"] for h in ipc.get_notifications()["history"])
+    assert find_action() is None, "retired action was still present"
+    if quiet:
+        timed = bus_call("Notify", "susssasa{sv}i", "Action app", 0, "", "Quiet timeout", "Expires silently",
+                         2, "review", "Review", 0, 650)
+        timed_id = int(timed.stdout.split()[1])
+        wait_for(lambda: any(h["id"] == timed_id and h["closed"] and h["close_reason"] == 1
+                             for h in ipc.get_notifications()["history"]), "quiet notification expiry")
+        assert find_action() is None, "expired quiet action was still present"
+    ipc.click_at(x, by + bell["height"] // 2)
+    ipc.clear_notifications("all")
+    ipc.set_dnd(False)
+
+
+def check_quiet_promotion(ipc):
+    ipc.set_dnd(True)
+    quiet = bus_call("Notify", "susssasa{sv}i", "Quiet", 0, "", "Quiet first", "No preview",
+                     2, "default", "Open", 0, 0)
+    uid = int(quiet.stdout.split()[1])
+    assert not ipc.get_notifications()["toasts"]
+    ipc.set_dnd(False)
+    promoted = bus_call("Notify", "susssasa{sv}i", "Quiet", uid, "", "Promoted", "Preview allowed",
+                        2, "default", "Open", 0, 0)
+    assert int(promoted.stdout.split()[1]) == uid
+    assert [h["id"] for h in ipc.get_notifications()["history"]] == [uid]
+    assert [t["id"] for t in ipc.get_notifications()["toasts"]] == [uid]
+    bus_call("CloseNotification", "u", uid)
+    wait_for(lambda: not ipc.get_notifications()["toasts"], "promoted notification closed")
+    ipc.clear_notifications("all")
+
+
+def check_notification_center(ipc):
+    """The tray panel retains quiet notifications and unfolds older cards."""
+    ipc.clear_notifications("all")
+    ipc.set_dnd(True)
+    try:
+        for summary in ("Old", "Middle", "Newest"):
+            bus_call("Notify", "susssasa{sv}i", "chat_app", 0, "", summary, "Retained in center", 0, 0, 5000)
+        assert len(ipc.get_notifications()["history"]) == 3
+        assert not ipc.get_notifications()["toasts"]
+        bell = UIDriver(ipc).panel_target("taskbar", "tray_notifications")["global_box"]
+        x = bell["x"] + bell["width"] // 2
+        by = bell["y"]
+        ipc.click_at(x, by + bell["height"] // 2)
+        def pane():
+            h = ipc.hit_test(x, by - 40)
+            return h if h["target_type"] == "notification_center" else None
+        hit = wait_for(pane, "notification center opens above bell")
+        time.sleep(0.3)
+        def find(widget):
+            h = pane()
+            if not h:
+                return None
+            left = int(x - h["local_x"])
+            top = int(by - 40 - h["local_y"])
+            for yy in range(max(0, top + 4), by - 12, 8):
+                for xx in range(max(0, left + 10), left + 390, 18):
+                    target = ipc.hit_test(xx, yy)
+                    if target["target_type"] == "notification_center" and target.get("widget") == widget:
+                        return xx, yy
+            return None
+        fold = wait_for(lambda: find("deck_toggle"), "collapsed deck")
+        ipc.click_at(*fold)
+        older = wait_for(lambda: find("notification_read"), "unfolded older card")
+        ipc.click_at(*older)
+        dismiss = wait_for(lambda: find("notification_dismiss"), "dismiss control")
+        ipc.click_at(*dismiss)
+        wait_for(lambda: len(ipc.get_notifications()["history"]) == 2, "individual dismissal")
+        clear = wait_for(lambda: find("notifications_clear"), "clear all")
+        ipc.click_at(*clear)
+        wait_for(lambda: not ipc.get_notifications()["history"], "notification center cleared")
+        ipc.click_at(x, by + bell["height"] // 2)
+        wait_for(lambda: pane() is None, "center closed by tray bell")
+    finally:
+        ipc.set_dnd(False)
+        ipc.clear_notifications("all")
 
 
 def test_notifications(tmp_dir: Path):
@@ -349,6 +553,9 @@ dnd_bypass = true
                 timeout=3.0,
             )
 
+            print("12a. Testing that a visible toast follows the taskbar...")
+            check_follows_taskbar(ipc, tmp_dir / "rediwm-config.toml")
+
             # A focused fullscreen window (a game) holds normal toasts like
             # DND; critical ones still show, and leaving fullscreen ends it.
             print("12b. Testing game_dnd with a fullscreen window...")
@@ -356,21 +563,66 @@ dnd_bypass = true
             client_env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_dir),
                               WAYLAND_DISPLAY=wayland_display_name(tmp_dir))
             client_env.pop("DISPLAY", None)
-            game = subprocess.Popen([str(tmp_dir / "client")], env=client_env,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # The client commits a new state only when told to, so each check
+            # between a request and its commit is certain to run there.
+            client_env["REDIWM_TEST_COMMANDS"] = "1"
+            game_log = tmp_dir / "game.log"
+            with game_log.open("w") as out:
+                game = subprocess.Popen([str(tmp_dir / "client")], env=client_env, stdin=subprocess.PIPE,
+                                        stdout=out, stderr=subprocess.DEVNULL, text=True)
+
+            def command(line):
+                game.stdin.write(line + "\n")
+                game.stdin.flush()
+
+            def hold_commits():
+                holding = game_log.read_text().count("holding")
+                command("hold")
+                wait_for(lambda: game_log.read_text().count("holding") > holding, "client holding commits")
+                return game_log.read_text().count("configure held")
+
+            def wait_held(before):
+                wait_for(lambda: game_log.read_text().count("configure held") > before, "configure held by the client")
+
+            def adaptive_sync():
+                """Follows the committed state, by the same rule as tearing (game.window)."""
+                return ipc.get_outputs()[0]["adaptive_sync_wanted"]
+
             try:
                 window = wait_for(lambda: next(iter(ipc.get_windows()), None), "game window mapped")
                 ipc.focus_window(window["id"])
+                assert not adaptive_sync(), "adaptive sync wanted for a windowed client"
+
+                # Entering: asked for, not committed. Toasts are held already.
+                held = hold_commits()
                 ipc.fullscreen(window["id"])
                 wait_for(lambda: ipc.get_windows()[0]["placement"] == "fullscreen", "window fullscreen")
+                wait_held(held)
+                bus_call("Notify", "susssasa{sv}i", "chat_app", 0, "", "Entering Game", "held", 0, 0, 5000)
+                notifs = ipc.get_notifications()
+                assert not notifs["toasts"], notifs["toasts"]
+                assert any(h["summary"] == "Entering Game" for h in notifs["history"]), "held toast not in history"
+                assert not adaptive_sync(), "adaptive sync did not wait for the fullscreen commit"
+                command("release")
+                wait_for(adaptive_sync, "adaptive sync after the fullscreen commit")
+
                 bus_call("Notify", "susssasa{sv}i", "chat_app", 0, "", "Game Chat", "held", 0, 0, 5000)
                 notifs = ipc.get_notifications()
                 assert not notifs["toasts"], notifs["toasts"]
                 assert any(h["summary"] == "Game Chat" for h in notifs["history"]), "held toast not in history"
                 bus_call("Notify", "susssasa{sv}i", "vip_app", 0, "", "Game VIP", "shown", 0, 0, 5000)
                 assert [t["summary"] for t in ipc.get_notifications()["toasts"]] == ["Game VIP"]
+
+                # Leaving: asked for, not committed. Toasts show again already.
+                held = hold_commits()
                 ipc.fullscreen(window["id"])
                 wait_for(lambda: ipc.get_windows()[0]["placement"] != "fullscreen", "window left fullscreen")
+                wait_held(held)
+                bus_call("Notify", "susssasa{sv}i", "chat_app", 0, "", "Leaving Game", "shown", 0, 0, 5000)
+                assert "Leaving Game" in [t["summary"] for t in ipc.get_notifications()["toasts"]]
+                assert adaptive_sync(), "adaptive sync did not wait for the windowed commit"
+                command("release")
+                wait_for(lambda: not adaptive_sync(), "adaptive sync after the windowed commit")
                 bus_call("Notify", "susssasa{sv}i", "chat_app", 0, "", "After Game", "shown", 0, 0, 5000)
                 assert "After Game" in [t["summary"] for t in ipc.get_notifications()["toasts"]]
             finally:
@@ -382,21 +634,35 @@ dnd_bypass = true
 
             # Exercise the actual card and close hit target, plus expiry on an idle output.
             print("13. Testing card rendering, pointer dismissal and idle expiry...")
-            check_live_icon_reload(ipc, tmp_dir)
-            time.sleep(0.35)  # the taskbar edge change also reflows the card
-            output = ipc.get_outputs()[0]
+            live_id = check_live_icon_reload(ipc, tmp_dir)
+            # Theme and icon qualification may consume the temporary preview's
+            # five-second hold, especially at fractional scale. Re-present the
+            # same live record before testing its pointer close target.
+            replacement = bus_call("Notify", "susssasa{sv}i", "Downloads", live_id,
+                                   tmp_dir / "notification-icon.png", "Download Complete",
+                                   "ubuntu-24.04.iso has finished downloading.", 0, 0, 0)
+            assert int(replacement.stdout.split()[1]) == live_id
+            wait_for(lambda: UIDriver(ipc).widgets("toast"), "re-presented live card")
             preview = os.environ.get("REDIWM_NOTIFICATION_PREVIEW")
             if preview:
                 ipc.screenshot(path=str(Path(preview).resolve()))
-            # Card is inset 20px; close button is centered 28px inside its right edge.
-            ipc.click_at(output["x"] + output["logical_width"] - 48,
-                         output["y"] + 55)
+            assert len(ipc.get_notifications()["toasts"]) == 1
+            UIDriver(ipc).panel_click("toast", "toast/close")
             wait_for(lambda: not ipc.get_notifications()["toasts"], "pointer close")
             bus_call("Notify", "susssasa{sv}i", "Timer", 0, "", "Expires",
                      "No input or continuous repaint needed", 0, 0, 650)
             time.sleep(1.1)
             assert not ipc.get_notifications()["toasts"], "idle notification did not expire"
 
+            print("14. Testing notification center decks and dismissal...")
+            check_notification_center(ipc)
+            print("15. Testing preview retirement independent of notification lifetime...")
+            check_preview_retirement(ipc)
+            print("16. Testing application actions inside the notification center...")
+            check_center_actions(ipc, tmp_dir)
+            print("17. Testing quiet application actions and silent expiry...")
+            check_center_actions(ipc, tmp_dir, quiet=True)
+            check_quiet_promotion(ipc)
             print("All notifications integration tests passed successfully!")
 
     finally:

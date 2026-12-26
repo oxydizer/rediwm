@@ -1,7 +1,6 @@
 #define _GNU_SOURCE
 #include <archive.h>
 #include <archive_entry.h>
-#include <glib.h>
 #include "thumb_codec.h"
 #include <webp/decode.h>
 #include <png.h>
@@ -180,6 +179,16 @@ static int png_stream_validate(const char *file,int *width,int *height) {
     png_read_end(png,NULL);free((void*)row);png_destroy_read_struct(&png,&info,NULL);fclose(input);return 1;
 }
 extern int rediwm_theme_validate_svg(const char *data, size_t size, uint64_t *render_ns);
+/* The whole of a file that validate_file has already sized, or NULL. */
+static char *read_whole(const char *file,off_t bytes,size_t *size) {
+    if(bytes<0||(uint64_t)bytes>MAX_FILE)return NULL;
+    int fd=open(file,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);if(fd<0)return NULL;
+    char *data=malloc((size_t)bytes+1);size_t used=0;ssize_t n=0;
+    while(data&&used<(size_t)bytes&&(n=read(fd,data+used,(size_t)bytes-used))>0)used+=(size_t)n;
+    close(fd);
+    if(!data||n<0||used!=(size_t)bytes){free(data);return NULL;}
+    data[used]=0;*size=used;return data;
+}
 static int validate_file(const char *file,const char *rel,off_t bytes) {
     if(!strncmp(rel,"cursors/cursors/",16)) {
         return rediwm_theme_validate_cursor(file)?0:fail(rel,"invalid or oversized Xcursor file");
@@ -187,16 +196,16 @@ static int validate_file(const char *file,const char *rel,off_t bytes) {
     if(suffix(rel,".svg")) {
         size_t limit=!strncmp(rel,"glyphs/",7)?65536:512*1024;
         if(bytes<0||(uint64_t)bytes>limit)return fail(rel,"SVG byte limit exceeded");
-        gchar *data=NULL;gsize size=0;GError *error=NULL;
-        if(!g_file_get_contents(file,&data,&size,&error)){if(error)g_error_free(error);return fail(rel,"SVG read failed");}
+        size_t size=0;char *data=read_whole(file,bytes,&size);
+        if(!data)return fail(rel,"SVG read failed");
         uint64_t ns=0;
         int ok=rediwm_theme_validate_svg(data,size,&ns);
-        g_free(data);
+        free(data);
         if(!ok)return fail(rel,"invalid SVG");
         if(!strncmp(rel,"glyphs/",7)&&ns>10000000)return fail(rel,"glyph render exceeded 10 ms");
     } else if(suffix(rel,".png")||suffix(rel,".jpg")||suffix(rel,".jpeg")||suffix(rel,".webp")) {
-        gchar *data=NULL;gsize size=0;GError *error=NULL;
-        if(!g_file_get_contents(file,&data,&size,&error)){if(error)g_error_free(error);return fail(rel,"image read failed");}
+        size_t size=0;char *data=read_whole(file,bytes,&size);
+        if(!data)return fail(rel,"image read failed");
         int w=0,h=0,ok=0;
         if(suffix(rel,".webp")) {
             WebPDecoderConfig cfg;
@@ -208,11 +217,11 @@ static int validate_file(const char *file,const char *rel,off_t bytes) {
                 }
             }
         } else {
-            tc_image image={0};int rc=suffix(rel,".png")?tc_png((uint8_t*)data,size,256,16384ll*16384,&image):tc_jpeg((uint8_t*)data,size,256,16384ll*16384,&image);
+            tc_image image={0};int rc=suffix(rel,".png")?tc_png((uint8_t*)data,size,256,256,16384ll*16384,&image):tc_jpeg((uint8_t*)data,size,256,256,16384ll*16384,&image);
             ok=rc==TC_OK;w=image.src_w;h=image.src_h;tc_free(&image);
             if(rc==TC_UNSUPPORTED && suffix(rel,".png"))ok=png_stream_validate(file,&w,&h);
         }
-        g_free(data);
+        free(data);
         if(!ok||w<=0||h<=0||w>16384||h>16384)return fail(rel,"image decode failed or dimensions exceed 16384");
         if(!strcmp(rel,"preview.png")&&(w>512||h>320))return fail(rel,"preview exceeds 512x320");
     }

@@ -22,7 +22,7 @@ const usage =
     \\Ctrl+Shift+Page Up / Page Down: move tab left / right
     \\  (with one tab, these tab keys go to the program)
     \\Ctrl+Shift+C / Ctrl+Shift+V: copy / paste    Shift+Insert: paste
-    \\The titlebar menu also lets you enable Ctrl+V for paste.
+    \\The titlebar menu sets the color scheme and lets you enable Ctrl+V for paste.
     \\Drag a titlebar tab out to open it in a window, or onto another strip to move it there.
     \\Shift+Page Up / Page Down: scroll history    Shift: select over mouse-aware programs
     \\Ctrl+Shift+Up / Down: previous / next shell prompt in the history
@@ -90,7 +90,7 @@ pub fn main(init: std.process.Init) !void {
     }
     defer @import("ui").text.deinit();
     defer @import("ui").shell_icons.deinit();
-    @import("i18n").init(init.minimal.environ);
+    @import("i18n").init(init.minimal.environ, &@import("ui").text.canDraw);
 
     const options = (Options.parse(init.minimal.args.vector[1..]) catch |err| {
         std.debug.print("{s}", .{usage});
@@ -124,6 +124,9 @@ pub fn main(init: std.process.Init) !void {
     const busy_path = @import("app_kit").state.path(gpa, init.minimal.environ, "terminal-busy-caret") catch null;
     defer if (busy_path) |file| gpa.free(file);
     var busy_preference = preferences.Toggle.load(init.io, busy_path, true);
+    const colors_path = @import("app_kit").state.path(gpa, init.minimal.environ, "terminal-color-scheme") catch null;
+    defer if (colors_path) |file| gpa.free(file);
+    var colors_preference = preferences.Colors.load(init.io, colors_path);
     var app: App = .{
         .directory = directory,
         .io = init.io,
@@ -136,6 +139,7 @@ pub fn main(init: std.process.Init) !void {
         .auto_copy_preference = &auto_copy_preference,
         .paste_preference = &paste_preference,
         .busy_preference = &busy_preference,
+        .colors_preference = &colors_preference,
         .font_delta = if (font_path) |file| preferences.loadFont(init.io, file) else 0,
     };
     defer app.deinit();

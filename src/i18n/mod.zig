@@ -5,8 +5,35 @@ pub const languages = data.languages;
 
 var active = std.atomic.Value(usize).init(0);
 var turkish = std.atomic.Value(bool).init(false);
+/// One more than the index in `font_languages` of the chosen language when no
+/// installed font can draw it, else 0.
+var fontless = std.atomic.Value(usize).init(0);
 
+/// Languages the bundled fonts cannot draw, as Fontconfig names them.
+const font_languages = [_][:0]const u8{ "zh-cn", "zh-tw", "zh-hk", "ja", "ko" };
+
+/// Reports whether an installed font can draw a Fontconfig language. This
+/// module has no fonts, so `ui.text.canDraw` is passed in.
+pub const CanDraw = *const fn (font_language: [:0]const u8) bool;
+
+/// The locale for text RediWM draws. "C" when no installed font can draw the
+/// chosen one, so app names stay readable too. Apps get the choice itself.
 pub fn resolve(configured: []const u8, environ: std.process.Environ) []const u8 {
+    const locale = chosen(configured, environ);
+    return if (lacksFont(locale)) "C" else locale;
+}
+
+/// Whether the last `setLanguage` found no font for this locale's language.
+pub fn lacksFont(locale: []const u8) bool {
+    const missing = fontless.load(.acquire);
+    if (missing == 0) return false;
+    var buf: [128]u8 = undefined;
+    const wanted = fontLanguageOf(normalize(&buf, locale)) orelse return false;
+    return std.mem.eql(u8, wanted, font_languages[missing - 1]);
+}
+
+/// The locale the user chose here or at login, whether or not it can be shown.
+pub fn chosen(configured: []const u8, environ: std.process.Environ) []const u8 {
     if (configured.len != 0) return configured;
     for ([_][]const u8{ "LC_ALL", "LC_MESSAGES", "LANG" }) |key| {
         if (environ.getPosix(key)) |value| if (value.len != 0) return value;
@@ -14,8 +41,8 @@ pub fn resolve(configured: []const u8, environ: std.process.Environ) []const u8 
     return "C";
 }
 
-pub fn init(environ: std.process.Environ) void {
-    _ = setLanguage(resolve("", environ));
+pub fn init(environ: std.process.Environ, can_draw: CanDraw) void {
+    _ = setLanguage(chosen("", environ), can_draw);
 }
 
 /// Strip encoding/modifier and normalize language/country without allocating.
@@ -34,20 +61,44 @@ pub fn normalize(buf: []u8, raw: []const u8) []const u8 {
     return tag;
 }
 
-pub fn setLanguage(raw: []const u8) bool {
+/// Whether `catalog` serves speakers of the normalized `tag` when no catalog
+/// has that exact tag. Taiwan, Hong Kong and Macau write Traditional Chinese,
+/// so the Simplified catalog is not for them.
+pub fn covers(catalog: []const u8, tag: []const u8) bool {
+    const base = tag[0 .. std.mem.indexOfScalar(u8, tag, '_') orelse tag.len];
+    if (std.mem.eql(u8, catalog, base)) return true;
+    if (std.mem.eql(u8, base, "pt")) return std.mem.eql(u8, catalog, "pt_BR");
+    if (!std.mem.eql(u8, base, "zh") or !std.mem.eql(u8, catalog, "zh_CN")) return false;
+    var parts = std.mem.splitScalar(u8, tag, '_');
+    while (parts.next()) |part| for ([_][]const u8{ "TW", "HK", "MO", "HANT" }) |traditional| {
+        if (std.mem.eql(u8, part, traditional)) return false;
+    };
+    return true;
+}
+
+/// Stays in English when no installed font can draw the language: boxes would
+/// hide even the setting that changes it back.
+pub fn setLanguage(raw: []const u8, can_draw: CanDraw) bool {
     var buf: [128]u8 = undefined;
     const tag = normalize(&buf, raw);
     const base = tag[0 .. std.mem.indexOfScalar(u8, tag, '_') orelse tag.len];
     const turkish_changed = turkish.swap(std.mem.eql(u8, base, "tr"), .acq_rel) != std.mem.eql(u8, base, "tr");
+    var missing: usize = 0;
+    if (fontLanguageOf(tag)) |wanted| if (!can_draw(wanted)) {
+        for (font_languages, 1..) |name, i| if (std.mem.eql(u8, name, wanted)) {
+            missing = i;
+        };
+    };
+    fontless.store(missing, .release);
     var selected: usize = 0;
-    for (data.catalogs, 0..) |catalog, i| {
+    if (missing == 0) for (data.catalogs, 0..) |catalog, i| {
         if (std.mem.eql(u8, catalog.tag, tag)) {
             selected = i + 1;
             break;
         }
-    }
-    if (selected == 0) for (data.catalogs, 0..) |catalog, i| {
-        if (std.mem.eql(u8, catalog.tag, base) or (std.mem.eql(u8, base, "pt") and std.mem.eql(u8, catalog.tag, "pt_BR"))) {
+    };
+    if (selected == 0 and missing == 0) for (data.catalogs, 0..) |catalog, i| {
+        if (covers(catalog.tag, tag)) {
             selected = i + 1;
             break;
         }
@@ -59,6 +110,33 @@ pub fn setLanguage(raw: []const u8) bool {
 pub fn language() []const u8 {
     const index = active.load(.acquire);
     return if (index == 0) "en" else data.catalogs[index - 1].tag;
+}
+
+/// Which installed font a catalog's own name needs, null for the bundled ones.
+pub fn neededFont(tag: []const u8) ?[:0]const u8 {
+    return fontLanguageOf(tag);
+}
+
+/// The Fontconfig language for interface text whose characters are drawn
+/// differently by language, or null where the environment's locale should
+/// decide, such as for a Chinese file name in an English interface.
+pub fn fontLanguage() ?[*:0]const u8 {
+    return if (fontLanguageOf(language())) |tag| tag.ptr else null;
+}
+
+fn fontLanguageOf(tag: []const u8) ?[:0]const u8 {
+    if (std.mem.eql(u8, tag, "ja") or std.mem.startsWith(u8, tag, "ja_")) return "ja";
+    if (std.mem.eql(u8, tag, "ko") or std.mem.startsWith(u8, tag, "ko_")) return "ko";
+    if (std.mem.eql(u8, tag, "zh_TW")) return "zh-tw";
+    if (std.mem.eql(u8, tag, "zh_HK") or std.mem.eql(u8, tag, "zh_MO")) return "zh-hk";
+    if (std.mem.eql(u8, tag, "zh") or std.mem.startsWith(u8, tag, "zh_")) return "zh-cn";
+    return null;
+}
+
+/// Chinese, Japanese and Korean have one form for every count.
+fn hasOnePluralForm(tag: []const u8) bool {
+    const base = tag[0 .. std.mem.indexOfScalar(u8, tag, '_') orelse tag.len];
+    return std.mem.eql(u8, base, "zh") or std.mem.eql(u8, base, "ja") or std.mem.eql(u8, base, "ko");
 }
 
 pub fn isTurkish() bool {
@@ -93,6 +171,17 @@ pub const Message = struct {
 };
 pub fn msg(comptime msgid: []const u8) Message {
     return .{ .source = msgid, .key = comptime hash("", msgid) };
+}
+
+/// The translations of a fixed list, for a control that takes a slice.
+/// Refreshed by each call; each list has its own storage, so the slice stays
+/// valid.
+pub fn labels(comptime messages: []const Message) []const []const u8 {
+    const Storage = struct {
+        var values: [messages.len][]const u8 = undefined;
+    };
+    inline for (messages, 0..) |message, i| Storage.values[i] = message.get();
+    return &Storage.values;
 }
 
 pub fn trc(comptime context: []const u8, comptime msgid: []const u8) []const u8 {
@@ -146,10 +235,12 @@ fn lookupTable(table: []const ?data.Entry, context: []const u8, msgid: []const u
 }
 
 pub fn pluralCount(tag: []const u8) usize {
+    if (hasOnePluralForm(tag)) return 1;
     return if (std.mem.eql(u8, tag, "ru") or std.mem.eql(u8, tag, "uk") or std.mem.eql(u8, tag, "pl") or std.mem.eql(u8, tag, "cs")) 3 else 2;
 }
 
 pub fn pluralIndex(tag: []const u8, count: u64) usize {
+    if (hasOnePluralForm(tag)) return 0;
     if (std.mem.eql(u8, tag, "fr") or std.mem.eql(u8, tag, "pt_BR")) return if (count <= 1) 0 else 1;
     if (std.mem.eql(u8, tag, "ru") or std.mem.eql(u8, tag, "uk")) {
         if (count % 10 == 1 and count % 100 != 11) return 0;
@@ -231,6 +322,51 @@ test "integer CLDR families" {
         try t.expectEqual(@as(usize, 1), pluralIndex(tag, 2));
     }
     try t.expectEqual(@as(usize, 2), pluralIndex("pl", 21));
+    for ([_][]const u8{ "zh_CN", "ja", "ko" }) |tag| {
+        try t.expectEqual(@as(usize, 1), pluralCount(tag));
+        for ([_]u64{ 0, 1, 2, 21 }) |n| try t.expectEqual(@as(usize, 0), pluralIndex(tag, n));
+    }
+}
+
+test "a regional catalog covers its other regions, but not another script" {
+    const t = std.testing;
+    for ([_][]const u8{ "zh", "zh_SG", "zh_HANS_CN" }) |tag| try t.expect(covers("zh_CN", tag));
+    for ([_][]const u8{ "zh_TW", "zh_HK", "zh_HANT", "ja" }) |tag| try t.expect(!covers("zh_CN", tag));
+    try t.expect(covers("pt_BR", "pt_PT") and covers("de", "de_AT") and !covers("de", "en"));
+}
+
+test "only languages that share Han characters choose a font" {
+    const t = std.testing;
+    try t.expectEqualStrings("zh-cn", fontLanguageOf("zh_CN").?);
+    try t.expectEqualStrings("zh-tw", fontLanguageOf("zh_TW").?);
+    try t.expectEqualStrings("zh-hk", fontLanguageOf("zh_HK").?);
+    try t.expectEqualStrings("ja", fontLanguageOf("ja").?);
+    for ([_][]const u8{ "en", "de", "pt_BR" }) |tag| try t.expectEqual(null, fontLanguageOf(tag));
+}
+
+fn noFont(_: [:0]const u8) bool {
+    return false;
+}
+
+fn anyFont(_: [:0]const u8) bool {
+    return true;
+}
+
+test "a language without a font stays in English until one is installed" {
+    const t = std.testing;
+    const env: std.process.Environ = .empty;
+    defer _ = setLanguage("C", &anyFont);
+    _ = setLanguage("zh_CN.UTF-8", &noFont);
+    try t.expectEqualStrings("en", language());
+    try t.expectEqualStrings("C", resolve("zh_CN.UTF-8", env));
+    try t.expectEqualStrings("zh_CN.UTF-8", chosen("zh_CN.UTF-8", env));
+    try t.expectEqualStrings("de_DE.UTF-8", resolve("de_DE.UTF-8", env));
+    try t.expect(setLanguage("zh_CN.UTF-8", &anyFont));
+    try t.expectEqualStrings("zh_CN", language());
+    try t.expectEqualStrings("zh_CN.UTF-8", resolve("zh_CN.UTF-8", env));
+    // The bundled fonts draw the rest, so nothing is asked.
+    _ = setLanguage("ru_RU.UTF-8", &noFont);
+    try t.expectEqualStrings("ru", language());
 }
 
 test "named formatting, braces, bounds and malformed fields" {
@@ -242,23 +378,23 @@ test "named formatting, braces, bounds and malformed fields" {
 }
 
 test "locale normalization, fallback and fuzzy identity" {
-    defer _ = setLanguage("en");
+    defer _ = setLanguage("en", &anyFont);
     var buf: [128]u8 = undefined;
     try std.testing.expectEqualStrings("pt_BR", normalize(&buf, "pt-br.UTF-8@x"));
-    _ = setLanguage("zz_ZZ.UTF-8");
+    _ = setLanguage("zz_ZZ.UTF-8", &anyFont);
     try std.testing.expectEqualStrings("en", language());
     try std.testing.expectEqualStrings("Cancel", tr("Cancel"));
-    _ = setLanguage("tr_TR");
+    _ = setLanguage("tr_TR", &anyFont);
     try std.testing.expect(isTurkish());
 }
 
 test "compiled pseudo locale, context, sentinel and English missing fallback" {
-    defer _ = setLanguage("en");
-    _ = setLanguage("qps");
+    defer _ = setLanguage("en", &anyFont);
+    _ = setLanguage("qps", &anyFont);
     try std.testing.expect(!std.mem.eql(u8, "Cancel", tr("Cancel")));
     try std.testing.expectEqual(@as(u8, 0), trZ("Cancel").ptr[trZ("Cancel").len]);
     try std.testing.expectEqualStrings("no such source message", tr("no such source message"));
-    _ = setLanguage("en_US.UTF-8");
+    _ = setLanguage("en_US.UTF-8", &anyFont);
     try std.testing.expectEqualStrings("Cancel", tr("Cancel"));
     try std.testing.expectEqualStrings("many", trn("one", "many", 0));
 }

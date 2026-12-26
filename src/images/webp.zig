@@ -1,5 +1,5 @@
-//! Native still WebP decoding. Animated and orientation/profile-bearing files
-//! continue through the host's existing loader.
+//! Native still WebP decoding, reducing as it decodes. Animated files, and those
+//! with an orientation or a profile (photo.zig reads them), are left to the caller.
 const std = @import("std");
 
 pub const Box = struct { w: i32, h: i32 };
@@ -18,13 +18,31 @@ pub const Raster = struct {
 const Result = extern struct { pixels: ?[*]u32, w: c_int, h: c_int, src_w: c_int, src_h: c_int };
 extern fn rediwm_image_webp_decode([*]const u8, usize, c_int, c_int, i64, *Result) c_int;
 
+extern fn rediwm_image_webp_first_frame([*]const u8, usize, i64, *Result) c_int;
+
+/// The first frame of an animation.
+pub fn loadFirstFrame(bytes: []const u8, max_pixels: i64) !Raster {
+    var decoded: Result = undefined;
+    return switch (rediwm_image_webp_first_frame(bytes.ptr, bytes.len, max_pixels, &decoded)) {
+        0 => .{
+            .pixels = decoded.pixels.?[0 .. @as(usize, @intCast(decoded.w)) * @as(usize, @intCast(decoded.h))],
+            .w = decoded.w,
+            .h = decoded.h,
+            .src_w = decoded.src_w,
+            .src_h = decoded.src_h,
+        },
+        2, 4 => error.ImageTooLarge,
+        else => error.InvalidImage,
+    };
+}
+
 pub fn load(bytes: []const u8, box: ?Box, max_pixels: i64) !?Raster {
     if (bytes.len < 12 or !std.mem.eql(u8, bytes[0..4], "RIFF") or !std.mem.eql(u8, bytes[8..12], "WEBP")) return null;
     const w = if (box) |bounds| bounds.w else 0;
     const h = if (box) |bounds| bounds.h else 0;
     if (box != null and (w <= 0 or h <= 0)) return error.InvalidImage;
     var decoded: Result = undefined;
-    switch (rediwm_image_webp_decode(bytes.ptr, bytes.len, w, h, @min(max_pixels, 32 << 20), &decoded)) {
+    switch (rediwm_image_webp_decode(bytes.ptr, bytes.len, w, h, max_pixels, &decoded)) {
         0 => {
             const len = @as(usize, @intCast(decoded.w)) * @as(usize, @intCast(decoded.h));
             return .{
@@ -106,8 +124,12 @@ test "still WebP enforces the source pixel budget even for a scaled thumbnail" {
     try std.testing.expectError(error.InvalidImage, load(test_still[0..12], null, 8));
 }
 
-test "animated WebP and metadata requiring legacy handling are left to the caller" {
+test "animated WebP and metadata are left to the caller, which reads the first frame" {
     try std.testing.expectEqual(null, try load(&test_animation, null, 8));
     try std.testing.expectEqual(null, try load(&test_orientation, null, 8));
+    const frame = try loadFirstFrame(&test_animation, 8);
+    defer frame.deinit();
+    try std.testing.expectEqual(@as(u32, 0x80800000), frame.pixels[0]);
+    try std.testing.expectError(error.ImageTooLarge, loadFirstFrame(&test_animation, 7));
     try std.testing.expectEqual(null, try load("not an image", null, 8));
 }

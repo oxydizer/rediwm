@@ -24,29 +24,21 @@ pub fn queueRequests(self: *App) void {
     var jobs: [8]decoder.Job = undefined;
     var job_count: usize = 0;
 
-    // Admit the selected image alone. Do not inflate speculative neighbors
-    // while its decode may be consuming the available large-image budget.
-    const image = self.image orelse {
+    // The selected image alone first: it may need much of the free memory. Its
+    // neighbors follow once it is shown, or has failed.
+    if (self.image == null and self.error_message == null) {
         jobs[0] = .{ .index = self.selected, .selected = true };
         self.generation = self.loader.request(jobs[0..1]);
         return;
-    };
-
-    // A large image cannot fit the existing navigation cache. Decoding its
-    // full-resolution neighbors would increase pressure without a useful hit.
-    const image_bytes = image.pixels.len * @sizeOf(u32);
-    if (image_bytes > self.image_cache.byte_limit) {
-        self.generation = self.loader.request(jobs[0..0]);
-        return;
-    }
-    const neighbor_count: usize = if (image_bytes <= budget.speculativeRaster(self.image_cache.byte_limit, 4)) 4 else 2;
-    const per_neighbor = budget.speculativeRaster(self.image_cache.byte_limit, neighbor_count);
-    if (per_neighbor < @sizeOf(u32)) {
-        self.generation = self.loader.request(jobs[0..0]);
-        return;
     }
 
-    // Speculatively preload immediate neighbors within the retained cache budget.
+    // Neighbors tend to be the same size. Preload only as many as the cache can
+    // keep, or each would push out the one before it.
+    const shown = if (self.image) |image| image.pixels.len * @sizeOf(u32) else 0;
+    const neighbor_count = budget.preloads(self.image_cache.byte_limit, shown);
+    const per_neighbor = if (neighbor_count == 0) 0 else self.image_cache.byte_limit / neighbor_count;
+
+    // Speculatively preload immediate neighbors so navigation is instant
     const pos = self.position();
     const neighbors = [_]usize{
         self.indexAt(@min(pos + 1, self.count() - 1)),
@@ -66,7 +58,7 @@ pub fn queueRequests(self: *App) void {
             }
         }
         if (!already and job_count < jobs.len) {
-            jobs[job_count] = .{ .index = idx, .speculative_raster_bytes = per_neighbor };
+            jobs[job_count] = .{ .index = idx, .max_raster_bytes = per_neighbor };
             job_count += 1;
         }
     }
@@ -173,14 +165,13 @@ pub fn sync(self: *App) void {
             // Only cache pixels if the file remained unchanged throughout decoding.
             if (!std.meta.eql(self.image_stamp, cache_mod.Stamp.read(self.paths[self.selected]))) self.image_stamp = null;
             self.error_message = if (result.err) |err| switch (err) {
-                error.ImageTooLarge => tr("Image exceeds the decoder limit"),
-                error.ImageMemoryBudget => tr("Image exceeds the memory budget"),
+                error.ImageTooLarge => tr("Image is too large to open"),
                 error.OutOfMemory => tr("Not enough memory."),
                 error.UnsupportedImage => tr("Unsupported image, missing decoder, or file unavailable"),
                 else => tr("Could not read this image"),
             } else null;
             self.dirty = true;
-            if (self.image != null) self.queueRequests();
+            if (self.image != null or self.error_message != null) self.queueRequests();
         } else {
             // Preloaded neighbor completed: cache it for instant display when navigated to
             if (result.image) |image| {

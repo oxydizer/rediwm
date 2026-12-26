@@ -1,0 +1,352 @@
+// Record one frame: upload changed client images, draw every visible view
+// and hand the result to a DMA-BUF target or copy it back for Pixman.
+const std = @import("std");
+const c = @import("native_scene");
+const mapping = @import("native_texture_mapping.zig");
+const vulkan = @import("native_vulkan.zig");
+const memory = @import("native_vulkan_memory.zig");
+const dma = @import("native_vulkan_dma.zig");
+const Graphics = vulkan.Graphics;
+const Fault = vulkan.Fault;
+const check = vulkan.check;
+const Slot = memory.Slot;
+const Imported = dma.Imported;
+const Box = c.struct_rediwm_snap;
+const Pixels = ?*c.pixman_image_t;
+const Shaped = c.struct_shaped_uniforms;
+const Encode = c.struct_encode_uniforms;
+
+pub fn attachment(image: Pixels) ?*c.struct_texture {
+    return @ptrCast(@alignCast(c.pixman_image_get_destroy_data(image)));
+}
+
+fn side(value: c_int) u32 {
+    return @intCast(value);
+}
+
+fn imageBarrier(commands: c.VkCommandBuffer, from: c.VkPipelineStageFlags, to: c.VkPipelineStageFlags, barrier: *const c.VkImageMemoryBarrier) void {
+    c.vkCmdPipelineBarrier(commands, from, to, 0, 0, null, 0, null, 1, barrier);
+}
+
+// SHM snapshots and desktop rasters are immutable. A retained reference
+// makes identity safe even if the allocator recycles the previous address.
+// Geometry and opacity still get a fresh uniform block on every draw.
+fn upload(gpu: *Graphics, slot: *Slot, pixels: Pixels, offset: *u64) Fault!void {
+    if (slot.source == pixels) return;
+    const width = side(c.pixman_image_get_width(pixels));
+    const height = side(c.pixman_image_get_height(pixels));
+    try memory.resizeTexture(gpu, &slot.texture, width, height);
+    const commands = gpu.commands;
+    var barrier: c.VkImageMemoryBarrier = .{
+        .sType = c.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .oldLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
+        .newLayout = c.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        .dstAccessMask = c.VK_ACCESS_TRANSFER_WRITE_BIT,
+        .image = slot.texture.handle,
+        .srcQueueFamilyIndex = c.VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = c.VK_QUEUE_FAMILY_IGNORED,
+        .subresourceRange = memory.color_range,
+    };
+    imageBarrier(commands, c.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, c.VK_PIPELINE_STAGE_TRANSFER_BIT, &barrier);
+    const copy: c.VkBufferImageCopy = .{
+        .bufferOffset = offset.*,
+        .imageSubresource = memory.color_layers,
+        .imageExtent = .{ .width = width, .height = height, .depth = 1 },
+    };
+    const source: [*]const u8 = @ptrCast(c.pixman_image_get_data(pixels));
+    const stride: usize = @intCast(c.pixman_image_get_stride(pixels));
+    const row = @as(usize, width) * 4;
+    for (0..height) |y| {
+        @memcpy(gpu.mapped[@intCast(offset.*)..][0..row], source + y * stride);
+        offset.* += row;
+    }
+    c.vkCmdCopyBufferToImage(commands, gpu.staging, barrier.image, barrier.newLayout, 1, &copy);
+    barrier.oldLayout = barrier.newLayout;
+    barrier.newLayout = c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    barrier.srcAccessMask = c.VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = c.VK_ACCESS_SHADER_READ_BIT;
+    imageBarrier(commands, c.VK_PIPELINE_STAGE_TRANSFER_BIT, c.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, &barrier);
+    if (slot.source) |old| _ = c.pixman_image_unref(old);
+    slot.source = c.pixman_image_ref(pixels);
+}
+
+fn bindSets(gpu: *Graphics, sets: *[2]c.VkDescriptorSet, image: c.VkImageView, uniforms: u64, length: u64) Fault!void {
+    const info: c.VkDescriptorSetAllocateInfo = .{
+        .sType = c.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = gpu.descriptors,
+        .descriptorSetCount = gpu.sets.len,
+        .pSetLayouts = &gpu.sets,
+    };
+    try check(c.vkAllocateDescriptorSets(gpu.device, &info, sets), "vkAllocateDescriptorSets");
+    const texture: c.VkDescriptorImageInfo = .{ .sampler = gpu.sampler, .imageView = image, .imageLayout = c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    const buffer: c.VkDescriptorBufferInfo = .{ .buffer = gpu.staging, .offset = uniforms, .range = length };
+    var writes: [3]c.VkWriteDescriptorSet = undefined;
+    for (writes[0..2], 0..) |*write, i| write.* = .{
+        .sType = c.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet = sets[0],
+        .dstBinding = @intCast(i),
+        .descriptorCount = 1,
+        .descriptorType = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        .pImageInfo = &texture,
+    };
+    writes[2] = .{
+        .sType = c.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet = sets[1],
+        .descriptorCount = 1,
+        .descriptorType = c.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .pBufferInfo = &buffer,
+    };
+    c.vkUpdateDescriptorSets(gpu.device, writes.len, &writes, 0, null);
+}
+
+fn selectPipeline(gpu: *Graphics, convert: bool) Fault!c.VkPipeline {
+    const hdr = gpu.hdr_white != 0;
+    var flags: c_uint = if (convert) c.SHADER_CLIENT_COLOR else 0;
+    if (hdr) flags |= c.SHADER_LINEAR;
+    const pipeline = if (hdr) (if (convert) &gpu.linear_color else &gpu.linear) else (if (convert) &gpu.converted else &gpu.pipeline);
+    if (pipeline.* == null) try gpu.buildPipeline(if (hdr) gpu.linear_pass else gpu.pass, c.SHADER_SHAPED, flags, true, pipeline);
+    return pipeline.*;
+}
+
+// One frame's shape and its place in the staging buffer.
+const Frame = struct {
+    // The output in the shared layout, and the part of it to draw.
+    box: Box,
+    damage: Box,
+    hdr: bool,
+    // Vertices, encode uniforms, one uniform block per draw, uploads, readback.
+    encode_at: u64,
+    uniforms_at: u64,
+    stride: u64,
+    readback_at: u64,
+    // The next upload.
+    offset: u64 = 0,
+
+    fn bindDraw(self: *Frame, gpu: *Graphics, slot: *Slot, item: *const c.struct_scene_draw, uniforms: u64) Fault!void {
+        const view: *const c.struct_scene_view = item.view;
+        const pixels = view.buffer.*.image;
+        const imported = attachment(pixels);
+        if (imported) |texture| {
+            if (slot.source != null) slot.drop(gpu.device);
+            const image = Imported.from(texture.image).?;
+            if (try dma.acquire(gpu, image, texture.wait != null))
+                dma.transfer(gpu, image, true, c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, c.VK_ACCESS_SHADER_READ_BIT);
+        } else try upload(gpu, slot, pixels, &self.offset);
+        var params: Shaped = .{
+            .target = .{ @floatFromInt(self.box.width), @floatFromInt(self.box.height) },
+            .alpha = view.item.content.opacity,
+            .@"opaque" = if (c.pixman_image_get_format(pixels) == c.PIXMAN_x8r8g8b8) 1 else 0,
+        };
+        const convert = c.color_uniforms(view, &params.source_color, gpu.hdr_white);
+        slot.pipeline = try selectPipeline(gpu, convert);
+        const inverted = if (imported) |texture| texture.inverted else false;
+        const corners = mapping.map(item, inverted) orelse return error.Vulkan;
+        params.coords = @bitCast(corners.uv);
+        params.dst = corners.dst;
+        const view_handle = if (imported) |texture| Imported.from(texture.image).?.picture.view else slot.texture.view;
+        store(gpu, uniforms, &params);
+        try bindSets(gpu, &slot.sets, view_handle, uniforms, @sizeOf(Shaped));
+    }
+
+    fn bindDraws(self: *Frame, gpu: *Graphics, items: []const c.struct_scene_draw) Fault!void {
+        for (items, gpu.draws[0..items.len], 0..) |*item, *slot, i| {
+            if (c.draw_intersects(item, self.damage)) {
+                var local = item.*;
+                local.target.x -= self.box.x;
+                local.target.y -= self.box.y;
+                try self.bindDraw(gpu, slot, &local, self.uniforms_at + i * self.stride);
+            } else {
+                // An insertion can move an unrelated snapshot into this slot.
+                if (slot.source != null and slot.source != item.view.*.buffer.*.image) slot.drop(gpu.device);
+                slot.pipeline = null;
+            }
+        }
+    }
+
+    fn drawViews(self: *const Frame, gpu: *Graphics, render: *const c.VkRenderPassBeginInfo, count: usize) void {
+        const commands = gpu.commands;
+        c.vkCmdBeginRenderPass(commands, render, c.VK_SUBPASS_CONTENTS_INLINE);
+        const viewport: c.VkViewport = .{ .width = @floatFromInt(self.box.width), .height = @floatFromInt(self.box.height), .maxDepth = 1 };
+        c.vkCmdSetViewport(commands, 0, 1, &viewport);
+        c.vkCmdSetScissor(commands, 0, 1, &render.renderArea);
+        const start: u64 = 0;
+        c.vkCmdBindVertexBuffers(commands, 0, 1, &gpu.staging, &start);
+        var bound: c.VkPipeline = null;
+        for (gpu.draws[0..count]) |*slot| {
+            if (slot.pipeline == null) continue;
+            if (bound != slot.pipeline) {
+                bound = slot.pipeline;
+                c.vkCmdBindPipeline(commands, c.VK_PIPELINE_BIND_POINT_GRAPHICS, bound);
+            }
+            drawQuad(gpu, &slot.sets);
+        }
+        c.vkCmdEndRenderPass(commands);
+    }
+
+    // One unit of linear white maps to the configured nits.
+    fn encodeHdr(self: *const Frame, gpu: *Graphics, render: *c.VkRenderPassBeginInfo, output: *const Imported) Fault!void {
+        var params: Encode = .{
+            .target = .{ @floatFromInt(self.box.width), @floatFromInt(self.box.height) },
+            .mode = 1,
+            .white = gpu.hdr_white / 10000,
+        };
+        for (0..3) |i| params.adjust[i][i] = 1;
+        store(gpu, self.encode_at, &params);
+        var sets: [2]c.VkDescriptorSet = undefined;
+        try bindSets(gpu, &sets, gpu.fp16.view, self.encode_at, @sizeOf(Encode));
+        render.renderPass = gpu.hdr_pass;
+        render.framebuffer = output.framebuffer;
+        c.vkCmdBeginRenderPass(gpu.commands, render, c.VK_SUBPASS_CONTENTS_INLINE);
+        c.vkCmdBindPipeline(gpu.commands, c.VK_PIPELINE_BIND_POINT_GRAPHICS, gpu.encode);
+        drawQuad(gpu, &sets);
+        c.vkCmdEndRenderPass(gpu.commands);
+    }
+
+    fn copyToOutput(self: *const Frame, gpu: *Graphics, server: *c.struct_server) Fault!void {
+        const damage = self.damage;
+        const copy: c.VkBufferImageCopy = .{
+            .bufferOffset = self.readback_at,
+            .imageSubresource = memory.color_layers,
+            .imageOffset = .{ .x = damage.x, .y = damage.y },
+            .imageExtent = .{ .width = side(damage.width), .height = side(damage.height), .depth = 1 },
+        };
+        c.vkCmdCopyImageToBuffer(gpu.commands, gpu.target.handle, c.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, gpu.staging, 1, &copy);
+        try finishReadback(gpu, server);
+        const pitch: usize = @intCast(@divTrunc(c.pixman_image_get_stride(server.output), 4));
+        const width: usize = @intCast(damage.width);
+        const dest = c.pixman_image_get_data(server.output) + @as(usize, @intCast(damage.y)) * pitch + @as(usize, @intCast(damage.x));
+        const rows = gpu.mapped[@intCast(self.readback_at)..];
+        for (0..@intCast(damage.height)) |y| @memcpy(std.mem.sliceAsBytes(dest[y * pitch ..][0..width]), rows[y * width * 4 ..][0 .. width * 4]);
+    }
+};
+
+fn store(gpu: *Graphics, offset: u64, value: anytype) void {
+    const bytes = std.mem.asBytes(value);
+    @memcpy(gpu.mapped[@intCast(offset)..][0..bytes.len], bytes);
+}
+
+fn drawQuad(gpu: *Graphics, sets: *const [2]c.VkDescriptorSet) void {
+    c.vkCmdBindDescriptorSets(gpu.commands, c.VK_PIPELINE_BIND_POINT_GRAPHICS, gpu.layout, 0, sets.len, sets, 0, null);
+    c.vkCmdDraw(gpu.commands, 4, 1, 0, 0);
+}
+
+fn begin(gpu: *Graphics) Fault!void {
+    const info: c.VkCommandBufferBeginInfo = .{
+        .sType = c.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = c.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+    };
+    try check(c.vkBeginCommandBuffer(gpu.commands, &info), "vkBeginCommandBuffer");
+}
+
+// Make the copy visible to the host and wait for it.
+fn finishReadback(gpu: *Graphics, server: ?*c.struct_server) Fault!void {
+    const barrier: c.VkMemoryBarrier = .{
+        .sType = c.VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = c.VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = c.VK_ACCESS_HOST_READ_BIT,
+    };
+    c.vkCmdPipelineBarrier(gpu.commands, c.VK_PIPELINE_STAGE_TRANSFER_BIT, c.VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0, null, 0, null);
+    try check(c.vkEndCommandBuffer(gpu.commands), "vkEndCommandBuffer");
+    try dma.submit(gpu, server, null);
+}
+
+fn drawItems(server: *c.struct_server) []const c.struct_scene_draw {
+    const count = server.draws.size / @sizeOf(c.struct_scene_draw);
+    if (count == 0) return &.{};
+    return @as([*]const c.struct_scene_draw, @ptrCast(@alignCast(server.draws.data)))[0..count];
+}
+
+// Lay out the staging buffer for this frame and reserve it.
+fn plan(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_draw, output: ?*const Imported, box: Box) Fault!Frame {
+    const alignment = gpu.limits.minUniformBufferOffsetAlignment;
+    const start = std.mem.alignForward(u64, @sizeOf(@TypeOf(c.positions)), alignment);
+    const hdr = gpu.hdr_white > 0;
+    var frame: Frame = .{
+        .box = box,
+        .damage = if (output != null) box else server.damage,
+        .hdr = hdr,
+        .encode_at = start,
+        .uniforms_at = start + if (hdr) std.mem.alignForward(u64, @sizeOf(Encode), alignment) else 0,
+        .stride = std.mem.alignForward(u64, @sizeOf(Shaped), alignment),
+        .readback_at = undefined,
+    };
+    frame.offset = frame.uniforms_at + items.len * frame.stride;
+    var bytes = frame.offset;
+    for (items, 0..) |*item, i| {
+        // One device allocation per texture plus the target and staging buffer.
+        if (i + 2 >= gpu.limits.maxMemoryAllocationCount) return error.Vulkan;
+        const image = item.view.*.buffer.*.image;
+        if (attachment(image) != null or !c.draw_intersects(item, frame.damage) or (i < gpu.used and gpu.draws[i].source == image)) continue;
+        bytes += @as(u64, side(c.pixman_image_get_width(image))) * side(c.pixman_image_get_height(image)) * 4;
+    }
+    frame.readback_at = bytes;
+    const readback = if (output != null) 0 else @as(u64, side(frame.damage.width)) * side(frame.damage.height) * 4;
+    try memory.reserve(gpu, items.len + 1, bytes + readback);
+    return frame;
+}
+
+pub fn compose(gpu: *Graphics, server: *c.struct_server, output: ?*Imported, head: c_uint) Fault!void {
+    try gpu.wait();
+    const box = if (output != null) server.heads[head].pixels else c.full_frame(server);
+    if (output == null) try memory.resizeTarget(gpu, false, side(box.width), side(box.height));
+    if (gpu.hdr_white > 0) try memory.resizeTarget(gpu, true, side(box.width), side(box.height));
+    const items = drawItems(server);
+    var frame = try plan(gpu, server, items, output, box);
+    store(gpu, 0, &c.positions);
+    try begin(gpu);
+    try frame.bindDraws(gpu, items);
+    if (frame.offset != frame.readback_at) return error.Vulkan;
+    // The CPU output retains pixels outside the render area. The Vulkan
+    // target can still start each frame with undefined contents.
+    if (output) |target| dma.transfer(gpu, target, true, c.VK_IMAGE_LAYOUT_GENERAL, c.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    const damage = frame.damage;
+    const clear: c.VkClearValue = .{ .color = .{ .float32 = .{ 0, 0, 0, 1 } } };
+    var render: c.VkRenderPassBeginInfo = .{
+        .sType = c.VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+        .renderPass = if (frame.hdr) gpu.linear_pass else gpu.pass,
+        .framebuffer = if (frame.hdr) gpu.linear_frame else if (output) |target| target.framebuffer else gpu.framebuffer,
+        .renderArea = .{
+            .offset = .{ .x = damage.x - box.x, .y = damage.y - box.y },
+            .extent = .{ .width = side(damage.width), .height = side(damage.height) },
+        },
+        .clearValueCount = 1,
+        .pClearValues = &clear,
+    };
+    frame.drawViews(gpu, &render, items.len);
+    if (frame.hdr) try frame.encodeHdr(gpu, &render, output.?);
+    for (gpu.reads[0..gpu.read_count]) |image| dma.transfer(gpu, image, false, c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, c.VK_ACCESS_SHADER_READ_BIT);
+    const target = output orelse return frame.copyToOutput(gpu, server);
+    dma.transfer(gpu, target, false, c.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, c.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    try check(c.vkEndCommandBuffer(gpu.commands), "vkEndCommandBuffer");
+    try dma.submit(gpu, server, target);
+}
+
+// Copy an imported client image into its software backing.
+pub fn readBack(texture: *const c.struct_texture, pixels: Pixels) Fault!void {
+    const image = Imported.from(texture.image).?;
+    const gpu = image.gpu;
+    const width: usize = image.picture.width;
+    const height: usize = image.picture.height;
+    try memory.reserve(gpu, 1, width * height * 4);
+    _ = try dma.acquire(gpu, image, texture.wait != null);
+    try begin(gpu);
+    dma.transfer(gpu, image, true, c.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, c.VK_ACCESS_TRANSFER_READ_BIT);
+    const copy: c.VkBufferImageCopy = .{
+        .imageSubresource = memory.color_layers,
+        .imageExtent = .{ .width = image.picture.width, .height = image.picture.height, .depth = 1 },
+    };
+    c.vkCmdCopyImageToBuffer(gpu.commands, image.picture.handle, c.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, gpu.staging, 1, &copy);
+    dma.transfer(gpu, image, false, c.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, c.VK_ACCESS_TRANSFER_READ_BIT);
+    try finishReadback(gpu, null);
+    const source: [*]align(1) const u32 = @ptrCast(gpu.mapped.ptr);
+    const dest = c.pixman_image_get_data(pixels);
+    for (0..height) |y| {
+        const row = source + (if (texture.inverted) height - 1 - y else y) * width;
+        const to = dest[y * width ..][0..width];
+        if (image.format == vulkan.pixel_format) @memcpy(to, row) else for (to, row) |*word, rgba| word.* = swapRedBlue(rgba);
+    }
+}
+
+fn swapRedBlue(word: u32) u32 {
+    return word & 0xff00ff00 | (word & 0xff) << 16 | (word >> 16 & 0xff);
+}

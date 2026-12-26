@@ -91,7 +91,10 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
         pixman_region32_t *covered = card ? NULL : face ? &co->cube_covered : pane ? &co->panes[item->pane - 1] : &co->covered;
         if ((item->home_output && co->out->serial != item->home_output) ||
                 !wlr_box_intersection(&part, &footprint, viewport)) continue;
-        if (item->viewport.width && !wlr_box_intersection(&part, &part, &item->viewport)) continue;
+        if (item->viewport.width) {
+            const struct wlr_box bounds = scene_output_box(item->viewport);
+            if (!wlr_box_intersection(&part, &part, &bounds)) continue;
+        }
         overlaps |= 1ull << i;
         pixman_region32_t shown;
         pixman_region32_init_rect(&shown, part.x, part.y, part.width, part.height);

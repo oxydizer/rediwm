@@ -21,6 +21,27 @@ pub fn saveInput(allocator: std.mem.Allocator, io: Io, path: []const u8, comptim
     try save(allocator, io, path, "input", key, value);
 }
 
+/// Native Settings can be the first config writer. Create only if the path is
+/// still absent, and retry the ordinary checked edit if another writer wins.
+pub fn saveInputOrCreate(a: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, value: @FieldType(loader.InputConfig, key)) !void {
+    if (saveInput(a, io, path, key, value)) {
+        return;
+    } else |err| if (err != error.FileNotFound) return err;
+    const text = try patch(a, "", "input", key, value);
+    defer a.free(text);
+    var checked = try loader.parse(a, text, path);
+    defer checked.deinit();
+    if (std.fs.path.dirname(path)) |dir| try Io.Dir.cwd().createDirPath(io, dir);
+    var file = try Io.Dir.cwd().createFileAtomic(io, path, .{});
+    defer file.deinit(io);
+    try file.file.writeStreamingAll(io, text);
+    try file.file.sync(io);
+    file.link(io) catch |err| switch (err) {
+        error.PathAlreadyExists => return saveInput(a, io, path, key, value),
+        else => return err,
+    };
+}
+
 /// Xcursor choice and clearing `hyprcursor_theme` land in one write, so a
 /// reload never applies one without the other.
 pub fn saveCursorThemes(allocator: std.mem.Allocator, io: Io, path: []const u8, xcursor: []const u8, hyprcursor: []const u8) !void {
@@ -54,6 +75,15 @@ pub fn saveCompositor(allocator: std.mem.Allocator, io: Io, path: []const u8, co
     } else try save(allocator, io, path, "compositor", key, value);
 }
 
+pub fn saveSecretService(allocator: std.mem.Allocator, io: Io, path: []const u8, enabled: bool) !void {
+    try save(allocator, io, path, "services", "secret_service_enabled", enabled);
+}
+
+/// Stores the independent preference only; never invokes authentication.
+pub fn saveSecretServiceLoginUnlock(allocator: std.mem.Allocator, io: Io, path: []const u8, enabled: bool) !void {
+    try save(allocator, io, path, "services", "secret_service_login_unlock", enabled);
+}
+
 pub fn saveAutomount(allocator: std.mem.Allocator, io: Io, path: []const u8, value: bool) !void {
     try save(allocator, io, path, "storage", "automount_removable", value);
 }
@@ -65,19 +95,27 @@ pub fn saveDesktop(allocator: std.mem.Allocator, io: Io, path: []const u8, compt
 /// Files can run before RediWM creates its config. Publish a minimal file
 /// only if the path is still absent, preserving any competing first save.
 pub fn saveFilesAutoFolderSizes(a: std.mem.Allocator, io: Io, path: []const u8, on: bool) !void {
-    if (saveCompositor(a, io, path, "files_auto_folder_sizes", on)) {
+    try saveCompositorBoolOrCreate(a, io, path, "files_auto_folder_sizes", on);
+}
+
+pub fn saveScreenshotDestination(a: std.mem.Allocator, io: Io, path: []const u8, on: bool) !void {
+    try saveCompositorBoolOrCreate(a, io, path, "screenshot_save_to_disk", on);
+}
+
+fn saveCompositorBoolOrCreate(a: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, on: bool) !void {
+    if (saveCompositor(a, io, path, key, on)) {
         return;
     } else |err| if (err != error.FileNotFound) return err;
     if (std.fs.path.dirname(path)) |dir| try Io.Dir.cwd().createDirPath(io, dir);
     var file = try Io.Dir.cwd().createFileAtomic(io, path, .{});
     defer file.deinit(io);
     try file.file.writeStreamingAll(io, if (on)
-        "[compositor]\nfiles_auto_folder_sizes = true\n"
+        "[compositor]\n" ++ key ++ " = true\n"
     else
-        "[compositor]\nfiles_auto_folder_sizes = false\n");
+        "[compositor]\n" ++ key ++ " = false\n");
     try file.file.sync(io);
     file.link(io) catch |err| switch (err) {
-        error.PathAlreadyExists => return saveCompositor(a, io, path, "files_auto_folder_sizes", on),
+        error.PathAlreadyExists => return saveCompositor(a, io, path, key, on),
         else => return err,
     };
 }
@@ -243,11 +281,13 @@ pub fn migrateTaskbarMaterial(a: std.mem.Allocator, io: Io, path: []const u8, or
     const base = cleaned orelse original;
     const preset = if (!cfg.taskbar_material_present)
         try patch(a, base, "compositor", "taskbar_material", cfg.compositor.taskbar_material)
-    else null;
+    else
+        null;
     defer if (preset) |value| a.free(value);
     const intensity = if (!cfg.taskbar_material_intensity_present)
         try patch(a, preset orelse base, "compositor", "taskbar_material_intensity", cfg.compositor.taskbar_material_intensity)
-    else null;
+    else
+        null;
     defer if (intensity) |value| a.free(value);
     try writeChecked(a, io, path, intensity orelse preset orelse base, original);
     return true;
@@ -257,13 +297,24 @@ pub fn writeValidated(allocator: std.mem.Allocator, io: Io, path: []const u8, re
     try writeChecked(allocator, io, path, result, null);
 }
 
+/// A save takes milliseconds; its temporary file never gets this old.
+fn abandoned(io: Io, temporary: []const u8) bool {
+    const stat = Io.Dir.cwd().statFile(io, temporary, .{}) catch return false;
+    return stat.mtime.durationTo(Io.Clock.real.now(io)).toSeconds() > 30;
+}
+
 pub fn writeChecked(allocator: std.mem.Allocator, io: Io, path: []const u8, result: []const u8, expected: ?[]const u8) !void {
     var checked = try loader.parse(allocator, result, path);
     defer checked.deinit();
     const stat = try Io.Dir.cwd().statFile(io, path, .{});
     const temporary = try std.fmt.allocPrint(allocator, "{s}.setting-save.tmp", .{path});
     defer allocator.free(temporary);
-    const file = try Io.Dir.cwd().createFile(io, temporary, .{ .exclusive = true, .permissions = stat.permissions });
+    const file = Io.Dir.cwd().createFile(io, temporary, .{ .exclusive = true, .permissions = stat.permissions }) catch |err| blk: {
+        // One left by a process that was killed while saving.
+        if (err != error.PathAlreadyExists or !abandoned(io, temporary)) return err;
+        try Io.Dir.cwd().deleteFile(io, temporary);
+        break :blk try Io.Dir.cwd().createFile(io, temporary, .{ .exclusive = true, .permissions = stat.permissions });
+    };
     defer file.close(io);
     errdefer Io.Dir.cwd().deleteFile(io, temporary) catch {};
     try file.writeStreamingAll(io, result);
@@ -561,14 +612,18 @@ test "region preferences preserve unrelated settings and reject invalid weekdays
     defer cfg.deinit();
     try std.testing.expect(!cfg.region.clock_show_seconds);
     try std.testing.expect(cfg.region.clock_show_day);
+    try std.testing.expectEqual(.below, cfg.region.clock_date_position);
     const seconds = try patch(a, formats, "region", "clock_show_seconds", true);
     defer a.free(seconds);
     const no_day = try patch(a, seconds, "region", "clock_show_day", false);
     defer a.free(no_day);
-    var clock = try loader.parse(a, no_day, "test");
+    const beside = try patch(a, no_day, "region", "clock_date_position", @as(@FieldType(loader.RegionConfig, "clock_date_position"), .beside));
+    defer a.free(beside);
+    var clock = try loader.parse(a, beside, "test");
     defer clock.deinit();
     try std.testing.expect(clock.region.clock_show_seconds);
     try std.testing.expect(!clock.region.clock_show_day);
+    try std.testing.expectEqual(.beside, clock.region.clock_date_position);
     try std.testing.expectEqualStrings("%H:%M:%S", clock.region.taskbarTimeFormat());
     clock.region.clock_24h = false;
     try std.testing.expectEqualStrings("%l:%M:%S %p", clock.region.taskbarTimeFormat());
@@ -642,6 +697,30 @@ test "Files auto folder sizes saves to a new and an existing configuration" {
     try std.testing.expect(cfg.compositor.files_single_click_open);
 }
 
+test "interactive screenshot disk preference defaults on and survives a save and reload" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(path);
+    const config_path = try std.fs.path.join(a, &.{ path, "config.toml" });
+    defer a.free(config_path);
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = "[compositor]\nfiles_folders_first = false\n" });
+    var default_cfg = try loader.parse(a, "[compositor]\n", "test");
+    defer default_cfg.deinit();
+    try std.testing.expect(default_cfg.compositor.screenshot_save_to_disk);
+    for ([_]bool{ false, true }) |enabled| {
+        try saveCompositor(a, io, config_path, "screenshot_save_to_disk", enabled);
+        const bytes = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+        defer a.free(bytes);
+        var cfg = try loader.parse(a, bytes, config_path);
+        defer cfg.deinit();
+        try std.testing.expectEqual(enabled, cfg.compositor.screenshot_save_to_disk);
+        try std.testing.expect(!cfg.compositor.files_folders_first);
+    }
+}
+
 test "desktop visibility saves independently and survives reloading the config" {
     const a = std.testing.allocator;
     const io = std.testing.io;
@@ -697,4 +776,72 @@ test "queued Night Light patches preserve fields set by the preceding save" {
         "[night_light]\nenabled = true # retain\ntemperature = 4100\nschedule = \"always\"\n",
         current,
     );
+}
+
+test "Secret Service preference defaults on and persists independently" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const original = "[storage]\nautomount_removable = false\n# retain this comment\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = original });
+    const path = try tmp.dir.realPathFileAlloc(io, "config.toml", a);
+    defer a.free(path);
+    var initial = try loader.parse(a, original, path);
+    defer initial.deinit();
+    try std.testing.expect(initial.secret_service_enabled);
+    try std.testing.expect(!initial.secret_service_login_unlock);
+    for ([_]bool{ false, true }) |enabled| {
+        try saveSecretService(a, io, path, enabled);
+        const contents = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+        defer a.free(contents);
+        try std.testing.expect(std.mem.indexOf(u8, contents, original) != null);
+        var reloaded = try loader.parse(a, contents, path);
+        defer reloaded.deinit();
+        try std.testing.expectEqual(enabled, reloaded.secret_service_enabled);
+        try std.testing.expect(!reloaded.secret_service_login_unlock);
+        try std.testing.expect(!reloaded.automount_removable);
+    }
+    try std.testing.expectError(error.InvalidConfig, loader.parse(a, "[services]\nsecret_service_enabled = maybe\n", path));
+}
+
+test "login unlock preference defaults off and persists independently of service startup" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const original = "[services]\nsecret_service_enabled = false # keep\n[storage]\nautomount_removable = false\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = original });
+    const path = try tmp.dir.realPathFileAlloc(io, "config.toml", a);
+    defer a.free(path);
+
+    for ([_]bool{ true, false, true }) |enabled| {
+        try saveSecretServiceLoginUnlock(a, io, path, enabled);
+        const contents = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+        defer a.free(contents);
+        try std.testing.expect(std.mem.indexOf(u8, contents, "secret_service_enabled = false # keep") != null);
+        var reloaded = try loader.parse(a, contents, path);
+        defer reloaded.deinit();
+        try std.testing.expectEqual(enabled, reloaded.secret_service_login_unlock);
+        try std.testing.expect(!reloaded.secret_service_enabled);
+        try std.testing.expect(!reloaded.automount_removable);
+    }
+    try saveSecretService(a, io, path, true);
+    const contents = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+    defer a.free(contents);
+    var reloaded = try loader.parse(a, contents, path);
+    defer reloaded.deinit();
+    try std.testing.expect(reloaded.secret_service_enabled);
+    try std.testing.expect(reloaded.secret_service_login_unlock);
+    try std.testing.expectError(error.InvalidConfig, loader.parse(a, "[services]\nsecret_service_login_unlock = maybe\n", path));
+}
+
+/// The text a save would write, for a preview nobody saves.
+pub fn withCompositor(a: std.mem.Allocator, text: []const u8, comptime key: []const u8, value: @FieldType(loader.CompositorConfig, key)) ![]u8 {
+    if (@typeInfo(@TypeOf(value)) == .optional) return patch(a, text, "compositor", key, value orelse return error.InvalidValue);
+    return patch(a, text, "compositor", key, value);
+}
+
+pub fn withNightLight(a: std.mem.Allocator, text: []const u8, comptime key: []const u8, value: @FieldType(loader.NightLightConfig, key)) ![]u8 {
+    return patch(a, text, "night_light", key, value);
 }

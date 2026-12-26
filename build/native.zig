@@ -1,0 +1,238 @@
+//! Assemble the native backend objects and the production Zig desktop.
+const std = @import("std");
+const support = @import("support.zig");
+
+pub const Renderer = enum { pixman, gles, vulkan };
+
+pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, renderer: Renderer, kms: bool, xwayland: bool, recorder: bool, use_llvm: bool, sysconfdir: []const u8) void {
+    const b = ctx.b;
+    const auth = b.option(bool, "native-auth", "Enable local PAM unlock for the native desktop") orelse false;
+    const options = b.addOptions();
+    options.addOption(bool, "auth", auth);
+    if (auth) support.addSessionAuth(b, module, sysconfdir);
+    options.addOption(bool, "kms", kms);
+    options.addOption(bool, "xwayland", xwayland);
+    options.addOption(bool, "recorder", recorder);
+    module.addOptions("native_options", options);
+    const host = b.graph.host.result;
+    const target = module.resolved_target.?;
+    const make = if (host.os.tag == .freebsd) "gmake" else "make";
+    const archive = b.addSystemCommand(&.{ make, "-C" });
+    archive.addDirectoryArg(b.path("src/native"));
+    archive.addFileInput(b.path("src/native/desktop.h"));
+    // Keep the C flags in the archive cache key and emit machine code even
+    // if the host package builder enables GCC link-time optimization.
+    const flags = b.graph.environ_map.get("CFLAGS") orelse "";
+    // Make does not inherit Zig's optimization mode. Put explicit package
+    // flags last so distributors can still override the default.
+    const optimization = switch (module.optimize.?) {
+        .Debug => "",
+        .ReleaseSafe => "-O2",
+        .ReleaseFast => "-O3",
+        .ReleaseSmall => "-Os",
+    };
+    archive.addArg(b.fmt("CFLAGS={s} {s} -fno-lto", .{ optimization, flags }));
+    // An external make otherwise compiles the archive for the build host.
+    if (target.result.os.tag != host.os.tag or target.result.cpu.arch != host.cpu.arch) {
+        const triple = target.query.zigTriple(b.allocator) catch @panic("OOM");
+        archive.addArg(b.fmt("CC=zig cc -target {s}", .{triple}));
+    }
+    archive.addArgs(&.{ "archive", b.fmt("renderer={s}", .{@tagName(renderer)}) });
+    const objects = archive.addOutputDirectoryArg2("native", .{ .prefix = "out=", .make_absolute = true });
+    for ([_][]const u8{
+        "native/color.h",
+        "native/output.h",
+        "native/Makefile",
+        "native/server.h",
+        "native/capture.h",
+        "native/bindings.h",
+        "native/activation.h",
+        "native/cursor.h",
+        "native/touch.h",
+        "native/pointer.h",
+        "surface_transform.h",
+        "native/seat_internal.h",
+        "native/seat.h",
+        "node.c",
+        "node_core.h",
+        "node_attachment.h",
+        "scene_graph.h",
+        "scene_sector.h",
+        "surface_layout.h",
+    }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
+    archive.addFileInput(b.path("src/native/protocols.h"));
+    archive.addFileInput(b.path("src/native/layer.h"));
+    archive.addFileInput(b.path("src/native/popup.h"));
+    archive.addFileInput(b.path("src/native/window.h"));
+    archive.addFileInput(b.path("src/native/lock.h"));
+    archive.addFileInput(b.path("src/native/drag.h"));
+    archive.addFileInput(b.path("src/native/clipboard.h"));
+    archive.addFileInput(b.path("src/native/text_input.h"));
+    archive.addFileInput(b.path("protocol/wlr-layer-shell-unstable-v1.xml"));
+    if (renderer != .pixman) {
+        archive.addFileInput(b.path("src/scene_quad.h"));
+        archive.addFileInput(b.path("tools/scene_shaders.py"));
+        archive.addDirectoryArg2(b.path("src/shaders"), .{ .prefix = "shader_dir=", .make_absolute = true });
+    }
+    if (renderer == .vulkan) {
+        archive.addFileInput(b.path("src/vk/pipeline_build.h"));
+        archive.addFileInput(b.path("src/vk/dma_layout.h"));
+        archive.addFileInput(b.path("src/native/vulkan.h"));
+        module.linkSystemLibrary("vulkan", .{});
+    }
+    if (renderer != .pixman) {
+        for ([_][]const u8{
+            "native/dmabuf.h",        "native/sync.h",
+            "platform/dmabuf_sync.h",
+        }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
+        inline for (.{ "libdrm", "gbm" }) |lib| module.linkSystemLibrary(lib, .{});
+    }
+    if (renderer == .gles) {
+        for ([_][]const u8{
+            "native/gles.h", "scene_dma_image.h", "scene_program_build.h", "scene_pass_uniform.h",
+        }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
+        inline for (.{ "egl", "glesv2" }) |lib| module.linkSystemLibrary(lib, .{});
+    }
+    if (xwayland) {
+        archive.addArg("xwayland=1");
+        module.addImport("c_xserver", support.cHeader(b, target, module.optimize.?, b.path("src/native/xserver.h"), &.{"xau"}));
+        module.linkSystemLibrary("xau", .{});
+        archive.addFileInput(b.path("src/native/xselection.h"));
+        module.linkSystemLibrary("xcb-xfixes", .{});
+        module.linkSystemLibrary("xcb", .{});
+        module.linkSystemLibrary("xcb-composite", .{});
+    }
+    if (kms) {
+        module.addImport("c_libinput", support.cHeader(b, target, module.optimize.?, b.path("src/c/libinput.h"), &.{ "libinput", "libudev" }));
+        if (renderer == .pixman) module.linkSystemLibrary("drm", .{});
+        inline for (.{ "libseat", "libinput", "libudev" }) |lib| module.linkSystemLibrary(lib, .{});
+    }
+    module.addObjectFile(objects.path(b, "librediwm-native.a"));
+    const scene = support.cTranslation(b, target, module.optimize.?, b.path("src/native/bindings.h"), &.{ "wayland-client", "wayland-server", "pixman-1" });
+    scene.addIncludePath(objects);
+    if (xwayland) {
+        scene.defineCMacro("REDIWM_NATIVE_XWAYLAND", "1");
+        inline for (.{ "xcb", "xcb-composite", "xcb-xfixes" }) |lib| scene.linkSystemLibrary(lib, .{});
+    }
+    if (kms) {
+        scene.defineCMacro("REDIWM_NATIVE_KMS", "1");
+        inline for (.{ "libdrm", "libinput", "libseat", "libudev", "xkbcommon" }) |lib| scene.linkSystemLibrary(lib, .{});
+    }
+    if (renderer != .pixman) {
+        scene.defineCMacro("REDIWM_NATIVE_GPU", "1");
+        scene.defineCMacro(if (renderer == .gles) "REDIWM_NATIVE_GLES" else "REDIWM_NATIVE_VULKAN", "1");
+        inline for (.{ "libdrm", "gbm" }) |lib| scene.linkSystemLibrary(lib, .{});
+        if (renderer == .gles) inline for (.{ "egl", "glesv2" }) |lib| scene.linkSystemLibrary(lib, .{});
+        if (renderer == .vulkan) scene.linkSystemLibrary("vulkan", .{});
+    }
+    module.addImport("native_scene", b.createModule(.{ .root_source_file = scene.getOutput() }));
+    module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));
+    // Linux foreign wallpapers decode in the separately installed sandboxed image worker.
+    // The native screenshot worker still encodes compositor-owned pixels with libpng.
+    if (target.result.os.tag == .linux) {
+        module.linkSystemLibrary("libpng16", .{});
+    } else {
+        support.addWallpaperCodec(b, module);
+    }
+    module.addImport("c_pulse", ctx.c.pulse);
+    module.linkSystemLibrary("libpulse", .{});
+    support.addBass(b, module);
+    support.addBassDsp(b, target);
+    support.addVolumes(b, module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
+    inline for (.{ "wayland-server", "wayland-client", "pixman-1", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
+    addDesktopTests(b, module);
+    // Requires a separate installed recorder and private Wayland connection.
+    const real_recording_tests = b.addTest(.{ .root_module = module, .filters = &.{"native recording real private protocol"} });
+    const run_real_recording_tests = b.addRunArtifact(real_recording_tests);
+    b.step("test-native-recording-real", "Exercise the actual installed recorder over a private Wayland connection").dependOn(&run_real_recording_tests.step);
+    if (auth) addLockTest(b, module, use_llvm);
+    b.installArtifact(b.addExecutable(.{
+        .name = "rediwm-native-desktop",
+        .root_module = module,
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    }));
+}
+
+/// Focused steps build just their own selection. The CI suite compiles the
+/// union once, so overlapping filters run the same test only once.
+fn addDesktopTests(b: *std.Build, module: *std.Build.Module) void {
+    const Group = struct {
+        name: []const u8,
+        description: []const u8,
+        filters: []const []const u8,
+    };
+    const groups = [_]Group{
+        .{ .name = "test-native-taskbar-raster", .description = "Compare bounded native taskbar raster against the full paint", .filters = &.{"native taskbar raster"} },
+        .{ .name = "test-native-desktop-properties", .description = "Exercise native Desktop Properties worker and event-loop ownership", .filters = &.{"native Desktop Properties"} },
+        .{ .name = "test-native-start-view", .description = "Exercise the shared Start view on the native host", .filters = &.{"native Start view"} },
+        .{ .name = "test-native-notification-model", .description = "Exercise notification history and lifetime on the native host", .filters = &.{"native notification model"} },
+        .{ .name = "test-native-notification-center", .description = "Paint and operate the native notification center", .filters = &.{"native notification center"} },
+        .{ .name = "test-native-power-actions", .description = "Exercise native session power authorization gates", .filters = &.{"native power actions"} },
+        .{ .name = "test-native-power-menu", .description = "Paint and exercise the shared power card menu", .filters = &.{"native power menu"} },
+        .{ .name = "test-native-emoji", .description = "Paint and operate the shared native emoji view", .filters = &.{"native emoji view"} },
+        .{ .name = "test-native-calendar", .description = "Paint and exercise the shared calendar", .filters = &.{ "native calendar", "calendar leap", "calendar dates", "calendar controls" } },
+        .{ .name = "test-native-audio-service", .description = "Exercise native audio service policy and confirmed device availability", .filters = &.{ "native audio service", "snapshot owns device", "mixer topology" } },
+        .{ .name = "test-native-volume", .description = "Exercise shared production mixer widgets", .filters = &.{"native volume view"} },
+        .{ .name = "test-native-brightness", .description = "Exercise shared brightness request and native authorization policy", .filters = &.{ "native brightness", "brightness result", "backlight steps" } },
+        .{ .name = "test-native-osd", .description = "Exercise native confirmed hardware feedback and idle deadlines", .filters = &.{"native OSD"} },
+        .{ .name = "test-native-media", .description = "Exercise native media service routing and private bus policy", .filters = &.{"native media service"} },
+        .{ .name = "test-native-settings", .description = "Exercise retained native Settings and service guards", .filters = &.{"native settings"} },
+        .{ .name = "test-native-capture-clipboard", .description = "Exercise capture clipboard grant retirement", .filters = &.{"native capture clipboard"} },
+        .{ .name = "test-native-screenshot-worker", .description = "Exercise shared screenshot worker publication and callback lifetime", .filters = &.{"native screenshot worker"} },
+        .{ .name = "test-native-screenshot-picker", .description = "Exercise native screenshot selection geometry and stable window tokens", .filters = &.{"native screenshot picker"} },
+        .{ .name = "test-native-screenshot-preference", .description = "Exercise atomic native screenshot setting and readback", .filters = &.{"native screenshot preference"} },
+        .{ .name = "test-native-capture-receipt", .description = "Exercise native capture history and taskbar geometry", .filters = &.{ "native capture receipt", "only the latest actual publication" } },
+        .{ .name = "test-native-capture-tooltip", .description = "Exercise delayed noninteractive native capture tooltips", .filters = &.{"native capture tooltip"} },
+        .{ .name = "test-native-capture-multihead", .description = "Exercise secondary-output picker geometry", .filters = &.{"native capture multihead"} },
+        .{ .name = "test-native-recording-receipt", .description = "Exercise bounded recorder publication receipt", .filters = &.{"recording receipt"} },
+        .{ .name = "test-native-recording-manager", .description = "Exercise private recording connection, child receipt and stale preparation", .filters = &.{"native recording manager"} },
+        .{ .name = "test-native-recording-controls", .description = "Exercise recording picker and taskbar controls", .filters = &.{ "native recording controls", "native recording picker" } },
+        .{ .name = "test-native-battery", .description = "Exercise native power-supply snapshots and taskbar state", .filters = &.{"native battery"} },
+        .{ .name = "test-native-network-host", .description = "Exercise shared NetworkManager host and private protocol", .filters = &.{"native network host"} },
+        .{ .name = "test-native-network-view", .description = "Exercise retained native Wi-Fi and Ethernet controls", .filters = &.{"native network view"} },
+        .{ .name = "test-native-power-profiles", .description = "Exercise power profile wire protocol and host boundary", .filters = &.{ "native power profile host", "profiles round-trip", "cycling wraps", "properties parse the active profile" } },
+        .{ .name = "test-native-keyboard-group", .description = "Exercise actual XKB group switching and modifier retention", .filters = &.{"native keyboard group"} },
+        .{ .name = "test-native-input-sources", .description = "Exercise shared source labels and actual keymap observation", .filters = &.{"native input source model"} },
+        .{ .name = "test-native-tray-service", .description = "Exercise the shared StatusNotifier and D-Bus menu protocol", .filters = &.{ "native tray service", "native app tray", "SNI " } },
+        .{ .name = "test-native-pointer-preferences", .description = "Test native scalar pointer defaults and checked async persistence", .filters = &.{"native pointer preference"} },
+        .{ .name = "test-native-autostart", .description = "Exercise verified native session autostart and shared launcher policy", .filters = &.{ "native autostart", "native shortcut launch" } },
+        .{ .name = "test-native-shortcuts", .description = "Exercise configured native compositor shortcut policy", .filters = &.{ "native shortcut mapping", "native shortcut launch" } },
+        .{ .name = "test-native-snap-model", .description = "Exercise shared window geometry and keyboard transitions", .filters = &.{"shared snap model"} },
+        .{ .name = "test-native-shell-ime", .description = "Exercise native shell text-field composition and lifetime", .filters = &.{"native shell IME"} },
+        .{ .name = "test-native-transfer-subscriber", .description = "Exercise shared Files subscription over a private stream", .filters = &.{ "native transfer subscriber", "native transfer panel" } },
+        .{ .name = "test-native-workspaces", .description = "Exercise native workspace indicator and selector", .filters = &.{ "native workspace selector", "native workspace layout controls" } },
+    };
+    var filters: std.ArrayList([]const u8) = .empty;
+    for (groups) |group| {
+        const tests = b.addTest(.{ .root_module = module, .filters = group.filters });
+        b.step(group.name, group.description).dependOn(&b.addRunArtifact(tests).step);
+        filters.appendSlice(b.allocator, group.filters) catch @panic("OOM");
+    }
+    const suite = b.addTest(.{ .root_module = module, .filters = filters.items });
+    b.step("test-native-suite", "Run the native desktop unit tests together").dependOn(&b.addRunArtifact(suite).step);
+}
+
+fn addLockTest(b: *std.Build, module: *std.Build.Module, use_llvm: bool) void {
+    const fixture = b.addExecutable(.{
+        .name = "native-lock-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/native_lock_fixture.zig"),
+            .target = module.resolved_target.?,
+            .optimize = module.optimize.?,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    fixture.root_module.addImport("desktop", module);
+    fixture.root_module.addCSourceFile(.{
+        .file = b.path("tests/auth_test.c"),
+        .flags = &.{ "-std=c11", "-UNDEBUG", "-DREDIWM_AUTH_EXTERNAL_WORKER", "-DREDIWM_AUTH_EMBEDDED_TEST" },
+    });
+    const run = b.addSystemCommand(&.{"python3"});
+    run.addFileArg(b.path("tests/native_scene/outer.py"));
+    run.addArgs(&.{ "zig-out/native-scene", "--auth", "--desktop" });
+    run.addArtifactArg(fixture);
+    b.step("test-native-auth", "Exercise native lock recovery with link-time fake PAM").dependOn(&run.step);
+}

@@ -5,7 +5,9 @@ Checks the supervisor's real D-Bus method signatures and reply parsing: login
 verification, graphical contention, publication while the compositor runs,
 restoration after it exits, and that a refused publication still releases
 direct launches.
-Usage: session_bus.py <rediwm-session binary>
+Usage: session_bus.py <rediwm-session binary> [--native]
+The optional native case exercises the explicitly selected physical supervisor
+with the same independent logind/systemd peers and a fake compositor.
 """
 import json
 import os
@@ -22,22 +24,30 @@ if __name__ == '__main__' and '--private' not in sys.argv:
 
 from gi.repository import Gio, GLib
 
-ARGS = [arg for arg in sys.argv[1:] if arg != '--private']
+NATIVE = '--native' in sys.argv
+ARGS = [arg for arg in sys.argv[1:] if arg not in ('--private', '--native')]
 SUPERVISOR = Path(ARGS[0] if ARGS else Path(__file__).resolve().parents[1] / 'zig-out/bin/rediwm-session')
 OWNER = 'REDIWM_ACTIVATION_OWNER'
 ORIGINAL = {'DISPLAY': ':prior', 'PATH': '/usr/bin', 'OTHER': 'untouched'}
+if NATIVE:
+    ORIGINAL['XAUTHORITY'] = '/old/authority'
 
 # Reports the environment it was given, then holds the session open until the
 # test closes the report socket.
 FAKE = '''#!/usr/bin/env python3
 import json, os, socket, sys
 s = socket.socket(fileno=int(os.environ['REDIWM_SESSION_FD']))
-s.send(json.dumps({'WAYLAND_DISPLAY': 'wayland-fixture', 'DISPLAY': ':14'}).encode())
+payload = {'WAYLAND_DISPLAY': 'wayland-fixture', 'DISPLAY': ':14'}
+if 'REDIWM_NATIVE_CARD' in os.environ:
+    payload['XAUTHORITY'] = '/private/native-authority'
+s.send(json.dumps(payload).encode())
 acked = s.recv(32) == b'ready'
 report = socket.socket(socket.AF_UNIX)
 report.connect(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'report.sock'))
 report.sendall(json.dumps({'acked': acked, 'env': dict(os.environ)}).encode() + b'\\n')
-report.recv(1)
+if report.recv(1) == b'x':
+    s.send(b'x11-stopped')
+    report.recv(1)
 '''
 
 
@@ -45,6 +55,7 @@ class Fixture:
     def __init__(self, address):
         self.address = address
         self.environment = dict(ORIGINAL)
+        self.x11_retired = threading.Event()
         self.properties = {
             'Id': GLib.Variant('s', 'c1'), 'User': GLib.Variant('(uo)', (os.getuid(), '/user/test')),
             'Type': GLib.Variant('s', 'wayland'), 'Class': GLib.Variant('s', 'user'),
@@ -97,6 +108,8 @@ class Fixture:
                 self.environment[key] = text
             else:
                 self.environment.pop(value, None)
+        if self.environment.get('DISPLAY') == self.environment.get('XAUTHORITY') == '':
+            self.x11_retired.set()
         invocation.return_value(None)
 
     def close(self):
@@ -110,9 +123,11 @@ class Fixture:
         with tempfile.TemporaryDirectory(prefix='rediwm-bus-') as directory:
             tmp = Path(directory)
             os.chmod(tmp, 0o700)
-            shutil.copy2(SUPERVISOR, tmp / 'rediwm-session')
-            (tmp / 'rediwm').write_text(FAKE)
-            (tmp / 'rediwm').chmod(0o700)
+            supervisor = tmp / ('rediwm-native-session' if NATIVE else 'rediwm-session')
+            compositor = tmp / ('rediwm-native-desktop' if NATIVE else 'rediwm')
+            shutil.copy2(SUPERVISOR, supervisor)
+            compositor.write_text(FAKE)
+            compositor.chmod(0o700)
             listener = socket.socket(socket.AF_UNIX)
             listener.bind(str(tmp / 'report.sock'))
             listener.listen(1)
@@ -120,13 +135,22 @@ class Fixture:
             env = {**os.environ, 'HOME': str(tmp), 'XDG_RUNTIME_DIR': str(tmp),
                    'DBUS_SYSTEM_BUS_ADDRESS': self.address, 'DBUS_SESSION_BUS_ADDRESS': self.address}
             env.pop('XDG_STATE_HOME', None)
-            proc = subprocess.Popen([str(tmp / 'rediwm-session')], env=env, stderr=subprocess.PIPE, text=True)
+            args = [str(supervisor)]
+            if NATIVE:
+                env.pop('WAYLAND_SOCKET', None)
+                env['REDIWM_NATIVE_PARENT'] = 'stale-parent'
+                env['REDIWM_NESTED'] = '1'
+                args += ['--seat-card', '/dev/dri/card1']
+            proc = subprocess.Popen(args, env=env, stderr=subprocess.PIPE, text=True)
             try:
                 peer, _ = listener.accept()
                 with peer, peer.makefile() as stream:
                     report = json.loads(stream.readline())
+                    if NATIVE:
+                        assert report['env']['REDIWM_NATIVE_CARD'] == '/dev/dri/card1'
+                        assert 'REDIWM_NATIVE_PARENT' not in report['env'] and 'REDIWM_NESTED' not in report['env']
                     if while_running:
-                        while_running(report)
+                        while_running(report, peer)
                 _, early = proc.communicate(timeout=20)
                 assert proc.returncode == 0, early
             finally:
@@ -134,11 +158,11 @@ class Fixture:
                     proc.kill()
                     proc.wait()
             # Login diagnostics precede session.log and go to the journal (stderr).
-            return report, early + (tmp / '.local/state/rediwm/session.log').read_text()
+            return report, early + (tmp / ('.local/state/rediwm-native/session.log' if NATIVE else '.local/state/rediwm/session.log')).read_text()
 
 
 def check_publication(fixture):
-    def running(report):
+    def running(report, peer):
         env = report['env']
         assert report['acked']
         assert env['REDIWM_LOGIN_SESSION'] == 'c1' and env['XDG_SESSION_ID'] == 'c1', env
@@ -147,6 +171,12 @@ def check_publication(fixture):
         assert published['WAYLAND_DISPLAY'] == 'wayland-fixture' and published['DISPLAY'] == ':14', published
         assert len(published[OWNER]) == 32, published
         assert published['OTHER'] == 'untouched'
+        if NATIVE:
+            assert published['XAUTHORITY'] == '/private/native-authority'
+            owner = published[OWNER]
+            peer.sendall(b'x')
+            assert fixture.x11_retired.wait(5), published
+            assert published['WAYLAND_DISPLAY'] == 'wayland-fixture' and published[OWNER] == owner, published
     _, log = fixture.run_session(running)
     assert fixture.environment == ORIGINAL, (fixture.environment, log)
 

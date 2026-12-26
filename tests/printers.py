@@ -19,7 +19,7 @@ import time
 import select
 import sys
 
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, spawn_compositor, stop_process, settings_process
 from power_profiles import wait_for
 from ui_driver import UIDriver
 from xwayland_support import wayland_display_name
@@ -89,9 +89,12 @@ def request_attributes(body):
 
 
 def printer_workers(process):
-    """Read only this test compositor's named printer worker and counters."""
+    """Read only this test's Settings, its named printer worker and counters."""
     workers = {}
-    for task in Path(f'/proc/{process.pid}/task').iterdir():
+    settings = settings_process(process.pid)
+    if settings is None:
+        return workers
+    for task in Path(f'/proc/{settings}/task').iterdir():
         try:
             if task.joinpath('comm').read_text().strip() != 'rediwm-printers':
                 continue

@@ -4,7 +4,7 @@
 const i18n = @import("i18n");
 const std = @import("std");
 const wl = @import("wayland").server.wl;
-const Server = @import("../Server.zig");
+const Server = @import("Host.zig");
 const chooser = @import("../files/chooser.zig");
 const c = @import("c");
 const platform = @import("platform");
@@ -98,7 +98,7 @@ pub fn start(server: *Server, title: []const u8, start_dir: []const u8, owner: ?
 }
 
 pub fn startWithOptions(server: *Server, opts: chooser.Options, owner: ?*anyopaque, on_done: *const fn (?*anyopaque, ?[]const u8) void) !void {
-    if (active != null or server.locker != null or server.greeter_mode) return error.Busy;
+    if (active != null or server.locker != null) return error.Busy;
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const alloc = arena.allocator();
@@ -110,12 +110,10 @@ pub fn startWithOptions(server: *Server, opts: chooser.Options, owner: ?*anyopaq
     if (c.lseek(input, 0, c.SEEK_SET) < 0) return error.SeekFailed;
     var env = try server.environ.createMap(a);
     defer env.deinit();
-    try server.applyChildEnv(&env);
     var pathbuf: [platform.exe.max_path]u8 = undefined;
     const executable: []const u8 = platform.exe.sibling(&pathbuf, "rediwm-files") orelse "rediwm-files";
     var child = try std.process.spawn(server.io, .{ .argv = &.{ executable, "--chooser-stdin" }, .environ_map = &env, .stdin = .{ .file = .{ .handle = input, .flags = .{ .nonblocking = false } } }, .stdout = .pipe });
     errdefer child.kill(server.io);
-    @import("../session/app_scope.zig").place(server, child.id.?, "file-chooser");
     const process = try platform.child.Handle.open(child.id.?);
     errdefer process.close();
     const fd = child.stdout.?.handle;

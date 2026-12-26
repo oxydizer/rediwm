@@ -21,8 +21,7 @@
   cargo,
   rustc,
   rustPlatform,
-  gdk-pixbuf,
-  librsvg,
+  libheif,
   pango,
   libinput,
   pam,
@@ -36,12 +35,13 @@
   libwebp,
   giflib,
   libtiff,
+  lcms2,
   readline,
   libtorrent-rasterbar,
   boost,
   openssl,
-  json-glib,
   glib,
+  dbus,
   cups,
   libxcb,
   ffmpeg,
@@ -64,10 +64,6 @@
 let
   wlroots = callPackage ./wlroots.nix { };
   pname = "rediwm";
-  # The pinned gdk-pixbuf disables glycin. Images and Files still use the
-  # merged SVG loader cache from librsvg; neither the compositor nor its
-  # build/link inputs should have that dependency.
-  svgPixbufLoaders = "${lib.getLib librsvg}/${gdk-pixbuf.binaryDir}/loaders.cache";
   version = builtins.head (
     builtins.match ''.*\.version = "([^"]+)".*'' (builtins.readFile ../build.zig.zon)
   );
@@ -111,7 +107,9 @@ stdenv.mkDerivation {
     cargo
     rustc
     rustPlatform.cargoSetupHook
-    python3
+    (python3.withPackages (ps: [ ps.pillow ]))
+    dbus # Private bus for the storage transport fixture.
+    glib # Isolated GSettings fixture tools.
     pkg-config
     wayland-scanner
     makeWrapper
@@ -132,7 +130,6 @@ stdenv.mkDerivation {
     freetype
     harfbuzz
     fontconfig
-    gdk-pixbuf
     pango
     libinput
     pam
@@ -145,11 +142,11 @@ stdenv.mkDerivation {
     libwebp
     giflib
     libtiff
+    lcms2
     readline
     libtorrent-rasterbar
     boost
     openssl
-    json-glib
     glib
     cups
     libxcb
@@ -189,9 +186,23 @@ stdenv.mkDerivation {
     runHook preBuild
     zig build -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
       -Dinstall-prefix="$out" --prefix "$out"
+    for executable in rediwm rediwm-files-terminal; do
+      needed=$(readelf -d "$out/bin/$executable")
+      if printf "%s\n" "$needed" | grep -E "NEEDED.*(libgio-2\.0|libgobject-2\.0|libglib-2\.0|librsvg-2)"; then
+        echo "Unexpected direct GNOME library dependency in $executable" >&2
+        exit 1
+      fi
+    done
+    if readelf -d "$out/bin/rediwm" | grep -E 'NEEDED.*(libjpeg|libwebp)'; then
+      echo "Unexpected foreign image codec in the compositor" >&2
+      exit 1
+    fi
     zig build test-svg -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES"
+    zig build test-storage-transport test-clock test-gtk-window-controls test-terminal-scope test-terminal-scope-bus test-appimage-registration test-native-file-launch build-ui-tests -Doptimize=Debug -j"$NIX_BUILD_CORES"
     # Exercise the renderer fallback build in CI alongside the packaged binary.
     zig build rediwm -Dvulkan=false -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" -Dinstall-prefix="$out"
+    zig build test-scene-completion -Doptimize=ReleaseSafe -j"$NIX_BUILD_CORES"
+    zig build build-scene-pass-tests -Doptimize=Debug -j"$NIX_BUILD_CORES"
     runHook postBuild
   '';
   installPhase = ''
@@ -209,10 +220,11 @@ stdenv.mkDerivation {
     # Keep executables in bin/: the supervisor and clients find siblings and
     # ../share relative to /proc/self/exe, including when behind a wrapper.
     for program in "$out"/bin/*; do
-      svgLoaderArgs=()
+      # The image worker opens libheif by name, when a HEIC or AVIF file comes.
+      heifArgs=()
       case "''${program##*/}" in
-        rediwm-files|rediwm-images)
-          svgLoaderArgs=(--set GDK_PIXBUF_MODULE_FILE "${svgPixbufLoaders}")
+        rediwm-image-decode)
+          heifArgs=(--prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [ libheif ]}")
           ;;
       esac
       wrapProgram "$program" \
@@ -234,7 +246,7 @@ stdenv.mkDerivation {
           ]
         }" \
         --set-default TZDIR ${tzdata}/share/zoneinfo \
-        "''${svgLoaderArgs[@]}"
+        "''${heifArgs[@]}"
     done
   '';
   doInstallCheck = true;
@@ -242,6 +254,7 @@ stdenv.mkDerivation {
     runHook preInstallCheck
     "$out/bin/rediwm-msg" --help > /dev/null
     python3 tests/svg_decode.py "$out/bin/rediwm-image-decode"
+    python3 tests/photo_decode.py "$out/bin/rediwm-image-decode"
     test -x "$out/bin/rediwm-session"
     grep -Fx "Exec=$out/bin/rediwm-session" "$out/share/wayland-sessions/rediwm.desktop"
     grep -Fx "TryExec=$out/bin/rediwm-session" "$out/share/wayland-sessions/rediwm.desktop"
@@ -251,16 +264,10 @@ stdenv.mkDerivation {
     test -x ${lib.getExe' systemd "systemctl"}
     test -x ${lib.getBin glibc}/bin/locale
     test -r ${tzdata}/share/zoneinfo/zone.tab
-    grep -F "${svgPixbufLoaders}" "$out/bin/rediwm-files" > /dev/null
-    grep -F "${svgPixbufLoaders}" "$out/bin/rediwm-images" > /dev/null
-    if grep -F "${svgPixbufLoaders}" "$out/bin/rediwm" > /dev/null; then
-      echo "The compositor wrapper must not use the librsvg loader cache." >&2
+    if readelf -d "$out/bin/.rediwm-files-wrapped" "$out/bin/.rediwm-images-wrapped" | grep -E "NEEDED.*(gdk_pixbuf|libglib)"; then
+      echo "Files and Images must not link GdkPixbuf or GLib." >&2
       exit 1
     fi
-    GDK_PIXBUF_MODULE_FILE="${svgPixbufLoaders}" \
-      ${lib.getBin gdk-pixbuf}/bin/gdk-pixbuf-thumbnailer -s 32 \
-        assets/cursors/dark/default_24.svg "$TMPDIR/rediwm-svg-thumbnail.png"
-    test -s "$TMPDIR/rediwm-svg-thumbnail.png"
     for theme in phinger-cursors-neumorph-light phinger-cursors-neumorph-dark phinger-cursors-neumorph-light-left phinger-neumorph-dark-left-inverted-hybrid; do
       test -r "$out/share/icons/$theme/manifest.hl"
       test -r "$out/share/icons/$theme/LICENSE"

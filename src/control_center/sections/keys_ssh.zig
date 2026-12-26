@@ -8,9 +8,13 @@ const keys_page = @import("keys.zig");
 const forms = @import("keys_forms.zig");
 const details = @import("keys_details.zig");
 pub fn tree(self: *keys_page.Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !Widget {
-    keys_page.start(self, cc) catch return keys_page.text(i18n.tr("Could not load SSH keys."), true);
-    const client = self.client.?;
     var widgets: std.ArrayList(Widget) = .empty;
+    try widgets.append(a, try @import("keys_secrets.zig").card(self, cc, a));
+    keys_page.start(self, cc) catch {
+        try widgets.append(a, keys_page.text(i18n.tr("Could not load SSH keys."), true));
+        return keys_page.group(a, widgets.items);
+    };
+    const client = self.client.?;
     try widgets.append(a, panel.sectionTitle(i18n.tr("SSH keys")));
     try widgets.append(a, keys_page.text(i18n.tr("Manage the current user's keys in ~/.ssh."), true));
     const keygen = if (client.current) |current| current.value.inventory.keygen else false;
@@ -24,6 +28,17 @@ pub fn tree(self: *keys_page.Section, cc: *panel.ControlCenter, a: std.mem.Alloc
     if (client.current) |current| {
         const reply = current.value;
         try keys_page.copyInventory(self, a, reply.inventory);
+        {
+            const status = switch (reply.inventory.agent_status) {
+                .not_configured => i18n.tr("No SSH agent socket is configured."),
+                .socket_found => i18n.tr("SSH agent socket found. Connection not tested."),
+                .unverified => i18n.tr("Could not verify the SSH agent socket."),
+            };
+            try widgets.append(a, try keys_page.card(a, &.{
+                panel.sectionTitle(i18n.tr("SSH agent")),
+                named(keys_page.text(status, true), "keys_agent_status"),
+            }));
+        }
         if (!client.busy) if (reply.failure) |err| try widgets.append(a, named(keys_page.text(keys_page.failure(err), false), "keys_error"));
         if (reply.inventory.directory_permissions) try widgets.append(a, keys_page.text(i18n.tr("The .ssh directory is accessible to other users. Fix permissions from a key's details."), false));
         if (reply.inventory.skipped > 0) try widgets.append(a, keys_page.text(i18n.tr("Some files were skipped: unsupported, unreadable, too large or unsafe to open."), true));

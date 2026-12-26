@@ -3,7 +3,8 @@ const std = @import("std");
 const wl = @import("wayland").server.wl;
 const platform = @import("platform");
 
-const Server = @import("../Server.zig");
+const service_host = @import("../service_host.zig");
+const Server = service_host.Server;
 const loader = @import("config").loader;
 
 const log = std.log.scoped(.config);
@@ -105,11 +106,12 @@ const Reload = struct {
         } else |err| reloadFailed(server, err);
         if (self.purpose == .active_theme) {
             @import("theme_pack.zig").configureIcons(server);
+            if (service_host.in_settings) return;
             if (server.wallpaper_source) |path| @import("../main.zig").gpa.free(path);
             server.wallpaper_source = null;
             server.reloadWallpaper();
             server.input.reloadCursorTheme();
-            @import("../control_center/sections/appearance.zig").refreshTheme(server, true);
+            @import("theme_refresh.zig").refresh(server, true);
         }
         // The old reload command returned Handled after reporting success
         // or failure through config_loaded; preserve that wire contract.
@@ -123,6 +125,7 @@ const Reload = struct {
 };
 
 fn reloadFailed(server: *Server, err: anyerror) void {
+    if (service_host.in_settings) return log.warn("could not read the config: {s}", .{@errorName(err)});
     server.config_reload_error = @errorName(err);
     @import("../ipc/events.zig").onConfigLoaded(server);
     log.warn("reload failed ({s}); keeping previous config", .{@errorName(err)});
@@ -170,6 +173,7 @@ fn requestReload(server: *Server, purpose: @FieldType(Reload, "purpose"), reply:
 /// Transfer ownership of a fully loaded configuration, including theme overlays.
 /// Display settings prepare this before committing so publication needs no fallible reload.
 pub fn applyLoadedConfig(server: *Server, loaded: loader.Config) void {
+    if (service_host.in_settings) return server.applyConfig(loaded);
     var new_cfg = loaded;
     const persisted_mode = new_cfg.compositor.desktop_mode;
     // Unrelated configuration writes must not end a temporary mode.
@@ -179,17 +183,43 @@ pub fn applyLoadedConfig(server: *Server, loaded: loader.Config) void {
     }
     server.persisted_desktop_mode = persisted_mode;
 
-    if (server.input.open_control_center) |cc| {
-        cc.shortcuts.cancelRecording();
-        cc.refresh();
-    }
     var old = server.config;
     server.config = new_cfg;
     @import("apply.zig").applyDiff(server, old, new_cfg);
-    // The open Settings page was built from `old` and is rebuilt on its next
-    // frame (or after a drag): it keeps `old` until then.
-    if (server.input.open_control_center) |cc| cc.retireConfig(&old) else old.deinit();
+    old.deinit();
     server.config_generation += 1;
     server.config_reload_error = null;
     @import("../ipc/events.zig").onConfigLoaded(server);
+}
+
+/// Shows config text nobody saved (`settings_action`'s preview). Any real
+/// reload replaces it.
+pub fn previewConfig(server: *Server, text: []const u8) !void {
+    const Preview = struct {
+        arena: std.heap.ArenaAllocator,
+        text: []const u8,
+        path: []const u8,
+        environ: std.process.Environ,
+        result: anyerror!loader.Config = error.NotFinished,
+
+        pub fn run(self: *@This(), io: std.Io) void {
+            self.result = loader.loadFromBytes(std.heap.c_allocator, self.text, self.path, self.environ, io);
+        }
+        pub fn complete(self: *@This(), owner: *Server) void {
+            // Ended, or its client left, while this was being read.
+            if (owner.settings_preview == null) return;
+            const loaded = self.result catch |err| return log.warn("preview: {s}", .{@errorName(err)});
+            self.result = error.Transferred;
+            applyLoadedConfig(owner, loaded);
+        }
+        pub fn deinit(self: *@This()) void {
+            if (self.result) |*loaded| loaded.deinit() else |_| {}
+            self.arena.deinit();
+        }
+    };
+    const disk = server.config_disk orelse return error.ConfigDiskUnavailable;
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    errdefer arena.deinit();
+    const a = arena.allocator();
+    try disk.submit(Preview, .{ .arena = arena, .text = try a.dupe(u8, text), .path = try a.dupe(u8, server.config.path), .environ = server.environ });
 }

@@ -49,6 +49,15 @@ pub fn encode(request: types.Request, body: *wire.Writer) !types.Target {
             });
         },
         .list_sessions => target.member = "ListSessions",
+        .brightness => |change| {
+            target.path = change.path;
+            target.interface = session;
+            target.member = "SetBrightness";
+            target.signature = "ssu";
+            try body.string(change.subsystem);
+            try body.string(change.device);
+            try body.uint32(change.value);
+        },
         .locked_hint => |hint| {
             target.path = hint.path;
             target.interface = session;

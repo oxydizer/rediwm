@@ -8,6 +8,7 @@ const Widget = layout.Widget;
 const Direction = layout.Direction;
 const SizeConstraint = layout.SizeConstraint;
 
+const line_break = @import("line_break.zig");
 const text_mod = @import("text.zig");
 const theme = @import("theme.zig");
 const field = @import("widgets/field.zig");
@@ -80,6 +81,7 @@ pub fn measureAtScale(widget: *Widget, available_width: f32, available_height: f
         measureAtScale(label, if (widget.direction == .row) label_width else inner_available_w, inner_available_h, scale);
     } else {
         for (widget.children) |*child| measureAtScale(child, inner_available_w, inner_available_h, scale);
+        if (widget.direction == .row and !is_scroll) measureWrappedShares(widget, inner_available_w, inner_available_h, scale);
     }
 
     if (is_scroll) {
@@ -116,6 +118,34 @@ pub fn measureAtScale(widget: *Widget, available_width: f32, available_height: f
 
     widget.setAxisMeasured(main_dir, finalize(resolved_main orelse (content_main + main_pad), main_min, main_max));
     widget.setAxisMeasured(cross_dir, finalize(resolved_cross orelse (content_cross + cross_pad), cross_min, cross_max_c));
+}
+
+/// Text that wraps inside a row's flex child gets fewer pixels than the whole
+/// row, so its lines are counted again at the width `arrange` will give it.
+fn measureWrappedShares(row: *Widget, available_width: f32, available_height: f32, scale: f32) void {
+    var taken = row.gap * @as(f32, @floatFromInt(row.children.len - 1));
+    var weights: f32 = 0;
+    var wraps = false;
+    for (row.children) |*child| switch (child.width) {
+        .flex => |weight| {
+            weights += weight;
+            wraps = wraps or hasWrappedText(child);
+        },
+        .percent => |percent| taken += percent * available_width,
+        .fixed, .auto => taken += child.computed_width,
+    };
+    if (!wraps or weights <= 0) return;
+    const share = @max(0, available_width - taken) / weights;
+    for (row.children) |*child| switch (child.width) {
+        .flex => |weight| if (hasWrappedText(child)) measureAtScale(child, weight * share, available_height, scale),
+        else => {},
+    };
+}
+
+fn hasWrappedText(widget: *const Widget) bool {
+    if (widget.kind == .text) return widget.kind.text.wrap;
+    for (widget.children) |*child| if (hasWrappedText(child)) return true;
+    return false;
 }
 
 fn mainSum(widget: *const Widget, dir: Direction) f32 {
@@ -202,26 +232,15 @@ pub const TextLines = struct {
         if (remaining.len == 0 or lines.width <= 0) return null;
         const end_of_line = std.mem.indexOfScalar(u8, remaining, '\n') orelse remaining.len;
         const line = remaining[0..end_of_line];
-        var end = line.len;
-        if (!lines.fits(line)) {
-            end = 0;
-            var words = std.mem.tokenizeScalar(u8, line, ' ');
-            while (words.next() != null) {
-                const word_end = words.index;
-                if (!lines.fits(line[0..word_end])) break;
-                end = word_end;
-            }
-            if (end == 0) {
-                while (end < line.len) {
-                    const next_end = @min(line.len, end + (std.unicode.utf8ByteSequenceLength(line[end]) catch 1));
-                    if (end != 0 and !lines.fits(line[0..next_end])) break;
-                    end = next_end;
-                }
-            }
+        if (lines.fits(line)) {
+            const consumed = if (end_of_line < remaining.len) end_of_line + 1 else end_of_line;
+            lines.remaining = std.mem.trimStart(u8, remaining[consumed..], " ");
+            return line;
         }
+        const end = line_break.before(line, line_break.fitPrefix(line, lines.width, lines.font, lines.size, lines.scale));
         const consumed = if (end == end_of_line and end < remaining.len) end + 1 else end;
         lines.remaining = std.mem.trimStart(u8, remaining[consumed..], " ");
-        return line[0..end];
+        return std.mem.trimEnd(u8, line[0..end], " ");
     }
 
     fn fits(lines: TextLines, line: []const u8) bool {
@@ -293,6 +312,40 @@ fn naturalSize(widget: *const Widget, scale: f32) Natural {
         },
         .stepper => .{ .w = stepper_button_width * 2 + stepper_value_width, .h = stepper_height },
     };
+}
+
+/// Width a button needs to show its whole label, and never less than
+/// `minimum`: a translated label can be far longer than the English one.
+pub fn buttonWidth(data: layout.ButtonData, minimum: f32, scale: f32) f32 {
+    const widget: Widget = .{ .kind = .{ .button = data } };
+    return @max(minimum, @ceil(naturalSize(&widget, scale).w));
+}
+
+test "a row is as tall as the lines its flex text wraps to beside a fixed control" {
+    const sentence = "Open the window grid over the window under the pointer: tile, maximize, minimize or close it.";
+    const whole = textNatural(sentence, .sans, 400, 12);
+    var label = [_]Widget{.{ .kind = .{ .text = .{ .content = sentence, .font_size = 12, .color = .{ 1, 1, 1, 1 }, .wrap = true } } }};
+    var cells = [_]Widget{
+        .{ .kind = .container, .direction = .column, .width = .{ .flex = 1 }, .children = &label },
+        .{ .kind = .container, .width = .{ .fixed = whole.w / 2 }, .height = .{ .fixed = 20 } },
+    };
+    var row: Widget = .{ .kind = .container, .direction = .row, .width = .{ .percent = 1 }, .children = &cells };
+    row.linkParents();
+    // The sentence fits the row, but not what the control leaves of it.
+    measure(&row, whole.w + 20, 500);
+    try std.testing.expect(row.computed_height >= whole.h * 2);
+    measure(&row, whole.w * 2, 500);
+    try std.testing.expectEqual(@max(20, whole.h), row.computed_height);
+}
+
+test "a button is as wide as its label needs, and at least its minimum" {
+    const short: layout.ButtonData = .{ .label = "Add" };
+    const long: layout.ButtonData = .{ .label = "Принудительно завершить…" };
+    try std.testing.expectEqual(@as(f32, 120), buttonWidth(short, 120, 1));
+    const width = buttonWidth(long, 120, 1);
+    try std.testing.expect(width > 120);
+    const font_size = button.metrics(.md, theme.global).font_size;
+    try std.testing.expect(width >= textNatural(long.label, .sans, 600, font_size).w + 2 * button.metrics(.md, theme.global).pad_x);
 }
 
 pub fn textNatural(content: []const u8, family: layout.TextFamily, weight: u32, font_size: f32) Natural {

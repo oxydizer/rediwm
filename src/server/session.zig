@@ -7,7 +7,6 @@ const wlr = @import("wlroots");
 const audio_mod = @import("../audio/pipewire.zig");
 const launch_policy = @import("../session/launch_policy.zig");
 const Output = @import("../Output.zig");
-const power_profiles_mod = @import("../power_profiles.zig");
 const notifications_mod = @import("../notifications/mod.zig");
 const log = std.log.scoped(.compositor);
 const createAudioWakeFd = Server.createAudioWakeFd;
@@ -26,7 +25,7 @@ pub fn terminate(server: *Server) void {
 }
 
 pub fn deactivateSession(server: *Server) void {
-    if (server.power) |power| power.syncInhibitors();
+    if (server.power) |power| power.link.syncInhibitors();
     if (server.polkit) |agent| {
         if (server.locker != null) agent.pauseForLock() else agent.cancelAll();
     }
@@ -63,10 +62,6 @@ pub fn deactivateSession(server: *Server) void {
         out.closeBattery();
         out.closeWifi();
         out.closeTransfers();
-    }
-    if (server.input.open_control_center) |cc| {
-        cc.flushSliderLive();
-        cc.pointer_down = false;
     }
 
     if (server.layout_autosave) |autosave| autosave.saveNow();
@@ -153,10 +148,10 @@ pub fn startDesktopService(server: *Server, step: usize) bool {
             server.configurePolkit(server.config.polkit);
         },
         2 => {
-            server.network = @import("../network/manager.zig").Manager.create(server) catch null;
+            server.network = @import("network_host.zig").create(server) catch null;
         },
         3 => {
-            server.power_profiles = power_profiles_mod.Manager.create(server, @import("../main.zig").gpa) catch |err| blk: {
+            server.power_profiles = @import("power_profiles_host.zig").create(server) catch |err| blk: {
                 log.warn("init: could not create power profiles manager: {}", .{err});
                 break :blk null;
             };

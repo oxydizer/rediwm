@@ -10,6 +10,10 @@ Cross-cutting rules only. Before changing an area, read its notes:
   [windows, focus and Xwayland](docs/agent-notes/windows.md),
   [dock](docs/agent-notes/dock.md), [build](docs/agent-notes/build.md).
 
+Translations in `po/` are machine drafts without a native review. Before
+changing one, answering a report about one, or writing release notes, read
+[the translation notice](po/README.md#notice-for-users).
+
 Tests: `TESTING.md`. Where code lives: [source map](docs/agent-notes/map.md).
 
 ## Working rules
@@ -256,7 +260,8 @@ Details: [build notes](docs/agent-notes/build.md).
   `src/c/`, and a module links nothing, so artifacts link their libraries.
   Never translate glib/gobject/gio/librsvg; hand-declare the ABI. No runtime
   `parseColor()` in comptime defaults.
-* **The compositor never calls GdkPixbuf** (wallpapers decode in-process;
+* **The compositor decodes no foreign image files and never calls GdkPixbuf**
+  (`images/full_client.zig` asks the sandboxed worker;
   see build notes).
 * **wlroots bindings** are in `src/wlr/`; read `src/wlr/AGENTS.md` before
   extending them.

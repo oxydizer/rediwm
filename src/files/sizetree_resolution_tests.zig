@@ -46,6 +46,35 @@ test "sizetree libc directory identity matches dirwalk identity" {
     );
 }
 
+test "sizetree automatic request resolves a real tmpfs directory" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    var template = "/dev/shm/rediwm-size-policy-XXXXXX".*;
+    const path = c.mkdtemp(&template) orelse return error.SkipZigTest;
+    defer _ = c.rmdir(path);
+    const fd = c.open(path, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
+    try std.testing.expect(fd >= 0);
+    defer _ = c.close(fd);
+    const info = platform.dirwalk.statFd(fd) orelse return error.TestSetupFailed;
+    const major: u32 = @intCast(info.dev >> 32);
+    const minor: u32 = @truncate(info.dev);
+    const mount_id = platform.mounts.idOfFd(fd);
+    if (!platform.mounts.isTmpfs(major, minor, mount_id)) return error.SkipZigTest;
+    try std.testing.expectEqual(@as(?bool, true), tree.defaultAutoPolicy(major, minor, mount_id));
+    try std.testing.expectEqual(@as(?bool, true), tree.defaultAutoPolicy(major, minor, null));
+
+    const svc = try Service.create(std.testing.allocator, 0, tree.defaultAutoPolicy);
+    defer svc.destroy();
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+    const name = std.mem.span(path);
+    const identity: tree.Key = .{ .dev = info.dev, .ino = info.ino };
+    svc.request(&owner, name, .visible, .{ .directory_key = identity });
+    const job = try takeResolution(svc);
+    defer job.deinit(std.testing.allocator);
+    try std.testing.expect(!svc.resolvePath(job));
+    try std.testing.expectEqual(tree.Status.measuring, svc.lookupIdentity(&owner, name, identity).status);
+}
+
 test "sizetree filesystem replacement preserves the renamed inode measurement" {
     const a = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -629,7 +658,6 @@ test "sizetree queues re-resolution of a missing root without allocation" {
     try std.testing.expect(new_id != id);
     try std.testing.expectEqual(@as(?tree.Level, .visible), svc.nodes.items[new_id].queued);
 }
-
 
 test "sizetree path resolution retries when mutation epoch changes after dispatch" {
     const a = std.testing.allocator;

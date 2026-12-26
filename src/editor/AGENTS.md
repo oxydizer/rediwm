@@ -27,6 +27,9 @@
   fakes a regression. Editing near the start of a huge file memmoves the tail
   (about 100 ms per keystroke at 2 GB); a gap buffer would fix it, but every
   `text.items` reader (segmenter, find, IME, clipboard) would need to learn it.
+* **Input methods** (`ime.zig`): the composition is drawn under the caret and is
+  not in the document. Only committed text replaces the selection
+  (`ui.composition.Batch`).
 * A selected line break is not in the segment layout, so `paintLine` draws the
   highlight out to the margin itself (wrapped mode only, as Pango did).
 

@@ -116,7 +116,7 @@ pub fn rulesCard(cc: *panel.ControlCenter, a: Allocator, status: *const model.St
     }
     try items.append(a, try group(a, .row, header.items));
     if (status.rules.len == 0) {
-        var buffer: [160]u8 = undefined;
+        var buffer: [256]u8 = undefined;
         try items.append(a, text(try a.dupe(u8, i18n.fmt(&buffer, i18n.tr("No rules. Incoming connections follow the default: {policy}."), .{ .policy = firewall.policyLabel(status.incoming) }) catch ""), 13, true));
     }
     for (status.rules, 0..) |rule, i| {

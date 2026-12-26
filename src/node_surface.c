@@ -5,6 +5,7 @@
 #define WLR_USE_UNSTABLE
 #define WLR_PRIVATE private
 #include "node_surface.h"
+#include "surface_layout.h"
 #include "surface_feedback.h"
 #include "background_effect.h"
 #include <assert.h>
@@ -49,6 +50,35 @@ struct wlr_output *rediwm_surface_frame_pacing_output(struct wlr_surface *surfac
   return get_surface_frame_pacing_output(surface);
 }
 
+// A root can be completely covered by its own mapped subsurfaces. Clients
+// such as Wine still use the root's scale to size those children. Derive a
+// scale from children with visible outputs, without entering the root on
+// those outputs or giving it frame callbacks.
+static void collect_active_scale(struct wlr_surface *surface, int sx, int sy, void *data) {
+  (void)sx;
+  (void)sy;
+  double *scale = data;
+  struct wlr_surface_output *entry;
+  wl_list_for_each(entry, &surface->current_outputs, link) {
+    if (!entry->private.suspended && entry->output->enabled && entry->output->scale > *scale)
+      *scale = entry->output->scale;
+  }
+}
+
+static void refresh_covered_root_scale(struct wlr_surface *surface) {
+  struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+  if (!root) return;
+
+  double scale = 0;
+  collect_active_scale(root, 0, 0, &scale);
+  if (scale > 0) return;  // The root's own visible output still decides.
+
+  wlr_surface_for_each_surface(root, collect_active_scale, &scale);
+  if (scale <= 0) return;  // A wholly hidden tree retains its last preference.
+  wlr_fractional_scale_v1_notify_scale(root, scale);
+  wlr_surface_set_preferred_buffer_scale(root, ceil(scale));
+}
+
 static void handle_scene_buffer_outputs_update(struct wl_listener *listener, void *data) {
   struct rediwm_surface *surface = wl_container_of(listener, surface, outputs_update);
   struct rediwm_outputs_update_event *event = data;
@@ -87,9 +117,10 @@ static void handle_scene_buffer_outputs_update(struct wl_listener *listener, voi
     }
   }
 
-  // No reason to update the preferred configuration if we aren't sending leave/enter
-  // events.
-  if (suspend) return;
+  if (suspend) {
+    refresh_covered_root_scale(surface->surface);
+    return;
+  }
 
   for (size_t i = 0; i < event->size; i++) {
     // This function internally checks if an enter event was already sent for the output
@@ -100,6 +131,8 @@ static void handle_scene_buffer_outputs_update(struct wl_listener *listener, voi
   double scale = get_surface_preferred_buffer_scale(surface->surface);
   wlr_fractional_scale_v1_notify_scale(surface->surface, scale);
   wlr_surface_set_preferred_buffer_scale(surface->surface, ceil(scale));
+  if (wlr_surface_get_root_surface(surface->surface) != surface->surface)
+    refresh_covered_root_scale(surface->surface);
 
   if (scene && scene->color_manager_v1 && scene->feedback)
     rediwm_color_feedback_set(scene->feedback, surface->surface, event->primary->output->image_description);
@@ -158,8 +191,6 @@ static void unmark_client_buffer(struct rediwm_buffer *scene_buffer) {
   if (buffer->private.n_ignore_locks > 0) buffer->private.n_ignore_locks--;
 }
 
-static int min(int a, int b) { return a < b ? a : b; }
-
 static void surface_reconfigure(struct rediwm_surface *scene_surface) {
   struct rediwm_buffer *scene_buffer = scene_surface->buffer;
   struct wlr_surface *surface = scene_surface->surface;
@@ -172,42 +203,33 @@ static void surface_reconfigure(struct rediwm_surface *scene_surface) {
   pixman_region32_init(&opaque);
   pixman_region32_copy(&opaque, &surface->opaque_region);
 
-  int width = state->width;
-  int height = state->height;
-
-  if (!wlr_box_empty(&scene_surface->clip)) {
-    struct wlr_box *clip = &scene_surface->clip;
-
-    int buffer_width = state->buffer_width;
-    int buffer_height = state->buffer_height;
-    width = min(clip->width, width - clip->x);
-    height = min(clip->height, height - clip->y);
-
+  const struct wlr_box *clip = &scene_surface->clip;
+  int buffer_width = state->buffer_width, buffer_height = state->buffer_height;
+  if (!wlr_box_empty(clip)) {
     wlr_fbox_transform(&src_box, &src_box, state->transform, buffer_width, buffer_height);
     wlr_output_transform_coords(state->transform, &buffer_width, &buffer_height);
-
-    src_box.x += (double)(clip->x * src_box.width) / state->width;
-    src_box.y += (double)(clip->y * src_box.height) / state->height;
-    src_box.width *= (double)width / state->width;
-    src_box.height *= (double)height / state->height;
-
-    wlr_fbox_transform(&src_box, &src_box, wlr_output_transform_invert(state->transform),
-                       buffer_width, buffer_height);
-
-    pixman_region32_translate(&opaque, -clip->x, -clip->y);
-    pixman_region32_intersect_rect(&opaque, &opaque, 0, 0, width, height);
   }
 
-  rediwm_background_effect_update(scene_surface, width, height);
-  if (width <= 0 || height <= 0) {
+  struct surface_layout layout = {
+      src_box.x, src_box.y, src_box.width, src_box.height, state->width, state->height};
+  struct surface_crop crop = {clip->x, clip->y, clip->width, clip->height};
+  bool visible = surface_layout_apply(&layout, crop, &opaque);
+  rediwm_background_effect_update(scene_surface, layout.dest_width, layout.dest_height);
+  if (!visible) {
     rediwm_buffer_set_buffer(scene_buffer, NULL);
     pixman_region32_fini(&opaque);
     return;
   }
 
+  if (!wlr_box_empty(clip)) {
+    src_box = (struct wlr_fbox){layout.x, layout.y, layout.width, layout.height};
+    wlr_fbox_transform(&src_box, &src_box, wlr_output_transform_invert(state->transform),
+                       buffer_width, buffer_height);
+  }
+
   rediwm_buffer_set_opaque_region(scene_buffer, &opaque);
   rediwm_buffer_set_source_box(scene_buffer, &src_box);
-  rediwm_buffer_set_dest_size(scene_buffer, width, height);
+  rediwm_buffer_set_dest_size(scene_buffer, layout.dest_width, layout.dest_height);
   rediwm_buffer_set_transform(scene_buffer, state->transform);
   rediwm_buffer_sync_surface_color(scene_buffer, surface);
 

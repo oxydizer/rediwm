@@ -479,7 +479,7 @@ pub fn refresh(self: *Self, server: *Server) void {
 }
 
 fn refreshSettings(server: *Server) void {
-    if (server.input.open_control_center) |cc| if (cc.showingPage(.desktop)) cc.refresh();
+    server.settingsChanged();
 }
 
 pub fn membership(top: *const Top) Pane {

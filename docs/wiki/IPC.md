@@ -88,6 +88,7 @@ Events you can filter on:
 | Camera | `camera_changed` |
 | Input | `keyboard_layouts_changed`, `keyboard_layout_switched` |
 | Config | `config_loaded` |
+| Settings | `settings_changed`: something `get_settings_state` reports changed, or the session locked (`locked`). Sent only to a stream that names it, and while locked too |
 | Polkit | `polkit_prompt_opened`, `polkit_prompt_closed` |
 | Notifications | `notification_shown`, `notification_closed`, `notification_action` |
 | Launching | `launch_started`, `launch_matched`, `launch_timeout` |

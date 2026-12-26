@@ -9,13 +9,14 @@ const battery_badge = @import("ui").widgets.battery;
 const start_button = @import("../taskbar/start_button.zig");
 const text = @import("ui").text;
 const ui_theme = @import("ui").theme;
+const clock = @import("clock.zig");
+const clock_layout = @import("clock_layout.zig");
 const stats = @import("../ipc/stats.zig");
 const icon_scale = Taskbar.icon_scale;
 const icon_text_gap = Taskbar.icon_text_gap;
 const title_pad_right = Taskbar.title_pad_right;
 const paint_chips = Taskbar.paint_chips;
 const capture_label = Taskbar.capture_label;
-const i18n = @import("i18n");
 const ChipState = Taskbar.ChipState;
 const ChipMemo = Taskbar.ChipMemo;
 const ChipRasterKey = Taskbar.ChipRasterKey;
@@ -162,6 +163,61 @@ pub fn drawCenteredText(pixels: []u32, width: i32, height: i32, rect: text.Rect,
     try text.drawOpts(pixels, width, height, label, color, scale, font, size, .{ .rect = rect, .center_ink = true });
 }
 
+const local = struct {
+    fn box(x: i32, y: i32, w: i32, h: i32, origin_x: i32, origin_y: i32) text.Rect {
+        return .{ .x = x - origin_x, .y = y - origin_y, .w = w, .h = h };
+    }
+}.box;
+
+pub fn drawMonogram(pixels: []u32, width: i32, height: i32, x: i32, y: i32, label: []const u8, scale: f32) void {
+    const size = 14 * icon_scale;
+    const w = text.measureWidth(label, .manrope, size, scale) catch return;
+    if (w > 0) drawCenteredText(pixels, width, height, local(x + @divTrunc(tileSize() - w, 2), y, tileSize(), tileSize(), 0, 0), label, textColor(Color.glyph), scale, .manrope, size) catch {};
+}
+
+pub fn drawClock(pixels: []u32, raster_width: i32, raster_height: i32, scale: f32, date: []const u8, line_value: ?Taskbar.ClockLine, left: i32, width: i32, band_h: i32, ox: i32, oy: i32, beside: bool) void {
+    const date_width = text.measureWidth(date, clockFont(), clock_date_size, scale) catch 0;
+    const line = line_value orelse Taskbar.ClockLine{};
+    const layout = clock_layout.place(width, band_h, line.width, date_width, beside);
+    if (line.count > 0) {
+        // Every piece shares the baseline the digits would center on.
+        const row = text.inkBaseline("0123456789", clockFont(), clock_time_size, scale, local(0, layout.time.y, 1, layout.time.h, ox, oy)) catch null;
+        const start = left + layout.time.x;
+        for (line.pieces[0..line.count]) |piece| {
+            text.drawOpts(pixels, raster_width, raster_height, piece.text, Color.clock_time(), scale, clockFont(), clock_time_size, .{
+                .rect = local(start + piece.x, layout.time.y, piece.w + 1, layout.time.h, ox, oy),
+                .clip = local(left, layout.time.y, width, layout.time.h, ox, oy),
+                .italic = ui_theme.taskbar(.clock_italic),
+                .center_ink = row == null,
+                .baseline = row,
+            }) catch {};
+        }
+    }
+    if (date.len != 0) text.drawOpts(pixels, raster_width, raster_height, date, Color.clock_date(), scale, clockFont(), clock_date_size, .{
+        .rect = local(left + layout.date.x, layout.date.y, date_width + 1, layout.date.h, ox, oy),
+        .clip = local(left, layout.date.y, width, layout.date.h, ox, oy),
+        .italic = ui_theme.taskbar(.clock_italic),
+        .center_ink = true,
+    }) catch {};
+}
+
+pub const capture_text_size = 12;
+
+pub fn drawCaptureLabel(pixels: []u32, width: i32, height: i32, label: []const u8, left: i32, extent: i32, band_h: i32, ox: i32, oy: i32, scale: f32) void {
+    const label_w = text.measureWidth(label, .manrope, capture_text_size, scale) catch 0;
+    const foreground = ui_theme.taskbar(.window_close_fg);
+    if (label_w > extent - 4) {
+        const size: f32 = @floatFromInt(@min(10, extent));
+        var renderer = @import("ui").paint.Renderer.init(pixels, width, height, scale);
+        const x = @as(f32, @floatFromInt(left - ox)) + (@as(f32, @floatFromInt(extent)) - size) / 2;
+        const y = @as(f32, @floatFromInt(-oy)) + (@as(f32, @floatFromInt(band_h)) - size) / 2;
+        renderer.fillRect(x, y, size, size, .{ .color = foreground, .radius = 1 });
+        return;
+    }
+    const rect = local(left + @divTrunc(extent - label_w, 2), @divTrunc(band_h - trayHit(), 2), extent, trayHit(), ox, oy);
+    drawCenteredText(pixels, width, height, rect, label, textColor(Color.fromRgba(foreground)), scale, .manrope, capture_text_size) catch {};
+}
+
 pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox: i32, oy: i32, band_h: i32) void {
     drawPartTextImpl(bar, now_ms, part, buf, ox, oy, band_h, true);
 }
@@ -172,11 +228,6 @@ pub fn drawPartTextBody(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer,
 
 fn drawPartTextImpl(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox: i32, oy: i32, band_h: i32, include_title: bool) void {
     const scale = bar.wlr_output.scale;
-    const local = struct {
-        fn box(x: i32, y: i32, w: i32, h: i32, origin_x: i32, origin_y: i32) text.Rect {
-            return .{ .x = x - origin_x, .y = y - origin_y, .w = w, .h = h };
-        }
-    }.box;
     switch (part) {
         .start => if (bar.start_logo == null) {
             const btn_size = buttonSize();
@@ -192,32 +243,9 @@ fn drawPartTextImpl(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
                 return;
             }
             const date = std.mem.sliceTo(&bar.clock_date, 0);
-            const date_width = text.measureWidth(date, clockFont(), clock_date_size, scale) catch 0;
             const left: i32 = @intFromFloat(@round(bar.clockX()));
             const width: i32 = if (bar.position.vertical()) bar.box.width else @intFromFloat(bar.clockColumnWidth());
-            const clock_h: i32 = if (date.len == 0) 20 else 37;
-            const time_y = @divTrunc(band_h - clock_h, 2);
-            const date_y = time_y + 21;
-            if (bar.clockLine(time)) |line| {
-                // Every piece shares the baseline the digits would center on.
-                const row = text.inkBaseline("0123456789", clockFont(), clock_time_size, scale, local(0, time_y, 1, 20, ox, oy)) catch null;
-                const start = left + @divTrunc(width - line.width - 1, 2);
-                for (line.pieces[0..line.count]) |piece| {
-                    text.drawOpts(buf.pixels, buf.width, buf.height, piece.text, Color.clock_time(), scale, clockFont(), clock_time_size, .{
-                        .rect = local(start + piece.x, time_y, piece.w + 1, 20, ox, oy),
-                        .clip = local(left, time_y, width, 20, ox, oy),
-                        .italic = ui_theme.taskbar(.clock_italic),
-                        .center_ink = row == null,
-                        .baseline = row,
-                    }) catch {};
-                }
-            } else |_| {}
-            if (date.len != 0) text.drawOpts(buf.pixels, buf.width, buf.height, date, Color.clock_date(), scale, clockFont(), clock_date_size, .{
-                .rect = local(left + @divTrunc(width - date_width - 1, 2), date_y, date_width + 1, 16, ox, oy),
-                .clip = local(left, date_y, width, 16, ox, oy),
-                .italic = ui_theme.taskbar(.clock_italic),
-                .center_ink = true,
-            }) catch {};
+            drawClock(buf.pixels, buf.width, buf.height, scale, date, bar.clockLine(time) catch null, left, width, band_h, ox, oy, clock.dateBeside(bar));
         },
         .chip => |chip| {
             const cx = bar.chipLocalBox(chip, now_ms).x;
@@ -225,26 +253,83 @@ fn drawPartTextImpl(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
             if (chip.icon == null and (chip.kind == .terminal or chip.kind == .other)) {
                 var storage: [4]u8 = undefined;
                 const label: []const u8 = if (chip.kind == .terminal) ">_" else monogramOf(chip.toplevel, &storage);
-                const w = text.measureWidth(label, .manrope, 14 * icon_scale, scale) catch 0;
-                if (w > 0) drawCenteredText(buf.pixels, buf.width, buf.height, local(cx + (if (bar.icons_only) @divTrunc(@as(i32, @intFromFloat(@round(chip.width))) - tileSize(), 2) else chipPad()) + @divTrunc(tileSize() - w, 2), cy + chipPad(), tileSize(), tileSize(), ox, oy), label, textColor(Color.glyph), scale, .manrope, 14 * icon_scale) catch {};
+                const left = if (bar.icons_only) @divTrunc(@as(i32, @intFromFloat(@round(chip.width))) - tileSize(), 2) else chipPad();
+                drawMonogram(buf.pixels, buf.width, buf.height, cx + left - ox, cy + chipPad() - oy, label, scale);
             }
             if (include_title and !bar.icons_only) if (chipTitleRect(cx, band_h, chip.width, ox, oy)) |rect| drawChipTitle(buf.pixels, buf.width, buf.height, rect, chipTitle(chip.toplevel), chipTitleColor(bar, chip), scale);
         },
         .tray => {},
         .capture => {
+            const buttons = @import("ui").widgets.button;
+            const vertical = bar.position.vertical();
+            const item_y = if (vertical) (bar.itemLocalBox(.capture) orelse return).y else 0;
+            var renderer = @import("ui").paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
+            const hover = bar.capture_hover.value(now_ms);
+            if (bar.captureCompletionBoxes()) |controls| {
+                const progress = bar.capture_completion_progress;
+                const dismiss_hover = bar.capture_dismiss_hover.value(now_ms);
+                const folder_x = controls.folder.x - bar.box.x - ox;
+                const folder_y = controls.folder.y - bar.box.y - item_y - oy;
+                buttons.paint(&renderer, .{
+                    .x = @floatFromInt(folder_x),
+                    .y = @floatFromInt(folder_y),
+                    .w = @floatFromInt(controls.folder.width),
+                    .h = @floatFromInt(controls.folder.height),
+                }, .{
+                    .variant = .secondary,
+                    .size = .sm,
+                    .icon = if (progress > 0.40) .folder else null,
+                    .icon_scale = @max(0.01, @min(0.5, (progress - 0.40) / 1.2)),
+                }, .{ .pointer = if (hover > 0) .hover else .idle, .hover_amount = hover });
+                if (bar.capture_completion_seconds) |seconds| {
+                    if (progress < 0.5) {
+                        var storage: [32]u8 = undefined;
+                        const label = @import("../capture/recording.zig").label(seconds, &storage);
+                        var color = textColor(Color.glyph);
+                        color.a *= 1 - progress * 2;
+                        drawCenteredText(buf.pixels, buf.width, buf.height, .{ .x = folder_x, .y = folder_y, .w = controls.folder.width, .h = controls.folder.height }, label, color, scale, .manrope, 12) catch {};
+                    }
+                }
+                buttons.paint(&renderer, .{
+                    .x = @floatFromInt(controls.dismiss.x - bar.box.x - ox),
+                    .y = @floatFromInt(controls.dismiss.y - bar.box.y - item_y - oy),
+                    .w = @floatFromInt(controls.dismiss.width),
+                    .h = @floatFromInt(controls.dismiss.height),
+                }, .{
+                    .variant = .chrome,
+                    .size = .sm,
+                    .icon = .close,
+                }, .{ .pointer = if (dismiss_hover > 0) .hover else .idle, .hover_amount = dismiss_hover });
+                return;
+            }
+            if (bar.recordingBoxes()) |controls| {
+                var storage: [32]u8 = undefined;
+                const label = @import("../capture/recording.zig").label(bar.server.recording.elapsed_seconds orelse 0, &storage);
+                drawCenteredText(buf.pixels, buf.width, buf.height, .{
+                    .x = controls.duration.x - bar.box.x - ox,
+                    .y = controls.duration.y - bar.box.y - item_y - oy,
+                    .w = controls.duration.width,
+                    .h = controls.duration.height,
+                }, label, textColor(Color.glyph), scale, .manrope, 12) catch {};
+                buttons.paint(&renderer, .{
+                    .x = @floatFromInt(controls.stop.x - bar.box.x - ox),
+                    .y = @floatFromInt(controls.stop.y - bar.box.y - item_y - oy),
+                    .w = @floatFromInt(controls.stop.width),
+                    .h = @floatFromInt(controls.stop.height),
+                }, .{
+                    .variant = .secondary,
+                    .size = .sm,
+                    .icon = .stop,
+                    .destructive = true,
+                }, .{ .pointer = if (bar.server.recording.saving()) .disabled else if (hover > 0) .hover else .idle, .hover_amount = hover });
+                return;
+            }
             const capture_x: i32 = @intFromFloat(@round(bar.captureX()));
             const capture_width = bar.captureWidth();
-            var storage: [128]u8 = undefined;
-            const label = if (bar.recording_saving)
-                i18n.tr("Saving recording")
-            else if (bar.recording_seconds) |seconds|
-                @import("../capture/recording.zig").label(seconds, &storage)
-            else
-                capture_label;
+            const label = capture_label;
             const label_w = text.measureWidth(label, .manrope, 12, scale) catch 0;
             if (bar.position.vertical() and label_w > capture_width - 4) {
                 const size: f32 = @floatFromInt(@min(10, capture_width));
-                var renderer = @import("ui").paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
                 renderer.fillRect(@as(f32, @floatFromInt(capture_x - ox)) + (@as(f32, @floatFromInt(capture_width)) - size) / 2, (@as(f32, @floatFromInt(band_h)) - size) / 2, size, size, .{ .color = .{ 1, 1, 1, 1 }, .radius = 1 });
                 return;
             }

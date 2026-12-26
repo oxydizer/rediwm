@@ -114,7 +114,7 @@ pub fn handleInspectRequest(
                     result.local_y = popup.sy;
                 },
                 .transfers_popup => |popup| {
-                    result.target_type = "transfers_popup";
+                    result.target_type = if (popup.popup.mode == .notifications) "notification_center" else "transfers_popup";
                     result.widget = popup.popup.widgetAt(popup.sx, popup.sy);
                     result.local_x = popup.sx;
                     result.local_y = popup.sy;
@@ -139,11 +139,6 @@ pub fn handleInspectRequest(
                     result.target_type = "calendar";
                     result.local_x = cal.sx;
                     result.local_y = cal.sy;
-                },
-                .control_center => |cc| {
-                    result.target_type = "control_center";
-                    result.local_x = cc.sx;
-                    result.local_y = cc.sy;
                 },
                 .start_menu => |start_menu| {
                     result.target_type = "start_menu";
@@ -264,7 +259,7 @@ pub fn handleInspectRequest(
                     .widgets = try widgets.toOwnedSlice(allocator),
                 } } };
             }
-            return .{ .err = "InvalidPanel: expected start_menu, control_center, power_menu, dock, taskbar, calendar, capture_picker, volume_popup, or window" };
+            return .{ .err = "InvalidPanel: expected start_menu, power_menu, dock, taskbar, calendar, capture_picker, volume_popup, toast, or window" };
         },
         .get_client_tree => |args| {
             // Automation-gated (CommandSpec.automation), window-scoped and

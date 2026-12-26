@@ -2,6 +2,7 @@
 const std = @import("std");
 const clipboard = @import("clipboard.zig");
 const mime_db = @import("../mime_db.zig");
+const xbel = @import("xbel.zig");
 const Allocator = std.mem.Allocator;
 
 // Serialize XBEL read-modify-write transactions across workers in this
@@ -17,26 +18,6 @@ pub fn isLocation(value: []const u8) bool {
     return std.mem.eql(u8, value, location);
 }
 
-// Keep GLib's headers out of translate-c, like associations.zig.
-extern fn g_bookmark_file_new() *anyopaque;
-extern fn g_bookmark_file_free(bookmark: *anyopaque) void;
-extern fn g_bookmark_file_load_from_data(bookmark: *anyopaque, data: [*]const u8, length: usize, err: ?*?*anyopaque) c_int;
-extern fn g_bookmark_file_get_uris(bookmark: *anyopaque, length: *usize) [*:null]?[*:0]u8;
-extern fn g_bookmark_file_get_visited_date_time(bookmark: *anyopaque, uri: [*:0]const u8, err: ?*?*anyopaque) ?*anyopaque;
-extern fn g_bookmark_file_get_modified_date_time(bookmark: *anyopaque, uri: [*:0]const u8, err: ?*?*anyopaque) ?*anyopaque;
-extern fn g_date_time_to_unix(date: *anyopaque) i64;
-extern fn g_bookmark_file_set_visited_date_time(bookmark: *anyopaque, uri: [*:0]const u8, date: *anyopaque) void;
-extern fn g_bookmark_file_set_modified_date_time(bookmark: *anyopaque, uri: [*:0]const u8, date: *anyopaque) void;
-extern fn g_date_time_new_now_utc() *anyopaque;
-extern fn g_date_time_unref(date: *anyopaque) void;
-extern fn g_bookmark_file_set_mime_type(bookmark: *anyopaque, uri: [*:0]const u8, mime: [*:0]const u8) void;
-extern fn g_bookmark_file_add_application(bookmark: *anyopaque, uri: [*:0]const u8, name: [*:0]const u8, exec: [*:0]const u8) void;
-extern fn g_bookmark_file_to_data(bookmark: *anyopaque, length: *usize, err: ?*?*anyopaque) ?[*:0]u8;
-extern fn g_file_set_contents_full(filename: [*:0]const u8, data: [*]const u8, length: isize, flags: c_int, mode: c_int, err: ?*?*anyopaque) c_int;
-extern fn g_bookmark_file_remove_item(bookmark: *anyopaque, uri: [*:0]const u8, err: ?*?*anyopaque) c_int;
-extern fn g_strfreev(strings: [*:null]?[*:0]u8) void;
-extern fn g_free(memory: ?*anyopaque) void;
-
 pub const Entry = struct { path: [:0]const u8, opened: i64 };
 
 pub fn path(a: Allocator, env: std.process.Environ) ![:0]u8 {
@@ -48,42 +29,34 @@ pub fn path(a: Allocator, env: std.process.Environ) ![:0]u8 {
     return std.fmt.allocPrintSentinel(a, "{s}/.local/share/recently-used.xbel", .{home}, 0);
 }
 
-fn load(a: Allocator, io: std.Io, filename: []const u8) !*anyopaque {
-    const bookmark = g_bookmark_file_new();
-    errdefer g_bookmark_file_free(bookmark);
-    const data = std.Io.Dir.cwd().readFileAlloc(io, filename, a, .limited(8 * 1024 * 1024)) catch |err| switch (err) {
-        error.FileNotFound => return bookmark,
-        else => return err,
+/// The file's text; empty when there is none yet.
+fn load(a: Allocator, io: std.Io, filename: []const u8) ![]const u8 {
+    return std.Io.Dir.cwd().readFileAlloc(io, filename, a, .limited(8 * 1024 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => "",
+        else => err,
     };
-    defer a.free(data);
-    if (g_bookmark_file_load_from_data(bookmark, data.ptr, data.len, null) == 0) return error.InvalidHistory;
-    return bookmark;
+}
+
+fn parse(arena: Allocator, text: []const u8) !?xbel.Document {
+    return if (text.len == 0) null else try xbel.parse(arena, text);
 }
 
 /// Local files only; URI decoding rejects remote hosts, malformed escapes and NULs.
 pub fn read(a: Allocator, io: std.Io, env: std.process.Environ) ![]Entry {
-    const filename = try path(a, env);
-    defer a.free(filename);
-    const bookmark = try load(a, io, filename);
-    defer g_bookmark_file_free(bookmark);
-    var count: usize = 0;
-    const uris = g_bookmark_file_get_uris(bookmark, &count);
-    defer g_strfreev(uris);
+    var arena_state: std.heap.ArenaAllocator = .init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const document = try parse(arena, try load(arena, io, try path(arena, env))) orelse return a.alloc(Entry, 0);
     var entries: std.ArrayList(Entry) = .empty;
     errdefer {
         for (entries.items) |entry| a.free(entry.path);
         entries.deinit(a);
     }
-    for (uris[0..count]) |maybe_uri| {
-        const uri = maybe_uri orelse continue;
-        const decoded = clipboard.decodeLocalPath(a, std.mem.span(uri)) catch continue;
-        defer a.free(decoded);
-        const date = g_bookmark_file_get_visited_date_time(bookmark, uri, null) orelse
-            g_bookmark_file_get_modified_date_time(bookmark, uri, null);
+    for (document.bookmarks) |bookmark| {
+        const decoded = clipboard.decodeLocalPath(arena, bookmark.uri) catch continue;
         const owned = try a.dupeSentinel(u8, decoded, 0);
         errdefer a.free(owned);
-        // Bookmark date getters return borrowed values.
-        try entries.append(a, .{ .path = owned, .opened = if (date) |value| g_date_time_to_unix(value) else 0 });
+        try entries.append(a, .{ .path = owned, .opened = bookmark.opened });
     }
     return entries.toOwnedSlice(a);
 }
@@ -93,37 +66,31 @@ pub fn record(a: Allocator, io: std.Io, env: std.process.Environ, opened: []cons
     return recordBy(a, io, env, opened, "RediWM Files", "rediwm-files %f");
 }
 
-/// `record` on behalf of another application (the name and command GLib stores).
-pub fn recordBy(a: Allocator, io: std.Io, env: std.process.Environ, opened: []const u8, app_name: [:0]const u8, exec: [:0]const u8) !void {
+/// `record` on behalf of another application, by its name and command.
+pub fn recordBy(a: Allocator, io: std.Io, env: std.process.Environ, opened: []const u8, app_name: []const u8, exec: []const u8) !void {
     if (!std.fs.path.isAbsolute(opened)) return;
+    var arena_state: std.heap.ArenaAllocator = .init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
     try mutation_mutex.lock(io);
     defer mutation_mutex.unlock(io);
-    const filename = try path(a, env);
-    defer a.free(filename);
-    const bookmark = try load(a, io, filename);
-    defer g_bookmark_file_free(bookmark);
-    const raw_uri = try clipboard.encodeLocalUri(a, opened);
-    defer a.free(raw_uri);
-    const uri = try a.dupeSentinel(u8, raw_uri, 0);
-    defer a.free(uri);
-    const mime = try a.dupeSentinel(u8, mime_db.guess(opened), 0);
-    defer a.free(mime);
-    g_bookmark_file_set_mime_type(bookmark, uri, mime);
-    g_bookmark_file_add_application(bookmark, uri, app_name, exec);
-    const now = g_date_time_new_now_utc();
-    defer g_date_time_unref(now);
-    g_bookmark_file_set_visited_date_time(bookmark, uri, now);
-    g_bookmark_file_set_modified_date_time(bookmark, uri, now);
-    try write(io, filename, bookmark);
+    const filename = try path(arena, env);
+    try write(io, filename, try xbel.recorded(arena, try load(arena, io, filename), .{
+        .uri = try clipboard.encodeLocalUri(arena, opened),
+        .mime = mime_db.guess(opened),
+        .app = app_name,
+        .exec = exec,
+        .now = std.Io.Timestamp.now(io, .real).toSeconds(),
+    }));
 }
 
-fn write(io: std.Io, filename: [:0]const u8, bookmark: *anyopaque) !void {
-    try std.Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(filename).?);
-    var length: usize = 0;
-    const data = g_bookmark_file_to_data(bookmark, &length, null) orelse return error.WriteHistoryFailed;
-    defer g_free(data);
-    // G_FILE_SET_CONTENTS_CONSISTENT: atomic replacement, private on first creation.
-    if (g_file_set_contents_full(filename, data, @intCast(length), 1, 0o600, null) == 0) return error.WriteHistoryFailed;
+/// Replaces the file in one step, private to the user.
+fn write(io: std.Io, filename: []const u8, text: []const u8) !void {
+    var file = try std.Io.Dir.cwd().createFileAtomic(io, filename, .{ .make_path = true, .replace = true, .permissions = .fromMode(0o600) });
+    defer file.deinit(io);
+    try file.file.writeStreamingAll(io, text);
+    try file.file.sync(io);
+    try file.replace(io);
 }
 
 /// Drops every local entry `drop` accepts, re-reading first like `record`.
@@ -168,23 +135,19 @@ const ForgetMatch = union(enum) {
 };
 
 fn forgetMatching(a: Allocator, io: std.Io, env: std.process.Environ, matcher: ForgetMatch) !void {
+    var arena_state: std.heap.ArenaAllocator = .init(a);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
     try mutation_mutex.lock(io);
     defer mutation_mutex.unlock(io);
-    const filename = try path(a, env);
-    defer a.free(filename);
-    const bookmark = try load(a, io, filename);
-    defer g_bookmark_file_free(bookmark);
-    var count: usize = 0;
-    const uris = g_bookmark_file_get_uris(bookmark, &count);
-    defer g_strfreev(uris);
-    var removed = false;
-    for (uris[0..count]) |maybe_uri| {
-        const uri = maybe_uri orelse continue;
-        if (try matcher.accepts(a, std.mem.span(uri))) {
-            if (g_bookmark_file_remove_item(bookmark, uri, null) == 0)
-                return error.RemoveHistoryFailed;
-            removed = true;
-        }
-    }
-    if (removed) try write(io, filename, bookmark);
+    const filename = try path(arena, env);
+    const text = try load(arena, io, filename);
+    const document = try parse(arena, text) orelse return;
+    const drop = try arena.alloc(bool, document.bookmarks.len);
+    for (document.bookmarks, drop) |bookmark, *dropped| dropped.* = try matcher.accepts(arena, bookmark.uri);
+    if (std.mem.indexOfScalar(bool, drop, true) != null) try write(io, filename, try xbel.without(arena, text, document, drop));
+}
+
+test {
+    _ = xbel;
 }

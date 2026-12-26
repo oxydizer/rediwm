@@ -58,21 +58,71 @@ static int quiet(TIFF *tif, void *context, const char *module,
     return 1;
 }
 
+static TIFF *open_tiff(source *s, tmsize_t max_alloc) {
+    TIFFOpenOptions *opts = TIFFOpenOptionsAlloc();
+    if (!opts) return NULL;
+    TIFFOpenOptionsSetMaxSingleMemAlloc(opts, max_alloc);
+    TIFFOpenOptionsSetErrorHandlerExtR(opts, quiet, NULL);
+    TIFFOpenOptionsSetWarningHandlerExtR(opts, quiet, NULL);
+    TIFF *tif = TIFFClientOpenExt("RediWM TIFF", "rm", s, read_bytes, no_write,
+                                  seek_bytes, no_close, file_size, NULL, NULL, opts);
+    TIFFOpenOptionsFree(opts);
+    return tif;
+}
+
+/* The first page of any TIFF libtiff can turn into RGBA, whole and in the
+ * file's own direction. `icc` is malloc'd, or NULL. */
+int rediwm_decode_tiff_any(const uint8_t *data, size_t len, int64_t budget, raster *out,
+                           int *orientation, uint8_t **icc, size_t *icc_len) {
+    memset(out, 0, sizeof *out);
+    *icc = NULL;
+    *icc_len = 0;
+    source s = { .data = data, .len = len };
+    TIFF *tif = open_tiff(&s, 512 << 20);
+    if (!tif) return INVALID;
+    int result = INVALID;
+    uint32_t w = 0, h = 0, profile_len = 0;
+    uint16_t turned = ORIENTATION_TOPLEFT;
+    void *profile = NULL;
+    uint32_t *pixels = NULL;
+    char message[1024];
+    if (!TIFFGetField(tif, TIFFTAG_IMAGEWIDTH, &w) || !TIFFGetField(tif, TIFFTAG_IMAGELENGTH, &h) || !w || !h) goto done;
+    if (w > 32768 || h > 32768 || (int64_t)w * h > budget) { result = TOO_LARGE; goto done; }
+    if (!TIFFRGBAImageOK(tif, message)) { result = FALLBACK; goto done; }
+    TIFFGetFieldDefaulted(tif, TIFFTAG_ORIENTATION, &turned);
+    if (turned < 1 || turned > 8) turned = ORIENTATION_TOPLEFT;
+    pixels = malloc((size_t)w * h * sizeof *pixels);
+    if (!pixels) { result = NOMEM; goto done; }
+    /* Asking for the file's own orientation makes libtiff flip nothing; it
+     * cannot turn an image by a quarter anyway. */
+    if (!TIFFReadRGBAImageOriented(tif, w, h, pixels, turned, 1)) goto done;
+    for (size_t i = 0, n = (size_t)w * h; i < n; i++) {
+        /* Premultiplied already, but a file can claim that of colors it did not. */
+        uint32_t p = pixels[i], a = TIFFGetA(p), r = TIFFGetR(p), g = TIFFGetG(p), b = TIFFGetB(p);
+        pixels[i] = a << 24 | (r > a ? a : r) << 16 | (g > a ? a : g) << 8 | (b > a ? a : b);
+    }
+    if (TIFFGetField(tif, TIFFTAG_ICCPROFILE, &profile_len, &profile) && profile && profile_len && profile_len <= (4u << 20)) {
+        *icc = malloc(profile_len);
+        if (*icc) {
+            memcpy(*icc, profile, profile_len);
+            *icc_len = profile_len;
+        }
+    }
+    *orientation = turned;
+    *out = (raster){ .pixels = pixels, .w = (int)w, .h = (int)h, .src_w = (int)w, .src_h = (int)h };
+    pixels = NULL;
+    result = OK;
+done:
+    free(pixels);
+    TIFFClose(tif);
+    return result;
+}
+
 int rediwm_decode_tiff(const uint8_t *data, size_t len, int box_w, int box_h,
                        int64_t budget, raster *out) {
     memset(out, 0, sizeof *out);
-    if (len < 4 || (memcmp(data, "II*\0", 4) && memcmp(data, "MM\0*", 4)))
-        return FALLBACK; // BigTIFF and other formats remain with the old loader.
-
     source s = { .data = data, .len = len };
-    TIFFOpenOptions *opts = TIFFOpenOptionsAlloc();
-    if (!opts) return NOMEM;
-    TIFFOpenOptionsSetMaxSingleMemAlloc(opts, 64 << 20);
-    TIFFOpenOptionsSetErrorHandlerExtR(opts, quiet, NULL);
-    TIFFOpenOptionsSetWarningHandlerExtR(opts, quiet, NULL);
-    TIFF *tif = TIFFClientOpenExt("RediWM TIFF", "rm", &s, read_bytes, no_write,
-                                  seek_bytes, no_close, file_size, NULL, NULL, opts);
-    TIFFOpenOptionsFree(opts);
+    TIFF *tif = open_tiff(&s, 64 << 20);
     if (!tif) return INVALID;
 
     int result = FALLBACK;
@@ -188,6 +238,15 @@ done:
 }
 #else
 int rediwm_has_native_tiff(void) { return 0; }
+
+int rediwm_decode_tiff_any(const uint8_t *data, size_t len, int64_t budget, raster *out,
+                           int *orientation, uint8_t **icc, size_t *icc_len) {
+    (void)data; (void)len; (void)budget; (void)orientation;
+    memset(out, 0, sizeof *out);
+    *icc = NULL;
+    *icc_len = 0;
+    return FALLBACK;
+}
 
 int rediwm_decode_tiff(const uint8_t *data, size_t len, int box_w, int box_h,
                        int64_t budget, raster *out) {

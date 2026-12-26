@@ -164,3 +164,34 @@ test "pointer and keys with no tab open do not touch a compare" {
     compare_view.leaveOld(&app);
     _ = app.cursorName();
 }
+
+test "composing over a document's selection edits nothing until it is committed" {
+    const a = std.heap.c_allocator;
+    var app = try App.init(io);
+    defer app.deinit();
+    const doc = app.document();
+    try doc.insert("keep this text");
+    doc.anchor = 5;
+    doc.cursor = 9;
+    const revision = doc.revision;
+    var ime: @import("ime.zig").Ime = .{ .app = &app };
+    defer ime.commit.deinit(a);
+    defer ime.preedit.deinit(a);
+    ime.has_preedit = true;
+    for ([_][]const u8{ "zh", "zhe", "" }) |text| {
+        ime.preedit.clearRetainingCapacity();
+        try ime.preedit.appendSlice(a, text);
+        ime.apply();
+        try std.testing.expectEqualStrings("keep this text", doc.text.items);
+        try std.testing.expectEqual([2]usize{ 5, 9 }, doc.selection());
+        try std.testing.expectEqual(revision, doc.revision);
+        try std.testing.expectEqualStrings(text, app.preedit.items);
+    }
+    ime.has_commit = true;
+    try ime.commit.appendSlice(a, "这");
+    ime.apply();
+    try std.testing.expectEqualStrings("keep 这 text", doc.text.items);
+    // One edit, so one undo brings the word back.
+    try doc.undo(false);
+    try std.testing.expectEqualStrings("keep this text", doc.text.items);
+}

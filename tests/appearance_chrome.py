@@ -293,8 +293,10 @@ def run(scale, external_theme=False):
                     wait_for(lambda: tomllib.loads(theme_path.read_text())["theme"].get("chrome_position", "top") == edge,
                              f"Titlebar position {edge} did not persist")
                     settings = next(w for w in ipc.get_windows() if w["app_id"] == "rediwm-settings")
-                    names = {w["name"] for w in ipc.get_widget_tree(f"window/{settings['id']}")["widgets"]}
-                    assert "toggle" not in names and ("collapse" in names) == (edge != "top"), names
+                    names = lambda: {w["name"] for w in ipc.get_widget_tree(f"window/{settings['id']}")["widgets"]}
+                    # Settings saves; the compositor reads the file a moment later.
+                    wait_for(lambda: "toggle" not in names() and ("collapse" in names()) == (edge != "top"),
+                             f"{edge} titlebar was not applied")
                     if edge == "right":
                         assert ui.scroll_into_view("titlebar_visibility")["selected_index"] == 1
                         for index, mode in ((0, "always_visible"), (2, "hidden"), (1, "on_hover")):

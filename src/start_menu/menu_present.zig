@@ -34,6 +34,7 @@ const Widget = ui.layout.Widget;
 pub fn wantedSize(menu: *StartMenu) size_mod.Size {
     var box: wlr.Box = undefined;
     menu.server.output_layout.getBox(menu.wlr_output, &box);
+    if (menu.mode == .emoji) return .{ .width = 520, .height = 550 };
     if (menu.mode == .clipboard) return .{ .width = 680, .height = 628 };
     if (menu.mode == .launcher) return .{
         .width = if (theme.global.start_menu_width > 0) theme.global.start_menu_width else 768,
@@ -137,7 +138,7 @@ pub fn iconsReady(menu: *StartMenu) void {
 }
 
 pub fn loadVisibleIcons(menu: *StartMenu) bool {
-    return menu.mode != .clipboard and loadStartIcons(menu);
+    return menu.mode != .clipboard and menu.mode != .emoji and loadStartIcons(menu);
 }
 
 /// The tiles, list rows and an open app's icon. An item's id is its slot in
@@ -322,13 +323,14 @@ pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
             .final = menu.panel_box,
             .radius = theme.global.start_menu_radius,
             .reveal = menu.projector.reveal,
+            .projected = true,
             .fill = theme.global.start_menu_bg,
         });
     } else {
         // Do not leave a moving Start material in the global frame hub.
         menu.material.release();
     }
-    menu.projector.restack(menu.buffer_node);
+    menu.projector.restack(menu.buffer_node, &menu.material);
     menu.foreground.place(menu.server, menu.buffer_node, menu.projector.reveal, menu.glass_effect);
     if (menu.state == .opening and (menu.slide.settled(now_ms) or panel_present.slideOffset(progress, slide_distance) == 0)) menu.state = .open;
 }

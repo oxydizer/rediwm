@@ -5,7 +5,7 @@ const ui = @import("ui");
 const cairo = @import("ui").cairo;
 const panel = @import("../panel.zig");
 const systemd = @import("../../systemd.zig");
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const W = ui.layout.Widget;
 
 const Filter = enum { all, enabled, slow, disabled, failed };
@@ -24,6 +24,8 @@ pub const Section = struct {
     descending: bool = false,
     selected: ?[]u8 = null,
     rows: []Row = &.{},
+    secret_save_pending: bool = false,
+    secret_save_failed: bool = false,
 
     pub fn capture(section: *Section) void {
         section.search_focus = section.search != null and ui.input.current.focused == section.search;
@@ -77,7 +79,7 @@ fn cell(a: std.mem.Allocator, content: W, index: usize) !W {
     return result;
 }
 fn columnHeader(a: std.mem.Allocator, cc: *panel.ControlCenter, section: *Section, label: []const u8, index: usize) !W {
-    const sorted = @intFromEnum(section.sort) == index;
+    const sorted = @backingInt(section.sort) == index;
     var caption = tableText(label, false);
     caption.kind.text.font_size = @floatCast(cairo.headingSize());
     caption.kind.text.weight = 600;
@@ -117,12 +119,15 @@ pub fn build(section: *Section, cc: *panel.ControlCenter) void {
     _ = section.arena.reset(.retain_capacity);
     section.search = null;
     section.rows = &.{};
-    const client = cc.systemd_client orelse {
+    const client = cc.systemd_client;
+    if (client) |system| system.show();
+    if (client == null or !client.?.available()) {
         if (saved) |field| gpa.free(field.value);
-        section.root = text(i18n.tr("Systemd is unavailable."), true);
+        section.search_focus = false;
+        section.root = desktopOnly(section, cc, section.arena.allocator()) catch panel.outOfMemory();
         return;
-    };
-    section.root = tree(section, cc, client, section.arena.allocator(), saved) catch blk: {
+    }
+    section.root = tree(section, cc, client.?, section.arena.allocator(), saved) catch blk: {
         // The search text is kept only once the new field holds it; that
         // field is not on screen, so it must not take focus.
         if (section.search == null) if (saved) |field| gpa.free(field.value);
@@ -131,8 +136,42 @@ pub fn build(section: *Section, cc: *panel.ControlCenter) void {
         break :blk panel.outOfMemory();
     };
 }
+fn secretCard(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
+    const row = try panel.allocatedRow(a, i18n.tr("Enable RediWM Secret Service"), .{
+        .name = "secret_service_enabled",
+        .kind = .{ .toggle = .{
+            .on = cc.server.config.secret_service_enabled,
+            .disabled = section.secret_save_pending,
+            .owner = cc,
+            .on_change = secretChanged,
+        } },
+    });
+    return panel.card(try a.dupe(W, &.{
+        row,
+        panel.description(if (section.secret_save_failed)
+            i18n.tr("Could not save. Check the configuration file and try again.")
+        else
+            i18n.tr("Startup preference only. The RediWM provider is not ready yet.")),
+    }));
+}
+fn desktopOnly(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
+    return group(a, &.{ try secretCard(section, cc, a), text(i18n.tr("Systemd is unavailable."), true) }, true);
+}
+fn secretChanged(raw: ?*anyopaque, _: usize, enabled: bool) void {
+    const cc = owner(raw);
+    if (cc.services.secret_save_pending) return;
+    cc.services.secret_save_pending = true;
+    cc.services.secret_save_failed = false;
+    @import("../../config_runtime/save_jobs.zig").queue(cc.server, @import("config").setting_save.saveSecretService, .{enabled}, .{ .reload = true, .done = secretSaved }) catch |err| secretSaved(cc.server, err);
+    cc.refresh();
+}
+fn secretSaved(server: *@import("../Host.zig"), result: anyerror!void) void {
+    const cc = server.input.open_control_center orelse return;
+    cc.services.secret_save_pending = false;
+    cc.services.secret_save_failed = if (result) |_| false else |_| true;
+    cc.refresh();
+}
 fn tree(section: *Section, cc: *panel.ControlCenter, client: *systemd.Client, a: std.mem.Allocator, saved: ?ui.layout.TextInputData) !W {
-    client.show();
     const units = client.snapshot.units.items;
     const narrow = cc.panel_box.width < 1040;
     const gutter = ui.widgets.scrollbar.gutter(ui.theme.global.scrollbar_width);
@@ -141,6 +180,7 @@ fn tree(section: *Section, cc: *panel.ControlCenter, client: *systemd.Client, a:
     const stacked = table_width < 620;
     const compact = table_width < 444;
     var content: std.ArrayList(W) = .empty;
+    try tryAppend(&content, a, try secretCard(section, cc, a));
     const locked = !client.unlocked;
     var hint = text(if (client.unlocking) i18n.tr("Waiting for authentication…") else if (locked) i18n.tr("Unlock to make service changes.") else i18n.tr("Service changes are unlocked for this session."), true);
     hint.width = if (compact) .{ .percent = 1 } else .{ .flex = 1 };
@@ -175,7 +215,7 @@ fn tree(section: *Section, cc: *panel.ControlCenter, client: *systemd.Client, a:
     var filters: [5]W = undefined;
     inline for (.{ i18n.msg("All"), i18n.msg("Enabled"), i18n.msg("Slow"), i18n.msg("Disabled"), i18n.msg("Failed") }, 0..) |label, i| {
         filters[i] = named(button(cc, label.get(), i, filterClicked, i == 2 and !client.analyzed), label.source);
-        if (@intFromEnum(section.filter) == i) filters[i].kind.button.variant = .primary;
+        if (@backingInt(section.filter) == i) filters[i].kind.button.variant = .primary;
     }
     const search_column: W = .{ .kind = .container, .direction = .column, .width = .{ .flex = 1 }, .children = field[0..1] };
     var filter_row = try group(a, &filters, false);
@@ -191,9 +231,9 @@ fn tree(section: *Section, cc: *panel.ControlCenter, client: *systemd.Client, a:
             const unit = units[i];
             try tryAppend(&content, a, text(try a.dupe(u8, selected), false));
             try tryAppend(&content, a, try group(a, &.{
-                named(button(cc, i18n.tr("Start"), @intFromEnum(systemd.Action.start), actionClicked, locked or client.busy() or std.mem.eql(u8, unit.active, "active") or std.mem.startsWith(u8, unit.startup, "masked")), "services_start"),
-                named(button(cc, i18n.tr("Stop"), @intFromEnum(systemd.Action.stop), actionClicked, locked or client.busy() or std.mem.eql(u8, unit.active, "inactive")), "services_stop"),
-                named(button(cc, i18n.tr("Restart"), @intFromEnum(systemd.Action.restart), actionClicked, locked or client.busy() or std.mem.startsWith(u8, unit.startup, "masked")), "services_restart"),
+                named(button(cc, i18n.tr("Start"), @backingInt(systemd.Action.start), actionClicked, locked or client.busy() or std.mem.eql(u8, unit.active, "active") or std.mem.startsWith(u8, unit.startup, "masked")), "services_start"),
+                named(button(cc, i18n.tr("Stop"), @backingInt(systemd.Action.stop), actionClicked, locked or client.busy() or std.mem.eql(u8, unit.active, "inactive")), "services_stop"),
+                named(button(cc, i18n.tr("Restart"), @backingInt(systemd.Action.restart), actionClicked, locked or client.busy() or std.mem.startsWith(u8, unit.startup, "masked")), "services_restart"),
             }, false));
             if (unit.trigger.len > 0) try tryAppend(&content, a, text(try i18n.allocPrint(a, i18n.tr("Activated by: {name}"), .{ .name = unit.trigger }), true));
         }
@@ -241,7 +281,7 @@ fn tree(section: *Section, cc: *panel.ControlCenter, client: *systemd.Client, a:
     for (sorted[0..count], 0..) |i, row_index| {
         const unit = units[i];
         const unit_name = try a.dupe(u8, unit.name);
-        var title = try group(a, &.{ tableText(unit_name, false), tableText(try a.dupe(u8, unit.description), true) }, true);
+        var title = try group(a, &.{ tableText(unit_name, false), tableText(if (std.mem.eql(u8, unit.description, systemd.not_loaded)) i18n.tr("Not loaded") else try a.dupe(u8, unit.description), true) }, true);
         title.gap = 2;
         title.width = .{ .flex = 1 };
         var status_widget = try group(a, &.{ tableText(try a.dupe(u8, unit.active), false), tableText(try a.dupe(u8, unit.sub), true) }, true);
@@ -387,12 +427,12 @@ fn refresh(ctx: ?*anyopaque, _: usize) void {
 }
 fn filterClicked(ctx: ?*anyopaque, id: usize) void {
     const cc = owner(ctx);
-    cc.services.filter = @enumFromInt(id);
+    cc.services.filter = @fromBackingInt(@intCast(id));
     cc.refresh();
 }
 fn sortClicked(ctx: ?*anyopaque, id: usize) void {
     const cc = owner(ctx);
-    const sort: Sort = @enumFromInt(id);
+    const sort: Sort = @fromBackingInt(@intCast(id));
     cc.services.descending = if (cc.services.sort == sort) !cc.services.descending else sort == .time;
     cc.services.sort = sort;
     cc.refresh();
@@ -408,7 +448,7 @@ fn rowClicked(ctx: ?*anyopaque, id: usize) void {
 fn actionClicked(ctx: ?*anyopaque, id: usize) void {
     const cc = owner(ctx);
     const client = cc.systemd_client orelse return;
-    client.act(cc.services.selected orelse return, @enumFromInt(id));
+    client.act(cc.services.selected orelse return, @fromBackingInt(@intCast(id)));
 }
 fn searchChanged(ctx: ?*anyopaque, _: usize, _: []const u8) void {
     owner(ctx).refresh();

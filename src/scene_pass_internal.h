@@ -8,7 +8,7 @@
 #define WLR_PRIVATE private
 #include "scene_pass.h"
 #include "scene_pass_backend.h"
-#include <draw_uniforms.h>
+#include "scene_pass_uniform.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
@@ -19,8 +19,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <wlr/render/drm_syncobj.h>
-#include <wlr/render/egl.h>
-#include <wlr/render/gles2.h>
+#include "gles/interop.h"
 #include <wlr/render/interface.h>
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/util/log.h>
@@ -51,16 +50,6 @@ _Static_assert(PROGRAM_BIT_CLIENT > PROGRAM_BIT_RIBBON_LIN &&
     (unsigned long long)PROGRAM_BIT_CLIENT << (CLIENT_PROGRAMS - 1) <= 0xffffffffu,
     "the client programs' bits overlap another or leave the set");
 
-struct program {
-    GLuint id;
-    unsigned bit; // which bit of pass.targets_set tracks this program's target size
-    enum shader_family family;
-    unsigned flags;
-    bool packed;
-    union shader_params params;
-    struct shader_locations loc;
-    float dim_brightness, dim_saturation;
-};
 // The same storage serves blur, pane, card and retained linear targets.
 struct rediwm_linear_target {
     GLuint tex, fbo;
@@ -90,6 +79,7 @@ struct gl_state {
 struct rediwm_scene_renderer {
     struct vk_device *vk;
     struct wlr_renderer *renderer;
+    struct gles_context egl;
     // Rounded-rectangle shapes (stage 4b), built with the renderer: one program for
     // a 2D texture, a solid color and the shape's shadow (they differ in a mode
     // uniform, which every fragment of a draw reads the same). The one for external
@@ -139,6 +129,7 @@ struct rediwm_scene_renderer {
     // output's buffer, and FP16 scratch for glass. A base program built later
     // (external, polygons, ribbons) gets its linear twin then.
     struct program lin, lin_external, lin_poly, lin_poly_external, ribbon_lin, encode;
+    bool split_linear_yuv, exchange_fences;
     GLint half_internal;   // the FP16 texture format that renders here
     GLenum half_type;
     bool has_linear, linear_tried;
@@ -161,6 +152,7 @@ struct pass {
     struct gl_state state;
     struct wlr_drm_syncobj_timeline *signal_timeline;
     uint64_t signal_point;
+    struct wl_array implicit_reads; // locked until fence publication
     bool failed;
     GLuint program;
     unsigned targets_set;
@@ -181,12 +173,11 @@ struct pass {
     bool encoded, hdr, convert;
     float sdr_white;
     const struct rediwm_buffer *source;
-    GLuint yuv_texture; // temporary binding for this pass
+    GLuint yuv_texture, chroma_texture; // temporary bindings for this pass
+    GLint saved_chroma;
+    GLfloat yuv_coefficients[4];
 };
 
-
-// The unit quad every draw is made of.
-static const GLfloat positions[] = {0, 0, 1, 0, 0, 1, 1, 1};
 
 // The program a draw of `shape` (NULL: none) uses: the polygon variant for an
 // outline, the linear one in a linear pass.
@@ -205,7 +196,6 @@ void scene_target_finish(struct rediwm_scene_renderer *, struct rediwm_linear_ta
 void scene_pass_target(struct pass *, struct rediwm_linear_target *, int w, int h);
 void scene_pass_clear(struct pass *, float alpha);
 void scene_pass_sample_target(struct pass *, const struct rediwm_linear_target *, bool nearest);
-#include "scene_pass_uniform.h"
 #include "scene_pass_front.h"
 // The pass's dim for a draw of `g`. The uniform keeps its value, so it is set only
 // when this program last held something else (a program starts at 0, as a pass does).
@@ -241,7 +231,10 @@ void scene_pass_draw(struct pass *p, const pixman_region32_t *clip);
 void scene_pass_set_shape(const struct pass *p, struct program *g, const struct rediwm_pass_shape *s);
 struct program *scene_pass_color_program(struct pass *, const struct rediwm_pass_shape *, bool external);
 void scene_pass_color_uniform(const struct pass *, struct program *);
-bool scene_pass_yuv_texture(struct pass *, struct wlr_gles2_texture_attribs *);
+bool scene_pass_wait_target(struct pass *, struct wlr_buffer *);
+bool scene_pass_wait_texture(struct pass *, struct wlr_texture *, struct wlr_drm_syncobj_timeline *, uint64_t);
+bool scene_pass_finish_gles(struct pass *);
+bool scene_pass_yuv_texture(struct pass *, struct wlr_gles2_texture_attribs *, enum wlr_scale_filter_mode);
 void scene_pass_yuv_finish(struct rediwm_scene_renderer *);
 
 // Builds the linear twin of every base program that exists and lacks one, inside

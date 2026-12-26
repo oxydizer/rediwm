@@ -10,8 +10,9 @@ chrome, capture, or retained panel painting. General rules remain in
   the Vulkan binaries. Keep per-draw calculations in the shared scene pass.
   GLES saves and restores state. Vulkan retains images, buffers, views and
   uploaded data until its queue fence completes, including when a node drops
-  its texture during a frame. wlroots 0.20 submits shm uploads from its own
-  pass and reports the wrong layout for these images. Surface commits and
+  its texture during a frame. The wlroots Vulkan path submits shm uploads
+  from a wlroots pass. Version 0.20 reports the wrong layout for these images.
+  On that path, surface commits and
   compositor-owned uploads also count toward a bounded batch in `vk/frame.c`.
   When a client keeps drawing with all displays off, the batch submits to the
   offscreen target so wlroots can recycle staging memory. Wallpaper replacement
@@ -25,6 +26,63 @@ chrome, capture, or retained panel painting. General rules remain in
   for frame retirement and keeps its damage. The wlroots Vulkan importer
   retains the source of dma-buf textures. Re-run the interop and pixel tests
   on every wlroots update. [Renderer plan](../plans/rendering-backend.md)
+* **Opt-in Vulkan renderer.** `WLR_RENDERER=owned-vulkan` constructs
+  `src/vk/renderer.c` on the chosen DRM render node. The renderer owns its
+  instance, device, queue and imports. Its buffer-pass callback borrows the
+  same scene pass as output drawing. Use `rediwm_renderer_is_vulkan` for the
+  family and `vk_owner` before accessing native handles. wlroots Vulkan
+  getters only accept the stock implementation. Automatic selection and the
+  hardware HDR cursor qualification table apply to the stock path.
+* **Vulkan uploads and reads.** End shm access during upload. Keep pending
+  damage on the texture until successful submission, then keep staging on
+  the frame through fence completion. An in-flight texture refuses mutation.
+  The owned renderer bypasses the wlroots upload observer and scratch pass.
+  Cache sampled DMA-BUFs and render attachments separately on the producer.
+  A texture holds its producer lock and a sampled texture survives node
+  replacement. CPU capture waits for its own transfer fence. The renderer
+  outlives the scene, so a read can occur without a current output.
+* **Vulkan video.** Negotiate filtering and chroma support for each modifier.
+  Import a shared image directly when possible. For independent luma and
+  chroma storage, preserve each object's modifier and validate its single-plane
+  layout. Copy once per submission to an optimal YCbCr image. The same copy
+  path handles P010 on GPUs that filter the 16-bit format only. Never treat
+  RGB auxiliary planes as separate images. Check both real VAAPI video and
+  [the GPU fixtures](../../TESTING.md#rediwm-vulkan-renderer).
+* **Owned allocation.** `src/render_device.c` selects the render node and
+  intersects allocation requests with the renderer's target formats. Vulkan
+  exports a dedicated image with the chosen explicit modifier, offsets and
+  strides. GBM is a fallback for layouts that need it. The returned
+  `wlr_buffer` owns its FDs independently of the graphics context. Output
+  policy, release timelines and presentation stay in the shared output path.
+  Prefer XB30 on NVIDIA owned Vulkan because its GBM clients cannot allocate
+  XR30, even when Vulkan can export it. Keep both KMS candidates.
+* **Opt-in GLES renderer.** `WLR_RENDERER=owned-gles2` selects the pair in
+  `src/gles/` before wlroots renderer selection. `wlr_renderer_is_gles2`
+  recognizes only wlroots' implementation. Use `gles/interop.h` for GL
+  objects and `server.usesVulkan()` for Vulkan startup and recovery policy.
+  Keep the scene pass attached only while the output renderer lives. The
+  renderer callback borrows that same pass for wlroots cursor and copy draws.
+  The swapchain still acquires ordinary `wlr_buffer` objects. The output
+  state carries the submitted buffer and applicable DRM timelines.
+* **Owned GLES lifetimes.** The allocator returns a DMA-BUF with owned plane
+  FDs. NVIDIA's direct EGLDevice path matches the exact DRM render node,
+  exports renderbuffer storage and accepts only an offered modifier and
+  matching format (allowing the unused X bits of an opaque view). The
+  exported FD keeps storage alive independently of EGL. GBM provides other
+  driver and modifier paths. Keep it lazy on NVIDIA because the GBM driver
+  can retain memory on teardown. The device lives until the renderer,
+  allocator and final buffer have all released it. EGLImage and FBO addons
+  follow storage without locking it. Each imported texture locks its producer. A CPU upload ends access
+  immediately. Keep renderable modifiers separate from external-only sample
+  formats. On supported kernels `scene_pass_sync.c` publishes the native
+  completion fence to the destination and implicit sources before releasing
+  their locks. Explicit client release points still follow each output read.
+* **Driver checks.** NVIDIA's RGB-only XB30 target needs an RGB10_A2 blit
+  for packed readback. On linear NV12 and P010 it ignores the declared EGL
+  range and matrix hints, so the GLES external shader reads separate planes
+  there. Keep modifier-dependent layouts together. Run the
+  [renderer and capture checks](../../TESTING.md#rediwm-gles-renderer)
+  after changing formats, imports, lifetime or synchronization.
 * **Vulkan attachments.** RGB modifier planes must share a backing object.
   Check the plane count and memory identity before import. The bundled
   wlroots patch also checks disjoint client imports. Require both directions
@@ -354,6 +412,11 @@ chrome, capture, or retained panel painting. General rules remain in
   color serial. wlroots initializes late feedback objects to SDR, so
   `surface_feedback.c` refreshes them before a preferred-description query.
   `zig build test-hdr` and `tests/hdr_content.py` exercise these paths.
+* **Window capture formats.** Keep the alpha-preserving SHM layout first.
+  The constraints listener offers its opaque counterpart when supported,
+  before the sessions see a resize. xdg-desktop-portal-wlr may negotiate
+  that counterpart for opaque PipeWire consumers and then require an
+  exact match in the capture source. Check both with `tests/portal_screencast.py`.
 * **Captures of linear outputs are SDR** (phase 5, `capture_sdr.c`): an
   output whose frames come from the linear pass is captured from an sRGB
   encode of its FP16 image (`rediwm_scene_output_sdr_copy`, once per build),
@@ -485,7 +548,16 @@ chrome, capture, or retained panel painting. General rules remain in
   Every beam vertex is clipped to the inward side of the trigger's emitting
   edge. The drift is an angle the shader is periodic in, advanced at most
   every 33 ms by the hub's timer while a beam shows, never with reduced
-  motion; settled, nothing else asks for frames. A popup whose owner closes
+  motion; settled, nothing else asks for frames. The drift, the rim light and
+  the light around Start's and Settings' focused field use the hub's
+  decorative clocks (`effects/idle_clock.zig`), not real time. After 10 s
+  without input they ease to a stop over 500 ms. The moving surface and
+  focused-field dots briefly brighten and fade to zero without changing
+  the static rim or the insertion caret. Input
+  (`Hub.noteInput`, called by `IdleManager.notifyActivity`) fades them back
+  in over 180 ms at the saved phase before resuming movement. The shared
+  timer stops at idle, so an open, idle surface asks for no frames.
+  A new decorative loop reads it too. The caret's blink does not. A popup whose owner closes
   hands its node to the hub (`retire`): it loses its scene data and input and
   runs back into the trigger, then the hub destroys it; `outputGone` and
   shutdown finish those at once. With projection on, `popup_style` draws the
@@ -516,7 +588,8 @@ chrome, capture, or retained panel painting. General rules remain in
   to `Projector.focusWidget` on pointer events and every frame, null during
   a press or drag; the projector ignores it while opening or closing (not
   while the outline traces). A faint, ray-free cone goes below the surface
-  (`Projector.restack` after the material), and a thin outline goes above.
+  (`Projector.restack`, after the material, orders every mesh there; nothing
+  else moves them, or two would swap places every frame), and a thin outline goes above.
   Both work with emitter smoke and popup materials off. The cone uses the
   haze and drift settings. They move meshes only. Start is the first host;
   a popup with a widget tree needs only the same two calls.
@@ -536,23 +609,32 @@ chrome, capture, or retained panel painting. General rules remain in
   material to the hub with its node (`Material.take`). Without the ribbon
   program every popup keeps its theme background. A new preset is one
   `popup_material.registry` entry and its `types.PopupMaterial` name.
-* **Scene nodes are ours** (`node.zig`/`node.c`, wlr_scene's method names). A
-  buffer or rect node keeps its pixels in a hidden wlr_scene *carrier* that the
-  output pass reads; every setter keeps the two in step, and every change asks
-  for a frame through the scene's hook. Client surfaces are own nodes too
-  (`node_surface.c`, `node_subsurface_tree.c`, `node_xdg_shell.c`, ported from
-  wlr_scene_surface/subsurface_tree/xdg_shell/drag_icon): a surface is a buffer node whose `surface` binding follows its
-  wl_surface, an xdg surface a tree. The carrier's signals (`outputs_update`,
-  `output_sample`, `frame_done`) are where the binding listens, so the projection
-  raises them on the carrier. Hits come from `Projection.nodeAt` (a leaf node; a
-  client surface has `buffer.surface`). A sync resolves only the top-level subtrees
-  (groups) whose nodes changed, and nothing when no group and not the camera did:
-  a change the node setters cannot see must call `Node.touch`, and a node whose
-  geometry depends on another group's (a glass effect) is walked every sync. The
-  `-Ddamage-audit` build logs any item the gate left stale. Every reported change
-  bumps `Scene.serial`; hit tests skip `World.syncPresentation` while it and the
-  camera are unchanged (`syncPresentationForInput`), and each group keeps pick
-  bounds from its last present.
+* **Scene nodes** live in `node_core.h`, `node.c` and the Zig mirror
+  `node.zig`. RediWM owns tree order, geometry, input predicates and
+  attachments. Keep the C and Zig layouts in sync. Use `node_attachment.h`
+  for an extension on a RediWM node. Its destroy callback must detach
+  before freeing the containing object. A wlroots surface or buffer keeps
+  its backend addon set.
+* **Content lifetime** follows the owner. `node_wlr.c` holds production
+  buffer locks, uploaded textures and timelines. Native image leaves retain
+  Pixman references, including DMA-BUF attachment lifetimes. A native
+  commit can remain queued behind an acquire point or wait for a parent
+  commit. Keep the applied image intact until the replacement takes effect.
+* **Projection** uses `scene_graph.h` for scene items, buffer properties,
+  snapped edges and mapping layout points back to buffer-local coordinates.
+  The production world resolves groups and picks with `Projection.nodeAt`.
+  Client surfaces have `buffer.surface` and use the bindings in
+  `node_surface.c`, `node_subsurface_tree.c` and `node_xdg_shell.c`.
+  The native adapter builds its visible stack with the shared node traversal
+  and resolves a scene item for each buffer. Compositor-owned leaves do not
+  have a client resource. Both renderers consume the same resolved bounds.
+  Keep protocol surface feedback and output membership on client leaves.
+* **Invalidation** follows the scene change hook. A sync resolves only the
+  top-level subtrees whose nodes changed, and nothing when no group and no
+  camera changed. A change no setter can see must call `Node.touch`. Groups
+  depending on other groups' geometry, such as glass, are walked on each
+  sync. The `-Ddamage-audit` build logs stale items. The scene serial lets
+  input skip presentation sync until something changes.
 * **Late rendering is opt-in** (`[compositor] late_render`; glue in
   `output/late.zig`, model in `late_render.zig`). Off, nothing in the frame path
   changes. On, a frame event that finds work and a trusted presentation

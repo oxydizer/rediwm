@@ -33,6 +33,7 @@ const loader_compare = @import("loader_compare.zig");
 pub const resolvePath = loader_edit.resolvePath;
 pub const replaceThemeSection = loader_edit.replaceThemeSection;
 pub const replaceThemeOverrides = loader_edit.replaceThemeOverrides;
+pub const withThemeOverrides = loader_edit.withThemeOverrides;
 pub const replaceTaskbarThemeSection = loader_edit.replaceTaskbarThemeSection;
 pub const rewriteSection = loader_edit.rewriteSection;
 pub const spliceSection = loader_edit.spliceSection;
@@ -93,6 +94,9 @@ pub const default_smooth_scroll_exclude = [_][]const u8{
 };
 
 pub const InputConfig = struct {
+    pub const TapButtonMap = enum { device_default, lrm, lmr, lrn };
+    pub const TapDragFingers = enum { device_default, single, single_two, single_two_three };
+
     xkb_layout: []const u8 = "",
     xkb_variant: []const u8 = "",
     xkb_options: []const u8 = "",
@@ -101,8 +105,8 @@ pub const InputConfig = struct {
     /// (`input_sources.zig`); empty entries use the layout's language code.
     xkb_labels: []const u8 = "",
     natural_scroll: bool = true,
-    pointer_speed: f32 = -0.3,
-    pointer_speed_touchpad: f32 = -0.3,
+    pointer_speed: f32 = 0.0,
+    pointer_speed_touchpad: f32 = 0.0,
     accel_profile: AccelProfile = .bezier,
     accel_p1: [2]f32 = .{ 0.0, 0.0 },
     accel_p2: [2]f32 = .{ 0.15, 1.0 },
@@ -138,6 +142,9 @@ pub const InputConfig = struct {
     left_handed: bool = false,
     tap_to_click: bool = true,
     tap_drag: bool = true,
+    click_lock: bool = false,
+    tap_button_map: TapButtonMap = .device_default,
+    tap_drag_fingers: TapDragFingers = .device_default,
     disable_while_typing: bool = true,
     disable_while_typing_touchpad: bool = true,
     key_repeat_delay: u32 = 400,
@@ -162,6 +169,7 @@ pub const RegionConfig = struct {
     clock_24h: bool = false,
     clock_show_seconds: bool = false,
     clock_show_day: bool = true,
+    clock_date_position: enum { below, beside } = .below,
     first_day_of_week: enum { sunday, monday, tuesday, wednesday, thursday, friday, saturday } = .sunday,
 
     pub fn timeFormat(self: RegionConfig) [:0]const u8 {
@@ -285,6 +293,8 @@ pub const CompositorConfig = struct {
     files_folders_first: bool = true,
     /// Files measures visible folders on supported local drives.
     files_auto_folder_sizes: bool = true,
+    /// Save interactive screenshots to the XDG screenshots folder, in addition to the clipboard.
+    screenshot_save_to_disk: bool = true,
     /// Dialog footers: the primary action last (Cancel · OK) or first
     /// (OK · Cancel), for compositor and app dialogs alike. An interaction
     /// preference, not a theme property.
@@ -528,6 +538,10 @@ pub const Config = struct {
     notifications: NotificationsConfig = .{},
     desktop: DesktopConfig = .{},
     automount_removable: bool = false,
+    /// User-session startup preference, independent of provider availability.
+    secret_service_enabled: bool = true,
+    /// Reserved opt-in preference; does not enable any authentication adapter.
+    secret_service_login_unlock: bool = false,
     ipc: IpcConfig = .{},
     outputs: []OutputConfig = &.{},
     keybinds: []Keybind = &.{},

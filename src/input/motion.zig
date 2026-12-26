@@ -5,7 +5,6 @@ const Input = @import("../Input.zig");
 const Toplevel = @import("../Toplevel.zig");
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
-const control_center = @import("../control_center/panel.zig");
 const ui_input = @import("ui").input;
 const Pointer = @import("../Pointer.zig");
 const chrome = @import("../chrome.zig");
@@ -212,22 +211,6 @@ fn updateWidgetProximity(input: *Input) void {
         }
     }
 
-    // Mapping the window can move the camera (and so the cursor) before its
-    // first layout has built `root`.
-    if (input.open_control_center) |cc| {
-        if (cc.built_page != null) {
-            const local = cc.localPoint(input.cursor.x, input.cursor.y);
-            if (ui_input.updateButtonProximity(&cc.root, @floatCast(local.x), @floatCast(local.y), .{
-                .x = 0,
-                .y = 0,
-                .w = @floatFromInt(cc.panel_box.width),
-                .h = @floatFromInt(cc.panel_box.height),
-            })) {
-                cc.requestWidgetRepaint();
-            }
-        }
-    }
-
     if (input.open_power_menu) |menu| {
         const local = scene_data.toNodeLocal(&menu.buffer_node.node, input.cursor.x, input.cursor.y);
         if (ui_input.updateButtonProximity(&menu.root, @floatCast(local.x), @floatCast(local.y), .{
@@ -284,7 +267,7 @@ fn processMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) void 
         return;
     }
     if (input.server.tray) |tray| {
-        if (tray.menu_item != 0) {
+        if (tray.service.menu_item != 0) {
             tray.menuMotion(input.cursor.x, input.cursor.y);
             input.seat.pointerClearFocus();
             return;
@@ -375,17 +358,6 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
     }
     if (input.dock_drag.motion(input)) return;
     if (@import("../volume_popup.zig").routeMotion(input)) return;
-    // Shell controls keep receiving motion until release, just like a client's
-    // implicit grab. A scrollbar drag may leave the whole window or panel.
-    if (input.open_control_center) |cc| {
-        if (cc.pointer_down) {
-            const local = cc.localPoint(input.cursor.x, input.cursor.y);
-            control_center.pointerMotion(cc, local.x, local.y);
-            if (cc.appearance.item_drag != null) input.setNamedCursor("grabbing") else input.setShellCursor(ui_input.current.overText());
-            input.seat.pointerClearFocus();
-            return;
-        }
-    }
     if (input.open_start_menu) |menu| {
         if (menu.dispatcher.scroll_drag != null) {
             const local = scene_data.toNodeLocal(&menu.buffer_node.node, input.cursor.x, input.cursor.y);
@@ -464,7 +436,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
     if (input.pointer_constraints.holdsFocus()) return;
     const hit = scene_data.hitTest(input.server, input.cursor.x, input.cursor.y);
     input.server.world.panorama.pointerHover(switch (hit) {
-        .none, .surface, .chrome, .control_center, .xwayland_unmanaged => true,
+        .none, .surface, .chrome, .xwayland_unmanaged => true,
         else => false,
     });
     if (input.server.xwayland) |xwayland| switch (hit) {
@@ -482,9 +454,6 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
     input.server.world.mini_map.hover(hit == .mini_map);
     if (hit != .power_menu) {
         if (input.open_power_menu) |menu| menu.pointerMotion(-1, -1);
-    }
-    if (hit != .control_center) {
-        if (input.open_control_center) |cc| control_center.pointerLeave(cc);
     }
     if (hit != .start_menu) {
         if (input.open_start_menu) |menu| menu.pointerLeave();
@@ -647,14 +616,6 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             input.clearTaskbarHover();
             input.setHover(null, null);
             input.setDefaultCursor();
-            input.seat.pointerClearFocus();
-        },
-        .control_center => |res| {
-            input.hovered_resize_edges = null;
-            input.clearTaskbarHover();
-            input.setHover(null, null);
-            control_center.pointerMotion(res.cc, res.sx, res.sy);
-            if (control_center.overDraggable(res.cc, res.sx, res.sy)) input.setNamedCursor("grab") else input.setShellCursor(ui_input.current.overText());
             input.seat.pointerClearFocus();
         },
         .start_menu => |res| {

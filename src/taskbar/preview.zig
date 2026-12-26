@@ -310,11 +310,8 @@ pub fn tick(output: *Output, now_ms: i64) bool {
     if (!usable(bar) or server.locker != null or !output.isAvailable() or server.switcher.active() or !laser_scene.enabled(server, .preview))
         return self.destroyAnimating();
     // A Wayland window is followed by its nodes, commit by commit; which
-    // surfaces it is made of is read again here. A Settings body is shared
-    // when it presents (`committed`).
-    if (window.backend != .shell) {
-        self.content_size = binding.followWindow(&self.content, window) orelse return self.destroyAnimating();
-    }
+    // surfaces it is made of is read again here.
+    self.content_size = binding.followWindow(&self.content, window) orelse return self.destroyAnimating();
     if (chipBox(bar, window)) |trigger| {
         self.projector.retrigger(trigger);
         if (!self.closing) _ = self.layout(trigger);
@@ -323,6 +320,7 @@ pub fn tick(output: *Output, now_ms: i64) bool {
     self.paintFrame(window);
     popup_style.configureGlass(&self.glass_effect, server.glass_engine, self.frame, 1, self.surface());
     const moving = self.projector.present(self.frame, self.final, now_ms);
+    self.projector.restack(self.frame, null);
     self.placeContent();
     if (self.closing and !moving) {
         self.destroy();
@@ -334,14 +332,6 @@ pub fn tick(output: *Output, now_ms: i64) bool {
 fn destroyAnimating(self: *Preview) bool {
     invalidateTarget(self.server, self.output.id, self.window_id);
     return false;
-}
-
-/// A Settings window presented its body: share it again.
-pub fn committed(server: *Server, window: *Toplevel) void {
-    const self = server.taskbar_preview orelse return;
-    if (self.window_id != window.id or window.backend != .shell) return;
-    if (binding.followWindow(&self.content, window)) |size| self.content_size = size;
-    self.output.wlr_output.scheduleFrame();
 }
 
 /// Frame callbacks for what the preview shows: a minimized or covered window

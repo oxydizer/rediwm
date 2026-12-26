@@ -92,6 +92,22 @@ pub const Manager = struct {
         }
     }
 
+    /// Interactive captures snapshot the destination preference at request time.
+    /// In clipboard-only mode this never resolves or creates a screenshot folder.
+    /// IPC requests keep their explicit path or base64 result independently.
+    pub fn queuePickerRequest(mgr: *Manager, params: protocol.ScreenshotParams, reply_allocator: std.mem.Allocator) !protocol.Response {
+        if (mgr.server.screenshot_save_pending) return .{ .err = "Busy" };
+        var request = params;
+        const base = if (mgr.server.config.compositor.screenshot_save_to_disk) blk: {
+            const destination = @import("../capture/destination.zig");
+            const now_ns = std.Io.Clock.real.now(mgr.server.io).nanoseconds;
+            break :blk try destination.defaultDestination(mgr.allocator, mgr.server.io, mgr.server.environ, destination.screenshot, @intCast(@divTrunc(now_ns, std.time.ns_per_s)));
+        } else null;
+        defer if (base) |path| mgr.allocator.free(path);
+        request.path = base;
+        return mgr.queueRequest(request, reply_allocator, null, null, base != null);
+    }
+
     pub fn queueRequest(
         mgr: *Manager,
         params: protocol.ScreenshotParams,
@@ -111,7 +127,8 @@ pub const Manager = struct {
 
         if (!std.mem.eql(u8, mode_str, "output") and
             !std.mem.eql(u8, mode_str, "visible-region") and
-            !std.mem.eql(u8, mode_str, "isolated-window"))
+            !std.mem.eql(u8, mode_str, "isolated-window") and
+            !std.mem.eql(u8, mode_str, "window-content"))
         {
             const msg = try std.fmt.allocPrint(reply_allocator, "InvalidMode: unknown mode {s}", .{mode_str});
             return .{ .err = msg };
@@ -228,6 +245,13 @@ pub const Manager = struct {
             };
         }
 
+        if (std.mem.eql(u8, mode_str, "window-content")) {
+            const id = params.window_id orelse return .{ .err = "InvalidRequest: window-content mode requires window_id" };
+            const top = mgr.server.findToplevelById(id) orelse return .{ .err = "UnknownWindow" };
+            if (!selectableWindow(top)) return .{ .err = "WindowNotVisible" };
+            if (params.crop != null or params.include_cursor) return .{ .err = "InvalidRequest: window-content mode captures only the window" };
+        }
+
         // Validate an explicitly chosen path. The shared default destination
         // (auto_path) has no final name until the worker publishes past
         // collisions, so it is not checked here.
@@ -282,6 +306,7 @@ pub const Manager = struct {
         while (idx < mgr.pending_jobs.items.len) {
             if (mgr.pending_jobs.items[idx].output == output) {
                 var job = mgr.pending_jobs.orderedRemove(idx);
+                const offscreen = std.mem.eql(u8, job.capture_mode, "window-content");
                 mgr.processPendingJob(&job);
                 // Requests for the same output can coalesce into one frame.
                 // Only one readback runs per frame, including on a quiet desktop.
@@ -291,7 +316,10 @@ pub const Manager = struct {
                         break;
                     }
                 }
-                return true;
+                // A client-content screenshot never commits an output frame.
+                // Let the normal presenter draw this output, including the
+                // freshly dismissed picker, even if offscreen capture fails.
+                return !offscreen;
             } else {
                 idx += 1;
             }
@@ -349,6 +377,41 @@ pub const Manager = struct {
         return pixels;
     }
 
+    fn processWindowJob(mgr: *Manager, job: *PendingJob) void {
+        // The picker stored an ID, not a Toplevel pointer; a close, minimize,
+        // workspace change or lock between click and frame must not capture a
+        // replacement or unrelated surface.
+        const top = mgr.server.findToplevelById(job.window_id.?) orelse {
+            failJob(job, "WindowNotVisible");
+            return;
+        };
+        if (!selectableWindow(top)) {
+            failJob(job, "WindowNotVisible");
+            return;
+        }
+        const all = @import("../capture/window_source.zig").screenshotPixels(mgr.allocator, mgr.server, top, job.output.wlr_output.scale) catch |err| {
+            failJob(job, @errorName(err));
+            return;
+        };
+        mgr.worker_pool.enqueue(.{
+            .job_id = job.job_id,
+            .client_id = job.client_id,
+            .request_id = job.request_id,
+            .width = all.width,
+            .height = all.height,
+            .output_name = job.output_name,
+            .capture_mode = job.capture_mode,
+            .frame_seq = job.output.frame_seq,
+            .path = job.path,
+            .auto_path = job.auto_path,
+            .pixels = all.pixels,
+            .crop_applied = null,
+        }) catch {
+            mgr.allocator.free(all.pixels);
+            failJob(job, "CaptureFailed: worker queue full");
+        };
+    }
+
     fn processPendingJob(mgr: *Manager, job: *PendingJob) void {
         if (mgr.server.polkit_dialog != null) {
             failJob(job, "AuthenticationActive");
@@ -356,6 +419,10 @@ pub const Manager = struct {
         }
         if (mgr.server.locker != null) {
             failJob(job, "SessionLocked");
+            return;
+        }
+        if (std.mem.eql(u8, job.capture_mode, "window-content")) {
+            mgr.processWindowJob(job);
             return;
         }
         const scene_output = mgr.server.scene_outputs.get(job.output.wlr_output) orelse {
@@ -484,6 +551,37 @@ pub const Manager = struct {
     }
 };
 
+/// Commit the remembered preference through the shared config disk lane.
+/// Deny an overlapping interactive capture until the new preference settles.
+pub fn setSaveToDisk(server: *Server, enabled: bool, done: ?*const fn (*Server, anyerror!void) void) !void {
+    if (server.screenshot_save_pending) return error.Busy;
+    server.screenshot_save_pending = true;
+    server.screenshot_save_done = done;
+    errdefer {
+        server.screenshot_save_pending = false;
+        server.screenshot_save_done = null;
+    }
+    const save = @import("config").setting_save;
+    const jobs = @import("../config_runtime/save_jobs.zig");
+    try jobs.queue(server, save.saveCompositor, .{ "screenshot_save_to_disk", enabled }, .{ .reload = true, .done = savePreferenceFinished });
+}
+
+fn savePreferenceFinished(server: *Server, result: anyerror!void) void {
+    const completion = server.screenshot_save_done;
+    server.screenshot_save_pending = false;
+    server.screenshot_save_done = null;
+    if (!server.shutting_down) server.screenshot_selector.preferenceChanged();
+    if (completion) |done| done(server, result);
+}
+
+/// Only mapped, current, visible windows are targets for the screenshot
+/// picker. The protocol capture's longer-lived hidden sources are separate.
+pub fn selectableWindow(top: *Toplevel) bool {
+    return !top.closing and top.in_world and top.isMapped() and
+        @import("../window_visibility.zig").visible(top) and
+        top.frame_tree.node.visible() and top.content_tree.node.visible();
+}
+
 var global_mgr: ?*Manager = null;
 
 fn failJob(job: *PendingJob, err_msg: []const u8) void {
@@ -516,13 +614,18 @@ fn onWorkerComplete(res: worker.Result) void {
             return;
         }
         if (mgr.server.locker != null or mgr.server.shutting_down) return;
-        if (res.png) |png| {
-            @import("../clipboard.zig").copyPng(mgr.server, png) catch {
-                picker.report(mgr.server, i18n.tr("Screenshot saved; clipboard failed"), res.path orelse "");
-                return;
-            };
-            picker.report(mgr.server, i18n.tr("Screenshot saved and copied"), res.path orelse "");
-        } else picker.report(mgr.server, i18n.tr("Screenshot saved; clipboard failed"), res.path orelse "");
+        if (res.path) |published_path| @import("../capture/folders.zig").remember(mgr.server, .screenshots, published_path);
+        const clipboard_ok = if (res.png) |png| blk: {
+            @import("../clipboard.zig").copyPng(mgr.server, png) catch break :blk false;
+            break :blk true;
+        } else false;
+        if (res.path) |path| {
+            picker.report(mgr.server, if (clipboard_ok) i18n.tr("Screenshot saved and copied") else i18n.tr("Screenshot saved; clipboard failed"), path);
+        } else if (clipboard_ok) {
+            picker.report(mgr.server, i18n.tr("Screenshot copied"), "");
+        } else {
+            picker.report(mgr.server, i18n.tr("Screenshot failed"), i18n.tr("Could not copy screenshot to clipboard"));
+        }
         return;
     }
     const ipc = mgr.server.ipc orelse return;

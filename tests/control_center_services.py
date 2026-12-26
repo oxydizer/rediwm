@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import time
 from hardware_keys import wait
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, spawn_compositor, stop_process, settings_process
 from ui_driver import UIDriver
 
 
@@ -301,9 +301,14 @@ def systemd_services(scale):
                 ipc.open_control_center()
                 ui = UIDriver(ipc)
                 ui.wait_settled('control_center')
-                assert not any(w['name'] == 'services' for w in ui.widgets())
+                # Desktop service preferences are available even without systemd.
+                ui.click('services', panel='control_center')
+                wait(lambda: any(w['name'] == 'secret_service_enabled' for w in ui.widgets()), 'desktop services')
+                assert ui.find('secret_service_enabled')['on'] is True
+                assert not any(w['name'] == 'services_search' for w in ui.widgets())
+                ui.click('general', panel='control_center')
+                ui.wait_settled('control_center')
                 fake = start_fake()
-                wait(lambda: any(w['name'] == 'services' for w in ui.widgets()), 'systemd availability')
                 def labels(): return [w['label'] or '' for w in ui.widgets()]
                 def records():
                     result = []
@@ -596,12 +601,14 @@ def systemd_services(scale):
                 fake.stdin.write('gone\n'); fake.stdin.flush()
                 wait(lambda: any('46 services' in label for label in labels()), 'unit without a file disappears')
                 fake.stdin.write('unload\n'); fake.stdin.flush()
-                def service(unit): return next(s for s in ipc.query('get_services')['services'] if s['name'] == unit)
-                wait(lambda: not ipc.query('get_services')['analyzing'], 'analysis settled')
-                wait(lambda: service('beta.service')['description'] == 'Not loaded', 'unloaded unit keeps its row')
+                time.sleep(.6)
                 assert any('46 services' in label for label in labels())
-                assert service('beta.service')['startup'] == 'disabled'
                 assert count('ListUnits') == lists + 1, 'a new unit is one reload; a removed one needs none'
+                # The compositor answers this query from a list of its own.
+                def service(unit): return next((s for s in ipc.query('get_services')['services'] if s['name'] == unit), {'description': None})
+                wait(lambda: not ipc.query('get_services')['loading'], 'IPC list loaded beside the page')
+                wait(lambda: service('beta.service')['description'] == 'Not loaded', 'unloaded unit keeps its row')
+                assert service('beta.service')['startup'] == 'disabled'
                 for r in records():
                     if r['method'] in ('StartUnit', 'StopUnit', 'DisableUnitFiles', 'Reload'):
                         assert r['flags'] & 4, r
@@ -611,14 +618,15 @@ def systemd_services(scale):
                     ipc.screenshot(str(Path(dest) / ('services-' + scale + '.png')))
                 # While the page is live exactly one subscription is open. The daemon that
                 # is about to die cannot be unsubscribed from, so it stays counted.
+                wait(lambda: count('Subscribe') - count('Unsubscribe') == 1, 'the IPC lease ends', timeout=25)
                 dangling = count('Subscribe') - count('Unsubscribe')
                 assert dangling == 1, (count('Subscribe'), count('Unsubscribe'))
                 stop_process(fake); fake = None
-                wait(lambda: not any(w['name'] == 'services' for w in ui.widgets()), 'systemd disappears')
-                assert ipc.get_shell_state()['control_center']['category'] == 'general'
+                wait(lambda: not any(w['name'] == 'services_search' for w in ui.widgets()), 'systemd disappears')
+                assert ipc.get_shell_state()['control_center']['category'] == 'services'
+                assert ui.find('secret_service_enabled')['on'] is True
                 fake = start_fake()
-                wait(lambda: any(w['name'] == 'services' for w in ui.widgets()), 'systemd returns')
-                click('services')
+                wait(lambda: any(w['name'] == 'services_search' for w in ui.widgets()), 'systemd returns')
                 wait(lambda: any('46 services' in label for label in labels()), 'reload after daemon restart')
                 # Services enforces enough space for fixed controls and its table.
                 window = next(w for w in ipc.get_windows() if w.get('app_id') == 'rediwm-settings')
@@ -687,8 +695,9 @@ def systemd_services(scale):
                 ipc.close_window(window['id'])
                 ui.wait_absent('control_center')
                 assert process.poll() is None
-                # A closed Settings window holds nothing: no matches, no subscription.
-                wait(lambda: count('Subscribe') - count('Unsubscribe') == dangling, 'nothing watches after Settings closes', timeout=20)
+                # A closed Settings window holds nothing: its process, and with it
+                # its bus connection and subscription, is gone.
+                wait(lambda: settings_process(process.pid) is None, 'Settings exits', timeout=20)
                 # An IPC query is not a page: it keeps the list live for its lease
                 # (renewed by each query), then lets go.
                 subscribes, unsubscribes = count('Subscribe'), count('Unsubscribe')

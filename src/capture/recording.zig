@@ -23,18 +23,32 @@ path: ?[]const u8 = null,
 publish_fd: c_int = -1,
 started_ms: i64 = 0,
 elapsed_seconds: ?u64 = null,
+/// Stable selected toplevel for a private window recording.
+window_id: ?u64 = null,
 
 pub fn start(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box) void {
-    self.launch(server, output, crop) catch |err| {
+    self.launch(server, output, crop, null) catch |err| {
         std.log.warn("could not start screen recording: {}", .{err});
         report(server, i18n.tr("Recording failed"), i18n.tr("Could not start the screen recorder."));
     };
 }
 
-fn launch(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box) !void {
+pub fn startWindow(self: *Self, server: *Server, output: *Output, id: u64) void {
+    self.launch(server, output, null, id) catch |err| {
+        std.log.warn("could not start window recording: {}", .{err});
+        report(server, i18n.tr("Recording failed"), i18n.tr("Could not start the screen recorder."));
+    };
+}
+
+fn launch(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box, window_id: ?u64) !void {
     if (server.greeter_mode or server.locker != null or server.polkit_dialog != null or
         server.capture_mgr == null or !output.isAvailable()) return error.CaptureUnavailable;
     if (self.child != null) return error.RecordingInProgress;
+    const identifier = if (window_id) |id| blk: {
+        const top = server.findToplevelById(id) orelse return error.CaptureUnavailable;
+        if (!@import("../screenshot/capture.zig").selectableWindow(top)) return error.CaptureUnavailable;
+        break :blk std.mem.span((top.foreign_handle orelse return error.CaptureUnavailable).identifier);
+    } else null;
 
     // The shared default destination, frozen at recording start: the
     // XDG_VIDEOS_DIR user directory (~/Videos without configuration) plus
@@ -71,7 +85,7 @@ fn launch(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box) !void {
     const result_pipe: std.Io.File = .{ .handle = publish_write, .flags = .{ .nonblocking = false } };
 
     var executable: [platform.exe.max_path]u8 = undefined;
-    const args = [_][]const u8{ platform.exe.siblingOrName(&executable, "rediwm-recorder"), "--managed", std.mem.span(output.wlr_output.name), base };
+    const args = [_][]const u8{ platform.exe.siblingOrName(&executable, "rediwm-recorder"), if (identifier != null) "--managed-window" else "--managed", identifier orelse std.mem.span(output.wlr_output.name), base };
     var argv: std.ArrayList([]const u8) = .empty;
     var argument_storage: [4][16]u8 = undefined;
     var scale_storage: [32]u8 = undefined;
@@ -106,6 +120,7 @@ fn launch(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box) !void {
     @import("../session/app_scope.zig").place(server, pid, "rediwm-recorder");
     self.child = try Child.watch(gpa, loop, pid, self, exited);
     self.client = client;
+    self.window_id = window_id;
     client.addDestroyListener(&self.client_destroy);
     self.timer = timer;
     self.path = base;
@@ -121,6 +136,10 @@ fn launch(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box) !void {
 /// presented. Each recording owns its connection, so other streams keep running.
 pub fn stop(self: *Self) void {
     if (self.client) |client| client.destroy();
+}
+
+pub fn stopForWindow(self: *Self, id: u64) void {
+    if (self.window_id == id) self.stop();
 }
 
 pub fn deinit(self: *Self) void {
@@ -153,7 +172,7 @@ pub fn saving(self: *const Self) bool {
 }
 
 pub fn label(seconds: u64, storage: []u8) []const u8 {
-    return std.fmt.bufPrint(storage, "{s}  {d:0>2}:{d:0>2}", .{ i18n.tr("Stop recording"), seconds / 60, seconds % 60 }) catch i18n.tr("Stop recording");
+    return @import("controls_geometry.zig").durationLabel(seconds, storage);
 }
 
 fn tick(self: *Self) c_int {
@@ -170,6 +189,7 @@ fn disconnected(listener: *wl.Listener(*wl.Client), _: *wl.Client) void {
     const server: *Server = @fieldParentPtr("recording", self);
     self.client_destroy.link.remove();
     self.client = null;
+    self.window_id = null;
     if (self.timer) |timer| timer.remove();
     self.timer = null;
     server.scheduleFrames();
@@ -195,8 +215,9 @@ fn exited(owner: ?*anyopaque, _: *Child, status: ?u32) void {
             // The recorder reported the destination it actually published;
             // a name taken mid-recording was suffixed around, never
             // overwritten.
-            if (readPublished(result_fd, base)) |published_path| {
+            if (@import("recording_receipt.zig").readPublished(gpa, result_fd, base)) |published_path| {
                 defer gpa.free(published_path);
+                @import("folders.zig").remember(server, .recordings, published_path);
                 report(server, i18n.tr("Recording saved"), published_path);
                 return;
             }
@@ -215,77 +236,12 @@ fn exited(owner: ?*anyopaque, _: *Child, status: ?u32) void {
     report(server, i18n.tr("Recording failed"), i18n.tr("The screen recorder did not save a video."));
 }
 
-/// Parse exactly one complete newline-terminated path receipt. The child
-/// already published the file; failure here must never remove or republish it.
-fn parsePublishedReceipt(receipt: []const u8, base: []const u8) ?[]const u8 {
-    const destination = @import("destination.zig");
-    if (receipt.len < 2 or receipt.len > destination.max_path + 1) return null;
-    if (receipt[receipt.len - 1] != '\n') return null;
-    const line = receipt[0 .. receipt.len - 1];
-    if (std.mem.indexOfScalar(u8, line, '\n') != null or
-        std.mem.indexOfScalar(u8, line, '\r') != null or
-        std.mem.indexOfScalar(u8, line, 0) != null) return null;
-    if (std.mem.eql(u8, line, base)) return line;
-    const extension = std.fs.path.extension(base);
-    if (extension.len == 0 or !std.mem.endsWith(u8, line, extension)) return null;
-    const stem = base[0 .. base.len - extension.len];
-    if (!std.mem.startsWith(u8, line, stem)) return null;
-    const suffix = line[stem.len .. line.len - extension.len];
-    if (suffix.len != 4 or suffix[0] != '-') return null;
-    const number = std.fmt.parseInt(u16, suffix[1..], 10) catch return null;
-    if (number == 0 or number > destination.max_suffix) return null;
-    for (suffix[1..]) |digit| if (digit < '0' or digit > '9') return null;
-    return line;
-}
-
-/// The recorder's stdout has one bounded line. Read after child exit; reject
-/// missing, truncated or extra data. No stdout contents are trusted as paths
-/// unless they match the frozen capture base plus an allowed collision suffix.
-fn readPublished(fd: c_int, base: []const u8) ?[]u8 {
-    if (fd < 0) return null;
-    const destination = @import("destination.zig");
-    var buf: [destination.max_path + 2]u8 = undefined;
-    var len: usize = 0;
-    while (len < buf.len) {
-        const count = c.read(fd, buf[len..].ptr, buf.len - len);
-        if (count < 0) {
-            if (std.posix.errno(count) == .INTR) continue;
-            return null;
-        }
-        if (count == 0) break;
-        len += @intCast(count);
-    }
-    // An oversized or unterminated receipt is not a successful report.
-    if (len == buf.len) return null;
-    const line = parsePublishedReceipt(buf[0..len], base) orelse return null;
-    return gpa.dupe(u8, line) catch null;
-}
-
-test "recording receipt requires one complete path matching the frozen base" {
-    const testing = std.testing;
-    const base = "/tmp/Videos/Recordings/Recording-2026-12-12_16-46-00.mp4";
-    try testing.expectEqualStrings(base, parsePublishedReceipt(base ++ "\n", base).?);
-    try testing.expectEqualStrings(
-        "/tmp/Videos/Recordings/Recording-2026-12-12_16-46-00-001.mp4",
-        parsePublishedReceipt("/tmp/Videos/Recordings/Recording-2026-12-12_16-46-00-001.mp4\n", base).?,
-    );
-    for ([_][]const u8{
-        "",
-        base,
-        base ++ "\n\n",
-        base ++ "\n" ++ base ++ "\n",
-        base ++ "\r\n",
-        base ++ "other\n",
-        "/tmp/Videos/Recordings/other.mp4\n",
-        "/tmp/Videos/Recordings/Recording-2026-12-12_16-46-00-000.mp4\n",
-        "/tmp/Videos/Recordings/Recording-2026-12-12_16-46-00-1000.mp4\n",
-        "/tmp/Videos/Recordings/Recording-2026-12-12_16-46-00-abc.mp4\n",
-        "/tmp/Videos/Recordings/sub/Recording-2026-12-12_16-46-00.mp4\n",
-    }) |invalid| try testing.expect(parsePublishedReceipt(invalid, base) == null);
-}
-
 fn report(server: *Server, title: []const u8, body: []const u8) void {
     if (server.notifications) |manager| {
         _ = manager.postNotification(i18n.tr("Screen recording"), 0, "", title, body, &.{}, 1, false, true, 5500, "", null) catch {};
     }
+}
+
+test {
+    _ = @import("recording_receipt.zig");
 }

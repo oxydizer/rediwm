@@ -15,6 +15,7 @@ const Menu = @import("menu.zig").Menu;
 const a = std.heap.c_allocator;
 const app_layout = @import("app_layout.zig");
 const app_pointer = @import("app_pointer.zig");
+const app_text_field = @import("app_text_field.zig");
 const app_keyboard = @import("app_keyboard.zig");
 const app_actions = @import("app_actions.zig");
 const app_transfer = @import("app_transfer.zig");
@@ -89,6 +90,9 @@ pub const App = struct {
     ctrl: bool = false,
     shift: bool = false,
     rename_editor: rename.Editor = .{},
+    /// What an input method is composing in the focused text field.
+    preedit: @import("ui").input.Preedit = .{},
+    ime_generation: u64 = 0,
     last_click: i64 = 0,
     last_icon: ?usize = null,
     menu: bool = false,
@@ -390,6 +394,14 @@ pub const App = struct {
         return self.edit == .rename or self.edit == .file or self.edit == .folder;
     }
 
+    // app_text_field.zig
+    pub const focusedTextField = app_text_field.focusedTextField;
+    pub const textFieldItem = app_text_field.textFieldItem;
+    pub const pickerHeight = app_text_field.pickerHeight;
+    pub const insertComposed = app_text_field.insertComposed;
+    pub const setPreedit = app_text_field.setPreedit;
+    pub const textFieldCaret = app_text_field.textFieldCaret;
+
     // app_pointer.zig
     pub const motion = app_pointer.motion;
     pub const pointerMotion = app_pointer.pointerMotion;
@@ -399,6 +411,7 @@ pub const App = struct {
     pub const button = app_pointer.button;
     pub const pointerButton = app_pointer.pointerButton;
     pub const openSelected = app_pointer.openSelected;
+    pub const beginLaunch = app_pointer.beginLaunch;
     pub const endLaunch = app_pointer.endLaunch;
     pub const wantedCursor = app_pointer.wantedCursor;
     pub const syncCursor = app_pointer.syncCursor;

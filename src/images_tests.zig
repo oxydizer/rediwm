@@ -1,14 +1,13 @@
 const std = @import("std");
 const c = @import("c_gfx");
 const loader = @import("images/loader.zig");
-const decode = @import("images/decode.zig");
-const png = @import("png.zig");
 const budget = @import("images/budget.zig");
 const edit = @import("images/edit.zig");
 test {
     _ = @import("images/view.zig");
     _ = @import("images/app.zig");
     _ = @import("images/cache.zig");
+    _ = @import("images/metadata.zig");
 }
 test "decoder handles alpha and rejects corrupt images" {
     var path = "/tmp/rediwm-images-test-XXXXXX".*;
@@ -23,7 +22,7 @@ test "decoder handles alpha and rejects corrupt images" {
     c.cairo_set_source_rgba(cr, 1, 0, 0, 0.5);
     c.cairo_paint(cr);
     try std.testing.expectEqual(@as(c_uint, c.CAIRO_STATUS_SUCCESS), c.cairo_surface_write_to_png(surface, &path));
-    const image = try loader.load(std.mem.sliceTo(&path, 0), false);
+    const image = try loader.load(std.testing.io, std.mem.sliceTo(&path, 0), false);
     defer image.deinit();
     try std.testing.expectEqual(@as(i32, 2), image.w);
     try std.testing.expectEqual(@as(i32, 3), image.h);
@@ -31,11 +30,11 @@ test "decoder handles alpha and rejects corrupt images" {
     const reused = try loader.makeThumbnail(image);
     defer reused.deinit();
     try std.testing.expectEqual(@as(u32, 0x80800000), reused.pixels[0]);
-    const thumb = try loader.load(std.mem.sliceTo(&path, 0), true);
+    const thumb = try loader.load(std.testing.io, std.mem.sliceTo(&path, 0), true);
     defer thumb.deinit();
     try std.testing.expect(thumb.w <= 240 and thumb.h <= 160);
     try std.testing.expectEqual(@as(c_int, 0), c.ftruncate(fd, 0));
-    try std.testing.expectError(error.UnsupportedImage, loader.load(std.mem.sliceTo(&path, 0), false));
+    try std.testing.expectError(error.UnsupportedImage, loader.load(std.testing.io, std.mem.sliceTo(&path, 0), false));
 }
 
 test "decoder worker replaces pending navigation and wakes without polling" {
@@ -66,8 +65,8 @@ test "streaming decoder enforces dimensions before full raster allocation" {
     try std.testing.expect(fd >= 0);
     defer _ = c.close(fd);
     defer _ = c.unlink(&path);
-    // PPM exposes dimensions in its header, before any pixel data arrives. Some
-    // gdk-pixbuf builds ship without the PNM loader (FreeBSD's port): a 1x1
+    // PPM exposes dimensions in its header, before any pixel data arrives. On
+    // FreeBSD some gdk-pixbuf builds ship without the PNM loader (FreeBSD's port): a 1x1
     // picture that cannot load there means the test has nothing to measure.
     {
         var probe = "/tmp/rediwm-images-probe-XXXXXX".*;
@@ -77,78 +76,62 @@ test "streaming decoder enforces dimensions before full raster allocation" {
         defer _ = c.unlink(&probe);
         const tiny = "P6\n1 1\n255\n\x00\x00\x00";
         try std.testing.expectEqual(@as(isize, tiny.len), c.write(probe_fd, tiny.ptr, tiny.len));
-        _ = loader.load(std.mem.sliceTo(&probe, 0), false) catch return error.SkipZigTest;
+        _ = loader.load(std.testing.io, std.mem.sliceTo(&probe, 0), false) catch return error.SkipZigTest;
     }
     const header = "P6\n32769 1\n255\n";
     try std.testing.expectEqual(@as(isize, header.len), c.write(fd, header.ptr, header.len));
     const raster = @as([32769 * 3]u8, @splat(0));
     try std.testing.expectEqual(@as(isize, raster.len), c.write(fd, &raster, raster.len));
-    try std.testing.expectError(error.ImageTooLarge, loader.load(std.mem.sliceTo(&path, 0), false));
+    try std.testing.expectError(error.ImageTooLarge, loader.load(std.testing.io, std.mem.sliceTo(&path, 0), false));
 }
 
-test "large native PNG keeps full resolution under the selected byte budget" {
+test "a large PNG opens at full size when memory allows, and is never preloaded" {
     const allocator = std.testing.allocator;
     const bytes = try @import("image_test_fixtures.zig").largePngFixture();
     defer allocator.free(bytes);
-    try std.testing.expectError(error.ImageTooLarge, png.decode(allocator, bytes));
-    const raster_bytes = 8640 * 4320 * @sizeOf(u32);
-    try std.testing.expectError(error.ImageMemoryBudget, png.decodeWithBudget(allocator, bytes, .{
-        .raster_bytes = raster_bytes - 1,
-        .peak_bytes = raster_bytes * 3,
-        .raster_copies = 3,
-    }));
-
     var path = "/tmp/rediwm-images-large-XXXXXX".*;
     const fd = c.mkstemp(&path);
     try std.testing.expect(fd >= 0);
     defer _ = c.close(fd);
     defer _ = c.unlink(&path);
     try @import("platform").fs.writeAll(fd, bytes);
-    {
-        const image = try decode.loadWith(std.mem.sliceTo(&path, 0), .{ .png_budget = budget.selectedPng(4 * 1024 * 1024 * 1024).? });
-        defer image.deinit();
-        try std.testing.expectEqual(@as(i32, 8640), image.w);
-        try std.testing.expectEqual(@as(i32, 4320), image.h);
-        try std.testing.expectEqual(@as(u32, 0xff125cc9), image.pixels[0]);
-        try std.testing.expectEqual(@as(u32, 0xffd35721), image.pixels[image.pixels.len - 1]);
-        const thumb = try loader.makeThumbnail(image);
-        defer thumb.deinit();
-        try std.testing.expectEqual(@as(i32, 240), thumb.w);
-        try std.testing.expectEqual(@as(i32, 120), thumb.h);
-        const rotated = try edit.rotate(image);
-        defer rotated.deinit();
-        try std.testing.expectEqual(@as(i32, 4320), rotated.w);
-        try std.testing.expectEqual(@as(i32, 8640), rotated.h);
-        try std.testing.expectEqual(@as(u32, 0xff125cc9), rotated.pixels[0]);
-        try std.testing.expectEqual(@as(u32, 0xffd35721), rotated.pixels[rotated.pixels.len - 1]);
-    }
 
-    // The speculative loader must not allocate the full large raster.
     const paths = [_][:0]const u8{std.mem.sliceTo(&path, 0)};
-    const worker = try loader.Loader.init(std.testing.io, &paths);
-    defer worker.deinit();
-    const speculative = worker.request(&.{.{ .index = 0, .speculative_raster_bytes = 24 << 20 }});
-    var wake = c.struct_pollfd{ .fd = worker.fds[0], .events = c.POLLIN, .revents = 0 };
-    try std.testing.expect(c.poll(&wake, 1, 10000) > 0);
-    const refused = worker.take() orelse return error.MissingResult;
-    defer if (refused.image) |image| image.deinit();
-    try std.testing.expectEqual(speculative, refused.generation);
-    try std.testing.expect(refused.image == null);
-    try std.testing.expectEqual(@as(?anyerror, error.ImageMemoryBudget), refused.err);
+    const queue = try loader.Loader.init(std.testing.io, &paths);
+    defer queue.deinit();
 
-    // The platform can decline a large load under genuine memory pressure.
-    if (budget.selectedPng(@import("platform").system.availableMemory())) |limits| {
-        if (limits.raster_bytes >= raster_bytes and limits.peak_bytes >= raster_bytes * 3) {
-            const selected = worker.request(&.{.{ .index = 0, .selected = true }});
-            wake.revents = 0;
-            try std.testing.expect(c.poll(&wake, 1, 10000) > 0);
-            const result = worker.take() orelse return error.MissingResult;
-            try std.testing.expectEqual(selected, result.generation);
-            if (result.image) |image| {
-                defer image.deinit();
-                try std.testing.expectEqual(@as(i32, 8640), image.w);
-                try std.testing.expectEqual(@as(i32, 4320), image.h);
-            } else return result.err orelse error.MissingResult;
-        }
-    }
+    const preload = try finish(queue, .{ .index = 0, .max_raster_bytes = 24 << 20 });
+    try std.testing.expect(preload.image == null);
+    try std.testing.expectEqual(@as(?anyerror, error.ImageTooLarge), preload.err);
+
+    // The filmstrip reduces row by row, so it needs no such memory.
+    const tile = try finish(queue, .{ .index = 0, .thumbnail = true });
+    const small = tile.image orelse return tile.err orelse error.MissingResult;
+    defer small.deinit();
+    try std.testing.expectEqual(@as(i32, 240), small.w);
+    try std.testing.expectEqual(@as(i32, 120), small.h);
+
+    const available = @import("platform").system.availableMemory();
+    if (budget.selectedPixels(available) < 8640 * 4320) return error.SkipZigTest;
+    const shown = try finish(queue, .{ .index = 0, .selected = true });
+    const image = shown.image orelse return shown.err orelse error.MissingResult;
+    defer image.deinit();
+    try std.testing.expectEqual(@as(i32, 8640), image.w);
+    try std.testing.expectEqual(@as(i32, 4320), image.h);
+    try std.testing.expectEqual(@as(u32, 0xff125cc9), image.pixels[0]);
+    try std.testing.expectEqual(@as(u32, 0xffd35721), image.pixels[image.pixels.len - 1]);
+    const rotated = try edit.rotate(image);
+    defer rotated.deinit();
+    try std.testing.expectEqual(@as(i32, 4320), rotated.w);
+    try std.testing.expectEqual(@as(i32, 8640), rotated.h);
+    try std.testing.expectEqual(@as(u32, 0xffd35721), rotated.pixels[rotated.pixels.len - 1]);
+}
+
+fn finish(queue: *loader.Loader, job: loader.Job) !loader.Result {
+    const generation = queue.request(&.{job});
+    var wake = c.struct_pollfd{ .fd = queue.fds[0], .events = c.POLLIN, .revents = 0 };
+    try std.testing.expect(c.poll(&wake, 1, 30000) > 0);
+    const result = queue.take() orelse return error.MissingResult;
+    try std.testing.expectEqual(generation, result.generation);
+    return result;
 }

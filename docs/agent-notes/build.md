@@ -37,16 +37,24 @@ wlroots bindings in `src/wlr/AGENTS.md`.
   premultiplied RGBA bytes to native ARGB32 once. SVG text uses bundled
   Manrope so sandboxed clients do not need to scan system fonts.
 
-* **The compositor never calls GdkPixbuf.** Current gdk-pixbuf starts a
-  sandboxed glycin loader process per decode. Wallpapers (the loader, the
-  Appearance strip, the desktop's own) decode in-process through
-  `wallpaper_codec.c` (libjpeg, libpng, libwebp; `png.zig` stays the fast path
-  for plain PNGs): PNG, JPEG and still WebP only, chosen by content, EXIF
-  orientation ignored, at most 16384 px per edge and 100 Mpx. `nm -D
-  --undefined-only` on `rediwm` must show no `gdk_pixbuf_*`;
-  `python3 tests/wallpaper_codec.py` checks that and every variant against
-  Pillow (`--sanitize` adds ASan/UBSan). The Files and Images apps still fall
-  back to GdkPixbuf for formats their codecs lack (`src/files/AGENTS.md`).
+* **The compositor decodes no foreign image files.** Wallpapers (the loader,
+  the Appearance strip, the desktop's own) and clipboard previews go to the
+  sandboxed `rediwm-image-decode` through `images/full_client.zig`, which
+  receives the pixels in a memfd: PNG, JPEG and still WebP, chosen by content,
+  EXIF orientation and embedded profile applied, at most 16384 px per edge and
+  100 Mpx. RediWM's own wallpapers decode in process with `png.zig`, so login
+  starts nothing extra. FreeBSD has no worker yet and links
+  `wallpaper_codec.c` instead. The compositor never calls GdkPixbuf: `nm -D
+  --undefined-only` on `rediwm` must show no `gdk_pixbuf_*`, and on Linux it
+  links no libjpeg or libwebp. `python3 tests/wallpaper_codec.py` checks the
+  codec against Pillow (`--sanitize` adds ASan/UBSan), and
+  `python3 tests/photo_decode.py` and `tests/format_decode.py` the worker.
+  Files and Images decode everything there too. Only FreeBSD, which has no
+  worker, builds and links GdkPixbuf (`src/images/pixbuf.zig`).
+* **libheif is optional and opened at run time** (`src/images/heif.zig`), only
+  by the worker and only for a HEIC or AVIF file. Never link it: a missing
+  library would then stop every picture.
+  Still decoded in the compositor: icons that `png.zig` refuses, through Cairo.
 * `png.zig` reads only 8-bpc non-interlaced truecolor(+alpha).
 
 ## Memory
@@ -60,3 +68,40 @@ wlroots bindings in `src/wlr/AGENTS.md`.
   system; per-frame rasters stay below it. Window-sized caches that sit idle
   are released on a deadline (desktop canvas, Settings' repaint images), and
   the wallpaper is only a texture (`server/wallpaper.zig` `Wallpaper`).
+
+## Compositor without GLib
+
+The compositor uses the native D-Bus worker in `src/storage/volume_bus.zig`,
+the desktop handler catalog in `src/mime_handlers.zig`, and system TZif data
+in `src/clock/timezone.zig`. Keep direct GLib, GObject, GIO and librsvg calls
+out of the compositor. Use `readelf -d zig-out/bin/rediwm` to check direct
+dependencies. The normal build uses the distribution's HarfBuzz and libinput,
+which can load GLib indirectly through font shaping or libwacom.
+
+On Linux, `scripts/build-glib-free.sh` builds the compositor alone with private
+HarfBuzz and libinput libraries and checks the installed binary with `ldd`.
+The script requires Meson, Ninja, curl, tar, sha256sum, C and C++ compilers,
+libevdev and mtdev development files, and the usual compositor dependencies.
+The source archives are pinned by SHA-256. The script uses the system libinput
+quirks and udev data. The private build omits libwacom tablet identification.
+Keep `zig-out/glib-free/bin/rediwm` with its sibling `../lib/rediwm-core`.
+The runtime dependency check can fail if other distribution libraries pull in
+GLib. Run the headless check with the same binary.
+
+```sh
+scripts/build-glib-free.sh -Doptimize=ReleaseSafe
+python3 tests/startup_warmup.py --binary zig-out/glib-free/bin/rediwm
+```
+
+A full install includes a short-lived `rediwm-gsettings` helper for proxy
+preferences and GTK button layout backup and restore. Use `-Dgsettings=false`
+with a fresh prefix to omit the helper. Proxy configuration is unavailable
+without it. External tools such as `gsettings` for GTK theme
+notifications, bundled apps and test fixtures have their own dependencies.
+
+The native player, the torrent helper and Files' MPRIS link do not use GIO. Test direct ELF
+dependencies after a normal Linux build with
+`python3 tests/native_player_dependencies.py`. Files and Images link no GLib on
+Linux; a distro library can load it transitively. PDF printing uses the native D-Bus module, and `rediwm-pdf` needs
+GLib and GObject for Poppler. This is not a claim that the full install lacks
+GIO: the optional GSettings helper retains it.

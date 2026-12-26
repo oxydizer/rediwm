@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Files Trash view: restore, permanent delete, Restore All, Empty Trash and read-only rules.
 
-The trash is a fixture under a scratch XDG_DATA_HOME and `gio` is a fake, so
+The trash is a fixture under a scratch XDG_DATA_HOME, so
 nothing touches the host's trash. Ground truth is the filesystem.
 """
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -25,14 +24,6 @@ KEY_A, KEY_N, KEY_X, KEY_L, F2 = 30, 49, 45, 38, 60
 HOME, UP, LEFT, RIGHT, DOWN, DELETE, F10 = 102, 103, 105, 106, 108, 111, 68
 
 
-def fake_gio_empty(files):
-    # Non-Linux fallback only: mimic GIO removing payloads and leave the
-    # metadata for Files to reconcile. Never call the host's trash service.
-    return ('if [ "$#" = 2 ] && [ "$1" = trash ] && [ "$2" = --empty ]; then\n'
-            f'  exec find {shlex.quote(str(files))} -mindepth 1 -delete\n'
-            'fi\n')
-
-
 def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-files-trash-") as directory:
         tmp = Path(directory)
@@ -42,10 +33,9 @@ def run():
         files, info = trash / "files", trash / "info"
         for d in (home, trash, files, info, tmp / "bin", tmp / "state"):
             d.mkdir(mode=0o700, parents=True)
-        log = tmp / "gio.log"
 
         def put(name, origin, content="", folder=False, meta=True):
-            """A trashed entry, with the .trashinfo gio would have written."""
+            """A trashed entry, with its .trashinfo."""
             item = files / name
             if folder:
                 item.mkdir()
@@ -71,15 +61,6 @@ def run():
         (info / "ghost.txt.trashinfo").write_text("[Trash Info]\nPath=" + str(home / "ghost.txt") + "\n")
         if not empty_only:
             (trash / "directorysizes").write_text("5 50 d%20dir\n7 70 other\n")
-
-        # Log Move to Trash. The GIO empty fallback only touches the fixture.
-        gio = tmp / "bin" / "gio"
-        gio.write_text(
-            "#!/bin/sh\n" + fake_gio_empty(files) +
-            'if [ "$1" = trash ] && [ "$2" = -- ]; then shift 2; '
-            f'for p in "$@"; do echo "trash $p" >> "{log}"; done; exit 0; fi\n'
-            "exit 1\n")
-        gio.chmod(0o755)
 
         comp, comp_log = spawn_compositor(
             tmp, config_content="[compositor]\nxwayland = false\n",
@@ -153,9 +134,7 @@ def run():
                 def check_empty_trash():
                     # Empty Trash from the same menu. On Linux it is native (#198:
                     # rediwm_trash_empty removes each item together with its
-                    # pinned metadata and the size cache; `gio trash --empty`
-                    # remains the non-Linux path), so the fixture's ground truth
-                    # is the assertion, never the gio log.
+                    # pinned metadata and the size cache).
                     payload = files / "left.txt"
                     metadata = info / "left.txt.trashinfo"
                     orphan = info / "ghost.txt.trashinfo"
@@ -235,7 +214,6 @@ def run():
                 key(ENTER)
                 gone(files / "e.txt")
                 gone(info / "e.txt.trashinfo")
-                assert not log.exists() or "trash" not in log.read_text(), "Delete in Trash called gio trash"
                 assert (files / "c.txt").exists()
                 listed(4)
 
@@ -305,7 +283,7 @@ def run():
 
                 check_empty_trash()
 
-                # Elsewhere nothing changed: Move to Trash still goes through gio, and New works.
+                # Elsewhere nothing changed: Move to Trash and New work.
                 plain = tmp / "plain"
                 plain.mkdir()
                 (plain / "move-me.txt").write_text("m")
@@ -317,7 +295,11 @@ def run():
                 key(HOME)
                 delete_key()
                 key(ENTER)
-                wait_for(lambda: f"trash {plain / 'move-me.txt'}" in log.read_text(), "Move to Trash did not call gio trash")
+                wait_for(lambda: (files / "move-me.txt").is_file(), "Move to Trash did not fill the Trash")
+                assert f"Path={plain / 'move-me.txt'}\n" in (info / "move-me.txt.trashinfo").read_text()
+                gone(plain / "move-me.txt")
+                (files / "move-me.txt").unlink()
+                (info / "move-me.txt.trashinfo").unlink()
                 key(KEY_N, CTRL, SHIFT)
                 ipc.type_text("made")
                 key(ENTER)

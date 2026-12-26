@@ -255,6 +255,15 @@ vec2 liquid_source(vec2 p, out float lift) {
     return p - dx * along + lift * clamp(v / (1. - lift), 0., 1.) * across;
 }
 
+// Convert each sampled luma/chroma location before averaging a spread.
+vec4 sample_content(vec2 at) {
+    vec4 c = texture2D(tex, at);
+#ifdef EXTERNAL
+    if (yuv_coefficients.x > 0.) c = decode_planes(c.r, at);
+#endif
+    return c;
+}
+
 void main() {
     vec2 source = local;
     vec2 sample_uv = uv;
@@ -325,9 +334,9 @@ void main() {
         float slope = 0.;
         if (mode < -.5 && wall_extent.x > 0.) at = refract_wallpaper(at, slope);
         if (use_shape > 1.5)
-            c = .5 * (texture2D(tex, at - spread) + texture2D(tex, at + spread));
+            c = .5 * (sample_content(at - spread) + sample_content(at + spread));
         else
-            c = texture2D(tex, at);
+            c = sample_content(at);
         if (opaque > .5)
             c.a = 1.;
         if (mode < -.5 && fog_phase >= 0.) c.rgb = arctic_fog(c.rgb, at);

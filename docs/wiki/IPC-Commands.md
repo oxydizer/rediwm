@@ -77,7 +77,7 @@ Names are the wire names (`"command": "..."`). The CLI column is the
 | `hit_test` | `hit-test <x> <y> [--output]` | what's at those layout coordinates |
 | `get_scene_tree` | `scene-tree [--max-depth]` | scene node hierarchy |
 | `get_layer_surfaces` | `layers` | layer-shell surfaces |
-| `get_text_input` | `text-input` | input-method state and candidate placement, never the text |
+| `get_text_input` | `text-input` | input-method state, candidate placement and which shell panel it serves (`shell_field`), never the text |
 | `get_capture_state` | none | active screen capture sessions |
 | `get_idle_state` | none | idle state, deadlines, inhibitors |
 
@@ -87,7 +87,7 @@ Names are the wire names (`"command": "..."`). The CLI column is the
 | --- | --- |
 | `open_launcher` | `open-launcher` (or Action `open-launcher`); open the centered launcher |
 | `open_start_menu` | Action `open-start-menu` |
-| `open_control_center` | Action `open-control-center` |
+| `open_control_center` | Action `open-control-center`; optional `page` (`displays`, `network`, …). Starts or raises `rediwm-settings` |
 | `open_power_menu` | Action `open-power-menu` |
 | `open_appearance` | none |
 | `close_panel` | `close-panel <panel>` |
@@ -120,7 +120,7 @@ Names are the wire names (`"command": "..."`). The CLI column is the
 | Command | CLI | Notes |
 | --- | --- | --- |
 | **[auto]** `screenshot` | Action `screenshot` | `--output`, `--window`, `--mode`, `--include-cursor`, `--path`, `--save`. Raw params also take `crop` and `crop_space` (`logical` or `device`) |
-| **[auto]** `dump_buffer` | `dump-buffer <target>` | targets: `titlebar`, `skirt`, `start_menu`, `control_center`, `power_menu`, `taskbar`. `--id`, `--output` |
+| **[auto]** `dump_buffer` | `dump-buffer <target>` | targets: `titlebar`, `skirt`, `start_menu`, `power_menu`, `taskbar`. `--id`, `--output` |
 | **[auto]** `sample_pixels` | `sample-pixels <x> <y> <w> <h>` | an output's pixels as sRGB; IPC param `raw: true` reads the buffer it sends (PQ on an HDR output) |
 | `stop_all_capture` | none | ends every screen capture session |
 
@@ -174,6 +174,8 @@ These work without opening Settings.
 | `set_service_mode` | `service`, `mode`: `on`, `disabled`, `on-demand`. Changes boot policy only, doesn't start or stop the unit. `on-demand` needs an existing activation trigger and disables boot enablement. `deferred` returns `UnsupportedServiceMode`. Static and masked units are read-only |
 | `get_sounds` | theme and events, with enabled/available flags and resolved files |
 | `play_sound` | `event` from `get_sounds`. Plays with `paplay` from `PATH`, returns the PID, not "finished" |
+| `get_settings_state` | what the Settings window shows and the config file does not hold: displays and modes, input devices, workspaces and zones, power, brightness. `rediwm-settings` uses it; fields may change between versions |
+| `settings_action` | `action`: one of the changes in `src/ipc/protocol_settings.zig` that Settings asks the compositor for |
 | `get_wallpaper` | selection, resolved and displayed paths, dimensions, loading and fallback status |
 | `set_wallpaper` | `path`: a wallpaper name or a file, `""` restores the default. Decoding is async, poll `get_wallpaper` |
 | `get_theme` | theme `tokens`, theme file path (null if inline), dark mode. Colors are straight RGBA, 0 to 1 |

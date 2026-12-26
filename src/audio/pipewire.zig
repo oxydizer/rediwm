@@ -35,13 +35,35 @@ const pa = @import("c_pulse");
 
 const log = std.log.scoped(.audio);
 const Bass = opaque {};
-extern fn rediwm_bass_create(notify: *const fn (?*anyopaque) callconv(.c) void, data: ?*anyopaque) ?*Bass;
-extern fn rediwm_bass_destroy(bass: ?*Bass) void;
-extern fn rediwm_bass_get(bass: ?*Bass, gain: *f32, treble: *f32) c_int;
-extern fn rediwm_bass_set(bass: ?*Bass, gain: f32) bool;
-extern fn rediwm_bass_set_treble(bass: ?*Bass, treble: f32) bool;
-extern fn rediwm_bass_set_mute(bass: ?*Bass, muted: bool) bool;
-extern fn rediwm_bass_reconnect(bass: ?*Bass) void;
+/// The filter runs in the compositor alone; other audio clients have none.
+const bass_filter_built = !@import("../service_host.zig").in_settings;
+const bass_api = if (bass_filter_built) struct {
+    extern fn rediwm_bass_create(notify: *const fn (?*anyopaque) callconv(.c) void, data: ?*anyopaque) ?*Bass;
+    extern fn rediwm_bass_destroy(bass: ?*Bass) void;
+    extern fn rediwm_bass_get(bass: ?*Bass, gain: *f32, treble: *f32) c_int;
+    extern fn rediwm_bass_set(bass: ?*Bass, gain: f32) bool;
+    extern fn rediwm_bass_set_treble(bass: ?*Bass, treble: f32) bool;
+    extern fn rediwm_bass_set_mute(bass: ?*Bass, muted: bool) bool;
+    extern fn rediwm_bass_reconnect(bass: ?*Bass) void;
+} else struct {
+    fn rediwm_bass_create(_: *const fn (?*anyopaque) callconv(.c) void, _: ?*anyopaque) ?*Bass {
+        return null;
+    }
+    fn rediwm_bass_destroy(_: ?*Bass) void {}
+    fn rediwm_bass_get(_: ?*Bass, _: *f32, _: *f32) c_int {
+        return 0;
+    }
+    fn rediwm_bass_set(_: ?*Bass, _: f32) bool {
+        return false;
+    }
+    fn rediwm_bass_set_treble(_: ?*Bass, _: f32) bool {
+        return false;
+    }
+    fn rediwm_bass_set_mute(_: ?*Bass, _: bool) bool {
+        return false;
+    }
+    fn rediwm_bass_reconnect(_: ?*Bass) void {}
+};
 
 /// How long a mute waits for the bass filter's fade before muting the sink:
 /// the fade (bass_dsp.c MUTE_FADE_OUT, 200 ms) plus time for its last samples
@@ -107,11 +129,27 @@ pub const AudioManager = struct {
         set_slider_volume: f32,
         set_balance: f32,
     };
+    const ActionTarget = struct {
+        index: u32,
+        name: [255]u8 = undefined,
+        len: usize,
+        fn capture(index: u32, name: []const u8) ?ActionTarget {
+            if (name.len == 0 or name.len > 255) return null;
+            var result: ActionTarget = .{ .index = index, .len = name.len };
+            @memcpy(result.name[0..name.len], name);
+            return result;
+        }
+        fn matches(self: ActionTarget, index: u32, name: []const u8) bool {
+            return self.index == index and std.mem.eql(u8, self.name[0..self.len], name);
+        }
+    };
+    const QueuedAction = struct { action: Action, target: ?ActionTarget = null };
     bass: ?*Bass = null,
-    action_queue: [128]Action = undefined,
+    action_queue: [128]QueuedAction = undefined,
     action_head: usize = 0,
     action_len: usize = 0,
     action_current: ?Action = null,
+    action_target: ?ActionTarget = null,
     allocator: Allocator,
     mainloop: *pa.pa_threaded_mainloop,
     context: *pa.pa_context,
@@ -187,7 +225,7 @@ pub const AudioManager = struct {
         // PA's thread is not running yet, so no lock is needed.
         if (pa.pa_context_connect(context, null, pa.PA_CONTEXT_NOFAIL, null) < 0) self.connectionLostLocked();
         if (pa.pa_threaded_mainloop_start(mainloop) < 0) return error.MainloopStartFailed;
-        if (bass_filter) self.bass = rediwm_bass_create(bassChanged, self);
+        if (bass_filter) self.bass = bass_api.rediwm_bass_create(bassChanged, self);
         return self;
     }
 
@@ -230,7 +268,7 @@ pub const AudioManager = struct {
         self.bass = null;
         pa.pa_threaded_mainloop_unlock(self.mainloop);
         // The native loop may notify through the PA lock; stop it unlocked.
-        rediwm_bass_destroy(bass);
+        bass_api.rediwm_bass_destroy(bass);
         pa.pa_threaded_mainloop_lock(self.mainloop);
         self.initial_population_pending = false;
         if (self.reconnect_timer) |timer| {
@@ -288,16 +326,16 @@ pub const AudioManager = struct {
     pub fn getBass(self: *AudioManager) BassState {
         var gain: f32 = 0;
         var treble: f32 = 0;
-        const status = rediwm_bass_get(self.bass, &gain, &treble);
+        const status = bass_api.rediwm_bass_get(self.bass, &gain, &treble);
         return .{ .gain = gain, .treble = treble, .available = status != 0, .save_failed = status == 2 };
     }
 
     pub fn setBass(self: *AudioManager, gain: f32) bool {
-        return rediwm_bass_set(self.bass, gain);
+        return bass_api.rediwm_bass_set(self.bass, gain);
     }
 
     pub fn setTreble(self: *AudioManager, treble: f32) bool {
-        return rediwm_bass_set_treble(self.bass, treble);
+        return bass_api.rediwm_bass_set_treble(self.bass, treble);
     }
 
     fn wake(self: *AudioManager) void {
@@ -334,12 +372,13 @@ pub const AudioManager = struct {
         // Presses queued now would land long after they were made.
         self.initial_population_pending = false;
         self.action_current = null;
+        self.action_target = null;
         self.action_len = 0;
         // The sink a fade-out was for is gone, never muted; the filter
         // follows the reconnected server's mute state from its first list.
         if (self.mute_timer != null) {
             self.cancelSinkMute();
-            _ = rediwm_bass_set_mute(self.bass, false);
+            _ = bass_api.rediwm_bass_set_mute(self.bass, false);
         }
         self.clearDevicesLocked();
         _ = self.generation.fetchAdd(1, .monotonic);
@@ -418,6 +457,35 @@ pub const AudioManager = struct {
     }
 
     fn enqueueAction(self: *AudioManager, action: Action) void {
+        self.enqueueTargeted(.{ .action = action });
+    }
+
+    pub fn setDisplayedOutputVolume(self: *AudioManager, index: u32, name: []const u8, volume: f32) void {
+        if (!std.math.isFinite(volume)) return;
+        const target = ActionTarget.capture(index, name) orelse return;
+        self.enqueueTargeted(.{ .action = .{ .set_slider_volume = std.math.clamp(volume, 0, 1) }, .target = target });
+    }
+
+    // Keep Settings' existing level and balance semantics while binding
+    // queued operations to the displayed device, not a later default.
+    pub fn setDisplayedOutputLevel(self: *AudioManager, index: u32, name: []const u8, level: f32) void {
+        if (!std.math.isFinite(level)) return;
+        const target = ActionTarget.capture(index, name) orelse return;
+        self.enqueueTargeted(.{ .action = .{ .set_volume = std.math.clamp(level, 0, 1) }, .target = target });
+    }
+
+    pub fn setDisplayedBalance(self: *AudioManager, index: u32, name: []const u8, balance: f32) void {
+        if (!std.math.isFinite(balance)) return;
+        const target = ActionTarget.capture(index, name) orelse return;
+        self.enqueueTargeted(.{ .action = .{ .set_balance = std.math.clamp(balance, -1, 1) }, .target = target });
+    }
+
+    pub fn toggleDisplayedMute(self: *AudioManager, input: bool, index: u32, name: []const u8) void {
+        const target = ActionTarget.capture(index, name) orelse return;
+        self.enqueueTargeted(.{ .action = if (input) .mic_mute else .volume_mute, .target = target });
+    }
+
+    fn enqueueTargeted(self: *AudioManager, action: QueuedAction) void {
         self.lock();
         defer self.unlock();
         if (self.action_len == self.action_queue.len) return;
@@ -428,7 +496,9 @@ pub const AudioManager = struct {
 
     fn nextActionLocked(self: *AudioManager) void {
         if (self.initial_population_pending or self.action_current != null or self.action_len == 0) return;
-        self.action_current = self.action_queue[self.action_head];
+        const queued = self.action_queue[self.action_head];
+        self.action_current = queued.action;
+        self.action_target = queued.target;
         self.action_head = (self.action_head + 1) % self.action_queue.len;
         self.action_len -= 1;
         const pending = if (self.action_current.? == .mic_mute)
@@ -437,6 +507,7 @@ pub const AudioManager = struct {
             pa.pa_context_get_sink_info_by_name(self.context, "@DEFAULT_SINK@", actionSink, self);
         if (pending) |operation| pa.pa_operation_unref(operation) else {
             self.action_current = null;
+            self.action_target = null;
             self.action_len = 0;
         }
     }
@@ -498,7 +569,7 @@ pub const AudioManager = struct {
     /// device. Returns the sink operation, if one was sent, with `callback`.
     fn setMasterMuteLocked(self: *AudioManager, sink_index: u32, mute: bool, callback: pa.pa_context_success_cb_t) ?*pa.pa_operation {
         if (mute) {
-            if (rediwm_bass_set_mute(self.bass, true)) {
+            if (bass_api.rediwm_bass_set_mute(self.bass, true)) {
                 self.cancelSinkMute();
                 self.pending_mute_sink = sink_index;
                 self.mute_timer = pa.pa_context_rttime_new(self.context, pa.pa_rtclock_now() + mute_fade_delay_us, muteTimerCallback, self);
@@ -510,7 +581,7 @@ pub const AudioManager = struct {
         // come to fade back in.
         if (self.mute_timer != null) {
             self.cancelSinkMute();
-            _ = rediwm_bass_set_mute(self.bass, false);
+            _ = bass_api.rediwm_bass_set_mute(self.bass, false);
         }
         return pa.pa_context_set_sink_mute_by_index(self.context, sink_index, 0, callback, self);
     }
@@ -527,7 +598,7 @@ pub const AudioManager = struct {
     /// elsewhere (pavucontrol, a new default device).
     fn syncFilterMuteLocked(self: *AudioManager) void {
         for (self.sinks.items) |sink| {
-            if (sink.is_default) _ = rediwm_bass_set_mute(self.bass, sink.muted);
+            if (sink.is_default) _ = bass_api.rediwm_bass_set_mute(self.bass, sink.muted);
         }
     }
 
@@ -647,6 +718,7 @@ fn actionDone(_: ?*pa.pa_context, success: c_int, userdata: ?*anyopaque) callcon
     // Refresh even on failure: the OSD always follows actual server state.
     if (self.action_current != null and self.action_current.? == .mic_mute) self.refreshSourcesLocked(false) else self.refreshSinksLocked(false);
     self.action_current = null;
+    self.action_target = null;
     self.nextActionLocked();
 }
 
@@ -676,6 +748,12 @@ fn actionSink(_: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol: c_int, use
     }
     const sink = info orelse return;
     const action = self.action_current orelse return;
+    if (self.action_target) |target| {
+        if (!target.matches(sink.index, std.mem.span(sink.name))) {
+            actionDone(null, 0, userdata);
+            return;
+        }
+    }
     const pending = if (action == .volume_mute) blk: {
         const muted = sink.mute != 0 or self.mute_timer != null;
         break :blk self.setMasterMuteLocked(sink.index, !muted, actionDone) orelse {
@@ -749,6 +827,12 @@ fn actionSource(_: ?*pa.pa_context, info: ?*const pa.pa_source_info, eol: c_int,
     }
     const self: *AudioManager = @ptrCast(@alignCast(userdata.?));
     const source = info orelse return;
+    if (self.action_target) |target| {
+        if (!target.matches(source.index, std.mem.span(source.name))) {
+            actionDone(null, 0, userdata);
+            return;
+        }
+    }
     if (pa.pa_context_set_source_mute_by_index(self.context, source.index, if (source.mute == 0) 1 else 0, actionDone, self)) |operation| pa.pa_operation_unref(operation) else actionDone(null, 0, userdata);
 }
 
@@ -771,7 +855,7 @@ fn stateCallback(context: ?*pa.pa_context, userdata: ?*anyopaque) callconv(.c) v
                 log.info("reconnected to PipeWire/PulseAudio", .{});
                 // pipewire-pulse runs on PipeWire: if the filter lost the
                 // daemon too, it is worth retrying now (lock-free call).
-                rediwm_bass_reconnect(self.bass);
+                bass_api.rediwm_bass_reconnect(self.bass);
             }
         },
         pa.PA_CONTEXT_FAILED, pa.PA_CONTEXT_TERMINATED => self.connectionLostLocked(),
@@ -981,4 +1065,12 @@ fn freeSinkInputs(allocator: Allocator, items: []const SinkInputInfo) void {
         allocator.free(item.name);
         allocator.free(item.app_id);
     }
+}
+
+test "native volume view queued device intent rejects a replaced default" {
+    const target = AudioManager.ActionTarget.capture(42, "usb-audio").?;
+    try std.testing.expect(target.matches(42, "usb-audio"));
+    try std.testing.expect(!target.matches(43, "usb-audio"));
+    try std.testing.expect(!target.matches(42, "other"));
+    try std.testing.expect(AudioManager.ActionTarget.capture(42, "") == null);
 }

@@ -7,7 +7,7 @@ const panel = @import("../panel.zig");
 const client = @import("../../keys/client.zig");
 const model = @import("keys").model;
 const secure = @import("../../network/secure_allocator.zig").allocator;
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const Widget = ui.layout.Widget;
 const Allocator = std.mem.Allocator;
 pub const Form = enum { none, generate, passphrase, comment, label, trash };
@@ -18,6 +18,7 @@ pub const Section = struct {
     arena: std.heap.ArenaAllocator = .init(gpa),
     root: Widget = undefined,
     client: ?*client.Client = null,
+    provider: @import("../../secret_service/provider_probe.zig").Probe = .{},
     items: []const model.Item = &.{},
     selected: [64]u8 = undefined,
     selected_len: usize = 0,
@@ -54,6 +55,7 @@ pub const Section = struct {
         if (self.focused_len > 0) if (find(&self.root, self.focused[0..self.focused_len])) |widget| ui.input.current.focus(&cc.root, widget);
     }
     pub fn hide(self: *Section) void {
+        self.provider.cancel();
         self.clearSecrets();
         self.saveFields();
         if (self.client) |worker| worker.destroy();
@@ -118,7 +120,7 @@ pub fn build(self: *Section, cc: *panel.ControlCenter) void {
     self.items = &.{};
     self.root = @import("keys_ssh.zig").tree(self, cc, self.arena.allocator()) catch panel.outOfMemory();
     const width = @max(80, @as(f32, @floatFromInt(cc.panel_box.width)) - panel.sidebarWidth(cc) - 80);
-    wrap(cc.toplevel.render_scale, self.arena.allocator(), &self.root, width) catch {};
+    wrap(cc.window.scale, self.arena.allocator(), &self.root, width) catch {};
 }
 /// Turns text wider than `width` into wrapped paragraphs (also used by the
 /// Firewall section).
@@ -136,7 +138,6 @@ pub fn wrap(scale: f32, a: Allocator, widget: *Widget, width: f32) !void {
     for (widget.children) |*child| try wrap(scale, a, child, share);
 }
 pub fn start(self: *Section, cc: *panel.ControlCenter) !void {
-    if (cc.server.greeter_mode) return error.Greeter;
     if (self.client == null) self.client = try client.Client.create(cc.server.io, cc.server.wl_server.getEventLoop(), cc, changed);
 }
 pub fn copyInventory(self: *Section, a: Allocator, inventory: model.Inventory) !void {
@@ -156,7 +157,6 @@ pub fn failure(value: []const u8) []const u8 {
     if (std.mem.eql(u8, value, "InvalidPath")) return i18n.tr("Enter a filename without slashes or a leading dot.");
     if (std.mem.eql(u8, value, "MissingKeygen")) return i18n.tr("Install OpenSSH to generate or change keys.");
     if (std.mem.eql(u8, value, "InvalidText") or std.mem.eql(u8, value, "InvalidPassphrase")) return i18n.tr("Use at most 512 bytes without line breaks or control characters.");
-    if (std.mem.eql(u8, value, "MissingTrashTool")) return i18n.tr("Install gio to move keys to Trash.");
     return i18n.tr("The key operation could not be completed. Refresh and try again.");
 }
 pub const cancel = @import("keys_forms.zig").cancel;

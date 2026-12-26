@@ -65,10 +65,11 @@ pub fn syncMaterial(material: *material_scene.Material, output: *Output, node: *
         .final = final,
         .radius = tokens.popup_radius,
         .reveal = projector.reveal,
+        .projected = true,
         .fill = tokens.popup_bg orelse tokens.window_bg,
     });
     material.cutOutSmoke(node, &projector.cutouts);
-    projector.restack(node);
+    projector.restack(node, material);
 }
 
 pub fn configureGlass(effect: *?*glass.Effect, engine: ?*glass.Engine, node: *sn.Buffer, factor: f32, surface: Surface) void {
@@ -149,27 +150,5 @@ pub fn paintTail(buf: *PanelBuffer, scale: f32, height: f32, tail: f32, tip: f32
     }
 }
 
-pub fn cardPalette(theme: ui.theme.Theme) ui.theme.Theme {
-    var result = theme;
-    result.window_fg = theme.popup_card_fg orelse theme.window_fg;
-    result.fg = theme.popup_card_fg orelse theme.fg;
-    result.window_dim = theme.popup_card_dim orelse theme.window_dim;
-    result.dim = theme.popup_card_dim orelse theme.dim;
-    result.faint = theme.popup_card_dim orelse theme.faint;
-    if (theme.popup_card_bg != null) {
-        result.surface_hover = theme.accent;
-        result.surface_hover[3] = 0.18;
-        result.border_soft = theme.popup_card_border orelse theme.border_soft;
-    }
-    return result;
-}
-
-pub fn card(renderer: *ui.paint.Renderer, x: f32, y: f32, w: f32, h: f32) void {
-    const palette = renderer.palette.?;
-    renderer.fillRect(x, y, w, h, .{
-        .color = palette.popup_card_bg orelse palette.surface_hover,
-        .radius = palette.popup_card_radius,
-        .border_width = if (palette.popup_card_border != null) 1 else 0,
-        .border_color = palette.popup_card_border orelse palette.border_soft,
-    });
-}
+pub const cardPalette = @import("popup_cards.zig").cardPalette;
+pub const card = @import("popup_cards.zig").card;

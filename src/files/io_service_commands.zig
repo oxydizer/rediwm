@@ -83,9 +83,9 @@ pub const TransferRequest = struct {
 pub const DeletionKind = enum {
     /// `rm -r` on each path.
     delete,
-    /// `gio trash` on each path.
+    /// Each path to the Trash of its filesystem (`trash_put.zig`).
     trash,
-    /// `gio trash --empty`, then the orphaned metadata under `trash_dir`.
+    /// Everything in the home Trash, `trash_dir`.
     empty_trash,
     /// Top-level entries of the Trash view, with their metadata.
     delete_from_trash,

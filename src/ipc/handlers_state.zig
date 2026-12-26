@@ -80,10 +80,7 @@ pub fn handleStateRequest(
                     .result_count = start_menu.model.results.len,
                 };
             }
-            var cc_data: ?protocol.PanelStateData = null;
-            if (server.input.open_control_center) |cc| {
-                cc_data = controlCenterState(cc, now);
-            }
+            const cc_data = controlCenterState(server, now);
             var pm_data: ?protocol.PanelStateData = null;
             if (target_out.power_menu) |power_menu| {
                 pm_data = .{

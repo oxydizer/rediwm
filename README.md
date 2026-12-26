@@ -114,10 +114,10 @@ See [installation and packaging](docs/installation.md) for details.
 <details>
 <summary><b>openSUSE Tumbleweed · Build from source</b></summary>
 
-Tumbleweed uses a source build with the system wlroots 0.20 package. There is no prebuilt openSUSE archive. To install v0.4.1 on a fresh checkout, run the installer from that release with `--build`.
+Tumbleweed uses a source build with the system wlroots 0.20 package. There is no prebuilt openSUSE archive. To install v0.4.2 on a fresh checkout, run the installer from that release with `--build`.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/oxydizer/rediwm/v0.4.1/scripts/install.sh | REDIWM_REF=v0.4.1 sh -s -- --build
+curl -fsSL https://raw.githubusercontent.com/oxydizer/rediwm/v0.4.2/scripts/install.sh | REDIWM_REF=v0.4.2 sh -s -- --build
 ```
 
 The installer uses Zypper for build dependencies, including FFmpeg and libva. Leave `REDIWM_PRIVATE_WLROOTS` disabled on openSUSE. If you already have a RediWM source checkout, the installer reuses it; update that checkout first.
@@ -163,9 +163,13 @@ The build requires **Zig 0.17**, **wlroots 0.20**, Rust and Cargo 1.85 or newer,
 <details>
 <summary><b>Full dependency list</b></summary>
 
+For a Linux compositor-only build with no GLib in the runtime library tree, see
+[the private HarfBuzz and libinput build](docs/agent-notes/build.md#compositor-without-glib).
+It omits libwacom tablet identification and the optional GSettings helper.
+
 Zig builds the resvg adapter with Cargo using `src/svg/Cargo.lock`. For an offline build, first run `cargo fetch --locked --manifest-path src/svg/Cargo.toml` while connected.
 
-Wayland, wayland-protocols, xkbcommon, libxcb (including xcb-xinput), pixman, libdrm, GBM, libudev, FreeType, HarfBuzz, Fontconfig, GdkPixbuf, PangoCairo, libinput, PAM, libpulse, libpipewire-0.3, Poppler GLib, libarchive, libjpeg, libpng, libwebp, giflib and libtiff (Linux image worker), FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample), libva, CUPS and GNU Readline.
+Wayland, wayland-protocols, xkbcommon, libxcb (including xcb-xinput), pixman, libdrm, GBM, EGL, GLES, libudev, FreeType, HarfBuzz, Fontconfig, PangoCairo, libinput, PAM, libpulse, libpipewire-0.3, Poppler GLib, libarchive, libjpeg, libpng, libwebp, giflib, libtiff and Little CMS 2 (Linux image worker), FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample), libva, CUPS and GNU Readline.
 
 </details>
 

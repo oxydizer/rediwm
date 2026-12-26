@@ -3,6 +3,7 @@
 // The D3.6 contrast gate toggles REDIWM_D3_GPU around its diagnostic draws.
 #define _POSIX_C_SOURCE 200809L
 #include "scene_pass.c"
+#include "scene_pass_sync.c"
 #include "scene_pass_draw.c"
 #include "scene_pass_target.c"
 #include "scene_pass_backdrop.c"
@@ -11,7 +12,10 @@
 #include "scene_pass_color.c"
 #include "scene_pass_yuv.c"
 #include "scene_graph.h"
+#include "gles/internal.h"
+#include <fcntl.h>
 #include <math.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -50,7 +54,7 @@ static void read_pixels(struct rediwm_scene_renderer *r, struct wlr_buffer *b, u
     }
     struct gl_state state;
     assert(scene_pass_enter(r, &state));
-    glBindFramebuffer(GL_FRAMEBUFFER, wlr_gles2_renderer_get_buffer_fbo(r->renderer, b));
+    glBindFramebuffer(GL_FRAMEBUFFER, gles_buffer_fbo(r->renderer, b));
     glReadPixels(0, 0, b->width, b->height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     assert(glGetError() == GL_NO_ERROR);
     scene_pass_leave(r, &state);
@@ -119,6 +123,7 @@ static struct wlr_texture *texture_create(struct wlr_renderer *renderer, bool op
 #include "scene_pass_test_upload.c"
 #include "scene_pass_test_blend.c"
 #include "scene_pass_test_parity.c"
+#include "scene_pass_test_gles_failure.c"
 #include "scene_pass_test_reveal.c"
 #include "scene_pass_test_integration.c"
 #include "scene_pass_test_shapes.c"
@@ -129,28 +134,97 @@ static struct wlr_texture *texture_create(struct wlr_renderer *renderer, bool op
 #include "scene_pass_test_linear.c"
 #include "scene_pass_test_gaussian.c"
 
+// A separate process for leak checking. The reference renderer and the
+// YUV fixture open third-party EGL/GBM devices of their own.
+static void check_owned_lifetimes(bool vulkan) {
+    enum { cycles = 50 };
+    for (int i = 0; i < cycles; i++) {
+        struct wl_display *display = wl_display_create();
+        assert(display);
+        struct wl_event_loop *loop = wl_display_get_event_loop(display);
+        struct wlr_backend *backend = wlr_headless_backend_create(loop);
+        assert(backend);
+        struct wlr_renderer *renderer = vulkan ? rediwm_owned_vulkan_create(backend) : rediwm_owned_gles_create(backend);
+        assert(renderer);
+        struct wlr_allocator *allocator = vulkan ? rediwm_owned_vulkan_allocator(renderer) :
+            rediwm_owned_gles_allocator(renderer);
+        assert(allocator);
+        struct rediwm_scene_renderer *scene = rediwm_scene_renderer_create_for_output(renderer, allocator, loop);
+        assert(scene);
+        struct wlr_buffer *output = rediwm_scene_allocate_buffer(scene, allocator, DRM_FORMAT_XRGB8888, WIDTH, HEIGHT);
+        assert(output);
+        struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(renderer, output, NULL);
+        assert(pass);
+        clear(pass);
+        assert(wlr_render_pass_submit(pass));
+        struct wlr_texture *texture = wlr_texture_from_buffer(renderer, output);
+        if (vulkan) {
+            // The last output may go away while a reader still owns a texture.
+            rediwm_scene_renderer_destroy(scene);
+            assert(!wlr_renderer_begin_buffer_pass(renderer, output, NULL));
+        }
+        uint8_t pixel[4];
+        assert(texture && wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
+            .src_box = {0, 0, 1, 1}, .data = pixel, .stride = sizeof(pixel), .format = DRM_FORMAT_ABGR8888}));
+        assert(abs(pixel[0] - 28) <= 1 && abs(pixel[1] - 59) <= 1 && abs(pixel[2] - 94) <= 1);
+        wlr_texture_destroy(texture);
+        if (vulkan) {
+            scene = rediwm_scene_renderer_create_for_output(renderer, allocator, loop);
+            assert(scene);
+            pass = wlr_renderer_begin_buffer_pass(renderer, output, NULL);
+            assert(pass);
+            clear(pass);
+            assert(wlr_render_pass_submit(pass));
+        }
+        wlr_buffer_drop(output);
+        rediwm_scene_renderer_destroy(scene);
+        wlr_allocator_destroy(allocator);
+        wlr_renderer_destroy(renderer);
+        wlr_backend_destroy(backend);
+        wl_display_destroy(display);
+    }
+    if (!vulkan) eglReleaseThread();
+    printf("PASS: %d owned %s device, output, capture and teardown cycles\n", cycles, vulkan ? "Vulkan" : "EGL");
+}
+
 int main(int argc, char **argv) {
+    const bool vk_lifetime = argc == 2 && strcmp(argv[1], "--owned-vulkan-lifetime") == 0;
+    if (vk_lifetime || (argc == 2 && strcmp(argv[1], "--owned-lifetime") == 0)) {
+        check_owned_lifetimes(vk_lifetime);
+        return 0;
+    }
     const bool hdr_only = argc == 2 && strcmp(argv[1], "--hdr") == 0;
-    const bool vulkan = argc == 2 && strcmp(argv[1], "--vulkan") == 0;
-    wlr_log_init(WLR_ERROR, NULL);
+    const bool owned_vk = argc == 2 && strcmp(argv[1], "--owned-vulkan") == 0;
+    const bool owned = owned_vk || (argc == 2 && strcmp(argv[1], "--owned-gles") == 0);
+    const bool vulkan = owned_vk || (argc == 2 && strcmp(argv[1], "--vulkan") == 0);
+    wlr_log_init(owned ? WLR_INFO : WLR_ERROR, NULL);
     struct wl_display *display = wl_display_create();
     assert(display);
     struct wlr_backend *backend = wlr_headless_backend_create(wl_display_get_event_loop(display));
     assert(backend);
-    struct wlr_renderer *renderer = wlr_renderer_autocreate(backend);
-    assert(renderer && (vulkan ? rediwm_renderer_is_vulkan(renderer) : wlr_renderer_is_gles2(renderer)));
-    struct wlr_allocator *allocator = wlr_allocator_autocreate(backend, renderer);
+    struct wlr_renderer *renderer = owned_vk ? rediwm_owned_vulkan_create(backend) :
+        owned ? rediwm_owned_gles_create(backend) : wlr_renderer_autocreate(backend);
+    assert(renderer && (owned_vk ? rediwm_renderer_is_owned_vulkan(renderer) :
+        owned ? rediwm_renderer_is_owned_gles(renderer) :
+        vulkan ? rediwm_renderer_is_vulkan(renderer) : wlr_renderer_is_gles2(renderer)));
+    struct wlr_allocator *allocator = owned_vk ? rediwm_owned_vulkan_allocator(renderer) :
+        owned ? rediwm_owned_gles_allocator(renderer) :
+        wlr_allocator_autocreate(backend, renderer);
     assert(allocator);
     fixture_loop = wl_display_get_event_loop(display);
     struct rediwm_scene_renderer *r = rediwm_scene_renderer_create_for_output(renderer, allocator, fixture_loop);
     fixture_renderer = r;
     fixture_allocator = allocator;
-    reference_renderer = vulkan ? wlr_gles2_renderer_create_with_drm_fd(wlr_renderer_get_drm_fd(renderer)) : renderer;
+    reference_renderer = vulkan || owned ? wlr_gles2_renderer_create_with_drm_fd(wlr_renderer_get_drm_fd(renderer)) : renderer;
     assert(reference_renderer);
     assert(r);
     assert(rediwm_scene_renderer_enable_external(r));
     assert(rediwm_scene_renderer_enable_external(r)); // idempotent
     struct wlr_buffer *actual = target(allocator), *expected = target(allocator);
+    if (owned) {
+        check_shm_damage(renderer, actual);
+        check_output_storage(renderer, allocator, actual);
+    }
     if (vulkan) {
 #ifdef REDIWM_HAS_VULKAN
         attachment_backing(actual, expected);
@@ -161,8 +235,8 @@ int main(int argc, char **argv) {
     }
     if (hdr_only) {
         linear_gates(r, allocator);
-        external_yuv(r, actual, expected, false);
-        external_yuv(r, actual, expected, true);
+        external_yuv(r, actual, expected, false, false);
+        external_yuv(r, actual, expected, true, false);
         if (r->has_vao) {
             r->has_vao = false;
             linear_gates(r, allocator);
@@ -182,11 +256,17 @@ int main(int argc, char **argv) {
     pane_strokes(r, actual);
     card_edges(r, actual);
     linear_gates(r, allocator);
-    external_yuv(r, actual, expected, false);
-    external_yuv(r, actual, expected, true);
+    external_yuv(r, actual, expected, false, false);
+    external_yuv(r, actual, expected, true, false);
+    if (owned_vk) {
+        external_yuv(r, actual, expected, false, true);
+        external_yuv(r, actual, expected, true, true);
+    }
     ribbon_gate(r, actual);
     if (!vulkan) external_texture(r, allocator, actual, expected);
     synchronization(r, actual);
+    gles_binding_failure(r, allocator);
+    gles_completion_failure(r, allocator, actual);
     shaped_gates(r, allocator);
     assert(rediwm_scene_renderer_enable_backdrops(r));
     assert(rediwm_scene_renderer_enable_backdrops(r)); // idempotent
@@ -205,12 +285,40 @@ int main(int argc, char **argv) {
     }
     gate_paired_gaussian(r, actual, allocator);
 done:
+    if (owned) {
+        // A backend can keep presenting after we discard a swapchain.
+        // Check pixels through a fresh renderer after renderer teardown.
+        struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(renderer, actual, NULL);
+        assert(pass);
+        wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
+            .box = {0, 0, WIDTH, HEIGHT}, .color = {1, 0, 1, 1}, .blend_mode = WLR_RENDER_BLEND_MODE_NONE});
+        assert(wlr_render_pass_submit(pass));
+        wlr_buffer_lock(actual);
+    }
     rediwm_scene_renderer_destroy(r);
     wlr_buffer_drop(actual);
     wlr_buffer_drop(expected);
     wlr_allocator_destroy(allocator);
     if (reference_renderer != renderer) wlr_renderer_destroy(reference_renderer);
     wlr_renderer_destroy(renderer);
+    if (owned) {
+        struct wlr_dmabuf_attributes dma;
+        assert(wlr_buffer_get_dmabuf(actual, &dma));
+        for (int i = 0; i < dma.n_planes; i++) assert(fcntl(dma.fd[i], F_GETFD) >= 0);
+        struct wlr_renderer *reader = owned_vk ? rediwm_owned_vulkan_create(backend) : rediwm_owned_gles_create(backend);
+        assert(reader);
+        struct wlr_texture *image = wlr_texture_from_buffer(reader, actual);
+        uint8_t pixel[4];
+        assert(image && wlr_texture_read_pixels(image, &(struct wlr_texture_read_pixels_options){
+            .src_box = {WIDTH / 2, HEIGHT / 2, 1, 1}, .format = DRM_FORMAT_ABGR8888,
+            .data = pixel, .stride = sizeof(pixel)}));
+        assert(pixel[0] == 255 && pixel[1] == 0 && pixel[2] == 255 && pixel[3] == 255);
+        wlr_texture_destroy(image);
+        wlr_renderer_destroy(reader);
+        wlr_buffer_unlock(actual);
+        for (int i = 0; i < dma.n_planes; i++) assert(fcntl(dma.fd[i], F_GETFD) == -1);
+        puts("PASS: presentation retains storage across allocator and renderer teardown");
+    }
     wlr_backend_destroy(backend);
     wl_display_destroy(display);
     puts("scene pass gates passed");

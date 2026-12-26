@@ -180,6 +180,14 @@ capture_dirty: bool = true,
 capture_sessions: usize = 0,
 recording_seconds: ?u64 = null,
 recording_saving: bool = false,
+recording_completed: bool = false,
+capture_completion_anim: Anim = .{ .to = 1 },
+capture_completion_progress: f32 = 1,
+capture_completion_seconds: ?u64 = null,
+capture_tip: @import("ui_tooltip.zig") = .{},
+capture_tip_target: Target = .none,
+capture_tip_anchor: ?wlr.Box = null,
+capture_tip_label: ?[]const u8 = null,
 
 start: start_button.State = .{},
 start_logo: ?icon_service.Entry = null,
@@ -188,10 +196,11 @@ chips: std.ArrayList(ChipState) = .empty,
 // Stable window IDs in taskbar presentation order. This is deliberately
 // independent of `world.toplevels`, which remains the focus/raise stack.
 chip_order: std.ArrayList(u64) = .empty,
-tray: [tray_count]TrayState = .{ .{ .kind = .volume }, .{ .kind = .wifi }, .{ .kind = .power }, .{ .kind = .wired }, .{ .kind = .input_source }, .{ .kind = .desktop_mode }, .{ .kind = .transfers } },
+tray: [tray_count]TrayState = .{ .{ .kind = .volume }, .{ .kind = .wifi }, .{ .kind = .power }, .{ .kind = .wired }, .{ .kind = .input_source }, .{ .kind = .desktop_mode }, .{ .kind = .transfers }, .{ .kind = .notifications } },
 // Touchpad scrolling over the input source item, gathered into steps.
 source_scroll: f32 = 0,
 capture_hover: Anim = .{},
+capture_dismiss_hover: Anim = .{},
 capture_press: Anim = .{ .to = 1 },
 hover_target: Target = .none,
 // Where the pointer is over the bar (bar-local logical px), null when it is
@@ -230,6 +239,8 @@ network_offline: bool = false,
 // automatic Wi-Fi and Ethernet items. Pushed by `network.Manager`; its
 // `input_sources` part comes from `input_sources.Manager`.
 network_presence: taskbar_items.Presence = .{},
+notification_unread: usize = 0,
+notification_dnd: bool = false,
 // While offline the wifi icon also blinks (one cycle a second) so a dropped
 // connection stands out. A real deadline only while offline: the timer is
 // created on first need, disarmed on reconnect, and each tick repaints just
@@ -264,12 +275,12 @@ pub const TitleBackground = taskbar_types.TitleBackground;
 pub const ChipPaint = taskbar_types.ChipPaint;
 
 // New kinds come last so the IPC tray indices of the others stay put.
-pub const TrayKind = enum { volume, wifi, power, wired, input_source, desktop_mode, transfers };
+pub const TrayKind = enum { volume, wifi, power, wired, input_source, desktop_mode, transfers, notifications };
 pub const tray_count = @typeInfo(TrayKind).@"enum".field_names.len;
 
 pub const AppKind = enum { file_explorer, notes, terminal, settings, text_doc, browser, other };
 
-pub const Target = union(enum) { none, clock, battery, start_button, chip: *Toplevel, tray: usize, capture_indicator };
+pub const Target = union(enum) { none, clock, battery, start_button, chip: *Toplevel, tray: usize, capture_indicator, capture_folder, capture_dismiss };
 
 pub fn targetEql(first: Target, second: Target) bool {
     return switch (first) {
@@ -286,6 +297,8 @@ pub fn targetEql(first: Target, second: Target) bool {
             else => false,
         },
         .capture_indicator => second == .capture_indicator,
+        .capture_folder => second == .capture_folder,
+        .capture_dismiss => second == .capture_dismiss,
     };
 }
 
@@ -330,6 +343,8 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
         .glass_effect = glass_effect,
         .battery_state = server.power_policy.state,
         .network_offline = if (server.network) |network| network.offline() else false,
+        .notification_unread = if (server.notifications) |mgr| mgr.unreadCount() else 0,
+        .notification_dnd = if (server.notifications) |mgr| mgr.dnd else false,
         .network_presence = presence: {
             var presence: taskbar_items.Presence = if (server.network) |network| network.presence() else .{};
             presence.input_sources = if (server.input_sources) |sources| sources.switchable() else false;
@@ -339,6 +354,8 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
         .clock_minute = @divFloor(c_time.time(null), 60),
         .timer = undefined,
     };
+    bar.capture_tip.create(tree) catch {};
+    errdefer bar.capture_tip.deinit();
     bar.node_data = .{ .role = .{ .taskbar = bar } };
     scene_data.SceneData.attach(&bar.node_data, &buffer_node.node);
     scene_data.SceneData.attach(&bar.node_data, &start_node.node);
@@ -367,6 +384,7 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
 pub fn destroy(bar: *Taskbar) void {
     if (bar.server.tray) |tray_mgr| tray_mgr.closeMenu();
     bar.server.input.detachTaskbar(bar);
+    bar.capture_tip.deinit();
     bar.timer.remove();
     if (bar.blink_timer) |timer| timer.remove();
     if (bar.reveal_timer) |timer| timer.remove();
@@ -457,6 +475,15 @@ pub fn applyInputSource(bar: *Taskbar, presence_changed: bool) void {
     bar.wlr_output.scheduleFrame();
 }
 
+/// The frame tick reconciles completion geometry and starts its transition.
+pub fn applyCaptureFolders(bar: *Taskbar) void {
+    bar.tray_dirty = @splat(true);
+    bar.clock_dirty = true;
+    bar.capture_dirty = true;
+    bar.markDirty(paint_tray | paint_clock | paint_capture);
+    bar.wlr_output.scheduleFrame();
+}
+
 /// Files' transfers changed (`transfers/hooks.zig`). Only the icon repaints
 /// unless the item appears or goes, which moves its neighbors.
 pub fn applyTransfers(bar: *Taskbar, present: bool) void {
@@ -471,6 +498,15 @@ pub fn applyTransfers(bar: *Taskbar, present: bool) void {
         bar.tray_dirty[@backingInt(TrayKind.transfers)] = true;
         bar.markDirty(paint_tray);
     }
+    bar.wlr_output.scheduleFrame();
+}
+
+pub fn applyNotifications(bar: *Taskbar, unread: usize, dnd: bool) void {
+    if (bar.notification_unread == unread and bar.notification_dnd == dnd) return;
+    bar.notification_unread = unread;
+    bar.notification_dnd = dnd;
+    bar.tray_dirty[@backingInt(TrayKind.notifications)] = true;
+    bar.markDirty(paint_tray);
     bar.wlr_output.scheduleFrame();
 }
 
@@ -544,7 +580,7 @@ pub fn markPaintCauseFromTarget(target: Target) u8 {
         .start_button => paint_start,
         .chip => paint_chips,
         .tray => paint_tray,
-        .capture_indicator => paint_capture,
+        .capture_indicator, .capture_folder, .capture_dismiss => paint_capture,
     };
 }
 
@@ -600,6 +636,9 @@ pub const clockX = taskbar_layout.clockX;
 pub const trayItem = taskbar_layout.trayItem;
 pub const itemShown = taskbar_layout.itemShown;
 pub const capturing = taskbar_layout.capturing;
+pub const captureCompleted = taskbar_layout.captureCompleted;
+pub const captureCompletionBoxes = taskbar_layout.captureCompletionBoxes;
+pub const recordingBoxes = taskbar_layout.recordingBoxes;
 pub const captureWidth = taskbar_layout.captureWidth;
 pub const captureLabelWidth = taskbar_layout.captureLabelWidth;
 pub const captureX = taskbar_layout.captureX;

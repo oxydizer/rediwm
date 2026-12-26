@@ -57,7 +57,6 @@ test "Open With reserves five list rows in both hosts" {
 
     const a = std.testing.allocator;
     var entries: [1]associations.Applications.Entry = @splat(.{
-        .app = @ptrFromInt(1),
         .name = "Editor",
         .icons = &.{},
         .is_default = true,
@@ -86,7 +85,6 @@ test "Open With geometry shares compact hit targets with keyboard navigation" {
     const h = picker.minimumContentHeight();
     const a = std.testing.allocator;
     var entries: [6]associations.Applications.Entry = @splat(.{
-        .app = @ptrFromInt(1),
         .name = "Editor",
         .icons = &.{},
         .is_default = false,
@@ -148,7 +146,6 @@ test "Open With geometry shares compact hit targets with keyboard navigation" {
 test "Open With clicks act on the control under the pointer" {
     const a = std.testing.allocator;
     var entries: [3]associations.Applications.Entry = @splat(.{
-        .app = @ptrFromInt(1),
         .name = "Editor",
         .icons = &.{},
         .is_default = false,
@@ -185,7 +182,6 @@ test "Open With clicks act on the control under the pointer" {
 test "Open With search Escape and wheel behavior stay host-neutral" {
     const a = std.testing.allocator;
     var entries: [12]associations.Applications.Entry = @splat(.{
-        .app = @ptrFromInt(1),
         .name = "Browser",
         .id = "browser.desktop",
         .icons = &.{},
@@ -278,11 +274,11 @@ test "both Open With draw paths paint the same compact search field" {
     try std.testing.expectEqualStrings("", state.search_edit.text.items);
 
     try std.testing.expectEqual(rect, state.searchRect(w, h));
-    state.drawWindow(cr, w, h, 0, 0, cfg, std.testing.io);
+    state.drawWindow(cr, w, h, 0, 0, cfg, std.testing.io, "");
     try std.testing.expectEqual(files_field, hashField(searchPixels(surface, w), x, right, y));
 
     try state.search_edit.set(std.testing.allocator, "A very long search that will scroll horizontally when its caret is at the end of the field");
-    state.drawWindow(cr, w, h, 0, 0, cfg, std.testing.io);
+    state.drawWindow(cr, w, h, 0, 0, cfg, std.testing.io, "");
     try std.testing.expect(state.search_edit.scroll > 0);
     try std.testing.expectEqual(@as(?picker.Action, .none), state.searchKey(c.XKB_KEY_Return, false, w, h));
 
@@ -293,7 +289,7 @@ test "both Open With draw paths paint the same compact search field" {
     var shortcuts = picker.State.initShortcuts(std.testing.allocator, &.{});
     defer shortcuts.deinit();
     try std.testing.expectEqual(@as(f64, 0), shortcuts.searchRect(w, h).h);
-    shortcuts.drawWindow(cr, w, h, 0, 0, cfg, std.testing.io);
+    shortcuts.drawWindow(cr, w, h, 0, 0, cfg, std.testing.io, "");
     const shortcut_pixels = searchPixels(surface, w);
     for (shortcut_pixels[0..h]) |row| try std.testing.expect(std.mem.indexOfScalar(u32, &row, field_color) == null);
 }

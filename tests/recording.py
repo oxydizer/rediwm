@@ -614,9 +614,18 @@ def run_custom_dirs():
         config = tmp / ".config"
         config.mkdir()
         (config / "user-dirs.dirs").write_text('XDG_VIDEOS_DIR="$HOME/My Films"\n')
+        data = tmp / "data"
+        apps = data / "applications"
+        apps.mkdir(parents=True)
+        opener = tmp / "open-folder"
+        marker = tmp / "opened-recordings"
+        opener.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/opened-recordings"\n')
+        opener.chmod(0o755)
+        (apps / "recording-test-files.desktop").write_text(
+            f"[Desktop Entry]\nName=Recording Test Files\nType=Application\nExec={opener} %U\nMimeType=inode/directory;\n")
         process, log = spawn_compositor(
-            tmp, scale="1", config_content="[compositor]\nxwayland = false\n",
-            env_extra={"HOME": str(tmp), "WLR_RENDERER_ALLOW_SOFTWARE": "1"},
+            tmp, scale="1", config_content='[compositor]\nxwayland = false\ndefault_file_manager = "recording-test-files.desktop"\n',
+            env_extra={"HOME": str(tmp), "XDG_DATA_HOME": str(data), "WLR_RENDERER_ALLOW_SOFTWARE": "1"},
         )
         try:
             with IPCClient(tmp, timeout=15) as ipc:
@@ -631,15 +640,34 @@ def run_custom_dirs():
                 wait_for_capture_sessions(ipc, 1, "recording session did not start")
                 wait_for(lambda: next(shots.glob("*.part-*"), None), "recorder received no frames")
                 assert not (tmp / "Videos").exists(), "the default destination was created beside the configured one"
-                # The shortcut toggles stop; the clip publishes its staged
-                # bytes onto the first free name and reports it.
-                recording_shortcut(ipc)
+                # Duration is not a stop target: it is a separate read-only label.
+                ui = UIDriver(ipc)
+                duration = ui.panel_target("taskbar", "capture_duration")
+                stop = ui.panel_target("taskbar", "capture_indicator")
+                assert duration["role"] == "text" and stop["role"] == "button", (duration, stop)
+                assert duration["global_box"]["x"] < stop["global_box"]["x"], (duration, stop)
+                ui.panel_click("taskbar", "capture_duration")
+                wait_for_capture_sessions(ipc, 1, "elapsed-time label stopped the recorder")
+                ui.panel_hover("taskbar", "capture_indicator")
+                wait_for(lambda: any(w.get("semantic_id") == "capture_tooltip" and w.get("label") == "Stop recording" and w.get("visible") for w in ui.widgets("taskbar")), "Stop tooltip missing")
+                # The symbolic Stop button publishes its staged bytes.
+                ui.panel_click("taskbar", "capture_indicator")
                 region = wait_for(lambda: next(iter(published(shots)), None), "recording did not save")
                 assert RECORDING_NAME.match(region.name), region.name
                 assert probe(region) == clean.size, "configured-destination recording has the wrong dimensions"
                 wait_for_capture_sessions(ipc, 0, "recording did not stop")
+                ui = UIDriver(ipc)
+                wait_for(lambda: any(w.get("semantic_id") == "capture_folder" and w.get("visible") for w in ui.widgets("taskbar")), "completed recording controls not visible")
+                assert not any(w.get("semantic_id") == "capture_duration" and w.get("visible") for w in ui.widgets("taskbar")), "elapsed time survived completion"
+                assert not marker.exists(), "recording completion launched Files without a click"
+                ui.panel_click("taskbar", "capture_folder")
+                wait_for(marker.exists, "Open recordings folder did not launch the configured file manager")
+                assert marker.read_text().strip() == shots.as_uri(), marker.read_text()
+                ui.panel_click("taskbar", "capture_dismiss")
+                wait_for(lambda: not any(w.get("semantic_id") in ("capture_folder", "capture_dismiss") and w.get("visible") for w in ui.widgets("taskbar")), "dismissed controls still visible")
+                assert region.exists(), "dismiss removed the published recording"
                 assert process.poll() is None
-                print("screen recording: configured XDG destination passed")
+                print("screen recording: configured XDG destination and completion controls passed")
         except Exception:
             log.flush()
             print(Path(log.name).read_text()[-10000:])
@@ -912,10 +940,92 @@ def run():
     print("screen recording: picker, fractional crop, targeted stop, and lock passed")
 
 
+def run_window():
+    """Qualify exact native window capture rather than screen-region cropping."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-window-recording-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        client = tmp / "client"
+        process, log = spawn_compositor(
+            tmp, scale="1.5", outputs="1", renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
+            config_content="[compositor]\nxwayland = false\n[animations]\nenabled = false\n",
+            env_extra={"HOME": str(tmp), "XDG_CACHE_HOME": str(tmp / "cache"), "WLR_RENDERER_ALLOW_SOFTWARE": "1"})
+        children = []
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
+                windows = []
+                for app_id, green in (("rediwm.window-video-bottom", False), ("rediwm.window-video-top", True)):
+                    child_env = dict(env, CAPTURE_APP_ID=app_id)
+                    if green:
+                        child_env["CAPTURE_GREEN"] = "1"
+                    with (tmp / (app_id + ".log")).open("w") as out:
+                        child = subprocess.Popen([str(client)], stdin=subprocess.PIPE, stdout=out,
+                                                 stderr=out, text=True, env=child_env)
+                    children.append(child)
+                    win = wait_for(lambda: next((w for w in ipc.get_windows() if w["app_id"] == app_id), None),
+                                   "window did not map")
+                    wait_for(lambda: "presented\n" in (tmp / (app_id + ".log")).read_text(), "window not presented")
+                    windows.append(win)
+                bottom, top = windows
+                assert 0 < top["x"] - bottom["x"] < 200 and 0 < top["y"] - bottom["y"] < 150, windows
+                box = ipc.get_window_debug(bottom["id"])["client_box"]
+                output = ipc.get_outputs()[0]
+                x, y = box["x"] + 10 - output["x"], box["y"] + 10 - output["y"]
+                shots = tmp / "Videos" / "Recordings"
+
+                def open_picker():
+                    ipc.move_cursor(x, y, output=output["name"])
+                    recording_shortcut(ipc)
+                    click_picker_button(ipc, "window")
+
+                open_picker()
+                ipc.key_press("Escape")
+                ipc.wait_for_frame()
+                assert not shots.exists()
+                open_picker()
+                ipc.move_cursor(x, y, output=output["name"])
+                ipc.wait_for_frame()
+                ipc.pointer_button(272, True)
+                ipc.pointer_button(272, False)
+                state = wait_for_capture_sessions(ipc, 1, "window recording failed")
+                assert state["sessions"] == [{"output": None, "window_id": bottom["id"]}], state
+                wait_for(lambda: next(shots.glob("*.part-*"), None), "window has no frames")
+                time.sleep(1.1)
+                # Selected window closure must finalize without another source.
+                children[0].stdin.write("quit\n")
+                children[0].stdin.flush()
+                movie = wait_for(lambda: next(iter(published(shots)), None), "closing window did not finalize recording")
+                assert probe(movie, minimum_duration=.9) == (200, 150), "window raster must be 1x logical client content"
+                png = tmp / "first.png"
+                subprocess.run(["ffmpeg", "-v", "error", "-i", str(movie), "-frames:v", "1",
+                                "-threads", "1", str(png)], check=True, timeout=8)
+                with Image.open(png) as image:
+                    r, g, b = image.convert("RGB").getpixel((50, 50))
+                    assert r > 220 and g < 40 and b < 40, (r, g, b)
+                wait_for_capture_sessions(ipc, 0, "window close left capture session")
+                assert process.poll() is None
+        except Exception:
+            log.flush()
+            print(Path(log.name).read_text()[-10000:])
+            raise
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    stop_process(child)
+            stop_process(process)
+            log.close()
+    print("window recording: cancel, exact source, occlusion, 1x raster and close finalization passed")
+
+
 if __name__ == "__main__":
     from recorder_gpu import run_gpu_capture, run_gpu_performance, run_gpu_profile, run_timings
 
-    if "--hdr-capture" in sys.argv:
+    if "--window" in sys.argv:
+        run_window()
+    elif "--hdr-capture" in sys.argv:
         run_hdr()
     elif "--software-fallback" in sys.argv:
         run_software_fallback()

@@ -39,7 +39,7 @@ pub fn launchResult(menu: *StartMenu, index: usize) void {
     if (result.is_settings) {
         if (Output.fromWlr(menu.wlr_output)) |output| {
             output.closeStartMenu();
-            output.toggleControlCenter();
+            output.openSettings(.any);
         }
         return;
     }
@@ -71,7 +71,9 @@ pub fn handleKey(
 ) bool {
     const edit_mods = ui.input.Mods{ .shift = mods.shift };
     if (state == .released) return true;
-    if (menu.mode == .clipboard) {
+    if (menu.mode == .emoji) {
+        if (@import("menu_emoji.zig").key(menu, keysym, mods)) return true;
+    } else if (menu.mode == .clipboard) {
         if (@import("menu_clipboard.zig").key(menu, keysym, mods)) return true;
     } else if (startKey(menu, keysym, mods)) return true;
 
@@ -235,6 +237,7 @@ pub fn onQueryEdited(menu: *StartMenu) void {
     if (menu.dispatcher.focused) |focused| {
         if (std.meta.activeTag(focused.kind) == .text_input) {
             const val = focused.kind.text_input.value;
+            if (menu.mode == .emoji) return @import("menu_emoji.zig").search(menu, val);
             if (menu.mode == .clipboard) return @import("menu_clipboard.zig").search(menu, val);
             const snap = menu.server.start_menu_catalog.retainSnapshot();
             defer snap.release();

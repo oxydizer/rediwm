@@ -42,8 +42,7 @@ What each is for:
   `xwayland`, a GPU driver (`drm-kmod` and its firmware package) and a
   monospace font for the editor tests (`dejavu`). The login stack is probed
   with `tools/freebsd-probe/login-probe.sh`.
-* **Only with `-Dtransfers`** (off on FreeBSD): `libtorrent-rasterbar2`,
-  `json-glib`.
+* **Only with `-Dtransfers`** (off on FreeBSD): `libtorrent-rasterbar2`.
 
 ## Build
 

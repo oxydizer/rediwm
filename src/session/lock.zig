@@ -35,13 +35,10 @@ const lock_input = @import("lock_input.zig");
 pub const c = @import("c");
 const text_field = ui.widgets.field;
 const SecretInput = ui.widgets.secret_input.Input;
-const Auth = opaque {};
+const authentication = @import("lock_auth.zig");
+const Auth = authentication.Auth;
 extern fn rediwm_account([*]u8, usize, [*]u8, usize, [*]u8, usize) c_int;
 extern fn rediwm_secret_clear([*]u8, usize) void;
-pub extern fn rediwm_auth_start([*:0]const u8) ?*Auth;
-pub extern fn rediwm_auth_poll(*Auth) c_int;
-pub extern fn rediwm_auth_fd(*Auth) c_int;
-pub extern fn rediwm_auth_destroy(*Auth) void;
 
 pub fn clearKeyScratch(bytes: []u8) void {
     rediwm_secret_clear(bytes.ptr, bytes.len);
@@ -145,6 +142,8 @@ pub const Lock = struct {
         server.switcher.cancel();
         server.screenshot_selector.cancel();
         server.locker = self;
+        // Settings drops what it typed and shows nothing new until unlocked.
+        server.settingsChanged();
         @import("../effects/desktop_cube.zig").cancelAll(server);
         @import("../storage/session_owner.zig").configure(server, server.config.automount_removable);
         server.clipboard_history.read.cancel();
@@ -155,13 +154,6 @@ pub const Lock = struct {
         if (server.xwayland) |xwayland| xwayland.pointer_queue.reset(xwayland);
         self.refreshLayoutLabel();
         if (server.bluetooth) |bluetooth| bluetooth.closed();
-        if (server.input.open_control_center) |cc| {
-            cc.bluetooth.clearPin();
-            cc.key_settings.clearSecrets();
-            if (cc.key_settings.client) |client| client.cancel();
-            cc.firewall.hide();
-            cc.refresh();
-        }
         @import("../extra_protocols.zig").rediwm_protocols_revoke(server.extra_protocols);
         if (server.input.gesture == .compositor_swipe) server.input.handleSwipeEnd(0, true);
         server.world.mini_map.hide();
@@ -225,7 +217,7 @@ pub const Lock = struct {
     /// so a crash restarts locked, and logind's LockedHint.
     pub fn announce(server: *Server, locked: bool) void {
         @import("activation.zig").reportLocked(server.environ, locked);
-        if (server.power) |power| power.lockChanged(locked);
+        if (server.power) |power| power.link.lockChanged(locked);
     }
 
     /// Whether every available output has committed a frame with the lock
@@ -241,7 +233,7 @@ pub const Lock = struct {
     /// An output committed a covered frame, went dark or went away.
     pub fn outputCovered(self: *Lock) void {
         if (self.client) |client| client.checkLocked();
-        if (self.covered()) if (self.server.power) |power| power.lockCovered();
+        if (self.covered()) if (self.server.power) |power| power.link.lockCovered();
     }
 
     pub const showAccount = lock_account.showAccount;
@@ -274,8 +266,7 @@ pub const Lock = struct {
         self.timer.remove();
         @import("greeter_leave.zig").deinit(self);
         if (self.power_child) |child| child.detach();
-        if (self.auth_source) |source| source.remove();
-        if (self.auth) |auth| rediwm_auth_destroy(auth);
+        authentication.cancel(self);
         if (self.greeter) |greeter| {
             self.clearAccountAppearance();
             greeter.destroy();
@@ -296,6 +287,7 @@ pub const Lock = struct {
         server.input.seat.keyboardClearFocus();
         server.input.seat.pointerClearFocus();
         server.locker = null;
+        server.settingsChanged();
         @import("../storage/session_owner.zig").configure(server, server.config.automount_removable);
         // Clear undo across the lock boundary.
         server.undo.clear();
@@ -331,7 +323,6 @@ pub const Lock = struct {
     pub const powerExited = lock_events.powerExited;
     pub const tick = lock_events.tick;
 
-    pub const authReady = lock_input.authReady;
     pub const submit = lock_input.submit;
     pub const submitGreeter = lock_input.submitGreeter;
     pub const choose = lock_input.choose;

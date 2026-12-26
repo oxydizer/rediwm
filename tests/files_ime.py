@@ -128,7 +128,15 @@ def run():
                 key(60)  # F2
                 wait_for(lambda: ime_surrounds() > before, "rename field was not advertised to the IME")
                 wait_surround("中文.txt")
-                ime_send("preedit-text 新")  # Replacing the selected stem drops it first.
+                # Composing over the selected stem deletes nothing: canceled,
+                # the name is whole again, and only the commit replaces it.
+                ime_send("preedit-text 新")
+                time.sleep(.2)
+                ime_send("preedit-text ")
+                time.sleep(.2)
+                assert not any(line.startswith("surround .txt") for line in ime_text().splitlines()), \
+                    "composing deleted the selected stem"
+                ime_send("preedit-text 新")
                 time.sleep(.2)
                 ime_send("commit-text 中文文件")
                 wait_surround("中文文件.txt")
@@ -170,7 +178,19 @@ def run():
                 wait_for(lambda: ime_events("activate") > activations,
                          "Files did not re-activate the IME after focus returned")
                 wait_for(lambda: ime_events("im-done") > dones, "IME state did not arrive after focus returned")
+                # Focus came back at once, so Files' disable for the leave may
+                # still be on its way: the compositor then activates from the
+                # old state, and Files' disable and enable follow. A commit
+                # sent in between answers an old state and is dropped.
+                def settled():
+                    before = ime_events("im-done")
+                    time.sleep(.3)
+                    ime_send("sync")
+                    return ime_events("im-done") == before
+
+                wait_for(settled, "IME state never settled after focus returned")
                 ime_send("commit-text " + str(home / "另一个"))
+                wait_surround(str(home / "另一个"))
                 key(28)
                 title("另一个")
                 print("PASS: the input method is re-activated after focus returns")

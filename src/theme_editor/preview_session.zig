@@ -187,13 +187,13 @@ pub const Session = struct {
 
 /// A fresh state directory means a first session, whose welcome would cover
 /// the preview (and hold the Control Center, so Settings would not open):
-/// mark it as seen, as `control_center/welcome.zig` does once shown.
+/// mark it as seen, as `session/settings_app.zig` does once shown.
 fn skipWelcome(io: Io, a: A, root: []const u8) !void {
     const marker = try std.fs.path.join(a, &.{ root, "state/rediwm", welcome_marker });
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = marker, .data = "" });
 }
 
-/// The file `control_center/welcome.zig` looks for in rediwm's state directory.
+/// The file `session/settings_app.zig` looks for in rediwm's state directory.
 const welcome_marker = "welcome-shown";
 
 /// Writes `path` through a temporary file and a rename, so readers never see

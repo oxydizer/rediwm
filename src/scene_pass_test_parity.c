@@ -27,7 +27,9 @@ static void parity(struct rediwm_scene_renderer *r, struct wlr_buffer *actual,
             paint(pass, t, tr, filter, crop, alpha, partial ? &clip : NULL, shape);
             assert(wlr_render_pass_submit(pass));
             int d = compare(r, actual, expected);
-            if (d > 1 && !(r->vk && partial && filter == WLR_SCALE_FILTER_BILINEAR && d == 2 &&
+            // Two independently rounded bilinear samples can differ by two
+            // after alpha blending. Require both to match the CPU reference.
+            if (d > 1 && !(partial && filter == WLR_SCALE_FILTER_BILINEAR && d == 2 &&
                     both_match_bilinear_reference(r, actual, expected, opaque, tr, crop, alpha, &clip))) {
                 fprintf(stderr, "parity: shaped=%d opaque=%d transform=%d filter=%d crop=%d partial=%d diff=%d\n",
                     shaped, opaque, tr, filter, crop, partial, d);
@@ -185,18 +187,7 @@ static void external_texture(struct rediwm_scene_renderer *r, struct wlr_allocat
     struct wlr_texture *reference = wlr_texture_from_buffer(r->renderer, source);
     assert(reference);
     struct wlr_dmabuf_attributes dma;
-    assert(wlr_buffer_get_dmabuf(source, &dma) && dma.n_planes == 1);
-    EGLint attrs[32] = {EGL_WIDTH, dma.width, EGL_HEIGHT, dma.height,
-        EGL_LINUX_DRM_FOURCC_EXT, dma.format, EGL_DMA_BUF_PLANE0_FD_EXT, dma.fd[0],
-        EGL_DMA_BUF_PLANE0_OFFSET_EXT, dma.offset[0], EGL_DMA_BUF_PLANE0_PITCH_EXT, dma.stride[0]};
-    int n = 12;
-    if (dma.modifier != DRM_FORMAT_MOD_INVALID) {
-        attrs[n++] = EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT;
-        attrs[n++] = dma.modifier & UINT32_MAX;
-        attrs[n++] = EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT;
-        attrs[n++] = dma.modifier >> 32;
-    }
-    attrs[n] = EGL_NONE;
+    assert(wlr_buffer_get_dmabuf(source, &dma));
     PFNEGLCREATEIMAGEKHRPROC create_image = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
     PFNEGLDESTROYIMAGEKHRPROC destroy_image = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
     PFNGLEGLIMAGETARGETTEXTURE2DOESPROC bind_image =
@@ -204,7 +195,7 @@ static void external_texture(struct rediwm_scene_renderer *r, struct wlr_allocat
     assert(create_image && destroy_image && bind_image);
     struct gl_state state;
     assert(scene_pass_enter(r, &state));
-    EGLImageKHR image = create_image(state.display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
+    EGLImageKHR image = gles_import_image(create_image, state.display, &dma, WLR_COLOR_ENCODING_NONE, WLR_COLOR_RANGE_NONE);
     assert(image != EGL_NO_IMAGE_KHR);
     struct wlr_gles2_texture_attribs a = {.target = GL_TEXTURE_EXTERNAL_OES, .has_alpha = true};
     glGenTextures(1, &a.tex);
@@ -272,52 +263,56 @@ static void external_texture(struct rediwm_scene_renderer *r, struct wlr_allocat
     wlr_buffer_drop(source);
     puts("PASS: external-OES EGLImage matches wlroots across all transforms and filters, plain and shaped");
 }
-// Driver-converted YUV. A linear NV12 dmabuf is imported by wlroots exactly as a
-// video client's would be. Mesa reports it external-only, so both passes must
-// sample it through samplerExternalOES and leave the YUV->RGB conversion to the
-// driver. Mesa's gbm cannot allocate NV12, so a linear R8 buffer 1.5x as tall is
-// described as two planes of one dmabuf (chroma on a page boundary), as a video
-// client would send it. This covers the external program with real YUV; it does
-// not cover other drivers' conversion or any tiled/compressed modifier.
+// A decoder can supply two planes in one allocation or in separate
+// DMA-BUFs. Allow for 64 KiB plane alignment on NVIDIA in both cases.
+static bool linear_planes(int drm_fd, struct wlr_dmabuf_attributes *dma, bool disjoint) {
+    struct gbm_device *gbm = drm_fd >= 0 ? gbm_create_device(drm_fd) : NULL;
+    if (!gbm) return false;
+    enum { pitch = 256, padded_rows = 256 };
+    struct gbm_bo *luma = gbm_bo_create(gbm, pitch, disjoint ? padded_rows : padded_rows * 2,
+        GBM_FORMAT_R8, GBM_BO_USE_LINEAR);
+    struct gbm_bo *chroma = disjoint ? gbm_bo_create(gbm, pitch, padded_rows, GBM_FORMAT_R8, GBM_BO_USE_LINEAR) : luma;
+    bool ok = luma && chroma && gbm_bo_get_modifier(luma) == DRM_FORMAT_MOD_LINEAR &&
+        gbm_bo_get_modifier(chroma) == DRM_FORMAT_MOD_LINEAR;
+    if (ok) {
+        dma->modifier = DRM_FORMAT_MOD_LINEAR;
+        dma->n_planes = 2;
+        dma->stride[0] = gbm_bo_get_stride(luma);
+        dma->stride[1] = gbm_bo_get_stride(chroma);
+        dma->offset[1] = disjoint ? 0 : dma->stride[0] * padded_rows;
+        dma->fd[0] = gbm_bo_get_fd(luma);
+        dma->fd[1] = gbm_bo_get_fd(chroma);
+        assert(dma->fd[0] >= 0 && dma->fd[1] >= 0);
+    }
+    if (luma) gbm_bo_destroy(luma);
+    if (disjoint && chroma) gbm_bo_destroy(chroma);
+    gbm_device_destroy(gbm);
+    return ok;
+}
+
 static void external_yuv(struct rediwm_scene_renderer *r, struct wlr_buffer *actual,
-        struct wlr_buffer *expected, bool deep) {
+        struct wlr_buffer *expected, bool deep, bool disjoint) {
     enum { YW = 64, YH = 64 };
     if (!r->vk && !r->has_external) { puts("SKIP: external-OES unavailable"); return; }
     const uint32_t format = deep ? DRM_FORMAT_P010 : DRM_FORMAT_NV12;
     const struct wlr_drm_format_set *formats = wlr_renderer_get_texture_formats(r->renderer, WLR_BUFFER_CAP_DMABUF);
     if (r->vk && (!formats || !wlr_drm_format_set_has(formats, format, DRM_FORMAT_MOD_LINEAR))) {
-        printf("SKIP: wlroots does not advertise linear %s\n", deep ? "P010" : "NV12");
+        printf("SKIP: renderer does not advertise linear %s\n", deep ? "P010" : "NV12");
         return;
     }
     int drm_fd = wlr_renderer_get_drm_fd(r->renderer);
-    struct gbm_device *gbm = NULL;
-    struct gbm_bo *bo = NULL;
     uint64_t linear = DRM_FORMAT_MOD_LINEAR;
     struct wlr_drm_format request = {.format = format, .len = 1, .capacity = 1, .modifiers = &linear};
-    // NVIDIA accepts allocator-created NV12. Intel requires decoder-style
-    // planes in one linear bo because its GBM allocator requires render usage.
-    struct wlr_buffer *allocated = r->vk ? wlr_allocator_create_buffer(fixture_allocator, YW, YH, &request) : NULL;
-    struct wlr_dmabuf_attributes dma = {0};
+    struct wlr_buffer *allocated = r->vk && !disjoint ?
+        wlr_allocator_create_buffer(fixture_allocator, YW, YH, &request) : NULL;
+    struct wlr_dmabuf_attributes dma = {.width = YW, .height = YH, .format = format};
     if (allocated) {
         struct wlr_dmabuf_attributes borrowed;
         assert(wlr_buffer_get_dmabuf(allocated, &borrowed));
         assert(wlr_dmabuf_attributes_copy(&dma, &borrowed));
-    } else {
-        gbm = drm_fd >= 0 ? gbm_create_device(drm_fd) : NULL;
-        bo = gbm ? gbm_bo_create(gbm, deep ? YW * 2 : YW, YH * 3 / 2, GBM_FORMAT_R8, GBM_BO_USE_LINEAR) : NULL;
-        if (!bo || gbm_bo_get_modifier(bo) != DRM_FORMAT_MOD_LINEAR) {
-            printf("SKIP: gbm cannot allocate a linear buffer for %s\n", deep ? "P010" : "NV12");
-            if (bo) gbm_bo_destroy(bo);
-            if (gbm) gbm_device_destroy(gbm);
-            return;
-        }
-        uint32_t stride = gbm_bo_get_stride(bo);
-        dma = (struct wlr_dmabuf_attributes){.width = YW, .height = YH, .format = format,
-            .modifier = linear, .n_planes = 2, .offset = {0, stride * YH}, .stride = {stride, stride}};
-        for (int i = 0; i < 2; i++) {
-            dma.fd[i] = gbm_bo_get_fd(bo);
-            assert(dma.fd[i] >= 0);
-        }
+    } else if (!linear_planes(drm_fd, &dma, disjoint)) {
+        printf("SKIP: gbm cannot allocate a linear buffer for %s\n", deep ? "P010" : "NV12");
+        return;
     }
     assert(dma.n_planes == 2);
     size_t lengths[2];
@@ -353,11 +348,17 @@ static void external_yuv(struct rediwm_scene_renderer *r, struct wlr_buffer *act
         munmap(maps[plane], lengths[plane]);
     }
     struct wlr_texture *texture = wlr_texture_from_dmabuf(r->renderer, &dma);
+#ifdef REDIWM_HAS_VULKAN
+    if (rediwm_renderer_is_owned_vulkan(r->renderer)) {
+        if (disjoint) assert(!vk_attachment_backing(&dma));
+        assert(texture);
+    }
+#endif
     struct wlr_gles2_texture_attribs a = {0};
     if (texture && r->vk) {
         a.target = GL_TEXTURE_EXTERNAL_OES;
         a.has_alpha = scene_vk.has_alpha(texture);
-    } else if (texture) wlr_gles2_texture_get_attribs(texture, &a);
+    } else if (texture) assert(gles_texture_get(r->renderer, texture, &a));
     if (!texture || a.target != GL_TEXTURE_EXTERNAL_OES) {
         printf("SKIP: no external sampler for %s\n", deep ? "P010" : "NV12");
     } else {
@@ -408,13 +409,12 @@ static void external_yuv(struct rediwm_scene_renderer *r, struct wlr_buffer *act
             if (abs(pixels[i] - 28) > 8 || abs(pixels[i + 1] - 59) > 8 || abs(pixels[i + 2] - 94) > 8) drawn++;
         assert(drawn > 4000);
         wlr_buffer_drop(&source.base);
-        printf("PASS: %s sampling across transforms and filters\n", deep ? "P010" : "NV12");
+        printf("PASS: %s%s sampling across transforms and filters\n", disjoint ? "disjoint " : "",
+            deep ? "P010" : "NV12");
     }
     if (texture) wlr_texture_destroy(texture);
     wlr_dmabuf_attributes_finish(&dma);
     if (allocated) wlr_buffer_drop(allocated);
-    if (bo) gbm_bo_destroy(bo);
-    if (gbm) gbm_device_destroy(gbm);
 }
 static void synchronization(struct rediwm_scene_renderer *r, struct wlr_buffer *buffer) {
     if (!r->has_sync) { puts("SKIP: renderer timelines unavailable"); return; }
@@ -432,7 +432,14 @@ static void synchronization(struct rediwm_scene_renderer *r, struct wlr_buffer *
     });
     assert(wlr_render_pass_submit(base));
     uint8_t pixels[WIDTH * HEIGHT * 4];
-    read_pixels(r, buffer, pixels); // finish the submitted GPU work before querying
+    read_pixels(r, buffer, pixels);
+    // The readback can finish before the driver signals its exported fence
+    // (NVIDIA). Wait on that actual release point, with a hard deadline.
+    int fence = wlr_drm_syncobj_timeline_export_sync_file(timeline, 2);
+    assert(fence >= 0);
+    struct pollfd pending = {.fd = fence, .events = POLLIN};
+    assert(poll(&pending, 1, 2000) == 1 && pending.revents == POLLIN);
+    close(fence);
     bool signaled = false;
     assert(wlr_drm_syncobj_timeline_check(timeline, 2, DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT, &signaled));
     assert(signaled);

@@ -7,6 +7,7 @@ const shell_cairo = @import("ui").cairo;
 const c = @import("c_gfx");
 const grid = @import("grid.zig");
 const watcher = @import("watcher.zig");
+const line_break = @import("ui").line_break;
 const text = @import("ui").text;
 const a = std.heap.c_allocator;
 const Icon = @import("app.zig").Icon;
@@ -208,17 +209,11 @@ pub const NameCache = struct {
 };
 
 pub fn drawName(cr: *c.cairo_t, name: []const u8, x: i32, y: i32) void {
+    const size: f32 = appearance_theme.global.desktop_text_size;
     var split: usize = name.len;
-    if ((text.measureWidth(name, .manrope_bold, appearance_theme.global.desktop_text_size, 1) catch 0) > 88) {
-        var parts = std.mem.splitScalar(u8, name, ' ');
-        var end: usize = 0;
-        while (parts.next()) |word| {
-            const next = end + word.len;
-            if (next > name.len) break;
-            if ((text.measureWidth(name[0..next], .manrope_bold, appearance_theme.global.desktop_text_size, 1) catch 0) > 88) break;
-            split = next;
-            end = next + 1;
-        }
+    if ((text.measureWidth(name, .manrope_bold, size, 1) catch 0) > 88) {
+        // One long word keeps a single line and its ellipsis.
+        split = line_break.opportunity(name, line_break.fitPrefix(name, 88, .manrope_bold, size, 1)) orelse name.len;
     }
     label(cr, name[0..split], x, y, 88, 16, true);
     if (split < name.len) label(cr, std.mem.trimStart(u8, name[split..], " "), x, y + 16, 88, 16, true);

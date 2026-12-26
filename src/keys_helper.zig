@@ -170,21 +170,23 @@ pub fn perform(a: A, io: std.Io, env: std.process.Environ, req: Request) !void {
         return;
     }
     if (req.action == .trash) {
-        const gio = platform.tool.system(io, "gio") orelse return error.MissingTrashTool;
-        var argv: std.ArrayList([]const u8) = .empty;
-        try argv.appendSlice(a, &.{ gio, "trash", "--", path });
+        const trash_put = @import("files/trash_put.zig");
+        const home_files = try trash_put.filesPath(a, env, env.getPosix("HOME") orelse return error.NoHome);
+        var companion: ?[]const u8 = null;
         // Only trash the companion when it still belongs to this identity.
         if (parsed.?.private) {
             const public = try std.fmt.allocPrint(a, "{s}.pub", .{path});
             if (keys.scan.read(a, public)) |file| {
                 defer file.deinit(a);
                 const pub_key = keys.openssh.publicLine(a, file.bytes) catch null;
-                if (pub_key) |key| if (std.mem.eql(u8, key.fingerprint, req.fingerprint)) try argv.append(a, public);
+                if (pub_key) |key| if (std.mem.eql(u8, key.fingerprint, req.fingerprint)) {
+                    companion = public;
+                };
             } else |_| {}
         }
         try unchanged(a, path, original.?);
-        const result = try std.process.run(a, io, .{ .argv = argv.items, .stdout_limit = .limited(4096), .stderr_limit = .limited(4096), .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } } });
-        if (result.term != .exited or result.term.exited != 0) return error.TrashFailed;
+        try trash_put.put(a, home_files, path);
+        if (companion) |public| try trash_put.put(a, home_files, public);
         return;
     }
     if (parsed) |key| if (!key.private) return error.InvalidAction;

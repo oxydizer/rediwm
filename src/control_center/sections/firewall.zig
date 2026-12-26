@@ -80,7 +80,7 @@ pub fn owner(raw: ?*anyopaque) *panel.ControlCenter {
 /// Starts the helper's client when the Network page is built.
 pub fn start(cc: *panel.ControlCenter) void {
     const state = &cc.firewall;
-    if (state.client != null or cc.server.greeter_mode or cc.server.locker != null) return;
+    if (state.client != null or cc.server.locker != null) return;
     if (state.policy == null) state.policy = @import("firewall_client.zig").policyInstalled(cc.server.io);
     if (!state.policy.?) {
         state.message = i18n.tr("Firewall settings are not installed for this build: its polkit policy is missing.");
@@ -370,7 +370,7 @@ pub fn overview(cc: *panel.ControlCenter, a: Allocator) !W {
         }
         if (current.needs_anchor and !current.running) try items.append(a, text(i18n.tr("Turning on adds RediWM's anchor to pf.conf (a backup is kept)."), 12, true));
         if (current.revert_in != 0) {
-            var buffer: [128]u8 = undefined;
+            var buffer: [256]u8 = undefined;
             const line = try a.dupe(u8, i18n.fmt(&buffer, i18n.tr("The last change is undone in about {seconds} s unless you keep it."), .{ .seconds = current.revert_in }) catch "");
             try items.append(a, try noticeRow(cc, a, line, i18n.tr("Keep change"), .keep, "firewall_keep"));
         }

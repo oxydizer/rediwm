@@ -84,7 +84,7 @@ const Layer = struct {
         } else if (!loader.takeFailed()) return 0;
         layer.stop();
         out.wlr_output.scheduleFrame();
-        if (out.server.input.open_control_center) |cc| if (cc.showingPage(.desktop)) cc.refresh();
+        out.server.settingsChanged();
         return 0;
     }
 

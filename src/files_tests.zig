@@ -42,6 +42,10 @@ const c = @import("c_gfx");
 const linux = std.os.linux;
 
 test {
+    _ = @import("files/player_link_protocol.zig");
+    _ = @import("files/player_link_observer.zig");
+    _ = @import("files/player_link.zig");
+    _ = @import("files/player_launch.zig");
     _ = @import("files/chooser_completion_tests.zig");
     _ = @import("files/editor.zig");
     _ = @import("files/editor_field.zig");
@@ -353,6 +357,7 @@ test {
     _ = @import("storage/volumes.zig");
     _ = @import("files/pins.zig");
     _ = @import("files/trash_tests.zig");
+    _ = @import("files/trash_put.zig");
     _ = @import("files/terminal/tests.zig");
 }
 

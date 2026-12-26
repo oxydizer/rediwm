@@ -40,6 +40,13 @@ def build_menu():
     return m
 
 
+def on_key_press(widget, event):
+    if event.keyval != Gdk.KEY_F10:
+        return False
+    menu.popup_at_widget(widget, Gdk.Gravity.NORTH_WEST, Gdk.Gravity.NORTH_WEST, event)
+    return True
+
+
 def on_button_press(_widget, event):
     if os.getenv("REDIWM_TEST_POINTER_LOG") and event.type == Gdk.EventType.BUTTON_PRESS:
         emit(f"button {int(event.button)} {round(event.x)} {round(event.y)}")
@@ -82,6 +89,9 @@ def handle_command(line):
         clock = window.get_frame_clock()
         def after_paint(clock):
             clock.disconnect(handler)
+            # Set both WM_NAME and the UTF-8 title so either XWM can
+            # acknowledge completion of this X connection's prior work.
+            window.set_title(title)
             window.get_window().set_utf8_property("_NET_WM_NAME", title)
             Gdk.Display.get_default().flush()
         handler = clock.connect("after-paint", after_paint)
@@ -106,6 +116,7 @@ def main():
     window.set_default_size(300, 200)
     window.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
     window.connect("button-press-event", on_button_press)
+    window.connect("key-press-event", on_key_press)
     if os.getenv("REDIWM_TEST_POINTER_LOG"):
         window.connect("enter-notify-event", lambda w, e: emit(f"enter {round(e.x)} {round(e.y)}"))
         window.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK)
@@ -123,6 +134,7 @@ def main():
     tooltip_button.set_tooltip_text("Xwayland tooltip")
     fixed.put(tooltip_button, 170, 100)
     menu = build_menu()
+    menu.connect("map-event", lambda *_: emit("menu-mapped"))
     menu.connect("hide", lambda *_a: emit("menu-hidden"))
     window.show_all()
     GLib.io_add_watch(sys.stdin, GLib.IO_IN, on_stdin)

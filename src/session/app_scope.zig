@@ -14,14 +14,13 @@ const std = @import("std");
 
 const dbus = @import("dbus");
 const wire = dbus.wire;
+const request = @import("scope_request.zig");
 const wl = @import("wayland").server.wl;
-const Server = @import("../Server.zig");
 const activation = @import("activation.zig");
 const Native = @import("redinit_scopes.zig").Worker;
 
 const log = std.log.scoped(.app_scope);
 
-const systemd = "org.freedesktop.systemd1";
 const call_timeout_ms: u32 = 5000;
 /// Launches waiting for Hello; more than this in one burst stay unscoped.
 const max_queued = 32;
@@ -30,15 +29,25 @@ const suffix = ".scope";
 const max_unit = 255;
 
 pub fn enabled(environ: std.process.Environ) bool {
-    const flag = environ.getPosix("REDIWM_APP_SCOPES");
+    return enabledFor(environ.getPosix("REDIWM_APP_SCOPES"), !activation.isNested(activation.viewFromEnviron(environ)));
+}
+
+pub fn enabledFor(flag: ?[]const u8, seat_session: bool) bool {
     if (activation.isTruthy(flag)) return true;
     if (activation.isFalsy(flag)) return false;
-    return !activation.isNested(activation.viewFromEnviron(environ));
+    return seat_session;
+}
+
+test "app scopes follow the session type unless explicitly overridden" {
+    try std.testing.expect(enabledFor(null, true));
+    try std.testing.expect(!enabledFor(null, false));
+    try std.testing.expect(!enabledFor("0", true));
+    try std.testing.expect(enabledFor("1", false));
 }
 
 /// Moves `pid` into a scope named after `app_id` (a desktop id without
 /// `.desktop`, or a command name).
-pub fn place(server: *Server, pid: i32, app_id: []const u8) void {
+pub fn place(server: anytype, pid: i32, app_id: []const u8) void {
     if (server.app_scopes) |scopes| scopes.place(pid, app_id);
 }
 
@@ -77,35 +86,6 @@ fn unitName(pid: i32, app_id: []const u8) Unit {
     w.writeAll(tail) catch unreachable;
     unit.len = w.end;
     return unit;
-}
-
-/// `StartTransientUnit(ssa(sv)a(sa(sv)))`: mode "fail", the pid, app.slice,
-/// and collected once every process has exited, even after a failure.
-fn writeStart(body: *wire.Writer, unit: []const u8, pid: i32) !void {
-    try body.string(unit);
-    try body.string("fail");
-    const props = try body.beginArray(8);
-    try body.alignTo(8);
-    try body.string("Description");
-    try body.variant("s");
-    try body.string("Application launched by RediWM");
-    try body.alignTo(8);
-    try body.string("PIDs");
-    try body.variant("au");
-    const pids = try body.beginArray(4);
-    try body.uint32(@intCast(pid));
-    try body.endArray(pids);
-    try body.alignTo(8);
-    try body.string("Slice");
-    try body.variant("s");
-    try body.string("app.slice");
-    try body.alignTo(8);
-    try body.string("CollectMode");
-    try body.variant("s");
-    try body.string("inactive-or-failed");
-    try body.endArray(props);
-    const aux = try body.beginArray(8);
-    try body.endArray(aux);
 }
 
 pub const Scopes = struct {
@@ -188,9 +168,9 @@ pub const Scopes = struct {
         const conn = self.conn orelse return;
         var body: wire.Writer = .{ .allocator = self.allocator };
         defer body.deinit();
-        writeStart(&body, unit.name(), unit.pid) catch return;
+        request.writeStart(&body, unit.name(), unit.pid, "Application launched by RediWM") catch return;
         // No auto-start: a bus without a user manager must not try to activate one.
-        _ = conn.callWithFlags(systemd, "/org/freedesktop/systemd1", systemd ++ ".Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))", &body, self, onStarted, call_timeout_ms, wire.flag_no_auto_start) catch |err| {
+        _ = conn.callWithFlags(request.destination, request.path, request.interface, request.member, request.signature, &body, self, onStarted, call_timeout_ms, wire.flag_no_auto_start) catch |err| {
             log.debug("could not request {s}: {}", .{ unit.name(), err });
         };
     }

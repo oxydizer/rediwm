@@ -9,8 +9,9 @@ fall back to their language. English and unknown languages use the source text.
 ## Status and review
 
 All five initial catalogs are **machine drafts that have not had native-speaker
-review**. The maintainer removed the `fuzzy` flags on 2026-10-22, so every
-translated entry now reaches the UI, installed desktop files and polkit policy.
+review**. Every template message has a draft. The maintainer had the `fuzzy`
+flags removed, on 2026-10-22 and for the later entries on 2026-12-23, so all of
+them reach the UI, installed desktop files and polkit policy.
 The picker lists each catalog language by name with no status suffix, and
 choosing one applies it immediately. Untranslated messages still show English.
 
@@ -21,6 +22,18 @@ choosing one applies it immediately. Untranslated messages still show English.
 | de | Deutsch | du | Draft; native and screenshot review pending |
 | fr | Français | vous; infinitive button labels | Draft; native and screenshot review pending |
 | ru | Русский | вы | Draft; native and screenshot review pending |
+| zh_CN | 简体中文 | 你 | Draft; the most important texts corrected by native speakers in #568 |
+
+Simplified Chinese (`zh_CN`) came later. In #568 and on the Arch Linux Chinese
+forum, lilydjwg, pengshp, RocketMaDev and LinmingXHL corrected texts from the lock
+screen, the authentication dialog, deleting files, power and networking. The
+maintainer had it switched on, on 2026-12-24; the rest is still an unreviewed
+draft. It covers `zh` and `zh_SG`; Traditional Chinese (`zh_TW`, `zh_HK`) needs a
+catalog of its own and stays in English until then.
+
+The bundled fonts have no Chinese, Japanese or Korean characters, and such a font
+stays an optional dependency. When none is installed, RediWM shows English and
+Settings → Region & Language says why.
 
 Run `zig build i18n-check` for current coverage. The picker lists catalog
 languages even without a generated system locale. A native reviewer should
@@ -28,6 +41,29 @@ re-add `fuzzy` to any entry they find wrong. Set `X-RediWM-Reviewed: yes` only
 after the whole catalog, screenshots, and the manual security-dialog checklist
 have been reviewed, and record the reviewer's name, date and revision here. No
 such review has happened yet.
+
+### Notice for users
+
+Native speakers are asked to report wrong translations. Put this notice in the
+notes of the release that first shows all drafts. Repeat it in later releases
+while any catalog in the table above is still a draft, without announcing the
+languages as new again:
+
+> **RediWM now speaks Spanish, Brazilian Portuguese, German, French, Russian and
+> Simplified Chinese.** Choose yours in Settings → Region & Language. These are
+> machine translations. Native speakers have corrected some of the Chinese, and
+> nobody has checked the others yet, so some wording may be wrong or awkward.
+> Chinese needs an installed font that covers it, such as Noto Sans CJK. If you spot something, please
+> [open an issue](https://github.com/oxydizer/rediwm/issues) with your language,
+> where you saw it, and what it should say. A screenshot helps.
+
+When a report comes in:
+
+* Fix texts about deleting files, passwords, permissions and power first.
+* Look for the same term elsewhere in the catalog, and keep a message that
+  names a button in step with that button's label.
+* Check that the new text still fits its space.
+* One corrected text is not a review: leave `X-RediWM-Reviewed` unset.
 
 The UI catalog needs no installed glibc locale. Dates, sorting and other apps
 may need one: enable the suggested `xx_XX.UTF-8` locale in the distribution's
@@ -51,6 +87,9 @@ locale-generation commands.
    apps, and writes a review report of text wider than its widget. Inspect
    ellipsized labels, long unbroken words and dialogs at normal and fractional
    scale. Run the same walk for `qps` after UI changes.
+   `python3 scripts/i18n-cutoffs.py <tag>` does this in a private copy with the
+   drafts switched on, and marks each translation that was cut with "…" on its
+   screenshot. It does not see overlapping text or text clipped without "…".
 6. Review lock, greeter and authentication screens through the existing
    isolated lock/polkit fixtures and a test login. Production policy deliberately
    denies pixel-reading IPC while locked; the screenshot walk does not bypass
@@ -91,73 +130,73 @@ These terms are a starting point for reviewers. Keep RediWM and protocol/
 product names intact; translate app names as ordinary words. Prefer a short,
 clear label over a literal English construction.
 
-| English | es | pt_BR | de | fr | ru |
-| --- | --- | --- | --- | --- | --- |
-| Window | Ventana | Janela | Fenster | Fenêtre | Окно |
-| Workspace | Espacio de trabajo | Área de trabalho | Arbeitsfläche | Espace de travail | Рабочее пространство |
-| Desktop | Escritorio | Área de trabalho | Schreibtisch | Bureau | Рабочий стол |
-| Dock | Dock | Dock | Dock | Dock | Док |
-| Taskbar | Barra de tareas | Barra de tarefas | Taskleiste | Barre des tâches | Панель задач |
-| Tile | Mosaico | Lado a lado | Kachel | Mosaïque | Плитка |
-| Lock screen | Pantalla de bloqueo | Tela de bloqueio | Sperrbildschirm | Écran de verrouillage | Экран блокировки |
-| Control Center | Centro de control | Central de configurações | Kontrollzentrum | Centre de contrôle | Центр управления |
-| Settings | Configuración | Configurações | Einstellungen | Paramètres | Настройки |
-| Files | Archivos | Arquivos | Dateien | Fichiers | Файлы |
-| Images | Imágenes | Imagens | Bilder | Images | Изображения |
-| Editor | Editor | Editor | Editor | Éditeur | Редактор |
-| Calculator | Calculadora | Calculadora | Rechner | Calculatrice | Калькулятор |
-| System Monitor | Monitor del sistema | Monitor do sistema | Systemmonitor | Moniteur système | Системный монитор |
-| Transfers | Transferencias | Transferências | Übertragungen | Transferts | Передачи |
-| File | Archivo | Arquivo | Datei | Fichier | Файл |
-| Folder | Carpeta | Pasta | Ordner | Dossier | Папка |
-| Home | Carpeta personal | Pasta pessoal | Persönlicher Ordner | Dossier personnel | Домашняя папка |
-| Trash | Papelera | Lixeira | Papierkorb | Corbeille | Корзина |
-| Open | Abrir | Abrir | Öffnen | Ouvrir | Открыть |
-| Close | Cerrar | Fechar | Schließen | Fermer | Закрыть |
-| Save | Guardar | Salvar | Speichern | Enregistrer | Сохранить |
-| Save As | Guardar como | Salvar como | Speichern unter | Enregistrer sous | Сохранить как |
-| Cancel | Cancelar | Cancelar | Abbrechen | Annuler | Отмена |
-| Apply | Aplicar | Aplicar | Anwenden | Appliquer | Применить |
-| Delete | Eliminar | Excluir | Löschen | Supprimer | Удалить |
-| Remove | Quitar | Remover | Entfernen | Retirer | Убрать |
-| Discard | Descartar | Descartar | Verwerfen | Abandonner | Отбросить |
-| Rename | Cambiar nombre | Renomear | Umbenennen | Renommer | Переименовать |
-| Copy | Copiar | Copiar | Kopieren | Copier | Копировать |
-| Cut | Cortar | Recortar | Ausschneiden | Couper | Вырезать |
-| Paste | Pegar | Colar | Einfügen | Coller | Вставить |
-| Undo | Deshacer | Desfazer | Rückgängig | Annuler l’action | Отменить действие |
-| Search | Buscar | Pesquisar | Suchen | Rechercher | Поиск |
-| Filter | Filtrar | Filtrar | Filtern | Filtrer | Фильтр |
-| Sort | Ordenar | Ordenar | Sortieren | Trier | Сортировка |
-| Name | Nombre | Nome | Name | Nom | Имя |
-| Size | Tamaño | Tamanho | Größe | Taille | Размер |
-| Modified | Modificado | Modificado | Geändert | Modifié | Изменён |
-| Properties | Propiedades | Propriedades | Eigenschaften | Propriétés | Свойства |
-| Permissions | Permisos | Permissões | Berechtigungen | Permissions | Права доступа |
-| User | Usuario | Usuário | Benutzer | Utilisateur | Пользователь |
-| Password | Contraseña | Senha | Passwort | Mot de passe | Пароль |
-| Authenticate | Autenticar | Autenticar | Authentifizieren | S’authentifier | Подтвердить личность |
-| Lock | Bloquear | Bloquear | Sperren | Verrouiller | Заблокировать |
-| Unlock | Desbloquear | Desbloquear | Entsperren | Déverrouiller | Разблокировать |
-| Log Out | Cerrar sesión | Sair da sessão | Abmelden | Fermer la session | Выйти из системы |
-| Restart | Reiniciar | Reiniciar | Neustarten | Redémarrer | Перезагрузить |
-| Suspend | Suspender | Suspender | Bereitschaft | Mettre en veille | Приостановить |
-| Power Off | Apagar | Desligar | Ausschalten | Éteindre | Выключить |
-| Network | Red | Rede | Netzwerk | Réseau | Сеть |
-| Connect | Conectar | Conectar | Verbinden | Connecter | Подключить |
-| Disconnect | Desconectar | Desconectar | Trennen | Déconnecter | Отключить |
-| Display | Pantalla | Tela | Bildschirm | Écran | Экран |
-| Sound | Sonido | Som | Klang | Son | Звук |
-| Volume | Volumen | Volume | Lautstärke | Volume | Громкость |
-| Keyboard | Teclado | Teclado | Tastatur | Clavier | Клавиатура |
-| Shortcut | Atajo de teclado | Atalho de teclado | Tastenkombination | Raccourci clavier | Сочетание клавиш |
-| Language | Idioma | Idioma | Sprache | Langue | Язык |
-| Region | Región | Região | Region | Région | Регион |
-| Time zone | Zona horaria | Fuso horário | Zeitzone | Fuseau horaire | Часовой пояс |
-| Printer | Impresora | Impressora | Drucker | Imprimante | Принтер |
-| Print | Imprimir | Imprimir | Drucken | Imprimer | Печать |
-| Queue | Cola | Fila | Warteschlange | File d’attente | Очередь |
-| Notifications | Notificaciones | Notificações | Benachrichtigungen | Notifications | Уведомления |
+| English | es | pt_BR | de | fr | ru | zh_CN |
+| --- | --- | --- | --- | --- | --- | --- |
+| Window | Ventana | Janela | Fenster | Fenêtre | Окно | 窗口 |
+| Workspace | Espacio de trabajo | Área de trabalho | Arbeitsfläche | Espace de travail | Рабочее пространство | 工作区 |
+| Desktop | Escritorio | Área de trabalho | Schreibtisch | Bureau | Рабочий стол | 桌面 |
+| Dock | Dock | Dock | Dock | Dock | Док | 程序坞 |
+| Taskbar | Barra de tareas | Barra de tarefas | Taskleiste | Barre des tâches | Панель задач | 任务栏 |
+| Tile | Mosaico | Lado a lado | Kachel | Mosaïque | Плитка | 平铺 |
+| Lock screen | Pantalla de bloqueo | Tela de bloqueio | Sperrbildschirm | Écran de verrouillage | Экран блокировки | 锁屏 |
+| Control Center | Centro de control | Central de configurações | Kontrollzentrum | Centre de contrôle | Центр управления | 控制中心 |
+| Settings | Configuración | Configurações | Einstellungen | Paramètres | Настройки | 设置 |
+| Files | Archivos | Arquivos | Dateien | Fichiers | Файлы | 文件 |
+| Images | Imágenes | Imagens | Bilder | Images | Изображения |  |
+| Editor | Editor | Editor | Editor | Éditeur | Редактор |  |
+| Calculator | Calculadora | Calculadora | Rechner | Calculatrice | Калькулятор | 计算器 |
+| System Monitor | Monitor del sistema | Monitor do sistema | Systemmonitor | Moniteur système | Системный монитор | 系统监视器 |
+| Transfers | Transferencias | Transferências | Übertragungen | Transferts | Передачи | 传输 |
+| File | Archivo | Arquivo | Datei | Fichier | Файл | 文件 |
+| Folder | Carpeta | Pasta | Ordner | Dossier | Папка | 文件夹 |
+| Home | Carpeta personal | Pasta pessoal | Persönlicher Ordner | Dossier personnel | Домашняя папка | 家目录 |
+| Trash | Papelera | Lixeira | Papierkorb | Corbeille | Корзина | 回收站 |
+| Open | Abrir | Abrir | Öffnen | Ouvrir | Открыть | 打开 |
+| Close | Cerrar | Fechar | Schließen | Fermer | Закрыть | 关闭 |
+| Save | Guardar | Salvar | Speichern | Enregistrer | Сохранить | 保存 |
+| Save As | Guardar como | Salvar como | Speichern unter | Enregistrer sous | Сохранить как | 另存为 |
+| Cancel | Cancelar | Cancelar | Abbrechen | Annuler | Отмена | 取消 |
+| Apply | Aplicar | Aplicar | Anwenden | Appliquer | Применить | 应用 |
+| Delete | Eliminar | Excluir | Löschen | Supprimer | Удалить | 删除 |
+| Remove | Quitar | Remover | Entfernen | Retirer | Убрать | 移除 |
+| Discard | Descartar | Descartar | Verwerfen | Abandonner | Отбросить | 丢弃 |
+| Rename | Cambiar nombre | Renomear | Umbenennen | Renommer | Переименовать | 重命名 |
+| Copy | Copiar | Copiar | Kopieren | Copier | Копировать | 复制 |
+| Cut | Cortar | Recortar | Ausschneiden | Couper | Вырезать | 剪切 |
+| Paste | Pegar | Colar | Einfügen | Coller | Вставить | 粘贴 |
+| Undo | Deshacer | Desfazer | Rückgängig | Annuler l’action | Отменить действие | 撤销 |
+| Search | Buscar | Pesquisar | Suchen | Rechercher | Поиск | 搜索 |
+| Filter | Filtrar | Filtrar | Filtern | Filtrer | Фильтр |  |
+| Sort | Ordenar | Ordenar | Sortieren | Trier | Сортировка |  |
+| Name | Nombre | Nome | Name | Nom | Имя | 名称 |
+| Size | Tamaño | Tamanho | Größe | Taille | Размер | 大小 |
+| Modified | Modificado | Modificado | Geändert | Modifié | Изменён | 修改时间 |
+| Properties | Propiedades | Propriedades | Eigenschaften | Propriétés | Свойства | 属性 |
+| Permissions | Permisos | Permissões | Berechtigungen | Permissions | Права доступа | 权限 |
+| User | Usuario | Usuário | Benutzer | Utilisateur | Пользователь | 用户 |
+| Password | Contraseña | Senha | Passwort | Mot de passe | Пароль | 密码 |
+| Authenticate | Autenticar | Autenticar | Authentifizieren | S’authentifier | Подтвердить личность | 验证 |
+| Lock | Bloquear | Bloquear | Sperren | Verrouiller | Заблокировать | 锁定 |
+| Unlock | Desbloquear | Desbloquear | Entsperren | Déverrouiller | Разблокировать | 解锁 |
+| Log Out | Cerrar sesión | Sair da sessão | Abmelden | Fermer la session | Выйти из системы | 注销 |
+| Restart | Reiniciar | Reiniciar | Neustarten | Redémarrer | Перезагрузить | 重启 |
+| Suspend | Suspender | Suspender | Bereitschaft | Mettre en veille | Приостановить | 睡眠 |
+| Power Off | Apagar | Desligar | Ausschalten | Éteindre | Выключить | 关机 |
+| Network | Red | Rede | Netzwerk | Réseau | Сеть | 网络 |
+| Connect | Conectar | Conectar | Verbinden | Connecter | Подключить | 连接 |
+| Disconnect | Desconectar | Desconectar | Trennen | Déconnecter | Отключить | 断开连接 |
+| Display | Pantalla | Tela | Bildschirm | Écran | Экран | 显示器 |
+| Sound | Sonido | Som | Klang | Son | Звук |  |
+| Volume | Volumen | Volume | Lautstärke | Volume | Громкость | 音量 |
+| Keyboard | Teclado | Teclado | Tastatur | Clavier | Клавиатура |  |
+| Shortcut | Atajo de teclado | Atalho de teclado | Tastenkombination | Raccourci clavier | Сочетание клавиш |  |
+| Language | Idioma | Idioma | Sprache | Langue | Язык | 语言 |
+| Region | Región | Região | Region | Région | Регион | 地区 |
+| Time zone | Zona horaria | Fuso horário | Zeitzone | Fuseau horaire | Часовой пояс | 时区 |
+| Printer | Impresora | Impressora | Drucker | Imprimante | Принтер | 打印机 |
+| Print | Imprimir | Imprimir | Drucken | Imprimer | Печать | 打印 |
+| Queue | Cola | Fila | Warteschlange | File d’attente | Очередь | 队列 |
+| Notifications | Notificaciones | Notificações | Benachrichtigungen | Notifications | Уведомления |  |
 
 Integer plural examples: `es`/`de`: 1 versus 0/2; `pt_BR`/`fr`: 0/1 versus
 2; `ru`: 1/21, 2/22, 5/11/12/25/111. Check each `trn` entry in all forms,

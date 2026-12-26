@@ -166,6 +166,14 @@ const ParseState = struct {
             .power => @import("power.zig").apply(&cfg.power, key, value) catch return error.InvalidConfig,
             .power_battery => @import("power.zig").applyProfile(&cfg.power.on_battery, key, value) catch return error.InvalidConfig,
             .power_plugged => @import("power.zig").applyProfile(&cfg.power.plugged_in, key, value) catch return error.InvalidConfig,
+            .services => {
+                const enabled = if (std.mem.eql(u8, value, "true")) true else if (std.mem.eql(u8, value, "false")) false else return error.InvalidConfig;
+                if (std.mem.eql(u8, key, "secret_service_enabled")) {
+                    cfg.secret_service_enabled = enabled;
+                } else if (std.mem.eql(u8, key, "secret_service_login_unlock")) {
+                    cfg.secret_service_login_unlock = enabled;
+                } else return error.InvalidConfig;
+            },
             .storage => {
                 if (!std.mem.eql(u8, key, "automount_removable")) return error.InvalidConfig;
                 cfg.automount_removable = if (std.mem.eql(u8, value, "true")) true else if (std.mem.eql(u8, value, "false")) false else return error.InvalidConfig;
@@ -298,7 +306,7 @@ const ParseState = struct {
             const defaults = try parseKeybindsOnly(cfg.arena.allocator(), default_file.source);
             for (defaults) |bind| {
                 const nested_switcher = bind.modifiers.ctrl and (bind.action == .focus_next or bind.action == .focus_prev);
-                if (!keybinds.isHardwareAction(bind.action) and !nested_switcher and bind.action != .restore_shortcuts and bind.action != .open_system_monitor and bind.action != .input_source_next and bind.action != .toggle_overview and bind.action != .toggle_desktop_mode and bind.action != .toggle_clipboard and bind.action != .toggle_panorama) continue;
+                if (!keybinds.isHardwareAction(bind.action) and !nested_switcher and bind.action != .restore_shortcuts and bind.action != .open_system_monitor and bind.action != .input_source_next and bind.action != .toggle_overview and bind.action != .toggle_desktop_mode and bind.action != .toggle_clipboard and bind.action != .toggle_emoji and bind.action != .toggle_panorama) continue;
                 const key = keybinds.pack(bind.modifiers, bind.sym);
                 var overridden = false;
                 for (state.bind_list.items) |custom| {
@@ -440,6 +448,7 @@ pub const Section = union(enum) {
     notification_rules,
     desktop,
     storage,
+    services,
     ipc,
     animations,
     animation_target: anim.Target,
@@ -512,7 +521,7 @@ pub fn parseSection(line: []const u8) !Section {
     if (std.mem.eql(u8, name, "power.on_battery")) return .power_battery;
     if (std.mem.eql(u8, name, "power.plugged_in")) return .power_plugged;
     // Array tables and internal tags are deliberately not accepted here.
-    inline for (.{ .theme, .taskbar_theme, .input, .input_method, .compositor, .region, .keybinds, .shortcut_commands, .shortcut_slots, .polkit, .idle, .power, .night_light, .notifications, .desktop, .storage, .ipc, .animations }) |tag| {
+    inline for (.{ .theme, .taskbar_theme, .input, .input_method, .compositor, .region, .keybinds, .shortcut_commands, .shortcut_slots, .polkit, .idle, .power, .night_light, .notifications, .desktop, .storage, .services, .ipc, .animations }) |tag| {
         if (std.mem.eql(u8, name, @tagName(tag))) return tag;
     }
     if (std.mem.eql(u8, name, "effects.window_move")) return .{ .effect_binding = .window_move };
@@ -574,7 +583,7 @@ pub fn applyWorkspaceKeybinds(cfg: *Config, overrides: std.ArrayListUnmanaged(Ke
     const canvas = try parseKeybindsOnly(a, default_file.source);
     for ([_][]Keybind{ defaults, canvas }, 0..) |binds, source| for (binds) |bind| {
         // The desktop mode key comes along so the same key switches back.
-        if (source == 1 and !keybinds.isHardwareAction(bind.action) and bind.action != .restore_shortcuts and bind.action != .toggle_desktop_mode and bind.action != .toggle_clipboard and bind.action != .toggle_panorama) continue;
+        if (source == 1 and !keybinds.isHardwareAction(bind.action) and bind.action != .restore_shortcuts and bind.action != .toggle_desktop_mode and bind.action != .toggle_clipboard and bind.action != .toggle_emoji and bind.action != .toggle_panorama) continue;
         const key = keybinds.pack(bind.modifiers, bind.sym);
         const overridden = for (list.items) |custom| {
             if (keybinds.pack(custom.modifiers, custom.sym) == key) break true;

@@ -2,7 +2,7 @@
 const std = @import("std");
 const fold = @import("ui").fold;
 const i18n = @import("i18n");
-pub const Page = enum { general, input, displays, audio, network, appearance, shortcuts, desktop, bluetooth, region, users, printers, services, power, keys };
+pub const Page = @import("../ipc/protocol_settings.zig").Page;
 pub const Entry = struct {
     page: Page,
     title: []const u8,
@@ -62,6 +62,9 @@ const source_entries = [_]SourceEntry{
     .{ .page = .input, .title = i18n.msg("Disable while typing"), .target = "disable_while_typing", .keywords = i18n.msg("keyboard touchpad trackpad") },
     .{ .page = .input, .title = i18n.msg("Left-handed mode"), .target = "left_handed", .keywords = i18n.msg("mouse buttons swap primary") },
     .{ .page = .input, .title = i18n.msg("Tap and drag"), .target = "tap_drag", .keywords = i18n.msg("touchpad trackpad") },
+    .{ .page = .input, .title = i18n.msg("Click Lock"), .target = "click_lock", .keywords = i18n.msg("mouse drag accessibility") },
+    .{ .page = .input, .title = i18n.msg("Tap button mapping"), .target = "tap_button_map", .keywords = i18n.msg("touchpad trackpad") },
+    .{ .page = .input, .title = i18n.msg("Tap and drag fingers"), .target = "tap_drag_fingers", .keywords = i18n.msg("touchpad trackpad") },
     .{ .page = .input, .title = i18n.msg("Scroll on titlebar to manage windows"), .target = "titlebar_scroll_window_actions", .keywords = i18n.msg("mouse wheel maximize restore minimize window title bar") },
     .{ .page = .input, .title = i18n.msg("Natural scroll"), .target = "natural_scroll", .keywords = i18n.msg("scrolling direction reverse invert mouse touchpad") },
     .{ .page = .input, .title = i18n.msg("Tap to click"), .target = "tap_to_click", .keywords = i18n.msg("touchpad trackpad") },
@@ -195,6 +198,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .desktop, .title = i18n.msg("Mini map position"), .target = "mini_map_position", .keywords = i18n.msg("overview location") },
     .{ .page = .desktop, .title = i18n.msg("Mini map hide delay"), .target = "mini_map_hide_ms", .keywords = i18n.msg("overview timeout") },
     .{ .page = .desktop, .title = i18n.msg("Clipboard history"), .target = "clipboard_history", .keywords = i18n.msg("copy paste pins Super+V") },
+    .{ .page = .desktop, .title = i18n.msg("Save screenshots to disk"), .target = "screenshot_save_to_disk", .keywords = i18n.msg("screenshot capture clipboard PNG") },
     .{ .page = .desktop, .title = i18n.msg("Fixed desktop icons"), .target = "desktop_icons_fixed", .keywords = i18n.msg("keep icons in place") },
     .{ .page = .desktop, .title = i18n.msg("Workspace layout"), .target = "@Workspace layout", .heading = i18n.msg("Workspace layout"), .keywords = i18n.msg("tiling master stack") },
     .{ .page = .desktop, .title = i18n.msg("Window spacing"), .target = "@Window spacing", .heading = i18n.msg("Window spacing"), .keywords = i18n.msg("gaps tiling") },
@@ -205,10 +209,12 @@ const source_entries = [_]SourceEntry{
     .{ .page = .region, .title = i18n.msg("24-hour clock"), .target = "clock_24h", .keywords = i18n.msg("time am pm") },
     .{ .page = .region, .title = i18n.msg("Clock seconds"), .target = "clock_show_seconds", .keywords = i18n.msg("time") },
     .{ .page = .region, .title = i18n.msg("Clock day"), .target = "clock_show_day", .keywords = i18n.msg("date weekday") },
+    .{ .page = .region, .title = i18n.msg("Date position"), .target = "clock_date_position", .keywords = i18n.msg("clock date layout") },
     .{ .page = .region, .title = i18n.msg("First day of week"), .target = "first_day_of_week", .keywords = i18n.msg("calendar monday sunday") },
     .{ .page = .users, .title = i18n.msg("Accounts"), .target = "@Accounts", .heading = i18n.msg("Accounts"), .keywords = i18n.msg("users login password administrator groups") },
     .{ .page = .users, .title = i18n.msg("Automatic login"), .target = "@Automatic login", .heading = i18n.msg("Automatic login"), .keywords = i18n.msg("autologin boot") },
     .{ .page = .printers, .title = i18n.msg("Printers"), .target = "@Printers", .heading = i18n.msg("Printers"), .keywords = i18n.msg("printing cups add queue jobs paper driver label") },
+    .{ .page = .services, .title = i18n.msg("Enable RediWM Secret Service"), .target = "secret_service_enabled", .keywords = i18n.msg("keyring vault passwords") },
     .{ .page = .services, .title = i18n.msg("Services"), .target = "services_search", .keywords = i18n.msg("systemd startup boot daemon unit enabled failed slow") },
     .{ .page = .general, .title = i18n.msg("Desktop portals"), .target = "portal_default", .keywords = i18n.msg("backend gtk kde dialogs") },
     .{ .page = .general, .title = i18n.msg("File dialogs"), .target = "portal_file_chooser", .keywords = i18n.msg("chooser portal") },

@@ -44,6 +44,8 @@ install -Dm644 "$release_dir/share/licenses/rediwm/libvterm-LICENSE" "${datadir}
 install -Dm644 "$release_dir/share/licenses/rediwm/libtorrent-LICENSE" "${datadir}/licenses/rediwm/libtorrent-LICENSE"
 install -Dm644 "$release_dir/share/icons/hicolor/256x256/apps/redi-fm-icon.png" "${datadir}/icons/hicolor/256x256/apps/redi-fm-icon.png"
 install -Dm644 "$release_dir/share/applications/rediwm-images.desktop" "${datadir}/applications/rediwm-images.desktop"
+install -Dm644 "$release_dir/share/applications/rediwm-settings.desktop" "${datadir}/applications/rediwm-settings.desktop"
+install -Dm644 "$release_dir/share/icons/hicolor/128x128/apps/rediwm-settings.png" "${datadir}/icons/hicolor/128x128/apps/rediwm-settings.png"
 install -Dm644 "$release_dir/share/applications/rediwm-monitor.desktop" "${datadir}/applications/rediwm-monitor.desktop"
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-monitor.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-monitor.svg"
 install -Dm644 "$release_dir/share/applications/rediwm-calculator.desktop" "${datadir}/applications/rediwm-calculator.desktop"
@@ -64,6 +66,7 @@ install -Dm644 "$release_dir/share/applications/rediwm-mimeapps.list" "${datadir
 install -Dm644 "$release_dir/share/icons/hicolor/256x256/apps/redi-video-icon.png" "${datadir}/icons/hicolor/256x256/apps/redi-video-icon.png"
 install -Dm644 "$release_dir/share/icons/hicolor/512x512/apps/redi-video-icon.png" "${datadir}/icons/hicolor/512x512/apps/redi-video-icon.png"
 install -Dm644 "$release_dir/share/licenses/rediwm/miniaudio-LICENSE" "${datadir}/licenses/rediwm/miniaudio-LICENSE"
+install -Dm644 "$release_dir/share/licenses/rediwm/UNICODE-LICENSE.txt" "${datadir}/licenses/rediwm/UNICODE-LICENSE.txt"
 if [ -z "$dest" ] && command -v update-mime-database >/dev/null 2>&1; then update-mime-database "${datadir}/mime"; fi
 if [ -z "$dest" ] && command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "${datadir}/applications"; fi
 install -Dm644 "$repo_dir/data/rediwm-portals.conf" "${datadir}/xdg-desktop-portal/rediwm-portals.conf"

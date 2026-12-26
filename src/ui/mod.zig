@@ -48,6 +48,7 @@ pub const widgets = struct {
     pub const title_tabs = @import("widgets/title_tabs.zig");
 };
 pub const anim = @import("anim.zig");
+pub const drawer_motion = @import("drawer_motion.zig");
 pub const blend = @import("blend.zig");
 pub const cairo = @import("cairo.zig");
 pub const repaint = @import("repaint.zig");
@@ -70,6 +71,9 @@ pub const sdf = @import("sdf.zig");
 pub const svg = @import("svg.zig");
 pub const shell_icons = @import("shell_icons.zig");
 pub const text = @import("text.zig");
+pub const line_break = @import("line_break.zig");
+pub const composition = @import("composition.zig");
+pub const cut_text = @import("cut_text.zig");
 pub const text_area = @import("text_area.zig");
 pub const text_area_paint = @import("text_area_paint.zig");
 pub const theme_presets = @import("theme_presets.zig");

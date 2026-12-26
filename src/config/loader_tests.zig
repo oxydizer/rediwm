@@ -150,6 +150,8 @@ test "[taskbar_theme] holds only taskbar tokens and is rewritten without touchin
 test "empty config keeps built-in zoom steps and default keybinds" {
     var cfg = try parse(std.testing.allocator, "", "mem");
     defer cfg.deinit();
+    try std.testing.expectEqual(@as(f32, 0.0), cfg.input.pointer_speed);
+    try std.testing.expectEqual(@as(f32, 0.0), cfg.input.pointer_speed_touchpad);
     try std.testing.expectEqual(@as(u8, 4), cfg.compositor.zoom_step_count);
     try std.testing.expectEqual(@as(u8, 100), cfg.compositor.zoom_percents[0]);
     try std.testing.expect(cfg.autostart.len == 0);
@@ -216,6 +218,8 @@ test "mounted removable storage visibility defaults on and preserves explicit fa
 test "documented default parses all sections" {
     var cfg = try parse(std.testing.allocator, default_file.source, "default");
     defer cfg.deinit();
+    try std.testing.expectEqual(@as(f32, 0.0), cfg.input.pointer_speed);
+    try std.testing.expectEqual(@as(f32, 0.0), cfg.input.pointer_speed_touchpad);
     try std.testing.expectEqual(@import("types.zig").RenderingBackend.auto, cfg.compositor.renderer);
     try std.testing.expectEqual(@as(u8, 5), cfg.compositor.zoom_step_count);
     try std.testing.expectEqual(@as(u8, 40), cfg.compositor.zoom_percents[4]);
@@ -371,6 +375,8 @@ test "input and theme reload detect every field and compare strings by content" 
                 .super => .super_alt,
                 .super_alt => .super,
             },
+            InputConfig.TapButtonMap => .lrn,
+            InputConfig.TapDragFingers => .single,
             [2]f32 => .{ @field(original, field_name)[0] + 0.1, @field(original, field_name)[1] + 0.1 },
             else => @compileError("add an input change fixture for " ++ field_name),
         };

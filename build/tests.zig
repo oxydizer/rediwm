@@ -9,7 +9,6 @@ const addGlass = support.addGlass;
 const addThumbCodec = support.addThumbCodec;
 const addFilesTerminal = support.addFilesTerminal;
 const addVolumes = support.addVolumes;
-const addPlayerLink = support.addPlayerLink;
 
 pub const ZigTests = struct {
     test_step: *std.Build.Step,
@@ -29,7 +28,7 @@ pub const ZigTests = struct {
 
 /// The unit test binaries and the `test` step, and the integration suites
 /// (tests/*.py) with their `test-*` steps.
-pub fn addZig(ctx: Context, session: Session) ZigTests {
+pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").CompositorTests, settings_helper: *std.Build.Step.Compile, image_worker: ?*std.Build.Step.Compile) ZigTests {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
@@ -38,12 +37,12 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const wayland = ctx.wayland;
     const xkbcommon = ctx.xkbcommon;
     const pixman = ctx.pixman;
-    const wlroots = ctx.wlroots;
+    const wlroots = backend.wlroots;
     const i18n_mod = ctx.i18n_mod;
     const ui_mod = ctx.ui_mod;
     const dbus_mod = ctx.dbus_mod;
     const config_mod = ctx.config_mod;
-    const protocol_mod = ctx.protocol_mod;
+    const protocol_mod = backend.protocol_mod;
     const session_supervisor = session.session_supervisor;
     const dm_ipc_mod = session.dm_ipc_mod;
     const ws_mod = session.ws_mod;
@@ -67,8 +66,16 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
         }),
     });
     volume_monitor_test.root_module.addCSourceFile(.{ .file = b.path("tests/desktop_volume_monitor.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    addVolumes(b, volume_monitor_test.root_module);
+    volume_monitor_test.root_module.addCSourceFile(.{ .file = b.path("tests/volumes_dbus.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    volume_monitor_test.root_module.linkSystemLibrary("gio-2.0", .{});
+    addVolumes(b, volume_monitor_test.root_module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     b.step("test-desktop-volume-monitor", "Test storage discovery on a private D-Bus").dependOn(&b.addRunArtifact(volume_monitor_test).step);
+    const storage_tests = b.step("test-storage-transport", "Test shared volume transport and private D-Bus lifecycle");
+    const transport = b.addTest(.{ .root_module = volume_monitor_test.root_module.import_table.get("volume_bus").? });
+    transport.root_module.linkSystemLibrary("wayland-server", .{});
+    storage_tests.dependOn(&b.addRunArtifact(transport).step);
+    storage_tests.dependOn(&b.addRunArtifact(volume_monitor_test).step);
+
     // The UI layout engine (src/ui/) isn't wired into the compositor's
     // render loop yet, but its files reach into the rest of src/ (chrome.zig
     // for its SDF primitives, text.zig for glyph metrics, ...), so its test
@@ -97,7 +104,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     ui_tests_module.linkSystemLibrary("png16", .{});
     ui_tests_module.linkSystemLibrary("libarchive", .{});
     support.addWallpaperCodec(b, ui_tests_module);
-    addVolumes(b, ui_tests_module);
+    addVolumes(b, ui_tests_module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     ui_tests_module.linkSystemLibrary("libpulse", .{});
     inline for (.{ .{ "c_pulse", ctx.c.pulse }, .{ "c_libinput", ctx.c.libinput }, .{ "c_png", ctx.c.png }, .{ "c_archive", ctx.c.archive } }) |entry| ui_tests_module.addImport(entry[0], entry[1]);
     ui_tests_module.linkSystemLibrary("xcb", .{});
@@ -105,11 +112,12 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     // Fake PAM is linked only into unit tests; the compositor always uses libpam.
     ui_tests_module.addCSourceFile(.{ .file = b.path("tests/auth_test.c"), .flags = &.{ "-std=c11", "-DREDIWM_AUTH_EMBEDDED_TEST" } });
     ui_tests_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    support.addVulkan(ui_tests_module, ctx.vulkan);
-    ui_tests_module.addIncludePath(ctx.shader_headers);
+    support.addVulkan(ui_tests_module, backend.vulkan);
+    ui_tests_module.addIncludePath(backend.shader_headers);
     addGlass(b, ui_tests_module, false);
     ui_tests_module.addCSourceFile(.{ .file = b.path("src/gpu_timing.c"), .flags = &.{"-std=c11"} });
     const ui_tests = b.addTest(.{ .root_module = ui_tests_module });
+    b.step("build-ui-tests", "Compile shared compositor and Desktop UI tests").dependOn(&ui_tests.step);
     const run_ui_tests = b.addSystemCommand(&.{"env"});
     run_ui_tests.addArtifactArg(ui_tests);
 
@@ -126,7 +134,14 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_ipc_tests = b.addRunArtifact(ipc_tests);
 
     const test_step = b.step("test", "Run the project unit tests");
+    test_step.dependOn(storage_tests);
     test_step.dependOn(&run_state_write_tests.step);
+    const clock_layout_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/taskbar/clock_layout.zig"), .target = target, .optimize = optimize }) });
+    test_step.dependOn(&b.addRunArtifact(clock_layout_tests).step);
+    const extended_input_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/libinput_extended.zig"), .target = target, .optimize = optimize }) });
+    const run_extended_input_tests = b.addRunArtifact(extended_input_tests);
+    b.step("test-libinput-extended", "Test optional libinput 1.33 device policy on both backends").dependOn(&run_extended_input_tests.step);
+    test_step.dependOn(&run_extended_input_tests.step);
     const hover_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/taskbar/preview_hover.zig"), .target = target, .optimize = optimize }) });
     const run_hover_tests = b.addRunArtifact(hover_tests);
     test_step.dependOn(&run_hover_tests.step);
@@ -262,6 +277,10 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     test_step.dependOn(&run_ime_adapter_tests.step);
     b.step("test-app-kit-ime", "Test shared IME batch delivery and cursor boundaries").dependOn(&run_ime_adapter_tests.step);
     const shared_ui_tests = b.addTest(.{ .root_module = ui_mod });
+    const glyph_blend_tests = b.addTest(.{ .root_module = ui_mod, .filters = &.{"clipped glyph groups"} });
+    const run_glyph_blend_tests = b.addSystemCommand(&.{"env"});
+    run_glyph_blend_tests.addArtifactArg(glyph_blend_tests);
+    b.step("test-glyph-blend", "Exercise scalar and wide glyph blending and signed clip bounds").dependOn(&run_glyph_blend_tests.step);
     const shared_config_tests = b.addTest(.{ .root_module = config_mod });
     const shared_dbus_tests = b.addTest(.{ .root_module = dbus_mod });
     const run_shared_ui_tests = b.addSystemCommand(&.{"env"});
@@ -271,6 +290,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_shared_dbus_tests = b.addRunArtifact(shared_dbus_tests);
     test_step.dependOn(&run_shared_ui_tests.step);
     test_step.dependOn(&run_shared_config_tests.step);
+    b.step("test-config", "Run configuration parsing and persistence tests").dependOn(&run_shared_config_tests.step);
     test_step.dependOn(&run_shared_dbus_tests.step);
     const dbus_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/dbus_tests.zig"),
@@ -301,6 +321,174 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     dbus_step.dependOn(&run_shared_dbus_tests.step);
     dbus_step.dependOn(&run_dbus_tests.step);
     dbus_step.dependOn(&dbus_integration.step);
+
+    const secret_vault_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/secret_vault_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    secret_vault_tests.root_module.addImport("platform", ctx.platform_mod);
+    secret_vault_tests.root_module.addImport("dbus", dbus_mod);
+    secret_vault_tests.root_module.linkSystemLibrary("sodium", .{});
+    secret_vault_tests.root_module.linkSystemLibrary("crypto", .{});
+    secret_vault_tests.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    secret_vault_tests.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    const secret_vault_step = b.step("test-secret-vault", "Test encrypted vault snapshots and atomic storage");
+    secret_vault_step.dependOn(&b.addRunArtifact(secret_vault_tests).step);
+    // Keep the original filesystem helper tests when the vault imports the
+    // shared platform module instead of importing its source a second time.
+    const vault_fs_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/platform/fs.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    secret_vault_step.dependOn(&b.addRunArtifact(vault_fs_tests).step);
+
+    const daemon_fixture = b.addExecutable(.{
+        .name = "rediwm-secret-vault-daemon-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_vault_daemon_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    daemon_fixture.root_module.addImport("platform", ctx.platform_mod);
+    daemon_fixture.root_module.addImport("dbus", dbus_mod);
+    daemon_fixture.root_module.addImport("wayland", wayland);
+    daemon_fixture.root_module.linkSystemLibrary("wayland-server", .{});
+    daemon_fixture.root_module.linkSystemLibrary("sodium", .{});
+    daemon_fixture.root_module.linkSystemLibrary("crypto", .{});
+    daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    daemon_fixture.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/prompt_spawn_fixture.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    const daemon_bus = b.addSystemCommand(&.{"python3"});
+    daemon_bus.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    daemon_bus.addArtifactArg(daemon_fixture);
+    b.step("test-secret-vault-daemon-bus", "Qualify the synthetic vault-backed daemon on a private bus").dependOn(&daemon_bus.step);
+    const daemon_libsecret = b.addSystemCommand(&.{"python3"});
+    daemon_libsecret.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    daemon_libsecret.addArtifactArg(daemon_fixture);
+    daemon_libsecret.addArg("--libsecret");
+    b.step("test-secret-vault-libsecret", "Qualify real libsecret with encrypted synthetic vault records").dependOn(&daemon_libsecret.step);
+
+    const prompt_fixture = b.addExecutable(.{
+        .name = "rediwm-secret-prompt-transport-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_prompt_transport_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    prompt_fixture.root_module.addImport("platform", ctx.platform_mod);
+    prompt_fixture.root_module.linkSystemLibrary("sodium", .{});
+    const prompt_test = b.addSystemCommand(&.{"python3"});
+    prompt_test.addFileArg(b.path("tests/secret_prompt_transport.py"));
+    prompt_test.addArtifactArg(prompt_fixture);
+    b.step("test-secret-prompt-transport", "Qualify the private synthetic prompt pipe").dependOn(&prompt_test.step);
+
+    const prompt_ui_fixture = b.addExecutable(.{
+        .name = "rediwm-secret-prompt-ui-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_prompt_ui_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    prompt_ui_fixture.root_module.addImport("platform", ctx.platform_mod);
+    prompt_ui_fixture.root_module.addImport("app_kit", ctx.app_kit_mod);
+    inline for (.{ "wayland-client", "xkbcommon", "sodium", "cairo", "freetype2", "harfbuzz", "fontconfig" }) |name|
+        prompt_ui_fixture.root_module.linkSystemLibrary(name, .{});
+    b.step("build-secret-prompt-ui-fixture", "Build the noninstalled graphical prompt fixture").dependOn(&prompt_ui_fixture.step);
+    const prompt_ui = b.addSystemCommand(&.{"python3"});
+    prompt_ui.addFileArg(b.path("tests/secret_prompt_ui_fixture.py"));
+    prompt_ui.addArtifactArg(prompt_fixture);
+    prompt_ui.addArtifactArg(prompt_ui_fixture);
+    b.step("test-secret-prompt-ui", "Manually qualify the disposable graphical prompt").dependOn(&prompt_ui.step);
+    const daemon_prompt_ui = b.addSystemCommand(&.{"python3"});
+    daemon_prompt_ui.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    daemon_prompt_ui.addArtifactArg(daemon_fixture);
+    daemon_prompt_ui.addArtifactArg(prompt_ui_fixture);
+    b.step("test-secret-vault-daemon-ui", "Manually qualify graphical unlock on the private fixture bus").dependOn(&daemon_prompt_ui.step);
+    const owned_prompt_ui = b.addSystemCommand(&.{"python3"});
+    owned_prompt_ui.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    owned_prompt_ui.addArtifactArg(daemon_fixture);
+    owned_prompt_ui.addArtifactArg(prompt_ui_fixture);
+    owned_prompt_ui.addArg("--owned");
+    b.step("test-secret-vault-owned-prompt", "Manually qualify private daemon prompt child ownership and retirement").dependOn(&owned_prompt_ui.step);
+
+    const secret_provider_probe_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/secret_provider_probe_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    secret_provider_probe_tests.root_module.addImport("wayland", wayland);
+    secret_provider_probe_tests.root_module.addImport("platform", ctx.platform_mod);
+    secret_provider_probe_tests.root_module.addImport("dbus", dbus_mod);
+    secret_provider_probe_tests.root_module.linkSystemLibrary("wayland-server", .{});
+    const provider_probe_step = b.step("test-secret-provider-probe", "Test the non-activating Secret Service provider probe");
+    provider_probe_step.dependOn(&b.addRunArtifact(secret_provider_probe_tests).step);
+    const provider_probe_fixture = b.addExecutable(.{
+        .name = "rediwm-provider-probe-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_provider_probe_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    provider_probe_fixture.root_module.addImport("wayland", wayland);
+    provider_probe_fixture.root_module.addImport("platform", ctx.platform_mod);
+    provider_probe_fixture.root_module.addImport("dbus", dbus_mod);
+    provider_probe_fixture.root_module.linkSystemLibrary("wayland-server", .{});
+    const provider_probe_bus = b.addSystemCommand(&.{"python3"});
+    provider_probe_bus.addFileArg(b.path("tests/secret_provider_probe.py"));
+    provider_probe_bus.addArtifactArg(provider_probe_fixture);
+    provider_probe_step.dependOn(&provider_probe_bus.step);
+
+    const secret_service_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/secret_service_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    const run_secret_service_tests = b.addRunArtifact(secret_service_tests);
+    test_step.dependOn(&run_secret_service_tests.step);
+    b.step("test-secret-service", "Test Secret Service fixture state and wire behavior").dependOn(&run_secret_service_tests.step);
+    const secret_service_fixture = b.addExecutable(.{
+        .name = "rediwm-secret-service-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_service_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    secret_service_fixture.root_module.addImport("platform", ctx.platform_mod);
+    secret_service_fixture.root_module.addImport("dbus", dbus_mod);
+    secret_service_fixture.root_module.addImport("wayland", wayland);
+    secret_service_fixture.root_module.linkSystemLibrary("wayland-server", .{});
+    const run_secret_service_bus = b.addSystemCommand(&.{"python3"});
+    run_secret_service_bus.addFileArg(b.path("tests/secret_service.py"));
+    run_secret_service_bus.addArtifactArg(secret_service_fixture);
+    b.step("test-secret-service-bus", "Run the noninstalled Secret Service fixture on a private bus").dependOn(&run_secret_service_bus.step);
+    const run_secret_service_libsecret = b.addSystemCommand(&.{"python3"});
+    run_secret_service_libsecret.addFileArg(b.path("tests/secret_service.py"));
+    run_secret_service_libsecret.addArtifactArg(secret_service_fixture);
+    run_secret_service_libsecret.addArg("--libsecret");
+    b.step("test-secret-service-libsecret", "Round trip a synthetic item through libsecret on a private bus").dependOn(&run_secret_service_libsecret.step);
 
     const notify_fixture = b.addExecutable(.{
         .name = "notification-client-test",
@@ -368,24 +556,9 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     chooser_integration.step.dependOn(b.getInstallStep());
     b.step("test-file-chooser", "Test Open/Save dialogs and portal preferences on a private bus").dependOn(&chooser_integration.step);
 
-    const gtk_controls_fixture = b.addExecutable(.{
-        .name = "gtk-window-controls-fixture",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/gtk_window_controls_fixture.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-            .imports = &.{.{ .name = "gtk_window_controls", .module = b.createModule(.{
-                .root_source_file = b.path("src/config_runtime/gtk_window_controls.zig"),
-                .target = target,
-                .optimize = optimize,
-            }) }},
-        }),
-    });
-    inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| gtk_controls_fixture.root_module.linkSystemLibrary(lib, .{});
     const gtk_controls_integration = b.addSystemCommand(&.{"python3"});
     gtk_controls_integration.addFileArg(b.path("tests/gtk_window_controls.py"));
-    gtk_controls_integration.addArtifactArg(gtk_controls_fixture);
+    gtk_controls_integration.addArtifactArg(settings_helper);
     b.step("test-gtk-window-controls", "Verify GTK window controls with an isolated GSettings backend").dependOn(&gtk_controls_integration.step);
 
     const settings_portal_integration = b.addSystemCommand(&.{"python3"});
@@ -488,6 +661,8 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     lock_step.dependOn(&run_lock_tests.step);
     const auth_tests = b.addExecutable(.{ .name = "auth-tests", .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }) });
     auth_tests.root_module.addCSourceFile(.{ .file = b.path("tests/auth_test.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    // For the headers: the test defines the PAM functions itself.
+    auth_tests.root_module.linkSystemLibrary("pam", .{});
     const run_auth_tests = b.addRunArtifact(auth_tests);
     lock_step.dependOn(&run_auth_tests.step);
     test_step.dependOn(&run_auth_tests.step);
@@ -505,8 +680,11 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     b.step("test-editor", "Test text document editing and saving").dependOn(&run_editor_tests.step);
 
     const images_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/images_tests.zig"), .target = target, .optimize = optimize, .link_libc = true }) });
-    inline for (.{ "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0", "xkbcommon" }) |lib| images_tests.root_module.linkSystemLibrary(lib, .{});
-    const run_images_tests = b.addRunArtifact(images_tests);
+    images_tests.root_module.linkSystemLibrary("xkbcommon", .{});
+    support.linkPixbuf(images_tests.root_module);
+    const run_images_tests = b.addSystemCommand(&.{"env"});
+    if (image_worker) |worker| run_images_tests.addPrefixedArtifactArg("REDIWM_TEST_IMAGE_DECODE=", worker);
+    run_images_tests.addArtifactArg(images_tests);
     test_step.dependOn(&run_images_tests.step);
     const test_images_step = b.step("test-images", "Test image viewer geometry and loading");
     test_images_step.dependOn(&run_images_tests.step);
@@ -520,16 +698,16 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
 
     const files_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/files_tests.zig"), .target = target, .optimize = optimize, .link_libc = true }) });
     files_tests.root_module.linkSystemLibrary("xkbcommon", .{});
-    files_tests.root_module.linkSystemLibrary("gio-2.0", .{});
-    inline for (.{ "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| files_tests.root_module.linkSystemLibrary(lib, .{});
+    support.linkPixbuf(files_tests.root_module);
     files_tests.root_module.linkSystemLibrary("libarchive", .{});
     files_tests.root_module.addImport("c_archive", ctx.c.archive);
     files_tests.root_module.addImport("dbus", dbus_mod);
+    files_tests.root_module.addImport("wayland", ctx.wayland);
     addThumbCodec(b, files_tests.root_module);
-    addVolumes(b, files_tests.root_module);
-    addPlayerLink(b, files_tests.root_module);
+    addVolumes(b, files_tests.root_module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     addFilesTerminal(b, files_tests.root_module, true);
     const run_files_tests = b.addSystemCommand(&.{"env"});
+    if (image_worker) |worker| run_files_tests.addPrefixedArtifactArg("REDIWM_TEST_IMAGE_DECODE=", worker);
     run_files_tests.addArtifactArg(files_tests);
     test_step.dependOn(&run_files_tests.step);
     b.step("test-files", "Test Files editing, navigation, transfers and layout").dependOn(&run_files_tests.step);
@@ -572,6 +750,12 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
         "Measure the Files copy path per file set and strategy (REDIWM_RUN_BENCHMARKS=1)",
     ).dependOn(&run_copy_bench.step);
 
+    const scope_tests_module = b.createModule(.{ .root_source_file = b.path("src/terminal_scope.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    scope_tests_module.addImport("dbus", ctx.dbus_mod);
+    scope_tests_module.addImport("wayland", ctx.wayland);
+    const scope_tests = b.addRunArtifact(b.addTest(.{ .root_module = scope_tests_module }));
+    b.step("test-terminal-scope", "Test shared application scope request encoding").dependOn(&scope_tests.step);
+    test_step.dependOn(&scope_tests.step);
     const terminal_integration = b.addSystemCommand(&.{"env"});
     terminal_integration.addPrefixedDirectoryArg("REDIWM_TEST_BIN=", support.installed(.bin, ""));
     terminal_integration.addArg("python3");
@@ -594,6 +778,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const mpris_integration = b.addSystemCommand(&.{"python3"});
     mpris_integration.addFileArg(b.path("tests/player_mpris.py"));
     mpris_integration.addArtifactArg(audio_fixture);
+    mpris_integration.addArg("--native-runtime");
     b.step("test-player-mpris", "Test rediwm-player's MPRIS and TrackList interfaces from an independent client").dependOn(&mpris_integration.step);
     const share_picker_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/share_picker_tests.zig"),
@@ -607,22 +792,19 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
 }
 
 /// The C fixtures for the scene graph, projection, glass and the owned GLES2 pass.
-pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
+pub fn addC(ctx: Context, test_step: *std.Build.Step, backend: @import("context.zig").CompositorTests) void {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
-    const storage_tests = b.step("test-storage-transport", "Test shared volume transport and private D-Bus lifecycle");
-    inline for (.{ .{ "volumes-transport-test", "tests/volumes_transport.c" }, .{ "volumes-dbus-test", "tests/volumes_dbus.c" } }) |fixture| {
-        const exe = b.addExecutable(.{
-            .name = fixture[0],
-            .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
-        });
-        exe.root_module.addCSourceFile(.{ .file = b.path(fixture[1]), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-        inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| exe.root_module.linkSystemLibrary(lib, .{});
-        const run = b.addRunArtifact(exe);
-        storage_tests.dependOn(&run.step);
-    }
-    test_step.dependOn(storage_tests);
+    const prompt_spawn_test = b.addExecutable(.{
+        .name = "secret-prompt-spawn-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
+    });
+    inline for (.{ "src/secret_service/prompt_spawn_fixture.c", "tests/secret_prompt_spawn.c" }) |path|
+        prompt_spawn_test.root_module.addCSourceFile(.{ .file = b.path(path), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    const run_prompt_spawn_test = b.addRunArtifact(prompt_spawn_test);
+    b.step("test-secret-prompt-spawn", "Test fixture child descriptor ownership").dependOn(&run_prompt_spawn_test.step);
+    test_step.dependOn(&run_prompt_spawn_test.step);
 
     const gpu_timing_tests = b.addExecutable(.{
         .name = "gpu-timing-tests",
@@ -641,7 +823,7 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
         .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
     });
     node_tests.root_module.addCSourceFile(.{ .file = b.path("src/node_test.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    node_tests.root_module.addCSourceFile(.{ .file = b.path("src/node.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    support.addSceneNodes(node_tests.root_module);
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1" }) |lib| {
         node_tests.root_module.linkSystemLibrary(lib, .{});
     }
@@ -653,7 +835,8 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
         .name = "switcher-preview-tests",
         .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
     });
-    switcher_preview_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/switcher_preview_test.c", "src/switcher_preview.c", "src/node.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    support.addSceneNodes(switcher_preview_tests.root_module);
+    switcher_preview_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/switcher_preview_test.c", "src/switcher_preview.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1" }) |lib| {
         switcher_preview_tests.root_module.linkSystemLibrary(lib, .{});
     }
@@ -670,7 +853,7 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     projection_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_outputs.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     projection_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_output_collect.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     projection_tests.root_module.addCSourceFile(.{ .file = b.path("src/ribbon.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    projection_tests.root_module.addCSourceFile(.{ .file = b.path("src/node.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    support.addSceneNodes(projection_tests.root_module);
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1" }) |lib| {
         projection_tests.root_module.linkSystemLibrary(lib, .{});
     }
@@ -709,7 +892,7 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     glass_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_damage.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     glass_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_outputs.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     glass_tests.root_module.addCSourceFile(.{ .file = b.path("src/ribbon.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    glass_tests.root_module.addCSourceFile(.{ .file = b.path("src/node.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    support.addSceneNodes(glass_tests.root_module);
     // Adaptive contrast's association and damage, through collect and the effect decisions.
     glass_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_contrast.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const run_glass_tests = b.addRunArtifact(glass_tests);
@@ -727,38 +910,67 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     const run_pass_spike_tests = b.addRunArtifact(pass_spike_tests);
     run_pass_spike_tests.setEnvironmentVariable("WLR_RENDERER", "gles2");
     b.step("test-pass-spike", "Run the owned-pass spike's pixel gates on a headless GLES2 renderer").dependOn(&run_pass_spike_tests.step);
-    addScenePassTests(ctx);
+    addScenePassTests(ctx, test_step, backend);
     const run_glass_damage_tests = b.addRunArtifact(glass_tests);
     b.step("test-glass-damage", "Same as test-glass (kept for scripts)").dependOn(&run_glass_damage_tests.step);
     test_step.dependOn(&run_glass_damage_tests.step);
 }
 
-fn addScenePassTests(ctx: Context) void {
+fn addScenePassTests(ctx: Context, test_step: *std.Build.Step, backend: @import("context.zig").CompositorTests) void {
     const b = ctx.b;
+    const completion_tests = b.addExecutable(.{
+        .name = "scene-completion-tests",
+        .root_module = b.createModule(.{ .target = ctx.target, .optimize = ctx.optimize, .link_libc = true }),
+    });
+    completion_tests.root_module.addCSourceFile(.{ .file = b.path("tests/scene_completion.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-UNDEBUG" } });
+    const run_completion = b.addRunArtifact(completion_tests);
+    b.step("test-scene-completion", "Test GLES output publication and failed pass retirement without a GPU").dependOn(&run_completion.step);
+    test_step.dependOn(&run_completion.step);
     const scene_pass_tests = b.addExecutable(.{
         .name = "scene-pass-tests",
         .root_module = b.createModule(.{ .target = ctx.target, .optimize = ctx.optimize, .link_libc = true }),
     });
-    support.addVulkan(scene_pass_tests.root_module, ctx.vulkan);
+    support.addRenderDevice(scene_pass_tests.root_module);
+    support.addVulkan(scene_pass_tests.root_module, backend.vulkan);
     // The pass fixture includes the drawing backend directly. Link only the
     // additional production scene layers, not another copy of the pass.
     scene_pass_tests.root_module.addCSourceFiles(.{ .files = &support.projection_sources, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
-    scene_pass_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/node.c", "src/scene_outputs.c", "src/scene_damage.c", "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_contrast.c", "src/scene_output_draw.c", "src/scene_output_ribbon.c", "src/ribbon.c", "src/glass.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
-    scene_pass_tests.root_module.addIncludePath(ctx.shader_headers);
+    support.addSceneNodes(scene_pass_tests.root_module);
+    scene_pass_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/scene_outputs.c", "src/scene_damage.c", "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_contrast.c", "src/scene_output_draw.c", "src/scene_output_ribbon.c", "src/ribbon.c", "src/glass.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
+    scene_pass_tests.root_module.addIncludePath(backend.shader_headers);
     scene_pass_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_pass_test.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1", "egl", "glesv2", "gbm" }) |lib| {
+    inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1", "egl", "glesv2" }) |lib| {
         scene_pass_tests.root_module.linkSystemLibrary(lib, .{});
     }
+    b.step("build-scene-pass-tests", "Compile the physical-GPU scene pass fixtures").dependOn(&scene_pass_tests.step);
     const run_scene_pass_tests = b.addRunArtifact(scene_pass_tests);
     run_scene_pass_tests.setEnvironmentVariable("WLR_RENDERER", "gles2");
+    const run_owned = b.addRunArtifact(scene_pass_tests);
+    run_owned.addArg("--owned-gles");
+    b.step("test-owned-gles", "Compare the RediWM GLES renderer with wlroots GLES on the same device").dependOn(&run_owned.step);
+    for ([_]bool{ false, true }) |vulkan| {
+        if (vulkan and !backend.vulkan) continue;
+        const lifetime = b.addRunArtifact(scene_pass_tests);
+        lifetime.addArg(if (vulkan) "--owned-vulkan-lifetime" else "--owned-lifetime");
+        lifetime.setEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent-rediwm-test-session-bus");
+        lifetime.setEnvironmentVariable("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent-rediwm-test-system-bus");
+        if (b.graph.environ_map.get("WLR_RENDER_DRM_DEVICE")) |device| lifetime.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
+        if (b.graph.environ_map.get("REDIWM_TEST_LSAN")) |library| lifetime.setEnvironmentVariable("LD_PRELOAD", library);
+        b.step(if (vulkan) "test-owned-vulkan-lifetime" else "test-owned-gles-lifetime", "Exercise independent renderer lifetimes without a reference renderer").dependOn(&lifetime.step);
+    }
     const run_hdr_tests = b.addRunArtifact(scene_pass_tests);
     run_hdr_tests.addArg("--hdr");
     run_hdr_tests.setEnvironmentVariable("WLR_RENDERER", "gles2");
     if (b.graph.environ_map.get("WLR_RENDER_DRM_DEVICE")) |device| {
         run_scene_pass_tests.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
+        run_owned.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
         run_hdr_tests.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
     }
-    if (ctx.vulkan) {
+    if (backend.vulkan) {
+        const owned_vk = b.addRunArtifact(scene_pass_tests);
+        owned_vk.addArg("--owned-vulkan");
+        if (b.graph.environ_map.get("WLR_RENDER_DRM_DEVICE")) |device| owned_vk.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
+        b.step("test-owned-vulkan", "Check RediWM Vulkan uploads, DMA-BUFs, drawing, readback and retirement").dependOn(&owned_vk.step);
         const run_vk = b.addRunArtifact(scene_pass_tests);
         run_vk.addArg("--vulkan");
         run_vk.setEnvironmentVariable("WLR_RENDERER", "vulkan");

@@ -4,7 +4,7 @@ const std = @import("std");
 const c = @import("c_gfx");
 const platform = @import("platform");
 const applications = @import("../start_menu/applications.zig");
-const associations = @import("../files/associations.zig");
+const handlers = @import("handlers.zig");
 const grid = @import("grid.zig");
 const a = std.heap.c_allocator;
 const watcher_mod = @import("watcher.zig");
@@ -21,30 +21,9 @@ const trash = @import("../files/trash.zig");
 const mounted_volumes = @import("mounted_volumes.zig");
 const VolumeCapacityResult = watcher_mod.VolumeCapacityResult;
 
-const AssociationLaunch = struct {
-    worker: *Worker,
-    token: u64,
-    name: []const u8,
-    pid: i32 = 0,
-
-    fn observed(_: *anyopaque, pid: c_int, data: ?*anyopaque) callconv(.c) void {
-        const launch: *AssociationLaunch = @ptrCast(@alignCast(data orelse return));
-        launch.pid = pid;
-        // GIO owns the child. A full placement queue must not kill it.
-        launch.worker.adoptStarted(pid, launch.name) catch {};
-    }
-};
-
-pub fn launchAssociated(self: *Worker, cmd: Command, mem: std.mem.Allocator) !void {
-    const filename = try mem.dupeSentinel(u8, cmd.path, 0);
-    var app = try associations.DefaultApplication.resolve(filename);
-    defer app.deinit();
-    var launch: AssociationLaunch = .{ .worker = self, .token = cmd.token, .name = app.id() };
-    var why: associations.Why = .{};
-    app.launchObserved(filename, AssociationLaunch.observed, &launch, &why) catch |err| {
-        std.log.warn("Desktop association launch failed for {s} ({s}): {s}", .{ cmd.path, launch.name, why.text() });
-        return err;
-    };
+pub fn launchAssociated(self: *Worker, cmd: Command, mem: std.mem.Allocator, app: *const applications.AppEntry) !void {
+    var launch: handlers.Started = .{};
+    try handlers.open(self, mem, app, &.{cmd.path}, &launch);
     if (cmd.token != 0) {
         var result = Launched{ .token = cmd.token, .pid = launch.pid };
         result.setApp(launch.name);
@@ -139,7 +118,7 @@ pub fn execute(self: *Worker, cmd: Command) !void {
             try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = temp, .data = data });
             try std.Io.Dir.renameAbsolute(temp, self.layout, self.io);
         },
-        .launch => try launchApp(self, cmd),
+        .launch, .shortcut_launch, .catalog_launch, .reveal_capture => try launchApp(self, cmd),
         .folder => {
             if (cmd.file_cell) |cell| {
                 const path = try a.dupeSentinel(u8, cmd.path, 0);
@@ -186,21 +165,17 @@ pub fn execute(self: *Worker, cmd: Command) !void {
         },
         .link => try link(cmd),
         .delete => try @import("../files/ops.zig").deleteItems(self.io, &.{cmd.path}),
-        .trash, .empty_trash, .copy => {
-            if (@import("builtin").os.tag == .linux and cmd.kind == .empty_trash) {
-                const home = self.environ.getPosix("HOME") orelse return error.NoHome;
-                const files_dir = try trash.filesPath(a, self.environ, home);
-                defer a.free(files_dir);
-                const deletion = @import("../files/io_deletion.zig");
-                var control: deletion.Control = .{};
-                try deletion.emptyNative(a, files_dir, &control);
-                return;
-            }
-            const args: []const []const u8 = switch (cmd.kind) {
-                .trash => &.{ "gio", "trash", "--", cmd.path },
-                .empty_trash => &.{ "gio", "trash", "--empty" },
-                else => &.{ "cp", "-R", "-n", "--", cmd.path, cmd.value },
-            };
+        .trash, .empty_trash => {
+            const home = self.environ.getPosix("HOME") orelse return error.NoHome;
+            const files_dir = try trash.filesPath(a, self.environ, home);
+            defer a.free(files_dir);
+            if (cmd.kind == .trash) return @import("../files/trash_put.zig").put(a, files_dir, cmd.path);
+            const deletion = @import("../files/io_deletion.zig");
+            var control: deletion.Control = .{};
+            try deletion.emptyHome(a, files_dir, &control);
+        },
+        .copy => {
+            const args: []const []const u8 = &.{ "cp", "-R", "-n", "--", cmd.path, cmd.value };
             var child = try std.process.spawn(self.io, .{ .argv = args, .environ_map = &self.child_env });
             const result = try child.wait(self.io);
             if (result != .exited or result.exited != 0) return error.FileOperationFailed;
@@ -218,11 +193,10 @@ fn executable(env: std.process.Environ, name: []const u8) bool {
     return false;
 }
 
-
 fn discover(self: *Worker, cmd: Command) !void {
     const selected = cmd.paths orelse return error.MissingOpenWithPaths;
     var result = OpenWithResult{ .token = cmd.token };
-    result.apps = associations.Applications.init(a, selected.items, "") catch |err| {
+    result.apps = handlers.discover(self, selected.items) catch |err| {
         const message = @errorName(err);
         result.error_len = @min(message.len, result.error_buf.len);
         @memcpy(result.error_buf[0..result.error_len], message[0..result.error_len]);
@@ -248,12 +222,13 @@ fn discover(self: *Worker, cmd: Command) !void {
 
 fn launchIntent(self: *Worker, cmd: Command) !void {
     const intent = cmd.launch_intent orelse return error.MissingLaunchIntent;
-    var launch: AssociationLaunch = .{ .worker = self, .token = cmd.token, .name = intent.appId() };
-    var why: associations.Why = .{};
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    var launch: handlers.Started = .{};
     var result = OpenWithLaunchResult{ .token = cmd.token };
-    intent.executeObserved(AssociationLaunch.observed, &launch, &why) catch |err| {
+    handlers.chosen(self, arena.allocator(), intent, &launch) catch |err| {
         result.default_failed = err == error.DefaultFailed;
-        const message = if (why.text().len > 0) why.text() else @errorName(err);
+        const message = @errorName(err);
         result.error_len = @min(message.len, result.error_buf.len);
         @memcpy(result.error_buf[0..result.error_len], message[0..result.error_len]);
         _ = c.pthread_mutex_lock(&self.mutex);
@@ -378,26 +353,89 @@ fn launchApp(self: *Worker, cmd: Command) !void {
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const mem = arena.allocator();
-    const policy = @import("../files/opening_policy.zig");
-    const bundled: ?[]const u8 = if (cmd.folder or cmd.value.len != 0)
-        null
-    else if (policy.prefersEditor(cmd.path))
-        "rediwm-editor"
-    else if (policy.prefersPdf(cmd.path))
-        "rediwm-pdf"
-    else
-        null;
-    if (cmd.volume == null and !cmd.folder and cmd.value.len == 0 and bundled == null) return self.launchAssociated(cmd, mem);
+    var bundled: ?[]const u8 = null;
+    if (cmd.kind != .shortcut_launch and cmd.volume == null and !cmd.folder and cmd.value.len == 0) {
+        const choices = try handlers.preferred(self, mem, cmd.path);
+        const app = choices.first();
+        if (@import("../editor/formats.zig").opensByDefault(cmd.path) and
+            (!choices.explicit or std.mem.eql(u8, app.?.id, "rediwm-editor.desktop")))
+        {
+            bundled = "rediwm-editor";
+        } else if (@import("../files/opening_policy.zig").isPdf(cmd.path) and
+            (app == null or std.mem.eql(u8, app.?.id, "rediwm-pdf.desktop")))
+        {
+            bundled = "rediwm-pdf";
+        } else return self.launchAssociated(cmd, mem, app orelse return error.NoDefaultApplication);
+    }
     var sibling: [platform.exe.max_path]u8 = undefined;
     var args: std.ArrayList([]const u8) = .empty;
     const defaults = @import("../config_runtime/default_apps.zig");
     const preferences = defaults.load(mem, self.io, self.environ);
-    const entries = if ((cmd.folder and preferences.file_manager.len > 0) or (cmd.terminal and preferences.terminal.len > 0))
+    const preferred: []const u8 = if (cmd.kind == .shortcut_launch) switch (cmd.shortcut_kind) {
+        .terminal => preferences.terminal,
+        .file_manager => preferences.file_manager,
+        else => "",
+    } else "";
+    const entries = if (preferred.len > 0 or (cmd.folder and preferences.file_manager.len > 0) or (cmd.terminal and preferences.terminal.len > 0))
         (try applications.scanAll(mem, self.io, self.environ)).entries
     else
         &.{};
     var cwd: std.process.Child.Cwd = .inherit;
-    if (cmd.volume != null) {
+    const selected = if (cmd.kind == .catalog_launch)
+        defaults.find(self.catalog, cmd.value) orelse return error.EntryNoLongerAvailable
+    else if (preferred.len != 0)
+        defaults.find(entries, preferred)
+    else
+        null;
+    if (selected) |cached| {
+        const launch = @import("../start_menu/launch.zig");
+        const entry = try launch.revalidate(mem, self.io, self.environ, "", cached);
+        if (entry.dbus_activatable and try @import("../start_menu/open_files.zig").activate(mem, self.environ, entry.id, &.{})) {
+            if (cmd.token != 0) {
+                var launched = Launched{ .token = cmd.token, .pid = 0 };
+                launched.setApp(std.fs.path.stem(entry.id));
+                _ = c.pthread_mutex_lock(&self.mutex);
+                self.launched = launched;
+                _ = c.pthread_mutex_unlock(&self.mutex);
+                signal(self.wake_main);
+            }
+            return;
+        }
+        if (entry.terminal) try args.appendSlice(mem, try defaults.terminalPrefix(mem, defaults.find(self.catalog, preferences.terminal), self.environ));
+        const parsed = try launch.parseExec(mem, entry.exec, &entry);
+        if (parsed.len == 0) return error.EmptyCommand;
+        try args.appendSlice(mem, parsed);
+        if (entry.path) |path| {
+            if (path.len > 0) cwd = .{ .path = path };
+        }
+    } else if (cmd.kind == .shortcut_launch) {
+        const shortcuts = @import("shortcut_launch.zig");
+        if (cmd.shortcut_kind == .terminal and defaults.terminalOverride(self.environ) != null) {
+            try args.appendSlice(mem, try defaults.terminalArgv(mem, null, self.environ));
+        } else if (shortcuts.builtin(cmd.shortcut_kind)) |program| {
+            const executable_path = platform.exe.siblingOrName(&sibling, program);
+            // A native prefix without the bundled Clock must not start a
+            // different installed Clock when restoring pending alarms.
+            if (cmd.shortcut_kind == .restore_alarms and !std.fs.path.isAbsolute(executable_path)) return;
+            try args.append(mem, executable_path);
+            if (cmd.shortcut_kind == .files_path and cmd.path.len > 0) try args.append(mem, cmd.path);
+            if (cmd.shortcut_kind == .restore_alarms) try args.append(mem, "--restore-alarms");
+        } else {
+            try args.appendSlice(mem, try shortcuts.commandArgs(mem, cmd.shortcut_kind, cmd.value, &self.child_env));
+        }
+    } else if (cmd.kind == .reveal_capture) {
+        // The native Files app accepts an absolute file path and selects it
+        // in its parent. Other configured managers get the parent directory.
+        const parent = std.fs.path.dirname(cmd.path) orelse return error.InvalidPath;
+        if (preferences.file_manager.len != 0 and !std.mem.eql(u8, preferences.file_manager, "rediwm-files.desktop")) {
+            if (defaults.find(entries, preferences.file_manager)) |entry| {
+                var folder_command = cmd;
+                folder_command.path = parent;
+                return self.launchAssociated(folder_command, mem, entry);
+            }
+        }
+        try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, "rediwm-files"), cmd.path });
+    } else if (cmd.volume != null) {
         try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, "rediwm-files"), cmd.path });
     } else if (bundled) |program| {
         try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, program), "--", cmd.path });
@@ -407,20 +445,7 @@ fn launchApp(self: *Worker, cmd: Command) !void {
         try args.appendSlice(mem, parsed);
         if (cmd.launch_file) try args.append(mem, cmd.path);
     } else if (if (cmd.folder) defaults.find(entries, preferences.file_manager) else null) |entry| {
-        if (entry.terminal) try args.appendSlice(mem, try defaults.terminalPrefix(mem, defaults.find(entries, preferences.terminal), self.environ));
-        const uris = try @import("dnd.zig").uriList(mem, &.{cmd.path});
-        const uri = std.mem.trimEnd(u8, uris, "\r\n");
-        const parsed = if (entry.exec.len == 0 and entry.dbus_activatable)
-            try mem.dupe([]const u8, &.{ "gio", "launch", entry.desktop_file_path, uri })
-        else
-            try @import("../start_menu/launch.zig").parseExecUris(mem, entry.exec, entry, &.{uri});
-        try args.appendSlice(mem, parsed);
-        // Entries without file field codes still need the requested folder.
-        const without = try @import("../start_menu/launch.zig").parseExec(mem, entry.exec, entry);
-        if (without.len == parsed.len) try args.append(mem, cmd.path);
-        if (entry.path) |path| {
-            if (path.len > 0) cwd = .{ .path = path };
-        }
+        return self.launchAssociated(cmd, mem, entry);
     } else {
         try args.appendSlice(mem, &.{ if (cmd.folder and executable(self.environ, "rediwm-files")) "rediwm-files" else "xdg-open", cmd.path });
     }
@@ -440,10 +465,13 @@ fn launchApp(self: *Worker, cmd: Command) !void {
     }
     var child = try std.process.spawn(self.io, .{ .argv = themed, .cwd = cwd, .environ_map = &self.child_env });
     var launched = Launched{ .token = cmd.token, .pid = child.id orelse 0 };
-    launched.setApp(std.fs.path.stem(std.fs.path.basename(cmd.path)));
+    launched.setApp(if (cmd.kind == .shortcut_launch)
+        if (selected) |entry| std.fs.path.stem(entry.id) else std.fs.path.basename(args.items[0])
+    else
+        std.fs.path.stem(std.fs.path.basename(cmd.path)));
     // A launcher names its scope; an opened file names it after the program.
     var started = launched;
-    if (!std.mem.endsWith(u8, cmd.path, ".desktop")) started.setApp(std.fs.path.basename(args.items[0]));
+    if (cmd.kind != .shortcut_launch and !std.mem.endsWith(u8, cmd.path, ".desktop")) started.setApp(std.fs.path.basename(args.items[0]));
     _ = c.pthread_mutex_lock(&self.mutex);
     // Ownership must reach the main loop even for launches without
     // feedback tokens. Never leave an untracked child on overflow.
@@ -513,4 +541,57 @@ fn volumeDrop(self: *Worker, cmd: Command) !void {
     }
     const destination = try a.dupe(u8, cmd.path);
     self.transfers.submit(.{ .operation = operation, .sources = list, .destination = destination });
+}
+
+test "native shortcut launch worker owns command and tracks real child in session environment" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const home = try tmp.dir.realPathFileAlloc(t.io, ".", mem);
+    const home_var = try std.fmt.allocPrintSentinel(mem, "HOME={s}", .{home}, 0);
+    var worker: Worker = .{
+        .io = t.io,
+        .environ = .{ .block = .{ .slice = &.{home_var.ptr} } },
+        .child_env = .init(mem),
+        .dir = home,
+        .layout = home,
+        .theme_cfg = .{ .theme_name = "", .generation = 1, .base_dirs = &.{} },
+    };
+    defer worker.child_env.deinit();
+    try worker.child_env.put("REDIWM_TEST_VALUE", "two words");
+    try t.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&worker.mutex, null));
+    defer _ = c.pthread_mutex_destroy(&worker.mutex);
+    defer {
+        for (worker.commands.items) |cmd| {
+            a.free(cmd.path);
+            a.free(cmd.value);
+        }
+        worker.commands.deinit(a);
+    }
+    var command = "/usr/bin/test \"$REDIWM_TEST_VALUE\" = 'two words'".*;
+    try t.expect(worker.launchShortcut(.custom, &command, 71));
+    @memset(&command, 'x');
+    const queued = worker.commands.items[0];
+    try t.expectEqualStrings("/usr/bin/test \"$REDIWM_TEST_VALUE\" = 'two words'", queued.value);
+    try execute(&worker, queued);
+    var children: [8]Launched = undefined;
+    const started = worker.takeStarted(&children);
+    try t.expectEqual(@as(usize, 1), started.len);
+    const child = started[0];
+    var status: c_int = 0;
+    while (true) {
+        const result = std.c.waitpid(child.pid, &status, 0);
+        if (result == child.pid) break;
+        if (std.posix.errno(result) == .INTR) continue;
+        return error.WaitFailed;
+    }
+    try t.expect(std.posix.W.IFEXITED(@bitCast(status)));
+    try t.expectEqual(@as(u32, 0), std.posix.W.EXITSTATUS(@bitCast(status)));
+    try t.expectEqualStrings("test", child.app());
+    const receipt = worker.takeLaunched().?;
+    try t.expectEqual(@as(u64, 71), receipt.token);
+    try t.expectEqual(child.pid, receipt.pid);
 }

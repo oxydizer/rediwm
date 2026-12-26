@@ -3,10 +3,10 @@
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const i18n = @import("i18n");
 const std = @import("std");
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const theme = @import("ui").theme;
 const theme_presets = @import("config").theme_pack;
-const main = @import("../../main.zig");
+const main = @import("memory");
 const setting_save = @import("config").setting_save;
 const loader = @import("config").loader;
 const folder_picker = @import("../folder_picker.zig");
@@ -39,7 +39,7 @@ pub fn applyThemeChangeImpl(self: *Section, taskbar_geometry: bool) void {
 }
 
 pub fn saveThemeChange(server: *Server, taskbar_geometry: bool) void {
-    if (server.theme_path) |path| {
+    if (server.state.theme_path) |path| {
         save_jobs.queueWith(server, theme.saveOverlay, .{ theme.global, server.config.theme_config }, .{ .reload = true, .path = path }, taskbar_geometry, themeSaved) catch |err|
             themeSaved(server, taskbar_geometry, err);
         return;
@@ -106,24 +106,12 @@ pub fn onResetStartLogo(owner: ?*anyopaque, _: usize) void {
     applyThemeChange(self);
 }
 
-pub fn refreshTheme(server: *@import("../../Server.zig"), taskbar_geometry: bool) void {
-    @import("../../config_runtime/app_colors.zig").sync(server);
-    server.saveLoginTheme();
-    if (server.desktop) |desktop| desktop.themeChanged();
+pub fn refreshTheme(server: *Server, _: bool) void {
     @import("ui").text.setFontPreferences(theme.global.font, theme.global.mono_font, theme.global.font_rendering);
-    if (taskbar_geometry) server.refreshTaskbarsGeometry() else server.refreshTaskbars();
-    var iterator = server.world.toplevels.iterator(.forward);
-    while (iterator.next()) |toplevel| {
-        toplevel.refreshTheme();
-        if (toplevel.isMaximized()) {
-            if (toplevel.resolveTargetOutput()) |out| toplevel.setMaximizedOn(out);
-        }
+    if (server.input.open_control_center) |cc| {
+        cc.requestRepaint();
+        cc.refresh();
     }
-    if (server.input.open_start_menu) |menu| {
-        menu.buildTree();
-        menu.relayout();
-    }
-    if (server.input.open_control_center) |cc| cc.refresh();
 }
 
 /// Explicitly discard personal appearance overrides of the current pack.
@@ -195,7 +183,7 @@ pub fn exportFileChosen(owner: ?*anyopaque, path: ?[]const u8) void {
         themeFailure(server, error.InvalidPackId);
         return;
     }
-    @import("../../config_runtime/theme_job.zig").start(server, &.{ "share", id, server.config.path, server.wallpaper_source orelse "", theme.global.start_button_icon, picked }, null, null) catch |err| themeFailure(server, err);
+    @import("../../config_runtime/theme_job.zig").start(server, &.{ "share", id, server.config.path, server.state.wallpaper_source orelse "", theme.global.start_button_icon, picked }, null, null) catch |err| themeFailure(server, err);
 }
 pub fn onIconThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
     const self = section(owner);
@@ -232,7 +220,6 @@ pub fn onTaskbarThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
     }
     if (server.config.path.len > 0) save_jobs.queue(server, saveTaskbarOverride, .{theme.taskbar_override}, .{}) catch |err|
         themeFailure(server, err);
-    server.refreshTaskbarsGeometry();
     if (server.input.open_control_center) |cc| cc.refresh();
 }
 
@@ -249,5 +236,7 @@ fn themeSaved(server: *Server, geometry: bool, result: anyerror!void) void {
         themeFailure(server, err);
         return;
     };
+    // The compositor watches the config file, not this one.
+    if (server.state.theme_path != null) server.link.act(.reload_theme, null);
     refreshTheme(server, geometry);
 }

@@ -9,6 +9,7 @@ const gpa = @import("../main.zig").gpa;
 const log = std.log.scoped(.keyboard);
 const keybinds = @import("config").keybinds;
 const Keyboard = @import("../Keyboard.zig");
+const shell_text_input = @import("../input/shell_text_input.zig");
 const ShellTarget = Keyboard.ShellTarget;
 
 pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state: wl.Keyboard.KeyState) void {
@@ -119,21 +120,6 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
             }
         }
     }
-    // Capture before hardware actions so editing volume/brightness keys is inert.
-    if (keyboard.server.locker == null) {
-        if (keyboard.server.input.open_control_center) |cc| {
-            if (cc.hasKeyboardFocus() and cc.page == .shortcuts and cc.shortcuts.editing != null and keyboard.server.input.open_start_menu == null) {
-                keyboard.stopRepeat();
-                if (event_keycode < keyboard.hardware_consumed.len) keyboard.hardware_consumed[event_keycode] = state == .pressed;
-                if (state == .pressed) {
-                    for (xkb_state.keyGetSyms(keycode)) |sym| cc.shortcuts.capture(cc, event_keycode, sym, wlr_keyboard.getModifiers());
-                } else {
-                    cc.shortcuts.release(event_keycode);
-                }
-                return;
-            }
-        }
-    }
     if (event_keycode < keyboard.hardware_consumed.len) {
         if (state == .released and keyboard.hardware_consumed[event_keycode]) {
             keyboard.hardware_consumed[event_keycode] = false;
@@ -147,8 +133,10 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
                 keyboard.hardware_consumed[event_keycode] = true;
                 return;
             }
-            if (keyboard.offerControlCenterText(event_keycode)) return;
-            for (keyboard.bindingSyms(keycode)) |sym| {
+            // While Settings records a shortcut, volume and brightness keys are
+            // its to record too.
+            const recording = keyboard.server.locker == null and @import("../session/settings_app.zig").recordsShortcuts(keyboard.server);
+            for (if (recording) &.{} else keyboard.bindingSyms(keycode)) |sym| {
                 const action = keyboard.server.config.lookupKeybind(wlr_keyboard.getModifiers(), sym) orelse continue;
                 if (!keybinds.isHardwareAction(action) and !(keyboard.server.locker != null and keybinds.worksWhileLocked(action))) continue;
                 keyboard.stopRepeat();
@@ -169,8 +157,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     // Native media keys are a fallback, not a replacement for configured
     // shortcuts. Lock/authentication and shortcut capture retain ownership.
     if (state == .pressed and event_keycode < keyboard.hardware_consumed.len and
-        mediaAllowed(server.locker != null, server.input.shortcuts_inhibit.inhibiting(),
-            @import("../input/text_input.zig").isVirtual(keyboard.device), wlr_keyboard.getModifiers()) and
+        mediaAllowed(server.locker != null, server.input.shortcuts_inhibit.inhibiting(), @import("../input/text_input.zig").isVirtual(keyboard.device), wlr_keyboard.getModifiers()) and
         !keyboard.client_pressed[event_keycode] and keyboard.grab_pressed[event_keycode] == 0)
     {
         const mods = wlr_keyboard.getModifiers();
@@ -253,7 +240,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     if (keyboard.server.screenshot_selector.output != null and state == .pressed) {
         if (event_keycode < keyboard.screenshot_consumed.len) keyboard.screenshot_consumed[event_keycode] = true;
         for (xkb_state.keyGetSyms(keycode)) |sym| {
-            if (sym == xkb.Keysym.Escape) keyboard.server.screenshot_selector.cancel();
+            if (sym == xkb.Keysym.Escape) keyboard.server.screenshot_selector.escape();
         }
         return;
     }
@@ -379,7 +366,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         return;
     }
     if (keyboard.server.tray) |tray| {
-        if (tray.menu_item != 0 and state == .pressed and keyboard.server.screenshot_selector.output == null) {
+        if (tray.service.menu_item != 0 and state == .pressed and keyboard.server.screenshot_selector.output == null) {
             if (event_keycode < keyboard.menu_consumed.len) keyboard.menu_consumed[event_keycode] = true;
             for (xkb_state.keyGetSyms(keycode)) |sym| tray.key(@backingInt(sym));
             return;
@@ -476,27 +463,6 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         return;
     }
 
-    if (keyboard.server.input.open_control_center) |cc| {
-        if (cc.hasKeyboardFocus() and keyboard.server.input.open_start_menu == null) {
-            // Focused text editing was offered the press before bindings.
-            if (state == .pressed and !inhibited) {
-                const mods = wlr_keyboard.getModifiers();
-                for (keyboard.bindingSyms(keycode)) |sym| {
-                    if (keyboard.server.input.handleKeybind(mods, sym)) {
-                        if (event_keycode < keyboard.shortcut_consumed.len) keyboard.shortcut_consumed[event_keycode] = true;
-                        return;
-                    }
-                }
-            }
-            if (state == .pressed) {
-                const repeats = keyboard.shellKeyRepeats(event_keycode, .{ .control_center = cc });
-                keyboard.deliverShell(.{ .control_center = cc }, event_keycode);
-                if (repeats) keyboard.armShellRepeat(event_keycode, .{ .control_center = cc });
-            }
-            return;
-        }
-    }
-
     if (keyboard.server.input.open_start_menu) |menu| {
         // Escape abandons an application dragged out of the menu, not the menu.
         if (state == .pressed and keyboard.server.input.dock_drag.active()) for (xkb_state.keyGetSyms(keycode)) |sym| {
@@ -532,6 +498,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
             }
             break;
         }
+        if (state == .pressed and shell_text_input.offer(keyboard, .{ .start_menu = menu }, time_msec, event_keycode)) return;
         const repeats = state == .pressed and keyboard.shellKeyRepeats(event_keycode, .{ .start_menu = menu });
         // Keys the search box doesn't understand (e.g. compositor
         // keybinds like screenshot) fall through to normal dispatch
@@ -606,6 +573,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         // The compositor-drawn desktop is shell UI: after compositor
         // bindings, ahead of input-method grabs and client delivery.
         if (keyboard.server.desktop) |desktop| if (desktop.keyboard_focused and keyboard.server.locker == null) {
+            if (state == .pressed and shell_text_input.offer(keyboard, .desktop, time_msec, event_keycode)) return;
             if (state == .pressed) {
                 const repeats = keyboard.shellKeyRepeats(event_keycode, .desktop);
                 keyboard.deliverShell(.desktop, event_keycode);
@@ -681,9 +649,6 @@ fn canToggleStart(keyboard: *Keyboard) bool {
         input.open_volume != null or input.open_calendar != null or input.open_battery != null or
         input.open_wifi != null or input.open_transfers != null) return false;
     if (input.cursor_mode != .passthrough or input.active_buttons != 0 or input.seat.drag != null or input.dock_drag.active()) return false;
-    if (input.open_control_center) |cc| {
-        if (cc.hasKeyboardFocus() and cc.page == .shortcuts and cc.shortcuts.editing != null and input.open_start_menu == null) return false;
-    }
     return true;
 }
 
@@ -787,15 +752,7 @@ pub fn bindingSyms(keyboard: *Keyboard, key: xkb.Keycode) []const xkb.Keysym {
 }
 
 fn mediaAction(sym: xkb.Keysym) ?@import("media").Action {
-    // XF86 keysyms are not named enum members in the local XKB binding.
-    return switch (@intFromEnum(sym)) {
-        0x1008ff14 => .play_pause,
-        0x1008ff31 => .pause,
-        0x1008ff15 => .stop,
-        0x1008ff17 => .next,
-        0x1008ff16 => .previous,
-        else => null,
-    };
+    return @import("media").keyAction(@backingInt(sym));
 }
 
 fn mediaComplete(_: ?*anyopaque, _: @import("media").Client.CommandResult) void {
@@ -815,10 +772,10 @@ test "native media key mapping excludes unrelated hardware keys" {
         .{ 0x1008ff16, @import("media").Action.previous },
     };
     inline for (cases) |entry| {
-        try std.testing.expectEqual(@as(?@import("media").Action, entry[1]), mediaAction(@enumFromInt(entry[0])));
+        try std.testing.expectEqual(@as(?@import("media").Action, entry[1]), mediaAction(@fromBackingInt(@intCast(entry[0]))));
     }
     for ([_]u32{ 0x1008ff11, 0x1008ff12, 0x1008ff13, 0xff1b, 0x61 }) |sym| {
-        try std.testing.expect(mediaAction(@enumFromInt(sym)) == null);
+        try std.testing.expect(mediaAction(@fromBackingInt(@intCast(sym))) == null);
     }
 }
 
@@ -863,7 +820,7 @@ test "media ownership survives repeat and release across routing changes" {
 }
 
 test "media candidate yields to configured shortcut and existing input owner" {
-    const syms = [_]xkb.Keysym{ @enumFromInt(0x61), @enumFromInt(0x1008ff14) };
+    const syms = [_]xkb.Keysym{ @fromBackingInt(@intCast(0x61)), @fromBackingInt(@intCast(0x1008ff14)) };
     try std.testing.expectEqual(@as(?@import("media").Action, .play_pause), mediaCandidate(&syms, false, false));
     try std.testing.expect(mediaCandidate(&syms, true, false) == null);
     try std.testing.expect(mediaCandidate(&syms, false, true) == null);

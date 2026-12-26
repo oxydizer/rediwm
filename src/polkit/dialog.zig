@@ -450,6 +450,7 @@ pub const Dialog = struct {
             .title = if (std.mem.eql(u8, self.action, "org.rediwm.firewall.manage")) i18n.tr("Change firewall settings") else if (self.message.len != 0) self.message else self.action,
             .subtitle = i18n.fmt(&subtitle, i18n.tr("Authenticate as {name}"), .{ .name = identity }) catch identity,
         });
+        // PAM words the prompt, in English unless the system has this locale.
         const prompt = std.mem.trimEnd(u8, std.mem.sliceTo(&self.prompt, 0), " :");
         const field = ui.widgets.field.paintSecret(&renderer, field_box, self.fieldOptions(), .{
             .focused = self.focus == .input,
@@ -458,7 +459,7 @@ pub const Dialog = struct {
             .revealed = !self.hidden or self.revealed,
             .trailing_focused = self.focus == .reveal,
             .external_caret = true,
-        }, &self.input, if (self.waiting) i18n.tr("Waiting…") else if (prompt.len != 0) prompt else i18n.tr("Enter your response"));
+        }, &self.input, if (self.waiting) i18n.tr("Waiting…") else if (std.mem.eql(u8, prompt, "Password")) i18n.tr("Password") else if (prompt.len != 0) prompt else i18n.tr("Enter your response"));
         var attempt_text: [96]u8 = undefined;
         const attempt = i18n.fmt(&attempt_text, i18n.tr("Attempt {attempt} of 3"), .{ .attempt = self.attempt }) catch "";
         const attempt_style: ui.layout.TextStyle = .{ .content = attempt, .font_size = palette.font_size, .color = palette.dim };

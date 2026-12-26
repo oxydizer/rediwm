@@ -1,0 +1,25 @@
+#pragma once
+#include "server.h"
+
+struct direct_input;
+struct libseat;
+struct direct_input *direct_input_start(struct server *, struct libseat *);
+void direct_input_stop(struct direct_input *);
+// Startup-only controlled overlay probe: dispatch the existing input context
+// while the normal event loop is not yet running. Seat disable aborts the probe.
+bool direct_input_probe_poll(struct direct_input *, int timeout_ms, uint64_t *event_ns, uint64_t *count);
+
+struct cursor_stamp {
+  struct rediwm_snap position;
+  uint64_t revision;
+};
+
+struct direct_cursor {
+  struct cursor_stamp stamp;
+  struct rediwm_snap source;
+  pixman_image_t *image, *mask;
+  const pixman_transform_t *matrix;
+};
+
+struct direct_cursor direct_input_cursor(struct direct_input *, const struct output_head *, struct surface *window);
+bool direct_cursor_paint(const struct direct_cursor *, pixman_image_t *target);

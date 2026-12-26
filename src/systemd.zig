@@ -33,7 +33,6 @@ const dbus = @import("dbus");
 const wire = dbus.wire;
 const wl = @import("wayland").server.wl;
 const gpa = @import("main.zig").gpa;
-const panel = @import("control_center/panel.zig");
 pub const name = "org.freedesktop.systemd1";
 pub const path = "/org/freedesktop/systemd1";
 pub const manager = name ++ ".Manager";
@@ -67,9 +66,12 @@ pub fn typeIndex(value: []const u8) ?usize {
     return null;
 }
 
+/// Stands in for the description of a unit systemd has not loaded.
+pub const not_loaded = "Not loaded";
+
 pub const Unit = struct {
     name: []const u8,
-    description: []const u8 = "Not loaded",
+    description: []const u8 = not_loaded,
     path: []const u8 = "",
     active: []const u8 = "inactive",
     sub: []const u8 = "dead",
@@ -159,7 +161,7 @@ pub const Snapshot = struct {
 /// A unit that is not loaded: what ListUnitFiles alone says about it.
 pub fn markUnloaded(unit: *Unit) void {
     unit.path = "";
-    unit.description = "Not loaded";
+    unit.description = not_loaded;
     unit.load = "unloaded";
     unit.active = "inactive";
     unit.sub = "dead";
@@ -265,7 +267,7 @@ pub const Request = struct {
 };
 
 pub const Client = struct {
-    server: *@import("Server.zig"),
+    server: *@import("service_host.zig").Server,
     conn: ?*dbus.Connection = null,
     owner: ?[]u8 = null,
     generation: u64 = 0,
@@ -309,7 +311,7 @@ pub const Client = struct {
     message: [256]u8 = undefined,
     message_len: usize = 0,
 
-    pub fn create(server: *@import("Server.zig")) !*Client {
+    pub fn create(server: *@import("service_host.zig").Server) !*Client {
         const self = try gpa.create(Client);
         self.* = .{ .server = server };
         errdefer gpa.destroy(self);
@@ -354,9 +356,7 @@ pub const Client = struct {
         self.changed();
     }
     pub fn changed(self: *Client) void {
-        if (!self.closing) if (self.server.input.open_control_center) |cc| {
-            if (cc.showingPage(.services)) cc.refresh();
-        };
+        if (!self.closing and self.server.settingsShows(.services)) self.server.settingsChanged();
     }
 
     pub const show = client_live.show;

@@ -4,6 +4,7 @@
 //! window host that runs an App. No compositor imports.
 pub const window_buffer = ui.window_buffer;
 pub const window = @import("window.zig");
+pub const Keyboard = @import("window_keyboard.zig").Keyboard;
 pub const PrimarySelection = @import("window_clipboard.zig").PrimarySelection;
 pub const primary_selection_slots = @import("window_clipboard.zig").slots;
 pub const state = @import("state.zig");

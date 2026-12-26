@@ -1154,3 +1154,135 @@ test "filename separator hit is independent of caret midpoint and scale" {
         }
     }
 }
+
+/// A painted, focused field for the composition tests. `value` is owned.
+const ComposedField = struct {
+    kids: [1]Widget,
+    root: Widget,
+    edits: usize = 0,
+
+    fn changed(owner: ?*anyopaque, _: usize, _: []const u8) void {
+        const self: *ComposedField = @ptrCast(@alignCast(owner.?));
+        self.edits += 1;
+    }
+    fn setUp(self: *ComposedField, d: *Dispatcher, value: []const u8, anchor: ?usize, cursor: usize) !*Widget {
+        self.* = .{ .kids = .{.{ .kind = .{ .text_input = .{
+            .placeholder = "",
+            .value = try std.testing.allocator.dupe(u8, value),
+            .cursor_pos = cursor,
+            .selection_anchor = anchor,
+            .owner = self,
+            .on_change = &changed,
+        } } }}, .root = undefined };
+        self.kids[0].computed_width = 200;
+        self.kids[0].computed_height = 30;
+        self.root = .{ .kind = .container, .children = &self.kids };
+        self.root.computed_width = 200;
+        self.root.computed_height = 30;
+        self.root.linkParents();
+        d.focus(&self.root, &self.kids[0]);
+        d.caret.field = .{ .owner = &self.kids[0], .text_x = 0, .font_size = 13, .scale = 1 };
+        return &self.kids[0];
+    }
+};
+
+test "a composition over a selection edits nothing until it is committed" {
+    const allocator = std.testing.allocator;
+    var d = Dispatcher{};
+    var host: ComposedField = undefined;
+    const field = try host.setUp(&d, "one two three", 4, 7);
+    defer allocator.free(field.kind.text_input.value);
+
+    try std.testing.expect(d.setPreedit("liang", 5));
+    try std.testing.expect(d.setPreedit("", 0));
+    try std.testing.expectEqualStrings("one two three", field.kind.text_input.value);
+    try std.testing.expectEqualStrings("two", field.kind.text_input.selectedText());
+    try std.testing.expectEqual(@as(usize, 0), host.edits);
+
+    // The replacement is one edit: the owner never sees the text in between.
+    try std.testing.expect(d.setPreedit("liang", 5));
+    _ = try d.keyEvent(allocator, .{ .char = "两" }, .{});
+    try std.testing.expectEqualStrings("one 两 three", field.kind.text_input.value);
+    try std.testing.expect(field.kind.text_input.selection() == null);
+    try std.testing.expectEqual(@as(usize, 1), host.edits);
+}
+
+test "a press during a composition lands on the text shown, ends it and starts no drag" {
+    defer anim.setNowMs(null);
+    anim.setNowMs(1000);
+    const text = @import("text.zig");
+    var d = Dispatcher{};
+    // At the caret, then in place of the selected "b c".
+    for ([_]struct { anchor: ?usize, cursor: usize, shown: []const u8, after: usize }{
+        .{ .anchor = null, .cursor = 2, .shown = "abcompose ", .after = 3 },
+        .{ .anchor = 1, .cursor = 4, .shown = "acompose", .after = 4 },
+    }) |case| {
+        var host: ComposedField = undefined;
+        const field = try host.setUp(&d, "ab cd", case.anchor, case.cursor);
+        defer std.testing.allocator.free(field.kind.text_input.value);
+        try std.testing.expect(d.setPreedit("compose", 7));
+        const x = try text.measureWidthF(case.shown, .manrope, 13, 1);
+        d.pointerButtonDown(&host.root, x, 10);
+        try std.testing.expectEqual(case.after, field.kind.text_input.cursor_pos);
+        try std.testing.expectEqual(@as(usize, 0), d.preedit.len);
+        try std.testing.expect(d.preedit.interrupted);
+        d.pointerMotion(&host.root, 0, 10);
+        try std.testing.expect(field.kind.text_input.selection() == null);
+        d.pointerButtonUp(&host.root, 0, 10);
+        try std.testing.expectEqualStrings("ab cd", field.kind.text_input.value);
+
+        // Inside the composition is where it began, and what it covered stays.
+        _ = d.setPreedit("compose", 7);
+        try std.testing.expect(!d.preedit.interrupted);
+        field.kind.text_input.selection_anchor = case.anchor;
+        field.kind.text_input.cursor_pos = case.cursor;
+        d.pointerButtonDown(&host.root, try text.measureWidthF("abcom", .manrope, 13, 1), 10);
+        try std.testing.expectEqual(case.anchor orelse case.cursor, field.kind.text_input.cursor_pos);
+        d.pointerButtonUp(&host.root, 0, 10);
+        d.reset();
+    }
+}
+
+test "composing during a drag ends the drag, and a rebuilt tree keeps the composition" {
+    defer anim.setNowMs(null);
+    anim.setNowMs(1000);
+    var d = Dispatcher{};
+    var host: ComposedField = undefined;
+    const field = try host.setUp(&d, "ab cd", null, 2);
+    defer std.testing.allocator.free(field.kind.text_input.value);
+    d.pointerButtonDown(&host.root, 0, 10);
+    try std.testing.expect(d.text_drag == field);
+    try std.testing.expect(d.setPreedit("compose", 7));
+    d.pointerMotion(&host.root, 100, 10);
+    try std.testing.expect(field.kind.text_input.selection() == null);
+    d.pointerButtonUp(&host.root, 100, 10);
+
+    var other = Widget{ .kind = .container };
+    d.bindTree(&other);
+    try std.testing.expectEqualStrings("compose", d.preedit.text());
+}
+
+test "field dot fade invalidates its paint without restarting the insertion caret" {
+    const Ignore = struct {
+        fn call(_: ?*anyopaque, _: usize, _: []const u8) void {}
+    };
+    var value = "search".*;
+    var field = Widget{ .kind = .{ .text_input = .{ .placeholder = "", .value = &value, .on_change = &Ignore.call } } };
+    var dispatcher = Dispatcher{ .focused = &field };
+    dispatcher.caret.noteEdit(100);
+    const edit = dispatcher.caret.last_edit_ms;
+    const first = dispatcher.stepFieldTraceStrength(200, true, 0);
+    try std.testing.expect(first.active and !first.changed);
+    const rising = dispatcher.stepFieldTraceStrength(200, true, 0.25);
+    try std.testing.expect(rising.changed and rising.active);
+    const phase = dispatcher.field_trace_phase;
+    const bright = dispatcher.stepFieldTraceStrength(200, true, 1.35);
+    try std.testing.expect(bright.changed and bright.active);
+    try std.testing.expectEqual(phase, dispatcher.field_trace_phase);
+    const hidden = dispatcher.stepFieldTraceStrength(200, true, 0);
+    try std.testing.expect(hidden.changed);
+    try std.testing.expectEqual(@as(?f32, null), dispatcher.field_trace_phase);
+    const disabled = dispatcher.stepFieldTraceStrength(200, false, 1.35);
+    try std.testing.expect(!disabled.active and !disabled.changed);
+    try std.testing.expectEqual(edit, dispatcher.caret.last_edit_ms);
+}

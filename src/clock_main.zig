@@ -7,7 +7,7 @@ pub fn main(init: std.process.Init) !void {
     defer _ = kit.memory.deinit();
     defer kit.ui.text.deinit();
     defer kit.ui.shell_icons.deinit();
-    kit.i18n.init(init.minimal.environ);
+    kit.i18n.init(init.minimal.environ, &kit.ui.text.canDraw);
     const args = init.minimal.args.vector;
     if (args.len == 2) {
         const arg = std.mem.span(args[1]);

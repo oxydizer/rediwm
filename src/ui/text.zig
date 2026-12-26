@@ -20,11 +20,11 @@ pub const FontRendering = enum {
     smooth,
 
     pub fn usesQuarterPixels(mode: FontRendering, size: c.FT_F26Dot6) bool {
-        return mode == .smooth or (mode == .balanced and size > 13 * 64);
+        return mode == .smooth or (mode == .balanced and size > snapped_text_max);
     }
 
     pub fn usesLightHinting(mode: FontRendering, size: c.FT_F26Dot6) bool {
-        return mode == .smooth or (mode == .balanced and size > 13 * 64 and size < 18 * 64);
+        return mode == .smooth or (mode == .balanced and size > snapped_text_max and size < 18 * 64);
     }
 };
 
@@ -97,6 +97,9 @@ pub var chains: [font_count]std.ArrayListUnmanaged(u32) = @splat(.empty);
 pub const font_count = @typeInfo(Font).@"enum".field_names.len;
 pub var coverage: std.AutoHashMapUnmanaged(u64, u32) = .empty;
 pub const no_face = std.math.maxInt(u32);
+/// The face that drew each font's last Han character. Asking Fontconfig again
+/// for every one of the thousands in use would stall the first paint.
+pub var han_faces: [font_count]u32 = @splat(no_face);
 
 var sans_name_buf: [128]u8 = undefined;
 var sans_name_len: usize = 0;
@@ -129,8 +132,9 @@ pub fn size26(size_px: f32, scale: f32) c.FT_F26Dot6 {
     return @intFromFloat(@max(64, @round(size_px * scale * 64)));
 }
 
-pub fn coverageKey(codepoint: u32, color: bool) u64 {
-    return @as(u64, codepoint) | (@as(u64, @intFromBool(color)) << 32);
+/// A fallback font has a file per weight, so each of our fonts looks for its own.
+pub fn coverageKey(font: Font, codepoint: u32, color: bool) u64 {
+    return @as(u64, codepoint) | (@as(u64, @intFromBool(color)) << 32) | (@as(u64, @intFromEnum(font)) << 33);
 }
 
 /// Bumped whenever the preferred families or rendering policy change, so callers caching a
@@ -168,6 +172,21 @@ pub fn setPreferredFamilies(sans: []const u8, mono: []const u8) void {
     font_generation +%= 1;
 }
 
+/// Whether an installed font covers interface text in this Fontconfig language.
+/// The bundled faces have no Chinese, Japanese or Korean characters.
+pub fn canDraw(font_language: [:0]const u8) bool {
+    return font_fallback.coversLanguage(font_language);
+}
+
+/// Call after the interface language changed: it decides which font draws the
+/// characters Chinese, Japanese and Korean share.
+pub fn languageChanged() void {
+    coverage.clearRetainingCapacity();
+    han_faces = @splat(no_face);
+    clearRunCache();
+    font_generation +%= 1;
+}
+
 /// Releases every face and cache at compositor exit, so a Debug build's leak
 /// report shows only real leaks. Text still works afterwards: it reloads lazily.
 pub fn deinit() void {
@@ -179,6 +198,7 @@ pub fn deinit() void {
     glyph_cache = .empty;
     coverage.deinit(gpa);
     coverage = .empty;
+    han_faces = @splat(no_face);
     for (&chains) |*chain| {
         chain.deinit(gpa);
         chain.* = .empty;
@@ -221,6 +241,13 @@ const Shaped = struct {
     }
 };
 
+/// Manrope joins "tt" with one crossbar. At a few pixels that reads as two
+/// letters stuck together, so small text turns standard ligatures off.
+const no_ligatures = [_]c.hb_feature_t{.{ .tag = tag: {
+    const name = "liga";
+    break :tag (@as(u32, name[0]) << 24) | (@as(u32, name[1]) << 16) | (@as(u32, name[2]) << 8) | name[3];
+}, .value = 0, .start = 0, .end = std.math.maxInt(c_uint) }};
+
 pub fn shape(face: *Face, utf8: []const u8) !Shaped {
     const buffer = c.hb_buffer_create() orelse return error.HarfBuzzBufferFailed;
     errdefer c.hb_buffer_destroy(buffer);
@@ -228,7 +255,8 @@ pub fn shape(face: *Face, utf8: []const u8) !Shaped {
     c.hb_buffer_guess_segment_properties(buffer);
     const dir = c.hb_buffer_get_direction(buffer);
     const hb_font = face.hb_font orelse return error.HarfBuzzFontFailed;
-    c.hb_shape(hb_font, buffer, null, 0);
+    const separate = isSnappedText(face.set_size);
+    c.hb_shape(hb_font, buffer, if (separate) &no_ligatures else null, if (separate) no_ligatures.len else 0);
     // A single RTL run (an Arabic title) is reversed into visual order so
     // the LTR pen in `draw` places letters correctly. Mixed-direction bidi
     // reordering of adjacent runs is still out of scope.
@@ -342,8 +370,47 @@ pub fn shapedRun(font: Font, size: c.FT_F26Dot6, utf8: []const u8) !Run {
     return run;
 }
 
+/// The widest text, in physical pixels, that Balanced places on whole pixels.
+const snapped_text_max: c.FT_F26Dot6 = 13 * 64;
+
+fn isSnappedText(size: c.FT_F26Dot6) bool {
+    return size <= snapped_text_max and !rendering.usesQuarterPixels(size);
+}
+
+/// Whether small glyphs may move to where their strokes land on whole pixels.
+/// Fixed-width text keeps every glyph where its cell puts it.
+pub fn nudgesGlyphs(face: *const Face) bool {
+    return isSnappedText(face.set_size) and !face.color and face.ft_face.*.face_flags & c.FT_FACE_FLAG_FIXED_WIDTH == 0;
+}
+
+/// Whole-pixel text needs whole-pixel advances. The font's kerning is a fraction
+/// of a pixel at these sizes; summed along a line, it moved a letter a full
+/// pixel at some arbitrary place and pushed it into its neighbor.
+fn snappedAdvance(size: c.FT_F26Dot6, advance: i32) i32 {
+    return if (rendering.usesQuarterPixels(size)) advance else snap26_6(advance) * 64;
+}
+
+/// Whole-pixel advances for small text can round a space down, such as Manrope's
+/// 2.4 px at 12 px to 2, and hinted letters then almost touch across it. Give
+/// back the pixel. Fixed-width text keeps its cells.
+fn wordSpaceAdvance(font: Font, face: *Face, size: c.FT_F26Dot6, glyph: u32, advance: i32) i32 {
+    if (!isSnappedText(size) or face.color) return advance;
+    if (font == .mono or font == .mono_bold or face.ft_face.*.face_flags & c.FT_FACE_FLAG_FIXED_WIDTH != 0) return advance;
+    if (c.FT_Load_Glyph(face.ft_face, glyph, face.flags) != 0) return advance;
+    // 16.16 pixels, before hinting. The slack absorbs scaling error when the
+    // font's own space is already a whole number of pixels.
+    const natural: i32 = @intCast(face.ft_face.*.glyph.*.linearHoriAdvance >> 10);
+    const slack = 4;
+    return @max(advance, @divFloor(natural - slack + 63, 64) * 64);
+}
+
+fn isWordSpace(utf8: []const u8) bool {
+    return utf8.len > 0 and (utf8[0] == ' ' or std.mem.startsWith(u8, utf8, "\u{a0}"));
+}
+
 fn appendShaped(
     glyphs: *std.ArrayListUnmanaged(RunGlyph),
+    font: Font,
     face_id: u32,
     face: *Face,
     utf8: []const u8,
@@ -357,11 +424,12 @@ fn appendShaped(
     try glyphs.ensureUnusedCapacity(gpa, shaped.count);
     var width: i32 = 0;
     for (shaped.infos[0..shaped.count], shaped.positions[0..shaped.count]) |info, position| {
+        const advance = snappedAdvance(size, scaledMetric(position.x_advance, scale));
         const glyph = RunGlyph{
             .face = face_id,
             .index = info.codepoint,
             .cluster = info.cluster + byte_start,
-            .x_advance = scaledMetric(position.x_advance, scale),
+            .x_advance = if (isWordSpace(utf8[info.cluster..])) wordSpaceAdvance(font, face, size, info.codepoint, advance) else advance,
             .y_advance = scaledMetric(position.y_advance, scale),
             .x_offset = scaledMetric(position.x_offset, scale),
             .y_offset = scaledMetric(position.y_offset, scale),
@@ -390,7 +458,7 @@ pub fn uncachedRun(font: Font, size: c.FT_F26Dot6, utf8: []const u8) !Run {
         if (run_face) |current| {
             if (face_id != current) {
                 const loaded = try ensureLoaded(current);
-                width += try appendShaped(&glyphs, current, loaded, utf8[run_start..i], @intCast(run_start), size);
+                width += try appendShaped(&glyphs, font, current, loaded, utf8[run_start..i], @intCast(run_start), size);
                 run_start = i;
             }
         }
@@ -399,7 +467,7 @@ pub fn uncachedRun(font: Font, size: c.FT_F26Dot6, utf8: []const u8) !Run {
     }
     if (run_face) |current| {
         const loaded = try ensureLoaded(current);
-        width += try appendShaped(&glyphs, current, loaded, utf8[run_start..utf8.len], @intCast(run_start), size);
+        width += try appendShaped(&glyphs, font, current, loaded, utf8[run_start..utf8.len], @intCast(run_start), size);
     }
     return Run{ .glyphs = try glyphs.toOwnedSlice(gpa), .width = width };
 }
@@ -440,6 +508,7 @@ pub const drawOpts = text_draw.drawOpts;
 pub const inkBaseline = text_draw.inkBaseline;
 
 test {
+    _ = text_raster;
     _ = @import("text_tests.zig");
 }
 

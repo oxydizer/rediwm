@@ -218,12 +218,14 @@ pub const View = struct {
         self.content_ready = false;
         out.greeter_presented = false;
         self.ui_node.setBuffer(null);
+        // The view tree is already positioned on this output. Match the
+        // desktop's centered cover crop in output-local coordinates.
+        const wallpaper_box: wlr.Box = .{ .x = 0, .y = 0, .width = cached.width, .height = cached.height };
         if (lock.greeter_wallpaper) |image| {
-            self.wallpaper.setBuffer(&image.base);
-            self.wallpaper.setDestSize(cached.width, cached.height);
-            self.wallpaper.setOpaqueRegion(null);
+            const wallpaper: @import("../server/wallpaper.zig").Wallpaper = .{ .buffer = &image.base, .opaque_image = false };
+            wallpaper.attachCover(self.wallpaper, wallpaper_box);
         } else if (out.server.wallpaper) |image| {
-            image.attach(self.wallpaper, cached.width, cached.height);
+            image.attachCover(self.wallpaper, wallpaper_box);
         } else self.wallpaper.setBuffer(null);
         const buf = Buffer.create(cached.width, cached.height, scale) catch {
             self.trace.hide();
@@ -284,10 +286,10 @@ pub fn paint(renderer: *ui.paint.Renderer, lock: *Lock, w: f32, h: f32, clock_24
     var date_buf: [96]u8 = @splat(0);
     var period: [16]u8 = @splat(0);
     var pattern: [256]u8 = undefined;
-    const date_pattern = std.fmt.bufPrintSentinel(&pattern, "{s}", .{i18n.trc("date", "%A, %B %-d")}, 0) catch "%A, %B %-d";
     if (c.localtime_r(&raw, &local_time) != null) {
         _ = c.strftime(&time_buf, time_buf.len, if (clock_24h) "%H:%M" else "%l:%M", &local_time);
         if (!clock_24h) _ = c.strftime(&period, period.len, "%p", &local_time);
+        const date_pattern = @import("../date_names.zig").datePattern(&pattern, i18n.trc("date", "%A, %B %-d"), @intCast(local_time.tm_wday), @intCast(local_time.tm_mon)) catch "%A, %B %-d";
         _ = c.strftime(&date_buf, date_buf.len, date_pattern, &local_time);
     }
     const time_str = std.mem.trim(u8, std.mem.sliceTo(&time_buf, 0), " ");
@@ -331,7 +333,8 @@ pub fn paint(renderer: *ui.paint.Renderer, lock: *Lock, w: f32, h: f32, clock_24
         .size = .sm,
         .stacked = true,
         .leading_icon = if (i == 0) .power else .reboot,
-        .label = if (i == 0) i18n.tr("Power") else i18n.tr("Restart"),
+        // This button powers off, unlike the Power page in Settings.
+        .label = if (i == 0) i18n.trc("lock screen button", "Power") else i18n.tr("Restart"),
     }, .{ .focused = lock.focus == 3 + i });
     renderer.fillRect(w - 120 * scale, h - 90 * scale, scale, 34 * scale, .{ .color = ui.theme.global.lock_divider });
     if (layoutButtonShown(lock)) ui.widgets.button.paint(&zoomed, geo.layoutButton(), .{

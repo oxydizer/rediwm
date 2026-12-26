@@ -1,0 +1,397 @@
+//! Opt-in startup-only overlay qualification. The active primary framebuffer
+//! stays unchanged. No desktop surfaces are promoted in this experiment.
+//! No legacy cursor operations occur while the overlay is enabled.
+const std = @import("std");
+const c = @import("native_scene");
+const motion = @import("native_overlay_motion.zig");
+const window_model = @import("native_overlay_window.zig");
+const nowNs = @import("platform").clock.monotonicNs;
+const Path = c.struct_kms_path;
+
+const drm_planes = @import("native_kms_plane.zig");
+const Request = drm_planes.Request;
+const detachPair = drm_planes.detachPair;
+const property = drm_planes.property;
+const Chosen = drm_planes.Chosen;
+const select = drm_planes.select;
+const Alpha = drm_planes.Alpha;
+const Buffer = drm_planes.Buffer;
+const Plane = drm_planes.Plane;
+const cursorPlane = drm_planes.cursorPlane;
+const windowBox = drm_planes.windowBox;
+
+fn unchanged(fd: c_int, path: *const Path, chosen: Chosen, overlay_active: bool, overlay_fb: u32) bool {
+    const primary: *c.drmModePlane = c.drmModeGetPlane(fd, chosen.primary) orelse return false;
+    defer c.drmModeFreePlane(primary);
+    const overlay: *c.drmModePlane = c.drmModeGetPlane(fd, chosen.overlay) orelse return false;
+    defer c.drmModeFreePlane(overlay);
+    return primary.fb_id == chosen.framebuffer and primary.crtc_id == path.crtc and
+        overlay.fb_id == (if (overlay_active) overlay_fb else 0) and overlay.crtc_id == (if (overlay_active) path.crtc else 0);
+}
+
+fn sequence(fd: c_int, crtc_id: u32) ?u64 {
+    var count: u64 = 0;
+    var ns: u64 = 0;
+    return if (c.drmCrtcGetSequence(fd, crtc_id, &count, &ns) == 0) count else null;
+}
+
+fn move(fd: c_int, plane: Plane, at: motion.Point, flags: u32) bool {
+    const request: Request = c.drmModeAtomicAlloc() orelse return false;
+    defer c.drmModeAtomicFree(request);
+    return plane.position(request, at) and c.drmModeAtomicCommit(fd, request, flags, null) == 0;
+}
+
+pub fn run(fd: c_int, path: *const Path) bool {
+    if (path.mode.transform != 0 or path.hdr_white != 0 or path.mode.width <= 0 or path.mode.height <= 0) return false;
+    const w: u32 = @intCast(path.mode.width);
+    const h: u32 = @intCast(path.mode.height);
+    const initial = motion.point(w, h, 0) orelse return false;
+    if (c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 1) != 0) {
+        std.debug.print("clint-overlay atomic capability refused errno={d}\n", .{std.c._errno().*});
+        return false;
+    }
+    defer _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 0);
+    const chosen = select(fd, path, c.DRM_FORMAT_XRGB8888, false) orelse {
+        std.debug.print("clint-overlay no compatible idle RGB overlay above active primary\n", .{});
+        return false;
+    };
+    const plane = Plane.init(fd, chosen.overlay) orelse return false;
+    var buffer: Buffer = .{};
+    var active = false;
+    // Never remove a framebuffer that still belongs to the overlay. A failed
+    // detach aborts the entire private KMS session and closes its descriptor.
+    defer if (!active) buffer.destroy(fd);
+    if (!buffer.create(fd, motion.width, motion.height, null, false)) {
+        std.debug.print("clint-overlay buffer allocation refused errno={d}\n", .{std.c._errno().*});
+        return false;
+    }
+    const request: Request = c.drmModeAtomicAlloc() orelse return false;
+    defer c.drmModeAtomicFree(request);
+    if (!plane.enable(request, path.crtc, buffer.fb, motion.width, motion.height, initial)) return false;
+    if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) {
+        std.debug.print("clint-overlay enable TEST_ONLY refused\n", .{});
+        return false;
+    }
+    if (c.drmModeAtomicCommit(fd, request, 0, null) != 0) {
+        std.debug.print("clint-overlay enable refused errno={d}\n", .{std.c._errno().*});
+        return false;
+    }
+    active = true;
+    defer if (active and plane.detach(fd)) {
+        active = false;
+    };
+    if (!unchanged(fd, path, chosen, true, buffer.fb)) return false;
+    const second = motion.point(w, h, 1).?;
+    const position_test = move(fd, plane, second, c.DRM_MODE_ATOMIC_TEST_ONLY);
+    const async_test = position_test and move(fd, plane, second, c.DRM_MODE_ATOMIC_TEST_ONLY | c.DRM_MODE_PAGE_FLIP_ASYNC);
+    if (!position_test) {
+        std.debug.print("clint-overlay position TEST_ONLY refused errno={d}\n", .{std.c._errno().*});
+        return false;
+    }
+    std.debug.print("clint-overlay start crtc={d} primary={d} primary_fb={d} overlay={d} overlay_fb={d} position_test=1 async_test={d} size=320x240\n",
+        .{ path.crtc, chosen.primary, chosen.framebuffer, chosen.overlay, buffer.fb, @intFromBool(async_test) });
+    _ = c.usleep(200_000); // Make the initial rectangle visible even on a fast commit path.
+    var prior = sequence(fd, path.crtc) orelse return false;
+    const started = nowNs();
+    var total_ns: u64 = 0;
+    var max_ns: u64 = 0;
+    var same_vblank: u32 = 0;
+    var next_vblank: u32 = 0;
+    var skipped_vblank: u32 = 0;
+    for (1..motion.moves + 1) |i| {
+        const at = motion.point(w, h, @intCast(i)).?;
+        const before = nowNs();
+        if (!move(fd, plane, at, 0)) {
+            std.debug.print("clint-overlay move refused step={d} errno={d}\n", .{ i, std.c._errno().* });
+            return false;
+        }
+        const elapsed = nowNs() -| before;
+        total_ns +|= elapsed;
+        max_ns = @max(max_ns, elapsed);
+        const current = sequence(fd, path.crtc) orelse return false;
+        if (current < prior) return false;
+        switch (current - prior) {
+            0 => same_vblank += 1,
+            1 => next_vblank += 1,
+            else => skipped_vblank += 1,
+        }
+        prior = current;
+    }
+    const duration = nowNs() -| started;
+    const last = motion.point(w, h, motion.moves).?;
+    if ((property(fd, plane.id, "CRTC_X") orelse return false).value != last.x or
+        (property(fd, plane.id, "CRTC_Y") orelse return false).value != last.y or
+        !unchanged(fd, path, chosen, true, buffer.fb)) return false;
+    _ = c.usleep(250_000);
+    if (!plane.detach(fd)) return false;
+    active = false;
+    if (!unchanged(fd, path, chosen, false, buffer.fb)) return false;
+    std.debug.print("clint-overlay PASS moves={d} primary_unchanged=1 detached=1 duration_ms={d} position_update_mean_us={d} position_update_max_us={d} same_sequence={d} next_sequence={d} skipped_sequence={d} async_test={d}\n",
+        .{ motion.moves, duration / std.time.ns_per_ms, total_ns / motion.moves / std.time.ns_per_us, max_ns / std.time.ns_per_us, same_vblank, next_vblank, skipped_vblank, @intFromBool(async_test) });
+    return true;
+}
+
+const Pair = struct { box: motion.Point, cursor: motion.Point };
+
+fn pointerPair(head: *const c.struct_output_head, cursor: *const c.struct_direct_cursor, cw: u32, ch: u32) ?Pair {
+    const seat = head.server.*.seat;
+    const box = cursor.stamp.position;
+    if (cursor.image == null or box.x < 0 or box.y < 0 or head.pixels.width <= 0 or head.pixels.height <= 0) return null;
+    const w: u32 = @intCast(head.pixels.width);
+    const h: u32 = @intCast(head.pixels.height);
+    const left: u32 = @intCast(box.x);
+    const top: u32 = @intCast(box.y);
+    if (cw > w or ch > h or left > w - cw or top > h - ch) return null;
+    const px = c.wl_fixed_to_int(seat.*.x) - head.pixels.x;
+    const py = c.wl_fixed_to_int(seat.*.y) - head.pixels.y;
+    return .{ .box = motion.centered(w, h, px, py) orelse return null, .cursor = .{ .x = left, .y = top } };
+}
+
+fn pairState(fd: c_int, overlay: Plane, cursor: Plane, pair: Pair, cursor_fb: u32) bool {
+    return (property(fd, overlay.id, "CRTC_X") orelse return false).value == pair.box.x and
+        (property(fd, overlay.id, "CRTC_Y") orelse return false).value == pair.box.y and
+        (property(fd, cursor.id, "CRTC_X") orelse return false).value == pair.cursor.x and
+        (property(fd, cursor.id, "CRTC_Y") orelse return false).value == pair.cursor.y and
+        (property(fd, cursor.id, "FB_ID") orelse return false).value == cursor_fb;
+}
+
+fn movePair(fd: c_int, overlay: Plane, cursor: Plane, pair: Pair, flags: u32) bool {
+    const request: Request = c.drmModeAtomicAlloc() orelse return false;
+    defer c.drmModeAtomicFree(request);
+    return overlay.position(request, pair.box) and cursor.position(request, pair.cursor) and
+        c.drmModeAtomicCommit(fd, request, flags, null) == 0;
+}
+
+// The probe runs before session readiness. Only the normal libinput context
+// is polled, with seat disable aborting the test. The Wayland event loop has not
+// started; repaint requests wait for normal startup after both planes detach.
+pub fn runPointer(fd: c_int, path: *const Path, input: ?*c.struct_direct_input, head: *const c.struct_output_head) bool {
+    if (input == null or path.mode.transform != 0 or path.hdr_white != 0 or head.mode.scale != c.SCALE_UNIT) return false;
+    var width_cap: u64 = 0;
+    var height_cap: u64 = 0;
+    if (c.drmGetCap(fd, c.DRM_CAP_CURSOR_WIDTH, &width_cap) != 0 or c.drmGetCap(fd, c.DRM_CAP_CURSOR_HEIGHT, &height_cap) != 0 or
+        width_cap == 0 or height_cap == 0 or width_cap > c.MAX_SIDE or height_cap > c.MAX_SIDE) return false;
+    const cw: u32 = @intCast(width_cap);
+    const ch: u32 = @intCast(height_cap);
+    const first_cursor = c.direct_input_cursor(input, head, null);
+    if (first_cursor.image == null or first_cursor.stamp.position.width <= 0 or first_cursor.stamp.position.height <= 0 or
+        first_cursor.stamp.position.width > @as(i64, cw) or first_cursor.stamp.position.height > @as(i64, ch)) return false;
+    var pair = pointerPair(head, &first_cursor, cw, ch) orelse return false;
+    const hotspot_x = @as(i64, pair.box.x) + motion.width / 2 - pair.cursor.x;
+    const hotspot_y = @as(i64, pair.box.y) + motion.height / 2 - pair.cursor.y;
+    if (c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 1) != 0) return false;
+    defer _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 0);
+    const chosen = select(fd, path, c.DRM_FORMAT_XRGB8888, false) orelse return false;
+    const overlay = Plane.init(fd, chosen.overlay) orelse return false;
+    const cursor = cursorPlane(fd, path, false) orelse return false;
+    var target: Buffer = .{};
+    var arrow: Buffer = .{};
+    var active = false;
+    defer if (!active) {
+        arrow.destroy(fd);
+        target.destroy(fd);
+    };
+    if (!target.create(fd, motion.width, motion.height, null, true) or !arrow.create(fd, cw, ch, &first_cursor, false)) {
+        std.debug.print("clint-overlay-pointer buffer refused errno={d}\n", .{std.c._errno().*});
+        return false;
+    }
+    const request: Request = c.drmModeAtomicAlloc() orelse return false;
+    defer c.drmModeAtomicFree(request);
+    if (!overlay.enable(request, path.crtc, target.fb, motion.width, motion.height, pair.box) or
+        !cursor.enable(request, path.crtc, arrow.fb, cw, ch, pair.cursor)) return false;
+    if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) {
+        std.debug.print("clint-overlay-pointer combined TEST_ONLY refused errno={d}\n", .{std.c._errno().*});
+        return false;
+    }
+    if (c.drmModeAtomicCommit(fd, request, 0, null) != 0) return false;
+    active = true;
+    defer if (active and detachPair(fd, overlay, cursor)) {
+        active = false;
+    };
+    if (!unchanged(fd, path, chosen, true, target.fb) or !pairState(fd, overlay, cursor, pair, arrow.fb)) return false;
+    std.debug.print("clint-overlay-pointer start overlay={d} cursor={d} hotspot={d},{d} primary_fb={d} duration_ms=8000\n",
+        .{ overlay.id, cursor.id, hotspot_x, hotspot_y, chosen.framebuffer });
+    const started = nowNs();
+    if (started == 0) return false;
+    var events: u64 = 0;
+    var coalesced: u64 = 0;
+    var excluded: u64 = 0;
+    var noop: u64 = 0;
+    var accepted: u64 = 0;
+    var elapsed_sum: u64 = 0;
+    var elapsed_max: u64 = 0;
+    var commit_sum: u64 = 0;
+    var commit_max: u64 = 0;
+    while (true) {
+        const tick = nowNs();
+        if (tick < started) return false;
+        if (tick - started >= 8 * std.time.ns_per_s) break;
+        var event_ns: u64 = 0;
+        var count: u64 = 0;
+        if (!c.direct_input_probe_poll(input, 20, &event_ns, &count) or head.server.*.failed != 0 or
+            head.server.*.locker != null or head.server.*.capture_suspended) {
+            std.debug.print("clint-overlay-pointer input interrupted accepted={d} events={d}\n", .{ accepted, events });
+            return false;
+        }
+        if (count == 0) continue;
+        events +|= count;
+        coalesced +|= count - 1;
+        const image = c.direct_input_cursor(input, head, null);
+        if (image.image != first_cursor.image or image.stamp.revision != first_cursor.stamp.revision or
+            image.stamp.position.width != first_cursor.stamp.position.width or image.stamp.position.height != first_cursor.stamp.position.height) {
+            excluded += 1;
+            continue;
+        }
+        const next = pointerPair(head, &image, cw, ch) orelse {
+            excluded += 1;
+            continue;
+        };
+        if (@as(i64, next.box.x) + motion.width / 2 - next.cursor.x != hotspot_x or
+            @as(i64, next.box.y) + motion.height / 2 - next.cursor.y != hotspot_y) {
+            excluded += 1;
+            continue;
+        }
+        if (std.meta.eql(next, pair)) {
+            noop += 1;
+            continue;
+        }
+        const before = nowNs();
+        if (event_ns == 0 or before < event_ns) {
+            std.debug.print("clint-overlay-pointer invalid event clock event_ns={d} before_ns={d}\n", .{ event_ns, before });
+            return false;
+        }
+        if (!movePair(fd, overlay, cursor, next, 0)) {
+            std.debug.print("clint-overlay-pointer paired move refused errno={d}\n", .{std.c._errno().*});
+            return false;
+        }
+        const after = nowNs();
+        if (after < before) return false;
+        accepted += 1;
+        elapsed_sum +|= after - event_ns;
+        elapsed_max = @max(elapsed_max, after - event_ns);
+        commit_sum +|= after - before;
+        commit_max = @max(commit_max, after - before);
+        pair = next;
+    }
+    if (!unchanged(fd, path, chosen, true, target.fb) or !pairState(fd, overlay, cursor, pair, arrow.fb)) {
+        std.debug.print("clint-overlay-pointer final readback failed accepted={d}\n", .{accepted});
+        return false;
+    }
+    if (!detachPair(fd, overlay, cursor)) {
+        std.debug.print("clint-overlay-pointer detach refused errno={d}\n", .{std.c._errno().*});
+        return false;
+    }
+    active = false;
+    if (!unchanged(fd, path, chosen, false, target.fb) or (property(fd, cursor.id, "FB_ID") orelse return false).value != 0 or
+        (property(fd, cursor.id, "CRTC_ID") orelse return false).value != 0) return false;
+    if (accepted == 0 or events != coalesced + excluded + noop + accepted) {
+        std.debug.print("clint-overlay-pointer no valid physical movements or incomplete accounting\n", .{});
+        return false;
+    }
+    std.debug.print("clint-overlay-pointer PASS events={d} coalesced={d} excluded={d} noop={d} accepted={d} primary_unchanged=1 detached=1 event_to_update_mean_us={d} event_to_update_max_us={d} commit_mean_us={d} commit_max_us={d} final_readback_alignment_px=0\n",
+        .{ events, coalesced, excluded, noop, accepted, elapsed_sum / accepted / 1000, elapsed_max / 1000, commit_sum / accepted / 1000, commit_max / 1000 });
+    return true;
+}
+
+// Read-only real-window preflight. Do not move either plane here. The
+// compositor continues to present the real window normally, so even a
+// rejected TEST_ONLY must not change its normal rendering path.
+fn windowVisible(server: *c.struct_server, head: *const c.struct_output_head, window: *c.struct_surface, rect: c.struct_rediwm_snap) bool {
+    if (server.draws.size == 0) return false;
+    const draws: [*]const c.struct_scene_draw = @ptrCast(@alignCast(server.draws.data.?));
+    var found = false;
+    for (draws[0 .. server.draws.size / @sizeOf(c.struct_scene_draw)]) |*draw| {
+        if (draw.head != head.index) continue;
+        const view = draw.view;
+        if (view == null or !c.draw_intersects(draw, rect)) continue;
+        var owner = view.*.surface;
+        if (owner != null and owner.*.root == window) {
+            while (owner.*.parent != null) owner = owner.*.parent;
+            if (owner == window) {
+                found = true;
+                continue;
+            }
+        }
+        if (found) return false; // A real overlay would cover this higher draw.
+    }
+    return found;
+}
+
+pub fn windowPreflight(fd: c_int, path: *const Path, head: *const c.struct_output_head, window: *c.struct_surface, gpu: ?*c.struct_kms_gpu, resident: bool) void {
+    const server: *c.struct_server = head.server;
+    const id = window.map_id;
+    const logical = c.window_bounds(window);
+    const physical = c.output_pixels(head, logical);
+    if (head.mode.scale != c.SCALE_UNIT or path.mode.transform != 0 or path.hdr_white != 0 or window.fullscreen or
+        logical.width > c.MAX_SIDE or logical.height > c.MAX_SIDE or
+        !window_model.contains(windowBox(head.pixels), windowBox(physical)) or physical.width != logical.width or physical.height != logical.height) {
+        std.debug.print("clint-window-overlay SKIP id={d} reason=geometry-or-output size={d}x{d}\n", .{ id, logical.width, logical.height });
+        return;
+    }
+    if (!windowVisible(server, head, window, physical)) {
+        std.debug.print("clint-window-overlay SKIP id={d} reason=occluded-or-no-draw\n", .{id});
+        return;
+    }
+    if (c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 1) != 0) {
+        std.debug.print("clint-window-overlay SKIP id={d} reason=atomic-cap errno={d}\n", .{ id, std.c._errno().* });
+        return;
+    }
+    defer _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 0);
+    const chosen = select(fd, path, c.DRM_FORMAT_ARGB8888, true) orelse {
+        std.debug.print("clint-window-overlay SKIP id={d} reason=no-idle-argb-overlay\n", .{id});
+        return;
+    };
+    const plane = Plane.init(fd, chosen.overlay) orelse return;
+    var buffer: Buffer = .{};
+    defer buffer.destroy(fd); // TEST_ONLY never installs this FB.
+    const started = nowNs();
+    var gpu_buffer: ?*c.struct_kms_overlay_buffer = null;
+    defer c.kms_overlay_destroy(gpu, gpu_buffer);
+    var counts: Alpha = .{};
+    var allocation_ns: u64 = 0;
+    var ready_ns: u64 = 0;
+    var fb: u32 = 0;
+    if (resident) {
+        gpu_buffer = c.kms_overlay_create(gpu, @intCast(logical.width), @intCast(logical.height));
+        if (gpu_buffer == null) {
+            std.debug.print("clint-window-overlay SKIP id={d} reason=gpu-overlay-allocation errno={d}\n", .{ id, std.c._errno().* });
+            return;
+        }
+        allocation_ns = nowNs();
+        if (!c.kms_overlay_render(gpu, gpu_buffer, window, logical)) {
+            std.debug.print("clint-window-overlay SKIP id={d} reason=gpu-window-render\n", .{id});
+            return;
+        }
+        ready_ns = nowNs();
+        fb = c.kms_overlay_fb(gpu_buffer);
+    } else {
+        counts = buffer.createWindow(fd, window, logical) orelse {
+            std.debug.print("clint-window-overlay SKIP id={d} reason=window-snapshot errno={d}\n", .{ id, std.c._errno().* });
+            return;
+        };
+        fb = buffer.fb;
+    }
+    const prepared = nowNs();
+    const request: Request = c.drmModeAtomicAlloc() orelse return;
+    defer c.drmModeAtomicFree(request);
+    const at: motion.Point = .{ .x = @intCast(physical.x - head.pixels.x), .y = @intCast(physical.y - head.pixels.y) };
+    if (!plane.enable(request, path.crtc, fb, @intCast(logical.width), @intCast(logical.height), at)) return;
+    if (c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_TEST_ONLY, null) != 0) {
+        std.debug.print("clint-window-overlay SKIP id={d} overlay={d} reason=test-only-refused errno={d} opaque={d} translucent={d} transparent={d}\n",
+            .{ id, plane.id, std.c._errno().*, counts.opaque_pixels, counts.translucent, counts.transparent });
+        return;
+    }
+    if (!unchanged(fd, path, chosen, false, 0)) {
+        // Unexpected physical state, never continue as if TEST_ONLY passed.
+        std.debug.print("clint-window-overlay FAIL id={d} reason=unexpected-plane-state\n", .{id});
+        c.desktop_session_failed(server);
+        return;
+    }
+    if (resident) {
+        std.debug.print("clint-window-overlay PASS id={d} overlay={d} primary_fb={d} size={d}x{d} transport=gpu alpha=preserved-unread allocation_us={d} render_ready_us={d} prepare_us={d} test_us={d} primary_unchanged=1 overlay_idle=1\n",
+            .{ id, plane.id, chosen.framebuffer, logical.width, logical.height, (allocation_ns -| started) / 1000, (ready_ns -| allocation_ns) / 1000, (prepared -| started) / 1000, (nowNs() -| prepared) / 1000 });
+        return;
+    }
+    std.debug.print("clint-window-overlay PASS id={d} overlay={d} primary_fb={d} size={d}x{d} opaque={d} translucent={d} transparent={d} snapshot_us={d} test_us={d} primary_unchanged=1 overlay_idle=1\n",
+        .{ id, plane.id, chosen.framebuffer, logical.width, logical.height, counts.opaque_pixels, counts.translucent, counts.transparent, (prepared -| started) / 1000, (nowNs() -| prepared) / 1000 });
+}

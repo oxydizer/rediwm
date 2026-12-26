@@ -3,6 +3,7 @@
 
 import argparse
 import os
+import re
 from pathlib import Path
 import shlex
 import shutil
@@ -12,9 +13,13 @@ import tempfile
 from capture import rgba, wait_for_capture_sessions
 from capture_fixture import build_client
 from desktop_zoom import wait_for
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, isolated_env, spawn_compositor, stop_process
+from presentation_time import build_client as build_egl
+from vulkan_drm import read_presentation
 
 SYNC_SUBMISSIONS_PER_RESIZE = 12
+MARKER_ORIGIN = 40
+MARKER_SHIFT = 20
 KEY_F12 = 88
 CONFIG = """[compositor]
 desktop_mode = "classic"
@@ -81,7 +86,7 @@ def client_region(ipc, window_id, output):
     return x, y, round(box["width"] * .5 * output["scale"]), round(box["height"] * .33 * output["scale"])
 
 
-def exercise_cube(ipc, recorder, output, env, tmp, cycle):
+def exercise_cube(ipc, recorder, output, env, tmp, cycle, marker_id):
     cube_log = tmp / f"cube-{cycle}.log"
     with cube_log.open("w") as log:
         cube = subprocess.Popen(
@@ -135,6 +140,12 @@ def exercise_cube(ipc, recorder, output, env, tmp, cycle):
         cube.wait(timeout=5)
         wait_for(lambda: all(w["id"] != window_id for w in ipc.get_windows()), "vkcube window did not disappear")
         recorder.ready(output)
+        # The pending capture may have consumed the removal damage. A new
+        # request can legitimately wait forever on an idle desktop. Move the
+        # still-mapped red marker, keeping the sampled point inside its bounds.
+        x = MARKER_ORIGIN + (MARKER_SHIFT if cycle % 2 == 0 else 0)
+        ipc.action("move_window_to", {"id": marker_id, "x": x, "y": MARKER_ORIGIN})
+        ipc.wait_for("window_geometry_settled", window_id=marker_id)
         recorder.send("next_frame")
         recorder.ready(output)
         wait_for_capture_sessions(ipc, 1, "recording did not survive the Vulkan client disconnect")
@@ -144,6 +155,46 @@ def exercise_cube(ipc, recorder, output, env, tmp, cycle):
     finally:
         if cube.poll() is None:
             stop_process(cube)
+
+
+def check_reused_pixels(ipc, recorder, output, env, tmp):
+    # A changing fingerprint alone cannot detect a stale swapchain slot.
+    # Match both halves of each presented EGL frame through the live share.
+    directory = tmp / "egl"
+    directory.mkdir()
+    build_egl(directory, scanout=True)
+    log, trace = directory / "feedback", directory / "wayland"
+    with log.open("w") as feedback, trace.open("w") as protocol:
+        probe = subprocess.Popen([str(directory / "client"), "2"], env=dict(env, WAYLAND_DEBUG="1"),
+                                 stdin=subprocess.PIPE, stdout=feedback, stderr=protocol, text=True)
+    try:
+        wait_for(lambda: "ready" in log.read_text(), "EGL probe did not present")
+        window = wait_for(lambda: next((w for w in ipc.get_windows()
+                                       if w["app_id"] == "rediwm.presentation-fixture"), None), "no EGL window")
+        ipc.action("move_window_to", {"id": window["id"], "x": 320, "y": 100})
+        ipc.wait_for("window_geometry_settled", window_id=window["id"])
+        box = ipc.get_window_debug(window["id"])["client_box"]
+        scale = output["scale"]
+        for frame in range(1, 25):
+            left, right = frame & 7, (frame >> 3) & 7
+            read_presentation(probe, log, f"pattern {left} {right}")
+            recorder.send("next_frame")
+            recorder.ready(output)
+            for fraction, color in ((.25, left), (.75, right)):
+                x = round((box["x"] - output["x"] + fraction * box["width"]) * scale)
+                y = round((box["y"] - output["y"] + .5 * box["height"]) * scale)
+                expected = tuple(255 if color & bit else 0 for bit in (1, 2, 4))
+                pixel = recorder.pixel(x, y)
+                assert pixel == expected, (frame, fraction, pixel, expected)
+        messages = trace.read_text(errors="replace")
+        assert "zwp_linux_buffer_params_v1" in messages, "probe did not allocate DMA-BUFs"
+        slots = re.findall(r"\.attach\(wl_buffer[#@](\d+)", messages)
+        assert len(slots) >= 24 and len(set(slots)) < len(slots), slots
+        print(f"PASS: 24 distinct presented patterns captured from {len(set(slots))} EGL buffer IDs", flush=True)
+    finally:
+        stop_process(probe)
+        probe.stdin.close()
+    wait_for(lambda: all(w["id"] != window["id"] for w in ipc.get_windows()), "EGL probe did not close")
 
 
 def check_window_sources(recorder, ipc, pid, fail_acquire):
@@ -189,30 +240,17 @@ def build_hook(tmp, name):
     return hook
 
 
-def isolated_env(tmp):
-    return {
-        "HOME": str(tmp),
-        "XDG_CONFIG_HOME": str(tmp / "config"),
-        "XDG_DATA_HOME": str(tmp / "data"),
-        "XDG_CACHE_HOME": str(tmp / "cache"),
-        "XDG_STATE_HOME": str(tmp / "state"),
-        "DBUS_SESSION_BUS_ADDRESS": "",
-        "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/nonexistent-rediwm-test-system-bus",
-        "PULSE_SERVER": "unix:/nonexistent-rediwm-test-audio",
-    }
-
-
-def check_spanning_release(tmp):
+def check_spanning_release(tmp, renderer):
     isolated = isolated_env(tmp)
     hook = build_hook(tmp, "output_release")
     compositor, log = spawn_compositor(
-        tmp, outputs="2", renderer="vulkan", scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
+        tmp, outputs="2", renderer=renderer, scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
         config_content=CONFIG, env_extra={**isolated, "LD_PRELOAD": str(hook)},
     )
     cube = None
     try:
         with IPCClient(tmp) as ipc:
-            ipc.require_renderer("vulkan")
+            ipc.require_renderer(renderer)
             ipc.wait_for("wallpaper_presented", timeout_ms=10000)
             display = next(p.name for p in tmp.glob("wayland-*") if p.is_socket())
             env = dict(os.environ, **isolated, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display, DISPLAY="")
@@ -240,13 +278,13 @@ def check_spanning_release(tmp):
         log.close()
 
 
-def run(tmp, cycles):
+def run(tmp, cycles, renderer):
     build_client(tmp)
     hook = build_hook(tmp, "capture_swapchain")
     fail_acquire = tmp / "fail-acquire"
     isolated = isolated_env(tmp)
     compositor, log = spawn_compositor(
-        tmp, renderer="vulkan", scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
+        tmp, renderer=renderer, scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
         config_content=CONFIG, env_extra={**isolated, "LD_PRELOAD": str(hook), "REDIWM_TEST_WINDOW_ACQUIRE": str(fail_acquire)},
     )
     recorder = None
@@ -262,12 +300,12 @@ def run(tmp, cycles):
             )
         recorder = Recorder(capture, capture_log)
         with IPCClient(tmp) as ipc:
-            ipc.require_renderer("vulkan")
+            ipc.require_renderer(renderer)
             output, = ipc.get_outputs()
             marker = wait_for(lambda: next((w for w in ipc.get_windows() if w["app_id"] == "rediwm.capture-fixture"), None),
                               "capture marker did not map")
             marker_id = marker["id"]
-            ipc.action("move_window_to", {"id": marker_id, "x": 40, "y": 40})
+            ipc.action("move_window_to", {"id": marker_id, "x": MARKER_ORIGIN, "y": MARKER_ORIGIN})
             ipc.wait_for("window_geometry_settled", window_id=marker_id)
             box = ipc.get_window_debug(marker_id)["client_box"]
             marker_point = tuple(round((box[axis] - output[axis] + 40) * output["scale"]) for axis in ("x", "y"))
@@ -278,8 +316,9 @@ def run(tmp, cycles):
             assert recorder.pixel(*marker_point) == (255, 0, 0), "incorrect baseline marker pixel"
             baseline = ipc.get_perf()
             for cycle in range(cycles):
-                exercise_cube(ipc, recorder, output, env, tmp, cycle)
+                exercise_cube(ipc, recorder, output, env, tmp, cycle, marker_id)
                 assert recorder.pixel(*marker_point) == (255, 0, 0), "marker corrupted after Vulkan client teardown"
+            check_reused_pixels(ipc, recorder, output, env, tmp)
             after = ipc.get_perf()
             assert after["glass_reblurs"] > baseline["glass_reblurs"], "taskbar glass never sampled the updating scene"
             assert after["output_failed_commits"] == baseline["output_failed_commits"], (baseline, after)
@@ -310,6 +349,7 @@ def run(tmp, cycles):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--renderer", choices=("vulkan", "owned-vulkan", "owned-gles2", "gles2"), default="vulkan")
     parser.add_argument("--cycles", type=int, default=4)
     args = parser.parse_args()
     if args.cycles < 1:
@@ -317,9 +357,9 @@ def main():
     if not shutil.which("vkcube") or not any(Path("/dev/dri").glob("renderD*")):
         raise SystemExit("vulkan_lifetime.py needs vkcube and a Vulkan-capable render node")
     with tempfile.TemporaryDirectory(prefix="rediwm-vulkan-lifetime-") as directory:
-        run(Path(directory), args.cycles)
+        run(Path(directory), args.cycles, args.renderer)
     with tempfile.TemporaryDirectory(prefix="rediwm-vulkan-release-") as directory:
-        check_spanning_release(Path(directory))
+        check_spanning_release(Path(directory), args.renderer)
 
 
 if __name__ == "__main__":

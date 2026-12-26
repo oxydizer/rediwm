@@ -244,15 +244,8 @@ def run(scale):
                     target = deletion_dir / "delete-me.png"
                     image.save(target)
                     # A move to Trash must not count as permanent deletion.
-                    bin_dir = deletion_dir / "bin"
-                    bin_dir.mkdir()
-                    gio = bin_dir / "gio"
-                    gio.write_text('#!/bin/sh\nprintf "unexpected gio call\\n" > "$REDIWM_TEST_GIO_LOG"\nexit 1\n')
-                    gio.chmod(0o755)
-                    gio_log = deletion_dir / "gio.log"
-                    deleting = start("rediwm-images", str(target), WAYLAND_DISPLAY=display,
-                                     PATH=str(bin_dir) + os.pathsep + env.get("PATH", os.defpath),
-                                     REDIWM_TEST_GIO_LOG=str(gio_log))
+                    trashed = tmp / "data/Trash/files" / target.name
+                    deleting = start("rediwm-images", str(target), WAYLAND_DISPLAY=display)
                     win = expect_title("delete-me.png")
                     ui.client_focus(win)
 
@@ -264,11 +257,11 @@ def run(scale):
                             key(15)   # Reveal keyboard focus on Cancel.
                             shift_key(15)  # Back to the checkbox (trailing order).
                             key(57)   # Select permanent deletion without confirming.
-                        assert target.is_file() and not gio_log.exists(), f"{method} acted before confirmation"
+                        assert target.is_file() and not trashed.exists(), f"{method} acted before confirmation"
 
                     select_permanent_delete()
                     key(1)  # Escape cancels even in permanent mode.
-                    assert target.is_file() and viewer() and not gio_log.exists(), f"Escape did not cancel {method}"
+                    assert target.is_file() and viewer() and not trashed.exists(), f"Escape did not cancel {method}"
                     select_permanent_delete()
                     if category == "checkbox":
                         key(15)  # Checkbox to Cancel.
@@ -276,7 +269,7 @@ def run(scale):
                     key(28)  # Enter confirms.
 
                     def permanently_deleted():
-                        assert not gio_log.exists(), f"{method} called gio instead of permanently deleting"
+                        assert not trashed.exists(), f"{method} used the Trash instead of permanently deleting"
                         return not target.exists()
 
                     wait_for(permanently_deleted, f"{method}: confirmation did not remove fixture")

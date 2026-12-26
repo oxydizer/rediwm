@@ -89,8 +89,8 @@ pub const source =
     \\# ───────────────────────────────────────────────
     \\[input]
     \\natural_scroll    = true
-    \\pointer_speed         = -0.3      # -1.0 to 1.0
-    \\pointer_speed_touchpad = -0.3      # -1.0 to 1.0
+    \\pointer_speed         = 0.0       # -1.0 to 1.0
+    \\pointer_speed_touchpad = 0.0       # -1.0 to 1.0
     \\accel_profile         = "bezier"   # flat | bezier
     \\accel_p1              = [0.0, 0.0]
     \\accel_p2              = [0.15, 1.0]
@@ -114,6 +114,9 @@ pub const source =
     \\left_handed      = false     # true swaps left/right mouse buttons (touchpad: tap and click too)
     \\tap_to_click      = true
     \\tap_drag          = true
+    \\click_lock        = false    # libinput 1.33: supported mouse and trackpoint devices
+    \\tap_button_map    = "device_default" # lrm, lmr, lrn (left/right/none)
+    \\tap_drag_fingers  = "device_default" # single, single_two, single_two_three
     \\disable_while_typing = true
     \\disable_while_typing_touchpad = true
     \\# Empty XKB names use XKB_DEFAULT_* or system defaults.
@@ -136,7 +139,8 @@ pub const source =
     \\# values in [[input_device]] records keyed by a stable generated id.
     \\# Omitted device fields inherit these defaults; delete a field to reset it.
     \\# Device fields: pointer_speed, natural_scroll, left_handed, tap_to_click,
-    \\# tap_drag, disable_while_typing. The latter and speed inherit the *_touchpad
+    \\# tap_drag, click_lock, tap_button_map, tap_drag_fingers, disable_while_typing.
+    \\# Disable while typing and pointer speed inherit the *_touchpad
     \\# defaults on touchpads. Scroll direction is controlled per device.
     \\# Touchscreens use the same record table with a generated touch-v1: id.
     \\# Set output = "DP-1" to assign a touchscreen to a display.
@@ -200,7 +204,7 @@ pub const source =
     \\taskbar_auto_hide = false # show the taskbar only when the pointer reaches its edge; false reserves its space
     \\desktop_mode_cube = true # rotate the desktop when switching modes from the taskbar
     \\taskbar_alignment = "center" # left, center or right; visible below 100% length
-    \\taskbar_items = ["left:start", "left:windows", "right:capture", "right:tray", "~right:transfers", "right:battery", "~right:wifi", "~right:wired", "-right:desktop_mode", "~right:input_source", "right:volume", "right:clock", "-right:power"]
+    \\taskbar_items = ["left:start", "left:windows", "right:capture", "right:tray", "~right:transfers", "right:battery", "~right:wifi", "~right:wired", "-right:desktop_mode", "~right:input_source", "right:volume", "right:clock", "-right:power", "right:notifications"]
     \\# A ~ prefix (~right:wifi, ~right:wired) shows the item only while a wireless adapter
     \\# exists, or a cable is connected, and ~right:input_source while there is more than
     \\# one keyboard layout or input method; a plain or - entry always shows or hides it.
@@ -227,6 +231,7 @@ pub const source =
     \\files_audio_player    = true # Files: play audio files in the built-in player, with a play button on each row
     \\files_folders_first   = true # Files: folders before files, unless changed for a folder in Files
     \\files_auto_folder_sizes = true # Files: calculate sizes for visible folders on local drives
+    \\screenshot_save_to_disk = true # Save interactive screenshots to disk as well as copying them
     \\dialog_button_order   = "trailing" # dialogs: "trailing" puts the main action last (Cancel, OK), "leading" first (OK, Cancel)
     \\window_controls       = "buttons" # "buttons": minimize, maximize, close in the titlebar; "border": a control band round each window (click an edge to tile, maximize or minimize, drag it to move)
     \\# window_grid         = true    # Super+click on a window opens a 3x3 grid: tile, maximize, minimize, close (unset: on with window_controls = "border")
@@ -298,7 +303,8 @@ pub const source =
     \\formats = ""               # installed locale for regional date/number/currency formats
     \\clock_24h = false           # taskbar, calendar and lock screen
     \\clock_show_seconds = false # taskbar clock only
-    \\clock_show_day = true      # taskbar date line, in regional format
+    \\clock_show_day = true      # taskbar date, in regional format
+    \\clock_date_position = "below" # "below" or "beside" on horizontal taskbars
     \\first_day_of_week = "sunday" # any lowercase weekday name
     \\
     \\# ───────────────────────────────────────────────
@@ -438,6 +444,10 @@ pub const source =
     \\show_trash = true
     \\show_mounted_volumes = true
     \\
+    \\[services]
+    \\secret_service_enabled = true # Start RediWM Secret Service when available
+    \\secret_service_login_unlock = false # Reserved opt-in preference; login integration not installed
+    \\
     \\[storage]
     \\automount_removable = false
     \\
@@ -503,6 +513,7 @@ pub const source =
     \\"super+e"           = "spawn default-file-manager"
     \\"super+space"       = "toggle_start_menu"
     \\"super+v"           = "toggle_clipboard"
+    \\"ctrl+period"       = "toggle_emoji"
     \\"super+shift+space" = "input_source_next"
     \\
     \\# Window management

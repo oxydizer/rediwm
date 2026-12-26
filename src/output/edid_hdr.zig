@@ -25,6 +25,21 @@ const hdr_static_tag = 6;
 /// The first HDR static metadata block in `edid`, or null when there is none
 /// (or the EDID is too short to hold its extensions).
 pub fn parse(edid: []const u8) ?Static {
+    return decode(extendedBlock(edid, hdr_static_tag) orelse return null);
+}
+
+/// Native KMS has no wlroots capability bits. Require CTA BT.2020 RGB,
+/// SMPTE ST 2084 and static metadata type 1 on the same connector.
+pub fn hdr10(edid: []const u8) ?Static {
+    const colorimetry_tag = 5;
+    const colors = extendedBlock(edid, colorimetry_tag) orelse return null;
+    const metadata = extendedBlock(edid, hdr_static_tag) orelse return null;
+    if (colors[0] & 0x80 == 0 or metadata[1] & 1 == 0) return null;
+    const caps = decode(metadata);
+    return if (caps.pq) caps else null;
+}
+
+fn extendedBlock(edid: []const u8, kind: u8) ?[]const u8 {
     if (edid.len < block_size) return null;
     const extensions: usize = edid[126];
     var i: usize = 1;
@@ -40,7 +55,7 @@ pub fn parse(edid: []const u8) ?Static {
             const len: usize = block[at] & 0x1f;
             if (at + 1 + len > end) break;
             const payload = block[at + 1 ..][0..len];
-            if (tag == extended_tag and len >= 3 and payload[0] == hdr_static_tag) return decode(payload[1..]);
+            if (tag == extended_tag and len >= 3 and payload[0] == kind) return payload[1..];
             at += 1 + len;
         }
     }
@@ -104,4 +119,16 @@ test "a block that runs past the data block collection is ignored" {
     var edid = edidWith(&.{ 0xe6, 0x06, 0x05, 0x01, 104, 96, 32 });
     edid[block_size + 2] = 8; // the collection ends inside the block
     try std.testing.expectEqual(@as(?Static, null), parse(&edid));
+}
+
+test "native HDR10 needs PQ, RGB colorimetry and type 1 metadata" {
+    var display = edidWith(&.{ 0xe3, 5, 0x80, 0, 0xe3, 6, 4, 1 });
+    try std.testing.expect(hdr10(&display) != null);
+    for ([_]usize{ 6, 10, 11 }) |index| {
+        var missing = display;
+        missing[block_size + index] = 0;
+        try std.testing.expect(hdr10(&missing) == null);
+    }
+    display[block_size + 6] = 0x40;
+    try std.testing.expect(hdr10(&display) == null);
 }

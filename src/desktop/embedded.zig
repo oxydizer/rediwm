@@ -19,7 +19,6 @@
 //! and wakes for worker results, deadlines and animation frames; an idle
 //! desktop arms no timer.
 const std = @import("std");
-const platform = @import("platform");
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
@@ -38,7 +37,6 @@ const clipboard = @import("../clipboard.zig");
 const DropTarget = @import("../desktop_drop.zig").Target;
 const dnd = @import("dnd.zig");
 const embedded_drag = @import("embedded_drag.zig");
-const app_scope = @import("../session/app_scope.zig");
 const embedded_notes = @import("embedded_notes.zig");
 const notes = @import("notes.zig");
 const note_input = @import("note_input.zig");
@@ -193,21 +191,9 @@ pub const Desktop = struct {
         errdefer self.timer.?.remove();
         self.external_notifications = .init(server.environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse "");
         errdefer self.external_notifications.deinit();
-        // Explicit headless-test hook until the Properties menu submits requests.
-        // Use the real event-loop registration and retirement paths. "paused"
-        // leaves a queued metadata read for Desktop.destroy to cancel.
-        if (server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE")) |mode| {
-            if (std.mem.eql(u8, mode, "active") or std.mem.eql(u8, mode, "paused")) {
-                const executor = try self.ensurePropertiesExecutor();
-                errdefer self.retireProperties();
-                if (std.mem.eql(u8, mode, "paused")) {
-                    _ = c.pthread_mutex_lock(&executor.mutex);
-                    executor.paused = true;
-                    _ = c.pthread_mutex_unlock(&executor.mutex);
-                }
-                const fixture = server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE") orelse "/";
-                try self.app.properties_dialog.open(executor, &.{fixture}, null);
-            }
+        if (embedded_properties.lifecycle) |fixture| {
+            errdefer self.retireProperties();
+            try fixture.open(self);
         }
         self.syncLayout();
         return self;
@@ -507,6 +493,15 @@ pub const Desktop = struct {
         return .{ .x = world.x - @as(f64, @floatFromInt(self.box.x)), .y = world.y - @as(f64, @floatFromInt(self.box.y)) };
     }
 
+    /// A desktop point in layout coordinates: `localPoint` backwards.
+    pub fn layoutPoint(self: *const Desktop, x: f64, y: f64) @import("../camera.zig").Vec {
+        const world_x = x + @as(f64, @floatFromInt(self.box.x));
+        const world_y = y + @as(f64, @floatFromInt(self.box.y));
+        if (self.server.config.compositor.desktop_icons_fixed) return .{ .x = world_x, .y = world_y };
+        const point = self.server.world.toLayout(world_x, world_y);
+        return .{ .x = point.x, .y = point.y };
+    }
+
     /// With `icon_only_input`, empty desktop stays empty world unless a
     /// menu, dialog or edit is open.
     pub fn accepts(self: *Desktop, x: f64, y: f64) bool {
@@ -630,10 +625,6 @@ pub const Desktop = struct {
         if (seat.keyboard_state.focused_surface) |previous| {
             if (@import("../Toplevel.zig").fromSurface(self.server, previous)) |toplevel| toplevel.setActivated(false);
         }
-        // A compositor-drawn window holds the keyboard without a surface.
-        if (self.server.world.toplevels.first()) |toplevel| {
-            if (toplevel.backend == .shell) toplevel.setActivated(false);
-        }
         // Clients see a leave, and the text-input relay deactivates any IME.
         seat.keyboardClearFocus();
     }
@@ -738,13 +729,7 @@ pub const Desktop = struct {
     }
 
     fn takeChildren(self: *Desktop) void {
-        var started: [8]@import("watcher.zig").Launched = undefined;
-        for (self.worker.takeStarted(&started)) |*launch| {
-            app_scope.place(self.server, launch.pid, launch.app());
-            _ = @import("../session/child.zig").watch(a, self.server.wl_server.getEventLoop(), launch.pid, null, null) catch {
-                platform.child.killAndReap(launch.pid);
-            };
-        }
+        host_mod.takeChildren(self.worker, self.server, self.server.wl_server.getEventLoop());
     }
 
     pub const ensurePropertiesExecutor = embedded_properties.ensurePropertiesExecutor;
@@ -865,8 +850,7 @@ pub const Desktop = struct {
             fn f(ctx: ?*anyopaque) anyerror!void {
                 const server = from(ctx).server;
                 const output = server.getDefaultOutput() orelse return;
-                output.toggleControlCenter();
-                if (server.input.open_control_center) |cc| cc.selectPage(.desktop);
+                output.openSettings(.{ .page = .desktop });
             }
         }.f,
         .openAppearance = struct {

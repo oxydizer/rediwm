@@ -90,7 +90,7 @@ fn resolveTarget(allocator: std.mem.Allocator, environ: std.process.Environ, tar
 }
 
 pub fn main(init: std.process.Init) void {
-    @import("i18n").init(init.minimal.environ);
+    @import("i18n").init(init.minimal.environ, &@import("ui").text.canDraw);
     const raw_args = init.minimal.args.vector;
     var target_arg: ?[]const u8 = null;
     var torrent_source: ?[]const u8 = null;
@@ -146,13 +146,7 @@ pub fn main(init: std.process.Init) void {
 
     if (torrent_source) |source| {
         if (std.mem.startsWith(u8, source, "file://")) {
-            const Gio = struct {
-                extern fn g_filename_from_uri([*:0]const u8, ?*?[*:0]u8, ?*anyopaque) ?[*:0]u8;
-                extern fn g_free(?*anyopaque) void;
-            };
-            const raw = Gio.g_filename_from_uri(a.dupeSentinel(u8, source, 0) catch return, null, null) orelse return;
-            defer Gio.g_free(raw);
-            torrent_source = a.dupe(u8, std.mem.span(raw)) catch return;
+            torrent_source = @import("files/clipboard.zig").decodeLocalPath(a, source) catch return;
         } else if (!std.mem.startsWith(u8, source, "magnet:?")) torrent_source = std.fs.path.resolve(a, &.{source}) catch return;
     }
     const allocator = std.heap.c_allocator;

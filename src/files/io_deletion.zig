@@ -1,8 +1,8 @@
 //! Deletion jobs: Delete, Move to Trash, Empty Trash and deleting from the
 //! Trash view (docs/plans/files-io-threading-and-ownership.md §8, audit U4 to
 //! U6). They are service jobs, not Manager jobs: there is no tree to plan,
-//! only paths handed to `rm` or `gio`, or Trash entries removed with their
-//! metadata.
+//! only paths handed to `rm`, items renamed into the Trash, or Trash entries
+//! removed with their metadata.
 //!
 //! Each job runs on a worker of this pool, never on the coordinator or a
 //! window. The worker works through the paths in small batches, so the job
@@ -20,6 +20,7 @@ const platform = @import("platform");
 const io_service = @import("io_service.zig");
 const io_workers = @import("io_workers.zig");
 const trash = @import("trash.zig");
+const trash_put = @import("trash_put.zig");
 
 pub const JobId = io_service.JobId;
 
@@ -29,7 +30,7 @@ pub const worker_count = 2;
 pub const worker_cap = 6;
 /// Deletion jobs are live jobs, so the live table bounds them.
 pub const capacity = io_service.max_live_jobs;
-/// Paths per `rm` or `gio` run: progress and cancellation granularity,
+/// Paths per `rm` run: progress and cancellation granularity,
 /// against the cost of a process per batch.
 pub const batch_size = 32;
 /// How often a worker checks a running child and the cancel flag.
@@ -65,7 +66,7 @@ pub const Pool = io_workers.WorkerPool(Task, Result);
 
 pub const Context = struct {
     allocator: Allocator,
-    /// For spawning `rm` and `gio`; workers only spawn, never wait through it.
+    /// For spawning `rm`; workers only spawn, never wait through it.
     io: std.Io,
 };
 
@@ -101,7 +102,8 @@ const Tally = struct {
 fn run(context: *Context, request: *const io_service.DeletionRequest, control: *Control) Outcome {
     var tally: Tally = .{};
     const err: ?anyerror = switch (request.kind) {
-        .delete, .trash => runBatches(context, request, control, &tally),
+        .delete => runBatches(context, request, control, &tally),
+        .trash => moveToTrash(context, request, control, &tally),
         .empty_trash => emptyTrash(context, request, control, &tally),
         .delete_from_trash => deleteFromTrash(context, request, control, &tally),
     };
@@ -113,15 +115,12 @@ fn run(context: *Context, request: *const io_service.DeletionRequest, control: *
     return .{ .state = .completed_with_errors, .err = err orelse error.DeletionFailed };
 }
 
-/// `rm -r` or `gio trash` over the paths, a batch at a time. Returns the
+/// `rm -r` over the paths, a batch at a time. Returns the
 /// error that stopped the job early (a missing program), or null.
 fn runBatches(context: *Context, request: *const io_service.DeletionRequest, control: *Control, tally: *Tally) ?anyerror {
     // GNU rm takes `--interactive=never`; FreeBSD's rm only has `-f`.
     const never_prompt = if (builtin.os.tag == .linux) "--interactive=never" else "-f";
-    const prefix: []const []const u8 = if (request.kind == .delete)
-        &.{ "rm", "-r", never_prompt, "--" }
-    else
-        &.{ "gio", "trash", "--" };
+    const prefix: []const []const u8 = &.{ "rm", "-r", never_prompt, "--" };
     var argv: [4 + batch_size][]const u8 = undefined;
     @memcpy(argv[0..prefix.len], prefix);
 
@@ -137,7 +136,7 @@ fn runBatches(context: *Context, request: *const io_service.DeletionRequest, con
                 tally.failed += batch.len;
             },
             .canceled => return null,
-            .missing => return if (request.kind == .trash) error.GioNotAvailable else error.DeletionFailed,
+            .missing => return error.DeletionFailed,
             .spawn_failed => {
                 tally.done += batch.len;
                 tally.failed += batch.len;
@@ -149,6 +148,23 @@ fn runBatches(context: *Context, request: *const io_service.DeletionRequest, con
     return null;
 }
 
+/// One rename each, so a cancel takes effect between items.
+fn moveToTrash(context: *Context, request: *const io_service.DeletionRequest, control: *Control, tally: *Tally) ?anyerror {
+    const own = if (request.trash_dir == null) trash_put.processFilesPath(context.allocator) catch |err| return err else null;
+    defer if (own) |dir| context.allocator.free(dir);
+    const home_files = request.trash_dir orelse own orelse return error.MissingTrashDirectory;
+    for (request.paths) |path| {
+        if (control.cancel.load(.acquire)) return null;
+        trash_put.put(context.allocator, home_files, path) catch |err| {
+            std.log.warn("could not move an item to Trash: {s}", .{@errorName(err)});
+            tally.failed += 1;
+        };
+        tally.done += 1;
+        control.done_items.store(tally.done, .release);
+    }
+    return null;
+}
+
 extern "c" fn rediwm_trash_empty(root: [*:0]const u8, cancel: ?*const fn (?*anyopaque) callconv(.c) c_int, context: ?*anyopaque) c_int;
 
 fn trashCanceled(raw: ?*anyopaque) callconv(.c) c_int {
@@ -156,10 +172,24 @@ fn trashCanceled(raw: ?*anyopaque) callconv(.c) c_int {
     return @intFromBool(control.cancel.load(.acquire));
 }
 
-pub fn emptyNative(allocator: Allocator, files_dir: []const u8, control: *Control) !void {
-    if (builtin.os.tag != .linux) return error.UnsupportedPlatform;
+/// Empties the home Trash. It must be an absolute `.../files`.
+pub fn emptyHome(allocator: Allocator, files_dir: []const u8, control: *Control) !void {
     if (!std.fs.path.isAbsolute(files_dir) or !std.mem.eql(u8, std.fs.path.basename(files_dir), "files"))
         return error.MissingTrashDirectory;
+    if (builtin.os.tag != .linux) {
+        const names = try trash.listEntries(allocator, files_dir);
+        defer allocator.free(names);
+        defer trash.freeNames(allocator, names);
+        var failed = false;
+        for (names) |name| {
+            if (control.cancel.load(.acquire)) return error.TrashFailed;
+            trash.deleteEntry(allocator, files_dir, name) catch {
+                failed = true;
+            };
+        }
+        trash.sweepOrphans(allocator, files_dir);
+        return if (failed) error.TrashFailed;
+    }
     const root = std.fs.path.dirname(files_dir) orelse return error.MissingTrashDirectory;
     const root_z = try allocator.dupeSentinel(u8, root, 0);
     defer allocator.free(root_z);
@@ -167,26 +197,8 @@ pub fn emptyNative(allocator: Allocator, files_dir: []const u8, control: *Contro
 }
 
 fn emptyTrash(context: *Context, request: *const io_service.DeletionRequest, control: *Control, tally: *Tally) ?anyerror {
-    if (builtin.os.tag == .linux) {
-        const dir = request.trash_dir orelse return error.MissingTrashDirectory;
-        emptyNative(context.allocator, dir, control) catch |err| return err;
-        tally.done = 1;
-        control.done_items.store(1, .release);
-        return null;
-    }
-    switch (runChild(context.io, &.{ "gio", "trash", "--empty" }, control)) {
-        .ok => {},
-        .canceled => return null,
-        .missing => return error.GioNotAvailable,
-        .failed, .spawn_failed => {
-            tally.done = 1;
-            tally.failed = 1;
-            control.done_items.store(1, .release);
-            return error.TrashFailed;
-        },
-    }
-    // gio empties Trash; sweep what it leaves, so no metadata outlives its item.
-    if (request.trash_dir) |dir| trash.sweepOrphans(context.allocator, dir);
+    const dir = request.trash_dir orelse return error.MissingTrashDirectory;
+    emptyHome(context.allocator, dir, control) catch |err| return err;
     tally.done = 1;
     control.done_items.store(1, .release);
     return null;

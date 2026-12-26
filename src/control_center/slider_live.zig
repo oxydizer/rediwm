@@ -6,11 +6,11 @@
 const save_jobs = @import("../config_runtime/save_jobs.zig");
 const std = @import("std");
 const theme = @import("ui").theme;
-const text = @import("ui").text;
+const loader = @import("config").loader;
 const setting_save = @import("config").setting_save;
-const Server = @import("../Server.zig");
+const Server = @import("Host.zig");
 const ControlCenter = @import("ControlCenter.zig");
-const main = @import("../main.zig");
+const main = @import("memory");
 
 const compositor_keys = .{
     "window_gap",
@@ -36,11 +36,10 @@ const compositor_keys = .{
     "panorama_peripheral_zoom",
 };
 
-pub const Preview = enum { none, bar, chrome };
-
 pub const Live = struct {
-    /// Painted on the next frame. Cleared without painting when the drag commits first.
-    preview: Preview = .none,
+    /// A dragged value has not been previewed yet.
+    due: bool = false,
+    sent_ms: i64 = 0,
     theme: bool = false,
     /// Any deferred theme change that must take the geometry taskbar refresh.
     theme_geometry: bool = false,
@@ -56,7 +55,7 @@ fn keyIndex(comptime key: []const u8) usize {
 }
 
 fn pending(live: Live) bool {
-    if (live.preview != .none or live.theme or live.night_light) return true;
+    if (live.due or live.theme or live.night_light) return true;
     for (live.compositor) |on| if (on) return true;
     return false;
 }
@@ -66,68 +65,66 @@ fn pending(live: Live) bool {
 pub fn hold(cc: *ControlCenter, comptime key: []const u8) bool {
     if (!cc.pointer_down) return false;
     cc.slider_live.compositor[keyIndex(key)] = true;
+    cc.slider_live.due = true;
     return true;
 }
 
 pub fn holdNightLight(cc: *ControlCenter) bool {
     if (!cc.pointer_down) return false;
     cc.slider_live.night_light = true;
+    cc.slider_live.due = true;
     return true;
 }
 
-/// `theme.global` is already updated. Geometry previews the bar only; other
-/// theme fields also repaint window chrome. Neither writes or refits windows.
+/// `theme.global` is already updated; the desktop follows as a preview.
 pub fn holdTheme(cc: *ControlCenter, geometry: bool) void {
     cc.slider_live.theme = true;
     if (geometry) cc.slider_live.theme_geometry = true;
-    cc.slider_live.preview = if (geometry) .bar else .chrome;
-    cc.server.scheduleFrames();
+    cc.slider_live.due = true;
 }
 
-/// Once a frame, before the taskbar paints, so a drag keeps up with the pointer
-/// without repeating the work for every motion event.
-pub fn applyPreview(cc: *ControlCenter) void {
-    const preview = cc.slider_live.preview;
-    if (preview == .none) return;
-    cc.slider_live.preview = .none;
-    switch (preview) {
-        .none => {},
-        .bar => cc.server.previewTaskbarGeometry(),
-        .chrome => previewChrome(cc.server),
+/// A drag previews on the desktop at most this often.
+const preview_interval_ms = 60;
+
+pub fn timeoutMs(cc: *const ControlCenter, now_ms: i64) ?i64 {
+    if (!cc.slider_live.due) return null;
+    return @max(0, cc.slider_live.sent_ms + preview_interval_ms - now_ms);
+}
+
+/// Shows the dragged values on the desktop without saving them: the config
+/// text as the release would write it. The window gap waits for the release,
+/// since every step would resize every tiled window.
+pub fn applyPreview(cc: *ControlCenter, now_ms: i64) void {
+    const live = &cc.slider_live;
+    if (!live.due or now_ms < live.sent_ms + preview_interval_ms) return;
+    live.due = false;
+    live.sent_ms = now_ms;
+    if (!cc.server.link.connected()) return;
+    sendPreview(cc) catch |err| std.log.debug("no preview: {}", .{err});
+}
+
+fn sendPreview(cc: *ControlCenter) !void {
+    const server = cc.server;
+    const live = cc.slider_live;
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    if (server.config.path.len == 0) return;
+    var text: []const u8 = try std.Io.Dir.cwd().readFileAlloc(server.io, server.config.path, a, .limited(1 << 20));
+    if (live.theme) text = try loader.withThemeOverrides(a, text, theme.global, server.config.theme_defaults, server.config.theme_base);
+    if (live.night_light) text = try setting_save.withNightLight(a, text, "temperature", server.config.night_light.temperature);
+    inline for (compositor_keys, 0..) |key, index| {
+        if (live.compositor[index] and comptime !std.mem.eql(u8, key, "window_gap"))
+            text = try setting_save.withCompositor(a, text, key, @field(server.config.compositor, key));
     }
+    try server.link.preview(text);
 }
 
-fn previewChrome(server: *Server) void {
-    text.setFontPreferences(theme.global.font, theme.global.mono_font, theme.global.font_rendering);
-    // The bar picks up colors and metrics. Windows stay where they are.
-    server.previewTaskbarGeometry();
-    var tops = server.world.toplevels.iterator(.forward);
-    while (tops.next()) |toplevel| toplevel.repaintTheme();
-    if (server.input.open_start_menu) |menu| {
-        menu.buildTree();
-        menu.relayout();
-    }
-}
-
-/// Snapped windows follow `[compositor] window_gap`.
-pub fn refitTiledWindows(server: *Server) void {
-    var iterator = server.world.toplevels.iterator(.forward);
-    while (iterator.next()) |toplevel| {
-        const tile = toplevel.tile orelse continue;
-        if (!toplevel.in_world) continue;
-        const output = toplevel.currentOutput() orelse continue;
-        toplevel.setTiledOn(output, tile);
-    }
-    server.scheduleFrames();
-    server.world.workspaces.tiler.schedule(server);
-}
-
-/// Write everything a drag changed and apply what the preview skipped
-/// (the file, and window refit when the reserved strip or the gap changed).
+/// Write everything a drag changed. The preview ends once the file has it.
 pub fn flush(cc: *ControlCenter) void {
     const live = cc.slider_live;
     if (!pending(live)) return;
-    cc.slider_live = .{};
+    cc.slider_live = .{ .sent_ms = live.sent_ms };
     const server = cc.server;
     if (live.theme) @import("sections/appearance_themes.zig").saveThemeChange(server, live.theme_geometry);
     var committed = live.night_light;
@@ -139,13 +136,10 @@ pub fn flush(cc: *ControlCenter) void {
     inline for (compositor_keys, 0..) |key, index| {
         if (live.compositor[index]) {
             committed = true;
-            if (comptime std.mem.eql(u8, key, "window_gap")) refitTiledWindows(server);
-            if (comptime std.mem.eql(u8, key, "dock_height")) {
-                if (@import("../Dock.zig").reserves(&server.config.compositor)) server.applyTaskbarPosition();
-            }
             saveKey(server, key);
         }
     }
+    server.endPreviewAfterSaves();
     // Theme commits refresh from saveThemeChange. These writes would otherwise
     // wait for the config watcher before the readout matches the file.
     if (committed) if (server.input.open_control_center) |open| open.refresh();

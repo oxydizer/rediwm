@@ -35,17 +35,23 @@ pub fn iconLookup(server: *Server, name: []const u8, size_px: i32) icon_service_
 /// The returned slice is either borrowed from `snap` arena memory or is a
 /// sub-slice of `app_id`; the caller must keep `snap` retained until done.
 pub fn iconNameForAppId(snap: *applications.Snapshot, app_id: []const u8) []const u8 {
+    return iconNameForEntries(snap.entries, app_id);
+}
+
+/// Shared catalog identity lookup for both compositor hosts. The caller
+/// retains ownership of entries until the returned name has been copied.
+pub fn iconNameForEntries(entries: []const applications.AppEntry, app_id: []const u8) []const u8 {
     if (app_id.len == 0) return app_id;
     // Absolute icon paths (appindicator-style SNI publishers pass a file
     // path as IconName) are used verbatim: the reverse-DNS heuristic below
     // would otherwise rewrite "…/4.0x/status_3.png" into "png".
     if (app_id[0] == '/') return app_id;
     // The built-in settings window has no desktop entry.
-    if (std.mem.eql(u8, app_id, @import("../Toplevel.zig").welcome_app_id)) return "builtin:redi-logo";
-    if (std.mem.eql(u8, app_id, @import("../Toplevel.zig").settings_app_id)) return @import("ui").shell_icons.settings_icon_name;
+    if (std.mem.eql(u8, app_id, @import("../session/settings_app.zig").welcome_app_id)) return "builtin:redi-logo";
+    if (std.mem.eql(u8, app_id, @import("../session/settings_app.zig").app_id)) return @import("ui").shell_icons.settings_icon_name;
 
     // Pass 1: exact StartupWMClass match → use the desktop file's Icon= name.
-    for (snap.entries) |entry| {
+    for (entries) |entry| {
         if (entry.startup_wm_class) |wmc| {
             if (std.mem.eql(u8, wmc, app_id)) {
                 return entry.icon orelse app_id;
@@ -57,7 +63,7 @@ pub fn iconNameForAppId(snap: *applications.Snapshot, app_id: []const u8) []cons
     // this matches desktop-file IDs with or without the .desktop suffix.
     // Transmission advertises com.transmissionbt.transmission_<n>_<n>, while
     // its installed desktop entry and icon can be named transmission-gtk.
-    if (applications.entryForAppId(snap.entries, app_id)) |entry| {
+    if (applications.entryForAppId(entries, app_id)) |entry| {
         return entry.icon orelse app_id;
     }
 
@@ -67,7 +73,7 @@ pub fn iconNameForAppId(snap: *applications.Snapshot, app_id: []const u8) []cons
         const last = app_id[dot + 1 ..];
         if (std.mem.indexOfScalar(u8, app_id[0..dot], '.') != null and last.len > 0) {
             // Try matching the last component against catalog icon names.
-            for (snap.entries) |entry| {
+            for (entries) |entry| {
                 const icon = entry.icon orelse continue;
                 if (std.mem.eql(u8, icon, last)) return icon;
             }

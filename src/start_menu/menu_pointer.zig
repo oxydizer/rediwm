@@ -19,7 +19,7 @@ pub fn onSettingsButtonClick(owner: ?*anyopaque, _: usize) void {
     const menu: *StartMenu = @ptrCast(@alignCast(owner orelse return));
     if (Output.fromWlr(menu.wlr_output)) |output| {
         output.closeStartMenu();
-        output.toggleControlCenter();
+        output.openSettings(.any);
     }
 }
 
@@ -96,8 +96,14 @@ pub fn cancelPress(menu: *StartMenu) void {
 }
 
 pub fn pointerButtonDown(menu: *StartMenu, sx: f64, sy: f64, shift: bool, primary: bool) void {
+    if (menu.mode == .emoji and !primary) return @import("menu_emoji.zig").secondary(menu, @floatCast(sx), @floatCast(sy), true);
     if (@import("menu_preview_band.zig").press(menu, @floatCast(sx), @floatCast(sy), primary)) return;
     menu.dispatcher.pointerButtonDownWithMods(&menu.root, @floatCast(sx), @floatCast(sy), .{ .shift = shift });
+    if (menu.mode == .emoji) {
+        if (menu.dispatcher.pressed) |target| {
+            if (target.kind == .text_input) menu.emoji_picker.navigating = false;
+        }
+    }
     if (menu.mode == .clipboard) {
         if (menu.dispatcher.pressed) |target| {
             if (target.kind == .text_input) menu.clipboard_picker.searching = true;
@@ -122,6 +128,7 @@ pub fn pointerLeave(menu: *StartMenu) void {
 }
 
 pub fn pointerButtonUp(menu: *StartMenu, sx: f64, sy: f64, primary: bool) void {
+    if (menu.mode == .emoji and !primary) return @import("menu_emoji.zig").secondary(menu, @floatCast(sx), @floatCast(sy), false);
     if (@import("menu_preview_band.zig").release(menu, @floatCast(sx), @floatCast(sy), primary)) return;
     menu.dispatcher.pointerButtonUp(&menu.root, @floatCast(sx), @floatCast(sy));
     syncFocus(menu, anim.nowMs());

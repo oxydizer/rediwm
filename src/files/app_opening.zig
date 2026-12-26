@@ -202,6 +202,22 @@ pub fn isPdf(path: []const u8) bool {
     return @import("opening_policy.zig").isPdf(path);
 }
 
+fn adoptAssociatedChild(context: ?*anyopaque, pid: std.posix.pid_t, _: []const u8) !void {
+    const self: *App = @ptrCast(@alignCast(context.?));
+    try self.children.add(self.allocator, pid);
+}
+
+pub fn associationHost(self: *App) @import("../start_menu/open_files.zig").Host {
+    return .{
+        .io = self.io,
+        .environ = self.environ,
+        .context = self,
+        .adopt = adoptAssociatedChild,
+        .terminal_prefix = @import("../config_runtime/default_apps.zig").resolveTerminalPrefix,
+        .ignore_stdin = true,
+    };
+}
+
 pub fn openFile(self: *App, path: []const u8) bool {
     if (self.chooser != null) return false;
     if (@import("app_torrents.zig").enabled and std.ascii.endsWithIgnoreCase(path, ".torrent")) {
@@ -231,7 +247,7 @@ pub fn openFile(self: *App, path: []const u8) bool {
     const pdf = @import("opening_policy.zig").prefersPdf(path);
     if (!pdf) {
         var why: @import("associations.zig").Why = .{};
-        @import("associations.zig").launchDefault(path, &why) catch |err| {
+        @import("associations.zig").launchDefault(associationHost(self), path, &why) catch |err| {
             if (err == error.NoDefaultApplication) {
                 _ = self.openWithPaths(&.{path}, false);
                 return true;

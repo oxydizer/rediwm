@@ -1,5 +1,5 @@
 //! Shared storage discovery, classification and operations for Files and Desktop.
-//! names them, over the GLib thread in volumes.c (which only transports).
+//! The native D-Bus worker publishes snapshots through the volumes.h ABI.
 //!
 //! A volume stays listed while its device is attached, mounted or not, so
 //! ejecting (unmounting) one leaves it there to mount again.
@@ -7,6 +7,9 @@ const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
 const c = @import("c_volumes");
+comptime {
+    _ = @import("volume_bus");
+}
 pub const Record = c.vol_record;
 
 pub const Kind = enum {
@@ -48,23 +51,8 @@ pub fn shown(record: *const c.vol_record) bool {
     return !(record.hint_system != 0 and mount.len > 0 and !inUserRoot(mount));
 }
 
-/// Desktop and automatic-mount policy, independent of the Files sidebar.
-pub fn eligibleRemovable(record: *const Record) bool {
-    if (record.policy_flags_known == 0 or record.hint_ignore != 0 or record.hint_system != 0 or record.optical != 0) return false;
-    const bus = text(&record.bus);
-    const media = text(&record.media);
-    return std.mem.eql(u8, bus, "usb") or
-        std.mem.eql(u8, bus, "sdio") or
-        std.mem.eql(u8, media, "flash_sd") or
-        std.mem.eql(u8, media, "flash_sdhc") or
-        std.mem.eql(u8, media, "flash_sdxc");
-}
-
-/// Automatic admission requires affirmative evidence of an empty MountPoints array.
-pub fn eligibleUnmounted(record: *const Record) bool {
-    return eligibleRemovable(record) and record.mount_state == 1 and
-        text(&record.mount).len == 0 and text(&record.fstype).len != 0;
-}
+pub const eligibleRemovable = @import("volume_bus").policy.eligibleRemovable;
+pub const eligibleUnmounted = @import("volume_bus").policy.eligibleUnmounted;
 
 pub fn kindOf(record: *const c.vol_record) Kind {
     if (record.optical != 0) return .drive;
@@ -177,7 +165,7 @@ pub fn failureMessage(buf: []u8, result: *const Result, name: []const u8) []cons
     return i18n.fmt(buf, pattern, .{ .name = name }) catch tr("Could not use the device");
 }
 
-/// The GLib thread. Created once, after the window exists.
+/// Physical attachment events for automatic mounting.
 pub const AttachmentSource = struct {
     fd: c_int,
     baseline: u64,

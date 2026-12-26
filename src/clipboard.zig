@@ -26,17 +26,11 @@ const log = std.log.scoped(.clipboard);
 /// Offered for a copy, and searched for in that order on a paste. The first
 /// two are what every toolkit publishes; the X11 spellings come through
 /// Xwayland's clipboard bridge and cost nothing to accept.
-const text_mime_types = [_][:0]const u8{
-    "text/plain;charset=utf-8",
-    "text/plain",
-    "UTF8_STRING",
-    "STRING",
-    "TEXT",
-};
+const text_mime_types = @import("clipboard_pipe.zig").text_mime_types;
 
 /// A single paste can be arbitrarily large (another app's clipboard), so cap
 /// it: a runaway source must not be able to grow the compositor's heap.
-pub const max_paste_bytes: usize = 1 << 20;
+pub const max_paste_bytes = @import("clipboard_pipe.zig").max_text_bytes;
 
 // `wl_array_add` is not in the Zig bindings, and `wlr_data_source_destroy`
 // `free()`s each mime string and releases the array itself — so the strings
@@ -122,69 +116,6 @@ pub fn offerMime(source: *wlr.DataSource, mime: [:0]const u8) bool {
 
 // ---- Paste ----
 
-/// One in-flight read of the seat's selection. At most one exists at a time
-/// per owner: a second Ctrl+V before the first lands replaces it, so a source
-/// that never writes cannot pile these up.
-const PasteRequest = struct {
-    slot: *Reader,
-    limit: usize,
-    owner: *anyopaque,
-    deliver: *const fn (owner: *anyopaque, text: []const u8) void,
-    read_fd: std.posix.fd_t,
-    source: ?*wl.EventSource = null,
-    buffer: std.ArrayList(u8) = .empty,
-
-    fn finish(self: *PasteRequest, deliver_text: bool) void {
-        if (self.source) |src| src.remove();
-        _ = std.c.close(self.read_fd);
-        self.slot.pending = null;
-        if (deliver_text and self.buffer.items.len > 0) {
-            self.deliver(self.owner, self.buffer.items);
-        }
-        self.buffer.deinit(gpa);
-        gpa.destroy(self);
-    }
-
-    fn readable(fd: c_int, mask: wl.EventMask, self: *PasteRequest) c_int {
-        _ = mask;
-        var chunk: [4096]u8 = undefined;
-        // Keep other clients responsive during large image transfers.
-        var budget: usize = 64 * 1024;
-        while (budget > 0) {
-            const got = std.c.read(fd, &chunk, chunk.len);
-            if (got > 0) {
-                const len: usize = @intCast(got);
-                budget -|= len;
-                if (self.buffer.items.len + len > self.limit) {
-                    // A truncated image or list of files must never be replayed.
-                    self.finish(self.slot.truncate);
-                    return 0;
-                }
-                self.buffer.appendSlice(gpa, chunk[0..len]) catch {
-                    self.finish(false);
-                    return 0;
-                };
-                continue;
-            }
-            if (got == 0) {
-                // EOF: the source closed its end, so the text is complete.
-                self.finish(true);
-                return 0;
-            }
-            return switch (std.posix.errno(got)) {
-                // Nothing more right now; the loop wakes us again.
-                .AGAIN => 0,
-                .INTR => continue,
-                else => blk: {
-                    self.finish(false);
-                    break :blk 0;
-                },
-            };
-        }
-        return 0;
-    }
-};
-
 var paste: Reader = .{ .truncate = true };
 
 /// Asks the seat's current selection for text and delivers it to `callback`
@@ -211,13 +142,13 @@ pub fn requestText(
 }
 
 /// History watches the seat independently of explicit pastes into shell fields.
-/// Each user owns one slot so a stalled sender cannot accumulate reads.
+/// Both compositor backends share the bounded event-loop reader.
 pub const Reader = struct {
     truncate: bool = false,
-    pending: ?*PasteRequest = null,
+    pipe: @import("clipboard_pipe.zig").Reader = .{},
 
     pub fn cancel(self: *Reader) void {
-        if (self.pending) |old| old.finish(false);
+        self.pipe.cancel();
     }
 
     pub fn request(
@@ -232,51 +163,19 @@ pub const Reader = struct {
     ) void {
         self.cancel();
         var fds: [2]std.posix.fd_t = undefined;
-        // A client may use blocking writes. Only our end must be nonblocking.
         if (std.c.pipe2(&fds, .{ .CLOEXEC = true }) != 0) return;
-        const flags: c_int = @bitCast(std.posix.O{ .NONBLOCK = true });
-        if (std.c.fcntl(fds[0], std.c.F.SETFL, flags) < 0) {
-            for (fds) |fd| _ = std.c.close(fd);
+        if (!self.pipe.attach(server.wl_server.getEventLoop(), gpa, fds[0], limit, self.truncate, null, T, callback, owner)) {
+            _ = std.c.close(fds[1]);
             return;
         }
-        const read = gpa.create(PasteRequest) catch {
-            for (fds) |fd| _ = std.c.close(fd);
-            return;
-        };
-        const Shim = struct {
-            fn deliver(raw: *anyopaque, bytes: []const u8) void {
-                callback(@ptrCast(@alignCast(raw)), bytes);
-            }
-        };
-        read.* = .{
-            .slot = self,
-            .limit = limit,
-            .owner = owner,
-            .deliver = &Shim.deliver,
-            .read_fd = fds[0],
-        };
-        read.source = server.wl_server.getEventLoop().addFd(
-            *PasteRequest,
-            fds[0],
-            .{ .readable = true, .hangup = true },
-            PasteRequest.readable,
-            read,
-        ) catch {
-            _ = std.c.close(fds[1]);
-            read.finish(false);
-            return;
-        };
-        self.pending = read;
         // wlr_data_source_send takes ownership of the write end.
         source.send(mime, fds[1]);
     }
 };
 
-/// Drops an in-flight paste whose destination is going away, so its callback
-/// cannot fire into freed memory.
+/// Drops an in-flight paste whose destination is going away.
 pub fn cancelFor(owner: *anyopaque) void {
-    const request = paste.pending orelse return;
-    if (request.owner == owner) request.finish(false);
+    paste.pipe.cancelFor(owner);
 }
 
 pub fn pickTextMime(source: *wlr.DataSource) ?[*:0]const u8 {

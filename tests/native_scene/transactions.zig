@@ -1,0 +1,434 @@
+// Surface transactions on the real scene graph. Only the frame clock, the
+// server callbacks and resource creation are replaced.
+const std = @import("std");
+const c = @import("native_scene");
+const expect = std.testing.expect;
+const Surface = c.struct_surface;
+const Server = c.struct_server;
+const Resource = [*c]c.struct_wl_resource;
+
+var repaints: usize = 0;
+var windows: usize = 0;
+var now: u64 = 1000;
+var held: ?*c.pixman_image_t = null;
+var last_error: ?u32 = null;
+var freed: usize = 0;
+
+export fn repaint(_: *Server) void {
+    repaints += 1;
+}
+export fn desktop_windows_changed(_: *Server) void {
+    windows += 1;
+}
+export fn desktop_stop_capture(_: *Server) void {}
+export fn schedule_callbacks(_: *Server) void {}
+export fn discard_frames(frames: *c.struct_wl_list) void {
+    c.wl_list_init(frames);
+}
+export fn resource_gone(resource: Resource) void {
+    c.wl_list_remove(&resource.*.link);
+}
+export fn frame_time_ns() u64 {
+    return now;
+}
+export fn wl_resource_post_error(_: Resource, code: u32, _: [*c]const u8, ...) void {
+    last_error = code;
+}
+
+const Slot = struct { resource: c.struct_wl_resource = .{}, requests: ?*const anyopaque = null, data: ?*anyopaque = null, gone: c.wl_resource_destroy_func_t = null };
+var slots: [8]Slot = @splat(.{});
+fn slot(resource: Resource) *Slot {
+    const inner: *c.struct_wl_resource = resource;
+    return @fieldParentPtr("resource", inner);
+}
+export fn wl_resource_create(_: ?*c.struct_wl_client, _: [*c]const c.struct_wl_interface, _: c_int, id: u32) Resource {
+    return if (id < slots.len) &slots[id].resource else null;
+}
+export fn wl_client_post_no_memory(_: ?*c.struct_wl_client) void {}
+export fn wl_resource_set_implementation(resource: Resource, requests: ?*const anyopaque, data: ?*anyopaque, gone: c.wl_resource_destroy_func_t) void {
+    const target = slot(resource);
+    target.requests = requests;
+    target.data = data;
+    target.gone = gone;
+}
+export fn wl_resource_get_user_data(resource: Resource) ?*anyopaque {
+    return slot(resource).data;
+}
+export fn wl_resource_set_user_data(resource: Resource, data: ?*anyopaque) void {
+    slot(resource).data = data;
+}
+export fn wl_resource_destroy(resource: Resource) void {
+    if (slot(resource).gone) |gone| gone(resource);
+    slot(resource).* = .{};
+}
+var bind: c.wl_global_bind_func_t = null;
+export fn wl_global_create(_: ?*c.struct_wl_display, _: [*c]const c.struct_wl_interface, _: c_int, _: ?*anyopaque, callback: c.wl_global_bind_func_t) ?*c.struct_wl_global {
+    bind = callback;
+    return @ptrCast(&bind);
+}
+
+fn publish(_: [*c]Server) callconv(.c) bool {
+    return true;
+}
+fn sampleReady(image: ?*c.pixman_image_t) callconv(.c) bool {
+    return image != held;
+}
+fn released(_: ?*c.pixman_image_t, _: ?*anyopaque) callconv(.c) void {
+    freed += 1;
+}
+
+const Fixture = struct {
+    server: Server = .{},
+    surfaces: [4]Surface = @splat(.{}),
+    created: usize = 0,
+    requests: *const c.struct_wl_subcompositor_interface = undefined,
+
+    fn init(self: *Fixture) !void {
+        slots = @splat(.{});
+        repaints = 0;
+        windows = 0;
+        freed = 0;
+        now = 1000;
+        held = null;
+        last_error = null;
+        const server = &self.server;
+        server.scene = c.rediwm_scene_create(null, null);
+        server.publish = publish;
+        server.sample_ready = sampleReady;
+        c.wl_list_init(&server.surfaces);
+        c.wl_list_init(&server.transactions);
+        c.wl_list_init(&server.stack);
+        for (&self.surfaces, 1..) |*surface, id| {
+            surface.server = server;
+            surface.pending_scale = 1;
+            surface.opacity = std.math.maxInt(u32);
+            surface.pending_opacity = surface.opacity;
+            surface.base = &slots[id].resource;
+            slots[id].data = surface;
+            c.wl_list_init(&surface.frames);
+            c.pixman_region32_init(&surface.input);
+            c.pixman_region32_init(&surface.pending_input);
+            try expect(c.tree_init(surface));
+            c.wl_list_insert(server.surfaces.prev, &surface.link);
+        }
+        self.surfaces[0].top = self.surfaces[0].base;
+        self.surfaces[3].top = self.surfaces[3].base;
+        try expect(c.init_subcompositor(server));
+        bind.?(null, server, 1, 0);
+        self.requests = @ptrCast(@alignCast(slots[0].requests.?));
+    }
+
+    fn child(self: *Fixture, index: usize, parent: usize) *const c.struct_wl_subsurface_interface {
+        self.requests.get_subsurface.?(null, &slots[0].resource, @intCast(index + 4), self.surfaces[index].base, self.surfaces[parent].base);
+        return @ptrCast(@alignCast(slots[index + 4].requests.?));
+    }
+
+    fn attach(self: *Fixture, index: usize) *c.pixman_image_t {
+        const surface = &self.surfaces[index];
+        if (surface.latest) |old| _ = c.pixman_image_unref(old);
+        const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 8, 8, null, 0).?;
+        c.pixman_image_set_destroy_function(image, released, null);
+        surface.latest = image;
+        surface.attached = true;
+        surface.geometry_dirty = true;
+        return image;
+    }
+
+    fn shown(self: *Fixture, index: usize) ?*c.pixman_image_t {
+        return self.surfaces[index].visual.buffer.*.image;
+    }
+
+    fn deinit(self: *Fixture) !void {
+        for (&self.surfaces) |*surface| c.tree_destroy(surface);
+        try expect(c.wl_list_empty(&self.server.transactions) != 0);
+        for (&self.surfaces) |*surface| {
+            try expect(c.wl_list_empty(&surface.placements) != 0 and surface.cached == null);
+            if (surface.latest) |image| _ = c.pixman_image_unref(image);
+            c.rediwm_node_destroy(&surface.tree.*.node);
+            c.pixman_region32_fini(&surface.input);
+        }
+        c.rediwm_scene_destroy(self.server.scene);
+    }
+};
+
+// Scene order of the direct children, bottom first. 0 is the parent's content.
+fn order(fixture: *Fixture, expected: []const usize) !void {
+    const parent = &fixture.surfaces[0];
+    const Nodes = c.struct_wl_list;
+    const list: *Nodes = &parent.tree.*.children;
+    var link: *Nodes = list.next;
+    for (expected) |index| {
+        try expect(link != list);
+        const node: *c.struct_rediwm_node = @fieldParentPtr("link", link);
+        const wanted = if (index == 0) &parent.visual.buffer.*.node else &fixture.surfaces[index].tree.*.node;
+        try expect(node == wanted);
+        link = link.next;
+    }
+}
+
+test "synchronized commits merge until the parent applies them and then restack once" {
+    var fixture: Fixture = .{};
+    try fixture.init();
+    const surfaces = &fixture.surfaces;
+    const first = fixture.child(1, 0);
+    const second = fixture.child(2, 0);
+    var frames: [2]c.struct_wl_list = undefined;
+    _ = fixture.attach(1);
+    c.wl_list_insert(&surfaces[1].frames, &frames[0]);
+    c.tree_commit(&surfaces[1], true);
+    const latest = fixture.attach(1);
+    c.wl_list_insert(&surfaces[1].frames, &frames[1]);
+    c.tree_commit(&surfaces[1], true);
+    // The replaced image is gone; both callbacks wait on one cached commit.
+    try expect(freed == 1 and surfaces[1].cached != null and fixture.shown(1) == null and repaints == 0);
+    first.set_position.?(null, surfaces[1].subsurface, 5, 6);
+    second.place_below.?(null, surfaces[2].subsurface, surfaces[0].base);
+    _ = fixture.attach(0);
+    c.tree_commit(&surfaces[0], false);
+    try expect(repaints == 1 and windows == 1 and surfaces[0].map_id == 1);
+    try expect(fixture.shown(1) == latest and surfaces[1].cached == null);
+    try expect(c.wl_list_length(&surfaces[1].committed_frames) == 2);
+    try expect(surfaces[1].tree.*.node.x == 5 and surfaces[1].tree.*.node.y == 6 and surfaces[1].tree.*.node.enabled);
+    try expect(!surfaces[2].tree.*.node.enabled);
+    try order(&fixture, &.{ 2, 0, 1 });
+    // Order stays pending until the parent commits, then moves as one step.
+    second.place_above.?(null, surfaces[2].subsurface, surfaces[1].base);
+    try order(&fixture, &.{ 2, 0, 1 });
+    c.tree_commit(&surfaces[0], false);
+    try order(&fixture, &.{ 0, 1, 2 });
+    first.place_above.?(null, surfaces[1].subsurface, surfaces[2].base);
+    second.place_below.?(null, surfaces[2].subsurface, surfaces[0].base);
+    c.tree_commit(&surfaces[0], false);
+    try order(&fixture, &.{ 2, 0, 1 });
+    first.place_above.?(null, surfaces[1].subsurface, surfaces[3].base);
+    try expect(last_error == @as(u32, c.WL_SUBSURFACE_ERROR_BAD_SURFACE));
+    c.wl_list_init(&surfaces[1].committed_frames);
+    try fixture.deinit();
+}
+
+test "desync releases a nested branch in order and a removed role discards its queue" {
+    var fixture: Fixture = .{};
+    try fixture.init();
+    const surfaces = &fixture.surfaces;
+    const outer = fixture.child(1, 0);
+    for (0..2) |i| {
+        _ = fixture.attach(i);
+        c.tree_commit(&surfaces[i], true);
+    }
+    c.tree_commit(&surfaces[0], false);
+    const inner = fixture.child(2, 1);
+    // A desynchronized child still inherits its parent's synchronization.
+    inner.set_desync.?(null, surfaces[2].subsurface);
+    _ = fixture.attach(2);
+    c.tree_commit(&surfaces[2], true);
+    try expect(surfaces[2].cached != null);
+    outer.set_desync.?(null, surfaces[1].subsurface);
+    try expect(surfaces[2].cached == null and fixture.shown(2) != null);
+    // The new child stays detached until its parent commits.
+    try expect(!surfaces[2].tree.*.node.enabled);
+    c.tree_commit(&surfaces[1], false);
+    try expect(surfaces[2].tree.*.node.enabled);
+
+    fixture.requests.get_subsurface.?(null, &slots[0].resource, 7, surfaces[1].base, surfaces[2].base);
+    try expect(last_error == @as(u32, c.WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE));
+    fixture.requests.get_subsurface.?(null, &slots[0].resource, 7, surfaces[0].base, surfaces[2].base);
+    try expect(last_error == @as(u32, c.WL_SUBCOMPOSITOR_ERROR_BAD_PARENT));
+
+    held = fixture.attach(1);
+    c.tree_commit(&surfaces[1], true);
+    try expect(c.wl_list_length(&fixture.server.transactions) == 1);
+    const before = repaints;
+    c.wl_resource_destroy(surfaces[1].subsurface);
+    try expect(surfaces[1].parent == null and surfaces[1].latest == null and repaints == before + 1);
+    try expect(c.wl_list_empty(&fixture.server.transactions) != 0 and !surfaces[1].tree.*.node.enabled);
+    try expect(surfaces[2].parent == @as([*c]Surface, &surfaces[1]));
+    try fixture.deinit();
+}
+
+test "a delayed commit blocks only its own window tree and keeps commit order" {
+    var fixture: Fixture = .{};
+    try fixture.init();
+    const surfaces = &fixture.surfaces;
+    const child = fixture.child(1, 0);
+    child.set_desync.?(null, surfaces[1].subsurface);
+    held = fixture.attach(0);
+    c.tree_commit(&surfaces[0], true);
+    const child_image = fixture.attach(1);
+    c.tree_commit(&surfaces[1], true);
+    const other = fixture.attach(3);
+    c.tree_commit(&surfaces[3], true);
+    try expect(fixture.shown(0) == null and fixture.shown(1) == null and fixture.shown(3) == other);
+    held = null;
+    c.tree_resume(&fixture.server);
+    try expect(fixture.shown(0) != null and fixture.shown(1) == child_image and repaints == 3);
+
+    // A child captured by a synchronized parent can delay the parent too.
+    child.set_sync.?(null, surfaces[1].subsurface);
+    held = fixture.attach(1);
+    c.tree_commit(&surfaces[1], true);
+    const parent_image = fixture.attach(0);
+    c.tree_commit(&surfaces[0], true);
+    try expect(fixture.shown(0) != parent_image);
+    fixture.server.failed = 1;
+    held = null;
+    c.tree_resume(&fixture.server);
+    try expect(fixture.shown(0) != parent_image);
+    fixture.server.failed = 0;
+    c.tree_resume(&fixture.server);
+    try expect(fixture.shown(0) == parent_image);
+
+    // Cancelling removes the surface's queued commits and their images.
+    held = fixture.attach(3);
+    c.tree_commit(&surfaces[3], true);
+    c.tree_commit(&surfaces[3], true);
+    try expect(c.wl_list_length(&fixture.server.transactions) == 2);
+    c.tree_cancel(&surfaces[3]);
+    try expect(c.wl_list_empty(&fixture.server.transactions) != 0 and fixture.shown(3) == other);
+    try fixture.deinit();
+    // Every image was released exactly once.
+    try expect(freed == 6);
+}
+
+test "locked stacking shows only the guard and lock surfaces, and icons pass hits through" {
+    var fixture: Fixture = .{};
+    try fixture.init();
+    const server = &fixture.server;
+    const surfaces = &fixture.surfaces;
+    server.head_count = 1;
+    server.heads[0].box = .{ .width = 100, .height = 100 };
+    server.logical = server.heads[0].box;
+    for ([_]usize{ 0, 3 }) |i| {
+        _ = fixture.attach(i);
+        c.tree_commit(&surfaces[i], true);
+        surfaces[i].visual.outputs = 1;
+    }
+    c.tree_stack(server);
+    try expect(c.wl_list_length(&server.stack) == 2 and surfaces[3].root == @as([*c]Surface, &surfaces[3]));
+    var sx: c.wl_fixed_t = undefined;
+    var sy: c.wl_fixed_t = undefined;
+    const at = 3 * 256;
+    try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, &surfaces[3]) and sx == at and sy == at);
+    // Ordinary shell buffers block picking; a registered OSD must not.
+    var feedback: c.struct_scene_view = .{
+        .outputs = 1,
+        .box = .{ .width = 8, .height = 8 },
+    };
+    c.wl_list_insert(server.stack.prev, &feedback.link);
+    try expect(c.surface_at(server, at, at, &sx, &sy) == null);
+    server.osd_view = &feedback;
+    try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, &surfaces[3]));
+    server.osd_view = null;
+    c.wl_list_remove(&feedback.link);
+    server.drag_icon = &surfaces[3];
+    try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, &surfaces[0]));
+    server.drag_icon = null;
+    // An empty input region lets the pointer through.
+    surfaces[3].limited = true;
+    try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, &surfaces[0]));
+    try expect(c.surface_at(server, 50 * 256, at, &sx, &sy) == null and c.surface_at(server, -at, at, &sx, &sy) == null);
+    // Grabs map beyond the edge and follow the X client's own size.
+    surfaces[0].xwayland = true;
+    surfaces[0].client_width = 16;
+    surfaces[0].client_height = 8;
+    try expect(c.surface_local(&surfaces[0], 10 * 256, at, true, &sx, &sy) and sx == 20 * 256 and sy == at);
+    server.locker = @ptrCast(&slots);
+    c.tree_stack(server);
+    try expect(c.wl_list_empty(&server.stack) != 0);
+    surfaces[3].lock_head = &server.heads[0];
+    c.tree_stack(server);
+    try expect(c.wl_list_length(&server.stack) == 1);
+    server.locker = null;
+    surfaces[3].lock_role = true;
+    c.tree_stack(server);
+    try expect(c.wl_list_length(&server.stack) == 1 and surfaces[0].root == @as([*c]Surface, &surfaces[0]));
+    server.head_count = 0;
+    try fixture.deinit();
+}
+
+test "workspace membership hides owner groups and hidden commits cannot revive scene hits" {
+    var fixture: Fixture = .{};
+    try fixture.init();
+    const server = &fixture.server;
+    const surfaces = &fixture.surfaces;
+    c.wl_list_init(&server.popups);
+    server.head_count = 1;
+    server.heads[0].box = .{ .width = 100, .height = 100 };
+    server.logical = server.heads[0].box;
+    for ([_]usize{ 0, 3 }) |i| {
+        _ = fixture.attach(i);
+        c.tree_commit(&surfaces[i], true);
+        surfaces[i].visual.outputs = 1;
+    }
+    try expect(surfaces[0].workspace_id == 1 and surfaces[3].workspace_id == 1);
+    server.workspace_enabled = true;
+    server.workspace_id = 2;
+    // A second workspace owns the other surface.
+    surfaces[3].workspace_id = 2;
+    c.window_refresh(server);
+    c.tree_stack(server);
+    try expect(!surfaces[0].tree.*.node.enabled and surfaces[0].root == null);
+    try expect(surfaces[3].tree.*.node.enabled and c.wl_list_length(&server.stack) == 1);
+    var sx: c.wl_fixed_t = undefined;
+    var sy: c.wl_fixed_t = undefined;
+    try expect(c.surface_at(server, 3 * 256, 3 * 256, &sx, &sy) == @as([*c]Surface, &surfaces[3]));
+    _ = fixture.attach(0);
+    c.tree_commit(&surfaces[0], true);
+    c.tree_stack(server);
+    try expect(!surfaces[0].tree.*.node.enabled and surfaces[0].root == null);
+    // A transient follows its owner across the switch, even if mapped on
+    // the currently active workspace and then detached.
+    try expect(c.window_set_owner(&surfaces[3], &surfaces[0]));
+    c.tree_stack(server);
+    try expect(!surfaces[3].tree.*.node.enabled and c.wl_list_empty(&server.stack) != 0);
+    try expect(c.window_set_owner(&surfaces[3], null));
+    try expect(surfaces[3].workspace_id == 1);
+    server.workspace_id = 1;
+    c.window_refresh(server);
+    c.tree_stack(server);
+    try expect(surfaces[0].tree.*.node.enabled and surfaces[3].tree.*.node.enabled);
+    try expect(c.wl_list_length(&server.stack) == 2);
+    // New maps belong to the requested workspace, not pointer/old focus.
+    surfaces[1].top = surfaces[1].base;
+    server.workspace_id = 7;
+    _ = fixture.attach(1);
+    c.tree_commit(&surfaces[1], true);
+    c.window_refresh(server);
+    c.tree_stack(server);
+    try expect(surfaces[1].workspace_id == 7 and surfaces[1].tree.*.node.enabled);
+    try expect(!surfaces[0].tree.*.node.enabled and !surfaces[3].tree.*.node.enabled);
+    server.head_count = 0;
+    try fixture.deinit();
+}
+
+var ready_receipts: [8]u64 = @splat(0);
+var ready_count: usize = 0;
+fn recordReady(_: [*c]Server, at: u64) callconv(.c) void {
+    ready_receipts[ready_count] = at;
+    ready_count += 1;
+}
+
+test "causal transaction entry observes only acquired dirty updates" {
+    var fixture: Fixture = .{};
+    try fixture.init();
+    fixture.server.batch_frames = true;
+    fixture.server.causal_transaction = recordReady;
+    ready_count = 0;
+    const surfaces = &fixture.surfaces;
+    held = fixture.attach(0);
+    c.tree_commit(&surfaces[0], true);
+    try expect(ready_count == 0 and repaints == 0);
+    now = 2000;
+    _ = fixture.attach(3);
+    c.tree_commit(&surfaces[3], true);
+    try expect(ready_count == 1 and ready_receipts[0] == 2000);
+    now = 3000;
+    held = null;
+    c.tree_resume(&fixture.server);
+    try expect(ready_count == 2 and ready_receipts[1] == 3000 and repaints == 2);
+    fixture.server.causal_transaction = null;
+    now = 4000;
+    _ = fixture.attach(0);
+    c.tree_commit(&surfaces[0], true);
+    try expect(ready_count == 2 and repaints == 3);
+    try fixture.deinit();
+}

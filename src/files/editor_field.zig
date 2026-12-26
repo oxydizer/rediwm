@@ -80,10 +80,13 @@ pub fn draw(cr: *c.cairo_t, edit: *Editor, rect: header.Rect, options: Paint) vo
     const top = area.y + (area.h - ink_h) / 2;
     const view_w = area.w;
     const preedit: []const u8 = if (focused) options.preedit else "";
-    const caret = @min(edit.cursor, text.len);
+    // A composition shows in place of the selection until it is committed.
+    const composing = preedit.len > 0;
+    const caret = if (composing) sel[0] else @min(edit.cursor, text.len);
+    const suffix = if (composing) sel[1] else caret;
     const pen = measureText(cr, text[0..caret], font_size, false);
     const preedit_w = if (preedit.len > 0) measureText(cr, preedit, font_size, false) else 0;
-    const text_w = measureText(cr, text, font_size, false) + preedit_w;
+    const text_w = if (composing) pen + preedit_w + measureText(cr, text[suffix..], font_size, false) else measureText(cr, text, font_size, false);
     if (focused) {
         const margin = @min(view_w / 4, 12);
         const end = pen + preedit_w;
@@ -97,7 +100,7 @@ pub fn draw(cr: *c.cairo_t, edit: *Editor, rect: header.Rect, options: Paint) vo
     const pad_y: f64 = if (compact) header.field_pad_y else 2;
     c.cairo_rectangle(cr, area.x, area.y + pad_y, view_w, area.h - 2 * pad_y);
     c.cairo_clip(cr);
-    if (focused and sel[0] != sel[1]) {
+    if (focused and !composing and sel[0] != sel[1]) {
         const left = measureText(cr, text[0..sel[0]], font_size, false);
         const right = measureText(cr, text[0..sel[1]], font_size, false);
         setSource(cr, palette.selectionColor());
@@ -118,7 +121,7 @@ pub fn draw(cr: *c.cairo_t, edit: *Editor, rect: header.Rect, options: Paint) vo
         c.cairo_rectangle(cr, x + pen, top + ink_h - 1, preedit_w, 1);
         c.cairo_fill(cr);
         setSource(cr, palette.fg);
-        drawText(cr, text[caret..], x + pen + preedit_w, top + metrics.ascent, font_size, false);
+        drawText(cr, text[suffix..], x + pen + preedit_w, top + metrics.ascent, font_size, false);
     }
     if (focused) {
         if (preedit.len == 0 and (options.ghost_suffix.len != 0 or options.ghost_slash)) {
@@ -153,21 +156,27 @@ pub fn hitAtWithPreedit(edit: *Editor, area: header.Rect, font_size: f64, scale:
     c.cairo_scale(cr, scale, scale);
     if (dragging) edit.scroll = @max(0, edit.scroll + if (x < area.x) @as(f64, -24) else if (x > area.x + area.w) @as(f64, 24) else @as(f64, 0));
     var target = x - area.x + edit.scroll;
-    const insertion = @min(edit.cursor, edit.text.items.len);
+    const replaced = edit.selection();
+    const insertion = replaced[0];
     var prefix: f64 = 0;
+    var offset: usize = 0;
+    var previous: f64 = 0;
     if (preedit.len != 0) {
         prefix = measureText(cr, edit.text.items[0..insertion], font_size, false);
         const width = measureText(cr, preedit, font_size, false);
         if (target >= prefix and target < prefix + width)
             return .{ .caret = insertion, .character = insertion };
-        if (target >= prefix + width) target -= width;
+        if (target >= prefix + width) {
+            target -= width;
+            offset = replaced[1];
+            previous = prefix;
+        }
     }
-    var offset: usize = 0;
-    var previous: f64 = 0;
+    const past = preedit.len != 0 and target >= prefix;
     while (offset < edit.text.items.len) {
         const next_offset = Editor.next(edit.text.items, offset);
-        const pen = if (preedit.len != 0 and offset >= insertion)
-            prefix + measureText(cr, edit.text.items[insertion..next_offset], font_size, false)
+        const pen = if (past)
+            prefix + measureText(cr, edit.text.items[replaced[1]..next_offset], font_size, false)
         else
             measureText(cr, edit.text.items[0..next_offset], font_size, false);
         if (target < pen) return .{

@@ -111,7 +111,7 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
             const old_hit = picker.hit(w, h, self.x, self.y);
             if (picker.motion(w, h, x, y) or !std.meta.eql(old_hit, picker.hit(w, h, x, y))) self.invalidate();
             if (picker.search_dragging and picker.focus == .search and x != self.x) {
-                picker.placeSearchCaret(w, h, self.picker_scale, x, true);
+                picker.placeSearchCaret(w, h, self.picker_scale, x, true, "");
                 self.invalidate();
             }
         }
@@ -307,7 +307,8 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
         } else if (geo.cancel.contains(self.x, self.y)) {
             self.edit = .none;
         } else if (geo.field.contains(self.x, self.y)) {
-            self.rename_editor.press(geo, self.x, self.y, nowMs(), self.shift);
+            self.rename_editor.press(geo, self.x, self.y, nowMs(), self.shift, &self.preedit);
+            _ = self.preedit.interrupt();
             self.damageRect(damage_mod.expand(geo.panel, 2));
         } else if (!geo.panel.contains(self.x, self.y)) {
             self.edit = .none;
@@ -420,8 +421,9 @@ fn pickerButton(self: *App, button_code: u32, pressed: bool) void {
                     if (search.contains(self.x, self.y)) {
                         if (picker.focus != .search) picker.search_edit.scroll = 0;
                         picker.focus = .search;
-                        picker.placeSearchCaret(w, h, self.picker_scale, self.x, self.shift);
-                        picker.search_dragging = true;
+                        picker.placeSearchCaret(w, h, self.picker_scale, self.x, self.shift, self.preedit.text());
+                        // The text moves as a composition goes: no drag.
+                        picker.search_dragging = !self.preedit.interrupt();
                     } else {
                         const action = picker.click(w, h, self.x, self.y);
                         self.pickerAction(action);
@@ -439,6 +441,14 @@ fn pickerButton(self: *App, button_code: u32, pressed: bool) void {
     }
 }
 
+pub fn beginLaunch(self: *App) u64 {
+    const token = self.nextLaunchToken();
+    self.launch_after_id = self.host.newestWindow();
+    self.launched = null;
+    showLaunch(self);
+    return token;
+}
+
 pub fn openSelected(self: *App) void {
     _ = self.nextLaunchToken();
     self.launch_after_id = self.host.newestWindow();
@@ -452,8 +462,12 @@ pub fn openSelected(self: *App) void {
         self.worker.enqueue(.{ .kind = .launch, .path = icon.item.path, .value = icon.item.exec, .terminal = icon.item.terminal, .folder = icon.item.folder, .prepare_trash = icon.item.builtin == .trash, .volume = if (icon.item.volume) |volume| volume.target else null, .token = self.launch_token });
         launching = true;
     };
-    if (!launching) return;
-    self.launching_until = nowMs() + 30000;
+    if (launching) showLaunch(self);
+}
+
+fn showLaunch(self: *App) void {
+    const launch_timeout_ms = 30000;
+    self.launching_until = nowMs() + launch_timeout_ms;
     self.syncCursor();
 }
 
@@ -490,6 +504,7 @@ pub fn syncCursor(self: *App) void {
 
 pub fn updateLaunch(self: *App, now: i64) void {
     if (self.worker.takeLaunched()) |launched| {
+        if (self.host.vtable.launchAccepted) |accepted| accepted(self.host.ctx, launched.token);
         if (launched.token == self.launch_token) self.launched = launched;
     }
     if (self.launching_until == 0) return;

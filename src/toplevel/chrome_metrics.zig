@@ -30,7 +30,7 @@ pub fn requestsServerDecorations(top: *const Toplevel) bool {
             const hints = adapter.xsurface.decorations;
             break :blk !(hints.no_title and hints.no_border);
         },
-        .placeholder, .shell => true,
+        .placeholder => true,
     };
 }
 
@@ -58,7 +58,7 @@ pub fn hasWindowedDecorations(toplevel: *const Toplevel) bool {
             break :blk toplevel.decorationPolicy() == .server;
         },
         .xwayland => |*adapter| adapter.serverDecorations(),
-        .placeholder, .shell => true,
+        .placeholder => true,
     };
 }
 

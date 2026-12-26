@@ -103,7 +103,7 @@ wl_server: *wl.Server,
 backend: *wlr.Backend,
 renderer: *wlr.Renderer,
 renderer_fallback: bool = false,
-renderer_hdr_cursor: bool = false,
+renderer_policy: @import("server/renderer.zig").DriverPolicy = .{},
 renderer_device_lost: bool = false,
 renderer_lost: wl.Listener(void) = .init(@import("server/renderer.zig").deviceLost),
 vulkan_available: ?bool = null,
@@ -155,8 +155,8 @@ taskbar_hold_pending: bool = false,
 overlay_tree: *sn.Tree,
 ime_tree: *sn.Tree,
 lock_tree: *sn.Tree,
-brightness: @import("brightness.zig") = .{},
-keyboard_brightness: @import("brightness.zig") = .{ .kind = .keyboard },
+brightness: @import("brightness.zig").Wlr = .{},
+keyboard_brightness: @import("brightness.zig").Wlr = .{ .kind = .keyboard },
 power_policy: @import("session/power_policy.zig") = .{},
 switcher: @import("Switcher.zig") = .{},
 night_light: @import("night_light/NightLight.zig").NightLight = .{},
@@ -244,6 +244,7 @@ start_menu_catalog: *applications.Catalog,
 desktop_state_writes: @import("compositor_state_writes.zig").Writer = .{},
 window_sizes: @import("window_sizes.zig").Cache = .{},
 clipboard_history: @import("clipboard_history.zig").History = .{},
+emoji_history: @import("emoji/model.zig").History = .{},
 launcher_history: @import("start_menu/history.zig").History = .{},
 /// Memoizes `iconNameForAppId`, which is three linear scans over the whole
 /// desktop-entry catalog (~400 entries here). `syncChrome` calls `iconLookup`
@@ -273,6 +274,9 @@ login_appearance_writer: ?*@import("session/login_appearance_writer.zig").Writer
 login_hdr_idle: ?*wl.EventSource = null,
 
 ipc: ?*ipc_server.Server = null,
+/// The IPC client whose unsaved config text is showing (a slider drag).
+settings_preview: ?u64 = null,
+settings_changed_idle: ?*wl.EventSource = null,
 storage_owner: ?*@import("storage/session_owner.zig").Owner = null,
 ipc_socket_path: ?[]const u8 = null,
 wl_server_socket_name: ?[]const u8 = null,
@@ -280,8 +284,11 @@ next_toplevel_id: u64 = 1,
 undo: undo_mod.Undo = .{},
 screenshot_mgr: ?*screenshot.Manager = null,
 screenshot_selector: @import("screenshot/selector.zig") = .{},
+screenshot_save_pending: bool = false,
+screenshot_save_done: ?*const fn (*Server, anyerror!void) void = null,
 capture_mgr: ?*capture.Manager = null,
 recording: @import("capture/recording.zig") = .{},
+capture_folders: @import("capture/folder_history.zig").History = .{},
 /// wlr-foreign-toplevel-management; not advertised by the greeter.
 foreign_toplevels: ?*wlr.ForeignToplevelManagerV1 = null,
 /// wlr-output-management; not advertised by the greeter.
@@ -315,6 +322,7 @@ transfers: ?*@import("transfers/client.zig").Client = null,
 /// replaced when Settings applies a new one.
 proxy: @import("network/proxy.zig").Config = .{},
 proxy_loaded: bool = false,
+proxy_available: bool = false,
 /// Which radios were blocked before airplane mode switched them all off.
 rfkill_before: ?@import("platform").rfkill.State = null,
 bluetooth: ?*@import("bluetooth.zig").Manager = null,
@@ -334,6 +342,8 @@ pub fn findToplevelById(server: *Server, id: u64) ?*@import("Toplevel.zig") {
     }
     return null;
 }
+
+pub const usesVulkan = @import("server/renderer.zig").usesVulkan;
 
 /// Raw CLOCK_MONOTONIC milliseconds for the undo coalescing window.
 /// Must NOT use anim.nowMs() — integration tests pin that clock to a fixed
@@ -467,7 +477,12 @@ pub fn applyChildEnvWithToken(server: *Server, map: *child_env.Map, token: ?[]co
 pub fn systemProxy(server: *Server) *@import("network/proxy.zig").Config {
     if (!server.proxy_loaded) {
         server.proxy_loaded = true;
-        server.proxy = @import("network/proxy_gsettings.zig").read();
+        if (!server.greeter_mode) {
+            if (@import("settings_bridge.zig").read(server.io)) |config| {
+                server.proxy = config;
+                server.proxy_available = true;
+            }
+        }
     }
     return &server.proxy;
 }
@@ -556,14 +571,26 @@ pub fn syncDesktop(server: *Server) void {
     if (visibility_changed or volumes_changed) desktop.schedule();
 }
 
-/// Shows the control center's Appearance page on the output under the cursor.
+/// Something rediwm-settings shows changed. Told once per event loop turn.
+pub fn settingsChanged(server: *Server) void {
+    if (server.settings_changed_idle != null or server.shutting_down or server.ipc == null) return;
+    server.settings_changed_idle = server.wl_server.getEventLoop().addIdle(*Server, tellSettings, server) catch null;
+}
+
+fn tellSettings(server: *Server) void {
+    server.settings_changed_idle = null;
+    if (server.ipc) |ipc| @import("ipc/events.zig").onSettingsChanged(ipc);
+}
+
+/// `service_host.zig`: which page is open matters only inside Settings.
+pub fn settingsShows(_: *Server, _: anytype) bool {
+    return false;
+}
+
+/// Shows the Appearance page of Settings on the output under the cursor.
 pub fn openAppearance(server: *Server) void {
     const output = server.getDefaultOutput() orelse return;
-    output.toggleControlCenter();
-    if (server.input.open_control_center) |cc| {
-        cc.selectPage(.appearance);
-        cc.requestRepaint();
-    }
+    output.openSettings(.{ .page = .appearance });
 }
 
 pub fn scheduleFrames(server: *Server) void {

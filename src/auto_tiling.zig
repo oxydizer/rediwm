@@ -1,5 +1,6 @@
 //! Event-driven bridge from workspace membership to pure split geometry.
 const std = @import("std");
+const welcome_app_id = @import("session/settings_app.zig").welcome_app_id;
 const wl = @import("wayland").server.wl;
 const Server = @import("Server.zig");
 const Top = @import("Toplevel.zig");
@@ -46,7 +47,7 @@ pub const Floating = struct {
 
 pub fn isFloating(top: *const Top) bool {
     const facts: Floating = .{
-        .welcome = top.backend == .shell and top.backend.shell.welcome,
+        .welcome = std.mem.eql(u8, top.appId(), welcome_app_id),
         .override = top.auto_float_override,
         .dialog = top.auto_float,
         .rule = top.live_rules.floating,
@@ -537,7 +538,7 @@ pub fn snapsIntoStrip(top: *Top, workspace: u8) bool {
     return scrolling.scrolling(top.server, workspace) and top.layout() == .floating and
         top.in_world and !top.minimized and !top.fullscreen and
         top.parentWindow() == null and !top.currentIdentity().dialog and
-        !(top.backend == .shell and top.backend.shell.welcome);
+        !std.mem.eql(u8, top.appId(), welcome_app_id);
 }
 
 pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile) !?PreparedDrop {
@@ -550,19 +551,31 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
 
     const target = scrolling.snapDrop(strip, member.key, tile);
     if (target.join) |join| {
-        if (try prepareStripDrop(top, workspace, member, join, null)) |drop| {
-            var prepared = drop;
-            const original = strip.locate(join.join.anchor).?;
-            const candidate = &prepared.strip.?;
-            const column = candidate.locate(member.key).?.column;
-            // A corner snap can add a member, but cannot evict a neighbor.
-            for (strip.columns.items[original.column].cells.items) |cell| {
-                if ((candidate.locate(cell.member.key) orelse break).column != column) break;
-            } else return prepared;
-            prepared.deinit();
-        }
+        if (try prepareStripJoinDrop(top, workspace, member, join)) |prepared| return prepared;
     }
     return prepareStripDrop(top, workspace, member, target.column, null);
+}
+
+/// A quarter command joins the named neighbor, not a viewport-relative
+/// fallback column. The destination must keep every existing member.
+pub fn prepareNeighborJoin(top: *Top, anchor: scroll.Key, side: scroll.Side) !?PreparedDrop {
+    const member = layoutMember(top, state(top), true, .none);
+    if ((member.max_width > 0 and member.min_width > member.max_width) or
+        (member.max_height > 0 and member.min_height > member.max_height)) return null;
+    return prepareStripJoinDrop(top, top.workspace_id, member, .{ .join = .{ .anchor = anchor, .side = side } });
+}
+
+fn prepareStripJoinDrop(top: *Top, workspace: u8, member: layout.Member, join: scroll.Drop) !?PreparedDrop {
+    const strip = &top.server.world.workspaces.tiler.strips[workspace - 1];
+    const original = strip.locate(join.join.anchor) orelse return null;
+    var prepared = (try prepareStripDrop(top, workspace, member, join, null)) orelse return null;
+    const candidate = &prepared.strip.?;
+    const column = candidate.locate(member.key).?.column;
+    for (strip.columns.items[original.column].cells.items) |cell| {
+        if ((candidate.locate(cell.member.key) orelse break).column != column) break;
+    } else return prepared;
+    prepared.deinit();
+    return null;
 }
 
 /// Where `top` would show after snapping into `tile` of the strip, scrolled

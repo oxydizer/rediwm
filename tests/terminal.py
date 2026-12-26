@@ -35,7 +35,7 @@ from xwayland_support import wait_for
 
 CTRL, SHIFT, ENTER, KEY_C, KEY_V, SPACE = 29, 42, 28, 46, 47, 57
 KEY_F, KEY_T, KEY_W, DOWN = 33, 20, 17, 108
-ESCAPE, TAB, RIGHT = 1, 15, 106
+ESCAPE, TAB, RIGHT, UP = 1, 15, 106, 103
 ALT, PAGE_UP, PAGE_DOWN = 56, 104, 109
 KEY_1, KEY_3, KEY_4, KEY_9 = 2, 4, 5, 10
 CURSOR_RGB = (252, 203, 150)
@@ -672,6 +672,31 @@ def main():
                     colors = {rgb: count for count, rgb in image.convert("RGB").getcolors(image.width * image.height)}
                 for rgb in [(213, 125, 111), (0, 0, 95), (42, 124, 176), (40, 25, 42)]:
                     assert colors.get(rgb, 0) > 100, (rgb, colors.get(rgb, 0))
+
+                # Use the titlebar menu's keyboard navigation. No click
+                # coordinates for the submenu or its color choices.
+                color_state = tmp / "state/rediwm/terminal-color-scheme"
+                for mode, down_keys, rgb in (
+                    ("light", 2, (248, 248, 248)),
+                    ("dark", 3, (24, 24, 24)),
+                    ("system", 1, (40, 25, 42)),
+                ):
+                    open_titlebar_menu()
+                    ipc.key_down_up(UP)  # Color Scheme is the last main row.
+                    ipc.key_down_up(RIGHT)
+                    for _ in range(down_keys):
+                        ipc.key_down_up(DOWN)
+                    ipc.key_down_up(ENTER)
+                    wait_for(lambda: color_state.exists() and color_state.read_text() == mode + "\n",
+                             f"Terminal did not save the {mode} color scheme")
+
+                    def shows_scheme():
+                        ipc.screenshot(path=str(shot), window_id=win["id"])
+                        with Image.open(shot) as image:
+                            return dict((sample, count) for count, sample in
+                                        image.convert("RGB").getcolors(image.width * image.height)).get(rgb, 0) > 100
+
+                    wait_for(shows_scheme, f"Terminal did not repaint with {mode} colors")
 
                 check_caret(ipc, win["id"], tmp / "caret.png", windows)
                 # A lone -e command is active even without a process below it.

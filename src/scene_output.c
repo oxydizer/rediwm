@@ -204,10 +204,15 @@ struct wlr_buffer *rediwm_scene_output_sdr_for_shm(struct rediwm_output_renderer
         bool deep) {
     struct output_state *os = output_state_find(r, out->output);
     if (!os || !os->linear_wanted || !os->linear_valid || !os->linear) return NULL;
-    // GLES guarantees RGBA8 reads, but a packed 10-bit read requires a
-    // compatible FBO. Match the swapchain from which wlroots negotiated shm.
-    uint32_t fourcc = deep ? out->output->render_format : DRM_FORMAT_ARGB8888;
-    if (deep && fourcc != DRM_FORMAT_XRGB2101010 && fourcc != DRM_FORMAT_XBGR2101010) return NULL;
+    // Match the swapchain used to negotiate shm when the depth agrees.
+    // Both packed 10-bit and NVIDIA's three-byte RGB read require a
+    // compatible attachment. IPC still gets an 8-bit copy on deep outputs.
+    uint32_t fourcc = out->output->render_format;
+    if (deep) {
+        if (fourcc != DRM_FORMAT_XRGB2101010 && fourcc != DRM_FORMAT_XBGR2101010) return NULL;
+    } else if (fourcc != DRM_FORMAT_XRGB8888 && fourcc != DRM_FORMAT_XBGR8888) {
+        fourcc = DRM_FORMAT_ARGB8888;
+    }
     const int w = os->linear_width, h = os->linear_height;
     struct wlr_buffer *buffer = os->sdr[deep].buffer;
     if (buffer && (buffer->width != w || buffer->height != h || fourcc != os->sdr[deep].format)) {
@@ -280,7 +285,7 @@ static bool try_scanout(struct entry *e, struct rediwm_scene_output *out,
     struct wlr_client_buffer *client = wlr_client_buffer_get(buffer);
     if (client && client->source && client->source->n_locks > 0) buffer = client->source;
     wlr_output_state_set_buffer(&pending, buffer);
-    pending.buffer_src_box = c->src_box;
+    pending.buffer_src_box = rediwm_wlr_source_box(c->src_box);
     pending.buffer_dst_box = dst;
     if (b->wait_timeline)
         wlr_output_state_set_wait_timeline(&pending, b->wait_timeline, b->wait_point);

@@ -215,22 +215,7 @@ def run():
 
                 client.action('set_anim_time', {"ms": None})
 
-                client.action('reset_panel_stats')
-                client.open_control_center()
-                client.wait_for("control_center_opened", timeout_ms=5000)
-                # Backlight discovery is asynchronous content, independent of
-                # the slide. Settle it before checking presentation-only close.
-                wait_for(lambda: not any(w["label"] == "Checking backlight…"
-                                        for w in client.get_widget_tree("control_center")["widgets"]),
-                         "backlight discovery did not finish")
-                cc_stats = panel_stats()
-                assert cc_stats["paints"] in (1, 2), cc_stats
-                client.close_panel("control_center")
-                client.wait_for("control_center_closed", timeout_ms=5000)
-                assert panel_stats()["paints"] == cc_stats["paints"], "control center close repainted content"
-
-                print(f"Panel reuse: start/control open+close without extra paints; "
-                      f"alloc={cc_stats['allocated_bytes']} reuse={cc_stats['reused_bytes']}")
+                print("Panel reuse: start menu open+close without extra paints")
         except Exception:
             print((tmp / "compositor.log").read_text())
             raise
@@ -240,9 +225,15 @@ def run():
 
     with tempfile.TemporaryDirectory(prefix="rediwm-start-scale-") as directory:
         tmp = Path(directory)
-        process, log = spawn_compositor(tmp, scale="1.5", outputs="2")
+        # The light around the focused search field repaints the panel for as
+        # long as the menu is open. Turn it off to count only the paints that
+        # opening and closing cause.
+        process, log = spawn_compositor(tmp, scale="1.5", outputs="2",
+                                        config_content="[compositor]\ntext_field_focus_trace = false\n")
         try:
             with IPCClient(socket_path=tmp, timeout=15) as client:
+                client.wait_for("catalog_published", timeout_ms=10000)
+                client.wait_for("wallpaper_presented", timeout_ms=10000)
                 outputs = client.get_outputs()
                 assert len(outputs) == 2, outputs
 
@@ -258,16 +249,20 @@ def run():
                 client.wait_for("menu_closed", timeout_ms=5000)
                 time.sleep(0.1)
 
+                # Sample the slide at fixed times, before a caret blink can
+                # invalidate the content on a slow multi-output frame.
                 client.action('reset_panel_stats')
+                client.action('set_anim_time', {"ms": 0})
                 client.open_start_menu()
+                client.action('set_anim_time', {"ms": 220})
                 client.wait_for("menu_opened", timeout_ms=5000)
-                stats = panel_stats() if 'panel_stats' in locals() else client.action('get_panel_stats')
-                stats = stats.get("PanelStats", stats)
+                stats = panel_stats()
                 assert stats["paints"] == 1, stats
                 client.key_down_up(1)
+                client.action('set_anim_time', {"ms": 480})
+                client.action('set_anim_time', {"ms": None})
                 client.wait_for("menu_closed", timeout_ms=5000)
-                stats2 = client.action('get_panel_stats')
-                stats2 = stats2.get("PanelStats", stats2)
+                stats2 = panel_stats()
                 assert stats2["paints"] == 1
                 print(f"Panel reuse at scale 1.5 on {len(outputs)} outputs: paints={stats['paints']}")
         except Exception:

@@ -8,7 +8,7 @@ const i18n = @import("i18n");
 const std = @import("std");
 const panel = @import("../panel.zig");
 const proxy = @import("../../network/proxy.zig");
-const gsettings = @import("../../network/proxy_gsettings.zig");
+const gsettings = @import("../../settings_bridge.zig");
 const ui = @import("ui");
 const W = ui.layout.Widget;
 const Allocator = std.mem.Allocator;
@@ -45,7 +45,7 @@ fn fill(cc: *panel.ControlCenter) void {
     const state = &cc.network.proxy;
     const config = cc.server.systemProxy();
     state.fields.release();
-    state.available = gsettings.available();
+    state.available = cc.server.proxy_available;
     state.mode = @intFromEnum(config.mode);
     var port: [8]u8 = undefined;
     const pairs = [_]struct { host: Field, port: Field, endpoint: proxy.Endpoint }{
@@ -175,6 +175,7 @@ fn applyClicked(raw: ?*anyopaque, _: usize) void {
     }
     cc.server.proxy = config;
     gsettings.writeAsync(config);
+    cc.server.link.act(.proxy_changed, null);
     state.message = if (config.mode == .manual) i18n.tr("Applied. Apps you start from now on use this proxy.") else i18n.tr("Applied.");
     cc.refresh();
 }

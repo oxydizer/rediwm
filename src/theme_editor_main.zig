@@ -6,7 +6,7 @@ pub fn main(init: std.process.Init) !void {
     }
     defer @import("ui").text.deinit();
     defer @import("ui").shell_icons.deinit();
-    @import("i18n").init(init.minimal.environ);
+    @import("i18n").init(init.minimal.environ, &@import("ui").text.canDraw);
     const args = init.minimal.args.vector;
     var open_id: ?[]const u8 = null;
     if (args.len > 1) {

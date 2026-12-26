@@ -7,11 +7,8 @@ const Allocator = std.mem.Allocator;
 const key_file = @import("key_file");
 const DesktopEntry = key_file.DesktopEntry;
 
-extern fn g_object_unref(object: *anyopaque) void;
-extern fn g_desktop_app_info_new_from_filename(filename: [*:0]const u8) ?*anyopaque;
-extern fn g_app_info_get_default_for_type(content_type: [*:0]const u8, must_support_uris: c_int) ?*anyopaque;
-extern fn g_app_info_add_supports_type(app: *anyopaque, content_type: [*:0]const u8, err: ?*?*anyopaque) c_int;
-extern fn g_app_info_set_as_default_for_type(app: *anyopaque, content_type: [*:0]const u8, err: ?*?*anyopaque) c_int;
+const mime_handlers = @import("../mime_handlers.zig");
+const launch = @import("../start_menu/exec.zig");
 
 pub const Notice = struct { message: []const u8, failed: bool = false };
 
@@ -114,8 +111,8 @@ fn launcher(a: Allocator, content: []const u8, command_template: []const u8, pat
     if (quote or end == 0) return error.InvalidDesktopEntry;
     const quoted = try DesktopEntry.quoteArgument(a, path);
     defer a.free(quoted);
-    // GIO checks argv[0] before expanding %% field escapes. Putting the path
-    // in env's argv lets filenames containing '%' pass both loading and launch.
+    // External desktop-entry consumers may check argv[0] before expanding %%
+    // field escapes. Put the path in env's argv so literal percent signs work.
     const new_exec = try std.fmt.allocPrint(a, "/usr/bin/env -- {s}{s}", .{ quoted, exec[end..] });
     defer a.free(new_exec);
     var target = key_file.Writer.init(a);
@@ -137,6 +134,28 @@ fn launcher(a: Allocator, content: []const u8, command_template: []const u8, pat
     return target.toOwnedSlice();
 }
 
+/// Validate the final serialized command using the same parser as the
+/// desktop launcher. No process is started, including the AppImage itself.
+fn validateLauncher(a: Allocator, bytes: []const u8, image_path: []const u8) !void {
+    const entry = try DesktopEntry.application(a, bytes, .{}) orelse return error.InvalidDesktopEntry;
+    const exec = entry.exec orelse return error.InvalidDesktopEntry;
+    // A malformed retained argument template must not make the image executable.
+    var quoted = false;
+    var escaped = false;
+    for (exec) |char| {
+        if (escaped) {
+            escaped = false;
+            continue;
+        }
+        if (char == '\\') escaped = true else if (char == '"') quoted = !quoted;
+    }
+    if (quoted or escaped) return error.InvalidDesktopEntry;
+    const argv = launch.parseExec(a, exec, null) catch return error.InvalidDesktopEntry;
+    if (argv.len < 3 or !std.mem.eql(u8, argv[0], "/usr/bin/env") or
+        !std.mem.eql(u8, argv[1], "--") or !std.mem.eql(u8, argv[2], image_path))
+        return error.InvalidDesktopEntry;
+}
+
 const Executable = struct { fd: c_int, path: [:0]const u8, mode: c.mode_t };
 
 fn atomicWrite(a: Allocator, io: std.Io, path: []const u8, bytes: []const u8, executable: ?Executable) !void {
@@ -154,10 +173,7 @@ fn atomicWrite(a: Allocator, io: std.Io, path: []const u8, bytes: []const u8, ex
         sent += @intCast(wrote);
     }
     if (executable) |image| {
-        // Check the serialized launcher with the system's consumer before
-        // publishing it. Only the final filename is used for registration.
-        const checked = g_desktop_app_info_new_from_filename(tmp) orelse return error.InvalidDesktopEntry;
-        g_object_unref(checked);
+        try validateLauncher(a, bytes, image.path);
         // Only a valid launcher may make the image executable. Leave an
         // already executable image in a read-only/shared location alone.
         if (c.access(image.path, c.X_OK) != 0 and c.fchmod(image.fd, (image.mode & 0o777) | 0o100) != 0) return error.WriteFailed;
@@ -229,21 +245,38 @@ pub fn install(a: Allocator, io: std.Io, environ: std.process.Environ, path: []c
     const output = try launcher(a, data, exec, image_path, icon_path);
     try std.Io.Dir.cwd().createDirPath(io, applications);
     try atomicWrite(a, io, desktop_path, output, .{ .fd = fd, .path = image_path, .mode = stat.st_mode });
-    const app = g_desktop_app_info_new_from_filename(desktop_path) orelse return error.InvalidDesktopEntry;
-    defer g_object_unref(app);
+    const desktop_id = try std.fmt.allocPrint(a, "{s}.desktop", .{id});
+    var kinds: std.ArrayList([]const u8) = .empty;
     var entries = source.mime_types;
-    var failed = false;
     while (try entries.next(a)) |entry| {
-        if (entry.len > 255 or std.mem.indexOfScalar(u8, entry, '/') == null or std.mem.indexOfAny(u8, entry, " \t\r\n\\;") != null) continue;
-        const mime = try a.dupeSentinel(u8, entry, 0);
-        if (g_app_info_add_supports_type(app, mime, null) == 0) failed = true;
-        // Claim unhandled URL schemes (including Unity's sign-in callback),
-        // preserving an existing user choice and all file-type defaults.
-        if (std.mem.startsWith(u8, entry, "x-scheme-handler/")) {
-            if (g_app_info_get_default_for_type(mime, 0)) |existing| {
-                g_object_unref(existing);
-            } else if (g_app_info_set_as_default_for_type(app, mime, null) == 0) failed = true;
-        }
+        if (entry.len > 255 or std.mem.indexOfScalar(u8, entry, '/') == null or std.mem.indexOfAny(u8, entry, " \t\r\n\\;=[]") != null) continue;
+        try kinds.append(a, entry);
     }
-    if (failed) return error.AssociationFailed;
+    mime_handlers.registerIn(io, environ, desktop_id, kinds.items) catch return error.AssociationFailed;
+}
+
+test "serialized AppImage launch command preserves literal path and rejects invalid trailing syntax" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const image = "/tmp/Hub $`\"\\100%.AppImage";
+    const source = "[Desktop Entry]\nType=Application\nName=Fixture\n";
+    const valid = try launcher(a, source, "AppRun --fixture %U", image, "application-x-executable");
+    try validateLauncher(a, valid, image);
+    const invalid = try launcher(a, source, "AppRun \"broken", image, "application-x-executable");
+    try std.testing.expectError(error.InvalidDesktopEntry, validateLauncher(a, invalid, image));
+    try std.testing.expectError(error.InvalidDesktopEntry, validateLauncher(a, valid, "/tmp/another.AppImage"));
+}
+
+test "native installer rejects a nonexistent image before publishing anything" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const directory = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const absent = try std.fs.path.join(a, &.{ directory, "missing.AppImage" });
+    const env: std.process.Environ = .{ .block = .{ .slice = &.{null} } };
+    try std.testing.expectError(error.ReadFailed, install(a, io, env, absent));
 }

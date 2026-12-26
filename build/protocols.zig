@@ -10,7 +10,10 @@ pub fn module(build: *std.Build) *std.Build.Module {
     scanner.addSystemProtocol("stable/linux-dmabuf/linux-dmabuf-v1.xml");
     scanner.generate("zwp_linux_dmabuf_v1", 5);
     scanner.addSystemProtocol("staging/ext-image-capture-source/ext-image-capture-source-v1.xml");
+    scanner.addSystemProtocol("staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml");
+    scanner.generate("ext_foreign_toplevel_list_v1", 1);
     scanner.generate("ext_output_image_capture_source_manager_v1", 1);
+    scanner.generate("ext_foreign_toplevel_image_capture_source_manager_v1", 1);
     scanner.addSystemProtocol("staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml");
     scanner.generate("ext_image_copy_capture_manager_v1", 1);
     scanner.addSystemProtocol("unstable/text-input/text-input-unstable-v1.xml");
@@ -53,6 +56,8 @@ pub fn module(build: *std.Build) *std.Build.Module {
     // The file chooser becomes a dialog of the window that asked for it.
     scanner.addSystemProtocol("unstable/xdg-foreign/xdg-foreign-unstable-v2.xml");
     scanner.addSystemProtocol("staging/xdg-dialog/xdg-dialog-v1.xml");
+    // Settings records shortcuts the compositor would otherwise take.
+    scanner.addSystemProtocol("unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml");
     scanner.addSystemProtocol("staging/ext-background-effect/ext-background-effect-v1.xml");
 
     // These versions control generated Zig bindings only. They do not change
@@ -93,6 +98,7 @@ pub fn module(build: *std.Build) *std.Build.Module {
     scanner.generate("wp_single_pixel_buffer_manager_v1", 1);
     scanner.generate("ext_session_lock_manager_v1", 1);
     scanner.generate("zwlr_output_power_manager_v1", 1);
+    scanner.generate("zwp_keyboard_shortcuts_inhibit_manager_v1", 1);
     scanner.generate("zxdg_importer_v2", 1);
     scanner.generate("xdg_wm_dialog_v1", 1);
     scanner.generate("ext_background_effect_manager_v1", 1);

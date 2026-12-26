@@ -4,7 +4,6 @@ const std = @import("std");
 const Input = @import("../Input.zig");
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
-const control_center = @import("../control_center/panel.zig");
 const Keyboard = @import("../Keyboard.zig");
 const Output = @import("../Output.zig");
 const Pointer = @import("../Pointer.zig");
@@ -169,7 +168,7 @@ pub fn processButton(
         return;
     }
     if (input.server.tray) |tray| {
-        if (tray.menu_item != 0) {
+        if (tray.service.menu_item != 0) {
             if (state == .pressed) {
                 input.tray_buttons |= screenshot_bit;
                 tray.menuClick(input.cursor.x, input.cursor.y, button);
@@ -417,10 +416,6 @@ pub fn processClientButton(
             const local = scene_data.toNodeLocal(&toast.buffer_node.node, input.cursor.x, input.cursor.y);
             toast.pointerButtonUp(local.x, local.y);
         }
-        if (input.open_control_center) |cc| {
-            const local = cc.localPoint(input.cursor.x, input.cursor.y);
-            control_center.pointerButtonUp(cc, local.x, local.y);
-        }
         // A drag onto the dock ends here; the menu must not see it as a click.
         if (!input.dock_drag.release(input, button)) if (input.open_start_menu) |menu| {
             const local = scene_data.toNodeLocal(&menu.buffer_node.node, input.cursor.x, input.cursor.y);
@@ -479,7 +474,7 @@ pub fn processClientButton(
             .transfers_popup => {},
             .taskbar => |res| {
                 const own_anchor = switch (res.bar.hitTest(res.sx, res.sy)) {
-                    .tray => |i| i == @intFromEnum(@import("../Taskbar.zig").TrayKind.transfers),
+                    .tray => |i| i == @intFromEnum(popup.anchorKind()),
                     else => false,
                 };
                 if (!own_anchor) popup.output.closeTransfers();
@@ -531,7 +526,8 @@ pub fn processClientButton(
                 .taskbar => |res| res.bar.hitTest(res.sx, res.sy) == .start_button,
                 else => false,
             };
-            if (!clicked_start_btn) {
+            // Choosing a candidate for the search box is not a click away.
+            if (!clicked_start_btn and hit_test != .input_popup) {
                 if (Output.fromWlr(menu.wlr_output)) |output| output.closeStartMenu();
                 return;
             }
@@ -665,22 +661,6 @@ pub fn processClientButton(
         },
         .calendar => |res| {
             if (button == btn_left) res.calendar.press(res.sx, res.sy);
-        },
-        .control_center => |res| {
-            const toplevel = res.cc.toplevel;
-            input.server.world.focus(toplevel);
-            // Alt+drag moves and Alt+right-drag resizes, as over a client.
-            const alt = if (input.server.world.workspaces.active) input.isSuperHeld() else input.isAltHeld();
-            if (alt and button == btn_left) {
-                toplevel.beginMove();
-            } else if (alt and button == btn_right) {
-                const local = toplevel.frameLocal(input.cursor.x, input.cursor.y);
-                const edges = resize.selectEdgesFromQuadrant(local.x, local.y, 0, 0, toplevel.chrome_width, toplevel.chrome_height);
-                input.startResize(toplevel, edges.toWlr(), device, button);
-            } else if (button == btn_left) {
-                control_center.pointerButtonDown(res.cc, res.sx, res.sy, @import("targets.zig").isShiftHeld(input));
-            }
-            return;
         },
         .start_menu => |res| {
             res.menu.pointerButtonDown(res.sx, res.sy, @import("targets.zig").isShiftHeld(input), button == btn_left);

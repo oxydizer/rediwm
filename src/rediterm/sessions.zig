@@ -73,7 +73,7 @@ pub const Tab = struct {
         tc.ft_keyboard_protocol_enable(session);
         bindCallbacks(session, app);
         app.metrics.reportCellPixels(session, app.density);
-        paint.applyPalette(session);
+        paint.applyScheme(session, app.colors_preference.scheme);
         var helper_buf: [4096]u8 = undefined;
         const helper = platform.exe.sibling(&helper_buf, "rediwm-files-terminal") orelse {
             self.failure = "The terminal helper is unavailable";

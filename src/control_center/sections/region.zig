@@ -1,5 +1,5 @@
 //! Personal session locale, timezone and shell clock preferences.
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const i18n = @import("i18n");
@@ -7,12 +7,14 @@ const tr = i18n.tr;
 const panel = @import("../panel.zig");
 const ui = @import("ui");
 const W = ui.layout.Widget;
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const config = @import("config");
 const wl = @import("wayland").server.wl;
 const Child = @import("../../session/child.zig");
 const input_sources_section = @import("input_sources.zig");
 const c = @import("c");
+
+const date_positions = [_]i18n.Message{ i18n.msg("Below time"), i18n.msg("Beside time") };
 
 const days = [_]i18n.Message{ i18n.msg("Sunday"), i18n.msg("Monday"), i18n.msg("Tuesday"), i18n.msg("Wednesday"), i18n.msg("Thursday"), i18n.msg("Friday"), i18n.msg("Saturday") };
 
@@ -25,6 +27,8 @@ pub const Section = struct {
     zones: std.ArrayList([]const u8) = .empty,
     values: [3][]const []const u8 = .{ &.{}, &.{}, &.{} },
     loaded: bool = false,
+    /// Whether an installed font can show each language's own name.
+    readable: [i18n.languages.len]bool = @splat(true),
     locale_child: ?*Child = null,
     locale_source: ?*wl.EventSource = null,
     locale_fd: i32 = -1,
@@ -48,6 +52,9 @@ fn less(_: void, lhs: []const u8, rhs: []const u8) bool {
 
 fn loadOptions(section: *Section, cc: *panel.ControlCenter) !void {
     section.loaded = true;
+    for (i18n.languages, &section.readable) |language, *readable| {
+        if (i18n.neededFont(language.tag)) |font| readable.* = ui.text.canDraw(font);
+    }
     const a = section.options.allocator();
     try section.zones.append(a, "UTC");
     var zones = config.zones.read(a, cc.server.io);
@@ -120,8 +127,8 @@ fn choice(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, com
     if (index == 1) {
         // Catalogs do not require glibc locale generation. Always offer them;
         // generated locales below remain available for other applications.
-        for (i18n.languages) |language| {
-            const label = try i18n.allocPrint(a, tr("{name} ({locale})"), .{
+        for (i18n.languages, section.readable) |language, readable| {
+            const label = if (!readable) language.locale else try i18n.allocPrint(a, tr("{name} ({locale})"), .{
                 .name = language.native_name,
                 .locale = language.locale,
             });
@@ -163,12 +170,12 @@ fn sameLocale(lhs: []const u8, rhs: []const u8) bool {
 fn catalogForLocale(value: []const u8) ?[]const u8 {
     var buffer: [128]u8 = undefined;
     const tag = i18n.normalize(&buffer, value);
-    const base = tag[0 .. std.mem.indexOfScalar(u8, tag, '_') orelse tag.len];
-    for (i18n.languages) |language| if (std.mem.eql(u8, tag, language.tag) or std.mem.eql(u8, base, language.tag) or (std.mem.eql(u8, base, "pt") and std.mem.eql(u8, language.tag, "pt_BR"))) return language.locale;
+    for (i18n.languages) |language| if (std.mem.eql(u8, tag, language.tag) or i18n.covers(language.tag, tag)) return language.locale;
     return null;
 }
 fn localeHint(a: std.mem.Allocator, cc: *panel.ControlCenter) ![]const u8 {
-    const selected = i18n.resolve(cc.server.config.region.language, cc.server.environ);
+    const selected = i18n.chosen(cc.server.config.region.language, cc.server.environ);
+    if (i18n.lacksFont(selected)) return i18n.allocPrint(a, tr("RediWM stays in English because no installed font can show {locale}. Install one, such as Noto Sans CJK, then log in again."), .{ .locale = selected });
     const canonical = catalogForLocale(selected) orelse return tr("Reopen running apps to use the selected language.");
     const name = try a.dupeSentinel(u8, if (std.mem.indexOfScalar(u8, selected, '_') != null) selected else canonical, 0);
     if (c.newlocale(c.LC_MESSAGES_MASK, name, null)) |locale| {
@@ -237,8 +244,7 @@ fn localeLabel(a: std.mem.Allocator, name: []const u8, item: c.nl_item) ![]const
 fn timezone(a: std.mem.Allocator, cc: *panel.ControlCenter) ![]const u8 {
     if (cc.server.environ.getPosix("TZ")) |value| return if (value.len == 0) "UTC" else value;
     var path: [4096]u8 = undefined;
-    const len = std.Io.Dir.readLinkAbsolute(cc.server.io, "/etc/localtime", &path) catch 0;
-    if (std.mem.indexOf(u8, path[0..len], "zoneinfo/")) |start| return a.dupe(u8, path[start + "zoneinfo/".len .. len]);
+    if (config.zones.systemId(cc.server.io, &path)) |id| return a.dupe(u8, id);
     var raw = c.time(null);
     var local: c.struct_tm = std.mem.zeroes(c.struct_tm);
     if (c.localtime_r(&raw, &local) == null) return tr("Unavailable");
@@ -283,7 +289,7 @@ fn previews(a: std.mem.Allocator, prefs: config.loader.RegionConfig) !W {
 }
 
 pub fn build(section: *Section, cc: *panel.ControlCenter) void {
-    if (!section.loaded and !cc.server.greeter_mode) loadOptions(section, cc) catch {};
+    if (!section.loaded) loadOptions(section, cc) catch {};
     _ = section.arena.reset(.retain_capacity);
     input_sources_section.build(&cc.input_sources, cc);
     section.root = tree(section, cc, section.arena.allocator(), cc.input_sources.root) catch panel.outOfMemory();
@@ -317,6 +323,15 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, keybo
     const day_toggle = try panel.allocatedRow(a, tr("Show day"),
         .{ .name = "clock_show_day", .kind = .{ .toggle = .{ .on = prefs.clock_show_day, .style = .settings, .owner = cc, .on_change = dayChanged } } },
     );
+    const date_position = try panel.allocatedRow(a, tr("Date position"),
+        .{ .name = "clock_date_position", .kind = .{ .select = .{
+            .labels = panel.translatedLabels(&date_positions),
+            .selected = @intFromEnum(prefs.clock_date_position),
+            .disabled = !prefs.clock_show_day,
+            .owner = cc,
+            .on_change = datePositionChanged,
+        } } },
+    );
     const timing = try card(a, &.{
         panel.sectionTitle(tr("Time & Date")),
         text(tr("Time zone"), 13, false),
@@ -325,6 +340,7 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, keybo
         panel.description(tr("Taskbar, calendar, lock screen and new apps.")),
         seconds_toggle,
         day_toggle,
+        date_position,
         panel.description(tr("Taskbar clock. The date uses your regional format.")),
         text(tr("First day of the week"), 13, false),
         .{ .name = "first_day_of_week", .kind = .{ .select = .{ .labels = panel.translatedLabels(&days), .selected = @intFromEnum(prefs.first_day_of_week), .owner = cc, .on_change = firstDayChanged } }, .width = .{ .percent = 1 } },
@@ -356,6 +372,9 @@ fn secondsChanged(owner: ?*anyopaque, _: usize, on: bool) void {
 }
 fn dayChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     save(owner, "clock_show_day", on);
+}
+fn datePositionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    if (index < date_positions.len) save(owner, "clock_date_position", @enumFromInt(index));
 }
 fn firstDayChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     if (index < days.len) save(owner, "first_day_of_week", @enumFromInt(index));

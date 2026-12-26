@@ -237,6 +237,7 @@ pub fn runFrame(output: *Output) void {
     if (output.server.gpu_timer) |timer| timer.collect(&output.server.gpu_recent);
 
     output.server.screenshot_selector.flush(output);
+    if (output.server.text_input) |relay| @import("../input/shell_text_input.zig").sync(relay);
     const now_ms = Taskbar.nowMs();
     // Shell windows apply sizes synchronously. Flush before painting their
     // content so the body and chrome reach this frame at the same size.
@@ -244,8 +245,6 @@ pub fn runFrame(output: *Output) void {
     anim.observeBegin();
     const switcher_animating = output.server.switcher.tick(output, now_ms);
     const dock_animating = output.dock.tick(output, now_ms);
-    // A settings slider drag previews here, once a frame, before the bar paints.
-    if (output.server.input.open_control_center) |cc| cc.applyAppearancePreview();
     const taskbar_started = if (observing) stats.nowNs() else 0;
     var bar_animating = false;
     if (output.taskbar) |bar| bar_animating = bar.tick(now_ms);
@@ -255,12 +254,6 @@ pub fn runFrame(output: *Output) void {
     const chrome_animating = output.server.world.tickHover(now_ms);
     if (observing) stats.global_stats.chrome_cpu.record(stats.nowNs() -% chrome_started);
     const panels_started = if (observing) stats.nowNs() else 0;
-
-    var cc_animating = false;
-    if (output.server.input.open_control_center) |cc| {
-        // A resize may be paced by another output after the window is moved.
-        if (cc.wlr_output == output.wlr_output or !cc.wlr_output.enabled or cc.layout_pending) cc_animating = cc.tick(now_ms);
-    }
 
     var sm_animating = false;
     if (output.start_menu) |start_menu| {
@@ -292,6 +285,11 @@ pub fn runFrame(output: *Output) void {
     if (output.calendar) |calendar| taskbar_popup_animating = calendar.tick(now_ms) or taskbar_popup_animating;
     if (@import("../taskbar/preview.zig").tick(output, now_ms)) taskbar_popup_animating = true;
     if (@import("../effects/laser_scene.zig").tick(output, now_ms)) taskbar_popup_animating = true;
+
+    // The candidate window follows the caret the panels above just painted.
+    if (output.server.text_input) |relay| if (relay.active) |active| {
+        if (active == .shell) relay.updatePopups();
+    };
 
     var notif_animating = false;
     if (output.server.notifications) |mgr| {
@@ -366,7 +364,7 @@ pub fn runFrame(output: *Output) void {
     // Keep repainting every refresh interval until the last hover/press/FLIP
     // animation settles; otherwise chrome and the bar only redraw when a
     // client does.
-    const keep_going = cube_animating or water_animating or grid_animating or edge_panning or minimize_animating or ribbons_animating or mini_map_animating or indicator_animating or switcher_animating or osd_animating or dock_animating or bar_animating or chrome_animating or cc_animating or sm_animating or pm_animating or taskbar_popup_animating or notif_animating or desktop_animating or tray_animating or lock_animating or polkit_animating or reveal_animating or panorama.active;
+    const keep_going = cube_animating or water_animating or grid_animating or edge_panning or minimize_animating or ribbons_animating or mini_map_animating or indicator_animating or switcher_animating or osd_animating or dock_animating or bar_animating or chrome_animating or sm_animating or pm_animating or taskbar_popup_animating or notif_animating or desktop_animating or tray_animating or lock_animating or polkit_animating or reveal_animating or panorama.active;
     output.late_animating = keep_going;
     // A pinned clock is advanced explicitly by IPC, which schedules its own
     // frame. Global window/taskbar springs must not spin between those steps.
@@ -446,7 +444,7 @@ fn presentScene(output: *Output, scene_output: *SceneOutput, timing: *trace.Fram
         if (output.frame_retry.delay_ms != 0) output.frame_retry.reset();
         stats.recordPresentedFrame(commit_duration, output.wlr_output.refresh);
         @import("../startup.zig").notePresented(@intCast(output.server.outputs.length()), output.server.maxOutputScale());
-        if (!output.server.session_startup.presented and output.server.renderer.isGles2())
+        if (!output.server.session_startup.presented and !output.server.usesVulkan())
             output.server.session_startup.onPresented();
         // Headless backends can acknowledge synchronously inside commit.
         if (output.startup_presented) output.startupVisible();

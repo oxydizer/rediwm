@@ -75,7 +75,7 @@ fn applyWallpaper(server: *Server, path: []const u8) anyerror!void {
     try validateWallpaper(gpa, server.io, path);
     server.config.compositor.wallpaper = try server.config.arena.allocator().dupe(u8, path);
     server.reloadWallpaper();
-    if (server.input.open_control_center) |cc| cc.refresh();
+    server.settingsChanged();
 }
 
 pub fn setAccent(server: *Server, color: [4]f32, persist: bool, reply: ?jobs.Reply) !bool {
@@ -97,8 +97,8 @@ fn accentSaved(server: *Server, color: [4]f32, result: anyerror!void) void {
 
 fn applyAccent(server: *Server, color: [4]f32) anyerror!void {
     theme.global.accent = color;
-    @import("../control_center/sections/appearance.zig").refreshTheme(server, false);
-    if (server.input.open_control_center) |cc| cc.refresh();
+    @import("../config_runtime/theme_refresh.zig").refresh(server, false);
+    server.settingsChanged();
 }
 
 const NightLightPatch = struct { enabled: ?bool, temperature: ?u16 };
@@ -125,7 +125,7 @@ fn applyNightLight(server: *Server, change: NightLightPatch) anyerror!void {
     if (change.temperature) |value| cfg.temperature = value;
     server.config.night_light = cfg;
     server.night_light.reconfigure(cfg);
-    if (server.input.open_control_center) |cc| cc.refresh();
+    server.settingsChanged();
 }
 
 pub fn getTheme(server: *Server, a: std.mem.Allocator) !protocol.Response {

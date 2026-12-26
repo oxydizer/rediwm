@@ -14,6 +14,8 @@ pub fn keyboardLeft(self: *App, refocusing: bool) void {
     self.ctrl = false;
     self.shift = false;
     if (!refocusing) {
+        self.ime_generation +%= 1;
+        _ = self.setPreedit("", 0);
         @import("note_input.zig").blur(self);
         self.menu = false;
         self.deletion.deinit();

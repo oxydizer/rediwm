@@ -41,7 +41,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     {
         var output_it = server.outputs.iterator(.forward);
         while (output_it.next()) |output| output.dock.invalidate();
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
     }
     if (server.ipc) |ipc| {
         ipc.checkSandboxAllowances();
@@ -112,13 +112,13 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         world.camera.zoom_index = camera_mod.nearestIndex(previous_zoom);
         if (world.camera.focus_zoom != null) world.camera.focus_zoom = camera_mod.clampZoom(previous_zoom);
         @import("../Output.zig").recomputeWorldBounds(server);
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
     }
 
     if (old.compositor.clipboard_history and !new.compositor.clipboard_history) server.clipboard_history.clear();
     if (old.compositor.desktop_icons_fixed != new.compositor.desktop_icons_fixed) {
         server.scheduleFrames();
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
     }
 
     if (old.compositor.mini_map_enabled != new.compositor.mini_map_enabled or
@@ -127,7 +127,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     {
         server.world.mini_map.reconfigure();
         server.scheduleFrames();
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
     }
     server.world.workspaces.tiler.schedule(server);
     var any_taskbar_changed = false;
@@ -161,23 +161,23 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         old.compositor.panorama_peripheral_zoom != new.compositor.panorama_peripheral_zoom)
     {
         server.world.panorama.sync(server);
-        if (server.input.open_control_center) |cc| if (cc.showingPage(.desktop)) cc.refresh();
+        server.settingsChanged();
     }
     if (old.compositor.focus_zoom != new.compositor.focus_zoom) {
         server.world.refreshFocusZoom();
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
     }
     applyWindowOpacity(server);
     if (old.compositor.drag_feedback != new.compositor.drag_feedback or
         old.compositor.drag_scale != new.compositor.drag_scale)
     {
         server.scheduleFrames();
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
     }
     if (old.compositor.inactive_opacity != new.compositor.inactive_opacity or
         old.compositor.terminal_opacity != new.compositor.terminal_opacity)
     {
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
     }
     if (old.compositor.inactive_dim != new.compositor.inactive_dim or
         old.compositor.inactive_dim_amount != new.compositor.inactive_dim_amount)
@@ -185,7 +185,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         // The windows ease to the new dim; a hand edit while settings is open
         // must show in its toggle.
         server.scheduleFrames();
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
     }
 
     if (server.idle) |idle| {
@@ -210,13 +210,13 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     if (old.compositor.dark_mode != new.compositor.dark_mode) {
         @import("../session/settings_portal.zig").emitColorScheme(server);
         // A hand edit while settings is open: rebuild so the toggle agrees.
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
     }
 
     if (old.compositor.projection_outline_trace != new.compositor.projection_outline_trace or
         old.compositor.text_field_focus_trace != new.compositor.text_field_focus_trace)
     {
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
         server.scheduleFrames();
     }
 
@@ -226,7 +226,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         @import("../ipc/animations.zig").reloadSettings(server, new.animations);
         const new_served = anim.servedEnableAnimations(new.animations);
         if (!std.meta.eql(old_served, new_served)) portal.emitEnableAnimations(server, new_served);
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
     }
 
     if (old.effects.window_move.enabled != new.effects.window_move.enabled or
@@ -263,7 +263,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     const taskbar_theme_changed = !theme_mod.taskbarOverrideEql(old.taskbar_theme, new.taskbar_theme);
     if (theme_changed or old.compositor.follow_app_colors != new.compositor.follow_app_colors or old.compositor.dark_mode != new.compositor.dark_mode) {
         @import("app_colors.zig").sync(server);
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
     }
     if (theme_changed) {
         var zone_outputs = server.outputs.iterator(.forward);
@@ -281,7 +281,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
             }
         }
         // Widgets capture colors and metrics at construction time.
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
         if (server.input.open_start_menu) |menu| {
             if (start_presentation_changed) {
                 menu.presentationConfigChanged(start_projection_changed);
@@ -293,7 +293,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     } else if (taskbar_theme_changed) {
         // Only the bar's colors moved; its picker in Appearance follows.
         server.refreshTaskbarsGeometry();
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
     } else if (any_taskbar_changed) {
         server.refreshTaskbars();
     }
@@ -306,7 +306,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         old.compositor.taskbar_alignment != new.compositor.taskbar_alignment)
     {
         if (!theme_changed) server.refreshTaskbarsGeometry();
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
     }
 
     // A docked dock keeps windows out of its strip: refit them as it comes, goes or moves.
@@ -328,7 +328,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
 
     if (old.compositor.dock_enabled != new.compositor.dock_enabled) {
         server.scheduleFrames();
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
     }
 
     if (old.compositor.dock_position != new.compositor.dock_position or
@@ -347,7 +347,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         // A parked dock schedules no frame of its own.
         if (old.compositor.dock_position != new.compositor.dock_position or old.compositor.dock_auto_hide != new.compositor.dock_auto_hide) server.scheduleFrames();
         if (old.compositor.dock_position != new.compositor.dock_position or old.compositor.dock_height != new.compositor.dock_height or old.compositor.dock_hover_zoom != new.compositor.dock_hover_zoom or old.compositor.dock_auto_hide != new.compositor.dock_auto_hide) {
-            if (server.input.open_control_center) |cc| cc.refresh();
+            server.settingsChanged();
         }
     }
 
@@ -382,7 +382,7 @@ pub fn applyInputConfig(server: *Server, cfg: InputConfig) void {
     server.input.updateAccel(cfg.accel_profile, cfg.accel_p1, cfg.accel_p2, cfg.accel_max_speed);
 
     var pit = server.input.pointers.iterator(.forward);
-    while (pit.next()) |pointer| applyPointerDevice(pointer);
+    while (pit.next()) |pointer| _ = applyPointerDevice(pointer);
 
     var kit = server.input.keyboards.iterator(.forward);
     while (kit.next()) |keyboard| {
@@ -390,24 +390,37 @@ pub fn applyInputConfig(server: *Server, cfg: InputConfig) void {
     }
 }
 
-pub fn applyPointerDevice(pointer: *Pointer) void {
+/// Every per-device setting: its config key, and how the device reads and takes it.
+pub const pointer_settings = .{
+    .{ "pointer_speed", libinput.getPointerSpeed, libinput.setPointerSpeed },
+    .{ "natural_scroll", libinput.getNaturalScroll, libinput.setNaturalScroll },
+    .{ "left_handed", libinput.getLeftHanded, libinput.setLeftHanded },
+    .{ "tap_to_click", libinput.getTapToClick, libinput.setTapToClick },
+    .{ "tap_drag", libinput.getTapDrag, libinput.setTapDrag },
+    .{ "click_lock", libinput.getClickLock, libinput.setClickLock },
+    .{ "tap_button_map", libinput.getTapButtonMap, libinput.setTapButtonMap },
+    .{ "tap_drag_fingers", libinput.getTapDragFingers, libinput.setTapDragFingers },
+    .{ "disable_while_typing", libinput.getDisableWhileTyping, libinput.setDisableWhileTyping },
+};
+
+/// False when the device refused a setting it supports.
+pub fn applyPointerDevice(pointer: *Pointer) bool {
     const config = &pointer.input.server.config;
     const device = pointer.device;
     const effective = @import("config").input_device.resolve(config.input, config.input_devices, pointer.persistentId(), libinput.isTouchpad(device));
-    inline for (.{
-        .{ "pointer_speed", libinput.setPointerSpeed },
-        .{ "natural_scroll", libinput.setNaturalScroll },
-        .{ "left_handed", libinput.setLeftHanded },
-        .{ "tap_to_click", libinput.setTapToClick },
-        .{ "tap_drag", libinput.setTapDrag },
-        .{ "disable_while_typing", libinput.setDisableWhileTyping },
-    }) |setting| {
+    var applied = true;
+    inline for (pointer_settings) |setting| {
         // Unsupported settings inherit harmlessly; rejected supported values
         // are logged, and Settings reads the actual backend state.
-        if (setting[1](device, @field(effective, setting[0])) == .failed) {
+        const wanted = @field(effective, setting[0]);
+        // Every save reloads: leave the devices it is not about alone.
+        const same = if (setting[1](device)) |now| now == wanted else false;
+        if (!same and setting[2](device, wanted) == .failed) {
+            applied = false;
             log.warn("could not apply pointer setting '{s}' to '{s}'", .{ setting[0], libinput.getName(device) orelse "pointer" });
         }
     }
+    return applied;
 }
 
 /// Validate the connected output on the main thread. The serialized save
@@ -520,7 +533,7 @@ pub fn applyDialogButtonOrder(server: *Server) void {
     }
     var outputs = server.outputs.iterator(.forward);
     while (outputs.next()) |output| if (output.wifi_popup) |popup| popup.refresh();
-    if (server.input.open_control_center) |cc| cc.refresh();
+    server.settingsChanged();
     @import("app_colors.zig").syncDialogOrder(server);
 }
 
@@ -536,15 +549,17 @@ pub fn applyButtonUnderglow(server: *Server) void {
         menu.buildTree();
         menu.relayout();
     }
-    if (server.input.open_control_center) |cc| cc.refresh();
+    server.settingsChanged();
     server.scheduleFrames();
 }
 
 /// Called by both Settings and config reload; no new clock timers.
 pub fn applyRegion(server: *Server) void {
     if (server.greeter_mode) return;
-    const locale_tag = @import("i18n").resolve(server.config.region.language, server.environ);
-    const language_changed = @import("i18n").setLanguage(locale_tag);
+    const configured_language = server.config.region.language;
+    const language_changed = @import("i18n").setLanguage(@import("i18n").chosen(configured_language, server.environ), &@import("ui").text.canDraw);
+    const locale_tag = @import("i18n").resolve(configured_language, server.environ);
+    if (language_changed) @import("ui").text.languageChanged();
     server.start_menu_catalog.setLocale(locale_tag) catch |err| log.warn("could not update application language: {}", .{err});
     if (server.polkit) |agent| agent.setLocale(locale_tag) catch |err| log.warn("could not update authentication language: {}", .{err});
     @import("region.zig").applyTimezone(@import("../main.zig").gpa, server.config.region.timezone, server.environ.getPosix("TZ")) catch |err| {
@@ -569,16 +584,10 @@ pub fn applyRegion(server: *Server) void {
         }
     }
     if (language_changed) {
-        var tops = server.world.toplevels.iterator(.forward);
-        while (tops.next()) |top| if (top.backend == .shell) {
-            top.syncChrome(true, @import("../Toplevel.zig").nowMs()) catch {};
-            top.syncForeign();
-            if (server.ipc) |ipc| @import("../ipc/events.zig").onWindowChanged(ipc, top);
-        };
         server.refreshTaskbars();
     }
     if (server.locker) |lock| lock.themeChanged();
-    if (server.input.open_control_center) |cc| cc.refresh();
+    server.settingsChanged();
 }
 
 fn updateDesktopEnv(server: *Server, desktop: *@import("../desktop/embedded.zig").Desktop) !void {

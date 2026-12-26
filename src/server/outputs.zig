@@ -35,7 +35,7 @@ pub fn newOutput(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) v
     // session. Output.create may destroy wlr_output on failure.
     const expected = if (Output.configured(server, wlr_output)) |config| config.enabled else true;
     var created = false;
-    defer if (!created and expected and !server.renderer.isGles2()) {
+    defer if (!created and expected and server.usesVulkan()) {
         server.session_startup.output_failed = true;
         server.session_startup.refreshFrameWait();
     };

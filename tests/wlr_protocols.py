@@ -30,7 +30,9 @@ def compile_fixture(tmp):
         for mode, suffix in (("client-header", "client-protocol.h"), ("private-code", "protocol.c")):
             subprocess.run(["wayland-scanner", mode, str(path), str(tmp / f"{name}-{suffix}")], check=True)
         sources.append(str(tmp / f"{name}-protocol.c"))
-    for name, relative in [("xdg-shell", "stable/xdg-shell/xdg-shell.xml")] + [
+    for name, relative in [("xdg-shell", "stable/xdg-shell/xdg-shell.xml"),
+                           ("viewporter", "stable/viewporter/viewporter.xml"),
+                           ("fractional-scale-v1", "staging/fractional-scale/fractional-scale-v1.xml")] + [
             (name + "-v1", f"staging/{name}/{name}-v1.xml") for name in
             ("xdg-toplevel-tag", "xdg-system-bell", "xdg-dialog", "content-type", "tearing-control", "color-management",
              "color-representation", "ext-workspace")]:
@@ -160,7 +162,8 @@ def foreign_toplevel(tmp):
     try:
         for name in ("one", "two"):
             s.spawn(str(tmp / "client"), "--app-id", f"fixture.{name}", "--title", name.title())
-        wait_for(lambda: s.window("fixture.one") and s.window("fixture.two"), "fixtures did not map")
+            # Process launch order alone does not establish map order.
+            wait_for(lambda: s.window(f"fixture.{name}"), f"{name} did not map")
         # The most recently mapped window starts active.
         wait_for(lambda: s.run("wlrctl", "toplevel", "find", "app_id:fixture.two", "state:active", ok=None).returncode == 0,
                  "newly mapped window not reported active")
@@ -313,11 +316,15 @@ def extra_protocols(tmp):
         assert window["content_type"] == "video" and window["workspace_id"] == 1, window
         rules = s.ipc.request(query="get_window_rules", params={"id": window["id"]})
         assert rules["live"]["opacity"] == 0.75, rules
-        # The focused fullscreen window asks for async presentation: its output
-        # (and only that one) may tear. Headless never flips asynchronously.
+        # Policy changes before the next buffer commit. Headless accepts the
+        # async flag, so check which output committed it, without inferring
+        # that a physical page flip happened.
         tearing = lambda: [o["name"] for o in s.ipc.get_outputs() if o["tearing_allowed"]]
         wait_for(lambda: len(tearing()) == 1, "fullscreen async window did not allow tearing")
-        assert not any(o["tearing_active"] or o["tearing_paused"] for o in s.ipc.get_outputs())
+        target, = tearing()
+        wait_for(lambda: [o["name"] for o in s.ipc.get_outputs() if o["tearing_active"]] == [target],
+                 "async flag was not committed on the fullscreen output alone")
+        assert not any(o["tearing_paused"] for o in s.ipc.get_outputs())
         # Variable refresh in "auto" (the default) is wanted on the game's
         # output only; headless cannot run it, so it stays off.
         vrr = lambda: [o["name"] for o in s.ipc.get_outputs() if o["adaptive_sync_wanted"]]
@@ -334,7 +341,8 @@ def extra_protocols(tmp):
         workspaces = s.ipc.request(query="workspaces")
         assert workspaces == [{"id": 1, "name": "Canvas", "is_focused": True,
                                "is_visible": True, "output": None, "automatic": False,
-                               "window_gap": 0, "nodes": []}], workspaces
+                               "window_gap": 0, "nodes": [], "layout": "floating",
+                               "columns": [], "view": 0, "direction": None}], workspaces
         child.stdin.write("update\n"); child.stdin.flush()
         expect_line(child, "extras-updated")
         wait_for(lambda: s.window("rediwm.protocol-extras")["content_type"] == "game", "content hint did not update")

@@ -41,8 +41,8 @@ fn run(init: std.process.Init) !void {
             reply.failure = @errorName(err);
         };
     }
+    const agent_status = keys.agent_status.inspect(env.getPosix("SSH_AUTH_SOCK"), std.c.geteuid());
     const keygen = platform.tool.system(init.io, "ssh-keygen") != null;
-    const trash = platform.tool.system(init.io, "gio") != null;
     const directory = std.Io.Dir.cwd().openDir(init.io, try keys.scan.sshDir(a, env), .{ .iterate = true, .follow_symlinks = false }) catch |err| blk: {
         if (err != error.FileNotFound) reply.failure = @errorName(err);
         break :blk null;
@@ -61,7 +61,7 @@ fn run(init: std.process.Init) !void {
         break :blk .{};
     };
     reply.inventory.keygen = keygen;
-    reply.inventory.trash = trash;
+    reply.inventory.agent_status = agent_status;
     if (index_fd >= 0) {
         var info: c.struct_stat = undefined;
         if (c.fstat(index_fd, &info) == 0 and info.st_uid == std.c.getuid() and info.st_mode & c.S_IFMT == c.S_IFREG and info.st_size > 0 and info.st_size <= keys.model.max_file) {

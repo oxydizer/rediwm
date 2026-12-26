@@ -148,6 +148,10 @@ callback_frame_seq: u64 = 0,
 tearing: output_tearing.State = .{},
 /// Adaptive sync for the `[[outputs]] adaptive_sync` mode (`output/vrr.zig`).
 vrr: output_vrr.State = .{},
+/// Lower resolutions the driver accepts, probed when Settings first asks.
+settings_modes: std.ArrayList(@import("ipc/protocol_settings.zig").Mode) = .empty,
+/// The mode they were probed in; another one asks again.
+settings_modes_at: ?[4]i32 = null,
 /// The HDR10 signal for `[[outputs]] hdr` (`output/hdr.zig`).
 hdr: @import("output/hdr.zig").State = .{},
 /// An ext-session-lock client waits for this output to commit a locked frame.
@@ -518,10 +522,9 @@ pub const toggleAppLauncher = output_panels.toggleAppLauncher;
 pub const openMenu = output_panels.openMenu;
 pub const closeStartMenu = output_panels.closeStartMenu;
 pub const syncStartMenu = output_panels.syncStartMenu;
-pub const toggleControlCenter = output_panels.toggleControlCenter;
+pub const openSettings = output_panels.openSettings;
 pub const openNetworkSettings = output_panels.openNetworkSettings;
 pub const openInputSettings = output_panels.openInputSettings;
-pub const closeControlCenter = output_panels.closeControlCenter;
 pub const openPowerMenu = output_panels.openPowerMenu;
 pub const closePowerMenu = output_panels.closePowerMenu;
 pub const syncPowerMenu = output_panels.syncPowerMenu;
@@ -533,6 +536,7 @@ pub const closeWifi = output_panels.closeWifi;
 pub const toggleWifi = output_panels.toggleWifi;
 pub const closeTransfers = output_panels.closeTransfers;
 pub const toggleTransfers = output_panels.toggleTransfers;
+pub const toggleNotifications = output_panels.toggleNotifications;
 
 pub fn syncTaskbar(output: *Output) void {
     if (output.calendar) |calendar| calendar.refresh();
@@ -658,6 +662,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     if (server.world.edge_pan.output == output) server.world.edge_pan.stop();
     server.world.mini_map.outputRemoved(output);
     if (server.input.zone_divider == output) server.input.zone_divider = null;
+    output.settings_modes.deinit(@import("main.zig").gpa);
     output.canvas_grid.deinit();
     output.zone_headers.deinit();
     output.strip_indicator.deinit();
@@ -681,14 +686,6 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     if (output.server.polkit_dialog) |dialog| {
         if (dialog.output == output.wlr_output) dialog.cancel();
     }
-    if (output.server.input.open_control_center) |cc| if (cc.wlr_output == output.wlr_output) {
-        // The window stays; only its frame clock and default display move.
-        var others = output.server.outputs.iterator(.forward);
-        const next = while (others.next()) |other| {
-            if (other != output and other.wlr_output.enabled) break other;
-        } else null;
-        if (next) |other| cc.adoptOutput(other.wlr_output) else cc.close();
-    };
     if (output.start_menu) |start_menu| start_menu.destroy();
     if (output.power_menu) |power_menu| power_menu.destroy();
     @import("effects/laser_scene.zig").outputGone(output);

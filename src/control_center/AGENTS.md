@@ -1,9 +1,36 @@
 # Settings (`ControlCenter`)
 
-Settings is an ordinary window with a compositor-drawn body (`Backend.shell`).
-`ControlCenter.zig` holds its state and lifecycle; `tree.zig`, `keys.zig`,
+Settings is its own program, `rediwm-settings` (`src/settings_main.zig`), in an
+app kit window. `app.zig` is the app kit side (keys, IME, clipboard, frames),
+`ControlCenter.zig` the state and lifecycle; `tree.zig`, `keys.zig`,
 `relayout.zig` and `paint.zig` its methods; `panel.zig` the shared widget
 helpers (and `panel.ControlCenter`); `sections/` one file per page.
+
+**It must not import the compositor.** `cc.server` is `Host.zig`, not
+`Server.zig`. Where a page needs something, in this order:
+
+1. **The config file holds it:** save it on `server.config_disk` with
+   `config.setting_save`, as Files does. The compositor's watcher applies the
+   change; so does this window's own. Never ask the compositor to save it.
+2. **A system service owns it** (NetworkManager, BlueZ, PipeWire, systemd,
+   CUPS): this process has its own connection. The clients under `src/` are
+   shared with the compositor through `src/service_host.zig`; code only one of
+   them may run is behind `service_host.in_settings`.
+3. **Only the compositor knows or does it:** add a field to `State` or a case
+   to `Action` in `src/ipc/protocol_settings.zig`, and the compositor's half in
+   `src/ipc/settings_state.zig`. Reads come from `server.state`, changes go
+   through `server.link.act`. Whatever changes that state in the compositor
+   calls `Server.settingsChanged()`.
+
+`server.state` is replaced whole by each answer. The open page may keep slices
+of it until it is rebuilt (`retireState`); nothing else may.
+Without a compositor (or an old one) `link` is disconnected: pages show what is
+saved. Everything here must cope with an empty `state`.
+
+`instance.zig` keeps one window per session: a second start hands over its page
+and activation token and exits. The compositor opens pages through
+`src/session/settings_app.zig`. The same socket's `inspect` request returns the
+widget tree, which `tests/ipc_client.py` presents as the `control_center` panel.
 
 * Use `panel.pageGrid`, `card` and `settingRow` for settings content.
   Grid children remain in reading order and `grid_span` gives a card the
@@ -21,20 +48,12 @@ helpers (and `panel.ControlCenter`); `sections/` one file per page.
   row; the preferred width comes back when the row is wider again.
   Enter applies, Escape discards, and moving away restores the saved value.
 
-* The body paints into `scene_tree` at `render_scale` and presents with
-  `presentOwned`. 15 s after its last paint, `releaseIdlePixels` frees the
-  `Background` repair images and the panel buffer pool (about 27 MB at a
-  1076x830 window and scale 1.6); the next change paints the body whole.
-* No wl_surface, so focus is "first in `world.toplevels`, activated, no seat
-  focus, desktop unfocused" (`hasKeyboardFocus`). `World.focusSurface`
-  deactivates a previous `.shell` window and calls `Desktop.yieldKeyboard`;
-  `findFocusedToplevel` returns it.
-* Focused editable fields take text, Compose and editing keys before
-  configurable bindings. The recorder takes keys before field editing.
-  Pointer coordinates come from `localPoint`.
-* `close()` frees the content and `Toplevel.destroy`s the window (which may
-  animate from a snapshot): clear `backend.shell.control_center` and the
-  node's scene data first, and never close from inside a widget callback.
+* The shortcut recorder inhibits the compositor's shortcuts while it listens
+  (`App.inhibitShortcuts`); the compositor then leaves volume and brightness
+  keys to it too (`settings_app.recordsShortcuts`). Super+Escape still ends the
+  inhibitor, so it cannot be recorded.
+* On lock (`settings_changed` with `locked`) `sessionLocked` clears PINs,
+  passphrases and the firewall view.
 * **The Services client (`systemd.zig`) is live only while its page is on screen**
   (`show` from `services.build`, `hide` from `selectPage`/`detachSettings`) or
   while an IPC query holds a 15 s `lease`. Live means the signal matches,
@@ -55,11 +74,11 @@ helpers (and `panel.ControlCenter`); `sections/` one file per page.
   `Debug.Stats` need it).
 * Saving a theme slider rebuilds the page on release: `ControlCenter.rebuildTree` (`relayout.zig`)
   carries named sliders' state across (`src/ui/AGENTS.md`, "Sliders").
-* A slider drag does not write the config or refit windows on each step.
-  `slider_live.zig` previews the taskbar, or the taskbar and window chrome, once
-  a frame, and commits on pointer up, on session deactivate, and when Settings
-  closes. Keyboard and typed values commit immediately. The page still rebuilds
-  on release.
+* A slider drag does not write the config. `slider_live.zig` sends the config
+  text it would save as a `preview` at most every 60 ms, and saves on pointer up
+  and when the window closes. The compositor shows it without writing anything;
+  `end_preview`, or this window going away, brings the saved file back.
+  Keyboard and typed values commit immediately.
 * A rebuild of Appearance costs milliseconds (preset, wallpaper and icon-theme
   scans) plus a full repaint: background wakes refresh only pages that show
   their state (audio: General and Audio), and wallpaper thumbnails go straight
@@ -159,3 +178,12 @@ helpers (and `panel.ControlCenter`); `sections/` one file per page.
 * Changes that can cut the user off (blocking outgoing, lockdown, removing a
   rule that allows SSH) send `revert_after = 20`; the overview then offers
   Keep change.
+
+## Desktop compatibility
+
+Save browser and folder associations on the settings worker with
+`mime_handlers.save`. Keep GTK window-control and proxy GSettings ABI calls in
+the optional `rediwm-gsettings` process. `settings_bridge.zig` looks up the
+sibling executable and sends proxy data through a pipe. The greeter never
+starts it. Test with `zig build test-gtk-window-controls` and
+`dbus-run-session -- python3 tests/network_settings.py`.

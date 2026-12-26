@@ -12,6 +12,7 @@ import cairo
 from PIL import Image, ImageChops
 from ipc_client import IPCClient, ROOT
 from files_browser import wait_for
+from ui_driver import UIDriver
 
 
 def generate_fixture_pdf(path: Path):
@@ -487,12 +488,7 @@ def run(scale: int = 1):
 
                 ipc.focus_window(file_win["id"])
                 time.sleep(.4)
-                box = ipc.get_window_debug(file_win["id"])["client_box"]
-                ipc.move_cursor(int(box["x"] + 260), int(box["y"] + 160))
-                for _ in range(2):
-                    for pressed in (True, False):
-                        ipc.action('pointer_button', {"button": 272, "pressed": pressed})
-                    time.sleep(.08)
+                UIDriver(ipc).client_double_click(file_win, {"entry": {"name": selected_pdf.name}})
                 win = expect_title(selected_pdf.name)
                 assert win["sandbox"]["engine"] == "org.rediwm.pdf", win
                 ipc.focus_window(win["id"])

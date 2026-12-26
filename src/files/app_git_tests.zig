@@ -153,6 +153,60 @@ test "Git View's menu commits the selected file from the dialog" {
     app_git.commitDialogKey(&app, c.XKB_KEY_Up, "");
     try std.testing.expect(dlg.git_commit.?.message.cursor <= 5);
 
+    // Composing over a selection shows in its place and edits nothing.
+    const edit = &dlg.git_commit.?.message;
+    edit.anchor = 6;
+    edit.cursor = 10;
+    var ime: @import("ime.zig").Ime = .{ .app = &app };
+    defer ime.commit_text.deinit(app.allocator);
+    defer ime.preedit_text.deinit(app.allocator);
+    const advertise = struct {
+        fn advertise(of: *@import("ime.zig").Ime, field: *@import("editor.zig").Editor) void {
+            of.editor = field;
+            of.field_dialog = .git_commit;
+            of.revision = of.app.edit_revision;
+            of.cursor = field.cursor;
+            of.anchor = field.anchor;
+        }
+    }.advertise;
+    advertise(&ime, edit);
+    ime.has_preedit = true;
+    try ime.preedit_text.appendSlice(app.allocator, "geng");
+    const anchor_rect = app_git.caretRect(&app).?;
+    ime.applyEditor();
+    try std.testing.expectEqualStrings("Fix a\nMore detail", edit.text.items);
+    try std.testing.expectEqual([2]usize{ 6, 10 }, edit.selection());
+    try std.testing.expectEqualStrings("geng", app.preedit.items);
+    // The candidate window needs no move, so no new state for the method.
+    try std.testing.expectEqual(anchor_rect, app_git.caretRect(&app).?);
+
+    // Canceling leaves the selection too.
+    ime.preedit_text.clearRetainingCapacity();
+    ime.applyEditor();
+    try std.testing.expect(app.preedit_editor == null);
+    try std.testing.expectEqual([2]usize{ 6, 10 }, edit.selection());
+
+    // A press past the composition lands on the text shown: "geng |detail".
+    try ime.preedit_text.appendSlice(app.allocator, "gengduogengduo");
+    ime.applyEditor();
+    var plain = @import("ui").text.measureWidthF("gengduogengduo ", .manrope, @import("ui").cairo.textSize(), 1) catch unreachable;
+    plain += 1;
+    app_git.commitDialogClick(&app, anchor_rect.x + plain, anchor_rect.y + anchor_rect.h / 2);
+    try std.testing.expectEqual([2]usize{ 11, 11 }, edit.selection());
+    try std.testing.expect(app.preedit_editor == null and app.ime_reset_requested);
+    app.ime_reset_requested = false;
+
+    // Committing replaces the selection.
+    edit.anchor = 6;
+    edit.cursor = 10;
+    advertise(&ime, edit);
+    ime.preedit_text.clearRetainingCapacity();
+    ime.has_commit = true;
+    try ime.commit_text.appendSlice(app.allocator, "更多");
+    ime.applyEditor();
+    try std.testing.expectEqualStrings("Fix a\n更多 detail", edit.text.items);
+    try edit.set(app.allocator, "Fix a\nMore detail");
+
     // Ctrl+Enter commits.
     app.ctrl = true;
     app_git.commitDialogKey(&app, c.XKB_KEY_Return, "");

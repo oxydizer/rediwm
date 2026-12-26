@@ -4,19 +4,12 @@
 
 const i18n = @import("i18n");
 const std = @import("std");
-const wlr = @import("wlroots");
 const wl = @import("wayland").server.wl;
-const sn = @import("../node.zig");
-const pixman = @import("pixman");
-const gpa = @import("../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const anim = @import("ui").anim;
-const panel_buffer = @import("../panel_buffer.zig");
 const panel_paint = @import("../panel_paint.zig");
-const panel_present = @import("../panel_present.zig");
-const scene_data = @import("../scene_data.zig");
-const PanelBuffer = panel_buffer.PanelBuffer;
-const Server = @import("../Server.zig");
-const Toplevel = @import("../Toplevel.zig");
+const Server = @import("Host.zig");
+const types = @import("../ipc/protocol_settings.zig");
 const ui = @import("ui");
 const layout = ui.layout;
 const Widget = layout.Widget;
@@ -66,20 +59,25 @@ const display_card_count = 9;
 const ControlCenter = @This();
 
 server: *Server,
-/// The output settings opened on: the Displays page's default and the
-/// frame clock for `tick`. Moved to another output if it goes away.
-wlr_output: *wlr.Output,
-toplevel: *Toplevel,
+/// The display Settings opened on: the Displays page's default.
+home_output: [128]u8 = undefined,
+home_output_len: usize = 0,
+window: Window = .{},
 selected_output_name: [128]u8 = undefined,
 selected_output_name_len: usize = 0,
-buffer_node: *sn.Buffer,
-node_data: scene_data.SceneData = undefined,
 
 dirty: bool = true,
 /// A resize waits for the next frame, so a drag relayouts once per frame.
 layout_pending: bool = false,
-/// Scale of the pixels on `buffer_node`; a new render scale repaints.
+/// Scale of the painted pixels; a new window scale repaints.
 painted_scale: f32 = 0,
+/// The last painted body, `panel_box` at `painted_scale`.
+pixels: []u32 = &.{},
+pixel_stamp: panel_paint.Stamp = .{},
+/// Pixels the window has not shown yet.
+unshown: ui.repaint.Region = .whole,
+/// A frame was asked for (`scheduleFrame`), or an animation is running.
+frame_wanted: bool = true,
 /// A wheel glide is in flight somewhere in `root` (`stepGlides`).
 scroll_gliding: bool = false,
 /// Scrollbar feedback still to play out (`stepBars`): `active` is a widening
@@ -94,8 +92,8 @@ background: panel_paint.Background = .{},
 /// Fires `idle_release_ms` after the last paint (`releaseIdlePixels`).
 idle_timer: ?*wl.EventSource = null,
 shortcut_autosave_timer: ?*wl.EventSource = null,
-/// Content size; x/y stay 0 (see `screenBox`).
-panel_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+/// Content size.
+panel_box: struct { width: i32 = 0, height: i32 = 0 } = .{},
 
 is_welcome: bool = false,
 welcome: welcome_section.State = .{},
@@ -109,12 +107,20 @@ refresh_pending: bool = false,
 /// start logo's file name, a font family) point into their arenas, so each
 /// is freed only once a rebuild has dropped those pointers (`retireConfig`).
 retired_configs: std.ArrayList(@import("config").loader.Config) = .empty,
+/// The same for the compositor's replaced answers (`retireState`).
+retired_states: std.ArrayList(std.heap.ArenaAllocator) = .empty,
+/// Asked to close; the window host ends once dispatch has returned.
+closed: bool = false,
 pointer_down: bool = false,
 /// Appearance and panorama sliders preview into this and commit on release.
 slider_live: @import("slider_live.zig").Live = .{},
-/// The window is activated; keys arrive only with `hasKeyboardFocus`.
+/// The window has the keyboard.
 focused: bool = false,
 paste_target: ?*Widget = null,
+paste_requested: bool = false,
+/// What this window last copied.
+copied: []const u8 = &.{},
+copied_revision: u64 = 0,
 root: Widget = undefined,
 root_children: [2]Widget = undefined,
 body_children: [2]Widget = undefined,
@@ -179,6 +185,15 @@ key_settings: @import("sections/keys.zig").Section = .{},
 power_settings: @import("sections/power.zig").Section = .{},
 systemd_client: ?*systemd.Client = null,
 
+/// The first-run welcome becomes the ordinary window.
+pub fn leaveWelcome(cc: *ControlCenter) void {
+    if (!cc.is_welcome) return;
+    cc.is_welcome = false;
+    cc.built_page = null;
+    if (cc.systemd_client == null) cc.systemd_client = cc.server.getSystemd() catch null;
+    _ = cc.window.requestSize(default_width, default_height);
+}
+
 pub const min_width = 420;
 pub const min_height = 320;
 
@@ -190,77 +205,52 @@ pub fn minimumHeight(cc: *const ControlCenter) i32 {
     return if (cc.page == .services) 640 else min_height;
 }
 
-/// Creates the settings window on `wlr_output` and maps it focused.
-pub fn create(server: *Server, wlr_output: *wlr.Output) !*ControlCenter {
-    return createWindow(server, wlr_output, false);
-}
+/// The window's side of things the pages ask about.
+pub const Window = struct {
+    /// Tells a save's completion which window queued it.
+    id: u64 = 1,
+    scale: f32 = 1,
+    suspended: bool = false,
+    /// A size a page asked for, taken by the window host.
+    requested: ?[2]i32 = null,
 
-pub fn createWelcome(server: *Server, wlr_output: *wlr.Output) !*ControlCenter {
-    return createWindow(server, wlr_output, true);
-}
+    pub fn requestSize(window: *Window, width: i32, height: i32) bool {
+        window.requested = .{ width, height };
+        return true;
+    }
+};
 
-fn createWindow(server: *Server, wlr_output: *wlr.Output, welcome: bool) !*ControlCenter {
+pub fn create(server: *Server, width: i32, height: i32, welcome: bool) !*ControlCenter {
     const cc = try gpa.create(ControlCenter);
-    errdefer gpa.destroy(cc);
-
-    var width: i32 = if (welcome) 820 else default_width;
-    var height: i32 = if (welcome) 800 else default_height;
-    if (!welcome) if (server.window_sizes.get(Toplevel.settings_app_id)) |saved| {
-        width = saved.width;
-        height = saved.height;
-    };
-    var box: wlr.Box = undefined;
-    server.output_layout.getBox(wlr_output, &box);
-    if (box.width > 0 and box.height > 0) {
-        // Leave room for the frame and the taskbar on small outputs.
-        var width_available = box.width - 48;
-        if (server.config.compositor.taskbar_position.vertical()) {
-            if (@import("../Output.zig").fromWlr(wlr_output)) |output| width_available = @min(width_available, output.usableBox().width - 16);
-        }
-        width = @min(width, width_available);
-        height = @min(height, box.height - 140);
-    }
-    width = @max(min_width, width);
-    height = @max(min_height, height);
-
-    const toplevel = try Toplevel.createShell(server, cc, width, height);
-    toplevel.backend.shell.welcome = welcome;
-    errdefer {
-        toplevel.backend.shell.control_center = null;
-        toplevel.destroy();
-    }
-    const buffer_node = try toplevel.scene_tree.tree().?.createSceneBuffer(null);
-    // Window zoom and fractional scales change the destination rounding;
-    // interpolate glyph coverage instead of dropping rows/columns.
-    buffer_node.setFilterMode(.bilinear);
-
     cc.* = .{
         .server = server,
         .is_welcome = welcome,
-        .wlr_output = wlr_output,
-        .toplevel = toplevel,
-        .buffer_node = buffer_node,
-        .panel_box = .{ .x = 0, .y = 0, .width = width, .height = height },
+        .panel_box = .{ .width = width, .height = height },
     };
-    const host_name = std.mem.span(wlr_output.name);
-    cc.selected_output_name_len = @min(host_name.len, cc.selected_output_name.len);
-    @memcpy(cc.selected_output_name[0..cc.selected_output_name_len], host_name[0..cc.selected_output_name_len]);
-    cc.node_data = .{ .role = .{ .control_center = cc } };
-    scene_data.SceneData.attach(&cc.node_data, &buffer_node.node);
+    if (server.state.default_output) |name| {
+        cc.home_output_len = @min(name.len, cc.home_output.len);
+        @memcpy(cc.home_output[0..cc.home_output_len], name[0..cc.home_output_len]);
+    }
     cc.idle_timer = server.wl_server.getEventLoop().addTimer(*ControlCenter, idleTimer, cc) catch null;
     cc.shortcut_autosave_timer = server.wl_server.getEventLoop().addTimer(*ControlCenter, shortcutAutosaveTimer, cc) catch null;
-
     server.input.open_control_center = cc;
     if (!welcome) {
-        cc.server.brightness.query(server);
-        if (!server.greeter_mode) cc.systemd_client = server.getSystemd() catch null;
+        server.link.act(.query_brightness, null);
+        cc.systemd_client = server.getSystemd() catch null;
     }
-    toplevel.mapShell();
-    cc.relayout();
     return cc;
 }
 
-/// Closes the window: the content goes now, the frame animates out.
+const no_output: types.Output = .{ .name = "", .enabled = false, .placed = false };
+
+/// The display Settings opened on, or any when it is gone.
+pub fn homeOutput(cc: *const ControlCenter) *const types.Output {
+    if (cc.server.findOutput(cc.home_output[0..cc.home_output_len])) |output| return output;
+    if (cc.server.state.outputs.len > 0) return &cc.server.state.outputs[0];
+    return &no_output;
+}
+
+/// Asks the window host to close once dispatch has returned.
 pub fn close(cc: *ControlCenter) void {
     // Keep the editor alive when a draft could not be persisted. The user
     // must be able to correct the command or retry the failed write.
@@ -268,7 +258,7 @@ pub fn close(cc: *ControlCenter) void {
         cc.shortcuts.close_after_saves = cc.shortcuts.savingInline();
         return;
     }
-    cc.destroy();
+    cc.closed = true;
 }
 
 pub fn destroy(cc: *ControlCenter) void {
@@ -284,14 +274,15 @@ pub fn destroy(cc: *ControlCenter) void {
     // allocation goes away so a later reopen's first motion doesn't
     // switch on a freed WidgetKind tag.
     ui.input.reset();
-    @import("../Keyboard.zig").forgetShellTarget(cc.server, cc);
-    if (cc.server.input.open_control_center == cc) cc.server.input.open_control_center = null;
+    cc.server.input.open_control_center = null;
     cc.shortcuts.cancel();
     if (cc.systemd_client) |client| client.detachSettings();
     cc.welcome.deinit();
     cc.search.deinit();
     for (&cc.appearance.px) |*control| control.editor.deinit();
     cc.input.arena.deinit();
+    for (cc.input.changes.items) |change| change.free();
+    cc.input.changes.deinit(gpa);
     cc.input_sources.deinit();
     cc.services.deinit();
     cc.printers.deinit();
@@ -312,18 +303,29 @@ pub fn destroy(cc: *ControlCenter) void {
     appearance_section.deinit(&cc.appearance);
     cc.appearance.arena.deinit();
     cc.appearance.font_arena.deinit();
+    cc.appearance.cursor_pick_arena.deinit();
     @import("tree.zig").releaseRetired(cc);
     cc.retired_configs.deinit(gpa);
+    cc.retired_states.deinit(gpa);
     cc.background.deinit(gpa);
-    // The buffer node belongs to the window's tree and may outlive this
-    // in the close animation's snapshot pass: unhook it from us first.
-    cc.buffer_node.node.data = null;
-    const toplevel = cc.toplevel;
-    toplevel.backend.shell.control_center = null;
-    toplevel.destroy();
-    PanelBuffer.drainPool();
-    if (cc.server.ipc) |ipc| ipc.wait_mgr.checkAll();
+    gpa.free(cc.pixels);
+    gpa.free(cc.copied);
     gpa.destroy(cc);
+}
+
+/// The session locked: nothing secret stays in the window or in memory.
+pub fn sessionLocked(cc: *ControlCenter) void {
+    @import("folder_picker.zig").cancelFor(cc);
+    cc.cancelPaste();
+    cc.shortcuts.cancelRecording();
+    if (cc.server.network) |manager| manager.cancelUnlock();
+    cc.network.clearForm();
+    cc.firewall.hide();
+    cc.key_settings.hide();
+    cc.printers.hide();
+    if (cc.server.bluetooth) |manager| manager.closed();
+    cc.bluetooth.clearPin();
+    cc.refresh();
 }
 
 fn shortcutAutosaveTimer(cc: *ControlCenter) c_int {
@@ -331,7 +333,6 @@ fn shortcutAutosaveTimer(cc: *ControlCenter) c_int {
     return 0;
 }
 
-/// The window was activated or deactivated (`Toplevel.setActivated`).
 pub fn setActivated(cc: *ControlCenter, activated: bool) void {
     if (cc.focused == activated) return;
     cc.focused = activated;
@@ -343,70 +344,32 @@ pub fn setActivated(cc: *ControlCenter, activated: bool) void {
     }
 }
 
-/// Keys go to settings only while its window is the active one and no
-/// surface (layer shell, desktop, popup) took the keyboard since.
 pub fn hasKeyboardFocus(cc: *const ControlCenter) bool {
-    if (!cc.focused) return false;
-    const toplevel = cc.toplevel;
-    if (!toplevel.in_world or toplevel.minimized or !@import("../workspaces.zig").visible(toplevel)) return false;
-    if (cc.server.world.toplevels.first() != toplevel) return false;
-    if (cc.server.input.seat.keyboard_state.focused_surface != null) return false;
-    if (cc.server.desktop) |desktop| if (desktop.keyboard_focused) return false;
-    return true;
+    return cc.focused;
 }
 
-/// Raises and focuses the window, restoring it if minimized.
-pub fn present(cc: *ControlCenter) void {
-    const toplevel = cc.toplevel;
-    if (toplevel.minimized) toplevel.restore() else cc.server.world.focus(toplevel);
-    const Output = @import("../Output.zig");
-    if (Output.fromWlr(cc.wlr_output)) |output| cc.server.world.navigateTo(toplevel, output);
-    cc.server.scheduleFrames();
-}
-
-/// Frames come from `wlr_output`, or from any output while it is off
-/// (see Output.handleFrame).
 pub fn scheduleFrame(cc: *ControlCenter) void {
-    if (cc.wlr_output.enabled) cc.wlr_output.scheduleFrame() else cc.server.scheduleFrames();
+    cc.frame_wanted = true;
 }
 
-/// The window moves to `output` when its own output goes away.
-pub fn adoptOutput(cc: *ControlCenter, output: *wlr.Output) void {
-    cc.wlr_output = output;
+/// Keeps a replaced answer until the page built from it is rebuilt.
+pub fn retireState(cc: *ControlCenter, arena: std.heap.ArenaAllocator) void {
+    cc.retired_states.append(gpa, arena) catch {
+        var old = arena;
+        old.deinit();
+        return;
+    };
     cc.refresh();
-}
-
-/// The content's on-screen box in layout coordinates, for IPC.
-pub fn screenBox(cc: *const ControlCenter) wlr.Box {
-    const toplevel = cc.toplevel;
-    const origin = toplevel.frameWorld(@floatFromInt(toplevel.clientLeft()), @floatFromInt(toplevel.titlebarHeight()));
-    const layout_origin = cc.server.world.toLayout(origin.x, origin.y);
-    return .{
-        .x = @intFromFloat(@round(layout_origin.x)),
-        .y = @intFromFloat(@round(layout_origin.y)),
-        .width = cc.panel_box.width,
-        .height = cc.panel_box.height,
-    };
-}
-
-/// Content-local coordinates of layout point (lx, ly).
-pub fn localPoint(cc: *const ControlCenter, lx: f64, ly: f64) struct { x: f64, y: f64 } {
-    const toplevel = cc.toplevel;
-    const local = toplevel.frameLocal(lx, ly);
-    return .{
-        .x = local.x - @as(f64, @floatFromInt(toplevel.clientLeft())),
-        .y = local.y - @as(f64, @floatFromInt(toplevel.titlebarHeight())),
-    };
 }
 
 /// Nothing left to lay out, paint or glide.
 pub fn settled(cc: *const ControlCenter) bool {
-    return cc.root.measured_scale == cc.toplevel.render_scale and !cc.dirty and !cc.refresh_pending and
+    return cc.root.measured_scale == cc.window.scale and !cc.dirty and !cc.refresh_pending and
         !cc.layout_pending and !cc.scroll_gliding and !cc.bars.active and
         cc.nav_selection.settled(anim.nowMs()) and !cc.nav_hover.animating(anim.nowMs());
 }
 
-/// The window's content size changed (`Toplevel.requestSize`).
+/// The window's content size changed.
 pub fn resize(cc: *ControlCenter, width: i32, height: i32) void {
     if (cc.panel_box.width == width and cc.panel_box.height == height) return;
     cc.panel_box.width = width;
@@ -432,11 +395,14 @@ pub const showingPage = cc_keys.showingPage;
 pub const focusSearch = cc_keys.focusSearch;
 pub const focusedTextField = cc_keys.focusedTextField;
 pub const pasteText = cc_keys.pasteText;
+pub const pasted = cc_keys.pasted;
+pub const copyText = cc_keys.copyText;
 pub const cancelPaste = cc_keys.cancelPaste;
 pub const selectKey = cc_keys.selectKey;
 
 const cc_relayout = @import("relayout.zig");
 pub const applyOutputPatch = cc_relayout.applyOutputPatch;
+pub const changeOutputs = cc_relayout.changeOutputs;
 pub const applyPending = cc_relayout.applyPending;
 pub const rebuildTree = cc_relayout.rebuildTree;
 pub const relayout = cc_relayout.relayout;
@@ -447,7 +413,6 @@ pub const navIndex = cc_relayout.navIndex;
 
 const cc_paint = @import("paint.zig");
 pub const tick = cc_paint.tick;
-pub const applyAppearancePreview = @import("slider_live.zig").applyPreview;
 pub const flushSliderLive = @import("slider_live.zig").flush;
 pub const syncNavHover = cc_paint.syncNavHover;
 pub const stepNavHighlights = cc_paint.stepNavHighlights;
@@ -455,6 +420,7 @@ pub const paintNavHighlights = cc_paint.paintNavHighlights;
 pub const requestWidgetRepaint = cc_paint.requestWidgetRepaint;
 pub const requestRepaint = cc_paint.requestRepaint;
 pub const paintContent = cc_paint.paintContent;
+pub const pixelSize = cc_paint.pixelSize;
 pub const releaseIdlePixels = cc_paint.releaseIdlePixels;
 
 fn idleTimer(cc: *ControlCenter) c_int {

@@ -9,6 +9,14 @@
   defaults and stay ambiguous for their remaining connection lifetimes.
   `tests/input_persistence.py` uses a noninstalled backend fixture; physical
   touchpad/mouse scroll feel and libinput DWT pairing still need manual checks.
+  Libinput 1.33 adds Click Lock, tap button mapping (LRN), and tap-and-drag
+  finger limits. The wrappers omit unavailable symbols with header checks
+  and check the selected device's capabilities before applying the setting.
+  Click Lock defaults off; both tap choices inherit the device defaults.
+  The same per-device save/reset transaction covers them, including rollback.
+  Test with 1.33.1 or later; the fixture also supports older libinput headers.
+  Real hardware must qualify holding and releasing a locked button and
+  changing tap mappings while the touchpad is active.
 
 * **Text input/IME** (`text_input.zig`, `text_input_v1.zig`): `syncFocus` is the only enter path.
   A v1 field names its seat and surface in `activate`. Its setters work
@@ -34,6 +42,19 @@
   wlroots clears the seat keyboard with it: `Keyboard.enter` restores a
   surviving keyboard (physical first, other virtual next, IM echo last)
   instead of dropping the focus change (#339).
+* **IMEs in shell fields** (`shell_text_input.zig`): a field the compositor
+  draws is the relay's `.shell` endpoint. `sync` derives its owner before each
+  press and each frame, so a panel needs no hook; a stored `Field` is only
+  compared, never dereferenced. The client behind the start menu gets no
+  `leave`, only `deactivate`, and `syncFocus` re-derives it when the panel
+  goes. A new panel with text fields adds its cases there and calls `offer`
+  in `keyboard/process.zig` after its binding checks. Never add a secret, a
+  number editor or a key recorder. Super is never offered. A method repeats
+  the keys it holds, so its echo never arms the shell's repeat. Only `edit`
+  with committed text changes a field. `Preedit.interrupted` marks one whose
+  composition a press ended: `sync` resets the method, and `deliver` refuses
+  what it sent before that.
+  `tests/shell_ime.py`.
 * **Layouts:** layout-zero fallback is for binding lookup only; text uses the
   active XKB state.
 * **Input sources** (`input_sources.zig`, `input_sources/`): the config's

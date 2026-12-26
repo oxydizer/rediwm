@@ -11,7 +11,6 @@ import time
 import zipfile
 
 from files_browser import wait_for
-from files_trash import fake_gio_empty
 from ipc_client import IPCClient
 from ui_driver import UIDriver, ClientTargetError
 
@@ -62,7 +61,7 @@ def run():
         opener = helpers / "gio"
         trash_files = data / "Trash" / "files"
         opener.write_text(
-            '#!/bin/sh\n' + fake_gio_empty(trash_files) +
+            '#!/bin/sh\n'
             '[ "$1" = "open" ] || exit 1\nprintf "%s" "$2" > "' + str(marker) + '"\n')
         opener.chmod(0o755)
         applications = data / "applications"
@@ -293,43 +292,37 @@ def run():
                     # are sorted after every refresh, so assert membership,
                     # not an assumed traversal or insertion order.
                     stable = home / "needle-00-stable.txt"
-                    removed = home / "needle-10-remove.txt"
+                    nested = home / "Documents"
+                    nested.mkdir(exist_ok=True)
+                    # An initial nested match proves that this really is recursive.
+                    removed = nested / "needle-10-remove.txt"
                     stable.write_text("stable")
                     removed.write_text("remove")
-                    nested = home / "Documents"
                     # Down advances by a grid row in grid view. Use list
                     # view so keyboard enumeration visits every result.
                     ui.client_click(win, "list")
                     ui.wait_client(win, lambda s: s["list_view"] is True, what="list view")
                     sort_menu_row("show_hidden_files")
+                    ui.client_click(win, "search_chevron")
+                    wait_menu("search_scope", "the search scope menu")
+                    menu_row("recursive")
                     search("needle-")
 
-                    def open_row(index):
-                        marker.unlink(missing_ok=True)
-                        key(102)  # Home: first result row.
-                        for _ in range(index):
-                            key(108)  # Down
-                        key(28)
-                        return marker.read_text() if marker.exists() else None
-
-                    def result_paths():
-                        # List view has one item per Down press. Opening each
-                        # item is observable through the isolated gio opener.
-                        # Down at the end repeats the final item.
-                        paths = []
-                        key(102)
-                        for index in range(10):
-                            path = open_row(index)
-                            if path is None or path in paths:
-                                break
-                            paths.append(path)
-                        return set(paths)
-
                     def expect_paths(expected):
-                        target = {str(p) for p in expected}
-                        wait_for(lambda: result_paths() == target,
-                                 "visible recursive search results did not become " + str(sorted(target)),
-                                 timeout=15)
+                        target = sorted(str(p) for p in expected)
+                        observed = {}
+
+                        def exact_results():
+                            snapshot = ui.client_snapshot(win, entry_offset=0, entry_count=len(target) + 1)
+                            observed.update(total=snapshot["entries_total"],
+                                            paths=sorted(row["path"] for row in snapshot["entries"]))
+                            return observed == {"total": len(target), "paths": target}
+
+                        try:
+                            wait_for(exact_results, "recursive search did not show each expected path exactly once",
+                                     timeout=15)
+                        except TimeoutError as error:
+                            raise AssertionError(f"expected {target!r}; observed {observed!r}") from error
 
                     root_added = home / "needle-20-root.txt"
                     nested_added = nested / "needle-30-nested.txt"

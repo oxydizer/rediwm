@@ -22,7 +22,7 @@ pub const Node = extern struct {
     events: extern struct {
         destroy: wl.Signal(void),
     },
-    addons: wlr.AddonSet,
+    attachments: wl.list.Link,
     props: ?*anyopaque,
     group: ?*anyopaque,
     leaf: ?*anyopaque,
@@ -212,6 +212,9 @@ pub const Buffer = extern struct {
         output_sample: wl.Signal(?*anyopaque),
         frame_done: wl.Signal(?*anyopaque),
     },
+
+    binding: ?*const anyopaque,
+    image: ?*anyopaque,
 
     extern fn rediwm_buffer_set_buffer(buffer: *Buffer, wlr_buffer: ?*wlr.Buffer) void;
     pub const setBuffer = rediwm_buffer_set_buffer;

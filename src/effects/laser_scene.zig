@@ -27,6 +27,7 @@ const laser = @import("laser.zig");
 const mesh_scene = @import("ribbon_scene.zig");
 const material_scene = @import("material_scene.zig");
 const laser_focus = @import("laser_focus.zig");
+const IdleClock = @import("idle_clock.zig");
 
 const log = std.log.scoped(.laser);
 
@@ -55,6 +56,16 @@ pub fn enabled(server: *const Server, kind: Kind) bool {
 /// Text fields are independent of surface projection and its trace toggle.
 pub fn fieldTraceEnabled(server: *const Server) bool {
     return server.config.compositor.text_field_focus_trace and Hub.motionAllowed(server);
+}
+
+/// Advances the light around `dispatcher`'s focused field on the hub's clock.
+/// `active` while it needs more frames: not once the clock has stopped.
+pub fn stepFieldTrace(server: *const Server, dispatcher: *ui.input.Dispatcher, now_ms: i64, focused: bool) ui.input.Dispatcher.FieldTraceStep {
+    const clock = server.laser.clock;
+    const trace = server.laser.rim.sample(now_ms);
+    var step = dispatcher.stepFieldTraceStrength(trace.reading_ms, focused and fieldTraceEnabled(server), trace.strength);
+    step.active = step.active and !clock.stopped(now_ms);
+    return step;
 }
 
 /// Background opacity for projected popup surfaces, or null when popups
@@ -115,6 +126,8 @@ pub const Projector = struct {
     focus: laser_focus.Focus = .{},
     focus_beam: ?*sn.Buffer = null,
     focus_outline: ?*sn.Buffer = null,
+    /// What the two were built from; null while they do not show.
+    focus_drawn: ?FocusDrawn = null,
     /// Leaf-local reveal during Scan-in; null for unrestricted drawing.
     reveal: ?wlr.Box = null,
     drawn: ?Drawn = null,
@@ -122,6 +135,8 @@ pub const Projector = struct {
 
     /// What the beam on screen was built from: any change rebuilds it.
     const Drawn = struct { aperture: laser.Aperture, rect: laser.Rect, progress: f32, look: laser.Look };
+
+    const FocusDrawn = struct { aperture: laser.Aperture, look: laser_focus.Look };
 
     /// Start growing out of `trigger`. False, and nothing changes, when
     /// projection is off for `kind`; the caller keeps its own presentation.
@@ -132,6 +147,7 @@ pub const Projector = struct {
         server.laser.live.append(gpa, self) catch return false;
         self.* = .{ .output = output, .kind = kind, .aperture = laser.aperture(rectOf(trigger), edgeFor(server)), .opening = server.config.compositor.projection_opening };
         self.motion.retarget(now_ms, 1, laser.duration(server.config.compositor.projection_duration_ms));
+        server.laser.noteInput(server, now_ms);
         server.laser.wake(server, now_ms);
         return true;
     }
@@ -187,10 +203,18 @@ pub const Projector = struct {
         if (!std.meta.eql(before, self.focus)) output.wlr_output.scheduleFrame();
     }
 
-    /// Keep the widget beams right below the surface after something else
-    /// was placed there (its background material).
-    pub fn restack(self: *Projector, node: *sn.Buffer) void {
-        if (self.focus_beam) |focus_beam| focus_beam.node.placeBelow(&node.node);
+    /// Put the meshes below the surface in order: the widget beam, its
+    /// background material, the beam. Call every frame, after the material
+    /// has synced. One place decides, or meshes that each claim the slot
+    /// right below the surface would swap, and ask for a frame, forever.
+    pub fn restack(self: *Projector, node: *sn.Buffer, material: ?*const material_scene.Material) void {
+        var above = &node.node;
+        const material_mesh = if (material) |m| m.node else null;
+        for ([_]?*sn.Buffer{ self.focus_beam, material_mesh, self.beam }) |entry| {
+            const mesh = entry orelse continue;
+            mesh.node.placeBelow(above);
+            above = &mesh.node;
+        }
     }
 
     pub fn progress(self: *const Projector, now_ms: i64) f32 {
@@ -227,8 +251,12 @@ pub const Projector = struct {
         if (node.opacity != opacity) node.setOpacity(opacity);
         node.node.setEnabled(p > 0);
         const at_rest = self.motion.settled(now_ms);
-        const trace = if (self.openAtRest(now_ms) and traceEnabled(output.server)) anim.surfaceOutlinePhase(now_ms) else null;
-        self.drawBeam(node, ap, rect, p, reveal, trace);
+        const rim = output.server.laser.rim.sample(now_ms);
+        const trace = if (self.openAtRest(now_ms) and traceEnabled(output.server) and rim.strength > 0)
+            anim.surfaceOutlinePhase(rim.reading_ms)
+        else
+            null;
+        self.drawBeam(node, ap, rect, p, reveal, trace, if (trace != null) rim.strength else 0);
         // Opening or closing: no widget beams (none restart it). The outline
         // may still be tracing: hover answers as soon as the surface is open.
         if (!self.openAtRest(now_ms)) self.focus.clear();
@@ -242,7 +270,7 @@ pub const Projector = struct {
         return server.config.compositor.projection_outline_trace and Hub.motionAllowed(server);
     }
 
-    fn drawBeam(self: *Projector, node: *sn.Buffer, ap: laser.Aperture, rect: laser.Rect, p: f32, reveal: bool, outline_phase: ?f32) void {
+    fn drawBeam(self: *Projector, node: *sn.Buffer, ap: laser.Aperture, rect: laser.Rect, p: f32, reveal: bool, outline_phase: ?f32, outline_strength: f32) void {
         const output = self.output orelse return;
         const server = output.server;
         if (!server.ribbons_ready or p <= 0) return self.hideBeam();
@@ -256,6 +284,7 @@ pub const Projector = struct {
         const accent = ui.theme.shellPalette().accent;
         const look: laser.Look = .{
             .outline_phase = outline_phase,
+            .outline_strength = outline_strength,
             .beams = config.projection_beams,
             .radius = cornerRadius(self.kind) * std.math.clamp(shrink, 0, 1),
             .color = beamColor(self.active),
@@ -265,21 +294,18 @@ pub const Projector = struct {
             .sheen = config.projection_sheen and Hub.motionAllowed(server),
             .drift = if (Hub.motionAllowed(server)) server.laser.drift else 0,
         };
-        if (self.drawn) |drawn| if (std.meta.eql(drawn.aperture, ap) and drawn.rect.eql(rect) and drawn.progress == p and std.meta.eql(drawn.look, look)) {
-            if (self.beam) |beam| beam.node.placeBelow(&node.node);
-            return;
-        };
+        if (self.drawn) |drawn| if (std.meta.eql(drawn.aperture, ap) and drawn.rect.eql(rect) and drawn.progress == p and std.meta.eql(drawn.look, look)) return;
         const g = laser.beam(ap, rect, look, p) orelse return self.hideBeam();
         const parent = node.node.parent orelse return;
         const beam = self.beam orelse created: {
             const created = mesh_scene.create(parent) orelse return;
+            // Right below the surface: above its glass, so the drifting smoke
+            // never re-blurs the backdrop. Callers attach the glass first; a
+            // beam that started below it would stay in a kept blur.
+            created.node.placeBelow(&node.node);
             self.beam = created;
             break :created created;
         };
-        // Right below the surface: above its glass, so the drifting smoke
-        // never re-blurs the backdrop. Callers attach the glass first; a
-        // beam that started below it would stay in a kept blur.
-        beam.node.placeBelow(&node.node);
         mesh_scene.present(beam, &g);
         self.drawn = .{ .aperture = ap, .rect = rect, .progress = p, .look = look };
     }
@@ -299,15 +325,21 @@ pub const Projector = struct {
             // switches apply to the surface, not to this effect.
             .haze = std.math.clamp(server.config.compositor.projection_haze, 0, 1),
         };
+        const drawn: FocusDrawn = .{ .aperture = ap, .look = look };
+        // Presenting damages the mesh, and placing the outline swaps it with a
+        // popup's foreground layer, even if nothing moved: each would ask for
+        // a frame, forever.
+        if (std.meta.eql(self.focus_drawn, @as(?FocusDrawn, drawn))) return;
+        self.focus_drawn = null;
         if (laser_focus.beam(ap, look)) |g| {
             const mesh = self.focus_beam orelse created: {
                 const created = mesh_scene.create(parent) orelse return;
+                // Behind the controls.
+                created.node.placeBelow(&node.node);
                 self.focus_beam = created;
                 break :created created;
             };
             mesh_scene.present(mesh, &g);
-            // Behind the controls.
-            mesh.node.placeBelow(&node.node);
         } else if (self.focus_beam) |mesh| mesh.node.setEnabled(false);
         if (laser_focus.outline(ap, look)) |g| {
             const mesh = self.focus_outline orelse created: {
@@ -319,9 +351,11 @@ pub const Projector = struct {
             // The one part above the controls: a thin outline outside them.
             mesh.node.placeAbove(&node.node);
         } else if (self.focus_outline) |mesh| mesh.node.setEnabled(false);
+        self.focus_drawn = drawn;
     }
 
     fn hideFocus(self: *Projector) void {
+        self.focus_drawn = null;
         if (self.focus_beam) |mesh| mesh.node.setEnabled(false);
         if (self.focus_outline) |mesh| mesh.node.setEnabled(false);
     }
@@ -331,6 +365,7 @@ pub const Projector = struct {
         if (self.focus_outline) |mesh| mesh.node.destroy();
         self.focus_beam = null;
         self.focus_outline = null;
+        self.focus_drawn = null;
     }
 
     fn hideBeam(self: *Projector) void {
@@ -432,6 +467,12 @@ pub const Hub = struct {
     /// The smoke's drift angle, radians in [0, 2 pi).
     drift: f32 = 0,
     drift_ms: ?i64 = null,
+    /// `clock`'s reading at `drift_ms`.
+    drift_clock_ms: i64 = 0,
+    /// Times smoke drift and governs the shared idle timer.
+    clock: IdleClock = .{},
+    /// The surface and field dots fade in at their saved perimeter phase.
+    rim: IdleClock.RimTrace = .{},
     timer: ?*wl.EventSource = null,
 
     fn forget(self: *Hub, projector: *Projector) void {
@@ -446,6 +487,15 @@ pub const Hub = struct {
             _ = self.materials.swapRemove(i);
             return;
         };
+    }
+
+    /// The user did something, or a surface opened: the decorative loops
+    /// run, resuming where they stopped.
+    pub fn noteInput(self: *Hub, server: *Server, now_ms: i64) void {
+        const stopped = self.clock.stopped(now_ms);
+        self.clock.noteInput(now_ms);
+        self.rim.noteInput(now_ms);
+        if (stopped) server.scheduleFrames();
     }
 
     /// Whether anything on the beam may move: smoke drift and passes.
@@ -463,7 +513,8 @@ pub const Hub = struct {
     }
 
     /// Pace visible smoke and rim loops on the same timer. A static rim
-    /// with smoke off does not keep an output awake.
+    /// with smoke off does not keep an output awake, nor does any of it once
+    /// the clock has stopped; `noteInput` starts the timer again.
     fn wake(self: *Hub, server: *Server, now_ms: i64) void {
         const visible = for (self.live.items) |projector| {
             if (projectorMoving(projector, server)) break true;
@@ -476,12 +527,18 @@ pub const Hub = struct {
             return;
         }
         const last = self.drift_ms orelse now_ms;
-        const elapsed = now_ms - last;
-        if (elapsed >= drift_interval_ms or self.drift_ms == null) {
-            const seconds: f32 = @as(f32, @floatFromInt(@min(@max(elapsed, 0), 250))) / 1000;
+        if (now_ms - last >= drift_interval_ms or self.drift_ms == null) {
+            const reading = self.clock.read(now_ms);
+            const elapsed = if (self.drift_ms == null) 0 else reading - self.drift_clock_ms;
+            self.drift_clock_ms = reading;
+            const seconds: f32 = @as(f32, @floatFromInt(std.math.clamp(elapsed, 0, 250))) / 1000;
             const speed = std.math.clamp(server.config.compositor.projection_drift_speed, 0.2, 2);
             self.drift = @mod(self.drift + seconds * speed * drift_rate, 2 * std.math.pi);
             self.drift_ms = now_ms;
+        }
+        if (self.clock.stopped(now_ms)) {
+            if (self.timer) |timer| timer.timerUpdate(0) catch {};
+            return;
         }
         const timer = self.timer orelse blk: {
             const source = server.wl_server.getEventLoop().addTimer(*Server, wakeDrift, server) catch return;
@@ -520,6 +577,7 @@ pub fn tick(output: *Output, now_ms: i64) bool {
         }
         const moving = retired.projector.present(retired.node, retired.projector.final, now_ms);
         retired.material.follow(retired.node, retired.projector.reveal);
+        retired.projector.restack(retired.node, &retired.material);
         retired.material.cutOutSmoke(retired.node, &retired.projector.cutouts);
         // The backdrop blur fades with the surface it is behind.
         glass.Effect.configure(retired.effect, ui.theme.global.popup_radius, retired.node.opacity);

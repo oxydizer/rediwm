@@ -23,6 +23,8 @@ struct fake_device {
     bool live, fail_next;
     double speed;
     bool natural, left, tap, drag, dwt;
+    bool click_lock;
+    unsigned tap_map, drag_fingers;
     unsigned generation, writes, failures;
     unsigned fail_after;
 };
@@ -61,10 +63,11 @@ static void snapshot(void) {
     fputs("[", file);
     for (unsigned i = 0; i < DEVICE_COUNT; i++) {
         struct fake_device *d = &devices[i];
-        fprintf(file, "%s{\"live\":%s,\"speed\":%.9g,\"natural\":%s,\"left\":%s,\"tap\":%s,\"drag\":%s,\"dwt\":%s,\"writes\":%u,\"failures\":%u}",
+        fprintf(file, "%s{\"live\":%s,\"speed\":%.9g,\"natural\":%s,\"left\":%s,\"tap\":%s,\"drag\":%s,\"dwt\":%s,\"click_lock\":%s,\"tap_map\":%u,\"drag_fingers\":%u,\"writes\":%u,\"failures\":%u}",
             i ? "," : "", d->live ? "true" : "false", d->speed,
             d->natural ? "true" : "false", d->left ? "true" : "false",
-            d->tap ? "true" : "false", d->drag ? "true" : "false", d->dwt ? "true" : "false", d->writes, d->failures);
+            d->tap ? "true" : "false", d->drag ? "true" : "false", d->dwt ? "true" : "false",
+            d->click_lock ? "true" : "false", d->tap_map, d->drag_fingers, d->writes, d->failures);
     }
     fputs("]\n", file);
     assert(fclose(file) == 0);
@@ -85,6 +88,11 @@ static int input_ready(int fd, uint32_t mask, void *data) {
             d->live = true;
             d->speed = -.2;
             d->natural = d->left = d->tap = d->drag = d->dwt = false;
+            d->click_lock = false;
+#ifdef REDIWM_TEST_LIBINPUT_133
+            d->tap_map = LIBINPUT_CONFIG_TAP_MAP_LRM;
+            d->drag_fingers = LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_TWO_THREE_FINGER;
+#endif
             d->fail_next = false;
             d->fail_after = 0;
             d->generation++;
@@ -164,6 +172,8 @@ const char *udev_device_get_sysattr_value(struct udev_device *device, const char
     int i = index_of(device);
     if (i >= 0) {
         if (strcmp(key, "bInterfaceNumber") == 0) return "00";
+        /* Read instead of libinput_device_get_id_bustype before libinput 1.26. */
+        if (strcmp(key, "id/bustype") == 0) return "0003";
         if (strcmp(key, "bInterfaceClass") == 0) return "03";
         if (strcmp(key, "bInterfaceProtocol") == 0) return i == 7 || i == 9 || i == 10 ? "01" : "00";
         return NULL;
@@ -228,3 +238,37 @@ BOOL_SETTER(libinput_device_config_left_handed_set, int, left, i != 4)
 BOOL_SETTER(libinput_device_config_tap_set_enabled, enum libinput_config_tap_state, tap, i == 1)
 BOOL_SETTER(libinput_device_config_tap_set_drag_enabled, enum libinput_config_drag_state, drag, i == 1)
 BOOL_SETTER(libinput_device_config_dwt_set_enabled, enum libinput_config_dwt_state, dwt, i == 1)
+
+#ifdef REDIWM_TEST_LIBINPUT_133
+uint32_t libinput_device_config_click_lock_get_modes(struct libinput_device *device) {
+    int i = live_index(device);
+    return i != 1 && i != 4 ? LIBINPUT_CONFIG_CLICK_LOCK_TIMEOUT : 0;
+}
+enum libinput_config_click_lock_mode libinput_device_config_click_lock_get_mode(struct libinput_device *device) {
+    return devices[live_index(device)].click_lock ? LIBINPUT_CONFIG_CLICK_LOCK_TIMEOUT : LIBINPUT_CONFIG_CLICK_LOCK_DISABLED;
+}
+BOOL_SETTER(libinput_device_config_click_lock_set_mode, enum libinput_config_click_lock_mode, click_lock, i != 1 && i != 4)
+enum libinput_config_tap_button_map libinput_device_config_tap_get_button_map(struct libinput_device *device) {
+    return devices[live_index(device)].tap_map;
+}
+enum libinput_config_tap_button_map libinput_device_config_tap_get_default_button_map(struct libinput_device *device) {
+    assert(live_index(device) == 1);
+    return LIBINPUT_CONFIG_TAP_MAP_LRM;
+}
+enum libinput_config_multi_finger_drag_state libinput_device_config_tap_get_multi_finger_drag_enabled(struct libinput_device *device) {
+    return devices[live_index(device)].drag_fingers;
+}
+enum libinput_config_multi_finger_drag_state libinput_device_config_tap_get_default_multi_finger_drag_enabled(struct libinput_device *device) {
+    assert(live_index(device) == 1);
+    return LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_TWO_THREE_FINGER;
+}
+#define ENUM_SETTER(name, type, field) \
+    enum libinput_config_status name(struct libinput_device *device, type value) { \
+        int i = live_index(device); struct fake_device *d = &devices[i]; \
+        enum libinput_config_status status = can_write(d, i == 1); \
+        if (status == LIBINPUT_CONFIG_STATUS_SUCCESS) d->field = value; \
+        snapshot(); return status; \
+    }
+ENUM_SETTER(libinput_device_config_tap_set_button_map, enum libinput_config_tap_button_map, tap_map)
+ENUM_SETTER(libinput_device_config_tap_set_multi_finger_drag_enabled, enum libinput_config_multi_finger_drag_state, drag_fingers)
+#endif

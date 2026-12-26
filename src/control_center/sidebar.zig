@@ -35,11 +35,17 @@ pub fn compact(cc: *const ControlCenter) bool {
 pub fn width(cc: *const ControlCenter) f32 {
     if (compact(cc)) return 72;
     var preferred: f32 = 218;
+    // What a row holds besides its label: see `build`.
+    const label_room = 2 * metrics.sidebar_padding + ui.widgets.scrollbar.gutter(ui.theme.global.scrollbar_width) + 3 * metrics.sidebar_gap + metrics.sidebar_icon;
     for (panel.page_labels) |message| {
-        const natural = ui.measure.textNaturalAtScale(message.get(), .sans, metrics.label_weight, metrics.sidebar_size, cc.toplevel.render_scale);
-        preferred = @max(preferred, natural.w + 66);
+        const natural = ui.measure.textNaturalAtScale(message.get(), .sans, metrics.label_weight, metrics.sidebar_size, cc.window.scale);
+        preferred = @max(preferred, natural.w + label_room);
     }
-    return @min(preferred, 310);
+    // The search field above the rows shows its whole prompt.
+    const field: ui.widgets.field.Options = .{ .leading_icon = .search, .leading_icon_size = metrics.sidebar_icon };
+    const prompt = ui.measure.textNaturalAtScale(i18n.tr("Search settings…"), .sans, 400, ui.widgets.field.metrics(field.size, ui.theme.global).font_size, cc.window.scale);
+    preferred = @max(preferred, ui.widgets.field.naturalSize(field, ui.theme.global, prompt.w).w + 2 * metrics.sidebar_padding);
+    return @min(@ceil(preferred), 310);
 }
 
 fn shown(cc: *const ControlCenter, page: Page, has_services: bool) bool {
@@ -72,7 +78,7 @@ pub fn build(cc: *ControlCenter, has_services: bool) Widget {
                 if (cc.nav_selection.to != position) cc.nav_selection.cancel(position);
                 cc.nav_selected_row = cc.nav_selection.value(ui.anim.nowMs());
             }
-            const title = if (page == .power and !cc.server.power_policy.state.present) i18n.tr("Power") else panel.pageLabel(index);
+            const title = if (page == .power and !cc.server.state.power.battery) i18n.tr("Power") else panel.pageLabel(index);
             cc.nav_children[index] = .{
                 .{ .kind = .{ .icon = .{ .id = panel.page_icons[index], .color = if (selected) colors.accent else nav_fg } }, .width = .{ .fixed = metrics.sidebar_icon }, .height = .{ .fixed = metrics.sidebar_icon } },
                 panel.label(title, metrics.sidebar_size, false),

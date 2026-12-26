@@ -64,11 +64,11 @@ chosen, and a torrent being deleted cannot be resumed.
 
 ## Build
 
-Install development packages for **libtorrent-rasterbar**, **gio-unix-2.0**
-and **json-glib-1.0**, plus a system C++17 compiler and pkg-config. The helper
-is compiled with the system compiler to match the distribution's C++ ABI;
-it is a native Linux helper. The tested libtorrent version is 2.1.2. Files
-itself does not link C++ or libtorrent. `zig build` and `zig build files`
+Install the development package for **libtorrent-rasterbar**, plus a system
+C++17 compiler and pkg-config. The helper is written in Zig. Its C interface to
+libtorrent (`bridge.cpp`) is compiled, and the program linked, with the system
+compiler to match the distribution's C++ ABI; it is a native Linux helper. The
+tested libtorrent version is 2.1.2. Files itself does not link C++ or libtorrent. `zig build` and `zig build files`
 build and install `rediwm-transfers` beside `rediwm-files`.
 
 ## Storage and lifetime
@@ -110,4 +110,43 @@ streaming previews or automatic move tracking.
 without contacting public peers, trackers or the user's session bus. Set
 `REDIWM_TEST_BIN_DIR` to an alternate build's `bin` directory to exercise it. The
 fixture network shim is never installed or linked into production binaries.
+
+Two of its suites pin the helper's contract, so that another helper can be held
+to it. They need neither peers nor Python's libtorrent module:
+
+* `tests/files_torrent_contract.py`: startup, packets, limits, error texts and
+  saved files.
+* `tests/files_torrent_recovery.py`: what a deletion removes, resumes after a
+  crash and refuses.
+
+`zig build test-files-torrents-deletion` runs everything that deletes: that
+suite and `tests/files_torrent_deletion.py`, which deletes real downloads. The
+other suites never ask the helper to delete, apart from checking that
+`probe_delete` is unknown outside tests.
+
+Each of the Python suites takes case names as arguments. The files in
+`tests/fixtures/torrents` were recorded with `--record` of the contract and
+recovery suites, from the C++ helper that shipped up to 0.4. They hold this helper
+to the same behavior and saved files; do not record them again to make it pass.
+
+### The helper's code
+
+Deletion is in three files. `helper.zig` takes the torrent out of libtorrent step by
+step, `deletion.zig` writes and checks the manifest, and `cleanup.zig` touches files,
+on a thread of its own. If you change `cleanup.zig`, take out the check you changed
+and see that `files_torrent_recovery.py` fails: a safety check that no test needs
+will be lost one day.
+
+`zig build test-files-torrents-bridge` runs its unit tests and those of `bridge.h`,
+its C interface to libtorrent. They stay on loopback. Run it as a normal user: one
+case is skipped for root.
+
+Saved files are the ones 0.4 wrote, and 0.4 can read what this helper writes, so a
+user can go back. Two things to keep in mind:
+
+* `storage_device` is `st_dev`. `platform.fs.stat` encodes a device differently, so
+  comparing with it would refuse every transfer that is already there.
+* GLib writes a space at the end of a value as it is, and `src/key_file`'s reader
+  trims it. `state_file.zig` has its own reader for that reason.
+
 See `TESTING.md` for dependencies and isolation rules.

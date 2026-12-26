@@ -42,6 +42,25 @@ static struct zwp_linux_dmabuf_v1 *dmabuf;
 static struct wp_linux_drm_syncobj_manager_v1 *syncobj_manager;
 static clockid_t clock_id = CLOCK_MONOTONIC;
 static unsigned color_seq;
+static bool sync_only;
+static struct wl_array rgb_modifiers;
+
+static void dma_format(void *data, struct zwp_linux_dmabuf_v1 *manager, uint32_t format) {
+  (void)data; (void)manager; (void)format;
+}
+
+static void dma_modifier(void *data, struct zwp_linux_dmabuf_v1 *manager, uint32_t format,
+                         uint32_t high, uint32_t low) {
+  (void)data; (void)manager;
+  if (format != GBM_FORMAT_XRGB8888) return;
+  uint64_t *modifier = wl_array_add(&rgb_modifiers, sizeof *modifier);
+  assert(modifier);
+  *modifier = (uint64_t)high << 32 | low;
+}
+
+static const struct zwp_linux_dmabuf_v1_listener dma_listener = {
+    .format = dma_format, .modifier = dma_modifier};
+
 
 struct window {
   struct wl_surface *surface;
@@ -103,9 +122,10 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
     fifo_manager = wl_registry_bind(registry, name, &wp_fifo_manager_v1_interface, 1);
   else if (strcmp(interface, wp_commit_timing_manager_v1_interface.name) == 0)
     timing = wl_registry_bind(registry, name, &wp_commit_timing_manager_v1_interface, 1);
-  else if (strcmp(interface, zwp_linux_dmabuf_v1_interface.name) == 0 && version >= 3)
+  else if (strcmp(interface, zwp_linux_dmabuf_v1_interface.name) == 0 && version >= 3) {
     dmabuf = wl_registry_bind(registry, name, &zwp_linux_dmabuf_v1_interface, 3);
-  else if (strcmp(interface, wp_linux_drm_syncobj_manager_v1_interface.name) == 0)
+    if (sync_only) zwp_linux_dmabuf_v1_add_listener(dmabuf, &dma_listener, NULL);
+  } else if (strcmp(interface, wp_linux_drm_syncobj_manager_v1_interface.name) == 0)
     syncobj_manager = wl_registry_bind(registry, name, &wp_linux_drm_syncobj_manager_v1_interface, 1);
 }
 static void registry_remove(void *data, struct wl_registry *registry, uint32_t name) {
@@ -354,21 +374,27 @@ static void timeline_signal(struct timeline *t, uint64_t point) {
 }
 
 static struct wl_buffer *dmabuf_buffer(int width, int height) {
-  struct gbm_bo *bo = gbm_bo_create(gbm, (uint32_t)width, (uint32_t)height, GBM_FORMAT_XRGB8888,
-                                    GBM_BO_USE_LINEAR | GBM_BO_USE_RENDERING);
+  struct gbm_bo *bo = sync_only ?
+      gbm_bo_create_with_modifiers2(gbm, width, height, GBM_FORMAT_XRGB8888, rgb_modifiers.data,
+                                    rgb_modifiers.size / sizeof(uint64_t), GBM_BO_USE_RENDERING) :
+      gbm_bo_create(gbm, width, height, GBM_FORMAT_XRGB8888, GBM_BO_USE_LINEAR | GBM_BO_USE_RENDERING);
   assert(bo);
-  int fd = gbm_bo_get_fd(bo);
-  assert(fd >= 0);
+  // Even RGB layouts can carry auxiliary compression planes.
+  int planes = gbm_bo_get_plane_count(bo);
+  assert(planes > 0);
   uint64_t modifier = gbm_bo_get_modifier(bo);
   struct zwp_linux_buffer_params_v1 *params = zwp_linux_dmabuf_v1_create_params(dmabuf);
-  zwp_linux_buffer_params_v1_add(params, fd, 0, gbm_bo_get_offset(bo, 0), gbm_bo_get_stride(bo),
-                                 (uint32_t)(modifier >> 32), (uint32_t)modifier);
+  for (int i = 0; i < planes; ++i) {
+    int fd = gbm_bo_get_fd_for_plane(bo, i);
+    assert(fd >= 0);
+    zwp_linux_buffer_params_v1_add(params, fd, i, gbm_bo_get_offset(bo, i), gbm_bo_get_stride_for_plane(bo, i),
+                                   (uint32_t)(modifier >> 32), (uint32_t)modifier);
+    close(fd);
+  }
   struct wl_buffer *buffer = zwp_linux_buffer_params_v1_create_immed(
       params, width, height, GBM_FORMAT_XRGB8888, 0);
   zwp_linux_buffer_params_v1_destroy(params);
-  close(fd);
-  // The compositor imported the dmabuf; the bo can go once the buffer does.
-  // A fixture this short keeps it for its lifetime.
+  if (sync_only) gbm_bo_destroy(bo);
   return buffer;
 }
 
@@ -382,7 +408,7 @@ static void explicit_sync_case(void) {
   gbm = gbm_create_device(drm_fd);
   assert(gbm);
   struct window w;
-  window_create(&w, "rediwm.fifo-sync", 320, 200, true, true, true);
+  window_create(&w, "rediwm.fifo-sync", 320, 200, true, !sync_only, true);
   struct wp_linux_drm_syncobj_surface_v1 *sync =
       wp_linux_drm_syncobj_manager_v1_get_surface(syncobj_manager, w.surface);
   struct timeline map_tl, first_tl, second_tl, release_tl;
@@ -404,7 +430,7 @@ static void explicit_sync_case(void) {
   wl_surface_damage_buffer(w.surface, 0, 0, 320, 200);
   wp_linux_drm_syncobj_surface_v1_set_acquire_point(sync, first_tl.proxy, 0, 1);
   wp_linux_drm_syncobj_surface_v1_set_release_point(sync, release_tl.proxy, 0, 2);
-  wp_fifo_v1_set_barrier(w.fifo);
+  if (w.fifo) wp_fifo_v1_set_barrier(w.fifo);
   request_feedback(w.surface, "es1");
   wl_surface_commit(w.surface);
 
@@ -413,8 +439,8 @@ static void explicit_sync_case(void) {
   wl_surface_damage_buffer(w.surface, 0, 0, 320, 200);
   wp_linux_drm_syncobj_surface_v1_set_acquire_point(sync, second_tl.proxy, 0, 1);
   wp_linux_drm_syncobj_surface_v1_set_release_point(sync, release_tl.proxy, 0, 3);
-  wp_fifo_v1_set_barrier(w.fifo);
-  wp_fifo_v1_wait_barrier(w.fifo);
+  if (w.fifo) wp_fifo_v1_set_barrier(w.fifo);
+  if (w.fifo) wp_fifo_v1_wait_barrier(w.fifo);
   request_feedback(w.surface, "es2");
   wl_surface_commit(w.surface);
   // Both commits are queued in the compositor before the first can apply.
@@ -422,12 +448,35 @@ static void explicit_sync_case(void) {
   usleep(50000);
   wl_display_roundtrip(display);
   printf("unresolved-before-signal %d\n", feedbacks[0]->resolved || feedbacks[1]->resolved ? 0 : 1);
+  if (sync_only) {
+    uint64_t point;
+    assert(drmSyncobjQuery(drm_fd, &release_tl.handle, &point, 1) == 0 && point == 0);
+    // Committed points must survive destruction of all the protocol proxies.
+    wp_linux_drm_syncobj_surface_v1_destroy(sync);
+    wp_linux_drm_syncobj_timeline_v1_destroy(first_tl.proxy);
+    wp_linux_drm_syncobj_timeline_v1_destroy(second_tl.proxy);
+    wp_linux_drm_syncobj_timeline_v1_destroy(map_tl.proxy);
+    wp_linux_drm_syncobj_timeline_v1_destroy(release_tl.proxy);
+    assert(wl_display_roundtrip(display) >= 0);
+    puts("waiting");
+    fflush(stdout);
+    assert(getchar() == 'g');
+  }
   timeline_signal(&first_tl, 1);
   report();
 
-  wp_linux_drm_syncobj_surface_v1_destroy(sync);
+  uint64_t point;
+  if (!sync_only) wp_linux_drm_syncobj_surface_v1_destroy(sync);
+  else assert(drmSyncobjQuery(drm_fd, &release_tl.handle, &point, 1) == 0 && point == 2);
   window_destroy(&w);
   wl_display_roundtrip(display);
+  if (sync_only) {
+    assert(drmSyncobjQuery(drm_fd, &release_tl.handle, &point, 1) == 0 && point == 3);
+    puts("released");
+    wl_array_release(&rgb_modifiers);
+    gbm_device_destroy(gbm);
+    close(drm_fd);
+  }
 }
 
 // ---- Protocol errors -------------------------------------------------------------
@@ -470,12 +519,14 @@ static int error_mode(const char *mode) {
 #include "commit_timing_client.c"
 
 int main(int argc, char **argv) {
+  sync_only = argc == 2 && !strcmp(argv[1], "--sync-only");
+  if (sync_only) wl_array_init(&rgb_modifiers);
   display = wl_display_connect(NULL);
   assert(display);
   struct wl_registry *registry = wl_display_get_registry(display);
   wl_registry_add_listener(registry, &registry_listener, NULL);
   wl_display_roundtrip(display);
-  if (!fifo_manager) {
+  if (!fifo_manager && !sync_only) {
     printf("no wp_fifo_manager_v1\n");
     return 1;
   }
@@ -483,6 +534,12 @@ int main(int argc, char **argv) {
   xdg_wm_base_add_listener(wm, &wm_listener, NULL);
   wp_presentation_add_listener(presentation, &presentation_listener, NULL);
   wl_display_roundtrip(display);
+  if (sync_only) {
+    assert(dmabuf && syncobj_manager && rgb_modifiers.size && getenv("FIFO_RENDER_NODE"));
+    explicit_sync_case();
+    wl_display_disconnect(display);
+    return 0;
+  }
   if (argc > 1 && !strncmp(argv[1], "timing-", 7)) return timing_error(argv[1]);
   if (argc > 1) return error_mode(argv[1]);
 

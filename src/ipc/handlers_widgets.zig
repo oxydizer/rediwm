@@ -7,6 +7,7 @@ const protocol = @import("protocol.zig");
 const Taskbar = @import("../Taskbar.zig");
 const chrome = @import("../chrome.zig");
 const ui = @import("ui");
+const i18n = @import("i18n");
 const taskbar_items = @import("config").taskbar_items;
 const panel_registry = @import("handlers_panels.zig").panel_registry;
 const findToplevelById = @import("handlers_data.zig").findToplevelById;
@@ -163,17 +164,62 @@ pub fn buildCapturePickerWidgetTree(
             .name = name,
             .path = try std.fmt.allocPrint(allocator, "capture_picker/{s}", .{name}),
             .semantic_id = name,
+            .label = switch (control) {
+                .screenshot => i18n.tr("Screenshot"),
+                .destination => i18n.tr("Screenshot destination"),
+                .video => i18n.tr("Video"),
+                .window => i18n.tr("Window"),
+                .monitor => if (picker.mode == .recording) i18n.tr("Record Screen") else i18n.tr("Full Screen"),
+                .cancel => i18n.tr("Cancel"),
+            },
             .box = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height },
             .global_box = .{ .x = box.x + rect.x, .y = box.y + rect.y, .width = rect.width, .height = rect.height },
             .visible = rect.width > 0 and rect.height > 0,
-            .is_disabled = picker.dragging,
+            .is_disabled = picker.dragging or (control == .destination and (picker.mode != .screenshot or picker.output.?.server.screenshot_save_pending)),
             .selected = switch (control) {
                 .screenshot => picker.mode == .screenshot,
                 .video => picker.mode == .recording,
+                .window => picker.window_pick,
+                .destination => picker.destination_menu != null,
                 .monitor, .cancel => null,
             },
         });
     }
+    if (picker.destination_menu) |menu| {
+        for (CaptureToolbar.destinations) |option| {
+            const row = menu.optionBox(option);
+            const name = @tagName(option);
+            const gx = picker.box.x + row.x;
+            const gy = picker.box.y + row.y;
+            try widgets.append(allocator, .{
+                .id = widgets.items.len + 1,
+                .parent_index = 0,
+                .role = "button",
+                .name = name,
+                .path = try std.fmt.allocPrint(allocator, "capture_picker/{s}", .{name}),
+                .semantic_id = name,
+                .label = CapturePicker.destinationLabel(option),
+                .box = .{ .x = gx - box.x, .y = gy - box.y, .width = row.width, .height = row.height },
+                .global_box = .{ .x = gx, .y = gy, .width = row.width, .height = row.height },
+                .visible = true,
+                .selected = picker.output.?.server.config.compositor.screenshot_save_to_disk == (option == .save_to_disk),
+            });
+        }
+    }
+    if (picker.tip.box) |tip_box| if (picker.tip_target) |target| {
+        try widgets.append(allocator, .{
+            .id = widgets.items.len + 1,
+            .parent_index = 0,
+            .role = "tooltip",
+            .name = "tooltip",
+            .path = "capture_picker/tooltip",
+            .semantic_id = "capture_picker_tooltip",
+            .label = picker.tipLabel(target),
+            .box = .{ .x = tip_box.x - box.x, .y = tip_box.y - box.y, .width = tip_box.width, .height = tip_box.height },
+            .global_box = .{ .x = tip_box.x, .y = tip_box.y, .width = tip_box.width, .height = tip_box.height },
+            .visible = true,
+        });
+    };
 }
 
 fn capturePickerNode(picker: *const CapturePicker, box: protocol.RectData, path: []const u8, allocator: std.mem.Allocator) !?protocol.WidgetNodeData {
@@ -239,7 +285,42 @@ pub fn buildTaskbarWidgetTree(
     }
 
     if (bar.itemShown(.capture)) {
-        if (bar.captureIndicatorBox()) |box| {
+        if (bar.captureCompletionBoxes()) |controls| {
+            inline for (.{
+                .{ "capture_folder", "taskbar/capture_folder", @import("../capture/folders.zig").openLabel(bar.server), controls.folder },
+                .{ "capture_dismiss", "taskbar/capture_dismiss", i18n.tr("Close"), controls.dismiss },
+            }) |item| {
+                const box = item[3];
+                try widgets.append(allocator, .{
+                    .id = widgets.items.len + 1,
+                    .parent_index = 0,
+                    .role = "button",
+                    .name = item[0],
+                    .path = item[1],
+                    .semantic_id = item[0],
+                    .label = item[2],
+                    .box = .{ .x = box.x - bar.box.x, .y = box.y - bar.box.y, .width = box.width, .height = box.height },
+                    .global_box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
+                    .visible = bar.tree.node.visible(),
+                });
+            }
+        } else if (bar.captureIndicatorBox()) |box| {
+            if (bar.recordingBoxes()) |recording| {
+                const duration = recording.duration;
+                const seconds = bar.server.recording.elapsed_seconds orelse 0;
+                try widgets.append(allocator, .{
+                    .id = widgets.items.len + 1,
+                    .parent_index = 0,
+                    .role = "text",
+                    .name = "capture_duration",
+                    .path = "taskbar/capture_duration",
+                    .semantic_id = "capture_duration",
+                    .label = try std.fmt.allocPrint(allocator, "{d:0>2}:{d:0>2}", .{ seconds / 60, seconds % 60 }),
+                    .box = .{ .x = duration.x - bar.box.x, .y = duration.y - bar.box.y, .width = duration.width, .height = duration.height },
+                    .global_box = .{ .x = duration.x, .y = duration.y, .width = duration.width, .height = duration.height },
+                    .visible = bar.tree.node.visible(),
+                });
+            }
             try widgets.append(allocator, .{
                 .id = widgets.items.len + 1,
                 .parent_index = 0,
@@ -247,11 +328,28 @@ pub fn buildTaskbarWidgetTree(
                 .name = "capture",
                 .path = "taskbar/capture",
                 .semantic_id = "capture_indicator",
+                .label = if (bar.server.recording.saving()) i18n.tr("Saving recording") else if (bar.server.recording.elapsed_seconds != null) i18n.tr("Stop recording") else i18n.tr("Stop sharing"),
+                .is_disabled = bar.server.recording.saving(),
                 .box = .{ .x = box.x - bar.box.x, .y = box.y - bar.box.y, .width = box.width, .height = box.height },
                 .global_box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
                 .visible = bar.tree.node.visible() and box.width > 0 and box.height > 0,
             });
         }
+    }
+
+    if (bar.capture_tip.box) |tip_box| {
+        try widgets.append(allocator, .{
+            .id = widgets.items.len + 1,
+            .parent_index = 0,
+            .role = "tooltip",
+            .name = "capture_tooltip",
+            .path = "taskbar/capture_tooltip",
+            .semantic_id = "capture_tooltip",
+            .label = bar.capture_tip_label,
+            .box = .{ .x = tip_box.x - bar.box.x, .y = tip_box.y - bar.box.y, .width = tip_box.width, .height = tip_box.height },
+            .global_box = .{ .x = tip_box.x, .y = tip_box.y, .width = tip_box.width, .height = tip_box.height },
+            .visible = bar.tree.node.visible(),
+        });
     }
 
     // 3: Chips (taskbar/window/<id>)
@@ -281,144 +379,7 @@ pub fn buildTaskbarWidgetTree(
         });
     }
 
-    // 4: Tray items (taskbar/tray/<n>)
-    if (bar.itemBox(.volume)) |vbox| {
-        try widgets.append(allocator, .{
-            .id = widgets.items.len + 1,
-            .parent_index = 0,
-            .role = "button",
-            .name = "tray/0",
-            .path = "taskbar/tray/0",
-            .semantic_id = "tray_volume",
-            .label = "Volume",
-            .box = .{ .x = vbox.x - bar.box.x, .y = vbox.y - bar.box.y, .width = vbox.width, .height = vbox.height },
-            .global_box = .{ .x = vbox.x, .y = vbox.y, .width = vbox.width, .height = vbox.height },
-            .visible = true,
-            .is_disabled = false,
-        });
-    }
-    if (bar.itemBox(.wifi)) |nbox| {
-        try widgets.append(allocator, .{
-            .id = widgets.items.len + 1,
-            .parent_index = 0,
-            .role = "button",
-            .name = "tray/1",
-            .path = "taskbar/tray/1",
-            .semantic_id = "tray_network",
-            .label = "Wi-Fi",
-            .box = .{ .x = nbox.x - bar.box.x, .y = nbox.y - bar.box.y, .width = nbox.width, .height = nbox.height },
-            .global_box = .{ .x = nbox.x, .y = nbox.y, .width = nbox.width, .height = nbox.height },
-            .visible = true,
-            .is_disabled = false,
-        });
-    }
-
-    if (bar.itemBox(.wired)) |wbox| {
-        try widgets.append(allocator, .{
-            .id = widgets.items.len + 1,
-            .parent_index = 0,
-            .role = "button",
-            .name = "wired",
-            .path = "taskbar/wired",
-            .semantic_id = "tray_wired",
-            .label = "Ethernet",
-            .box = .{ .x = wbox.x - bar.box.x, .y = wbox.y - bar.box.y, .width = wbox.width, .height = wbox.height },
-            .global_box = .{ .x = wbox.x, .y = wbox.y, .width = wbox.width, .height = wbox.height },
-            .visible = true,
-            .is_disabled = false,
-        });
-    }
-
-    if (bar.itemBox(.input_source)) |source_box| {
-        const label = if (server.input_sources) |sources| sources.activeLabel() else "";
-        try widgets.append(allocator, .{
-            .id = widgets.items.len + 1,
-            .parent_index = 0,
-            .role = "button",
-            .name = "input_source",
-            .path = "taskbar/input_source",
-            .semantic_id = "tray_input_source",
-            .label = try allocator.dupe(u8, label),
-            .box = .{ .x = source_box.x - bar.box.x, .y = source_box.y - bar.box.y, .width = source_box.width, .height = source_box.height },
-            .global_box = .{ .x = source_box.x, .y = source_box.y, .width = source_box.width, .height = source_box.height },
-            .visible = true,
-            .is_disabled = false,
-        });
-    }
-
-    if (bar.itemBox(.desktop_mode)) |mode_box| {
-        try widgets.append(allocator, .{
-            .id = widgets.items.len + 1,
-            .parent_index = 0,
-            .role = "button",
-            .name = "desktop_mode",
-            .path = "taskbar/desktop_mode",
-            .semantic_id = "tray_desktop_mode",
-            .label = switch (server.world.workspaces.mode) {
-                .classic => "Classic",
-                .canvas => "Canvas",
-                .tiling => "Tiling",
-                .scrolling => "Scrolling",
-            },
-            .box = .{ .x = mode_box.x - bar.box.x, .y = mode_box.y - bar.box.y, .width = mode_box.width, .height = mode_box.height },
-            .global_box = .{ .x = mode_box.x, .y = mode_box.y, .width = mode_box.width, .height = mode_box.height },
-            .visible = true,
-            .is_disabled = false,
-        });
-    }
-
-    if (bar.itemBox(.transfers)) |transfers_box| {
-        const summary = if (server.transfers) |client| client.model.summary() else @import("../transfers/model.zig").Summary{};
-        try widgets.append(allocator, .{
-            .id = widgets.items.len + 1,
-            .parent_index = 0,
-            .role = "button",
-            .name = "transfers",
-            .path = "taskbar/transfers",
-            .semantic_id = "tray_transfers",
-            .label = if (summary.active == 0) "Idle" else if (summary.all_paused) "Paused" else "Active",
-            .box = .{ .x = transfers_box.x - bar.box.x, .y = transfers_box.y - bar.box.y, .width = transfers_box.width, .height = transfers_box.height },
-            .global_box = .{ .x = transfers_box.x, .y = transfers_box.y, .width = transfers_box.width, .height = transfers_box.height },
-            .visible = true,
-            .is_disabled = false,
-        });
-    }
-
-    if (bar.itemBox(.power)) |pbox| {
-        try widgets.append(allocator, .{
-            .id = widgets.items.len + 1,
-            .parent_index = 0,
-            .role = "button",
-            .name = "power",
-            .path = "taskbar/power",
-            .semantic_id = "btn_Power",
-            .label = "Power",
-            .box = .{ .x = pbox.x - bar.box.x, .y = pbox.y - bar.box.y, .width = pbox.width, .height = pbox.height },
-            .global_box = .{ .x = pbox.x, .y = pbox.y, .width = pbox.width, .height = pbox.height },
-            .visible = true,
-            .is_disabled = false,
-        });
-    }
-
-    // App tray items
-    if (server.tray) |_| {
-        for (0..bar.appTrayCount()) |i| {
-            const abox = bar.appTrayBox(i);
-            const path_str = try std.fmt.allocPrint(allocator, "taskbar/tray/{d}", .{2 + i});
-            const name_str = try std.fmt.allocPrint(allocator, "tray/{d}", .{2 + i});
-            try widgets.append(allocator, .{
-                .id = widgets.items.len + 1,
-                .parent_index = 0,
-                .role = "button",
-                .name = name_str,
-                .path = path_str,
-                .box = .{ .x = abox.x - bar.box.x, .y = abox.y - bar.box.y, .width = abox.width, .height = abox.height },
-                .global_box = .{ .x = abox.x, .y = abox.y, .width = abox.width, .height = abox.height },
-                .visible = true,
-                .is_disabled = false,
-            });
-        }
-    }
+    try @import("taskbar_tray_widgets.zig").append(server, bar, widgets, allocator);
 }
 
 pub fn buildWindowWidgetTree(

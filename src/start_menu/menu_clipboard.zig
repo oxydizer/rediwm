@@ -156,7 +156,6 @@ pub fn paste(owner: ?*anyopaque, id: usize) void {
     if (!server.clipboard_history.restore(id)) return;
     close(menu, 0);
     if (seat.keyboard_state.focused_surface == null) {
-        if (server.input.open_control_center) |cc| if (cc.hasKeyboardFocus()) return cc.pasteText();
         if (server.desktop) |desktop| if (desktop.keyboard_focused) desktop.app.paste();
         return;
     }
@@ -167,7 +166,7 @@ pub fn paste(owner: ?*anyopaque, id: usize) void {
 
 /// Send only to the focused client, leaving the physical keyboard, shortcut
 /// dispatcher and the user's held modifiers untouched.
-fn sendPaste(seat: *wlr.Seat, terminal: bool) void {
+pub fn sendPaste(seat: *wlr.Seat, terminal: bool) void {
     const keyboard = seat.getKeyboard() orelse return;
     const map = keyboard.keymap orelse return;
     const ctrl = map.modGetIndex("Control");

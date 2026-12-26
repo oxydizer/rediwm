@@ -197,6 +197,8 @@ pub fn duration(configured_ms: u32) u32 {
 pub const Look = struct {
     /// Independent outline-tracing progress.
     outline_phase: ?f32 = null,
+    /// Relative intensity of the moving dot alone (not the static rim).
+    outline_strength: f32 = 1,
     /// Enable the emitter smoke; the rim remains independent.
     beams: bool = true,
     /// Straight RGB of the smoke and, unless set separately, the rim.
@@ -240,7 +242,7 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
         // Wrap the dot's position, not its opacity, so it never blinks
         // at the seam. No mesh links the outline to the emitter.
         m.motion[2] = @mod(traceStart(ap.edge) + phase, 1);
-        m.motion[3] = 0.65;
+        m.motion[3] = 0.65 * std.math.clamp(look.outline_strength, 0, 1.4);
     }
 
     // The outer rim has its own rows; its color is independent of smoke.

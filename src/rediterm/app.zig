@@ -82,6 +82,8 @@ pub const App = struct {
     auto_copy_preference: *preferences.Toggle,
     paste_preference: *preferences.Toggle,
     busy_preference: *preferences.Toggle,
+    colors_preference: *preferences.Colors,
+    applied_scheme: paint.Scheme = .system,
     busy: busy.State = .{},
     rows: i32 = 0,
     cols: i32 = 0,
@@ -204,6 +206,8 @@ pub const App = struct {
             .auto_copy_preference = self.auto_copy_preference,
             .paste_preference = self.paste_preference,
             .busy_preference = self.busy_preference,
+            .colors_preference = self.colors_preference,
+            .applied_scheme = self.applied_scheme,
             .font_delta = self.font_delta,
             .font_path = self.font_path,
             .osc52_copy = self.osc52_copy,
@@ -287,8 +291,19 @@ pub const App = struct {
         self.dirty = true;
     }
 
+    pub fn onLoop(self: *App, _: i64) void {
+        if (self.applied_scheme != self.colors_preference.scheme) self.applyColors();
+    }
+
+    fn applyColors(self: *App) void {
+        self.applied_scheme = self.colors_preference.scheme;
+        for (self.tabs.items) |tab| if (tab.session) |session| paint.applyScheme(session, self.applied_scheme);
+        self.damage = .whole;
+        self.dirty = true;
+    }
+
     pub fn themeChanged(self: *App) void {
-        for (self.tabs.items) |tab| if (tab.session) |session| paint.applyPalette(session);
+        self.applyColors();
         self.measured_density = 0; // The text size may have changed too.
         self.layout();
         self.damage = .whole;
@@ -700,7 +715,8 @@ pub const App = struct {
     pub fn render(self: *App, cr: *c.cairo_t) void {
         self.reportTerminalFocus();
         const tab = self.current();
-        var background = paint.background();
+        const colors = self.applied_scheme.colors();
+        var background = colors.background;
         if (self.terminal_opacity) |alpha| background[3] = alpha;
         // Replace pixels inside the damage clip so reused buffers keep the same alpha.
         shell.setSource(cr, background);
@@ -721,6 +737,7 @@ pub const App = struct {
                 .hollow_cursor = true,
                 .transparent_default_bg = self.terminal_opacity != null,
                 .background_alpha = self.terminal_opacity orelse 1,
+                .scheme = self.applied_scheme,
                 .cursor_position = self.frame_caret,
                 .busy = self.busy.phase,
                 .preedit = self.preedit.items,
@@ -735,7 +752,7 @@ pub const App = struct {
         hints.paint(self, cr);
         self.renderFind(cr);
         if (self.message()) |text| {
-            shell.setSource(cr, ui.theme.global.window_fg);
+            shell.setSource(cr, colors.foreground);
             shell.drawText(cr, text, pad + 8, self.gridTop() + 8 + shell.textSize(), shell.textSize(), true);
         }
         controls.render(self, cr);

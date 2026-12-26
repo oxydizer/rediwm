@@ -9,14 +9,14 @@ const Filter = @import("shortcut_filter.zig").Filter;
 const saving = @import("config").shortcut_save;
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const shortcut_disk = @import("shortcut_disk.zig");
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const slots = config_mod.shortcut_slots;
 const panel = @import("../panel.zig");
 const ui = @import("ui");
 const W = ui.layout.Widget;
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const xkb = @import("xkbcommon");
-const wlr = @import("wlroots");
+
 
 const names = [_]i18n.Message{ i18n.msg("Window Management"), i18n.msg("Canvas & Focus"), i18n.msg("Launcher"), i18n.msg("Screenshots"), i18n.msg("Media"), i18n.msg("System"), i18n.msg("Workspaces"), i18n.msg("Custom Commands"), i18n.msg("Disabled Shortcuts") };
 const icons = [_]ui.layout.IconId{ .display, .grid, .grid, .document, .volume, .power, .grid, .document, .keyboard };
@@ -220,7 +220,7 @@ pub const Section = struct {
     rendered_mode: DesktopMode = .canvas,
     held_keycode: ?u32 = null,
     held_sym: xkb.Keysym = .NoSymbol,
-    held_mods: wlr.Keyboard.ModifierMask = .{},
+    held_mods: keys.ModifierMask = .{},
 
     pub fn deinit(section: *Section) void {
         for (section.inline_commands.items) |entry| {
@@ -291,8 +291,8 @@ pub const Section = struct {
         // Equality does not make an invalid command safe to accept.
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
-        _ = @import("../../config_runtime/actions.zig").customCommandArgs(cc.server, arena.allocator(), value) catch
-            return error.InvalidCommand;
+        var env = try cc.server.environ.createMap(arena.allocator());
+        _ = config_mod.shortcut_command.parse(arena.allocator(), value, &env) catch return error.InvalidCommand;
         if (published_already) return;
 
         if (entry.is_new) {
@@ -303,7 +303,7 @@ pub const Section = struct {
         }
 
         const expected = shortcut_disk.Expected.capture(config, .{ .id = entry.id, .text = current });
-        const context: InlineSave = .{ .window_id = cc.toplevel.id, .id = entry.id, .value = value };
+        const context: InlineSave = .{ .window_id = cc.window.id, .id = entry.id, .value = value };
         try save_jobs.queueWith(cc.server, shortcut_disk.writeCommand, .{ expected, entry.id, @as(?[]const u8, value) }, .{ .reload = true }, context, commandSaved);
         entry.save_pending = true;
     }
@@ -393,16 +393,16 @@ pub const Section = struct {
         if (section.held_keycode == keycode) section.held_keycode = null;
     }
 
-    pub fn modifiers(section: *Section, cc: *panel.ControlCenter, mods: wlr.Keyboard.ModifierMask) void {
+    pub fn modifiers(section: *Section, cc: *panel.ControlCenter, mods: keys.ModifierMask) void {
         if (section.held_keycode == null) return;
         // Include modifiers pressed after the main key, retaining the chord
         // as keys are released in either order.
-        const combined = keys.relevantMods(@as(wlr.Keyboard.ModifierMask, @bitCast(@as(u32, @bitCast(section.held_mods)) | @as(u32, @bitCast(mods)))));
+        const combined = keys.relevantMods(@as(keys.ModifierMask, @bitCast(@as(u32, @bitCast(section.held_mods)) | @as(u32, @bitCast(mods)))));
         if (keys.pack(combined, section.held_sym) == keys.pack(section.held_mods, section.held_sym)) return;
         section.capture(cc, section.held_keycode.?, section.held_sym, @bitCast(combined));
     }
 
-    pub fn capture(section: *Section, cc: *panel.ControlCenter, keycode: u32, sym: xkb.Keysym, mods: wlr.Keyboard.ModifierMask) void {
+    pub fn capture(section: *Section, cc: *panel.ControlCenter, keycode: u32, sym: xkb.Keysym, mods: keys.ModifierMask) void {
         switch (sym) {
             xkb.Keysym.Escape => {
                 section.cancel();
@@ -444,7 +444,7 @@ pub const Section = struct {
         section.pending = null;
         if (section.binding_save_pending) return;
         const config = &cc.server.config;
-        const context = cc.toplevel.id;
+        const context = cc.window.id;
         const options: save_jobs.Options = .{ .reload = true };
         const result = switch (pending) {
             .record => record: {
@@ -501,6 +501,12 @@ fn nextCommandId(a: std.mem.Allocator, config: *const Config, section: *const Se
 fn text(value: []const u8, dim: bool) W {
     const palette = panel.palette();
     return .{ .kind = .{ .text = .{ .content = value, .font_size = if (dim) 12 else 13, .weight = if (dim) 400 else 600, .color = if (dim) palette.dim else palette.fg } } };
+}
+/// An action's title over its description, which wraps beside the row's buttons.
+fn rowText(a: std.mem.Allocator, title: []const u8, description: []const u8) !W {
+    var caption = text(description, true);
+    caption.kind.text.wrap = true;
+    return .{ .kind = .container, .direction = .column, .@"align" = .stretch, .width = .{ .flex = 1 }, .gap = 3, .children = try children(a, &.{ text(title, false), caption }) };
 }
 fn button(cc: *panel.ControlCenter, id: usize, value: []const u8, icon: ?ui.layout.IconId, callback: *const fn (?*anyopaque, usize) void) W {
     return .{ .kind = .{ .button = .{ .label = value, .icon = icon, .owner = cc, .id = id, .on_click = callback } }, .height = .{ .fixed = 32 }, .width = if (icon != null) .{ .fixed = 32 } else .auto };
@@ -778,16 +784,7 @@ fn appendSlotRow(
             .children = fields.items,
         });
     } else {
-        try controls.append(a, .{
-            .kind = .container,
-            .direction = .column,
-            .width = .{ .flex = 1 },
-            .gap = 3,
-            .children = try children(a, &.{
-                text(title, false),
-                text(description, true),
-            }),
-        });
+        try controls.append(a, try rowText(a, title, description));
     }
 
     for ([_]slots.Slot{ .primary, .alternate }) |slot| {
@@ -850,9 +847,9 @@ fn appendSlotRow(
     try rows.append(a, .{
         .kind = .container,
         .direction = .row,
-        .height = .{ .fixed = 60 },
+        .min_height = 60,
         .width = .{ .percent = 1 },
-        .padding = ui.layout.Edges.xy(12, 0),
+        .padding = ui.layout.Edges.xy(12, 6),
         .gap = 8,
         .@"align" = .center,
         .children = controls.items,
@@ -933,7 +930,7 @@ fn appendRow(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, 
     else
         label;
     var controls: std.ArrayList(W) = .empty;
-    try controls.append(a, .{ .kind = .container, .direction = .column, .width = .{ .flex = 1 }, .gap = 3, .children = try children(a, &.{ text(title, false), text(caption, true) }) });
+    try controls.append(a, try rowText(a, title, caption));
     var chip = button(cc, id, shortcut, null, edit);
     if (target.action == .noop) chip.kind.button.state = .disabled;
     chip.name = "shortcut";
@@ -963,7 +960,7 @@ fn appendRow(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, 
         }
     }
     try rows.append(a, .{ .kind = .{ .rect = .{ .color = palette.window_divider } }, .height = .{ .fixed = 1 }, .width = .{ .percent = 1 } });
-    try rows.append(a, .{ .kind = .container, .direction = .row, .height = .{ .fixed = 60 }, .width = .{ .percent = 1 }, .padding = ui.layout.Edges.xy(12, 0), .gap = 8, .@"align" = .center, .children = controls.items });
+    try rows.append(a, .{ .kind = .container, .direction = .row, .min_height = 60, .width = .{ .percent = 1 }, .padding = ui.layout.Edges.xy(12, 6), .gap = 8, .@"align" = .center, .children = controls.items });
 }
 
 fn owner(context: ?*anyopaque) *panel.ControlCenter {
@@ -1007,7 +1004,7 @@ fn deleteInlineCommand(context: ?*anyopaque, i: usize) void {
         } else if (exists) {
             _ = target.resolve(config) catch return;
             const expected = shortcut_disk.Expected.capture(config, .{ .id = id, .text = config.shortcut_commands.get(id) });
-            const completion: InlineSave = .{ .window_id = cc.toplevel.id, .id = id, .value = null };
+            const completion: InlineSave = .{ .window_id = cc.window.id, .id = id, .value = null };
             save_jobs.queueWith(cc.server, shortcut_disk.writeCommand, .{ expected, id, @as(?[]const u8, null) }, .{ .reload = true }, completion, commandSaved) catch |err| {
                 shortcuts.message = inlineErrorMessage(err);
                 cc.refresh();
@@ -1109,7 +1106,7 @@ const InlineSave = struct {
 
 fn commandSaved(server: *Server, save: InlineSave, result: anyerror!void) void {
     const cc = server.input.open_control_center orelse return;
-    if (cc.toplevel.id != save.window_id) return;
+    if (cc.window.id != save.window_id) return;
     const shortcuts = &cc.shortcuts;
     for (shortcuts.inline_commands.items) |entry| {
         if (!std.mem.eql(u8, entry.id, save.id)) continue;
@@ -1162,7 +1159,7 @@ fn commandSaved(server: *Server, save: InlineSave, result: anyerror!void) void {
 
 fn bindingSaved(server: *Server, window_id: u64, result: anyerror!void) void {
     const cc = server.input.open_control_center orelse return;
-    if (cc.toplevel.id != window_id) return;
+    if (cc.window.id != window_id) return;
     const section = &cc.shortcuts;
     section.binding_save_pending = false;
     result catch |err| {

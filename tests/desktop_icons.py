@@ -38,28 +38,12 @@ def run(new_file_only=False):
             'printf "%s" "$1" > "'+str(files_marker)+'"\n'
             'if [ -e "'+str(real_files)+'" ]; then exec "'+str(ROOT/'zig-out/bin/rediwm-files')+'" "$@"; fi\n')
         files_helper.chmod(0o755)
-        # Keep Trash deterministic on /tmp mounts where gio rejects trashing.
-        trash_failure = tmp/'fail-trash'
         trash_dir = tmp/'data/Trash/files'
         # Native Empty Trash requires both owned directories on the same mount.
         trash_dir.parent.mkdir(mode=0o700, parents=True)
         trash_dir.mkdir(mode=0o700)
         trash_info = trash_dir.parent/'info'
         trash_info.mkdir(mode=0o700)
-        gio_helper = helpers/'gio'
-        gio_helper.write_text('#!/usr/bin/python3\n'
-            'import pathlib, shutil, sys\n'
-            f'if pathlib.Path({str(trash_failure)!r}).exists(): sys.exit(1)\n'
-            f'dest = pathlib.Path({str(trash_dir)!r})\n'
-            'dest.mkdir(parents=True, exist_ok=True)\n'
-            'if sys.argv[1:] == ["trash", "--empty"]:\n'
-            ' for path in dest.iterdir():\n'
-            '  if path.is_dir(): shutil.rmtree(path)\n'
-            '  else: path.unlink()\n'
-            ' sys.exit(0)\n'
-            'assert sys.argv[1:3] == ["trash", "--"]\n'
-            'for path in sys.argv[3:]: shutil.move(path, dest/pathlib.Path(path).name)\n')
-        gio_helper.chmod(0o755)
         env['PATH']=str(helpers)+':'+env.get('PATH','')
         env['XDG_DATA_HOME']=str(tmp/'data')
         applications=tmp/'data/applications';applications.mkdir(parents=True)
@@ -357,7 +341,7 @@ def run(new_file_only=False):
             time.sleep(.5)
             click(1200,60)
             action('key',{'keycode':29,'pressed':True});key(30);action('key',{'keycode':29,'pressed':False})
-            trash_failure.touch()
+            trash_info.chmod(0o500)
             key(111)
             time.sleep(.15)
             assert (desktop/'Trash A.txt').exists() and (desktop/'Trash B.txt').exists()
@@ -365,7 +349,7 @@ def run(new_file_only=False):
             time.sleep(.5)
             assert (desktop/'Trash A.txt').exists() and (desktop/'Trash B.txt').exists(), 'Trash failure fell back to permanent deletion'
             dismiss_toasts()
-            trash_failure.unlink()
+            trash_info.chmod(0o700)
             key(111); key(28)
             wait_for(lambda: not (desktop/'Trash A.txt').exists() and not (desktop/'Trash B.txt').exists(), 'Desktop multi-item Trash failed')
             for name in ('Trash A.txt', 'Trash B.txt'):

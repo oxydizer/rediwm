@@ -41,6 +41,8 @@ pub fn gtkTheme(server: *Server) ?[]const u8 {
 /// (`app.browserPalette`), so a change to it exports again.
 pub fn sync(server: *Server) void {
     const state = &server.app_colors;
+    // Unsaved: `endPreview` syncs what is kept.
+    if (server.settings_preview != null) return;
     if (server.greeter_mode or !server.config.compositor.follow_app_colors) {
         state.pending = false;
         state.palette = null;
@@ -98,7 +100,7 @@ pub fn restoreGtkWindowControls(server: *Server) void {
     const allocator = std.heap.c_allocator;
     const home = app.configHome(allocator, server.environ) catch return;
     defer allocator.free(home);
-    @import("gtk_window_controls.zig").apply(server.io, home, false) catch |err|
+    @import("../settings_bridge.zig").apply(server.io, home, false) catch |err|
         std.log.warn("GTK window controls restore failed: {}", .{err});
 }
 
@@ -131,9 +133,7 @@ pub fn fail(server: *Server, err: anyerror) void {
 }
 
 fn refresh(server: *Server) void {
-    if (server.input.open_control_center) |cc| {
-        if (cc.showingPage(.appearance)) cc.refresh();
-    }
+    server.settingsChanged();
 }
 
 fn ready(_: c_int, _: wl.EventMask, server: *Server) c_int {

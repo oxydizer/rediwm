@@ -545,7 +545,8 @@ pub fn pressNameEditor(self: *App, edit: *Editor, x: f64, y: f64, mode: @import(
         self.edit_revision +%= 1;
     }
     const count = edit.clickCount(@import("app_draw.zig").nowMs(), x, y, self.shift);
-    self.text_dragging = editor_field.applyHit(edit, hit, mode, count, self.shift);
+    // The text moves under the pointer as the composition goes: no drag.
+    self.text_dragging = editor_field.applyHit(edit, hit, mode, count, self.shift) and !composing;
     if (edit == &self.filename) @import("app_chooser_completion.zig").noteCaret(self);
 }
 
@@ -556,7 +557,8 @@ pub fn placeCaret(self: *App, x: f64, extend: bool) void {
 }
 
 /// The focused field's caret in app coordinates. text-input-v3 anchors the
-/// input method's candidate window on this rectangle.
+/// input method's candidate window on this rectangle. With a selection it is
+/// the start: a composition takes the selection's place from there.
 pub fn editorCaretRect(self: *App) ?header.Rect {
     if (self.dialog) |dlg| if (dlg.kind == .git_commit) return @import("app_git.zig").caretRect(self);
     const edit = self.activeEditor() orelse return null;
@@ -570,7 +572,7 @@ pub fn editorCaretRect(self: *App) ?header.Rect {
     const font_size = self.fieldFontSize(edit);
     const metrics = fontMetrics(cr, font_size);
     const ink_h = metrics.ascent + metrics.descent;
-    const pen = measureText(cr, edit.text.items[0..@min(edit.cursor, edit.text.items.len)], font_size, false);
+    const pen = measureText(cr, edit.text.items[0..edit.selection()[0]], font_size, false);
     return .{ .x = area.x - edit.scroll + pen, .y = area.y + (area.h - ink_h) / 2, .w = 2, .h = ink_h };
 }
 

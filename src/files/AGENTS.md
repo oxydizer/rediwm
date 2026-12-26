@@ -156,7 +156,12 @@ UI never waits for it.
 Automatic folder sizes use the global `files_auto_folder_sizes` setting
 from Settings and the Files application menu. It defaults to on. Turning it
 off withdraws each window's automatic viewport demand. Explicit size requests
-and Properties keep their own demand.
+and Properties keep their own demand. One process-wide notification listener
+blocks on the watch descriptor and a control wake, then schedules rescans.
+Idle scan workers wait on their condition variable; only actual retry
+deadlines use timed waits. A coalesced update descriptor wakes the Files
+process for idle changes and final results, with the existing bounded UI
+progress cadence retained for active scans.
 
 ## Terminal drawer
 
@@ -183,6 +188,11 @@ hooks and re-wrap a `PS1` that themes rebuild each prompt
 Both set `KITTY_WINDOW_ID=0` for Kitty graphics detection and keep
 `TERM=xterm-256color`. RediTerm shows the OSC 0/2 title (`ft_title`), which
 Files ignores. `tests/terminal.py`.
+The RediTerm titlebar's Color Scheme menu saves System, Light, or Dark in
+`terminal-color-scheme` in the app state directory. System keeps the desktop
+terminal tokens; the forced palettes apply to the grid, not the titlebar or
+Files drawer. The shared choice repaints every window on the connection,
+and a new process reads the saved choice before it starts its first PTY.
 New RediTerm tabs use the active tab's OSC 7 local directory, falling back to
 the foreground PTY process group's directory via `system_monitor/proc.zig`.
 OSC 52 forwards raw fragments only to an explicitly installed receiver.
@@ -295,7 +305,10 @@ single-line field (`activeEditor`: search, location bar, dialog fields, chooser
 name). It enables only while one is focused, advertises the text around the
 selection and the caret rectangle, applies delete + commit to the active
 `Editor`, and leaves preedit in `App.preedit`/`preedit_editor` for
-`renderEditor` to draw. Re-enable and drop preedit when the target field
+`renderEditor` to draw in place of the selection. Only committed text replaces
+the selection (`ui.composition.Batch`, shared with the editor): composing,
+canceling and losing focus never edit the field. A press during a composition
+hit-tests the text shown and asks for `ime_reset_requested`. Re-enable and drop preedit when the target field
 changes; a `done` applies only when its serial and the advertised field
 (cursor, anchor, text revision) still match. Terminal commits go to the PTY
 through `ft_key`, never through paste. The `enable` belongs to the surface
@@ -314,41 +327,57 @@ composition silently stops after a window switch.
   database: literal names beat suffix globs, which beat wildcard patterns
   regardless of weight, and a `cs` glob repeated without the flag stays
   case sensitive. Re-run that comparison before changing the matching order.
-  Returned strings live for the process (a changed `globs2` is picked up at
+  Listing association icons use the native MIME catalog, loaded lazily once
+  per worker scan and freed before publishing its snapshot. The specific MIME
+  icon precedes the selected application icon, then generic MIME fallbacks.
+  Returned MIME database strings live for the process (a changed `globs2` is picked up at
   most every 5 s by swapping in a new copy; the old one is retired, not freed).
-* **Applications and defaults stay on GIO** (`associations.zig`: system
-  resolution, Open With, saving defaults and launching), so `xdg-open`,
-  browsers and portals agree with Files. Use [key_file](../../docs/key-file.md)
-  for reading explicit user choices and rewriting AppImage launchers.
-  GIO calls take content types as C strings through `TypeZ`.
+* **Application discovery and default resolution** use the shared native MIME
+  catalog for both Desktop and Files. Open With owns desktop IDs and display
+  data; Files and Desktop re-resolve the selected ID before native activation
+  or process launch. Each host owns child tracking, environment and terminal
+  preferences. An ambiguous activation timeout never spawns a second copy.
+  The native default writer saves remembered defaults and aliases without
+  clearing the independent file:// handler. External MIME consumers read the
+  same freedesktop files. Use [key_file](../../docs/key-file.md) for parsing
+  explicit user choices and rewriting AppImage launchers.
 * **Bundled apps first.** Enter opens text (`editor/formats.opensByDefault`)
   in the bundled editor and plays audio in the bundled player unless the
   user's own `mimeapps.list` names another app for the type
-  (`hasExplicitDefault`: GIO's default alone is whatever was installed first,
-  not a choice). PDFs use the bundled viewer unless GIO's default is another
-  app (`hasAlternativeDefault`). A failed launch reports GLib's reason
+  (`hasExplicitDefault`: the implicit system default alone is whatever was installed first,
+  not a choice). PDFs use the bundled viewer unless the native default is another
+  app (`hasAlternativeDefault`). A failed launch reports the native error
   (`associations.Why`) in the status bar and the log.
 
 * **AppImages:** `appimage.zig` reads type-2 metadata through bounded,
   timed `unsquashfs` calls on the directory worker; never run AppRun or the
   AppImage to inspect it. Publish only the rewritten launcher and icon in
-  XDG data, preserving existing MIME defaults. Registration keeps the image
+  XDG data, preserving existing MIME defaults. Validate the serialized Exec
+  with the shared native desktop-entry parser before making the image
+  executable. Native mime_handlers.registerIn writes only the user
+  mimeapps.list, preserving explicit and implicit existing handlers and
+  claiming only otherwise unhandled URL schemes. Registration keeps the image
   in place, uses its canonical absolute path and drops bundled TryExec,
   working-directory, desktop-action and D-Bus activation references.
 
 ## Trash
 
-* **Moving in stays on `gio trash`** (which knows the per-volume rules).
-  On Linux, Empty Trash uses the native home-Trash backend: it removes
+* **Moving in is `trash_put.zig`**, for every program here that trashes
+  (Files, Images, the desktop, the dock, `rediwm-keys`): std and `platform`
+  only. It renames and never copies. An item on another filesystem goes to that
+  volume's own Trash, with the checks a volume from anywhere needs; system
+  mounts and Btrfs subvolumes that are not mounted have none. It was compared
+  with `gio trash` case by case: only names too long for `.trashinfo` differ
+  (cut here, refused there). Call it from a worker thread.
+* On Linux, Empty Trash uses the native home-Trash backend: it removes
   payloads and their matching metadata and preserves unrelated metadata.
-  On other platforms it uses `gio trash --empty` followed by
+  Other platforms delete entry by entry, followed by
   `trash.sweepOrphans`. These, Delete and permanent deletion from the Trash
   view are I/O service jobs (`io_deletion.zig` on its workers,
-  `app_service.zig` in the window). Tests use scratch Trash directories
-  and substitute GIO only for operations that still call it.
+  `app_service.zig` in the window). Tests use scratch Trash directories.
 * **Home trash only.** Per-volume trashes (`$topdir/.Trash-$uid`) are not
-  listed or restored; only the non-Linux GIO Empty Trash fallback can
-  reach them. Per-volume `Path=` is relative to the volume and arrives
+  listed, restored or emptied, though items from other drives go there.
+  Per-volume `Path=` is relative to the volume and arrives
   from removable media, so support needs containment checks (reject `..`,
   check `.Trash` sticky bits).
 * **Restore never overwrites.** The destination name comes from `Path=`, not
@@ -377,7 +406,7 @@ composition silently stops after a window switch.
   window that writes the host's wake fd, and `partial` reads "At least".
 * Tests: `trash_tests.zig`, `app_trash_tests.zig`, `trash_totals_tests.zig`,
   `trash_properties_tests.zig`, `tests/files_trash.py`
-  (keyboard driven, filesystem as ground truth, fake `gio`).
+  (keyboard driven, filesystem as ground truth).
 
 ## Git
 
@@ -445,14 +474,14 @@ configuration is not checked).
 
 ## Thumbnails
 
-* **Decoding avoids GdkPixbuf for JPEG and PNG.** Current gdk-pixbuf routes
-  them through sandboxed glycin loader processes and ignores scaled decode (a
-  12 MP JPEG costs ~150 ms). `thumb_codec.c` decodes JPEG at 1/2–1/8 inside
-  libjpeg's DCT and streams PNG rows into an area-averaging downscaler, so no
-  full raster exists. Whatever it reports unsupported (WebP, GIF, SVG,
-  interlaced PNG, CMYK JPEG) falls back to `images/decode.zig` (`loadWith`
-  with a box), which the viewer's `loader.zig` also re-exports. Re-measure
-  before "simplifying" this.
+* **Originals decode in the isolated worker** (`images/decode.zig`,
+  `loadWith` with a box; the viewer's `loader.zig` shares it), one process per
+  image: opening a folder must not feed foreign files to a C library inside
+  Files. The worker reads JPEG and PNG through `thumb_codec.c`, which decodes
+  JPEG at 1/2–1/8 inside libjpeg's DCT and streams PNG rows into an
+  area-averaging downscaler, so no full raster exists. Files itself calls that
+  codec only for the shared cache, the video helper's output, and originals on
+  FreeBSD, which has no worker. Re-measure before changing this.
 * **One thumbnail service per process** (`thumbs.zig`): two nice'd workers
   and a single eventfd. The UI gathers current viewport requests from all
   windows, queues visible rows before nearby prefetch, and reserves at most
@@ -475,10 +504,10 @@ configuration is not checked).
 
 ## Devices
 
-* **Transport vs policy.** `src/storage/volumes.c` is a GLib thread holding a GDBus
-  object-manager client for UDisks2 on the system bus (not `src/dbus`, which
-  is tied to the compositor's `wl.EventLoop`). It only publishes raw records
-  and runs Mount/Unmount with interactive polkit authorization. What to list,
+* **Transport vs policy.** The worker in `src/storage/volume_bus.zig` runs
+  `src/dbus` on its own Wayland event loop. It tracks UDisks2 objects by
+  provider and incarnation. Only manual calls allow interactive authorization.
+  What to list,
   the label and the stick/drive icon are `src/storage/volumes.zig`'s `shown`/`kindOf`.
   `HintIgnore` hides EFI partitions; `HintSystem` volumes mounted outside
   `/run/media`, `/media` and `/mnt` (`/`, `/home`, `/boot`) are hidden by the
@@ -555,12 +584,10 @@ control bytes are refused because terminal paste would alter them.
 (`enabled` turns torrents on or off as a whole); downloads show in the shell's
 Transfers panel, not in Files;
 `app_torrent_rows.zig` owns folder-row matching, controls and hover details; `torrents.zig` is a bounded,
-nonblocking SOCK_SEQPACKET subscriber (`slot.torrents`). `torrent/helper.cpp`
-owns libtorrent and persistent resume data, and has no tray icon of its own.
-Its parts are `helper_transfers.cpp`, `helper_deletion.cpp`, `helper_peers.cpp`
-and `helper_session.cpp`. All share `helper.hpp` in `namespace helper`. State
-shared between parts is an `inline` variable there. State of one part stays
-`static` in it.
+nonblocking SOCK_SEQPACKET subscriber (`slot.torrents`). `torrent/helper.zig`
+owns the engine and persistent resume data, and has no tray icon of its own.
+`bridge.cpp` is the only file that includes libtorrent: no policy and no file
+handling of ours goes there.
 The helper survives Files closing; no torrent state belongs to a window.
 See `docs/files-torrents.md` for dependencies, storage and lifecycle.
 

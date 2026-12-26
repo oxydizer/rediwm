@@ -15,25 +15,17 @@
 const i18n = @import("i18n");
 const std = @import("std");
 const Child = @import("child.zig");
-const wl = @import("wayland").server.wl;
 
 const dbus = @import("dbus");
-const wire = dbus.wire;
 const Server = @import("../Server.zig");
 const Lock = @import("lock.zig").Lock;
-const power_inhibitors = @import("power_inhibitors.zig");
-const power_session = @import("power_session.zig");
+const Link = @import("power_link.zig");
 const power_capabilities = @import("power_capabilities.zig");
-const power_bus = @import("power_bus.zig");
 const power_requests = @import("power_requests.zig");
 
-const log = std.log.scoped(.power);
 const login = @import("login_manager.zig");
 
-pub const call_timeout_ms: u32 = 5000;
-/// How long PrepareForSleep waits for the lock to reach the screen. logind
-/// itself gives up on delay inhibitors after InhibitDelayMaxSec (5 s default).
-pub const sleep_lock_timeout_ms: i32 = 2000;
+pub const call_timeout_ms = Link.call_timeout_ms;
 
 pub const Kind = enum {
     poweroff,
@@ -100,9 +92,7 @@ pub fn commandArgv(buf: *[4][]const u8, kind: Kind, ask_password: bool, no_block
 pub const Manager = struct {
     server: *Server,
     allocator: std.mem.Allocator,
-    conn: ?*dbus.Connection = null,
-    signal_sender: ?[]const u8 = null,
-    hello_done: bool = false,
+    link: Link,
     introspect_done: bool = false,
     has_with_flags: bool = false,
     has_list_inhibitors: bool = false,
@@ -117,95 +107,144 @@ pub const Manager = struct {
     /// argv[0] of `command_child`, for its log lines.
     command_tool: []const u8 = "",
     closing: bool = false,
-    lid_fd: ?std.posix.fd_t = null,
-    lid_pending: bool = false,
-    /// The "sleep" delay inhibitor held while `lock_on_suspend` is on.
-    sleep_fd: ?std.posix.fd_t = null,
-    sleep_pending: bool = false,
-    /// PrepareForSleep(true) until the lock covers every output.
-    sleep_waiting: bool = false,
-    sleep_timer: ?*wl.EventSource = null,
-    /// This login's logind session object, for Lock and LockedHint.
-    session_path: ?[]u8 = null,
-    session_pending: bool = false,
-    /// What the lock last announced, and what logind was last told.
-    locked: bool = false,
-    locked_hint: ?bool = null,
-    owner_generation: u64 = 0,
-    owner_changed: bool = false,
-
-    pub const Inhibitor = login.Inhibitor;
-    pub const OwnerRequest = struct { manager: *Manager, generation: u64, inhibitor: Inhibitor = .lid };
-
-    pub const wantsInhibitor = power_inhibitors.wantsInhibitor;
-    pub const inhibitorFd = power_inhibitors.inhibitorFd;
-    pub const inhibitorPending = power_inhibitors.inhibitorPending;
-    pub const releaseInhibitor = power_inhibitors.releaseInhibitor;
-    pub const syncInhibitors = power_inhibitors.syncInhibitors;
-    pub const acquireInhibitor = power_inhibitors.acquireInhibitor;
-    pub const resetSignalOwner = power_inhibitors.resetSignalOwner;
-    pub const lockForSleep = power_inhibitors.lockForSleep;
-    pub const lockCovered = power_inhibitors.lockCovered;
-    pub const finishSleepWait = power_inhibitors.finishSleepWait;
-    pub const lockChanged = power_inhibitors.lockChanged;
-
-    // ---- lock before sleep, logind Lock and LockedHint --------------------
-
-    pub const watchSession = power_session.watchSession;
-    pub const forgetSession = power_session.forgetSession;
-    pub const syncLockedHint = power_session.syncLockedHint;
-    pub const onDisconnect = power_session.onDisconnect;
-    pub const watchSignalOwner = power_session.watchSignalOwner;
-
     pub fn create(server: *Server, allocator: std.mem.Allocator) !*Manager {
         const mgr = try allocator.create(Manager);
-        mgr.* = .{ .server = server, .allocator = allocator };
+        mgr.* = .{
+            .server = server,
+            .allocator = allocator,
+            .link = .{
+                .allocator = allocator,
+                .loop = server.wl_server.getEventLoop(),
+                .environ = server.environ,
+                .session_id = if (server.greeter_mode) null else server.environ.getPosix("REDIWM_LOGIN_SESSION"),
+                .context = mgr,
+                .wants = wantsInhibitor,
+                .lid_acquired = lidAcquired,
+                .session_resolved = sessionResolved,
+                .lock = startLock,
+                .schedule = schedule,
+                .sleep = sleep,
+                .inspect = inspect,
+                .reset = reset,
+                .unavailable = unavailable,
+            },
+        };
         mgr.ensureConnected();
         return mgr;
     }
 
-    pub const isAvailable = power_capabilities.isAvailable;
-    pub const unavailableExplanation = power_capabilities.unavailableExplanation;
-    pub const setCapability = power_capabilities.setCapability;
-    pub const probeCapabilities = power_capabilities.probeCapabilities;
-    pub const maybeProbe = power_capabilities.maybeProbe;
-    pub const queryProbe = power_capabilities.queryProbe;
-    pub const finishProbeReply = power_capabilities.finishProbeReply;
+    const Capabilities = power_capabilities.For(Manager);
+    const Requests = power_requests.For(Manager);
+    pub const isAvailable = Capabilities.isAvailable;
+    pub const unavailableExplanation = Capabilities.unavailableExplanation;
+    pub const setCapability = Capabilities.setCapability;
+    pub const probeCapabilities = Capabilities.probeCapabilities;
+    pub const maybeProbe = Capabilities.maybeProbe;
+    pub const queryProbe = Capabilities.queryProbe;
+    pub const finishProbeReply = Capabilities.finishProbeReply;
 
     pub fn ensureConnected(self: *Manager) void {
-        _ = self.connection() catch {};
+        _ = self.link.connection() catch {};
     }
 
     pub fn deinit(self: *Manager) void {
         self.closing = true;
-        self.releaseInhibitor(.lid);
-        self.releaseInhibitor(.sleep);
-        if (self.sleep_timer) |timer| timer.remove();
         if (self.command_child) |child| child.detach();
-        if (self.conn) |conn| conn.destroy();
-        if (self.signal_sender) |sender| self.allocator.free(sender);
-        if (self.session_path) |path| self.allocator.free(path);
+        self.link.deinit();
         self.allocator.destroy(self);
     }
 
-    pub const requestPowerOff = power_requests.requestPowerOff;
-    pub const requestReboot = power_requests.requestReboot;
-    pub const requestSuspend = power_requests.requestSuspend;
-    pub const requestPowerOffAuto = power_requests.requestPowerOffAuto;
-    pub const requestRebootAuto = power_requests.requestRebootAuto;
-    pub const requestSuspendAuto = power_requests.requestSuspendAuto;
-    pub const request = power_requests.request;
-    pub const beginRequest = power_requests.beginRequest;
-    pub const startCommand = power_requests.startCommand;
-    pub const queryCapability = power_requests.queryCapability;
-    pub const callAction = power_requests.callAction;
-    pub const queryInhibitors = power_requests.queryInhibitors;
-    pub const handleInhibitors = power_requests.handleInhibitors;
-    pub const failed = power_requests.failed;
-    pub const failedMsg = power_requests.failedMsg;
-    pub const report = power_requests.report;
+    pub const requestPowerOff = Requests.requestPowerOff;
+    pub const requestReboot = Requests.requestReboot;
+    pub const requestSuspend = Requests.requestSuspend;
+    pub const requestPowerOffAuto = Requests.requestPowerOffAuto;
+    pub const requestRebootAuto = Requests.requestRebootAuto;
+    pub const requestSuspendAuto = Requests.requestSuspendAuto;
+    pub const request = Requests.request;
+    pub const beginRequest = Requests.beginRequest;
+    pub const startCommand = Requests.startCommand;
+    pub const queryCapability = Requests.queryCapability;
+    pub const callAction = Requests.callAction;
+    pub const queryInhibitors = Requests.queryInhibitors;
+    pub const handleInhibitors = Requests.handleInhibitors;
+    pub const failed = Requests.failed;
+    pub const failedMsg = Requests.failedMsg;
+    pub const report = Requests.report;
 
-    pub const connection = power_bus.connection;
-    pub const subscribeSignals = power_bus.subscribeSignals;
-    pub const inspectApi = power_bus.inspectApi;
+    pub fn powerIo(self: *Manager) std.Io {
+        return self.server.io;
+    }
+
+    pub fn reportPowerFailure(self: *Manager, title: []const u8, why: []const u8) void {
+        if (self.server.notifications) |notifications|
+            _ = notifications.postNotification(i18n.tr("Power"), 0, "", title, why, &.{}, 1, false, true, 4000, "", null) catch {};
+    }
+
+    pub fn capabilitiesChanged(self: *Manager) void {
+        var iterator = self.server.outputs.iterator(.forward);
+        while (iterator.next()) |out| if (out.power_menu) |menu| menu.refreshCapabilities();
+    }
+
+    fn from(context: *anyopaque) *Manager {
+        return @ptrCast(@alignCast(context));
+    }
+
+    fn reset(context: *anyopaque) void {
+        const self = from(context);
+        self.introspect_done = false;
+        self.has_with_flags = false;
+        self.has_list_inhibitors = false;
+    }
+
+    fn inspect(context: *anyopaque, conn: *dbus.Connection) void {
+        Capabilities.inspectApi(from(context), conn);
+    }
+
+    fn unavailable(context: *anyopaque, err: dbus.Connection.Failure) void {
+        const self = from(context);
+        const req = self.pending orelse return;
+        if (login.usesCommand(req.kind.loginAction())) return;
+        self.pending = null;
+        self.failed(req.kind, i18n.tr("Could not reach the system's power service."), err);
+    }
+
+    fn wantsInhibitor(context: *anyopaque, which: login.Inhibitor) bool {
+        const self = from(context);
+        if (self.server.greeter_mode) return false;
+        // Let logind (or the new active desktop) own lid events after a VT switch.
+        if (which == .lid) if (self.server.session) |session| if (!session.active) return false;
+        return switch (which) {
+            .lid => self.server.power_policy.enabled() or switch (self.server.config.compositor.lid_close) {
+                .ignore, .power_off => true,
+                else => false,
+            },
+            .sleep => self.server.power_policy.lockOnSuspend(self.server),
+        };
+    }
+
+    fn sessionResolved(context: *anyopaque) void {
+        const server = from(context).server;
+        server.brightness.sessionResolved();
+        server.keyboard_brightness.sessionResolved();
+    }
+
+    fn lidAcquired(context: *anyopaque) void {
+        from(context).server.power_policy.reconcileLid();
+    }
+
+    fn startLock(context: *anyopaque) bool {
+        const server = from(context).server;
+        if (server.locker == null) Lock.start(server);
+        const lock = server.locker orelse return false;
+        return !lock.covered();
+    }
+
+    fn schedule(context: *anyopaque) void {
+        from(context).server.scheduleFrames();
+    }
+
+    fn sleep(context: *anyopaque, starting: bool) void {
+        const server = from(context).server;
+        if (starting) server.deactivateSession() else server.reactivateSession();
+    }
 };

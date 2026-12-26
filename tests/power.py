@@ -26,6 +26,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -76,6 +77,8 @@ XML = XML.replace("</interface>", "<method name='Inhibit'>"
                   "</interface>")
 SESSION_XML = ("<node><interface name='org.freedesktop.login1.Session'>"
                "<method name='SetLockedHint'><arg type='b' direction='in'/></method>"
+               "<method name='SetBrightness'><arg type='s' direction='in'/>"
+               "<arg type='s' direction='in'/><arg type='u' direction='in'/></method>"
                "<signal name='Lock'/><signal name='Unlock'/>"
                "</interface></node>")
 SESSION_PATH = "/org/freedesktop/login1/session/_31"
@@ -111,6 +114,31 @@ def call(c, sender, path, iface, method, params, invocation):
     elif method == "GetSession":
         print(json.dumps({"method": method, "id": params.unpack()[0]}), flush=True)
         invocation.return_value(GLib.Variant("(o)", (SESSION_PATH,)))
+    elif method == "SetBrightness":
+        from pathlib import Path
+        subsystem, name, value = params.unpack()
+        print(json.dumps(dict(method=method, subsystem=subsystem, device=name, value=value)), flush=True)
+        if "FAKE_BACKLIGHT_ROOT" not in os.environ:
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+            return
+        root = Path(os.environ["FAKE_BACKLIGHT_ROOT"])
+        mode = (root / "mode").read_text()
+        if mode in ("UnknownMethod", "AccessDenied"):
+            invocation.return_dbus_error("org.freedesktop.DBus.Error." + mode, mode)
+            return
+        def write():
+            actual = value - 18 if mode == "round" else value
+            if mode == "unplug":
+                (root / subsystem / name).rename(root / "unplugged")
+            else:
+                (root / subsystem / name / "brightness").write_text(str(actual))
+            if mode != "timeout":
+                invocation.return_value(None)
+            return False
+        if mode == "delay":
+            GLib.timeout_add(160, write)
+        else:
+            write()
     elif method == "SetLockedHint":
         print(json.dumps({"method": method, "locked": params.unpack()[0]}), flush=True)
         invocation.return_value(None)
@@ -312,16 +340,6 @@ def drain_capability_probe(fake):
         line = fake.stdout.readline()
         assert line, "fake logind exited"
         assert json.loads(line) == {"method": expected}
-
-
-def is_pid_running(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
 
 
 def without_systemd(argv):
@@ -948,72 +966,64 @@ def test_prepare_for_shutdown_waits_for_sigterm(system_bus_address):
     print("power: shutdown preparation preserves the session; SIGTERM exits without restarting Xwayland")
 
 
-def test_compositor_clean_termination_on_sigterm(system_bus_address):
-    """Compositor catches SIGTERM, terminates owned helpers, and exits cleanly with 0."""
-    with tempfile.TemporaryDirectory(prefix="rediwm-power-test-") as directory:
-        tmp = Path(directory)
-        fake = start_fake({"FAKE_LOGIND_CAP": "yes"})
-        try:
-            process, log = spawn(tmp, system_bus_address)
-            try:
-                with IPCClient(tmp, timeout=15) as ipc:
-                    ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                    res = ipc.action("spawn", {"argv": ["/bin/sleep", "3601"]})
-
-                    def get_helper_pids():
-                        try:
-                            out = subprocess.check_output(["pgrep", "-f", "sleep 3601"], text=True)
-                            return [int(p) for p in out.strip().split() if p]
-                        except subprocess.CalledProcessError:
-                            return []
-
-                    wait_for(lambda: len(get_helper_pids()) > 0, "sleep helper running")
-                    helper_pids = get_helper_pids()
-
-                    process.terminate()
-                    rc = process.wait(timeout=5)
-                    assert rc == 0, f"compositor exited with code {rc}"
-                    wait_for(lambda: "received SIGTERM; requesting clean termination" in log_text(tmp),
-                             "SIGTERM receipt logged")
-                    wait_for(lambda: all(not is_pid_running(p) for p in helper_pids),
-                             "owned helper terminated")
-            finally:
-                if process.poll() is None:
-                    stop_process(process)
-                log.close()
-        finally:
-            fake.terminate()
-            fake.wait(timeout=3)
-    print("power: compositor catches SIGTERM, cleans up helpers, and exits with code 0")
-
-
-def test_stuck_helper_does_not_block_shutdown(system_bus_address):
+def check_owned_shutdown(system_bus_address, stuck):
+    # IPC spawn launches user applications, which pass to the supervisor.
+    # Autostart uses the compositor's tracked helper process group.
     with tempfile.TemporaryDirectory(prefix="rediwm-shutdown-test-") as directory:
         tmp = Path(directory)
-        hook = tmp / "wait_hook.so"
-        subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
-                        str(Path(__file__).with_name("shutdown_wait_hook.c")),
-                        "-o", str(hook), "-ldl"], check=True)
-        marker = tmp / "stuck.pid"
+        marker = tmp / "helper.pid"
         helper = tmp / "helper.py"
-        helper.write_text("import os, signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-                          + f"open({str(marker)!r}, 'w').write(str(os.getpid()))\ntime.sleep(60)\n")
-        process, log = spawn_compositor(tmp, config_content=CONFIG, env_extra={
-            "DBUS_SESSION_BUS_ADDRESS": "", "DBUS_SYSTEM_BUS_ADDRESS": system_bus_address,
-            "LD_PRELOAD": str(hook), "REDIWM_TEST_STUCK_PID": str(marker),
-        })
+        helper.write_text(
+            "import os, signal, sys, time\n"
+            "from pathlib import Path\n"
+            "def terminate(*args):\n"
+            "    Path('received-term').touch()\n"
+            "    if sys.argv[1] == 'normal': sys.exit(0)\n"
+            "signal.signal(signal.SIGTERM, terminate)\n"
+            "os.chdir(Path(__file__).parent)\n"
+            "Path('helper.pid').write_text(str(os.getpid()))\n"
+            "time.sleep(60)\n"
+        )
+        command = "exec " + shlex.join([sys.executable, str(helper), "stuck" if stuck else "normal"])
+        config = CONFIG + f"\n[[autostart]]\ncmd = {json.dumps(command)}\n"
+        extra = {}
+        if stuck:
+            # Keep the waitpid trap for implementations using libc. The
+            # Linux pidfd backend uses a direct nonblocking wait4 instead.
+            hook = tmp / "wait_hook.so"
+            subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                            str(Path(__file__).with_name("shutdown_wait_hook.c")),
+                            "-o", str(hook), "-ldl"], check=True)
+            extra.update(LD_PRELOAD=str(hook), REDIWM_TEST_STUCK_PID=str(marker))
+        process, log = spawn(tmp, system_bus_address, config=config, env_extra=extra)
+        handle = None
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                ipc.action("spawn", {"argv": [sys.executable, str(helper)]})
-                wait_for(lambda: marker.exists() and marker.read_text().strip(), "helper ready")
+                wait_for(lambda: marker.exists() and marker.read_text().strip(), "owned helper ready")
+                handle = os.pidfd_open(int(marker.read_text()))
+                assert not select.select([handle], [], [], 0)[0]
                 process.terminate()
                 assert process.wait(timeout=5) == 0, log_text(tmp)
-                assert "leaving 1 killed helper(s) to session teardown" in log_text(tmp)
+                assert "received SIGTERM; requesting clean termination" in log_text(tmp)
+                assert "stopping 1 session-owned helpers" in log_text(tmp), log_text(tmp)
+                assert (tmp / "received-term").exists(), "owned helper did not receive SIGTERM"
+                assert select.select([handle], [], [], 2)[0], "owned helper survived shutdown"
         finally:
+            if handle is not None:
+                os.close(handle)
             stop_process(process)
             log.close()
-    print("power: a killed helper stuck in kernel I/O cannot block compositor shutdown")
+
+
+def test_compositor_clean_termination_on_sigterm(system_bus_address):
+    check_owned_shutdown(system_bus_address, False)
+    print("power: compositor catches SIGTERM, cleans up its helper and exits with code 0")
+
+
+def test_stuck_helper_does_not_block_shutdown(system_bus_address):
+    check_owned_shutdown(system_bus_address, True)
+    print("power: an unresponsive helper cannot block compositor shutdown")
 
 
 def test_lid_ignore_inhibitor(system_bus_address):

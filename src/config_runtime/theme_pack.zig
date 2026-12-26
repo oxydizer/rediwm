@@ -1,6 +1,7 @@
 //! Explicit pack actions share one path between Appearance and IPC.
 const std = @import("std");
-const Server = @import("../Server.zig");
+const service_host = @import("../service_host.zig");
+const Server = service_host.Server;
 const config = @import("config");
 
 const jobs = @import("save_jobs.zig");
@@ -25,7 +26,7 @@ pub fn applyThen(server: *Server, id: []const u8, context: []const u8, done: *co
 }
 
 fn select(server: *Server, id: []const u8, reset_overrides: bool, reply: ?jobs.Reply, after: ?After) !void {
-    if (server.greeter_mode or server.locker != null) return error.SessionLocked;
+    if (server.locker != null or (!service_host.in_settings and server.greeter_mode)) return error.SessionLocked;
     if (!config.theme_pack.validId(id)) return error.ThemeNotFound;
     const disk = server.config_disk orelse return error.ConfigDiskUnavailable;
     if (server.config.path.len == 0) return error.NoConfigPath;
@@ -78,7 +79,7 @@ const Select = struct {
         } else if (self.reply) |target| {
             target.send(owner, status);
         } else {
-            status catch |err| @import("../control_center/sections/appearance_themes.zig").themeFailure(owner, err);
+            status catch |err| if (service_host.in_settings) owner.themeFailed(err) else std.log.warn("theme change failed: {s}", .{@errorName(err)});
         }
     }
 
@@ -123,6 +124,7 @@ pub fn configureIcons(server: *Server) void {
             return;
         };
         server.icon_theme_cfg = svc.cfg;
+        if (service_host.in_settings) return;
         if (server.notifications) |manager| manager.iconThemeChanged();
         if (server.desktop) |desktop| desktop.app.worker.updateTheme(svc.cfg);
     }

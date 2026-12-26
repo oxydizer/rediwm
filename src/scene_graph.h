@@ -14,9 +14,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <wayland-server-protocol.h>
-#include <wlr/render/color.h>
-#include <wlr/render/pass.h>
-#include <wlr/util/box.h>
+#include "node_core.h"
 #include "scene_sector.h"
 
 // Source space to layout space: p -> scale * p + (tx, ty). Uniform scale only;
@@ -66,8 +64,9 @@ struct rediwm_snap {
   int x, y, width, height;
 };
 static inline struct rediwm_snap rediwm_edges_snap(struct rediwm_edges e) {
-  const int x = lround(e.x1), y = lround(e.y1);
-  return (struct rediwm_snap){x, y, (int)lround(e.x2) - x, (int)lround(e.y2) - y};
+  const int64_t x = llround(e.x1), y = llround(e.y1);
+  return (struct rediwm_snap){rediwm_node_coordinate(x), rediwm_node_coordinate(y),
+      rediwm_node_coordinate(llround(e.x2) - x), rediwm_node_coordinate(llround(e.y2) - y)};
 }
 
 // Stage 4 of docs/plans/scene-graph.md: one rounded-rectangle shape clips every
@@ -127,11 +126,12 @@ struct rediwm_clip {
 // Signed distance, negative inside, to a simple polygon of `n` vertices: the
 // nearest edge, signed by an even-odd crossing count, so either winding works.
 // The fragment shader (scene_pass.c) walks the same edges in the same order.
-static inline double rediwm_sd_polygon(double px, double py, const double v[][2], int n) {
-  double d = (px - v[0][0]) * (px - v[0][0]) + (py - v[0][1]) * (py - v[0][1]);
+// `v` holds x, y pairs: Zig's C translation loses const on nested arrays.
+static inline double rediwm_sd_polygon(double px, double py, const double *v, int n) {
+  double d = (px - v[0]) * (px - v[0]) + (py - v[1]) * (py - v[1]);
   double s = 1;
   for (int i = 0; i < n; i++) {
-    const double *a = v[i], *b = v[i + 1 < n ? i + 1 : 0];
+    const double *a = v + 2 * i, *b = v + (i + 1 < n ? 2 * (i + 1) : 0);
     const double ex = b[0] - a[0], ey = b[1] - a[1], wx = px - a[0], wy = py - a[1];
     const double len2 = ex * ex + ey * ey;
     double h = (wx * ex + wy * ey) / (len2 > 1e-4 ? len2 : 1e-4);
@@ -173,7 +173,7 @@ static inline double rediwm_poly_inset(const double v[][2], int n, const struct 
   const double limit = (w < h ? w : h) / 2;
   for (double inset = 0; inset < limit; inset += 1) {
     const double x1 = box->x1 + inset, y1 = box->y1 + inset, x2 = box->x2 - inset, y2 = box->y2 - inset;
-    if (rediwm_sd_polygon((x1 + x2) / 2, (y1 + y2) / 2, v, n) >= 0) continue;
+    if (rediwm_sd_polygon((x1 + x2) / 2, (y1 + y2) / 2, &v[0][0], n) >= 0) continue;
     bool crossed = false;
     for (int i = 0; i < n && !crossed; i++)
       crossed = rediwm_seg_hits_rect(v[i], v[i + 1 < n ? i + 1 : 0], x1, y1, x2, y2);
@@ -241,10 +241,10 @@ static inline double rediwm_coverage(double d) {
 static inline double rediwm_clip_distance(const struct rediwm_clip *clip, double px,
                                           double py) {
   if (clip->sector.radii[1] > 0) return rediwm_sd_sector(px, py, &clip->sector);
-  if (clip->poly_count) return rediwm_sd_polygon(px, py, clip->poly, clip->poly_count);
+  if (clip->poly_count) return rediwm_sd_polygon(px, py, &clip->poly[0][0], clip->poly_count);
   return rediwm_sd_rounded_box(px, py, clip->edges.x1, clip->edges.y1,
                                clip->edges.x2 - clip->edges.x1,
-                               clip->edges.y2 - clip->edges.y1, clip->radii);
+                               clip->edges.y2 - clip->edges.y1, &clip->radii[0]);
 }
 // A conservative cover of the pixels the shape fully covers, on the grid of the
 // space the clip is in: its snapped rectangle minus a square at each corner two
@@ -475,15 +475,15 @@ struct rediwm_content {
   // draws the leaf as it is, so a zeroed content is the plain one.
   float dim_brightness, dim_saturation;
   float color[4];
-  struct wlr_fbox src_box;
+  struct rediwm_source_box src_box;
   // `rediwm_buffer.sector_rect`: a zero width is the whole radially mapped image.
   float sector_rect[4];
   enum wl_output_transform transform;
-  enum wlr_scale_filter_mode filter_mode;
-  enum wlr_color_transfer_function transfer_function;
-  enum wlr_color_named_primaries primaries;
-  enum wlr_color_encoding color_encoding;
-  enum wlr_color_range color_range;
+  uint32_t filter_mode;
+  uint32_t transfer_function;
+  uint32_t primaries;
+  uint32_t color_encoding;
+  uint32_t color_range;
   // `rediwm_buffer.contrast_effect`: the serial of the glass effect whose blur
   // colors this item (rediwm_scene_pass_add_texture_contrast); 0 for none.
   uint32_t smoke_revision;
@@ -497,13 +497,13 @@ static inline bool rediwm_content_equal(const struct rediwm_content *a,
   return a->liquid.frame.width == b->liquid.frame.width &&
          (!a->liquid.frame.width || (a->liquid.vertical == b->liquid.vertical &&
           !memcmp(&a->liquid.frame, &b->liquid.frame, sizeof(a->liquid.frame)) &&
-          !memcmp(a->liquid.upper, b->liquid.upper, sizeof(a->liquid.upper)) &&
-          !memcmp(a->liquid.lower, b->liquid.lower, sizeof(a->liquid.lower)) &&
-          !memcmp(a->liquid.bow, b->liquid.bow, sizeof(a->liquid.bow)) &&
-          !memcmp(a->liquid.lift, b->liquid.lift, sizeof(a->liquid.lift)))) &&
+          !memcmp(&a->liquid.upper, &b->liquid.upper, sizeof(a->liquid.upper)) &&
+          !memcmp(&a->liquid.lower, &b->liquid.lower, sizeof(a->liquid.lower)) &&
+          !memcmp(&a->liquid.bow, &b->liquid.bow, sizeof(a->liquid.bow)) &&
+          !memcmp(&a->liquid.lift, &b->liquid.lift, sizeof(a->liquid.lift)))) &&
          a->bend.span == b->bend.span && (!a->bend.span ||
          (a->bend.pin == b->bend.pin && a->bend.vertical == b->bend.vertical &&
-          !memcmp(a->bend.offsets, b->bend.offsets, sizeof(a->bend.offsets)))) &&
+          !memcmp(&a->bend.offsets, &b->bend.offsets, sizeof(a->bend.offsets)))) &&
          a->opacity == b->opacity && a->dim_brightness == b->dim_brightness &&
          a->dim_saturation == b->dim_saturation && a->color[0] == b->color[0] &&
          a->color[1] == b->color[1] && a->color[2] == b->color[2] &&
@@ -522,9 +522,9 @@ static inline bool rediwm_content_equal(const struct rediwm_content *a,
 }
 // Content scaled by anything but 1:1 is always filtered bilinearly: a nearest
 // filter chosen for pixel-exact content would shimmer under zoom.
-static inline enum wlr_scale_filter_mode
-rediwm_filter_at_scale(double scale, enum wlr_scale_filter_mode requested) {
-  return scale == 1 ? requested : WLR_SCALE_FILTER_BILINEAR;
+static inline uint32_t
+rediwm_filter_at_scale(double scale, uint32_t requested) {
+  return scale == 1 ? requested : REDIWM_FILTER_BILINEAR;
 }
 
 // One leaf of the resolved graph.
@@ -533,7 +533,7 @@ struct rediwm_item {
   // Stable for the leaf's life, never 0 for a projected leaf; 0 for the items of
   // nodes outside the projection. Damage events name leaves by it.
   uint64_t id;
-  struct wlr_box viewport; // Hard layout-space clip for the whole window, including popups.
+  struct rediwm_snap viewport; // Hard layout-space clip for the whole window, including popups.
   uint64_t home_output; // scene output serial, or 0 for an unrestricted item
   // Every node from the leaf to the root of its group is enabled. Whether the
   // item has any pixels once rounded is the presenter's to add.
@@ -559,3 +559,69 @@ struct rediwm_item {
     const struct rediwm_glass_region *blur_region; // client effects only
   }; // exclusive procedural kinds; ordinary items do not grow for optional effects
 };
+
+// Both the compositor projection and independent outputs resolve a buffer
+// into the same item. An effect already has its target's effective footprint.
+static inline void rediwm_item_set_buffer(struct rediwm_item *item,
+                                         const struct rediwm_buffer *buffer, float opacity) {
+  if (item->kind != REDIWM_ITEM_EFFECT) rediwm_buffer_size(buffer, &item->width, &item->height);
+  struct rediwm_content *content = &item->content;
+  content->src_box = buffer->src_box;
+  memcpy(&content->sector_rect[0], &buffer->sector_rect[0], sizeof(content->sector_rect));
+  content->transform = buffer->transform;
+  content->opacity = opacity;
+  content->filter_mode = rediwm_filter_at_scale(item->scale, buffer->filter_mode);
+  content->transfer_function = buffer->transfer_function;
+  content->primaries = buffer->primaries;
+  content->color_encoding = buffer->color_encoding;
+  content->color_range = buffer->color_range;
+  content->smoke_revision = buffer->smoke_revision;
+  content->contrast_effect = buffer->contrast_effect;
+  memcpy(&content->contrast_under[0], &buffer->contrast_under[0], sizeof(content->contrast_under));
+}
+
+static inline bool rediwm_snap_contains(struct rediwm_snap box, double x, double y) {
+  return x >= box.x && y >= box.y && x < (double)box.x + box.width && y < (double)box.y + box.height;
+}
+
+// Invert the very same rounded edges, bend and pressure displacement used
+// for presentation. A grab keeps reporting coordinates outside the leaf.
+static inline bool rediwm_item_local(const struct rediwm_item *item, struct rediwm_snap box,
+                                    struct rediwm_buffer *buffer, double gx, double gy, bool grabbed,
+                                    double *sx, double *sy) {
+  if (box.width <= 0 || box.height <= 0) return false;
+  if (!grabbed && item->viewport.width && !rediwm_snap_contains(item->viewport, gx, gy)) return false;
+  const struct rediwm_bend bend = item->content.bend;
+  const int offset = rediwm_bend_offset(bend, (int)floor(bend.vertical ? gx : gy));
+  const struct rediwm_liquid *flow = &item->content.liquid;
+  double local_x = gx - (bend.vertical ? 0 : offset);
+  double local_y = gy - (bend.vertical ? offset : 0);
+  if (flow->frame.width) {
+    local_x -= flow->frame.x;
+    local_y -= flow->frame.y;
+    liquid_point(flow, &local_x, &local_y, true);
+    local_x += flow->frame.x;
+    local_y += flow->frame.y;
+  }
+  if (!grabbed) {
+    const double px = floor(local_x), py = floor(local_y);
+    if (!rediwm_snap_contains(box, px, py)) return false;
+    if (item->has_reveal && !rediwm_snap_contains(rediwm_edges_snap(item->reveal), px, py)) return false;
+  }
+  double x = local_x - box.x, y = local_y - box.y;
+  if (buffer) {
+    x *= (double)item->width / box.width;
+    y *= (double)item->height / box.height;
+    // The input region is in surface coordinates and the clip is in layout space.
+    if (!grabbed && item->clip && item->width > 0 && item->height > 0) {
+      const struct rediwm_edges *e = &item->edges;
+      const double cx = e->x1 + x * (e->x2 - e->x1) / item->width;
+      const double cy = e->y1 + y * (e->y2 - e->y1) / item->height;
+      if (rediwm_clip_distance(item->clip, cx, cy) > 0) return false;
+    }
+    if (!grabbed && buffer->point_accepts_input && !buffer->point_accepts_input(buffer, &x, &y)) return false;
+  }
+  *sx = x;
+  *sy = y;
+  return true;
+}

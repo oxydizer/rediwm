@@ -31,11 +31,14 @@ const model_mod = @import("model.zig");
 const Client = @import("client.zig").Client;
 const rows = @import("popup_rows.zig");
 const glyphs = @import("glyphs.zig");
+const center_view = @import("../notifications/center_view.zig");
+pub const Mode = enum { transfers, notifications };
 
-pub const width: f32 = 400;
-pub const header: f32 = 64;
-pub const graph_height: f32 = 108;
-pub const footer: f32 = 60;
+const contract = @import("panel_contract.zig");
+pub const width = contract.width;
+pub const header = contract.header;
+pub const graph_height = contract.graph_height;
+pub const footer = contract.footer;
 const slide_distance: f32 = 20;
 const popup_tail: f32 = 12;
 
@@ -51,11 +54,13 @@ test "footer reserves the bottom pointer outside the controls" {
     try std.testing.expectEqual(footer, footerHeight(true, true));
 }
 
-pub const Focus = enum { pause_all, row, pause, @"resume", cancel, resolve, choose, stop_seeding, destination, done_row, dismiss_done, show, open_files, clear_done };
-pub const Hit = struct { box: Rect, focus: Focus, id: u64 = 0 };
+pub const Focus = contract.Focus;
+pub const Hit = contract.Hit;
 
 pub const Popup = struct {
     output: *Output,
+    mode: Mode = .transfers,
+    center: center_view.State = .{},
     buffer_node: *sn.Buffer,
     node_data: scene.SceneData = undefined,
     glass_effect: ?*glass.Effect = null,
@@ -92,10 +97,14 @@ pub const Popup = struct {
     material: material_scene.Material = .{},
 
     pub fn create(output: *Output) !*Popup {
+        return createFor(output, .transfers);
+    }
+
+    pub fn createFor(output: *Output, mode: Mode) !*Popup {
         const self = try gpa.create(Popup);
         errdefer gpa.destroy(self);
         const node = try output.server.overlay_tree.createSceneBuffer(null);
-        self.* = .{ .output = output, .buffer_node = node };
+        self.* = .{ .output = output, .buffer_node = node, .mode = mode };
         self.node_data = .{ .role = .{ .transfers_popup = self } };
         scene.SceneData.attach(&self.node_data, &node.node);
         node.setFilterMode(.bilinear);
@@ -112,14 +121,22 @@ pub const Popup = struct {
                 }
             }
         }
-        if (trigger(output)) |trigger_box| _ = self.projector.begin(output, .popup, trigger_box, anim.nowMs());
+        if (self.trigger()) |trigger_box| _ = self.projector.begin(output, .popup, trigger_box, anim.nowMs());
         self.refresh();
         return self;
     }
 
-    fn trigger(output: *Output) ?wlr.Box {
-        const bar = output.taskbar orelse return null;
-        return laser_scene.trayTrigger(bar.itemBox(.transfers) orelse return null, @import("../Taskbar.zig").trayHit());
+    pub fn anchorItem(self: *const Popup) @import("config").taskbar_items.Item {
+        return if (self.mode == .notifications) .notifications else .transfers;
+    }
+
+    pub fn anchorKind(self: *const Popup) @import("../Taskbar.zig").TrayKind {
+        return if (self.mode == .notifications) .notifications else .transfers;
+    }
+
+    fn trigger(self: *const Popup) ?wlr.Box {
+        const bar = self.output.taskbar orelse return null;
+        return laser_scene.trayTrigger(bar.itemBox(self.anchorItem()) orelse return null, @import("../Taskbar.zig").trayHit());
     }
 
     pub fn destroy(self: *Popup) void {
@@ -147,21 +164,23 @@ pub const Popup = struct {
     }
 
     pub fn client(self: *Popup) ?*Client {
-        return self.output.server.transfers;
+        return if (self.mode == .transfers) self.output.server.transfers else null;
     }
 
     pub fn tick(self: *Popup, now: i64) bool {
-        if (self.hover_paint.pending or self.foreground.active != popup_foreground.Surface.wanted(self.output.server)) self.refresh();
+        const deck_changed = if (self.mode == .notifications) self.center.step(now, self.output.server.notifications) else false;
+        if (deck_changed or self.hover_paint.pending or self.foreground.active != popup_foreground.Surface.wanted(self.output.server)) self.refresh();
         _ = self.slide.sampleChanged(now, anim.quantum_alpha);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
         // The trigger can move after opening (taskbar relayout): the beam follows.
-        if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
+        if (self.trigger()) |trigger_box| self.projector.retrigger(trigger_box);
         const moving = self.place(now);
-        return moving;
+        return moving or (self.mode == .notifications and self.center.animating());
     }
 
     /// The model changed: drop state that names jobs that are gone.
     pub fn changed(self: *Popup) void {
+        if (self.mode != .transfers) return;
         if (self.client()) |found| {
             if (self.armed_cancel) |id| if (found.model.find(id) == null) {
                 self.armed_cancel = null;
@@ -240,7 +259,7 @@ pub const Popup = struct {
 
     /// Header and footer controls, outside the scrolled list.
     fn fixed(focus: Focus) bool {
-        return focus == .pause_all or focus == .open_files or focus == .clear_done;
+        return focus == .pause_all or focus == .open_files or focus == .clear_done or focus == .notifications_mark_all or focus == .notifications_clear or focus == .notifications_dnd or focus == .notifications_grouping;
     }
 
     pub fn widgetAt(self: *Popup, sx: f64, sy: f64) ?[]const u8 {
@@ -294,6 +313,12 @@ pub const Popup = struct {
     }
 
     fn run(self: *Popup, h: Hit) void {
+        if (self.mode == .notifications) {
+            self.center.run(h, self.output.server.notifications, anim.nowMs());
+            self.hover = null;
+            self.refresh();
+            return;
+        }
         const found = self.client() orelse return;
         if (h.focus != .cancel) self.armed_cancel = null;
         switch (h.focus) {
@@ -355,6 +380,7 @@ pub const Popup = struct {
                     self.output.closeTransfers();
                 return found.dismissDone(h.id);
             },
+            .deck_toggle, .notification_read, .notification_action, .notification_dismiss, .notifications_mark_all, .notifications_clear, .notifications_dnd, .notifications_grouping => unreachable,
             .clear_done => {
                 if (found.model.liveJobs().len == 0)
                     self.output.closeTransfers();
@@ -375,18 +401,26 @@ pub const Popup = struct {
     pub fn refresh(self: *Popup) void {
         self.hover_paint.pending = false;
         const bar = self.output.taskbar orelse return;
-        const anchor = bar.itemBox(.transfers) orelse return;
+        const anchor = bar.itemBox(self.anchorItem()) orelse return;
         const side = bar.position.vertical();
-        const found = self.client() orelse return;
-        const model = &found.model;
+        const model = if (self.client()) |found| &found.model else null;
+        if (self.mode == .transfers and model == null) return;
         var output_box: wlr.Box = undefined;
         self.output.server.output_layout.getBox(self.output.wlr_output, &output_box);
         if (side) output_box = self.output.taskbarPopupBounds();
         const room = @as(f32, @floatFromInt(@max(1, output_box.height - @import("../Taskbar.zig").barHeight() - 24)));
         self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, output_box.width - 24))) / width, room / 240));
-        const live = model.liveJobs();
-        self.list_top = header + (if (live.len > 0) graph_height else 0);
-        self.content_height = rows.contentHeight(self, model);
+        const has_live = if (model) |m| m.liveJobs().len > 0 else false;
+        self.list_top = header + (if (has_live) graph_height else 0);
+        if (self.mode == .notifications) {
+            if (self.focus == .notification_action) {
+                if (self.output.server.notifications) |mgr| {
+                    if (self.center.revision != mgr.history_revision) self.focus = null;
+                }
+            }
+            self.center.prepare(self.output.server.notifications);
+            self.content_height = self.center.contentHeight();
+        } else self.content_height = rows.contentHeight(self, model.?);
         const tokens = theme.shellPalette();
         const top = self.output.server.config.compositor.taskbar_position == .top;
         self.footer_height = footerHeight(tokens.popup_blur, top);
@@ -416,67 +450,38 @@ pub const Popup = struct {
         if (frame) |*ink| ink.bind(&renderer);
         self.hit_count = 0;
         self.glow_count = 0;
-        const summary = model.summary();
-        self.paintHeader(&renderer, summary);
-        if (live.len > 0) rows.paintTotal(&renderer, model);
+        if (model) |m| {
+            self.paintHeader(&renderer, m.summary());
+            if (has_live) rows.paintTotal(&renderer, m);
+        } else center_view.paintHeader(self, &renderer);
         renderer.clip = .{ .x = 8, .y = self.list_top, .w = width - 16, .h = self.height - self.list_top - self.footer_height };
-        rows.paintList(self, &renderer, model);
+        if (model) |m| rows.paintList(self, &renderer, m) else center_view.paintList(self, &renderer);
         renderer.clip = null;
         const viewport = self.height - self.list_top - self.footer_height;
         const strip = scrollbar.gutter(theme.global.scrollbar_width);
         if (scrollbar.Geometry.compute(.vertical, .{ .x = width - strip, .y = self.list_top, .w = strip, .h = viewport }, viewport, self.content_height, self.scroll)) |geometry|
             scrollbar.paint(&renderer, scrollbar.look(geometry, .{}, theme.global.scrollbar_width, tokens));
-        self.paintFooter(&renderer, model);
+        if (model) |m| self.paintFooter(&renderer, m) else center_view.paintFooter(self, &renderer);
         self.foreground.publish(self.buffer_node, buf, if (frame) |*ink| ink else null, scale, adaptive);
         self.projector.cutouts = cutouts;
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(w, h);
-        if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
+        if (self.trigger()) |trigger_box| self.projector.retrigger(trigger_box);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, surface);
         _ = self.place(anim.nowMs());
         self.output.wlr_output.scheduleFrame();
     }
 
     pub fn paintHeader(self: *Popup, renderer: *paint.Renderer, summary: model_mod.Summary) void {
-        const palette = renderer.palette.?;
-        const title = i18n.tr("Transfers");
-        renderer.drawText(24, 14, 200, 38, .{ .content = title, .font_size = 21, .color = palette.window_fg, .weight = 700 });
-        const title_w = renderer.textWidth(.{ .content = title, .font_size = 21, .weight = 700, .color = palette.window_fg });
-        var count_buf: [64]u8 = undefined;
-        const count = if (summary.active == 0 and summary.seeding == 0)
-            i18n.tr("Idle")
-        else if (summary.active == 0)
-            i18n.fmt(&count_buf, i18n.tr("{count} seeding"), .{ .count = summary.seeding }) catch ""
-        else
-            i18n.fmt(&count_buf, i18n.tr("{count} active"), .{ .count = summary.active }) catch "";
-        renderer.drawText(24 + title_w + 10, 17, 140, 34, .{ .content = count, .font_size = 12, .color = palette.window_dim, .family = .mono });
-        if (summary.pausable > 0) {
-            const resume_all = summary.all_paused;
-            const box: Rect = .{ .x = width - 24 - 120, .y = 16, .w = 120, .h = 32 };
-            button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .label = if (resume_all) i18n.tr("Resume all") else i18n.tr("Pause all"), .leading_icon = if (resume_all) .play else .pause }, self.hitGlow(box, .pause_all, 0, null));
-        }
-        renderer.fillRect(20, header - 1, width - 40, 1, .{ .color = palette.border });
+        rows.paintHeader(self, renderer, summary);
     }
 
     pub fn paintFooter(self: *Popup, renderer: *paint.Renderer, model: *const model_mod.Model) void {
-        const palette = renderer.palette.?;
-        const top = self.height - self.footer_height;
-        renderer.fillRect(20, top + 2, width - 40, 1, .{ .color = palette.border });
-        const files_box: Rect = .{ .x = 22, .y = top + 10, .w = 150, .h = 40 };
-        button.paint(renderer, files_box, .{ .variant = .ghost, .leading_icon = .folder, .label = i18n.tr("Open Files"), .alignment = .left }, self.hitGlow(files_box, .open_files, 0, null));
-        const done = model.doneJobs().len;
-        if (done == 0) return;
-        var label_buf: [64]u8 = undefined;
-        const label = i18n.fmt(&label_buf, i18n.tr("Clear finished ({count})"), .{ .count = done }) catch "";
-        const clear_box: Rect = .{ .x = width - 22 - 176, .y = top + 10, .w = 176, .h = 40 };
-        button.paint(renderer, clear_box, .{ .variant = .ghost, .leading_icon = .trash, .label = label }, self.hitGlow(clear_box, .clear_done, 0, null));
+        rows.paintFooter(self, renderer, model);
     }
 };
 
-/// `$HOME`, where Files opens without a better place.
-pub fn home() []const u8 {
-    return if (std.c.getenv("HOME")) |value| std.mem.span(value) else "/";
-}
+pub const home = contract.home;
 
 comptime {
     _ = glyphs;

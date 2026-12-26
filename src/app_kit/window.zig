@@ -67,7 +67,14 @@
 //!   The host consumes requests between event-loop iterations and owns the result;
 //!   composition(*App) ?Composition, commitComposition(*App, []const u8) and
 //!   setPreedit(*App, Preedit) for input methods (window_text_input.zig).
+//!   inhibitShortcuts(*App) bool: while true, the compositor's own shortcuts go to
+//!   this window too, for recording one;
+//!   minimumSize(*App) [2]i32: replaces Options.min_width and min_height, and may change;
+//!   placed: bool: the compositor chose the size (maximized, tiled, fullscreen);
+//!   takeActivationToken(*App) ?[:0]const u8: raise and focus this window with a
+//!   token another process was given;
 //!   keyEvent(*App, KeyEvent): each press, repeat and release, before handleKey.
+//!   modifiersChanged(*App, *xkb_state): after the state has the new modifiers.
 //!   inspectionSnapshot(*App, Allocator, i32 titlebar_height, u32 offset, u32 count)
 //!   !ui.client_inspection.Snapshot for read-only, surface-local automation
 //!   geometry. The host passes the height of its own client-side titlebar.
@@ -80,6 +87,7 @@ const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const wp = @import("wayland").client.wp;
 const zxdg = @import("wayland").client.zxdg;
+const zwp = @import("wayland").client.zwp;
 const c = @import("c_gfx");
 const key_repeat = ui.key_repeat;
 const Outputs = @import("window_outputs.zig").Outputs;
@@ -112,6 +120,8 @@ pub const Options = struct {
     /// First size when the compositor leaves it to us, shrunk to fit the output.
     default_width: i32 = 640,
     default_height: i32 = 480,
+    /// Room the first size leaves on the output for frames and the taskbar.
+    output_margin: [2]i32 = .{ 160, 200 },
     min_width: i32 = 280,
     min_height: i32 = 200,
     /// False draws the titlebar even where the compositor would, for testing
@@ -140,6 +150,8 @@ pub fn Host(comptime App: type) type {
         input_serial: u32 = 0,
         wm_base: ?*xdg.WmBase = null,
         activation: ?*xdg.ActivationV1 = null,
+        inhibit_manager: ?*zwp.KeyboardShortcutsInhibitManagerV1 = null,
+        inhibitor: ?*zwp.KeyboardShortcutsInhibitorV1 = null,
         return_token: ?*xdg.ActivationTokenV1 = null,
         return_done: bool = false,
         viewporter: ?*wp.Viewporter = null,
@@ -178,6 +190,7 @@ pub fn Host(comptime App: type) type {
         system_bell: ?*xdg.SystemBellV1 = null,
         text_input: if (has_text_input) text_input.TextInput(App) else void = if (has_text_input) .{} else {},
         clipboard_revision: u64 = 0,
+        minimum_sent: [2]i32 = .{ 0, 0 },
         /// The title last sent, to resend only a changed one.
         title: ?[:0]u8 = null,
         /// What the host itself changed (configure, scale, theme, titlebar),
@@ -274,6 +287,8 @@ pub fn Host(comptime App: type) type {
                         self.fractional_manager = registry.bind(global.name, wp.FractionalScaleManagerV1, 1) catch null;
                     } else if (std.mem.eql(u8, iface, "xdg_activation_v1")) {
                         self.activation = registry.bind(global.name, xdg.ActivationV1, 1) catch null;
+                    } else if (@hasDecl(App, "inhibitShortcuts") and std.mem.eql(u8, iface, "zwp_keyboard_shortcuts_inhibit_manager_v1")) {
+                        self.inhibit_manager = registry.bind(global.name, zwp.KeyboardShortcutsInhibitManagerV1, 1) catch null;
                     } else if (std.mem.eql(u8, iface, "xdg_wm_base")) {
                         self.wm_base = registry.bind(global.name, xdg.WmBase, @min(global.version, 6)) catch null;
                         if (self.wm_base) |wm_base| wm_base.setListener(*Client, wmBaseEvent, self);
@@ -404,9 +419,12 @@ pub fn Host(comptime App: type) type {
             switch (event) {
                 .configure => |ev| {
                     var suspended = false;
+                    var placed = false;
                     if (has_tabs) self.fullscreen = false;
                     for (ev.states.slice(u32)) |state| {
                         if (state == @backingInt(xdg.Toplevel.State.suspended)) suspended = true;
+                        if (state >= @backingInt(xdg.Toplevel.State.tiled_left) and state <= @backingInt(xdg.Toplevel.State.tiled_bottom) or
+                            state == @backingInt(xdg.Toplevel.State.maximized) or state == @backingInt(xdg.Toplevel.State.fullscreen)) placed = true;
                         if (has_tabs and state == @backingInt(xdg.Toplevel.State.fullscreen)) self.fullscreen = true;
                     }
                     self.updateTitlebarTabs();
@@ -418,12 +436,13 @@ pub fn Host(comptime App: type) type {
                         var width: i32 = options.default_width;
                         var height: i32 = options.default_height;
                         const output = self.outputs.firstLogicalSize();
-                        if (output.w > 0) width = std.math.clamp(output.w - 160, options.min_width, @max(options.min_width, options.default_width));
-                        if (output.h > 0) height = std.math.clamp(output.h - 200, options.min_height, @max(options.min_height, options.default_height));
+                        if (output.w > 0) width = std.math.clamp(output.w - options.output_margin[0], options.min_width, @max(options.min_width, options.default_width));
+                        if (output.h > 0) height = std.math.clamp(output.h - options.output_margin[1], options.min_height, @max(options.min_height, options.default_height));
                         self.app.resize(width, height);
                     }
+                    if (@hasField(App, "placed")) self.app.placed = placed;
                     self.app.setSuspended(suspended);
-                    self.xdg_toplevel.setMinSize(options.min_width, options.min_height + tbh);
+                    self.sendMinimumSize();
                     self.invalidate();
                 },
                 .close => {
@@ -573,6 +592,38 @@ pub fn Host(comptime App: type) type {
             self.title = copy;
             self.xdg_toplevel.setTitle(copy);
             if (self.wantsCsd()) self.invalidateTitlebar();
+        }
+
+        /// Follows what the App asks of the compositor besides drawing.
+        fn sendMinimumSize(self: *Client) void {
+            const size: [2]i32 = if (@hasDecl(App, "minimumSize")) self.app.minimumSize() else .{ self.options.min_width, self.options.min_height };
+            self.minimum_sent = size;
+            self.xdg_toplevel.setMinSize(size[0], size[1] + self.titlebarHeight());
+        }
+
+        pub fn syncRequests(self: *Client) void {
+            if (@hasDecl(App, "minimumSize")) {
+                if (!std.meta.eql(self.minimum_sent, self.app.minimumSize())) {
+                    self.sendMinimumSize();
+                    self.surface.commit();
+                }
+            }
+            if (@hasDecl(App, "inhibitShortcuts")) {
+                const wanted = self.app.inhibitShortcuts();
+                if (self.inhibitor) |inhibitor| {
+                    if (!wanted) {
+                        inhibitor.destroy();
+                        self.inhibitor = null;
+                    }
+                } else if (wanted) {
+                    if (self.inhibit_manager) |manager| if (self.seat) |seat| {
+                        self.inhibitor = manager.inhibitShortcuts(self.surface, seat) catch null;
+                    };
+                }
+            }
+            if (@hasDecl(App, "takeActivationToken")) {
+                if (self.app.takeActivationToken()) |token| if (self.activation) |activation| activation.activate(token, self.surface);
+            }
         }
 
         /// Publishes a bumped clipboard revision and starts a requested paste.

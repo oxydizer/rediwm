@@ -71,8 +71,8 @@ taskbar, OSD and input integration. General rules remain in
   must use the grab-aware `pointerNotifyClearFocus` while `seat.drag` is set,
   or the drag stays focused on the last client and a release drops there. The
   URI list is read on the event loop (nonblocking fd, 5 s deadline timer, 256 KiB
-  cap), then `gio trash -- <paths>` runs and the drag is finished (`dnd_finish`)
-  when it exits; a failure cancels the drag and posts a notification. An
+  cap), then a thread moves the files (`files/trash_put.zig`) and the drag is
+  finished (`dnd_finish`) when it is done; a failure cancels the drag and posts a notification. An
   auto-hiding dock reveals for a file drag (`draggingFiles` in `input/motion.zig`).
   Covered by `tests/dock_trash_drop.py`.
 

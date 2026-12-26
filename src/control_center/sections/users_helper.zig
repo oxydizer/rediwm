@@ -3,7 +3,7 @@ const std = @import("std");
 const i18n = @import("i18n");
 const panel = @import("../panel.zig");
 const Child = @import("../../session/child.zig");
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const platform = @import("platform");
 const c = @import("c");
 extern fn rediwm_polkit_clear([*]u8, usize) void;

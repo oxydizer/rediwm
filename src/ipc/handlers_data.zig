@@ -240,9 +240,7 @@ pub fn makeShellStateData(server: *Server) protocol.ShellStateData {
                 .result_count = start_menu.model.results.len,
             };
         }
-        if (server.input.open_control_center) |cc| {
-            shell.control_center = controlCenterState(cc, now);
-        }
+        shell.control_center = controlCenterState(server, now);
         if (out.power_menu) |power_menu| {
             shell.power_menu = .{
                 .state = @tagName(power_menu.state),
@@ -270,7 +268,5 @@ pub fn findFocusedToplevel(server: *Server) ?*Toplevel {
         const top = Toplevel.fromSurface(server, surface) orelse return null;
         return if (@import("../workspaces.zig").visible(top)) top else null;
     }
-    // The settings window is focused without a wl_surface.
-    if (server.input.open_control_center) |cc| if (cc.hasKeyboardFocus()) return cc.toplevel;
     return null;
 }

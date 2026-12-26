@@ -48,14 +48,14 @@ pub const Table = struct {
         self.* = undefined;
     }
 
-    /// The mount containing `path`; `point` lives in `scratch`.
+    /// The mount containing `path`; `point` lives in `scratch`, `fstype` in the table.
     pub fn find(self: *const Table, path: []const u8, scratch: []u8) ?Borrowed {
         const found = containingMount(self.bytes, path) orelse return null;
-        return .{ .point = unescapeInto(scratch, found.point) orelse return null, .anonymous = found.anonymous, .remote = found.remote };
+        return .{ .point = unescapeInto(scratch, found.point) orelse return null, .anonymous = found.anonymous, .remote = found.remote, .fstype = found.fstype };
     }
 };
 
-pub const Borrowed = struct { point: []const u8, anonymous: bool, remote: bool = false };
+pub const Borrowed = struct { point: []const u8, anonymous: bool, remote: bool = false, fstype: []const u8 = "" };
 
 /// The kernel signals changes to the mount namespace through this descriptor.
 /// Poll for POLLPRI on Linux. Other systems use the storage provider's events.
@@ -235,6 +235,44 @@ fn serialDisk(real: []const u8, rotational: bool) bool {
 
 const MountMatch = union(enum) { id: []const u8, device: []const u8 };
 
+/// Whether the opened filesystem is RAM-backed tmpfs. Use the mount ID
+/// when available; otherwise match its device number in the kernel table.
+/// Do not infer eligibility from a pathname, an anonymous device, or a
+/// mount source name. Other virtual and remote filesystems remain excluded.
+pub fn isTmpfs(dev_major: u32, dev_minor: u32, mount_id: ?u64) bool {
+    var table = Table.load(std.heap.page_allocator) orelse return false;
+    defer table.deinit();
+    var want: [32]u8 = undefined;
+    if (mount_id) |id| {
+        const text = std.fmt.bufPrint(&want, "{d}", .{id}) catch return false;
+        return mountIsTmpfs(table.bytes, .{ .id = text });
+    }
+    const device = std.fmt.bufPrint(&want, "{d}:{d}", .{ dev_major, dev_minor }) catch return false;
+    return mountIsTmpfs(table.bytes, .{ .device = device });
+}
+
+fn mountIsTmpfs(mountinfo: []const u8, match: MountMatch) bool {
+    var found = false;
+    var lines = std.mem.splitScalar(u8, mountinfo, '\n');
+    while (lines.next()) |line| {
+        var fields = std.mem.splitScalar(u8, line, ' ');
+        const id = fields.next() orelse continue;
+        _ = fields.next() orelse continue;
+        const device = fields.next() orelse continue;
+        const matches = switch (match) {
+            .id => |want| std.mem.eql(u8, id, want),
+            .device => |want| std.mem.eql(u8, device, want),
+        };
+        if (!matches) continue;
+        if (!std.mem.eql(u8, fstypeOf(line), "tmpfs")) return false;
+        found = true;
+        // Bind mounts can share a device. Reject an ambiguous device match
+        // if any matching entry is not tmpfs.
+        if (match == .id) return true;
+    }
+    return found;
+}
+
 fn mountBlockDevice(mountinfo: []const u8, match: MountMatch, comptime probe: fn ([]const u8) ?BlockDevice) ?BlockDevice {
     var lines = std.mem.splitScalar(u8, mountinfo, '\n');
     while (lines.next()) |line| {
@@ -297,7 +335,7 @@ fn readMountinfo(allocator: std.mem.Allocator) ![]u8 {
     return out.toOwnedSlice(allocator);
 }
 
-const Found = struct { point: []const u8, anonymous: bool, remote: bool };
+const Found = struct { point: []const u8, anonymous: bool, remote: bool, fstype: []const u8 };
 
 /// Filesystem types that are not a local disk: network filesystems and FUSE
 /// mounts (`fuse.sshfs`, `fuse.rclone`, GVfs). `fuseblk` (NTFS and exFAT
@@ -336,7 +374,7 @@ fn containingMount(mountinfo: []const u8, path: []const u8) ?Found {
         var scratch: [4096]u8 = undefined;
         const plain = unescapeInto(&scratch, point) orelse continue;
         if (!contains(plain, path) or plain.len < best_len) continue;
-        best = .{ .point = point, .anonymous = std.mem.startsWith(u8, device, "0:"), .remote = remoteType(fstypeOf(line)) };
+        best = .{ .point = point, .anonymous = std.mem.startsWith(u8, device, "0:"), .remote = remoteType(fstypeOf(line)), .fstype = fstypeOf(line) };
         best_len = plain.len;
     }
     return best;
@@ -441,6 +479,28 @@ test "mount identity locates a Btrfs disk when the descriptor device is absent f
     try std.testing.expectEqual(BlockDevice{ .major = 8, .minor = 2 }, mountBlockDevice(table, .{ .id = "22" }, fixtureSource).?);
     for ([_][]const u8{ "225", "226", "227" }) |id|
         try std.testing.expectEqual(null, mountBlockDevice(table, .{ .id = id }, fixtureSource));
+}
+
+test "tmpfs eligibility uses the filesystem type and exact mount identity" {
+    const table =
+        \\30 22 0:40 / /tmp rw - tmpfs tmpfs rw
+        \\31 22 0:40 /scratch /mnt/ram rw - tmpfs none rw
+        \\32 22 0:41 / /proc rw - proc proc rw
+        \\33 22 0:42 / /sys rw - sysfs sysfs rw
+        \\34 22 0:43 / /mnt/nas rw - nfs4 server:/ rw
+        \\35 22 0:44 / /mnt/fuse rw - fuse.sshfs tmpfs rw
+        \\36 22 0:45 / /mnt/overlay rw - overlay overlay rw
+        \\37 22 0:46 / /mnt/ambiguous rw - tmpfs tmpfs rw
+        \\38 22 0:46 / /mnt/other rw - proc proc rw
+        \\39 22 8:1 / /mnt/disk rw - ext4 /dev/sda1 rw
+    ;
+    for ([_][]const u8{ "30", "31", "37" }) |id|
+        try std.testing.expect(mountIsTmpfs(table, .{ .id = id }));
+    for ([_][]const u8{ "3", "32", "33", "34", "35", "36", "38", "39", "300" }) |id|
+        try std.testing.expect(!mountIsTmpfs(table, .{ .id = id }));
+    try std.testing.expect(mountIsTmpfs(table, .{ .device = "0:40" }));
+    for ([_][]const u8{ "0:4", "0:41", "0:42", "0:43", "0:44", "0:45", "0:46", "8:1", "0:400" }) |device|
+        try std.testing.expect(!mountIsTmpfs(table, .{ .device = device }));
 }
 
 test "rotational and USB disk paths are serial while SATA SSDs and virtio are not" {

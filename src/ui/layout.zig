@@ -178,6 +178,8 @@ pub const IconId = enum {
     hourglass,
     stopwatch,
     sticky_note,
+    camera,
+    video_camera,
 };
 
 pub const ButtonState = enum { idle, hover, press, disabled };
@@ -335,6 +337,12 @@ pub const TextInputData = struct {
     /// the same and there is no reason to tell them apart.
     selection_anchor: ?usize = null,
     on_change: *const fn (?*anyopaque, usize, []const u8) void,
+
+    /// The value as shown while `preedit` is composed in it, null without one.
+    pub fn composed(data: TextInputData, preedit: *const @import("input_caret.zig").Preedit, buffer: []u8) ?@import("composition.zig").Composed {
+        const range = data.selection() orelse Range{ .start = data.cursor_pos, .end = data.cursor_pos };
+        return .init(data.value, .{ .start = range.start, .end = range.end }, preedit.text(), preedit.cursor, buffer);
+    }
 
     pub const Range = struct { start: usize, end: usize };
 

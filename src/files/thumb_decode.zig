@@ -3,8 +3,11 @@
 //! context, so the worker threads in `thumbs.zig` and the tests share them;
 //! nothing here touches Cairo or Wayland.
 const std = @import("std");
+const builtin = @import("builtin");
 const c = @import("c_gfx");
 const decode = @import("../images/decode.zig");
+const metadata = @import("../images/metadata.zig");
+const scale = @import("../images/scale.zig");
 const tc = @import("c_thumb_codec");
 const platform = @import("platform");
 
@@ -15,8 +18,8 @@ const max_video_png_bytes: usize = 4 << 20;
 pub const box: i32 = 128;
 /// Formats that cannot scale while decoding hold the whole raster briefly.
 const max_pixels: i64 = 16 << 20;
-/// Native PNG is row-wise; bound source work separately from the tiny output.
-/// Interlaced and fallback formats retain max_pixels.
+/// PNG reduces row by row, so this bounds work, not memory. The worker has the
+/// same limit; interlaced files keep a smaller one.
 const max_native_png_pixels: i64 = 128 << 20;
 /// JPEG decodes at a fraction of its size, so a large photo costs little.
 const max_pixels_jpeg: i64 = 128 << 20;
@@ -60,25 +63,7 @@ pub const Decoded = struct {
         const limit: usize = @intCast(edge);
         const dw = @max(1, (sw * limit + longest / 2) / longest);
         const dh = @max(1, (sh * limit + longest / 2) / longest);
-        const pixels = try allocator.alloc(u32, dw * dh);
-        for (0..dh) |y| {
-            const y0 = (y * sh + dh - 1) / dh;
-            const y1 = ((y + 1) * sh + dh - 1) / dh;
-            for (0..dw) |x| {
-                const x0 = (x * sw + dw - 1) / dw;
-                const x1 = ((x + 1) * sw + dw - 1) / dw;
-                var sum: @Vector(4, u32) = @splat(0);
-                for (y0..y1) |row_index| {
-                    for (self.pixels[row_index * sw + x0 .. row_index * sw + x1]) |pixel| {
-                        const channels: @Vector(4, u8) = @bitCast(pixel);
-                        sum += @as(@Vector(4, u32), channels);
-                    }
-                }
-                const count: @Vector(4, u32) = @splat(@intCast((x1 - x0) * (y1 - y0)));
-                const average: @Vector(4, u8) = @intCast((sum + count / @as(@Vector(4, u32), @splat(2))) / count);
-                pixels[y * dw + x] = @bitCast(average);
-            }
-        }
+        const pixels = try scale.average(allocator, self.pixels, sw, sh, dw, dh);
         return .{ .pixels = pixels, .w = @intCast(dw), .h = @intCast(dh) };
     }
 };
@@ -182,6 +167,7 @@ fn fromVideo(ctx: Context, path: [:0]const u8, edge: i32) ?Outcome {
         result.stdout.ptr,
         result.stdout.len,
         edge,
+        edge,
         max_cache_pixels,
         &image,
     ) != tc.TC_OK) return null;
@@ -240,7 +226,7 @@ fn testVideoInput(dir: std.Io.Dir) !struct {
     };
 }
 
-test "native thumbnail admits a large row-wise PNG without full raster decode" {
+test "a large PNG gets a thumbnail without holding its whole raster" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const io = std.testing.io;
@@ -436,13 +422,17 @@ test "video helper timeout terminates the child process" {
 }
 
 fn fromOriginal(io: ?std.Io, path: [:0]const u8, edge: i32) ?Outcome {
-    if (decodeNative(path, edge)) |result| return result;
+    // Foreign files belong in the isolated worker, one process each. FreeBSD has
+    // none, so the codecs run here, ahead of the slower GdkPixbuf.
+    if (builtin.os.tag != .linux) {
+        if (decodeNative(path, edge)) |result| return result;
+    }
     var meta: decode.Meta = .{};
     const image = decode.loadWith(path, .{
-        .io = io,
+        .io = io orelse return null,
         .box = .{ .w = edge, .h = edge },
         .max_pixels = max_pixels,
-        .max_pixels_jpeg = max_pixels_jpeg,
+        .max_pixels_photo = max_pixels_jpeg,
         .meta = &meta,
     }) catch return null;
     var result: Decoded = .{
@@ -490,9 +480,9 @@ fn decodeNative(path: [:0]const u8, edge: i32) ?Outcome {
     var image: tc.tc_image = undefined;
     const jpeg = file.data.len > 2 and file.data[0] == 0xff and file.data[1] == 0xd8;
     const status = if (jpeg)
-        tc.tc_jpeg(file.data.ptr, file.data.len, edge, max_pixels_jpeg, &image)
+        tc.tc_jpeg(file.data.ptr, file.data.len, edge, edge, max_pixels_jpeg, &image)
     else
-        tc.tc_png(file.data.ptr, file.data.len, edge, max_native_png_pixels, &image);
+        tc.tc_png(file.data.ptr, file.data.len, edge, edge, max_native_png_pixels, &image);
     switch (status) {
         tc.TC_OK => {},
         tc.TC_TOO_LARGE, tc.TC_NOMEM => return .failed,
@@ -508,8 +498,10 @@ fn decodeNative(path: [:0]const u8, edge: i32) ?Outcome {
         .h = image.h,
         .cacheable = image.src_w > box or image.src_h > box,
     };
-    if (image.orientation != 1) {
-        if (orient(copy, decoded.w, decoded.h, @intCast(image.orientation))) |rotated| {
+    const info = metadata.read(a, file.data);
+    defer info.deinit(a);
+    if (info.orientation != 1) {
+        if (metadata.orient(a, copy, decoded.w, decoded.h, info.orientation)) |rotated| {
             a.free(copy);
             decoded.pixels = rotated.pixels;
             decoded.w = rotated.w;
@@ -520,34 +512,6 @@ fn decodeNative(path: [:0]const u8, edge: i32) ?Outcome {
         }
     }
     return .{ .ok = decoded };
-}
-
-pub const Oriented = struct { pixels: []u32, w: i32, h: i32 };
-
-/// Applies an EXIF orientation (1..8) to a small raster, into a new buffer.
-pub fn orient(pixels: []const u32, w: i32, h: i32, orientation: u8) !Oriented {
-    const sw: usize = @intCast(w);
-    const sh: usize = @intCast(h);
-    const swap = orientation >= 5;
-    const dw = if (swap) sh else sw;
-    const dh = if (swap) sw else sh;
-    const out = try a.alloc(u32, sw * sh);
-    for (0..dh) |dy| {
-        for (0..dw) |dx| {
-            const sx: usize, const sy: usize = switch (orientation) {
-                2 => .{ sw - 1 - dx, dy },
-                3 => .{ sw - 1 - dx, sh - 1 - dy },
-                4 => .{ dx, sh - 1 - dy },
-                5 => .{ dy, dx },
-                6 => .{ dy, sh - 1 - dx },
-                7 => .{ sw - 1 - dy, sh - 1 - dx },
-                8 => .{ sw - 1 - dy, dx },
-                else => .{ dx, dy },
-            };
-            out[dy * dw + dx] = pixels[sy * sw + sx];
-        }
-    }
-    return .{ .pixels = out, .w = @intCast(dw), .h = @intCast(dh) };
 }
 
 // ---- freedesktop shared cache -------------------------------------------
@@ -592,7 +556,7 @@ fn readShared(ctx: Context, path: []const u8, mtime: i64, size: i64, edge: i32) 
         const file = Mapped.open(cache_path, max_cache_file_bytes) orelse continue;
         defer file.close();
         var image: tc.tc_image = undefined;
-        if (tc.tc_png(file.data.ptr, file.data.len, edge, max_cache_pixels, &image) != tc.TC_OK) continue;
+        if (tc.tc_png(file.data.ptr, file.data.len, edge, edge, max_cache_pixels, &image) != tc.TC_OK) continue;
         defer tc.tc_free(&image);
         // A changed original makes the entry stale; the spec makes MTime
         // mandatory and Size optional.
@@ -729,7 +693,7 @@ test "orientation covers all eight EXIF cases" {
         .{ .w = 3, .h = 2, .px = .{ 2, 4, 6, 1, 3, 5 } },
     };
     for (expected, 1..) |want, orientation| {
-        const got = try orient(&src, 2, 3, @intCast(orientation));
+        const got = try metadata.orient(a, &src, 2, 3, @intCast(orientation));
         defer a.free(got.pixels);
         try std.testing.expectEqual(want.w, got.w);
         try std.testing.expectEqual(want.h, got.h);

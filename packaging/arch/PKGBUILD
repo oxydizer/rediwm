@@ -18,7 +18,8 @@ depends=(
   'freetype2'
   'harfbuzz'
   'fontconfig'
-  'gdk-pixbuf2'
+  'cairo'
+  'pango'
   'libinput'
   'libpulse'
   'pipewire'
@@ -29,9 +30,9 @@ depends=(
   'libwebp'
   'giflib'
   'libtiff'
+  'lcms2'
   'readline'
   'glib2'
-  'json-glib'
   'libtorrent-rasterbar'
   'boost-libs'
   'pam'
@@ -52,8 +53,10 @@ makedepends=(
 optdepends=(
   'xorg-xwayland: run X11 applications'
   'xdg-desktop-portal-wlr: screen sharing and portal integration'
-  'foot: default terminal application'
   'brightnessctl: brightness controls'
+  'libheif: HEIC and AVIF pictures'
+  'noto-fonts-cjk: Chinese, Japanese and Korean text'
+  'noto-fonts-emoji: color emoji in the desktop and applications'
 )
 provides=('rediwm')
 conflicts=('rediwm')

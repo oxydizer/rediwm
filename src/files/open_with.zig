@@ -223,11 +223,12 @@ pub const State = struct {
         return rect.w > 0 and rect.h > 0;
     }
 
-    pub fn placeSearchCaret(self: *State, w: i32, h: i32, scale: f32, x: f64, extend: bool) void {
+    pub fn placeSearchCaret(self: *State, w: i32, h: i32, scale: f32, x: f64, extend: bool, preedit: []const u8) void {
         const rect = self.searchRect(w, h);
         if (rect.w <= 0 or rect.h <= 0) return;
         const area = editor_field.textArea(rect, true, false);
-        editor_field.placeCaret(&self.search_edit, area, ui.textSize(), scale, x, extend, self.search_dragging);
+        const place = editor_field.hitAtWithPreedit(&self.search_edit, area, ui.textSize(), scale, x, self.search_dragging, preedit) orelse return;
+        self.search_edit.move(place.caret, extend);
     }
 
     pub fn pointerButton(self: *State, w: i32, h: i32, x: f64, y: f64, pressed: bool) bool {
@@ -433,14 +434,14 @@ pub const State = struct {
 
     /// Files' existing host path. Desktop uses prepareLaunch and executes the
     /// same request on its worker instead of launching on the compositor thread.
-    pub fn open(self: *State) bool {
+    pub fn open(self: *State, host: @import("../start_menu/open_files.zig").Host) bool {
         var intent = self.prepareLaunch() catch {
             self.message = tr("Could not prepare this application launch.");
             return false;
         } orelse return false;
         defer intent.deinit();
         var why: associations.Why = .{};
-        intent.execute(&why) catch |err| {
+        intent.execute(host, &why) catch |err| {
             self.message = if (err == error.DefaultFailed) tr("Opened, but could not save the default app") else tr("Could not open with this app. Choose another.");
             return err == error.DefaultFailed;
         };
@@ -451,8 +452,8 @@ pub const State = struct {
         self.drawImpl(cr, w, h, mx, my, cfg, io, true, preedit);
     }
 
-    pub fn drawWindow(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io) void {
-        self.drawImpl(cr, w, h, mx, my, cfg, io, false, "");
+    pub fn drawWindow(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io, preedit: []const u8) void {
+        self.drawImpl(cr, w, h, mx, my, cfg, io, false, preedit);
     }
 
     fn subtitle(self: *const State, buffer: []u8) []const u8 {
@@ -575,12 +576,11 @@ test {
 
 test "Open With search filters the current mode and resets the selected row and scroll" {
     const a = std.testing.allocator;
-    const dummy: *anyopaque = @ptrFromInt(1);
     var entries = [_]associations.Applications.Entry{
-        .{ .app = dummy, .name = "Default", .icons = &.{}, .is_default = true },
-        .{ .app = dummy, .name = "Text Éditor", .icons = &.{}, .is_default = false },
-        .{ .app = dummy, .name = "Viewer", .icons = &.{}, .is_default = false },
-        .{ .app = dummy, .name = "Alternate Éditor", .id = "org.example.alt.desktop", .icons = &.{}, .is_default = false },
+        .{ .name = "Default", .icons = &.{}, .is_default = true },
+        .{ .name = "Text Éditor", .icons = &.{}, .is_default = false },
+        .{ .name = "Viewer", .icons = &.{}, .is_default = false },
+        .{ .name = "Alternate Éditor", .id = "org.example.alt.desktop", .icons = &.{}, .is_default = false },
     };
     var picker: State = .{ .apps = .{ .arena = std.heap.ArenaAllocator.init(a), .recommended = 3 }, .focus = .search };
     defer picker.deinit();

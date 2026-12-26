@@ -269,7 +269,7 @@ enabled = false
                 ipc.move_cursor(*center(button('settings')))
                 ipc.pointer_button(273, True)
                 ipc.pointer_button(273, False)
-                for code in (108, 28):  # Down selects Close; Enter activates it.
+                for code in (108, 108, 28):  # Always on Top, then Close; Enter activates it.
                     ipc.key(code, True)
                     ipc.key(code, False)
                 wait_for(lambda: not ipc.get_shell_state()['control_center'], 'shortcut menu closes Settings')
@@ -588,7 +588,8 @@ def context_menu():
                 client.send_signal(signal.SIGSTOP)
                 menu(f'window_{hung_id}')
                 key(108)
-                key(108)  # Down selects Force Close, skipping the separator.
+                key(108)
+                key(108)  # Always on Top, Close, then Force Close, skipping the separator.
                 key(28)
                 wait_for(lambda: all(w['id'] != hung_id for w in ipc.get_windows()), 'Force Close')
                 assert client.wait(timeout=5) == -signal.SIGKILL

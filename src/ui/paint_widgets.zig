@@ -126,15 +126,23 @@ pub fn paintCheckbox(widget: *const Widget, data: CheckboxData, renderer: *Rende
     }, data.label, .{ .icon = data.icon, .checked = data.checked, .disabled = data.disabled, .focused = ui_input.isFocused(widget) });
 }
 
-pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Renderer) void {
+pub fn paintTextInput(widget: *const Widget, field: TextInputData, renderer: *Renderer) void {
     const palette = renderer.palette orelse theme.global;
     const focused = ui_input.isFocused(widget);
+    var data = field;
+    var composed_buffer: [@import("composition.zig").field_limit]u8 = undefined;
+    const composed = if (focused) field.composed(&ui_input.activeDispatcher().preedit, &composed_buffer) else null;
+    if (composed) |view| {
+        data.value = composed_buffer[0..view.text.len];
+        data.cursor_pos = view.cursor;
+        data.selection_anchor = null;
+    }
     const frame = field_widget.paintFrame(renderer, .{
         .x = widget.computed_x,
         .y = widget.computed_y,
         .w = widget.computed_width,
         .h = widget.computed_height,
-    }, data.field, .{ .focused = focused, .trace_phase = ui_input.activeDispatcher().field_trace_phase });
+    }, data.field, .{ .focused = focused, .trace_phase = ui_input.activeDispatcher().field_trace_phase, .trace_strength = ui_input.activeDispatcher().field_trace_strength });
 
     const inner_x = frame.text.x;
     const inner_w = frame.text.w;
@@ -244,6 +252,18 @@ pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Ren
             .style = .{ .content = shown, .font_size = font_size, .color = selected_color },
         });
     }
+
+    if (composed) |view| {
+        const range = view.range;
+        const start = text_mod.measureWidthF(data.value[0..range.start], .manrope, font_size, scale) catch 0;
+        const end = text_mod.measureWidthF(data.value[0..range.end], .manrope, font_size, scale) catch 0;
+        const prev = renderer.clip;
+        renderer.clip = field_clip;
+        renderer.fillRect(inner_x + start - scroll_x, ink_y + ink_h - 1, end - start, 1, .{ .color = palette.accent });
+        renderer.clip = prev;
+    }
+
+    caret.place = .{ .x = inner_x + caret_pen - scroll_x, .y = ink_y, .h = ink_h };
 
     // Record what pointer hit testing will need: it has no palette and no
     // renderer, so this is the only place the two can agree on where the text

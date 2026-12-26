@@ -3,12 +3,12 @@
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const i18n = @import("i18n");
 const std = @import("std");
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const layout = @import("ui").layout;
 const theme = @import("ui").theme;
 const scrollbar = @import("ui").widgets.scrollbar;
 const Widget = layout.Widget;
-const main = @import("../../main.zig");
+const main = @import("memory");
 const panel = @import("../panel.zig");
 const setting_save = @import("config").setting_save;
 const wallpapers = @import("../../wallpapers.zig");
@@ -84,7 +84,7 @@ pub fn stripWake(_: c_int, _: wl.EventMask, out: *Section) c_int {
     return 0;
 }
 
-pub fn restartStrip(out: *Section, server: *@import("../../Server.zig")) void {
+pub fn restartStrip(out: *Section, server: *@import("../Host.zig")) void {
     stopStrip(out);
     if (out.strip_entries.len == 0) return;
     const strip = wallpaper_strip.Strip.start(main.gpa, server.io, out.strip_entries) catch |err| {
@@ -261,8 +261,7 @@ pub fn pickStripEntry(self: *Section, index: usize) void {
     }
 }
 
-/// Live first, then saved: the config watcher's reload then finds the same
-/// wallpaper and loads nothing. The bundled default saves as "", so a moved
+/// The bundled default saves as "", so a moved
 /// install keeps finding it.
 pub fn onWallpaperPicked(owner: ?*anyopaque, _: usize, index: usize) void {
     const self = section(owner);
@@ -276,7 +275,6 @@ pub fn applyWallpaper(self: *Section, entry: wallpapers.Entry) void {
     if (std.mem.eql(u8, server.config.compositor.wallpaper, value)) return;
     // Config strings live in its arena, freed with it on the next reload.
     server.config.compositor.wallpaper = server.config.arena.allocator().dupe(u8, value) catch return;
-    server.reloadWallpaper();
     save_jobs.queue(server, setting_save.saveCompositor, .{ "wallpaper", value }, .{}) catch |err| {
         std.log.warn("could not save wallpaper: {}", .{err});
     };
@@ -298,7 +296,7 @@ pub fn onChooseWallpaperFolder(owner: ?*anyopaque, _: usize) void {
         };
         save_jobs.queueWith(server, createWallpaperDir, .{}, .{ .path = dir }, WallpaperFolder{
             .dir = @as([]const u8, dir),
-            .settings_id = section(owner).cc.toplevel.id,
+            .settings_id = section(owner).cc.window.id,
         }, wallpaperDirReady) catch |err| {
             std.log.warn("could not queue wallpaper folder creation: {}", .{err});
             chooseWallpaperFolder(server, "");
@@ -312,7 +310,7 @@ fn createWallpaperDir(_: std.mem.Allocator, io: std.Io, dir: []const u8) !void {
 
 fn wallpaperDirReady(server: *Server, context: WallpaperFolder, result: anyerror!void) void {
     const cc = server.input.open_control_center orelse return;
-    if (cc.toplevel.id != context.settings_id or server.locker != null) return;
+    if (cc.window.id != context.settings_id or server.locker != null) return;
     chooseWallpaperFolder(server, if (result) |_| context.dir else |_| "");
 }
 

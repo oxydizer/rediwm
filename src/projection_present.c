@@ -63,7 +63,7 @@ static void damage_event_for_buffer(struct leaf *l, const pixman_region32_t *dam
     damage_box(l, snap, true);
     return;
   }
-  struct wlr_fbox src = item->content.src_box;
+  struct wlr_fbox src = rediwm_wlr_source_box(item->content.src_box);
   if (wlr_fbox_empty(&src)) src = (struct wlr_fbox){0, 0, buffer_width, buffer_height};
   const struct rediwm_snap whole =
       map_damage(item, pixman_region32_extents((pixman_region32_t *)damage), &src, snap);

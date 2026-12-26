@@ -1,0 +1,553 @@
+//! Retained taskbar for the independent compositor. C owns the scene node
+//! and window lifetimes. The bar keeps IDs and the layout it actually drew.
+const std = @import("std");
+const ui = @import("ui");
+const native = @import("c_native");
+const config = @import("config");
+const c = @import("c");
+const clock = @import("clock.zig");
+const Origin = @import("../native_repaint_origin.zig");
+const BatteryDecoration = @import("native_battery_decoration.zig");
+const items = config.taskbar_items;
+const Inspection = ui.client_inspection;
+const a = std.heap.c_allocator;
+const icons = @import("../icon_service.zig");
+const applications = @import("../start_menu/applications.zig");
+const Bar = @This();
+pub const start_id = std.math.maxInt(u64);
+pub const capture_id = start_id - 1;
+pub const notice_id = start_id - 2;
+pub const power_id = start_id - 3;
+pub const clock_id = start_id - 4;
+pub const volume_id = start_id - 5;
+pub const capture_folder_id = start_id - 6;
+pub const capture_dismiss_id = start_id - 7;
+pub const battery_id = start_id - 8;
+pub const wifi_id = start_id - 9;
+pub const wired_id = start_id - 10;
+pub const source_id = start_id - 11;
+pub const transfer_id = start_id - 12;
+pub const workspace_id = start_id - 13;
+pub const Box = struct {
+    x: i32 = 0,
+    y: i32 = 0,
+    width: i32 = 0,
+    height: i32 = 0,
+
+    pub fn rect(self: Box) Inspection.Rect {
+        return .{ .x = @floatFromInt(self.x), .y = @floatFromInt(self.y), .w = @floatFromInt(self.width), .h = @floatFromInt(self.height) };
+    }
+    pub fn contains(self: Box, x: f64, y: f64) bool {
+        return x >= @as(f64, @floatFromInt(self.x)) and y >= @as(f64, @floatFromInt(self.y)) and
+            x < @as(f64, @floatFromInt(self.x + self.width)) and y < @as(f64, @floatFromInt(self.y + self.height));
+    }
+};
+pub const Chip = struct {
+    id: u64,
+    box: Box,
+    active: bool,
+    minimized: bool,
+    title: []const u8,
+    app_id: []const u8,
+};
+
+start: @import("native_start.zig") = .{},
+start_box: Box = .{},
+workspace_available: bool = false,
+workspace_box: Box = .{},
+workspace_state: native.struct_desktop_workspace_state = .{ .current = 1, .existing = 1 },
+workspace_menu: @import("native_workspace_menu.zig") = .{},
+workspace_selection: ?u32 = null,
+notice_box: Box = .{},
+transfer_box: Box = .{},
+transfers: @import("native_transfers.zig") = .{},
+transfer_model: ?*const @import("../transfers/model.zig").Model = null,
+transfer_epoch: u64 = 0,
+transfer_intent: ?@import("native_transfers.zig").Intent = null,
+power_box: Box = .{},
+power_menu: @import("native_power_menu.zig") = .{},
+emoji: @import("native_emoji.zig") = .{},
+notices: @import("native_notifications.zig") = .{},
+capturing: bool = false,
+picker: @import("native_capture_picker.zig") = .{},
+capture_box: Box = .{},
+capture_history: ?*@import("../capture/folder_history.zig").History = null,
+recording: ?*@import("../native_recording.zig") = null,
+recording_status: @import("../native_recording.zig").Status = .idle,
+recording_seconds: u64 = 0,
+recording_receipt_generation: u64 = 0,
+recording_duration_box: Box = .{},
+completion_started: ?i64 = null,
+completion_seconds: u64 = 0,
+completion_progress: f32 = 1,
+capture_completed: bool = false,
+capture_folder_box: Box = .{},
+capture_dismiss_box: Box = .{},
+icon_service: ?*icons.IconService = null,
+catalog: []const applications.AppEntry = &.{},
+windows: std.ArrayList(native.struct_desktop_window) = .empty,
+chips: std.ArrayList(Chip) = .empty,
+scratch: std.ArrayList(u32) = .empty,
+strings: std.heap.ArenaAllocator = .init(a),
+revision: ?u64 = null,
+dirty: bool = true,
+hover: u64 = 0,
+pressed: u64 = 0,
+output: Box = .{},
+box: Box = .{},
+work: Box = .{},
+sections: items.Config = .{},
+position: config.types.TaskbarPosition = .bottom,
+alignment: config.types.TaskbarAlignment = .center,
+icons_only: bool = false,
+region: config.loader.RegionConfig = .{},
+clock_time: [16]u8 = @splat(0),
+clock_date: [128]u8 = @splat(0),
+clock_locale: c.locale_t = null,
+clock_cell: i32 = 0,
+clock_box: Box = .{},
+calendar: @import("native_calendar.zig") = .{},
+volume: @import("native_volume.zig") = .{},
+settings: @import("native_settings.zig") = .{},
+volume_box: Box = .{},
+battery: @import("native_battery.zig") = .{},
+battery_box: Box = .{},
+battery_shimmer: @import("battery_highlight.zig").Highlight = .{},
+battery_decoration: BatteryDecoration.Mode = .static,
+battery_diagnostic: ?struct {
+    updates: u64 = 0,
+    known: u64 = 0,
+    plugged: u64 = 0,
+    charging: u64 = 0,
+    full: u64 = 0,
+    dirty: u64 = 0,
+    armed: u64 = 0,
+} = null,
+network: @import("native_network.zig") = .{},
+network_presence: items.Presence = .{},
+network_offline: bool = false,
+wifi_box: Box = .{},
+wired_box: Box = .{},
+sources: @import("native_input_source.zig") = .{},
+tray: @import("native_app_tray.zig") = .{},
+source_box: Box = .{},
+audio_feedback: bool = false,
+next_tick: i64 = 0,
+visible: bool = false,
+inspection: Inspection = .{},
+
+pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const config.loader.Config) void {
+    self.start.init(io, env);
+    self.workspace_available = true;
+    self.calendar.io = io;
+    self.calendar.env = env;
+    self.start.power_available = true;
+    self.start.settings_available = true;
+    const loaded = prefs orelse return;
+    self.sections = loaded.compositor.taskbar_items;
+    self.position = loaded.compositor.taskbar_position;
+    self.alignment = loaded.compositor.taskbar_alignment;
+    self.icons_only = loaded.compositor.taskbar_icons_only;
+    self.calendar.prefs = loaded.region;
+    self.region.clock_24h = loaded.region.clock_24h;
+    self.region.clock_show_seconds = loaded.region.clock_show_seconds;
+    self.region.clock_show_day = loaded.region.clock_show_day;
+    self.region.clock_date_position = loaded.region.clock_date_position;
+    if (a.dupeSentinel(u8, loaded.region.formats, 0)) |locale| {
+        defer a.free(locale);
+        self.clock_locale = c.newlocale(c.LC_TIME_MASK, locale, null);
+    } else |_| {}
+    if (loaded.taskbar_theme) |palette| ui.theme.taskbar_override = ui.theme.taskbarTokens(palette);
+}
+
+pub fn attachIcons(self: *Bar, service: *icons.IconService) void {
+    self.icon_service = service;
+    self.start.icon_service = service;
+    self.notices.icon_service = service;
+    self.volume.icon_service = service;
+}
+
+pub fn updateCatalog(self: *Bar, catalog: []const applications.AppEntry) bool {
+    if (self.catalog.ptr == catalog.ptr and self.catalog.len == catalog.len) return false;
+    self.catalog = catalog;
+    if (self.icon_service) |service| service.refreshInstalled();
+    self.dirty = true;
+    return true;
+}
+
+pub fn lookup(self: *Bar, name: []const u8, pixels: i32) ?icons.Entry {
+    const service = self.icon_service orelse return null;
+    return switch (service.request(name, pixels)) {
+        .ready => |entry| entry,
+        else => null,
+    };
+}
+
+pub fn deinit(self: *Bar) void {
+    if (self.battery_diagnostic) |receipt| std.debug.print("clint-battery-policy mode={s} updates={d} known={d} plugged={d} charging={d} full={d} dirty={d} armed={d}\n", .{
+        @tagName(self.battery_decoration), receipt.updates, receipt.known, receipt.plugged, receipt.charging, receipt.full, receipt.dirty, receipt.armed,
+    });
+    if (self.clock_locale) |locale| c.freelocale(locale);
+    self.start.deinit();
+    self.emoji.deinit();
+    self.calendar.dismiss();
+    self.volume.dismiss();
+    self.battery.dismiss();
+    self.network.dismiss();
+    self.sources.dismiss();
+    self.tray.dismiss();
+    self.settings.dismiss();
+    self.windows.deinit(a);
+    self.chips.deinit(a);
+    self.scratch.deinit(a);
+    self.strings.deinit();
+    ui.theme.taskbar_override = null;
+}
+
+fn refreshWindows(self: *Bar, server: *anyopaque) !void {
+    const count = native.desktop_windows(server, null, 0);
+    try self.windows.resize(a, count);
+    try self.chips.ensureTotalCapacity(a, count);
+    _ = native.desktop_windows(server, self.windows.items.ptr, count);
+    self.chips.clearRetainingCapacity();
+    _ = self.strings.reset(.retain_capacity);
+    const mem = self.strings.allocator();
+    for (self.windows.items) |window| {
+        const id = std.mem.span(window.app_id);
+        const title = std.mem.span(window.title);
+        self.chips.appendAssumeCapacity(.{
+            .id = window.id,
+            .box = .{},
+            .active = window.active,
+            .minimized = window.minimized,
+            .app_id = try mem.dupe(u8, id),
+            .title = try mem.dupe(u8, if (title.len > 0) title else id),
+        });
+    }
+    self.windows.clearRetainingCapacity();
+}
+
+fn tick(self: *Bar, delay: *c_int, origin_probe: bool) bool {
+    if (!self.sections.shown(.clock)) return false;
+    var changed = false;
+    const now = ui.anim.nowMs();
+    if (now >= self.next_tick) {
+        self.next_tick = now + clock.tickDelay(self.region.clock_show_seconds);
+        var time: [16]u8 = @splat(0);
+        var date: [128]u8 = @splat(0);
+        if (clock.formatClock(self.region, self.clock_locale, &time, &date)) {
+            changed = (origin_probe or !self.dirty) and (!std.mem.eql(u8, &time, &self.clock_time) or !std.mem.eql(u8, &date, &self.clock_date));
+            self.dirty = self.dirty or changed;
+            self.clock_time = time;
+            self.clock_date = date;
+        }
+    }
+    delay.* = @intCast(@max(1, self.next_tick - now));
+    return changed;
+}
+
+const bar_layout = @import("native_bar_layout.zig");
+pub const arrange = bar_layout.arrange;
+pub const layoutMenu = bar_layout.layoutMenu;
+
+pub fn applyTransfers(self: *Bar, model: ?*const @import("../transfers/model.zig").Model, epoch: u64) void {
+    self.transfer_model = model;
+    self.transfer_epoch = epoch;
+    self.network_presence.transfers = if (model) |m| m.present() else false;
+    if (!self.network_presence.transfers) self.transfers.dismiss();
+    self.dirty = true;
+}
+
+pub fn configureBatteryDiagnostic(self: *Bar, value: ?[]const u8, managed: bool, drag: bool, origin: bool) void {
+    if (BatteryDecoration.diagnosticMode(value, managed, drag, origin)) |mode| {
+        self.battery_decoration = mode;
+        self.battery_diagnostic = .{};
+    }
+}
+
+pub fn applyBattery(self: *Bar, state: @import("battery.zig").State) bool {
+    const prior = self.battery.state;
+    if (!self.battery.update(state)) return false;
+    if (self.battery_decoration == .legacy) BatteryDecoration.update(self.battery_decoration, &self.battery_shimmer, prior, state, ui.anim.nowMs());
+    if (self.battery_diagnostic) |*receipt| {
+        receipt.updates +|= 1;
+        if (state.valid and state.present and state.percent != null) {
+            receipt.known +|= 1;
+            if (state.plugged) receipt.plugged +|= 1;
+            if (state.charging) receipt.charging +|= 1;
+            if (state.full) receipt.full +|= 1;
+        }
+    }
+    self.dirty = true;
+    return true;
+}
+
+pub fn stepBatteryDecoration(self: *Bar, now: i64, delay: *c_int) bool {
+    const result = BatteryDecoration.step(self.battery_decoration, &self.battery_shimmer, now, ui.anim.quantum_alpha, delay);
+    if (self.battery_diagnostic) |*receipt| {
+        if (result.dirty) receipt.dirty +|= 1;
+        if (result.armed) receipt.armed +|= 1;
+    }
+    if (result.dirty) self.dirty = true;
+    return result.dirty;
+}
+
+/// Field names in front-to-back order. A passive notification preview
+/// can be painted with no menu open and never takes keyboard focus.
+pub const Menu = enum {
+    picker,
+    settings,
+    emoji,
+    power_menu,
+    volume,
+    battery,
+    network,
+    tray,
+    sources,
+    calendar,
+    start,
+    workspace_menu,
+    transfers,
+    notices,
+    none,
+
+    pub fn allowsNotices(self: Menu) bool {
+        return self == .none or self == .notices;
+    }
+};
+
+/// Read the live models. Menus can close outside input dispatch when a
+/// service disappears, so a separate active field could become stale.
+pub fn activeMenu(self: *const Bar) Menu {
+    inline for (std.enums.values(Menu)) |menu| {
+        const open = switch (menu) {
+            .none => false,
+            .tray => self.tray.open(),
+            else => @field(self, @tagName(menu)).open,
+        };
+        if (open) return menu;
+    }
+    return .none;
+}
+
+pub fn dismiss(self: *Bar) void {
+    if (!self.menuOpen()) return;
+    inline for (std.enums.values(Menu)) |menu| {
+        if (menu != .none) @field(self, @tagName(menu)).dismiss();
+    }
+    self.transfer_intent = null;
+    self.workspace_selection = null;
+    self.dirty = true;
+}
+
+pub fn menuOpen(self: *const Bar) bool {
+    return self.activeMenu() != .none;
+}
+
+pub fn menuBox(self: *const Bar) Box {
+    return switch (self.activeMenu()) {
+        .none => self.notices.box,
+        .tray => self.tray.menu_box,
+        inline else => |menu| @field(self, @tagName(menu)).box,
+    };
+}
+
+pub fn outputBox(self: *const Bar, local: Box) Box {
+    var box = local;
+    box.x += self.box.x;
+    box.y += self.box.y;
+    return box;
+}
+
+pub fn captureTooltip(self: *const Bar) ?@import("native_tooltip.zig").Target {
+    const i18n = @import("i18n");
+    if (self.picker.open) return self.picker.tooltipTarget();
+    if (!self.visible or self.picker.retiring or self.menuOpen() or self.pressed != 0) return null;
+    if (self.hover == capture_folder_id or self.hover == capture_dismiss_id) {
+        const history = self.capture_history orelse return null;
+        if (!history.present() or self.capturing) return null;
+    }
+    const info: struct { label: []const u8, bounds: Box } = switch (self.hover) {
+        capture_id => .{ .label = switch (self.recording_status) {
+            .idle => i18n.tr("Stop sharing"),
+            .starting, .recording => i18n.tr("Stop recording"),
+            .saving => i18n.tr("Saving recording"),
+        }, .bounds = self.capture_box },
+        capture_folder_id => .{ .label = if (self.capture_history) |history| if (history.kind == .recordings) i18n.tr("Open recordings folder") else i18n.tr("Open screenshots folder") else return null, .bounds = self.capture_folder_box },
+        capture_dismiss_id => .{ .label = i18n.tr("Close"), .bounds = self.capture_dismiss_box },
+        workspace_id => .{ .label = i18n.tr("Workspace"), .bounds = self.workspace_box },
+        battery_id => .{ .label = i18n.tr("Battery"), .bounds = self.battery_box },
+        wifi_id => .{ .label = i18n.tr("Wi-Fi"), .bounds = self.wifi_box },
+        wired_id => .{ .label = i18n.tr("Ethernet"), .bounds = self.wired_box },
+        source_id => .{ .label = i18n.tr("Input sources"), .bounds = self.source_box },
+        else => return null,
+    };
+    var anchor = info.bounds;
+    if (anchor.width <= 0 or anchor.height <= 0) return null;
+    anchor.x += self.box.x;
+    anchor.y += self.box.y;
+    if (self.position.vertical()) {
+        anchor.x = self.box.x;
+        anchor.width = self.box.width;
+    } else {
+        anchor.y = self.box.y;
+        anchor.height = self.box.height;
+    }
+    return .{ .label = info.label, .bounds = self.output, .anchor = anchor, .side = switch (self.position) {
+        .top => .bottom,
+        .bottom => .top,
+        .left => .right,
+        .right => .left,
+    } };
+}
+
+pub fn menuVisible(self: *const Bar) bool {
+    if (self.picker.retiring) return false;
+    if (self.menuOpen()) return true;
+    const m = self.notices.manager orelse return false;
+    return !m.locked and m.preview.id != null and self.notices.visible();
+}
+
+pub fn menuPaint(self: *Bar, pixels: [*c]u32) bool {
+    return switch (self.activeMenu()) {
+        .none => self.notices.paint(pixels),
+        .tray => self.tray.paintMenu(pixels),
+        .transfers => self.transfers.paint(self.transfer_model orelse return false, pixels),
+        inline else => |menu| @field(self, @tagName(menu)).paint(pixels),
+    };
+}
+
+fn syncRecording(self: *Bar, now: i64, delay: *c_int) bool {
+    const rec = self.recording orelse return false;
+    var changed = false;
+    const current = rec.status();
+    if (self.recording_status != current or self.recording_seconds != rec.elapsed_seconds) {
+        self.recording_status = current;
+        self.recording_seconds = rec.elapsed_seconds;
+        changed = true;
+        self.dirty = true;
+    }
+    if (self.recording_receipt_generation != rec.receipt_generation) {
+        self.recording_receipt_generation = rec.receipt_generation;
+        self.completion_started = now;
+        self.completion_seconds = rec.elapsed_seconds;
+        self.completion_progress = 0;
+        changed = true;
+        self.dirty = true;
+    }
+    const recording_receipt = if (self.capture_history) |history| history.present() and history.kind == .recordings else false;
+    if (current != .idle or !recording_receipt) {
+        if (self.completion_started != null) {
+            changed = true;
+            self.dirty = true;
+        }
+        self.completion_started = null;
+        self.completion_progress = 1;
+    }
+    if (self.completion_started) |start| {
+        const fraction: f32 = @min(1, @as(f32, @floatFromInt(@max(0, now - start))) / 220);
+        const progress = 1 - (1 - fraction) * (1 - fraction);
+        if (progress != self.completion_progress) {
+            changed = true;
+            self.dirty = true;
+        }
+        self.completion_progress = progress;
+        if (fraction >= 1) self.completion_started = null else delay.* = if (delay.* <= 0) 16 else @min(delay.*, 16);
+    }
+    return changed;
+}
+
+pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u64, result: *native.struct_panel_box, delay: *c_int, origin_probe: bool) bool {
+    var detail: u32 = if (origin_probe and self.dirty) Origin.detailBit(.panel_preexisting) else 0;
+    if (self.tick(delay, origin_probe) and origin_probe) detail |= Origin.detailBit(.panel_clock);
+    if (self.workspace_available) {
+        var state: native.struct_desktop_workspace_state = .{};
+        native.desktop_workspace_state(server, &state);
+        if (!std.meta.eql(self.workspace_state, state)) {
+            self.workspace_state = state;
+            if (origin_probe) detail |= Origin.detailBit(.panel_workspace);
+            self.dirty = true;
+        }
+    }
+    if (self.syncRecording(ui.anim.nowMs(), delay) and origin_probe) detail |= Origin.detailBit(.panel_recording);
+    const capturing = self.recording_status != .idle or native.desktop_capturing(server);
+    if (self.capturing != capturing) {
+        self.capturing = capturing;
+        if (origin_probe) detail |= Origin.detailBit(.panel_capture);
+        self.dirty = true;
+    }
+    const completed = if (self.capture_history) |history| history.present() else false;
+    if (self.capture_completed != completed) {
+        self.capture_completed = completed;
+        if (origin_probe) detail |= Origin.detailBit(.panel_capture);
+        self.dirty = true;
+    }
+    if (self.revision != revision) {
+        self.refreshWindows(server) catch return false;
+        self.revision = revision;
+        if (origin_probe) detail |= Origin.detailBit(.panel_windows);
+        self.dirty = true;
+    }
+    if (self.start.tick(delay)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_start);
+    }
+    if (self.notices.tick(delay)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_notices);
+    }
+    if (self.power_menu.tick(delay)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_power);
+    }
+    if (self.emoji.tick(delay)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_emoji);
+    }
+    if (self.calendar.tick(delay)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_calendar);
+    }
+    if (self.volume.tick(delay)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_volume);
+    }
+    if (self.battery_decoration == .legacy and self.stepBatteryDecoration(ui.anim.nowMs(), delay) and origin_probe) detail |= Origin.detailBit(.panel_battery_shimmer);
+    if (self.settings.tick(delay)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_settings);
+    }
+    if (self.output.width != width or self.output.height != height) {
+        self.output = .{ .width = width, .height = height };
+        if (origin_probe) detail |= Origin.detailBit(.panel_geometry);
+        self.dirty = true;
+    }
+    if (self.dirty) self.arrange();
+    result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
+    const menu = self.menuBox();
+    result.menu_x = menu.x;
+    result.menu_y = menu.y;
+    result.menu_width = menu.width;
+    result.menu_height = menu.height;
+    result.repaint_detail = detail;
+    return self.dirty;
+}
+
+const bar_paint = @import("native_bar_paint.zig");
+pub const drawChip = bar_paint.drawChip;
+pub const StripPaint = bar_paint.StripPaint;
+pub const paint = bar_paint.paint;
+
+const bar_input = @import("native_bar_input.zig");
+pub const motion = bar_input.motion;
+pub const button = bar_input.button;
+pub const runMenuRequests = bar_input.runMenuRequests;
+pub const openSettings = bar_input.openSettings;
+pub const openPower = bar_input.openPower;
+
+const bar_inspection = @import("native_bar_inspection.zig");
+pub const snapshot = bar_inspection.snapshot;
+
+test {
+    _ = @import("native_tests.zig");
+}

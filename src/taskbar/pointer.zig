@@ -182,7 +182,7 @@ pub fn hitTest(bar: *Taskbar, sx: f64, sy: f64) Target {
         if (bar.capturing()) {
             const capture_x = bar.captureX();
             const capture_width: f64 = @floatFromInt(bar.captureWidth());
-            if (sx >= capture_x and sx < capture_x + capture_width) return .capture_indicator;
+            if (sx >= capture_x and sx < capture_x + capture_width) return captureHit(bar, sx, sy);
         }
         for (positions, 0..) |tx, i| {
             if (!bar.itemShown(trayItem(i))) continue;
@@ -197,6 +197,18 @@ fn inBox(area: wlr.Box, sx: f64, sy: f64) bool {
         sy >= @as(f64, @floatFromInt(area.y)) and sy < @as(f64, @floatFromInt(area.y + area.height));
 }
 
+fn captureHit(bar: *Taskbar, sx: f64, sy: f64) Target {
+    const x = sx + @as(f64, @floatFromInt(bar.box.x));
+    const y = sy + @as(f64, @floatFromInt(bar.box.y));
+    if (bar.captureCompletionBoxes()) |controls| {
+        if (inBox(controls.folder, x, y)) return .capture_folder;
+        if (inBox(controls.dismiss, x, y)) return .capture_dismiss;
+        return .none;
+    }
+    if (bar.captureIndicatorBox()) |box| if (inBox(box, x, y)) return .capture_indicator;
+    return .none;
+}
+
 fn hitVertical(bar: *Taskbar, sx: f64, sy: f64) Target {
     for ([_]taskbar_items.Item{ .clock, .battery, .start, .capture }) |item| {
         const area = bar.itemLocalBox(item) orelse continue;
@@ -205,7 +217,7 @@ fn hitVertical(bar: *Taskbar, sx: f64, sy: f64) Target {
             .clock => .clock,
             .battery => .battery,
             .start => .start_button,
-            .capture => .capture_indicator,
+            .capture => captureHit(bar, sx, sy),
             else => unreachable,
         };
     }
@@ -227,6 +239,7 @@ pub fn pointerMotion(bar: *Taskbar, sx: f64, sy: f64) void {
     // target's changes below touch hover curves or the peek target.
     const glow_moved = syncProximity(bar, now_ms);
     const target = bar.hitTest(sx, sy);
+    @import("capture_tip.zig").sync(bar, target);
     if (targetEql(target, bar.hover_target)) {
         if (glow_moved) {
             bar.markDirty(paint_chips | paint_hover);
@@ -296,8 +309,12 @@ pub fn setHover(bar: *Taskbar, target: Target, to: f32, now_ms: i64) void {
             bar.tray[i].hover.retargetTo(now_ms, to, anim.curveFor(.taskbar_hover));
             bar.tray_dirty[i] = true;
         },
-        .capture_indicator => {
+        .capture_indicator, .capture_folder => {
             bar.capture_hover.retargetTo(now_ms, to, anim.curveFor(.taskbar_hover));
+            bar.capture_dirty = true;
+        },
+        .capture_dismiss => {
+            bar.capture_dismiss_hover.retargetTo(now_ms, to, anim.curveFor(.taskbar_hover));
             bar.capture_dirty = true;
         },
     }
@@ -338,6 +355,7 @@ pub fn pointerPressChip(bar: *Taskbar, window_id: u64) void {
 
 // Non-chip taskbar actions still act immediately on press.
 pub fn pointerPress(bar: *Taskbar, sx: f64, sy: f64) void {
+    @import("capture_tip.zig").clear(bar);
     const now_ms = nowMs();
     var did_mutate = false;
     switch (bar.hitTest(sx, sy)) {
@@ -375,6 +393,9 @@ pub fn pointerPress(bar: *Taskbar, sx: f64, sy: f64) void {
             if (@as(TrayKind, @fromBackingInt(@intCast(i))) == .transfers) {
                 if (Output.fromWlr(bar.wlr_output)) |out| out.toggleTransfers();
             }
+            if (@as(TrayKind, @fromBackingInt(@intCast(i))) == .notifications) {
+                if (Output.fromWlr(bar.wlr_output)) |out| out.toggleNotifications();
+            }
             if (@as(TrayKind, @fromBackingInt(@intCast(i))) == .desktop_mode) {
                 const mode = @import("../config_runtime/workspace_controls.zig").toggleTarget(bar.server);
                 @import("../effects/desktop_cube.zig").choose(bar.server, mode);
@@ -383,7 +404,19 @@ pub fn pointerPress(bar: *Taskbar, sx: f64, sy: f64) void {
                 if (Output.fromWlr(bar.wlr_output)) |out| @import("../volume_popup.zig").toggle(out);
             }
         },
+        .capture_folder => {
+            bar.markDirty(paint_capture | paint_press);
+            bar.capture_dirty = true;
+            did_mutate = true;
+            bar.capture_press.pulseTo(now_ms, press_scale, 1, anim.curveFor(.taskbar_press));
+            @import("../capture/folders.zig").open(bar.server);
+        },
+        .capture_dismiss => {
+            @import("../capture/folders.zig").dismiss(bar.server);
+            did_mutate = true;
+        },
         .capture_indicator => {
+            if (bar.server.recording.saving()) return;
             bar.markDirty(paint_capture | paint_press);
             bar.capture_dirty = true;
             did_mutate = true;

@@ -202,6 +202,13 @@ pub const specs = [_]CommandSpec{
         .automation = true,
     },
     .{
+        .id = .get_settings_state,
+        .kind = .query,
+        .description = "What rediwm-settings shows and the config file does not hold: displays, input devices, workspaces, power",
+        .params_schema = "{}",
+        .description_order = 123,
+    },
+    .{
         .id = .get_config_status,
         .kind = .query,
         .description = "Get effective config and reload status",
@@ -455,10 +462,17 @@ pub const specs = [_]CommandSpec{
         .action_cli = .{ .name = "open-start-menu", .synopsis = "" },
     },
     .{
+        .id = .settings_action,
+        .kind = .action,
+        .description = "Do something for rediwm-settings; the actions are in src/ipc/protocol_settings.zig",
+        .params_schema = "{\"action\": {name: value}}",
+        .description_order = 124,
+    },
+    .{
         .id = .open_control_center,
         .kind = .action,
-        .description = "Open the control center",
-        .params_schema = "{}",
+        .description = "Open Settings, on a page if one is given",
+        .params_schema = "{\"page\"?: string}",
         .description_order = 65,
         .action_cli = .{ .name = "open-control-center", .synopsis = "" },
     },

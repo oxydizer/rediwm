@@ -244,6 +244,7 @@ pub const Client = struct {
         };
         if (client.process_job) |job| job.cancel();
         client.process_job = null;
+        @import("settings_state.zig").endPreview(client.ipc.compositor, client.id);
         client.ipc.wait_mgr.cancelForClient(client.id);
         client.ipc.compositor.shell.client_inspection.cancelForClient(client.id);
 

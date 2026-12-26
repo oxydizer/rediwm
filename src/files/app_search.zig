@@ -225,8 +225,7 @@ pub fn sync(self: *App) void {
         self.recursive_filter_recursive == recursive_scope and
         (self.recursive_filter_criteria != null) == filtered)
     {
-        if (self.recursive_refresh_pending and self.recursive_previous_results == null and
-            @import("app_draw.zig").nowMs() >= self.recursive_refresh_due_ms) startRefresh(self);
+        if ((refreshTimeout(self) orelse 1) == 0) startRefresh(self);
         return;
     }
 
@@ -325,7 +324,11 @@ fn startRefresh(self: *App) void {
 }
 
 pub fn refreshTimeout(self: *const App) ?i32 {
-    if (!self.recursive_refresh_pending or self.recursive_previous_results != null) return null;
+    // Keep the existing page and coalesce changes until the user asks for more.
+    // A replacement scan traverses to completion, so starting one here would
+    // bypass the pause. An expired timer must not wake the loop while paused.
+    if (!self.recursive_refresh_pending or self.recursive_search_paused or
+        self.recursive_previous_results != null) return null;
     return @intCast(@max(0, self.recursive_refresh_due_ms - @import("app_draw.zig").nowMs()));
 }
 
@@ -438,7 +441,13 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             continue;
         };
 
+        // Use the identity from the discovery stat; do not stat again on the UI thread.
+        const entry_key = if (entry.metadata.device_id != null and entry.metadata.inode_id != null)
+            @import("sizetree.zig").Key.fromDeviceInode(entry.metadata.device_id.?, entry.metadata.inode_id.?)
+        else
+            null;
         self.recursive_results.append(self.allocator, .{
+            .entry_key = entry_key,
             .name = name,
             .label = label,
             .path = path,
@@ -640,6 +649,7 @@ test "recursive search respects hidden names and uses the regular MIME icon" {
     try batch.entries.append(allocator, .{
         .name = try allocator.dupe(u8, "needle-child"),
         .kind = .other,
+        .metadata = .{ .device_id = 0, .inode_id = 42 },
     });
     try batch.entries.append(allocator, .{
         .name = try allocator.dupe(u8, "needle-unavailable"),
@@ -655,6 +665,7 @@ test "recursive search respects hidden names and uses the regular MIME icon" {
 
     try std.testing.expectEqual(@as(usize, 1), app.recursive_results.items.len);
     try std.testing.expectEqualStrings("needle-child", app.recursive_results.items[0].label);
+    try std.testing.expectEqual(@as(?@import("sizetree.zig").Key, .{ .dev = 0, .ino = 42 }), app.recursive_results.items[0].entry_key);
     try std.testing.expectEqualStrings("text-x-generic", app.recursive_results.items[0].icon_name);
     try std.testing.expect(app.recursive_search_failed);
     try std.testing.expect(!app.recursive_search_truncated);
@@ -888,4 +899,88 @@ test "filter-only search replaces queued work and projects the pinned folder wit
     filtersChanged(&app);
     try std.testing.expect(!app.recursive_search_active);
     try std.testing.expectEqual(@as(usize, 0), app.items.items.len);
+}
+
+test "live refresh waits for recursive pagination to resume" {
+    var app = try @import("app_tests.zig").testApp();
+    defer app.deinit();
+    app.recursive_search_active = true;
+    app.recursive_search_running = true;
+    app.recursive_search_paused = true;
+
+    requestRefresh(&app);
+    app.recursive_refresh_due_ms = 0;
+    requestRefresh(&app);
+
+    try std.testing.expectEqual(@as(?i32, null), refreshTimeout(&app));
+    try std.testing.expect(app.recursive_refresh_pending);
+    try std.testing.expectEqual(@as(i64, 0), app.recursive_refresh_due_ms);
+
+    app.restore_view = true; // The history-reveal path asks for more results.
+    requestMoreIfNearEnd(&app);
+    try std.testing.expect(!app.recursive_search_paused);
+    try std.testing.expectEqual(@as(?i32, 0), refreshTimeout(&app));
+}
+
+test "an unreadable folder in a refresh keeps the previous search results" {
+    const allocator = std.testing.allocator;
+    var service = @import("search_sessions.zig").Service.init(allocator);
+    defer service.deinit();
+    var app = try @import("app_tests.zig").testApp();
+    defer app.deinit();
+    app.search_session_id = try service.createSession();
+    var lease = try service.begin(app.search_session_id);
+    defer lease.release();
+    app.recursive_search_active = true;
+    app.recursive_search_running = true;
+    app.recursive_generation = lease.generation;
+    app.recursive_result_limit = initial_result_limit;
+    app.recursive_next_projection_count = initial_result_limit;
+    app.recursive_query = try allocator.dupe(u8, "needle");
+    app.recursive_root = try allocator.dupe(u8, "/root");
+
+    for ([_][]const u8{ "needle-keep", "needle-new" }, 0..) |name, i| {
+        {
+            var batch: @import("io_discovery.zig").SearchBatch = .{ .allocator = allocator };
+            errdefer batch.deinit();
+            const owned_name = try allocator.dupe(u8, name);
+            batch.entries.append(allocator, .{ .name = owned_name, .kind = .other }) catch |err| {
+                allocator.free(owned_name);
+                return err;
+            };
+            const directory = try allocator.dupeSentinel(u8, "/root", 0);
+            acceptResult(&app, .{
+                .allocator = allocator,
+                .lease = lease.retain(),
+                .batch = batch,
+                .directory_path = directory,
+            });
+        }
+
+        if (i == 0) {
+            try std.testing.expectEqual(@as(usize, 1), app.recursive_results.items.len);
+            app.recursive_previous_results = app.recursive_results;
+            app.recursive_previous_bytes = app.recursive_result_bytes;
+            app.recursive_results = .empty;
+            app.recursive_result_bytes = 0;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 1), app.recursive_results.items.len);
+    try std.testing.expectEqualStrings("needle-new", app.recursive_results.items[0].name);
+    const previous_bytes = app.recursive_previous_bytes;
+    // Model the normal worker failure result, independent of the test user's uid.
+    acceptResult(&app, .{
+        .allocator = allocator,
+        .lease = lease.retain(),
+        .batch = .{ .allocator = allocator },
+        .failed = true,
+    });
+    finish(&app);
+
+    try std.testing.expect(app.recursive_search_failed);
+    try std.testing.expect(!app.recursive_search_running);
+    try std.testing.expect(app.recursive_previous_results == null);
+    try std.testing.expectEqual(previous_bytes, app.recursive_result_bytes);
+    try std.testing.expectEqual(@as(usize, 1), app.recursive_results.items.len);
+    try std.testing.expectEqualStrings("needle-keep", app.recursive_results.items[0].name);
 }

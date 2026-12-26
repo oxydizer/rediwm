@@ -35,6 +35,14 @@ msgstr ""
 msgid "1 changed file will move with you to {branch}."
 msgstr ""
 
+#: src/control_center/sections/input.zig
+msgid "1 finger"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "1 or 2 fingers"
+msgstr ""
+
 #: src/control_center/sections/desktop.zig
 msgid "1 second"
 msgstr ""
@@ -45,6 +53,10 @@ msgstr ""
 
 #: src/files/app_archive_create.zig
 msgid "1 selected item"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "1, 2, or 3 fingers"
 msgstr ""
 
 #: src/control_center/sections/network_editor.zig
@@ -165,6 +177,14 @@ msgstr ""
 
 #: src/files/app_git.zig
 msgid "A Git operation is still running"
+msgstr ""
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "A Secret Service provider is available on demand."
+msgstr ""
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "A Secret Service provider is running."
 msgstr ""
 
 #: src/printing/ladder.zig
@@ -303,6 +323,10 @@ msgstr ""
 msgid "Activated by: {name}"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Activities"
+msgstr ""
+
 #: src/control_center/sections/appearance_sections.zig
 msgid "Adaptive contrast for custom logo"
 msgstr ""
@@ -341,6 +365,10 @@ msgstr ""
 
 #: src/clock/dialog.zig
 msgid "Add alarm"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Add favorite"
 msgstr ""
 
 #: src/control_center/sections/input_sources.zig
@@ -425,10 +453,6 @@ msgstr ""
 
 #: src/control_center/sections/users.zig
 msgid "Administrator"
-msgstr ""
-
-#: src/polkit/dialog.zig
-msgid "Administrator privileges are required to continue."
 msgstr ""
 
 #: src/control_center/sections/users.zig
@@ -612,6 +636,10 @@ msgstr ""
 msgid "Analyzing…"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Animals"
+msgstr ""
+
 #: src/rediterm/menus.zig
 msgid "Animate busy cursor"
 msgstr ""
@@ -660,6 +688,10 @@ msgstr ""
 msgid "Anywhere"
 msgstr ""
 
+#: src/control_center/sections/keys_secrets.zig
+msgid "App Secrets"
+msgstr ""
+
 #: src/control_center/sections/appearance.zig
 msgid "App color integration"
 msgstr ""
@@ -668,7 +700,7 @@ msgstr ""
 msgid "App streams"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Appearance"
 msgstr ""
 
@@ -736,12 +768,20 @@ msgstr ""
 msgid "Apply to all"
 msgstr ""
 
+#: src/taskbar/native_settings.zig
+msgid "Apply to supported devices without custom settings."
+msgstr ""
+
 #: src/control_center/sections/printers_details.zig
 msgid "Apply value"
 msgstr ""
 
 #: src/control_center/sections/appearance_colors.zig
 msgid "Applying app colors…"
+msgstr ""
+
+#: src/taskbar/native_settings.zig
+msgid "Applying pointer settings…"
 msgstr ""
 
 #: src/printing/admin.zig
@@ -844,7 +884,7 @@ msgstr ""
 msgid "Arrangement"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Arrangement, resolution, refresh rate and scaling."
 msgstr ""
 
@@ -876,7 +916,7 @@ msgstr ""
 msgid "Attempt {attempt} of 3"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Audio"
 msgstr ""
 
@@ -896,7 +936,7 @@ msgstr ""
 msgid "Audio output device"
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "Audio server unavailable"
 msgstr ""
 
@@ -916,16 +956,16 @@ msgstr ""
 msgid "Authenticate"
 msgstr ""
 
+#: src/polkit/dialog.zig
+msgid "Authenticate as {name}"
+msgstr ""
+
 #: src/printing/admin.zig
 msgid "Authenticating with CUPS…"
 msgstr ""
 
 #: src/polkit/dialog.zig
 msgid "Authenticating…"
-msgstr ""
-
-#: src/polkit/dialog.zig
-msgid "Authentication"
 msgstr ""
 
 #: src/polkit/dialog.zig
@@ -937,14 +977,10 @@ msgid "Authentication failed. Please try again."
 msgstr ""
 
 #: src/polkit/dialog.zig
-msgid "Authentication required"
-msgstr ""
-
-#: src/polkit/dialog.zig
 msgid "Authentication service unavailable."
 msgstr ""
 
-#: src/session/lock_input.zig
+#: src/session/lock_auth.zig
 msgid "Authentication unavailable. Try again."
 msgstr ""
 
@@ -1017,7 +1053,7 @@ msgid "Automatic shows it while there is more than one source."
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
-msgid "Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+V toggles floating."
+msgid "Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+Ctrl+V toggles floating."
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
@@ -1030,6 +1066,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Automatically mount removable storage"
+msgstr ""
+
+#: src/control_center/sections/desktop.zig
+msgid "Automatically reads copies and keeps them in memory for this session. This can save sensitive data and consume one-time pastes. Turning this off clears history and pins."
 msgstr ""
 
 #: src/desktop/volume_properties.zig
@@ -1100,7 +1140,7 @@ msgstr ""
 msgid "Bass boost"
 msgstr ""
 
-#: src/widget_factory/pages.zig
+#: src/taskbar/native.zig
 msgid "Battery"
 msgstr ""
 
@@ -1108,7 +1148,7 @@ msgstr ""
 msgid "Battery health: {percent}%"
 msgstr ""
 
-#: src/server/wakeups.zig
+#: src/native_desktop_services.zig
 msgid "Battery is at {percent}%. Plug in your charger."
 msgstr ""
 
@@ -1118,6 +1158,14 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Beam intensity"
+msgstr ""
+
+#: src/control_center/sections/region.zig
+msgid "Below time"
+msgstr ""
+
+#: src/control_center/sections/region.zig
+msgid "Beside time"
 msgstr ""
 
 #: src/files/app_archive_create.zig
@@ -1138,6 +1186,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
 msgid "Blank or no output"
+msgstr ""
+
+#: src/start_menu/clipboard_view.zig
+msgid "Blank text"
 msgstr ""
 
 #: src/control_center/sections/firewall.zig
@@ -1180,7 +1232,7 @@ msgstr ""
 msgid "Blue"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Bluetooth"
 msgstr ""
 
@@ -1260,7 +1312,7 @@ msgstr ""
 msgid "Brief placeholder while apps start"
 msgstr ""
 
-#: src/control_center/search_index.zig
+#: src/control_center/presentation.zig
 msgid "Brightness"
 msgstr ""
 
@@ -1302,6 +1354,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Buttons"
+msgstr ""
+
+#: src/notifications/center_view.zig
+msgid "By app"
 msgstr ""
 
 #: src/control_center/sections/network_proxy.zig
@@ -1560,6 +1616,10 @@ msgstr ""
 msgid "Change connection…"
 msgstr ""
 
+#: src/polkit/dialog.zig
+msgid "Change firewall settings"
+msgstr ""
+
 #: src/control_center/sections/keys_forms.zig
 msgid "Change passphrase"
 msgstr ""
@@ -1708,11 +1768,15 @@ msgstr ""
 msgid "Checkbox"
 msgstr ""
 
-#: src/control_center/tree.zig
+#: src/control_center/presentation.zig
 msgid "Checking backlight…"
 msgstr ""
 
-#: src/session/lock_input.zig
+#: src/control_center/sections/keys_secrets.zig
+msgid "Checking for a Secret Service provider…"
+msgstr ""
+
+#: src/session/lock_auth.zig
 msgid "Checking password…"
 msgstr ""
 
@@ -1804,7 +1868,7 @@ msgstr ""
 msgid "Choose the files to download"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Choose the keys for your everyday actions."
 msgstr ""
 
@@ -1856,7 +1920,11 @@ msgstr ""
 msgid "Clear air"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/notifications/center_view.zig
+msgid "Clear all"
+msgstr ""
+
+#: src/transfers/popup_rows.zig
 msgid "Clear finished ({count})"
 msgstr ""
 
@@ -1872,8 +1940,32 @@ msgstr ""
 msgid "Clear shortcut search"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Click Lock"
+msgstr ""
+
 #: src/widget_factory/pages.zig
 msgid "Click a swatch to select it."
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Click a window · Esc to cancel"
+msgstr ""
+
+#: src/start_menu/clipboard_view.zig
+msgid "Clipboard"
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Clipboard History"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Clipboard history"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Clipboard only"
 msgstr ""
 
 #: src/editor/app_edit.zig
@@ -1980,6 +2072,10 @@ msgstr ""
 msgid "Color"
 msgstr ""
 
+#: src/rediterm/menus.zig
+msgid "Color Scheme"
+msgstr ""
+
 #: src/widget_factory/pages.zig
 msgid "Color swatches"
 msgstr ""
@@ -2084,7 +2180,7 @@ msgstr ""
 msgid "Configure this network with a network tool"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Configure your desktop canvas and panning area."
 msgstr ""
 
@@ -2128,7 +2224,7 @@ msgstr ""
 msgid "Connect"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Connect and manage your Bluetooth devices."
 msgstr ""
 
@@ -2222,6 +2318,10 @@ msgstr ""
 msgid "Copy"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "Copy again"
+msgstr ""
+
 #: src/files/app_transfers.zig
 msgid "Copy canceled"
 msgstr ""
@@ -2244,6 +2344,10 @@ msgstr ""
 
 #: src/control_center/sections/keys_details.zig
 msgid "Copy public key"
+msgstr ""
+
+#: src/start_menu/clipboard_view.zig
+msgid "Copy text, files or an image to get started."
 msgstr ""
 
 #: src/files/app_transfers.zig
@@ -2282,7 +2386,7 @@ msgstr ""
 msgid "Could not apply app colors: {reason}. Check your configuration files and permissions."
 msgstr ""
 
-#: src/control_center/welcome.zig
+#: src/control_center/relayout.zig
 msgid "Could not apply or save the display scale."
 msgstr ""
 
@@ -2322,6 +2426,10 @@ msgstr ""
 msgid "Could not change {item}: {error}"
 msgstr ""
 
+#: src/control_center/sections/keys_secrets.zig
+msgid "Could not check the session bus."
+msgstr ""
+
 #: src/files/app_listing.zig
 msgid "Could not clear recent history"
 msgstr ""
@@ -2344,6 +2452,10 @@ msgstr ""
 
 #: src/files/app_archives.zig
 msgid "Could not copy archive members"
+msgstr ""
+
+#: src/native_screenshot_host.zig
+msgid "Could not copy screenshot to clipboard"
 msgstr ""
 
 #: src/files/git_ops.zig
@@ -2372,10 +2484,6 @@ msgstr ""
 
 #: src/files/app_service.zig
 msgid "Could not delete all items"
-msgstr ""
-
-#: src/control_center/sections/shortcuts.zig
-msgid "Could not delete command"
 msgstr ""
 
 #: src/images/app_dialogs.zig
@@ -2606,7 +2714,7 @@ msgstr ""
 msgid "Could not reach logind."
 msgstr ""
 
-#: src/session/power_bus.zig
+#: src/session/native_power_actions.zig
 msgid "Could not reach the system's power service."
 msgstr ""
 
@@ -2742,10 +2850,6 @@ msgstr ""
 msgid "Could not save command"
 msgstr ""
 
-#: src/control_center/sections/desktop.zig
-msgid "Could not save desktop mode."
-msgstr ""
-
 #: src/control_center/sections/input.zig
 msgid "Could not save or restore the previous settings."
 msgstr ""
@@ -2782,16 +2886,8 @@ msgstr ""
 msgid "Could not save the display setting."
 msgstr ""
 
-#: src/control_center/sections/display_rendering.zig
-msgid "Could not save the rendering backend."
-msgstr ""
-
 #: src/files/app.zig
 msgid "Could not save view preferences"
-msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "Could not save window spacing."
 msgstr ""
 
 #: src/control_center/welcome.zig
@@ -2848,6 +2944,10 @@ msgstr ""
 
 #: src/desktop/transfers.zig
 msgid "Could not start Files; nothing was changed"
+msgstr ""
+
+#: src/session/settings_app.zig
+msgid "Could not start Settings."
 msgstr ""
 
 #: src/files/app_torrents.zig
@@ -2952,6 +3052,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_add.zig
 msgid "Could not verify existing printers. Refresh before creating a queue."
+msgstr ""
+
+#: src/control_center/sections/keys_ssh.zig
+msgid "Could not verify the SSH agent socket."
 msgstr ""
 
 #: src/control_center/sections/printers_add.zig
@@ -3078,10 +3182,6 @@ msgstr ""
 msgid "Cursor theme did not load"
 msgstr ""
 
-#: src/control_center/sections/appearance_chrome.zig
-msgid "Cursor theme not saved"
-msgstr ""
-
 #: src/control_center/sections/appearance_rows.zig
 msgid "Custom"
 msgstr ""
@@ -3132,7 +3232,7 @@ msgstr ""
 msgid "Cycle to the previous existing workspace."
 msgstr ""
 
-#: src/battery_popup.zig
+#: src/battery_view.zig
 msgid "Cycles"
 msgstr ""
 
@@ -3162,6 +3262,10 @@ msgstr ""
 
 #: src/control_center/sections/region.zig
 msgid "Date format for the taskbar; date, number and currency formats for new apps."
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Date position"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
@@ -3284,7 +3388,7 @@ msgstr ""
 msgid "Describe your changes…"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Desktop"
 msgstr ""
 
@@ -3468,12 +3572,16 @@ msgstr ""
 msgid "Display settings"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Displays"
 msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Dissolve the window into smoke that sweeps downward"
+msgstr ""
+
+#: src/notifications/center_view.zig
+msgid "Do Not Disturb"
 msgstr ""
 
 #: src/control_center/sections/display.zig
@@ -3608,6 +3716,10 @@ msgstr ""
 msgid "Drag smoke color"
 msgstr ""
 
+#: src/screenshot/selector.zig
+msgid "Drag to copy · Esc to cancel"
+msgstr ""
+
 #: src/control_center/sections/appearance_sections.zig
 msgid "Drag to move"
 msgstr ""
@@ -3720,10 +3832,6 @@ msgstr ""
 msgid "Education"
 msgstr ""
 
-#: src/control_center/sections/appearance.zig
-msgid "Effects"
-msgstr ""
-
 #: src/desktop/app_actions.zig
 msgid "Eject"
 msgstr ""
@@ -3734,6 +3842,14 @@ msgstr ""
 
 #: src/desktop/watcher_commands.zig
 msgid "Ejecting…"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Emoji"
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Emoji Picker"
 msgstr ""
 
 #: src/widget_factory/pages.zig
@@ -3758,6 +3874,10 @@ msgstr ""
 
 #: src/control_center/sections/power.zig
 msgid "Enable Power Saver below"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Enable RediWM Secret Service"
 msgstr ""
 
 #: src/printing/ladder.zig
@@ -3790,10 +3910,6 @@ msgstr ""
 
 #: src/control_center/sections/desktop_panorama.zig
 msgid "Enter Panorama"
-msgstr ""
-
-#: src/polkit/dialog.zig
-msgid "Enter Password"
 msgstr ""
 
 #: src/images/app_dialogs.zig
@@ -4056,6 +4172,10 @@ msgstr ""
 msgid "Fast"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Favorites"
+msgstr ""
+
 #: src/control_center/sections/input_sources.zig
 msgid "Fcitx 5 is not running. Its input methods appear here while it runs."
 msgstr ""
@@ -4200,6 +4320,10 @@ msgstr ""
 msgid "Find"
 msgstr ""
 
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Find and insert emoji in the focused application."
+msgstr ""
+
 #: src/control_center/sections/printers_add.zig
 msgid "Find available printers"
 msgstr ""
@@ -4290,6 +4414,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Fixed desktop icons"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Flags"
 msgstr ""
 
 #: src/control_center/sections/desktop_panorama.zig
@@ -4464,6 +4592,10 @@ msgstr ""
 msgid "Fonts & cursor"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Food"
+msgstr ""
+
 #: src/taskbar/window_menu.zig
 msgid "Force Close"
 msgstr ""
@@ -4532,7 +4664,7 @@ msgstr ""
 msgid "Free"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar_view.zig
 msgid "Fri"
 msgstr ""
 
@@ -4548,11 +4680,11 @@ msgstr ""
 msgid "Frosted glass"
 msgstr ""
 
-#: src/screenshot/selector.zig
+#: src/ipc/handlers_widgets.zig
 msgid "Full Screen"
 msgstr ""
 
-#: src/battery_popup.zig
+#: src/battery_view.zig
 msgid "Full capacity"
 msgstr ""
 
@@ -4600,7 +4732,7 @@ msgstr ""
 msgid "Gather smoke from below into the opening window"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "General"
 msgstr ""
 
@@ -4752,7 +4884,7 @@ msgstr ""
 msgid "Headset · Audio and microphone"
 msgstr ""
 
-#: src/battery_popup.zig
+#: src/battery_view.zig
 msgid "Health"
 msgstr ""
 
@@ -4885,11 +5017,7 @@ msgid "Image"
 msgstr ""
 
 #: src/images/app_thumbs.zig
-msgid "Image exceeds the decoder limit"
-msgstr ""
-
-#: src/images/app_thumbs.zig
-msgid "Image exceeds the memory budget"
+msgid "Image is too large to open"
 msgstr ""
 
 #: src/images/app_thumbs.zig
@@ -4988,7 +5116,7 @@ msgstr ""
 msgid "Initialize Git repository"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Input"
 msgstr ""
 
@@ -5017,7 +5145,6 @@ msgid "Input · Keyboard, mouse or controller"
 msgstr ""
 
 #: src/theme_editor/panel.zig
-#: src/widget_factory/pages.zig
 msgid "Inset"
 msgstr ""
 
@@ -5027,10 +5154,6 @@ msgstr ""
 
 #: src/control_center/sections/keys.zig
 msgid "Install OpenSSH to generate or change keys."
-msgstr ""
-
-#: src/control_center/sections/keys.zig
-msgid "Install gio to move keys to Trash."
 msgstr ""
 
 #: src/control_center/sections/appearance_colors.zig
@@ -5150,7 +5273,6 @@ msgid "Italic clock text"
 msgstr ""
 
 #: src/theme_editor/app_view.zig
-#: src/widget_factory/pages.zig
 msgid "Item"
 msgstr ""
 
@@ -5246,7 +5368,7 @@ msgstr ""
 msgid "Keep zoom"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Keyboard Shortcuts"
 msgstr ""
 
@@ -5266,7 +5388,7 @@ msgstr ""
 msgid "Keyboard shortcuts"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Keys & Certificates"
 msgstr ""
 
@@ -5398,6 +5520,18 @@ msgstr ""
 
 #: src/control_center/sections/desktop.zig
 msgid "Left / right"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "Left, middle, right"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "Left, right, middle"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "Left, right, none"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -5608,7 +5742,7 @@ msgstr ""
 msgid "Log In"
 msgstr ""
 
-#: src/power_menu.zig
+#: src/power_menu_view.zig
 msgid "Log Out"
 msgstr ""
 
@@ -5652,7 +5786,7 @@ msgstr ""
 msgid "Low"
 msgstr ""
 
-#: src/server/wakeups.zig
+#: src/native_desktop_services.zig
 msgid "Low battery"
 msgstr ""
 
@@ -5676,12 +5810,12 @@ msgstr ""
 msgid "Make main display"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Make your mouse and keyboard feel right."
 msgstr ""
 
-#: src/control_center/panel.zig
-msgid "Manage and analyze systemd services."
+#: src/control_center/presentation.zig
+msgid "Manage desktop and system services."
 msgstr ""
 
 #: src/control_center/sections/keys_ssh.zig
@@ -5706,6 +5840,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Margins (mm): left {left}, right {right}, top {top}, bottom {bottom}"
+msgstr ""
+
+#: src/notifications/center_view.zig
+msgid "Mark all read"
 msgstr ""
 
 #: src/control_center/tree.zig
@@ -5884,7 +6022,7 @@ msgstr ""
 msgid "Modified"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar_view.zig
 msgid "Mon"
 msgstr ""
 
@@ -5946,6 +6084,10 @@ msgstr ""
 
 #: src/files/app_places.zig
 msgid "Mounting…"
+msgstr ""
+
+#: src/taskbar/native_settings.zig
+msgid "Mouse pointer speed"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
@@ -6084,7 +6226,7 @@ msgstr ""
 msgid "Mute or unmute the microphone."
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "Mute output"
 msgstr ""
 
@@ -6128,6 +6270,10 @@ msgstr ""
 msgid "Natural scroll"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "Navigate"
+msgstr ""
+
 #: src/theme_editor/dial.zig
 msgid "Near"
 msgstr ""
@@ -6140,7 +6286,7 @@ msgstr ""
 msgid "Neither test produced output: check the backend, connection, printer and loaded paper."
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Network"
 msgstr ""
 
@@ -6296,6 +6442,10 @@ msgstr ""
 msgid "Next match"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Next page"
+msgstr ""
+
 #: src/clock/dialog.zig
 msgid "Next · {date} at {time}"
 msgstr ""
@@ -6316,6 +6466,18 @@ msgstr ""
 msgid "No Bluetooth adapter found"
 msgstr ""
 
+#: src/taskbar/native_network.zig
+msgid "No Ethernet adapters found"
+msgstr ""
+
+#: src/control_center/sections/keys_ssh.zig
+msgid "No SSH agent socket is configured."
+msgstr ""
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "No Secret Service provider is available."
+msgstr ""
+
 #: src/control_center/sections/network_vpn.zig
 msgid "No VPN connections. Add one with your VPN's NetworkManager plugin or nmcli; it then appears here."
 msgstr ""
@@ -6332,7 +6494,7 @@ msgstr ""
 msgid "No active jobs"
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "No active playback streams"
 msgstr ""
 
@@ -6396,7 +6558,7 @@ msgstr ""
 msgid "No images in this folder"
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "No input device"
 msgstr ""
 
@@ -6444,6 +6606,10 @@ msgstr ""
 msgid "No matching devices"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "No matching emoji"
+msgstr ""
+
 #: src/files/app_paint.zig
 msgid "No matching items"
 msgstr ""
@@ -6476,11 +6642,15 @@ msgstr ""
 msgid "No networks found. Try reopening to scan again."
 msgstr ""
 
+#: src/notifications/center_view.zig
+msgid "No notifications"
+msgstr ""
+
 #: src/pdf/app_paint.zig
 msgid "No outline in document"
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "No output device"
 msgstr ""
 
@@ -6552,7 +6722,7 @@ msgstr ""
 msgid "No supported SSH keys found."
 msgstr ""
 
-#: src/control_center/tree.zig
+#: src/control_center/presentation.zig
 msgid "No supported backlight"
 msgstr ""
 
@@ -6660,7 +6830,7 @@ msgstr ""
 msgid "Not available on this system"
 msgstr ""
 
-#: src/session/power_requests.zig
+#: src/native_desktop_panel.zig
 msgid "Not available on this system."
 msgstr ""
 
@@ -6688,7 +6858,7 @@ msgstr ""
 msgid "Not enough memory to open this document."
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Not enough memory to show this page."
 msgstr ""
 
@@ -6698,6 +6868,10 @@ msgstr ""
 
 #: src/files/app_places.zig
 msgid "Not found"
+msgstr ""
+
+#: src/control_center/sections/services.zig
+msgid "Not loaded"
 msgstr ""
 
 #: src/window_grid.zig
@@ -6736,6 +6910,10 @@ msgstr ""
 msgid "Notification"
 msgstr ""
 
+#: src/notifications/center_view.zig
+msgid "Notifications"
+msgstr ""
+
 #: src/control_center/sections/services.zig
 msgid "Notify"
 msgstr ""
@@ -6760,7 +6938,7 @@ msgstr ""
 msgid "Notify setting saved. Applies on the next service start."
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "Now Playing"
 msgstr ""
 
@@ -6770,6 +6948,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "OK"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Objects"
 msgstr ""
 
 #: src/clock/dialog.zig
@@ -6836,13 +7018,13 @@ msgstr ""
 msgid "One-sided"
 msgstr ""
 
-#: src/files/properties.zig
-msgid "Only the owner can change permissions"
-msgstr ""
-
 #: src/control_center/sections/input_sources.zig
 #.  raw
-msgid "Only the shortcut (Super+Shift+Space)"
+msgid "Only Super+Shift+Space"
+msgstr ""
+
+#: src/files/properties.zig
+msgid "Only the owner can change permissions"
 msgstr ""
 
 #: src/files/appimage.zig
@@ -6861,7 +7043,7 @@ msgstr ""
 msgid "Open File Manager"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "Open Files"
 msgstr ""
 
@@ -6875,6 +7057,10 @@ msgstr ""
 
 #: src/editor/app.zig
 msgid "Open Recent"
+msgstr ""
+
+#: src/control_center/sections/keys_secrets.zig
+msgid "Open Services"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
@@ -6927,6 +7113,14 @@ msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
 msgid "Open or close the application launcher."
+msgstr ""
+
+#: src/capture/folders.zig
+msgid "Open recordings folder"
+msgstr ""
+
+#: src/capture/folders.zig
+msgid "Open screenshots folder"
 msgstr ""
 
 #: src/video/chooser.zig
@@ -7101,6 +7295,10 @@ msgstr ""
 msgid "PNG and SVG images"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "PNG image"
+msgstr ""
+
 #: src/control_center/sections/appearance_sections.zig
 msgid "Pack or system default"
 msgstr ""
@@ -7233,7 +7431,7 @@ msgstr ""
 msgid "Pause"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "Pause all"
 msgstr ""
 
@@ -7251,6 +7449,10 @@ msgstr ""
 
 #: src/printing/cups.zig
 msgid "Pending"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "People"
 msgstr ""
 
 #: src/system_monitor/app_summary_cpu.zig
@@ -7313,6 +7515,10 @@ msgstr ""
 msgid "Pin"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "Pin / unpin"
+msgstr ""
+
 #: src/start_menu/menu_view.zig
 msgid "Pin apps from All or Recent to keep them here."
 msgstr ""
@@ -7325,7 +7531,7 @@ msgstr ""
 msgid "Pink"
 msgstr ""
 
-#: src/start_menu/menu_view.zig
+#: src/start_menu/clipboard_view.zig
 msgid "Pinned"
 msgstr ""
 
@@ -7354,7 +7560,7 @@ msgstr ""
 msgid "Play a chime for timers and alarms"
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "Playback stream"
 msgstr ""
 
@@ -7366,7 +7572,7 @@ msgstr ""
 msgid "Please wait for the file operation to finish."
 msgstr ""
 
-#: src/server/wakeups.zig
+#: src/native_desktop_services.zig
 msgid "Plug in your charger."
 msgstr ""
 
@@ -7376,6 +7582,10 @@ msgstr ""
 
 #: src/control_center/sections/power.zig
 msgid "Plugged in"
+msgstr ""
+
+#: src/taskbar/native_settings.zig
+msgid "Pointer defaults"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -7414,7 +7624,7 @@ msgstr ""
 msgid "Power"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Power & Battery"
 msgstr ""
 
@@ -7422,7 +7632,7 @@ msgstr ""
 msgid "Power & Battery settings"
 msgstr ""
 
-#: src/power_menu.zig
+#: src/power_menu_view.zig
 msgid "Power Off"
 msgstr ""
 
@@ -7434,7 +7644,7 @@ msgstr ""
 msgid "Power Saver"
 msgstr ""
 
-#: src/session/power_requests.zig
+#: src/native_desktop_panel.zig
 msgid "Power action failed"
 msgstr ""
 
@@ -7590,6 +7800,10 @@ msgstr ""
 msgid "Previous match"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Previous page"
+msgstr ""
+
 #: src/widget_factory/pages.zig
 msgid "Primary"
 msgstr ""
@@ -7698,7 +7912,7 @@ msgstr ""
 msgid "Printer sharing (IPP)"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Printer status, jobs and connection diagnostics."
 msgstr ""
 
@@ -7710,12 +7924,8 @@ msgstr ""
 msgid "Printer was added, but enabling or accepting jobs failed. Refresh, then resume it and allow jobs."
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Printers"
-msgstr ""
-
-#: src/control_center/sections/printers.zig
-msgid "Printers are unavailable in the greeter."
 msgstr ""
 
 #: src/printing/cups.zig
@@ -7915,7 +8125,6 @@ msgid "Rainbow"
 msgstr ""
 
 #: src/theme_editor/panel.zig
-#: src/widget_factory/pages.zig
 msgid "Raised"
 msgstr ""
 
@@ -7975,6 +8184,10 @@ msgstr ""
 msgid "Recent blocks"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Recently used emoji appear here."
+msgstr ""
+
 #: src/control_center/sections/display_rendering.zig
 msgid "Recommended"
 msgstr ""
@@ -8023,12 +8236,20 @@ msgstr ""
 msgid "RediWM Files (built-in)"
 msgstr ""
 
-#: src/toplevel/info.zig
+#: src/control_center/sections/keys_secrets.zig
+msgid "RediWM Secret Service startup is disabled."
+msgstr ""
+
+#: src/control_center/app.zig
 msgid "RediWM Settings"
 msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "RediWM dock"
+msgstr ""
+
+#: src/control_center/sections/region.zig
+msgid "RediWM stays in English because no installed font can show {locale}. Install one, such as Noto Sans CJK, then log in again."
 msgstr ""
 
 #: src/theme_editor/app_view.zig
@@ -8055,7 +8276,7 @@ msgstr ""
 msgid "Region"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Region & Language"
 msgstr ""
 
@@ -8093,6 +8314,10 @@ msgstr ""
 
 #: src/clock/menus.zig
 msgid "Remove a city before adding another"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Remove favorite"
 msgstr ""
 
 #: src/files/app_search_filter_ui.zig
@@ -8221,6 +8446,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Reports omit document names, user names, USB serials and private printer addresses."
+msgstr ""
+
+#: src/polkit/dialog.zig
+msgid "Request"
 msgstr ""
 
 #: src/systemd/requests.zig
@@ -8409,7 +8638,7 @@ msgstr ""
 msgid "Resume"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "Resume all"
 msgstr ""
 
@@ -8433,7 +8662,7 @@ msgstr ""
 msgid "Revert"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Review login accounts and automatic-login settings."
 msgstr ""
 
@@ -8509,6 +8738,14 @@ msgstr ""
 msgid "SSH (remote login)"
 msgstr ""
 
+#: src/control_center/sections/keys_ssh.zig
+msgid "SSH agent"
+msgstr ""
+
+#: src/control_center/sections/keys_ssh.zig
+msgid "SSH agent socket found. Connection not tested."
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "SSH keys"
 msgstr ""
@@ -8525,7 +8762,7 @@ msgstr ""
 msgid "Same folder, or enter an absolute path."
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar_view.zig
 msgid "Sat"
 msgstr ""
 
@@ -8593,6 +8830,22 @@ msgstr ""
 msgid "Save password"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Save screenshots to disk"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk (unavailable while recording)"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: Off"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Save screenshots to disk: On"
+msgstr ""
+
 #: src/control_center/sections/shortcuts.zig
 msgid "Save shortcut"
 msgstr ""
@@ -8603,6 +8856,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Save theme"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Save to disk"
 msgstr ""
 
 #: src/images/app_dialogs.zig
@@ -8665,12 +8922,16 @@ msgstr ""
 msgid "Saving image…"
 msgstr ""
 
-#: src/taskbar/chip_text.zig
+#: src/ipc/handlers_widgets.zig
 msgid "Saving recording"
 msgstr ""
 
-#: src/editor/app_files.zig
+#: src/control_center/sections/input.zig
 msgid "Saving…"
+msgstr ""
+
+#: src/taskbar/native_network.zig
+msgid "Scan"
 msgstr ""
 
 #: src/control_center/sections/appearance_projection.zig
@@ -8701,11 +8962,11 @@ msgstr ""
 msgid "Screen sharing (VNC)"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Screen, sleep and power-source preferences."
 msgstr ""
 
-#: src/screenshot/selector.zig
+#: src/ipc/handlers_widgets.zig
 msgid "Screenshot"
 msgstr ""
 
@@ -8717,20 +8978,32 @@ msgstr ""
 msgid "Screenshot Region"
 msgstr ""
 
-#: src/screenshot/capture.zig
+#: src/native_screenshot_host.zig
+msgid "Screenshot copied"
+msgstr ""
+
+#: src/ipc/handlers_widgets.zig
+msgid "Screenshot destination"
+msgstr ""
+
+#: src/native_desktop_capture.zig
 msgid "Screenshot failed"
 msgstr ""
 
-#: src/screenshot/capture.zig
+#: src/native_screenshot_host.zig
 msgid "Screenshot saved and copied"
 msgstr ""
 
-#: src/screenshot/capture.zig
+#: src/native_screenshot_host.zig
 msgid "Screenshot saved; clipboard failed"
 msgstr ""
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Screenshots"
+msgstr ""
+
+#: src/control_center/sections/desktop.zig
+msgid "Screenshots are always copied. Turn this off to keep screenshots only in the clipboard."
 msgstr ""
 
 #: src/widget_factory/pages.zig
@@ -8801,12 +9074,20 @@ msgstr ""
 msgid "Search apps…"
 msgstr ""
 
+#: src/start_menu/clipboard_view.zig
+msgid "Search clipboard history…"
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "Search devices…"
 msgstr ""
 
 #: src/control_center/sections/network_details.zig
 msgid "Search domains"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Search emoji…"
 msgstr ""
 
 #: src/control_center/sections/input_sources.zig
@@ -8843,6 +9124,10 @@ msgstr ""
 
 #: src/theme_editor/app_view.zig
 msgid "Search tokens"
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Search, pin and paste previously copied items."
 msgstr ""
 
 #: src/files/open_with.zig
@@ -8913,6 +9198,10 @@ msgstr ""
 msgid "Select a process first"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Select an emoji and add it to favorites."
+msgstr ""
+
 #: src/printing/ladder.zig
 msgid "Select an existing queue or add the printer again."
 msgstr ""
@@ -8981,7 +9270,7 @@ msgstr ""
 msgid "Service changes are unlocked for this session."
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Services"
 msgstr ""
 
@@ -9193,6 +9482,10 @@ msgstr ""
 msgid "Single"
 msgstr ""
 
+#: src/notifications/center_view.zig
+msgid "Single deck"
+msgstr ""
+
 #: src/control_center/tree.zig
 msgid "Single-click file and folder icons"
 msgstr ""
@@ -9207,6 +9500,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "Sized to fit your screen · move a slider to set your own"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Skin tones"
 msgstr ""
 
 #: src/files/app_paint.zig
@@ -9255,6 +9552,10 @@ msgstr ""
 
 #: src/files/app_menu.zig
 msgid "Smallest first"
+msgstr ""
+
+#: src/start_menu/emoji_view.zig
+msgid "Smileys"
 msgstr ""
 
 #: src/control_center/sections/appearance_materials.zig
@@ -9469,6 +9770,10 @@ msgstr ""
 msgid "Starts at boot"
 msgstr ""
 
+#: src/control_center/sections/services.zig
+msgid "Startup preference only. The RediWM provider is not ready yet."
+msgstr ""
+
 #: src/systemd/requests.zig
 msgid "Startup setting saved. Running status is unchanged."
 msgstr ""
@@ -9545,12 +9850,16 @@ msgstr ""
 msgid "Stop preview"
 msgstr ""
 
-#: src/capture/recording.zig
+#: src/ipc/handlers_widgets.zig
 msgid "Stop recording"
 msgstr ""
 
 #: src/transfers/popup_rows.zig
 msgid "Stop seeding"
+msgstr ""
+
+#: src/ipc/handlers_widgets.zig
+msgid "Stop sharing"
 msgstr ""
 
 #: src/clock/dialog.zig
@@ -9597,7 +9906,7 @@ msgstr ""
 msgid "Suggested supported resolution: {x} × {y} dpi"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar_view.zig
 msgid "Sun"
 msgstr ""
 
@@ -9737,6 +10046,10 @@ msgstr ""
 msgid "Symbolic link permissions cannot be changed"
 msgstr ""
 
+#: src/start_menu/emoji_view.zig
+msgid "Symbols"
+msgstr ""
+
 #: src/control_center/sections/firewall_rules.zig
 msgid "Syncthing"
 msgstr ""
@@ -9819,6 +10132,14 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Tap and drag"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Tap and drag fingers"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Tap button mapping"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -10485,7 +10806,7 @@ msgstr ""
 msgid "Three-finger Canvas pan"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar_view.zig
 msgid "Thu"
 msgstr ""
 
@@ -10579,6 +10900,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "To"
+msgstr ""
+
+#: src/start_menu/clipboard_view.zig
+msgid "Today"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
@@ -10681,6 +11006,10 @@ msgstr ""
 msgid "Touch input spans the whole desktop."
 msgstr ""
 
+#: src/taskbar/native_settings.zig
+msgid "Touchpad pointer speed"
+msgstr ""
+
 #: src/control_center/sections/input.zig
 msgid "Touchscreen"
 msgstr ""
@@ -10697,7 +11026,7 @@ msgstr ""
 msgid "Transfer request could not be sent. Please retry."
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "Transfers"
 msgstr ""
 
@@ -10725,12 +11054,8 @@ msgstr ""
 msgid "Trash is read-only"
 msgstr ""
 
-#: src/images/app_dialogs.zig
-msgid "Trash is unavailable: install gio to use it."
-msgstr ""
-
-#: src/files/app_service.zig
-msgid "Trash unavailable (gio not installed)"
+#: src/start_menu/emoji_view.zig
+msgid "Travel"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -10757,7 +11082,7 @@ msgstr ""
 msgid "Try one language sample…"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar_view.zig
 msgid "Tue"
 msgstr ""
 
@@ -10857,7 +11182,7 @@ msgstr ""
 msgid "Unable to prepare deletion"
 msgstr ""
 
-#: src/session/lock_input.zig
+#: src/session/lock_auth.zig
 msgid "Unable to unlock. Try again."
 msgstr ""
 
@@ -10865,7 +11190,7 @@ msgstr ""
 msgid "Unassign shortcut"
 msgstr ""
 
-#: src/battery_popup.zig
+#: src/battery_view.zig
 msgid "Unavailable"
 msgstr ""
 
@@ -10945,7 +11270,7 @@ msgstr ""
 msgid "Unmanaged"
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "Unmute output"
 msgstr ""
 
@@ -10993,11 +11318,11 @@ msgstr ""
 msgid "Updating permissions…"
 msgstr ""
 
-#: src/power_menu.zig
+#: src/power_menu_view.zig
 msgid "Uptime unavailable"
 msgstr ""
 
-#: src/power_menu.zig
+#: src/power_menu_view.zig
 msgid "Uptime {hours}h {minutes}m"
 msgstr ""
 
@@ -11058,7 +11383,7 @@ msgid "Use suggested resolution"
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
-msgid "Use the window menu or Super+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."
+msgid "Use the window menu or Super+Ctrl+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."
 msgstr ""
 
 #: src/control_center/sections/zone_wallpaper.zig
@@ -11077,11 +11402,15 @@ msgstr ""
 msgid "User"
 msgstr ""
 
+#: src/polkit/dialog.zig
+msgid "User ID"
+msgstr ""
+
 #: src/control_center/sections/printers.zig
 msgid "Username"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Users"
 msgstr ""
 
@@ -11109,7 +11438,7 @@ msgstr ""
 msgid "Vertical"
 msgstr ""
 
-#: src/screenshot/selector.zig
+#: src/ipc/handlers_widgets.zig
 msgid "Video"
 msgstr ""
 
@@ -11145,7 +11474,7 @@ msgstr ""
 msgid "Volume Up"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Volume, microphones and output devices."
 msgstr ""
 
@@ -11242,7 +11571,7 @@ msgstr ""
 msgid "Web server (HTTPS)"
 msgstr ""
 
-#: src/clock/dialog.zig
+#: src/calendar_view.zig
 msgid "Wed"
 msgstr ""
 
@@ -11250,7 +11579,7 @@ msgstr ""
 msgid "Wednesday"
 msgstr ""
 
-#: src/control_center/welcome.zig
+#: src/control_center/app.zig
 msgid "Welcome to RediWM"
 msgstr ""
 
@@ -11314,7 +11643,7 @@ msgstr ""
 msgid "Widget Factory"
 msgstr ""
 
-#: src/switcher/circular.zig
+#: src/ipc/handlers_widgets.zig
 msgid "Window"
 msgstr ""
 
@@ -11434,7 +11763,7 @@ msgstr ""
 msgid "WireGuard server"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Wired and wireless connections."
 msgstr ""
 
@@ -11482,7 +11811,7 @@ msgstr ""
 msgid "Workspaces"
 msgstr ""
 
-#: src/clock/app.zig
+#: src/calendar_view.zig
 msgid "World Clock"
 msgstr ""
 
@@ -11562,7 +11891,7 @@ msgstr ""
 msgid "You're online."
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Your SSH keys, public identities and passphrases."
 msgstr ""
 
@@ -11578,7 +11907,7 @@ msgstr ""
 msgid "Your default printer"
 msgstr ""
 
-#: src/control_center/panel.zig
+#: src/control_center/presentation.zig
 msgid "Your language, regional formats and calendar preferences."
 msgstr ""
 
@@ -11767,11 +12096,19 @@ msgid "clock battery tray notifications capture"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "clock date layout"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "colors dark light preset"
 msgstr ""
 
 #: src/theme_editor/app_model.zig
 msgid "copy"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "copy paste pins Super+V"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -11963,6 +12300,10 @@ msgid "keyboard touchpad trackpad"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "keyring vault passwords"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "laptop suspend sleep power off shut down"
 msgstr ""
 
@@ -12040,6 +12381,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "mouse buttons swap primary"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "mouse drag accessibility"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -12240,6 +12585,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "screen size pixels"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "screenshot capture clipboard PNG"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -12582,7 +12931,7 @@ msgstr ""
 msgid "{band} · channel {channel}"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "{count} active"
 msgstr ""
 
@@ -12644,7 +12993,7 @@ msgstr[1] ""
 msgid "{count} peers"
 msgstr ""
 
-#: src/volume_popup.zig
+#: src/volume_view.zig
 msgid "{count} playing"
 msgstr ""
 
@@ -12652,7 +13001,7 @@ msgstr ""
 msgid "{count} rules"
 msgstr ""
 
-#: src/transfers/popup.zig
+#: src/transfers/popup_rows.zig
 msgid "{count} seeding"
 msgstr ""
 
@@ -12674,6 +13023,10 @@ msgstr[1] ""
 
 #: src/files/app_archive_create.zig
 msgid "{count} selected items"
+msgstr ""
+
+#: src/notifications/center_view.zig
+msgid "{count} unread"
 msgstr ""
 
 #: src/start_menu/menu_view_windows.zig
@@ -12884,12 +13237,12 @@ msgctxt "date"
 msgid "%A, %B %-d"
 msgstr ""
 
-#: src/calendar.zig
+#: src/calendar_view.zig
 msgctxt "date"
 msgid "%A, %B %-d, %Y"
 msgstr ""
 
-#: src/calendar.zig
+#: src/calendar_view.zig
 msgctxt "date"
 msgid "%B %Y"
 msgstr ""
@@ -12907,6 +13260,11 @@ msgstr ""
 #: data/rediwm-theme-editor.desktop
 msgctxt "desktop:Comment"
 msgid "Create and change RediWM themes, flat or neumorphic"
+msgstr ""
+
+#: data/rediwm-settings.desktop
+msgctxt "desktop:Comment"
+msgid "Displays, devices, appearance and accounts"
 msgstr ""
 
 #: data/rediwm-transfers.desktop
@@ -12934,7 +13292,7 @@ msgctxt "desktop:Comment"
 msgid "Play videos with RediWM"
 msgstr ""
 
-#: data/rediwm-release-safe.desktop
+#: data/rediwm.desktop
 msgctxt "desktop:Comment"
 msgid "RediWM Wayland compositor"
 msgstr ""
@@ -12987,6 +13345,11 @@ msgstr ""
 #: data/rediwm-files.desktop
 msgctxt "desktop:Keywords"
 msgid "files;folder;browser;explorer;manager;"
+msgstr ""
+
+#: data/rediwm-settings.desktop
+msgctxt "desktop:Keywords"
+msgid "preferences;control center;configuration;display;sound;network;"
 msgstr ""
 
 #: data/rediwm-monitor.desktop
@@ -13054,7 +13417,7 @@ msgctxt "desktop:Name"
 msgid "RediTerm"
 msgstr ""
 
-#: data/rediwm-release-safe.desktop
+#: data/rediwm.desktop
 msgctxt "desktop:Name"
 msgid "RediWM"
 msgstr ""
@@ -13062,6 +13425,11 @@ msgstr ""
 #: data/rediwm-files.desktop
 msgctxt "desktop:Name"
 msgid "RediWM Files"
+msgstr ""
+
+#: data/rediwm-settings.desktop
+msgctxt "desktop:Name"
+msgid "Settings"
 msgstr ""
 
 #: data/rediwm-monitor.desktop
@@ -13087,6 +13455,131 @@ msgstr ""
 #: data/rediwm-widget-factory.desktop
 msgctxt "desktop:Name"
 msgid "Widget Factory"
+msgstr ""
+
+#: src/session/lock_view.zig
+msgctxt "lock screen button"
+msgid "Power"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "April"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "August"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "December"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "February"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "January"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "July"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "June"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "March"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "May"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "November"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "October"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month as a heading"
+msgid "September"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "April"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "August"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "December"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "February"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "January"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "July"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "June"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "March"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "May"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "November"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "October"
+msgstr ""
+
+#: src/date_names.zig
+msgctxt "month next to a day"
+msgid "September"
 msgstr ""
 
 #: data/org.rediwm.accounts.policy

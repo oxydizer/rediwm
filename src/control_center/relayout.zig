@@ -1,9 +1,11 @@
 //! Applying pending changes, rebuilding the tree and relayout on resize.
 
-const Server = @import("../Server.zig");
+const Server = @import("Host.zig");
+const types = @import("../ipc/protocol_settings.zig");
+const i18n = @import("i18n");
 const save_jobs = @import("../config_runtime/save_jobs.zig");
 const std = @import("std");
-const gpa = @import("../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const anim = @import("ui").anim;
 const ui = @import("ui");
 const layout = ui.layout;
@@ -20,13 +22,28 @@ const panel = @import("panel.zig");
 const sidebar = @import("sidebar.zig");
 const ControlCenter = @import("ControlCenter.zig");
 
-pub fn applyOutputPatch(cc: *ControlCenter, output: *@import("../Output.zig"), patch: @import("config").output_config.Patch) void {
+/// The compositor applies a display change, then saves it.
+pub fn applyOutputPatch(cc: *ControlCenter, output: *const types.Output, patch: @import("config").output_config.Patch) void {
+    var named = patch;
+    named.output = output.name;
+    cc.changeOutputs(.{ .output = named });
+}
+
+pub fn changeOutputs(cc: *ControlCenter, action: types.Action) void {
     cc.display.failed = false;
     cc.display.save_failed = false;
-    output.applyAndPersist(patch, .{ .settings = cc.toplevel.id }) catch |err| {
-        log.warn("could not apply display settings: {}", .{err});
+    cc.server.link.act(action, outputsChanged);
+}
+
+fn outputsChanged(server: *Server, result: anyerror!void) void {
+    const cc = server.input.open_control_center orelse return;
+    if (result) |_| {} else |err| {
+        log.warn("could not change displays: {}", .{err});
         if (err == error.OutputSaveFailed) cc.display.save_failed = true else cc.display.failed = true;
-    };
+        if (cc.is_welcome) cc.welcome.message = i18n.tr("Could not apply or save the display scale.");
+    }
+    server.link.refresh();
+    cc.refresh();
 }
 
 pub fn applyPending(cc: *ControlCenter) void {
@@ -40,12 +57,7 @@ pub fn applyPending(cc: *ControlCenter) void {
     if (cc.page == .displays) {
         const arranged = display_section.pendingArrangement(&cc.display);
         if (arranged) |placements| {
-            cc.display.failed = false;
-            cc.display.save_failed = false;
-            @import("../Output.zig").arrange(cc.server, placements, .{ .settings = cc.toplevel.id }) catch |err| {
-                log.warn("could not arrange displays: {}", .{err});
-                if (err == error.OutputSaveFailed) cc.display.save_failed = true else cc.display.failed = true;
-            };
+            cc.changeOutputs(.{ .arrange = placements });
         }
         const picked = display_section.pendingArrangementSelection(&cc.display);
         if (picked) |name| cc.selectDisplayOutput(name);
@@ -55,15 +67,14 @@ pub fn applyPending(cc: *ControlCenter) void {
             return;
         }
         if (display_section.pendingMakeMain(&cc.display)) {
-            const output = @import("../Output.zig").fromWlr(cc.selectedDisplayOutput() orelse return) orelse return;
+            const output = cc.selectedDisplayOutput();
             cc.applyOutputPatch(output, .{ .primary = true });
             cc.relayout();
             cc.requestRepaint();
             return;
         }
         if (display_section.pendingScale(&cc.display)) |change| {
-            const Output = @import("../Output.zig");
-            const output = Output.fromWlr(cc.selectedDisplayOutput() orelse return) orelse return;
+            const output = cc.selectedDisplayOutput();
             const configured: ?f32 = switch (change) {
                 .auto => null,
                 .factor => |factor| factor,
@@ -80,40 +91,40 @@ pub fn applyPending(cc: *ControlCenter) void {
                 xwaylandScaleSaved(cc.server, err);
             return;
         }
-        if (display_section.pendingMode(&cc.display, cc.selectedDisplayOutput() orelse return)) |mode| {
-            const output = @import("../Output.zig").fromWlr(cc.selectedDisplayOutput() orelse return) orelse return;
-            cc.applyOutputPatch(output, .{ .width = mode.width, .height = mode.height, .refresh_mhz = mode.refresh });
+        if (display_section.pendingMode(&cc.display, cc.selectedDisplayOutput())) |mode| {
+            const output = cc.selectedDisplayOutput();
+            cc.applyOutputPatch(output, .{ .width = mode.width, .height = mode.height, .refresh_mhz = mode.refresh_mhz });
             cc.relayout();
             cc.requestRepaint();
             return;
         }
 
         if (display_section.pendingTransform(&cc.display)) |transform| {
-            const output = @import("../Output.zig").fromWlr(cc.selectedDisplayOutput() orelse return) orelse return;
+            const output = cc.selectedDisplayOutput();
             cc.applyOutputPatch(output, .{ .transform = transform });
             cc.relayout();
             cc.requestRepaint();
         }
         if (display_section.pendingAdaptiveSync(&cc.display)) |mode| {
-            const output = @import("../Output.zig").fromWlr(cc.selectedDisplayOutput() orelse return) orelse return;
+            const output = cc.selectedDisplayOutput();
             cc.applyOutputPatch(output, .{ .adaptive_sync = mode });
             cc.relayout();
             cc.requestRepaint();
         }
         if (display_section.pendingScrollDirection(&cc.display)) |direction| {
-            const output = @import("../Output.zig").fromWlr(cc.selectedDisplayOutput() orelse return) orelse return;
+            const output = cc.selectedDisplayOutput();
             cc.applyOutputPatch(output, .{ .scroll_direction = direction });
             cc.relayout();
             cc.requestRepaint();
         }
         if (display_section.pendingHdr(&cc.display)) |mode| {
-            const output = @import("../Output.zig").fromWlr(cc.selectedDisplayOutput() orelse return) orelse return;
+            const output = cc.selectedDisplayOutput();
             cc.applyOutputPatch(output, .{ .hdr = mode });
             cc.relayout();
             cc.requestRepaint();
         }
         if (display_section.pendingSdrWhite(&cc.display)) |nits| {
-            const output = @import("../Output.zig").fromWlr(cc.selectedDisplayOutput() orelse return) orelse return;
+            const output = cc.selectedDisplayOutput();
             cc.applyOutputPatch(output, .{ .sdr_white = nits });
             cc.relayout();
             cc.requestRepaint();
@@ -197,7 +208,7 @@ pub fn layoutContent(cc: *ControlCenter) void {
         cc.body_children[1].kind.scroll_container = cc.search.saved_scroll;
         cc.search.restore_scroll = false;
     }
-    ui.measure.measureAtScale(&cc.root, width, height, cc.toplevel.render_scale);
+    ui.measure.measureAtScale(&cc.root, width, height, cc.window.scale);
     ui.arrange.arrange(&cc.root, 0, 0, width, height);
     if (cc.shortcuts.reveal_inline_focus) {
         cc.shortcuts.reveal_inline_focus = false;
@@ -241,7 +252,6 @@ pub fn resizeNeedsTree(cc: *const ControlCenter) bool {
     const thresholds: []const f32 = switch (cc.page) {
         .shortcuts => &.{660},
         .desktop => &.{760},
-        .network => &.{1000},
         .printers => &.{ 660, 760 },
         .region => &.{900},
         .services => &.{ 660, 752, 928, 1040 },

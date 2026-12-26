@@ -1,7 +1,7 @@
 # RediWM
 
 RediWM is a wlroots compositor that draws its whole shell itself: taskbar,
-start menu, settings, lock and login screens, notifications, OSDs. One process,
+start menu, lock and login screens, notifications, OSDs. One process,
 no waybar/greeter/launcher/notification daemon to wire up.
 
 ## Pages

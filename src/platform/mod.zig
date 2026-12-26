@@ -10,6 +10,7 @@ pub const login_io = @import("login_io.zig");
 pub const login_process = @import("login_process.zig");
 pub const child = @import("child.zig");
 pub const clock = @import("clock.zig");
+pub const dmabuf_sync = @import("dmabuf_sync.zig");
 pub const dirwalk = @import("dirwalk.zig");
 pub const exe = @import("exe.zig");
 pub const fs = @import("fs.zig");
@@ -19,6 +20,7 @@ pub const process = @import("process.zig");
 pub const wake = @import("wake.zig");
 pub const power_supply = @import("power_supply.zig");
 pub const rfkill = @import("rfkill.zig");
+pub const backlight = @import("backlight.zig");
 pub const charge_limit = @import("charge_limit.zig");
 pub const watch = @import("watch.zig");
 pub const seccomp = @import("seccomp.zig");
@@ -31,6 +33,7 @@ pub const scheduling = @import("scheduling.zig");
 
 test {
     _ = login_process;
+    _ = backlight;
     _ = child;
     _ = dirwalk;
     _ = exe;

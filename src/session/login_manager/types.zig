@@ -15,6 +15,7 @@ pub const Request = union(enum) {
     session: []const u8,
     session_field: struct { path: []const u8, field: SessionField },
     list_sessions,
+    brightness: struct { path: []const u8, subsystem: []const u8, device: []const u8, value: u32 },
     locked_hint: struct { path: []const u8, locked: bool },
     capability: Action,
     action: struct { kind: Action, interactive: bool, with_flags: bool },

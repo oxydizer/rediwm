@@ -30,5 +30,5 @@ pub const Inventory = struct {
     skipped: usize = 0,
     directory_permissions: bool = false,
     keygen: bool = false,
-    trash: bool = false,
+    agent_status: @import("agent_status.zig").Status = .not_configured,
 };

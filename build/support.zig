@@ -94,20 +94,35 @@ pub fn addVulkan(module: *std.Build.Module, enabled: bool) void {
     if (!enabled) return;
     module.addCMacro("REDIWM_HAS_VULKAN", "1");
     module.linkSystemLibrary("vulkan", .{});
-    module.addCSourceFiles(.{ .files = &.{ "src/vk/device.c", "src/vk/cache.c", "src/vk/timing.c", "src/vk/pipeline.c", "src/vk/policy.c", "src/vk/image.c", "src/vk/frame.c", "src/vk/texture.c", "src/vk/draw.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    module.addCSourceFiles(.{ .files = &.{
+        "src/vk/renderer.c", "src/vk/formats.c", "src/vk/upload.c", "src/vk/read.c",
+        "src/vk/device.c",   "src/vk/cache.c",   "src/vk/timing.c", "src/vk/pipeline.c",
+        "src/vk/policy.c",   "src/vk/image.c",   "src/vk/frame.c",  "src/vk/texture.c",
+        "src/vk/draw.c",     "src/vk/export.c",
+    }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+}
+
+pub fn addRenderDevice(module: *std.Build.Module) void {
+    module.linkSystemLibrary("gbm", .{});
+    module.linkSystemLibrary("libdrm", .{});
+    module.addCSourceFiles(.{ .files = &.{ "src/gles/interop.c", "src/gles/renderer.c", "src/render_device.c", "src/gles/export.c", "src/gles/buffer.c", "src/gles/formats.c", "src/gles/read.c", "src/gles/texture.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+}
+
+pub fn addSceneNodes(module: *std.Build.Module) void {
+    module.addCSourceFiles(.{ .files = &.{ "src/node.c", "src/node_wlr.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
 }
 
 pub fn addGlass(build: *std.Build, module: *std.Build.Module, damage_audit: bool) void {
     module.linkSystemLibrary("wlroots-0.20", .{});
+    addRenderDevice(module);
     module.linkSystemLibrary("egl", .{});
     module.linkSystemLibrary("glesv2", .{});
-    module.linkSystemLibrary("libdrm", .{}); // scene_output_async.c reads plane properties
     module.addCSourceFiles(.{ .files = &projection_sources, .flags = if (damage_audit) &.{ "-std=c11", "-Wall", "-Wextra", "-DREDIWM_DAMAGE_AUDIT" } else &.{ "-std=c11", "-Wall", "-Wextra" } });
-    module.addCSourceFile(.{ .file = build.path("src/node.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    addSceneNodes(module);
     module.addCSourceFiles(.{ .files = &.{ "src/node_surface.c", "src/node_subsurface_tree.c", "src/node_xdg_shell.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     module.addCSourceFile(.{ .file = build.path("src/scene_outputs.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     module.addCSourceFile(.{ .file = build.path("src/output_inherit.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    module.addCSourceFiles(.{ .files = &.{ "src/scene_pass.c", "src/scene_pass_draw.c", "src/scene_pass_target.c", "src/scene_pass_backdrop.c", "src/scene_pass_ribbon.c", "src/scene_pass_linear.c", "src/scene_pass_color.c", "src/scene_pass_yuv.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    module.addCSourceFiles(.{ .files = &.{ "src/scene_pass.c", "src/scene_pass_sync.c", "src/scene_pass_draw.c", "src/scene_pass_target.c", "src/scene_pass_backdrop.c", "src/scene_pass_ribbon.c", "src/scene_pass_linear.c", "src/scene_pass_color.c", "src/scene_pass_yuv.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     module.addCSourceFiles(.{ .files = &scene_output_sources, .flags = if (damage_audit) &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DREDIWM_DAMAGE_AUDIT" } else &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     module.addCSourceFile(.{ .file = build.path("src/scene_damage.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     module.addCSourceFile(.{ .file = build.path("src/ribbon.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
@@ -121,8 +136,8 @@ pub fn addGlass(build: *std.Build, module: *std.Build.Module, damage_audit: bool
 
 // ui/ and text.zig for the Cairo clients (Files, Images, the share picker):
 // bundled fonts and glyphs, and what text.zig and shell_icons.zig link.
-// Files' thumbnails decode JPEG and PNG with libjpeg and libpng directly:
-// GdkPixbuf routes them through sandboxed loader processes, ~10x slower.
+// JPEG/PNG codec support for the isolated image worker, and existing
+// non-Linux and terminal-specific consumers.
 pub fn addThumbCodec(build: *std.Build, module: *std.Build.Module) void {
     module.addIncludePath(build.path("src/files"));
     module.addCSourceFile(.{ .file = build.path("src/files/thumb_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
@@ -130,8 +145,14 @@ pub fn addThumbCodec(build: *std.Build, module: *std.Build.Module) void {
     inline for (.{ "libjpeg", "libpng16" }) |lib| module.linkSystemLibrary(lib, .{});
 }
 
-// Wallpapers decode in-process too (src/wallpaper_codec.c): the compositor never
-// calls GdkPixbuf, which would start a sandboxed glycin loader per image.
+// FreeBSD's pictures (src/images/pixbuf.zig). Linux has the isolated worker.
+pub fn linkPixbuf(module: *std.Build.Module) void {
+    if (module.resolved_target.?.result.os.tag == .linux) return;
+    inline for (.{ "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| module.linkSystemLibrary(lib, .{});
+}
+
+// Whole images through libjpeg, libpng and libwebp (src/wallpaper_codec.c): the
+// image worker, the terminals' PNG graphics, and FreeBSD's compositor.
 pub fn addWallpaperCodec(build: *std.Build, module: *std.Build.Module) void {
     module.addCSourceFile(.{ .file = build.path("src/wallpaper_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     module.addImport("c_wallpaper_codec", cHeader(build, module.resolved_target.?, module.optimize.?, build.path("src/wallpaper_codec.h"), &.{}));
@@ -177,19 +198,18 @@ fn patchVterm(build: *std.Build, dependency: *std.Build.Dependency, comptime ste
     return source;
 }
 
-pub fn addVolumes(build: *std.Build, module: *std.Build.Module) void {
+pub fn addVolumes(build: *std.Build, module: *std.Build.Module, dbus: *std.Build.Module, wayland: *std.Build.Module, platform: *std.Build.Module) void {
     module.addIncludePath(build.path("src/storage"));
-    module.addCSourceFile(.{ .file = build.path("src/storage/volumes.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    module.addImport("c_volumes", cHeader(build, module.resolved_target.?, module.optimize.?, build.path("src/storage/volumes.h"), &.{}));
-    inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| module.linkSystemLibrary(lib, .{});
-}
-
-/// Files' link to rediwm-player (src/files/player_link.c).
-pub fn addPlayerLink(build: *std.Build, module: *std.Build.Module) void {
-    module.addIncludePath(build.path("src/files"));
-    module.addCSourceFile(.{ .file = build.path("src/files/player_link.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    module.addImport("c_player_link", cHeader(build, module.resolved_target.?, module.optimize.?, build.path("src/files/player_link.h"), &.{}));
-    inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| module.linkSystemLibrary(lib, .{});
+    const header = cHeader(build, module.resolved_target.?, module.optimize.?, build.path("src/storage/volumes.h"), &.{});
+    module.addImport("c_volumes", header);
+    const worker = build.createModule(.{ .root_source_file = build.path("src/storage/volume_bus.zig"), .target = module.resolved_target, .optimize = module.optimize, .link_libc = true });
+    worker.addImport("c_volumes", header);
+    worker.addImport("dbus", dbus);
+    worker.addImport("wayland", wayland);
+    worker.addImport("platform", platform);
+    worker.addCSourceFile(.{ .file = build.path("src/storage/volumes.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    module.addImport("volume_bus", worker);
+    module.linkSystemLibrary("wayland-server", .{});
 }
 
 /// Share one locked Cargo build between the host generators and native UI.
@@ -265,4 +285,9 @@ pub fn addCatalogInputs(build: *std.Build, run: *std.Build.Step.Run) void {
         }
     }.less);
     for (paths.items) |path| run.addFileInput(build.path(path));
+}
+
+pub fn addSessionAuth(b: *std.Build, module: *std.Build.Module, sysconfdir: []const u8) void {
+    module.linkSystemLibrary("pam", .{});
+    module.addCSourceFile(.{ .file = b.path("src/session/auth.c"), .flags = &.{ "-std=c11", b.fmt("-DREDIWM_SYSCONFDIR=\"{s}\"", .{sysconfdir}) } });
 }

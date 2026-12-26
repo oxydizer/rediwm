@@ -4,7 +4,9 @@ test {
     _ = @import("session/login_manager.zig");
     _ = @import("effects/border.zig");
     _ = @import("effects/laser.zig");
+    _ = @import("effects/idle_clock.zig");
     _ = @import("start_menu/menu_previews.zig");
+    _ = @import("emoji/model.zig");
     _ = @import("start_menu/menu_preview_band.zig");
     _ = @import("start_menu/menu_windows.zig");
     _ = @import("effects/minimize_mesh.zig");
@@ -40,6 +42,7 @@ test {
     _ = @import("toplevel/control_band.zig");
     _ = @import("app_float.zig");
     _ = @import("desktop/app.zig");
+    _ = @import("mime_handlers.zig");
     _ = @import("desktop/config.zig");
     _ = @import("desktop/dnd.zig");
     _ = @import("desktop/grid.zig");
@@ -61,10 +64,15 @@ test {
     _ = @import("ui").menu_glide;
     _ = @import("input/ime_placement.zig");
     _ = @import("input/text_input_v1.zig");
+    _ = @import("input/shell_text_input.zig");
     _ = @import("lifecycle_tests.zig");
     _ = @import("ui").layout;
     _ = @import("ui").measure;
     _ = @import("ui").arrange;
+    _ = @import("ui").line_break;
+    _ = @import("ui").composition;
+    _ = @import("ui").cut_text;
+    _ = @import("ui").text_area;
     _ = @import("ui").paint;
     _ = @import("ui").theme;
     _ = @import("ui").input;
@@ -166,6 +174,8 @@ test {
     _ = @import("config").schedule;
     _ = @import("night_light/solar.zig");
     _ = @import("notifications_tests.zig");
+    _ = @import("notifications/center_model.zig");
+    _ = @import("notifications/deck_geometry.zig");
     _ = @import("notifications/image.zig");
     _ = @import("Input.zig");
     _ = @import("Pointer.zig");
