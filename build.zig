@@ -535,7 +535,7 @@ pub fn build(b: *std.Build) void {
     settings.root_module.addImport("c_png", c_headers.png);
     settings.root_module.linkSystemLibrary("png16", .{});
     settings.root_module.linkSystemLibrary("libpulse", .{});
-    support.addWallpaperCodec(b, settings.root_module);
+    if (target.result.os.tag != .linux) support.addWallpaperCodec(b, settings.root_module);
     // Locked memory for the password fields.
     settings.root_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     inline for (.{ clock.root_module, clock_tests.root_module, settings.root_module }) |module| {
