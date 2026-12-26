@@ -875,3 +875,32 @@ private dbus-daemon. Its session case keeps the disposable compositor
 alive until the lifecycle sink sees EOF after a mock login-manager lock
 during a pending query. Other cases exercise the same relay directly
 with real private peers. No case tests host logind or a real vault.
+
+### Private sleep-delay custody
+
+Only the noninstalled observer fixture supplies delay custody. Its mock
+login manager returns a real pipe writer over D-Bus. After confirming
+the negative signal subscriptions, the observer sends a non-activating
+sleep delay request to the pinned unique owner. It checks generation,
+sender, serial, signature and one descriptor before duplicating the
+borrowed FD with close-on-exec. State queries and the final owner check
+still run. No input proof or provider grant follows.
+
+In this mode lock, sleep, republication and loss retire the child.
+Cancellation destroys the observer connection first. The supervisor
+retains the duplicate through terminal delivery, voluntary clean exit,
+leader-only inspection and confirmation that the group is gone. Missing
+evidence holds it until the four-second fixture cutoff measured from
+retirement entry. A late receipt counts as timeout. Neither outcome
+acknowledges the compositor retirement barrier.
+
+The offline test uses a real pipe and synthetic replies. The private-bus
+suite also observes pipe closure, including a clean child exit without
+terminal delivery, an owner change, EOF, a wrong sender and a stale FD.
+The full supervisor case injects lock during the pending Active query.
+
+This synchronous qualification path has no installed caller. It does
+not cover the interval before acquisition, negotiate a host delay budget
+or establish host logind authorization. Live integration still needs
+independent protected input, prompt and capture retirement, containment
+and a nonblocking budget shared with screen lock before sleep.

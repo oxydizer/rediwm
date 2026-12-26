@@ -9,7 +9,8 @@ import tempfile
 import time
 
 
-MODES = ("relay_session", "relay_lock", "relay_sleep", "relay_owner", "relay_disconnect", "relay_lease", "relay_stale",
+MODES = ("relay_delay_session", "relay_delay_lock", "relay_delay_sleep", "relay_delay_owner", "relay_delay_disconnect", "relay_delay_timeout", "relay_delay_wrong", "relay_delay_stale",
+         "relay_session", "relay_lock", "relay_sleep", "relay_owner", "relay_disconnect", "relay_lease", "relay_stale",
          "events", "wrong_sender", "wrong_serial", "wrong_path",
          "wrong_identity", "inactive", "stale_reply", "denied_subscription",
          "disconnect", "sleep_owner_loss", "sleep_malformed", "sleep_disconnect", "query_disconnect")
@@ -72,7 +73,7 @@ def run(binary, mode):
                     assert bus.poll() is None, log.read_text()
                     time.sleep(.025)
                 assert (root / "bus").exists(), log.read_text()
-                if mode == "relay_session":
+                if mode in ("relay_session", "relay_delay_session"):
                     compositor = root / "rediwm-secret-compositor-fixture"
                     compositor.write_text(f"#!{sys.executable}\n" + r"""
 import os, socket
@@ -89,7 +90,7 @@ assert os.read(0, 1) == b"x"
                      "--mode", mode], env=env,
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 )
-                if mode == "relay_session":
+                if mode in ("relay_session", "relay_delay_session"):
                     # The compositor stays alive until the owned lifecycle
                     # endpoint closes. Process exit cannot drive revocation.
                     assert select.select([fixture.stderr], [], [], 15)[0], "sink still running"
@@ -97,7 +98,7 @@ assert os.read(0, 1) == b"x"
                     assert marker == b"SINK_CLOSED\n", marker
                     fixture.stdin.write(b"x")
                     fixture.stdin.flush()
-                if mode in ("relay_disconnect", "disconnect", "sleep_disconnect", "query_disconnect"):
+                if mode in ("relay_delay_disconnect", "relay_disconnect", "disconnect", "sleep_disconnect", "query_disconnect"):
                     assert select.select([fixture.stdout], [], [], 15)[0], "no observed state before disconnect"
                     assert fixture.stdout.readline() == (b"QUERY_PENDING\n" if mode == "query_disconnect" else b"OBSERVED\n")
                     stop(bus)  # actual EOF on the observer connection
@@ -118,7 +119,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="rediwm-authority-observer-") as root:
         subprocess.run([binary, "--fixture-bus", f"unix:path={root}/bus", "--fixture-dir",
                         root, "--mode", "offline"], timeout=10, check=True)
-        print("PASS offline lease, generation, lock, suspend and publication revocation")
+        print("PASS offline delay custody, lease, generation, lock, suspend and publication revocation")
     if sys.argv[2:]:
         sys.exit(0)
     for mode in MODES:
