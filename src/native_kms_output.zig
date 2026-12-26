@@ -105,6 +105,7 @@ pub const Controller = struct {
                 self.move_latency.period_ns = 1_000_000_000_000 / @as(u64, @intCast(self.path.mode.refresh_mhz));
             self.timing.fence_enabled = self.kms.fence_timing_enabled;
             self.timing.causal_enabled = self.kms.causal_enabled;
+            self.timing.availability_enabled = self.kms.availability_enabled;
         }
         if (has_gpu) {
             self.hdr = c.kms_hdr_create(fd, &self.path, &self.limits);
@@ -546,7 +547,7 @@ pub const Controller = struct {
         var outcome: Timing.Outcome = .failed;
         if (kms.timing_enabled) {
             self.timing.begin(nowNs());
-            if (kms.causal_enabled) self.timing.stages.schedule = kms.causal;
+            if (kms.causal_enabled) self.timing.attachSchedule(kms.causal);
         }
         defer if (kms.timing_enabled) self.timing.finish(nowNs(), outcome);
         const server = kms.server;
@@ -660,6 +661,7 @@ pub const Controller = struct {
         const hold_primary = has_gpu and (position_only or self.live.background_held_pending);
         self.front = if (has_gpu) @import("native_overlay_reuse.zig").presentedFront(self.front, hold_primary) else 1 - self.front;
         self.pending = false;
+        if (self.timing.availability_enabled) self.timing.last_release_ns = nowNs();
         self.gpu_front = self.gpu_pending;
         self.hardware_front = self.gpu_pending and self.hardware_cursor;
         if (has_gpu) {
@@ -715,6 +717,7 @@ pub const Controller = struct {
         self.confirmCoverage();
         c.pacing_latched(server, self.index, self.barrier_serial);
         c.complete_frames(server, self.index, true);
+        if (self.timing.availability_enabled) self.timing.last_callback_done_ns = nowNs();
     }
 
     pub fn pageFlipped(fd: c_int, sequence: c_uint, seconds: c_uint, usec: c_uint, data: ?*anyopaque) callconv(.c) void {

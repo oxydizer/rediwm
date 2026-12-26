@@ -99,6 +99,8 @@ struct server {
   bool (*allow_popup)(struct surface *, struct wl_resource *, uint32_t);
   void (*begin_grab)(struct surface *, struct wl_resource *, uint32_t serial, uint32_t edges);
   bool (*publish)(struct server *);
+  void (*causal_repaint)(struct server *); // opt-in applied-scene entry timestamp
+  void (*causal_transaction)(struct server *, uint64_t ready_ns);
   bool (*request_frame)(struct server *);
   bool (*defer_render)(struct server *);
   bool (*render_direct)(struct server *);

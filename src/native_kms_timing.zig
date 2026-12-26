@@ -91,7 +91,80 @@ pub const Schedule = struct {
     dispatch_ns: u64 = 0,
     requested_margin_ns: u64 = 0,
     position_candidate: bool = false,
+    guard_mask: u16 = 0,
+    guard_sampled: bool = false,
+    guard_eligible: bool = false,
+    guard_ns: u64 = 0,
+    latest_move_request_ns: u64 = 0,
+    latest_move_received_ns: u64 = 0,
+    unpublished_repaint_ns: u64 = 0,
+    previous_completion_ns: u64 = 0,
+    previous_release_ns: u64 = 0,
+    previous_callback_done_ns: u64 = 0,
+    previous_vblank_ns: u64 = 0,
+    availability: Availability = .{},
 };
+// Exact independent guard failures. More than one guard can be false.
+pub const Guard = enum(u4) {
+    timer, started, session, single_head, no_move, future_move, stale_move,
+    capture_suspended, locked, disabled, software, hdr, transform, bypass, cpu_capture,
+};
+pub const GuardState = struct {
+    timer: bool, started: bool, session: bool, single_head: bool,
+    move_ns: u64, at_ns: u64, capture_suspended: bool, locked: bool,
+    enabled: bool, gpu: bool, hdr: bool, transform: bool, bypass: bool, cpu_capture: bool,
+
+    pub fn mask(self: GuardState) u16 {
+        const failed = [_]bool{ !self.timer, !self.started, !self.session, !self.single_head,
+            self.move_ns == 0, self.move_ns != 0 and self.at_ns < self.move_ns,
+            self.move_ns != 0 and self.at_ns -| self.move_ns > 100 * ms,
+            self.capture_suspended, self.locked, !self.enabled, !self.gpu,
+            self.hdr, self.transform, self.bypass, self.cpu_capture };
+        var result: u16 = 0;
+        for (failed, 0..) |value, index| if (value) {
+            result |= @as(u16, 1) << @as(u4, @intCast(index));
+        };
+        return result;
+    }
+};
+
+pub const Availability = struct {
+    first_dirty_ns: u64 = 0,
+    latest_dirty_ns: u64 = 0,
+    first_publication_ns: u64 = 0,
+    latest_publication_ns: u64 = 0,
+    first_repaint_ns: u64 = 0,
+    latest_repaint_ns: u64 = 0,
+    first_transaction_ns: u64 = 0,
+    latest_transaction_ns: u64 = 0,
+    first_request_ns: u64 = 0,
+    latest_request_ns: u64 = 0,
+    blocked_queue_ns: u64 = 0,
+
+    pub fn dirty(self: *Availability, at: u64, pending_queue: u64) void {
+        if (self.first_dirty_ns == 0) self.first_dirty_ns = at;
+        self.latest_dirty_ns = at;
+        if (pending_queue != 0 and self.blocked_queue_ns == 0) self.blocked_queue_ns = pending_queue;
+    }
+
+    pub fn publication(self: *Availability, at: u64, first: u64, latest: u64) void {
+        if (self.first_publication_ns == 0) self.first_publication_ns = at;
+        self.latest_publication_ns = at;
+        if (self.first_repaint_ns == 0) self.first_repaint_ns = first;
+        if (latest != 0) self.latest_repaint_ns = latest;
+    }
+
+    pub fn transaction(self: *Availability, first: u64, latest: u64) void {
+        if (self.first_transaction_ns == 0) self.first_transaction_ns = first;
+        if (latest != 0) self.latest_transaction_ns = latest;
+    }
+
+    pub fn request(self: *Availability, at: u64) void {
+        if (self.first_request_ns == 0) self.first_request_ns = at;
+        self.latest_request_ns = at;
+    }
+};
+
 const Shadow = struct {
     completed: u64 = 0,
     classified: u64 = 0,
@@ -198,6 +271,17 @@ pub const Trace = struct {
     // Per-completion reserve input. Zero denotes missing/unsafe evidence.
     adaptive_ready_ns: u64 = 0,
     causal_enabled: bool = false,
+    availability_enabled: bool = false,
+    availability: Availability = .{},
+    last_completion_ns: u64 = 0,
+    last_release_ns: u64 = 0,
+    last_callback_done_ns: u64 = 0,
+    last_vblank_ns: u64 = 0,
+    causal_guard_counts: [std.enums.values(Guard).len]u64 = @splat(0),
+    causal_guard_complete: u64 = 0,
+    causal_guard_inactive: u64 = 0,
+    causal_guard_blocked: u64 = 0,
+    causal_guard_conflicts: u64 = 0,
     shadow: [2]Shadow = @splat(.{}),
     causal_reasons: [std.enums.values(ScheduleReason).len]u64 = @splat(0),
     causal_candidates: u64 = 0,
@@ -291,6 +375,24 @@ pub const Trace = struct {
 
     pub fn request(self: *Trace) void {
         self.requests +|= 1;
+    }
+
+    pub fn noteDirty(self: *Trace, at: u64, pending: bool) void {
+        if (!self.availability_enabled) return;
+        const queue = if (pending) if (self.pending) |frame| frame.queue_ns else 0 else 0;
+        self.availability.dirty(at, queue);
+    }
+
+    pub fn attachSchedule(self: *Trace, value: Schedule) void {
+        if (!self.causal_enabled) return;
+        self.stages.schedule = value;
+        if (!self.availability_enabled) return;
+        self.stages.schedule.availability = self.availability;
+        self.stages.schedule.previous_completion_ns = self.last_completion_ns;
+        self.stages.schedule.previous_release_ns = self.last_release_ns;
+        self.stages.schedule.previous_callback_done_ns = self.last_callback_done_ns;
+        self.stages.schedule.previous_vblank_ns = self.last_vblank_ns;
+        self.availability = .{};
     }
 
     pub fn begin(self: *Trace, now_ns: u64) void {
@@ -491,6 +593,19 @@ pub const Trace = struct {
         }
         if (self.causal_enabled) {
             const sched = submitted.stages.schedule;
+            if (self.availability_enabled and sched.guard_sampled) {
+                self.causal_guard_complete += 1;
+                if (sched.guard_eligible != (sched.guard_mask == 0)) self.causal_guard_conflicts += 1;
+                if (sched.guard_mask != 0) self.causal_guard_inactive += 1;
+                for (&self.causal_guard_counts, 0..) |*count, index| if (sched.guard_mask & (@as(u16, 1) << @as(u4, @intCast(index))) != 0) {
+                    count.* += 1;
+                };
+            }
+            if (self.availability_enabled) {
+                if (sched.availability.blocked_queue_ns != 0) self.causal_guard_blocked += 1;
+                self.last_completion_ns = callback_ns;
+                self.last_vblank_ns = kernel_ns;
+            }
             const class: usize = if (submitted.stages.atomic == .position) 0 else 1;
             self.causal_reasons[@intFromEnum(sched.reason)] += 1;
             if (sched.position_candidate) {
@@ -608,6 +723,11 @@ pub const Trace = struct {
             }
             for (self.causal_reasons, 0..) |count, i|
                 std.debug.print("clint-causal-reason reason={s} completed={d}\n", .{ @tagName(@as(ScheduleReason, @enumFromInt(i))), count });
+            if (self.availability_enabled) {
+                std.debug.print("clint-guard-coverage sampled={d} inactive={d} blocked={d} conflicts={d}\n", .{ self.causal_guard_complete, self.causal_guard_inactive, self.causal_guard_blocked, self.causal_guard_conflicts });
+                for (self.causal_guard_counts, 0..) |count, index|
+                    std.debug.print("clint-guard-count guard={s} completed={d}\n", .{ @tagName(@as(Guard, @enumFromInt(index))), count });
+            }
             std.debug.print("clint-causal-coverage candidates={d} candidate_writers={d} timer_late_samples={d} timer_late_max_us={d}\n", .{
                 self.causal_candidates, self.causal_candidate_writers, self.causal_timer_late.count, self.causal_timer_late.max_ns / 1000,
             });
@@ -628,6 +748,15 @@ pub const Trace = struct {
                     const sched = stage.schedule;
                     std.debug.print("clint-causal-outlier seq={d} class={s} reason={s} candidate={d} decision_ns={d} move_ns={d} last_vblank_ns={d} arm_ns={d} due_ns={d} fire_ns={d} deferred_ns={d} prior_due_ns={d} prior_fire_ns={d} dispatch_ns={d} begin_ns={d} queue_ns={d} return_ns={d} pub_ns={d} margin_requested_ns={d} nominal_ns={d} signal_ns={d} kernel_ns={d}\n", .{
                         event.sequence, @tagName(stage.atomic), @tagName(sched.reason), @intFromBool(sched.position_candidate), sched.decision_ns, sched.move_ns, sched.last_vblank_ns, sched.arm_ns, sched.due_ns, sched.fire_ns, sched.deferred_ns, sched.prior_due_ns, sched.prior_fire_ns, sched.dispatch_ns, frame.begin_ns, frame.queue_ns, stage.ioctl_return_ns, if (pub_info) |p| p.at_ns else 0, sched.requested_margin_ns, if (frame.target != null) stage.vblank_ns +| self.period_ns else 0, if (stage.fence == .signaled) stage.fence.signaled else 0, event.kernel_ns,
+                    });
+                }
+                if (self.availability_enabled) {
+                    const sched = stage.schedule;
+                    const avail = sched.availability;
+                    std.debug.print("clint-guard-outlier seq={d} sampled={d} eligible={d} mask={d} guard_ns={d} move_request_ns={d} move_received_ns={d} first_dirty_ns={d} latest_dirty_ns={d} first_pub_ns={d} latest_pub_ns={d} first_repaint_ns={d} latest_repaint_ns={d} first_transaction_ns={d} latest_transaction_ns={d} first_request_ns={d} latest_request_ns={d} unpublished_repaint_ns={d} blocked_queue_ns={d} previous_completion_ns={d} previous_release_ns={d} previous_callback_done_ns={d} previous_vblank_ns={d}\n", .{
+                        event.sequence, @intFromBool(sched.guard_sampled), @intFromBool(sched.guard_eligible), sched.guard_mask, sched.guard_ns, sched.latest_move_request_ns, sched.latest_move_received_ns,
+                        avail.first_dirty_ns, avail.latest_dirty_ns, avail.first_publication_ns, avail.latest_publication_ns, avail.first_repaint_ns, avail.latest_repaint_ns,
+                        avail.first_transaction_ns, avail.latest_transaction_ns, avail.first_request_ns, avail.latest_request_ns, sched.unpublished_repaint_ns, avail.blocked_queue_ns, sched.previous_completion_ns, sched.previous_release_ns, sched.previous_callback_done_ns, sched.previous_vblank_ns,
                     });
                 }
                 if (self.fence_enabled) std.debug.print("clint-kms-fence-outlier head={d} connector={d} seq={d} status={s} signal_ns={d} begin_ns={d} nominal_deadline_ns={d} kernel_ns={d}\n", .{
@@ -973,4 +1102,45 @@ test "causal shadow reserve observes only its actual class and retains confirmed
     try std.testing.expectEqual(@as(u64, 1), writer.unknown);
     try std.testing.expectEqual(@as(u64, 10_000_000), writer.policy.margin_ns);
     try std.testing.expectEqual(@as(u64, 7_500_000), position.policy.margin_ns);
+}
+
+test "late guard mask distinguishes missing, future and stale movement and simultaneous failures" {
+    var state: GuardState = .{
+        .timer = true, .started = true, .session = true, .single_head = true,
+        .move_ns = 100 * ms, .at_ns = 200 * ms, .capture_suspended = false,
+        .locked = false, .enabled = true, .gpu = true, .hdr = false,
+        .transform = false, .bypass = false, .cpu_capture = false,
+    };
+    try std.testing.expectEqual(@as(u16, 0), state.mask());
+    state.at_ns += 1;
+    try std.testing.expectEqual(@as(u16, 1) << @intFromEnum(Guard.stale_move), state.mask());
+    state.move_ns = 0;
+    try std.testing.expectEqual(@as(u16, 1) << @intFromEnum(Guard.no_move), state.mask());
+    state.move_ns = state.at_ns + 1;
+    state.timer = false;
+    state.cpu_capture = true;
+    try std.testing.expectEqual((@as(u16, 1) << @intFromEnum(Guard.future_move)) |
+        (@as(u16, 1) << @intFromEnum(Guard.timer)) | (@as(u16, 1) << @intFromEnum(Guard.cpu_capture)), state.mask());
+}
+
+test "availability preserves earliest dirty and blocked queue across coalesced publications" {
+    var a: Availability = .{};
+    a.dirty(30, 10);
+    a.publication(30, 20, 25);
+    a.dirty(40, 10);
+    a.request(40);
+    a.dirty(50, 0);
+    a.publication(50, 43, 45);
+    try std.testing.expectEqual(@as(u64, 30), a.first_dirty_ns);
+    try std.testing.expectEqual(@as(u64, 50), a.latest_dirty_ns);
+    try std.testing.expectEqual(@as(u64, 20), a.first_repaint_ns);
+    try std.testing.expectEqual(@as(u64, 45), a.latest_repaint_ns);
+    try std.testing.expectEqual(@as(u64, 10), a.blocked_queue_ns);
+    try std.testing.expectEqual(@as(u64, 40), a.first_request_ns);
+    var t: Trace = .{ .causal_enabled = true, .availability_enabled = true, .availability = a, .last_completion_ns = 48 };
+    t.begin(51);
+    t.attachSchedule(.{ .guard_sampled = true, .guard_eligible = true });
+    try std.testing.expectEqualDeep(a, t.stages.schedule.availability);
+    try std.testing.expectEqual(@as(u64, 48), t.stages.schedule.previous_completion_ns);
+    try std.testing.expectEqualDeep(Availability{}, t.availability);
 }

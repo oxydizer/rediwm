@@ -75,6 +75,46 @@ class DragTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 writer_floor_coverage([row.replace(old, new) for row in rows])
 
+    def test_guard_availability_reconciles_all_outlier_sequences_and_intervals(self):
+        from hardware_overlay_schedule_compare import guard_coverage, GUARDS
+        rows = ["clint-kms completed=10",
+                "clint-kms-outliers outliers=1 retained=1",
+                "clint-guard-coverage sampled=10 inactive=1 blocked=2 conflicts=0",
+                "clint-causal-outlier seq=123 begin_ns=100",
+                "clint-guard-outlier seq=123 sampled=1 eligible=0 mask=64 guard_ns=99 move_request_ns=1 move_received_ns=2 "
+                "first_dirty_ns=50 latest_dirty_ns=80 first_pub_ns=50 latest_pub_ns=80 first_repaint_ns=45 latest_repaint_ns=70 "
+                "first_transaction_ns=42 latest_transaction_ns=68 first_request_ns=0 latest_request_ns=0 unpublished_repaint_ns=90 blocked_queue_ns=40 previous_completion_ns=95 previous_release_ns=96 previous_callback_done_ns=97 previous_vblank_ns=94"]
+        rows += [f"clint-guard-count guard={name} completed={int(name == 'stale_move')}" for name in GUARDS]
+        self.assertIn("availability-PASS", guard_coverage(rows))
+        for old, new in (("sampled=10", "sampled=9"), ("conflicts=0", "conflicts=1"),
+                         ("outliers=1", "outliers=2"), ("eligible=0", "eligible=1"),
+                         ("previous_completion_ns=95", "previous_completion_ns=30")):
+            with self.assertRaises(RuntimeError):
+                guard_coverage([row.replace(old, new) for row in rows])
+
+    def test_availability_comparison_launches_two_identical_repair_profiles(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import hardware_overlay_schedule_compare as compare
+        process = Mock()
+        process.__enter__ = Mock(return_value=process)
+        process.__exit__ = Mock(return_value=None)
+        process.stdout = []
+        process.wait.return_value = 0
+        with patch("sys.argv", ["compare", "--head", "pin", "--prefix", "out", "--card", "/dev/dri/card1", "--availability-comparison"]), \
+                patch.object(compare.subprocess, "Popen", return_value=process) as launch, \
+                patch.object(compare, "compare") as report, redirect_stdout(StringIO()):
+            self.assertEqual(compare.main(), 0)
+        self.assertEqual(launch.call_count, 2)
+        for mode, call in zip(("immediate", "adaptive-aware"), launch.call_args_list):
+            cmd = call.args[0]
+            self.assertEqual(cmd[cmd.index("--overlay-drag-schedule") + 1], mode)
+            self.assertIn("--integrated-repair", cmd)
+            self.assertIn("--causal-schedule", cmd)
+            self.assertIn("--availability-probe", cmd)
+            self.assertNotIn("--writer-floor", cmd)
+        report.assert_called_once()
+
     def test_connected_grab_protocol_draws_only_in_changing_phase(self):
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with child:

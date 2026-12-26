@@ -274,7 +274,13 @@ pub export fn tree_resume(server: *Server) void {
             continue;
         }
         c.wl_list_remove(&update.queue);
-        present(server, apply(update.owner, update));
+        // Only an update that passed pacing/acquire checks and actually
+        // changed the applied scene is associated with the next publication.
+        const observe = if (server.batch_frames) server.causal_transaction else null;
+        const ready_ns = if (observe != null) c.frame_time_ns() else 0;
+        const dirty = apply(update.owner, update);
+        if (dirty) if (observe) |record| record(server, ready_ns);
+        present(server, dirty);
     }
     c.pacing_schedule(server, deadline);
 }

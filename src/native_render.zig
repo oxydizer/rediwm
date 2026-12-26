@@ -182,6 +182,7 @@ fn layoutScene(server: *Server) bool {
 
 export fn repaint(server: *Server) void {
     if (server.failed != 0 or server.publish == null) return;
+    if (server.causal_repaint) |observe| observe(server);
     if (server.idle_probe != null) server.idle_repaints +|= 1;
     c.popup_refresh(server);
     if (server.layer_count != 0) c.layer_order(server);

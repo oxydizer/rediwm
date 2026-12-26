@@ -69,6 +69,7 @@ pub const Kms = struct {
     late_timer: ?*c.struct_wl_event_source = null,
     late_due_ns: u64 = 0,
     causal_enabled: bool = false,
+    availability_enabled: bool = false,
     writer_floor_enabled: bool = false,
     writer_floor_decisions: u64 = 0,
     writer_floor_raised: u64 = 0,
@@ -87,6 +88,12 @@ pub const Kms = struct {
     target_timing_enabled: bool = false,
     fence_timing_enabled: bool = false,
     scene_started_ns: u64 = 0,
+    causal_first_repaint_ns: u64 = 0,
+    causal_latest_repaint_ns: u64 = 0,
+    causal_first_transaction_ns: u64 = 0,
+    causal_latest_transaction_ns: u64 = 0,
+    causal_move_request_ns: u64 = 0,
+    causal_move_received_ns: u64 = 0,
     scene_offscreen: bool = false,
     fd: c_int,
     outputs: [c.MAX_HEADS]Controller = undefined,
@@ -108,6 +115,25 @@ pub const Kms = struct {
             !self.server.capture_suspended and self.server.locker == null and output.enabled and output.usesGpu() and
             output.hdr == null and output.path.mode.transform == 0 and !output.bypass and
             !c.capture_needs_cpu(self.server, output.index);
+    }
+
+    fn captureGuard(self: *Kms, output: *Controller, at: u64, eligible: bool) void {
+        if (!self.availability_enabled) return;
+        const state: Timing.GuardState = .{
+            .timer = self.late_timer != null, .started = self.started, .session = self.session != null,
+            .single_head = self.count == 1, .move_ns = self.late_move_ns, .at_ns = at,
+            .capture_suspended = self.server.capture_suspended, .locked = self.server.locker != null,
+            .enabled = output.enabled, .gpu = output.usesGpu(), .hdr = output.hdr != null,
+            .transform = output.path.mode.transform != 0, .bypass = output.bypass,
+            .cpu_capture = c.capture_needs_cpu(self.server, output.index),
+        };
+        self.causal.guard_mask = state.mask();
+        self.causal.guard_sampled = true;
+        self.causal.guard_eligible = eligible;
+        self.causal.guard_ns = at;
+        self.causal.latest_move_request_ns = self.causal_move_request_ns;
+        self.causal.latest_move_received_ns = self.causal_move_received_ns;
+        self.causal.unpublished_repaint_ns = self.causal_first_repaint_ns;
     }
 
     fn cancelLate(self: *Kms) void {
@@ -210,7 +236,11 @@ pub const Kms = struct {
             self.causal = .{ .decision_ns = at, .move_ns = self.late_move_ns, .last_vblank_ns = output.move_latency.last_vblank_ns,
                 .arm_ns = monotonicNs(), .due_ns = at +| (@as(u64, delay) * std.time.ns_per_ms),
                 .requested_margin_ns = reserve, .reason = .no_hold,
-                .deferred_ns = self.causal.deferred_ns, .prior_due_ns = self.causal.due_ns, .prior_fire_ns = self.causal.fire_ns };
+                .deferred_ns = self.causal.deferred_ns, .prior_due_ns = self.causal.due_ns, .prior_fire_ns = self.causal.fire_ns,
+                .guard_sampled = self.causal.guard_sampled, .guard_eligible = self.causal.guard_eligible,
+                .guard_mask = self.causal.guard_mask, .guard_ns = self.causal.guard_ns,
+                .latest_move_request_ns = self.causal.latest_move_request_ns, .latest_move_received_ns = self.causal.latest_move_received_ns,
+                .unpublished_repaint_ns = self.causal.unpublished_repaint_ns };
         }
         if (c.wl_event_source_timer_update(timer, @intCast(delay)) != 0) {
             self.late_errors += 1;
@@ -232,7 +262,9 @@ pub const Kms = struct {
             if (output.pending or !output.dirty) continue;
             if (self.late_timer != null) {
                 const at = monotonicNs();
-                if (self.lateEligible(output, at)) {
+                const eligible = self.lateEligible(output, at);
+                if (self.availability_enabled) self.captureGuard(output, at, eligible);
+                if (eligible) {
                     // A newer layout awaits publication. Let that render
                     // finish; submitting now could tag a stale scene.
                     if (self.server.render_idle != null) {
@@ -242,7 +274,7 @@ pub const Kms = struct {
                     if (may_hold and self.holdLate(output, at)) return true;
                 }
                 self.cancelLate();
-            }
+            } else if (self.availability_enabled) self.captureGuard(output, monotonicNs(), false);
             output.dirty = false;
             if (self.causal_enabled) self.causal.dispatch_ns = monotonicNs();
             const ok = output.submit();
@@ -312,6 +344,10 @@ pub const Kms = struct {
         if (self.events == null or (!self.started and !c.seat_init(server))) return false;
         if (!self.started and !c.text_init_direct(server.seat orelse return false)) return false;
         server.publish = publish;
+        if (self.availability_enabled) {
+            server.causal_repaint = causalRepaint;
+            server.causal_transaction = causalTransaction;
+        }
         server.request_frame = requestFrame;
         if (!c.desktop_configure(server, self.host)) return false;
         if (self.started) c.output_resized(server);
@@ -520,6 +556,10 @@ fn measureMove(server: [*c]Server, position_changed: bool, request_ns: u64) call
     const at = @import("platform").clock.monotonicNs();
     if (request_ns == 0 or request_ns > at or at - request_ns > std.time.ns_per_s) return false;
     if (backend(server).late_enabled) backend(server).late_move_ns = at;
+    if (backend(server).availability_enabled) {
+        backend(server).causal_move_request_ns = request_ns;
+        backend(server).causal_move_received_ns = at;
+    }
     output.move_latency.move(at, request_ns, position_changed, c.desktop_capturing(server), output.pending);
     return true;
 }
@@ -554,6 +594,20 @@ fn captureCopy(server: [*c]Server, head: c_uint, resource: [*c]c.struct_wl_resou
     return c.gles_capture_copy(server, source, target, cursor, box, width, height);
 }
 
+fn causalRepaint(server: [*c]Server) callconv(.c) void {
+    const kms = backend(server);
+    const at = monotonicNs();
+    if (kms.causal_first_repaint_ns == 0) kms.causal_first_repaint_ns = at;
+    kms.causal_latest_repaint_ns = at;
+}
+
+fn causalTransaction(server: [*c]Server, ready_ns: u64) callconv(.c) void {
+    const kms = backend(server);
+    if (ready_ns == 0) return;
+    if (kms.causal_first_transaction_ns == 0) kms.causal_first_transaction_ns = ready_ns;
+    kms.causal_latest_transaction_ns = ready_ns;
+}
+
 fn renderDirect(server: [*c]Server) callconv(.c) bool {
     const kms = backend(server);
     var direct = kms.count != 0 and kms.fd >= 0;
@@ -577,11 +631,20 @@ fn publish(server: [*c]Server) callconv(.c) bool {
         if (kms.move_probe_enabled and output.move_latency.latest != null)
             output.move_latency.publish(@import("platform").clock.monotonicNs(), server.*.damage.width != 0);
         if (published_at != 0) output.timing.recordPublication(published_at, kms.scene_started_ns, kms.scene_offscreen);
+        if (kms.availability_enabled) {
+            output.timing.noteDirty(published_at, output.pending);
+            output.timing.availability.publication(published_at, kms.causal_first_repaint_ns, kms.causal_latest_repaint_ns);
+            output.timing.availability.transaction(kms.causal_first_transaction_ns, kms.causal_latest_transaction_ns);
+        }
         c.damage_include(&output.pending_damage, c.damage_local(server.*.heads[i].pixels, server.*.damage));
         // Cursor and protocol obligations can still require a clean head.
         output.dirty = true;
     }
     kms.scene_started_ns = 0;
+    kms.causal_first_repaint_ns = 0;
+    kms.causal_latest_repaint_ns = 0;
+    kms.causal_first_transaction_ns = 0;
+    kms.causal_latest_transaction_ns = 0;
     return kms.submit();
 }
 
@@ -590,6 +653,11 @@ fn requestFrame(server: [*c]Server) callconv(.c) bool {
     for (kms.active(), 0..) |*output, i| {
         if (server.*.frame_pending & (@as(u32, 1) << @intCast(i)) != 0) {
             if (kms.timing_enabled) output.timing.request();
+            if (kms.availability_enabled) {
+                const at = monotonicNs();
+                output.timing.noteDirty(at, output.pending);
+                output.timing.availability.request(at);
+            }
             output.dirty = true;
         }
     }
@@ -729,6 +797,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const fence_timing = fence_env != null and c.strcmp(fence_env, "1") == 0;
     const margin_env = c.getenv("REDIWM_NATIVE_LATE_MARGIN_MS");
     const causal_env = c.getenv("REDIWM_NATIVE_CAUSAL_SCHEDULE");
+    const availability_env = c.getenv("REDIWM_NATIVE_AVAILABILITY_PROBE");
     const writer_floor_env = c.getenv("REDIWM_NATIVE_WRITER_FLOOR");
     const adaptive_env = c.getenv("REDIWM_NATIVE_ADAPTIVE_RESERVE");
     const uncertainty_env = c.getenv("REDIWM_NATIVE_OVERLAY_ADAPTIVE_UNCERTAINTY");
@@ -766,6 +835,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .cursor_probe = cursor_env != null and c.strcmp(cursor_env, "1") == 0,
         .cursor_immediate = cursor_immediate_env != null and c.strcmp(cursor_immediate_env, "1") == 0,
         .causal_enabled = causal_env != null and c.strcmp(causal_env, "1") == 0 and fence_timing,
+        .availability_enabled = availability_env != null and c.strcmp(availability_env, "1") == 0 and causal_env != null and c.strcmp(causal_env, "1") == 0 and fence_timing,
         .writer_floor_enabled = writer_floor_env != null and c.strcmp(writer_floor_env, "1") == 0 and
             causal_env != null and c.strcmp(causal_env, "1") == 0 and fence_timing and
             overlay_live_env != null and c.strcmp(overlay_live_env, "1") == 0 and

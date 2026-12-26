@@ -399,3 +399,36 @@ test "workspace membership hides owner groups and hidden commits cannot revive s
     server.head_count = 0;
     try fixture.deinit();
 }
+
+var ready_receipts: [8]u64 = @splat(0);
+var ready_count: usize = 0;
+fn recordReady(_: [*c]Server, at: u64) callconv(.c) void {
+    ready_receipts[ready_count] = at;
+    ready_count += 1;
+}
+
+test "causal transaction entry observes only acquired dirty updates" {
+    var fixture: Fixture = .{};
+    try fixture.init();
+    fixture.server.batch_frames = true;
+    fixture.server.causal_transaction = recordReady;
+    ready_count = 0;
+    const surfaces = &fixture.surfaces;
+    held = fixture.attach(0);
+    c.tree_commit(&surfaces[0], true);
+    try expect(ready_count == 0 and repaints == 0);
+    now = 2000;
+    _ = fixture.attach(3);
+    c.tree_commit(&surfaces[3], true);
+    try expect(ready_count == 1 and ready_receipts[0] == 2000);
+    now = 3000;
+    held = null;
+    c.tree_resume(&fixture.server);
+    try expect(ready_count == 2 and ready_receipts[1] == 3000 and repaints == 2);
+    fixture.server.causal_transaction = null;
+    now = 4000;
+    _ = fixture.attach(0);
+    c.tree_commit(&surfaces[0], true);
+    try expect(ready_count == 2 and repaints == 3);
+    try fixture.deinit();
+}

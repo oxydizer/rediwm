@@ -99,6 +99,56 @@ def writer_floor_coverage(lines):
             f"later=0 earlier=0 abandoned=0 classified={classified} unclassified={target['unclassified']}")
 
 
+GUARDS = ("timer", "started", "session", "single_head", "no_move", "future_move", "stale_move",
+          "capture_suspended", "locked", "disabled", "software", "hdr", "transform", "bypass", "cpu_capture")
+
+
+def guard_coverage(lines):
+    def one(prefix):
+        found = [fields(row) for row in lines if row.startswith(prefix)]
+        if len(found) != 1:
+            raise RuntimeError(f"missing unique {prefix} evidence")
+        return found[0]
+    count = one("clint-guard-coverage ")
+    kms = one("clint-kms ")
+    out = one("clint-kms-outliers ")
+    sampled, inactive = int(count["sampled"]), int(count["inactive"])
+    if sampled != int(kms["completed"]) or int(count["conflicts"]) or not 0 <= inactive <= sampled or not 0 <= int(count["blocked"]) <= sampled:
+        raise RuntimeError("guard evidence does not reconcile with completions")
+    rows = [fields(row) for row in lines if row.startswith("clint-guard-count ")]
+    if len(rows) != len(GUARDS) or {row["guard"] for row in rows} != set(GUARDS):
+        raise RuntimeError("missing per-guard counts")
+    if any(not 0 <= int(row["completed"]) <= inactive for row in rows) or sum(int(row["completed"]) for row in rows) < inactive:
+        raise RuntimeError("guard failure counts impossible")
+    causal = [fields(row) for row in lines if row.startswith("clint-causal-outlier ")]
+    actual = [fields(row) for row in lines if row.startswith("clint-guard-outlier ")]
+    if int(out["retained"]) != int(out["outliers"]) or len(actual) != len(causal) or len(actual) != int(out["retained"]):
+        raise RuntimeError("bounded outlier overflow or missing guard evidence")
+    ids = [row["seq"] for row in causal]
+    if len(set(ids)) != len(ids) or set(ids) != {row["seq"] for row in actual}:
+        raise RuntimeError("guard outlier sequence correlation failed")
+    by_seq = {row["seq"]: row for row in causal}
+    for row in actual:
+        v = {k: int(n) for k, n in row.items()}
+        begin = int(by_seq[row["seq"]]["begin_ns"])
+        if (v["sampled"] != 1 or not 0 <= v["mask"] < 1 << len(GUARDS) or
+                v["eligible"] != int(v["mask"] == 0) or not 0 < v["guard_ns"] <= begin):
+            raise RuntimeError("guard sample invalid")
+        for first, last in (("first_dirty_ns", "latest_dirty_ns"), ("first_pub_ns", "latest_pub_ns"),
+                            ("first_repaint_ns", "latest_repaint_ns"), ("first_request_ns", "latest_request_ns"),
+                            ("first_transaction_ns", "latest_transaction_ns"),
+                            ("move_request_ns", "move_received_ns")):
+            if not 0 <= v[first] <= v[last] <= begin:
+                raise RuntimeError("availability timestamp order invalid")
+        if max(v["latest_repaint_ns"], v["latest_transaction_ns"]) > v["latest_pub_ns"] or v["previous_completion_ns"] > begin or v["unpublished_repaint_ns"] > begin:
+            raise RuntimeError("publication or completion timestamp invalid")
+        if not 0 <= v["previous_completion_ns"] <= v["previous_release_ns"] <= v["previous_callback_done_ns"] <= begin:
+            raise RuntimeError("previous callback retirement chronology invalid")
+        if v["blocked_queue_ns"] and not 0 < v["blocked_queue_ns"] <= v["previous_completion_ns"] <= begin:
+            raise RuntimeError("pending flip chronology invalid")
+    return f"guard-availability-PASS sampled={sampled} inactive={inactive} blocked={count['blocked']} retained={len(actual)}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--head", required=True)
@@ -111,8 +161,9 @@ def main():
     comparison.add_argument("--integrated-comparison", action="store_true", help="Immediate overlay versus adaptive-aware with combined repair and layer reuse")
     comparison.add_argument("--causal-comparison", action="store_true", help="Matched immediate, integrated adaptive baseline and diagnostic shadow-only adaptive")
     comparison.add_argument("--writer-floor-comparison", action="store_true", help="Immediate, integrated adaptive-aware, conservative writer floor; all causal diagnostics enabled")
+    comparison.add_argument("--availability-comparison", action="store_true", help="Matched integrated immediate/adaptive-aware guard and availability diagnostics")
     args = parser.parse_args()
-    modes = (["immediate", "adaptive-aware", "writer-floor"] if args.writer_floor_comparison else ["immediate", "adaptive-aware", "adaptive-diagnostic"] if args.causal_comparison else ["legacy", "immediate", "adaptive-aware"] if args.integrated_comparison else ["adaptive-aware", "adaptive-guard4"] if args.guard_comparison else
+    modes = (["immediate", "adaptive-aware"] if args.availability_comparison else ["immediate", "adaptive-aware", "writer-floor"] if args.writer_floor_comparison else ["immediate", "adaptive-aware", "adaptive-diagnostic"] if args.causal_comparison else ["legacy", "immediate", "adaptive-aware"] if args.integrated_comparison else ["adaptive-aware", "adaptive-guard4"] if args.guard_comparison else
              ["adaptive", "adaptive-aware"] if args.adaptive_policy_comparison else ["immediate", "fixed", "adaptive"])
     reports = {}
     failed = False
@@ -123,10 +174,12 @@ def main():
                    "--xwayland-gl", "--overlay-drag-benchmark", "legacy" if mode == "legacy" else "reuse", "--duration", "70"]
         if mode != "legacy":
             command += ["--overlay-drag-schedule", "adaptive-aware" if mode in ("adaptive-diagnostic", "writer-floor") else mode]
-        if (args.integrated_comparison and mode == "adaptive-aware") or ((args.causal_comparison or args.writer_floor_comparison) and mode != "immediate"):
+        if args.availability_comparison or (args.integrated_comparison and mode == "adaptive-aware") or ((args.causal_comparison or args.writer_floor_comparison) and mode != "immediate"):
             command.append("--integrated-repair")
-        if args.writer_floor_comparison or (args.causal_comparison and mode in ("immediate", "adaptive-diagnostic")):
+        if args.availability_comparison or args.writer_floor_comparison or (args.causal_comparison and mode in ("immediate", "adaptive-diagnostic")):
             command.append("--causal-schedule")
+        if args.availability_comparison:
+            command.append("--availability-probe")
         if mode == "writer-floor":
             command.append("--writer-floor")
         reports[mode] = []
