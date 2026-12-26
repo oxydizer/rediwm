@@ -754,7 +754,7 @@ def run_libsecret(binary):
             stop(bus)
 
 
-def run_controlled(binary):
+def run_controlled(binary, supervisor=None):
     """Actual fixture exec + owned headless prompt on an isolated private bus."""
     if not Path("/proc/self/fd").exists():
         raise SystemExit("Controlled fixture FD custody test needs procfs.")
@@ -769,8 +769,10 @@ def run_controlled(binary):
             env.pop(name, None)
         address = f"unix:path={root / 'bus'}"
         conf = root / "bus.conf"
+        services = root / "services"
+        services.mkdir()
         conf.write_text(f"""<busconfig>
-<type>session</type><listen>{address}</listen><auth>EXTERNAL</auth>
+<type>session</type><listen>{address}</listen><auth>EXTERNAL</auth><servicedir>{services}</servicedir>
 <policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
 </busconfig>""")
         # Existing fixture spawn adapter allows exactly this basename. This
@@ -843,7 +845,50 @@ os.close(4)
         bus = seed = daemon = None
         parent = inherited = None
         log = root / "controlled.log"
+        supervisor_args = None
+        if supervisor is not None:
+            supervisor_args = [supervisor, "--fixture-bus", address, "--fixture-dir", str(vault),
+                               "--provider", str(Path(binary).resolve()), "--prompt", str(prompt)]
+        def assert_disabled(mode):
+            result = subprocess.run(supervisor_args + ["--mode", mode], env=env,
+                                    capture_output=True, text=True, timeout=20)
+            assert result.returncode == 0 and result.stdout.strip() == "SUPERVISOR_DISABLED", result
+        def reload_services():
+            reply = subprocess.run(["gdbus", "call", "--address", address, "--dest", "org.freedesktop.DBus",
+                                    "--object-path", "/org/freedesktop/DBus",
+                                    "--method", "org.freedesktop.DBus.ReloadConfig"],
+                                   capture_output=True, text=True, timeout=5)
+            assert reply.returncode == 0, reply
+        def activatable():
+            reply = subprocess.run(["gdbus", "call", "--address", address, "--dest", "org.freedesktop.DBus",
+                                    "--object-path", "/org/freedesktop/DBus",
+                                    "--method", "org.freedesktop.DBus.ListActivatableNames"],
+                                   capture_output=True, text=True, timeout=5)
+            assert reply.returncode == 0, reply
+            return SERVICE in reply.stdout
+        def start_supervised():
+            with log.open("wb") as output:
+                child = subprocess.Popen(supervisor_args + ["--mode", "enabled"], env=env,
+                                         stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT)
+            try:
+                ready(child)
+                found = re.search(r"^SUPERVISED ([0-9]+)$", log.read_text(), re.MULTILINE)
+                assert found, "supervisor did not report its owned child"
+                pid = int(found[1])
+                reply = subprocess.run(["gdbus", "call", "--address", address, "--dest", "org.freedesktop.DBus",
+                                        "--object-path", "/org/freedesktop/DBus",
+                                        "--method", "org.freedesktop.DBus.GetConnectionUnixProcessID", SERVICE],
+                                       capture_output=True, text=True, timeout=5)
+                assert reply.returncode == 0 and re.search(r"\b" + str(pid) + r"\b", reply.stdout), reply
+                return child, pid
+            except BaseException:
+                child.stdin.close()
+                stop(child)
+                raise
         try:
+            if supervisor is not None:
+                # Missing explicit bus is unknown, not provider absence.
+                assert_disabled("enabled")
             bus = subprocess.Popen(["dbus-daemon", "--nofork", f"--config-file={conf}"], env=env)
             for _ in range(100):
                 if (root / "bus").exists():
@@ -852,24 +897,60 @@ os.close(4)
                 time.sleep(.025)
             assert (root / "bus").exists()
             base = [binary, "--fixture-bus", address, "--fixture-dir", vault]
+            if supervisor is not None:
+                for mode in ("disabled", "unverified", "unqualified", "conflict"):
+                    assert_disabled(mode)
             seed = subprocess.Popen(base + ["--seed"], env=env)
             ready(seed)
+            if supervisor is not None:
+                assert_disabled("enabled")  # preserve the running owner
+                ready(seed)
             stop(seed)
-            parent, inherited = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-            with log.open("wb") as output:
-                daemon = subprocess.Popen(base + ["--locked-prompt-controlled", str(prompt),
-                                          "--lifecycle-fd", str(inherited.fileno())],
-                                          env=env, pass_fds=(inherited.fileno(),), stdout=output,
-                                          stderr=subprocess.STDOUT)
-            inherited.close()
-            inherited = None
-            ready(daemon)
+            if supervisor is None:
+                parent, inherited = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+                with log.open("wb") as output:
+                    daemon = subprocess.Popen(base + ["--locked-prompt-controlled", str(prompt),
+                                              "--lifecycle-fd", str(inherited.fileno())],
+                                              env=env, pass_fds=(inherited.fileno(),), stdout=output,
+                                              stderr=subprocess.STDOUT)
+                inherited.close()
+                inherited = None
+                ready(daemon)
+                provider_pid = daemon.pid
+            else:
+                # An activatable provider is not missing. Never call it.
+                activation_marker = root / "unexpected-activation"
+                activation_program = root / "activation-sentinel"
+                activation_program.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nPath({str(activation_marker)!r}).touch()\n")
+                activation_program.chmod(0o700)
+                service = services / (SERVICE + ".service")
+                service.write_text(f"[D-BUS Service]\nName={SERVICE}\nExec={activation_program}\n")
+                reload_services()
+                assert activatable()
+                assert_disabled("enabled")
+                assert not activation_marker.exists()
+                service.unlink()
+                reload_services()
+                assert not activatable()
+                daemon, provider_pid = start_supervised()
             sequence = 0
             def send(event):
                 nonlocal sequence
                 sequence += 1
-                packet = struct.pack("<4sBB2xQ", b"RDSL", 1, event, sequence)
-                assert parent.send(packet) == len(packet)
+                if supervisor is None:
+                    packet = struct.pack("<4sBB2xQ", b"RDSL", 1, event, sequence)
+                    assert parent.send(packet) == len(packet)
+                else:
+                    daemon.stdin.write(bytes([event]))
+                    daemon.stdin.flush()
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        if log.read_text().count("REPORTED ") >= sequence:
+                            break
+                        assert daemon.poll() is None, "supervisor exited before sending control"
+                        time.sleep(.01)
+                    else:
+                        raise AssertionError("supervisor did not send control packet")
             def wait_child(path):
                 marker = root / ("child-" + path.rsplit("/", 1)[-1])
                 deadline = time.monotonic() + 10
@@ -892,11 +973,11 @@ os.close(4)
                 # Suspend just this disposable daemon, not the compositor or
                 # the user session. Queue a complete correct prompt frame and
                 # trusted lock before it can dispatch either event.
-                os.kill(daemon.pid, signal.SIGSTOP)
+                os.kill(provider_pid, signal.SIGSTOP)
                 try:
                     deadline = time.monotonic() + 5
                     while time.monotonic() < deadline:
-                        status = Path(f"/proc/{daemon.pid}/status").read_text()
+                        status = Path(f"/proc/{provider_pid}/status").read_text()
                         if re.search(r"^State:\s+T", status, re.MULTILINE):
                             break
                         time.sleep(.01)
@@ -909,8 +990,9 @@ os.close(4)
                     assert sent.exists(), "child did not queue synthetic frame"
                     send(2)
                 finally:
-                    os.kill(daemon.pid, signal.SIGCONT)
-            persistent_sessions(address, None, lifecycle=(send, wait_child, reap, submit, submit_then_lock, parent.close))
+                    os.kill(provider_pid, signal.SIGCONT)
+            close_control = parent.close if supervisor is None else daemon.stdin.close
+            persistent_sessions(address, None, lifecycle=(send, wait_child, reap, submit, submit_then_lock, close_control))
             assert daemon.wait(timeout=10) == 0
             reply = subprocess.run(
                 ["gdbus", "call", "--address", address, "--dest", SERVICE,
@@ -919,10 +1001,30 @@ os.close(4)
             assert reply.returncode != 0, "fixture bus name survived supervisor EOF"
             assert log.read_text().count("synthetic prompt child reaped (collected)") >= 2
             print("PASS: lifecycle exec custody; actual session, item and prompt route retirement; child kill/reap; fresh synthetic auth only; suspend/resume locked; supervisor EOF drops private name")
+            if supervisor is not None:
+                reap(provider_pid)
+                # Distinct terminal reports and real bus loss must also stop
+                # and reap the exact owned provider without a replacement.
+                for event in (4, 6):
+                    daemon, provider_pid = start_supervised()
+                    daemon.stdin.write(bytes([event]))
+                    daemon.stdin.flush()
+                    assert daemon.wait(timeout=10) == 0
+                    daemon.stdin.close()
+                    reap(provider_pid)
+                daemon, provider_pid = start_supervised()
+                stop(bus)
+                bus = None
+                assert daemon.wait(timeout=10) == 0
+                daemon.stdin.close()
+                reap(provider_pid)
+                print("PASS: acquired synthetic lease, disabled/unverified/unqualified/conflicting admission, missing/running/activatable bus refusal without activation, exact child owner PID, terminal and real bus-loss reaping")
         finally:
             for endpoint in (parent, inherited):
                 if endpoint is not None:
                     endpoint.close()
+            if supervisor is not None and daemon is not None and daemon.stdin is not None:
+                daemon.stdin.close()
             for child in (daemon, seed, bus):
                 stop(child)
             if log.exists():
@@ -930,7 +1032,9 @@ os.close(4)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[2] == "--controlled":
+    if len(sys.argv) == 4 and sys.argv[2] == "--supervised":
+        run_controlled(sys.argv[1], sys.argv[3])
+    elif len(sys.argv) == 3 and sys.argv[2] == "--controlled":
         run_controlled(sys.argv[1])
     elif len(sys.argv) == 3 and sys.argv[2] == "--libsecret":
         run_libsecret(sys.argv[1])
