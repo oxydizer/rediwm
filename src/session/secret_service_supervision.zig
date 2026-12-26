@@ -129,3 +129,58 @@ pub fn start(lease: anytype, enabled: bool, qualified_provider_installed: bool, 
     pair.sender.fd = null;
     return .{ .pid = pid, .handle = handle, .sender = sender };
 }
+
+/// Opt-in bridge inside the real login supervisor's poll loop. The caller
+/// must already own both the verified primary lease and the provider handle.
+/// Generic activation readiness is NOT an attestation of unlocked input.
+/// Authority-ready requires a separately verified lifecycle signal source;
+/// only the synthetic compositor exercises that assertion in this increment.
+pub const Relay = struct {
+    owned: *Owned,
+    published: bool = false,
+    authority: bool = false,
+    retired: bool = false,
+    receipt: ?*const fn (u64, protocol.Event) void = null,
+
+    pub fn active(self: *const Relay) bool {
+        return !self.retired and self.owned.handle != null;
+    }
+
+    pub fn fd(self: *const Relay) c_int {
+        return if (self.active()) self.owned.handle.?.fd else -1;
+    }
+
+    pub fn publishResult(self: *Relay, ok: bool) !void {
+        if (!self.active()) return;
+        if (!ok) return self.stop(.bus_lost);
+        self.published = true;
+    }
+
+    pub fn confirmAuthority(self: *Relay) void {
+        if (self.active() and self.published) self.authority = true;
+    }
+
+    fn forward(self: *Relay, event: protocol.Event) !void {
+        if (!self.active()) return;
+        try self.owned.report(event);
+        if (self.receipt) |receipt| receipt(self.owned.sender.sequence.next - 1, event);
+    }
+
+    pub fn lockChanged(self: *Relay, locked: bool) !void {
+        if (locked) return self.forward(.screen_locked);
+        if (self.published and self.authority) try self.forward(.ready_unlocked);
+    }
+
+    pub fn suspended(self: *Relay) !void {
+        // Resume is never an automatic unlock. Only a separate verified
+        // compositor unlock report can make a new local prompt possible.
+        try self.forward(.suspended);
+    }
+
+    pub fn stop(self: *Relay, event: ?protocol.Event) !void {
+        self.retired = true;
+        self.authority = false;
+        self.published = false;
+        if (self.owned.handle != null) _ = try self.owned.stop(event);
+    }
+};
