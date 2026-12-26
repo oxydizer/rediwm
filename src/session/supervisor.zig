@@ -67,9 +67,9 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
     var signals = try login_process.Signals.init();
     defer signals.deinit();
 
-    const relay = try log_relay.Relay.init(options.log_fd);
-    defer relay.deinit();
-    sys.diag_fd = relay.producer;
+    const session_log = try log_relay.Relay.init(options.log_fd);
+    defer session_log.deinit();
+    sys.diag_fd = session_log.producer;
     defer sys.diag_fd = 2;
 
     var attempts: std.ArrayList(i64) = .empty;
@@ -122,7 +122,7 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
         // This requests private reports only; it is not login authority.
         _ = options.env.swapRemove(lifecycle_reports.opt_in);
         if (secret) |relay| if (relay.active()) try options.env.put(lifecycle_reports.opt_in, "1");
-        const pid = spawn(allocator, options.compositor, options.env, child, relay.producer, &signals.old_mask) catch |err| {
+        const pid = spawn(allocator, options.compositor, options.env, child, session_log.producer, &signals.old_mask) catch |err| {
             sys.close(child);
             return err;
         };
