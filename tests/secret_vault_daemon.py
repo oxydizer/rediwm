@@ -853,6 +853,18 @@ os.close(4)
             result = subprocess.run(supervisor_args + ["--mode", mode], env=env,
                                     capture_output=True, text=True, timeout=20)
             assert result.returncode == 0 and result.stdout.strip() == "SUPERVISOR_DISABLED", result
+        def assert_child_refused():
+            # Independently exercise the child's fresh negative-probe gate,
+            # not just the parent's earlier absence check.
+            sender, endpoint = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            try:
+                result = subprocess.run([binary, "--fixture-bus", address, "--fixture-dir", str(vault),
+                                         "--locked-prompt-controlled", str(prompt), "--lifecycle-fd", str(endpoint.fileno())],
+                                        env=env, pass_fds=(endpoint.fileno(),), capture_output=True, text=True, timeout=35)
+                assert result.returncode != 0 and "ProviderUnavailable" in result.stderr, result
+            finally:
+                sender.close()
+                endpoint.close()
         def reload_services():
             reply = subprocess.run(["gdbus", "call", "--address", address, "--dest", "org.freedesktop.DBus",
                                     "--object-path", "/org/freedesktop/DBus",
@@ -904,6 +916,7 @@ os.close(4)
             ready(seed)
             if supervisor is not None:
                 assert_disabled("enabled")  # preserve the running owner
+                assert_child_refused()
                 ready(seed)
             stop(seed)
             if supervisor is None:
@@ -928,11 +941,13 @@ os.close(4)
                 reload_services()
                 assert activatable()
                 assert_disabled("enabled")
+                assert_child_refused()
                 assert not activation_marker.exists()
                 service.unlink()
                 reload_services()
                 assert not activatable()
                 daemon, provider_pid = start_supervised()
+                assert_disabled("enabled")  # real primary lease contention
             sequence = 0
             def send(event):
                 nonlocal sequence
