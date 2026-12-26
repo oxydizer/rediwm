@@ -286,9 +286,13 @@ pub const Client = struct {
             },
             .action => |action| switch (action) {
                 .settings_action => |change| {
-                    // Refused or not: whoever asked shows what holds now.
-                    defer self.server.changed();
-                    _ = try port.action(port.context, .{ .client = self.id, .request = id }, change) orelse return null;
+                    const done = port.action(port.context, .{ .client = self.id, .request = id }, change) catch |err| {
+                        // Whoever asked may already show it as done.
+                        self.server.changed();
+                        return err;
+                    };
+                    _ = done orelse return null;
+                    self.server.changed();
                 },
                 .spawn => |command| try port.spawn(port.context, command.argv),
                 else => return error.Unsupported,
