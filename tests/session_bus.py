@@ -181,10 +181,25 @@ def check_publication(fixture):
     assert fixture.environment == ORIGINAL, (fixture.environment, log)
 
 
+def check_login_entries(fixture):
+    """Every login entry RediWM is installed with is one of its logins."""
+    ours = fixture.properties['Desktop']
+    try:
+        for name in ('rediwm-release-safe', 'rediwm-clint-experimental'):
+            fixture.properties['Desktop'] = GLib.Variant('s', name)
+            check_publication(fixture)
+            check_login_identity(fixture)
+            check_contention(fixture)
+    finally:
+        fixture.properties['Desktop'] = ours
+
+
 def check_login_identity(fixture):
     # Each assertion is independently required before exporting a trusted login.
     for field, value in (
         ('Desktop', GLib.Variant('s', 'GNOME')),
+        ('Desktop', GLib.Variant('s', 'rediwm-clint-experimental-2')),
+        ('Desktop', GLib.Variant('s', '')),
         ('User', GLib.Variant('(uo)', (os.getuid() + 1, '/user/other'))),
         ('Type', GLib.Variant('s', 'x11')),
         ('Class', GLib.Variant('s', 'greeter')),
@@ -232,6 +247,7 @@ def main():
         check_publication(fixture)
         check_login_identity(fixture)
         check_contention(fixture)
+        check_login_entries(fixture)
         check_refusal(fixture)
         print('PASS: verified logind identity, graphical contention, publication while running, restoration and refusal')
     finally:
