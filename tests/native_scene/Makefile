@@ -43,9 +43,15 @@ gles-frame-guard:
 	$(MAKE) frames renderer=gles out=$(out)/gles-frame-guard FRAME_FLAGS="$(gpu_flags) -DREDIWM_NATIVE_GLES=1"
 
 
+# The three direct-input fixtures share one translated binding. Prepare
+# it once before their parallel recursive object builds can consume it.
+.PHONY: direct-bindings
+direct-bindings:
+	$(MAKE) -C ../../src/native $(out)/direct.zig
+
 # No device, compositor, or private seat is required.
 .PHONY: input-preferences
-input-preferences:
+input-preferences: direct-bindings
 	$(MAKE) -C ../../src/native $(out)/direct-pointer-test.o
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native \
 		$(shell pkg-config --atleast-version=1.33.0 libinput && echo -DREDIWM_LIBINPUT_133) \
@@ -54,14 +60,14 @@ input-preferences:
 	$(out)/input-preferences-test
 
 .PHONY: motion-precision
-motion-precision:
+motion-precision: direct-bindings
 	$(MAKE) -C ../../src/native $(out)/direct-motion-test.o
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native \
 		motion_precision.c $(out)/direct-motion-test.o $(shell pkg-config --cflags wayland-server) -lm -o $(out)/motion-precision-test
 	$(out)/motion-precision-test
 
 .PHONY: touch-mapping
-touch-mapping:
+touch-mapping: direct-bindings
 	$(MAKE) -C ../../src/native $(out)/direct-touch-test.o
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -UNDEBUG -I../../src/native \
 		touch_mapping.c $(out)/direct-touch-test.o \
