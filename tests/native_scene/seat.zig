@@ -79,6 +79,10 @@ var modal: ?usize = null;
 var inside_target = true;
 var constrained = false;
 var menu = false;
+var launcher_probe = false;
+var launcher_key_allowed = false;
+var launcher_pointer_allowed = false;
+var launcher_probe_count: usize = 0;
 var panel = false;
 var locks_key = false;
 var serial_ok = true;
@@ -360,6 +364,11 @@ const Host = struct {
     }
     fn key(_: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
         log(.host_key, .{ code, pressed });
+        if (launcher_probe and pressed) {
+            launcher_probe_count += 1;
+            launcher_key_allowed = c.desktop_launcher_action_allowed(&server, true);
+            launcher_pointer_allowed = c.desktop_launcher_action_allowed(&server, false);
+        }
     }
     fn keymap(_: ?*anyopaque, fd: c_int, size: u32) callconv(.c) void {
         log(.host_keymap, .{ fd, size });
@@ -1829,14 +1838,40 @@ test "launcher snapshots stable owner roots across workspaces and only activates
     seat.desktop_focus = true;
     try expect(c.desktop_launcher_action_allowed(&server, false));
     try expect(!c.desktop_launcher_action_allowed(&server, true));
+    const saved_shortcut = shortcut;
+    defer {
+        launcher_probe = false;
+        menu = false;
+        shortcut = saved_shortcut;
+    }
+    shortcut = c.SHORTCUT_NONE;
+    menu = true;
+    launcher_probe = true;
+    launcher_probe_count = 0;
+    const key = c.seat_keyboard_events.key.?;
+    // Actual shellKey consumes Enter before its client-held array update,
+    // but the synchronous host callback has the bounded authorization.
+    key(seat, null, 0, 7, 28, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(launcher_probe_count == 1 and launcher_key_allowed and !launcher_pointer_allowed);
+    try expect(seat.keys.size == 0 and !seat.launcher_enter_dispatch);
+    try expect(!c.desktop_launcher_action_allowed(&server, true));
+    key(seat, null, 0, 8, 28, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    key(seat, null, 0, 9, 96, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(launcher_probe_count == 2 and launcher_key_allowed and !seat.launcher_enter_dispatch);
+    key(seat, null, 0, 10, 96, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     const held: *u32 = @ptrCast(@alignCast(c.wl_array_add(&seat.keys, @sizeOf(u32)) orelse return error.OutOfMemory));
     held.* = 30;
     try expect(!c.desktop_launcher_action_allowed(&server, false));
     try expect(!c.desktop_launcher_action_allowed(&server, true));
-    held.* = 28;
-    try expect(!c.desktop_launcher_action_allowed(&server, false));
-    try expect(c.desktop_launcher_action_allowed(&server, true));
+    key(seat, null, 0, 11, 28, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(launcher_probe_count == 3 and !launcher_key_allowed and !launcher_pointer_allowed);
+    held.* = 28; // An old client-held Enter must not grant the menu a lease.
+    try expect(!c.desktop_launcher_action_allowed(&server, true));
+    key(seat, null, 0, 12, 28, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(launcher_probe_count == 4 and !launcher_key_allowed and !launcher_pointer_allowed);
     seat.keys.size = 0;
+    launcher_probe = false;
+    menu = false;
     // A genuinely empty eligible desktop is a successful zero, never the
     // denial sentinel, even with the same revision.
     surfaces[0].app_id = null;

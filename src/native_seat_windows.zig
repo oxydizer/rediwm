@@ -346,18 +346,16 @@ fn launcherTarget(server: *c.struct_server, id: u64, app_id: []const u8) ?*Surfa
 // Reject old rows, a different mapping/app, or any higher-priority owner.
 // Unlike a taskbar click, an already focused window is never minimized.
 // The trusted Start host supplies the physical action source, not an IPC
-// caller. A button up owns no keys. The actual shell keyboard callback
-// runs after the seat records its Enter down, so allow only that single key.
+// caller. A button up owns no keys. A keyboard action must occur within
+// shellKey's synchronous clean Enter dispatch, before client key tracking.
 export fn desktop_launcher_action_allowed(server: *c.struct_server, keyboard: bool) bool {
     const seat = launcherFront(server) orelse return false;
     if (!allowed(seat) or !seat.desktop_focus or
         seat.panel_grab or seat.desktop_grab or seat.dismiss_grab or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or
         seat.switcher.count != 0 or seat.switcher_pointer_grab or c.touch_active(&seat.touch) or
         (server.layer_count != 0 and c.layer_keyboard(server) != null)) return false;
-    if (!keyboard) return seat.keys.size == 0;
-    if (seat.keys.size != @sizeOf(u32) or seat.keys.data == null) return false;
-    const keys: [*c]const u32 = @ptrCast(@alignCast(seat.keys.data));
-    return keys[0] == 28 or keys[0] == 96; // KEY_ENTER / KEY_KPENTER
+    if (seat.keys.size != 0) return false;
+    return seat.launcher_enter_dispatch == keyboard;
 }
 
 export fn desktop_launcher_activate(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64, keyboard: bool) bool {

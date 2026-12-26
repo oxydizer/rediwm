@@ -384,7 +384,14 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
     }
     if (host.menu_open.?(host.context)) {
         if (seat.text.key_event) |route| if (route(seat, time, code, c.WL_KEYBOARD_KEY_STATE_PRESSED)) return true;
-        host.key.?(host.context, code, true);
+        {
+            // Shell-consumed keys are never appended to the client-held
+            // array. Grant only this actual callback a clean Enter lease,
+            // not a stale held client Enter or a deferred/repeated action.
+            seat.launcher_enter_dispatch = seat.keys.size == 0 and (code == 28 or code == 96);
+            defer seat.launcher_enter_dispatch = false;
+            host.key.?(host.context, code, true);
+        }
         c.desktop_changed(seat.server);
         return true;
     }
