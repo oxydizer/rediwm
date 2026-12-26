@@ -70,10 +70,10 @@ test "only original touch recipients see motion, metadata, frames and cancellati
     original = hit;
     focus_allowed = false;
     events.down.?(touch, null, 0, 4, null, 12, 10, 30);
-    try expect(h.events[c.WL_TOUCH_DOWN] == 0);
+    try expect(h.events[c.WL_TOUCH_DOWN] == 0 and !c.touch_active(touch));
     focus_allowed = true;
     events.down.?(touch, null, 0, 5, null, 12, 10, 30);
-    try expect(h.events[c.WL_TOUCH_DOWN] == 1 and c.seat_take_serial(&seat, client, serial, c.INPUT_ACTION));
+    try expect(c.touch_active(touch) and h.events[c.WL_TOUCH_DOWN] == 1 and c.seat_take_serial(&seat, client, serial, c.INPUT_ACTION));
     c.touch_bind(touch, client, h.entries[1].handle(), 6);
     hit = null;
     events.motion.?(touch, null, 6, 12, -100, -10);
@@ -84,13 +84,16 @@ test "only original touch recipients see motion, metadata, frames and cancellati
     try expect(h.events[c.WL_TOUCH_MOTION] == 1 and h.events[c.WL_TOUCH_FRAME] == 1);
     try expect(h.events[c.WL_TOUCH_SHAPE] == 1 and h.events[c.WL_TOUCH_ORIENTATION] == 1);
     events.up.?(touch, null, 0, 7, 12);
-    try expect(h.events[c.WL_TOUCH_UP] == 1 and h.late_events == 0);
+    try expect(h.events[c.WL_TOUCH_UP] == 1 and h.late_events == 0 and !c.touch_active(touch));
     try expect(c.wl_list_empty(&h.notifications) != 0);
     hit = &surface;
     events.down.?(touch, null, 0, 8, null, 13, 10, 30);
+    events.down.?(touch, null, 0, 8, null, 14, 10, 30);
+    events.up.?(touch, null, 0, 9, 13);
+    try expect(c.touch_active(touch));
     surface.root = null;
     c.touch_sync(touch);
-    try expect(h.events[c.WL_TOUCH_CANCEL] == 1 and c.wl_list_empty(&h.notifications) != 0);
+    try expect(h.events[c.WL_TOUCH_CANCEL] == 1 and c.wl_list_empty(&h.notifications) != 0 and !c.touch_active(touch));
     c.destroy_request(null, h.entries[3].handle());
     c.destroy_request(null, h.entries[6].handle());
     try expect(c.wl_list_empty(&touch.devices) != 0);
@@ -112,11 +115,11 @@ test "physical pointer interruption ends one emulated contact and restores posit
     releases = 0;
     events.down.?(touch, null, 0, 20, null, 4, 100, 200);
     events.down.?(touch, null, 0, 21, null, 5, 300, 400);
-    try expect(touch.emulating and touch.pointer_id == 4 and presses == 1);
+    try expect(touch.emulating and c.touch_active(touch) and touch.pointer_id == 4 and presses == 1);
     events.motion.?(touch, null, 22, 4, 99, 77);
     try expect(seat.x == 99 and seat.y == 77);
     c.touch_interrupt(touch);
     events.up.?(touch, null, 0, 23, 4);
-    try expect(!touch.emulating and releases == 1 and seat.cursor.inside);
+    try expect(!touch.emulating and !c.touch_active(touch) and releases == 1 and seat.cursor.inside);
     try expect(seat.x == 14 and seat.y == 9);
 }

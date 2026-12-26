@@ -39,7 +39,7 @@ fn allowed(seat: *Seat) bool {
     return seat.active and seat.keymap >= 0 and seat.buttons == 0 and seat.transfer == null and
         seat.grab.target == null and seat.xdg_menu_target == 0 and !seat.xdg_menu_opener_grab and
         !seat.panel_grab and !seat.desktop_grab and !seat.dismiss_grab and !seat.switcher_pointer_grab and
-        !seat.touch.emulating and seat.text.shell_token == 0 and server.locker == null and server.pending_focus == 0 and
+        !c.touch_active(&seat.touch) and seat.text.shell_token == 0 and server.locker == null and server.pending_focus == 0 and
         c.popup_grab(server) == null and (server.layer_count == 0 or c.layer_keyboard(server) == null) and
         !host.menu_open.?(host.context) and host.switcher_paint != null and host.switcher_modifiers != null;
 }
@@ -190,10 +190,17 @@ pub fn step(seat: *Seat, reverse: bool) bool {
         if (!draw(seat)) dismiss(seat) else Origin.emitDetail(seat.server, .seat_windows_seat_activate_window, Origin.detailBit(.desktop));
         return true;
     }
-    if (!allowed(seat)) return false;
-    const host = focus.hostOf(seat).?;
-    const mods = host.switcher_modifiers.?(host.context);
+    // Preserve legacy direct-cycle shortcuts on hosts without a visual
+    // switcher and when there is no physical Alt/Ctrl opening modifier.
+    const host = focus.hostOf(seat) orelse return false;
+    if (host.switcher_paint == null) return false;
+    const modifiers = host.switcher_modifiers orelse return false;
+    const mods = modifiers(host.context);
     const trigger: u32 = if (mods & c.SWITCHER_ALT != 0) c.SWITCHER_ALT else if (mods & c.SWITCHER_CTRL != 0) c.SWITCHER_CTRL else return false;
+    // An existing touch sequence belongs to its original child until its
+    // final up/cancel. Do not fall back to an immediate focus cycle either.
+    if (c.touch_active(&seat.touch)) return true;
+    if (!allowed(seat)) return false;
     const server: *Server = seat.server;
     const head_index = chooseHead(seat) orelse return false;
     const head = &server.heads[head_index];

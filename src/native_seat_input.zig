@@ -224,6 +224,7 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
 
 fn keymapChanged(data: ?*anyopaque, _: Keyboard, format: u32, fd: i32, size: u32) callconv(.c) void {
     const seat = from(data);
+    switcher.dismiss(seat); // A new modifier map cannot accept the old lease.
     if (seat.keymap >= 0) _ = std.c.close(seat.keymap);
     seat.keymap = fd;
     seat.format = format;
@@ -427,10 +428,17 @@ fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, stat
         windows.clearMenuSerial(seat);
         if (std.mem.indexOfScalar(u32, heldKeys(seat), code) != null) return;
         switcher.markKey(seat, code);
-        if (!switcher.sync(seat)) return;
-        const shell = focus.hostOf(seat).?;
-        // Keep dedicated hardware/media controls and the session's Monitor
-        // escape hatch available while the visual switcher owns input.
+        const valid_switcher = switcher.valid(seat);
+        if (!valid_switcher) {
+            // This is input dispatch, not a pending repaint. Retire the stale
+            // scene leaf and restore pointer routing before handling the key.
+            switcher.dismiss(seat);
+            focus.sync(seat);
+        }
+        if (seat.server.*.locker != null) return;
+        const shell = focus.hostOf(seat) orelse return;
+        // Dedicated hardware/media controls and the Monitor escape hatch
+        // still work when their press discovers an invalid switcher lease.
         if (shell.audio_key) |audio_key| if (audio_key(shell.context, code)) return;
         const shortcut = shell.shortcut.?(shell.context, code);
         if (shortcut == c.SHORTCUT_MONITOR) {
@@ -438,12 +446,17 @@ fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, stat
             _ = shellKey(seat, shell, time, code);
             return;
         }
-        if (shortcut == c.SHORTCUT_NONE) if (shell.media_key) |media_key| if (media_key(shell.context, code)) return;
+        if (shortcut == c.SHORTCUT_NONE and seat.buttons == 0 and c.popup_grab(seat.server) == null and
+            (seat.focus == null or seat.focus.*.root.*.layer == null))
+        {
+            if (shell.media_key) |media_key| if (media_key(shell.context, code)) return;
+        }
         if (shortcut == c.SHORTCUT_LOCK) {
             switcher.dismiss(seat);
             c.lock_local(seat.server);
             return;
         }
+        if (!valid_switcher) return; // Never redirect an ordinary retiring overlay key.
         if (code == 1) switcher.dismiss(seat) else if (code == 28 or code == 96) switcher.accept(seat) else if (code == 105 or shortcut == c.SHORTCUT_PREVIOUS) {
             _ = switcher.step(seat, true);
         } else if (code == 106 or shortcut == c.SHORTCUT_NEXT) {

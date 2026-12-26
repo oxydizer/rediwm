@@ -180,6 +180,10 @@ export fn cursor_set(_: ?*c.struct_wl_client, _: Resource, _: u32, _: Resource, 
 export fn clipboard_focus(_: *Seat, client: ?*c.struct_wl_client) void {
     log(.clipboard_focus, .{if (client) |live| @intFromBool(@as(*anyopaque, live) == @as(*anyopaque, &clients[1])) else @as(i32, -1)});
 }
+var direct_touch_active = false;
+export fn touch_active(touch: *c.struct_touch) bool {
+    return touch.emulating or direct_touch_active;
+}
 export fn touch_sync(_: *c.struct_touch) void {
     log(.touch_sync, .{});
 }
@@ -1531,7 +1535,6 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     };
     const seat = try setup();
     defer c.seat_finish(seat);
-    defer seat.keymap = -1;
     var host = Host.table;
     host.modifiers = Fixture.modifiers;
     host.switcher_modifiers = Fixture.held;
@@ -1542,7 +1545,8 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     server.desktop_input = &host;
     seat.active = true;
     seat.inside = true;
-    seat.keymap = 0;
+    seat.keymap = std.c.dup(0);
+    try expect(seat.keymap >= 0);
     seat.selected = &surfaces[0];
     seat.focus = &surfaces[0];
     seat.hover = &surfaces[0];
@@ -1661,9 +1665,50 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     events.key.?(seat, null, 30, 30, 88, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     try expect(Fixture.monitor_calls == 1 and seat.switcher.count == 0 and seat.selected == &surfaces[2]);
 
-    // The existing lock reset retires the visible leaf and key ownership.
+    // A direct child touch sequence blocks both switcher and direct cycle.
+    // The real touch fixture separately verifies last-up/cancel retirement.
+    direct_touch_active = true;
     shortcut = c.SHORTCUT_NEXT;
     events.key.?(seat, null, 31, 31, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 32, 32, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.switcher.count == 0 and seat.selected == &surfaces[2] and seat.keys.size == 0);
+    direct_touch_active = false;
+
+    // Changing work-area geometry before dispatch invalidates the lease.
+    // Dedicated controls still run; the old switcher owns their releases.
+    for ([_]u32{ 113, 164, 88, 30 }) |code| {
+        shortcut = c.SHORTCUT_NEXT;
+        events.key.?(seat, null, 33, 33, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+        events.key.?(seat, null, 34, 34, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+        try expect(seat.switcher.count == 3);
+        server.heads[1].usable.y += 1;
+        server.heads[1].usable.height -= 1;
+        shortcut = if (code == 88) c.SHORTCUT_MONITOR else c.SHORTCUT_NONE;
+        events.key.?(seat, null, 35, 35, code, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+        events.key.?(seat, null, 36, 36, code, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+        try expect(seat.switcher.count == 0 and seat.selected == &surfaces[2] and seat.keys.size == 0);
+        for (seat.switcher_keys) |word| try expect(word == 0);
+    }
+    try expect(Fixture.audio_calls == 2 and Fixture.media_calls == 2 and Fixture.monitor_calls == 2);
+
+    // A replacement keymap retires the old modifier lease but retains the
+    // consumed physical Tab until its matching release.
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 37, 37, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(seat.switcher.count == 3);
+    const replacement = std.c.dup(0);
+    try expect(replacement >= 0 and replacement != seat.keymap);
+    events.keymap.?(seat, null, c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, replacement, 0);
+    try expect(seat.switcher.count == 0 and seat.selected == &surfaces[2] and seat.switcher_keys[0] != 0);
+    events.modifiers.?(seat, null, 38, 0, 0, 0, 0);
+    try expect(seat.selected == &surfaces[2]);
+    events.key.?(seat, null, 39, 39, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.keys.size == 0 and seat.switcher_keys[0] == 0);
+    events.modifiers.?(seat, null, 40, c.SWITCHER_ALT, 0, 0, 0);
+
+    // The existing lock reset retires the visible leaf and key ownership.
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 41, 41, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     try expect(seat.switcher.count == 3);
     server.locker = &server.guard;
     server.reset_input.?(seat);
