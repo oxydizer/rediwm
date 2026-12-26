@@ -369,6 +369,26 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     authority_grant_tests.root_module.addImport("dbus", dbus_mod);
     b.step("test-secret-authority-grant", "Test one-use lease-bound authority challenge and checked synthetic observations").dependOn(&b.addRunArtifact(authority_grant_tests).step);
 
+    // Disposable private-bus login observation transport; no installed
+    // executable, actual system bus or positive input authority.
+    const authority_observer_fixture = b.addExecutable(.{
+        .name = "rediwm-secret-authority-observer-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_authority_observer_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    authority_observer_fixture.root_module.addImport("platform", ctx.platform_mod);
+    authority_observer_fixture.root_module.addImport("dbus", dbus_mod);
+    authority_observer_fixture.root_module.addImport("wayland", wayland);
+    authority_observer_fixture.root_module.linkSystemLibrary("wayland-server", .{});
+    const authority_observer_run = b.addSystemCommand(&.{"python3"});
+    authority_observer_run.addFileArg(b.path("tests/secret_authority_observer.py"));
+    authority_observer_run.addArtifactArg(authority_observer_fixture);
+    b.step("test-secret-authority-observer", "Qualify actual private D-Bus owner and selected login observation transport").dependOn(&authority_observer_run.step);
+
     const secret_vault_step = b.step("test-secret-vault", "Test encrypted vault snapshots and atomic storage");
     secret_vault_step.dependOn(&b.addRunArtifact(secret_vault_tests).step);
     // Keep the original filesystem helper tests when the vault imports the
