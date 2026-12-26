@@ -426,6 +426,7 @@ pub const HitTestResult = struct {
     target_type: []const u8,
     window_id: ?u64 = null,
     widget: ?[]const u8 = null,
+    notification_id: ?u32 = null,
     local_x: f64,
     local_y: f64,
     layout_x: f64,

@@ -269,9 +269,17 @@ pub const Popup = struct {
         return focus == .pause_all or focus == .open_files or focus == .clear_done or focus == .notifications_mark_all or focus == .notifications_clear or focus == .notifications_dnd or focus == .notifications_grouping;
     }
 
-    pub fn widgetAt(self: *Popup, sx: f64, sy: f64) ?[]const u8 {
+    pub fn inspectAt(self: *Popup, sx: f64, sy: f64) ?struct { widget: []const u8, notification_id: ?u32 } {
         const index = self.hit(@floatCast(sx / self.factor), @floatCast(sy / self.factor)) orelse return null;
-        return @tagName(self.hits[index].focus);
+        const target = self.hits[index];
+        return .{
+            .widget = @tagName(target.focus),
+            .notification_id = if (self.mode == .notifications) center_view.recordId(target) else null,
+        };
+    }
+
+    pub fn widgetAt(self: *Popup, sx: f64, sy: f64) ?[]const u8 {
+        return (self.inspectAt(sx, sy) orelse return null).widget;
     }
 
     pub fn press(self: *Popup, sx: f64, sy: f64) void {

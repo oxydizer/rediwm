@@ -115,7 +115,10 @@ pub fn handleInspectRequest(
                 },
                 .transfers_popup => |popup| {
                     result.target_type = if (popup.popup.mode == .notifications) "notification_center" else "transfers_popup";
-                    result.widget = popup.popup.widgetAt(popup.sx, popup.sy);
+                    if (popup.popup.inspectAt(popup.sx, popup.sy)) |control| {
+                        result.widget = control.widget;
+                        result.notification_id = control.notification_id;
+                    }
                     result.local_x = popup.sx;
                     result.local_y = popup.sy;
                 },

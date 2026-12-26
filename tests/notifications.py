@@ -263,7 +263,11 @@ def check_default_body_after_fold(ipc):
     by = bell["y"]
     center_open = False
 
-    def find(widget):
+    def matches(hit, widget, notification_id):
+        return (hit["target_type"] == "notification_center" and
+                hit.get("widget") == widget and hit.get("notification_id") == notification_id)
+
+    def find(widget, notification_id):
         h = ipc.hit_test(x, by - 40)
         if h["target_type"] != "notification_center":
             return None
@@ -271,10 +275,21 @@ def check_default_body_after_fold(ipc):
         top = int(by - 40 - h["local_y"])
         for yy in range(max(0, top + 4), by - 12, 8):
             for xx in range(max(0, left + 10), left + 400, 12):
-                current = ipc.hit_test(xx, yy)
-                if current["target_type"] == "notification_center" and current.get("widget") == widget:
+                # The expanded deck may grow upward while this scan runs.
+                # Never infer the row identity from a previous panel origin.
+                if matches(ipc.hit_test(xx, yy), widget, notification_id):
                     return xx, yy
         return None
+
+    def select(widget, notification_id):
+        point = find(widget, notification_id)
+        if point is None:
+            return None
+        ipc.move_cursor(*point)
+        # Pointer movement and another frame can also alter the panel geometry.
+        # Recheck the exact current target before the single real click.
+        hit = ipc.hit_test(*point)
+        return (point, hit) if matches(hit, widget, notification_id) else None
 
     try:
         old = post(client, "Earlier", actions=[])
@@ -289,13 +304,13 @@ def check_default_body_after_fold(ipc):
         assert not record(uid)["closed"]
         ipc.click_at(x, by + bell["height"] // 2)
         center_open = True
-        fold = wait_for(lambda: find("deck_toggle"), "grouped count-and-chevron hit")
-        ipc.click_at(*fold)
-        wait_for(lambda: find("notification_dismiss"), "dismiss hit")
+        wait_for(lambda: select("deck_toggle", uid), "grouped count-and-chevron hit for folded sender")
+        ipc.click()
+        wait_for(lambda: find("notification_dismiss", uid), "dismiss hit for folded sender")
         assert not drain(), "fold control invoked default"
         # The topmost body is reached through the actual pointer hit route.
-        body = wait_for(lambda: find("notification_read"), "live card body hit")
-        ipc.click_at(*body)
+        wait_for(lambda: select("notification_read", uid), "live folded card body hit")
+        ipc.click()
         wait_for(lambda: (uid, "default") in drain(), "default action signal from body")
         assert actions.count((uid, "default")) == 1
         wait_for(lambda: record(uid)["closed"], "nonresident action closes")
@@ -306,16 +321,16 @@ def check_default_body_after_fold(ipc):
         before = ipc.get_notifications()["history"]
         assert before[-1]["id"] == dismissed and not before[-1]["closed"], before
         expected = {entry["id"] for entry in before} - {dismissed}
-        # All cards in this fixture belong to the same deck. Its newest
-        # record is the front card; hit-test must not advertise the old
-        # front's X while the new history revision is awaiting paint.
-        dismiss = wait_for(lambda: find("notification_dismiss"), "newly painted front X")
-        ipc.click_at(*dismiss)
+        # The deck can extend upward between scans. Select the actual
+        # newest record's semantic X, not the first X from an earlier origin.
+        dismiss, selected = wait_for(lambda: select("notification_dismiss", dismissed), "newest record X")
+        assert matches(selected, "notification_dismiss", dismissed), selected
+        ipc.click()
         try:
             wait_for(lambda: record(dismissed) is None, "X dismisses selected record")
         except TimeoutError as error:
             raise AssertionError(
-                f"X at {dismiss} did not remove newest id {dismissed}; "
+                f"X at {dismiss} (hit {selected}) did not remove newest id {dismissed}; "
                 f"expected remaining {sorted(expected)}, "
                 f"actual {ipc.get_notifications()['history']}") from error
         remaining = {entry["id"] for entry in ipc.get_notifications()["history"]}
@@ -323,6 +338,7 @@ def check_default_body_after_fold(ipc):
         wait_for(lambda: (drain() is not None) and (dismissed, 2) in closes, "X emits close")
         assert closes.count((dismissed, 2)) == 1, closes
         assert actions == [(uid, "default")], drain()
+        print(f"PASS: X selected notification {selected['notification_id']} at {dismiss}; retained {sorted(remaining)}")
         # Explicit close and timed expiry must not leave stale action hits.
         ipc.clear_notifications("all")
         explicit = post(client, "Explicit close")
@@ -336,8 +352,8 @@ def check_default_body_after_fold(ipc):
         wait_for(lambda: record(timed)["closed"], "explicit expiry closes")
         transient = post(client, "Transient", transient=True)
         wait_for(lambda: record(transient)["closed"], "transient default expires", timeout=7)
-        stale_body = wait_for(lambda: find("notification_read"), "closed card body")
-        ipc.click_at(*stale_body)
+        wait_for(lambda: select("notification_read", transient), "closed card body by ID")
+        ipc.click()
         assert drain() == [(uid, "default")], actions
         ipc.clear_notifications("all")
         # More live default actions than max_visible remain bounded by

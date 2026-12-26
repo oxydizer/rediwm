@@ -44,6 +44,21 @@ pub fn recordHit(focus: panel.Focus) bool {
     };
 }
 
+/// Notification row identity for inspection. Explicit action hits pack the
+/// notification ID in the high half and its action index in the low half.
+pub fn recordId(hit: panel.Hit) ?u32 {
+    if (!recordHit(hit.focus)) return null;
+    return if (hit.focus == .notification_action) @as(u32, @truncate(hit.id >> 32)) else @as(u32, @intCast(hit.id));
+}
+
+test "notification hit inspection identifies the record, not its action index" {
+    try std.testing.expectEqual(@as(?u32, 29), recordId(.{ .box = undefined, .focus = .notification_dismiss, .id = 29 }));
+    try std.testing.expectEqual(@as(?u32, 29), recordId(.{ .box = undefined, .focus = .deck_toggle, .id = 29 }));
+    try std.testing.expectEqual(@as(?u32, 29), recordId(.{ .box = undefined, .focus = .notification_read, .id = 29 }));
+    try std.testing.expectEqual(@as(?u32, 29), recordId(.{ .box = undefined, .focus = .notification_action, .id = (@as(u64, 29) << 32) | 3 }));
+    try std.testing.expectEqual(@as(?u32, null), recordId(.{ .box = undefined, .focus = .notifications_clear }));
+}
+
 pub const State = struct {
     grouping: model.Grouping = .by_app,
     projection: model.Projection = .{},
