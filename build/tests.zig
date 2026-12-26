@@ -251,6 +251,21 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     wallpaper_codec_check.addFileArg(b.path("tests/wallpaper_codec.py"));
     wallpaper_codec_check.step.dependOn(b.getInstallStep());
     b.step("test-wallpaper-codec", "Test the native wallpaper decoder against Pillow and hand-written PNGs").dependOn(&wallpaper_codec_check.step);
+    const classic_capture = b.createModule(.{
+        .root_source_file = b.path("src/classic_capture_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    classic_capture.addImport("wayland", wayland);
+    classic_capture.addImport("platform", ctx.platform_mod);
+    classic_capture.addImport("c", ctx.c.libc);
+    classic_capture.addImport("c_png", ctx.c.png);
+    classic_capture.linkSystemLibrary("png16", .{});
+    classic_capture.linkSystemLibrary("wayland-server", .{});
+    const run_classic_capture = b.addRunArtifact(b.addTest(.{ .root_module = classic_capture, .filters = &.{"classic prompt"} }));
+    test_step.dependOn(&run_classic_capture.step);
+    b.step("test-classic-prompt-capture", "Fence asynchronous classic screenshot delivery").dependOn(&run_classic_capture.step);
     // Capture destinations: XDG resolution, local-time filenames and
     // collision-safe allocation, shared by screenshots and recordings.
     const capture_destination_tests = b.addTest(.{ .root_module = b.createModule(.{

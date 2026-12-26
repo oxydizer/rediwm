@@ -87,6 +87,7 @@ fn hasEventSubscribers(ipc: *const ipc_server_mod.Server) bool {
 }
 
 pub fn broadcastEvent(ipc: *ipc_server_mod.Server, event: protocol.Event) void {
+    if (ipc.compositor.prompt_capture.blocked) return;
     // A metadata-free close notification lets existing subscribers discard
     // the old prompt when locking; all other events stay suppressed.
     if (ipc.compositor.locker != null and event != .polkit_prompt_closed and event != .settings_changed) return;

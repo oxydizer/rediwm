@@ -103,3 +103,45 @@ focus theft, lock, hotplug, worker death and failed flips. Inspect logs and
 captured buffers for both the pattern and sentinel. Test private libsecret
 store, lock, unlock and retrieval across restarts before any separately
 authorized disposable Signal trial. Never substitute basic storage.
+
+## Classic admission increment
+
+Server.inhibitPromptCapture is an internal, currently uncalled entry. It
+closes admission on the compositor thread before cancellation callbacks.
+It uses the existing selector cancellation, preview destruction, inspection
+and wait failure, recorder disconnect and capture manager stopAll. This
+can disconnect whole capture clients. Never invoke it from a client request.
+The guard also covers new image-copy sessions, pending screencopy at the
+existing scene guard, picker, recording, preview, IPC request, subscription
+and event delivery. No lock state is fabricated. No idle source is added.
+
+Screenshot IDs belong to the compositor. Closing snapshots the first
+unissued ID. Older asynchronous results are permanently ineligible even if
+a future host reopens admission. The picker gets no callback and an IPC
+caller gets only an error with its request ID. The worker retains ownership
+of all result buffers. A retired recording child cannot announce its file.
+
+Run `zig build test-classic-prompt-capture` and repeat with
+`-Doptimize=ReleaseSafe`. A private Wayland event loop drives the actual
+worker and the same admission and publication functions as classic capture.
+It checks six encoded 2×2 checkerboards against expected PNG or base64,
+including pending picker and IPC callbacks and a forced late completion.
+Only the test clears the block. It does not launch a compositor or exercise
+the other protocol handlers. Nothing here authorizes displaying a prompt.
+
+Before wiring an owner, require private session authority and exclusive
+focus. Drain work already handed to disk writers and the recorder child,
+already serialized IPC buffers, separate SDR and GPU work, and prevent
+screencopy on every commit path. Stopping new callbacks cannot retract
+previously delivered data. Test live clients across focus loss, lock,
+unmap, timeout and hotplug. Remove the synthetic modal, submit clean frames,
+match successful handlePresent events on every frozen output and drain
+retained resources before admitting any new reader. Missing evidence
+must keep the fence closed. This increment provides no release operation.
+
+For Clint, close admission before incrementing capture_epoch, stopping
+sessions and retiring screenshot and recording owners. Recheck the original
+epoch on every callback, including clipboard and inspection publication.
+Collect a clean post-detach KMS submission token per stable output and
+require the corresponding successful flip plus independent GPU and cache
+drainage. Never translate a classic commit sequence to a Clint ticket.

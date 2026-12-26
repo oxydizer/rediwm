@@ -64,7 +64,7 @@ pub fn open(self: *Self, server: *Server) !void {
 }
 
 pub fn openMode(self: *Self, server: *Server, mode: Mode) !void {
-    if (server.locker != null or server.polkit_dialog != null or server.input.active_buttons != 0 or server.input.cursor_mode != .passthrough) return;
+    if (server.prompt_capture.blocked or server.locker != null or server.polkit_dialog != null or server.input.active_buttons != 0 or server.input.cursor_mode != .passthrough) return;
     self.cancel();
     var bars = server.outputs.iterator(.forward);
     while (bars.next()) |out| {
@@ -446,7 +446,7 @@ fn windowAt(self: *Self, x: f64, y: f64) ?*@import("../Toplevel.zig") {
     if (local_x < 0 or local_y < 0 or local_x >= @as(f64, @floatFromInt(self.box.width)) or local_y >= @as(f64, @floatFromInt(self.box.height))) return null;
     if (self.toolbar_layout.box.containsPoint(local_x, local_y)) return null;
     const server = output.server;
-    if (server.locker != null or server.polkit_dialog != null) return null;
+    if (server.prompt_capture.blocked or server.locker != null or server.polkit_dialog != null) return null;
     server.world.syncPresentationForInput();
     const hit = server.world.projection.nodeAt(x, y) orelse return null;
     const data = @import("../scene_data.zig").SceneData.fromNodeOrParents(hit.own) orelse return null;
