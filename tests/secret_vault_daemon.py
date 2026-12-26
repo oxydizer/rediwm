@@ -755,7 +755,7 @@ def run_libsecret(binary):
             stop(bus)
 
 
-def run_controlled(binary, supervisor=None):
+def run_controlled(binary, supervisor=None, session_loop=False):
     """Actual fixture exec + owned headless prompt on an isolated private bus."""
     if not Path("/proc/self/fd").exists():
         raise SystemExit("Controlled fixture FD custody test needs procfs.")
@@ -823,6 +823,36 @@ while time.monotonic() < deadline:
 os.close(4)
 ''')
         prompt.chmod(0o700)
+        compositor = root / "rediwm-secret-compositor-fixture"
+        if session_loop:
+            compositor.write_text(f"#!{sys.executable}\n" + r'''
+import os, socket
+assert os.environ.get("REDIWM_SECRET_LIFECYCLE") == "1"
+fd = int(os.environ["REDIWM_SESSION_FD"])
+assert fd >= 3
+channel = socket.socket(fileno=fd)
+assert channel.type == socket.SOCK_SEQPACKET
+# Emulate exactly the private compositor readiness exchange, not a public
+# command or logind identity. Before authority, even an explicit unlock
+# report must not make a prompt possible.
+def report(packet):
+    assert channel.send(packet) == len(packet)
+report(b'{"WAYLAND_DISPLAY":"synthetic-only","XDG_CURRENT_DESKTOP":"rediwm"}')
+assert channel.recv(32) == b"ready"
+report(b"unlocked")
+report(b"secret-authority-ready")
+while True:
+    value = os.read(0, 1)
+    if not value or value == b"\x04":
+        break
+    packets = {1: b"unlocked", 2: b"locked", 3: b"secret-suspended",
+               5: b"secret-authority-lost", 6: b"secret-session-ended"}
+    report(packets[value[0]])
+    if value == b"\x06":
+        break
+channel.close()
+''')
+            compositor.chmod(0o700)
         def stop(child):
             if child is not None and child.poll() is None:
                 child.terminate()
@@ -897,7 +927,8 @@ os.close(4)
             raise AssertionError("oversized supervisor receipt")
         def start_supervised():
             with log.open("wb") as output:
-                child = subprocess.Popen(supervisor_args + ["--mode", "enabled"], env=env,
+                mode_args = ["--mode", "session_loop", "--compositor", str(compositor)] if session_loop else ["--mode", "enabled"]
+                child = subprocess.Popen(supervisor_args + mode_args, env=env,
                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=output,
                                          bufsize=0)
             try:
@@ -1045,10 +1076,18 @@ os.close(4)
                 daemon, provider_pid = start_supervised()
                 stop(bus)
                 bus = None
-                assert daemon.wait(timeout=10) == 0
-                daemon.stdin.close()
+                if session_loop:
+                    # A provider bus disconnect must retire the actual owned
+                    # child without killing the compositor/session supervisor.
+                    reap(provider_pid)
+                    assert daemon.poll() is None, "desktop stopped with provider bus loss"
+                    daemon.stdin.close()
+                    assert daemon.wait(timeout=10) == 0
+                else:
+                    assert daemon.wait(timeout=10) == 0
+                    daemon.stdin.close()
+                    reap(provider_pid)
                 daemon.stdout.close()
-                reap(provider_pid)
                 print("PASS: acquired synthetic lease, disabled/unverified/unqualified/conflicting admission, missing/running/activatable bus refusal without activation, exact child owner PID, terminal and real bus-loss reaping")
         finally:
             for endpoint in (parent, inherited):
@@ -1065,7 +1104,9 @@ os.close(4)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[2] == "--supervised":
+    if len(sys.argv) == 4 and sys.argv[2] == "--session-loop":
+        run_controlled(sys.argv[1], sys.argv[3], session_loop=True)
+    elif len(sys.argv) == 4 and sys.argv[2] == "--supervised":
         run_controlled(sys.argv[1], sys.argv[3])
     elif len(sys.argv) == 3 and sys.argv[2] == "--controlled":
         run_controlled(sys.argv[1])
