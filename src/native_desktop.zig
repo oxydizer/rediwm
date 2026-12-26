@@ -498,6 +498,7 @@ const Host = struct {
 
     fn x11Display(context: ?*anyopaque, number: [*c]const u8) callconv(.c) bool {
         const self = from(context);
+        if (number == null and self.verifiedLogin()) session_activation.reportX11Stopped(self.env);
         self.xserver.publish(self.app.?.worker, number) catch |err| {
             std.log.err("updating Xwayland display: {t}", .{err});
             return false;

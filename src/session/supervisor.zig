@@ -194,6 +194,11 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             continue;
         }
         if (renderer_state.report(packet[0..got])) continue;
+        if (std.mem.eql(u8, packet[0..got], publication.x11_stopped)) {
+            if (maybe_publication) |target| target.retireX11() catch |err|
+                sys.diagnostic("Xwayland activation cleanup failed: {t}", .{err});
+            continue;
+        }
         if (maybe_publication) |target| publish(allocator, target, packet[0..got]);
         _ = sys.retry(c.sendto, .{ parent, "ready", 5, std.posix.MSG.NOSIGNAL, null, 0 }) catch |err| switch (err) {
             error.BrokenPipe, error.ConnectionReset => return false,

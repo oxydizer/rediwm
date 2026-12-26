@@ -45,7 +45,9 @@ acked = s.recv(32) == b'ready'
 report = socket.socket(socket.AF_UNIX)
 report.connect(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'report.sock'))
 report.sendall(json.dumps({'acked': acked, 'env': dict(os.environ)}).encode() + b'\\n')
-report.recv(1)
+if report.recv(1) == b'x':
+    s.send(b'x11-stopped')
+    report.recv(1)
 '''
 
 
@@ -53,6 +55,7 @@ class Fixture:
     def __init__(self, address):
         self.address = address
         self.environment = dict(ORIGINAL)
+        self.x11_retired = threading.Event()
         self.properties = {
             'Id': GLib.Variant('s', 'c1'), 'User': GLib.Variant('(uo)', (os.getuid(), '/user/test')),
             'Type': GLib.Variant('s', 'wayland'), 'Class': GLib.Variant('s', 'user'),
@@ -105,6 +108,8 @@ class Fixture:
                 self.environment[key] = text
             else:
                 self.environment.pop(value, None)
+        if self.environment.get('DISPLAY') == self.environment.get('XAUTHORITY') == '':
+            self.x11_retired.set()
         invocation.return_value(None)
 
     def close(self):
@@ -145,7 +150,7 @@ class Fixture:
                         assert report['env']['REDIWM_NATIVE_CARD'] == '/dev/dri/card1'
                         assert 'REDIWM_NATIVE_PARENT' not in report['env'] and 'REDIWM_NESTED' not in report['env']
                     if while_running:
-                        while_running(report)
+                        while_running(report, peer)
                 _, early = proc.communicate(timeout=20)
                 assert proc.returncode == 0, early
             finally:
@@ -157,7 +162,7 @@ class Fixture:
 
 
 def check_publication(fixture):
-    def running(report):
+    def running(report, peer):
         env = report['env']
         assert report['acked']
         assert env['REDIWM_LOGIN_SESSION'] == 'c1' and env['XDG_SESSION_ID'] == 'c1', env
@@ -168,6 +173,10 @@ def check_publication(fixture):
         assert published['OTHER'] == 'untouched'
         if NATIVE:
             assert published['XAUTHORITY'] == '/private/native-authority'
+            owner = published[OWNER]
+            peer.sendall(b'x')
+            assert fixture.x11_retired.wait(5), published
+            assert published['WAYLAND_DISPLAY'] == 'wayland-fixture' and published[OWNER] == owner, published
     _, log = fixture.run_session(running)
     assert fixture.environment == ORIGINAL, (fixture.environment, log)
 

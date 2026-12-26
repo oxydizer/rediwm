@@ -40,6 +40,10 @@ pub fn Publication(comptime Bus: type) type {
             }
             try self.bus.activation(values);
         }
+        pub fn retireX11(self: *Self) !void {
+            if (self.bus.owns_user_bus and self.published_xauthority)
+                try self.bus.activation(&publication.empty_x11);
+        }
         pub fn restore(self: *Self) !void {
             if (!self.published) return;
             // A borrowed bus may now belong to another desktop. It has no
