@@ -657,7 +657,7 @@ def run(binary, directory, scenario, driver, editor):
                 settings.write('[[outputs]]\nname = "NATIVE-2"\nscale = 1.6\n')
 
         if scenario == "settings-app":
-            settings_app.prepare(root, env)
+            settings_app.prepare(directory, env)
 
         if scenario in ("hotplug", "stacked"):
             key = fixture_device_key(b"touch-v1:", b"Fixture touchscreen", b"fixture-touchscreen-1")

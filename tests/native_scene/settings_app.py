@@ -26,7 +26,12 @@ reduced_motion = "on"
 """
 
 
-def prepare(_root, env):
+def prepare(directory, env):
+    # Settings' own socket has a longer name. In a deep build directory it
+    # would not fit into a socket address (108 bytes).
+    runtime = directory.parent / "r"
+    runtime.mkdir(mode=0o700, exist_ok=True)
+    env["XDG_RUNTIME_DIR"] = str(runtime)
     config = Path(env["REDIWM_CONFIG"])
     text = config.read_text()
     assert text.startswith("[compositor]\n") and "\n[input]\n" in text, text
@@ -588,7 +593,7 @@ def check_idle(server, displays):
 def check(root, env, binary, server, control, storage, source, launch, locker):
     displays = Displays(control)
     displays.start()
-    path = root / "rediwm-native-kms.sock"
+    path = Path(env["XDG_RUNTIME_DIR"]) / "rediwm-native-kms.sock"
     wait(path.exists, "Clint's socket")
     for device in (KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN):
         source.sendall(struct.pack("=iii", ord("a"), device, 0))
