@@ -846,6 +846,8 @@ fn start(server: [*c]Server) callconv(.c) bool {
     kms.server = server;
     if (kms.path == null) return kms.enableOutput();
     kms.session = c.libseat_open_seat(&listener, kms) orelse return false;
+    // The VT is in graphics mode now, so nothing else shows when it comes to
+    // the front. The seat may become active only after that.
     kms.reached(c.STARTUP_SEAT_OPEN);
     const fd = c.libseat_get_fd(kms.session);
     if (fd < 0) return false;

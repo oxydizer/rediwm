@@ -725,6 +725,11 @@ def run(binary, directory, scenario, driver, editor):
         options = {}
         if scenario == "startup":
             driver_env.update(REDIWM_STARTUP_TIMING="1", REDIWM_LOGIN_STARTED_NS=str(time.monotonic_ns() - 500_000_000))
+            told, pipe = os.pipe()
+            stack.callback(os.close, told)
+            stack.callback(os.close, pipe)
+            descriptors.append(pipe)
+            driver_env["REDIWM_DM_READY_FD"] = str(pipe)
             options["stderr"] = stack.enter_context((root / "session.log").open("w"))
         server = launch(command, env=driver_env, pass_fds=descriptors, **options)
         device.close()
@@ -738,7 +743,7 @@ def run(binary, directory, scenario, driver, editor):
             return
 
         if scenario == "startup":
-            sleep.check_startup(display, commands, reports, root / "session.log")
+            sleep.check_startup(display, commands, reports, root / "session.log", told)
             return
         if supervised:
             from supervised import acknowledge

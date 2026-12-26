@@ -32,6 +32,7 @@
 
 const std = @import("std");
 const wl = @import("wayland").server.wl;
+const pipe = @import("dm_pipe.zig");
 
 const log = std.log.scoped(.session);
 
@@ -54,12 +55,8 @@ pub fn active() bool {
 pub fn requestVt(loop: *wl.EventLoop, environ: std.process.Environ) void {
     over_splash = environ.getPosix("REDIWM_DM_SPLASH") != null;
     if (over_splash) log.info("rediwm-dm kept the boot splash on screen; starting from it", .{});
-    const text = environ.getPosix("REDIWM_DM_READY_FD") orelse return;
-    const fd = std.fmt.parseInt(i32, text, 10) catch return log.warn("REDIWM_DM_READY_FD is not a descriptor: {s}", .{text});
-    // Apps and helpers must not inherit it.
-    if (fd < 3 or std.posix.system.fcntl(fd, std.posix.F.SETFD, @as(c_int, std.posix.FD_CLOEXEC)) != 0)
-        return log.warn("the ready pipe (fd {d}) is not open; rediwm-dm will wait for its deadline", .{fd});
-    ready_fd = fd;
+    ready_fd = (pipe.take(environ) catch |err|
+        return log.warn("no ready pipe ({t}); rediwm-dm will wait for its deadline", .{err})) orelse return;
     beside_greeter = true;
     _ = loop.addIdle(?*anyopaque, askForVt, null) catch {
         log.warn("cannot queue the VT switch; rediwm-dm will switch after its deadline", .{});
@@ -67,14 +64,14 @@ pub fn requestVt(loop: *wl.EventLoop, environ: std.process.Environ) void {
 }
 
 fn askForVt(_: ?*anyopaque) void {
-    if (!send("V")) return;
+    if (!send(.show)) return;
     log.info("asked rediwm-dm to bring this session's VT to the front", .{});
 }
 
 /// The first frame is on screen: rediwm-dm may stop the greeter. The pipe
 /// stays open for `leaving`.
 pub fn ready() void {
-    _ = send("R");
+    _ = send(.ready);
 }
 
 /// Whether rediwm-dm can take over at logout (`leaving`).
@@ -86,13 +83,12 @@ pub fn canLeave() bool {
 /// rediwm-dm starts the greeter beside this session and then stops it.
 /// False when rediwm-dm cannot be told: the caller exits at once.
 pub fn leaving() bool {
-    const sent = send("L");
+    const sent = send(.leaving);
     if (ready_fd >= 0) _ = std.posix.system.close(ready_fd);
     ready_fd = -1;
     return sent;
 }
 
-fn send(byte: *const [1]u8) bool {
-    if (ready_fd < 0) return false;
-    return std.posix.system.write(ready_fd, byte, 1) == 1;
+fn send(message: pipe.Message) bool {
+    return ready_fd >= 0 and pipe.send(ready_fd, message);
 }
