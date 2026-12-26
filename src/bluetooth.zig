@@ -3,7 +3,7 @@
 const std = @import("std");
 const dbus = @import("dbus");
 const wire = dbus.wire;
-const Server = @import("Server.zig");
+const Server = @import("service_host.zig").Server;
 const rfkill = @import("platform").rfkill;
 const gpa = @import("main.zig").gpa;
 const Text = @import("network/manager.zig").Text;
@@ -93,7 +93,7 @@ pub const Manager = struct {
         manager.cancelPair();
     }
     fn notify(manager: *Manager) void {
-        if (!manager.closing) if (manager.server.input.open_control_center) |cc| if (cc.showingPage(.bluetooth)) cc.refresh();
+        if (!manager.closing) if (manager.server.settingsShows(.bluetooth)) manager.server.settingsChanged();
     }
     fn clearPrompt(manager: *Manager) void {
         if (manager.reply) |*reply| if (manager.conn) |conn| conn.releaseDeferred(reply);
@@ -188,9 +188,7 @@ pub const Manager = struct {
         if (!manager.fromOwner(msg)) return;
         const iface = msg.headers.interface orelse "";
         if (!eq(u8, iface, properties) and !eq(u8, iface, "org.freedesktop.DBus.ObjectManager")) return;
-        if (manager.server.input.open_control_center) |cc| {
-            if (cc.showingPage(.bluetooth)) manager.fetch();
-        } else if (manager.busy) manager.fetch();
+        if (manager.server.settingsShows(.bluetooth) or manager.busy) manager.fetch();
     }
     fn request(manager: *Manager, path: []const u8, iface: []const u8, member: []const u8, sig: []const u8, body: *const wire.Writer, device: Path, pair: bool, callback: dbus.Connection.Callback, timeout: u32) !void {
         const conn = manager.conn orelse return error.Disconnected;
@@ -462,7 +460,7 @@ pub const Manager = struct {
             manager.notify();
             return;
         }
-        const visible = if (manager.server.input.open_control_center) |cc| cc.showingPage(.bluetooth) and cc.toplevel.in_world and !cc.toplevel.minimized else false;
+        const visible = manager.server.settingsShows(.bluetooth);
         var body = msg.body;
         const path = try body.objectPath();
         if (manager.server.locker != null or !visible or manager.pairing == null or !eq(u8, path, manager.pairing.?.slice())) {

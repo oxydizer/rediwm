@@ -1,12 +1,12 @@
 //! Power-source settings; callbacks queue changes until widget dispatch returns.
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const i18n = @import("i18n");
 const ui = @import("ui");
 const panel = @import("../panel.zig");
 const W = ui.layout.Widget;
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const config = @import("config");
 const power = config.power;
 const Field = enum { source, mode, brightness, blank, sleep, lid, docked, lock, warning, saver, critical, critical_action, dim, dim_brightness, keyboard, charge };
@@ -27,10 +27,10 @@ pub fn build(section: *Section, cc: *panel.ControlCenter) void {
     _ = section.arena.reset(.retain_capacity);
     // The tab starts on the active source and follows plug/unplug; a tab the
     // user picked stays until the source next changes.
-    const live = cc.server.power_policy.source orelse .plugged_in;
+    const live = cc.server.state.power.source orelse .plugged_in;
     if (section.source == null or section.live != live) section.source = live;
     section.live = live;
-    if (!cc.server.power_policy.state.present) section.source = .plugged_in;
+    if (!cc.server.state.power.battery) section.source = .plugged_in;
     section.root = tree(section, cc, section.arena.allocator()) catch panel.outOfMemory();
 }
 
@@ -83,15 +83,15 @@ fn profileCard(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
     var mode_select = select(cc, "power_mode", .mode, mode_labels, @backingInt(profile.mode));
     var disabled: std.ArrayList(usize) = .empty;
     for (0..3) |index| {
-        const supported = if (cc.server.power_profiles) |profiles| profiles.supports(@fromBackingInt(@intCast(index))) else false;
+        const supported = cc.server.state.power.profiles[index];
         if (!supported) try disabled.append(a, index + 1);
     }
     mode_select.kind.select.disabled_options = disabled.items;
     var rows: std.ArrayList(W) = .empty;
-    try rows.append(a, panel.sectionTitle(if (!cc.server.power_policy.state.present) i18n.tr("Power settings") else if (section.source == .on_battery) i18n.tr("On battery") else i18n.tr("Plugged in")));
+    try rows.append(a, panel.sectionTitle(if (!cc.server.state.power.battery) i18n.tr("Power settings") else if (section.source == .on_battery) i18n.tr("On battery") else i18n.tr("Plugged in")));
     try rows.append(a, try panel.allocatedRow(a, i18n.tr("Power mode"), mode_select));
     try rows.append(a, try number(section, cc, a, .brightness, "power_brightness", i18n.tr("Set brightness"), profile.brightness, false));
-    const keyboard = cc.server.keyboard_brightness.level;
+    const keyboard = cc.server.state.keyboard_brightness;
     if (keyboard != null or profile.keyboard_brightness != null) {
         var values: std.ArrayList(u32) = .empty;
         try values.appendSlice(a, &.{ 101, 0, 33, 66, 100 });
@@ -115,24 +115,24 @@ fn profileCard(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
     if (profile.dim_after_seconds > 0) try rows.append(a, try number(section, cc, a, .dim_brightness, "power_dim_brightness", i18n.tr("Dim brightness"), profile.dim_brightness, false));
     try rows.append(a, try number(section, cc, a, .blank, "power_blank", i18n.tr("Turn off screen after"), idle.blank_after_seconds, true));
     try rows.append(a, try number(section, cc, a, .sleep, "power_sleep", i18n.tr("Sleep after"), idle.suspend_after_seconds, true));
-    if (cc.server.input.lid.present()) try rows.append(a, try panel.allocatedRow(a, i18n.tr("When the lid closes"), select(cc, "lid_close", .lid, panel.translatedLabels(&.{ i18n.msg("Turn off built-in screen"), i18n.msg("Lock"), i18n.msg("Sleep"), i18n.msg("Power off"), i18n.msg("Do nothing") }), @backingInt(profile.lid_close orelse cc.server.config.compositor.lid_close))));
+    if (cc.server.state.lid) try rows.append(a, try panel.allocatedRow(a, i18n.tr("When the lid closes"), select(cc, "lid_close", .lid, panel.translatedLabels(&.{ i18n.msg("Turn off built-in screen"), i18n.msg("Lock"), i18n.msg("Sleep"), i18n.msg("Power off"), i18n.msg("Do nothing") }), @backingInt(profile.lid_close orelse cc.server.config.compositor.lid_close))));
     return card(a, rows.items);
 }
 
 fn commonCard(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     const cfg = cc.server.config.power;
     var rows: std.ArrayList(W) = .empty;
-    try rows.append(a, panel.sectionTitle(if (cc.server.power_policy.state.present) i18n.tr("Sleep and battery") else i18n.tr("Sleep")));
+    try rows.append(a, panel.sectionTitle(if (cc.server.state.power.battery) i18n.tr("Sleep and battery") else i18n.tr("Sleep")));
     try rows.append(a, try panel.allocatedRow(a, i18n.tr("Lock before sleep"), .{ .name = "lock_on_suspend", .kind = .{ .toggle = .{ .on = cfg.lock_on_suspend orelse cc.server.config.compositor.lock_on_suspend, .owner = cc, .id = @backingInt(Field.lock), .on_change = toggled } } }));
-    if (cc.server.input.lid.present()) try rows.append(a, try panel.allocatedRow(a, i18n.tr("Lid closed with external display"), select(cc, "power_docked", .docked, panel.translatedLabels(&.{ i18n.msg("Follow lid action"), i18n.msg("Keep working") }), @backingInt(cfg.docked))));
-    if (cc.server.power_policy.state.present) {
-        const charge = cc.server.power_policy.charge_limit;
-        if (charge.supported) {
+    if (cc.server.state.lid) try rows.append(a, try panel.allocatedRow(a, i18n.tr("Lid closed with external display"), select(cc, "power_docked", .docked, panel.translatedLabels(&.{ i18n.msg("Follow lid action"), i18n.msg("Keep working") }), @backingInt(cfg.docked))));
+    if (cc.server.state.power.battery) {
+        const state = &cc.server.state.power;
+        if (state.charge_supported) {
             var charge_row = try number(section, cc, a, .charge, "power_charge_limit", i18n.tr("Stop charging at"), cfg.charge_limit, false);
-            charge_row.children[1].kind.select.disabled = !charge.writable;
+            charge_row.children[1].kind.select.disabled = !state.charge_writable;
             try rows.append(a, charge_row);
-            if (!charge.writable) try rows.append(a, panel.label(i18n.tr("Charging limits require write permission from your system administrator."), 12, true));
-            if (charge.percent) |percent| try rows.append(a, panel.label(try i18n.allocPrint(a, i18n.tr("Firmware charging limit: {percent}%"), .{ .percent = percent }), 12, true));
+            if (!state.charge_writable) try rows.append(a, panel.label(i18n.tr("Charging limits require write permission from your system administrator."), 12, true));
+            if (state.charge_percent) |percent| try rows.append(a, panel.label(try i18n.allocPrint(a, i18n.tr("Firmware charging limit: {percent}%"), .{ .percent = percent }), 12, true));
         }
         try rows.append(a, try number(section, cc, a, .warning, "power_warning", i18n.tr("Warn when battery reaches"), cfg.low_battery_percent, false));
         try rows.append(a, try number(section, cc, a, .saver, "power_saver", i18n.tr("Enable Power Saver below"), cfg.power_saver_percent, false));
@@ -143,22 +143,21 @@ fn commonCard(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator)
 }
 
 fn tree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
-    const state = cc.server.power_policy.state;
+    const state = &cc.server.state.power;
     var rows: std.ArrayList(W) = .empty;
-    if (state.present) {
+    if (state.battery) {
         const percentage = if (state.percent) |percent| try std.fmt.allocPrint(a, "{d}%", .{percent}) else i18n.tr("Unavailable");
-        try rows.append(a, panel.sectionTitle(try std.fmt.allocPrint(a, "{s} · {s}", .{ percentage, state.status() })));
-        var estimate_buf: [192]u8 = undefined;
-        if (state.estimate(&estimate_buf)) |estimate| try rows.append(a, panel.label(try a.dupe(u8, estimate), 13, true));
+        try rows.append(a, panel.sectionTitle(try std.fmt.allocPrint(a, "{s} · {s}", .{ percentage, state.status })));
+        if (state.estimate) |estimate| try rows.append(a, panel.label(try a.dupe(u8, estimate), 13, true));
         if (state.health) |health| try rows.append(a, panel.label(try i18n.allocPrint(a, i18n.tr("Battery health: {percent}%"), .{ .percent = health }), 13, true));
         try rows.append(a, .{ .name = "power_source", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Plugged in"), i18n.msg("On battery") }), .selected = @backingInt(section.source.?), .owner = cc, .id = @backingInt(Field.source), .on_change = changed } }, .width = .{ .percent = 1 } });
     }
-    if (cc.server.power_profiles) |manager| if (manager.active) |mode| {
+    if (state.profile) |index| if (std.enums.fromInt(@import("../../power_profiles.zig").Profile, index)) |mode| {
         try rows.append(a, panel.label(try i18n.allocPrint(a, i18n.tr("Current power mode: {mode}"), .{ .mode = mode.label() }), 13, true));
     };
-    if (!cc.server.power_policy.enabled()) try rows.append(a, panel.label(i18n.tr("Automatic power actions are inactive in this session."), 13, true));
+    if (!state.enabled) try rows.append(a, panel.label(i18n.tr("Automatic power actions are inactive in this session."), 13, true));
     if (section.message.len > 0) try rows.append(a, panel.label(section.message, 13, true));
-    if (cc.server.power_policy.message.len > 0) try rows.append(a, panel.label(cc.server.power_policy.message, 13, true));
+    if (state.message.len > 0) try rows.append(a, panel.label(state.message, 13, true));
     for (rows.items) |*item| item.grid_span = true;
     try rows.append(a, try profileCard(section, cc, a));
     try rows.append(a, try commonCard(section, cc, a));

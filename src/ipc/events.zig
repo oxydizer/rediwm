@@ -10,6 +10,11 @@ const ipc_server_mod = @import("server.zig");
 const anim = @import("ui").anim;
 
 fn eventMatchesFilter(filter: ?protocol.EventFilter, event: protocol.Event) bool {
+    if (event == .settings_changed) {
+        const names = (filter orelse return false).events orelse return false;
+        for (names) |name| if (std.mem.eql(u8, name, "settings_changed")) return true;
+        return false;
+    }
     const wanted = filter orelse return true;
     if (event == .state_snapshot) return true;
 
@@ -18,6 +23,7 @@ fn eventMatchesFilter(filter: ?protocol.EventFilter, event: protocol.Event) bool
         .keyboard_layout_switched => "keyboard_layout_switched",
         .input_source_changed => "input_source_changed",
         .config_loaded => "config_loaded",
+        .settings_changed => unreachable,
         .polkit_prompt_opened => "polkit_prompt_opened",
         .polkit_prompt_closed => "polkit_prompt_closed",
         .window_urgency_changed => "window_urgency_changed",
@@ -83,7 +89,7 @@ fn hasEventSubscribers(ipc: *const ipc_server_mod.Server) bool {
 pub fn broadcastEvent(ipc: *ipc_server_mod.Server, event: protocol.Event) void {
     // A metadata-free close notification lets existing subscribers discard
     // the old prompt when locking; all other events stay suppressed.
-    if (ipc.compositor.locker != null and event != .polkit_prompt_closed) return;
+    if (ipc.compositor.locker != null and event != .polkit_prompt_closed and event != .settings_changed) return;
     var buffer_writer = protocol.BufferWriter{ .list = undefined, .allocator = ipc.allocator };
     var i: usize = 0;
     while (i < ipc.clients.items.len) {
@@ -175,6 +181,13 @@ fn hashWindowValue(hasher: *std.hash.Wyhash, value: anytype) void {
         },
         else => std.hash.autoHash(hasher, value),
     }
+}
+
+/// Something rediwm-settings shows changed, or the session locked or unlocked.
+pub fn onSettingsChanged(ipc: *ipc_server_mod.Server) void {
+    if (!hasEventSubscribers(ipc)) return;
+    ipc.seq += 1;
+    broadcastEvent(ipc, .{ .settings_changed = .{ .seq = ipc.seq, .locked = ipc.compositor.locker != null } });
 }
 
 fn windowDigest(win: protocol.WindowData) u64 {

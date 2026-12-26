@@ -319,9 +319,8 @@ pub fn tick(self: *Self, output: *Output, now: i64) bool {
             return false;
         };
         // A subsurface maps, moves or resizes on commits its toplevel never
-        // makes: what the window is made of is read again every frame. A
-        // `.shell` body is shared again only when it is presented (`committed`).
-        if (window.backend != .shell) updatePreview(card, window);
+        // makes: what the window is made of is read again every frame.
+        updatePreview(card, window);
     }
     // Recomputed every frame (not just on pointer motion) so Tab reflowing
     // the layout under a stationary mouse still tracks the right card.

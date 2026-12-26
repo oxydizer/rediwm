@@ -319,7 +319,7 @@ test "every v1 command parses" {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
         const a = arena.allocator();
-        const input = try std.fmt.allocPrint(a, "{{\"version\":1,\"command\":\"{s}\",\"params\":{s}}}", .{ comptime s.wire(), if (s.id == .set_desktop_mode) "{\"mode\":\"tiling\"}" else if (s.id == .theme_apply) "{\"id\":\"rediwm-dark\"}" else if (s.id == .storage_mount or s.id == .storage_unmount) "{\"object\":\"/org/freedesktop/UDisks2/block_devices/sdb1\"}" else if (s.id == .set_touch_mapping) "{\"id\":\"touch-v1:abc\",\"output\":\"DP-1\"}" else params });
+        const input = try std.fmt.allocPrint(a, "{{\"version\":1,\"command\":\"{s}\",\"params\":{s}}}", .{ comptime s.wire(), if (s.id == .set_desktop_mode) "{\"mode\":\"tiling\"}" else if (s.id == .settings_action) "{\"action\":{\"query_brightness\":{}}}" else if (s.id == .open_control_center) "{\"page\":\"displays\"}" else if (s.id == .theme_apply) "{\"id\":\"rediwm-dark\"}" else if (s.id == .storage_mount or s.id == .storage_unmount) "{\"object\":\"/org/freedesktop/UDisks2/block_devices/sdb1\"}" else if (s.id == .set_touch_mapping) "{\"id\":\"touch-v1:abc\",\"output\":\"DP-1\"}" else params });
         const request = try protocol.parseRequest(a, input);
         try std.testing.expectEqualStrings(@tagName(s.id), requestCommandName(request));
     }
@@ -346,6 +346,37 @@ test "polkit lifecycle events contain only sequence and time" {
     try protocol.stringifyEvent(.{ .polkit_prompt_opened = .{ .seq = 7, .time_ms = 42 } }, bw);
     try protocol.stringifyEvent(.{ .polkit_prompt_closed = .{ .seq = 8, .time_ms = 43 } }, bw);
     try std.testing.expectEqualStrings("{\"PolkitPromptOpened\":{\"seq\":7,\"time_ms\":42}}\n{\"PolkitPromptClosed\":{\"seq\":8,\"time_ms\":43}}\n", list.items);
+}
+
+test "Settings requests carry every action both ways" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const settings = protocol.settings;
+    const actions = [_]settings.Action{
+        .{ .output = .{ .output = "DP-1", .scale = 1.5 } },
+        .{ .arrange = &.{.{ .name = "DP-1", .x = 0, .y = -1080 }} },
+        .{ .brightness = 0.5 },
+        .query_brightness,
+        .{ .workspace_layout = .{ .workspace = 2 } },
+        .{ .pointer = .{ .id = 3, .values = .{ .pointer_speed = -0.25, .tap_button_map = .lrn } } },
+        .{ .pointer_restore = 3 },
+        .{ .zone_wallpaper = .{ .zone = 34, .path = "/tmp/a b.png" } },
+        .{ .remember_radios = null },
+        .{ .preview = "[theme]\naccent = \"#ff0000\"\n" },
+        .end_preview,
+    };
+    for (actions) |action| {
+        // As `compositor_link.zig` writes it.
+        const line = try std.json.Stringify.valueAlloc(a, .{ .version = 1, .id = 9, .command = "settings_action", .params = .{ .action = action } }, .{});
+        const parsed = (try protocol.parseRequest(a, line)).action.settings_action;
+        try std.testing.expectEqualDeep(action, parsed);
+    }
+    for ([_][]const u8{ "{}", "{\"action\":\"unknown\"}", "{\"action\":{\"brightness\":\"x\"}}" }) |params| {
+        const line = try std.fmt.allocPrint(a, "{{\"version\":1,\"command\":\"settings_action\",\"params\":{s}}}", .{params});
+        try std.testing.expectError(error.InvalidRequest, protocol.parseRequest(a, line));
+    }
+    try std.testing.expectError(error.InvalidRequest, protocol.parseRequest(a, "{\"version\":1,\"command\":\"open_control_center\",\"params\":{\"page\":\"nowhere\"}}"));
 }
 
 test "layout switch validates targets" {

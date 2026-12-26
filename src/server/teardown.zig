@@ -52,8 +52,8 @@ pub fn deinit(server: *Server) void {
     server.recording.deinit();
     server.clipboard_history.deinit();
     @import("../clipboard.zig").cancelTransfers();
-    // Shutting down, its window is freed at once rather than animating out.
-    if (server.input.open_control_center) |cc| cc.close();
+    if (server.settings_changed_idle) |idle| idle.remove();
+    server.settings_changed_idle = null;
     if (server.systemd_client) |client| client.destroy();
     server.systemd_client = null;
     server.world.destroyClosing();
@@ -81,7 +81,6 @@ pub fn deinit(server: *Server) void {
     @import("../session/login_hdr.zig").deinit(server);
     if (server.login_appearance_dir) |dir| @import("../main.zig").gpa.free(dir);
     server.login_appearance_dir = null;
-    @import("../control_center/folder_picker.zig").cancel();
     if (server.wallpaper_thumb) |thumb| thumb.deinit(@import("../main.zig").gpa);
     server.wallpaper_thumb = null;
     if (server.wallpaper_displayed_path) |path| @import("../main.zig").gpa.free(path);

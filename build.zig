@@ -419,6 +419,7 @@ pub fn build(b: *std.Build) void {
     const calculator = app.calculator;
     const widget_factory = app.widget_factory;
     const theme_editor = app.theme_editor;
+    const settings = app.settings;
     const clock = app.clock;
     const rediterm = app.rediterm;
     const editor = app.editor;
@@ -431,7 +432,7 @@ pub fn build(b: *std.Build) void {
             .install_dir = .lib,
             .install_subdir = "rediwm",
         });
-        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, widget_factory, theme_editor, clock, rediterm, theme_helper, video.executable, recorder }) |exe|
+        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, widget_factory, theme_editor, settings, clock, rediterm, theme_helper, video.executable, recorder }) |exe|
             exe.root_module.addRPathSpecial("$ORIGIN/../lib/rediwm");
     }
     data.add(ctx);
@@ -496,8 +497,8 @@ pub fn build(b: *std.Build) void {
     zig_tests.test_step.dependOn(&run_key_file_tests.step);
     zig_tests.test_step.dependOn(&run_media_tests.step);
     video_build.addTests(ctx, zig_tests.test_step, video.executable);
-    @import("build/keys.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
-    @import("build/firewall.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
+    @import("build/keys.zig").add(ctx, zig_tests.test_step, &.{ settings.root_module, zig_tests.ui_tests_module });
+    @import("build/firewall.zig").add(ctx, zig_tests.test_step, &.{ settings.root_module, zig_tests.ui_tests_module });
     @import("build/printing.zig").add(ctx);
     const ui_tests_module = zig_tests.ui_tests_module;
     ui_tests_module.addImport("media", media_mod);
@@ -521,14 +522,23 @@ pub fn build(b: *std.Build) void {
         files.root_module,       images.root_module,      editor.root_module,         pdf.root_module,          share_picker.root_module,
         monitor.root_module,     calculator.root_module,  widget_factory.root_module, theme_editor.root_module, clock.root_module,
         rediterm.root_module,    files_tests.root_module, images_tests.root_module,   editor_tests.root_module, pdf_tests.root_module,
-        clock_tests.root_module,
+        clock_tests.root_module, settings.root_module,
     };
     inline for (app_modules) |module| {
         module.addImport("app_kit", app_kit_mod);
         // Hosts also rasterize app-specific content through their own C imports.
         inline for (.{ "cairo", "freetype2", "harfbuzz", "fontconfig" }) |lib| module.linkSystemLibrary(lib, .{});
     }
-    inline for (.{ clock.root_module, clock_tests.root_module }) |module| {
+    settings.root_module.addImport("key_file", key_file_mod);
+    settings.root_module.addImport("xkbcommon", xkbcommon);
+    settings.root_module.addImport("c_pulse", c_headers.pulse);
+    settings.root_module.addImport("c_png", c_headers.png);
+    settings.root_module.linkSystemLibrary("png16", .{});
+    settings.root_module.linkSystemLibrary("libpulse", .{});
+    support.addWallpaperCodec(b, settings.root_module);
+    // Locked memory for the password fields.
+    settings.root_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    inline for (.{ clock.root_module, clock_tests.root_module, settings.root_module }) |module| {
         module.addImport("dbus", dbus_mod);
         module.linkSystemLibrary("wayland-server", .{});
     }

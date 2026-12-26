@@ -145,6 +145,8 @@ pub const Lock = struct {
         server.switcher.cancel();
         server.screenshot_selector.cancel();
         server.locker = self;
+        // Settings drops what it typed and shows nothing new until unlocked.
+        server.settingsChanged();
         @import("../effects/desktop_cube.zig").cancelAll(server);
         @import("../storage/session_owner.zig").configure(server, server.config.automount_removable);
         server.clipboard_history.read.cancel();
@@ -155,13 +157,6 @@ pub const Lock = struct {
         if (server.xwayland) |xwayland| xwayland.pointer_queue.reset(xwayland);
         self.refreshLayoutLabel();
         if (server.bluetooth) |bluetooth| bluetooth.closed();
-        if (server.input.open_control_center) |cc| {
-            cc.bluetooth.clearPin();
-            cc.key_settings.clearSecrets();
-            if (cc.key_settings.client) |client| client.cancel();
-            cc.firewall.hide();
-            cc.refresh();
-        }
         @import("../extra_protocols.zig").rediwm_protocols_revoke(server.extra_protocols);
         if (server.input.gesture == .compositor_swipe) server.input.handleSwipeEnd(0, true);
         server.world.mini_map.hide();
@@ -296,6 +291,7 @@ pub const Lock = struct {
         server.input.seat.keyboardClearFocus();
         server.input.seat.pointerClearFocus();
         server.locker = null;
+        server.settingsChanged();
         @import("../storage/session_owner.zig").configure(server, server.config.automount_removable);
         // Clear undo across the lock boundary.
         server.undo.clear();

@@ -32,7 +32,9 @@ def check_desktop_mode_menu(ipc, cfg):
         def check_mode(mode):
             assert mode_item()['label'] == mode
             assert (ipc.get_workspaces()[0]['name'] == 'Canvas') == (mode == 'Canvas')
-            assert tomllib.loads(cfg.read_text())['compositor']['desktop_mode'] == mode.lower()
+            # The mode applies at once and is saved a moment later.
+            wait_for(lambda: tomllib.loads(cfg.read_text())['compositor']['desktop_mode'] == mode.lower(),
+                     f'{mode} saved')
 
         open_menu()
         ipc.key_press('Escape')

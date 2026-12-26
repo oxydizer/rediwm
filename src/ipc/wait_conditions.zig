@@ -1,6 +1,7 @@
 //! Evaluating wait conditions, including widget state, and cloning conditions and request ids for storage.
 
 const std = @import("std");
+const settings_app = @import("../session/settings_app.zig");
 const Toplevel = @import("../Toplevel.zig");
 const protocol = @import("protocol.zig");
 const handlers = @import("handlers.zig");
@@ -132,11 +133,11 @@ pub fn isConditionMet(mgr: *WaitManager, cond: protocol.WaitCondition, now: i64)
             return out.start_menu == null;
         },
         .control_center_opened => {
-            const cc = mgr.server.input.open_control_center orelse return false;
-            return cc.settled();
+            const top = settings_app.window(mgr.server) orelse return false;
+            return top.isMapped();
         },
         .control_center_closed => {
-            return mgr.server.input.open_control_center == null;
+            return settings_app.window(mgr.server) == null;
         },
         .power_menu_opened => {
             const out = mgr.server.getDefaultOutput() orelse return false;
@@ -286,9 +287,8 @@ pub fn isConditionMet(mgr: *WaitManager, cond: protocol.WaitCondition, now: i64)
         .panel_settled => |args| {
             const out = mgr.server.getDefaultOutput() orelse return false;
             if (std.mem.eql(u8, args.panel, "control_center")) {
-                const cc = mgr.server.input.open_control_center orelse return false;
-                // The window's own open animation must be done, too.
-                return cc.settled() and cc.toplevel.map_motion.settled(now) and cc.toplevel.map_opacity.settled(now);
+                const top = settings_app.window(mgr.server) orelse return false;
+                return top.isMapped() and top.map_motion.settled(now) and top.map_opacity.settled(now);
             } else if (std.mem.eql(u8, args.panel, "start_menu") or std.mem.eql(u8, args.panel, "menu")) {
                 const start_menu = out.start_menu orelse return false;
                 return start_menu.state == .open and start_menu.slide.settled(now) and

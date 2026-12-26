@@ -56,9 +56,7 @@ pub fn setOwner(self: *Client, unique: []const u8) void {
     if (self.available() and self.watching) {
         self.subscribe() catch {};
     } else self.sync();
-    if (!self.closing) if (self.server.input.open_control_center) |cc| {
-        cc.refresh();
-    };
+    if (!self.closing) self.server.settingsChanged();
 }
 
 pub fn disconnected(ctx: ?*anyopaque) void {

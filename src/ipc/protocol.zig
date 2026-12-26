@@ -1,5 +1,6 @@
 pub const commands = @import("commands.zig");
 const std = @import("std");
+pub const settings = @import("protocol_settings.zig");
 const output_transform = @import("config").output_transform;
 
 pub const parseOutputTransform = output_transform.parseName;
@@ -162,6 +163,8 @@ pub const stringifyOutput = protocol_stringify.stringifyOutput;
 pub const stringifyOutputs = protocol_stringify.stringifyOutputs;
 pub const stringifyWorkspaces = protocol_stringify.stringifyWorkspaces;
 
+pub const SettingsPage = settings.Page;
+
 pub const Action = union(enum) {
     theme_apply: struct { id: []const u8 },
     theme_install: struct { path: []const u8, replace: bool = false },
@@ -173,6 +176,8 @@ pub const Action = union(enum) {
     switch_layout: LayoutTarget,
     switch_input_source: LayoutTarget,
     open_appearance,
+    /// What rediwm-settings asks the compositor to do.
+    settings_action: settings.Action,
     focus_window: struct { id: u64 },
     close_window: struct { id: ?u64 = null },
     move_window_to: MoveWindowToParams,
@@ -225,7 +230,7 @@ pub const Action = union(enum) {
     set_anim_time: struct { ms: ?i64 },
     open_launcher,
     open_start_menu,
-    open_control_center,
+    open_control_center: struct { page: ?SettingsPage = null },
     open_power_menu,
 
     // Phase 1 waits
@@ -300,6 +305,8 @@ pub const Request = union(enum) {
     get_keyboard_layouts,
     get_input_sources,
     get_touchscreens,
+    /// What rediwm-settings shows and the config file does not hold.
+    get_settings_state,
     version,
     capabilities,
     describe_ipc,
@@ -398,6 +405,7 @@ pub const ResponsePayload = union(enum) {
     keyboard_layouts: KeyboardLayoutsData,
     input_sources: InputSourcesData,
     touchscreens: []const TouchscreenData,
+    settings_state: settings.State,
     list_panels: ListPanelsResult,
     click_widget: WidgetPointResult,
     hover_widget: WidgetPointResult,
@@ -429,6 +437,8 @@ pub const Event = union(enum) {
     keyboard_layout_switched: struct { seq: u64, idx: u32 },
     input_source_changed: struct { seq: u64, input_sources: InputSourcesData },
     config_loaded: ConfigLoadedEvent,
+    /// Sent only to a stream that asks for it by name, and while locked too.
+    settings_changed: struct { seq: u64, locked: bool },
     polkit_prompt_opened: PolkitPromptEvent,
     polkit_prompt_closed: PolkitPromptEvent,
     state_snapshot: StateSnapshot,

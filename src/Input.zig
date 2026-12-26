@@ -7,8 +7,6 @@ const wlr = @import("wlroots");
 const sn = @import("node.zig");
 const xkb = @import("xkbcommon");
 
-const control_center = @import("control_center/panel.zig");
-const ControlCenter = control_center.ControlCenter;
 const StartMenu = @import("start_menu/panel.zig").StartMenu;
 const PowerMenu = @import("power_menu.zig").PowerMenu;
 const Keyboard = @import("Keyboard.zig");
@@ -182,10 +180,6 @@ pointers: wl.list.Head(Pointer, .link) = undefined,
 /// Monotonic live tokens keep Settings selection safe across allocator reuse.
 next_pointer_id: u64 = 1,
 next_touch_id: u64 = 1,
-// The one open control center, if any (opening/open/closing all count) —
-// routes pointer gestures and captures keys only while focused.
-// Output creates it; ControlCenter.destroy clears this reference.
-open_control_center: ?*ControlCenter = null,
 // The one open start menu, if any — gates keyboard grab and click-outside
 // dismissal. Set/cleared by Output.openStartMenu/closeStartMenu.
 open_start_menu: ?*StartMenu = null,

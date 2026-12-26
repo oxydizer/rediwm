@@ -157,7 +157,7 @@ pub const AppMatch = struct {
 /// Snapshot strings stay alive for this rebuild; parsed argv lives in scratch.
 pub fn shortcutApps(self: *Self, entries: []const apps.AppEntry, scratch: std.mem.Allocator) [shortcut_count]AppMatch {
     const server = self.output.?.server;
-    var matches: [shortcut_count]AppMatch = .{ .{}, .{ .id = "rediwm-files" }, .{ .id = default_apps.builtin_terminal }, .{ .id = Toplevel.settings_app_id }, .{} };
+    var matches: [shortcut_count]AppMatch = .{ .{}, .{ .id = "rediwm-files" }, .{ .id = default_apps.builtin_terminal }, .{ .id = @import("../session/settings_app.zig").app_id }, .{} };
     if (default_apps.find(entries, server.config.compositor.default_file_manager)) |entry| matches[@intFromEnum(Shortcut.files)] = .fromEntry(entry);
     if (default_apps.find(entries, server.config.compositor.default_terminal)) |entry| {
         matches[@intFromEnum(Shortcut.terminal)] = .fromEntry(entry);

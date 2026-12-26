@@ -6,7 +6,7 @@ const Widget = ui.layout.Widget;
 const panel = @import("../panel.zig");
 const protocol = @import("keys").protocol;
 const keys_page = @import("keys.zig");
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const secure = @import("../../network/secure_allocator.zig").allocator;
 
 pub fn open(raw: ?*anyopaque, id: usize) void {
@@ -63,8 +63,8 @@ pub fn build(self: *keys_page.Section, cc: *panel.ControlCenter, a: std.mem.Allo
         .trash => {
             try widgets.append(a, panel.sectionTitle(i18n.tr("Move this key to Trash?")));
             try widgets.append(a, keys_page.text(item.?.fingerprint, false));
-            try widgets.append(a, try panel.paragraph(cc.toplevel.render_scale, a, keys_page.location(self, item.?).path, 420, panel.palette().app_text_size, true));
-            try widgets.append(a, try panel.paragraph(cc.toplevel.render_scale, a, i18n.tr("This location and its matching .pub file will move to Trash. Other copies stay where they are. References in SSH configuration and servers may still need this key."), 420, panel.palette().app_text_size, true));
+            try widgets.append(a, try panel.paragraph(cc.window.scale, a, keys_page.location(self, item.?).path, 420, panel.palette().app_text_size, true));
+            try widgets.append(a, try panel.paragraph(cc.window.scale, a, i18n.tr("This location and its matching .pub file will move to Trash. Other copies stay where they are. References in SSH configuration and servers may still need this key."), 420, panel.palette().app_text_size, true));
         },
         .none => {},
     }

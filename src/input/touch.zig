@@ -249,9 +249,7 @@ fn markIdentityCollisions(tracked: *Device) void {
 }
 
 fn refreshSettings(self: *Self) void {
-    if (self.input.open_control_center) |cc| {
-        if (cc.showingPage(.input)) cc.refresh();
-    }
+    self.input.server.settingsChanged();
 }
 
 fn handleDestroy(listener: *wl.Listener(*wlr.InputDevice), _: *wlr.InputDevice) void {

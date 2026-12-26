@@ -4,7 +4,8 @@ const i18n = @import("i18n");
 const std = @import("std");
 const dbus = @import("dbus");
 const wire = dbus.wire;
-const Server = @import("../Server.zig");
+const service_host = @import("../service_host.zig");
+const Server = service_host.Server;
 const gpa = @import("../main.zig").gpa;
 const secure = @import("secure_allocator.zig").allocator;
 pub const nm = "org.freedesktop.NetworkManager";
@@ -226,16 +227,19 @@ pub const Manager = struct {
         const now = self.presence();
         if (std.meta.eql(now, self.presence_published)) return;
         self.presence_published = now;
-        var iterator = self.server.outputs.iterator(.forward);
-        while (iterator.next()) |output| if (output.taskbar) |bar| bar.applyNetworkPresence(now);
+        if (!service_host.in_settings) {
+            var iterator = self.server.outputs.iterator(.forward);
+            while (iterator.next()) |output| if (output.taskbar) |bar| bar.applyNetworkPresence(now);
+        }
         // Settings lists the items as shown.
-        if (self.server.input.open_control_center) |cc| cc.refresh();
+        self.server.settingsChanged();
     }
     /// Only a flip reaches the taskbars, so an idle session stays idle.
     pub fn publishOffline(self: *Manager) void {
         const now = self.offline();
         if (now == self.offline_published) return;
         self.offline_published = now;
+        if (service_host.in_settings) return;
         var iterator = self.server.outputs.iterator(.forward);
         while (iterator.next()) |output| if (output.taskbar) |bar| bar.applyNetwork(now);
     }
@@ -243,8 +247,8 @@ pub const Manager = struct {
         if (self.closing) return;
         self.publishOffline();
         self.publishPresence();
-        if (self.server.input.open_wifi) |popup| popup.changed();
-        if (self.server.input.open_control_center) |cc| if (cc.showingPage(.network)) cc.refresh();
+        if (!service_host.in_settings) if (self.server.input.open_wifi) |popup| popup.changed();
+        if (self.server.settingsShows(.network)) self.server.settingsChanged();
     }
     pub fn reset(self: *Manager) void {
         self.epoch +%= 1;

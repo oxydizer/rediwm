@@ -33,7 +33,6 @@ const dbus = @import("dbus");
 const wire = dbus.wire;
 const wl = @import("wayland").server.wl;
 const gpa = @import("main.zig").gpa;
-const panel = @import("control_center/panel.zig");
 pub const name = "org.freedesktop.systemd1";
 pub const path = "/org/freedesktop/systemd1";
 pub const manager = name ++ ".Manager";
@@ -268,7 +267,7 @@ pub const Request = struct {
 };
 
 pub const Client = struct {
-    server: *@import("Server.zig"),
+    server: *@import("service_host.zig").Server,
     conn: ?*dbus.Connection = null,
     owner: ?[]u8 = null,
     generation: u64 = 0,
@@ -312,7 +311,7 @@ pub const Client = struct {
     message: [256]u8 = undefined,
     message_len: usize = 0,
 
-    pub fn create(server: *@import("Server.zig")) !*Client {
+    pub fn create(server: *@import("service_host.zig").Server) !*Client {
         const self = try gpa.create(Client);
         self.* = .{ .server = server };
         errdefer gpa.destroy(self);
@@ -357,9 +356,7 @@ pub const Client = struct {
         self.changed();
     }
     pub fn changed(self: *Client) void {
-        if (!self.closing) if (self.server.input.open_control_center) |cc| {
-            if (cc.showingPage(.services)) cc.refresh();
-        };
+        if (!self.closing and self.server.settingsShows(.services)) self.server.settingsChanged();
     }
 
     pub const show = client_live.show;

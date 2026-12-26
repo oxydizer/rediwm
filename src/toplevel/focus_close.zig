@@ -85,7 +85,6 @@ pub fn setActivated(toplevel: *Toplevel, activated: bool) void {
             }
         },
         .placeholder => {},
-        .shell => |*shell| if (shell.control_center) |cc| cc.setActivated(activated),
     }
     if (changed and toplevel.in_world) toplevel.syncChrome(false, nowMs()) catch |err| {
         log.warn("activation: could not repaint title: {}", .{err});
@@ -112,7 +111,6 @@ pub fn sendClose(toplevel: *Toplevel) void {
         .xdg => |*adapter| adapter.xdg_toplevel.sendClose(),
         .xwayland => |*adapter| adapter.xsurface.close(),
         .placeholder => |*placeholder| placeholder.cancel(toplevel),
-        .shell => |*shell| if (shell.control_center) |cc| cc.close(),
     }
 }
 
@@ -132,6 +130,5 @@ pub fn forceClose(toplevel: *Toplevel) void {
             }
             placeholder.cancel(toplevel);
         },
-        .shell => toplevel.sendClose(),
     }
 }

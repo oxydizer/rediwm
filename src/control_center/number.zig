@@ -4,7 +4,7 @@ const std = @import("std");
 const ui = @import("ui");
 const i18n = @import("i18n");
 const panel = @import("panel.zig");
-const gpa = @import("../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const Widget = ui.layout.Widget;
 
 pub const Editor = struct {

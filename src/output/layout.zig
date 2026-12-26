@@ -309,7 +309,7 @@ pub fn syncLayout(server: *Server) void {
         _ = @import("../LayerSurface.zig").arrangeOutput(output);
         output.syncStartMenu();
         output.syncPowerMenu();
-        if (server.input.open_control_center) |cc| cc.refresh();
+        server.settingsChanged();
         if (server.ipc) |ipc| events.onOutputChanged(ipc, output);
     }
     recomputeWorldBounds(server);

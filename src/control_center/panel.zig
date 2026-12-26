@@ -11,14 +11,14 @@ const wlr = @import("wlroots");
 const sn = @import("../node.zig");
 const pixman = @import("pixman");
 
-const gpa = @import("../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const anim = @import("ui").anim;
 const panel_buffer = @import("../panel_buffer.zig");
 const panel_paint = @import("../panel_paint.zig");
 const panel_present = @import("../panel_present.zig");
 const scene_data = @import("../scene_data.zig");
 const PanelBuffer = panel_buffer.PanelBuffer;
-const Server = @import("../Server.zig");
+const Server = @import("Host.zig");
 const Toplevel = @import("../Toplevel.zig");
 const ui = @import("ui");
 const layout = ui.layout;
@@ -55,15 +55,7 @@ pub const sidebarWidth = @import("sidebar.zig").width;
 
 pub const Page = @import("search_index.zig").Page;
 pub const page_labels = [_]i18n.Message{ i18n.msg("General"), i18n.msg("Input"), i18n.msg("Displays"), i18n.msg("Audio"), i18n.msg("Network"), i18n.msg("Appearance"), i18n.msg("Keyboard Shortcuts"), i18n.msg("Desktop"), i18n.msg("Bluetooth"), i18n.msg("Region & Language"), i18n.msg("Users"), i18n.msg("Printers"), i18n.msg("Services"), i18n.msg("Power & Battery"), i18n.msg("Keys & Certificates") };
-/// Refreshed when a page rebuilds; storage outlives retained widget trees.
-/// Each comptime descriptor list owns its own stable slice.
-pub fn translatedLabels(comptime messages: []const i18n.Message) []const []const u8 {
-    const Storage = struct {
-        var labels: [messages.len][]const u8 = undefined;
-    };
-    inline for (messages, 0..) |message, i| Storage.labels[i] = message.get();
-    return &Storage.labels;
-}
+pub const translatedLabels = i18n.labels;
 
 pub fn pageLabel(id: usize) []const u8 {
     return page_labels[id].get();
@@ -354,6 +346,7 @@ pub fn pointerButtonUp(cc: *ControlCenter, sx: f64, sy: f64) void {
     } else ui.input.pointerButtonUp(&cc.root, @floatCast(sx), @floatCast(sy));
     cc.pointer_down = false;
     cc.flushSliderLive();
+    input_section.commitSpeed(&cc.input);
     cc.applyPending();
     cc.requestRepaint();
 }
@@ -396,8 +389,7 @@ pub fn deviceClicked(owner: ?*anyopaque, id: usize) void {
 
 pub fn brightnessChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const cc: *ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    const server = cc.server;
-    server.brightness.set(server, value);
+    cc.server.link.act(.{ .brightness = value }, null);
     cc.brightness_row[2].kind.text.content = std.fmt.bufPrint(&cc.brightness_percent, "{d}%", .{@as(i32, @intFromFloat(@round(value * 100)))}) catch "";
     cc.brightness_row[2].markDirty();
 }

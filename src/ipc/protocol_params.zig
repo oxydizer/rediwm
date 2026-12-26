@@ -243,6 +243,19 @@ pub fn persistParam(fields: std.json.ObjectMap) ParseError!bool {
 
 pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.RouteTag(.action), params: ?std.json.ObjectMap) ParseError!Action {
     switch (command_tag) {
+        .settings_action => {
+            const fields = params orelse return error.InvalidRequest;
+            const value = fields.get("action") orelse return error.InvalidRequest;
+            return .{ .settings_action = std.json.parseFromValueLeaky(@import("protocol_settings.zig").Action, allocator, value, .{}) catch return error.InvalidRequest };
+        },
+        .open_control_center => {
+            const page = if (params) |fields| fields.get("page") orelse .null else std.json.Value.null;
+            return .{ .open_control_center = .{ .page = switch (page) {
+                .null => null,
+                .string => |name| std.meta.stringToEnum(@import("protocol_settings.zig").Page, name) orelse return error.InvalidRequest,
+                else => return error.InvalidRequest,
+            } } };
+        },
         .theme_apply => {
             const fields = params orelse return error.InvalidRequest;
             return .{ .theme_apply = .{ .id = try requiredText(allocator, fields, "id", 64) } };

@@ -175,6 +175,7 @@ fn applyClicked(raw: ?*anyopaque, _: usize) void {
     }
     cc.server.proxy = config;
     gsettings.writeAsync(config);
+    cc.server.link.act(.proxy_changed, null);
     state.message = if (config.mode == .manual) i18n.tr("Applied. Apps you start from now on use this proxy.") else i18n.tr("Applied.");
     cc.refresh();
 }

@@ -38,10 +38,6 @@ output placement, drags or Xwayland. General rules remain in
   (`app_float_generation`); reset it where the app ID can change. Only an
   explicit user choice writes `app_float`, and nothing stores an app ID in
   readable form there: hash it with `app_key.zig`. Settings lists no apps.
-* **`Backend.shell` windows** (Settings) paint into `scene_tree` and present
-  with `presentOwned`. No wl_surface: focused = first in `world.toplevels`,
-  activated, no seat focus (`hasKeyboardFocus`). Never close one from a
-  widget callback; details in `src/control_center/AGENTS.md`.
 * **Modal dialogs hold their owner** (`Toplevel.isModal`: xdg-dialog-v1 or
   `_NET_WM_STATE_MODAL`, only with an owner). `focusSurface` passes focus to
   `World.modalHolder` and raises the owners right beneath it; minimizing the
@@ -56,7 +52,7 @@ output placement, drags or Xwayland. General rules remain in
   `Toplevel` from `undefined` must set `tab_group = null` if they reach
   `workspaces.visible`.
 * **Desktop keyboard focus is shell focus:** taking it clears seat focus; a
-  surface gaining seat focus, or a `.shell` window, takes it back.
+  surface gaining seat focus takes it back.
 * **Input** details are in `src/input/AGENTS.md`. Cross-cutting: every client
   motion path calls `clientMotion` then `sync`; Escape cancels drags through
   `Input.cancelDrag` (wlroots doesn't); compositor drop targets

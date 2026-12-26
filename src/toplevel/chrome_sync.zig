@@ -49,7 +49,6 @@ fn paintTheme(toplevel: *Toplevel, refit: bool) void {
     }
     switch (toplevel.backend) {
         .placeholder => |*placeholder| col.setRect(placeholder.body_rect, col.Straight.fromRgba(theme.global.window_bg).premultiply()),
-        .shell => |*shell| if (shell.control_center) |cc| cc.requestRepaint(),
         else => {},
     }
     syncChrome(toplevel, true, nowMs()) catch |err| {
@@ -320,9 +319,9 @@ test "titlebar lifecycle preserves the old icon pin and memo on a failed render"
 
 pub fn syncSidebarGlass(toplevel: *Toplevel, width: i32, height: i32) void {
     const themed = switch (toplevel.backend) {
-        .shell => |shell| !shell.welcome,
         .xdg => std.mem.eql(u8, toplevel.appId(), "rediwm-files") or
-            std.mem.eql(u8, toplevel.appId(), "rediwm-file-chooser"),
+            std.mem.eql(u8, toplevel.appId(), "rediwm-file-chooser") or
+            std.mem.eql(u8, toplevel.appId(), "rediwm-settings"),
         else => false,
     };
     const enabled = themed and theme.global.app_sidebar_blur and theme.global.app_sidebar[3] < 1;

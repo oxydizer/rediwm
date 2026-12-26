@@ -9,7 +9,7 @@ const forms = @import("keys_forms.zig");
 const details = @import("keys_details.zig");
 pub fn tree(self: *keys_page.Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !Widget {
     var widgets: std.ArrayList(Widget) = .empty;
-    if (!cc.server.greeter_mode) try widgets.append(a, try @import("keys_secrets.zig").card(self, cc, a));
+    try widgets.append(a, try @import("keys_secrets.zig").card(self, cc, a));
     keys_page.start(self, cc) catch {
         try widgets.append(a, keys_page.text(i18n.tr("Could not load SSH keys."), true));
         return keys_page.group(a, widgets.items);
@@ -28,7 +28,7 @@ pub fn tree(self: *keys_page.Section, cc: *panel.ControlCenter, a: std.mem.Alloc
     if (client.current) |current| {
         const reply = current.value;
         try keys_page.copyInventory(self, a, reply.inventory);
-        if (!cc.server.greeter_mode) {
+        {
             const status = switch (reply.inventory.agent_status) {
                 .not_configured => i18n.tr("No SSH agent socket is configured."),
                 .socket_found => i18n.tr("SSH agent socket found. Connection not tested."),

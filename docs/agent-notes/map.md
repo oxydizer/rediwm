@@ -71,6 +71,7 @@ reaches libtorrent only through `files/torrent/bridge.h`.
 | `rediwm-pdf` | `src/pdf_main.zig` | `pdf/` (sandboxed; window in `main.zig` + `client_*.zig`) |
 | `rediwm-player` | `src/player_native_main.zig` | `player/`: Zig runtime, controller, queue, directory watcher and native MPRIS; narrow miniaudio C adapter in `engine.c`; Files uses `files/player_link.zig` and `files/app_audio.zig` |
 | `rediwm-video` | `src/video_main.zig` | `video/`: video player on FFmpeg (`c_av`, `src/c/av.h`); workers `pipeline.zig` and `decode.zig`, audio `audio.zig` and `audio_out.c`, VAAPI export `hw.zig`, presentation `player.zig`, `buffers.zig` and `software.zig`; build in `build/video.zig` |
+| `rediwm-settings` | `src/settings_main.zig` | Settings and the first-run welcome: `control_center/` (`AGENTS.md` there) in the app kit's window |
 | `rediwm-monitor` | `src/system_monitor_main.zig` | `system_monitor/` |
 | `rediwm-calculator` | `src/calculator_main.zig` | `calculator/` (window from `app_kit/window.zig`) |
 | `rediwm-widget-factory` | `src/widget_factory_main.zig` | `widget_factory/` (every control in every state; `gallery.zig` + `pages.zig` reusable by a theme editor) |
@@ -184,7 +185,9 @@ and `effects/minimize_mesh.zig` (minimize snapshots and deformation),
   `start_menu/menu_clipboard.zig` owns input and `clipboard_view.zig` the
   shared widget tree. Keep queries outside the launcher model and exclude
   this tree from IPC inspection.
-* **Settings** (`control_center/`, `AGENTS.md` there): the window is
+* **Settings** (`control_center/`, `AGENTS.md` there) is a separate program. The
+  compositor opens it with `session/settings_app.zig` and answers it in
+  `ipc/settings_state.zig` (types in `ipc/protocol_settings.zig`). Its window is
   `ControlCenter.zig` (+ `tree`, `keys`, `relayout`, `paint.zig`); `panel.zig`
   has shared helpers; one `sections/*.zig` per page, the big ones split into
   `appearance_*.zig`, `display_*.zig`, `printers_*.zig` and `network_*.zig` (the Firewall card

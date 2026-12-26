@@ -300,9 +300,7 @@ pub fn beginClose(menu: *StartMenu) void {
 /// Reverses an in-flight close. Animation only — call
 /// `Output.openStartMenu` instead unless you are it, because
 /// `Output.closeStartMenu` also drops `input.open_start_menu` and the
-/// taskbar button's state, and this restores neither. (The control
-/// center's `reopen` needs no such warning: it keeps
-/// `input.open_control_center` until `destroy`.)
+/// taskbar button's state, and this restores neither.
 pub fn reopen(menu: *StartMenu) void {
     menu.state = .opening;
     menu.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));

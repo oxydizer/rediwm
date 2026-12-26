@@ -2,7 +2,7 @@
 
 const i18n = @import("i18n");
 const std = @import("std");
-const gpa = @import("../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const ui = @import("ui");
 const layout = ui.layout;
 const Widget = layout.Widget;
@@ -93,19 +93,20 @@ pub fn buildTree(cc: *ControlCenter) void {
     if (cc.page == .region and cc.built_page == .region) cc.input_sources.capture();
     if (cc.page == .appearance) appearance_section.captureItemFocus(&cc.appearance);
     ui.input.reset();
-    const has_services = !cc.server.greeter_mode;
+    const has_services = true;
     if (cc.page == .services and !has_services) cc.page = .general;
     if (!cc.search.empty()) {
         if (cc.page == .displays) {
-            const selected = cc.selectedDisplayOutput() orelse cc.wlr_output;
-            display_section.build(&cc.display, cc, selected);
+            display_section.build(&cc.display, cc, cc.selectedDisplayOutput());
         }
         if (cc.page == .general or cc.page == .audio) {
+            cc.sound.link = &cc.server.link;
+            cc.sound.bass = cc.server.state.bass;
             sound_section.build(&cc.sound, cc.server.audio);
             restyle(&cc.sound.root);
         }
         if (cc.page == .appearance) appearance_section.build(&cc.appearance, cc);
-        if (cc.page == .input) input_section.build(&cc.input, &cc.server.input);
+        if (cc.page == .input) input_section.build(&cc.input, cc.server);
         if (cc.page == .users) {
             users_section.build(&cc.users, cc);
             restyle(&cc.users.root);
@@ -116,7 +117,7 @@ pub fn buildTree(cc: *ControlCenter) void {
         cc.content_count = 0;
         if (cc.page != .bluetooth and !(cc.page == .desktop and cc.desktop.header_zone != null)) {
             cc.page_intro = .{
-                panel.pageTitle(if (cc.page == .power and !cc.server.power_policy.state.present) i18n.tr("Power") else panel.pageLabel(@backingInt(cc.page))),
+                panel.pageTitle(if (cc.page == .power and !cc.server.state.power.battery) i18n.tr("Power") else panel.pageLabel(@backingInt(cc.page))),
                 panel.description(page_descriptions[@backingInt(cc.page)].get()),
             };
             cc.append(.{ .kind = .container, .direction = .column, .@"align" = .stretch, .gap = metrics.label_gap, .grid_span = true, .children = cc.page_intro[0..if (cc.page_intro[1].kind.text.content.len == 0) @as(usize, 1) else 2] });
@@ -286,6 +287,8 @@ pub fn retireConfig(cc: *ControlCenter, old: *@import("config").loader.Config) v
 pub fn releaseRetired(cc: *ControlCenter) void {
     for (cc.retired_configs.items) |*old| old.deinit();
     cc.retired_configs.clearRetainingCapacity();
+    for (cc.retired_states.items) |*old| old.deinit();
+    cc.retired_states.clearRetainingCapacity();
 }
 
 pub fn append(cc: *ControlCenter, widget: Widget) void {
@@ -303,8 +306,8 @@ pub fn buildGeneral(cc: *ControlCenter) void {
     var vol_card = card(&cc.general_volume);
     vol_card.name = "sound";
     cc.append(vol_card);
-    cc.brightness_children = .{ sectionTitle(i18n.tr("Brightness")), label(if (cc.server.brightness.failed) i18n.tr("No supported backlight") else i18n.tr("Checking backlight…"), 13, true) };
-    if (cc.server.brightness.level) |level| {
+    cc.brightness_children = .{ sectionTitle(i18n.tr("Brightness")), label(if (cc.server.state.brightness_failed) i18n.tr("No supported backlight") else i18n.tr("Checking backlight…"), 13, true) };
+    if (cc.server.state.brightness) |level| {
         cc.brightness_row = .{
             .{ .kind = .{ .icon = .{ .id = .brightness, .color = palette().fg } }, .width = .{ .fixed = 24 }, .height = .{ .fixed = 24 } },
             .{ .name = "brightness", .kind = .{ .slider = .{ .style = .settings, .value = level, .min = 0.01, .max = 1, .step = 0.01, .owner = cc, .on_change = brightnessChanged } }, .width = .{ .flex = 1 } },
@@ -324,7 +327,7 @@ pub fn buildGeneral(cc: *ControlCenter) void {
     };
     cc.general_rows[0] = panel.settingRow(&cc.general_output);
     cc.append(card(cc.general_rows[0..1]));
-    cc.general_display_text = .{ sectionTitle(i18n.tr("Display")), label(std.mem.span(cc.wlr_output.name), 13, true) };
+    cc.general_display_text = .{ sectionTitle(i18n.tr("Display")), label(cc.homeOutput().name, 13, true) };
     cc.general_display = .{
         .{ .kind = .container, .direction = .column, .@"align" = .stretch, .width = .{ .flex = 1 }, .gap = 5, .children = &cc.general_display_text },
         .{ .kind = .{ .button = .{ .label = i18n.tr("Display settings"), .owner = cc, .id = @backingInt(Page.displays), .on_click = pageClicked } }, .height = .{ .fixed = 32 } },

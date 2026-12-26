@@ -41,8 +41,8 @@ pub fn iconNameForAppId(snap: *applications.Snapshot, app_id: []const u8) []cons
     // would otherwise rewrite "…/4.0x/status_3.png" into "png".
     if (app_id[0] == '/') return app_id;
     // The built-in settings window has no desktop entry.
-    if (std.mem.eql(u8, app_id, @import("../Toplevel.zig").welcome_app_id)) return "builtin:redi-logo";
-    if (std.mem.eql(u8, app_id, @import("../Toplevel.zig").settings_app_id)) return @import("ui").shell_icons.settings_icon_name;
+    if (std.mem.eql(u8, app_id, @import("../session/settings_app.zig").welcome_app_id)) return "builtin:redi-logo";
+    if (std.mem.eql(u8, app_id, @import("../session/settings_app.zig").app_id)) return @import("ui").shell_icons.settings_icon_name;
 
     // Pass 1: exact StartupWMClass match → use the desktop file's Icon= name.
     for (snap.entries) |entry| {

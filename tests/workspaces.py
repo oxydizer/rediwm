@@ -554,10 +554,10 @@ enabled = false
                 wait_for(lambda: frame(a)[2] > halves[a][2], "resize split key")
                 action("resize_split_left", a)
                 expect(a, halves[a])
-                chord("v")
+                chord("v", ctrl=True)
                 wait_for(lambda: ipc.get_window_debug(a)["client_box"]["width"] == 400, "float restore")
                 wait_for(lambda: frame(b)[2] > halves[b][2], "remaining tile fills area")
-                chord("v")
+                chord("v", ctrl=True)
                 expect(a, halves[a])
                 expect(b, halves[b])
                 chord("space", shift=True)
@@ -1216,7 +1216,7 @@ def persistence_controls():
         canvas_positions = {}
         for phase in (1, 2):
             runtime = tmp / f"run{phase}"
-            runtime.mkdir()
+            runtime.mkdir(mode=0o700)
             content = config if phase == 1 else config.replace('desktop_mode = "canvas"', 'desktop_mode = "tiling"')
             process, log = spawn_compositor(runtime, outputs=outputs, config_content=content,
                 renderer=os.getenv("REDIWM_TEST_RENDERER", "gles2"), scale=os.getenv("REDIWM_TEST_SCALE", "1"),
@@ -1334,6 +1334,8 @@ def persistence_controls():
                             click_global(panel["x"] + box["x"] + box["width"] / 2, panel["y"] + box["y"] + box["height"] / 2)
                         desktop = wait_for(lambda: next((w for w in ipc.get_widget_tree("control_center")["widgets"] if w["label"] == "Desktop"), None), "Desktop navigation")
                         click(desktop)
+                        wait_for(lambda: ipc.settings_tree()["page"] == "desktop", "Desktop page")
+                        ipc.wait_for_panel_settled("control_center")
                         tree = ipc.get_widget_tree("control_center")["widgets"]
                         assert any((w["path"] or "").endswith("/workspace_layout") for w in tree)
                         assert any((w["path"] or "").endswith("/workspace_gap") for w in tree)

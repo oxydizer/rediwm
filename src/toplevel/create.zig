@@ -9,7 +9,6 @@ const wlr = @import("wlroots");
 const sn = @import("../node.zig");
 const col = @import("../color.zig");
 const Server = @import("../Server.zig");
-const ControlCenter = @import("../control_center/panel.zig").ControlCenter;
 const chrome = @import("../chrome.zig");
 const resize = @import("../resize.zig");
 const scene_data = @import("../scene_data.zig");
@@ -134,7 +133,7 @@ pub fn create(server: *Server, xdg_toplevel: *wlr.XdgToplevel) !void {
     server.shell.client_inspection.attach(toplevel);
     switch (toplevel.backend) {
         .xdg => |*adapter| adapter.listen(),
-        .xwayland, .placeholder, .shell => {},
+        .xwayland, .placeholder => {},
     }
 }
 
@@ -175,7 +174,7 @@ pub fn createXwayland(server: *Server, xsurface: *wlr.XwaylandSurface) !void {
     finishCreate(toplevel, nodes, scene_tree);
     xsurface.data = toplevel;
     switch (toplevel.backend) {
-        .xdg, .placeholder, .shell => {},
+        .xdg, .placeholder => {},
         .xwayland => |*adapter| adapter.listen(),
     }
 }
@@ -381,53 +380,6 @@ pub fn createPlaceholder(
     }
 
     return toplevel;
-}
-
-/// A compositor-drawn window of `width`×`height` content, unmapped: the
-/// caller fills `scene_tree` with the content, then calls `mapShell`.
-pub fn createShell(server: *Server, cc: *ControlCenter, width: i32, height: i32) !*Toplevel {
-    const toplevel = try gpa.create(Toplevel);
-    errdefer gpa.destroy(toplevel);
-
-    const nodes = try createChromeNodes(server);
-    errdefer nodes.frame_tree.node.destroy();
-    const placeholder = try nodes.content_tree.createSceneTree();
-    const scene_tree = &placeholder.node;
-
-    toplevel.* = .{
-        .server = server,
-        .id = server.next_toplevel_id,
-        .backend = .{ .shell = .{
-            .control_center = cc,
-            .client_width = width,
-            .client_height = height,
-        } },
-        .frame_tree = nodes.frame_tree,
-        .shadow_tree = nodes.shadow_tree,
-        .shadow_node = nodes.shadow_node,
-        .resize_grab = nodes.resize_grab,
-        .glass_effect = nodes.glass_effect,
-        .titlebar_buffer = nodes.titlebar_buffer,
-        .frame_fills = nodes.frame_fills,
-        .border_rects = nodes.border_rects,
-        .content_tree = nodes.content_tree,
-        .scene_tree = scene_tree,
-    };
-    server.next_toplevel_id += 1;
-    finishCreate(toplevel, nodes, scene_tree);
-    return toplevel;
-}
-
-/// Maps a `createShell` window like a client's first map: rules, placement
-/// (centered on the target output unless a rule places it), focus, taskbar,
-/// foreign-toplevel handle and the open animation.
-pub fn mapShell(toplevel: *Toplevel) void {
-    toplevel.resolveInitialRules();
-    if (toplevel.open_rules.center == null) toplevel.open_rules.center = true;
-    if (toplevel.open_rules.width) |w| toplevel.backend.shell.client_width = @max(ControlCenter.min_width, @as(i32, @intCast(w)));
-    if (toplevel.open_rules.height) |h| toplevel.backend.shell.client_height = @max(ControlCenter.min_height, @as(i32, @intCast(h)));
-    if (toplevel.backend.shell.control_center) |cc| cc.resize(toplevel.backend.shell.client_width, toplevel.backend.shell.client_height);
-    toplevel.handleMapped();
 }
 
 pub fn findMatchingPlaceholder(toplevel: *Toplevel) ?*Toplevel {

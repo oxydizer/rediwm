@@ -479,10 +479,10 @@ def test_settings(s):
         ("panorama_angle", 0, "panorama_angle", 0),
         ("panorama_width", 0.99, "panorama_width", 30),
     ):
-        ui.click(name, fraction=fraction)
+        ui.click(ui.scroll_into_view(name), fraction=fraction)
         s.ipc.wait_for_panel_settled("control_center")
         assert tomllib.loads(path.read_text())["compositor"][key] == expected
-    ui.click("panorama_mode")
+    ui.click(ui.scroll_into_view("panorama_mode"))
     s.ipc.wait_for_panel_settled("control_center")
     assert ui.find("panorama_mode")["label"] == "Exit Panorama"
     image = screenshot(s, "flat")

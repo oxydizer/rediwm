@@ -140,11 +140,6 @@ pub fn handleInspectRequest(
                     result.local_x = cal.sx;
                     result.local_y = cal.sy;
                 },
-                .control_center => |cc| {
-                    result.target_type = "control_center";
-                    result.local_x = cc.sx;
-                    result.local_y = cc.sy;
-                },
                 .start_menu => |start_menu| {
                     result.target_type = "start_menu";
                     result.local_x = start_menu.sx;
@@ -264,7 +259,7 @@ pub fn handleInspectRequest(
                     .widgets = try widgets.toOwnedSlice(allocator),
                 } } };
             }
-            return .{ .err = "InvalidPanel: expected start_menu, control_center, power_menu, dock, taskbar, calendar, capture_picker, volume_popup, toast, or window" };
+            return .{ .err = "InvalidPanel: expected start_menu, power_menu, dock, taskbar, calendar, capture_picker, volume_popup, toast, or window" };
         },
         .get_client_tree => |args| {
             // Automation-gated (CommandSpec.automation), window-scoped and

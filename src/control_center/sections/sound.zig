@@ -15,7 +15,12 @@ const icon_button_size: f32 = 24;
 const icon_size: f32 = 15;
 const volume_step: f32 = 0.05;
 
+const Bass = @import("../../ipc/protocol_settings.zig").Bass;
+
 pub const Section = struct {
+    /// Bass and treble live in the compositor's audio client.
+    link: ?*@import("../compositor_link.zig") = null,
+    bass: Bass = .{},
     root: Widget = undefined,
     top_children: [2]Widget = undefined,
     body_children: [8]Widget = undefined,
@@ -226,7 +231,7 @@ pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
     out.balance_children[4].width = .{ .fixed = 76 };
     out.body_children[2] = .{ .kind = .container, .direction = .row, .gap = 10, .@"align" = .center, .height = .{ .fixed = row_height }, .children = if (can_balance) &out.balance_children else out.balance_children[0..2] };
 
-    const bass = mgr.getBass();
+    const bass = out.bass;
     out.bass_children = .{
         dimLabel(i18n.tr("Bass Boost")),
         if (bass.available) .{
@@ -341,9 +346,12 @@ fn onBalanceChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     mgr.setMasterBalance(value);
     section.balance_children[4].kind.text.content = formatBalance(&section.balance_value_buf, value);
     section.balance_children[4].markDirty();
+    // At volume 0 the server cannot hold a balance; the compositor's volume
+    // keys must know the one to bring back.
+    if (section.link) |link| link.act(.{ .balance = value }, null);
 }
 
-fn formatBass(buf: []u8, bass: audio.BassState) []const u8 {
+fn formatBass(buf: []u8, bass: Bass) []const u8 {
     if (bass.save_failed) return i18n.tr("Not saved");
     if (bass.gain == 0) return i18n.tr("Off");
     return std.fmt.bufPrint(buf, "+{d:.1} dB", .{bass.gain}) catch "?";
@@ -351,16 +359,18 @@ fn formatBass(buf: []u8, bass: audio.BassState) []const u8 {
 
 fn onBassChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const section: *Section = @ptrCast(@alignCast(owner orelse return));
-    const mgr = section.audio_mgr orelse return;
-    const applied = mgr.setBass(value);
-    const bass = mgr.getBass();
+    const link = section.link orelse return;
+    link.act(.{ .bass = value }, null);
+    var bass = section.bass;
+    bass.gain = value;
+    section.bass = bass;
     section.bass_children[1].kind.slider.value = bass.gain;
     section.bass_children[1].markDirty();
-    section.bass_children[2].kind.text.content = if (applied) formatBass(&section.bass_value_buf, bass) else i18n.tr("Unavailable");
+    section.bass_children[2].kind.text.content = formatBass(&section.bass_value_buf, bass);
     section.bass_children[2].markDirty();
 }
 
-fn formatTreble(buf: []u8, bass: audio.BassState) []const u8 {
+fn formatTreble(buf: []u8, bass: Bass) []const u8 {
     if (bass.save_failed) return i18n.tr("Not saved");
     if (bass.treble == 0) return i18n.tr("Off");
     return std.fmt.bufPrint(buf, "{s}{d:.1} dB", .{ if (bass.treble > 0) "+" else "", bass.treble }) catch "?";
@@ -368,12 +378,14 @@ fn formatTreble(buf: []u8, bass: audio.BassState) []const u8 {
 
 fn onTrebleChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const section: *Section = @ptrCast(@alignCast(owner orelse return));
-    const mgr = section.audio_mgr orelse return;
-    const applied = mgr.setTreble(value);
-    const bass = mgr.getBass();
+    const link = section.link orelse return;
+    link.act(.{ .treble = value }, null);
+    var bass = section.bass;
+    bass.treble = value;
+    section.bass = bass;
     section.treble_children[1].kind.slider.value = bass.treble;
     section.treble_children[1].markDirty();
-    section.treble_children[2].kind.text.content = if (applied) formatTreble(&section.treble_value_buf, bass) else i18n.tr("Unavailable");
+    section.treble_children[2].kind.text.content = formatTreble(&section.treble_value_buf, bass);
     section.treble_children[2].markDirty();
 }
 

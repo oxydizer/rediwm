@@ -1,5 +1,6 @@
 //! Event-driven bridge from workspace membership to pure split geometry.
 const std = @import("std");
+const welcome_app_id = @import("session/settings_app.zig").welcome_app_id;
 const wl = @import("wayland").server.wl;
 const Server = @import("Server.zig");
 const Top = @import("Toplevel.zig");
@@ -46,7 +47,7 @@ pub const Floating = struct {
 
 pub fn isFloating(top: *const Top) bool {
     const facts: Floating = .{
-        .welcome = top.backend == .shell and top.backend.shell.welcome,
+        .welcome = std.mem.eql(u8, top.appId(), welcome_app_id),
         .override = top.auto_float_override,
         .dialog = top.auto_float,
         .rule = top.live_rules.floating,
@@ -537,7 +538,7 @@ pub fn snapsIntoStrip(top: *Top, workspace: u8) bool {
     return scrolling.scrolling(top.server, workspace) and top.layout() == .floating and
         top.in_world and !top.minimized and !top.fullscreen and
         top.parentWindow() == null and !top.currentIdentity().dialog and
-        !(top.backend == .shell and top.backend.shell.welcome);
+        !std.mem.eql(u8, top.appId(), welcome_app_id);
 }
 
 pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile) !?PreparedDrop {

@@ -318,7 +318,7 @@ fn finish(self: *Brightness, level: ?f32) void {
     if (level) |confirmed| {
         if (request == .steps and self.kind == .screen) @import("osd.zig").show(server, .{ .kind = .brightness, .level = confirmed });
     } else if (request != .query) server.power_policy.failed(@import("i18n").tr("Brightness could not be changed. Check backlight support and permissions."));
-    if (server.input.open_control_center) |cc| cc.refresh();
+    server.settingsChanged();
     if (server.locker) |lock| lock.controlsChanged();
     if (self.kind == .screen and request == .query and level != null) {
         if (server.idle) |idle| if (idle.dimmed and !idle.isBlanked()) server.power_policy.dim();

@@ -1,11 +1,11 @@
 //! Appearance dock callbacks.
 
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const layout = @import("ui").layout;
 const Widget = layout.Widget;
-const main = @import("../../main.zig");
+const main = @import("memory");
 const setting_save = @import("config").setting_save;
 const loader = @import("config").loader;
 const dock_mod = @import("../../Dock.zig");
@@ -38,9 +38,6 @@ pub fn onDockOpacityChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     server.config.compositor.dock_opacity = opacity;
     self.px[px_dock_opacity].header_children[1].kind.text.content = std.fmt.bufPrint(&self.px[px_dock_opacity].value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(opacity * 100)))}) catch "?";
     self.px[px_dock_opacity].header_children[1].markDirty();
-    var iterator = server.outputs.iterator(.forward);
-    while (iterator.next()) |output| output.dock.invalidate();
-    server.scheduleFrames();
     if (@import("../slider_live.zig").hold(self.cc, "dock_opacity")) return;
     save_jobs.queue(server, setting_save.saveCompositor, .{ "dock_opacity", opacity }, .{}) catch |err| {
         std.log.warn("could not save dock_opacity: {}", .{err});
@@ -82,10 +79,6 @@ pub fn onDockHeightChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const formatted = std.fmt.bufPrint(&self.px[px_dock_height].value_buf, "{d}px", .{height}) catch "?";
     self.px[px_dock_height].header_children[1].kind.text.content = formatted;
     self.px[px_dock_height].header_children[1].markDirty();
-    if (server.input.window_menu.dock != null) server.input.window_menu.close();
-    var iterator = server.outputs.iterator(.forward);
-    while (iterator.next()) |output| output.dock.invalidate();
-    server.scheduleFrames();
 }
 
 pub fn updateDockZoomLabel(self: *Section) void {
@@ -105,9 +98,6 @@ pub fn onDockHoverZoomChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     }
     server.config.compositor.dock_hover_zoom = zoom;
     updateDockZoomLabel(self);
-    var iterator = server.outputs.iterator(.forward);
-    while (iterator.next()) |output| output.dock.invalidate();
-    server.scheduleFrames();
 }
 
 fn commitDock(server: *Server, comptime key: []const u8, value: @FieldType(loader.CompositorConfig, key)) void {
@@ -119,19 +109,7 @@ fn commitDock(server: *Server, comptime key: []const u8, value: @FieldType(loade
                 if (target.input.open_control_center) |cc| cc.refresh();
                 return;
             };
-            const reserved = dock_mod.reserves(&target.config.compositor);
             @field(target.config.compositor, key) = saved;
-            if (comptime std.mem.eql(u8, key, "dock_enabled") or
-                std.mem.eql(u8, key, "dock_auto_hide") or
-                std.mem.eql(u8, key, "dock_position") or
-                std.mem.eql(u8, key, "dock_height"))
-            {
-                if (reserved or dock_mod.reserves(&target.config.compositor)) target.applyTaskbarPosition();
-            }
-            if (target.input.window_menu.dock != null) target.input.window_menu.close();
-            var outputs = target.outputs.iterator(.forward);
-            while (outputs.next()) |output| output.dock.invalidate();
-            target.scheduleFrames();
             if (target.input.open_control_center) |cc| cc.refresh();
         }
     };

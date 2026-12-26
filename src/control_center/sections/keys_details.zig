@@ -44,7 +44,7 @@ fn selectLocation(raw: ?*anyopaque, _: usize, index: usize) void {
 fn copy(raw: ?*anyopaque, _: usize) void {
     const cc = keys_page.owner(raw);
     const item = keys_page.chosen(&cc.key_settings) orelse return;
-    @import("../../clipboard.zig").copyText(cc.server, item.public_key);
+    cc.copyText(item.public_key);
     cc.key_settings.message = i18n.tr("Public key copied.");
     cc.refresh();
 }

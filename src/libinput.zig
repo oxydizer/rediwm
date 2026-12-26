@@ -293,6 +293,8 @@ pub fn setTapButtonMap(device: *wlr.InputDevice, map: TapButtonMap) SetResult {
         .lmr => c.LIBINPUT_CONFIG_TAP_MAP_LMR,
         .lrn => c.LIBINPUT_CONFIG_TAP_MAP_LRN,
     };
+    // `device_default` never equals what the getter above reports.
+    if (mode == c.libinput_device_config_tap_get_button_map(dev)) return .applied;
     return result(c.libinput_device_config_tap_set_button_map(dev, mode));
 }
 
@@ -318,5 +320,7 @@ pub fn setTapDragFingers(device: *wlr.InputDevice, fingers: TapDragFingers) SetR
         .single_two => c.LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_AND_TWO_FINGER,
         .single_two_three => c.LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_TWO_THREE_FINGER,
     };
+    // `device_default` never equals what the getter above reports.
+    if (mode == c.libinput_device_config_tap_get_multi_finger_drag_enabled(dev)) return .applied;
     return result(c.libinput_device_config_tap_set_multi_finger_drag_enabled(dev, mode));
 }

@@ -118,7 +118,7 @@ pub fn sync(self: *Self, out: *Output) void {
         const letter: []const u8 = if (first) "A" else "B";
         if (!compact) renderer.drawTextCentered(0, 0, 28, height, .{ .content = letter, .font_size = 14, .color = if (key.active) palette.accent else palette.fg });
         h.mode = .{ .kind = .{ .button = .{ .label = if (compact) letter else labels[@backingInt(zone.mode)].get(), .selected = key.active, .owner = out, .id = slot, .on_click = cycleMode } }, .computed_x = mode_x, .computed_y = 2, .computed_width = mode_width, .computed_height = height - 4 };
-        if (mode_width >= 350) h.mode.kind = .{ .segmented = .{ .labels = @import("control_center/panel.zig").translatedLabels(&labels), .selected = @backingInt(zone.mode), .owner = out, .id = slot, .on_change = selectMode } };
+        if (mode_width >= 350) h.mode.kind = .{ .segmented = .{ .labels = i18n.labels(&labels), .selected = @backingInt(zone.mode), .owner = out, .id = slot, .on_change = selectMode } };
         h.settings = .{ .kind = .{ .button = .{ .variant = .ghost, .icon = .settings, .icon_scale = 0.56, .label = i18n.tr("Zone settings"), .owner = out, .id = slot, .on_click = openSettings } }, .computed_x = cog_x, .computed_y = 2, .computed_width = cog_width, .computed_height = height - 4 };
         h.zoom = .{ .kind = .{ .stepper = .{ .min = 50, .max = 150, .step = 5, .unit = "%", .value = @floatFromInt(zone.zoom), .owner = out, .id = slot, .on_change = zoomChanged } }, .computed_x = w - zone_width - 4, .computed_y = 2, .computed_width = zone_width, .computed_height = height - 4 };
         ui.paint.paint(&h.mode, &renderer);
@@ -151,7 +151,7 @@ pub fn sync(self: *Self, out: *Output) void {
 
 fn openSettings(raw: ?*anyopaque, id: usize) void {
     const out: *Output = @ptrCast(@alignCast(raw orelse return));
-    @import("control_center/sections/zone_wallpaper.zig").open(out, @intCast(id));
+    @import("session/settings_app.zig").open(out, .{ .zone = @intCast(id) });
 }
 
 fn cycleMode(raw: ?*anyopaque, id: usize) void {

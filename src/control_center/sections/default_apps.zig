@@ -1,4 +1,4 @@
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const i18n = @import("i18n");
 const std = @import("std");
@@ -6,7 +6,7 @@ const panel = @import("../panel.zig");
 const ui = @import("ui");
 const defaults = @import("../../config_runtime/default_apps.zig");
 const W = ui.layout.Widget;
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 
 pub const Section = struct {
     arena: std.heap.ArenaAllocator = .init(gpa),

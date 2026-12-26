@@ -30,7 +30,7 @@ fn setMaximizedRouted(toplevel: *Toplevel, output: *Output, animate: bool) void 
     switch (toplevel.backend) {
         .xdg => |*adapter| _ = adapter.xdg_toplevel.setMaximized(true),
         .xwayland => |*adapter| adapter.xsurface.setMaximized(true, true),
-        .placeholder, .shell => {},
+        .placeholder => {},
     }
 
     if (in_strip) {
@@ -97,7 +97,7 @@ pub fn setFullscreenOn(toplevel: *Toplevel, output: *Output) void {
     switch (toplevel.backend) {
         .xdg => |*adapter| _ = adapter.xdg_toplevel.setFullscreen(true),
         .xwayland => |*adapter| adapter.xsurface.setFullscreen(true),
-        .placeholder, .shell => {},
+        .placeholder => {},
     }
 
     if (in_strip) {
@@ -150,7 +150,7 @@ pub fn setMaximized(toplevel: *Toplevel, maximizing: bool) void {
         switch (toplevel.backend) {
             .xdg => |*adapter| _ = adapter.xdg_toplevel.setMaximized(false),
             .xwayland => |*adapter| adapter.xsurface.setMaximized(false, false),
-            .placeholder, .shell => {},
+            .placeholder => {},
         }
         toplevel.maximize_target = null;
         const saved = toplevel.maximize_restore;
@@ -439,7 +439,7 @@ pub fn clearMaximized(toplevel: *Toplevel) void {
     switch (toplevel.backend) {
         .xdg => |*adapter| _ = adapter.xdg_toplevel.setMaximized(false),
         .xwayland => |*adapter| adapter.xsurface.setMaximized(false, false),
-        .placeholder, .shell => {},
+        .placeholder => {},
     }
     toplevel.maximize_target = null;
     toplevel.maximize_restore = null;
@@ -504,7 +504,7 @@ fn leaveFullscreen(toplevel: *Toplevel, restore: bool) void {
     switch (toplevel.backend) {
         .xdg => |*adapter| _ = adapter.xdg_toplevel.setFullscreen(false),
         .xwayland => |*adapter| adapter.xsurface.setFullscreen(false),
-        .placeholder, .shell => {},
+        .placeholder => {},
     }
     toplevel.fullscreen_target = null;
     const saved = toplevel.fullscreen_restore;

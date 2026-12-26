@@ -1,11 +1,11 @@
 //! Appearance taskbar items: the reorderable list and its drag handling.
 
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const layout = @import("ui").layout;
 const Widget = layout.Widget;
-const main = @import("../../main.zig");
+const main = @import("memory");
 const panel = @import("../panel.zig");
 const setting_save = @import("config").setting_save;
 const taskbar_items = @import("config").taskbar_items;
@@ -57,7 +57,7 @@ pub fn itemName(item: taskbar_items.Item, comptime suffix: []const u8) []const u
 pub fn syncItems(out: *Section, items: taskbar_items.Config, dragged: ?usize) bool {
     const pal = panel.palette();
     var presence = if (out.cc.server.network) |manager| manager.presence() else taskbar_items.Presence{};
-    presence.transfers = if (out.cc.server.transfers) |client| client.model.present() else false;
+    presence.transfers = out.cc.server.state.transfers;
     for (&out.item_rows, &out.item_controls, items.order, 0..) |*row, *controls, item, i| {
         const lifted = dragged == i;
         row.name = itemName(item, "_row");
@@ -217,7 +217,6 @@ pub fn ItemToggle(comptime index: usize) type {
 pub fn itemsSaved(server: *Server, items: taskbar_items.Config, result: anyerror!void) void {
     if (result) |_| {
         server.config.compositor.taskbar_items = items;
-        server.refreshTaskbarsGeometry();
     } else |err| {
         std.log.warn("could not save taskbar items: {}", .{err});
     }
