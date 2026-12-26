@@ -51,11 +51,13 @@ wlroots bindings in `src/wlr/AGENTS.md`.
   `python3 tests/photo_decode.py` and `tests/format_decode.py` the worker.
   Files and Images decode everything there too. Only FreeBSD, which has no
   worker, builds and links GdkPixbuf (`src/images/pixbuf.zig`).
+  No C code reads a PNG in the compositor on Linux: icons, avatars and cursor
+  images use `png.zig`.
 * **libheif is optional and opened at run time** (`src/images/heif.zig`), only
   by the worker and only for a HEIC or AVIF file. Never link it: a missing
   library would then stop every picture.
-  Still decoded in the compositor: icons that `png.zig` refuses, through Cairo.
-* `png.zig` reads only 8-bpc non-interlaced truecolor(+alpha).
+* `png.zig` reads every PNG kind, without color profiles. A crash in it ends the
+  session, so fuzz any change to it.
 
 ## Memory
 
