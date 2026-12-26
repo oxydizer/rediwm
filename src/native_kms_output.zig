@@ -14,7 +14,7 @@ const Cursor = c.struct_direct_cursor;
 const Image = ?*c.pixman_image_t;
 pub const has_gpu = @hasDecl(c, "kms_gpu_create");
 const Gpu = if (has_gpu) ?*c.struct_kms_gpu else ?*anyopaque;
-const LiveOverlay = if (has_gpu) @import("native_kms_overlay_probe.zig").Live else struct {};
+const LiveOverlay = if (has_gpu) @import("native_kms_overlay.zig").Live else struct {};
 const Hdr = if (has_gpu) ?*c.struct_kms_hdr else ?*anyopaque;
 
 const Scanout = struct {
