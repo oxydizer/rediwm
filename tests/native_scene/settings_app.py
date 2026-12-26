@@ -19,7 +19,7 @@ PITCH = 1280 * 4 + 64
 KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
 LEFT = 0x110
 KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 108, 103, 28, 14
-KEY_1, KEY_2, KEY_SUPER = 2, 3, 125
+KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
 # Continues the harness's [input] section.
 CONFIG = """pointer_speed = 0.25
@@ -687,6 +687,77 @@ def check_preview_race(clint, runtime):
     wait(lambda: clint.state()["key_repeat_rate"] == rate, "saved settings")
 
 
+def check_preview_owner(clint, runtime):
+    """What a preview shows goes away, whatever becomes of the ones after it."""
+    text = clint.config.read_text()
+    rate = clint.state()["key_repeat_rate"]
+    line = f"key_repeat_rate = {rate}"
+    shown = text.replace(line, "key_repeat_rate = 77")
+    now = lambda: clint.state()["key_repeat_rate"]
+    # Replaced by text that cannot be read, while its owner is still there.
+    with IPCClient(clint.path) as first, IPCClient(clint.path) as second:
+        assert clint.ask({"preview": shown}, first) is None
+        wait(lambda: now() == 77, "first preview")
+        assert clint.ask({"preview": "[input\nkey_repeat_rate = = 9"}, second) is None
+        wait(lambda: now() == rate, "saved settings after an unreadable preview")
+        assert clint.ask({"preview": shown}, second) is None
+        wait(lambda: now() == 77, "a readable one after it")
+        # A slip in one's own drag keeps the last good step, and the owner.
+        assert clint.ask({"preview": "[input"}, second) is None
+        time.sleep(.3)
+        assert now() == 77
+    wait(lambda: now() == rate, "saved settings when it left")
+    # Refused, since the queue is full: the first one still owns the screen. Its
+    # end does not fit in the queue either, and must not be forgotten.
+    with IPCClient(clint.path) as second, (runtime / "rediwm-config.lock").open("a") as lock:
+        with IPCClient(clint.path) as first:
+            assert clint.ask({"preview": shown}, first) is None
+            wait(lambda: now() == 77, "preview before the full queue")
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for _ in range(200):
+                if clint.ask({"preview": shown}, first):
+                    break
+            else:
+                raise AssertionError("the queue never filled up")
+            assert clint.ask({"preview": shown}, second), "refused"
+        time.sleep(.1)
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        wait(lambda: now() == rate, "saved settings after a full queue")
+
+
+def check_lost_keyboard(clint, ui, runtime):
+    """Unplugging a keyboard with Alt down does not accept the window switcher."""
+    def focused():
+        lines = [line for line in ui.log.read_text(errors="replace").splitlines() if "wl_keyboard" in line]
+        return next((".enter(" in line for line in reversed(lines) if ".enter(" in line or ".leave(" in line), False)
+
+    def switch():
+        ui.inject("k", KEY_ALT, 1)
+        ui.inject("k", KEY_TAB, 1)
+        ui.inject("k", KEY_TAB, 0)
+        time.sleep(.3)
+
+    peer = TouchPeer(runtime, "native-kms")
+    try:
+        peer.wait("ready")
+        time.sleep(.5)  # mapped and drawn
+        first = focused()
+        switch()
+        assert focused() == first, "chosen before Alt came up"
+        ui.inject("k", KEY_ALT, 0)
+        wait(lambda: focused() != first, "a real release chooses the other window")
+        # The first window is selected now, and nobody lets go of Alt.
+        switch()
+        ui.inject("r", KEYBOARD)
+        time.sleep(.3)
+        ui.inject("a", KEYBOARD)
+        time.sleep(.5)
+        assert focused() != first, "the lost keyboard chose a window"
+    finally:
+        peer.close()
+    ui.fills(1280)
+
+
 def check_spawn(clint, root):
     made = root / "made by spawn"
     clint.ipc.request(raw_cmd={"version": 1, "id": 5, "command": "spawn", "params": {"argv": ["touch", str(made)]}})
@@ -794,7 +865,9 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_preview(clint)
     check_preview_theme(clint, displays, storage)
     check_preview_race(clint, path.parent)
+    check_preview_owner(clint, path.parent)
     check_held_keys(clint, ui, commands)
+    check_lost_keyboard(clint, ui, path.parent)
     check_held_touch(clint, ui, path.parent)
     check_nonsense(clint, server)
     check_lock(clint, launch, env, locker)

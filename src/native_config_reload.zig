@@ -32,6 +32,9 @@ pub const State = struct {
     preview: Preview = .{},
     /// Preferences were applied without their theme (`apply`).
     look_stale: bool = false,
+    /// Reading the saved file could not be queued. The next finished read asks
+    /// again.
+    owed: bool = false,
     /// The mode in the file. The session can have another for now.
     saved_mode: loader.DesktopMode = .classic,
     /// Settings whose displays still work, after a file named a mode the
@@ -48,11 +51,18 @@ pub const State = struct {
 const Preview = struct {
     client: ?u64 = null,
     ticket: u64 = 0,
+    /// The session whose text is on the screen. It stays there until another
+    /// text or the file replaces it, also after its session ended.
+    shown: ?u64 = null,
 
-    fn begin(self: *Preview, client: u64) u64 {
-        if (self.client != client) self.ticket += 1;
+    /// The ticket for `client`'s next step. It counts from `begin` on.
+    fn next(self: Preview, client: u64) u64 {
+        return if (self.client == client) self.ticket else self.ticket + 1;
+    }
+
+    fn begin(self: *Preview, client: u64) void {
+        self.ticket = self.next(client);
         self.client = client;
-        return self.ticket;
     }
 
     fn end(self: *Preview, client: u64) bool {
@@ -63,6 +73,13 @@ const Preview = struct {
 
     fn shows(self: Preview, ticket: u64) bool {
         return self.client != null and self.ticket == ticket;
+    }
+
+    /// The current session's text cannot be read. True: an earlier session's
+    /// is still shown, and nobody is left to take it down.
+    fn failed(self: Preview) bool {
+        const shown = self.shown orelse return false;
+        return shown != self.ticket;
     }
 };
 
@@ -131,13 +148,20 @@ pub fn request(self: *Host, purpose: enum { saved, theme }) void {
         state.dirty = true;
         return;
     }
-    submit(self, null, null, purpose == .theme) catch |err| return log.warn("could not reload the config: {t}", .{err});
+    submit(self, null, null, purpose == .theme) catch |err| {
+        state.owed = true;
+        return log.warn("could not reload the config: {t}", .{err});
+    };
+    state.owed = false;
     if (purpose == .saved) state.inflight = true;
 }
 
 /// Shows config text nobody saved. Any real save replaces it.
 pub fn preview(self: *Host, client: u64, text: []const u8) !void {
-    try submit(self, text, self.config_reload.preview.begin(client), false);
+    const state = &self.config_reload.preview;
+    try submit(self, text, state.next(client), false);
+    // Only now: a refused step must not take over what another client shows.
+    state.begin(client);
 }
 
 /// The saved file is what counts again: the preview ended, or its client left.
@@ -182,6 +206,8 @@ const Load = struct {
 
     pub fn complete(self: *Load, host: *Host) void {
         const state = &host.config_reload;
+        // Its place in the queue is free now.
+        defer if (state.owed) request(host, .saved);
         if (self.preview) |ticket| {
             if (!state.preview.shows(ticket)) return;
         } else if (!self.theme_changed) {
@@ -191,8 +217,15 @@ const Load = struct {
                 return request(host, .saved);
             }
         }
-        const loaded = self.result catch |err| return log.warn("keeping the previous config: {t}", .{err});
+        const loaded = self.result catch |err| {
+            if (self.preview != null and state.preview.failed()) {
+                log.warn("ending a preview that cannot be read: {t}", .{err});
+                return request(host, .saved);
+            }
+            return log.warn("keeping the previous config: {t}", .{err});
+        };
         self.result = error.Transferred;
+        state.preview.shown = self.preview;
         const look = self.look;
         self.look = null;
         apply(host, loaded, look, self.theme_changed);
@@ -398,18 +431,46 @@ test "native config preview drops steps of a session that ended" {
     const t = std.testing;
     var preview_state: Preview = .{};
     // A leaves while its text is still being read, and B has started since.
-    const first = preview_state.begin(1);
+    const first = started(&preview_state, 1);
     try t.expect(preview_state.shows(first) and preview_state.end(1));
     try t.expect(!preview_state.shows(first));
-    const second = preview_state.begin(2);
+    const second = started(&preview_state, 2);
     try t.expect(!preview_state.shows(first) and preview_state.shows(second));
     try t.expect(!preview_state.end(1) and preview_state.shows(second));
     // One drag is one session: a slow machine still shows its steps.
-    try t.expectEqual(second, preview_state.begin(2));
+    try t.expectEqual(second, started(&preview_state, 2));
     // B replaced without ending, then the file was read again.
-    const third = preview_state.begin(3);
+    const third = started(&preview_state, 3);
     try t.expect(!preview_state.shows(second) and preview_state.shows(third));
     preview_state.client = null;
     try t.expect(!preview_state.shows(third));
-    try t.expect(preview_state.begin(3) != third and !preview_state.shows(third));
+    try t.expect(started(&preview_state, 3) != third and !preview_state.shows(third));
+}
+
+test "native config preview keeps the owner of what is shown" {
+    const t = std.testing;
+    var state: Preview = .{};
+    const first = started(&state, 1);
+    state.shown = first;
+    // B's step could not be queued: A still ends its own preview.
+    try t.expect(state.next(2) != first and state.shows(first));
+    // One unreadable step of A's own drag leaves the last good one, and A.
+    try t.expect(!state.failed() and state.end(1));
+    // B took over but cannot be read: A's text has to go.
+    state.shown = started(&state, 1);
+    _ = started(&state, 2);
+    try t.expect(state.failed() and !state.end(1));
+    // The same with a session between them that never got to the screen.
+    _ = started(&state, 3);
+    try t.expect(state.failed());
+    // Nothing shown, nothing to take down.
+    state.shown = null;
+    try t.expect(!state.failed());
+}
+
+fn started(state: *Preview, client: u64) u64 {
+    const ticket = state.next(client);
+    state.begin(client);
+    std.debug.assert(state.ticket == ticket);
+    return ticket;
 }

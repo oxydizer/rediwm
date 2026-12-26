@@ -11,6 +11,7 @@ const state_note = @import("native_state_note.zig");
 const note = state_note.changed;
 const HeldKeys = @import("native_held_keys.zig").For(?*c.struct_libinput_device);
 const keyboard_group = @import("native_keyboard_group.zig");
+const switcher = @import("native_switcher.zig");
 const alloc = std.heap.c_allocator;
 const Seat = c.struct_seat;
 const Server = c.struct_server;
@@ -272,7 +273,10 @@ const Input = struct {
     // what it did not, so that no key stays down for the seat or a client.
     fn releaseKeys(self: *Input, device: ?*c.struct_libinput_device) void {
         const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
-        var codes = self.held.remove(device).iterator(.{});
+        const left = self.held.remove(device);
+        // Losing the keyboard is not a choice of the window that was selected.
+        if (left.findFirstSet() != null) switcher.dismiss(self.seat);
+        var codes = left.iterator(.{});
         while (codes.next()) |code| self.sendKey(@intCast(code), false, time);
         if (!self.held.any()) state_note.settled(self.seat.server);
     }
