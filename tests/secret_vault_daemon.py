@@ -734,8 +734,162 @@ def run_libsecret(binary):
             stop(bus)
 
 
+def run_controlled(binary):
+    """Actual fixture exec + owned headless prompt on an isolated private bus."""
+    if not Path("/proc/self/fd").exists():
+        raise SystemExit("Controlled fixture FD custody test needs procfs.")
+    with tempfile.TemporaryDirectory(prefix="rediwm-vault-daemon-") as directory:
+        root = Path(directory)
+        vault = root / "vault"
+        vault.mkdir(mode=0o700)
+        env = dict(os.environ, HOME=directory, XDG_RUNTIME_DIR=directory,
+                   XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
+                   XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
+        for name in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+            env.pop(name, None)
+        address = f"unix:path={root / 'bus'}"
+        conf = root / "bus.conf"
+        conf.write_text(f"""<busconfig>
+<type>session</type><listen>{address}</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
+</busconfig>""")
+        # Existing fixture spawn adapter allows exactly this basename. This
+        # executable is disposable, headless, and knows only the seeded test
+        # password; it is never installed or used for a live prompt.
+        prompt = root / "rediwm-secret-prompt-ui-fixture"
+        prompt.write_text(f"#!{sys.executable}\n" + r'''
+import os, stat, struct, sys, time
+from pathlib import Path
+root = Path(os.environ["XDG_RUNTIME_DIR"])
+generation = int(sys.argv[-1])
+assert sys.argv[1:-1] == ["--synthetic-prompt-pipe", "3", "--unlock", "--status-fd", "4", "--managed-generation"]
+assert stat.S_ISFIFO(os.fstat(3).st_mode) and stat.S_ISFIFO(os.fstat(4).st_mode)
+extra = []
+for value in os.listdir("/proc/self/fd"):
+    fd = int(value)
+    if fd <= 4:
+        continue
+    try:
+        os.fstat(fd)
+    except OSError:
+        continue
+    extra.append(fd)
+assert not extra, extra
+marker = root / ("child-" + str(generation))
+tmp = marker.with_suffix(".tmp")
+tmp.write_text(str(os.getpid()))
+tmp.replace(marker)
+trigger = root / ("submit-" + str(generation))
+deadline = time.monotonic() + 30
+while not trigger.exists() and time.monotonic() < deadline:
+    time.sleep(.01)
+if not trigger.exists():
+    raise SystemExit(2)
+password = b"synthetic private-bus vault password"
+frame = struct.pack("<8sBB2xQHH", b"RDIPRM\x01\x00", 1, 1, generation, len(password), 0) + password
+assert os.write(3, frame) == len(frame)
+os.close(3)
+while time.monotonic() < deadline:
+    try:
+        if os.read(4, 128):
+            break
+        raise SystemExit(3)
+    except BlockingIOError:
+        time.sleep(.01)
+os.close(4)
+''')
+        prompt.chmod(0o700)
+        def stop(child):
+            if child is not None and child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+        def ready(child):
+            for _ in range(100):
+                assert child.poll() is None, "controlled fixture exited before ready"
+                reply = subprocess.run(
+                    ["gdbus", "call", "--address", address, "--dest", SERVICE,
+                     "--object-path", ROOT, "--method", IFACE + ".ReadAlias", "default", "--timeout", "2"],
+                    capture_output=True, text=True, timeout=4)
+                if reply.returncode == 0:
+                    assert COLLECTION in reply.stdout
+                    return
+                time.sleep(.025)
+            raise AssertionError("controlled fixture was not ready")
+        bus = seed = daemon = None
+        parent = inherited = None
+        log = root / "controlled.log"
+        try:
+            bus = subprocess.Popen(["dbus-daemon", "--nofork", f"--config-file={conf}"], env=env)
+            for _ in range(100):
+                if (root / "bus").exists():
+                    break
+                assert bus.poll() is None
+                time.sleep(.025)
+            assert (root / "bus").exists()
+            base = [binary, "--fixture-bus", address, "--fixture-dir", vault]
+            seed = subprocess.Popen(base + ["--seed"], env=env)
+            ready(seed)
+            stop(seed)
+            parent, inherited = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            with log.open("wb") as output:
+                daemon = subprocess.Popen(base + ["--locked-prompt-controlled", str(prompt),
+                                          "--lifecycle-fd", str(inherited.fileno())],
+                                          env=env, pass_fds=(inherited.fileno(),), stdout=output,
+                                          stderr=subprocess.STDOUT)
+            inherited.close()
+            inherited = None
+            ready(daemon)
+            sequence = 0
+            def send(event):
+                nonlocal sequence
+                sequence += 1
+                packet = struct.pack("<4sBB2xQ", b"RDSL", 1, event, sequence)
+                assert parent.send(packet) == len(packet)
+            def wait_child(path):
+                marker = root / ("child-" + path.rsplit("/", 1)[-1])
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    assert daemon.poll() is None, "daemon exited while starting child"
+                    if marker.exists():
+                        pid = int(marker.read_text())
+                        assert Path(f"/proc/{pid}").exists(), "child already exited"
+                        return pid
+                    time.sleep(.025)
+                raise AssertionError("owned child did not establish private-only descriptor custody")
+            def reap(pid):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and Path(f"/proc/{pid}").exists():
+                    time.sleep(.025)
+                assert not Path(f"/proc/{pid}").exists(), "owned child still running or unreaped"
+            def submit(path):
+                (root / ("submit-" + path.rsplit("/", 1)[-1])).touch()
+            persistent_sessions(address, None, lifecycle=(send, wait_child, reap, submit, parent.close))
+            assert daemon.wait(timeout=10) == 0
+            reply = subprocess.run(
+                ["gdbus", "call", "--address", address, "--dest", SERVICE,
+                 "--object-path", ROOT, "--method", IFACE + ".ReadAlias", "default", "--timeout", "2"],
+                capture_output=True, text=True, timeout=4)
+            assert reply.returncode != 0, "fixture bus name survived supervisor EOF"
+            assert log.read_text().count("synthetic prompt child reaped (collected)") >= 2
+            print("PASS: lifecycle exec custody; actual session, item and prompt route retirement; child kill/reap; fresh synthetic auth only; suspend/resume locked; supervisor EOF drops private name")
+        finally:
+            for endpoint in (parent, inherited):
+                if endpoint is not None:
+                    endpoint.close()
+            for child in (daemon, seed, bus):
+                stop(child)
+            if log.exists():
+                print(log.read_text())
+
+
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[2] == "--libsecret":
+    if len(sys.argv) == 3 and sys.argv[2] == "--controlled":
+        run_controlled(sys.argv[1])
+    elif len(sys.argv) == 3 and sys.argv[2] == "--libsecret":
         run_libsecret(sys.argv[1])
     elif len(sys.argv) == 4 and sys.argv[3] == "--owned":
         run_owned_graphical(sys.argv[1], sys.argv[2])
