@@ -148,6 +148,7 @@ pub const Host = struct {
     guard: ?*Guard = null,
     managed_seat: bool,
     supervised_session: bool = false,
+    startup: @import("native_startup.zig") = .{},
     session_clients: native_session.Clients = .{},
     settings_portal: SettingsPortal.Service = .{},
     xserver: @import("native_xserver.zig") = .{},
@@ -239,6 +240,7 @@ pub const Host = struct {
     const startX11 = session_callbacks.startX11;
     const x11Display = session_callbacks.x11Display;
     const sessionReady = session_callbacks.sessionReady;
+    const startupReached = session_callbacks.startupReached;
     const announceLock = session_callbacks.announceLock;
     const wantsInhibitor = session_callbacks.wantsInhibitor;
     const lockForSleep = session_callbacks.lockForSleep;
@@ -680,7 +682,7 @@ pub fn main(init: std.process.Init) u8 {
         std.fmt.bufPrintSentinel(&name, "native-session-{d}", .{@import("c").getpid()}, 0) catch return 1
     else
         std.mem.span(args[args.len - 1]);
-    var host = Host{ .io = init.io, .env = env, .socket = socket, .managed_seat = managed, .supervised_session = supervised };
+    var host = Host{ .startup = .init(env), .io = init.io, .env = env, .socket = socket, .managed_seat = managed, .supervised_session = supervised };
     host.xserver.launch.glamor = x11 == .gl;
     if (env.getPosix("REDIWM_NATIVE_BENCH_FD")) |value| {
         // Only a deliberately isolated supervised KMS launch may opt in.
@@ -704,6 +706,7 @@ pub fn main(init: std.process.Init) u8 {
     native_session.applyRegion(env, if (host.preferences) |*prefs| prefs else null);
     const callbacks = native.struct_desktop_host{
         .context = &host,
+        .startup = Host.startupReached,
         .clipboard_limit = kit.window.clipboard_limit,
         .clipboard_send = Host.clipboardSend,
         .clipboard_retire = Host.clipboardRetire,

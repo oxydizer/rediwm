@@ -1,6 +1,8 @@
 """Private login-manager tests. No real login bus, GPU, input device or suspend."""
 import select
 import socket
+import time
+from pathlib import Path
 
 from ipc_client import stop_process
 from power import FakeLines, start_fake
@@ -26,8 +28,12 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
     driver_env.update(REDIWM_SESSION_FD=str(endpoint.fileno()),
                       REDIWM_NATIVE_CARD="/dev/dri/by-path/fixture-only-card")
     driver_env.pop("WAYLAND_DISPLAY")
+    wallpaper = Path(__file__).resolve().parents[2] / "assets/wallpapers/wallpaper-gold.png"
     with open(env["REDIWM_CONFIG"], "a") as config:
-        config.write(f'[compositor]\nlock_on_suspend = {"true" if scenario == "sleep" else "false"}\n'
+        config.write('[compositor]\n')
+        if scenario == "startup":
+            config.write(f'wallpaper = "{wallpaper}"\n')
+        config.write(f'lock_on_suspend = {"true" if scenario == "sleep" else "false"}\n'
                      '[theme]\nlock_bg = "#183756"\n')
     return FakeLines(mock), reports
 
@@ -68,3 +74,41 @@ def check(display, scenario, lines, reports):
     assert {display.event("disabled"), display.event("disabled")} == {0, 1}
     assert display.event("released") == 0
     print(f"Native {scenario} passed: session isolation, LockedHint, dual-head coverage and ignored Unlock")
+
+
+def startup_steps(log):
+    """What the session log says, as (step, ms since the sign-in)."""
+    lines = [line.split("clint-startup ")[1].split() for line in log.read_text().splitlines() if "clint-startup " in line]
+    return [(step, int(login.removeprefix("login_ms="))) for step, _, login in lines]
+
+
+def check_startup(display, commands, reports, log):
+    """Another session is in front until the seat becomes active."""
+    from supervised import acknowledge
+
+    def reached(step):
+        deadline = time.monotonic() + 10
+        while step not in dict(startup_steps(log)):
+            assert time.monotonic() < deadline and display.server.poll() is None, (step, log.read_text()[-2000:])
+            time.sleep(.02)
+
+    reached("seat_open")
+    time.sleep(.3)
+    assert [step for step, _ in startup_steps(log)] == ["seat_open"], "nothing is drawn before the seat is active"
+    commands.sendall(b"e")
+    display.event("enabled")
+    acknowledge(display.server, reports)
+    display.drain_heads()
+    reached("wallpaper")
+    display.drain_heads()
+    # Back from another session: not a login, so nothing is counted again.
+    commands.sendall(b"d")
+    assert commands.recv(32) == b"paused"
+    commands.sendall(b"e")
+    time.sleep(.3)
+    display.server.terminate()
+    assert display.server.wait(timeout=6) == 0
+    steps, times = zip(*startup_steps(log))
+    assert sorted(steps) == sorted(["seat_open", "seat_active", "first_frame", "session_ready", "wallpaper"]), steps
+    assert steps[:3] == ("seat_open", "seat_active", "first_frame") and list(times) == sorted(times) and times[0] >= 500
+    print("Native startup passed: each step of a login once, in order")

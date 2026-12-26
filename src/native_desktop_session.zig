@@ -45,6 +45,10 @@ pub fn x11Display(context: ?*anyopaque, number: [*c]const u8) callconv(.c) bool 
     return true;
 }
 
+pub fn startupReached(context: ?*anyopaque, step: native.enum_startup_step) callconv(.c) void {
+    from(context).startup.reached(@fromBackingInt(step));
+}
+
 pub fn sessionReady(context: ?*anyopaque) callconv(.c) bool {
     const self = from(context);
     var map = self.app.?.worker.cloneChildEnv() catch return false;
@@ -57,6 +61,7 @@ pub fn acknowledged(context: *anyopaque, result: session_activation.Readiness.Fa
     const self = from(context);
     result catch return native.desktop_session_failed(self.server);
     std.log.info("native session ready on {s}", .{self.socket});
+    self.startup.reached(.session_ready);
     self.session_clients.start(self.verifiedLogin(), if (self.preferences) |*prefs| prefs else null, self.app.?.worker, self.loop, self.env);
     if (self.benchmark_fd) |fd| {
         self.benchmark_source = self.loop.addFd(*Host, fd, .{ .readable = true }, benchmarkFd, self) catch blk: {

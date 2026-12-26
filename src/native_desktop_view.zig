@@ -127,6 +127,7 @@ pub fn paintLayer(self: *Host, pixels: [*c]u32) bool {
     c.cairo_surface_flush(surface);
     if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS or c.cairo_surface_status(surface) != c.CAIRO_STATUS_SUCCESS) return false;
     app.presented();
+    if (app.wallpaper != null) self.startup.reached(.wallpaper);
     return true;
 }
 
