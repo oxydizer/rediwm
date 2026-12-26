@@ -1784,44 +1784,78 @@ test "launcher snapshots stable owner roots across workspaces and only activates
     const different = rows[2].id;
     // Invalid or lost authority cannot focus, restore, raise or switch.
     const raises = calls.count(.window_raise);
-    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision - 1));
-    try expect(!c.desktop_launcher_activate(&server, different, app, app.len, revision));
-    try expect(!c.desktop_launcher_activate(&server, surfaces[5].map_id, app, app.len, revision));
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision - 1, false));
+    try expect(!c.desktop_launcher_activate(&server, different, app, app.len, revision, false));
+    try expect(!c.desktop_launcher_activate(&server, surfaces[5].map_id, app, app.len, revision, false));
     seat.grab.target = &surfaces[0];
-    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision));
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
     seat.grab.target = null;
     seat.buttons = 1;
-    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision));
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
     seat.buttons = 0;
     direct_touch_active = true;
-    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision));
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
     direct_touch_active = false;
     popup = 4;
-    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision));
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
     popup = null;
     server.layer_count = 1;
     exclusive = 3;
-    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision));
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
     exclusive = null;
     server.layer_count = 0;
     server.locker = &server.guard;
-    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision));
-    try t.expectEqual(@as(usize, 0), c.desktop_launcher_windows(&server, null, 0, &revision));
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    try t.expectEqual(std.math.maxInt(usize), c.desktop_launcher_windows(&server, null, 0, &revision));
     server.locker = null;
     seat.active = false;
-    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision));
-    try t.expectEqual(@as(usize, 0), c.desktop_launcher_windows(&server, null, 0, &revision));
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    try t.expectEqual(std.math.maxInt(usize), c.desktop_launcher_windows(&server, null, 0, &revision));
     seat.active = true;
+    seat.keymap = -1;
+    try t.expectEqual(std.math.maxInt(usize), c.desktop_launcher_windows(&server, null, 0, &revision));
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    seat.keymap = 0;
+    server.capture_suspended = true;
+    try t.expectEqual(std.math.maxInt(usize), c.desktop_launcher_windows(&server, null, 0, &revision));
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    server.capture_suspended = false;
+    server.failed = 1;
+    try t.expectEqual(std.math.maxInt(usize), c.desktop_launcher_windows(&server, null, 0, &revision));
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
+    server.failed = 0;
+    seat.desktop_focus = false;
+    try expect(!c.desktop_launcher_action_allowed(&server, false));
+    seat.desktop_focus = true;
+    try expect(c.desktop_launcher_action_allowed(&server, false));
+    try expect(!c.desktop_launcher_action_allowed(&server, true));
+    const held: *u32 = @ptrCast(@alignCast(c.wl_array_add(&seat.keys, @sizeOf(u32)) orelse return error.OutOfMemory));
+    held.* = 30;
+    try expect(!c.desktop_launcher_action_allowed(&server, false));
+    try expect(!c.desktop_launcher_action_allowed(&server, true));
+    held.* = 28;
+    try expect(!c.desktop_launcher_action_allowed(&server, false));
+    try expect(c.desktop_launcher_action_allowed(&server, true));
+    seat.keys.size = 0;
+    // A genuinely empty eligible desktop is a successful zero, never the
+    // denial sentinel, even with the same revision.
+    surfaces[0].app_id = null;
+    surfaces[1].app_id = null;
+    surfaces[2].app_id = null;
+    try t.expectEqual(@as(usize, 0), c.desktop_launcher_windows(&server, null, 0, &revision));
+    surfaces[0].app_id = @constCast(app);
+    surfaces[1].app_id = @constCast(app);
+    surfaces[2].app_id = @constCast(other);
     try expect(server.workspace_id == 1 and surfaces[0].minimized and seat.selected == &surfaces[2]);
     try t.expectEqual(raises, calls.count(.window_raise));
 
     // Choose the second window: switch to its real workspace, not to the
     // newest or first matching app, and never use taskbar toggle/minimize.
-    try expect(c.desktop_launcher_activate(&server, second, app, app.len, revision));
+    try expect(c.desktop_launcher_activate(&server, second, app, app.len, revision, false));
     try expect(server.workspace_id == 2 and seat.selected == &surfaces[1] and !surfaces[1].minimized);
-    try expect(c.desktop_launcher_activate(&server, second, app, app.len, server.windows_revision));
+    try expect(c.desktop_launcher_activate(&server, second, app, app.len, server.windows_revision, false));
     try expect(!surfaces[1].minimized);
-    try expect(c.desktop_launcher_activate(&server, first, app, app.len, server.windows_revision));
+    try expect(c.desktop_launcher_activate(&server, first, app, app.len, server.windows_revision, false));
     try expect(server.workspace_id == 1 and seat.selected == &surfaces[0] and !surfaces[0].minimized);
 
     // A modal child is never a competing root choice; selecting its owner
@@ -1830,15 +1864,15 @@ test "launcher snapshots stable owner roots across workspaces and only activates
     modal = 2;
     server.windows_revision += 1;
     try t.expectEqual(@as(usize, 2), c.desktop_launcher_windows(&server, &rows, rows.len, &revision));
-    try expect(c.desktop_launcher_activate(&server, first, app, app.len, revision));
+    try expect(c.desktop_launcher_activate(&server, first, app, app.len, revision, false));
     try expect(seat.selected == &surfaces[2]);
 
     // A remapped window of the same app cannot inherit an old selection.
     surfaces[1].map_id = 99;
     server.windows_revision += 1;
-    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, server.windows_revision));
-    try expect(!c.desktop_launcher_activate(&server, 99, app, app.len, revision));
+    try expect(!c.desktop_launcher_activate(&server, second, app, app.len, server.windows_revision, false));
+    try expect(!c.desktop_launcher_activate(&server, 99, app, app.len, revision, false));
     surfaces[1].app_id = @constCast(other);
-    try expect(!c.desktop_launcher_activate(&server, 99, app, app.len, server.windows_revision));
+    try expect(!c.desktop_launcher_activate(&server, 99, app, app.len, server.windows_revision, false));
     try expect(server.workspace_id == 1 and seat.selected == &surfaces[2]);
 }

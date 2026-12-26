@@ -524,27 +524,42 @@ def exercise_running_choices(ipc, identity, client, observe):
     windows[other].expect("key 46 1")
     windows[other].expect("key 46 0")
 
-    # Retire one mapping while the chooser is open. Its stable identity
-    # must disappear; explicit New Window is the only launch action here.
+    # Hold a real pointer press on a painted choice, retire that mapping,
+    # then release over the rebuilt drill with two surviving same-app
+    # mappings. No stale focus, fallthrough launch or retargeted click.
+    gamma_row, gamma_peer = mapped("Gamma")
+    windows[gamma_row] = gamma_peer
     start_drill()
-    windows[first_row].process.terminate()
-    windows[first_row].process.wait(timeout=5)
-    wait_for(lambda: len(window_ids(ui, identity)) == 2 and
-             other in visible_windows() and first_row not in visible_windows(),
-             "retired mapping remained in the drill")
+    retiring = wait_for(visible_windows, "no painted row to retire")[0]
+    item = ui.client_locate(identity, {"menu": retiring})
+    x, y = ui.client_point(identity, item)
+    ipc.move_cursor(x, y)
+    ipc.pointer_button(0x110, True)
+    try:
+        windows[retiring].process.terminate()
+        windows[retiring].process.wait(timeout=5)
+        wait_for(lambda: len(window_ids(ui, identity)) == 3 and
+                 visible_windows() and retiring not in visible_windows(),
+                 "retired mapping remained in the drill")
+    finally:
+        ipc.pointer_button(0x110, False)
+    del windows[retiring]
+    assert menu_rows() is not None and visible_windows(), "stale release closed chooser"
+    assert len(window_ids(ui, identity)) == 3, "stale release spawned another instance"
     ui.client_click(identity, {"menu": "start/drill/new"})
-    wait_for(lambda: menu_rows() is None and len(window_ids(ui, identity)) == 3,
+    wait_for(lambda: menu_rows() is None and len(window_ids(ui, identity)) == 4,
              "explicit New Window did not map the real catalog app", timeout=5)
     control(ipc, 16)
-    wait_for(lambda: len(window_ids(ui, identity)) == 2,
+    wait_for(lambda: len(window_ids(ui, identity)) == 3,
              "new real app did not receive focus and exit", timeout=5)
-    windows[other].process.terminate()
-    windows[other].process.wait(timeout=5)
+    for peer in windows.values():
+        peer.process.terminate()
+        peer.process.wait(timeout=5)
     wait_for(lambda: window_ids(ui, identity) == initial, "fixture left stale windows")
     ipc.key_down_up(48)
     client.expect("key 48 1")
     client.expect("key 48 0")
-    print("Native running-app chooser passed: two mappings, pointer/keyboard focus, retirement and explicit launch")
+    print("Native running-app chooser passed: two mappings, pointer/keyboard focus, stale held release and explicit launch")
 
 
 def launch_from_start(ipc, identity, row=CALCULATOR_ROW):

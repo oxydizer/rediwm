@@ -305,10 +305,16 @@ fn launcherListed(surface: *Surface) bool {
         surface.app_id != null and surface.app_id[0] != 0;
 }
 
+fn launcherFront(server: *c.struct_server) ?*Seat {
+    const seat: *Seat = server.seat orelse return null;
+    if (!seat.active or seat.keymap < 0 or server.locker != null or server.desktop_input == null or
+        server.capture_suspended or server.failed != 0) return null;
+    return seat;
+}
+
 export fn desktop_launcher_windows(server: *c.struct_server, out: [*c]c.struct_desktop_launcher_window, capacity: usize, revision: [*c]u64) usize {
     if (revision != null) revision[0] = server.windows_revision;
-    const seat: *Seat = server.seat orelse return 0;
-    if (!seat.active or server.locker != null or server.desktop_input == null) return 0;
+    const seat = launcherFront(server) orelse return std.math.maxInt(usize);
     const selected: u64 = if (seat.selected) |surface| c.window_owner(surface).*.map_id else 0;
     var count: usize = 0;
     var surfaces = wl.Surfaces.init(&server.surfaces);
@@ -339,13 +345,25 @@ fn launcherTarget(server: *c.struct_server, id: u64, app_id: []const u8) ?*Surfa
 // Only the trusted menu host calls this after dismissing the selected menu.
 // Reject old rows, a different mapping/app, or any higher-priority owner.
 // Unlike a taskbar click, an already focused window is never minimized.
-export fn desktop_launcher_activate(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64) bool {
-    const seat: *Seat = server.seat orelse return false;
-    if (!allowed(seat) or !seat.desktop_focus or seat.keymap < 0 or server.desktop_input == null or
+// The trusted Start host supplies the physical action source, not an IPC
+// caller. A button up owns no keys. The actual shell keyboard callback
+// runs after the seat records its Enter down, so allow only that single key.
+export fn desktop_launcher_action_allowed(server: *c.struct_server, keyboard: bool) bool {
+    const seat = launcherFront(server) orelse return false;
+    if (!allowed(seat) or !seat.desktop_focus or
         seat.panel_grab or seat.desktop_grab or seat.dismiss_grab or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or
         seat.switcher.count != 0 or seat.switcher_pointer_grab or c.touch_active(&seat.touch) or
-        (server.layer_count != 0 and c.layer_keyboard(server) != null) or
+        (server.layer_count != 0 and c.layer_keyboard(server) != null)) return false;
+    if (!keyboard) return seat.keys.size == 0;
+    if (seat.keys.size != @sizeOf(u32) or seat.keys.data == null) return false;
+    const keys: [*c]const u32 = @ptrCast(@alignCast(seat.keys.data));
+    return keys[0] == 28 or keys[0] == 96; // KEY_ENTER / KEY_KPENTER
+}
+
+export fn desktop_launcher_activate(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64, keyboard: bool) bool {
+    if (!desktop_launcher_action_allowed(server, keyboard) or
         id == 0 or app_id == null or length == 0 or length > 1024 or revision != server.windows_revision) return false;
+    const seat = launcherFront(server) orelse return false;
     const identity = app_id[0..length];
     const target = launcherTarget(server, id, identity) orelse return false;
     if (!workspace.visible(target) and !switchTo(seat, workspace.slot(target))) return false;

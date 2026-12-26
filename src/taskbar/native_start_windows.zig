@@ -42,6 +42,7 @@ pub const Snapshot = struct {
     pub fn refresh(self: *Snapshot, server: *anyopaque) !bool {
         var revision: u64 = 0;
         const count = native.desktop_launcher_windows(server, null, 0, &revision);
+        if (count == std.math.maxInt(usize)) return error.WindowSnapshotDenied;
         if (self.revision == revision and self.reported == count) return false;
         if (count > 2048) return error.TooManyWindows;
         var next: std.heap.ArenaAllocator = .init(a);
@@ -50,6 +51,7 @@ pub const Snapshot = struct {
         const borrowed = try mem.alloc(native.struct_desktop_launcher_window, count);
         const queried_revision = revision;
         const filled = native.desktop_launcher_windows(server, borrowed.ptr, borrowed.len, &revision);
+        if (filled == std.math.maxInt(usize)) return error.WindowSnapshotDenied;
         if (filled != count or revision != queried_revision) return error.WindowSnapshotChanged;
         const rows = try mem.alloc(Row, count);
         var valid: usize = 0;

@@ -111,7 +111,10 @@ pub fn showMode(self: *Start, app: *App, mode: Mode) void {
     self.drill = null;
     self.drill_picks = &.{};
     self.painted_generation = 0;
-    if (self.window_server) |server| _ = self.window_snapshot.refresh(server) catch return;
+    if (self.window_server) |server| _ = self.window_snapshot.refresh(server) catch {
+        self.dismiss();
+        return;
+    };
     self.model.category = .apps; // Search only the actual app catalog.
     self.settings_requested = false;
     self.model.history = &self.history;
@@ -182,8 +185,8 @@ pub fn syncWindows(self: *Start, server: *anyopaque, revision: u64) bool {
 
 /// A row must belong to the current painted tree and snapshot. A change
 /// that arrives between paint and release refreshes, not activates/spawns.
-fn actionCurrent(self: *Start) bool {
-    const server = self.window_server orelse return true;
+fn actionCurrent(self: *Start, keyboard: bool) bool {
+    const server = self.window_server orelse return false;
     if (self.window_snapshot.refresh(server) catch {
         self.dismiss();
         return false;
@@ -192,7 +195,7 @@ fn actionCurrent(self: *Start) bool {
         self.ensure_selection = true;
         return false;
     }
-    return !self.rebuild and self.painted_generation == self.tree_generation;
+    return native.desktop_launcher_action_allowed(server, keyboard) and !self.rebuild and self.painted_generation == self.tree_generation;
 }
 
 fn searching(self: *const Start) bool {
@@ -348,17 +351,23 @@ fn endDrill(self: *Start) void {
     self.drillChanged();
 }
 
-fn openResult(self: *Start, app: *App, index: usize) void {
-    if (index >= self.model.results.len or !self.actionCurrent()) return;
+/// Return true when any running window belongs to the result, even if its
+/// identity cannot fit the bounded drill. Never launch as a fallback.
+fn beginDrill(self: *Start, index: usize) bool {
     const result = self.model.results[index];
-    const entry = result.app_entry orelse return;
+    const entry = result.app_entry orelse return false;
     for (self.window_snapshot.rows) |row| {
         if (!row.matches(entry)) continue;
-        self.drill = groups.Drill.init(result.id, row.id) orelse return;
+        self.drill = groups.Drill.init(result.id, row.id) orelse return true;
         self.drillChanged();
-        return;
+        return true;
     }
-    self.launch(app, index);
+    return false;
+}
+
+fn openResult(self: *Start, app: *App, index: usize, keyboard: bool) void {
+    if (index >= self.model.results.len or !self.actionCurrent(keyboard)) return;
+    if (!self.beginDrill(index)) self.launch(app, index);
 }
 
 fn drillBackClick(ctx: ?*anyopaque, _: usize) void {
@@ -430,8 +439,8 @@ fn drillSpec(self: *Start, mem: std.mem.Allocator) !?view.windows_view.Spec {
     };
 }
 
-fn focusDrill(self: *Start, index: usize) void {
-    if (!self.actionCurrent() or index >= self.drill_picks.len) return;
+fn focusDrill(self: *Start, index: usize, keyboard: bool) void {
+    if (!self.actionCurrent(keyboard) or index >= self.drill_picks.len) return;
     const server = self.window_server orelse return;
     const result_index = self.drillIndex() orelse return;
     const entry = self.model.results[result_index].app_entry orelse return;
@@ -447,11 +456,11 @@ fn focusDrill(self: *Start, index: usize) void {
     if (pick.app_id.len > raw.len) return;
     @memcpy(raw[0..pick.app_id.len], pick.app_id);
     self.dismiss();
-    _ = native.desktop_launcher_activate(server, pick.id, &raw, pick.app_id.len, revision);
+    _ = native.desktop_launcher_activate(server, pick.id, &raw, pick.app_id.len, revision, keyboard);
 }
 
-fn newDrillWindow(self: *Start, app: *App) void {
-    if (!self.actionCurrent()) return;
+fn newDrillWindow(self: *Start, app: *App, keyboard: bool) void {
+    if (!self.actionCurrent(keyboard)) return;
     const index = self.drillIndex() orelse return;
     self.launch(app, index);
 }
@@ -476,7 +485,7 @@ fn drillKey(self: *Start, app: *App, sym: u32) bool {
             }
         },
         c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => {
-            if (current == last) self.newDrillWindow(app) else self.focusDrill(current);
+            if (current == last) self.newDrillWindow(app, true) else self.focusDrill(current, true);
         },
         else => return false,
     }
@@ -784,11 +793,11 @@ fn apply(self: *Start, app: *App) void {
             self.power_requested = true;
             self.dismiss();
         },
-        .open_app => |index| self.openResult(app, index),
-        .launch => |index| if (self.actionCurrent()) self.launch(app, index),
+        .open_app => |index| self.openResult(app, index, false),
+        .launch => |index| if (self.actionCurrent(false)) self.launch(app, index),
         .drill_back => self.endDrill(),
-        .drill_focus => |index| self.focusDrill(index),
-        .drill_new => self.newDrillWindow(app),
+        .drill_focus => |index| self.focusDrill(index, false),
+        .drill_new => self.newDrillWindow(app, false),
         .show => |mode| {
             self.endDrill();
             self.view_mode = mode;
@@ -855,7 +864,7 @@ pub fn key(self: *Start, app: *App, sym: u32, text: []const u8, ctrl: bool, shif
             self.reset_scroll = true;
             self.ensure_selection = true;
         } else self.dismiss(),
-        c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => if (std.mem.indexOfScalar(usize, self.indices, self.model.selected_index) != null) self.openResult(app, self.model.selected_index),
+        c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => if (std.mem.indexOfScalar(usize, self.indices, self.model.selected_index) != null) self.openResult(app, self.model.selected_index, true),
         c.XKB_KEY_Up => self.navigate(if (self.showingHome()) -@as(isize, @intCast(self.columns)) else -list_stride),
         c.XKB_KEY_Down => self.navigate(if (self.showingHome()) @as(isize, @intCast(self.columns)) else list_stride),
         c.XKB_KEY_Page_Up => self.navigate(-5 * list_stride),
@@ -1346,9 +1355,9 @@ test "native Start view opens running app choices instead of launching and retai
     menu.window_snapshot.rows = &rows;
     menu.layout(work, anchor, output);
     try t.expectEqualStrings("2", menu.window_counts[0]);
-    // No worker exists here: the real native entry point must open a drill
-    // rather than invoke the launch path when a matching mapping is present.
-    menu.key(&app, c.XKB_KEY_Return, "", false, false);
+    // Shared production grouping decision: a running mapping claims the
+    // app result. The actual entry point/authority has its own tests.
+    try t.expect(menu.beginDrill(0));
     menu.layout(work, anchor, output);
     try t.expect(menu.open and menu.drill != null);
     try t.expectEqual(@as(usize, 2), menu.drill_picks.len);
@@ -1375,4 +1384,28 @@ test "native Start view opens running app choices instead of launching and retai
     menu.rebuild = true;
     menu.layout(work, anchor, output);
     try t.expect(menu.open and menu.drill == null and menu.drill_picks.len == 0);
+}
+
+test "native Start view refuses an unavailable snapshot instead of spawning an app" {
+    const t = std.testing;
+    const entries = [_]@import("../start_menu/applications.zig").AppEntry{
+        .{ .id = "org.example.App.desktop", .desktop_file_path = "/app.desktop", .name = "App", .exec = "example" },
+    };
+    var app: App = .{ .worker = undefined, .catalog = &entries };
+    defer app.deinit();
+    var menu: Start = .{};
+    defer menu.deinit();
+    // The actual linked seat front has no active seat. Begin with a
+    // previously painted empty snapshot at the same reported revision:
+    // denial must take priority over that cached zero count.
+    var front: @import("native_scene").struct_server = .{};
+    menu.showMode(&app, .start);
+    menu.layout(.{ .width = 1200, .height = 760 }, .{ .x = 12, .y = 760, .width = 40, .height = 40 }, .{ .width = 1200, .height = 800 });
+    menu.window_snapshot.revision = front.windows_revision;
+    menu.painted_generation = menu.tree_generation;
+    menu.window_server = &front;
+    menu.key(&app, c.XKB_KEY_Return, "", false, false);
+    try t.expect(!menu.open and menu.drill == null and menu.launch_token == 0);
+    // No worker is initialized, so accidentally choosing the launch path
+    // above is a failure, not a successful stubbed request.
 }

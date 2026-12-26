@@ -342,9 +342,13 @@ struct desktop_launcher_window {
   uint32_t workspace;
   bool active, minimized;
 };
+/* SIZE_MAX means refused/unavailable, not an empty desktop. */
 size_t desktop_launcher_windows(void *server, struct desktop_launcher_window *out,
                                 size_t capacity, uint64_t *revision);
+/* Validate a physical menu action. A keyboard action owns exactly the
+ * Return press delivered to the menu; a pointer action owns the released click. */
+bool desktop_launcher_action_allowed(void *server, bool keyboard);
 /* Focus the selected mapping, never toggle/minimize it. Validate the
  * displayed revision, exact raw app ID and current seat before switching. */
 bool desktop_launcher_activate(void *server, uint64_t id, const uint8_t *app_id,
-                               size_t length, uint64_t revision);
+                               size_t length, uint64_t revision, bool keyboard);
