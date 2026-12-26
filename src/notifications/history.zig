@@ -3,6 +3,7 @@
 const std = @import("std");
 const toast_mod = @import("toast.zig");
 const ActionPair = toast_mod.ActionPair;
+const countdown_mod = @import("countdown.zig");
 
 /// Quiet notifications have no scene node. Their application-owned lifetime
 /// still exists just like a presented notification, until close or expiry.
@@ -45,6 +46,13 @@ pub const NotificationRecord = struct {
     quiet: ?Quiet = null,
     // Only newly retained default-timeout D-Bus actions are sender-bound.
     action_owner: ?[]const u8 = null,
+
+    pub fn countdown(self: *const NotificationRecord, now_ms: i64) ?countdown_mod.Sample {
+        if (self.closed) return null;
+        const quiet = self.quiet orelse return null;
+        const deadline = quiet.expire_at_ms orelse return null;
+        return countdown_mod.sample(deadline, deadline -| self.time_ms, now_ms, null);
+    }
 
     pub fn deinit(self: NotificationRecord, allocator: std.mem.Allocator) void {
         allocator.free(self.app_name);

@@ -177,6 +177,11 @@ pub const Manager = struct {
         return live.actions;
     }
 
+    pub fn countdown(self: *Manager, id: u32, now_ms: i64) ?@import("countdown.zig").Sample {
+        const i = self.historyIndex(id) orelse return null;
+        return self.history.items[i].countdown(now_ms);
+    }
+
     pub fn invokeAction(self: *Manager, id: u32, key: []const u8) void {
         if (self.locked) return;
         const index = self.historyIndex(id) orelse return;
