@@ -202,6 +202,9 @@ pub const Lock = struct {
             server.brightness.query(server);
             _ = self.controls.refresh(server);
         }
+        // Opening a credential screen starts the same decorative clock as
+        // opening a desktop field. No other effects are enabled under lock.
+        server.laser.noteInput(server, ui.anim.nowMs());
         self.changed();
         self.minute = @divTrunc(c.time(null), 60);
         self.scheduleClock();
