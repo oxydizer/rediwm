@@ -207,31 +207,27 @@ pub const Restore = struct {
         manager.syncOutputs(server);
     }
     pub fn apply(self: *Restore, server: *Server, top: *Top) void {
-        if (!server.world.workspaces.active or top.backend == .placeholder) return;
+        if (!server.world.workspaces.active or top.backend == .placeholder or top.backend_gone) return;
         self.initialize(server);
         if (!self.initialized) return;
-        for (self.matches) |id| if (id == top.id) return;
         const windows = self.parsed.value.windows;
-        var found: ?usize = null;
-        // Prefer a title/instance match; fall back to the first unconsumed
-        // occurrence in saved insertion order when an app changes its title.
-        for (windows, 0..) |saved, index| {
-            if (self.matches[index] != null or !std.mem.eql(u8, saved.app_id, top.appId()) or !std.mem.eql(u8, saved.backend, top.backendName())) continue;
-            if (found == null) found = index;
-            if (std.mem.eql(u8, saved.title, top.title()) and std.mem.eql(u8, saved.instance, top.x11Instance() orelse "")) {
-                found = index;
-                break;
-            }
-        }
-        const index = found orelse {
-            if (!top.in_world) {
-                top.workspace_order = server.world.workspaces.next_order;
-                server.world.workspaces.next_order += 1;
-            }
-            return;
+        const index = switch (format.claimWindow(windows, self.matches, top.id, .{
+            .app_id = top.appId(),
+            .backend = top.backendName(),
+            .title = top.title(),
+            .instance = top.x11Instance() orelse "",
+        })) {
+            .already_claimed => return,
+            .unmatched => {
+                if (!top.in_world) {
+                    top.workspace_order = server.world.workspaces.next_order;
+                    server.world.workspaces.next_order += 1;
+                }
+                return;
+            },
+            .claimed => |row| row,
         };
         const saved = windows[index];
-        self.matches[index] = top.id;
         const applying = server.undo.applying;
         server.undo.applying = true;
         defer server.undo.applying = applying;
