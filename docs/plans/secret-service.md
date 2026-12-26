@@ -549,3 +549,21 @@ vault locked; an unavailable vault must not interfere with login. Verify
 concurrent sessions, logout, lock, suspend, and manual fallback. No
 authentication secrets may be logged, retained, exposed over generic IPC,
 or stored in configuration. Fingerprint support is outside this increment.
+
+### Production vault path prerequisite
+
+The production path resolver opens an existing absolute user-data root by
+walking one component at a time, refusing symlinks, ambiguous components,
+and directories writable by other users. The final data root must belong
+to the desktop user; the fixed `rediwm/app-secrets` child is created private
+and retained through a descriptor. A pre-existing nonprivate vault directory
+is refused without chmod, replacement or data access. The path helper requires
+an already qualified session/startup caller; missing ancestors fail closed.
+Opening the directory is not vault setup and creates no snapshot. Filesystem
+qualification uses disposable synthetic directories only.
+
+This prerequisite does **not** install or start a Secret Service daemon, claim
+`org.freedesktop.secrets`, or promote a fixture. Production setup, trusted
+prompt UI (capture and inspection), and session-owned lock/suspend/logout
+lifecycle must still be qualified. The startup preference remains a policy
+only until that real entry point has independent security and native review.
