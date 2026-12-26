@@ -104,10 +104,15 @@ pub fn start(lease: anytype, enabled: bool, qualified_provider_installed: bool, 
     var pair = try socket.Pair.create();
     defer pair.close();
     const receiver = try pair.receiver.releaseForSpawn();
-    defer _ = c.close(receiver);
+    var receiver_owned = true;
+    defer if (receiver_owned) {
+        _ = c.close(receiver);
+    };
     var pid: Pid = 0;
     if (rediwm_secret_supervisor_spawn(path.ptr, argv, envp, receiver, &pid) != 0)
         return error.ProviderSpawnFailed;
+    _ = c.close(receiver);
+    receiver_owned = false;
     const handle = Handle.open(pid) catch |err| {
         pair.sender.close();
         platform.child.signalGroup(pid, .KILL);
