@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import struct
 import sys
@@ -20,6 +21,7 @@ KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
 LEFT = 0x110
 KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 108, 103, 28, 14
 KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
+INHERITED_PROXY = "http://inherited.test:1"
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
 # Continues the harness's [input] section.
 CONFIG = """pointer_speed = 0.25
@@ -29,12 +31,48 @@ reduced_motion = "on"
 """
 
 
+# In place of rediwm-gsettings, which would need GTK's schemas. Storing takes
+# its time, so whoever reads before it is done gets the old setting.
+HELPER = """#!%s
+import os, sys, time
+store = %r
+if sys.argv[1] == "read-proxy":
+    print(open(store).read() if os.path.exists(store) else "{}")
+elif sys.argv[1] == "write-proxy":
+    text = sys.stdin.read()
+    time.sleep(.5)
+    with open(store + ".new", "w") as file:
+        file.write(text)
+    os.rename(store + ".new", store)
+"""
+
+
+def stage(root, binary):
+    """The programs beside a helper of ours. They find each other by the
+    folder they really are in, so a link to these two would not do."""
+    folder = root / "prefix/bin"
+    folder.mkdir(parents=True)
+    for other in binary.parent.parent.iterdir():
+        if other.name != "bin":
+            (folder.parent / other.name).symlink_to(other)
+    for program in binary.parent.iterdir():
+        if program.name in (binary.name, "rediwm-settings"):
+            shutil.copy2(program, folder)
+        elif program.name != "rediwm-gsettings":
+            (folder / program.name).symlink_to(program)
+    helper = folder / "rediwm-gsettings"
+    helper.write_text(HELPER % (sys.executable, str(root / "proxy.json")))
+    helper.chmod(0o755)
+    return folder / binary.name
+
+
 def prepare(directory, env):
     # Settings' own socket has a longer name. In a deep build directory it
     # would not fit into a socket address (108 bytes).
     runtime = directory.parent / "r"
     runtime.mkdir(mode=0o700, exist_ok=True)
     env["XDG_RUNTIME_DIR"] = str(runtime)
+    env["HTTP_PROXY"] = INHERITED_PROXY
     config = Path(env["REDIWM_CONFIG"])
     text = config.read_text()
     assert text.startswith("[compositor]\n") and "\n[input]\n" in text, text
@@ -765,6 +803,45 @@ def check_spawn(clint, root):
     assert "Err" in clint.ipc.send_raw(json.dumps({"version": 1, "id": 5, "command": "spawn", "params": {"argv": []}}))
 
 
+def check_proxy(clint, ui, root):
+    """Apps started from now on use the proxy that Settings stored."""
+    made = root / "environment"
+    script = ("import json, os, sys; open(sys.argv[1] + '.new', 'w').write(json.dumps(dict(os.environ))); "
+              "os.rename(sys.argv[1] + '.new', sys.argv[1])")
+
+    def started():
+        made.unlink(missing_ok=True)
+        clint.ipc.request(raw_cmd={"version": 1, "id": 5, "command": "spawn",
+                                   "params": {"argv": [sys.executable, "-c", script, str(made)]}})
+        wait(made.exists, "a new app")
+        env = json.loads(made.read_text())
+        return {name: value for name, value in env.items() if name.lower().endswith("_proxy")}
+
+    inherited = {"HTTP_PROXY": INHERITED_PROXY}
+    assert started() == inherited
+    ui.page("network")
+    ui.choose("proxy_mode", "Manual")
+    ui.click("proxy_http_host")
+    for code in (30, 52, 48):  # a.b
+        ui.key(code)
+    ui.click("proxy_http_port")
+    for code in (4, 2, 3, 9):  # 3128
+        ui.key(code)
+    ui.click("proxy_apply")
+    manual = {"http_proxy": "http://a.b:3128", "HTTP_PROXY": "http://a.b:3128"}
+    wait(lambda: started() == manual, "the proxy in new apps")
+    # A save makes a new environment, which has it too.
+    rate = clint.state()["key_repeat_rate"]
+    clint.edit(f"key_repeat_rate = {rate}", f"key_repeat_rate = {rate + 1}")
+    wait(lambda: clint.state()["key_repeat_rate"] == rate + 1, "file applied")
+    assert started() == manual
+    clint.edit(f"key_repeat_rate = {rate + 1}", f"key_repeat_rate = {rate}")
+    wait(lambda: clint.state()["key_repeat_rate"] == rate, "file applied")
+    ui.choose("proxy_mode", "Off")
+    ui.click("proxy_apply")
+    wait(lambda: started() == inherited, "no proxy but the one of the session")
+
+
 def check_preview(clint):
     before = clint.config.read_text()
     with IPCClient(clint.path) as other:
@@ -862,6 +939,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_outside_changes(clint, ui, displays)
     check_live_look(clint, ui, displays, storage)
     check_spawn(clint, root)
+    check_proxy(clint, ui, root)
     check_preview(clint)
     check_preview_theme(clint, displays, storage)
     check_preview_race(clint, path.parent)

@@ -382,9 +382,8 @@ fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?vo
         .reload_theme => reload.request(self, .theme),
         .preview => |text| try reload.preview(self, caller.client, text),
         .end_preview => reload.endPreview(self, caller.client),
-        // Clint sets no proxy variables for new apps; those that read the saved
-        // preference themselves have it already.
-        .proxy_changed, .zone_arrangement, .zone_wallpaper, .toggle_panorama, .export_colors => return error.Unsupported,
+        .proxy_changed => (self.app orelse return error.Unavailable).worker.refreshProxy(),
+        .zone_arrangement, .zone_wallpaper, .toggle_panorama, .export_colors => return error.Unsupported,
     }
 }
 

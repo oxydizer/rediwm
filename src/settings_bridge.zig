@@ -57,10 +57,12 @@ fn write(config: proxy.Config) !void {
     const term = try child.wait(io);
     if (term != .exited or term.exited != 0) return error.SettingsFailed;
 }
-fn work(config: proxy.Config) void {
+fn work(config: proxy.Config, done: std.posix.fd_t) void {
     write(config) catch |err| std.log.warn("could not update system proxy: {}", .{err});
+    platform.wake.signal(done);
 }
-pub fn writeAsync(config: proxy.Config) void {
-    const thread = std.Thread.spawn(.{}, work, .{config}) catch return;
+/// Signals `done` once the setting is stored, or could not be.
+pub fn writeAsync(config: proxy.Config, done: std.posix.fd_t) !void {
+    const thread = try std.Thread.spawn(.{}, work, .{ config, done });
     thread.detach();
 }

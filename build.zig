@@ -282,6 +282,7 @@ pub fn build(b: *std.Build) void {
             settings_only.dependOn(&b.addInstallArtifact(native_desktop, .{}).step);
             settings_only.dependOn(&b.addInstallArtifact(native_app.settings, .{}).step);
             player_build.add(ctx);
+            _ = @import("build/gsettings.zig").add(ctx);
             data.wallpapers(b);
             installThemes(b);
         }
@@ -526,19 +527,7 @@ pub fn build(b: *std.Build) void {
     const session = session_build.add(ctx);
     session.ws_mod.addImport("key_file", key_file_mod);
 
-    const settings_helper = b.addExecutable(.{
-        .name = "rediwm-gsettings",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/gsettings_main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-    });
-    settings_helper.root_module.addImport("platform", platform_mod);
-    settings_helper.root_module.addImport("dbus", dbus_mod);
-    inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| settings_helper.root_module.linkSystemLibrary(lib, .{});
-    if (b.option(bool, "gsettings", "Install GTK window control and proxy integration") orelse true) b.installArtifact(settings_helper);
+    const settings_helper = @import("build/gsettings.zig").add(ctx);
 
     const zig_tests = tests.addZig(ctx, session, backend, settings_helper, if (image_worker) |worker| worker.artifact else null);
     zig_tests.test_step.dependOn(&run_clipboard_pipe_tests.step);

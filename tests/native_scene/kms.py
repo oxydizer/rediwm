@@ -660,6 +660,7 @@ def run(binary, directory, scenario, driver, editor):
 
         if scenario == "settings-app":
             settings_app.prepare(directory, env)
+            binary = settings_app.stage(root, binary)
 
         if scenario in ("hotplug", "stacked"):
             key = fixture_device_key(b"touch-v1:", b"Fixture touchscreen", b"fixture-touchscreen-1")

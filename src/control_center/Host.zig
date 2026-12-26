@@ -67,6 +67,11 @@ icon_theme_cfg: icon_theme.Config,
 proxy: proxy_mod.Config = .{},
 proxy_loaded: bool = false,
 proxy_available: bool = false,
+/// Readable when a proxy is stored; made with the first one.
+proxy_wake: ?c_int = null,
+proxy_saving: bool = false,
+/// Applied while another one was being stored.
+proxy_next: ?proxy_mod.Config = null,
 
 pub fn create(io: std.Io, environ: std.process.Environ) !*Host {
     const loop = try wl.EventLoop.create();
@@ -138,6 +143,10 @@ pub fn destroy(server: *Host) void {
     if (server.network) |manager| manager.destroy();
     if (server.audio) |manager| manager.deinit();
     if (server.audio_wake) |fd| _ = std.posix.system.close(fd);
+    // A write that is still going on signals it; the process ends anyway.
+    if (!server.proxy_saving) if (server.proxy_wake) |fd| {
+        _ = std.posix.system.close(fd);
+    };
     if (server.icon_service) |service| service.deinit();
     server.start_menu_catalog.deinit();
     server.link.deinit();
@@ -252,6 +261,39 @@ pub fn systemProxy(server: *Host) *proxy_mod.Config {
     return &server.proxy;
 }
 
+/// Stores one at a time, so the last one applied is the one that stays. The
+/// compositor hears of it afterwards: what it read before would be the old one.
+pub fn saveProxy(server: *Host, config: proxy_mod.Config) void {
+    server.proxy = config;
+    if (server.proxy_saving) {
+        server.proxy_next = config;
+        return;
+    }
+    server.storeProxy(config) catch |err| log.warn("could not store the system proxy: {t}", .{err});
+}
+
+fn storeProxy(server: *Host, config: proxy_mod.Config) !void {
+    if (server.proxy_wake == null) {
+        const fd = platform.wake.create() orelse return error.NoWakeDescriptor;
+        errdefer _ = std.posix.system.close(fd);
+        _ = try server.wl_server.loop.addFd(*Host, fd, .{ .readable = true }, proxyStored, server);
+        server.proxy_wake = fd;
+    }
+    try @import("../settings_bridge.zig").writeAsync(config, server.proxy_wake.?);
+    server.proxy_saving = true;
+}
+
+fn proxyStored(fd: c_int, _: wl.EventMask, server: *Host) c_int {
+    platform.wake.drain(fd);
+    server.proxy_saving = false;
+    server.link.act(.proxy_changed, null);
+    if (server.proxy_next) |config| {
+        server.proxy_next = null;
+        server.saveProxy(config);
+    }
+    return 0;
+}
+
 /// Something a page shows changed: a service, the config or the compositor.
 pub fn settingsChanged(server: *Host) void {
     if (server.input.open_control_center) |cc| cc.refresh();
@@ -279,6 +321,7 @@ pub fn finishSaves(server: *Host) void {
 
 /// Nothing is being saved and no answer from the compositor is due.
 pub fn idle(server: *const Host) bool {
+    if (server.proxy_saving) return false;
     const disk = server.config_disk orelse return server.link.idle();
     return disk.idle() and server.link.idle();
 }
