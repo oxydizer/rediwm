@@ -27,6 +27,7 @@
   libgbm,
   ffmpeg,
   dbus,
+  glib,
   libva,
   libdrm,
   vulkan-loader,
@@ -69,6 +70,7 @@ stdenv.mkDerivation {
     wayland-scanner
     ffmpeg
     dbus
+    glib # gdbus is a private-bus test tool, not a compositor link dependency.
     autoPatchelfHook
     xz
   ];

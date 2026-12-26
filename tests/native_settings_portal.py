@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from xml.sax.saxutils import escape
 
 from settings_portal import BACKEND, IMPL_IFACE, busctl, wait_for, SettingChangedWatcher
 
@@ -106,14 +107,29 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="native-portal-") as directory:
         home = Path(directory)
         address = f"unix:path={home / 'bus'}"
-        bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork",
-                                f"--address={address}", "--print-address=1"],
+        # Do not depend on /etc/dbus-1/session.conf or activate any host
+        # services. The Nix qualification sandbox has no system bus config.
+        config = home / "bus.conf"
+        config.write_text(f"""<busconfig>
+  <type>session</type>
+  <listen>{escape(address)}</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*"/>
+    <allow receive_sender="*"/>
+    <allow send_requested_reply="true"/>
+    <allow receive_requested_reply="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>""")
+        bus = subprocess.Popen(["dbus-daemon", "--nofork",
+                                f"--config-file={config}", "--print-address=1"],
                                stdout=subprocess.PIPE, text=True)
         try:
             if not select.select([bus.stdout], [], [], 5)[0]:
                 raise TimeoutError("private daemon did not publish an address")
             published = bus.stdout.readline().strip()
-            assert published.startswith(address + ","), published
+            assert published.startswith(address + ","), (published, bus.poll())
             os.environ["DBUS_SESSION_BUS_ADDRESS"] = published
             run(sys.argv[1], home)
         finally:
