@@ -26,6 +26,9 @@ The rules for splitting are in the root [AGENTS.md](../../AGENTS.md).
 
 The native desktop host in `native_desktop.zig` owns the application, services
 and lifecycle. Its callback groups are in `native_desktop_*.zig`.
+KMS timing state and submission events live in `native_kms_timing.zig`.
+`native_kms_presentation.zig` accounts for page flips and scheduling evidence.
+`native_kms_report.zig` formats the measurements.
 The native taskbar host in `taskbar/native.zig` keeps the model and frame step.
 Layout, painting, input and inspection live in `taskbar/native_bar_*.zig`,
 with the integration tests in `taskbar/native_tests.zig`.
