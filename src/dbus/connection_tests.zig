@@ -946,3 +946,43 @@ test "a call carries its descriptor, and only that message does" {
     sender.close();
     try std.testing.expectEqual(-1, c.fcntl(queued, std.posix.F.GETFD));
 }
+
+test "a message over the limit is read past, and the next one still arrives" {
+    const a = std.testing.allocator;
+    const Counter = struct {
+        fn signal(owner: ?*anyopaque, _: *Connection, msg: wire.Message) !void {
+            var body = msg.body;
+            try std.testing.expectEqualStrings("small", try body.string());
+            @as(*usize, @ptrCast(@alignCast(owner.?))).* += 1;
+        }
+    };
+    var large_body: wire.Writer = .{ .allocator = a };
+    defer large_body.deinit();
+    try large_body.string(&@as([40000]u8, @splat('x')));
+    var small_body: wire.Writer = .{ .allocator = a };
+    defer small_body.deinit();
+    try small_body.string("small");
+    const headers: wire.Headers = .{ .path = "/a", .interface = "a.b", .member = "C", .signature = "s" };
+    var large = try wire.encode(a, .signal, 0, 1, headers, &large_body);
+    defer large.deinit();
+    var small = try wire.encode(a, .signal, 0, 2, headers, &small_body);
+    defer small.deinit();
+    const stream = try std.mem.concat(a, u8, &.{ small.bytes.items, large.bytes.items, small.bytes.items });
+    defer a.free(stream);
+
+    for ([_]bool{ false, true }) |receive_fds| {
+        var sockets: [2]c_int = undefined;
+        try std.testing.expectEqual(0, c.socketpair(std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0, &sockets));
+        defer _ = c.close(sockets[1]);
+        const conn = try a.create(Connection);
+        conn.* = .{ .allocator = a, .fd = sockets[0], .receive_fds = receive_fds, .incoming_limit = 1000 };
+        defer conn.destroy();
+        var received: usize = 0;
+        try conn.registerSignal(.{ .owner = &received, .callback = Counter.signal });
+        try std.testing.expectEqual(@as(isize, @intCast(stream.len)), c.write(sockets[1], stream.ptr, stream.len));
+        for (0..20) |_| try conn.read();
+        try std.testing.expectEqual(2, received);
+        try std.testing.expectEqual(0, conn.discard_bytes);
+        try std.testing.expect(!conn.closed);
+    }
+}

@@ -272,7 +272,11 @@ const Preview = struct {
             const done: u64 = 1;
             _ = std.c.write(job.fd, std.mem.asBytes(&done), @sizeOf(u64));
         }
-        const image = @import("wallpaper_codec.zig").decode(a, job.data) catch return;
+        // Any app may offer this PNG, so it never meets a decoder in here.
+        const image = if (@import("builtin").os.tag == .linux)
+            @import("images/full_client.zig").decodeBytes(a, job.history.server.?.io, job.data, max_preview_pixels) catch return
+        else
+            @import("wallpaper_codec.zig").decode(a, job.data) catch return;
         defer image.deinit(a);
         job.pixels = @import("wallpapers.zig").thumbnail(a, image.pixels, image.width, image.height, thumb_width, thumb_height) catch null;
     }
