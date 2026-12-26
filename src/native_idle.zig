@@ -214,8 +214,13 @@ fn bindInhibit(client: Client, data: ?*anyopaque, _: u32, id: u32) callconv(.c) 
     _ = wl.create_resource(client, id, &c.zwp_idle_inhibit_manager_v1_interface, &manager_requests, data, null);
 }
 
+fn capturesChanged(server: [*c]c.struct_server) callconv(.c) void {
+    if (server.*.seat) |seat| idle_sync(seat);
+}
+
 pub export fn idle_init(seat: *Seat) bool {
     seat.last_input_ns = c.frame_time_ns();
+    seat.server.*.captures_changed = capturesChanged;
     c.wl_list_init(&seat.watches);
     c.wl_list_init(&seat.inhibitors);
     return c.wl_global_create(seat.server.*.display, &c.ext_idle_notifier_v1_interface, 2, seat, bindNotifier) != null and

@@ -73,6 +73,8 @@ struct server {
                            pixman_image_t *, struct rediwm_snap, int, int);
   uint64_t capture_layout_revision;
   void *desktop_capture_pending;
+  /* A capture began or ended. Null without a seat. */
+  void (*captures_changed)(struct server *);
   pixman_image_t *output;
   const char *socket;
   char path[128], temporary[128];

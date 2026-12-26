@@ -90,7 +90,7 @@ const Shot = struct {
 
     fn finish(self: *Shot, deliver: bool) void {
         self.server.desktop_capture_pending = null;
-        if (self.server.seat) |seat| c.idle_sync(seat);
+        if (self.server.captures_changed) |notify| notify(self.server);
         if (self.timer) |timer| _ = c.wl_event_source_remove(timer);
         const pixels = if (deliver) self.pixels else null;
         if (!deliver) self.discard();
@@ -198,7 +198,7 @@ pub export fn desktop_capture_request(server: *Server, raw: ?*const Request, con
         return false;
     }
     server.desktop_capture_pending = self;
-    if (server.seat) |seat| c.idle_sync(seat);
+    if (server.captures_changed) |notify| notify(server);
     // The shell has retired the picker before requesting; scene order in
     // repaint hides its old node before creating the capture submission.
     @import("native_repaint_origin.zig").emit(server, .screenshot_desktop_capture_request);
