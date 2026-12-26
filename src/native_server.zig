@@ -129,6 +129,8 @@ fn serve(server: *Server, backend: ?*const Backend) void {
     c.desktop_capture_cancel(server, 0);
     c.desktop_finish(server);
     c.desktop_layout_finish(server);
+    // Release the compositor-owned preview image while graphics is alive.
+    @import("native_snap_preview.zig").snap_preview_finish(server);
     if (backend) |output| output.finish.?(server) else _ = std.c.unlink(@ptrCast(&server.path));
     renderer.finish(server.graphics);
 }

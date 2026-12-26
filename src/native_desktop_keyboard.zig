@@ -56,6 +56,7 @@ pub const KeyTarget = struct {
                 _ = self.bar.power_menu.key(sym, self.shift);
                 self.host.runPowerSelection();
             },
+            .window_menu => self.bar.window_menu.key(self.host.server, sym),
             .workspace_menu => {
                 self.bar.workspace_selection = self.bar.workspace_menu.key(sym, self.shift);
                 self.host.runWorkspaceSelection();

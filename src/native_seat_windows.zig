@@ -5,6 +5,7 @@ const isWindow = @import("native_surface_role.zig").isWindow;
 const wl = @import("native_resource.zig");
 const snap = @import("snap_model.zig");
 const workspace = @import("native_workspace.zig");
+const headArea = @import("native_output_geometry.zig").usableArea;
 const Seat = c.struct_seat;
 const Surface = c.struct_surface;
 
@@ -37,6 +38,170 @@ fn lastActive(seat: *Seat, owner: *Surface) *Surface {
             c.window_owner(member) == @as([*c]Surface, owner)) return member;
     }
     return owner;
+}
+
+// The taskbar and XDG request share one model and painter. The seat owns
+// the stronger XDG lease, not the host UI and never a retained surface pointer.
+pub fn clearMenuSerial(seat: *Seat) void {
+    seat.menu_press_serial = 0;
+    seat.menu_release_target = 0;
+    seat.menu_release_serial = 0;
+    seat.menu_release_press_serial = 0;
+}
+
+fn menuWindow(seat: *Seat, id: u64) ?*Surface {
+    if (!seat.active or seat.server.*.locker != null or id == 0) return null;
+    var windows = wl.Surfaces.init(&seat.server.*.surfaces);
+    while (windows.next()) |surface| {
+        if (surface.map_id != id or !present(surface) or surface.owner != null) continue;
+        if (!surface.minimized and (surface.root == null or c.window_modal(surface) != @as([*c]Surface, surface))) return null;
+        return surface;
+    }
+    return null;
+}
+
+fn xdgRootAllowed(seat: *Seat, s: *Surface) bool {
+    const server = seat.server;
+    return seat.active and seat.inside and seat.keymap >= 0 and !seat.inhibited and !seat.touch.emulating and
+        seat.transfer == null and seat.grab.target == null and c.popup_grab(server) == null and
+        server.*.locker == null and server.*.pending_focus == 0 and (server.*.layer_count == 0 or c.layer_keyboard(server) == null) and
+        seat.selected == s and seat.focus == s and s.root == s and s.top != null and s.base != null and s.tree != null and
+        s.phase != c.INITIAL and !s.xwayland and !s.minimized and c.window_visible(s) and c.window_modal(s) == s;
+}
+
+fn xdgTarget(seat: *Seat, id: u64) ?*Surface {
+    const server: *c.struct_server = seat.server;
+    if (id == 0 or id != seat.xdg_menu_target or seat.xdg_menu_layout_revision != server.capture_layout_revision or seat.xdg_menu_head >= server.head_count) return null;
+    const head = &server.heads[seat.xdg_menu_head];
+    // Exclusive zones can change independently of the output layout.
+    // Retire rather than reuse the old popup work rectangle.
+    if (head.global == null or !std.meta.eql(seat.xdg_menu_area, head.box) or
+        !std.meta.eql(seat.xdg_menu_work, headArea(server, head))) return null;
+    const s = menuWindow(seat, id) orelse return null;
+    return if (xdgRootAllowed(seat, s)) s else null;
+}
+
+pub fn dismissXdgMenu(seat: *Seat) void {
+    if (seat.xdg_menu_target == 0) return;
+    if (seat.panel_grab and seat.buttons != 0) seat.xdg_menu_opener_grab = true;
+    seat.xdg_menu_target = 0;
+    seat.xdg_menu_layout_revision = 0;
+    if (seat.server.*.desktop_input) |host| if (host.*.dismiss_xdg_window_menu) |dismiss| {
+        dismiss(host.*.context);
+        c.desktop_changed(seat.server);
+    };
+}
+
+pub fn resetMenu(seat: *Seat) void {
+    dismissXdgMenu(seat);
+    clearMenuSerial(seat);
+    seat.xdg_menu_opener_grab = false;
+    seat.xdg_menu_keys = @splat(0);
+}
+
+pub fn syncXdgMenu(seat: *Seat) bool {
+    if (seat.xdg_menu_target == 0) return false;
+    if (xdgTarget(seat, seat.xdg_menu_target) != null) {
+        if (seat.server.*.desktop_input) |host| if (host.*.xdg_window_menu) |get| {
+            var head: u32 = 0;
+            if (get(host.*.context, &head) == seat.xdg_menu_target and head == seat.xdg_menu_head) return true;
+        };
+    }
+    dismissXdgMenu(seat);
+    return false;
+}
+
+pub fn takeMenuKey(seat: *Seat, code: u32) bool {
+    if (code >= 768) return false;
+    const mask = @as(u64, 1) << @intCast(code % 64);
+    const word = &seat.xdg_menu_keys[code / 64];
+    const taken = word.* & mask != 0;
+    word.* &= ~mask;
+    return taken;
+}
+
+pub fn markMenuKey(seat: *Seat, code: u32) void {
+    if (code < 768) seat.xdg_menu_keys[code / 64] |= @as(u64, 1) << @intCast(code % 64);
+}
+
+export fn desktop_window_state(server: *c.struct_server, id: u64, state: *c.struct_desktop_window_state) bool {
+    const seat: *Seat = server.seat orelse return false;
+    const surface = if (seat.xdg_menu_target != 0) xdgTarget(seat, id) orelse return false else menuWindow(seat, id) orelse return false;
+    state.* = .{ .layout_revision = server.capture_layout_revision, .minimized = surface.minimized, .maximized = surface.maximized, .fullscreen = surface.fullscreen };
+    return true;
+}
+
+export fn desktop_window_action(server: *c.struct_server, id: u64, action: c.enum_desktop_window_action) void {
+    const seat: *Seat = server.seat orelse return;
+    if (!allowed(seat)) return;
+    const surface = if (seat.xdg_menu_target != 0) xdgTarget(seat, id) orelse return else menuWindow(seat, id) orelse return;
+    // The trusted model dismissed itself before this synchronous action.
+    // Retire the lease before configure/focus callbacks re-enter the seat.
+    seat.xdg_menu_target = 0;
+    seat.xdg_menu_layout_revision = 0;
+    switch (action) {
+        c.WINDOW_RESTORE => if (surface.minimized) seat_activate_window(seat, lastActive(seat, surface)),
+        c.WINDOW_MINIMIZE => if (!surface.minimized) c.window_minimize(surface),
+        c.WINDOW_MAXIMIZE, c.WINDOW_UNMAXIMIZE => {
+            if (!surface.minimized and !surface.fullscreen and surface.maximized == (action == c.WINDOW_UNMAXIMIZE))
+                _ = c.window_toggle_mode(surface, false);
+        },
+        c.WINDOW_EXIT_FULLSCREEN => if (!surface.minimized and surface.fullscreen) {
+            _ = c.window_toggle_mode(surface, true);
+        },
+        c.WINDOW_CLOSE => c.window_close(surface),
+        else => {},
+    }
+}
+
+pub fn showMenu(raw: [*c]Surface, client: ?*c.struct_wl_client, binding: wl.Resource, serial: u32, x: i32, y: i32) callconv(.c) void {
+    const surface: *Surface = raw orelse return;
+    const server: *c.struct_server = surface.server;
+    const host = server.desktop_input orelse return;
+    const show = host.*.show_window_menu orelse return;
+    if (host.*.xdg_window_menu == null or host.*.dismiss_xdg_window_menu == null) return;
+    const seat: *Seat = server.seat orelse return;
+    if (serial == 0 or client == null or binding == null or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or
+        wl.owner(Seat, binding) != seat or c.wl_resource_get_client(binding) != client or
+        !xdgRootAllowed(seat, surface) or c.wl_resource_get_client(surface.base) != client or
+        seat.panel_grab or seat.desktop_grab or seat.dismiss_grab or host.*.menu_open.?(host.*.context) or
+        menuWindow(seat, surface.map_id) != surface) return;
+    const held = seat.buttons != 0 and seat.menu_press_serial == serial and seat.press_serial == serial and seat.hover != null and seat.hover.*.root == surface;
+    const released = seat.buttons == 0 and seat.menu_release_target == surface.map_id and
+        (seat.menu_release_serial == serial or seat.menu_release_press_serial == serial);
+    if (!held and !released) return;
+    // Client coordinates are local to the actual root surface, not the
+    // window geometry or taskbar output. Reject arbitrary off-surface anchors.
+    const node = &surface.tree.*.node;
+    const px: f64 = @floatFromInt(@as(i64, node.x) + x);
+    const py: f64 = @floatFromInt(@as(i64, node.y) + y);
+    if (!c.rediwm_snap_contains(surface.visual.box, px, py)) return;
+    for (server.heads[0..server.head_count], 0..) |*head, index| {
+        if (head.global == null or !c.rediwm_snap_contains(head.box, px, py)) continue;
+        const work = headArea(server, head);
+        if (work.width < 96 or work.height <= 0 or work.x < head.box.x or work.y < head.box.y or
+            @as(i64, work.x) + work.width > @as(i64, head.box.x) + head.box.width or
+            @as(i64, work.y) + work.height > @as(i64, head.box.y) + head.box.height) return;
+        const geom: c.struct_desktop_window_menu_geometry = .{ .head = @intCast(index), .x = work.x - head.box.x, .y = work.y - head.box.y, .width = work.width, .height = work.height };
+        if (!c.seat_take_serial(seat, client, serial, c.INPUT_ACTION)) return;
+        clearMenuSerial(seat);
+        seat.press_serial = 0;
+        seat.xdg_menu_target = surface.map_id;
+        seat.xdg_menu_layout_revision = server.capture_layout_revision;
+        seat.xdg_menu_head = @intCast(index);
+        seat.xdg_menu_area = head.box;
+        seat.xdg_menu_work = work;
+        if (!show(host.*.context, surface.map_id, @intFromFloat(px - @as(f64, @floatFromInt(head.box.x))), @intFromFloat(py - @as(f64, @floatFromInt(head.box.y))), &geom)) {
+            dismissXdgMenu(seat);
+            return;
+        }
+        seat.xdg_menu_opener_grab = seat.buttons != 0;
+        const focus = @import("native_seat_focus.zig");
+        focus.hover(seat, null);
+        focus.sync(seat);
+        c.desktop_changed(server);
+        return;
+    }
 }
 
 pub fn toggle(seat: *Seat, id: u64) void {

@@ -5,6 +5,7 @@ const appimage = @import("appimage.zig");
 const c = @import("c_gfx");
 const platform = @import("platform");
 const theme = @import("../icon_theme.zig");
+const icon_warmup = @import("icon_warmup.zig");
 const icons = @import("../icon_cache.zig");
 const git = @import("git.zig");
 const recent = @import("recent.zig");
@@ -138,6 +139,7 @@ pub const Worker = struct {
     show_hidden: bool = false,
     request_id: u64 = 1,
     pending_snapshot: ?*Snapshot = null,
+    icon_request: ?icon_warmup.Request = null,
     /// The Git thread (`worker_git.zig`): its job slot, latest wins, and
     /// what it publishes. Under `mutex`.
     git_thread: ?std.Thread = null,
@@ -238,6 +240,7 @@ pub const Worker = struct {
         _ = c.close(self.wake_main);
         _ = c.close(self.git_wake);
         if (self.pending_snapshot) |pending_snapshot| pending_snapshot.destroy();
+        if (self.icon_request) |request| request.deinit(self.allocator);
         if (self.pending_git) |pending_git| pending_git.destroy();
         if (self.git_job) |*job| job.deinit(self.allocator);
         if (self.git_watch_request) |paths| freePaths(self.allocator, paths);
@@ -257,6 +260,29 @@ pub const Worker = struct {
         self.allocator.free(self.current_dir);
         _ = c.pthread_mutex_destroy(&self.mutex);
         self.allocator.destroy(self);
+    }
+
+    /// Called for every frame, so it only copies when something changed.
+    pub fn requestIcons(self: *Worker, cfg: theme.Config, size: i32) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        if (self.icon_request) |request| {
+            if (request.eql(cfg, size)) return;
+            request.deinit(self.allocator);
+        }
+        self.icon_request = icon_warmup.Request.init(self.allocator, cfg, size) catch null;
+    }
+
+    fn loadIcons(self: *Worker, items: []const Item) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        const request: ?icon_warmup.Request = if (self.icon_request) |current|
+            icon_warmup.Request.init(self.allocator, current.cfg, current.size) catch null
+        else
+            null;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        const wanted = request orelse return;
+        defer wanted.deinit(self.allocator);
+        wanted.load(self.io, items);
     }
 
     pub fn navigateTo(self: *Worker, new_dir: []const u8, show_hidden: bool) u64 {
@@ -742,6 +768,7 @@ pub const Worker = struct {
         }
         if (git_dir.*) |dir| self.allocator.free(dir);
         git_dir.* = self.allocator.dupe(u8, cur_dir) catch null;
+        self.loadIcons(snap.items);
         _ = c.pthread_mutex_lock(&self.mutex);
         const old = self.pending_snapshot;
         // A rescan that replaces a listing the window has not taken keeps

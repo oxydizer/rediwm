@@ -3,6 +3,7 @@
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
 const workspace = @import("native_workspace.zig");
+const rules = @import("native_window_rules.zig");
 const wl = @import("native_resource.zig");
 const Surface = c.struct_surface;
 const Server = c.struct_server;
@@ -103,7 +104,7 @@ pub export fn surface_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy: *F
     var link: *c.struct_wl_list = server.stack.prev;
     while (link != &server.stack) : (link = link.prev) {
         const view: *View = @fieldParentPtr("link", link);
-        if (view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view)) continue;
+        if (view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view) or view == @as(?*View, server.snap_preview_view)) continue;
         const surface: *Surface = view.surface orelse {
             // A compositor-owned leaf blocks everything beneath it.
             if (c.rediwm_snap_contains(view.box, px, py)) return null;
@@ -135,6 +136,8 @@ pub export fn map_content(surface: *Surface) void {
             if (surface.xwindow != null) c.xwm_mapped(surface);
         }
         if (surface.owner != null) c.window_place_dialog(surface);
+        _ = rules.update(surface);
+        rules.reconcile(server);
         c.desktop_windows_changed(server);
         if (workspace.visible(surface)) server.desktop_selected = false;
     }

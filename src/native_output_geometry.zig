@@ -36,8 +36,12 @@ export fn output_area(surface: *c.struct_surface, whole: bool) Box {
     if (whole and root.fullscreen_head != null) return root.fullscreen_head.*.box;
     const index = root.visual.primary;
     const head = &server.heads[if (index < server.head_count) index else 0];
-    if (!whole and head.usable.width != 0) return head.usable;
-    if (!whole and head.index == 0 and server.work_area.width != 0) return server.work_area;
+    return if (whole) head.box else usableArea(server, head);
+}
+
+pub fn usableArea(server: *const Server, head: *const Head) Box {
+    if (head.usable.width > 0 and head.usable.height > 0) return head.usable;
+    if (head.index == 0 and server.work_area.width > 0 and server.work_area.height > 0) return server.work_area;
     return head.box;
 }
 

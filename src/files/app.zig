@@ -137,6 +137,8 @@ pub const App = struct {
     io: std.Io,
     environ: std.process.Environ,
     theme_cfg: theme.Config,
+    /// The worker reports the settings once at the start, changed or not.
+    theme_reported: bool = false,
     worker: *worker_mod.Worker,
     /// This window's link to the process-wide I/O service (`app_service.zig`).
     service: app_service.Link = .{},
@@ -509,6 +511,7 @@ pub const App = struct {
         self.theme_cfg.override_root = @import("app_kit").settings.iconRoot();
         const icon_base = @import("app_kit").settings.iconTheme();
         if (icon_base.len > 0) self.theme_cfg.theme_name = icon_base;
+        self.theme_cfg.generation = @import("icon_warmup.zig").adopt(self.theme_cfg);
         self.trash_dir = try @import("trash.zig").filesPath(allocator, environ, home_dir);
         errdefer allocator.free(self.trash_dir.?);
         try self.location.text.appendSlice(allocator, initial_dir);
@@ -1299,6 +1302,7 @@ pub const App = struct {
     pub const drawThumb = app_items.drawThumb;
     pub const itemIcon = app_items.itemIcon;
     pub const drawItemIcon = app_items.drawItemIcon;
+    pub const requestIcons = app_items.requestIcons;
     pub const drawSymlinkEmblem = app_items.drawSymlinkEmblem;
 
     // app_scroll.zig

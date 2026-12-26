@@ -21,6 +21,11 @@ pub const Image = struct {
 const signature = [_]u8{ 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
 
 pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Image {
+    return decodeLimited(allocator, bytes, 32 * 1024 * 1024);
+}
+
+/// Refuses a larger picture before it allocates any pixels.
+pub fn decodeLimited(allocator: std.mem.Allocator, bytes: []const u8, max_pixels: usize) !Image {
     if (bytes.len < signature.len or !std.mem.eql(u8, bytes[0..signature.len], &signature))
         return error.InvalidPng;
 
@@ -77,7 +82,7 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Image {
 
     const kind = format orelse return error.InvalidPng;
     if (width == 0 or height == 0) return error.InvalidPng;
-    if (width > 32768 or height > 32768 or @as(u64, width) * height > 32 * 1024 * 1024) return error.ImageTooLarge;
+    if (width > 32768 or height > 32768 or @as(u64, width) * height > max_pixels) return error.ImageTooLarge;
 
     var key: ?[3]u16 = null;
     var has_alpha = kind.color == .rgba or kind.color == .gray_alpha;

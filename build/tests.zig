@@ -119,6 +119,7 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     const ui_tests = b.addTest(.{ .root_module = ui_tests_module });
     b.step("build-ui-tests", "Compile shared compositor and Desktop UI tests").dependOn(&ui_tests.step);
     const run_ui_tests = b.addSystemCommand(&.{"env"});
+    if (image_worker) |worker| run_ui_tests.addPrefixedArtifactArg("REDIWM_TEST_IMAGE_DECODE=", worker);
     run_ui_tests.addArtifactArg(ui_tests);
 
     const ipc_tests_module = b.createModule(.{

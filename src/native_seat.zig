@@ -3,6 +3,7 @@
 const std = @import("std");
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
+const windows = @import("native_seat_windows.zig");
 const focus = @import("native_seat_focus.zig");
 const grab = @import("native_seat_grab.zig");
 const input = @import("native_seat_input.zig");
@@ -69,7 +70,7 @@ export fn seat_desktop_ready(seat: *Seat) void {
 fn allowPopup(surface: [*c]Surface, binding: Resource, serial: u32) callconv(.c) bool {
     const seat: *Seat = surface.*.server.*.seat;
     return wl.owner(Seat, binding) == seat and seat.focus == surface.*.popup.parent and
-        seat.grab.target == null and c.seat_take_serial(seat, c.wl_resource_get_client(binding), serial, c.INPUT_ACTION);
+        seat.xdg_menu_target == 0 and !seat.xdg_menu_opener_grab and seat.grab.target == null and c.seat_take_serial(seat, c.wl_resource_get_client(binding), serial, c.INPUT_ACTION);
 }
 
 fn dropPointer(seat: *Seat) void {
@@ -210,6 +211,7 @@ fn bind(client: Client, data: ?*anyopaque, version: u32, id: u32) callconv(.c) v
 // The session lock starts from a clean seat; nothing held may reach it.
 fn resetInput(raw: [*c]Seat) callconv(.c) void {
     const seat: *Seat = raw;
+    windows.resetMenu(seat);
     seat.touch.emulating = false;
     c.seat_touch_events.cancel.?(&seat.touch, null);
     seat.buttons = 0;
@@ -243,8 +245,11 @@ export fn seat_init(server: *Server) bool {
     server.reset_input = resetInput;
     server.sync_focus = input.sceneChanged;
     server.begin_grab = grab.begin;
+    server.snap_preview_target = grab.previewTarget;
+    server.forget_grab = grab.forget;
     server.benchmark_grab = grab.benchmark;
     server.allow_popup = allowPopup;
+    server.show_window_menu = windows.showMenu;
     return c.idle_init(seat) and c.activation_init(seat) and c.clipboard_init(seat, server.display) and
         c.wl_global_create(server.display, &c.wl_seat_interface, seat_version, seat, bind) != null;
 }
@@ -253,7 +258,11 @@ export fn seat_finish(finished: ?*Seat) void {
     const seat = finished orelse return;
     // Child resources have already been destroyed.
     seat.server.*.benchmark_grab = null;
-    seat.grab.target = null;
+    seat.server.*.show_window_menu = null;
+    windows.resetMenu(seat);
+    seat.server.*.snap_preview_target = null;
+    seat.server.*.forget_grab = null;
+    seat.grab = .{};
     seat.hover = null;
     seat.focus = null;
     seat.selected = null;

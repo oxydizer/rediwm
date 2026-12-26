@@ -46,8 +46,12 @@ const BatteryFixture = struct {
     now: i64 = 0,
     sweep: struct {
         active: bool = false,
-        pub fn sampleChanged(self: *@This(), _: i64, _: f32) bool { return self.active; }
-        pub fn settled(self: *const @This(), _: i64) bool { return !self.active; }
+        pub fn sampleChanged(self: *@This(), _: i64, _: f32) bool {
+            return self.active;
+        }
+        pub fn settled(self: *const @This(), _: i64) bool {
+            return !self.active;
+        }
     } = .{},
     pub fn update(self: *@This(), previous: bool, next: bool, _: i64) void {
         self.sweep.active = next and !previous;
@@ -634,7 +638,6 @@ test "private resize capability selects only one native fixture and bounds its l
     try expect(token == 0);
 }
 
-
 test "actual shell deadline worker and idle dispatch retain dirty-view and producer detail" {
     const Observe = struct {
         fn origin(_: [*c]Server, site: u32, detail: u32) callconv(.c) void {
@@ -731,4 +734,62 @@ test "native shell battery state publishes once but static decoration owns no sh
     _ = timer.?(sources[0].data);
     try std.testing.expectEqual(@as(usize, 4), observed_calls);
     try std.testing.expectEqual(@as(c_int, 16), last_timer_delay);
+}
+
+test "one XDG menu popup follows secondary output and remains above a covered primary panel" {
+    const Helper = struct {
+        var active = false;
+        var px: f64 = 0;
+        var py: f64 = 0;
+        var inside = false;
+        fn head(_: ?*anyopaque, out: [*c]u32) callconv(.c) u64 {
+            out.* = 1;
+            return if (active) 7 else 0;
+        }
+        fn motion(_: ?*anyopaque, x: f64, y: f64, on_output: bool, changed: [*c]bool) callconv(.c) bool {
+            px = x;
+            py = y;
+            inside = on_output;
+            changed.* = false;
+            return true;
+        }
+    };
+    var host = App.host;
+    host.xdg_window_menu = Helper.head;
+    host.panel_motion = Helper.motion;
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = true;
+    menu_open = true;
+    fullscreen = false;
+    other_output = false;
+    panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 24, .work_width = 32, .work_height = 18 };
+    try setupWithHost(&host);
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    server.head_count = 2;
+    server.heads[1].global = @ptrCast(&word);
+    server.heads[1].index = 1;
+    server.heads[1].box = .{ .x = -50, .y = -20, .width = 50, .height = 40 };
+    panel.menu_width = 50;
+    panel.menu_height = 40;
+    Helper.active = true;
+    try expect(c.desktop_configure(&server, &host));
+    c.desktop_order(&server);
+    const node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, server.scene.*.tree.children.prev));
+    try expect(node.enabled and node.x == -50 and node.y == -20);
+    const panel_node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, node.link.prev));
+    try expect(panel_node.enabled);
+    fullscreen = true;
+    c.desktop_order(&server);
+    try expect(node.enabled and !panel_node.enabled);
+    try expect(c.desktop_panel_motion(&server, -40, -13, true));
+    try expect(Helper.inside and Helper.px == 10 and Helper.py == 7);
+    server.locker = &server.guard;
+    c.desktop_order(&server);
+    try expect(!node.enabled);
+    server.locker = null;
+    Helper.active = false;
+    fullscreen = false;
+    menu_open = false;
 }

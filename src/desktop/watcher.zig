@@ -671,7 +671,7 @@ pub const Worker = struct {
                     item.untrusted = true;
                 }
             }
-            item.icon = icons.get(self.theme_cfg, self.io, icon_name, self.icon_size.load(.acquire));
+            item.icon = icons.getIsolated(self.theme_cfg, self.io, icon_name, self.icon_size.load(.acquire));
             if (item.icon == null and folder) item.icon = icons.get(self.theme_cfg, self.io, "folder", self.icon_size.load(.acquire));
             try list.append(mem, item);
         }

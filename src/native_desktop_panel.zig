@@ -68,7 +68,7 @@ pub fn panelVisibility(context: ?*anyopaque, visible: bool) callconv(.c) void {
     const changed = bar.visible != visible;
     bar.visible = visible;
     if (!visible) {
-        if (!bar.picker.open) bar.dismiss();
+        if (!bar.picker.open and !(bar.window_menu.xdg and bar.window_menu.open and bar.window_menu.valid(self.server))) bar.dismiss();
         bar.notices.box = .{};
         bar.notices.pointer = null;
         bar.notices.pressed = null;
@@ -82,6 +82,33 @@ pub fn panelVisibility(context: ?*anyopaque, visible: bool) callconv(.c) void {
     }
 }
 
+pub fn showWindowMenu(context: ?*anyopaque, id: u64, x: i32, y: i32, raw: [*c]const native.struct_desktop_window_menu_geometry) callconv(.c) bool {
+    const self = from(context);
+    const bar = &self.bar;
+    const geom: *const native.struct_desktop_window_menu_geometry = raw orelse return false;
+    if (bar.menuOpen() or !bar.window_menu.show(self.server, id, .{ .x = x, .y = y }, .{ .x = geom.x, .y = geom.y, .width = geom.width, .height = geom.height }, geom.head)) return false;
+    self.text_paste.cancel();
+    bar.layoutMenu();
+    bar.dirty = true;
+    _ = self.keys.syncMenu();
+    return true;
+}
+
+pub fn xdgWindowMenu(context: ?*anyopaque, head: [*c]u32) callconv(.c) u64 {
+    const self = from(context);
+    const window_menu = &self.bar.window_menu;
+    if (!window_menu.xdg or !window_menu.open or !window_menu.valid(self.server)) return 0;
+    head[0] = window_menu.head;
+    return window_menu.id;
+}
+
+pub fn dismissXdgWindowMenu(context: ?*anyopaque) callconv(.c) void {
+    const self = from(context);
+    if (!self.bar.window_menu.xdg or !self.bar.window_menu.open) return;
+    self.bar.dismiss();
+    _ = self.keys.syncMenu();
+}
+
 pub fn menuOpen(context: ?*anyopaque) callconv(.c) bool {
     return from(context).bar.menuOpen();
 }
@@ -89,6 +116,7 @@ pub fn menuOpen(context: ?*anyopaque) callconv(.c) bool {
 pub fn menuVisible(context: ?*anyopaque) callconv(.c) bool {
     const self = from(context);
     if (self.bar.picker.open and !self.pickerStillValid()) return false;
+    if (self.bar.window_menu.xdg and self.bar.window_menu.open and !self.bar.window_menu.valid(self.server)) return false;
     return self.bar.menuVisible();
 }
 

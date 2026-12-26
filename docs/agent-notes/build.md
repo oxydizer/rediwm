@@ -53,6 +53,8 @@ wlroots bindings in `src/wlr/AGENTS.md`.
   worker, builds and links GdkPixbuf (`src/images/pixbuf.zig`).
   No C code reads a PNG in the compositor on Linux: icons, avatars and cursor
   images use `png.zig`.
+  Icon files that an app or launcher names by path go to the worker too
+  (`src/icon_file.zig`); only theme and pack icons are read in process.
 * **libheif is optional and opened at run time** (`src/images/heif.zig`), only
   by the worker and only for a HEIC or AVIF file. Never link it: a missing
   library would then stop every picture.

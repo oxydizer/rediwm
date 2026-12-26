@@ -11,7 +11,7 @@ import tempfile
 
 from PIL import Image, ImageCms, ImageOps
 
-from photo_decode import MAX_JPEG_PIXELS, display_p3, pattern, pixels, premultiplied, run, save, worst
+from photo_decode import MAX_REDUCED_PIXELS, display_p3, pattern, pixels, premultiplied, run, save, worst
 
 
 def check(helper, kind, data, want, tolerance=0, label=""):
@@ -157,7 +157,7 @@ def heif(helper):
                 assert size == rgb.size
                 small = [image.convert("RGB").resize((64, 48), Image.Resampling.BOX) for image in (got, want)]
                 assert worst(*small) <= 10, (kind, options, bool(profile), worst(*small))
-                size, got = pixels(run(helper, "heif", data, (128, 128), MAX_JPEG_PIXELS))
+                size, got = pixels(run(helper, "heif", data, (128, 128), MAX_REDUCED_PIXELS))
                 assert size == rgb.size and got.size == (128, 96)
                 small = [image.convert("RGB").resize((32, 24), Image.Resampling.BOX) for image in (got, want)]
                 assert worst(*small) <= 14, (kind, options, bool(profile), worst(*small))

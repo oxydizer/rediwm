@@ -1187,3 +1187,130 @@ python3 tests/native_scene/hardware_resize_compare.py --head "$HEAD" \
 Keep the repair path opt-in pending physical correctness and performance
 qualification. In particular, do not claim the software pixel replay
 proves a physical GPU's retained attachment contents.
+
+### Live Wayland window rules (Clint desktop parity, #799)
+
+The native host resolves the existing `[[window_rules]]` records and built-in
+Firefox Picture-in-Picture identity for the live `always_on_top` and
+`floating` properties. Metadata and owner changes re-resolve the rules.
+A manual native floating override still takes priority, and explicit rule
+values take priority over the older `floating_apps` glob. The owner chain
+inherits stacking, never keyboard or input authority. Partition only managed
+windows on map, raise, and owner/rule changes; no per-frame rule evaluation.
+Lock filtering, layer/shell stacking, and workspace membership still apply.
+
+Run both Debug and ReleaseSafe for the native scene fixture and host policy:
+
+```sh
+make -C src/native renderer=pixman test-transactions test-protocols ZIG_FLAGS="-O Debug"
+make -C src/native renderer=pixman test-transactions test-protocols ZIG_FLAGS="-O ReleaseSafe"
+zig build -Dnative-desktop=pixman -Doptimize=Debug test-native-window-rules
+zig build -Dnative-desktop=pixman -Doptimize=ReleaseSafe test-native-window-rules
+```
+
+Manual: with the native desktop, open Firefox's Wayland Picture-in-Picture
+window, focus ordinary windows, fullscreen and unfullscreen a normal window,
+and switch workspace away/back. Verify that pinned windows and their
+descendants retain their ordering, but never escape the workspace or the
+lock. Add a user rule setting `always_on_top = false` and restart the
+native desktop; repeat the same sequence.
+
+Scope: native Wayland app ID/title/dialog rules only. The native XWM
+currently does not retain the separate instance identity needed by classic
+X11 rules; pinned Wayland windows still stack above managed ordinary X11
+windows. Manual pin menu/client protocol, tag-based identity, automatic
+focus suppression, hot config reload, and other window-rule properties
+remain separate parity work. No physical visual or latency evidence is implied.
+
+### Manual fixed-window drag-to-restore (Clint desktop parity, #799)
+
+A physical, serial-authorized move of a committed maximized or manually
+half/quarter-tiled XDG window waits for the same 12 logical-pixel travel
+threshold as the classic compositor. Native client-side decorations supply
+no compositor titlebar extent: keep the fractional horizontal grab and
+the vertical offset (clamped to the restored client size). Request the
+remembered floating size without moving the old buffer; the tagged client
+configure acknowledgement places the actual committed size under the
+latest pointer. Release before acknowledgement retains the final position.
+Escape or seat cancellation re-requests the original layout on the original
+output if it still exists. Duplicate or superseded tagged replies cannot
+reset the window position. No additional timers or overlay promotion while
+this new restore grab is active.
+
+Run `test-seat` and `test-protocols` from `src/native` in both Debug and
+ReleaseSafe, as for the existing native fixture qualification. Manual:
+drag a maximized and then a snapped Wayland window across the desktop and
+across outputs; release before and after the client resizes, and press
+Escape before and after the restore commit. Check that a click without the
+threshold leaves the placement unchanged, fullscreen remains fixed, and
+the pointer stays within the restored window. Automatic split tiling,
+Xwayland, missing restore data, and pointer edge-snap/drop-preview remain
+separate work.
+
+### Shared pointer edge-target policy (Clint desktop parity, #799)
+
+Classic edge snapping and its drop-preview geometry now call the shared pure
+snap model. The model retains the 2 logical-pixel edge threshold, quarter
+corner length (one sixth of the shorter output side, clamped to 16–96 logical
+pixels), taskbar-aware corner zones, top maximize and bottom-corner-only
+rules. The host still chooses the containing output and supplies its own
+live-output lookup: on a partial seam, only the touching segment is closed.
+
+The native protocol fixture uses the real output containment, usable area and
+logical-to-physical scaling functions with a negative-origin mixed-scale
+three-output layout. It checks partial right and top seams, disappearance of
+neighbors, bottom behavior and the tile preview rectangle. Run
+`zig test src/snap_model.zig -O Debug` and `-O ReleaseSafe`, and the native
+`test-protocols` target in both modes. This increment does not activate snap
+on a Clint pointer grab. Native scene preview, its damage and overlay
+promotion interactions, honoring the configuration, and applying the drop
+through the existing configure/ack transaction remain a distinct increment.
+No extra timers, rendering or changes to the tested drag-restore path.
+
+### Native pointer edge-preview and drop (Clint desktop parity, #799)
+
+On an actual serial-authorized move of a floating Wayland toplevel, the
+compositor evaluates the shared Classic edge-target model in logical output
+coordinates. A click without travel, an experimental/benchmark grab, a
+transient, fullscreen or automatic placement, a lock, an incompatible client
+size limit, a client placement transaction still awaiting acknowledgement,
+a root blocked at its sample/acquire gate, or `snap_to_edges = false` cannot
+activate a target. A fixed-window drag
+becomes eligible only after its tagged floating configure has committed.
+
+The preview is a noninteractive 1x1 repeated premultiplied pixel in the
+ordinary scene tree. It uses the shared view clipping and per-buffer frame
+damage code; moving within the same zone does not change its geometry,
+image or damage. It has no timer. Lock, seat loss, cancel, unmap or loss of
+the target output removes the preview. Position-only/live overlay promotion
+and overlay preflight are not eligible while the preview is in the scene.
+The image is retired before graphics teardown.
+
+Only release with a valid current target identical to the scene's preview
+requests a fixed placement. The chosen live connector identity and exact
+logical rectangle remain authoritative across configure/ack and subsequent
+reconfigure before the client moves; a removed target refuses a stale
+release. After an accepted drop, a disconnected connector may fall back to a
+remaining output. If all outputs disconnect temporarily, keep the accepted
+connector anchor and issue no replacement geometry until a live output exists.
+Cancel restores the original fixed layout and its connector pin. The normal
+floating restore box is preserved, and old tagged restore acknowledgements
+cannot displace the new snap. Xwayland, automatic strip snapping, compositor
+window decoration/menu parity and outputs without a stable identity remain
+separate work. Physical KMS provides connector identities; the current nested
+single-output backend reports identity 0, so this feature is conservatively
+disabled there. It is not a claim of nested physical parity.
+
+Qualify `test-protocols`, `test-seat`, `test-server` and `test-transactions`
+from `src/native`, plus actual native Pixman headless/nested builds, in Debug
+and ReleaseSafe. The transaction fixture runs the production scene stack,
+view clipping, damage history and software compositing at 1.25x; it checks
+exact repaired pixels, old/new target damage, no stationary damage, one
+backing pixel, input pass-through, config/lock/seat/output retirement. The
+view functions were moved without algorithm changes; the original server
+golden replay must remain identical. A supervised physical KMS visual
+qualification is still required: drag an ordinary and previously fixed
+Wayland window to left/right/top/corner edges, a shared output seam and
+outside an edge, then release, Escape, unplug the preview output, or disable
+snap. Check preview and actual configure placement, cursor quality and
+overlay demotion/recovery. Do not infer physical latency from the fixture.

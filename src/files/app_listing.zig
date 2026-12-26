@@ -347,8 +347,10 @@ pub fn sync(self: *App) void {
         self.theme_cfg.override_root = @import("app_kit").settings.iconRoot();
         const base = @import("app_kit").settings.iconTheme();
         self.theme_cfg.theme_name = if (base.len > 0) base else if (std.c.getenv("REDIWM_ICON_THEME")) |name| std.mem.span(name) else "Adwaita";
-        self.theme_cfg.generation += 1;
-        theme.forgetParsedThemes(icons.gpa);
+        const warmup = @import("icon_warmup.zig");
+        self.theme_cfg.generation = if (self.theme_reported) warmup.renew() else warmup.adopt(self.theme_cfg);
+        self.theme_reported = true;
+        self.requestIcons();
         self.invalidate();
     }
     if (!anim.currentSettings().eql(animation_settings)) {
