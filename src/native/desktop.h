@@ -21,6 +21,7 @@ struct panel_box {
   int work_x, work_y, work_width, work_height;
   bool repaint_probe; /* input: provenance enabled */
   uint32_t repaint_detail; /* opt-in panel-step provenance */
+  bool menu_physical_raster; /* opt-in Start/launcher only; logical box unchanged */
 };
 
 struct osd_box { int x, y, width, height; };
@@ -194,6 +195,8 @@ struct desktop_host {
   /* Optional premultiplied ARGB scrim behind a modal menu. */
   uint32_t (*menu_scrim)(void *context);
   bool (*menu_paint)(void *context, uint32_t *pixels);
+  /* Optional physical-density menu image. Layout and pointer coordinates remain logical. */
+  bool (*menu_paint_physical)(void *context, uint32_t *pixels, int width, int height, float scale);
   /* Optional independent noninteractive on-screen feedback. */
   bool (*osd_step)(void *context, struct osd_box *box, int *delay);
   bool (*osd_paint)(void *context, uint32_t *pixels);

@@ -6,6 +6,7 @@ const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
 const windows = @import("native_shell_windows.zig");
 const Origin = @import("native_repaint_origin.zig");
+const Raster = @import("native_shell_raster.zig").Raster;
 const alloc = std.heap.c_allocator;
 const Server = c.struct_server;
 const Host = c.struct_desktop_host;
@@ -39,6 +40,7 @@ const Shell = struct {
     foreign_revision: u64 = 0,
     panel_visible: bool = false,
     menu_retired: bool = false,
+    menu_raster: ?Raster = null,
     wake: ?*c.struct_wl_event_source = null,
     timer: ?*c.struct_wl_event_source = null,
     idle: ?*c.struct_wl_event_source = null,
@@ -136,27 +138,36 @@ const Shell = struct {
         if (c.wl_event_source_timer_update(self.timer, delay) < 0) return error.Failed;
 
         const bar = within(primary, panel.x, panel.y, panel.width, panel.height);
-        const menu = within(self.menuHead().box, panel.menu_x, panel.menu_y, panel.menu_width, panel.menu_height);
+        const menu_head = self.menuHead();
+        const menu = within(menu_head.box, panel.menu_x, panel.menu_y, panel.menu_width, panel.menu_height);
+        const raster: ?Raster = if (panel.menu_physical_raster and host.menu_paint_physical != null and
+            menu_head.box.width > 0 and menu_head.box.height > 0 and menu_head.pixels.width > 0 and menu_head.pixels.height > 0)
+            Raster.forMenu(menu, c.output_pixels(menu_head, menu))
+        else
+            null;
+        const menu_dirty = bar_dirty or !std.meta.eql(self.menu_raster, raster);
         if (bar_dirty) {
             try paintView(&self.panel, bar, host.panel_paint.?, host.context);
-            try paintView(&self.menu, menu, host.menu_paint.?, host.context);
+        } else c.rediwm_node_set_position(nodeOf(&self.panel), bar.x, bar.y);
+        if (menu_dirty) {
+            if (raster) |density| {
+                try paintPhysicalMenu(&self.menu, menu, density, host);
+            } else try paintView(&self.menu, menu, host.menu_paint.?, host.context);
+            self.menu_raster = raster;
             self.menu_retired = false;
-            self.panel_visible = panel.width > 0 and panel.height > 0;
-        } else {
-            c.rediwm_node_set_position(nodeOf(&self.panel), bar.x, bar.y);
-            c.rediwm_node_set_position(nodeOf(&self.menu), menu.x, menu.y);
-        }
+        } else c.rediwm_node_set_position(nodeOf(&self.menu), menu.x, menu.y);
+        if (bar_dirty) self.panel_visible = panel.width > 0 and panel.height > 0;
         if (dirty) {
             try paintView(&self.view, server.logical, host.paint.?, host.context);
         } else c.rediwm_node_set_position(nodeOf(&self.view), server.logical.x, server.logical.y);
         if (server.causal_origin != null) {
             self.repaint_detail = panel.repaint_detail;
-            if (bar_dirty) self.repaint_detail |= Origin.detailBit(.panel);
+            if (menu_dirty) self.repaint_detail |= Origin.detailBit(.panel);
             if (dirty) self.repaint_detail |= Origin.detailBit(.desktop);
             if (osd_dirty) self.repaint_detail |= Origin.detailBit(.osd);
             if (tooltip_dirty) self.repaint_detail |= Origin.detailBit(.tooltip);
         }
-        return dirty or bar_dirty or osd_dirty or tooltip_dirty;
+        return dirty or menu_dirty or osd_dirty or tooltip_dirty;
     }
 
     fn dispatch(self: *Shell, wake: bool, origin: Origin.Site) void {
@@ -328,6 +339,7 @@ fn builtinLock(server: *const Server) bool {
 }
 
 fn paintView(view: *View, box: Box, paint: Paint, context: ?*anyopaque) error{Failed}!void {
+    view.physical_raster = false;
     if (box.width < 1 or box.height < 1) return c.rediwm_node_set_enabled(nodeOf(view), false);
     const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, box.width, box.height, null, 0) orelse return error.Failed;
     defer _ = c.pixman_image_unref(image);
@@ -335,6 +347,17 @@ fn paintView(view: *View, box: Box, paint: Paint, context: ?*anyopaque) error{Fa
     c.rediwm_node_set_position(nodeOf(view), box.x, box.y);
     c.replace_image(view, image);
     c.rediwm_buffer_set_source(view.buffer, .{ .width = @floatFromInt(box.width), .height = @floatFromInt(box.height) });
+    c.rediwm_buffer_set_dest_size(view.buffer, box.width, box.height);
+}
+
+fn paintPhysicalMenu(view: *View, box: Box, raster: Raster, host: *const Host) error{Failed}!void {
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, raster.width, raster.height, null, 0) orelse return error.Failed;
+    defer _ = c.pixman_image_unref(image);
+    if (!host.menu_paint_physical.?(host.context, c.pixman_image_get_data(image), raster.width, raster.height, raster.scale)) return error.Failed;
+    c.rediwm_node_set_position(nodeOf(view), box.x, box.y);
+    c.replace_image(view, image);
+    view.physical_raster = true;
+    c.rediwm_buffer_set_source(view.buffer, .{ .width = @floatFromInt(raster.width), .height = @floatFromInt(raster.height) });
     c.rediwm_buffer_set_dest_size(view.buffer, box.width, box.height);
 }
 

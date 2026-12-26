@@ -24,6 +24,7 @@ const Action = union(enum) { launch: usize, pin: usize, forget: usize, show: vie
 
 open: bool = false,
 mode: Mode = .start,
+raster_scale: f32 = 1,
 ime_epoch: u64 = 0,
 power_available: bool = false,
 power_requested: bool = false,
@@ -342,7 +343,7 @@ fn buildTree(self: *Start) !void {
     root.width = .{ .fixed = width };
     root.height = .{ .fixed = height };
     root.linkParents();
-    ui.measure.measureAtScale(root, width, height, 1);
+    ui.measure.measureAtScale(root, width, height, self.raster_scale);
     ui.arrange.arrange(root, 0, 0, width, height);
     self.dispatcher.tree = root;
     self.dispatcher.focused = findNamed(root, "search_input");
@@ -412,7 +413,7 @@ fn prepareIcons(self: *Start, viewport: *const Widget, node: *Widget, clear: boo
         {
             if (self.icon_service) |service| if (self.model.results[node.kind.row.id].icon) |icon| {
                 const logical = if (is_row) view.row_icon else view.tile_icon;
-                switch (service.request(icon, @intFromFloat(logical))) {
+                switch (service.request(icon, @intFromFloat(@max(1, @round(logical * self.raster_scale))))) {
                     .ready => |entry| {
                         data.pixels = entry.pixels;
                         data.width = entry.size;
@@ -429,13 +430,29 @@ fn prepareIcons(self: *Start, viewport: *const Widget, node: *Widget, clear: boo
 }
 
 pub fn paint(self: *Start, ptr: [*c]u32) bool {
+    return self.paintAtScale(ptr, self.box.width, self.box.height, 1);
+}
+
+/// The scene owns a physical-pixel image and a separate logical destination.
+/// Rebuild the measured tree once when its raster density changes, keeping
+/// the existing logical menu box, selection, scroll and pointer coordinates.
+pub fn paintAtScale(self: *Start, ptr: [*c]u32, width: i32, height: i32, scale: f32) bool {
+    if (ptr == null or width <= 0 or height <= 0 or scale <= 0 or !std.math.isFinite(scale)) return false;
+    const count = std.math.mul(usize, @intCast(width), @intCast(height)) catch return false;
+    const pixels = ptr[0..count];
+    @memset(pixels, 0);
+    if (self.raster_scale != scale) {
+        self.raster_scale = scale;
+        self.buildTree() catch {
+            self.dismiss();
+            return true;
+        };
+    }
     const root = if (self.root) |*root| root else return false;
     const viewport = self.resultsWidget();
     if (viewport) |list| self.prepareIcons(list, list, false);
     defer if (viewport) |list| self.prepareIcons(list, list, true);
-    const pixels = ptr[0..@intCast(self.box.width * self.box.height)];
-    @memset(pixels, 0);
-    var renderer = ui.paint.Renderer.init(pixels, self.box.width, self.box.height, 1);
+    var renderer = ui.paint.Renderer.init(pixels, width, height, scale);
     renderer.palette = @import("../start_menu/panel.zig").menuPalette();
     renderer.animate_text_caret = true;
     const old = ui.input.active_dispatcher;
@@ -963,4 +980,83 @@ test "native Start view launcher is centered, paired rows and separate from Star
     try t.expectEqual(anchor.x, menu.box.x);
     try t.expectEqualStrings("start", menu.snapshot(mem).?.kind);
     try t.expect(findNamed(&menu.root.?, "row_pair") == null);
+}
+
+test "native Start view paints fractional glyphs at physical density without changing logical targets" {
+    const t = std.testing;
+    ui.anim.setNowMs(1000);
+    defer ui.anim.setNowMs(null);
+    const entries = [_]@import("../start_menu/applications.zig").AppEntry{
+        .{ .id = "alpha.desktop", .desktop_file_path = "/alpha.desktop", .name = "Minimum pixels fi", .exec = "alpha" },
+    };
+    var app: App = .{ .worker = undefined, .catalog = &entries };
+    defer app.deinit();
+    var menu: Start = .{};
+    defer menu.deinit();
+    menu.show(&app);
+    menu.layout(.{ .width = 620, .height = 360 }, .{ .x = 12, .y = 360, .width = 40, .height = 40 }, .{ .width = 620, .height = 400 });
+    const logical = menu.box;
+    const count: usize = @intCast(logical.width * logical.height);
+    const baseline = try t.allocator.alloc(u32, count);
+    defer t.allocator.free(baseline);
+    const blank = try t.allocator.alloc(u32, count);
+    defer t.allocator.free(blank);
+    try t.expect(menu.paint(baseline.ptr));
+    {
+        const label = &findItem(&menu.root.?, 0).?.children[1].children[0];
+        const name = label.kind.text.content;
+        label.kind.text.content = "";
+        label.markPaintDirty();
+        try t.expect(menu.paint(blank.ptr));
+        label.kind.text.content = name;
+        label.markPaintDirty();
+    }
+    for ([_]f32{ 1.25, 1.5, 1 }) |scale| {
+        const width: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.width)) * scale));
+        const height: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.height)) * scale));
+        const size_pixels: usize = @intCast(width * height);
+        const physical = try t.allocator.alloc(u32, size_pixels + 1);
+        defer t.allocator.free(physical);
+        const without = try t.allocator.alloc(u32, size_pixels);
+        defer t.allocator.free(without);
+        physical[size_pixels] = 0x12345678;
+        try t.expect(menu.paintAtScale(physical.ptr, width, height, scale));
+        try t.expectEqual(@as(u32, 0x12345678), physical[size_pixels]);
+        try t.expectEqual(logical, menu.box);
+        try t.expectEqual(scale, menu.raster_scale);
+        const item = findItem(&menu.root.?, 0).?;
+        const label = &item.children[1].children[0];
+        const name = label.kind.text.content;
+        const x0: usize = @intFromFloat(@max(0, @floor(label.computed_x * scale)));
+        const y0: usize = @intFromFloat(@max(0, @floor(label.computed_y * scale)));
+        const x1: usize = @intFromFloat(@min(@as(f32, @floatFromInt(width)), @ceil((label.computed_x + label.computed_width) * scale)));
+        const y1: usize = @intFromFloat(@min(@as(f32, @floatFromInt(height)), @ceil((label.computed_y + label.computed_height) * scale)));
+        label.kind.text.content = "";
+        label.markPaintDirty();
+        try t.expect(menu.paintAtScale(without.ptr, width, height, scale));
+        label.kind.text.content = name;
+        label.markPaintDirty();
+        var ink: usize = 0;
+        var mismatch: usize = 0;
+        for (y0..y1) |y| for (x0..x1) |x| {
+            const at = y * @as(usize, @intCast(width)) + x;
+            const previous_x = @min(@as(usize, @intCast(logical.width - 1)), @intFromFloat((@as(f32, @floatFromInt(x)) + 0.5) / scale));
+            const previous_y = @min(@as(usize, @intCast(logical.height - 1)), @intFromFloat((@as(f32, @floatFromInt(y)) + 0.5) / scale));
+            const previous = previous_y * @as(usize, @intCast(logical.width)) + previous_x;
+            const now_ink = physical[at] != without[at];
+            const old_ink = baseline[previous] != blank[previous];
+            ink += @intFromBool(now_ink);
+            mismatch += @intFromBool(now_ink != old_ink);
+        };
+        // Comparing actual glyph ink with a text-free paint excludes the
+        // rounded background and caret. Fractional masks are not just a
+        // nearest enlargement of the original low-resolution glyphs.
+        try t.expect(ink > 0);
+        if (scale != 1) try t.expect(mismatch > 0);
+        const px = @as(f64, @floatFromInt(logical.x)) + item.computed_x + item.computed_width / 2;
+        const py = @as(f64, @floatFromInt(logical.y)) + item.computed_y + item.computed_height / 2;
+        try t.expect(menu.motion(px, py, true));
+        try t.expectEqual(@as(?usize, 0), menu.hover_item);
+        _ = menu.motion(0, 0, false);
+    }
 }
