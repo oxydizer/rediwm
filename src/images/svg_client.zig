@@ -18,28 +18,27 @@ pub fn isSvg(path: []const u8) bool {
         std.ascii.endsWithIgnoreCase(path, ".svgz") or std.ascii.endsWithIgnoreCase(path, ".svg.gz");
 }
 
-/// Whether this build has the isolated decoder beside it.
-pub fn installed() bool {
-    if (builtin.os.tag != .linux) return false;
-    var exe_buf: [platform.exe.max_path]u8 = undefined;
-    return !std.mem.eql(u8, platform.exe.siblingOrName(&exe_buf, helper_name), helper_name);
+/// The decoder beside this program. Unit tests run from the build cache, so the
+/// build tells them where it is.
+fn helperPath(buf: *[platform.exe.max_path]u8) ?[]const u8 {
+    if (builtin.os.tag != .linux) return null;
+    if (builtin.is_test) if (std.c.getenv("REDIWM_TEST_IMAGE_DECODE")) |path| return std.mem.span(path);
+    return platform.exe.sibling(buf, helper_name);
 }
 
-/// `error.NotInstalled` means nothing ran. Everything else is the worker's own
-/// answer or its failure, which a hostile file may have caused.
+/// No error is a reason to decode the file elsewhere: a hostile file may have
+/// caused it.
 pub fn load(io: std.Io, fd: std.posix.fd_t, format: Format, box: ?wire.Size, max_pixels: usize) !Result {
-    if (builtin.os.tag != .linux) return error.NotInstalled;
     var exe_buf: [platform.exe.max_path]u8 = undefined;
-    const helper = platform.exe.sibling(&exe_buf, helper_name) orelse return error.NotInstalled;
+    const helper = helperPath(&exe_buf) orelse return error.NotInstalled;
     return loadUsing(io, helper, fd, format, box, max_pixels);
 }
 
 /// Decodes at full size into the file `answer`, for callers that own it. The
 /// worker has exited when this returns, so nothing changes the file any more.
 pub fn runInto(io: std.Io, fd: std.posix.fd_t, answer: std.posix.fd_t, format: Format, max_pixels: usize) !void {
-    if (builtin.os.tag != .linux) return error.NotInstalled;
     var exe_buf: [platform.exe.max_path]u8 = undefined;
-    const helper = platform.exe.sibling(&exe_buf, helper_name) orelse return error.NotInstalled;
+    const helper = helperPath(&exe_buf) orelse return error.NotInstalled;
     var limit: [24]u8 = undefined;
     var child = std.process.spawn(io, .{
         .argv = &.{ helper, "0", "0", try std.fmt.bufPrint(&limit, "{d}", .{max_pixels}), @tagName(format) },
@@ -60,7 +59,7 @@ fn checkExit(term: std.process.Child.Term) !void {
         @backingInt(wire.Exit.success) => {},
         @backingInt(wire.Exit.unavailable) => error.Unavailable,
         @backingInt(wire.Exit.too_large) => error.ImageTooLarge,
-        @backingInt(wire.Exit.unsupported_format) => error.LegacyFormat,
+        @backingInt(wire.Exit.unsupported_format) => error.UnsupportedFormat,
         else => error.UnsupportedImage,
     };
 }
@@ -93,7 +92,7 @@ fn loadUsing(io: std.Io, helper: []const u8, fd: std.posix.fd_t, format: Format,
     output.init(a, io, streams.toStreams(), &.{child.stdout.?});
     defer output.deinit();
 
-    const timeout: std.Io.Timeout = .{ .deadline = .fromNow(io, .{ .clock = .awake, .raw = .fromSeconds(6) }) };
+    const timeout: std.Io.Timeout = .{ .deadline = .fromNow(io, .{ .clock = .awake, .raw = .fromSeconds(format.seconds(max_pixels) + 1) }) };
     const pixel_limit = if (box) |bounds| @min(max_pixels, bounds.pixelCount() orelse max_pixels) else max_pixels;
     const byte_limit = wire.header_len + pixel_limit * 4;
     const reader = output.reader(0);

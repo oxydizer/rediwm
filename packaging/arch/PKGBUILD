@@ -18,7 +18,8 @@ depends=(
   'freetype2'
   'harfbuzz'
   'fontconfig'
-  'gdk-pixbuf2'
+  'cairo'
+  'pango'
   'libinput'
   'libpulse'
   'pipewire'
@@ -53,6 +54,7 @@ optdepends=(
   'xorg-xwayland: run X11 applications'
   'xdg-desktop-portal-wlr: screen sharing and portal integration'
   'brightnessctl: brightness controls'
+  'libheif: HEIC and AVIF pictures'
   'noto-fonts-cjk: Chinese, Japanese and Korean text'
   'noto-fonts-emoji: color emoji in the desktop and applications'
 )

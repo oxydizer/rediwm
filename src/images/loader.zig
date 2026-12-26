@@ -1,4 +1,4 @@
-//! A bounded, latest-request-wins decoder. Only this worker calls GdkPixbuf.
+//! A bounded, latest-request-wins decoder. Decoding itself is in `decode.zig`.
 const std = @import("std");
 const c = @import("c_gfx");
 const Stamp = @import("cache.zig").Stamp;

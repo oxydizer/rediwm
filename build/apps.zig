@@ -41,7 +41,8 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, include_settings: 
     });
     files.root_module.addImport("wayland", wayland);
     files.root_module.addImport("dbus", ctx.dbus_mod);
-    inline for (.{ "wayland-client", "xkbcommon", "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| files.root_module.linkSystemLibrary(lib, .{});
+    inline for (.{ "wayland-client", "xkbcommon" }) |lib| files.root_module.linkSystemLibrary(lib, .{});
+    support.linkPixbuf(files.root_module);
     files.root_module.linkSystemLibrary("libarchive", .{});
     files.root_module.addImport("c_archive", ctx.c.archive);
     addThumbCodec(b, files.root_module);
@@ -190,7 +191,8 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, include_settings: 
         .use_lld = use_llvm,
     });
     images.root_module.addImport("wayland", wayland);
-    inline for (.{ "wayland-client", "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0", "xkbcommon" }) |lib| images.root_module.linkSystemLibrary(lib, .{});
+    inline for (.{ "wayland-client", "xkbcommon" }) |lib| images.root_module.linkSystemLibrary(lib, .{});
+    support.linkPixbuf(images.root_module);
     const install_images = b.addInstallArtifact(images, .{});
     const images_entry = b.addInstallFileWithDir(localizedData(b, i18n_tool, ctx.layout.prefix, "data/rediwm-images.desktop"), .prefix, "share/applications/rediwm-images.desktop");
     b.getInstallStep().dependOn(&install_images.step);
@@ -313,7 +315,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, include_settings: 
 
 /// The native desktop needs this worker even without the standalone apps.
 /// Non-Linux builds retain their existing codec path.
-pub fn addImageWorker(ctx: Context) ?*std.Build.Step {
+pub fn addImageWorker(ctx: Context) ?*std.Build.Step.InstallArtifact {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
@@ -337,7 +339,7 @@ pub fn addImageWorker(ctx: Context) ?*std.Build.Step {
         image_worker.root_module.linkSystemLibrary(lib, .{});
     }
     image_worker.root_module.addCSourceFile(.{ .file = b.path("src/images/icc_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    image_worker.root_module.linkSystemLibrary("lcms2", .{});
+    inline for (.{ "lcms2", "libwebpdemux" }) |lib| image_worker.root_module.linkSystemLibrary(lib, .{});
     support.addThumbCodec(b, image_worker.root_module);
     support.addWallpaperCodec(b, image_worker.root_module);
     const install_image_worker = b.addInstallArtifact(image_worker, .{});
@@ -351,8 +353,12 @@ pub fn addImageWorker(ctx: Context) ?*std.Build.Step {
     const test_image_decode_step = b.step("test-image-decode", "Exercise the isolated image decoder");
     test_image_decode_step.dependOn(&svg_decode_tests.step);
     test_image_decode_step.dependOn(&photo_decode_tests.step);
+    const format_decode_tests = b.addSystemCommand(&.{"python3"});
+    format_decode_tests.addFileArg(b.path("tests/format_decode.py"));
+    format_decode_tests.addArtifactArg(image_worker);
+    test_image_decode_step.dependOn(&format_decode_tests.step);
     b.step("test-svg-decode", "Exercise the isolated image decoder").dependOn(&svg_decode_tests.step);
-    return &install_image_worker.step;
+    return install_image_worker;
 }
 
 /// App-kit utilities have matching desktop IDs, executable and icon names.
