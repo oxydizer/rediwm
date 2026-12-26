@@ -405,6 +405,19 @@ pub const Popup = struct {
         return .{ .focused = self.focus == focus and self.focus_id == id, .pointer = if (self.hover == i) .hover else .idle };
     }
 
+    // Layout prepares the new history revision before buffer allocation. If
+    // allocation fails, the old pixels may remain on screen, but their hit
+    // table no longer identifies the prepared content. Fail closed and leave
+    // the revision dirty for a subsequent ordinary frame.
+    fn invalidateFailedNotificationPaint(self: *Popup, previous_revision: u64) void {
+        self.hit_count = 0;
+        self.glow_count = 0;
+        self.hover = null;
+        self.focus = null;
+        self.focus_id = 0;
+        self.center.revision = previous_revision;
+    }
+
     pub fn refresh(self: *Popup) void {
         self.hover_paint.pending = false;
         const bar = self.output.taskbar orelse return;
@@ -419,6 +432,7 @@ pub const Popup = struct {
         self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, output_box.width - 24))) / width, room / 240));
         const has_live = if (model) |m| m.liveJobs().len > 0 else false;
         self.list_top = header + (if (has_live) graph_height else 0);
+        const previous_center_revision = self.center.revision;
         if (self.mode == .notifications) {
             if (self.focus == .notification_action or self.focus == .notification_read) {
                 if (self.output.server.notifications) |mgr| {
@@ -439,7 +453,10 @@ pub const Popup = struct {
         self.panel_box = self.output.sideTaskbarPopup(anchor.y + @divTrunc(anchor.height, 2), w, h, 12) orelse
             .{ .x = left, .y = self.output.taskbarPopupY(h, 12), .width = w, .height = h };
         const scale = self.output.wlr_output.scale;
-        const buf = PanelBuffer.create(w, h, scale) catch return;
+        const buf = PanelBuffer.create(w, h, scale) catch {
+            if (self.mode == .notifications) self.invalidateFailedNotificationPaint(previous_center_revision);
+            return;
+        };
         defer buf.base.drop();
         var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
         var cutouts: @import("ui").paint.ProjectionCutouts = .{};
@@ -492,4 +509,28 @@ pub const home = contract.home;
 
 comptime {
     _ = glyphs;
+}
+
+test "failed notification paint retires cached action targets and preserves dirty revision" {
+    var popup: Popup = .{ .output = undefined, .buffer_node = undefined, .mode = .notifications };
+    popup.center.revision = 12;
+    popup.hits[0] = .{ .box = .{ .x = 20, .y = 60, .w = 120, .h = 60 }, .focus = .notification_read, .id = 7 };
+    popup.hits[1] = .{ .box = .{ .x = 30, .y = 125, .w = 100, .h = 34 }, .focus = .notification_action, .id = @as(u64, 7) << 32 };
+    popup.hit_count = 2;
+    popup.glow_count = 2;
+    popup.hover = 1;
+    popup.focus = .notification_action;
+    popup.focus_id = @as(u64, 7) << 32;
+
+    // Exact cleanup used when the new layout was prepared but the panel
+    // buffer could not be allocated. No output is needed to prove that the
+    // cached pointer and keyboard targets can no longer dispatch.
+    popup.invalidateFailedNotificationPaint(11);
+    try std.testing.expectEqual(@as(u64, 11), popup.center.revision);
+    try std.testing.expectEqual(@as(usize, 0), popup.hit_count);
+    try std.testing.expectEqual(@as(usize, 0), popup.glow_count);
+    try std.testing.expect(popup.hover == null and popup.focus == null);
+    try std.testing.expect(popup.widgetAt(40, 80) == null);
+    try std.testing.expect(popup.widgetAt(40, 135) == null);
+    try std.testing.expectEqual(@as(u64, 0), popup.focus_id);
 }
