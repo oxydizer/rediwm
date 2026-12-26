@@ -1,0 +1,21 @@
+set -euo pipefail
+umask 077
+node=${1:-/dev/dri/renderD128}
+if [[ ! $node =~ ^/dev/dri/renderD[0-9]+$ || ! -c $node || ! -r $node || ! -w $node ]]; then
+    echo "A readable and writable DRM render node is required" >&2
+    exit 1
+fi
+scratch=$(mktemp -d /tmp/redi-classic.XXXXXXXX)
+trap 'rm -rf -- "$scratch"' EXIT
+mkdir "$scratch/home" "$scratch/run"
+cd "$scratch"
+# A timeout is a failed run. Only matching successful presents advance phases.
+env -i PATH="$fixture_path" HOME="$scratch/home" XDG_RUNTIME_DIR="$scratch/run" \
+    XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data" \
+    XDG_STATE_HOME="$scratch/state" XDG_CACHE_HOME="$scratch/cache" \
+    FONTCONFIG_FILE="$fixture_fonts" XDG_DATA_DIRS="$fixture_share" \
+    REDIWM_PRIVATE_FIXTURE=classic-capture WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 \
+    WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_RENDER_DRM_DEVICE="$node" \
+    REDIWM_SCALE=1 REDIWM_FILES_DEVICES=0 \
+    timeout --kill-after=5s 60s "$fixture_bin" 2>&1 | tee "$scratch/log"
+grep -Fx 'CLASSIC_FENCE_OK blocked=true heads=2 rejected=2' "$scratch/log"

@@ -448,9 +448,9 @@ fn processReadBuffer(client: *Client) !void {
                 // Subscribing sends a state snapshot, so it shares the lock gate
                 // `handleRequest` applies to everything else.
                 const subscribes = env.request == .event_stream or env.request == .event_stream_filtered;
-                if (subscribes and client.ipc.compositor.locker != null) {
+                if (subscribes and (client.ipc.compositor.prompt_capture.blocked or client.ipc.compositor.locker != null)) {
                     const buffer_writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
-                    try protocol.stringifyResponseWithId(env.id, .{ .err = "SessionLocked" }, buffer_writer);
+                    try protocol.stringifyResponseWithId(env.id, .{ .err = if (client.ipc.compositor.prompt_capture.blocked) "AuthenticationActive" else "SessionLocked" }, buffer_writer);
                 } else if (subscribes and client.sandbox != null and !client.ipc.compositor.config.sandboxAllowGroups(client.sandbox.?.app_id, client.sandbox.?.engine).contains(.ipc)) {
                     const buffer_writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
                     try protocol.stringifyResponseWithId(env.id, .{ .err = "PermissionDenied: sandboxed caller lacks ipc allowance" }, buffer_writer);

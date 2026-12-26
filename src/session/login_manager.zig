@@ -8,6 +8,7 @@ const backend = switch (@import("builtin").os.tag) {
     else => @import("login_manager/logind.zig"),
 };
 const types = @import("login_manager/types.zig");
+pub const authority = @import("authority_observation.zig");
 
 pub const Action = types.Action;
 pub const Inhibitor = types.Inhibitor;
@@ -64,6 +65,7 @@ pub const actionError = Native.actionError;
 pub const owns_session = Native.owns_session;
 
 test {
+    _ = authority;
     _ = @import("login_manager/tests.zig");
     _ = @import("login_manager/consolekit_tests.zig");
 }

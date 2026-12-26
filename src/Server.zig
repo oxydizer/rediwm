@@ -282,6 +282,7 @@ ipc_socket_path: ?[]const u8 = null,
 wl_server_socket_name: ?[]const u8 = null,
 next_toplevel_id: u64 = 1,
 undo: undo_mod.Undo = .{},
+prompt_capture: @import("capture/prompt_fence.zig") = .{},
 screenshot_mgr: ?*screenshot.Manager = null,
 screenshot_selector: @import("screenshot/selector.zig") = .{},
 screenshot_save_pending: bool = false,
@@ -368,6 +369,28 @@ pub fn findOutputByName(server: *Server, name: []const u8) ?*Output {
         if (std.mem.eql(u8, out_name, name)) return output;
     }
     return null;
+}
+
+/// Trusted compositor-loop entry only, with no IPC binding or live caller.
+/// Closing admission is necessary but insufficient to show a modal. Even
+/// after cancellation old files, GPU copies and buffered replies may exist.
+/// There is deliberately no production reopen path without presentation proof.
+pub fn inhibitPromptCapture(server: *Server) bool {
+    if (server.greeter_mode or server.shutting_down or server.locker != null or server.polkit_dialog != null) return false;
+    const screenshots = server.screenshot_mgr orelse return false;
+    const streams = server.capture_mgr orelse return false;
+    if (!server.prompt_capture.close()) return false;
+
+    if (server.recording.child != null) server.recording.prompt_retired = true;
+    server.screenshot_selector.cancel();
+    screenshots.cancelForPrompt();
+    @import("taskbar/preview.zig").closeAll(server);
+    if (server.ipc) |ipc| {
+        ipc.wait_mgr.failAll("AuthenticationActive");
+        server.shell.client_inspection.failAll("AuthenticationActive");
+    }
+    streams.stopAll();
+    return true;
 }
 
 pub fn initIpc(server: *Server, wayland_display: []const u8) !void {

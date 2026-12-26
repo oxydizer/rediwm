@@ -48,11 +48,23 @@ pub fn onHello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connecti
 
 pub fn onSignalOwner(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
     const self: *Manager = @ptrCast(@alignCast(owner orelse return));
-    if (self.closing or self.owner_changed) return;
-    var msg = result catch return;
-    if (msg.kind != .method_return) return;
-    const sender = msg.body.string() catch return;
-    self.signal_sender = self.allocator.dupe(u8, sender) catch return;
+    if (self.closing or self.owner_changed or self.conn != conn) return;
+    const msg = result catch {
+        activation.reportSecretLifecycle(self.environ, .authority_lost);
+        return;
+    };
+    const sender = login.authority.busOwnerReply(msg) catch {
+        activation.reportSecretLifecycle(self.environ, .authority_lost);
+        return;
+    };
+    if (self.owner_generation == std.math.maxInt(u64)) {
+        activation.reportSecretLifecycle(self.environ, .authority_lost);
+        return;
+    }
+    self.signal_sender = self.allocator.dupe(u8, sender) catch {
+        activation.reportSecretLifecycle(self.environ, .authority_lost);
+        return;
+    };
     self.subscribeSignals(conn);
     self.syncInhibitors();
     self.watchSession(conn);
@@ -61,15 +73,21 @@ pub fn onSignalOwner(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Co
 pub fn subscribeSignals(self: *Manager, conn: *dbus.Connection) void {
     _ = conn.subscribe(login.signal(.sleep, self.signal_sender orelse return, self, onPrepareForSleep), null, null) catch |err| {
         log.warn("could not subscribe to PrepareForSleep: {}", .{err});
+        activation.reportSecretLifecycle(self.environ, .authority_lost);
     };
     _ = conn.subscribe(login.signal(.shutdown, self.signal_sender orelse return, self, onPrepareForShutdown), null, null) catch |err| {
         log.warn("could not subscribe to PrepareForShutdown: {}", .{err});
+        activation.reportSecretLifecycle(self.environ, .authority_lost);
     };
 }
 
-pub fn onPrepareForSleep(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) anyerror!void {
+pub fn onPrepareForSleep(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) anyerror!void {
     const self: *Manager = @ptrCast(@alignCast(owner orelse return));
-    if (self.closing) return;
+    if (self.closing or self.conn != conn) return;
+    if (!currentSignalSender(self, msg)) {
+        activation.reportSecretLifecycle(self.environ, .authority_lost);
+        return;
+    }
     var reader = msg.body;
     const sleep_starting = reader.boolean() catch {
         log.warn("PrepareForSleep: invalid body", .{});
@@ -94,9 +112,13 @@ pub fn onPrepareForSleep(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Mess
     }
 }
 
-pub fn onPrepareForShutdown(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) anyerror!void {
+pub fn onPrepareForShutdown(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) anyerror!void {
     const self: *Manager = @ptrCast(@alignCast(owner orelse return));
-    if (self.closing) return;
+    if (self.closing or self.conn != conn) return;
+    if (!currentSignalSender(self, msg)) {
+        activation.reportSecretLifecycle(self.environ, .authority_lost);
+        return;
+    }
     var reader = msg.body;
     const shutdown_starting = reader.boolean() catch {
         log.warn("PrepareForShutdown: invalid body", .{});
@@ -117,4 +139,9 @@ pub fn onPrepareForShutdown(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.M
     } else {
         log.info("PrepareForShutdown(false): shutdown canceled", .{});
     }
+}
+
+fn currentSignalSender(self: *Manager, msg: wire.Message) bool {
+    const sender = self.signal_sender orelse return false;
+    return msg.kind == .signal and login.authority.uniqueOwner(sender) and std.mem.eql(u8, msg.headers.sender orelse return false, sender) and std.mem.eql(u8, msg.headers.signature, "b");
 }
