@@ -207,6 +207,7 @@ pub fn render(self: *Client) !void {
     // not the pointer rate: wait for the last commit's frame callback.
     if ((self.app.paint_damage != null or self.app.progress_damage_count > 0) and
         self.frame_callback != null and !self.ack_uncommitted) return;
+    self.app.requestIcons();
 
     const tbh = self.titlebarHeight();
     const w = self.app.w;
