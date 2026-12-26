@@ -792,7 +792,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     assert not any(line.startswith("key ") for line in client.events[before_sibling:]), client.events[before_sibling:]
     sibling.terminate()
     sibling.wait(timeout=5)
-    exercise(ipc, identity, client, overlay)
+    exercise(ipc, identity, client, overlay, lambda: observe("hole"))
     exercise_grabs(ipc, identity, observe("interactive"), root, launch, parent, child, work)
     ipc.maximize(identity)
     wait_for(lambda: ipc.get_window_debug(identity)["client_box"]["width"] > 320, "resize missing", timeout=3)

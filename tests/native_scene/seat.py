@@ -32,7 +32,7 @@ class Observer:
         return value
 
 
-def exercise(ipc, identity, bottom, top):
+def exercise(ipc, identity, bottom, top, launch_overlay):
     # Both SHM surfaces attach at (40,40). Only the top subtracts its
     # first pixel. Check picking through the hole and implicit grab bounds.
     ipc.wait_for("window_geometry_settled", window_id=identity)
@@ -41,10 +41,9 @@ def exercise(ipc, identity, bottom, top):
     # The bottom client owns a one-pixel subsurface beyond its right edge.
     ipc.move_cursor(x + 5, y)
     bottom.expect("child-enter 0 0")
-    ipc.click()
-    bottom.expect("button 272 1")
-    bottom.expect("button 272 0")
     after_click = len(bottom.events)
+    # Keep the initial overlap order while checking both input regions; the
+    # exposed child click is tested after the normal focus-recovery sequence.
     ipc.move_cursor(x, y)
     bottom.expect("enter 0 0")
     ipc.move_cursor(x + 1, y + 1)
@@ -95,7 +94,41 @@ def exercise(ipc, identity, bottom, top):
     ipc.key_down_up(48)
     bottom.expect("key 48 1")
     bottom.expect("key 48 0")
-    print("Nested seat passed: regions, drag, scroll, serials, keymap, modifiers and focus recovery")
+    # Recreate the overlap after the focus-recovery test. The top fixture is
+    # visibly different from the red lower window. Give the upper window real
+    # keyboard focus, then click only the exposed lower subsurface.
+    from desktop_zoom import wait_for
+    upper = launch_overlay()
+
+    def pixel(expected):
+        ipc.wait_for_frame()
+        return ipc.sample_pixels(x + 1, y + 1)["pixels"] == [expected]
+
+    wait_for(lambda: pixel(0xff000101), "new upper window did not cover the lower window")
+    ipc.move_cursor(x + 1, y + 1)
+    upper.expect("enter 1 1")
+    ipc.click()
+    bottom.expect("blur")
+    upper.expect("focus 0")
+    upper.serial("button 272 1")
+    upper.serial("button 272 0")
+    ipc.move_cursor(x + 5, y)
+    bottom.expect("child-enter 0 0")
+    upper.expect("leave")
+    ipc.pointer_button(0x110, True)
+    upper.expect("blur")
+    bottom.expect("focus 0")
+    press = bottom.serial("button 272 1")
+    # The client gets the actual press first; the scene must then move the
+    # lower red window above the old hit even while that button is held.
+    wait_for(lambda: pixel(0xffff0000), "exposed lower click did not raise its window")
+    ipc.pointer_button(0x110, False)
+    assert bottom.serial("button 272 0") > press
+    ipc.move_cursor(x + 1, y + 1)
+    bottom.expect("enter 1 1")
+    upper.process.terminate()
+    upper.process.wait(timeout=5)
+    print("Nested seat passed: regions, drag, scroll, serials, keymap, modifiers, focus recovery and click-to-raise")
 
 
 def exercise_grabs(ipc, identity, window, root, launch, display, child, work=None):
