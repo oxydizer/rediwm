@@ -52,7 +52,7 @@ fn run(init: std.process.Init.Minimal) wire.Exit {
     _ = c.alarm(format.seconds(limit, width != 0));
     sandbox(format == .heif) catch return .unavailable;
 
-    const max_input: usize = if (format == .svg) wire.max_svg_bytes else wire.max_input_bytes;
+    const max_input: usize = if (format == .svg or format == .svg_icon) wire.max_svg_bytes else wire.max_input_bytes;
     const box: ?wire.Size = if (width == 0) null else .{ .width = width, .height = height };
     if (mapped) |bytes| return if (bytes.len > max_input) .too_large else decode(format, bytes, box, limit);
 
@@ -83,6 +83,7 @@ fn mapInput() ?[]const u8 {
 fn decode(format: wire.Format, input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {
     return switch (format) {
         .svg => decodeSvg(input, box, limit),
+        .svg_icon => decodeSvgIcon(input, box orelse return .bad_image, limit),
         .webp => decodeWebp(input, box, limit),
         .gif => decodeGif(input, box, limit),
         .tiff => decodeTiff(input, box, limit),
@@ -122,6 +123,15 @@ fn decodeSvg(input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {
     const pixels = tree.renderSize(a, .{ .width = raster.width, .height = raster.height }) catch return .bad_image;
     defer a.free(pixels);
     return emit(source, raster, pixels);
+}
+
+fn decodeSvgIcon(input: []const u8, box: wire.Size, limit: usize) wire.Exit {
+    if ((box.pixelCount() orelse return .too_large) > limit) return .too_large;
+    const tree = svg.Tree.parse(input) catch return .bad_image;
+    defer tree.deinit();
+    const pixels = tree.renderSize(a, .{ .width = box.width, .height = box.height }) catch return .bad_image;
+    defer a.free(pixels);
+    return emit(box, box, pixels);
 }
 
 fn decodeWebp(input: []const u8, box: ?wire.Size, limit: usize) wire.Exit {

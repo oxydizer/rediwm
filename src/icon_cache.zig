@@ -3,8 +3,8 @@
 // through lookup and manages their lifetime independently.
 //
 // SVGs use the shared resvg rasterizer. PNGs use png.zig, then area filtering to
-// fit the requested device-pixel size. Any app can name an icon file, so no C
-// decoder may read one here.
+// fit the requested device-pixel size. A file that an app names goes to the
+// isolated image worker instead when the compositor asks (`Paths`).
 const std = @import("std");
 const Io = std.Io;
 
@@ -14,8 +14,18 @@ pub const gpa = std.heap.c_allocator;
 const ui = @import("ui");
 const png = @import("png.zig");
 const icon_theme = @import("icon_theme.zig");
+const icon_file = @import("icon_file.zig");
 
 const log = std.log.scoped(.icon);
+
+/// Far above any real icon, so an odd file cannot fill the memory.
+const max_png_bytes = 4 << 20;
+const max_png_pixels = 2048 * 2048;
+const max_svg_bytes = 4 << 20;
+
+/// Where an icon given as a path is decoded. Apps read their own files, so a bad
+/// one costs only that app; the compositor must not.
+const Paths = enum { here, isolated };
 
 pub const Entry = struct {
     pixels: []const u32, // premultiplied ARGB8888, size*size, row-major
@@ -34,22 +44,28 @@ var cache: Cache = .empty;
 /// larger desktop one. Missing icons are cached too, avoiding filesystem work
 /// on every repaint.
 pub fn get(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32) ?Entry {
-    return getScoped(cfg, io, icon_name, size_px, false);
+    return getScoped(cfg, io, icon_name, size_px, false, .here);
+}
+
+/// `get` for the compositor's worker threads, where the name may come from an
+/// app or a launcher. See `icon_file.zig`.
+pub fn getIsolated(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32) ?Entry {
+    return getScoped(cfg, io, icon_name, size_px, false, .isolated);
 }
 
 /// Borrowed pack artwork for places that otherwise use built-in glyphs.
 pub fn getPack(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32) ?Entry {
     if (cfg.override_root.len == 0) return null;
-    return getScoped(cfg, io, icon_name, size_px, true);
+    return getScoped(cfg, io, icon_name, size_px, true, .here);
 }
 
-fn getScoped(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32, pack_only: bool) ?Entry {
+fn getScoped(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32, pack_only: bool, paths: Paths) ?Entry {
     _ = pthread.pthread_mutex_lock(&cache_mutex);
     defer _ = pthread.pthread_mutex_unlock(&cache_mutex);
-    return getCached(&cache, gpa, cfg, io, icon_name, size_px, pack_only);
+    return getCached(&cache, gpa, cfg, io, icon_name, size_px, pack_only, paths);
 }
 
-fn getCached(memo: *Cache, allocator: std.mem.Allocator, cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32, pack_only: bool) ?Entry {
+fn getCached(memo: *Cache, allocator: std.mem.Allocator, cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32, pack_only: bool, paths: Paths) ?Entry {
     if (icon_name.len == 0) return null;
     const format = "{d}:{}:{d}:{s}";
     const args = .{ cfg.generation, pack_only, size_px, icon_name };
@@ -64,7 +80,7 @@ fn getCached(memo: *Cache, allocator: std.mem.Allocator, cfg: icon_theme.Config,
 
     if (owned_key == null) owned_key = allocator.dupe(u8, key) catch return null;
     memo.ensureUnusedCapacity(allocator, 1) catch return null;
-    const entry = lookupScoped(cfg, io, icon_name, size_px, pack_only) catch |err| {
+    const entry = lookupScoped(cfg, io, icon_name, size_px, pack_only, paths) catch |err| {
         log.warn("get: icon lookup failed for '{s}': {}", .{ icon_name, err });
         return null;
     };
@@ -73,18 +89,20 @@ fn getCached(memo: *Cache, allocator: std.mem.Allocator, cfg: icon_theme.Config,
     return entry;
 }
 
-/// Decode a raster that the caller owns. Free its pixels with gpa.
+/// Decode a raster that the caller owns. Free its pixels with gpa. A path goes to
+/// the isolated worker.
 pub fn lookup(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32) !?Entry {
-    return lookupScoped(cfg, io, icon_name, size_px, false);
+    return lookupScoped(cfg, io, icon_name, size_px, false, .isolated);
 }
 
-fn lookupScoped(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32, pack_only: bool) !?Entry {
+fn lookupScoped(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32, pack_only: bool, paths: Paths) !?Entry {
     if (!pack_only and std.mem.eql(u8, icon_name, "builtin:redi-logo")) {
         if (size_px <= 0) return null;
         const pixels = ui.svg.rasterize(gpa, ui.shell_icons.redi_logo, @intCast(size_px)) catch return null;
         return .{ .pixels = pixels, .size = size_px };
     }
     if (!pack_only and std.mem.startsWith(u8, icon_name, "/")) {
+        if (paths == .isolated and @import("builtin").os.tag == .linux) return isolatedPath(io, icon_name, size_px);
         const is_svg = std.mem.endsWith(u8, icon_name, ".svg");
         const is_png = std.mem.endsWith(u8, icon_name, ".png");
         if (is_svg) {
@@ -131,6 +149,20 @@ fn lookupScoped(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: 
     return null;
 }
 
+/// The path itself, or else with an extension, as launchers may leave it out.
+fn isolatedPath(io: Io, path: []const u8, size_px: i32) !?Entry {
+    if (size_px <= 0 or size_px > 4096) return null;
+    for ([_][]const u8{ "", ".svg", ".png" }) |extension| {
+        const file = try std.fmt.allocPrintSentinel(gpa, "{s}{s}", .{ path, extension }, 0);
+        defer gpa.free(file);
+        const icon = try icon_file.load(io, file, @intCast(size_px)) orelse continue;
+        defer gpa.free(icon.pixels);
+        const raster = icon.header.raster;
+        return .{ .pixels = try resample(icon.pixels, @intCast(raster.width), @intCast(raster.height), size_px), .size = size_px };
+    }
+    return null;
+}
+
 fn builtinPng(bytes: []const u8, size_px: i32) ?Entry {
     const decoded = png.decode(gpa, bytes) catch return null;
     defer decoded.deinit(gpa);
@@ -144,13 +176,13 @@ fn builtinPng(bytes: []const u8, size_px: i32) ?Entry {
 // decides whether that's worth caching as a permanent miss. See
 // icon_service.zig's `resolveOne`, which is the only caller that cares.
 fn loadPng(path: [:0]const u8, io: Io, size_px: i32) !?[]u32 {
-    const bytes = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(16 << 20)) catch |err| switch (err) {
-        error.FileNotFound => return null,
+    const bytes = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(max_png_bytes)) catch |err| switch (err) {
+        error.FileNotFound, error.StreamTooLong => return null,
         else => return err,
     };
     defer gpa.free(bytes);
 
-    if (png.decode(gpa, bytes)) |decoded| {
+    if (png.decodeLimited(gpa, bytes, max_png_pixels)) |decoded| {
         defer decoded.deinit(gpa);
         return resample(decoded.pixels, decoded.width, decoded.height, size_px) catch null;
     } else |err| {
@@ -161,7 +193,7 @@ fn loadPng(path: [:0]const u8, io: Io, size_px: i32) !?[]u32 {
 
 fn rasterizeSvg(path: []const u8, io: Io, size_px: i32, in_pack: bool) ?[]u32 {
     if (size_px <= 0) return null;
-    const limit: usize = if (in_pack) 512 * 1024 else 16 << 20;
+    const limit: usize = if (in_pack) 512 * 1024 else max_svg_bytes;
     const bytes = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(limit)) catch return null;
     defer gpa.free(bytes);
     return ui.svg.rasterize(gpa, bytes, @intCast(size_px)) catch null;
@@ -339,10 +371,48 @@ test "icon lifecycle owns long absolute paths and returns the cached raster" {
     var memo: Cache = .empty;
     defer freeCache(&memo, a);
     const cfg: icon_theme.Config = .{ .theme_name = "", .base_dirs = &.{} };
-    const first = getCached(&memo, a, cfg, io, path, 32, false) orelse return error.MissingIcon;
-    const second = getCached(&memo, a, cfg, io, path, 32, false) orelse return error.MissingIcon;
+    const first = getCached(&memo, a, cfg, io, path, 32, false, .here) orelse return error.MissingIcon;
+    const second = getCached(&memo, a, cfg, io, path, 32, false, .here) orelse return error.MissingIcon;
     try std.testing.expectEqual(first.pixels.ptr, second.pixels.ptr);
     try std.testing.expectEqual(@as(usize, 1), memo.count());
+}
+
+test "a named file is decoded in isolation, whatever it claims to be" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    if (std.c.getenv("REDIWM_TEST_IMAGE_DECODE") == null) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const small_svg = "<svg xmlns='http://www.w3.org/2000/svg' width='2' height='2'><rect width='2' height='2' fill='red'/></svg>";
+    try tmp.dir.writeFile(io, .{ .sub_path = "gear.png", .data = ui.shell_icons.settings_icon_png });
+    try tmp.dir.writeFile(io, .{ .sub_path = "small.svg", .data = small_svg });
+    try tmp.dir.writeFile(io, .{ .sub_path = "broken.png", .data = "\x89PNG\r\n\x1a\nnothing" });
+    const dir = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(dir);
+    const pipe = try std.fmt.allocPrintSentinel(a, "{s}/pipe.png", .{dir}, 0);
+    defer a.free(pipe);
+    try std.testing.expectEqual(@as(usize, 0), std.os.linux.mknodat(std.os.linux.AT.FDCWD, pipe, std.os.linux.S.IFIFO | 0o600, 0));
+
+    const cfg: icon_theme.Config = .{ .theme_name = "", .base_dirs = &.{} };
+    // With and without its extension, and an SVG grows to the size asked for.
+    for ([_][]const u8{ "gear.png", "gear", "small.svg", "small" }) |name| {
+        const path = try std.fs.path.join(a, &.{ dir, name });
+        defer a.free(path);
+        const entry = try lookup(cfg, io, path, 48) orelse return error.MissingIcon;
+        defer gpa.free(entry.pixels);
+        try std.testing.expectEqual(@as(usize, 48 * 48), entry.pixels.len);
+        if (name[0] == 's') for (entry.pixels) |pixel| try std.testing.expectEqual(@as(u32, 0xffff0000), pixel);
+    }
+    for ([_][]const u8{ "broken.png", "pipe.png", "none" }) |name| {
+        const path = try std.fs.path.join(a, &.{ dir, name });
+        defer a.free(path);
+        try std.testing.expect(try lookup(cfg, io, path, 48) == null);
+    }
+    // A name never becomes a path.
+    const sneaky = try std.fmt.allocPrint(a, "../../..{s}/gear", .{dir});
+    defer a.free(sneaky);
+    try std.testing.expect(try lookup(cfg, io, sneaky, 48) == null);
 }
 
 test "icon lifecycle never returns a borrowed raster without key and map capacity" {
@@ -352,12 +422,12 @@ test "icon lifecycle never returns a borrowed raster without key and map capacit
         var memo: Cache = .empty;
         defer freeCache(&memo, a);
         const cfg: icon_theme.Config = .{ .theme_name = "", .base_dirs = &.{} };
-        try std.testing.expect(getCached(&memo, a, cfg, std.testing.io, "builtin:redi-logo", 32, false) == null);
+        try std.testing.expect(getCached(&memo, a, cfg, std.testing.io, "builtin:redi-logo", 32, false, .here) == null);
         try std.testing.expect(failing.has_induced_failure);
         try std.testing.expectEqual(@as(usize, 0), memo.count());
 
         failing.fail_index = std.math.maxInt(usize);
-        try std.testing.expect(getCached(&memo, a, cfg, std.testing.io, "builtin:redi-logo", 32, false) != null);
+        try std.testing.expect(getCached(&memo, a, cfg, std.testing.io, "builtin:redi-logo", 32, false, .here) != null);
         try std.testing.expectEqual(@as(usize, 1), memo.count());
     }
 }

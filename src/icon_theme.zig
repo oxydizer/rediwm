@@ -130,6 +130,8 @@ pub fn findPack(allocator: Allocator, io: Io, cfg: Config, icon_name: []const u8
 // pack -> theme -> theme's Inherits (recursive, deduped) -> "hicolor"
 // (mandatory fallback even if undeclared) -> flat /usr/share/pixmaps.
 pub fn find(allocator: Allocator, io: Io, cfg: Config, icon_name: []const u8, target_px: i32) !?Found {
+    // A name, not a path: `../` would reach any file through the last fallback.
+    if (std.mem.indexOfScalar(u8, icon_name, '/') != null) return null;
     if (try findPack(allocator, io, cfg, icon_name)) |found| return found;
     _ = pthread.pthread_mutex_lock(&index_mutex);
     defer _ = pthread.pthread_mutex_unlock(&index_mutex);

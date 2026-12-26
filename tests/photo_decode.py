@@ -203,6 +203,12 @@ def main(helper):
     ):
         assert result.returncode == code and not result.stdout, (result.returncode, code)
     print("PASS: size limits, wrong types and damaged files")
+    small = b"<svg xmlns='http://www.w3.org/2000/svg' width='4' height='2'><rect width='4' height='2' fill='red'/></svg>"
+    assert pixels(run(helper, "svg", small, (48, 48)))[1].size == (4, 2)  # A picture never grows.
+    source, icon = pixels(run(helper, "svg_icon", small, (48, 48)))
+    assert source == icon.size == (48, 48) and icon.getpixel((24, 24))[3] == 255 and icon.getpixel((24, 2))[3] == 0
+    assert run(helper, "svg_icon", small).returncode == 1 and run(helper, "svg_icon", b"<svg", (48, 48)).returncode == 1
+    print("PASS: an icon fills its box, centered")
 
 
 if __name__ == "__main__":
