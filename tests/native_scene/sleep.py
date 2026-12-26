@@ -284,7 +284,7 @@ def check_power_source(display, lines, source, commands, config):
     laptop.plug(True)
     assert laptop.mode() == "performance"
     saved = config.read_text()
-    config.write_text(saved.replace("[power]\n", "[power]\nenabled = false\n"))
+    config.write_text(saved.replace('mode = "performance"', 'mode = "unchanged"'))
     time.sleep(2)
     told()
     assert message() == "", message()
