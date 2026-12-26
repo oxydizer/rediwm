@@ -244,10 +244,12 @@ fn gone(resource: Resource) callconv(.c) void {
         if (seat.protocols.local) {
             c.seat_motion(seat, null, 0, point[0], point[1]);
             @import("native_repaint_origin.zig").emit(seat.server, .pointer_constraints_gone);
+            return;
         }
-    } else if (held and seat.server.*.publish != null) {
-        // The retained pointer focus no longer belongs to the lock. Repick
-        // after the resource is detached, before another input report.
+    }
+    if (held and seat.server.*.publish != null) {
+        // A parent cursor hint may not produce an absolute motion report.
+        // Repick after retirement before another relative sample is sent.
         c.seat_pointer_lock_released(seat);
     }
 }

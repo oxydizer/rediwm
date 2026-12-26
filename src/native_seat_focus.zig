@@ -196,7 +196,7 @@ fn syncPointer(seat: *Seat, popup: ?*Surface) bool {
     return false;
 }
 
-// External unhinted lock retirement has no absolute input report to refresh
+// External lock retirement may have no absolute input report to refresh
 // pointer focus. Do not send a synthetic motion or change keyboard selection.
 export fn seat_pointer_lock_released(seat: *Seat) void {
     const server: *Server = seat.server;

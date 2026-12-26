@@ -343,8 +343,10 @@ test "locked relative pointer forwards independent fractional deltas and full mi
     try expect(seat.protocols.active == null and !c.pointer_holds_focus(&seat));
 }
 
-test "unhinted local destruction and parent unlock repick before the next relative event" {
-    for ([_]bool{ true, false }) |local| {
+test "unhinted destruction, parent unlock and nested anchor hint repick before the next relative event" {
+    const Retirement = enum { local, parent, nested_hint };
+    for ([_]Retirement{ .local, .parent, .nested_hint }) |mode| {
+        const local = mode == .local;
         try setup(local);
         defer {
             retirement_target = null;
@@ -374,8 +376,21 @@ test "unhinted local destruction and parent unlock repick before the next relati
         // the original hover. A real release must repick now, not on motion.
         retirement_target = &surfaces[2];
         const repicks = retirement_repicks;
-        if (local) trace.wl_resource_destroy(&slots[constraint_slot].resource) else trace.listener(c.struct_zwp_locked_pointer_v1_listener, lock).unlocked.?(trace.proxies[lock].data, null);
+        const motions = calls.count(.motion);
+        if (mode == .nested_hint) {
+            // Commit the existing anchor as the cursor hint. The parent
+            // may apply this without sending any new absolute motion.
+            slots[constraint_slot].as(c.struct_zwp_locked_pointer_v1_interface).set_cursor_position_hint.?(null, &slots[constraint_slot].resource, c.wl_fixed_from_int(15), c.wl_fixed_from_int(15));
+            rules_drop(surfaces[0].pointer_rules);
+            surfaces[0].pointer_rules = rules_ref(surfaces[0].pending_rules);
+        }
+        if (mode == .parent) {
+            trace.listener(c.struct_zwp_locked_pointer_v1_listener, lock).unlocked.?(trace.proxies[lock].data, null);
+        } else {
+            trace.wl_resource_destroy(&slots[constraint_slot].resource);
+        }
         try expect(retirement_repicks == repicks + 1 and seat.hover == retirement_target.? and seat.protocols.active == null);
+        try expect(calls.count(.motion) == motions and seat.x == c.wl_fixed_from_int(35) and seat.y == c.wl_fixed_from_int(45));
         const before = trace.wire.count(.event);
         trace.hash = 0;
         if (local) {
