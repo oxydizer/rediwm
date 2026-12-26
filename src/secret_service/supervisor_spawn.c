@@ -20,6 +20,9 @@ int rediwm_secret_supervisor_spawn(const char *path, char *const argv[],
     int error = posix_spawn_file_actions_init(&actions);
     if (error) { close(copy); return -1; }
     if (!error) error = posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+    /* The supervisor owns stdout for its synthetic control receipts. A
+     * child must never inherit that channel; send its output to the log. */
+    if (!error) error = posix_spawn_file_actions_adddup2(&actions, STDERR_FILENO, STDOUT_FILENO);
     if (!error) error = posix_spawn_file_actions_adddup2(&actions, copy, 3);
     if (!error) error = posix_spawn_file_actions_addclosefrom_np(&actions, 4);
     posix_spawnattr_t attrs;
