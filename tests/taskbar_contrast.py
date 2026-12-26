@@ -330,7 +330,8 @@ class Session:
                 self.audio_error = f"{type(error).__name__}: {error}"
         self.process, self.log = spawn_compositor(
             self.dir, scale=self.profile.scale, outputs=str(self.profile.outputs),
-            config_content=self.config_text(), env_extra=env, binary=self.run.binary)
+            config_content=self.config_text(), env_extra=env, binary=self.run.binary,
+            audio="PULSE_SERVER" in env)
         self.ipc = IPCClient(self.dir, timeout=15).connect()
         self.assert_config_loaded()
         self.ipc.wait_for("wallpaper_presented", timeout_ms=15000)

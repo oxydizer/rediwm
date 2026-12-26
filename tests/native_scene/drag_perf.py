@@ -32,7 +32,7 @@ def run(args, probe, hook, binary, size, rate, root, stack):
                                    stdout=log, stderr=log, env=dict(
             PATH=os.environ["PATH"], HOME=folder, XDG_CONFIG_HOME=folder, XDG_DATA_DIRS=folder,
             XDG_RUNTIME_DIR=folder, DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={root}/no-bus",
-            REDIWM_CONFIG=config, REDIWM_SCALE="1", REDIWM_IPC_AUTOMATION="1",
+            REDIWM_CONFIG=config, REDIWM_SCALE="1", REDIWM_IPC_AUTOMATION="1", REDIWM_TEST_NO_AUDIO="1",
             WLR_RENDERER="gles2", **env))
         stack.callback(stop_process, process)
         return process

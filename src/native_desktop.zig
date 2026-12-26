@@ -378,7 +378,10 @@ pub const Host = struct {
             std.log.warn("native media unavailable: {t}", .{err});
         // Only an authenticated, seat-managed backend participates in
         // system sleep. Never claim inhibitors from a nested desktop.
-        if (auth_enabled and self.managed_seat) {
+        const fixture_policy = @import("session/launch_policy.zig");
+        const fixture_no_login = fixture_policy.fixtureDisablesService(
+            self.env, "REDIWM_TEST_NO_LOGIN_MANAGER", self.verifiedLogin() or !fixture_policy.simulatedKmsFixture(self.env));
+        if (auth_enabled and self.managed_seat and !fixture_no_login) {
             self.power = .{
                 .allocator = a,
                 .loop = self.loop,

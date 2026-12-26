@@ -696,6 +696,7 @@ def isolated_env(tmp):
         "DBUS_SESSION_BUS_ADDRESS": "",
         "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/nonexistent-rediwm-test-system-bus",
         "PULSE_SERVER": "unix:/nonexistent-rediwm-test-audio",
+        "REDIWM_TEST_NO_AUDIO": "1",
     }
 
 
@@ -707,6 +708,7 @@ def spawn_compositor(
     renderer: Optional[str] = None,
     env_extra: Optional[Dict[str, str]] = None,
     binary: Optional[Union[str, Path]] = None,
+    *, audio: bool = False,
 ) -> Tuple[subprocess.Popen, Any]:
     """Spawn a headless rediwm compositor instance (`binary` defaults to zig-out/bin/rediwm)."""
     env = dict(
@@ -740,6 +742,12 @@ def spawn_compositor(
     env.pop("REDIWM_SOCKET", None)
     if env_extra:
         env.update(env_extra)
+    # The default fixture never measures a sound server. Audio tests opt
+    # in explicitly, including the intentional unavailable/recovery tests.
+    if audio:
+        env.pop("REDIWM_TEST_NO_AUDIO", None)
+    else:
+        env["REDIWM_TEST_NO_AUDIO"] = "1"
 
     # REDIWM_TEST_LOG_DIR keeps every compositor log (the temporary directory is
     # removed when a test passes), e.g. for the `-Ddamage-audit` build.

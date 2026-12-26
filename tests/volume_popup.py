@@ -23,7 +23,7 @@ def run(scale, top, theme):
                       f'[theme]\nbase = "{theme}"\n[animations]\nreduced_motion = "on"\n')
             env = {name: audio_env[name] for name in ("PIPEWIRE_RUNTIME_DIR", "PULSE_SERVER", "DBUS_SESSION_BUS_ADDRESS")}
             env.update(WLR_RENDERER_ALLOW_SOFTWARE="1", XDG_CACHE_HOME=str(tmp / "cache"))
-            compositor, log = spawn_compositor(tmp, scale=scale, outputs=2, config_content=config, env_extra=env)
+            compositor, log = spawn_compositor(tmp, audio=True, scale=scale, outputs=2, config_content=config, env_extra=env)
             players = []
             try:
                 with IPCClient(tmp) as ipc:

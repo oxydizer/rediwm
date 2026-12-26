@@ -670,7 +670,11 @@ def run(binary, directory, scenario, driver, editor):
         descriptors = [device.fileno(), storage.fileno()]
         backend = ["--drm-fd", str(device.fileno())]
         driver_env = dict(env, LD_PRELOAD=str(driver), REDIWM_TEST_KMS_CASE=scenario,
-                          REDIWM_TEST_SCANOUT_FD=str(storage.fileno()))
+                          REDIWM_TEST_SCANOUT_FD=str(storage.fileno()), REDIWM_TEST_NO_AUDIO="1")
+        # Only these two lanes exercise the native login-manager and sleep
+        # inhibitor protocol. Keep their real private mock service active.
+        if scenario not in ("sleep", "login"):
+            driver_env["REDIWM_TEST_NO_LOGIN_MANAGER"] = "1"
         if rotation or scenario in ("input", "acceleration", "hotplug", "stacked", "capture", "plane"):
             from theme_packs import cursor_bytes
             icons = root / "icons"

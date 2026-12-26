@@ -157,6 +157,9 @@ pub fn startDesktopService(server: *Server, step: usize) bool {
             };
         },
         4 => {
+            // Keep subsequent services scheduled, but never start the audio
+            // worker or reconnect timer for an explicit nonaudio fixture.
+            if (launch_policy.fixtureDisablesAudio(server.environ, server.session != null)) return true;
             const bass_filter = launch_policy.wantsBassFilter(server.environ.getPosix("REDIWM_BASS_FILTER"), server.session != null);
             server.audio = audio_mod.AudioManager.createAsync(@import("../main.zig").gpa, bass_filter) catch |err| blk: {
                 log.warn("init: PipeWire/PulseAudio not available, audio control disabled: {}", .{err});
