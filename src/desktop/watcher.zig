@@ -219,6 +219,9 @@ pub const Worker = struct {
     layout: []const u8,
     theme_cfg: theme.Config,
     native_wallpaper: bool = false,
+    // The native scene owns a private runtime cwd; implicit terminal launches
+    // start in the session home instead. Classic keeps its inherited cwd.
+    native_terminal_home: bool = false,
     pending_theme: ?theme.Config = null,
     theme_owned: bool = false,
     mutex: c.pthread_mutex_t = undefined,
@@ -268,13 +271,13 @@ pub const Worker = struct {
         return initMode(io, env, child_env, true);
     }
 
-    fn initMode(io: std.Io, env: std.process.Environ, child_env: std.process.Environ.Map, native_wallpaper: bool) !*Worker {
+    fn initMode(io: std.Io, env: std.process.Environ, child_env: std.process.Environ.Map, native_host: bool) !*Worker {
         const self = try a.create(Worker);
         const home = env.getPosix("HOME") orelse return error.NoHome;
         const dir = if (env.getPosix("REDIWM_DESKTOP_DIR")) |value| try a.dupe(u8, value) else try std.fmt.allocPrint(a, "{s}/Desktop", .{home});
         const config_home = env.getPosix("XDG_CONFIG_HOME") orelse try std.fmt.allocPrint(a, "{s}/.config", .{home});
         defer if (env.getPosix("XDG_CONFIG_HOME") == null) a.free(config_home);
-        self.* = .{ .io = io, .environ = env, .child_env = child_env, .dir = dir, .layout = try std.fmt.allocPrint(a, "{s}/rediwm-desktop/layout.toml", .{config_home}), .theme_cfg = try theme.resolveConfig(a, env), .native_wallpaper = native_wallpaper };
+        self.* = .{ .io = io, .environ = env, .child_env = child_env, .dir = dir, .layout = try std.fmt.allocPrint(a, "{s}/rediwm-desktop/layout.toml", .{config_home}), .theme_cfg = try theme.resolveConfig(a, env), .native_wallpaper = native_host, .native_terminal_home = native_host };
         if (c.pthread_mutex_init(&self.mutex, null) != 0) return error.MutexFailed;
         self.wake_worker = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
         self.wake_main = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);

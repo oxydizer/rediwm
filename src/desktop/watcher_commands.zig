@@ -381,6 +381,7 @@ fn launchApp(self: *Worker, cmd: Command) !void {
     else
         &.{};
     var cwd: std.process.Child.Cwd = .inherit;
+    var terminal_intent = cmd.terminal or (cmd.kind == .shortcut_launch and cmd.shortcut_kind == .terminal);
     const selected = if (cmd.kind == .catalog_launch)
         defaults.find(self.catalog, cmd.value) orelse return error.EntryNoLongerAvailable
     else if (preferred.len != 0)
@@ -390,6 +391,7 @@ fn launchApp(self: *Worker, cmd: Command) !void {
     if (selected) |cached| {
         const launch = @import("../start_menu/launch.zig");
         const entry = try launch.revalidate(mem, self.io, self.environ, "", cached);
+        terminal_intent = terminal_intent or entry.terminal or defaults.matches(entry, .terminal);
         if (entry.dbus_activatable and try @import("../start_menu/open_files.zig").activate(mem, self.environ, entry.id, &.{})) {
             if (cmd.token != 0) {
                 var launched = Launched{ .token = cmd.token, .pid = 0 };
@@ -464,7 +466,7 @@ fn launchApp(self: *Worker, cmd: Command) !void {
         if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path))
             return error.VolumeGone;
     }
-    var child = try std.process.spawn(self.io, .{ .argv = themed, .cwd = cwd, .environ_map = &self.child_env });
+    var child = try @import("launch_directory.zig").spawn(self.io, self.native_terminal_home, terminal_intent and args.items.len == 1, self.environ.getPosix("HOME"), .{ .argv = themed, .cwd = cwd, .environ_map = &self.child_env });
     var launched = Launched{ .token = cmd.token, .pid = child.id orelse 0 };
     launched.setApp(if (cmd.kind == .shortcut_launch)
         if (selected) |entry| std.fs.path.stem(entry.id) else std.fs.path.basename(args.items[0])
@@ -595,4 +597,89 @@ test "native shortcut launch worker owns command and tracks real child in sessio
     const receipt = worker.takeLaunched().?;
     try t.expectEqual(@as(u64, 71), receipt.token);
     try t.expectEqual(child.pid, receipt.pid);
+}
+
+fn waitLaunchCwd(worker: *Worker, cmd: Command, dir: std.Io.Dir, expected: []const u8) !void {
+    const t = std.testing;
+    // Keep the actual worker launch/child tracking path. The fake terminal
+    // writes only to the disposable report; no Wayland client or shell login.
+    try execute(worker, cmd);
+    var children: [8]Launched = undefined;
+    const started = worker.takeStarted(&children);
+    try t.expectEqual(@as(usize, 1), started.len);
+    var status: c_int = 0;
+    while (true) {
+        const result = std.c.waitpid(started[0].pid, &status, 0);
+        if (result == started[0].pid) break;
+        if (std.posix.errno(result) == .INTR) continue;
+        return error.WaitFailed;
+    }
+    try t.expect(std.posix.W.IFEXITED(@bitCast(status)));
+    try t.expectEqual(@as(u32, 0), std.posix.W.EXITSTATUS(@bitCast(status)));
+    const actual = try dir.readFileAlloc(t.io, "cwd.txt", t.allocator, .limited(4096));
+    defer t.allocator.free(actual);
+    try t.expectEqualStrings(expected, std.mem.trimEnd(u8, actual, "\n"));
+}
+
+test "native worker defaults terminal launches to session HOME and preserves explicit paths" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(t.io, "home");
+    try tmp.dir.createDirPath(t.io, "explicit");
+    try tmp.dir.writeFile(t.io, .{
+        .sub_path = "rediwm-terminal",
+        .data = "#!/bin/sh\npwd -P > \"$TEST_CWD_REPORT\"\n",
+        .flags = .{ .permissions = .fromMode(0o700) },
+    });
+    const program = try tmp.dir.realPathFileAlloc(t.io, "rediwm-terminal", mem);
+    const home = try tmp.dir.realPathFileAlloc(t.io, "home", mem);
+    const explicit = try tmp.dir.realPathFileAlloc(t.io, "explicit", mem);
+    const inherited = try std.Io.Dir.cwd().realPathFileAlloc(t.io, ".", mem);
+    const directory = try tmp.dir.realPathFileAlloc(t.io, ".", mem);
+    const report = try std.fs.path.join(mem, &.{ directory, "cwd.txt" });
+    const desktop = try std.fs.path.join(mem, &.{ directory, "rediwm-terminal.desktop" });
+    const home_var = try std.fmt.allocPrintSentinel(mem, "HOME={s}", .{home}, 0);
+    const terminal_var = try std.fmt.allocPrintSentinel(mem, "TERMINAL={s}", .{program}, 0);
+    const entry: applications.AppEntry = .{
+        .id = "rediwm-terminal.desktop",
+        .desktop_file_path = desktop,
+        .name = "Fixture Terminal",
+        .exec = program,
+    };
+    var worker: Worker = .{
+        .io = t.io,
+        .environ = .{ .block = .{ .slice = &.{ home_var.ptr, terminal_var.ptr } } },
+        .child_env = .init(mem),
+        .dir = home,
+        .layout = home,
+        .theme_cfg = .{ .theme_name = "", .generation = 1, .base_dirs = &.{} },
+        .native_terminal_home = true,
+        .catalog = &.{entry},
+    };
+    defer worker.child_env.deinit();
+    try worker.child_env.put("TEST_CWD_REPORT", report);
+    try t.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&worker.mutex, null));
+    defer _ = c.pthread_mutex_destroy(&worker.mutex);
+    try t.expect(!std.mem.eql(u8, inherited, home));
+
+    // Default shortcut and the same direct argv route used by native IPC.
+    try waitLaunchCwd(&worker, .{ .kind = .shortcut_launch, .shortcut_kind = .terminal, .path = "", .value = "default-terminal" }, tmp.dir, home);
+    try waitLaunchCwd(&worker, .{ .kind = .shortcut_launch, .shortcut_kind = .argv, .path = program, .value = program }, tmp.dir, home);
+    const with_directory = try std.mem.join(mem, "\x00", &.{ program, "--working-directory=relative" });
+    try waitLaunchCwd(&worker, .{ .kind = .shortcut_launch, .shortcut_kind = .argv, .path = with_directory, .value = with_directory }, tmp.dir, inherited);
+
+    // The actual revalidated Start/taskbar desktop entry keeps explicit Path.
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "rediwm-terminal.desktop", .data = try std.fmt.allocPrint(mem, "[Desktop Entry]\nType=Application\nName=Fixture Terminal\nExec={s}\nCategories=System;TerminalEmulator;\n", .{program}) });
+    try waitLaunchCwd(&worker, .{ .kind = .catalog_launch, .path = desktop, .value = entry.id }, tmp.dir, home);
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "rediwm-terminal.desktop", .data = try std.fmt.allocPrint(mem, "[Desktop Entry]\nType=Application\nName=Fixture Terminal\nExec={s}\nPath={s}\nCategories=System;TerminalEmulator;\n", .{ program, explicit }) });
+    try waitLaunchCwd(&worker, .{ .kind = .catalog_launch, .path = desktop, .value = entry.id }, tmp.dir, explicit);
+
+    // Arbitrary shell commands and Classic worker launches retain inherited cwd.
+    try waitLaunchCwd(&worker, .{ .kind = .shortcut_launch, .shortcut_kind = .shell, .path = "", .value = "pwd -P > \"$TEST_CWD_REPORT\"" }, tmp.dir, inherited);
+    worker.native_terminal_home = false;
+    try waitLaunchCwd(&worker, .{ .kind = .shortcut_launch, .shortcut_kind = .argv, .path = program, .value = program }, tmp.dir, inherited);
 }
