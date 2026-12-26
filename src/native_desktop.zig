@@ -11,6 +11,7 @@ const session_activation = @import("session/activation.zig");
 const wl = kit.wayland.server.wl;
 const scopes = @import("session/app_scope.zig");
 const native_session = @import("native_session.zig");
+pub const SettingsPortal = @import("session/native_settings_portal.zig");
 const desktop = @import("desktop/app.zig");
 const watcher = @import("desktop/watcher.zig");
 const desktop_host = @import("desktop/host.zig");
@@ -136,6 +137,7 @@ pub const Host = struct {
     managed_seat: bool,
     supervised_session: bool = false,
     session_clients: native_session.Clients = .{},
+    settings_portal: SettingsPortal.Service = .{},
     xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
@@ -405,6 +407,9 @@ pub const Host = struct {
                 std.log.warn("native login manager unavailable: {t}", .{err});
             };
         }
+        // Begin before activation publication or autostart can launch a client.
+        self.settings_portal.start(self.verifiedLogin(), self.loop, self.io, self.env, if (self.preferences) |*prefs| prefs.compositor.dark_mode else false) catch |err|
+            std.log.warn("native Settings portal unavailable: {t}", .{err});
     }
 
     pub fn start(context: ?*anyopaque, loop: ?*anyopaque, server: ?*anyopaque) callconv(.c) c_int {
@@ -530,6 +535,7 @@ pub const Host = struct {
         self.capture_disk = null;
         self.readiness.deinit();
         self.session_clients.deinit();
+        self.settings_portal.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
         self.brightness.deinit(self);
@@ -744,6 +750,7 @@ test {
     _ = @import("snap_model.zig");
     _ = @import("native_shortcut.zig");
     _ = @import("native_desktop_properties.zig");
+    _ = SettingsPortal;
     _ = @import("native_shell_ime.zig");
     _ = @import("transfers/client_core.zig");
     _ = @import("taskbar/native_transfers.zig");

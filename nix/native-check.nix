@@ -26,6 +26,7 @@
   libGL,
   libgbm,
   ffmpeg,
+  dbus,
   libva,
   libdrm,
   vulkan-loader,
@@ -67,6 +68,7 @@ stdenv.mkDerivation {
     pkg-config
     wayland-scanner
     ffmpeg
+    dbus
     autoPatchelfHook
     xz
   ];
@@ -146,7 +148,7 @@ stdenv.mkDerivation {
         mode=ReleaseSafe
       fi
       zig build -Dnative-desktop=pixman -Doptimize="$mode" -Dcpu=baseline \
-        test-clipboard-pipe test-dbus-auth test-native-session-launch test-native-suite
+        test-clipboard-pipe test-dbus-auth test-native-session-launch test-native-suite test-native-settings-portal-bus
       # Socket-free renderer/server/X11 replays. These intentionally retain
       # their independent driver-call records and require no GPU or X server.
       make -C src/native out="../../zig-out/native-replay-ci-$mode" \
