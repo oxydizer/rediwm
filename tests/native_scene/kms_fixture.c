@@ -402,7 +402,9 @@ int libseat_open_device(struct libseat *seat, const char *path, int *fd) {
     assert(*fd > 2);
     return seat->input = *fd;
   }
-  assert(seat->active && !seat->device && !strcmp(path, "/dev/dri/fixture-only"));
+  assert(seat->active && !seat->device);
+  const char *selector = getenv("REDIWM_NATIVE_CARD");
+  assert(!strcmp(path, selector ? "/dev/dri/by-path/fixture-only-card" : "/dev/dri/fixture-only"));
   assert(!handles || (!live && !registered));
   handles = 0;
   *fd = dup(atoi(getenv("REDIWM_TEST_DRM_FD")));

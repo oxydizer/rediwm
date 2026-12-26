@@ -10,6 +10,7 @@ const config = @import("config");
 const session_activation = @import("session/activation.zig");
 const wl = kit.wayland.server.wl;
 const scopes = @import("session/app_scope.zig");
+const native_session = @import("native_session.zig");
 const desktop = @import("desktop/app.zig");
 const watcher = @import("desktop/watcher.zig");
 const desktop_host = @import("desktop/host.zig");
@@ -272,7 +273,7 @@ const Host = struct {
     guard: ?*Guard = null,
     managed_seat: bool,
     supervised_session: bool = false,
-    autostart_gate: @import("session/autostart_policy.zig").Gate = .{},
+    session_clients: native_session.Clients = .{},
     xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
@@ -475,13 +476,6 @@ const Host = struct {
         } else _ = std.c.close(fd);
     }
 
-    fn loadPreferences(self: *Host) ?config.loader.Config {
-        const path = config.path.resolvePath(self.env, a) catch return null;
-        defer a.free(path);
-        std.Io.Dir.cwd().access(self.io, path, .{}) catch return null;
-        return config.loader.load(path, a, self.io, self.env) catch null;
-    }
-
     fn x11Settings(context: ?*anyopaque, highest: u32, result: [*c]native.struct_x11_settings) callconv(.c) void {
         const prefs = if (from(context).preferences) |*value| value else return;
         const config_x = &prefs.compositor;
@@ -504,6 +498,7 @@ const Host = struct {
 
     fn x11Display(context: ?*anyopaque, number: [*c]const u8) callconv(.c) bool {
         const self = from(context);
+        if (number == null and self.verifiedLogin()) session_activation.reportX11Stopped(self.env);
         self.xserver.publish(self.app.?.worker, number) catch |err| {
             std.log.err("updating Xwayland display: {t}", .{err});
             return false;
@@ -523,7 +518,7 @@ const Host = struct {
         const self = from(context);
         result catch return native.desktop_session_failed(self.server);
         std.log.info("native session ready on {s}", .{self.socket});
-        self.launchSessionClients();
+        self.session_clients.start(self.verifiedLogin(), if (self.preferences) |*prefs| prefs else null, self.app.?.worker, self.loop, self.env);
         if (self.benchmark_fd) |fd| {
             self.benchmark_source = self.loop.addFd(*Host, fd, .{ .readable = true }, benchmarkFd, self) catch blk: {
                 self.closeBenchmark();
@@ -693,24 +688,10 @@ const Host = struct {
         return 0;
     }
 
-    fn launchSessionClients(self: *Host) void {
-        const app = if (self.app) |*value| value else return;
-        // The first physical frame and supervisor acknowledgment are already
-        // established. Enqueue work on the desktop worker, never run a
-        // configured shell or read disk on the compositor dispatch thread.
-        const policy = @import("session/autostart_policy.zig");
-        const prefs = if (self.preferences) |*value| value else null;
-        policy.dispatch(&self.autostart_gate, self.verifiedLogin(), true, if (prefs) |value| value.autostart else &.{}, if (prefs) |value| value.notifications.daemon else "", config.loader.isDesktopClient, app.worker, enqueueAutostart);
-    }
-
-    fn enqueueAutostart(context: *anyopaque, kind: @import("session/autostart_policy.zig").Launch, command: []const u8) void {
-        const worker: *watcher.Worker = @ptrCast(@alignCast(context));
-        if (!worker.launchShortcut(if (kind == .restore_alarms) .restore_alarms else .shell, command, 0))
-            std.log.warn("could not queue native session client", .{});
-    }
-
     fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
         const self = from(context);
+        // The supervisor must know before any teardown callback can run.
+        if (self.supervised_session) session_activation.reportLocked(self.env, locked);
         if (locked) {
             self.closeBenchmark();
             self.screenshot.retire();
@@ -721,7 +702,6 @@ const Host = struct {
             self.osd.cancel();
             self.notifications.setPresentation(true, false, false);
         }
-        if (self.supervised_session) session_activation.reportLocked(self.env, locked);
         if (self.power) |*power| power.lockChanged(locked);
     }
 
@@ -953,7 +933,6 @@ const Host = struct {
     }
 
     fn init(self: *Host) !void {
-        @import("i18n").init(self.env, &@import("ui").text.canDraw);
         self.screenshot.port = .{ .server = self.server, .loop = self.loop, .io = self.io, .env = self.env, .context = self, .changed = captureChanged, .report = captureReport };
         self.recording.port = .{ .server = self.server, .loop = self.loop, .io = self.io, .env = self.env, .context = self, .history = &self.screenshot.history, .changed = captureChanged, .report = recordingReport, .scope = recordingScope };
         settings.loadTheme(a, self.io, self.env);
@@ -971,20 +950,11 @@ const Host = struct {
         errdefer self.bar.deinit();
         self.startIcons() catch |err| std.log.warn("native icon service unavailable: {t}", .{err});
         errdefer self.stopIcons();
-        if (@import("session/launch_policy.zig").isTruthy(self.env.getPosix("REDIWM_APP_SCOPES")))
+        if (scopes.enabledFor(self.env.getPosix("REDIWM_APP_SCOPES"), self.verifiedLogin()))
             self.app_scopes = try scopes.Scopes.create(a, self.loop, self.env);
         errdefer if (self.app_scopes) |scope| scope.destroy();
-        var child_env = try self.env.createMap(a);
+        var child_env = try native_session.childEnvironment(self.env, if (self.preferences) |*prefs| prefs else null, self.socket, self.managed_seat, self.app_scopes != null);
         errdefer child_env.deinit();
-        try @import("child_env.zig").apply(&child_env, .{
-            .wayland_display = self.socket,
-            .input_method = if (self.managed_seat) if (self.preferences) |*prefs| prefs.input_method.env else .none else .none,
-            .app_scopes = self.app_scopes != null,
-        });
-        _ = child_env.swapRemove("REDIWM_SOCKET");
-        _ = child_env.swapRemove("REDIWM_NATIVE_BENCH_FD");
-        _ = child_env.swapRemove("REDIWM_NATIVE_BENCH_PID");
-        @import("session/native_launch.zig").clearSelectors(&child_env);
         const worker = try watcher.Worker.init(self.io, self.env, child_env);
         if (self.icon_service) |service| worker.updateTheme(service.cfg);
         self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
@@ -2183,6 +2153,7 @@ const Host = struct {
         if (self.capture_disk) |disk| disk.destroy();
         self.capture_disk = null;
         self.readiness.deinit();
+        self.session_clients.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
         self.brightness.deinit(self);
@@ -2299,8 +2270,9 @@ pub fn main(init: std.process.Init) u8 {
     }
     defer Host.deinit();
     defer host.properties.finish();
-    host.preferences = host.loadPreferences();
+    host.preferences = native_session.loadPreferences(env, init.io);
     defer if (host.preferences) |*prefs| prefs.deinit();
+    native_session.applyRegion(env, if (host.preferences) |*prefs| prefs else null);
     const callbacks = native.struct_desktop_host{
         .context = &host,
         .clipboard_limit = kit.window.clipboard_limit,

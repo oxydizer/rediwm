@@ -163,7 +163,9 @@ int main(void) {
   struct desktop_host host = {.pointer_info = info, .pointer_settings = settings};
   struct direct_pointers pointers;
   direct_pointers_init(&pointers, &host);
-  struct libinput_device chosen = {.id = "pointer-v1:chosen", .supported = true, .touchpad = true};
+  // Start with a concrete nondefault map so restoring the default requires a write.
+  struct libinput_device chosen = {.id = "pointer-v1:chosen", .supported = true, .touchpad = true,
+                                   .applied.tap_map = DESKTOP_TAP_MAP_LRM};
   struct libinput_device other = {.id = "pointer-v1:other", .supported = true};
   struct libinput_device anonymous = {.touchpad = true, .supported = true};
   struct libinput_device unsupported = {.id = "pointer-v1:no-controls", .touchpad = true};

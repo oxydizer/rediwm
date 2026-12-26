@@ -231,7 +231,9 @@ test-seat test-pointer: test-%: $(out)/seat.zig $(pointer_objects)
 .PHONY: test-dmabuf
 test-dmabuf: $(out)/kms.zig $(out)/linux-dmabuf.o $(out)/syncobj.o
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep platform -Mroot=../native_dmabuf.zig -Mnative_scene=$< -Mplatform=../platform/mod.zig -femit-bin=$(out)/dmabuf-test.o
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/dmabuf.zig -Mnative_scene=$< $(out)/dmabuf-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1)
+	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/dmabuf.zig -Mnative_scene=$< $(out)/dmabuf-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-server pixman-1) --test-no-exec -femit-bin=$(out)/dmabuf-test
+	# The format table uses a temporary file in the working directory.
+	cd $(out) && ./dmabuf-test
 
 .PHONY: test-serial test-scroll
 test-serial test-scroll: test-%: $(out)/seat.zig

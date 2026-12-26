@@ -61,6 +61,8 @@ test "owned private bus clears only a native authority path this lease published
     try t.expectEqualStrings("other-cookie", bus.authority);
     try lease.publish(&.{.{ .key = "XAUTHORITY", .value = "native-cookie" }});
     try t.expectEqualStrings("native-cookie", bus.authority);
+    try lease.retireX11();
+    try t.expectEqualStrings("", bus.authority);
     try lease.restore();
     try t.expectEqualStrings("", bus.authority);
 }

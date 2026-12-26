@@ -710,7 +710,9 @@ def run(binary, directory, scenario, driver, editor):
             node = str(args.gpu.resolve(strict=True))
             assert node.startswith("/dev/dri/renderD")
             driver_env.update(REDIWM_TEST_GPU_NODE=node, REDIWM_RENDER_DRM_DEVICE=node)
-        server = launch([binary, *backend, child], env=driver_env, pass_fds=descriptors)
+        supervised = scenario in ("sleep", "login")
+        command = [binary] if supervised else [binary, *backend, child]
+        server = launch(command, env=driver_env, pass_fds=descriptors)
         device.close()
 
         display = Scanout(control, storage, server, scenario)
@@ -721,9 +723,13 @@ def run(binary, directory, scenario, driver, editor):
             assert not (root / child).exists()
             return
 
-        Observer(server).expect("ready native-kms")
+        if supervised:
+            from supervised import acknowledge
+            child = acknowledge(server, reports)
+        else:
+            Observer(server).expect("ready native-kms")
         front = display.event("enabled")
-        if scenario in ("sleep", "login"):
+        if supervised:
             sleep.check(display, scenario, lines, reports)
             assert not (root / child).exists()
             return
@@ -870,6 +876,8 @@ if __name__ == "__main__":
             build_capture(capture_dir, shm_only=True)
         driver = tmp / "kms_fixture.so"
         flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdrm", "libinput", "libseat"], text=True))
+        if subprocess.run(["pkg-config", "--atleast-version=1.33.0", "libinput"]).returncode == 0:
+            flags.append("-DREDIWM_LIBINPUT_133")
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,
                         HERE / "kms_fixture.c", HERE / "input_fixture.c", *([HERE / "hdr_fixture.c"] if args.gpu else []),
                         "-o", driver, "-ldl", "-lgbm"], check=True)

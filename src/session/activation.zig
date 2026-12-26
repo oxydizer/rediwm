@@ -102,10 +102,17 @@ pub fn takeRequest(environ: std.process.Environ, request: []const u8) bool {
 /// Tells rediwm-session whether a crash from now on must restart behind the
 /// lock. Without a supervisor (nested, greeter, tests) there is no one to tell.
 pub fn reportLocked(environ: std.process.Environ, locked: bool) void {
+    reportState(environ, if (locked) "locked" else "unlocked");
+}
+
+pub fn reportX11Stopped(environ: std.process.Environ) void {
+    reportState(environ, @import("publication.zig").x11_stopped);
+}
+
+fn reportState(environ: std.process.Environ, report: []const u8) void {
     const fd = sessionFd(environ) orelse return;
-    const report: []const u8 = if (locked) "locked" else "unlocked";
     const sent = std.posix.system.send(fd, report.ptr, report.len, std.posix.MSG.NOSIGNAL | std.posix.MSG.DONTWAIT);
-    if (sent != report.len) log.warn("could not report the lock state to rediwm-session", .{});
+    if (sent != report.len) log.warn("could not report {s} to rediwm-session", .{report});
 }
 
 pub fn reportRenderer(environ: std.process.Environ, vulkan: bool) void {
