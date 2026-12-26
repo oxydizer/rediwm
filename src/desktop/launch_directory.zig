@@ -20,7 +20,11 @@ fn rediTermDirectory(argv: []const []const u8) bool {
 /// emulators with arguments we do not guess their directory-option syntax.
 fn wantsHome(native: bool, bare_terminal: bool, options: std.process.SpawnOptions) bool {
     if (!native or options.cwd != .inherit or options.argv.len == 0) return false;
-    if (std.mem.eql(u8, std.fs.path.basename(options.argv[0]), "rediwm-terminal"))
+    // An explicitly relative executable must be resolved in the old cwd.
+    // Moving the child could otherwise execute a different file under HOME.
+    const executable = options.argv[0];
+    if (!std.fs.path.isAbsolute(executable) and std.mem.indexOfScalar(u8, executable, '/') != null) return false;
+    if (std.mem.eql(u8, std.fs.path.basename(executable), "rediwm-terminal"))
         return !rediTermDirectory(options.argv);
     return bare_terminal;
 }
@@ -59,12 +63,16 @@ test "only native implicit RediTerm or bare selected terminal uses HOME" {
     try expect(wantsHome(true, false, .{ .argv = &.{ "rediwm-terminal", "--title", "--working-directory" } }));
     try expect(wantsHome(true, false, .{ .argv = &.{ "rediwm-terminal", "-e", "tool", "--working-directory", "relative" } }));
     try expect(wantsHome(true, true, .{ .argv = &.{"foot"} }));
+    try expect(!wantsHome(true, false, .{ .argv = &.{"./rediwm-terminal"} }));
+    try expect(!wantsHome(true, false, .{ .argv = &.{"bin/rediwm-terminal"} }));
+    try expect(!wantsHome(true, true, .{ .argv = &.{"./foot"} }));
+    try expect(wantsHome(true, true, .{ .argv = &.{"/usr/bin/foot"} }));
     try expect(!wantsHome(true, false, .{ .argv = &.{ "foot", "-D", "relative" } }));
     try expect(!wantsHome(true, false, .{ .argv = &.{ "/bin/sh", "-c", "rediwm-terminal" } }));
     try expect(!wantsHome(true, false, .{ .argv = &.{"rediwm-editor"} }));
 }
 
-fn assertChildCwd(program: []const u8, dir: std.Io.Dir, home: ?[]const u8, native: bool, bare_terminal: bool, argv: []const []const u8, cwd: std.process.Child.Cwd, expected: []const u8) !void {
+fn assertChildCwd(program: ?[]const u8, dir: std.Io.Dir, home: ?[]const u8, native: bool, bare_terminal: bool, argv: []const []const u8, cwd: std.process.Child.Cwd, expected: []const u8) !void {
     const t = std.testing;
     const io = t.io;
     const report = try dir.realPathFileAlloc(io, ".", t.allocator);
@@ -74,12 +82,9 @@ fn assertChildCwd(program: []const u8, dir: std.Io.Dir, home: ?[]const u8, nativ
     var env = std.process.Environ.Map.init(t.allocator);
     defer env.deinit();
     try env.put("TEST_CWD_REPORT", output);
-    var child = try spawn(io, native, bare_terminal, home, .{
-        .exe = .{ .explicit = .{ .dir = .cwd(), .path = program } },
-        .argv = argv,
-        .cwd = cwd,
-        .environ_map = &env,
-    });
+    var options: std.process.SpawnOptions = .{ .argv = argv, .cwd = cwd, .environ_map = &env };
+    if (program) |path| options.exe = .{ .explicit = .{ .dir = .cwd(), .path = path } };
+    var child = try spawn(io, native, bare_terminal, home, options);
     errdefer child.kill(io);
     try t.expect((try child.wait(io)).success());
     const actual = try dir.readFileAlloc(io, "cwd.txt", t.allocator, .limited(4096));
@@ -121,4 +126,42 @@ test "native terminal child gets HOME without changing the parent or explicit cw
     const unchanged = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", t.allocator);
     defer t.allocator.free(unchanged);
     try t.expectEqualStrings(inherited, unchanged);
+}
+
+test "relative executable retains its identity even when HOME contains a different binary" {
+    const t = std.testing;
+    const io = t.io;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "home");
+    const inherited = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", t.allocator);
+    defer t.allocator.free(inherited);
+    const probe_dir = try tmp.dir.realPathFileAlloc(io, ".", t.allocator);
+    defer t.allocator.free(probe_dir);
+    const home = try tmp.dir.realPathFileAlloc(io, "home", t.allocator);
+    defer t.allocator.free(home);
+    try t.expect(std.mem.startsWith(u8, probe_dir, inherited));
+    try t.expect(probe_dir[inherited.len] == '/');
+    const relative = probe_dir[inherited.len + 1 ..];
+    var home_dir = try tmp.dir.openDir(io, "home", .{});
+    defer home_dir.close(io);
+    try home_dir.createDirPath(io, relative);
+    for ([_][]const u8{ "rediwm-terminal", "foot" }, 0..) |name, index| {
+        try tmp.dir.writeFile(io, .{
+            .sub_path = name,
+            .data = "#!/bin/sh\npwd -P > \"$TEST_CWD_REPORT\"\n",
+            .flags = .{ .permissions = .fromMode(0o700) },
+        });
+        const executable = try std.fs.path.join(t.allocator, &.{ relative, name });
+        defer t.allocator.free(executable);
+        try home_dir.writeFile(io, .{
+            .sub_path = executable,
+            .data = "#!/bin/sh\nprintf 'wrong executable\\n' > \"$TEST_CWD_REPORT\"\n",
+            .flags = .{ .permissions = .fromMode(0o700) },
+        });
+        try assertChildCwd(null, tmp.dir, home, true, index == 1, &.{executable}, .inherit, inherited);
+        const dotted = try std.fmt.allocPrint(t.allocator, "./{s}", .{executable});
+        defer t.allocator.free(dotted);
+        try assertChildCwd(null, tmp.dir, home, true, index == 1, &.{dotted}, .inherit, inherited);
+    }
 }
