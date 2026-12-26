@@ -51,8 +51,8 @@ rediwm.overrideAttrs (old: {
     # A sandbox without procfs, private bus sockets or locked memory fails
     # the gate; do not skip or substitute a live session bus.
     test -d /proc/self/fd
-    zig build test-secret-vault test-secret-vault-controlled --summary all -Doptimize=Debug -Dcpu=baseline -j"$NIX_BUILD_CORES"
-    zig build test-secret-vault test-secret-vault-controlled --summary all -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES"
+    zig build test-secret-vault test-secret-vault-controlled test-secret-vault-supervised --summary all -Doptimize=Debug -Dcpu=baseline -j"$NIX_BUILD_CORES"
+    zig build test-secret-vault test-secret-vault-controlled test-secret-vault-supervised --summary all -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES"
     runHook postBuild
   '';
   installPhase = ''
