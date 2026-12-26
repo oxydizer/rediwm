@@ -398,6 +398,12 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     daemon_supervised.addArg("--supervised");
     daemon_supervised.addArtifactArg(secret_supervisor_fixture);
     b.step("test-secret-vault-supervised", "Qualify noninstalled session-owner custody and provider startup").dependOn(&daemon_supervised.step);
+    const daemon_session_loop = b.addSystemCommand(&.{"python3"});
+    daemon_session_loop.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    daemon_session_loop.addArtifactArg(daemon_fixture);
+    daemon_session_loop.addArg("--session-loop");
+    daemon_session_loop.addArtifactArg(secret_supervisor_fixture);
+    b.step("test-secret-vault-session-loop", "Qualify actual login supervisor lifecycle with private disposable peers").dependOn(&daemon_session_loop.step);
     const daemon_libsecret = b.addSystemCommand(&.{"python3"});
     daemon_libsecret.addFileArg(b.path("tests/secret_vault_daemon.py"));
     daemon_libsecret.addArtifactArg(daemon_fixture);
