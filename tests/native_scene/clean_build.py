@@ -14,11 +14,12 @@ ROOT = Path(__file__).resolve().parents[2]
 HEADERS = """glibc linux-api-headers wayland pixman libffi libglvnd libdrm mesa seatd libinput systemd-libs
 wayland-protocols cairo fontconfig freetype2 glib2 glib2-devel gdk-pixbuf2
 harfbuzz libjpeg-turbo libpng librsvg libwebp libxkbcommon libx11 xorgproto
+giflib libtiff lcms2 libpulse libpipewire
 zlib libxcb libxau pam vulkan-headers ffmpeg libva pango poppler-glib poppler readline libarchive fribidi""".split()
 TOOLS = """cc gcc as ld ar ranlib zig python3 bash sh make pkg-config
 wayland-scanner wayland-info mkdir rm readelf env patch fc-cache""".split()
 LIBRARIES = """wayland-client wayland-server pixman-1 EGL GLESv2 drm gbm seat input udev rsvg-2
-gdk_pixbuf-2.0 cairo xkbcommon fontconfig harfbuzz freetype jpeg png16 webp
+gdk_pixbuf-2.0 cairo xkbcommon fontconfig harfbuzz freetype jpeg png16 webp gif tiff lcms2 pulse pipewire-0.3
 gio-2.0 gobject-2.0 glib-2.0 xcb xcb-composite xcb-xfixes Xau archive avformat avcodec avutil swscale swresample
 va va-drm pam vulkan poppler-glib readline pango-1.0 pangocairo-1.0""".split()
 TOOLCHAIN = """lib/zig lib/gcc lib/gconv lib/python3.* share/wayland-protocols share/wayland
@@ -62,10 +63,31 @@ def sandbox(temp, package=None):
     helpers = [path for pattern in ("gcc/*/*/cc1", "gcc/*/*/collect2", "gcc/*/*/liblto_plugin.so",
                                      "python3.*/lib-dynload/*.so", "python3.*/site-packages/PIL/*.so")
                for path in Path("/usr/lib").glob(pattern)]
+    if package is None:
+        # Select the actual compiler even when /usr/bin/rustc is a rustup shim.
+        # Only the locked SVG sources enter the namespace, never the user's
+        # Cargo home, its credentials, or any previously compiled artifacts.
+        sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
+        for tool in ("cargo", "rustc"):
+            binary = sysroot / "bin" / tool
+            bind(binary, "/usr/bin/" + tool)
+            tools.append(str(binary))
+        bind(sysroot / "lib/rustlib", "/usr/lib/rustlib")
+        vendor = temp / "vendor"
+        subprocess.run(["cargo", "vendor", "--offline", "--locked", "--quiet", "--manifest-path",
+                        ROOT / "src/svg/Cargo.toml", vendor], check=True, stdout=subprocess.DEVNULL)
+        bind(vendor, "/vendor")
+        config = temp / "config.toml"
+        config.write_text('[source.crates-io]\nreplace-with = "vendor"\n[source.vendor]\ndirectory = "/vendor"\n')
+        bind(config, "/build/.cargo/config.toml")
+        command.extend(["--setenv", "CARGO_NET_OFFLINE", "true"])
     dependencies = output("ldd", *tools, *libraries, *helpers)
     for path in sorted(set(re.findall(r"(/[^\s]+) \(0x", dependencies))):
         if "wlroots" in path.lower():
             raise RuntimeError(f"Toolchain unexpectedly depends on {path}")
+        if package is None and Path(os.path.normpath(path)).parent == sysroot / "lib":
+            bind(os.path.normpath(path), "/usr/lib/" + Path(path).name)
+            continue
         if path.startswith("/lib"):
             path = "/usr" + path
         bind(path.replace("/usr/lib64/", "/usr/lib/"))
