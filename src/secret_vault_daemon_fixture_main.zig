@@ -15,6 +15,8 @@ const lifecycle_actor = @import("secret_service/lifecycle_actor.zig");
 const lifecycle_socket = @import("secret_service/lifecycle_socket.zig");
 const lifecycle_policy = @import("secret_service/session_guard.zig");
 const prompt_request = @import("secret_service/prompt_request.zig");
+const startup_gate = @import("secret_service/startup_gate.zig");
+const startup_probe = @import("secret_service/startup_probe.zig");
 extern fn rediwm_prompt_fixture_spawn([*:0]const u8, u64, *platform.child.Pid, *c_int, *c_int) c_int;
 const secure = @import("network/secure_allocator.zig").allocator;
 const wire = dbus.wire;
@@ -45,6 +47,8 @@ const App = struct {
     child_timer: ?*wl.EventSource = null,
     stopping: bool = false,
     control: ?lifecycle_actor.Runtime = null,
+    claim_gate: startup_gate.Gate = .{},
+    claim_ticket: ?startup_gate.Ticket = null,
     control_source: ?*wl.EventSource = null,
     control_ticket: ?lifecycle_policy.Ticket = null,
     retired_completion: ?prompt_request.Completion = null,
@@ -548,10 +552,17 @@ const App = struct {
             self.failed = true;
             return;
         };
-        self.named = reply.kind == .method_return and (reply.body.uint32() catch 0) == 1;
-        reply.body.done() catch {
-            self.named = false;
+        const valid = reply.kind == .method_return and std.mem.eql(u8, reply.headers.signature, "u");
+        const value = if (valid) reply.body.uint32() catch 0 else 0;
+        const complete = blk: {
+            reply.body.done() catch break :blk false;
+            break :blk true;
         };
+        self.named = valid and complete and value == 1;
+        if (self.claim_ticket) |ticket| {
+            self.claim_ticket = null;
+            self.named = self.claim_gate.claimResult(ticket, if (valid and complete) startup_probe.claimReply(value) else .unavailable);
+        }
         self.failed = !self.named;
     }
 
@@ -764,12 +775,22 @@ pub fn main(init: std.process.Init) !void {
         return error.ExplicitFixtureRequired;
     try platform.process.denyDumps();
     platform.process.ignoreBrokenPipes();
+    // Controlled synthetic provider rechecks the disposable name twice on
+    // fresh connections. This does not acquire org.freedesktop.secrets or
+    // read the vault. The actual claim remains DO_NOT_QUEUE on its own bus.
+    var claim_gate: startup_gate.Gate = .{};
+    const claim_ticket: ?startup_gate.Ticket = if (controlled) startup_probe.prepareClaim(&claim_gate, .{
+        .session = .normal_desktop,
+        .qualified_provider_installed = true, // disposable fixture only
+    }, init.gpa, address, bus_name) orelse return error.ProviderUnavailable else null;
     const dir = try std.Io.Dir.cwd().openDir(init.io, std.mem.span(args[4]), .{ .follow_symlinks = false });
     defer dir.close(init.io);
     const app = try secure.create(App);
     defer secure.destroy(app);
     app.* = .{ .state = try model.StateType(wire).init(dir, init.io, init.gpa), .fixture_prompt_accept = std.mem.eql(u8, mode, "--locked-prompt-accept") };
     defer app.state.deinit();
+    app.claim_gate = claim_gate;
+    app.claim_ticket = claim_ticket;
     defer if (app.control) |*control| control.close();
     if (controlled) {
         if (!std.mem.eql(u8, std.mem.span(args[7]), "--lifecycle-fd")) return error.ExplicitFixtureRequired;
