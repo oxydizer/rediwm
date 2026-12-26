@@ -954,7 +954,7 @@ const Host = struct {
         errdefer if (self.app_scopes) |scope| scope.destroy();
         var child_env = try native_session.childEnvironment(self.env, if (self.preferences) |*prefs| prefs else null, self.socket, self.managed_seat, self.app_scopes != null);
         errdefer child_env.deinit();
-        const worker = try watcher.Worker.init(self.io, self.env, child_env);
+        const worker = try watcher.Worker.initNative(self.io, self.env, child_env);
         if (self.icon_service) |service| worker.updateTheme(service.cfg);
         self.app = .{ .worker = worker, .host = .{ .ctx = self, .vtable = &vtable } };
         if (self.bar.sections.shown(.transfers)) {
