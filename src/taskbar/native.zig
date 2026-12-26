@@ -8,6 +8,7 @@ const c = @import("c");
 const metrics = @import("metrics.zig");
 const shape = @import("shape.zig");
 const clock = @import("clock.zig");
+const Origin = @import("../native_repaint_origin.zig");
 const raster = @import("raster.zig");
 const types = @import("types.zig");
 const chip_text = @import("chip_text.zig");
@@ -223,20 +224,23 @@ fn refreshWindows(self: *Bar, server: *anyopaque) !void {
     self.windows.clearRetainingCapacity();
 }
 
-fn tick(self: *Bar, delay: *c_int) void {
-    if (!self.sections.shown(.clock)) return;
+fn tick(self: *Bar, delay: *c_int, origin_probe: bool) bool {
+    if (!self.sections.shown(.clock)) return false;
+    var changed = false;
     const now = ui.anim.nowMs();
     if (now >= self.next_tick) {
         self.next_tick = now + clock.tickDelay(self.region.clock_show_seconds);
         var time: [16]u8 = @splat(0);
         var date: [128]u8 = @splat(0);
         if (clock.formatClock(self.region, self.clock_locale, &time, &date)) {
-            self.dirty = self.dirty or !std.mem.eql(u8, &time, &self.clock_time) or !std.mem.eql(u8, &date, &self.clock_date);
+            changed = (origin_probe or !self.dirty) and (!std.mem.eql(u8, &time, &self.clock_time) or !std.mem.eql(u8, &date, &self.clock_date));
+            self.dirty = self.dirty or changed;
             self.clock_time = time;
             self.clock_date = date;
         }
     }
     delay.* = @intCast(@max(1, self.next_tick - now));
+    return changed;
 }
 
 fn arrange(self: *Bar) void {
@@ -576,12 +580,14 @@ pub fn menuPaint(self: *Bar, pixels: [*c]u32) bool {
     return if (self.picker.open) self.picker.paint(pixels) else if (self.settings.open) self.settings.paint(pixels) else if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.volume.open) self.volume.paint(pixels) else if (self.battery.open) self.battery.paint(pixels) else if (self.network.open) self.network.paint(pixels) else if (self.tray.open()) self.tray.paintMenu(pixels) else if (self.sources.open) self.sources.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else if (self.workspace_menu.open) self.workspace_menu.paint(pixels) else if (self.transfers.open) if (self.transfer_model) |model| self.transfers.paint(model, pixels) else false else self.notices.paint(pixels);
 }
 
-fn syncRecording(self: *Bar, now: i64, delay: *c_int) void {
-    const rec = self.recording orelse return;
+fn syncRecording(self: *Bar, now: i64, delay: *c_int) bool {
+    const rec = self.recording orelse return false;
+    var changed = false;
     const current = rec.status();
     if (self.recording_status != current or self.recording_seconds != rec.elapsed_seconds) {
         self.recording_status = current;
         self.recording_seconds = rec.elapsed_seconds;
+        changed = true;
         self.dirty = true;
     }
     if (self.recording_receipt_generation != rec.receipt_generation) {
@@ -589,61 +595,99 @@ fn syncRecording(self: *Bar, now: i64, delay: *c_int) void {
         self.completion_started = now;
         self.completion_seconds = rec.elapsed_seconds;
         self.completion_progress = 0;
+        changed = true;
         self.dirty = true;
     }
     const recording_receipt = if (self.capture_history) |history| history.present() and history.kind == .recordings else false;
     if (current != .idle or !recording_receipt) {
-        if (self.completion_started != null) self.dirty = true;
+        if (self.completion_started != null) {
+            changed = true;
+            self.dirty = true;
+        }
         self.completion_started = null;
         self.completion_progress = 1;
     }
     if (self.completion_started) |start| {
         const fraction: f32 = @min(1, @as(f32, @floatFromInt(@max(0, now - start))) / 220);
         const progress = 1 - (1 - fraction) * (1 - fraction);
-        if (progress != self.completion_progress) self.dirty = true;
+        if (progress != self.completion_progress) {
+            changed = true;
+            self.dirty = true;
+        }
         self.completion_progress = progress;
         if (fraction >= 1) self.completion_started = null else delay.* = if (delay.* <= 0) 16 else @min(delay.*, 16);
     }
+    return changed;
 }
 
-pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u64, result: *native.struct_panel_box, delay: *c_int) bool {
-    self.tick(delay);
+pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u64, result: *native.struct_panel_box, delay: *c_int, origin_probe: bool) bool {
+    var detail: u32 = if (origin_probe and self.dirty) Origin.detailBit(.panel_preexisting) else 0;
+    if (self.tick(delay, origin_probe) and origin_probe) detail |= Origin.detailBit(.panel_clock);
     if (self.workspace_available) {
         var state: native.struct_desktop_workspace_state = .{};
         native.desktop_workspace_state(server, &state);
         if (!std.meta.eql(self.workspace_state, state)) {
             self.workspace_state = state;
+            if (origin_probe) detail |= Origin.detailBit(.panel_workspace);
             self.dirty = true;
         }
     }
-    self.syncRecording(ui.anim.nowMs(), delay);
+    if (self.syncRecording(ui.anim.nowMs(), delay) and origin_probe) detail |= Origin.detailBit(.panel_recording);
     const capturing = self.recording_status != .idle or native.desktop_capturing(server);
     if (self.capturing != capturing) {
         self.capturing = capturing;
+        if (origin_probe) detail |= Origin.detailBit(.panel_capture);
         self.dirty = true;
     }
     const completed = if (self.capture_history) |history| history.present() else false;
     if (self.capture_completed != completed) {
         self.capture_completed = completed;
+        if (origin_probe) detail |= Origin.detailBit(.panel_capture);
         self.dirty = true;
     }
     if (self.revision != revision) {
         self.refreshWindows(server) catch return false;
         self.revision = revision;
+        if (origin_probe) detail |= Origin.detailBit(.panel_windows);
         self.dirty = true;
     }
-    if (self.start.tick(delay)) self.dirty = true;
-    if (self.notices.tick(delay)) self.dirty = true;
-    if (self.power_menu.tick(delay)) self.dirty = true;
-    if (self.emoji.tick(delay)) self.dirty = true;
-    if (self.calendar.tick(delay)) self.dirty = true;
-    if (self.volume.tick(delay)) self.dirty = true;
+    if (self.start.tick(delay)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_start);
+    }
+    if (self.notices.tick(delay)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_notices);
+    }
+    if (self.power_menu.tick(delay)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_power);
+    }
+    if (self.emoji.tick(delay)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_emoji);
+    }
+    if (self.calendar.tick(delay)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_calendar);
+    }
+    if (self.volume.tick(delay)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_volume);
+    }
     const now = ui.anim.nowMs();
-    if (self.battery_shimmer.sweep.sampleChanged(now, ui.anim.quantum_alpha)) self.dirty = true;
+    if (self.battery_shimmer.sweep.sampleChanged(now, ui.anim.quantum_alpha)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_battery_shimmer);
+    }
     if (!self.battery_shimmer.sweep.settled(now)) delay.* = if (delay.* <= 0) 16 else @min(delay.*, 16);
-    if (self.settings.tick(delay)) self.dirty = true;
+    if (self.settings.tick(delay)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_settings);
+    }
     if (self.output.width != width or self.output.height != height) {
         self.output = .{ .width = width, .height = height };
+        if (origin_probe) detail |= Origin.detailBit(.panel_geometry);
         self.dirty = true;
     }
     if (self.dirty) self.arrange();
@@ -653,6 +697,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     result.menu_y = menu.y;
     result.menu_width = menu.width;
     result.menu_height = menu.height;
+    result.repaint_detail = detail;
     return self.dirty;
 }
 

@@ -17,7 +17,7 @@ pub export fn seat_activate_window(seat: *Seat, surface: *Surface) void {
     c.window_raise(target);
     seat.server.*.desktop_selected = false;
     seat.selected = target;
-    c.repaint(seat.server);
+    @import("native_repaint_origin.zig").emit(seat.server, .seat_windows_seat_activate_window);
 }
 
 fn presentAny(surface: *Surface) bool {
@@ -175,7 +175,7 @@ fn switchTo(seat: *Seat, id: u32) bool {
     // membership, capture composition, pointer target and keyboard focus.
     c.window_refresh(server);
     server.*.full_repaint = true;
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .seat_windows_switch_to);
     return true;
 }
 
@@ -201,7 +201,7 @@ fn moveTo(seat: *Seat, id: u32) bool {
     server.*.desktop_selected = false;
     c.window_refresh(server);
     server.*.full_repaint = true;
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .seat_windows_move_to);
     return true;
 }
 

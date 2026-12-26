@@ -92,6 +92,29 @@ class DragTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 guard_coverage([row.replace(old, new) for row in rows])
 
+    def test_origin_coverage_reconciles_actual_published_and_unpublished_sources(self):
+        from hardware_overlay_schedule_compare import origin_coverage, ORIGIN_SITES, ORIGIN_DETAILS
+        shell = ORIGIN_SITES.index("shell_deadline")
+        clock = ORIGIN_DETAILS.index("panel_clock")
+        rows = ["clint-kms completed=10",
+                "clint-kms-outliers outliers=1 retained=1",
+                "clint-origin-coverage sampled=10 none=1 mixed=1 calls=11 conflicts=0 no_move_only=1 no_move_none=0",
+                "clint-guard-outlier seq=123 first_repaint_ns=20 unpublished_repaint_ns=30",
+                f"clint-origin-outlier seq=123 calls=2 mask={1 << shell} first=shell_deadline latest=shell_deadline detail={1 << clock} "
+                "unpublished_calls=1 unpublished_mask=1 unpublished_first=unknown unpublished_latest=unknown unpublished_detail=0"]
+        rows += [f"clint-origin-count id={i} site={name} completed={9 if i == shell else 1 if i == 0 else 0} no_move_only={int(i == shell)}"
+                 for i, name in enumerate(ORIGIN_SITES)]
+        rows += [f"clint-origin-detail id={i} detail={name} completed={1 if i == clock else 0} no_move_only={int(i == clock)}"
+                 for i, name in enumerate(ORIGIN_DETAILS)]
+        self.assertIn("origin-PASS", origin_coverage(rows))
+        for old, new in (("sampled=10", "sampled=9"), ("conflicts=0", "conflicts=1"),
+                         ("first_repaint_ns=20", "first_repaint_ns=0"),
+                         ("unpublished_repaint_ns=30", "unpublished_repaint_ns=0"),
+                         ("latest=shell_deadline", "latest=unknown"),
+                         ("retained=1", "retained=2")):
+            with self.assertRaises(RuntimeError):
+                origin_coverage([row.replace(old, new) for row in rows])
+
     def test_availability_comparison_launches_two_identical_repair_profiles(self):
         from contextlib import redirect_stdout
         from io import StringIO
@@ -101,7 +124,7 @@ class DragTests(unittest.TestCase):
         process.__exit__ = Mock(return_value=None)
         process.stdout = []
         process.wait.return_value = 0
-        with patch("sys.argv", ["compare", "--head", "pin", "--prefix", "out", "--card", "/dev/dri/card1", "--availability-comparison"]), \
+        with patch("sys.argv", ["compare", "--head", "pin", "--prefix", "out", "--card", "/dev/dri/card1", "--origin-comparison"]), \
                 patch.object(compare.subprocess, "Popen", return_value=process) as launch, \
                 patch.object(compare, "compare") as report, redirect_stdout(StringIO()):
             self.assertEqual(compare.main(), 0)
@@ -112,6 +135,7 @@ class DragTests(unittest.TestCase):
             self.assertIn("--integrated-repair", cmd)
             self.assertIn("--causal-schedule", cmd)
             self.assertIn("--availability-probe", cmd)
+            self.assertIn("--origin-probe", cmd)
             self.assertNotIn("--writer-floor", cmd)
         report.assert_called_once()
 

@@ -337,7 +337,7 @@ fn capture(_: Client, frame: Resource) callconv(.c) void {
     if (!session.active or !allowed(session.source.server)) return session.fail(c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
     session.gpu_requested = session.validBuffer() == null;
     if (session.gpu_requested and !session.validGpu()) return session.fail(c.EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
-    c.repaint(session.source.server);
+    @import("native_repaint_origin.zig").emit(session.source.server, .capture_session_capture);
 }
 
 const frame_requests: c.struct_ext_image_copy_capture_frame_v1_interface = .{

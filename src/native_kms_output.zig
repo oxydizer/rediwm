@@ -106,6 +106,7 @@ pub const Controller = struct {
             self.timing.fence_enabled = self.kms.fence_timing_enabled;
             self.timing.causal_enabled = self.kms.causal_enabled;
             self.timing.availability_enabled = self.kms.availability_enabled;
+            self.timing.origin_enabled = self.kms.origin_enabled;
         }
         if (has_gpu) {
             self.hdr = c.kms_hdr_create(fd, &self.path, &self.limits);

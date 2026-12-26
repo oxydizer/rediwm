@@ -61,7 +61,7 @@ const Window = struct {
         surface.automatic_floating = false;
         c.rediwm_node_set_enabled(&surface.tree.*.node, false);
         c.desktop_windows_changed(surface.server);
-        c.repaint(surface.server);
+        @import("native_repaint_origin.zig").emit(surface.server, .xwm_windows_detach);
     }
 
     fn drop(self: *Window, manager: *Manager) void {
@@ -140,7 +140,7 @@ const Window = struct {
         while (surfaces.next()) |surface| {
             if (surface.xserial != self.serial or surface.base == null) continue;
             self.attach(manager, surface);
-            return c.repaint(manager.server);
+            return @import("native_repaint_origin.zig").emit(manager.server, .xwm_windows_associate);
         }
     }
 
@@ -159,7 +159,7 @@ const Window = struct {
         if (surface.map_id != 0) {
             if (surface.tile != 0 or (self.modes.requested.any() and surface.automatic_box.width == 0)) self.planMode(manager);
             c.desktop_windows_changed(manager.server);
-            c.repaint(manager.server);
+            @import("native_repaint_origin.zig").emit(manager.server, .xwm_windows_publish_hints);
         }
     }
 
@@ -181,7 +181,7 @@ const Window = struct {
         const surface = self.surface orelse return;
         if (surface.modal == wanted) return;
         surface.modal = wanted;
-        c.repaint(manager.server);
+        @import("native_repaint_origin.zig").emit(manager.server, .xwm_windows_apply_modal);
     }
 
     fn observeStates(self: *Window, manager: *Manager, atoms: []const Atom) void {
@@ -195,7 +195,7 @@ const Window = struct {
             if (flags.horizontal or flags.vertical) surface.tile = 0;
         }
         self.planMode(manager);
-        if (self.surface != null) c.repaint(manager.server);
+        if (self.surface != null) @import("native_repaint_origin.zig").emit(manager.server, .xwm_windows_observe_states);
     }
 
     fn planMode(self: *Window, manager: *Manager) void {
@@ -351,7 +351,7 @@ const Window = struct {
         if (atom == c.XCB_ATOM_WM_TRANSIENT_FOR) {
             const valid = reply.type == c.XCB_ATOM_WINDOW and reply.format == 32 and length == @sizeOf(Id);
             self.transient_for = if (valid) std.mem.bytesToValue(Id, value[0..@sizeOf(Id)]) else c.XCB_NONE;
-            if (self.updateOwner(manager)) c.repaint(manager.server);
+            if (self.updateOwner(manager)) @import("native_repaint_origin.zig").emit(manager.server, .xwm_windows_read_property);
             return;
         }
         const text = if (atom == c.XCB_ATOM_WM_CLASS) className(value) else value;
@@ -485,7 +485,7 @@ pub fn handle(manager: *Manager, raw: Event) void {
                 const confirmed = window.modes.observe(rect, raw.*.full_sequence);
                 if (rect.valid()) window.border_width = event.border_width;
                 if (window.modes.target == null and rect.valid()) window.planMode(manager);
-                if (confirmed and window.confirmMode(manager)) c.repaint(manager.server);
+                if (confirmed and window.confirmMode(manager)) @import("native_repaint_origin.zig").emit(manager.server, .xwm_windows_handle);
                 return;
             }
             _ = window.modes.observe(rect, 0);
@@ -494,7 +494,7 @@ pub fn handle(manager: *Manager, raw: Event) void {
             window.border_width = event.border_width;
             const surface = window.surface orelse return;
             window.place(surface);
-            c.repaint(manager.server);
+            @import("native_repaint_origin.zig").emit(manager.server, .xwm_windows_handle_2);
         },
         c.XCB_CLIENT_MESSAGE => {
             const event: *const c.xcb_client_message_event_t = @ptrCast(raw);
@@ -605,7 +605,7 @@ export fn xwm_apply_snap(surface: *Surface, tile: u32, maximize: bool) bool {
     window.planMode(manager);
     _ = c.xcb_flush(manager.connection);
     if (manager.source != null) c.wl_event_source_check(manager.source);
-    c.repaint(manager.server);
+    @import("native_repaint_origin.zig").emit(manager.server, .xwm_windows_xwm_apply_snap);
     return true;
 }
 

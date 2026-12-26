@@ -69,7 +69,7 @@ export fn lock_output_gone(head: *c.struct_output_head) void {
 fn surfaceGone(r: R) callconv(.c) void {
     const surface = wl.owner(Surface, r) orelse return;
     lock_forget(surface);
-    c.repaint(surface.server);
+    @import("native_repaint_origin.zig").emit(surface.server, .lock_surface_gone);
 }
 const surfaces = c.struct_ext_session_lock_surface_v1_interface{ .destroy = wl.destroy_request, .ack_configure = ack };
 fn getSurface(client: Client, r: R, id: u32, base: R, output: R) callconv(.c) void {
@@ -103,7 +103,7 @@ fn abandoned(r: R) callconv(.c) void {
     detach(server);
     if (server.publish == null) return;
     server.reset_input.?(server.seat);
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .lock_abandoned);
 }
 fn destroyLock(_: Client, r: R) callconv(.c) void {
     if (wl.owner(Server, r)) |server| {
@@ -118,7 +118,7 @@ fn release(server: *Server) void {
     const host = server.desktop_input;
     host.*.announce_lock.?(host.*.context, false);
     c.desktop_windows_changed(server);
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .lock_release);
 }
 export fn desktop_guard_authenticated(server: *Server) void {
     const guard = server.locker;
@@ -150,14 +150,14 @@ export fn lock_key(server: *Server, code: u32, pressed: bool) bool {
     if (!pressed or host == null or host.*.guard_key == null) return true;
     if (guard.*.origin == c.LOCK_CLIENT) {
         guard.*.origin = c.LOCK_BUILTIN;
-        c.repaint(server);
+        @import("native_repaint_origin.zig").emit(server, .lock_lock_key);
     } else if (server.guard_view != null) host.*.guard_key.?(host.*.context, code);
     return true;
 }
 export fn lock_local(server: *Server) void {
     if (server.locker != null or server.desktop_input == null or server.desktop_input.*.guard_key == null) return;
     engage(server, c.LOCK_BUILTIN);
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .lock_lock_local);
 }
 export fn desktop_lock_pending(server: *Server) bool {
     lock_local(server);
@@ -165,7 +165,7 @@ export fn desktop_lock_pending(server: *Server) bool {
     return lock_ticket(server) != 0;
 }
 export fn desktop_request_cover(server: *Server) void {
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .lock_desktop_request_cover);
 }
 const locks = c.struct_ext_session_lock_v1_interface{ .destroy = destroyLock, .get_lock_surface = getSurface, .unlock_and_destroy = unlock };
 fn requestLock(client: Client, manager: R, id: u32) callconv(.c) void {
@@ -180,7 +180,7 @@ fn requestLock(client: Client, manager: R, id: u32) callconv(.c) void {
     server.locker.*.covered = false;
     server.lock_epoch +%= 1;
     server.locker.*.epoch = server.lock_epoch;
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .lock_request_lock);
     if (server.head_count == 0) lock_presented(server, lock_ticket(server));
 }
 const managers = c.struct_ext_session_lock_manager_v1_interface{ .destroy = wl.destroy_request, .lock = requestLock };

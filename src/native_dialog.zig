@@ -102,7 +102,7 @@ pub export fn window_parent(_: wl.Client, resource: Resource, parent: Resource) 
     const previous = surface.owner;
     if (!window_set_owner(surface, owner))
         return c.wl_resource_post_error(resource, c.XDG_TOPLEVEL_ERROR_INVALID_PARENT, "cyclic window owner");
-    if (surface.map_id != 0 and previous != surface.owner) c.repaint(surface.server);
+    if (surface.map_id != 0 and previous != surface.owner) @import("native_repaint_origin.zig").emit(surface.server, .dialog_window_parent);
 }
 
 pub export fn window_unparent(surface: *Surface) void {
@@ -147,7 +147,7 @@ pub export fn window_place_dialog(surface: *Surface) void {
 fn setModal(_: wl.Client, resource: Resource) callconv(.c) void {
     const surface = wl.owner(Surface, resource) orelse return;
     surface.modal = true;
-    if (surface.map_id != 0 and surface.owner != null) c.repaint(surface.server);
+    if (surface.map_id != 0 and surface.owner != null) @import("native_repaint_origin.zig").emit(surface.server, .dialog_set_modal);
 }
 fn unsetModal(_: wl.Client, resource: Resource) callconv(.c) void {
     if (wl.owner(Surface, resource)) |surface| surface.modal = false;

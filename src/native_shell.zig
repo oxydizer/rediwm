@@ -5,6 +5,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
 const windows = @import("native_shell_windows.zig");
+const Origin = @import("native_repaint_origin.zig");
 const alloc = std.heap.c_allocator;
 const Server = c.struct_server;
 const Host = c.struct_desktop_host;
@@ -40,6 +41,7 @@ const Shell = struct {
     timer: ?*c.struct_wl_event_source = null,
     idle: ?*c.struct_wl_event_source = null,
     dispatch_active: bool = false,
+    repaint_detail: u32 = 0,
     followup_pending: bool = false,
     inside: bool = false,
     x: f64 = 0,
@@ -81,7 +83,7 @@ const Shell = struct {
             c.foreign_sync(server);
             self.foreign_revision = server.windows_revision;
         }
-        var panel: c.struct_panel_box = .{};
+        var panel: c.struct_panel_box = .{ .repaint_probe = server.causal_origin != null };
         var panel_delay: c_int = 0;
         const primary = server.heads[0].box;
         const bar_dirty = host.panel_step.?(host.context, primary.width, primary.height, server.windows_revision, &panel, &panel_delay);
@@ -145,10 +147,17 @@ const Shell = struct {
         if (dirty) {
             try paintView(&self.view, server.logical, host.paint.?, host.context);
         } else c.rediwm_node_set_position(nodeOf(&self.view), server.logical.x, server.logical.y);
+        if (server.causal_origin != null) {
+            self.repaint_detail = panel.repaint_detail;
+            if (bar_dirty) self.repaint_detail |= Origin.detailBit(.panel);
+            if (dirty) self.repaint_detail |= Origin.detailBit(.desktop);
+            if (osd_dirty) self.repaint_detail |= Origin.detailBit(.osd);
+            if (tooltip_dirty) self.repaint_detail |= Origin.detailBit(.tooltip);
+        }
         return dirty or bar_dirty or osd_dirty or tooltip_dirty;
     }
 
-    fn dispatch(self: *Shell, wake: bool) void {
+    fn dispatch(self: *Shell, wake: bool, origin: Origin.Site) void {
         self.dispatch_active = true;
         self.followup_pending = false;
         defer self.dispatch_active = false;
@@ -156,7 +165,7 @@ const Shell = struct {
         const changed = self.update(wake) catch return fail(self.server);
         if (changed) {
             if (self.server.idle_probe != null) self.server.idle_shell_changes +|= 1;
-            c.repaint(self.server);
+            @import("native_repaint_origin.zig").emitDetail(self.server, origin, self.repaint_detail);
         }
         // Repainting re-picks the pointer. A change reported by that
         // synchronous focus pass must not append another idle callback:
@@ -323,14 +332,14 @@ fn paintPrompt(data: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
 fn deadline(data: ?*anyopaque) callconv(.c) c_int {
     const shell: *Shell = @ptrCast(@alignCast(data.?));
     if (shell.server.idle_probe != null) shell.server.idle_shell_timers +|= 1;
-    shell.dispatch(false);
+    shell.dispatch(false, .shell_deadline);
     return 0;
 }
 
 fn workerReady(_: c_int, _: u32, data: ?*anyopaque) callconv(.c) c_int {
     const shell: *Shell = @ptrCast(@alignCast(data.?));
     if (shell.server.idle_probe != null) shell.server.idle_shell_workers +|= 1;
-    shell.dispatch(true);
+    shell.dispatch(true, .shell_worker);
     return 0;
 }
 
@@ -338,7 +347,7 @@ fn idleReady(data: ?*anyopaque) callconv(.c) void {
     const shell: *Shell = @ptrCast(@alignCast(data.?));
     shell.idle = null;
     if (shell.server.idle_probe != null) shell.server.idle_shell_idles +|= 1;
-    shell.dispatch(false);
+    shell.dispatch(false, .shell_idle);
 }
 
 // Coalesces every change of one dispatch into a single step.
@@ -387,7 +396,7 @@ export fn desktop_guard_changed(server: *Server) void {
     const shell = of(server) orelse return;
     if (!builtinLock(server)) return;
     shell.prompt_dirty = true;
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .shell_desktop_guard_changed);
 }
 
 export fn desktop_order(server: *Server) void {
@@ -437,5 +446,5 @@ export fn desktop_capture_picker_retire(server: *Server) void {
     shell.menu_retired = true;
     if (shell.menu.buffer != null) show(nodeOf(&shell.menu), false);
     if (shell.tooltip.buffer != null) show(nodeOf(&shell.tooltip), false);
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .shell_desktop_capture_picker_retire);
 }

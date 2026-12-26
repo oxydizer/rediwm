@@ -35,11 +35,11 @@ fn destroyed(listener: [*c]c.struct_wl_listener, _: ?*anyopaque) callconv(.c) vo
     const ptr: *c.struct_wl_listener = listener;
     const cursor: *Cursor = @fieldParentPtr("destroyed", ptr);
     shape(cursor, default_shape);
-    if (cursor.local) c.repaint(cursor.server);
+    if (cursor.local) @import("native_repaint_origin.zig").emit(cursor.server, .cursor_destroyed);
 }
 
 fn refresh(cursor: *Cursor) void {
-    if (cursor.local) c.repaint(cursor.server) else c.nested_cursor(cursor);
+    if (cursor.local) @import("native_repaint_origin.zig").emit(cursor.server, .cursor_refresh) else c.nested_cursor(cursor);
 }
 
 fn committed(surface: [*c]Surface, dx: i32, dy: i32) callconv(.c) void {
@@ -102,7 +102,7 @@ fn setShape(client: Client, resource: Resource, serial: u32, value: u32) callcon
     if (value < default_shape or value > c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ZOOM_OUT)
         return c.wl_resource_post_error(resource, c.WP_CURSOR_SHAPE_DEVICE_V1_ERROR_INVALID_SHAPE, "invalid shape");
     shape(cursor, value);
-    if (cursor.local) c.repaint(cursor.server);
+    if (cursor.local) @import("native_repaint_origin.zig").emit(cursor.server, .cursor_set_shape);
 }
 
 const device_requests: c.struct_wp_cursor_shape_device_v1_interface = .{ .destroy = wl.destroy_request, .set_shape = setShape };

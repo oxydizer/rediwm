@@ -62,7 +62,7 @@ fn unmap(surface: *Surface) void {
     c.rediwm_node_set_enabled(&surface.tree.*.node, false);
     c.rediwm_node_set_position(&surface.tree.*.node, 0, 0);
     c.rediwm_buffer_set_image(surface.visual.buffer, null);
-    c.repaint(surface.server);
+    @import("native_repaint_origin.zig").emit(surface.server, .surface_unmap);
 }
 
 fn clearPending(surface: *Surface) void {

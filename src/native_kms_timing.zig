@@ -2,6 +2,7 @@
 //! presentation timestamp and sequence describe scanout. Idle sequence gaps
 //! are not missed frames; nominal-refresh deadline estimates are diagnostic.
 const std = @import("std");
+const Origin = @import("native_repaint_origin.zig");
 const ms = std.time.ns_per_ms;
 const tolerance = ms;
 
@@ -98,6 +99,7 @@ pub const Schedule = struct {
     latest_move_request_ns: u64 = 0,
     latest_move_received_ns: u64 = 0,
     unpublished_repaint_ns: u64 = 0,
+    unpublished_origin: Origin.Batch = .{},
     previous_completion_ns: u64 = 0,
     previous_release_ns: u64 = 0,
     previous_callback_done_ns: u64 = 0,
@@ -129,6 +131,7 @@ pub const GuardState = struct {
 };
 
 pub const Availability = struct {
+    origin: Origin.Batch = .{},
     first_dirty_ns: u64 = 0,
     latest_dirty_ns: u64 = 0,
     first_publication_ns: u64 = 0,
@@ -272,6 +275,18 @@ pub const Trace = struct {
     adaptive_ready_ns: u64 = 0,
     causal_enabled: bool = false,
     availability_enabled: bool = false,
+    origin_enabled: bool = false,
+    origin_frames: u64 = 0,
+    origin_none: u64 = 0,
+    origin_mixed: u64 = 0,
+    origin_no_move: u64 = 0,
+    origin_no_move_none: u64 = 0,
+    origin_calls: u64 = 0,
+    origin_conflicts: u64 = 0,
+    origin_counts: [Origin.count]u64 = @splat(0),
+    origin_details: [std.enums.values(Origin.Detail).len]u64 = @splat(0),
+    origin_no_move_counts: [Origin.count]u64 = @splat(0),
+    origin_no_move_details: [std.enums.values(Origin.Detail).len]u64 = @splat(0),
     availability: Availability = .{},
     last_completion_ns: u64 = 0,
     last_release_ns: u64 = 0,
@@ -601,6 +616,34 @@ pub const Trace = struct {
                     count.* += 1;
                 };
             }
+            if (self.origin_enabled) {
+                const avail = sched.availability;
+                const batch = avail.origin;
+                const no_move = sched.guard_sampled and sched.guard_mask == @as(u16, 1) << @as(u4, @intFromEnum(Guard.no_move));
+                self.origin_frames += 1;
+                if (no_move) self.origin_no_move += 1;
+                if (no_move and batch.calls == 0) self.origin_no_move_none += 1;
+                if (batch.calls == 0) self.origin_none += 1;
+                if (@popCount(batch.mask) > 1) self.origin_mixed += 1;
+                self.origin_calls +|= batch.calls;
+                if ((batch.calls != 0) != (avail.first_repaint_ns != 0) or
+                    (batch.calls == 0) != (batch.mask == 0) or
+                    (batch.calls != 0 and (batch.mask & (@as(u64, 1) << @intFromEnum(batch.first)) == 0 or
+                    batch.mask & (@as(u64, 1) << @intFromEnum(batch.latest)) == 0)))
+                    self.origin_conflicts += 1;
+                for (&self.origin_counts, 0..) |*value, index| {
+                    if (batch.mask & (@as(u64, 1) << @as(u6, @intCast(index))) != 0) {
+                        value.* += 1;
+                        if (no_move) self.origin_no_move_counts[index] += 1;
+                    }
+                }
+                for (&self.origin_details, 0..) |*value, index| {
+                    if (batch.detail & (@as(u32, 1) << @as(u5, @intCast(index))) != 0) {
+                        value.* += 1;
+                        if (no_move) self.origin_no_move_details[index] += 1;
+                    }
+                }
+            }
             if (self.availability_enabled) {
                 if (sched.availability.blocked_queue_ns != 0) self.causal_guard_blocked += 1;
                 self.last_completion_ns = callback_ns;
@@ -728,6 +771,13 @@ pub const Trace = struct {
                 for (self.causal_guard_counts, 0..) |count, index|
                     std.debug.print("clint-guard-count guard={s} completed={d}\n", .{ @tagName(@as(Guard, @enumFromInt(index))), count });
             }
+            if (self.origin_enabled) {
+                std.debug.print("clint-origin-coverage sampled={d} none={d} mixed={d} calls={d} conflicts={d} no_move_only={d} no_move_none={d}\n", .{
+                    self.origin_frames, self.origin_none, self.origin_mixed, self.origin_calls, self.origin_conflicts, self.origin_no_move, self.origin_no_move_none,
+                });
+                for (self.origin_counts, 0..) |value, index| std.debug.print("clint-origin-count id={d} site={s} completed={d} no_move_only={d}\n", .{ index, @tagName(@as(Origin.Site, @enumFromInt(index))), value, self.origin_no_move_counts[index] });
+                for (self.origin_details, 0..) |value, index| std.debug.print("clint-origin-detail id={d} detail={s} completed={d} no_move_only={d}\n", .{ index, @tagName(@as(Origin.Detail, @enumFromInt(index))), value, self.origin_no_move_details[index] });
+            }
             std.debug.print("clint-causal-coverage candidates={d} candidate_writers={d} timer_late_samples={d} timer_late_max_us={d}\n", .{
                 self.causal_candidates, self.causal_candidate_writers, self.causal_timer_late.count, self.causal_timer_late.max_ns / 1000,
             });
@@ -757,6 +807,14 @@ pub const Trace = struct {
                         event.sequence, @intFromBool(sched.guard_sampled), @intFromBool(sched.guard_eligible), sched.guard_mask, sched.guard_ns, sched.latest_move_request_ns, sched.latest_move_received_ns,
                         avail.first_dirty_ns, avail.latest_dirty_ns, avail.first_publication_ns, avail.latest_publication_ns, avail.first_repaint_ns, avail.latest_repaint_ns,
                         avail.first_transaction_ns, avail.latest_transaction_ns, avail.first_request_ns, avail.latest_request_ns, sched.unpublished_repaint_ns, avail.blocked_queue_ns, sched.previous_completion_ns, sched.previous_release_ns, sched.previous_callback_done_ns, sched.previous_vblank_ns,
+                    });
+                }
+                if (self.origin_enabled) {
+                    const batch = stage.schedule.availability.origin;
+                    const waiting = stage.schedule.unpublished_origin;
+                    std.debug.print("clint-origin-outlier seq={d} calls={d} mask={d} first={s} latest={s} detail={d} unpublished_calls={d} unpublished_mask={d} unpublished_first={s} unpublished_latest={s} unpublished_detail={d}\n", .{
+                        event.sequence, batch.calls, batch.mask, @tagName(batch.first), @tagName(batch.latest), batch.detail,
+                        waiting.calls, waiting.mask, @tagName(waiting.first), @tagName(waiting.latest), waiting.detail,
                     });
                 }
                 if (self.fence_enabled) std.debug.print("clint-kms-fence-outlier head={d} connector={d} seq={d} status={s} signal_ns={d} begin_ns={d} nominal_deadline_ns={d} kernel_ns={d}\n", .{
@@ -1143,4 +1201,39 @@ test "availability preserves earliest dirty and blocked queue across coalesced p
     try std.testing.expectEqualDeep(a, t.stages.schedule.availability);
     try std.testing.expectEqual(@as(u64, 48), t.stages.schedule.previous_completion_ns);
     try std.testing.expectEqualDeep(Availability{}, t.availability);
+}
+
+test "completed provenance distinguishes published sources from a separate unpublished repaint" {
+    var trace = Trace.init(100 * ms, 60_000);
+    trace.causal_enabled = true;
+    trace.availability_enabled = true;
+    trace.origin_enabled = true;
+    trace.availability.publication(103 * ms, 101 * ms, 102 * ms);
+    trace.availability.origin.note(@intFromEnum(Origin.Site.shell_deadline), Origin.detailBit(.panel_clock));
+    trace.availability.origin.note(@intFromEnum(Origin.Site.transaction_present), 0);
+    var waiting: Origin.Batch = .{};
+    waiting.note(@intFromEnum(Origin.Site.shell_worker), Origin.detailBit(.desktop));
+    trace.begin(104 * ms);
+    trace.attachSchedule(.{ .guard_sampled = true, .guard_mask = @as(u16, 1) << @intFromEnum(Guard.no_move), .unpublished_origin = waiting });
+    try std.testing.expectEqual(@as(u64, 2), trace.stages.schedule.availability.origin.calls);
+    try std.testing.expectEqualDeep(waiting, trace.stages.schedule.unpublished_origin);
+    try std.testing.expectEqual(@as(u64, 0), trace.availability.origin.calls);
+    trace.accepted(105 * ms);
+    trace.finish(106 * ms, .gpu);
+    trace.presented(1, 116 * ms, 116 * ms);
+    try std.testing.expectEqual(@as(u64, 1), trace.origin_frames);
+    try std.testing.expectEqual(@as(u64, 1), trace.origin_mixed);
+    try std.testing.expectEqual(@as(u64, 1), trace.origin_no_move);
+    try std.testing.expectEqual(@as(u64, 1), trace.origin_no_move_counts[@intFromEnum(Origin.Site.shell_deadline)]);
+    try std.testing.expectEqual(@as(u64, 0), trace.origin_counts[@intFromEnum(Origin.Site.shell_worker)]);
+    try std.testing.expectEqual(@as(u64, 1), trace.origin_no_move_details[@intFromEnum(Origin.Detail.panel_clock)]);
+    try std.testing.expectEqual(@as(u64, 0), trace.origin_conflicts);
+    trace.begin(120 * ms);
+    trace.attachSchedule(.{ .guard_sampled = true, .guard_eligible = true });
+    trace.accepted(121 * ms);
+    trace.finish(122 * ms, .gpu);
+    trace.presented(2, 133 * ms, 133 * ms);
+    try std.testing.expectEqual(@as(u64, 2), trace.origin_frames);
+    try std.testing.expectEqual(@as(u64, 1), trace.origin_none);
+    try std.testing.expectEqual(@as(u64, 2), trace.origin_calls);
 }

@@ -11,7 +11,7 @@ fn gone(resource: Resource) callconv(.c) void {
     const surface = wl.owner(Surface, resource) orelse return;
     surface.subsurface = null;
     transaction.detach(surface);
-    c.repaint(surface.server);
+    @import("native_repaint_origin.zig").emit(surface.server, .subsurface_gone);
     transaction.tree_resume(surface.server);
 }
 

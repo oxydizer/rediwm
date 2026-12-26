@@ -1,6 +1,7 @@
 // Scanout on an inherited descriptor or a libseat device.
 // Only an enabled libseat session with DRM master may replace an active CRTC.
 const std = @import("std");
+const Origin = @import("native_repaint_origin.zig");
 const c = @import("native_scene");
 const outputs = @import("native_kms_output.zig");
 const Controller = outputs.Controller;
@@ -70,6 +71,8 @@ pub const Kms = struct {
     late_due_ns: u64 = 0,
     causal_enabled: bool = false,
     availability_enabled: bool = false,
+    origin_enabled: bool = false,
+    causal_origin: Origin.Batch = .{},
     writer_floor_enabled: bool = false,
     writer_floor_decisions: u64 = 0,
     writer_floor_raised: u64 = 0,
@@ -134,6 +137,7 @@ pub const Kms = struct {
         self.causal.latest_move_request_ns = self.causal_move_request_ns;
         self.causal.latest_move_received_ns = self.causal_move_received_ns;
         self.causal.unpublished_repaint_ns = self.causal_first_repaint_ns;
+        self.causal.unpublished_origin = self.causal_origin;
     }
 
     fn cancelLate(self: *Kms) void {
@@ -240,7 +244,7 @@ pub const Kms = struct {
                 .guard_sampled = self.causal.guard_sampled, .guard_eligible = self.causal.guard_eligible,
                 .guard_mask = self.causal.guard_mask, .guard_ns = self.causal.guard_ns,
                 .latest_move_request_ns = self.causal.latest_move_request_ns, .latest_move_received_ns = self.causal.latest_move_received_ns,
-                .unpublished_repaint_ns = self.causal.unpublished_repaint_ns };
+                .unpublished_repaint_ns = self.causal.unpublished_repaint_ns, .unpublished_origin = self.causal.unpublished_origin };
         }
         if (c.wl_event_source_timer_update(timer, @intCast(delay)) != 0) {
             self.late_errors += 1;
@@ -302,7 +306,7 @@ pub const Kms = struct {
         if (found == 0 and self.started and self.session != null) {
             _ = c.output_layout(server, null, 0);
             c.lock_presented(server, c.lock_ticket(server));
-            c.repaint(server);
+            @import("native_repaint_origin.zig").emit(server, .kms_enable_output);
             return true;
         }
         if (found <= 0) {
@@ -347,6 +351,7 @@ pub const Kms = struct {
         if (self.availability_enabled) {
             server.causal_repaint = causalRepaint;
             server.causal_transaction = causalTransaction;
+            if (self.origin_enabled) server.causal_origin = causalOrigin;
         }
         server.request_frame = requestFrame;
         if (!c.desktop_configure(server, self.host)) return false;
@@ -366,7 +371,7 @@ pub const Kms = struct {
         }
         server.capture_suspended = false;
         server.batch_frames = false;
-        c.repaint(server);
+        @import("native_repaint_origin.zig").emit(server, .kms_show_first_frame);
         if (server.failed != 0 or !self.outputs[0].enabled) return false;
         // The first frame used synchronous modesets on all heads. Subsequent
         // coverage is confirmed by the last pending page flip instead.
@@ -404,7 +409,7 @@ pub const Kms = struct {
                     std.debug.print("clint-overlay FAIL (private KMS session aborted)\n", .{});
                     return false;
                 }
-                c.repaint(server);
+                @import("native_repaint_origin.zig").emit(server, .kms_show_first_frame_2);
             }
             self.started = true;
             c.ready(server);
@@ -601,6 +606,10 @@ fn causalRepaint(server: [*c]Server) callconv(.c) void {
     kms.causal_latest_repaint_ns = at;
 }
 
+fn causalOrigin(server: [*c]Server, site: u32, detail: u32) callconv(.c) void {
+    backend(server).causal_origin.note(site, detail);
+}
+
 fn causalTransaction(server: [*c]Server, ready_ns: u64) callconv(.c) void {
     const kms = backend(server);
     if (ready_ns == 0) return;
@@ -634,6 +643,7 @@ fn publish(server: [*c]Server) callconv(.c) bool {
         if (kms.availability_enabled) {
             output.timing.noteDirty(published_at, output.pending);
             output.timing.availability.publication(published_at, kms.causal_first_repaint_ns, kms.causal_latest_repaint_ns);
+            output.timing.availability.origin.merge(kms.causal_origin);
             output.timing.availability.transaction(kms.causal_first_transaction_ns, kms.causal_latest_transaction_ns);
         }
         c.damage_include(&output.pending_damage, c.damage_local(server.*.heads[i].pixels, server.*.damage));
@@ -641,6 +651,7 @@ fn publish(server: [*c]Server) callconv(.c) bool {
         output.dirty = true;
     }
     kms.scene_started_ns = 0;
+    kms.causal_origin = .{};
     kms.causal_first_repaint_ns = 0;
     kms.causal_latest_repaint_ns = 0;
     kms.causal_first_transaction_ns = 0;
@@ -798,6 +809,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
     const margin_env = c.getenv("REDIWM_NATIVE_LATE_MARGIN_MS");
     const causal_env = c.getenv("REDIWM_NATIVE_CAUSAL_SCHEDULE");
     const availability_env = c.getenv("REDIWM_NATIVE_AVAILABILITY_PROBE");
+    const origin_env = c.getenv("REDIWM_NATIVE_ORIGIN_PROBE");
     const writer_floor_env = c.getenv("REDIWM_NATIVE_WRITER_FLOOR");
     const adaptive_env = c.getenv("REDIWM_NATIVE_ADAPTIVE_RESERVE");
     const uncertainty_env = c.getenv("REDIWM_NATIVE_OVERLAY_ADAPTIVE_UNCERTAINTY");
@@ -836,6 +848,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .cursor_immediate = cursor_immediate_env != null and c.strcmp(cursor_immediate_env, "1") == 0,
         .causal_enabled = causal_env != null and c.strcmp(causal_env, "1") == 0 and fence_timing,
         .availability_enabled = availability_env != null and c.strcmp(availability_env, "1") == 0 and causal_env != null and c.strcmp(causal_env, "1") == 0 and fence_timing,
+        .origin_enabled = origin_env != null and c.strcmp(origin_env, "1") == 0 and availability_env != null and c.strcmp(availability_env, "1") == 0 and causal_env != null and c.strcmp(causal_env, "1") == 0 and fence_timing,
         .writer_floor_enabled = writer_floor_env != null and c.strcmp(writer_floor_env, "1") == 0 and
             causal_env != null and c.strcmp(causal_env, "1") == 0 and fence_timing and
             overlay_live_env != null and c.strcmp(overlay_live_env, "1") == 0 and

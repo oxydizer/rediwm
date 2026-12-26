@@ -142,7 +142,7 @@ export fn capture_discarded(server: *Server, ticket: u64) void {
         session.clearImage();
         retry = true;
     }
-    if (retry and allowed(server)) c.repaint(server);
+    if (retry and allowed(server)) @import("native_repaint_origin.zig").emit(server, .capture_capture_discarded);
 }
 
 export fn capture_presented(server: *Server, ticket: u64, hi: u32, lo: u32, ns: u32) void {

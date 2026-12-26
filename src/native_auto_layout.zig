@@ -120,7 +120,7 @@ pub export fn window_toggle_floating(target: ?*Surface) bool {
         surface.tile = 0;
         c.window_configure(surface);
     }
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .auto_layout_window_toggle_floating);
     return true;
 }
 
@@ -129,7 +129,7 @@ pub export fn desktop_layout_workspace_toggle(raw: *anyopaque) bool {
     if (!server.automatic_layout or server.locker != null) return false;
     _ = state(server) orelse return false;
     server.automatic_suspended ^= workspace.bit(workspace.active(server));
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .auto_layout_desktop_layout_workspace_toggle);
     return true;
 }
 
@@ -171,7 +171,7 @@ pub export fn window_layout_action(target: ?*Surface, action: c_int) bool {
         else => return false,
     }
     entry.tree.arrange(entry.members.items, entry.usable, entry.gap);
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .auto_layout_window_layout_action);
     return true;
 }
 

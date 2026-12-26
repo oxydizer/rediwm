@@ -14,7 +14,7 @@ fn moveTo(surface: *Surface, box: Box) void {
         c.rediwm_node_coordinate(@as(i64, box.x) - geometry.x),
         c.rediwm_node_coordinate(@as(i64, box.y) - geometry.y),
     );
-    c.repaint(surface.server);
+    @import("native_repaint_origin.zig").emit(surface.server, .seat_grab_move_to);
 }
 
 fn offset(base: c_int, delta: i64) c_int {
@@ -96,7 +96,7 @@ fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32) void {
     focus.hover(seat, null);
     c.pointer_sync(seat);
     c.window_raise(surface);
-    if (edges != 0) c.repaint(surface.server);
+    if (edges != 0) @import("native_repaint_origin.zig").emit(surface.server, .seat_grab_start_grab);
     update(seat);
 }
 
@@ -111,7 +111,7 @@ pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action:
         if (id != 0 and seat.grab.target != null and seat.grab.target.*.map_id == id) {
             end(seat, false);
             focus.sync(seat);
-            c.repaint(server);
+            @import("native_repaint_origin.zig").emit(server, .seat_grab_benchmark);
         }
         return true;
     }

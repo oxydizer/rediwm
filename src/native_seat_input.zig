@@ -83,7 +83,7 @@ fn moveIcon(seat: *Seat, dx: c_int, dy: c_int) void {
     const icon: *Surface = seat.server.*.drag_icon orelse return;
     const node = &icon.tree.*.node;
     c.rediwm_node_set_position(node, c.rediwm_node_coordinate(@as(i64, node.x) + dx), c.rediwm_node_coordinate(@as(i64, node.y) + dy));
-    c.repaint(seat.server);
+    @import("native_repaint_origin.zig").emit(seat.server, .seat_input_move_icon);
 }
 
 pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted_x: c.wl_fixed_t, wanted_y: c.wl_fixed_t) void {

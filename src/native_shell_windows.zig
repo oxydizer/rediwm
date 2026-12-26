@@ -106,7 +106,7 @@ export fn desktop_benchmark_glx(server: *Server, move: bool, measure: bool, requ
         }
         const geometry = surface.window.geometry;
         c.rediwm_node_set_position(&surface.tree.*.node, c.rediwm_node_coordinate(@as(i64, x) - geometry.x), c.rediwm_node_coordinate(@as(i64, y) - geometry.y));
-        c.repaint(server);
+        @import("native_repaint_origin.zig").emit(server, .shell_windows_desktop_benchmark_glx);
         box = c.window_bounds(surface);
     }
     out.* = .{ .id = surface.map_id, .x = box.x, .y = box.y, .width = box.width, .height = box.height };

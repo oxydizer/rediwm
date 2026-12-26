@@ -86,7 +86,7 @@ fn warp(_: Client, _: Resource, base: Resource, pointer: Resource, sx: Fixed, sy
         c.nested_flush(seat.server);
     } else if (protocols.local) {
         c.seat_motion(seat, null, 0, point[0], point[1]);
-        c.repaint(seat.server);
+        @import("native_repaint_origin.zig").emit(seat.server, .pointer_warp);
     }
 }
 

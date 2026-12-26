@@ -641,7 +641,7 @@ const ImePopup = struct {
 fn refreshPopup(ctx: ?*anyopaque) callconv(.c) void {
     const server: *c.struct_server = @ptrCast(@alignCast(ctx.?));
     server.ime_refresh_idle = null;
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .text_refresh_popup);
 }
 fn schedulePopup(server: *c.struct_server) void {
     if (server.scene == null or server.display == null or server.publish == null or server.ime_refresh_idle != null) return;

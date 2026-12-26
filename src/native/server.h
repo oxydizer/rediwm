@@ -100,6 +100,8 @@ struct server {
   void (*begin_grab)(struct surface *, struct wl_resource *, uint32_t serial, uint32_t edges);
   bool (*publish)(struct server *);
   void (*causal_repaint)(struct server *); // opt-in applied-scene entry timestamp
+  void (*causal_origin)(struct server *, uint32_t site, uint32_t detail);
+  uint32_t causal_origin_site, causal_origin_detail; /* consumed at repaint entry */
   void (*causal_transaction)(struct server *, uint64_t ready_ns);
   bool (*request_frame)(struct server *);
   bool (*defer_render)(struct server *);

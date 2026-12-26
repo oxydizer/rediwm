@@ -197,7 +197,7 @@ export fn window_minimize(target: *Surface) void {
     c.popup_close_children(s);
     s.minimized = true;
     c.window_refresh(s.server);
-    c.repaint(s.server);
+    @import("native_repaint_origin.zig").emit(s.server, .window_window_minimize);
 }
 fn minimize(_: Client, r: R) callconv(.c) void {
     window_minimize(surface(r));

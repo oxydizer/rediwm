@@ -151,7 +151,7 @@ fn resize(server: *Server, width: c_int, height: c_int) void {
     if (!c.desktop_configure(server, nested.host)) return fail(server);
     if (resized) c.output_resized(server);
     if (initial and nested.host != null) c.seat_desktop_ready(nested.seat);
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .nested_output_resize);
     if (initial and server.failed == 0) {
         server.batch_frames = true;
         c.ready(server);

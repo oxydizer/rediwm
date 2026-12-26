@@ -149,6 +149,164 @@ def guard_coverage(lines):
     return f"guard-availability-PASS sampled={sampled} inactive={inactive} blocked={count['blocked']} retained={len(actual)}"
 
 
+ORIGIN_SITES = (
+    'unknown',
+    'auto_layout_window_toggle_floating',
+    'auto_layout_desktop_layout_workspace_toggle',
+    'auto_layout_window_layout_action',
+    'capture_capture_discarded',
+    'capture_session_capture',
+    'cursor_destroyed',
+    'cursor_refresh',
+    'cursor_set_shape',
+    'dialog_window_parent',
+    'dialog_set_modal',
+    'direct_input_capabilities',
+    'direct_input_pointer',
+    'drag_end_grab',
+    'drag_start_drag',
+    'kms_enable_output',
+    'kms_show_first_frame',
+    'kms_show_first_frame_2',
+    'layer_gone',
+    'lock_surface_gone',
+    'lock_abandoned',
+    'lock_release',
+    'lock_lock_key',
+    'lock_lock_local',
+    'lock_desktop_request_cover',
+    'lock_request_lock',
+    'nested_frame_parent_tick',
+    'nested_frame_parent_discarded',
+    'nested_frame_gpu_ready',
+    'nested_output_resize',
+    'pointer_warp',
+    'pointer_constraints_gone',
+    'popup_popup_dismiss',
+    'screenshot_desktop_capture_request',
+    'seat_grab_move_to',
+    'seat_grab_start_grab',
+    'seat_grab_benchmark',
+    'seat_input_move_icon',
+    'seat_windows_seat_activate_window',
+    'seat_windows_switch_to',
+    'seat_windows_move_to',
+    'server_serve',
+    'shell_deadline',
+    'shell_worker',
+    'shell_idle',
+    'shell_desktop_guard_changed',
+    'shell_desktop_capture_picker_retire',
+    'shell_windows_desktop_benchmark_glx',
+    'subsurface_gone',
+    'surface_unmap',
+    'text_refresh_popup',
+    'transaction_present',
+    'transaction_tree_destroy',
+    'window_window_minimize',
+    'xwm_windows_detach',
+    'xwm_windows_associate',
+    'xwm_windows_publish_hints',
+    'xwm_windows_apply_modal',
+    'xwm_windows_observe_states',
+    'xwm_windows_read_property',
+    'xwm_windows_handle',
+    'xwm_windows_handle_2',
+    'xwm_windows_xwm_apply_snap',
+)
+
+ORIGIN_DETAILS = (
+    'panel',
+    'desktop',
+    'osd',
+    'tooltip',
+    'panel_preexisting',
+    'panel_clock',
+    'panel_workspace',
+    'panel_recording',
+    'panel_capture',
+    'panel_windows',
+    'panel_start',
+    'panel_notices',
+    'panel_power',
+    'panel_emoji',
+    'panel_calendar',
+    'panel_volume',
+    'panel_battery_shimmer',
+    'panel_settings',
+    'panel_geometry',
+)
+
+def origin_coverage(lines):
+    def rows(prefix):
+        return [fields(row) for row in lines if row.startswith(prefix)]
+
+    def unique(prefix):
+        found = rows(prefix)
+        if len(found) != 1:
+            raise RuntimeError(f"missing unique {prefix} evidence")
+        return found[0]
+
+    count = unique("clint-origin-coverage ")
+    no_move, no_move_none = int(count["no_move_only"]), int(count["no_move_none"])
+    sampled, none, mixed, calls = (int(count[k]) for k in ("sampled", "none", "mixed", "calls"))
+    if (sampled != int(unique("clint-kms ")["completed"]) or int(count["conflicts"]) or
+            not 0 <= none <= sampled or not 0 <= mixed <= sampled - none or calls < sampled - none + mixed):
+        raise RuntimeError("repaint origin completion totals inconsistent")
+
+    if not 0 <= no_move_none <= min(no_move, none) or no_move > sampled:
+        raise RuntimeError("no-move-only provenance totals inconsistent")
+
+    def counts(prefix, labels, name):
+        actual = rows(prefix)
+        if len(actual) != len(labels) or {int(row["id"]) for row in actual} != set(range(len(labels))):
+            raise RuntimeError(f"incomplete {name} dictionary")
+        values = {}
+        for row in actual:
+            index, completed = int(row["id"]), int(row["completed"])
+            if (row[name] != labels[index] or not 0 <= completed <= sampled - none or
+                    not 0 <= int(row["no_move_only"]) <= min(completed, no_move - no_move_none)):
+                raise RuntimeError(f"invalid {name} dictionary or count")
+            values[index] = completed
+        return values
+
+    site_counts = counts("clint-origin-count ", ORIGIN_SITES, "site")
+    detail_counts = counts("clint-origin-detail ", ORIGIN_DETAILS, "detail")
+    if not sampled - none + mixed <= sum(site_counts.values()) <= calls:
+        raise RuntimeError("repaint origin mask counts inconsistent")
+    out = unique("clint-kms-outliers ")
+    guards = rows("clint-guard-outlier ")
+    origins = rows("clint-origin-outlier ")
+    if (int(out["retained"]) != int(out["outliers"]) or len(guards) != int(out["retained"]) or
+            len(origins) != len(guards) or len({row["seq"] for row in origins}) != len(origins) or
+            {row["seq"] for row in origins} != {row["seq"] for row in guards}):
+        raise RuntimeError("missing, duplicate or omitted repaint origin outlier")
+    by_seq = {row["seq"]: row for row in guards}
+    for row in origins:
+        guard = by_seq[row["seq"]]
+        for prefix, timestamp in (("", "first_repaint_ns"), ("unpublished_", "unpublished_repaint_ns")):
+            n, mask, detail = (int(row[prefix + key]) for key in ("calls", "mask", "detail"))
+            first, latest = row[prefix + "first"], row[prefix + "latest"]
+            if not 0 <= mask < (1 << len(ORIGIN_SITES)) or not 0 <= detail < (1 << len(ORIGIN_DETAILS)):
+                raise RuntimeError("unknown origin or detail bit")
+            if not n >= mask.bit_count() or bool(n) != bool(mask) or bool(n) != bool(int(guard[timestamp])):
+                raise RuntimeError("origin batch does not match its repaint timestamp")
+            if n:
+                if first not in ORIGIN_SITES or latest not in ORIGIN_SITES or not mask & (1 << ORIGIN_SITES.index(first)) or not mask & (1 << ORIGIN_SITES.index(latest)):
+                    raise RuntimeError("origin first/latest absent from mask")
+            elif first != "unknown" or latest != "unknown" or detail:
+                raise RuntimeError("empty origin batch has attribution")
+            if not prefix:
+                if any(mask & (1 << index) and not total for index, total in site_counts.items()) or any(detail & (1 << index) and not total for index, total in detail_counts.items()):
+                    raise RuntimeError("outlier mask not represented in aggregate coverage")
+        sources = [site for i, site in enumerate(ORIGIN_SITES) if int(row["mask"]) & (1 << i)]
+        details = [name for i, name in enumerate(ORIGIN_DETAILS) if int(row["detail"]) & (1 << i)]
+        print(f"repaint-origin-outlier seq={row['seq']} sources={','.join(sources) or 'none'} "
+              f"details={','.join(details) or 'none'} first={row['first']} latest={row['latest']} "
+              f"unpublished_calls={row['unpublished_calls']}", flush=True)
+    return f"repaint-origin-PASS sampled={sampled} none={none} mixed={mixed} calls={calls} no_move_only={no_move} no_move_none={no_move_none} retained={len(origins)}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--head", required=True)
@@ -161,8 +319,11 @@ def main():
     comparison.add_argument("--integrated-comparison", action="store_true", help="Immediate overlay versus adaptive-aware with combined repair and layer reuse")
     comparison.add_argument("--causal-comparison", action="store_true", help="Matched immediate, integrated adaptive baseline and diagnostic shadow-only adaptive")
     comparison.add_argument("--writer-floor-comparison", action="store_true", help="Immediate, integrated adaptive-aware, conservative writer floor; all causal diagnostics enabled")
+    comparison.add_argument("--origin-comparison", action="store_true", help="Matched integrated immediate/adaptive-aware with repaint provenance")
     comparison.add_argument("--availability-comparison", action="store_true", help="Matched integrated immediate/adaptive-aware guard and availability diagnostics")
     args = parser.parse_args()
+    if args.origin_comparison:
+        args.availability_comparison = True
     modes = (["immediate", "adaptive-aware"] if args.availability_comparison else ["immediate", "adaptive-aware", "writer-floor"] if args.writer_floor_comparison else ["immediate", "adaptive-aware", "adaptive-diagnostic"] if args.causal_comparison else ["legacy", "immediate", "adaptive-aware"] if args.integrated_comparison else ["adaptive-aware", "adaptive-guard4"] if args.guard_comparison else
              ["adaptive", "adaptive-aware"] if args.adaptive_policy_comparison else ["immediate", "fixed", "adaptive"])
     reports = {}
@@ -180,6 +341,8 @@ def main():
             command.append("--causal-schedule")
         if args.availability_comparison:
             command.append("--availability-probe")
+        if args.origin_comparison:
+            command.append("--origin-probe")
         if mode == "writer-floor":
             command.append("--writer-floor")
         reports[mode] = []

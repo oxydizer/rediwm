@@ -32,6 +32,10 @@ var selection_retired = false;
 var retirement_calls: usize = 0;
 var repick_during_repaint = false;
 var last_timer_delay: c_int = 0;
+var observed_site: u32 = 0;
+var observed_detail: u32 = 0;
+var observed_calls: usize = 0;
+var panel_probe: bool = false;
 
 const App = struct {
     fn start(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.c) c_int {
@@ -51,6 +55,7 @@ const App = struct {
     }
     fn panelStep(_: ?*anyopaque, width: c_int, height: c_int, revision: u64, box: [*c]c.struct_panel_box, delay: [*c]c_int) callconv(.c) bool {
         log(.panel_step, .{ width, height, revision, delay.* });
+        panel_probe = box.*.repaint_probe;
         box.* = panel;
         delay.* = delays[1];
         return bar_dirty;
@@ -119,6 +124,13 @@ export fn replace_image(view: *c.struct_scene_view, image: ?*c.pixman_image_t) v
     log(.image, .{ c.pixman_image_get_width(image), c.pixman_image_get_height(image), view.buffer.*.node.x });
 }
 export fn repaint(s: *Server) void {
+    if (s.causal_origin) |observe| {
+        const site = s.causal_origin_site;
+        const detail = s.causal_origin_detail;
+        s.causal_origin_site = 0;
+        s.causal_origin_detail = 0;
+        if (s.publish != null and s.failed == 0) observe(s, site, detail);
+    }
     log(.repaint, .{});
     if (repick_during_repaint) _ = c.desktop_panel_motion(s, 25, 25, true);
 }
@@ -590,4 +602,53 @@ test "private resize capability selects only one native fixture and bounds its l
     try expect(!c.desktop_benchmark_resize(&server, &token, 0, 0, 0, &box));
     try expect(c.desktop_benchmark_resize(&server, &token, 3, 0, 0, &box));
     try expect(token == 0);
+}
+
+
+test "actual shell deadline worker and idle dispatch retain dirty-view and producer detail" {
+    const Observe = struct {
+        fn origin(_: [*c]Server, site: u32, detail: u32) callconv(.c) void {
+            observed_site = site;
+            observed_detail = detail;
+            observed_calls += 1;
+        }
+    };
+    paint_fails = false;
+    dirty = false;
+    bar_dirty = true;
+    selection_retired = false;
+    panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 18, .work_width = 32, .work_height = 18 };
+    try setup();
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    observed_calls = 0;
+    server.causal_origin = Observe.origin;
+    // The fixture supplies actual panel-detail bits from its host step.
+    // IDs and masks are the public diagnostic dictionary in native_repaint_origin.
+    panel.repaint_detail = 1 << 5; // panel_clock
+    _ = timer.?(sources[0].data);
+    try expect(panel_probe);
+    try std.testing.expectEqual(@as(u32, 42), observed_site); // shell_deadline
+    try std.testing.expectEqual(@as(u32, (1 << 5) | 1), observed_detail);
+    panel.repaint_detail = 0;
+    bar_dirty = false;
+    dirty = true;
+    _ = worker.?(0, 1, sources[1].data);
+    try std.testing.expectEqual(@as(u32, 43), observed_site); // shell_worker
+    try std.testing.expectEqual(@as(u32, 2), observed_detail);
+    c.desktop_changed(&server);
+    const ready = idle.?;
+    idle = null;
+    ready(sources[2].data);
+    try std.testing.expectEqual(@as(u32, 44), observed_site); // shell_idle
+    try std.testing.expectEqual(@as(usize, 3), observed_calls);
+    dirty = false;
+    _ = timer.?(sources[0].data);
+    try std.testing.expectEqual(@as(usize, 3), observed_calls);
+    server.causal_origin = null;
+    dirty = true;
+    _ = timer.?(sources[0].data);
+    try expect(!panel_probe);
+    try std.testing.expectEqual(@as(usize, 3), observed_calls);
+    try std.testing.expectEqual(@as(u32, 0), server.causal_origin_site);
 }

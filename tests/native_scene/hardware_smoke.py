@@ -185,6 +185,7 @@ def main() -> int:
     overlay = parser.add_mutually_exclusive_group()
     overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "damage", "overlay", "cached", "fast", "capacity", "padded"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, entry-only TEST_ONLY, or reusable window capacity")
     parser.add_argument("--writer-floor", action="store_true", help="Apply conservative independent writer reserve; position candidates remain ambiguous")
+    parser.add_argument("--origin-probe", action="store_true", help="Record bounded actual repaint callsites and shell reasons")
     parser.add_argument("--availability-probe", action="store_true", help="Record exact late-eligibility guards and upstream scene availability")
     parser.add_argument("--causal-schedule", action="store_true", help="Observe actual scheduler decisions and shadow class reserve without changing scheduling")
     parser.add_argument("--integrated-repair", action="store_true", help="Combine ordinary damage repair with qualified layer reuse and overlay damage; private scripted overlay only")
@@ -276,6 +277,8 @@ def main() -> int:
         args.xwayland_gl = True
         args.overlay_live = args.overlay_resize_benchmark not in ("legacy", "damage")
         args.overlay_resize = args.overlay_live
+    if args.origin_probe and not args.availability_probe:
+        parser.error("--origin-probe requires --availability-probe")
     if args.availability_probe and not args.causal_schedule:
         parser.error("--availability-probe requires --causal-schedule")
     if args.writer_floor and (not args.causal_schedule or args.overlay_drag_schedule != "adaptive-aware"):
@@ -467,6 +470,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_WRITER_FLOOR", None)
     if args.writer_floor:
         env["REDIWM_NATIVE_WRITER_FLOOR"] = "1"
+    env.pop("REDIWM_NATIVE_ORIGIN_PROBE", None)
+    if args.origin_probe:
+        env["REDIWM_NATIVE_ORIGIN_PROBE"] = "1"
     env.pop("REDIWM_NATIVE_AVAILABILITY_PROBE", None)
     if args.availability_probe:
         env["REDIWM_NATIVE_AVAILABILITY_PROBE"] = "1"
@@ -621,7 +627,7 @@ def main() -> int:
         if args.overlay_drag_schedule:
             print("\n".join(line for line in lines if line.startswith("clint-kms-atomic ")), flush=True)
         if args.causal_schedule:
-            print("\n".join(line for line in lines if line.startswith(("clint-causal-", "clint-writer-floor ", "clint-guard-"))), flush=True)
+            print("\n".join(line for line in lines if line.startswith(("clint-causal-", "clint-writer-floor ", "clint-guard-", "clint-origin-"))), flush=True)
         if args.profile_kms_target:
             details = [line for line in lines if line.startswith(("clint-kms-outlier ", "clint-kms-fence-outlier "))]
             if details:
@@ -863,6 +869,9 @@ def main() -> int:
             if args.availability_probe:
                 from hardware_overlay_schedule_compare import guard_coverage
                 print(guard_coverage(drag_log.splitlines()), flush=True)
+            if args.origin_probe:
+                from hardware_overlay_schedule_compare import origin_coverage
+                print(origin_coverage(drag_log.splitlines()), flush=True)
             if args.writer_floor:
                 from hardware_overlay_schedule_compare import writer_floor_coverage
                 print(writer_floor_coverage(drag_log.splitlines()), flush=True)

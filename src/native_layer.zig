@@ -160,7 +160,7 @@ fn gone(r: R) callconv(.c) void {
     reset(s);
     layer_forget(s);
     c.rediwm_node_set_enabled(&s.tree.*.node, false);
-    c.repaint(s.server);
+    @import("native_repaint_origin.zig").emit(s.server, .layer_gone);
 }
 fn pending(r: R) ?*c.struct_layer_state {
     const s = wl.owner(Surface, r) orelse return null;

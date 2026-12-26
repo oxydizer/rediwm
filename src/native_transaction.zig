@@ -229,7 +229,7 @@ fn apply(surface: *Surface, update: *Update) bool {
 }
 
 fn present(server: *Server, dirty: bool) void {
-    if (dirty) return c.repaint(server);
+    if (dirty) return @import("native_repaint_origin.zig").emit(server, .transaction_present);
     if (server.sync_focus) |sync| sync(server.seat);
     c.schedule_callbacks(server);
 }
@@ -387,6 +387,6 @@ pub export fn tree_destroy(surface: *Surface) void {
     detach(surface);
     var children = Children.init(&surface.children);
     while (children.next()) |child| detach(child);
-    if (surface.root != null and surface.visual.buffer.*.image == null) c.repaint(surface.server);
+    if (surface.root != null and surface.visual.buffer.*.image == null) @import("native_repaint_origin.zig").emit(surface.server, .transaction_tree_destroy);
     tree_resume(surface.server);
 }

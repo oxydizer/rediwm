@@ -179,7 +179,7 @@ export fn popup_close_children(s: *Surface) void {
 export fn popup_dismiss(s: *Surface) void {
     popup_close_children(s);
     done(s);
-    c.repaint(s.server);
+    @import("native_repaint_origin.zig").emit(s.server, .popup_popup_dismiss);
 }
 export fn popup_grab(server: *Server) ?*Surface {
     var it = Popups.init(&server.popups);

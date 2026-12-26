@@ -57,7 +57,7 @@ const Drag = struct {
         if (server.drag_icon != null) {
             c.rediwm_node_set_enabled(&server.drag_icon.*.tree.*.node, false);
             server.drag_icon = null;
-            c.repaint(server);
+            @import("native_repaint_origin.zig").emit(server, .drag_end_grab);
         }
     }
     fn complete(self: *Drag, success: bool) void {
@@ -202,5 +202,5 @@ export fn start_drag(client: Client, device: R, resource: R, origin: R, icon: R,
     }
     c.seat_begin_drag(seat);
     drag_motion(seat, 0);
-    if (image != null) c.repaint(server);
+    if (image != null) @import("native_repaint_origin.zig").emit(server, .drag_start_drag);
 }

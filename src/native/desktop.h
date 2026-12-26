@@ -19,6 +19,8 @@ struct panel_box {
   int x, y, width, height;
   int menu_x, menu_y, menu_width, menu_height;
   int work_x, work_y, work_width, work_height;
+  bool repaint_probe; /* input: provenance enabled */
+  uint32_t repaint_detail; /* opt-in panel-step provenance */
 };
 
 struct osd_box { int x, y, width, height; };

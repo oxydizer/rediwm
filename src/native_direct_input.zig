@@ -112,7 +112,7 @@ const Input = struct {
             c.seat_pointer_events.enter.?(seat, null, 0, null, c.wl_fixed_from_double(x), c.wl_fixed_from_double(y));
         }
         c.seat_capabilities(seat, flags);
-        if (server.batch_frames) c.repaint(server);
+        if (server.batch_frames) @import("native_repaint_origin.zig").emit(server, .direct_input_capabilities);
         return true;
     }
 
@@ -216,7 +216,7 @@ const Input = struct {
         }
         if (server.cursor_motion_probe) |probe|
             probe(server, c.libinput_event_pointer_get_time_usec(event) *| 1000, dispatch_ns);
-        c.repaint(server);
+        @import("native_repaint_origin.zig").emit(server, .direct_input_pointer);
     }
 
     fn touch(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_touch, kind: EventType) void {

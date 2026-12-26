@@ -120,7 +120,7 @@ fn serve(server: *Server, backend: ?*const Backend) void {
             server.failed = 1;
         }
     } else {
-        c.repaint(server);
+        @import("native_repaint_origin.zig").emit(server, .server_serve);
         if (server.failed == 0) ready(server);
     }
     if (server.failed == 0) c.wl_display_run(server.display);

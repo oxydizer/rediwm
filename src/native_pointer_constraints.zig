@@ -230,7 +230,7 @@ fn gone(resource: Resource) callconv(.c) void {
     alloc.destroy(self);
     if (hint) |point| if (seat.protocols.local) {
         c.seat_motion(seat, null, 0, point[0], point[1]);
-        c.repaint(seat.server);
+        @import("native_repaint_origin.zig").emit(seat.server, .pointer_constraints_gone);
     };
 }
 

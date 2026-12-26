@@ -44,7 +44,7 @@ fn parentTick(data: ?*anyopaque, callback: ?*c.struct_wl_callback, _: u32) callc
     if (nested.deferred and !nested.closed) {
         nested.deferred = false;
         nested.rendering_tick = true;
-        return c.repaint(server);
+        return @import("native_repaint_origin.zig").emit(server, .nested_frame_parent_tick);
     }
     if (!nested.dirty and !nested.closed) c.schedule_callbacks(server);
 }
@@ -114,7 +114,7 @@ fn parentDiscarded(data: ?*anyopaque, _: Feedback) callconv(.c) void {
     if (!retry) return;
     var others = Submissions.init(&from(server).batches);
     while (others.next()) |other| if (other.lock_epoch == c.lock_ticket(server)) return;
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .nested_frame_parent_discarded);
 }
 
 fn submitFeedback(server: *Server) bool {
@@ -200,7 +200,7 @@ pub fn gpuReady(server: [*c]Server) callconv(.c) void {
     nested.queued = null;
     if (nested.redraw) {
         nested.redraw = false;
-        c.repaint(server);
+        @import("native_repaint_origin.zig").emit(server, .nested_frame_gpu_ready);
     } else c.schedule_callbacks(server);
     c.nested_flush(server);
 }

@@ -199,7 +199,7 @@ pub export fn desktop_capture_request(server: *Server, raw: ?*const Request, con
     server.desktop_capture_pending = self;
     // The shell has retired the picker before requesting; scene order in
     // repaint hides its old node before creating the capture submission.
-    c.repaint(server);
+    @import("native_repaint_origin.zig").emit(server, .screenshot_desktop_capture_request);
     return true;
 }
 

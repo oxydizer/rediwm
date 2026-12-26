@@ -181,6 +181,14 @@ fn layoutScene(server: *Server) bool {
 }
 
 export fn repaint(server: *Server) void {
+    if (server.causal_origin) |observe| {
+        const site = server.causal_origin_site;
+        const detail = server.causal_origin_detail;
+        // Consume before layout can synchronously trigger another repaint.
+        server.causal_origin_site = 0;
+        server.causal_origin_detail = 0;
+        if (server.failed == 0 and server.publish != null) observe(server, site, detail);
+    }
     if (server.failed != 0 or server.publish == null) return;
     if (server.causal_repaint) |observe| observe(server);
     if (server.idle_probe != null) server.idle_repaints +|= 1;
