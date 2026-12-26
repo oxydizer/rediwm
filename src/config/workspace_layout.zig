@@ -42,6 +42,43 @@ pub const Window = struct {
     minimized: bool = false,
     canvas: ?Canvas = null,
 };
+
+/// Transient live identity used to claim a persisted row. Both compositor
+/// backends must treat app ID and backend as mandatory and title/instance as
+/// preferences, not as authority to reclaim a row.
+pub const WindowIdentity = struct {
+    app_id: []const u8,
+    backend: []const u8,
+    title: []const u8,
+    instance: []const u8,
+};
+pub const Claim = union(enum) {
+    already_claimed,
+    unmatched,
+    claimed: usize,
+};
+
+/// Keep caller-owned matches for the whole restore, including late maps.
+/// A successful claim reserves the row immediately; an already admitted
+/// live ID never consumes a second row, even if its identity changed.
+/// This is the Classic restore policy, shared without scene dependencies.
+pub fn claimWindow(windows: []const Window, matches: []?u64, live_id: u64, identity: WindowIdentity) Claim {
+    std.debug.assert(windows.len == matches.len);
+    for (matches) |id| if (id == live_id) return .already_claimed;
+    var found: ?usize = null;
+    for (windows, 0..) |saved, index| {
+        if (matches[index] != null or !std.mem.eql(u8, saved.app_id, identity.app_id) or !std.mem.eql(u8, saved.backend, identity.backend)) continue;
+        if (found == null) found = index;
+        if (std.mem.eql(u8, saved.title, identity.title) and std.mem.eql(u8, saved.instance, identity.instance)) {
+            found = index;
+            break;
+        }
+    }
+    const index = found orelse return .unmatched;
+    matches[index] = live_id;
+    return .{ .claimed = index };
+}
+
 /// Preorder binary tree. A leaf stores a window's stable insertion ID.
 pub const Node = struct {
     id: ?u64 = null,
@@ -411,4 +448,51 @@ test "legacy layout keeps separate occurrences of an app" {
     const rows = try parseLegacy(arena.allocator(), "[[window]]\napp_id = \"app\"\nx = 10\n[[window]]\napp_id = \"app\"\nx = 20\n");
     try std.testing.expectEqual(@as(usize, 2), rows.len);
     try std.testing.expectEqual(@as(i32, 20), rows[1].x);
+}
+
+// The live IDs intentionally differ from saved stable orders. A second map
+// of the same live ID must not consume another occurrence.
+test "saved window claim uses exact identity before saved insertion fallback" {
+    const a = std.testing.allocator;
+    const bytes =
+        \\{"workspaces":[{"id":1},{"id":2}],"windows":[
+        \\ {"app_id":"editor","backend":"xdg","title":"First","workspace":1,"order":10,"geometry":{"x":10,"y":1,"width":200,"height":100}},
+        \\ {"app_id":"editor","backend":"xwayland","title":"First","instance":"one","workspace":1,"order":11,"geometry":{"x":11,"y":1,"width":200,"height":100}},
+        \\ {"app_id":"editor","backend":"xdg","title":"Second","workspace":2,"order":12,"geometry":{"x":12,"y":1,"width":200,"height":100}},
+        \\ {"app_id":"editor","backend":"xwayland","title":"First","instance":"two","workspace":2,"order":13,"geometry":{"x":13,"y":1,"width":200,"height":100}},
+        \\ {"app_id":"editor","backend":"xdg","title":"Third","workspace":2,"order":14,"geometry":{"x":14,"y":1,"width":200,"height":100}}
+        \\]}
+    ;
+    var saved = try parse(a, bytes);
+    defer saved.deinit();
+    const windows = saved.value.windows;
+    var matches: [5]?u64 = @splat(null);
+    const second = WindowIdentity{ .app_id = "editor", .backend = "xdg", .title = "Second", .instance = "" };
+    try std.testing.expectEqual(Claim{ .claimed = 2 }, claimWindow(windows, &matches, 101, second));
+    try std.testing.expectEqual(@as(u8, 2), windows[2].workspace);
+    try std.testing.expectEqual(Claim.already_claimed, claimWindow(windows, &matches, 101, .{ .app_id = "editor", .backend = "xdg", .title = "First", .instance = "" }));
+    try std.testing.expectEqual(Claim.unmatched, claimWindow(windows, &matches, 102, .{ .app_id = "editor", .backend = "unknown", .title = "First", .instance = "" }));
+    try std.testing.expectEqual(Claim.unmatched, claimWindow(windows, &matches, 102, .{ .app_id = "other", .backend = "xdg", .title = "First", .instance = "" }));
+    try std.testing.expectEqual(Claim{ .claimed = 3 }, claimWindow(windows, &matches, 102, .{ .app_id = "editor", .backend = "xwayland", .title = "First", .instance = "two" }));
+    try std.testing.expectEqual(Claim{ .claimed = 0 }, claimWindow(windows, &matches, 103, .{ .app_id = "editor", .backend = "xdg", .title = "Renamed", .instance = "" }));
+    // The exact saved title was already consumed: advance to the next
+    // unclaimed occurrence without letting another client steal that row.
+    try std.testing.expectEqual(Claim{ .claimed = 4 }, claimWindow(windows, &matches, 104, second));
+    try std.testing.expectEqual(Claim.unmatched, claimWindow(windows, &matches, 105, second));
+    try std.testing.expectEqual(Claim{ .claimed = 1 }, claimWindow(windows, &matches, 105, .{ .app_id = "editor", .backend = "xwayland", .title = "First", .instance = "renamed" }));
+    try std.testing.expectEqualSlices(?u64, &.{ 103, 105, 101, 102, 104 }, &matches);
+}
+test "saved window claim preserves occurrence order when titles and instances duplicate" {
+    const g: Geometry = .{ .x = 0, .y = 0, .width = 10, .height = 10 };
+    // Input sequence is authoritative, not order ID, ordinal or position.
+    const windows = [_]Window{
+        .{ .app_id = "app", .title = "same", .ordinal = 2, .workspace = 1, .order = 20, .geometry = g },
+        .{ .app_id = "app", .title = "same", .ordinal = 0, .workspace = 1, .order = 10, .geometry = g },
+    };
+    var matches: [2]?u64 = @splat(null);
+    const identity: WindowIdentity = .{ .app_id = "app", .backend = "xdg", .title = "same", .instance = "" };
+    try std.testing.expectEqual(Claim{ .claimed = 0 }, claimWindow(&windows, &matches, 50, identity));
+    try std.testing.expectEqual(Claim{ .claimed = 1 }, claimWindow(&windows, &matches, 51, identity));
+    try std.testing.expectEqual(Claim.unmatched, claimWindow(&windows, &matches, 52, identity));
+    try std.testing.expectEqualSlices(?u64, &.{ 50, 51 }, &matches);
 }
