@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const snap = @import("snap_model.zig");
 const wl = @import("native_resource.zig");
+const rules = @import("native_window_rules.zig");
 const R = wl.Resource;
 const Client = wl.Client;
 const Surface = c.struct_surface;
@@ -176,7 +177,13 @@ fn setText(client: Client, s: *Surface, slot: *[*c]u8, text: [*c]const u8) void 
     if (copy == null) return c.wl_client_post_no_memory(client);
     c.free(slot.*);
     slot.* = copy;
-    if (s.map_id != 0) c.desktop_windows_changed(s.server);
+    if (s.map_id != 0) {
+        c.desktop_windows_changed(s.server);
+        if (rules.update(s)) {
+            rules.reconcile(s.server);
+            @import("native_repaint_origin.zig").emit(s.server, .window_rules_changed);
+        }
+    }
 }
 fn title(client: Client, r: R, text: [*c]const u8) callconv(.c) void {
     const s = surface(r);

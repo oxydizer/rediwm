@@ -3,6 +3,7 @@
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
 const workspace = @import("native_workspace.zig");
+const rules = @import("native_window_rules.zig");
 const wl = @import("native_resource.zig");
 const Surface = c.struct_surface;
 const Server = c.struct_server;
@@ -135,6 +136,8 @@ pub export fn map_content(surface: *Surface) void {
             if (surface.xwindow != null) c.xwm_mapped(surface);
         }
         if (surface.owner != null) c.window_place_dialog(surface);
+        _ = rules.update(surface);
+        rules.reconcile(server);
         c.desktop_windows_changed(server);
         if (workspace.visible(surface)) server.desktop_selected = false;
     }

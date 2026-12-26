@@ -432,3 +432,68 @@ test "causal transaction entry observes only acquired dirty updates" {
     try expect(ready_count == 2 and repaints == 3);
     try fixture.deinit();
 }
+
+test "live native Wayland pinning preserves owner order, focus, geometry and lock isolation" {
+    const Rule = struct {
+        fn resolve(_: ?*anyopaque, _: [*c]const u8, title: [*c]const u8, _: bool) callconv(.c) u32 {
+            return if (title != null and std.mem.eql(u8, std.mem.span(title), "Pinned")) c.DESKTOP_RULE_PINNED | c.DESKTOP_RULE_FLOAT else 0;
+        }
+    };
+    const host: c.struct_desktop_host = .{ .window_rules = Rule.resolve };
+    var fixture: Fixture = .{};
+    try fixture.init();
+    const server = &fixture.server;
+    const surfaces = &fixture.surfaces;
+    server.desktop_input = &host;
+    c.wl_list_init(&server.popups);
+    server.head_count = 1;
+    server.heads[0].box = .{ .width = 100, .height = 100 };
+    server.logical = server.heads[0].box;
+    // Two ordinary Wayland windows, a transient, and a managed X11 window.
+    surfaces[1].top = surfaces[1].base;
+    surfaces[2].top = surfaces[2].base;
+    surfaces[3].top = null;
+    surfaces[3].xwindow = @ptrCast(&fixture);
+    surfaces[3].xwayland = true;
+    surfaces[3].client_width = 8;
+    surfaces[3].client_height = 8;
+    const req = &c.window_requests;
+    req.set_title.?(null, surfaces[1].top, "Pinned");
+    defer c.free(surfaces[1].title);
+    for (0..4) |i| {
+        _ = fixture.attach(i);
+        c.tree_commit(&surfaces[i], true);
+        surfaces[i].visual.outputs = 1;
+    }
+    try expect(surfaces[1].window_rules == c.DESKTOP_RULE_PINNED | c.DESKTOP_RULE_FLOAT);
+    try expect(c.window_set_owner(&surfaces[1], &surfaces[0]));
+    try expect(c.window_set_owner(&surfaces[2], &surfaces[1]));
+    // The ancestor is ordinary; the pinned child and its descendant stay
+    // above it even if an ordinary full-screen X11 window raises.
+    surfaces[3].fullscreen = true;
+    server.focused_window = surfaces[3].map_id;
+    const bounds = c.window_bounds(&surfaces[1]);
+    c.window_raise(&surfaces[3]);
+    c.tree_stack(server);
+    const at = 3 * 256;
+    var sx: c.wl_fixed_t = undefined;
+    var sy: c.wl_fixed_t = undefined;
+    try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, &surfaces[2]));
+    try expect(surfaces[1].tree.*.node.link.next == &surfaces[2].tree.*.node.link);
+    try expect(server.focused_window == surfaces[3].map_id and std.meta.eql(bounds, c.window_bounds(&surfaces[1])));
+    // Pinning does not add a new path around lock's scene filtering.
+    server.locker = @ptrCast(&slots);
+    c.tree_stack(server);
+    try expect(c.wl_list_empty(&server.stack) != 0);
+    server.locker = null;
+    // Changing title re-resolves rules, releases the pinned class, and a
+    // normal window can raise above the former pinned group again.
+    req.set_title.?(null, surfaces[1].top, "Normal");
+    try expect(surfaces[1].window_rules == 0);
+    c.window_raise(&surfaces[3]);
+    c.tree_stack(server);
+    try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, &surfaces[3]));
+    try expect(server.focused_window == surfaces[3].map_id);
+    server.head_count = 0;
+    try fixture.deinit();
+}

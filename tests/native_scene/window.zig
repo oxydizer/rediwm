@@ -366,6 +366,14 @@ test "configured floating rules and explicit native window override share actual
     c.desktop_layout_set(&server, true);
     c.desktop_layout_sync(&server);
     try expect(surface.automatic_box.width == 0 and surface.serials.size == 0);
+    // Explicit live rule beats the floating_apps glob; a per-window
+    // user override in turn beats that live rule.
+    surface.window_rules = c.DESKTOP_RULE_TILE;
+    c.desktop_layout_sync(&server);
+    try expect(surface.automatic_box.width == 784);
+    surface.window_rules = c.DESKTOP_RULE_FLOAT;
+    c.desktop_layout_sync(&server);
+    try expect(surface.automatic_box.width == 0);
     try expect(c.window_toggle_floating(&surface));
     c.desktop_layout_sync(&server);
     try expect(surface.automatic_override and !surface.automatic_floating and surface.automatic_box.width == 784);

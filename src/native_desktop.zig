@@ -479,6 +479,16 @@ pub const Host = struct {
         return false;
     }
 
+    fn windowRules(context: ?*anyopaque, app_id: [*c]const u8, title: [*c]const u8, dialog: bool) callconv(.c) u32 {
+        const self = from(context);
+        const rules: []const config.window_rules.WindowRule = if (self.preferences) |*prefs| prefs.window_rules else &.{};
+        return windowRuleFlags(rules, .{
+            .app_id = if (app_id == null) "" else std.mem.span(app_id),
+            .title = if (title == null) "" else std.mem.span(title),
+            .dialog = dialog,
+        });
+    }
+
     const shortcut = keyboard_input.shortcut;
     pub const launchShortcut = keyboard_input.launchShortcut;
     const shellShortcut = keyboard_input.shellShortcut;
@@ -687,6 +697,7 @@ pub fn main(init: std.process.Init) u8 {
         .repeat = Host.repeatInfo,
         .window_gap = Host.windowGap,
         .float_app = Host.floatApp,
+        .window_rules = Host.windowRules,
         .shortcut = Host.shortcut,
         .shell_shortcut = Host.shellShortcut,
         .launch_shortcut = Host.launchShortcut,
@@ -796,4 +807,20 @@ test "native brightness refuses a nested host before any backend call" {
     try std.testing.expect(host.brightness.pending == null);
     try std.testing.expect(host.brightness.reader == null);
     try std.testing.expect(host.brightness.child == null);
+}
+
+fn windowRuleFlags(rules: []const config.window_rules.WindowRule, identity: config.window_rules.WindowIdentity) u32 {
+    const resolved = config.window_rules.resolve(rules, identity);
+    var flags: u32 = if (resolved.always_on_top orelse false) native.DESKTOP_RULE_PINNED else 0;
+    if (resolved.floating) |floating| flags |= if (floating) native.DESKTOP_RULE_FLOAT else native.DESKTOP_RULE_TILE;
+    return flags;
+}
+
+test "native window rules reuse browser PiP policy, allow user overrides and do not pin the main browser" {
+    const t = std.testing;
+    const id: config.window_rules.WindowIdentity = .{ .app_id = "org.mozilla.firefox", .title = "Picture-in-Picture" };
+    try t.expectEqual(@as(u32, native.DESKTOP_RULE_PINNED | native.DESKTOP_RULE_FLOAT), windowRuleFlags(&.{}, id));
+    try t.expectEqual(@as(u32, 0), windowRuleFlags(&.{}, .{ .app_id = id.app_id, .title = "Firefox" }));
+    const override = [_]config.window_rules.WindowRule{.{ .app_id = &.{"org.mozilla.firefox"}, .always_on_top = false, .floating = false }};
+    try t.expectEqual(@as(u32, native.DESKTOP_RULE_TILE), windowRuleFlags(&override, id));
 }

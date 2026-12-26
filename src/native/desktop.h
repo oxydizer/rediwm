@@ -25,6 +25,9 @@ struct panel_box {
 
 struct osd_box { int x, y, width, height; };
 
+/* Resolved live Wayland window rules. No client-side pin request. */
+enum desktop_window_rule { DESKTOP_RULE_PINNED = 1, DESKTOP_RULE_FLOAT = 2, DESKTOP_RULE_TILE = 4 };
+
 struct desktop_window {
   uint64_t id;
   const char *title, *app_id;
@@ -120,6 +123,7 @@ struct desktop_host {
   void (*repeat)(void *context, int rate, int delay);
   uint32_t (*window_gap)(void *context);
   bool (*float_app)(void *context, const char *app_id);
+  uint32_t (*window_rules)(void *context, const char *app_id, const char *title, bool dialog);
   int (*shortcut)(void *context, uint32_t key);
   bool (*shell_shortcut)(void *context, int action);
   bool (*launch_shortcut)(void *context, uint32_t key, int action);

@@ -67,6 +67,7 @@ pub const Site = enum(u6) {
     xwm_windows_handle,
     xwm_windows_handle_2,
     xwm_windows_xwm_apply_snap,
+    window_rules_changed,
 };
 
 pub const count = std.enums.values(Site).len;

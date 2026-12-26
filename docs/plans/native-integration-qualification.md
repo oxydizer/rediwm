@@ -1187,3 +1187,37 @@ python3 tests/native_scene/hardware_resize_compare.py --head "$HEAD" \
 Keep the repair path opt-in pending physical correctness and performance
 qualification. In particular, do not claim the software pixel replay
 proves a physical GPU's retained attachment contents.
+
+### Live Wayland window rules (Clint desktop parity, #799)
+
+The native host resolves the existing `[[window_rules]]` records and built-in
+Firefox Picture-in-Picture identity for the live `always_on_top` and
+`floating` properties. Metadata and owner changes re-resolve the rules.
+A manual native floating override still takes priority, and explicit rule
+values take priority over the older `floating_apps` glob. The owner chain
+inherits stacking, never keyboard or input authority. Partition only managed
+windows on map, raise, and owner/rule changes; no per-frame rule evaluation.
+Lock filtering, layer/shell stacking, and workspace membership still apply.
+
+Run both Debug and ReleaseSafe for the native scene fixture and host policy:
+
+```sh
+make -C src/native renderer=pixman test-transactions test-protocols ZIG_FLAGS="-O Debug"
+make -C src/native renderer=pixman test-transactions test-protocols ZIG_FLAGS="-O ReleaseSafe"
+zig build -Dnative-desktop=pixman -Doptimize=Debug test-native-window-rules
+zig build -Dnative-desktop=pixman -Doptimize=ReleaseSafe test-native-window-rules
+```
+
+Manual: with the native desktop, open Firefox's Wayland Picture-in-Picture
+window, focus ordinary windows, fullscreen and unfullscreen a normal window,
+and switch workspace away/back. Verify that pinned windows and their
+descendants retain their ordering, but never escape the workspace or the
+lock. Add a user rule setting `always_on_top = false` and restart the
+native desktop; repeat the same sequence.
+
+Scope: native Wayland app ID/title/dialog rules only. The native XWM
+currently does not retain the separate instance identity needed by classic
+X11 rules; pinned Wayland windows still stack above managed ordinary X11
+windows. Manual pin menu/client protocol, tag-based identity, automatic
+focus suppression, hot config reload, and other window-rule properties
+remain separate parity work. No physical visual or latency evidence is implied.

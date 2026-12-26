@@ -98,6 +98,8 @@ fn covered(surface: *Surface) bool {
 
 fn floating(surface: *const Surface) bool {
     if (surface.automatic_override) return surface.automatic_floating;
+    if (surface.window_rules & c.DESKTOP_RULE_FLOAT != 0) return true;
+    if (surface.window_rules & c.DESKTOP_RULE_TILE != 0) return false;
     const host = surface.server.*.desktop_input;
     if (host != null and surface.app_id != null) if (host.*.float_app) |rule| return rule(host.*.context, surface.app_id);
     return false;

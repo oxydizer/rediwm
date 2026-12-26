@@ -255,6 +255,7 @@ struct surface {
   struct rediwm_snap restore, automatic_box;
   uint32_t automatic_edges, automatic_output;
   bool automatic_floating, automatic_override;
+  uint32_t window_rules;
   bool maximized, fullscreen, minimized;
   uint32_t tile; /* 0 is floating; otherwise snap_model.Tile + 1 */
   struct output_head *fullscreen_head;
