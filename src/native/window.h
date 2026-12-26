@@ -11,6 +11,8 @@ struct size_limits {
   int32_t min_width, min_height, max_width, max_height;
 };
 
+#include "window_menu.h"
+
 struct window_configure {
   uint32_t serial, edges, state, tiled_edges;
   struct rediwm_snap box;

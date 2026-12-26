@@ -243,6 +243,15 @@ export fn surface_local(_: [*c]Surface, x: Fixed, y: Fixed, _: bool, sx: *Fixed,
     sy.* = y;
     return true;
 }
+var menu_draws: usize = 0;
+var menu_hides: usize = 0;
+export fn desktop_window_menu_draw(_: *Server) bool {
+    menu_draws += 1;
+    return true;
+}
+export fn desktop_window_menu_hide(_: *Server) void {
+    menu_hides += 1;
+}
 var resize_fixture_bounds: ?c.struct_rediwm_snap = null;
 export fn window_bounds(surface: [*c]Surface) c.struct_rediwm_snap {
     if (resize_fixture_bounds) |box| return box;
@@ -1140,4 +1149,130 @@ test "private resize grab requests real sizes and retires without a button seria
     try expect(!benchmark(&server, &surfaces[0], surfaces[0].map_id, 5, 561, 360));
     try expect(benchmark(&server, null, surfaces[0].map_id, 3, 0, 0));
     try expect(seat.grab.target == null);
+}
+
+test "native menu fences pointer serial, map identity and consumes opener" {
+    const Fixture = struct {
+        fn paint(_: ?*anyopaque, _: [*c]const c.struct_window_menu, _: [*c]u32) callconv(.c) bool {
+            return true;
+        }
+    };
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    var host = Host.table;
+    host.window_menu_paint = Fixture.paint;
+    server.desktop_input = &host;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = 0;
+    seat.selected = &surfaces[0];
+    seat.focus = &surfaces[0];
+    seat.hover = &surfaces[0];
+    seat.buttons = 1;
+    seat.press_serial = 42;
+    seat.menu_press_serial = 42;
+    server.head_count = 1;
+    server.heads[0].box = .{ .x = -500, .width = 800, .height = 600 };
+    server.heads[0].usable = server.heads[0].box;
+    surfaces[0].phase = c.ACKED;
+    trees[0].node.x = -300;
+    surfaces[0].visual.box = .{ .x = -300, .width = 400, .height = 350 };
+    popup = null;
+    modal = null;
+    exclusive = null;
+    menu = false;
+    panel = false;
+    under = 0;
+    inside_target = true;
+    shortcut = c.SHORTCUT_NONE;
+    locks_key = false;
+    serial_ok = true;
+    menu_draws = 0;
+    menu_hides = 0;
+    toggle_modes = 0;
+    const client = slots[8].resource.client;
+    const binding = &slots[8].resource;
+    const request = server.show_window_menu.?;
+    request(&surfaces[0], client, binding, 41, 20, 20);
+    request(&surfaces[0], client, &slots[9].resource, 42, 20, 20);
+    request(&surfaces[0], client, binding, 42, 9999, 20);
+    serial_ok = false;
+    request(&surfaces[0], client, binding, 42, 20, 20);
+    try expect(server.window_menu.count == 0 and menu_draws == 0);
+    serial_ok = true;
+    // Touch-emulated serials and ordinary keyboard serials do not open it.
+    seat.menu_press_serial = 0;
+    request(&surfaces[0], client, binding, 42, 20, 20);
+    try expect(server.window_menu.count == 0);
+    seat.menu_press_serial = 42;
+    request(&surfaces[0], client, binding, 42, 20, 20);
+    try expect(server.window_menu.count == 3 and server.window_menu.box.x == -280 and server.window_menu.box.y == 25);
+    try expect(seat.menu_grab and seat.press_serial == 0 and seat.focus == &surfaces[0] and seat.hover == null);
+    c.seat_button(seat, null, 0, 1, 273, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(server.window_menu.count == 3 and !seat.menu_grab and toggle_modes == 0);
+    c.seat_motion(seat, null, 2, c.wl_fixed_from_int(-270), c.wl_fixed_from_int(40));
+    try expect(server.window_menu.selected == 0 and menu_draws == 2);
+    c.seat_motion(seat, null, 3, c.wl_fixed_from_int(-270), c.wl_fixed_from_int(40));
+    try expect(menu_draws == 2);
+    c.seat_button(seat, null, 0, 4, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    c.seat_button(seat, null, 0, 5, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(server.window_menu.count == 0 and toggle_modes == 1 and menu_hides == 1);
+    request(&surfaces[0], client, binding, 42, 20, 20);
+    try expect(server.window_menu.count == 0);
+    seat.observed |= c.WL_SEAT_CAPABILITY_POINTER;
+    device(0, 0);
+    c.seat_button(seat, null, 0, 6, 273, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    const open_press = seat.press_serial;
+    c.seat_button(seat, null, 0, 7, 273, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(open_press != 0 and seat.menu_release_target == surfaces[0].map_id and seat.menu_release_press_serial == open_press);
+    const completed_click = seat.menu_release_serial;
+    try expect(completed_click != 0);
+    request(&surfaces[0], client, binding, completed_click, 20, 20);
+    try expect(server.window_menu.count == 3 and seat.menu_release_serial == 0);
+    c.seat_keyboard_events.key.?(seat, null, 0, 6, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    c.seat_keyboard_events.key.?(seat, null, 0, 7, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(server.window_menu.count == 0 and seat.keys.size == 0 and menu_hides == 2);
+    seat.menu_release_target = surfaces[0].map_id;
+    seat.menu_release_serial = 56;
+    request(&surfaces[0], client, binding, 56, 20, 20);
+    try expect(server.window_menu_valid.?(&server));
+    surfaces[0].map_id = 99;
+    try expect(!server.window_menu_valid.?(&server));
+    server.sync_focus.?(seat);
+    try expect(server.window_menu.count == 0 and menu_hides == 3);
+    seat.menu_release_target = surfaces[0].map_id;
+    seat.menu_release_serial = 57;
+    server.locker = &server.guard;
+    request(&surfaces[0], client, binding, 57, 20, 20);
+    try expect(server.window_menu.count == 0);
+    server.locker = null;
+    request(&surfaces[0], client, binding, 57, 20, 20);
+    try expect(server.window_menu.count == 3);
+    try expect(!c.seat_touch_focus(seat, &surfaces[0]));
+    try expect(server.window_menu.count == 0);
+    surfaces[0].fullscreen = true;
+    seat.menu_release_target = surfaces[0].map_id;
+    seat.menu_release_serial = 58;
+    request(&surfaces[0], client, binding, 58, 20, 20);
+    try expect(server.window_menu.count == 3 and server.window_menu.actions[0] == 5);
+    c.seat_keyboard_events.key.?(seat, null, 0, 8, 108, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    c.seat_keyboard_events.key.?(seat, null, 0, 9, 108, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    c.seat_keyboard_events.key.?(seat, null, 0, 10, 28, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    c.seat_keyboard_events.key.?(seat, null, 0, 11, 28, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(server.window_menu.count == 0 and toggle_modes == 2 and last_fullscreen);
+    surfaces[0].fullscreen = false;
+    surfaces[0].maximized = true;
+    seat.menu_release_target = surfaces[0].map_id;
+    seat.menu_release_serial = 59;
+    request(&surfaces[0], client, binding, 59, 20, 20);
+    try expect(server.window_menu.count == 3 and server.window_menu.actions[0] == 2);
+    // Two down presses select Minimize, not a shortcut on the client.
+    for (0..2) |_| {
+        c.seat_keyboard_events.key.?(seat, null, 0, 12, 108, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+        c.seat_keyboard_events.key.?(seat, null, 0, 13, 108, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    }
+    c.seat_keyboard_events.key.?(seat, null, 0, 14, 28, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    c.seat_keyboard_events.key.?(seat, null, 0, 15, 28, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(server.window_menu.count == 0 and surfaces[0].minimized);
+    seat.keymap = -1;
 }

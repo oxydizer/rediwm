@@ -25,6 +25,7 @@ const Shell = struct {
     view: View = .{},
     panel: View = .{},
     menu: View = .{},
+    window_menu: View = .{},
     osd: View = .{},
     osd_visible: bool = false,
     tooltip: View = .{},
@@ -261,6 +262,11 @@ const Shell = struct {
         if (self.server.locker != null) self.osd_visible = false;
         if (self.osd.buffer != null) show(nodeOf(&self.osd), self.osd_visible and self.server.locker == null);
         if (self.tooltip.buffer != null) show(nodeOf(&self.tooltip), self.tooltip_visible and self.server.locker == null and self.host.tooltip_visible.?(self.host.context));
+        if (self.window_menu.buffer != null) {
+            const valid = if (self.server.window_menu_valid) |check| check(self.server) else false;
+            if (!valid or self.server.locker != null) self.server.window_menu = .{};
+            show(nodeOf(&self.window_menu), self.server.window_menu.count != 0);
+        }
     }
 
     fn destroy(self: *Shell) void {
@@ -279,7 +285,7 @@ const Shell = struct {
         }
         server.osd_view = null;
         server.tooltip_view = null;
-        for ([_]*View{ &self.prompt, &self.tooltip, &self.osd, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
+        for ([_]*View{ &self.window_menu, &self.prompt, &self.tooltip, &self.osd, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
             if (view.buffer != null) c.rediwm_node_destroy(nodeOf(view));
         }
         alloc.destroy(self);
@@ -322,6 +328,26 @@ fn paintView(view: *View, box: Box, paint: Paint, context: ?*anyopaque) error{Fa
     c.replace_image(view, image);
     c.rediwm_buffer_set_source(view.buffer, .{ .width = @floatFromInt(box.width), .height = @floatFromInt(box.height) });
     c.rediwm_buffer_set_dest_size(view.buffer, box.width, box.height);
+}
+
+fn paintWindowMenu(data: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
+    const shell: *Shell = @ptrCast(@alignCast(data.?));
+    return shell.host.window_menu_paint.?(shell.host.context, &shell.server.window_menu, pixels);
+}
+
+export fn desktop_window_menu_draw(server: *Server) bool {
+    const shell = of(server) orelse return false;
+    if (server.locker != null or shell.host.window_menu_paint == null or server.window_menu.count == 0) return false;
+    if (shell.window_menu.buffer == null and !shell.addView(&shell.window_menu)) return false;
+    const box = server.window_menu.box;
+    paintView(&shell.window_menu, .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height }, paintWindowMenu, shell) catch return false;
+    show(nodeOf(&shell.window_menu), true);
+    return true;
+}
+
+export fn desktop_window_menu_hide(server: *Server) void {
+    const shell = of(server) orelse return;
+    if (shell.window_menu.buffer != null) show(nodeOf(&shell.window_menu), false);
 }
 
 fn paintPrompt(data: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {

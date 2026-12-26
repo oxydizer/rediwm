@@ -205,9 +205,10 @@ fn minimize(_: Client, r: R) callconv(.c) void {
 fn advertise(s: *Surface) void {
     const version = c.wl_resource_get_version(s.top);
     if (version >= c.XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION) {
-        var actions = [_]u32{ c.XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE, c.XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN, c.XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE };
-        var supported = c.struct_wl_array{ .data = &actions, .size = @sizeOf(@TypeOf(actions)) };
-        if (s.server.*.desktop_input == null) supported.size -= @sizeOf(u32);
+        var actions = [_]u32{ c.XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE, c.XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN, c.XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE, c.XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU };
+        const host = s.server.*.desktop_input;
+        const count: usize = if (host == null) 2 else if (s.server.*.show_window_menu != null and host.*.window_menu_paint != null) 4 else 3;
+        var supported = c.struct_wl_array{ .data = &actions, .size = count * @sizeOf(u32) };
         c.xdg_toplevel_send_wm_capabilities(s.top, &supported);
     }
     if (version >= c.XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION) {
@@ -350,5 +351,8 @@ fn unfullscreen(_: Client, r: R) callconv(.c) void {
     s.fullscreen_head = null;
     mode(s, true, false);
 }
-fn menu(_: Client, _: R, _: R, _: u32, _: i32, _: i32) callconv(.c) void {}
+fn menu(client: Client, r: R, seat: R, serial: u32, x: i32, y: i32) callconv(.c) void {
+    const s = surface(r);
+    if (s.server.*.show_window_menu) |show| show(s, client, seat, serial, x, y);
+}
 export const window_requests = c.struct_xdg_toplevel_interface{ .destroy = wl.destroy_request, .set_parent = c.window_parent, .set_title = title, .set_app_id = appId, .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = maximum, .set_min_size = minimum, .set_maximized = maximize, .unset_maximized = unmaximize, .set_fullscreen = fullscreen, .unset_fullscreen = unfullscreen, .set_minimized = minimize };

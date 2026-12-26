@@ -20,6 +20,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const archive = b.addSystemCommand(&.{ make, "-C" });
     archive.addDirectoryArg(b.path("src/native"));
     archive.addFileInput(b.path("src/native/desktop.h"));
+    archive.addFileInput(b.path("src/native/window_menu.h"));
     // Keep the C flags in the archive cache key and emit machine code even
     // if the host package builder enables GCC link-time optimization.
     const flags = b.graph.environ_map.get("CFLAGS") orelse "";

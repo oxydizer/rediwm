@@ -1,5 +1,6 @@
 //! Window actions and taskbar item menus. Input owns one menu across all outputs.
 const i18n = @import("i18n");
+const menu_model = @import("../window_menu_model.zig");
 const std = @import("std");
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
@@ -55,9 +56,9 @@ pub const Menu = struct {
     glow_count: usize = 0,
 
     const TrayMenu = union(enum) { none, sources: usize, desktop_mode };
-    const padding = 6;
-    const row_height = 32;
-    const separator = 7;
+    const padding = menu_model.padding;
+    const row_height = menu_model.row_height;
+    const separator = menu_model.separator;
     const max_rows = 8;
     const Action = union(enum) {
         /// This window only, as Super+Ctrl+V.
@@ -161,10 +162,7 @@ pub const Menu = struct {
         self.openOn(output, null, null, target, null, null, anchor.x, 0, &.{}, .none);
         if (self.node == null) return;
         const bounds = output.dockAreaBox();
-        var y = anchor.y + anchor.height + 4;
-        if (y + self.box.height > bounds.y + bounds.height) y = anchor.y - self.box.height - 4;
-        self.box.x = std.math.clamp(anchor.x, bounds.x, @max(bounds.x, bounds.x + bounds.width - self.box.width));
-        self.box.y = std.math.clamp(y, bounds.y, @max(bounds.y, bounds.y + bounds.height - self.box.height));
+        self.box = menu_model.place(wlr.Box, bounds, anchor, self.box.width, self.box.height);
         self.paint();
     }
 
@@ -249,7 +247,7 @@ pub const Menu = struct {
             self.pinned = true;
         }
         self.fillRows();
-        const natural_width: i32 = if (ids.len > 0) 360 else if (tray_menu == .sources) 280 else if (self.hasFloatingRows()) 248 else 216;
+        const natural_width: i32 = if (ids.len > 0) 360 else if (tray_menu == .sources) 280 else if (self.hasFloatingRows()) 248 else menu_model.natural_width;
         const width = @min(natural_width, bounds.width);
         const available_height = if (dock) |owner| switch (owner.position) {
             .top => bounds.y + bounds.height - owner.box.y - owner.box.height - 4,

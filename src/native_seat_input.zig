@@ -5,6 +5,7 @@ const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const focus = @import("native_seat_focus.zig");
 const grab = @import("native_seat_grab.zig");
+const menu = @import("native_seat_menu.zig");
 const windows = @import("native_seat_windows.zig");
 const Seat = c.struct_seat;
 const Server = c.struct_server;
@@ -42,6 +43,8 @@ pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window)
     const seat = from(data);
     interruptTouch(seat, pointer);
     seat.cursor.inside = false;
+    menu.dismiss(seat);
+    menu.reset(seat);
     c.drag_cancel(seat);
     seat.inside = false;
     grab.end(seat, true);
@@ -97,6 +100,10 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
     const dy = c.wl_fixed_to_int(y) - c.wl_fixed_to_int(seat.y);
     seat.x = x;
     seat.y = y;
+    if (seat.server.*.window_menu.count != 0 or seat.menu_grab) {
+        if (seat.server.*.window_menu.count != 0) menu.motion(seat);
+        return;
+    }
     if (seat.transfer != null) {
         c.drag_motion(seat, time);
         return moveIcon(seat, dx, dy);
@@ -112,6 +119,17 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
 
 // Shell-owned presses: a drag, a popup dismissal or a panel.
 fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
+    if (seat.server.*.window_menu.count != 0 or seat.menu_grab) {
+        const first = seat.buttons == 0;
+        count(seat, pressed);
+        seat.menu_grab = seat.buttons != 0;
+        if (seat.server.*.window_menu.count != 0) {
+            if (pressed and first) menu.press(seat, code);
+            if (!pressed and seat.buttons == 0) menu.release(seat, code);
+        }
+        focus.sync(seat);
+        return true;
+    }
     if (seat.transfer != null) {
         count(seat, pressed);
         if (seat.buttons == 0) c.drag_release(seat);
@@ -157,13 +175,16 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     // Drop its stale hit before accepting a new press or any held release.
     if (seat.hover != null and seat.hover.*.root != null and seat.hover.*.root.*.ime_role and !seat.hover.*.root.*.ime_visible) focus.sync(seat);
     const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
+    if (pressed) menu.clearLease(seat);
     if (shellButton(seat, code, pressed)) return;
+    const completed_press = seat.menu_press_serial;
     if (pressed) {
         if (seat.buttons == 0) selectPressed(seat);
     } else if (seat.buttons == 0) return;
     count(seat, pressed);
     if (seat.buttons == 0) {
         seat.press_serial = 0;
+        seat.menu_press_serial = 0;
         grab.end(seat, false);
     }
     if (seat.desktop_grab) {
@@ -175,6 +196,7 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     const event = focus.nextSerial(seat);
     if (pressed and seat.buttons == 1 and seat.hover != null) {
         seat.press_serial = event;
+        if (!seat.touch.emulating) seat.menu_press_serial = event;
         seat.press_x = seat.x;
         seat.press_y = seat.y;
     }
@@ -182,6 +204,13 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     while (pointers.next()) |resource| {
         if (!wl.owns(resource, seat.hover)) continue;
         c.remember_input(seat, resource, event);
+        if (!pressed and seat.buttons == 0 and completed_press != 0 and !seat.touch.emulating and
+            seat.hover != null and seat.focus != null and seat.hover.*.root == seat.focus and seat.focus.*.map_id != 0)
+        {
+            seat.menu_release_target = seat.focus.*.map_id;
+            seat.menu_release_serial = event;
+            seat.menu_release_press_serial = completed_press;
+        }
         c.wl_pointer_send_button(resource, event, time, code, state);
         focus.sendFrame(resource);
     }
@@ -211,6 +240,8 @@ fn keyboardIn(data: ?*anyopaque, _: Keyboard, _: u32, _: Window, held: [*c]c.str
 pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.c) void {
     const seat = from(data);
     seat.active = false;
+    menu.dismiss(seat);
+    menu.reset(seat);
     if (seat.server.*.locker != null) if (focus.hostOf(seat)) |host| if (host.guard_clear) |clear| clear(host.context);
     c.drag_cancel(seat);
     if (focus.grabRoot(seat)) |popup| c.popup_dismiss(popup);
@@ -377,6 +408,16 @@ fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, stat
     if (!seat.active) return;
     const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
     if (c.lock_key(seat.server, code, pressed)) return;
+    if (pressed) {
+        menu.clearLease(seat);
+        if (seat.server.*.window_menu.count != 0) {
+            // Do not steal repeat/paired release of a key sent before the menu.
+            if (std.mem.indexOfScalar(u32, heldKeys(seat), code) != null) return;
+            menu.key(seat, code);
+            focus.sync(seat);
+            return;
+        }
+    } else if (menu.takeKey(seat, code)) return;
     const evdev_escape = 1;
     if (code == evdev_escape and escape(seat, pressed)) return;
     const host = if (seat.server.*.locker != null) null else focus.hostOf(seat);

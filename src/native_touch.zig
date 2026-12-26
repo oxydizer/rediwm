@@ -131,6 +131,12 @@ fn down(data: Data, _: Parent, _: u32, time: u32, _: ?*c.struct_wl_surface, id: 
     const touch = fromData(data);
     const server: *c.struct_server = touch.server;
     c.idle_activity(server.seat);
+    // A native window menu owns its dismissal; never emulate a click
+    // through its just-retired scene into an unrelated client.
+    if (server.window_menu.count != 0 or server.seat.*.menu_grab) {
+        _ = c.seat_touch_focus(server.seat, null);
+        return;
+    }
     var sx: i32 = undefined;
     var sy: i32 = undefined;
     const target = c.surface_at(server, x, y, &sx, &sy);

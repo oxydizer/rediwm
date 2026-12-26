@@ -719,6 +719,7 @@ pub fn main(init: std.process.Init) u8 {
         .capture_picker_head = Host.capturePickerHead,
         .menu_scrim = Host.menuScrim,
         .menu_paint = Host.menuPaint,
+        .window_menu_paint = @import("taskbar/native_window_menu_paint.zig").paint,
         .osd_step = Host.osdStep,
         .osd_paint = Host.osdPaint,
         .tooltip_step = Host.tooltipStep,

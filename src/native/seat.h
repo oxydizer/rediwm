@@ -28,6 +28,10 @@ struct seat {
   wl_fixed_t x, y, sx, sy;
   unsigned buttons;
   uint32_t press_serial;
+  uint64_t menu_release_target;
+  uint32_t menu_press_serial, menu_release_serial, menu_release_press_serial;
+  uint64_t menu_keys[12];
+  bool menu_grab;
   wl_fixed_t press_x, press_y;
   struct grab grab;
   struct data_drag *transfer;

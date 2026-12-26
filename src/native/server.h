@@ -72,6 +72,9 @@ struct server {
   struct scene_view *osd_view; // noninteractive, never a pointer target
   struct scene_view *tooltip_view; // noninteractive, never a pointer target
   const struct desktop_host *desktop_input;
+  struct window_menu window_menu;
+  bool (*window_menu_valid)(struct server *);
+  void (*show_window_menu)(struct surface *, struct wl_client *, struct wl_resource *, uint32_t, int32_t, int32_t);
   bool desktop_selected;
   bool workspace_enabled, automatic_layout;
   void *automatic_layout_state;
@@ -121,6 +124,8 @@ bool compose_window(struct surface *, pixman_image_t *, struct rediwm_snap);
 uint32_t frame_time_ms(void);
 void ready(struct server *server);
 void repaint(struct server *server);
+bool desktop_window_menu_draw(struct server *);
+void desktop_window_menu_hide(struct server *);
 void desktop_layout_finish(struct server *server);
 void desktop_layout_sync(struct server *server);
 void software_frame(struct server *server);

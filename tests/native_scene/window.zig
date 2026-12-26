@@ -379,3 +379,23 @@ test "configured floating rules and explicit native window override share actual
     c.desktop_layout_sync(&server);
     try expect(!surface.automatic_override and !surface.automatic_floating);
 }
+
+test "native xdg show_window_menu forwards exact requesting seat and surface-local anchor" {
+    const Recorder = struct {
+        var received: bool = false;
+        fn show(surface: [*c]c.struct_surface, _: ?*c.struct_wl_client, binding: [*c]c.struct_wl_resource, serial: u32, x: i32, y: i32) callconv(.c) void {
+            received = surface.*.map_id == 91 and binding == h.entries[2].handle() and serial == 1234 and x == -7 and y == 12;
+        }
+    };
+    var server: c.struct_server = .{ .show_window_menu = Recorder.show };
+    var surface: c.struct_surface = .{ .server = &server, .map_id = 91 };
+    h.entries[1].data = &surface;
+    defer h.entries[1] = .{};
+    Recorder.received = false;
+    c.window_requests.show_window_menu.?(null, h.entries[1].handle(), h.entries[2].handle(), 1234, -7, 12);
+    try expect(Recorder.received);
+    server.show_window_menu = null;
+    Recorder.received = false;
+    c.window_requests.show_window_menu.?(null, h.entries[1].handle(), h.entries[2].handle(), 1234, -7, 12);
+    try expect(!Recorder.received);
+}

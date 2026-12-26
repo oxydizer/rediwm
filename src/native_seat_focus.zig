@@ -3,6 +3,7 @@
 const std = @import("std");
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
+const menu = @import("native_seat_menu.zig");
 const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
 const Seat = c.struct_seat;
@@ -99,6 +100,7 @@ pub fn focus(seat: *Seat, target: ?*Surface) void {
             if (wl.owns(resource, seat.focus)) c.wl_keyboard_send_leave(resource, leave, seat.focus.*.base);
         }
         seat.focus = target;
+        menu.clearLease(seat);
         c.seat_reset_serials(seat);
         c.window_focus(seat.server, target);
         var entering = Devices.init(&seat.keyboards);
@@ -146,6 +148,14 @@ pub fn selectable(surface: *Surface) bool {
 }
 
 fn syncPointer(seat: *Seat, popup: ?*Surface) void {
+    if (seat.server.*.window_menu.count != 0 and !menu.valid(seat.server)) _ = menu.clear(seat);
+    if (seat.server.*.window_menu.count != 0 or seat.menu_grab) {
+        seat.panel_hover = false;
+        _ = c.desktop_panel_motion(seat.server, 0, 0, false);
+        hover(seat, null);
+        c.desktop_motion(seat.server, 0, 0, false);
+        return;
+    }
     const px = c.wl_fixed_to_double(seat.x);
     const py = c.wl_fixed_to_double(seat.y);
     // During a compositor-owned grab, do not send a fresh pointer enter to
@@ -196,7 +206,10 @@ fn chooseSelection(seat: *Seat) void {
 pub fn sync(seat: *Seat) void {
     const server: *Server = seat.server;
     c.touch_sync(&seat.touch);
-    if (server.locker != null) return syncLock(seat);
+    if (server.locker != null) {
+        _ = menu.clear(seat);
+        return syncLock(seat);
+    }
     c.drag_sync(seat);
     // A disappearing grab owner must not redirect its releases to a sibling.
     if (seat.grab.target != null and !mapped(seat.grab.target)) seat.grab.target = null;
@@ -214,6 +227,7 @@ pub fn sync(seat: *Seat) void {
         target = null;
     };
     focus(seat, target);
+    if (server.window_menu.count != 0 and !menu.valid(server)) _ = menu.clear(seat);
 }
 
 export fn seat_touch_focus(seat: *Seat, touched: ?*Surface) bool {
@@ -224,6 +238,10 @@ export fn seat_touch_focus(seat: *Seat, touched: ?*Surface) bool {
         seat.selected = target.root;
         syncLock(seat);
         return true;
+    }
+    if (server.window_menu.count != 0 or seat.menu_grab) {
+        menu.dismiss(seat);
+        return false;
     }
     if (hostOf(seat)) |host| if (host.menu_open.?(host.context)) return false;
     if (grabRoot(seat)) |popup| {

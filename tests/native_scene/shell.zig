@@ -46,8 +46,12 @@ const BatteryFixture = struct {
     now: i64 = 0,
     sweep: struct {
         active: bool = false,
-        pub fn sampleChanged(self: *@This(), _: i64, _: f32) bool { return self.active; }
-        pub fn settled(self: *const @This(), _: i64) bool { return !self.active; }
+        pub fn sampleChanged(self: *@This(), _: i64, _: f32) bool {
+            return self.active;
+        }
+        pub fn settled(self: *const @This(), _: i64) bool {
+            return !self.active;
+        }
     } = .{},
     pub fn update(self: *@This(), previous: bool, next: bool, _: i64) void {
         self.sweep.active = next and !previous;
@@ -634,7 +638,6 @@ test "private resize capability selects only one native fixture and bounds its l
     try expect(token == 0);
 }
 
-
 test "actual shell deadline worker and idle dispatch retain dirty-view and producer detail" {
     const Observe = struct {
         fn origin(_: [*c]Server, site: u32, detail: u32) callconv(.c) void {
@@ -731,4 +734,31 @@ test "native shell battery state publishes once but static decoration owns no sh
     _ = timer.?(sources[0].data);
     try std.testing.expectEqual(@as(usize, 4), observed_calls);
     try std.testing.expectEqual(@as(c_int, 16), last_timer_delay);
+}
+
+test "native compositor menu view uses the selected logical origin and retires under lock" {
+    const Fixture = struct {
+        fn paint(_: ?*anyopaque, menu_data: [*c]const c.struct_window_menu, pixels: [*c]u32) callconv(.c) bool {
+            @memset(pixels[0..@intCast(menu_data.*.box.width * menu_data.*.box.height)], 0xff123456);
+            return true;
+        }
+        fn valid(_: [*c]Server) callconv(.c) bool {
+            return true;
+        }
+    };
+    var host = App.host;
+    host.window_menu_paint = Fixture.paint;
+    try setupWithHost(&host);
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    server.window_menu_valid = Fixture.valid;
+    server.window_menu = .{ .target_id = 1, .count = 3, .box = .{ .x = -12, .y = 5, .width = 24, .height = 16 } };
+    try expect(c.desktop_window_menu_draw(&server));
+    c.desktop_order(&server);
+    const node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, server.scene.*.tree.children.prev));
+    try expect(node.enabled and node.x == -12 and node.y == 5);
+    server.locker = &server.guard;
+    c.desktop_order(&server);
+    try expect(!node.enabled and server.window_menu.count == 0);
+    server.locker = null;
 }
