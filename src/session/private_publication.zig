@@ -9,17 +9,27 @@ pub fn Publication(comptime Bus: type) type {
         allocator: std.mem.Allocator,
         session: []const u8,
         published: bool = false,
+        primary_verified: bool = false,
         const Self = @This();
         pub fn init(allocator: std.mem.Allocator, bus: *Bus, _: []const u8, session: []const u8) !Self {
             return .{ .bus = bus, .allocator = allocator, .session = session };
         }
         pub fn acquire(self: *Self) !void {
-            if (self.bus.owns_user_bus) return;
+            self.primary_verified = false;
+            if (self.bus.owns_user_bus) {
+                self.primary_verified = true;
+                return;
+            }
             var arena: std.heap.ArenaAllocator = .init(self.allocator);
             defer arena.deinit();
             if (try self.bus.conflict(arena.allocator(), self.session) != null) return error.GraphicalSessionConflict;
+            self.primary_verified = true;
+        }
+        pub fn hasPrimaryLease(self: *const Self) bool {
+            return self.primary_verified;
         }
         pub fn deinit(self: *Self) void {
+            self.primary_verified = false;
             self.restore() catch {};
         }
         pub fn publish(self: *Self, values: []const publication.Pair) !void {
