@@ -37,17 +37,22 @@ fn syncDirectory(dir: Io.Dir) !void {
     };
 }
 
-fn openChild(parent: Io.Dir, io: Io, name: []const u8, private: bool) !Io.Dir {
-    var created = true;
+fn openChildUsing(parent: Io.Dir, io: Io, name: []const u8, private: bool, syncParent: anytype) !Io.Dir {
     parent.createDir(io, name, .fromMode(0o700)) catch |err| switch (err) {
-        error.PathAlreadyExists => created = false,
+        error.PathAlreadyExists => {},
         else => return err,
     };
     const child = parent.openDir(io, name, .{ .iterate = true, .follow_symlinks = false }) catch return error.UnsafeVaultPath;
     errdefer child.close(io);
     try checkDirectory(child, true, private);
-    if (created) try syncDirectory(parent);
+    // Even an existing entry may be the result of an earlier failed fsync.
+    // Do not report a durable path until this invocation verifies its parent.
+    try syncParent(parent);
     return child;
+}
+
+fn openChild(parent: Io.Dir, io: Io, name: []const u8, private: bool) !Io.Dir {
+    return openChildUsing(parent, io, name, private, syncDirectory);
 }
 
 /// Fixed location below an already trusted user-data descriptor. This
@@ -142,4 +147,23 @@ test "a pre-existing nonprivate vault directory is never accepted or chmodded" {
     try std.testing.expectError(error.UnsafeVaultPath, openAtDataRoot(tmp.dir, io));
     const info = fs.statFd(bad.handle) orelse return error.VaultStatFailed;
     try std.testing.expectEqual(@as(u32, 0o755), info.mode & 0o777);
+}
+
+fn failedParentSync(_: Io.Dir) !void {
+    return error.VaultPathDurabilityUncertain;
+}
+
+test "retry cannot accept an existing entry left by failed parent fsync" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const parent = try tmp.dir.openDir(io, ".", .{ .iterate = true, .follow_symlinks = false });
+    defer parent.close(io);
+    try std.testing.expectError(error.VaultPathDurabilityUncertain, openChildUsing(parent, io, "rediwm", true, failedParentSync));
+    const created = try parent.openDir(io, "rediwm", .{ .follow_symlinks = false });
+    created.close(io);
+    // A second failure must still fail, even though mkdir now sees EEXIST.
+    try std.testing.expectError(error.VaultPathDurabilityUncertain, openChildUsing(parent, io, "rediwm", true, failedParentSync));
+    const durable = try openChild(parent, io, "rediwm", true);
+    durable.close(io);
 }
