@@ -307,6 +307,18 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     test_step.dependOn(&run_shared_ui_tests.step);
     test_step.dependOn(&run_shared_config_tests.step);
     b.step("test-config", "Run configuration parsing and persistence tests").dependOn(&run_shared_config_tests.step);
+    // Explicit disposable workspace import file/worker qualification.
+    const native_workspace_loader = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/native_workspace_loader.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    native_workspace_loader.root_module.addImport("config", config_mod);
+    native_workspace_loader.root_module.addImport("platform", ctx.platform_mod);
+    const run_native_workspace_loader = b.addRunArtifact(native_workspace_loader);
+    test_step.dependOn(&run_native_workspace_loader.step);
+    b.step("test-native-workspace-loader", "Test explicit regular-file workspace import worker and one-use admission").dependOn(&run_native_workspace_loader.step);
     test_step.dependOn(&run_shared_dbus_tests.step);
     const dbus_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/dbus_tests.zig"),
