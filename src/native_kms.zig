@@ -101,6 +101,11 @@ pub const Kms = struct {
     fd: c_int,
     outputs: [c.MAX_HEADS]Controller = undefined,
     count: usize = 0,
+    // Connected displays, off or on, as of the last probe.
+    known: [c.MAX_HEADS]c.struct_desktop_output_info = undefined,
+    inventory: c.struct_kms_inventory = .{},
+    // A change from Settings or the config file, which may be refused.
+    trial: bool = false,
 
     pub fn active(self: *Kms) []Controller {
         return self.outputs[0..self.count];
@@ -298,11 +303,12 @@ pub const Kms = struct {
         if (c.fcntl(self.fd, c.F_SETFD, c.FD_CLOEXEC) < 0) return false;
         var paths: Paths = undefined;
         const managed = self.session != null;
+        self.inventory.outputs = &self.known;
         if (managed and !self.requested) return false;
         const found = if (managed)
-            c.kms_discover_managed(self.fd, self.host, &paths)
+            c.kms_discover_managed(self.fd, self.host, &paths, &self.inventory)
         else
-            c.kms_discover(self.fd, true, self.host, &paths);
+            c.kms_discover(self.fd, true, self.host, &paths, &self.inventory);
         if (found == 0 and self.started and self.session != null) {
             _ = c.output_layout(server, null, 0);
             c.lock_presented(server, c.lock_ticket(server));
@@ -322,7 +328,7 @@ pub const Kms = struct {
         self.count = @intCast(found);
         var modes: [c.MAX_HEADS]c.struct_output_mode = undefined;
         for (self.active(), modes[0..self.count], paths[0..self.count], 0..) |*output, *mode, path, i| {
-            output.* = .{ .kms = self, .index = @intCast(i), .path = path };
+            output.* = .{ .kms = self, .index = @intCast(i), .path = path, .wanted_white = path.hdr_white };
             c.wl_list_init(&output.feedback);
             mode.* = path.mode;
         }
@@ -335,6 +341,7 @@ pub const Kms = struct {
             if (self.late_timer == null) self.late_errors += 1;
         }
         for (self.active()) |*output| if (!output.prepare()) return false;
+        if (self.trial) for (self.active()) |*output| if (!output.tryMode()) return false;
         if (@hasDecl(c, "gles_capture_copy")) {
             if (std.c.getenv("REDIWM_NATIVE_GPU_CAPTURE")) |value| {
                 if (std.mem.eql(u8, std.mem.span(value), "1")) {
@@ -482,13 +489,66 @@ pub const Kms = struct {
         if (paths.len != self.count) return false;
         for (self.active(), paths) |*output, *path| {
             const before = &output.path;
-            if (before.connector != path.connector or before.crtc != path.crtc) return false;
+            if (before.connector != path.connector or before.crtc != path.crtc or output.wanted_white != path.hdr_white) return false;
             inline for (.{ "width", "height", "refresh_mhz", "scale", "transform", "positioned", "x", "y" }) |field| {
                 if (@field(before.mode, field) != @field(path.mode, field)) return false;
             }
             if (c.strcmp(&before.mode.name, &path.mode.name) != 0) return false;
         }
         return true;
+    }
+
+    // Only logical placement or density differs: every scanout buffer keeps
+    // its size and contents, so no display has to go dark.
+    fn sameScanout(self: *Kms, paths: []const c.struct_kms_path) bool {
+        if (paths.len != self.count or self.count == 0) return false;
+        for (self.active(), paths) |*output, *path| {
+            const before = &output.path;
+            if (!output.enabled or before.connector != path.connector or before.crtc != path.crtc or
+                output.wanted_white != path.hdr_white or c.strcmp(&before.mode.name, &path.mode.name) != 0) return false;
+            inline for (.{ "width", "height", "refresh_mhz", "transform" }) |field| {
+                if (@field(before.mode, field) != @field(path.mode, field)) return false;
+            }
+        }
+        return true;
+    }
+
+    fn relayout(self: *Kms, paths: []const c.struct_kms_path) bool {
+        const server = self.server;
+        var modes: [c.MAX_HEADS]c.struct_output_mode = undefined;
+        for (paths, modes[0..paths.len]) |*path, *mode| mode.* = path.mode;
+        if (!c.output_layout(server, &modes, @intCast(paths.len))) return false;
+        for (self.active(), paths) |*output, *path| output.path.mode = path.mode;
+        if (!c.desktop_configure(server, self.host)) {
+            self.fail();
+            return false;
+        }
+        c.output_resized(server);
+        c.direct_input_relocated(self.input);
+        @import("native_repaint_origin.zig").emit(server, .kms_enable_output);
+        return true;
+    }
+
+    fn reconfigure(self: *Kms) c.enum_desktop_outputs_result {
+        // Another session has the seat: its return probes with the settings of
+        // that moment.
+        if (!self.requested or !self.started or self.server.failed != 0) return c.OUTPUTS_UNAVAILABLE;
+        self.trial = true;
+        defer self.trial = false;
+        if (self.fd >= 0) {
+            var paths: Paths = undefined;
+            const count = c.kms_discover(self.fd, false, self.host, &paths, &self.inventory);
+            if (count < 0) return c.OUTPUTS_REFUSED;
+            const wanted = paths[0..@intCast(count)];
+            if (self.unchanged(wanted)) return c.OUTPUTS_UNCHANGED;
+            if (self.sameScanout(wanted)) return if (self.relayout(wanted)) c.OUTPUTS_APPLIED else c.OUTPUTS_REFUSED;
+            self.disableOutput();
+        }
+        if (self.server.failed == 0 and self.openCard()) return c.OUTPUTS_APPLIED;
+        if (self.server.failed != 0) {
+            self.fail();
+        } else self.disableOutput();
+        return c.OUTPUTS_REFUSED;
     }
 
     fn watchConnectors(self: *Kms) bool {
@@ -692,6 +752,26 @@ fn lateWake(data: ?*anyopaque) callconv(.c) c_int {
     return 0;
 }
 
+fn listOutputs(server: [*c]Server, out: [*c]c.struct_desktop_output_info, capacity: usize) callconv(.c) usize {
+    const kms = backend(server);
+    const count = @min(kms.inventory.count, capacity);
+    for (kms.known[0..count], out[0..count]) |*known, *result| {
+        result.* = known.*;
+        for (kms.active()) |*output| {
+            if (c.strcmp(&output.path.mode.name, &known.name) != 0) continue;
+            result.enabled = true;
+            result.head = output.index;
+            result.hdr_active = output.hdr != null;
+            break;
+        }
+    }
+    return count;
+}
+
+fn applyOutputs(server: [*c]Server) callconv(.c) c_int {
+    return @intCast(backend(server).reconfigure());
+}
+
 const broken = c.WL_EVENT_ERROR | c.WL_EVENT_HANGUP;
 
 fn dispatch(fd: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
@@ -738,7 +818,7 @@ fn probe(data: ?*anyopaque) callconv(.c) c_int {
     // descriptor only when the layout actually changes, so outstanding
     // events from the previous configuration cannot target the new one.
     var paths: Paths = undefined;
-    const count = c.kms_discover(kms.fd, false, kms.host, &paths);
+    const count = c.kms_discover(kms.fd, false, kms.host, &paths, &kms.inventory);
     if (count >= 0 and kms.unchanged(paths[0..@intCast(count)])) return 0;
     kms.disableOutput();
     if (kms.server.failed != 0 or !kms.openCard()) kms.fail();
@@ -874,6 +954,8 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .start = start,
         .finish = finish,
         .paint_cursor = paintCursor,
+        .outputs = listOutputs,
+        .apply_outputs = if (path != null) applyOutputs else null,
     };
     const result = c.run_server(socket, &native);
     if (kms.fd >= 0) _ = c.close(kms.fd);

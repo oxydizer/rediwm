@@ -16,6 +16,14 @@ const from = Host.from;
 const notificationChanged = Host.notificationChanged;
 
 pub fn startIcons(self: *Host) !void {
+    const service = try @import("icon_service.zig").IconService.create(a, try iconConfig(self), self.io);
+    errdefer service.deinit();
+    self.icon_wake = try self.loop.addFd(*Host, service.wakeFd(), .{ .readable = true }, iconReady, self);
+    self.icon_service = service;
+    self.bar.attachIcons(service);
+}
+
+fn iconConfig(self: *Host) !@import("icon_theme.zig").Config {
     var cfg = try @import("icon_theme.zig").resolveConfig(self.icon_arena.allocator(), self.env);
     if (self.preferences) |*prefs| {
         if (prefs.compositor.icon_theme.len != 0) cfg.theme_name = prefs.compositor.icon_theme;
@@ -24,11 +32,19 @@ pub fn startIcons(self: *Host) !void {
             if (pack.icon_theme.len != 0) cfg.theme_name = pack.icon_theme;
         }
     }
-    const service = try @import("icon_service.zig").IconService.create(a, cfg, self.io);
-    errdefer service.deinit();
-    self.icon_wake = try self.loop.addFd(*Host, service.wakeFd(), .{ .readable = true }, iconReady, self);
-    self.icon_service = service;
-    self.bar.attachIcons(service);
+    // The service keeps the names; the preferences can be replaced.
+    cfg.theme_name = try self.icon_arena.allocator().dupe(u8, cfg.theme_name);
+    cfg.override_root = try self.icon_arena.allocator().dupe(u8, cfg.override_root);
+    return cfg;
+}
+
+/// Another icon theme or pack, for the taskbar and the desktop's own icons.
+pub fn reloadIcons(self: *Host) void {
+    const service = self.icon_service orelse return;
+    var cfg = iconConfig(self) catch return;
+    cfg.generation = service.cfg.generation + 1;
+    service.reconfigure(cfg) catch |err| return std.log.warn("icon theme: {t}", .{err});
+    if (self.app) |*app| app.worker.updateTheme(service.cfg);
 }
 
 pub fn iconReady(_: c_int, _: wl.EventMask, self: *Host) c_int {
@@ -55,6 +71,7 @@ pub fn step(context: ?*anyopaque, width: c_int, height: c_int, wake: bool, delay
         self.pointer_refresh_pending = false;
         notificationChanged(self);
     }
+    if (self.keyboard_refresh_pending) @import("native_config_reload.zig").refreshKeyboard(self);
     if (wake) {
         watcher.Worker.drain(app.worker.wake_main);
         desktop_host.takeChildren(app.worker, self, self.loop);
@@ -131,6 +148,12 @@ pub fn keymap(context: ?*anyopaque, fd: c_int, size: u32) callconv(.c) void {
     if (keys.xkb_state) |state| c.xkb_state_unref(state);
     keys.xkb_state = null;
     if (fd >= 0) Keys.keyboard.loadKeymap(keys, fd, size);
+    self.refreshSources();
+}
+
+/// The input sources of the current keymap, with their configured labels.
+pub fn refreshSources(self: *Host) void {
+    const keys = &self.keys;
     const input = if (self.preferences) |*prefs| prefs.input else config.loader.InputConfig{};
     var configured = config.input_sources.split(input);
     if (configured.len == 0 and self.managed_seat) configured = config.input_sources.split(.{

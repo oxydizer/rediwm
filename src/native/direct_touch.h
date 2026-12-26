@@ -27,6 +27,8 @@ int direct_touch_input_height(const struct touch_mapping *);
 void direct_touch_position(const struct touch_mapping *, double local_x, double local_y, double *x, double *y);
 void direct_touches_init(struct direct_touches *, const struct desktop_host *);
 bool direct_touch_added(struct direct_touches *, struct libinput_device *, bool *collision);
+// True when a device now works on another output, or on none.
+bool direct_touches_refresh(struct direct_touches *);
 bool direct_touch_removed(struct direct_touches *, struct libinput_device *);
 void direct_touches_finish(struct direct_touches *);
 bool direct_touch_mapping(struct direct_touches *, struct libinput_device *, const struct server *,

@@ -77,6 +77,7 @@ pub const nightLightEql = loader_compare.nightLightEql;
 pub const wheelAccel = loader_compare.wheelAccel;
 pub const inputEql = loader_compare.inputEql;
 pub const themeEql = loader_compare.themeEql;
+pub const regionEql = loader_compare.regionEql;
 
 pub const log = std.log.scoped(.config);
 

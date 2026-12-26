@@ -73,7 +73,7 @@ pub fn of(fd: std.posix.fd_t) ?Credentials {
 /// it and a child that inherited the socket may still write, so callers
 /// refuse it. Anything unreadable short of "no such file" counts as
 /// sandboxed: this answers "may it act for the user", and fails closed.
-/// The compositor's IPC makes the same decision (`ipc/server.zig`).
+/// The compositor's IPC makes the same decision (`ipc/socket.zig`).
 pub fn sandboxed(fd: std.posix.fd_t) error{Unclassifiable}!bool {
     const cred = of(fd) orelse return error.Unclassifiable;
     if (cred.pid <= 0) return error.Unclassifiable;

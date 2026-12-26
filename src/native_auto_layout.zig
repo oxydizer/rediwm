@@ -8,6 +8,7 @@ const wl = @import("native_resource.zig");
 const isWindow = @import("native_surface_role.zig").isWindow;
 const Server = c.struct_server;
 const Surface = c.struct_surface;
+const note = @import("native_state_note.zig").changed;
 const alloc = std.heap.c_allocator;
 const max_members = 256;
 const all_edges = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT | c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT |
@@ -79,7 +80,9 @@ pub export fn desktop_layout_enabled(raw: *anyopaque) bool {
 
 pub export fn desktop_layout_set(raw: *anyopaque, enabled: bool) void {
     const server: *Server = @ptrCast(@alignCast(raw));
+    if (server.automatic_layout == enabled) return;
     server.automatic_layout = enabled;
+    note(server);
     // Reconciliation happens in the next real scene pass, not a private
     // renderer timer or a second recursive repaint.
 }
@@ -130,8 +133,20 @@ pub export fn desktop_layout_workspace_toggle(raw: *anyopaque) bool {
     const server: *Server = @ptrCast(@alignCast(raw));
     if (!server.automatic_layout or server.locker != null) return false;
     _ = state(server) orelse return false;
-    server.automatic_suspended ^= workspace.bit(workspace.active(server));
+    const id = workspace.active(server);
+    return desktop_layout_workspace_set(raw, id, server.automatic_suspended & workspace.bit(id) != 0);
+}
+
+/// Split placement, or floating, for one workspace while split mode is on.
+pub export fn desktop_layout_workspace_set(raw: *anyopaque, id: u32, split: bool) bool {
+    const server: *Server = @ptrCast(@alignCast(raw));
+    if (id == 0 or id > workspace.count or !server.automatic_layout or server.locker != null) return false;
+    _ = state(server) orelse return false;
+    const bit = workspace.bit(id);
+    if ((server.automatic_suspended & bit == 0) == split) return true;
+    server.automatic_suspended ^= bit;
     @import("native_repaint_origin.zig").emit(server, .auto_layout_desktop_layout_workspace_toggle);
+    note(server);
     return true;
 }
 

@@ -128,8 +128,10 @@ a result to launch, and press Escape to return to the focused window.
 Launch rechecks the desktop file. Only a new window owned by the launched
 process can take focus automatically. Matching the app ID alone ends the
 busy indication. This compact menu currently lacks live catalog refresh,
-history, settings results and the production window cards. The settings
-host, notification area, built-in authentication and login integration are outstanding.
+history, settings results and the production window cards. The
+notification area, built-in authentication and login integration are outstanding.
+The gear opens `rediwm-settings` when it is installed beside the desktop, and
+a small built-in panel otherwise.
 
 ## Build the standalone applications
 

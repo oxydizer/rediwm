@@ -16,6 +16,7 @@ const modes = @import("../output_modes.zig");
 const jobs = @import("../config_runtime/save_jobs.zig");
 const transformFromWl = @import("../output_transform_wl.zig").fromWl;
 const config_apply = @import("../config_runtime/apply.zig");
+const pointer_change = @import("../pointer_change.zig");
 const A = std.mem.Allocator;
 
 pub fn state(server: *Server, a: A) !protocol.Response {
@@ -140,17 +141,7 @@ fn pointers(server: *Server, a: A) ![]const settings.Pointer {
             },
             .persistent_id = pointer.persistentId(),
             .primary = primary,
-            .values = .{
-                .pointer_speed = libinput.getPointerSpeed(device),
-                .natural_scroll = libinput.getNaturalScroll(device),
-                .left_handed = libinput.getLeftHanded(device),
-                .tap_to_click = libinput.getTapToClick(device),
-                .tap_drag = libinput.getTapDrag(device),
-                .click_lock = libinput.getClickLock(device),
-                .tap_button_map = libinput.getTapButtonMap(device),
-                .tap_drag_fingers = libinput.getTapDragFingers(device),
-                .disable_while_typing = libinput.getDisableWhileTyping(device),
-            },
+            .values = pointer_change.read(config_apply.pointer_settings, device),
         });
     }
     return list.items;
@@ -257,33 +248,6 @@ fn appColors(server: *Server) settings.AppColors {
     return result;
 }
 
-fn setPointer(pointer: *Pointer, values: settings.PointerValues) !void {
-    var before: settings.PointerValues = .{};
-    inline for (config_apply.pointer_settings) |field| {
-        if (@field(values, field[0])) |value| {
-            @field(before, field[0]) = field[1](pointer.device) orelse {
-                try restorePointer(pointer, before);
-                return error.DeviceUnsupported;
-            };
-            if (field[2](pointer.device, value) != .applied) {
-                @field(before, field[0]) = null;
-                try restorePointer(pointer, before);
-                return error.DeviceRefused;
-            }
-        }
-    }
-}
-
-fn restorePointer(pointer: *Pointer, before: settings.PointerValues) !void {
-    var restored = true;
-    inline for (config_apply.pointer_settings) |field| {
-        if (@field(before, field[0])) |value| {
-            if (field[2](pointer.device, value) != .applied) restored = false;
-        }
-    }
-    if (!restored) return error.DeviceNotRestored;
-}
-
 pub fn run(server: *Server, client: ?*Client, request_id: ?protocol.RequestId, action: settings.Action) !protocol.Response {
     const caller = client orelse return .{ .err = "ClientRequired" };
     const reply: @import("../output/persist.zig").Reply = .{ .ipc = .{ .client_id = caller.id, .request_id = request_id } };
@@ -312,7 +276,7 @@ pub fn run(server: *Server, client: ?*Client, request_id: ?protocol.RequestId, a
         .desktop_mode => |mode| @import("../config_runtime/workspace_controls.zig").mode(server, mode, false) catch |err| return .{ .err = @errorName(err) },
         .pointer => |change| {
             const pointer = Pointer.find(&server.input, change.id) orelse return .{ .err = "UnknownDevice" };
-            setPointer(pointer, change.values) catch |err| return .{ .err = @errorName(err) };
+            pointer_change.set(config_apply.pointer_settings, pointer.device, change.values) catch |err| return .{ .err = @errorName(err) };
         },
         .pointer_restore => |id| {
             const pointer = Pointer.find(&server.input, id) orelse return .{ .err = "UnknownDevice" };

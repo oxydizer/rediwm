@@ -40,7 +40,7 @@ def launcher_commands(binary, root, wallpaper):
         yield program, *args.get(name, [])
     programs = set((binary.parent.parent / "programs").read_text().splitlines())
     helpers = {"rediwm-native-desktop", "rediwm-native-session", "rediwm-player",
-               "rediwm-files-terminal", "rediwm-share-picker", "rediwm-image-decode", "rediwm-recorder"}
+               "rediwm-files-terminal", "rediwm-keys", "rediwm-firewall-helper", "rediwm-share-picker", "rediwm-image-decode", "rediwm-recorder"}
     assert launched == programs - helpers, (launched, programs - helpers)
 
 

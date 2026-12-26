@@ -35,6 +35,10 @@ KMS timing state and submission events live in `native_kms_timing.zig`.
 The native taskbar host in `taskbar/native.zig` keeps the model and frame step.
 Layout, painting, input and inspection live in `taskbar/native_bar_*.zig`,
 with the integration tests in `taskbar/native_tests.zig`.
+rediwm-settings talks to the native desktop through `ipc/native_server.zig`
+(the socket) and `native_settings.zig` (state and actions, types shared with
+wlroots). `native_config_reload.zig` follows the config file, and
+`native_output_change.zig` tries, saves and rolls back display changes.
 
 Large types are spread over sibling files by concern. A TitleCase host keeps
 its methods in a lowercase directory: `Toplevel.zig` (`toplevel/`),

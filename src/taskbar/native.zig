@@ -110,6 +110,11 @@ clock_box: Box = .{},
 calendar: @import("native_calendar.zig") = .{},
 volume: @import("native_volume.zig") = .{},
 settings: @import("native_settings.zig") = .{},
+/// rediwm-settings, when it is installed. Without it the menu above opens.
+settings_app: ?struct {
+    context: *anyopaque,
+    open: *const fn (*anyopaque, @import("native_settings.zig").Page) void,
+} = null,
 volume_box: Box = .{},
 battery: @import("native_battery.zig") = .{},
 battery_box: Box = .{},
@@ -144,7 +149,11 @@ pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const con
     self.calendar.env = env;
     self.start.power_available = true;
     self.start.settings_available = true;
-    const loaded = prefs orelse return;
+    if (prefs) |loaded| self.applyPreferences(loaded);
+}
+
+/// The taskbar's part of the config, at the start and after each save.
+pub fn applyPreferences(self: *Bar, loaded: *const config.loader.Config) void {
     self.sections = loaded.compositor.taskbar_items;
     self.position = loaded.compositor.taskbar_position;
     self.alignment = loaded.compositor.taskbar_alignment;
@@ -156,9 +165,11 @@ pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const con
     self.region.clock_date_position = loaded.region.clock_date_position;
     if (a.dupeSentinel(u8, loaded.region.formats, 0)) |locale| {
         defer a.free(locale);
+        if (self.clock_locale) |old| c.freelocale(old);
         self.clock_locale = c.newlocale(c.LC_TIME_MASK, locale, null);
     } else |_| {}
-    if (loaded.taskbar_theme) |palette| ui.theme.taskbar_override = ui.theme.taskbarTokens(palette);
+    self.next_tick = 0;
+    ui.theme.taskbar_override = if (loaded.taskbar_theme) |palette| ui.theme.taskbarTokens(palette) else null;
 }
 
 pub fn attachIcons(self: *Bar, service: *icons.IconService) void {

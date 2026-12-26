@@ -11,6 +11,7 @@ const AccelProfile = types.AccelProfile;
 const PanModifier = types.PanModifier;
 const InputConfig = @import("loader.zig").InputConfig;
 const OutputConfig = @import("loader.zig").OutputConfig;
+const RegionConfig = @import("loader.zig").RegionConfig;
 
 pub fn outputsLayoutEql(first: []const OutputConfig, second: []const OutputConfig) bool {
     if (first.len != second.len) return false;
@@ -79,6 +80,17 @@ pub fn inputEql(first: InputConfig, second: InputConfig) bool {
             [2]f32 => if (left[0] != right[0] or left[1] != right[1]) return false,
             else => @compileError("no input equality for " ++ field_name),
         }
+    }
+    return true;
+}
+
+pub fn regionEql(first: RegionConfig, second: RegionConfig) bool {
+    inline for (@typeInfo(RegionConfig).@"struct".field_names) |field_name| {
+        const left = @field(first, field_name);
+        const right = @field(second, field_name);
+        if (@FieldType(RegionConfig, field_name) == []const u8) {
+            if (!std.mem.eql(u8, left, right)) return false;
+        } else if (left != right) return false;
     }
     return true;
 }

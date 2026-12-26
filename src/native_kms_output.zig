@@ -85,6 +85,10 @@ pub const Controller = struct {
     pending_damage: Box = .{},
     front: u1 = 0,
     enabled: bool = false,
+    // A blank frame proved the mode, before the first real one.
+    tried: bool = false,
+    // From the settings; the controller may not have it.
+    wanted_white: f32 = 0,
     pending: bool = false,
     dirty: bool = false,
     feedback: c.struct_wl_list = .{},
@@ -207,10 +211,10 @@ pub const Controller = struct {
             if (self.enabled) {
                 if (!c.kms_hdr_restore(self.hdr, 0, null)) server.failed = 1;
                 c.color_output_hdr(self.head(), 0, 0);
-            }
+            } else if (self.tried and c.drmModeSetCrtc(self.kms.fd, self.path.crtc, 0, 0, 0, null, 0, null) != 0) server.failed = 1;
             return self.dropHdr();
         }
-        if (self.enabled and c.drmModeSetCrtc(self.kms.fd, self.path.crtc, 0, 0, 0, null, 0, null) != 0) server.failed = 1;
+        if ((self.enabled or self.tried) and c.drmModeSetCrtc(self.kms.fd, self.path.crtc, 0, 0, 0, null, 0, null) != 0) server.failed = 1;
     }
 
     pub fn release(self: *Controller) void {
@@ -288,6 +292,14 @@ pub const Controller = struct {
     fn modeset(self: *Controller, fb: u32) bool {
         const path = &self.path;
         return c.drmModeSetCrtc(self.kms.fd, path.crtc, fb, 0, 0, &path.connector, 1, &path.timing) == 0;
+    }
+
+    // Asks the driver for the mode with a buffer nobody has drawn to. Refusal
+    // here still leaves room to return to the previous settings; a refusal
+    // of the first real frame ends the session.
+    pub fn tryMode(self: *Controller) bool {
+        self.tried = self.modeset(self.buffers[0].fb);
+        return self.tried;
     }
 
     fn pageFlip(self: *Controller, fb: u32) bool {

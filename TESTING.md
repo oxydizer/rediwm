@@ -224,9 +224,26 @@ standalone, nested and KMS-capable desktop executables for Pixman, GLES
 and Vulkan in a separate closure without wlroots. The Pixman lane runs
 pixel and pacing checks, Debug and ReleaseSafe desktop smoke checks,
 and the two simulated mixed-scale KMS layouts. It also checks the native
-pointer preference adapter and simulated input lane. The GLES and Vulkan
+pointer preference adapter and simulated input lane, and runs the real
+`rediwm-settings` against the simulated displays and pointers. The GLES and Vulkan
 lanes compile and link without driving a render node. The check inspects
 all executable dependency closures; it is not physical-session qualification.
+
+**Settings on the native desktop.** Build only the desktop and Settings,
+then drive the Settings window with injected pointer and key events:
+
+```sh
+zig build -Dnative-desktop=pixman -Dnative-kms=true -Dnative-apps=true \
+  --prefix zig-out/native-settings native-settings-app
+python3 tests/native_scene/kms.py --settings-only \
+  zig-out/native-settings/bin/rediwm-native-desktop
+```
+
+It needs no GPU, input device or session bus, and refuses to run as root.
+`tests/native_scene/settings_app.py` covers display mode, scale and
+arrangement, a mode the driver refuses, a save that fails, pointer changes
+and their rollback, workspaces, config edits from outside, previews, the
+lock, malformed requests, and that nothing wakes the compositor afterwards.
 
 On Arch Linux with the native development packages, Bubblewrap, enabled
 user namespaces and the Zig dependencies already in `zig-pkg`, run

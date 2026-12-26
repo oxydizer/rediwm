@@ -420,6 +420,7 @@ fn launchApp(self: *Worker, cmd: Command) !void {
             try args.append(mem, executable_path);
             if (cmd.shortcut_kind == .files_path and cmd.path.len > 0) try args.append(mem, cmd.path);
             if (cmd.shortcut_kind == .restore_alarms) try args.append(mem, "--restore-alarms");
+            if (cmd.shortcut_kind == .settings and cmd.path.len > 0) try args.appendSlice(mem, &.{ "--page", cmd.path });
         } else {
             try args.appendSlice(mem, try shortcuts.commandArgs(mem, cmd.shortcut_kind, cmd.value, &self.child_env));
         }

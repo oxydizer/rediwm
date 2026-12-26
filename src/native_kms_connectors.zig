@@ -70,8 +70,34 @@ fn choose(path: *Path, connector: *const c.drmModeConnector, settings: *const Se
 
 const Error = error{Unavailable};
 
+// The usable modes, best first within a size, each once.
+fn listModes(connector: *const c.drmModeConnector, info: *c.struct_desktop_output_info) void {
+    if (connector.count_modes <= 0) return;
+    next: for (connector.modes[0..@intCast(connector.count_modes)]) |*mode| {
+        if (info.mode_count == info.modes.len) return;
+        if (!usable(mode)) continue;
+        const listed: c.struct_desktop_output_mode = .{ .width = mode.hdisplay, .height = mode.vdisplay, .refresh_mhz = refresh(mode) };
+        for (info.modes[0..info.mode_count]) |known| if (std.meta.eql(known, listed)) continue :next;
+        info.modes[info.mode_count] = listed;
+        info.mode_count += 1;
+    }
+}
+
+fn record(fd: c_int, inventory: ?*c.struct_kms_inventory, connector: *const c.drmModeConnector, name: *const [48]u8) void {
+    const known = inventory orelse return;
+    if (known.count == c.MAX_HEADS) return;
+    const info: *c.struct_desktop_output_info = @ptrCast(&known.outputs[known.count]);
+    info.* = std.mem.zeroes(c.struct_desktop_output_info);
+    info.name = name.*;
+    info.physical_width = @intCast(connector.mmWidth);
+    info.physical_height = @intCast(connector.mmHeight);
+    if (@hasDecl(c, "kms_hdr_offered")) info.hdr_supported = c.kms_hdr_offered(fd, connector.connector_id);
+    listModes(connector, info);
+    known.count += 1;
+}
+
 // Null when the connector is disconnected or disabled in the settings.
-fn describe(connector: *const c.drmModeConnector, index: usize, host: *const Host, primary: *bool) Error!?Path {
+fn describe(fd: c_int, connector: *const c.drmModeConnector, index: usize, host: *const Host, primary: *bool, inventory: ?*c.struct_kms_inventory) Error!?Path {
     if (connector.connection != c.DRM_MODE_CONNECTED) return null;
     var path: Path = .{ .connector = connector.connector_id };
     const mode = &path.mode;
@@ -82,6 +108,7 @@ fn describe(connector: *const c.drmModeConnector, index: usize, host: *const Hos
     if (kind != null and connector.connector_type_id != 0)
         _ = c.snprintf(&mode.name, mode.name.len, "%s-%u", kind, connector.connector_type_id);
     c.output_name(mode, @intCast(index));
+    record(fd, inventory, connector, &mode.name);
     var settings: Settings = undefined;
     host.monitor_settings.?(host.context, &mode.name, &settings);
     if (!settings.enabled) return null;
@@ -98,7 +125,8 @@ fn describe(connector: *const c.drmModeConnector, index: usize, host: *const Hos
 
 const DiscoveryPolicy = enum { idle_only, probe, managed_takeover };
 
-fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MAX_HEADS]Path) Error!usize {
+fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MAX_HEADS]Path, inventory: ?*c.struct_kms_inventory) Error!usize {
+    if (inventory) |known| known.count = 0;
     const resources: *c.drmModeRes = c.drmModeGetResources(fd) orelse return error.Unavailable;
     defer c.drmModeFreeResources(resources);
     if (resources.count_crtcs <= 0 or resources.count_crtcs > max_crtcs) return error.Unavailable;
@@ -122,7 +150,7 @@ fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MA
         const connector: *c.drmModeConnector = c.drmModeGetConnector(fd, resources.connectors[i]) orelse return error.Unavailable;
         defer c.drmModeFreeConnector(connector);
         var first = false;
-        const path = try describe(connector, i, host, &first) orelse continue;
+        const path = try describe(fd, connector, i, host, &first, inventory) orelse continue;
         if (count == c.MAX_HEADS) return error.Unavailable;
         if (first and primary == null) primary = count;
         paths[count] = path;
@@ -150,16 +178,16 @@ fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MA
     return count;
 }
 
-export fn kms_discover(fd: c_int, require_idle: bool, host: *const Host, paths: *[c.MAX_HEADS]Path) c_int {
-    return @intCast(discover(fd, if (require_idle) .idle_only else .probe, host, paths) catch return -1);
+export fn kms_discover(fd: c_int, require_idle: bool, host: *const Host, paths: *[c.MAX_HEADS]Path, inventory: ?*c.struct_kms_inventory) c_int {
+    return @intCast(discover(fd, if (require_idle) .idle_only else .probe, host, paths, inventory) catch return -1);
 }
 
 // Only the libseat-enabled path calls this entry point. Read-only DRM
 // discovery is not proof of authority to replace a previous scanout.
-export fn kms_discover_managed(fd: c_int, host: *const Host, paths: *[c.MAX_HEADS]Path) c_int {
+export fn kms_discover_managed(fd: c_int, host: *const Host, paths: *[c.MAX_HEADS]Path, inventory: ?*c.struct_kms_inventory) c_int {
     if (c.drmIsMaster(fd) != 1) {
         std.debug.print("KMS managed seat has no DRM master authority\n", .{});
         return -1;
     }
-    return @intCast(discover(fd, .managed_takeover, host, paths) catch return -1);
+    return @intCast(discover(fd, .managed_takeover, host, paths, inventory) catch return -1);
 }

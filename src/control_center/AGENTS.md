@@ -18,9 +18,11 @@ helpers (and `panel.ControlCenter`); `sections/` one file per page.
    them may run is behind `service_host.in_settings`.
 3. **Only the compositor knows or does it:** add a field to `State` or a case
    to `Action` in `src/ipc/protocol_settings.zig`, and the compositor's half in
-   `src/ipc/settings_state.zig`. Reads come from `server.state`, changes go
+   `src/ipc/settings_state.zig`, and in `src/native_settings.zig` for the
+   native desktop. What one of them cannot do answers `Unsupported`; the page
+   stays usable. Reads come from `server.state`, changes go
    through `server.link.act`. Whatever changes that state in the compositor
-   calls `Server.settingsChanged()`.
+   calls `Server.settingsChanged()` (native: `native_settings.changed`).
 
 `server.state` is replaced whole by each answer. The open page may keep slices
 of it until it is rebuilt (`retireState`); nothing else may.

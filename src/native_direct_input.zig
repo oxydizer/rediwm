@@ -6,7 +6,12 @@ const wl = @import("native_resource.zig");
 const motions = @import("native_direct_motion.zig");
 const strict_dwt = @import("input/strict_dwt.zig");
 const pointer_devices = @import("native_direct_pointer.zig");
+const touch_devices = @import("native_direct_touch.zig");
+const state_note = @import("native_state_note.zig");
+const note = state_note.changed;
+const HeldKeys = @import("native_held_keys.zig").For(?*c.struct_libinput_device);
 const keyboard_group = @import("native_keyboard_group.zig");
+const switcher = @import("native_switcher.zig");
 const alloc = std.heap.c_allocator;
 const Seat = c.struct_seat;
 const Server = c.struct_server;
@@ -42,9 +47,13 @@ const Input = struct {
     touch_settings: c.struct_direct_touches = .{},
     state: ?*c.struct_xkb_state = null,
     arrow: ?*c.pixman_image_t = null,
+    // Distinct from a client image's revisions, so a new arrow is uploaded.
+    arrow_revision: u64 = 0,
     keyboards: i32 = 0,
     pointers: i32 = 0,
     touches: i32 = 0,
+    // Every keyboard, and the keys down on it whoever consumed them.
+    held: HeldKeys = .{},
     // Only verified, live physical keyboards and touchpads appear here.
     physical: std.AutoHashMapUnmanaged(*c.struct_libinput_device, Physical) = .empty,
     collecting_probe: bool = false,
@@ -91,6 +100,54 @@ const Input = struct {
         handlers.enter.?(self.seat, null, 0, null, &keys);
         self.emitModifiers();
         return true;
+    }
+
+    fn makeArrow(settings: *const c.struct_input_settings) ?*c.pixman_image_t {
+        return c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, settings.width, settings.height, @constCast(settings.arrow), settings.width * 4);
+    }
+
+    // Take the host's current keymap, repeat and arrow while no key is down.
+    // The devices, their settings and the pointer position stay as they are.
+    fn reloadKeyboard(self: *Input) bool {
+        const server: *Server = self.seat.server;
+        const host = server.desktop_input;
+        var next: c.struct_input_settings = .{};
+        if (!host.*.input_settings.?(host.*.context, &next)) return false;
+        const arrow = makeArrow(&next) orelse {
+            c.xkb_keymap_unref(@ptrCast(next.keymap));
+            return false;
+        };
+        if (self.arrow) |old| _ = c.pixman_image_unref(old);
+        self.arrow = arrow;
+        self.arrow_revision += 1;
+        const previous = self.settings;
+        self.settings = next;
+        if (sameKeymap(@ptrCast(previous.keymap), @ptrCast(next.keymap)) or self.state == null) {
+            if (self.state != null and (previous.rate != next.rate or previous.delay != next.delay))
+                c.seat_keyboard_events.repeat_info.?(self.seat, null, next.rate, next.delay);
+        } else {
+            const old_state = self.state;
+            if (!self.startKeyboard()) {
+                // Keep typing with the keymap every client already has.
+                if (self.state != old_state) if (self.state) |state| c.xkb_state_unref(state);
+                self.state = old_state;
+                c.xkb_keymap_unref(@ptrCast(next.keymap));
+                self.settings.keymap = previous.keymap;
+                return true;
+            }
+            c.xkb_state_unref(old_state);
+        }
+        c.xkb_keymap_unref(@ptrCast(previous.keymap));
+        if (server.batch_frames) @import("native_repaint_origin.zig").emit(server, .direct_input_capabilities);
+        return true;
+    }
+
+    fn sameKeymap(first: ?*c.struct_xkb_keymap, second: ?*c.struct_xkb_keymap) bool {
+        const one = c.xkb_keymap_get_as_string(first, c.XKB_KEYMAP_FORMAT_TEXT_V1);
+        defer c.free(one);
+        const two = c.xkb_keymap_get_as_string(second, c.XKB_KEYMAP_FORMAT_TEXT_V1);
+        defer c.free(two);
+        return one != null and two != null and c.strcmp(one, two) == 0;
     }
 
     fn capabilities(self: *Input) bool {
@@ -185,7 +242,10 @@ const Input = struct {
             } else self.removePhysical(physical_device);
         }
         const delta: i32 = if (added) 1 else -1;
-        if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_KEYBOARD) != 0) self.keyboards += delta;
+        if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_KEYBOARD) != 0) {
+            if (added) self.held.add(alloc, device) catch return false else self.releaseKeys(device);
+            self.keyboards += delta;
+        }
         if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_TOUCH) != 0) {
             if (added) {
                 var collision: bool = undefined;
@@ -205,7 +265,20 @@ const Input = struct {
                 c.direct_pointer_removed(&self.pointer_settings, device);
             } else if (!c.direct_pointer_added(&self.pointer_settings, device)) return false;
         }
+        note(self.seat.server);
         return self.capabilities();
+    }
+
+    // libinput normally releases keys before it removes their keyboard. Finish
+    // what it did not, so that no key stays down for the seat or a client.
+    fn releaseKeys(self: *Input, device: ?*c.struct_libinput_device) void {
+        const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+        const left = self.held.remove(device);
+        // Losing the keyboard is not a choice of the window that was selected.
+        if (left.findFirstSet() != null) switcher.dismiss(self.seat);
+        var codes = left.iterator(.{});
+        while (codes.next()) |code| self.sendKey(@intCast(code), false, time);
+        if (!self.held.any()) state_note.settled(self.seat.server);
     }
 
     fn key(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_keyboard) void {
@@ -217,10 +290,17 @@ const Input = struct {
             if (physical.keyboard) |*keyboard|
                 keyboard.observe(code, pressed, c.libinput_event_keyboard_get_time_usec(event));
         };
-        const state = self.state orelse return;
+        self.held.observe(device, code, pressed);
+        // After the release has been delivered with the keymap of its press.
+        defer if (!pressed and !self.held.any()) state_note.settled(self.seat.server);
         if (c.libinput_event_keyboard_get_seat_key_count(event) != @intFromBool(pressed)) return;
+        self.sendKey(code, pressed, c.libinput_event_keyboard_get_time(event));
+    }
+
+    fn sendKey(self: *Input, code: u32, pressed: bool, time: u32) void {
+        const state = self.state orelse return;
         const handlers = &c.seat_keyboard_events;
-        handlers.key.?(self.seat, null, 0, c.libinput_event_keyboard_get_time(event), code, @intFromBool(pressed));
+        handlers.key.?(self.seat, null, 0, time, code, @intFromBool(pressed));
         if (c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP) == 0) return;
         self.emitModifiers();
     }
@@ -315,14 +395,15 @@ const Input = struct {
         const target = &seat.touch;
         const handlers = &c.seat_touch_events;
         if (kind == c.LIBINPUT_EVENT_TOUCH_FRAME) return handlers.frame.?(target, null);
-        var mapping: c.struct_touch_mapping = undefined;
-        // A preferred connector may be disconnected; the stored preference
-        // survives, but this device must not interact with a different display.
-        if (!c.direct_touch_mapping(&self.touch_settings, device, seat.server, &mapping)) return c.idle_activity(seat);
+        // A contact ends wherever its device points by now.
         if (kind == c.LIBINPUT_EVENT_TOUCH_CANCEL) return handlers.cancel.?(target, null);
         const time = c.libinput_event_touch_get_time(event);
         const id = c.libinput_event_touch_get_seat_slot(event);
         if (kind == c.LIBINPUT_EVENT_TOUCH_UP) return handlers.up.?(target, null, 0, time, id);
+        var mapping: c.struct_touch_mapping = undefined;
+        // A preferred connector may be disconnected; the stored preference
+        // survives, but this device must not interact with a different display.
+        if (!c.direct_touch_mapping(&self.touch_settings, device, seat.server, &mapping)) return c.idle_activity(seat);
         const local_x = c.libinput_event_touch_get_x_transformed(event, @intCast(c.direct_touch_input_width(&mapping)));
         const local_y = c.libinput_event_touch_get_y_transformed(event, @intCast(c.direct_touch_input_height(&mapping)));
         var px: f64 = undefined;
@@ -374,7 +455,7 @@ const Input = struct {
             host.touch_info == null or host.touch_output == null or
             !host.input_settings.?(host.context, &self.settings)) return false;
         const settings = &self.settings;
-        self.arrow = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, settings.width, settings.height, @constCast(settings.arrow), settings.width * 4) orelse return false;
+        self.arrow = makeArrow(settings) orelse return false;
         const udev = c.udev_new() orelse return false;
         self.context = c.libinput_udev_create_context(&interface, self, udev);
         _ = c.udev_unref(udev);
@@ -461,6 +542,38 @@ fn setKeyboardGroup(context: ?*anyopaque, group: u32) callconv(.c) bool {
 fn refreshPointerSettings(context: ?*anyopaque) callconv(.c) void {
     const input: *Input = @ptrCast(@alignCast(context orelse return));
     c.direct_pointers_refresh(&input.pointer_settings);
+    // Contacts began in the old coordinates. End them before the next motion.
+    if (touch_devices.refresh(&input.touch_settings)) input.cancelTouch();
+}
+
+fn refreshKeyboard(context: ?*anyopaque) callconv(.c) bool {
+    const input: *Input = @ptrCast(@alignCast(context orelse return false));
+    if (input.held.any()) {
+        input.seat.server.*.settings_waiting = true;
+        return false;
+    }
+    return input.reloadKeyboard();
+}
+
+fn listDevices(context: ?*anyopaque, out: [*c]c.struct_desktop_input_device, capacity: usize) callconv(.c) usize {
+    const input: *Input = @ptrCast(@alignCast(context orelse return 0));
+    const pointers = pointer_devices.list(&input.pointer_settings, out[0..capacity]);
+    return pointers + touch_devices.list(&input.touch_settings, input.seat.server, out[pointers..capacity]);
+}
+
+// The layout changed with the devices running: finish touches begun in the
+// old coordinates and keep the pointer on a display.
+export fn direct_input_relocated(handle: ?*c.struct_direct_input) void {
+    const input: *Input = @ptrCast(@alignCast(handle orelse return));
+    const seat = input.seat;
+    if (input.touches != 0) input.cancelTouch();
+    if (input.pointers == 0 and input.touches == 0) return;
+    input.motion.valid = false;
+    var x = c.wl_fixed_to_double(seat.x);
+    var y = c.wl_fixed_to_double(seat.y);
+    c.output_clamp(seat.server, &x, &y);
+    const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+    c.seat_motion(seat, null, time, c.wl_fixed_from_double(x), c.wl_fixed_from_double(y));
 }
 
 export fn direct_input_probe_poll(handle: ?*c.struct_direct_input, timeout_ms: c_int, event_ns: *u64, count: *u64) bool {
@@ -511,6 +624,8 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
         input.seat.server.*.direct_input_owner = null;
         input.seat.server.*.change_keyboard_group = null;
         input.seat.server.*.refresh_pointer_settings = null;
+        input.seat.server.*.refresh_keyboard = null;
+        input.seat.server.*.input_devices = null;
     }
     if (input.events) |events| _ = c.wl_event_source_remove(events);
     input.keyboards = 0;
@@ -519,6 +634,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     if (input.seat.server.*.publish != null) _ = input.capabilities();
     input.seat.cursor.local = false;
     input.physical.deinit(alloc);
+    input.held.deinit(alloc);
     c.direct_pointers_finish(&input.pointer_settings);
     c.direct_touches_finish(&input.touch_settings);
     // Closing the context returns its open devices through closeDevice.
@@ -542,6 +658,8 @@ export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.s
         server.direct_input_owner = input;
         server.change_keyboard_group = setKeyboardGroup;
         server.refresh_pointer_settings = refreshPointerSettings;
+        server.refresh_keyboard = refreshKeyboard;
+        server.input_devices = listDevices;
         return @ptrCast(input);
     }
     direct_input_stop(@ptrCast(input));
@@ -561,6 +679,7 @@ export fn direct_input_cursor(handle: ?*c.struct_direct_input, head: *const c.st
         if (hover != target) return .{};
     }
     var result: Cursor = .{ .image = input.arrow };
+    if (input.arrow_revision != 0) result.stamp.revision = (1 << 63) | input.arrow_revision;
     var x = input.settings.hotspot_x;
     var y = input.settings.hotspot_y;
     var width = input.settings.width;

@@ -124,6 +124,8 @@ pub const Settings = struct {
     region: config.RegionConfig = .{},
     initialized: bool = false,
     last_second: i64 = -1,
+    /// Config text to use instead of the file's: a preview nobody saved.
+    preview: ?[]const u8 = null,
 
     const Stamp = struct { ino: u64, size: i64, sec: i64, nsec: i64 };
 
@@ -198,7 +200,8 @@ pub const Settings = struct {
         self.region = .{};
         for (paths, 0..) |path, i| {
             const file = path orelse continue;
-            const bytes = std.Io.Dir.cwd().readFileAlloc(io, file, arena.allocator(), .limited(1 << 20)) catch continue;
+            const unsaved = if (i == 0) self.preview else null;
+            const bytes = unsaved orelse std.Io.Dir.cwd().readFileAlloc(io, file, arena.allocator(), .limited(1 << 20)) catch continue;
             if (i == 0) {
                 self.animations = parseAnimations(bytes);
                 var cfg = if (self.env) |env| config.loadFromBytes(arena.allocator(), bytes, file, env, io) catch null else config.parse(arena.allocator(), bytes, file) catch null;

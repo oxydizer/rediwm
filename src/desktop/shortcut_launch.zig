@@ -3,7 +3,7 @@
 //! resolved at execution time, not from stale launcher UI strings.
 const std = @import("std");
 
-pub const Kind = enum { file_manager, terminal, shell, custom, monitor, files_path, restore_alarms };
+pub const Kind = enum { file_manager, terminal, shell, custom, monitor, files_path, restore_alarms, settings, argv };
 
 pub fn classify(command: []const u8) Kind {
     if (std.mem.eql(u8, command, "rediwm-files") or std.mem.eql(u8, command, "default-file-manager")) return .file_manager;
@@ -17,6 +17,7 @@ pub fn builtin(kind: Kind) ?[]const u8 {
         .terminal => "rediwm-terminal",
         .monitor => "rediwm-monitor",
         .restore_alarms => "rediwm-clock",
+        .settings => "rediwm-settings",
         else => null,
     };
 }
@@ -30,6 +31,14 @@ pub fn commandArgs(a: std.mem.Allocator, kind: Kind, command: []const u8, env: *
             break :blk args;
         },
         .custom => @import("config").shortcut_command.parse(a, command, env),
+        // Ready-made arguments, joined with NUL for the queue.
+        .argv => blk: {
+            var args: std.ArrayList([]const u8) = .empty;
+            var parts = std.mem.splitScalar(u8, command, 0);
+            while (parts.next()) |part| try args.append(a, part);
+            if (args.items[0].len == 0) return error.InvalidCommand;
+            break :blk args.items;
+        },
         else => error.InvalidCommand,
     };
 }
@@ -57,5 +66,10 @@ test "native shortcut launch distinguishes preferences, managed argv and legacy 
     try t.expectEqual(@as(usize, 4), direct.len);
     try t.expectEqualStrings("/home/Test User", direct[1]);
     try t.expectEqualStrings(";", direct[2]);
+    const ready = try commandArgs(mem, .argv, "tool\x00a b\x00", &env);
+    try t.expectEqual(@as(usize, 3), ready.len);
+    try t.expectEqualStrings("a b", ready[1]);
+    try t.expectEqualStrings("", ready[2]);
+    try t.expectError(error.InvalidCommand, commandArgs(mem, .argv, "", &env));
     try t.expectError(error.InvalidCommand, commandArgs(mem, .custom, "broken 'quote", &env));
 }

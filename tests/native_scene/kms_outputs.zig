@@ -90,7 +90,7 @@ fn mode(width: u16, height: u16, clock: u32, flags: u32, kind: u32) c.drmModeMod
     return .{ .hdisplay = width, .vdisplay = height, .htotal = 2000, .vtotal = 1000, .clock = clock, .flags = flags, .type = kind };
 }
 fn discover(paths: *[c.MAX_HEADS]c.struct_kms_path) !c_int {
-    const count = c.kms_discover(3, true, &host, paths);
+    const count = c.kms_discover(3, true, &host, paths, null);
     try expect(live == 0);
     return count;
 }
@@ -123,7 +123,7 @@ test "connectors yield controllers, the primary leads and every failure releases
     connectors = &.{.{ .possible = 7 }};
     busy = crtc_base + 2;
     try expect(try discover(&paths) == -1);
-    try expect(c.kms_discover(3, false, &host, &paths) == 1 and live == 0);
+    try expect(c.kms_discover(3, false, &host, &paths, null) == 1 and live == 0);
     busy = null;
     missing_connector = 0;
     try expect(try discover(&paths) == -1);
@@ -155,26 +155,26 @@ test "managed takeover requires master and covers existing scanout" {
     connectors = &.{.{ .possible = 3 }};
     busy = crtc_base + 1;
     master = false;
-    try expect(c.kms_discover_managed(3, &host, &paths) == -1 and live == 0);
+    try expect(c.kms_discover_managed(3, &host, &paths, null) == -1 and live == 0);
     master = true;
     // Preserve the inherited-FD refusal even if the caller has master.
     try expect(try discover(&paths) == -1);
-    try expect(c.kms_discover_managed(3, &host, &paths) == 1 and live == 0);
+    try expect(c.kms_discover_managed(3, &host, &paths, null) == 1 and live == 0);
     try expect(paths[0].crtc == crtc_base + 1);
     // A framebuffer alone also counts as active.
     busy = null;
     busy_fb = crtc_base;
-    try expect(c.kms_discover_managed(3, &host, &paths) == 1 and live == 0);
+    try expect(c.kms_discover_managed(3, &host, &paths, null) == 1 and live == 0);
     try expect(paths[0].crtc == crtc_base);
     // An active controller that cannot be covered must fail before modeset.
     connectors = &.{.{ .possible = 2 }};
-    try expect(c.kms_discover_managed(3, &host, &paths) == -1 and live == 0);
+    try expect(c.kms_discover_managed(3, &host, &paths, null) == -1 and live == 0);
     // Two currently active controllers cannot be covered by one output.
     connectors = &.{.{ .possible = 3 }};
     busy = crtc_base + 1;
-    try expect(c.kms_discover_managed(3, &host, &paths) == -1 and live == 0);
+    try expect(c.kms_discover_managed(3, &host, &paths, null) == -1 and live == 0);
     connectors = &.{ .{ .possible = 3 }, .{ .possible = 1 } };
-    try expect(c.kms_discover_managed(3, &host, &paths) == 2 and live == 0);
+    try expect(c.kms_discover_managed(3, &host, &paths, null) == 2 and live == 0);
 }
 
 test "mode selection prefers an exact request, then the fastest match, then the preferred timing" {
@@ -319,6 +319,8 @@ test "HDR transactions test first, keep state on refusal and restore the previou
     for ([_][]const u8{ "EDID", "HDR_OUTPUT_METADATA", "type", "FB_ID", "Colorspace", "max bpc" }) |name| {
         hidden = name;
         try expect(c.kms_hdr_create(3, &path, &limits) == null and live == 0);
+        const known = c.strcmp(name.ptr, "EDID") != 0 and c.strcmp(name.ptr, "HDR_OUTPUT_METADATA") != 0;
+        try expect(c.kms_hdr_offered(3, path.connector) == known and live == 0);
     }
     hidden = "";
     previous_metadata = 5;

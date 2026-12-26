@@ -23,6 +23,7 @@ pub fn sourceSelect(context: *anyopaque, group: u32) bool {
 
 pub fn sourceChanged(context: *anyopaque) void {
     const self = from(context);
+    @import("native_settings.zig").changed(self);
     self.bar.network_presence.input_sources = self.sources.list.len > 1;
     self.bar.sources.changed();
     if (self.guard) |guard| guard.setLayoutLabel(self.sources.activeLayoutLabel());
@@ -66,6 +67,7 @@ pub fn profileManual(_: *anyopaque) void {}
 
 pub fn profileChanged(context: *anyopaque) void {
     const self = from(context);
+    @import("native_settings.zig").changed(self);
     self.bar.battery.changed();
     if (self.bar.battery.open) notificationChanged(context);
 }
@@ -109,6 +111,7 @@ pub fn updateNetworkAuthorization(self: *Host) void {
 
 pub fn batteryChanged(context: *anyopaque, state: @import("taskbar/battery.zig").State) void {
     const self = from(context);
+    @import("native_settings.zig").changed(self);
     _ = self.bar.applyBattery(state);
     const i18n = @import("i18n");
     switch (self.battery_warning.update(state)) {
@@ -131,6 +134,7 @@ pub fn batteryChanged(context: *anyopaque, state: @import("taskbar/battery.zig")
 
 pub fn audioChanged(context: ?*anyopaque) void {
     const self = from(context);
+    @import("native_settings.zig").audioChanged(self);
     self.osd.refreshAudio(&self.audio.snapshot);
     self.bar.dirty = true;
     if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);

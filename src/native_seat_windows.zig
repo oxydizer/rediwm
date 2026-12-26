@@ -341,6 +341,7 @@ fn switchTo(seat: *Seat, id: u32) bool {
     c.window_refresh(server);
     server.*.full_repaint = true;
     @import("native_repaint_origin.zig").emit(server, .seat_windows_switch_to);
+    @import("native_state_note.zig").changed(server);
     return true;
 }
 
@@ -367,6 +368,7 @@ fn moveTo(seat: *Seat, id: u32) bool {
     c.window_refresh(server);
     server.*.full_repaint = true;
     @import("native_repaint_origin.zig").emit(server, .seat_windows_move_to);
+    @import("native_state_note.zig").changed(server);
     return true;
 }
 
@@ -387,7 +389,7 @@ export fn desktop_workspace_cycle(server: *c.struct_server, forward: bool) bool 
 
 export fn desktop_workspace_state(server: *c.struct_server, state: *c.struct_desktop_workspace_state) void {
     const id = workspace.active(server);
-    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0 };
+    state.* = .{ .enabled = server.workspace_enabled, .split_mode = server.automatic_layout, .split_active = server.automatic_layout and server.automatic_suspended & workspace.bit(id) == 0, .current = id, .existing = server.workspace_existing | workspace.bit(id), .occupied = 0, .floating = server.automatic_suspended };
     var windows = wl.Surfaces.init(&server.surfaces);
     while (windows.next()) |surface| {
         if (surface.owner != null or !presentAny(surface)) continue;
