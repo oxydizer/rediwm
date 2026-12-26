@@ -203,6 +203,20 @@ pub const Observation = struct {
         return true;
     }
 
+    /// Borrowed checked strings owned by this observation. They identify
+    /// the pending read-only manager queries; they grant no input authority.
+    pub fn uniqueOwner(self: *const Observation) []const u8 {
+        return self.owner.value();
+    }
+
+    pub fn selectedPath(self: *const Observation) ?[]const u8 {
+        return if (self.path.len != 0) self.path.value() else null;
+    }
+
+    pub fn stateComplete(self: *const Observation) bool {
+        return !self.retired and self.path.len != 0 and self.subscriptions == all_subscriptions and self.fields == all_fields;
+    }
+
     pub fn ready(self: *const Observation, challenge: Challenge, lease: Lease, current_manager_generation: u64) bool {
         return !self.retired and checked.current(current_manager_generation, self.ticket.manager_generation) and self.ticket.challenge.eql(challenge) and challenge.lease_generation == lease.generation and
             self.uid == lease.uid and std.mem.eql(u8, self.session.value(), lease.session) and
