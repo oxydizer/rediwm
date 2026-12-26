@@ -1,5 +1,7 @@
-//! Linux native first-page TIFF decoding. Other variants use the legacy loader.
+//! First-page TIFF decoding. Plain RGB files are read row by row (`load`);
+//! every other kind libtiff knows is decoded whole (`loadAny`).
 const std = @import("std");
+const Whole = @import("photo.zig").Whole;
 
 pub const Box = struct { w: i32, h: i32 };
 pub const Raster = extern struct {
@@ -11,6 +13,27 @@ pub const Raster = extern struct {
 };
 extern fn rediwm_has_native_tiff() c_int;
 extern fn rediwm_decode_tiff([*]const u8, usize, c_int, c_int, i64, *Raster) c_int;
+
+extern fn rediwm_decode_tiff_any([*]const u8, usize, i64, *Raster, *c_int, *?[*]u8, *usize) c_int;
+
+pub fn loadAny(bytes: []const u8, limit: usize) !Whole {
+    var raster: Raster = undefined;
+    var orientation: c_int = 1;
+    var icc: ?[*]u8 = null;
+    var icc_len: usize = 0;
+    return switch (rediwm_decode_tiff_any(bytes.ptr, bytes.len, @intCast(limit), &raster, &orientation, &icc, &icc_len)) {
+        0 => .{
+            .pixels = raster.pixels.?[0 .. @as(usize, @intCast(raster.w)) * @as(usize, @intCast(raster.h))],
+            .w = @intCast(raster.w),
+            .h = @intCast(raster.h),
+            .orientation = @intCast(orientation),
+            .icc = if (icc) |profile| profile[0..icc_len] else null,
+        },
+        1 => error.UnsupportedFormat,
+        2, 4 => error.ImageTooLarge,
+        else => error.InvalidImage,
+    };
+}
 
 pub fn load(bytes: []const u8, box: ?Box, max_pixels: i64) !?Raster {
     if (bytes.len < 4 or

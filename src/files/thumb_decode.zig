@@ -3,11 +3,11 @@
 //! context, so the worker threads in `thumbs.zig` and the tests share them;
 //! nothing here touches Cairo or Wayland.
 const std = @import("std");
+const builtin = @import("builtin");
 const c = @import("c_gfx");
 const decode = @import("../images/decode.zig");
 const metadata = @import("../images/metadata.zig");
 const scale = @import("../images/scale.zig");
-const worker = @import("../images/svg_client.zig");
 const tc = @import("c_thumb_codec");
 const platform = @import("platform");
 
@@ -394,14 +394,14 @@ test "video helper timeout terminates the child process" {
 }
 
 fn fromOriginal(io: ?std.Io, path: [:0]const u8, edge: i32) ?Outcome {
-    // Foreign files belong in the isolated worker, one process each. Without it
-    // the codecs run here, ahead of the slower GdkPixbuf.
-    if (io == null or !worker.installed()) {
+    // Foreign files belong in the isolated worker, one process each. FreeBSD has
+    // none, so the codecs run here, ahead of the slower GdkPixbuf.
+    if (builtin.os.tag != .linux) {
         if (decodeNative(path, edge)) |result| return result;
     }
     var meta: decode.Meta = .{};
     const image = decode.loadWith(path, .{
-        .io = io,
+        .io = io orelse return null,
         .box = .{ .w = edge, .h = edge },
         .max_pixels = max_pixels,
         .max_pixels_jpeg = max_pixels_jpeg,

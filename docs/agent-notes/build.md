@@ -48,8 +48,12 @@ wlroots bindings in `src/wlr/AGENTS.md`.
   --undefined-only` on `rediwm` must show no `gdk_pixbuf_*`, and on Linux it
   links no libjpeg or libwebp. `python3 tests/wallpaper_codec.py` checks the
   codec against Pillow (`--sanitize` adds ASan/UBSan), and
-  `python3 tests/photo_decode.py` the worker. Files and Images still fall back
-  to GdkPixbuf for the formats the worker lacks (`src/files/AGENTS.md`).
+  `python3 tests/photo_decode.py` and `tests/format_decode.py` the worker.
+  Files and Images decode everything there too. Only FreeBSD, which has no
+  worker, builds and links GdkPixbuf (`src/images/pixbuf.zig`).
+* **libheif is optional and opened at run time** (`src/images/heif.zig`), only
+  by the worker and only for a HEIC or AVIF file. Never link it: a missing
+  library would then stop every picture.
   Still decoded in the compositor: icons that `png.zig` refuses, through Cairo.
 * `png.zig` reads only 8-bpc non-interlaced truecolor(+alpha).
 
@@ -97,8 +101,7 @@ notifications, bundled apps and test fixtures have their own dependencies.
 
 The native player, the torrent helper and Files' MPRIS link do not use GIO. Test direct ELF
 dependencies after a normal Linux build with
-`python3 tests/native_player_dependencies.py`. Files still uses GdkPixbuf,
-GLib and GObject for its image fallback; a distro library can load GIO
-transitively. PDF printing uses the native D-Bus module, and `rediwm-pdf` needs
+`python3 tests/native_player_dependencies.py`. Files and Images link no GLib on
+Linux; a distro library can load it transitively. PDF printing uses the native D-Bus module, and `rediwm-pdf` needs
 GLib and GObject for Poppler. This is not a claim that the full install lacks
 GIO: the optional GSettings helper retains it.

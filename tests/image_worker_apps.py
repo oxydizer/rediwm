@@ -68,7 +68,7 @@ def prepare_shim(prefix, stage):
 def fixture(tmp, kind):
     directory = tmp / kind
     directory.mkdir()
-    extension = "tif" if kind == "tiff" else kind
+    extension = {"tiff": "tif", "pnm": "ppm", "heif": "avif"}.get(kind, kind)
     path = directory / f"source.{extension}"
     image = Image.new("RGB", (384, 192), SOURCE)
     other = Image.new("RGB", image.size, (40, 180, 65))
@@ -79,9 +79,23 @@ def fixture(tmp, kind):
         image.save(path, save_all=True, append_images=[other])
     elif kind == "webp":
         image.save(path, lossless=True)
+    elif kind == "heif":
+        # Pillow writes AVIF only since 11.3.
+        png = directory.parent / "heif-source.png"
+        image.save(png)
+        if not shutil.which("heif-enc") or subprocess.run(["heif-enc", "-A", "-q", "95", "-o", path, png], capture_output=True).returncode:
+            path.write_bytes(b"")
+    elif kind == "ico":
+        image.resize((256, 128)).save(path, sizes=[(256, 128)])
     else:
         image.save(path)
     return path
+
+
+def have_heif(source, real):
+    with source.open("rb") as stream:
+        return subprocess.run([real, "0", "0", "1000000", "heif"], stdin=stream,
+                              capture_output=True, timeout=30).returncode == 0
 
 
 def wait_display(tmp):
@@ -151,7 +165,7 @@ def run(prefix, allow_old_tiff):
                     proc.wait(timeout=5)
                     wait_for(lambda: window(name) is None, f"{name} still mapped")
 
-                for kind in ("jpeg", "png", "svg", "webp", "bmp", "gif", "tiff"):
+                for kind in ("jpeg", "png", "svg", "webp", "bmp", "gif", "tiff", "ico", "pnm", "heif"):
                     source = fixture(tmp, kind)
                     if kind == "tiff" and allow_old_tiff:
                         with source.open("rb") as stream:
@@ -160,6 +174,9 @@ def run(prefix, allow_old_tiff):
                         if check.returncode == 5:
                             print("SKIP TIFF: old or unsupported libtiff")
                             continue
+                    if kind == "heif" and not have_heif(source, real):
+                        print("SKIP HEIC and AVIF: needs libheif and heif-enc with AV1")
+                        continue
                     witness = tmp / f"{kind}.witness"
                     app_env = {"REDIWM_WORKER_WITNESS_KIND": kind,
                                "REDIWM_WORKER_WITNESS_LOG": str(witness),
