@@ -818,11 +818,12 @@ def check_night_light(clint, ui, displays, server, commands, root):
     wait(lambda: (root / REFUSE_REQUEST).read_text().split()[1] == "0", "both displays without memory")
     check_idle(server, displays)
     assert displays.count("gamma") == count
-    # At work for the ordinary flip as well: that frame waits, and no other.
+    # At work for the ordinary flip as well: that frame is offered again until
+    # it is taken, and no other goes before it.
     refuse.write_text(f"{errno.EBUSY} 1 ")
-    (root / REFUSE_FLIP).write_text(f"{errno.EBUSY} 1 ")
+    (root / REFUSE_FLIP).write_text(f"{errno.EBUSY} 5 ")
     clint.write(on.replace("temperature = 3400", "temperature = 3000"))
-    wait(lambda: displays.count("waited-flip") == 1, "a frame waited for the controller")
+    wait(lambda: displays.count("flip-busy") == 5, "a frame was offered again")
     wait(lambda: color("NATIVE-1") == color("NATIVE-2") != before, "and the color came with a later one")
     clint.write(on)
     wait(lambda: color("NATIVE-1") == color("NATIVE-2") == before, "the first color again")
@@ -848,12 +849,20 @@ def check_night_light(clint, ui, displays, server, commands, root):
     assert size() == was
     clint.write(on)
     wait(lambda: color("NATIVE-1") == color("NATIVE-2") == before and size() == was, "the previous file")
+    # The way back to neutral is refused, too. The next session still gets it,
+    # because leaving asks once more.
+    refuse.write_text(f"{errno.EINVAL} 2 ")
+    clint.write(base + '\n[night_light]\nschedule = "always"\ntemperature = 6500\n')
+    wait(lambda: refuse.read_text().split()[1] == "0", "neutral refused")
+    check_idle(server, displays)
+    assert color("NATIVE-1") == color("NATIVE-2") == before
     # Another session gets its own colors, and ours come back with us.
     commands.sendall(b"d")
     assert commands.recv(32) == b"paused"
     wait(lambda: color("NATIVE-1") == color("NATIVE-2") == WHITE, "neutral for the other session")
     # In this order: neutral before the card is closed.
     wait(lambda: ("released", 0) in displays.events[max(i for i, (action, _) in enumerate(displays.events) if action == "gamma"):], "card closed")
+    clint.write(on)
     commands.sendall(b"e")
     wait(lambda: warm("NATIVE-1") and warm("NATIVE-2"), "warm again")
     # One display is never tinted, and has its own gamma.

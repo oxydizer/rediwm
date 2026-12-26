@@ -12,13 +12,13 @@
 #include <xf86drmMode.h>
 
 void fixture_gamma(uint32_t crtc, bool carried, const uint16_t *r, const uint16_t *g, const uint16_t *b, uint32_t size);
-int fixture_flip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data, bool waited);
+int fixture_flip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data);
 uint64_t fixture_table[2]; // GAMMA_LUT of each controller
 
 enum { CRTC = 41, PLANE = 71, TYPE = 1, FB, LUT, LUT_SIZE, BLOBS = 500, SIZE = 1024 };
 static const char *names[] = {NULL, "type", "FB_ID", "GAMMA_LUT", "GAMMA_LUT_SIZE"};
 static struct drm_color_lut *blobs[8];
-static bool at_work;
+static bool at_work[2];
 static bool settings_app(void) { return !strcmp(getenv("REDIWM_TEST_KMS_CASE"), "settings-app"); }
 
 int drmSetClientCap(int fd, uint64_t cap, uint64_t value) {
@@ -128,15 +128,11 @@ static int refusal(const char *name) {
 }
 
 int drmModeAtomicCommit(int fd, drmModeAtomicReq *request, uint32_t flags, void *data) {
-  if (!request->colors) {
-    // Waits for a controller at work, which this one no longer is.
-    assert(request->fb && flags == DRM_MODE_PAGE_FLIP_EVENT);
-    return fixture_flip(fd, request->crtc, request->fb, DRM_MODE_PAGE_FLIP_EVENT, data, true);
-  }
+  assert(request->colors);
   bool carried = request->fb;
   assert(flags == (carried ? DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT : 0) && carried == !!data);
   int error = carried ? refusal("REDIWM_TEST_REFUSE_COLOR") : 0;
-  at_work = error == EBUSY;
+  at_work[request->crtc - CRTC] = error == EBUSY;
   if (error) return -error;
   uint16_t r[SIZE], g[SIZE], b[SIZE];
   const struct drm_color_lut *table = request->lut ? blobs[request->lut - BLOBS] : NULL;
@@ -149,12 +145,12 @@ int drmModeAtomicCommit(int fd, drmModeAtomicReq *request, uint32_t flags, void 
   }
   fixture_table[request->crtc - CRTC] = request->lut;
   fixture_gamma(request->crtc, carried, r, g, b, SIZE);
-  return carried ? fixture_flip(fd, request->crtc, request->fb, DRM_MODE_PAGE_FLIP_EVENT, data, false) : 0;
+  return carried ? fixture_flip(fd, request->crtc, request->fb, DRM_MODE_PAGE_FLIP_EVENT, data) : 0;
 }
 
-// Only for the frame that was just refused with its table.
-int fixture_busy(void) {
-  bool asked = at_work;
-  at_work = false;
-  return asked ? refusal("REDIWM_TEST_REFUSE_FLIP") : 0;
+// Only for the frame that was just refused with its table, until it is taken.
+int fixture_busy(uint32_t crtc) {
+  int error = at_work[crtc - CRTC] ? refusal("REDIWM_TEST_REFUSE_FLIP") : 0;
+  at_work[crtc - CRTC] = error;
+  return error;
 }

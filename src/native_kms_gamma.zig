@@ -68,6 +68,8 @@ pub fn init(self: *Gamma, fd: c_int, path: *const Path) void {
 /// Waits for the hardware. For a display that just started, or is about to stop.
 pub fn setNow(self: *Gamma, fd: c_int, path: *Path, source: Source) void {
     self.forget(fd);
+    // What a running display refused can work now, and must be tried.
+    self.refused = null;
     if (self.atomic) |atomic| {
         if (!self.prepare(fd, path, source)) return;
         const next = self.next.?;
@@ -77,6 +79,8 @@ pub fn setNow(self: *Gamma, fd: c_int, path: *Path, source: Source) void {
             return self.forget(fd);
         }
         self.forget(fd);
+        // `current` stays: the controller still has what it had.
+        if (self.legacy_size == 0) return self.failed(path, "set");
     }
     var values = Values.create(self.legacy_size) orelse return;
     defer values.destroy();
@@ -140,15 +144,7 @@ pub fn flip(self: *Gamma, fd: c_int, path: *const Path, fb: u32, cookie: *anyopa
     return true;
 }
 
-/// The controller was busy for the table and then for the ordinary flip too.
-/// Waits for it, two refreshes at most, since nothing would tell when it is
-/// done; losing the frame would end the session.
-pub fn flipWaiting(self: *const Gamma, fd: c_int, path: *const Path, fb: u32, cookie: *anyopaque) bool {
-    if (!self.was_busy) return false;
-    return commit(fd, path, self.atomic orelse return false, null, fb, c.DRM_MODE_PAGE_FLIP_EVENT, cookie) == 0;
-}
-
-const busy_error = -@as(c_int, @backingInt(std.posix.E.BUSY));
+pub const busy_error = -@as(c_int, @backingInt(std.posix.E.BUSY));
 
 /// Zero, or a negative errno.
 fn commit(fd: c_int, path: *const Path, atomic: Atomic, table: ?u32, fb: ?u32, flags: u32, cookie: ?*anyopaque) c_int {
