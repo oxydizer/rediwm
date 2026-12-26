@@ -13,6 +13,7 @@ struct kms_inventory {
 struct kms_path {
   uint32_t connector, crtc, crtc_index;
   float hdr_white;
+  uint8_t vrr; /* as monitor_settings has it */
   drmModeModeInfo timing;
   struct output_mode mode;
 };

@@ -195,6 +195,7 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module) void {
         .{ .name = "test-native-recording-receipt", .description = "Exercise bounded recorder publication receipt", .filters = &.{"recording receipt"} },
         .{ .name = "test-native-recording-manager", .description = "Exercise private recording connection, child receipt and stale preparation", .filters = &.{"native recording manager"} },
         .{ .name = "test-native-recording-controls", .description = "Exercise recording picker and taskbar controls", .filters = &.{ "native recording controls", "native recording picker" } },
+        .{ .name = "test-native-refresh-rate", .description = "Exercise when a display switches its refresh rate, and what a refusal ends", .filters = &.{"native refresh rate"} },
         .{ .name = "test-native-battery", .description = "Exercise native power-supply snapshots and taskbar state", .filters = &.{"native battery"} },
         .{ .name = "test-native-network-host", .description = "Exercise shared NetworkManager host and private protocol", .filters = &.{"native network host"} },
         .{ .name = "test-native-network-view", .description = "Exercise retained native Wi-Fi and Ethernet controls", .filters = &.{"native network view"} },

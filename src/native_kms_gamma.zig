@@ -9,6 +9,8 @@
 const std = @import("std");
 const c = @import("native_scene");
 const Path = c.struct_kms_path;
+const Frame = @import("native_kms_frame.zig");
+const property = Frame.property;
 const Gamma = @This();
 const a = std.heap.c_allocator;
 const largest = 65536;
@@ -26,8 +28,7 @@ pub const Source = struct {
     }
 };
 
-/// What a commit with a frame needs.
-const Atomic = struct { plane: u32, fb: u32, lut: u32, size: usize };
+const Atomic = struct { lut: u32, size: usize };
 
 const Table = union(enum) {
     neutral,
@@ -45,24 +46,21 @@ next: ?struct { table: Table, blob: u32 } = null,
 /// Refused, and not asked for again.
 refused: ?Table = null,
 busy: u8 = 0,
-was_busy: bool = false,
 said: bool = false,
 
-/// After the first modeset, when the primary plane has its controller.
-pub fn init(self: *Gamma, fd: c_int, path: *const Path) void {
+/// After the first modeset. `atomic`: a table can go with a frame.
+pub fn init(self: *Gamma, fd: c_int, path: *const Path, atomic: bool) void {
     self.* = .{};
     if (@as(?*c.drmModeCrtc, c.drmModeGetCrtc(fd, path.crtc))) |crtc| {
         defer c.drmModeFreeCrtc(crtc);
         if (crtc.gamma_size >= 2 and crtc.gamma_size <= largest) self.legacy_size = @intCast(crtc.gamma_size);
     }
-    if (c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 1) != 0) return;
+    if (!atomic) return;
     const lut = property(fd, path.crtc, c.DRM_MODE_OBJECT_CRTC, "GAMMA_LUT") orelse return;
     const size = property(fd, path.crtc, c.DRM_MODE_OBJECT_CRTC, "GAMMA_LUT_SIZE") orelse return;
     if (lut.value == 0) self.current = .neutral;
     if (size.value < 2 or size.value > largest) return;
-    const plane = primaryPlane(fd, path.crtc) orelse return;
-    const fb = property(fd, plane, c.DRM_MODE_OBJECT_PLANE, "FB_ID") orelse return;
-    self.atomic = .{ .plane = plane, .fb = fb.id, .lut = lut.id, .size = @intCast(size.value) };
+    self.atomic = .{ .lut = lut.id, .size = @intCast(size.value) };
 }
 
 /// Waits for the hardware. For a display that just started, or is about to stop.
@@ -73,7 +71,7 @@ pub fn setNow(self: *Gamma, fd: c_int, path: *Path, source: Source) void {
     if (self.atomic) |atomic| {
         if (!self.prepare(fd, path, source)) return;
         const next = self.next.?;
-        const result = commit(fd, path, atomic, next.blob, null, 0, null);
+        const result = Frame.commit(fd, path, .{ .table = .{ .id = atomic.lut, .blob = next.blob } }, 0, null);
         if (result == 0) {
             self.current = next.table;
             return self.forget(fd);
@@ -118,44 +116,27 @@ pub fn prepare(self: *Gamma, fd: c_int, path: *Path, source: Source) bool {
     return true;
 }
 
-/// The page flip of a frame, with the table. False: the ordinary flip has to
-/// do it, because there is no table to take or the driver does not want it.
-/// Then the table is given up, except while the controller is at work.
-pub fn flip(self: *Gamma, fd: c_int, path: *const Path, fb: u32, cookie: *anyopaque) bool {
-    self.was_busy = false;
-    const next = self.next orelse return false;
-    const result = commit(fd, path, self.atomic.?, next.blob, fb, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie);
-    if (result != 0) {
-        self.was_busy = result == busy_error;
-        if (self.was_busy and self.busy < 3) {
-            self.busy += 1;
-            return false;
-        }
-        self.failed(path, "commit");
-        self.refused = next.table;
-        self.forget(fd);
-        return false;
-    }
+/// A frame took the table along.
+pub fn accepted(self: *Gamma, fd: c_int) void {
+    const next = self.next orelse return;
     self.busy = 0;
     self.refused = null;
     self.current = next.table;
     // The controller has its own reference.
     self.forget(fd);
-    return true;
 }
 
-pub const busy_error = -@as(c_int, @backingInt(std.posix.E.BUSY));
-
-/// Zero, or a negative errno.
-fn commit(fd: c_int, path: *const Path, atomic: Atomic, table: ?u32, fb: ?u32, flags: u32, cookie: ?*anyopaque) c_int {
-    const no_memory = -@as(c_int, @backingInt(std.posix.E.NOMEM));
-    const request: ?*c.drmModeAtomicReq = c.drmModeAtomicAlloc() orelse return no_memory;
-    defer c.drmModeAtomicFree(request);
-    if (fb) |id| if (c.drmModeAtomicAddProperty(request, atomic.plane, atomic.fb, id) < 0) return no_memory;
-    if (table) |blob| if (c.drmModeAtomicAddProperty(request, path.crtc, atomic.lut, blob) < 0) return no_memory;
-    // The modifier and overlay probes switch this off when they are done.
-    _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 1);
-    return c.drmModeAtomicCommit(fd, request, flags, cookie);
+/// The driver did not take it. The table is given up, except while the
+/// controller is at work: then the frame after this one asks again.
+pub fn rejected(self: *Gamma, fd: c_int, path: *const Path, result: c_int) void {
+    const next = self.next orelse return;
+    if (result == Frame.busy and self.busy < Frame.busy_limit) {
+        self.busy += 1;
+        return;
+    }
+    self.failed(path, "commit");
+    self.refused = next.table;
+    self.forget(fd);
 }
 
 pub fn pending(self: *const Gamma) bool {
@@ -214,29 +195,3 @@ const Values = struct {
         return .neutral;
     }
 };
-
-const Property = struct { id: u32, value: u64 };
-
-fn property(fd: c_int, object: u32, kind: u32, name: [*:0]const u8) ?Property {
-    const props: *c.drmModeObjectProperties = c.drmModeObjectGetProperties(fd, object, kind) orelse return null;
-    defer c.drmModeFreeObjectProperties(props);
-    for (0..props.count_props) |i| {
-        const entry: *c.drmModePropertyRes = c.drmModeGetProperty(fd, props.props[i]) orelse continue;
-        defer c.drmModeFreeProperty(entry);
-        if (c.strcmp(&entry.name, name) == 0) return .{ .id = entry.prop_id, .value = props.prop_values[i] };
-    }
-    return null;
-}
-
-fn primaryPlane(fd: c_int, crtc: u32) ?u32 {
-    const planes: *c.drmModePlaneRes = c.drmModeGetPlaneResources(fd) orelse return null;
-    defer c.drmModeFreePlaneResources(planes);
-    for (0..planes.count_planes) |i| {
-        const plane: *c.drmModePlane = c.drmModeGetPlane(fd, planes.planes[i]) orelse continue;
-        defer c.drmModeFreePlane(plane);
-        if (plane.crtc_id != crtc) continue;
-        const kind = property(fd, plane.plane_id, c.DRM_MODE_OBJECT_PLANE, "type") orelse continue;
-        if (kind.value == c.DRM_PLANE_TYPE_PRIMARY) return plane.plane_id;
-    }
-    return null;
-}

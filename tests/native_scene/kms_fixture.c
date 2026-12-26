@@ -108,6 +108,9 @@ void fixture_gamma(uint32_t crtc, bool carried, const uint16_t *r, const uint16_
   event("middle", r[size / 2]);
 }
 
+void fixture_vrr(uint32_t crtc, bool on);
+void fixture_vrr(uint32_t crtc, bool on) { event(on ? "variable" : "fixed", crtc - CRTC); }
+
 int drmModeCrtcSetGamma(int fd, uint32_t crtc, uint32_t size, const uint16_t *r, const uint16_t *g, const uint16_t *b) {
   assert(fd == card && settings_app && size == GAMMA);
   // The kernel keeps it as a table too, also a neutral one.

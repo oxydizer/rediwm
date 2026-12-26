@@ -23,8 +23,13 @@ KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 108, 103, 28, 14
 KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
 # Files that make the display fixture refuse: an errno, and how many times.
 REFUSE_COLOR, REFUSE_REQUEST, REFUSE_FLIP = "refuse color", "refuse request", "refuse flip"
+REFUSE_VRR, REFUSE_VRR_TEST = "refuse variable refresh", "refuse variable refresh test"
+REFUSE_ATOMIC = "refuse atomic"
 REFUSALS = {"REDIWM_TEST_REFUSE_COLOR": REFUSE_COLOR, "REDIWM_TEST_REFUSE_REQUEST": REFUSE_REQUEST,
-            "REDIWM_TEST_REFUSE_FLIP": REFUSE_FLIP}
+            "REDIWM_TEST_REFUSE_FLIP": REFUSE_FLIP, "REDIWM_TEST_REFUSE_VRR": REFUSE_VRR,
+            "REDIWM_TEST_REFUSE_VRR_TEST": REFUSE_VRR_TEST, "REDIWM_TEST_REFUSE_ATOMIC": REFUSE_ATOMIC}
+KEY_F = 33
+
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
 # Continues the harness's [input] section.
 CONFIG = """pointer_speed = 0.25
@@ -884,6 +889,112 @@ def check_night_light(clint, ui, displays, server, commands, root):
     wait(ui.settled, "Displays page")
 
 
+def check_adaptive_sync(clint, ui, displays, server, commands, root):
+    """A variable rate: for a window that fills the display, always, or never."""
+    def rate():
+        return next((action for action, value in reversed(displays.events) if value == 1 and action in ("variable", "fixed")), "fixed")
+
+    def active():
+        return clint.output("NATIVE-1")["adaptive_sync_active"]
+
+    def fullscreen():
+        ui.inject("k", KEY_SUPER, 1)
+        ui.key(KEY_F)
+        ui.inject("k", KEY_SUPER, 0)
+
+    def pick(label):
+        ui.choose("adaptive_sync", label)
+        wait(lambda: clint.saved_output("NATIVE-1").get("adaptive_sync") == label.lower() and
+             ui.settled() and ui.chosen("adaptive_sync") == label, f"{label} saved and shown")
+
+    base = clint.config.read_bytes()
+    first, second = clint.output("NATIVE-1"), clint.output("NATIVE-2")
+    assert first["adaptive_sync"] == "auto" and first["adaptive_sync_supported"] and not second["adaptive_sync_supported"]
+    assert clint.ask({"output": {"output": "NATIVE-2", "adaptive_sync": "always"}}) == "Unsupported"
+    assert rate() == "fixed" and not active()
+    ui.page("displays")
+    if ui.chosen("monitor") != "NATIVE-1":
+        ui.choose("monitor", "NATIVE-1")
+        wait(lambda: ui.settled() and ui.chosen("monitor") == "NATIVE-1", "first display selected")
+    enabled = displays.count("enabled")
+    # Automatic: for as long as the window with the keyboard fills it.
+    fullscreen()
+    wait(lambda: rate() == "variable" and active(), "a window fills the display")
+    fullscreen()
+    # Nothing is touched from here on, so the switch back asks for its own frame.
+    began = time.monotonic()
+    wait(lambda: rate() == "fixed" and not active(), "back on the desktop")
+    assert time.monotonic() - began > .3, "not at once"
+    check_idle(server, displays)
+    pick("Always")
+    wait(lambda: rate() == "variable" and active(), "always")
+    check_idle(server, displays)
+    pick("Off")
+    wait(lambda: rate() == "fixed" and not active(), "off")
+    check_idle(server, displays)
+    left = lambda file: int((root / file).read_text().split()[1])
+    # At work, for the question and for the frame: the next frames ask again.
+    (root / REFUSE_VRR_TEST).write_text(f"{errno.EBUSY} 1 ")
+    (root / REFUSE_VRR).write_text(f"{errno.EBUSY} 1 ")
+    pick("Always")
+    wait(lambda: rate() == "variable" and active(), "after two busy answers")
+    assert left(REFUSE_VRR_TEST) == left(REFUSE_VRR) == 0
+    pick("Off")
+    wait(lambda: rate() == "fixed" and not active(), "off again")
+    # At work for the question and then for the ordinary flip as well: the frame
+    # is offered again until it is taken, and the next one asks once more.
+    (root / REFUSE_VRR_TEST).write_text(f"{errno.EBUSY} 1 ")
+    (root / REFUSE_FLIP).write_text(f"{errno.EBUSY} 4 ")
+    count = displays.count("flip-busy")
+    pick("Always")
+    wait(lambda: rate() == "variable" and active(), "after a frame that had to wait")
+    assert displays.count("flip-busy") == count + 4 and left(REFUSE_VRR_TEST) == left(REFUSE_FLIP) == 0
+    pick("Off")
+    wait(lambda: rate() == "fixed" and not active(), "off once more")
+    # Accepted as a question, refused with the frame: given up, and quiet.
+    (root / REFUSE_VRR).write_text(f"{errno.ENOMEM} 9 ")
+    pick("Always")
+    wait(lambda: left(REFUSE_VRR) == 8, "refused with the frame")
+    check_idle(server, displays)
+    assert left(REFUSE_VRR) == 8 and not active() and not clint.output("NATIVE-1")["adaptive_sync_needs_modeset"]
+    (root / REFUSE_VRR).unlink()
+    pick("Off")
+    # A driver that needs a new mode for it: said once, and the frames go on.
+    (root / REFUSE_VRR_TEST).write_text(f"{errno.EINVAL} 9 ")
+    pick("Always")
+    wait(lambda: clint.output("NATIVE-1")["adaptive_sync_needs_modeset"], "refused")
+    check_idle(server, displays)
+    assert left(REFUSE_VRR_TEST) == 8 and rate() == "fixed" and not active()
+    (root / REFUSE_VRR_TEST).unlink()
+    assert displays.count("enabled") == enabled, "no display went dark for it"
+    pick("Off")
+    # A driver without atomic commits, after a session switch: the setting is
+    # saved for the next mode, and no frame is drawn for it over and over.
+    def switch():
+        commands.sendall(b"d")
+        assert commands.recv(32) == b"paused"
+        commands.sendall(b"e")
+        wait(lambda: displays.count("enabled") >= enabled + 2, "both displays are back")
+        return displays.count("enabled")
+
+    (root / REFUSE_ATOMIC).write_text(f"{errno.EOPNOTSUPP} 1000000 ")
+    enabled = switch()
+    check_idle(server, displays)
+    pick("Always")
+    assert clint.output("NATIVE-1")["adaptive_sync_needs_modeset"]
+    check_idle(server, displays)
+    assert rate() == "fixed" and not active() and displays.count("enabled") == enabled
+    enabled = switch()
+    wait(lambda: rate() == "variable" and active(), "on with the next mode")
+    check_idle(server, displays)
+    (root / REFUSE_ATOMIC).unlink()
+    enabled = switch()
+    wait(lambda: rate() == "variable" and active(), "still on")
+    clint.write(base.decode())
+    wait(lambda: clint.output("NATIVE-1")["adaptive_sync"] == "auto", "as before")
+    wait(ui.settled, "Displays page")
+
+
 def check_spawn(clint, root):
     made = root / "made by spawn"
     clint.ipc.request(raw_cmd={"version": 1, "id": 5, "command": "spawn", "params": {"argv": ["touch", str(made)]}})
@@ -988,6 +1099,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_outside_changes(clint, ui, displays)
     check_live_look(clint, ui, displays, storage)
     check_night_light(clint, ui, displays, server, commands, root)
+    check_adaptive_sync(clint, ui, displays, server, commands, root)
     check_spawn(clint, root)
     check_preview(clint)
     check_preview_theme(clint, displays, storage)
