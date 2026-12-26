@@ -870,6 +870,8 @@ if __name__ == "__main__":
             build_capture(capture_dir, shm_only=True)
         driver = tmp / "kms_fixture.so"
         flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdrm", "libinput", "libseat"], text=True))
+        if subprocess.run(["pkg-config", "--atleast-version=1.33.0", "libinput"]).returncode == 0:
+            flags.append("-DREDIWM_LIBINPUT_133")
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,
                         HERE / "kms_fixture.c", HERE / "input_fixture.c", *([HERE / "hdr_fixture.c"] if args.gpu else []),
                         "-o", driver, "-ldl", "-lgbm"], check=True)

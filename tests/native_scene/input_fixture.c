@@ -126,6 +126,33 @@ int libinput_device_config_tap_get_finger_count(struct libinput_device *device) 
   return touchpad_case() ? 3 : 0;
 }
 
+#ifdef REDIWM_LIBINPUT_133
+// The device is a fixture event, so even read-only configuration calls must
+// stay in the fixture. Model a touchpad already using its two tap defaults.
+uint32_t libinput_device_config_click_lock_get_modes(struct libinput_device *device) {
+  assert(device);
+  return 0;
+}
+
+enum libinput_config_tap_button_map libinput_device_config_tap_get_button_map(struct libinput_device *device) {
+  assert(device && touchpad_case());
+  return LIBINPUT_CONFIG_TAP_MAP_LMR;
+}
+
+enum libinput_config_tap_button_map libinput_device_config_tap_get_default_button_map(struct libinput_device *device) {
+  return libinput_device_config_tap_get_button_map(device);
+}
+
+enum libinput_config_multi_finger_drag_state libinput_device_config_tap_get_multi_finger_drag_enabled(struct libinput_device *device) {
+  assert(device && touchpad_case());
+  return LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_AND_TWO_FINGER;
+}
+
+enum libinput_config_multi_finger_drag_state libinput_device_config_tap_get_default_multi_finger_drag_enabled(struct libinput_device *device) {
+  return libinput_device_config_tap_get_multi_finger_drag_enabled(device);
+}
+#endif
+
 int libinput_device_config_accel_is_available(struct libinput_device *device) { assert(device); return 1; }
 int libinput_device_config_left_handed_is_available(struct libinput_device *device) { assert(device); return 1; }
 int libinput_device_config_scroll_has_natural_scroll(struct libinput_device *device) { assert(device); return 1; }
