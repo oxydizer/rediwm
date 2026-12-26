@@ -31,7 +31,10 @@ pub export fn window_modal(surface: *Surface) *Surface {
         var children = wl.Surfaces.init(&parent.server.*.surfaces);
         while (children.next()) |child| {
             if (child.owner != parent or !child.modal or child.map_id == 0 or !window_visible(child)) continue;
-            if (latest == null or child.map_id > latest.?.map_id) latest = child;
+            // Classic's focus list prefers the sibling focused last. Map ID
+            // preserves deterministic ordering when the focus ranks are equal.
+            if (latest == null or child.focus_order > latest.?.focus_order or
+                (child.focus_order == latest.?.focus_order and child.map_id > latest.?.map_id)) latest = child;
         }
         parent = latest orelse return parent;
     }
