@@ -20,8 +20,9 @@ pub const Layout = model.Layout;
 
 pub const OpenEdges = model.OpenEdges;
 pub const edge_px = model.edge_px;
+pub const openEdgesAt = model.openEdgesAt;
 /// A maximized or tiled window stays put until a drag travels this far.
-pub const unsnap_px = 12;
+pub const unsnap_px = model.unsnap_px;
 /// A press on a control band segment is a click until the pointer travels
 /// this far (layout px); then it moves the window.
 pub const click_slop_px = 5;
@@ -29,8 +30,13 @@ pub const click_slop_px = 5;
 pub const double_click_ms = 400;
 pub const double_click_px = 6;
 
-pub const cornerLength = model.cornerLength;
-pub const targetAt = model.targetAt;
+pub fn cornerLength(output: wlr.Box) i32 {
+    return model.cornerLength(output);
+}
+
+pub fn targetAt(x: f64, y: f64, output: wlr.Box, usable: wlr.Box, open: OpenEdges) ?Target {
+    return model.targetAt(x, y, output, usable, open);
+}
 
 /// The frame rectangle of `tile` inside `usable`, with `gap` px around and
 /// between tiles. Adjacent tiles share the split exactly, whatever the parity.
@@ -39,10 +45,7 @@ pub fn tileRect(usable: wlr.Box, tile: Tile, gap: u32) wlr.Box {
 }
 
 pub fn targetRect(usable: wlr.Box, target: Target, gap: u32) wlr.Box {
-    return switch (target) {
-        .maximize => usable,
-        .tile => |tile| tileRect(usable, tile, gap),
-    };
+    return model.targetRect(wlr.Box, usable, target, gap);
 }
 
 /// Whether `rect` sits in the part of `area` that `tile` names: right of

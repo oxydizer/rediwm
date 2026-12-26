@@ -184,18 +184,13 @@ pub fn snapTargetAt(input: *Input, toplevel: *Toplevel) ?struct { target: snap.T
     const output = Output.atLayout(input.server, x, y) orelse return null;
     var box: wlr.Box = undefined;
     input.server.output_layout.getBox(output.wlr_output, &box);
-    const left: f64 = @floatFromInt(box.x);
-    const top: f64 = @floatFromInt(box.y);
-    const right: f64 = @floatFromInt(box.x + box.width);
-    const bottom: f64 = @floatFromInt(box.y + box.height);
-    const open: snap.OpenEdges = .{
-        .left = Output.atLayout(input.server, left - 1, y) == null,
-        .right = Output.atLayout(input.server, right, y) == null,
-        .top = Output.atLayout(input.server, x, top - 1) == null,
-        .bottom = Output.atLayout(input.server, x, bottom) == null,
-    };
+    const open = snap.openEdgesAt(box, x, y, input.server, containsOutput);
     const target = snap.targetAt(x, y, box, output.usableBox(), open) orelse return null;
     return .{ .target = target, .output = output };
+}
+
+fn containsOutput(server: *Server, x: f64, y: f64) bool {
+    return Output.atLayout(server, x, y) != null;
 }
 
 /// Records a titlebar press; true when it completes a double-click.

@@ -329,12 +329,8 @@ export fn window_snap_at(s: *Surface, origin: Box, x: f64, y: f64) void {
         if (!c.rediwm_snap_contains(box, x, y)) continue;
         const area = @import("native_output_geometry.zig").usableArea(server, head);
         if (area.width < 2 or area.height < 2) return;
-        const target = snap.targetAt(x, y, box, area, .{
-            .left = !c.output_contains(server, @floatFromInt(box.x - 1), y),
-            .right = !c.output_contains(server, @floatFromInt(box.x + box.width), y),
-            .top = !c.output_contains(server, x, @floatFromInt(box.y - 1)),
-            .bottom = !c.output_contains(server, x, @floatFromInt(box.y + box.height)),
-        }) orelse return;
+        const open = snap.openEdgesAt(box, x, y, server, c.output_contains);
+        const target = snap.targetAt(x, y, box, area, open) orelse return;
         s.restore = origin;
         applyLayout(s, switch (target) {
             .maximize => .maximized,
