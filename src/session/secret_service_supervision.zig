@@ -104,6 +104,16 @@ pub const Owned = struct {
         return status;
     }
 
+    fn terminalReceipt(self: *Owned, event: ?protocol.Event) !bool {
+        _ = try self.stopImpl(event, true);
+        switch (event orelse return false) {
+            .session_ended, .bus_lost, .compositor_lost => {},
+            else => return false,
+        }
+        const evidence = self.stop_evidence orelse return false;
+        return evidence.voluntaryTerminal() and self.groupRetired();
+    }
+
     fn awaitExit(self: *const Owned, timeout_ms: i32) bool {
         const handle = self.handle orelse return true;
         const deadline = platform.clock.monotonicMs() + timeout_ms;
@@ -237,6 +247,11 @@ pub const Relay = struct {
         if (self.watch) |watch| watch.observer.cancel();
     }
 
+    fn delayCustody(self: *const Relay) ?*@import("secret_delay.zig").Delay {
+        const watch = self.watch orelse return null;
+        return watch.observer.delay;
+    }
+
     pub fn observationFd(self: *const Relay) c_int {
         if (!self.active() or self.watch_generation == null) return -1;
         return self.watch.?.observer.loop.getFd();
@@ -269,6 +284,7 @@ pub const Relay = struct {
     /// publication; queued control is not a production acknowledgement.
     pub fn beforePublication(self: *Relay) !void {
         const was_published = self.published_lease != null;
+        if (was_published and self.delayCustody() != null) return self.stop(.session_ended);
         self.revoke();
         self.published = false;
         self.published_lease = null;
@@ -339,6 +355,7 @@ pub const Relay = struct {
 
     pub fn lockChanged(self: *Relay, locked: bool, lease: ?authority.Lease) !void {
         if (locked) {
+            if (self.delayCustody() != null) return self.stop(.session_ended);
             self.revoke();
             return self.forward(.screen_locked);
         }
@@ -349,6 +366,7 @@ pub const Relay = struct {
     pub fn suspended(self: *Relay) !void {
         // Resume is never an automatic unlock. Only a separate verified
         // compositor unlock report can make a new local prompt possible.
+        if (self.delayCustody() != null) return self.stop(.session_ended);
         self.revoke();
         try self.forward(.suspended);
     }
@@ -368,16 +386,26 @@ pub const Relay = struct {
         self.revoke();
         self.published_lease = null;
         self.published = false;
-        _ = try self.owned.stopImpl(.session_ended, true);
-        const evidence = self.owned.stop_evidence orelse return false;
-        return evidence.voluntaryTerminal() and self.owned.groupRetired();
+        return self.owned.terminalReceipt(.session_ended);
     }
 
     pub fn stop(self: *Relay, event: ?protocol.Event) !void {
+        const custody = self.delayCustody();
+        const deadline = if (custody != null) platform.clock.monotonicMs() + first_grace_ms + term_grace_ms + kill_grace_ms else 0;
         self.retired = true;
         self.revoke();
         self.published_lease = null;
         self.published = false;
+        if (custody) |delay| {
+            if (delay.fd != null) {
+                // Only this opt-in private lane holds a delay. The same
+                // terminal proof gates early close, never a positive ACK.
+                var receipt = false;
+                defer delay.finish(receipt, deadline);
+                if (self.owned.handle != null) receipt = try self.owned.terminalReceipt(event);
+                return;
+            }
+        }
         if (self.owned.handle != null) _ = try self.owned.stop(event);
     }
 };

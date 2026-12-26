@@ -1,4 +1,4 @@
-//! Read-only, persistent Linux login-manager observation transport. It uses
+//! Persistent Linux login-manager observation transport. It uses
 //! an explicit bus address and a caller-owned verified lease/challenge.
 //! There is NO installed caller, positive authority sender or input proof.
 //! A complete observation is only stateComplete(), never a grant.
@@ -25,7 +25,7 @@ pub const Status = enum { idle, checking, observed, retired };
 pub const Reason = enum { none, transport, bad_reply, bad_signal, stale_request, owner_change, selected_change, lock, removed, sleep, resume_event, shutdown, disconnect };
 const Step = enum {
     hello, owner, owner_watch, owner_before_path, path,
-    state_watch, lock_watch, removed_watch, sleep_watch, shutdown_watch,
+    state_watch, lock_watch, removed_watch, sleep_watch, shutdown_watch, inhibit,
     id, uid, active, remote, locked_hint, owner_after_state,
 };
 const Pending = struct {
@@ -58,6 +58,8 @@ pub const Observer = struct {
     /// must end on its original live owner/transport; lost proof is terminal.
     lifecycle_fence: LifecycleFence = .open,
     late_replies: usize = 0,
+    // Optional, externally owned, and restricted to the mock service.
+    delay: ?*@import("secret_delay.zig").Delay = null,
 
     pub fn init(allocator: std.mem.Allocator, loop: *wl.EventLoop) Observer {
         return .{ .allocator = allocator, .loop = loop };
@@ -99,6 +101,10 @@ pub const Observer = struct {
         // Refuse before touching the existing subscriptions, challenge
         // serial or resume evidence. A new challenge is not a resume.
         if (self.lifecycle_fence != .open) return error.LifecyclePending;
+        if (self.delay) |delay| {
+            if (!std.mem.eql(u8, service, fixture_service) or delay.fd != null or delay.outcome != .pending)
+                return error.InvalidDelayTarget;
+        }
         if (!challenge.valid() or challenge.lease_generation != lease.generation or
             challenge.serial <= self.last_serial or lease.session.len == 0 or
             (!std.mem.eql(u8, service, fixture_service) and !std.mem.eql(u8, service, real_service)))
@@ -122,7 +128,7 @@ pub const Observer = struct {
         self.lease = .{ .generation = lease.generation, .session = self.session.?, .uid = lease.uid };
         self.challenge = challenge;
         self.service = if (std.mem.eql(u8, service, real_service)) real_service else fixture_service;
-        const conn = try C.open(self.allocator, self.loop, address);
+        const conn = try C.openWithFds(self.allocator, self.loop, address, self.delay != null);
         self.conn = conn;
         conn.on_disconnect = .{ .owner = self, .callback = disconnected };
         const serial = try conn.hello(self, onReply);
@@ -233,7 +239,7 @@ pub const Observer = struct {
             self.invalidate(if (err == error.Disconnected) .disconnect else .transport);
             return;
         };
-        if (request.generation != self.generation or !checked.correlatedReply(msg, request.serial, request.expected_sender))
+        if (request.generation != self.generation or (request.step != .inhibit and !checked.correlatedReply(msg, request.serial, request.expected_sender)))
         {
             self.invalidate(.bad_reply);
             return;
@@ -268,9 +274,21 @@ pub const Observer = struct {
                     .lock_watch => try self.subscribe(.removed_watch),
                     .removed_watch => try self.subscribe(.sleep_watch),
                     .sleep_watch => try self.subscribe(.shutdown_watch),
-                    .shutdown_watch => try self.getProperty(.id),
+                    .shutdown_watch => if (self.delay != null) {
+                        // All negative watches are armed. Pin the non-activating
+                        // call to the checked unique owner, then recheck state.
+                        var body: wire.Writer = .{ .allocator = self.allocator };
+                        defer body.deinit();
+                        const target = try @import("login_manager/logind.zig").encode(.{ .inhibit = .sleep }, &body);
+                        try self.call(.inhibit, obs.uniqueOwner(), target.path, target.interface, target.member, target.signature, &body);
+                    } else try self.getProperty(.id),
                     else => unreachable,
                 }
+            },
+            .inhibit => {
+                const delay = self.delay orelse return error.NoDelay;
+                try delay.accept(msg, request.expected_sender, request.serial, request.generation, self.generation);
+                try self.getProperty(.id);
             },
             .owner_before_path, .owner_after_state => {
                 const obs = if (self.observation) |*value| value else return error.NoObservation;

@@ -125,7 +125,7 @@ pub const Connection = struct {
     pub fn open(allocator: std.mem.Allocator, loop: *wl.EventLoop, addresses: []const u8) !*Connection {
         return openWithFds(allocator, loop, addresses, false);
     }
-    fn openWithFds(allocator: std.mem.Allocator, loop: *wl.EventLoop, addresses: []const u8, receive_fds: bool) !*Connection {
+    pub fn openWithFds(allocator: std.mem.Allocator, loop: *wl.EventLoop, addresses: []const u8, receive_fds: bool) !*Connection {
         var iterator: address.Iterator = .{ .remaining = addresses };
         var last_error: anyerror = error.NoSupportedAddress;
         while (try iterator.next()) |addr| {
@@ -395,6 +395,22 @@ pub const Connection = struct {
     pub const callWithCapacity = connection_calls.callWithCapacity;
     pub const callInternal = connection_calls.callInternal;
     pub const reply = connection_calls.reply;
+
+    /// Queue a single borrowed descriptor as the entire return value.
+    pub fn replyWithFd(self: *Connection, request: wire.Message, fd: c_int) !void {
+        if (!self.receive_fds) return error.UnsupportedFd;
+        if (request.kind != .method_call) return error.InvalidRequest;
+        if (request.flags & wire.flag_no_reply_expected != 0) return;
+        var body: wire.Writer = .{ .allocator = self.allocator };
+        defer body.deinit();
+        try body.uint32(0);
+        try connection_io.sendMessage(self, .method_return, 0, self.allocateSerial(), .{
+            .destination = request.headers.sender orelse return error.MissingSender,
+            .reply_serial = request.serial,
+            .signature = "h",
+        }, &body, fd, null);
+    }
+
     pub const deferReply = connection_calls.deferReply;
     pub const replyDeferred = connection_calls.replyDeferred;
     pub const replyErrorDeferred = connection_calls.replyErrorDeferred;
