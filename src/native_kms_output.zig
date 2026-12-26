@@ -91,6 +91,10 @@ pub const Controller = struct {
     wanted_white: f32 = 0,
     pending: bool = false,
     dirty: bool = false,
+    // Our gamma table is in the controller, which keeps it when we leave.
+    gamma_set: bool = false,
+    gamma_failed: bool = false,
+    gamma_hash: u64 = 0,
     feedback: c.struct_wl_list = .{},
     sequence: u64 = 0,
     lock_epoch: u64 = 0,
@@ -175,6 +179,47 @@ pub const Controller = struct {
         return if (pointer) probe.runPointer(self.kms.fd, &self.path, self.kms.input, self.head()) else probe.run(self.kms.fd, &self.path);
     }
 
+    /// Loads the table of Night Light and the display's gamma, if it changed.
+    /// On an HDR signal it would act on PQ values, so that one has none.
+    pub fn updateGamma(self: *Controller) void {
+        self.loadGamma(false);
+    }
+
+    // `leaving`: the next session must not inherit our colors.
+    fn loadGamma(self: *Controller, leaving: bool) void {
+        if (leaving and !self.gamma_set) return;
+        const host = self.kms.host;
+        const size = self.gammaSize();
+        if (size < 2) return;
+        const values = std.heap.c_allocator.alloc(u16, 3 * size) catch return;
+        defer std.heap.c_allocator.free(values);
+        const r, const g, const b = .{ values[0..size], values[size..][0..size], values[2 * size ..][0..size] };
+        const wanted = !leaving and self.enabled and self.hdr == null and
+            if (host.*.output_gamma) |fill| fill(host.*.context, &self.path.mode.name, @intCast(size), r.ptr, g.ptr, b.ptr) else false;
+        if (!wanted) {
+            if (!self.gamma_set) return;
+            for ([_][]u16{ r, g, b }) |channel| for (channel, 0..) |*value, i| {
+                value.* = @intCast(i * 65535 / (size - 1));
+            };
+        }
+        const hash = std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(values));
+        if (self.gamma_set and hash == self.gamma_hash) return;
+        if (c.drmModeCrtcSetGamma(self.kms.fd, self.path.crtc, @intCast(size), r.ptr, g.ptr, b.ptr) != 0) {
+            if (!self.gamma_failed) std.debug.print("native KMS: {s} takes no gamma table, errno={d}\n", .{ std.mem.sliceTo(&self.path.mode.name, 0), std.c._errno().* });
+            self.gamma_failed = true;
+            return;
+        }
+        self.gamma_failed = false;
+        self.gamma_set = wanted;
+        self.gamma_hash = hash;
+    }
+
+    fn gammaSize(self: *Controller) usize {
+        const crtc: *c.drmModeCrtc = c.drmModeGetCrtc(self.kms.fd, self.path.crtc) orelse return 0;
+        defer c.drmModeFreeCrtc(crtc);
+        return if (crtc.gamma_size > 0 and crtc.gamma_size <= 65536) @intCast(crtc.gamma_size) else 0;
+    }
+
     fn dropHdr(self: *Controller) void {
         c.kms_hdr_destroy(self.hdr);
         self.hdr = null;
@@ -183,6 +228,7 @@ pub const Controller = struct {
     // Leave scanout before any controller releases its buffers.
     pub fn stop(self: *Controller) void {
         const server = self.kms.server;
+        self.loadGamma(true);
         self.closeProbe();
         if (self.cursor_diagnostics) {
             const mode = self.path.mode;

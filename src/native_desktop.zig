@@ -174,6 +174,7 @@ pub const Host = struct {
     pointer_override: ?@import("native_pointer_preference.zig").Snapshot = null,
     pointer_pref_pending: bool = false,
     pointer_refresh_pending: bool = false,
+    night_light: @import("native_night_light.zig").State = .{},
     keyboard_refresh_pending: bool = false,
     pointer_pref_failed: bool = false,
     emoji_target: native.struct_emoji_target = .{},
@@ -247,6 +248,7 @@ pub const Host = struct {
     const powerReset = session_callbacks.powerReset;
     const powerUnavailable = session_callbacks.powerUnavailable;
     const powerSessionResolved = session_callbacks.powerSessionResolved;
+    const systemSleep = session_callbacks.systemSleep;
     const powerChanged = session_callbacks.powerChanged;
     pub const powerFailure = session_callbacks.powerFailure;
     pub const lockCovered = session_callbacks.lockCovered;
@@ -405,6 +407,7 @@ pub const Host = struct {
                 .reset = powerReset,
                 .unavailable = powerUnavailable,
                 .session_resolved = powerSessionResolved,
+                .sleep = systemSleep,
             };
             self.power_actions = .{
                 .allocator = a,
@@ -450,6 +453,7 @@ pub const Host = struct {
             if (prefs.compositor.desktop_mode == .scrolling) prefs.compositor.desktop_mode = .classic;
         }
         const reload = @import("native_config_reload.zig");
+        @import("native_night_light.zig").update(self);
         reload.start(self) catch |err| std.log.warn("saved settings are not followed: {t}", .{err});
         @import("native_settings.zig").start(self) catch |err| std.log.warn("the Settings connection is unavailable: {t}", .{err});
         return self.app.?.worker.wake_main;
@@ -567,6 +571,7 @@ pub const Host = struct {
         const self = from(context);
         const app = &self.app.?;
         @import("native_config_reload.zig").stop(self);
+        @import("native_night_light.zig").stop(self);
         if (self.ipc) |ipc| ipc.destroy();
         self.ipc = null;
         self.properties.retire();
@@ -725,6 +730,7 @@ pub fn main(init: std.process.Init) u8 {
         .allow_global = Host.allowGlobal,
         .monitor_settings = Host.monitorSettings,
         .output_scale = Host.outputScale,
+        .output_gamma = @import("native_night_light.zig").table,
         .input_settings = Host.inputSettings,
         .pointer_info = if (kms) Host.pointerInfo else null,
         .pointer_settings = if (kms) Host.pointerSettings else null,

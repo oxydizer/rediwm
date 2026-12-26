@@ -32,6 +32,7 @@ struct native_output {
   // Optional. Displays that are off are only known to the backend.
   size_t (*outputs)(struct server *, struct desktop_output_info *, size_t capacity);
   int (*apply_outputs)(struct server *);
+  void (*refresh_gamma)(struct server *);
 };
 
 struct server {

@@ -135,6 +135,9 @@ struct desktop_host {
   bool (*allow_global)(void *context, const char *engine, const char *app, const char *name);
   void (*monitor_settings)(void *context, const char *name, struct monitor_settings *settings);
   uint32_t (*output_scale)(void *context, const char *name, int width, int height, int width_mm, int height_mm);
+  /* Fills the display's gamma table. False: leave the display as it is.
+   * Optional. */
+  bool (*output_gamma)(void *context, const char *name, uint32_t size, uint16_t *r, uint16_t *g, uint16_t *b);
   bool (*input_settings)(void *context, struct input_settings *settings);
   void (*pointer_info)(void *context, void *device, struct pointer_info *info);
   void (*pointer_settings)(void *context, const char *id, bool touchpad, struct pointer_settings *settings);
@@ -225,6 +228,8 @@ bool desktop_refresh_keyboard(void *server);
 size_t desktop_outputs(void *server, struct desktop_output_info *out, size_t capacity);
 /* Reads monitor_settings and output_scale again and applies them. */
 enum desktop_outputs_result desktop_outputs_apply(void *server);
+/* Asks output_gamma again for every display. No frame is drawn. */
+void desktop_refresh_gamma(void *server);
 /* Live devices for Settings. Handles are struct libinput_device, borrowed for
  * the call; `token` names the device until it goes. */
 struct desktop_input_device {

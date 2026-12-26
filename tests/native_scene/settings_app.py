@@ -758,6 +758,69 @@ def check_lost_keyboard(clint, ui, runtime):
     ui.fills(1280)
 
 
+def check_night_light(clint, ui, displays, server, commands):
+    """The color of the displays, which is in their controllers and in no frame."""
+    WHITE = (65535, 65535, 65535)
+
+    def color(name):
+        # The first controller can only drive the second display.
+        controller = {"NATIVE-1": 1, "NATIVE-2": 0}[name]
+        events = list(displays.events)
+        at = next((i for i in range(len(events) - 5, -1, -1) if events[i] == ("gamma", controller)), None)
+        return WHITE if at is None else tuple(value for _, value in events[at + 1:at + 4])
+
+    def middle():
+        return next(value for action, value in reversed(displays.events) if action == "middle")
+
+    base = clint.config.read_text()
+    warm = lambda name: color(name)[0] == 65535 and color(name)[0] > color(name)[1] > color(name)[2] > 0
+    # On without a word in the file, as in the classic session.
+    assert "night_light" not in base and warm("NATIVE-1") and warm("NATIVE-2")
+    ui.page("displays")
+    ui.click("night_light")
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == WHITE, "off")
+    assert clint.saved()["night_light"]["enabled"] is False
+    wait(ui.settled, "Displays page")
+    ui.click("night_light")
+    wait(lambda: warm("NATIVE-1") and warm("NATIVE-2"), "both displays are warm")
+    assert color("NATIVE-1") == color("NATIVE-2") and clint.saved()["night_light"]["enabled"]
+    wait(ui.settled, "Displays page")
+    soft = color("NATIVE-1")
+    on = base + '\n[night_light]\nschedule = "always"\ntemperature = 3400\n'
+    clint.write(on)
+    wait(lambda: color("NATIVE-1")[2] < soft[2] and color("NATIVE-2") == color("NATIVE-1"), "warmer")
+    # The same color again is no work for the controller, and no timer runs.
+    count = displays.count("gamma")
+    clint.write(on.replace("temperature = 3400", "temperature = 3401"))
+    check_idle(server, displays)
+    assert displays.count("gamma") == count
+    # Another session gets its own colors, and ours come back with us.
+    commands.sendall(b"d")
+    assert commands.recv(32) == b"paused"
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == WHITE, "neutral for the other session")
+    last = max(i for i, (action, _) in enumerate(displays.events) if action == "gamma")
+    assert displays.events.index(("released", 0), last), "before the card is closed"
+    commands.sendall(b"e")
+    wait(lambda: warm("NATIVE-1") and warm("NATIVE-2"), "warm again")
+    # One display is never tinted, and has its own gamma.
+    assert on.count('name = "NATIVE-2"') == 1
+    clint.write(on.replace('name = "NATIVE-2"', 'name = "NATIVE-2"\nnight_light = false'))
+    wait(lambda: color("NATIVE-2") == WHITE, "excluded display")
+    assert warm("NATIVE-1")
+    clint.write(on.replace('name = "NATIVE-2"', 'name = "NATIVE-2"\nnight_light = false\ngamma = 2.0'))
+    wait(lambda: middle() > 45000, "brighter middle tones")
+    assert color("NATIVE-2") == WHITE and warm("NATIVE-1")
+    # A preview follows the slider, and ends with its client.
+    before = color("NATIVE-1")
+    with IPCClient(clint.path) as other:
+        assert clint.ask({"preview": on.replace("temperature = 3400", "temperature = 2000")}, other) is None
+        wait(lambda: color("NATIVE-1")[2] < before[2], "previewed color")
+    wait(lambda: color("NATIVE-1") == before, "saved color")
+    clint.write(base)
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == soft, "as at the start")
+    wait(ui.settled, "Displays page")
+
+
 def check_spawn(clint, root):
     made = root / "made by spawn"
     clint.ipc.request(raw_cmd={"version": 1, "id": 5, "command": "spawn", "params": {"argv": ["touch", str(made)]}})
@@ -861,6 +924,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_workspaces(clint, ui)
     check_outside_changes(clint, ui, displays)
     check_live_look(clint, ui, displays, storage)
+    check_night_light(clint, ui, displays, server, commands)
     check_spawn(clint, root)
     check_preview(clint)
     check_preview_theme(clint, displays, storage)

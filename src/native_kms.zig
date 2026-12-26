@@ -381,6 +381,7 @@ pub const Kms = struct {
         server.batch_frames = false;
         @import("native_repaint_origin.zig").emit(server, .kms_show_first_frame);
         if (server.failed != 0 or !self.outputs[0].enabled) return false;
+        for (self.active()) |*output| output.updateGamma();
         // The first frame used synchronous modesets on all heads. Subsequent
         // coverage is confirmed by the last pending page flip instead.
         c.lock_presented(server, c.lock_ticket(server));
@@ -770,6 +771,10 @@ fn listOutputs(server: [*c]Server, out: [*c]c.struct_desktop_output_info, capaci
     return count;
 }
 
+fn refreshGamma(server: [*c]Server) callconv(.c) void {
+    for (backend(server).active()) |*output| output.updateGamma();
+}
+
 fn applyOutputs(server: [*c]Server) callconv(.c) c_int {
     return @intCast(backend(server).reconfigure());
 }
@@ -958,6 +963,7 @@ export fn run_kms(fd: c_int, path: ?[*:0]const u8, socket: [*c]const u8, host: *
         .paint_cursor = paintCursor,
         .outputs = listOutputs,
         .apply_outputs = if (path != null) applyOutputs else null,
+        .refresh_gamma = if (path != null) refreshGamma else null,
     };
     const result = c.run_server(socket, &native);
     if (kms.fd >= 0) _ = c.close(kms.fd);

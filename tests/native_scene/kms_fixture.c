@@ -94,10 +94,22 @@ drmModeResPtr drmModeGetResources(int fd) {
   return result;
 }
 
+// Reports the last entry of each channel, which is what white becomes.
+enum { GAMMA = 256 };
+int drmModeCrtcSetGamma(int fd, uint32_t crtc, uint32_t size, const uint16_t *r, const uint16_t *g, const uint16_t *b) {
+  assert(fd == card && settings_app && size == GAMMA && !r[0] && !g[0] && !b[0]);
+  for (unsigned i = 1; i < size; i++) assert(r[i] >= r[i - 1] && g[i] >= g[i - 1] && b[i] >= b[i - 1]);
+  event("gamma", crtc - CRTC);
+  event("red", r[size - 1]); event("green", g[size - 1]); event("blue", b[size - 1]);
+  event("middle", r[size / 2]);
+  return 0;
+}
+
 drmModeCrtcPtr drmModeGetCrtc(int fd, uint32_t id) {
   assert(fd == card && (id == CRTC || id == CRTC + 1));
   drmModeCrtcPtr crtc = calloc(1, sizeof *crtc);
   crtc->crtc_id = id;
+  crtc->gamma_size = settings_app ? GAMMA : 0;
   crtc->mode_valid = !strcmp(scenario, "active") || !strcmp(scenario, "seat-active");
   if (!strcmp(scenario, "seat-active")) crtc->buffer_id = 99; /* Previous owner's buffer, never reused. */
   return crtc;
