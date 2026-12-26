@@ -611,6 +611,88 @@ test "modal ownership rejects cycles, orders transients and restores focus" {
     try expect(child.tree.*.node.enabled);
 }
 
+// The actual xdg-dialog requests and window_focus configure path supply
+// modal status and MRU rank, not a standalone imitation of that policy.
+test "modal sibling resolution follows actual focus history before map order" {
+    globals = 0;
+    errors = 0;
+    watch_toplevel = null;
+    var server: c.struct_server = .{};
+    server.heads[0].box = .{ .width = 100, .height = 80 };
+    c.wl_list_init(&server.popups);
+    c.wl_list_init(&server.surfaces);
+    const scene = c.rediwm_scene_create(null, null);
+    defer c.rediwm_scene_destroy(scene);
+    var buffer: c.struct_rediwm_buffer = .{ .image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 1, 1, null, 0).? };
+    defer _ = c.pixman_image_unref(buffer.image);
+    var wins: [5]Surface = @splat(.{});
+    for (&wins, 0..) |*win, i| {
+        win.server = &server;
+        win.root = win;
+        win.tree = c.rediwm_tree_create(&scene.*.tree);
+        win.visual.buffer = &buffer;
+        win.map_id = i + 1;
+        win.base = entries[i + 1].handle();
+        win.role = win.base;
+        win.top = win.base;
+        entries[i + 1].data = win;
+        c.wl_list_insert(&server.surfaces, &win.link);
+    }
+    defer {
+        for (&wins, 0..) |*win, i| {
+            c.wl_array_release(&win.serials);
+            entries[i + 1] = .{};
+        }
+        entries[0] = .{};
+        for (entries[6..9]) |*item| item.* = .{};
+    }
+    const owner = &wins[0];
+    const older = &wins[1];
+    const newer = &wins[2];
+    const nested = &wins[3];
+    const nonmodal = &wins[4];
+    c.window_parent(null, older.top, owner.top);
+    c.window_parent(null, newer.top, owner.top);
+    c.window_parent(null, nested.top, older.top);
+    c.window_parent(null, nonmodal.top, owner.top);
+    try expect(errors == 0 and older.owner == owner and newer.owner == owner and nested.owner == older and nonmodal.owner == owner);
+    try expect(c.init_dialogs(&server));
+    bindings[0].?(null, &server, 1, 0);
+    const get = entries[0].requests(c.struct_xdg_wm_dialog_v1_interface).get_xdg_dialog.?;
+    for ([_]*Surface{ older, newer, nested }, 6..) |win, id| {
+        get(null, entries[0].handle(), @intCast(id), win.top);
+        entries[id].requests(c.struct_xdg_dialog_v1_interface).set_modal.?(null, win.dialog);
+    }
+    try expect(errors == 0 and c.window_modal(owner) == newer); // never-focused tie
+    c.window_focus(&server, newer);
+    c.window_focus(&server, older);
+    try expect(older.focus_order > newer.focus_order);
+    try expect(c.window_modal(owner) == nested);
+    c.window_focus(&server, nested);
+    try expect(c.window_modal(owner) == nested);
+    c.window_focus(&server, newer);
+    try expect(newer.focus_order > older.focus_order and c.window_modal(owner) == newer);
+    // A high-ranked shelf/toolbox without modal authority never steals focus.
+    c.window_focus(&server, nonmodal);
+    try expect(nonmodal.focus_order > newer.focus_order and c.window_modal(owner) == newer);
+    newer.minimized = true;
+    try expect(c.window_modal(owner) == nested);
+    newer.minimized = false;
+    // A retired mapping must not win because of its stored recency.
+    newer.map_id = 0;
+    try expect(c.window_modal(owner) == nested);
+    newer.map_id = 3;
+    const requests = entries[7].requests(c.struct_xdg_dialog_v1_interface);
+    requests.unset_modal.?(null, newer.dialog);
+    try expect(c.window_modal(owner) == nested);
+    requests.set_modal.?(null, newer.dialog);
+    try expect(c.window_modal(owner) == newer);
+    owner.minimized = true;
+    try expect(c.window_modal(owner) == owner); // no effectively visible child
+    owner.minimized = false;
+    try expect(c.window_modal(owner) == newer);
+}
+
 var activations: usize = 0;
 const fake_name = "00000000000000000000000000000001";
 export fn native_activation_token(name: [*]u8, capacity: usize) bool {
