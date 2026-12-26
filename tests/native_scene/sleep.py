@@ -8,6 +8,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 from ipc_client import IPCClient, stop_process
@@ -145,6 +146,10 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
     lines = FakeLines(mock)
     if scenario == "keylight":
         lines.laptop = Laptop(root, launch, env, address, driver_env)
+        # Below a deep build folder, the path of Clint's socket would be longer
+        # than a socket address can be.
+        lines.laptop.runtime = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="k", dir="/tmp")))
+        driver_env["XDG_RUNTIME_DIR"] = str(lines.laptop.runtime)
         driver_env.update(PATH=str(power_tools(root)), FAKE_POWER_TOOL_DIR=str(root))
         with open(env["REDIWM_CONFIG"], "a") as config:
             config.write('[power]\npower_saver_percent = 15\n[power.plugged_in]\nkeyboard_brightness = 100\nbrightness = 80\nmode = "performance"\n'
@@ -258,13 +263,8 @@ def check_power_source(display, lines, source, commands, config):
     # The service says no: the Power page does, too, until a change works.
     root = laptop.light.parents[2]
     def message():
-        # The path itself can be too long for a socket address.
-        folder = os.open(root, os.O_PATH)
-        try:
-            with IPCClient(f"/proc/self/fd/{folder}/rediwm-native-session-{display.server.pid}.sock") as ipc:
-                return ipc.request(raw_cmd={"version": 1, "id": 2, "command": "get_settings_state"})["power"]["message"]
-        finally:
-            os.close(folder)
+        with IPCClient(str(laptop.runtime / f"rediwm-native-session-{display.server.pid}.sock")) as ipc:
+            return ipc.request(raw_cmd={"version": 1, "id": 2, "command": "get_settings_state"})["power"]["message"]
 
     assert message() == ""
     (root / "refuse mode").touch()
