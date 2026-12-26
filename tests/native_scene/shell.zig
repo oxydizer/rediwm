@@ -154,8 +154,10 @@ export fn foreign_sync(_: *Server) void {
 export fn layer_arrange(_: *Server, force: bool) void {
     log(.arrange, .{ server.work_area.x, server.work_area.width, force });
 }
+var switcher_pixel: u32 = 0;
 export fn replace_image(view: *c.struct_scene_view, image: ?*c.pixman_image_t) void {
     log(.image, .{ c.pixman_image_get_width(image), c.pixman_image_get_height(image), view.buffer.*.node.x });
+    if (c.pixman_image_get_width(image) == 256 and c.pixman_image_get_height(image) == 284) switcher_pixel = c.pixman_image_get_data(image)[0];
 }
 export fn repaint(s: *Server) void {
     if (s.causal_origin) |observe| {
@@ -792,4 +794,59 @@ test "one XDG menu popup follows secondary output and remains above a covered pr
     Helper.active = false;
     fullscreen = false;
     menu_open = false;
+}
+
+test "native switcher scene follows secondary origin above fullscreen and retires on lock" {
+    const Fixture = struct {
+        var active = true;
+        var paint_count: usize = 0;
+        fn valid(_: [*c]c.struct_seat) callconv(.c) bool {
+            return active;
+        }
+        fn paint(_: ?*anyopaque, rows: [*c]const c.struct_desktop_window, count: usize, total: usize, selected: usize, width: i32, height: i32, pixels: [*c]u32) callconv(.c) bool {
+            if (count != 1 or total != 3 or selected != 2 or width != 256 or height != 284 or rows[0].id != 7 or !rows[0].active) return false;
+            paint_count += 1;
+            @memset(pixels[0 .. 256 * 284], 0xff336699);
+            return true;
+        }
+    };
+    var host = App.host;
+    host.switcher_paint = Fixture.paint;
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = true;
+    menu_open = false;
+    fullscreen = false;
+    other_output = false;
+    panel = .{ .width = 32, .height = 6, .menu_width = 32, .menu_height = 24, .work_width = 32, .work_height = 18 };
+    try setupWithHost(&host);
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    server.head_count = 2;
+    server.heads[1].global = @ptrCast(&word);
+    server.heads[1].index = 1;
+    server.heads[1].box = .{ .x = -600, .width = 600, .height = 400 };
+    // Synthetic seat identity: only the fixture validity callback sees it.
+    server.seat = @ptrCast(@alignCast(&word));
+    defer server.seat = null;
+    server.switcher_valid = Fixture.valid;
+    Fixture.active = true;
+    Fixture.paint_count = 0;
+    switcher_pixel = 0;
+    const row: c.struct_desktop_window = .{ .id = 7, .active = true };
+    try expect(c.desktop_switcher_draw(&server, .{ .x = -428, .y = 58, .width = 256, .height = 284 }, &row, 1, 3, 2));
+    c.desktop_order(&server);
+    const node: *c.struct_rediwm_node = @fieldParentPtr("link", @as(*c.struct_wl_list, server.scene.*.tree.children.prev));
+    try expect(node.enabled and node.x == -428 and node.y == 58 and Fixture.paint_count == 1 and switcher_pixel == 0xff336699);
+    fullscreen = true;
+    c.desktop_order(&server);
+    try expect(node.enabled and Fixture.paint_count == 1);
+    server.locker = &server.guard;
+    c.desktop_order(&server);
+    try expect(!node.enabled);
+    server.locker = null;
+    Fixture.active = false;
+    c.desktop_order(&server);
+    try expect(!node.enabled and Fixture.paint_count == 1);
+    fullscreen = false;
 }

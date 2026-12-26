@@ -716,6 +716,8 @@ pub fn main(init: std.process.Init) u8 {
         .float_app = Host.floatApp,
         .window_rules = Host.windowRules,
         .shortcut = Host.shortcut,
+        .switcher_modifiers = keyboard_input.switcherModifiers,
+        .switcher_paint = @import("taskbar/native_switcher_paint.zig").paint,
         .shell_shortcut = Host.shellShortcut,
         .launch_shortcut = Host.launchShortcut,
         .ime_field = Host.imeField,
@@ -809,6 +811,7 @@ test {
     _ = @import("taskbar/native_tooltip.zig");
     _ = @import("brightness.zig");
     _ = @import("taskbar/native_osd.zig");
+    _ = @import("taskbar/native_switcher_paint.zig");
     _ = @import("session/native_battery.zig");
     _ = @import("power_profiles.zig");
     _ = @import("native_keyboard_group.zig");

@@ -65,6 +65,18 @@ const Device = struct {
     }
 };
 
+// Only contacts actually delivered to a child, or an emulated pointer
+// contact, hold interaction authority. Released/cancelled points are dropped
+// immediately, so the keyboard switcher can open after the final contact.
+pub export fn touch_active(touch: *Touch) bool {
+    if (touch.emulating) return true;
+    var devices = Devices.init(&touch.devices);
+    while (devices.next()) |device| {
+        if (c.wl_list_empty(&device.points) == 0) return true;
+    }
+    return false;
+}
+
 pub export fn touch_sync(touch: *Touch) void {
     var devices = Devices.init(&touch.devices);
     while (devices.next()) |device| {
@@ -132,8 +144,8 @@ fn down(data: Data, _: Parent, _: u32, time: u32, _: ?*c.struct_wl_surface, id: 
     const server: *c.struct_server = touch.server;
     c.idle_activity(server.seat);
     // An unsupported touch opener must not click through a just-retired
-    // XDG window menu. Ordinary taskbar touch behavior is unchanged.
-    if (server.seat.*.xdg_menu_target != 0 or server.seat.*.xdg_menu_opener_grab) {
+    // XDG window menu or switcher. Ordinary taskbar touch behavior is unchanged.
+    if (server.seat.*.switcher.count != 0 or server.seat.*.switcher_pointer_grab or server.seat.*.xdg_menu_target != 0 or server.seat.*.xdg_menu_opener_grab) {
         _ = c.seat_touch_focus(server.seat, null);
         return;
     }

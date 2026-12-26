@@ -5,6 +5,7 @@ const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const focus = @import("native_seat_focus.zig");
 const grab = @import("native_seat_grab.zig");
+const switcher = @import("native_switcher.zig");
 const windows = @import("native_seat_windows.zig");
 const Seat = c.struct_seat;
 const Server = c.struct_server;
@@ -42,6 +43,8 @@ pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window)
     const seat = from(data);
     interruptTouch(seat, pointer);
     seat.cursor.inside = false;
+    switcher.dismiss(seat);
+    seat.switcher_pointer_grab = false;
     windows.resetMenu(seat);
     c.drag_cancel(seat);
     seat.inside = false;
@@ -115,6 +118,13 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
 
 // Shell-owned presses: a drag, a popup dismissal or a panel.
 fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
+    if (switcher.active(seat) or seat.switcher_pointer_grab) {
+        count(seat, pressed);
+        seat.switcher_pointer_grab = seat.buttons != 0;
+        switcher.dismiss(seat);
+        focus.sync(seat);
+        return true;
+    }
     // If the menu became invalid between motion and button delivery, this
     // click still belongs to its retirement, not a newly exposed client.
     if (seat.xdg_menu_target != 0 and !windows.syncXdgMenu(seat)) seat.xdg_menu_opener_grab = true;
@@ -214,6 +224,7 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
 
 fn keymapChanged(data: ?*anyopaque, _: Keyboard, format: u32, fd: i32, size: u32) callconv(.c) void {
     const seat = from(data);
+    switcher.dismiss(seat); // A new modifier map cannot accept the old lease.
     if (seat.keymap >= 0) _ = std.c.close(seat.keymap);
     seat.keymap = fd;
     seat.format = format;
@@ -235,6 +246,8 @@ fn keyboardIn(data: ?*anyopaque, _: Keyboard, _: u32, _: Window, held: [*c]c.str
 pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.c) void {
     const seat = from(data);
     seat.active = false;
+    switcher.dismiss(seat);
+    seat.switcher_keys = @splat(0);
     // Keyboard loss does not release physical pointer buttons. Preserve
     // the menu's consumed pointer grab until its real final release.
     windows.dismissXdgMenu(seat);
@@ -382,8 +395,13 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
             focus.sync(seat);
             c.desktop_changed(seat.server);
         },
-        c.SHORTCUT_NEXT => windows.cycle(seat, .forward),
-        c.SHORTCUT_PREVIOUS => windows.cycle(seat, .backward),
+        c.SHORTCUT_NEXT, c.SHORTCUT_PREVIOUS => {
+            if (switcher.step(seat, shortcut == c.SHORTCUT_PREVIOUS)) {
+                switcher.markKey(seat, code);
+            } else {
+                windows.cycle(seat, if (shortcut == c.SHORTCUT_PREVIOUS) .backward else .forward);
+            }
+        },
         c.SHORTCUT_CLOSE => c.window_close(seat.selected),
         c.SHORTCUT_LAYOUT_FLOAT => return c.window_toggle_floating(seat.selected),
         c.SHORTCUT_LAYOUT_WORKSPACE => return c.desktop_layout_workspace_toggle(seat.server),
@@ -406,6 +424,47 @@ fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, stat
     if (!seat.active) return;
     const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
     if (c.lock_key(seat.server, code, pressed)) return;
+    if (pressed and switcher.active(seat)) {
+        windows.clearMenuSerial(seat);
+        if (std.mem.indexOfScalar(u32, heldKeys(seat), code) != null) return;
+        switcher.markKey(seat, code);
+        const valid_switcher = switcher.valid(seat);
+        if (!valid_switcher) {
+            // This is input dispatch, not a pending repaint. Retire the stale
+            // scene leaf and restore pointer routing before handling the key.
+            switcher.dismiss(seat);
+            focus.sync(seat);
+        }
+        if (seat.server.*.locker != null) return;
+        const shell = focus.hostOf(seat) orelse return;
+        // Dedicated hardware/media controls and the Monitor escape hatch
+        // still work when their press discovers an invalid switcher lease.
+        if (shell.audio_key) |audio_key| if (audio_key(shell.context, code)) return;
+        const shortcut = shell.shortcut.?(shell.context, code);
+        if (shortcut == c.SHORTCUT_MONITOR) {
+            switcher.dismiss(seat);
+            _ = shellKey(seat, shell, time, code);
+            return;
+        }
+        if (shortcut == c.SHORTCUT_NONE and seat.buttons == 0 and c.popup_grab(seat.server) == null and
+            (seat.focus == null or seat.focus.*.root.*.layer == null))
+        {
+            if (shell.media_key) |media_key| if (media_key(shell.context, code)) return;
+        }
+        if (shortcut == c.SHORTCUT_LOCK) {
+            switcher.dismiss(seat);
+            c.lock_local(seat.server);
+            return;
+        }
+        if (!valid_switcher) return; // Never redirect an ordinary retiring overlay key.
+        if (code == 1) switcher.dismiss(seat) else if (code == 28 or code == 96) switcher.accept(seat) else if (code == 105 or shortcut == c.SHORTCUT_PREVIOUS) {
+            _ = switcher.step(seat, true);
+        } else if (code == 106 or shortcut == c.SHORTCUT_NEXT) {
+            _ = switcher.step(seat, false);
+        }
+        focus.sync(seat);
+        return;
+    } else if (!pressed and switcher.takeKey(seat, code)) return;
     if (pressed) {
         windows.clearMenuSerial(seat);
         if (windows.syncXdgMenu(seat)) {
@@ -464,6 +523,8 @@ fn modifiersChanged(data: ?*anyopaque, _: Keyboard, _: u32, depressed: u32, latc
     seat.locked = locked;
     seat.group = group;
     focus.desktopModifiers(seat);
+    const accept_switcher = switcher.sync(seat) and !switcher.triggerHeld(seat);
+    defer if (accept_switcher) switcher.accept(seat);
     if (seat.text.modifiers_event) |route| if (route(seat)) return;
     const event = focus.nextSerial(seat);
     var keyboards = Devices.init(&seat.keyboards);

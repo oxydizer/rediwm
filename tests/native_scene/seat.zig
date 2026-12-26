@@ -180,6 +180,10 @@ export fn cursor_set(_: ?*c.struct_wl_client, _: Resource, _: u32, _: Resource, 
 export fn clipboard_focus(_: *Seat, client: ?*c.struct_wl_client) void {
     log(.clipboard_focus, .{if (client) |live| @intFromBool(@as(*anyopaque, live) == @as(*anyopaque, &clients[1])) else @as(i32, -1)});
 }
+var direct_touch_active = false;
+export fn touch_active(touch: *c.struct_touch) bool {
+    return touch.emulating or direct_touch_active;
+}
 export fn touch_sync(_: *c.struct_touch) void {
     log(.touch_sync, .{});
 }
@@ -1480,4 +1484,238 @@ test "one window menu retains XDG focus, genuine pointer authority, output and a
     try expect(Fixture.id == 0);
     server.locker = null;
     seat.keymap = -1;
+}
+
+var switcher_draw_count: usize = 0;
+var switcher_hide_count: usize = 0;
+var switcher_box: c.struct_rediwm_snap = .{};
+var switcher_selection: usize = 0;
+var switcher_rows: [128]u64 = @splat(0);
+export fn desktop_switcher_draw(_: *Server, box: c.struct_rediwm_snap, rows: [*c]const c.struct_desktop_window, count: usize, _: usize, selected: usize) bool {
+    switcher_draw_count += 1;
+    switcher_box = box;
+    switcher_selection = selected;
+    for (rows[0..count], 0..) |row, i| switcher_rows[i] = row.id;
+    return true;
+}
+export fn desktop_switcher_hide(_: *Server) void {
+    switcher_hide_count += 1;
+}
+
+test "native visual switcher freezes MRU, pairs keys and accepts only opener modifier release" {
+    const Fixture = struct {
+        var mods: u32 = 0;
+        var audio_calls: usize = 0;
+        var media_calls: usize = 0;
+        var monitor_calls: usize = 0;
+        fn audio(_: ?*anyopaque, code: u32) callconv(.c) bool {
+            if (code != 113) return false;
+            audio_calls += 1;
+            return true;
+        }
+        fn media(_: ?*anyopaque, code: u32) callconv(.c) bool {
+            if (code != 164) return false;
+            media_calls += 1;
+            return true;
+        }
+        fn launch(_: ?*anyopaque, _: u32, action: c_int) callconv(.c) bool {
+            if (action != c.SHORTCUT_MONITOR) return false;
+            monitor_calls += 1;
+            return true;
+        }
+        fn modifiers(_: ?*anyopaque, depressed: u32, _: u32, _: u32, _: u32) callconv(.c) void {
+            mods = depressed;
+        }
+        fn held(_: ?*anyopaque) callconv(.c) u32 {
+            return mods;
+        }
+        fn paint(_: ?*anyopaque, _: [*c]const c.struct_desktop_window, _: usize, _: usize, _: usize, _: i32, _: i32, _: [*c]u32) callconv(.c) bool {
+            return true;
+        }
+    };
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    var host = Host.table;
+    host.modifiers = Fixture.modifiers;
+    host.switcher_modifiers = Fixture.held;
+    host.switcher_paint = Fixture.paint;
+    host.audio_key = Fixture.audio;
+    host.media_key = Fixture.media;
+    host.launch_shortcut = Fixture.launch;
+    server.desktop_input = &host;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = std.c.dup(0);
+    try expect(seat.keymap >= 0);
+    seat.selected = &surfaces[0];
+    seat.focus = &surfaces[0];
+    seat.hover = &surfaces[0];
+    server.head_count = 2;
+    server.heads[0].box = .{ .width = 1280, .height = 800 };
+    server.heads[0].global = @ptrCast(&opaque_slot);
+    server.heads[1].box = .{ .x = -1100, .width = 1100, .height = 800 };
+    server.heads[1].usable = .{ .x = -1100, .y = 20, .width = 1100, .height = 780 };
+    server.heads[1].index = 1;
+    server.heads[1].global = @ptrCast(&opaque_slot);
+    seat.x = c.wl_fixed_from_int(-700);
+    seat.y = c.wl_fixed_from_int(500);
+    surfaces[1].owner = null;
+    surfaces[2].lock_head = null;
+    surfaces[2].minimized = true;
+    surfaces[5].map_id = 0;
+    surfaces[0].focus_order = 10;
+    surfaces[1].focus_order = 4;
+    surfaces[2].focus_order = 8;
+    popup = null;
+    modal = null;
+    exclusive = null;
+    menu = false;
+    panel = false;
+    under = 0;
+    inside_target = true;
+    locks_key = false;
+    switcher_draw_count = 0;
+    switcher_hide_count = 0;
+    Fixture.mods = 0;
+    Fixture.audio_calls = 0;
+    Fixture.media_calls = 0;
+    Fixture.monitor_calls = 0;
+    const events = &c.seat_keyboard_events;
+    shortcut = c.SHORTCUT_NONE;
+    events.key.?(seat, null, 1, 1, 56, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(seat.keys.size == @sizeOf(u32));
+    events.modifiers.?(seat, null, 2, c.SWITCHER_ALT | c.SWITCHER_CTRL, 0, 0, 0);
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 3, 3, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(seat.switcher.count == 3 and seat.switcher.head == 1);
+    try std.testing.expectEqual(@as(u64, 1), switcher_rows[0]);
+    try std.testing.expectEqual(@as(u64, 3), switcher_rows[1]);
+    try std.testing.expectEqual(@as(u64, 2), switcher_rows[2]);
+    try expect(switcher_box.x < 0 and switcher_selection == 1 and seat.focus == &surfaces[0]);
+    shortcut = c.SHORTCUT_NONE;
+    for ([_]u32{ 113, 164 }) |code| {
+        events.key.?(seat, null, 3, 3, code, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+        events.key.?(seat, null, 3, 3, code, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    }
+    try expect(Fixture.audio_calls == 1 and Fixture.media_calls == 1 and seat.switcher.count == 3 and switcher_selection == 1);
+    events.key.?(seat, null, 4, 4, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    events.modifiers.?(seat, null, 5, c.SWITCHER_ALT, 0, 0, 0);
+    try expect(seat.switcher.count == 3 and seat.selected == &surfaces[0]);
+    shortcut = c.SHORTCUT_PREVIOUS;
+    events.key.?(seat, null, 6, 6, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(switcher_selection == 0);
+    events.key.?(seat, null, 7, 7, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 8, 8, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    shortcut = c.SHORTCUT_NONE;
+    events.key.?(seat, null, 9, 9, 56, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    events.modifiers.?(seat, null, 10, 0, 0, 0, 0);
+    try expect(seat.switcher.count == 0 and seat.selected == &surfaces[2] and seat.focus == &surfaces[2] and !surfaces[2].minimized);
+    events.key.?(seat, null, 11, 11, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.keys.size == 0);
+    for (seat.switcher_keys) |word| try expect(word == 0);
+    try expect(switcher_draw_count == 3 and switcher_hide_count == 1);
+
+    // Escape and a retired work area keep the current client selected.
+    events.modifiers.?(seat, null, 12, c.SWITCHER_ALT, 0, 0, 0);
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 13, 13, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 14, 14, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    shortcut = c.SHORTCUT_NONE;
+    events.key.?(seat, null, 15, 15, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 16, 16, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.switcher.count == 0 and seat.selected == &surfaces[2]);
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 17, 17, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(seat.switcher.count == 3);
+    server.heads[1].usable.y += 1;
+    server.heads[1].usable.height -= 1;
+    server.sync_focus.?(seat);
+    try expect(seat.switcher.count == 0 and seat.selected == &surfaces[2]);
+    events.key.?(seat, null, 18, 18, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    shortcut = c.SHORTCUT_NONE;
+    events.modifiers.?(seat, null, 19, 0, 0, 0, 0);
+    try expect(seat.keys.size == 0);
+
+    // Pointer dismissal consumes the complete pair, even over another client.
+    events.modifiers.?(seat, null, 20, c.SWITCHER_ALT, 0, 0, 0);
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 21, 21, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 22, 22, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    under = 1;
+    c.seat_button(seat, null, 23, 23, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(seat.switcher.count == 0 and seat.switcher_pointer_grab and seat.hover == null and seat.selected == &surfaces[2]);
+    c.seat_button(seat, null, 24, 24, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(!seat.switcher_pointer_grab and seat.buttons == 0 and seat.press_serial == 0 and seat.selected == &surfaces[2]);
+
+    // A remapped member must never inherit another map's captured selection.
+    events.key.?(seat, null, 25, 25, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 26, 26, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.switcher.count == 3);
+    surfaces[1].map_id = 99;
+    server.sync_focus.?(seat);
+    try expect(seat.switcher.count == 0 and seat.selected == &surfaces[2]);
+
+    // System Monitor remains the session escape hatch and consumes its pair.
+    events.key.?(seat, null, 27, 27, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 28, 28, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.switcher.count == 3);
+    shortcut = c.SHORTCUT_MONITOR;
+    events.key.?(seat, null, 29, 29, 88, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 30, 30, 88, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(Fixture.monitor_calls == 1 and seat.switcher.count == 0 and seat.selected == &surfaces[2]);
+
+    // A direct child touch sequence blocks both switcher and direct cycle.
+    // The real touch fixture separately verifies last-up/cancel retirement.
+    direct_touch_active = true;
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 31, 31, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 32, 32, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.switcher.count == 0 and seat.selected == &surfaces[2] and seat.keys.size == 0);
+    direct_touch_active = false;
+
+    // Changing work-area geometry before dispatch invalidates the lease.
+    // Dedicated controls still run; the old switcher owns their releases.
+    for ([_]u32{ 113, 164, 88, 30 }) |code| {
+        shortcut = c.SHORTCUT_NEXT;
+        events.key.?(seat, null, 33, 33, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+        events.key.?(seat, null, 34, 34, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+        try expect(seat.switcher.count == 3);
+        server.heads[1].usable.y += 1;
+        server.heads[1].usable.height -= 1;
+        shortcut = if (code == 88) c.SHORTCUT_MONITOR else c.SHORTCUT_NONE;
+        events.key.?(seat, null, 35, 35, code, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+        events.key.?(seat, null, 36, 36, code, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+        try expect(seat.switcher.count == 0 and seat.selected == &surfaces[2] and seat.keys.size == 0);
+        for (seat.switcher_keys) |word| try expect(word == 0);
+    }
+    try expect(Fixture.audio_calls == 2 and Fixture.media_calls == 2 and Fixture.monitor_calls == 2);
+
+    // A replacement keymap retires the old modifier lease but retains the
+    // consumed physical Tab until its matching release.
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 37, 37, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(seat.switcher.count == 3);
+    const replacement = std.c.dup(0);
+    try expect(replacement >= 0 and replacement != seat.keymap);
+    events.keymap.?(seat, null, c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, replacement, 0);
+    try expect(seat.switcher.count == 0 and seat.selected == &surfaces[2] and seat.switcher_keys[0] != 0);
+    events.modifiers.?(seat, null, 38, 0, 0, 0, 0);
+    try expect(seat.selected == &surfaces[2]);
+    events.key.?(seat, null, 39, 39, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.keys.size == 0 and seat.switcher_keys[0] == 0);
+    events.modifiers.?(seat, null, 40, c.SWITCHER_ALT, 0, 0, 0);
+
+    // The existing lock reset retires the visible leaf and key ownership.
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 41, 41, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(seat.switcher.count == 3);
+    server.locker = &server.guard;
+    server.reset_input.?(seat);
+    try expect(seat.switcher.count == 0 and !seat.switcher_pointer_grab and seat.keys.size == 0);
+    for (seat.switcher_keys) |word| try expect(word == 0);
+    server.locker = null;
+    shortcut = c.SHORTCUT_NONE;
+    under = 0;
+    Fixture.mods = 0;
 }

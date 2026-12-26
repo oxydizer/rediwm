@@ -17,6 +17,15 @@ struct grab {
   bool restore_mode, restore_started, interactive, moved;
 };
 
+enum { NATIVE_SWITCHER_MAX_WINDOWS = 128 };
+struct native_switcher {
+  uint64_t ids[NATIVE_SWITCHER_MAX_WINDOWS];
+  uint64_t origin_id, layout_revision;
+  uint32_t count, selected, trigger, workspace, head, scale;
+  struct rediwm_snap area, work;
+  bool origin_desktop;
+};
+
 struct seat {
   struct server *server;
   struct wl_seat *parent;
@@ -35,6 +44,9 @@ struct seat {
   struct rediwm_snap xdg_menu_area, xdg_menu_work;
   uint64_t xdg_menu_keys[12];
   bool xdg_menu_opener_grab;
+  struct native_switcher switcher;
+  uint64_t switcher_keys[12];
+  bool switcher_pointer_grab;
   wl_fixed_t press_x, press_y;
   struct grab grab;
   struct data_drag *transfer;

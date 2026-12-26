@@ -88,6 +88,8 @@ struct x11_settings {
 
 struct desktop_window_menu_geometry { uint32_t head; int32_t x, y, width, height; };
 
+enum desktop_switcher_modifier { SWITCHER_ALT = 1, SWITCHER_CTRL = 2 };
+
 struct desktop_host {
   void *context;
   int xwayland_fd, wm_fd, ready_fd;
@@ -129,6 +131,11 @@ struct desktop_host {
   bool (*float_app)(void *context, const char *app_id);
   uint32_t (*window_rules)(void *context, const char *app_id, const char *title, bool dialog);
   int (*shortcut)(void *context, uint32_t key);
+  /* Genuine depressed Alt/Ctrl, not IME virtual echo or latched modifiers. */
+  uint32_t (*switcher_modifiers)(void *context);
+  /* Synchronous borrowed labels; no client image or preview capture. */
+  bool (*switcher_paint)(void *context, const struct desktop_window *rows, size_t count,
+                         size_t total, size_t selected, int width, int height, uint32_t *pixels);
   bool (*shell_shortcut)(void *context, int action);
   bool (*launch_shortcut)(void *context, uint32_t key, int action);
   bool (*ime_field)(void *context, struct desktop_ime_field *field);
