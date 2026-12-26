@@ -14,6 +14,7 @@ struct grab {
   struct surface *target;
   struct rediwm_snap initial, requested;
   uint32_t edges;
+  bool restore_mode, restore_started, interactive, moved;
 };
 
 struct seat {
@@ -28,6 +29,12 @@ struct seat {
   wl_fixed_t x, y, sx, sy;
   unsigned buttons;
   uint32_t press_serial;
+  uint32_t menu_press_serial, menu_release_serial, menu_release_press_serial;
+  uint64_t menu_release_target, xdg_menu_target, xdg_menu_layout_revision;
+  uint32_t xdg_menu_head;
+  struct rediwm_snap xdg_menu_area, xdg_menu_work;
+  uint64_t xdg_menu_keys[12];
+  bool xdg_menu_opener_grab;
   wl_fixed_t press_x, press_y;
   struct grab grab;
   struct data_drag *transfer;

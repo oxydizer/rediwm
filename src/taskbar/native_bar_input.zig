@@ -20,6 +20,12 @@ const workspace_id = Bar.workspace_id;
 
 pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
     const menu = self.activeMenu();
+    if (menu == .window_menu and self.window_menu.xdg) {
+        changed.* = self.window_menu.motion(x, y, inside) or self.hover != 0;
+        self.hover = 0;
+        self.dirty = self.dirty or changed.*;
+        return inside;
+    }
     if (menu == .picker) {
         changed.* = self.picker.motion(x, y, inside, server);
         self.dirty = self.dirty or changed.*;
@@ -80,7 +86,22 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         return 0;
     }
     const primary = 0x110;
+    const secondary = 0x111;
     const middle = 0x112;
+    if (code == secondary) {
+        if (menu == .window_menu and pressed) self.dismiss();
+        if (menu != .none or !pressed) return 0;
+        for (self.chips.items) |chip| {
+            if (chip.id != self.hover or chip.box.width <= 0) continue;
+            self.pressed = 0;
+            if (self.window_menu.show(server, chip.id, self.outputBox(chip.box), self.work, null)) {
+                self.layoutMenu();
+                self.dirty = true;
+            }
+            break;
+        }
+        return 0;
+    }
     if (code == middle and self.hover == volume_id and (menu == .none or menu == .volume)) {
         if (pressed) if (self.volume.service) |service| {
             self.audio_feedback = service.hardware(.volume_mute);
@@ -92,6 +113,7 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
     if (menu != .none or self.notices.pointer != null or self.notices.pressed != null) {
         switch (menu) {
             .picker, .emoji, .tray => return 0,
+            .window_menu => self.window_menu.button(server, pressed),
             .workspace_menu => self.workspace_selection = self.workspace_menu.button(pressed),
             .transfers => {
                 if (pressed and self.transfers.pointer == null) self.transfers.dismiss() else if (self.transfer_model) |model| self.transfer_intent = self.transfers.button(model, pressed);

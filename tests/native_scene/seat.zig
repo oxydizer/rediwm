@@ -309,6 +309,40 @@ export fn window_raise(surface: [*c]Surface) void {
 export fn window_refresh(_: *Server) void {
     log(.window_refresh, .{});
 }
+var restore_allowed = false;
+var restore_starts: usize = 0;
+var restore_updates: usize = 0;
+var restore_ends: usize = 0;
+var restore_cancelled = false;
+var edge_candidate: c.struct_edge_snap = .{};
+var edge_drops: usize = 0;
+var edge_origin: ?c.struct_rediwm_snap = null;
+export fn window_edge_target(_: *Surface, _: f64, _: f64, result: *c.struct_edge_snap) bool {
+    result.* = edge_candidate;
+    return result.kind != 0;
+}
+export fn window_edge_drop(_: *Surface, _: f64, _: f64, expected: *const c.struct_edge_snap, origin: [*c]const c.struct_rediwm_snap) bool {
+    if (!std.meta.eql(edge_candidate, expected.*)) return false;
+    edge_drops += 1;
+    edge_origin = if (origin != null) origin.* else null;
+    return true;
+}
+
+export fn window_drag_restore_can(_: [*c]Surface) bool {
+    return restore_allowed;
+}
+export fn window_drag_restore_start(_: [*c]Surface, _: f64, _: f64, _: f64, _: f64) bool {
+    restore_starts += 1;
+    return true;
+}
+export fn window_drag_restore_update(_: [*c]Surface, _: f64, _: f64) void {
+    restore_updates += 1;
+}
+export fn window_drag_restore_end(_: [*c]Surface, cancel: bool) void {
+    restore_ends += 1;
+    restore_cancelled = cancel;
+}
+
 export fn window_resize(surface: [*c]Surface, box: c.struct_rediwm_snap, edges: u32, active: bool) void {
     log(.window_resize, .{ index(surface), box.x, box.y, box.width, box.height, edges, active });
 }
@@ -1140,4 +1174,310 @@ test "private resize grab requests real sizes and retires without a button seria
     try expect(!benchmark(&server, &surfaces[0], surfaces[0].map_id, 5, 561, 360));
     try expect(benchmark(&server, null, surfaces[0].map_id, 3, 0, 0));
     try expect(seat.grab.target == null);
+}
+
+test "manual restore move consumes valid serial, holds through click slop and distinguishes release and escape" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    locks_key = false;
+    seat.inside = true;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    restore_allowed = true;
+    defer restore_allowed = false;
+    restore_starts = 0;
+    restore_updates = 0;
+    restore_ends = 0;
+    surfaces[0].maximized = true;
+    const binding = &slots[8].resource;
+    seat.hover = &surfaces[0];
+    seat.buttons = 1;
+    seat.press_serial = 99;
+    seat.x = 10 * 256;
+    seat.y = 10 * 256;
+    seat.press_x = seat.x;
+    seat.press_y = seat.y;
+    server.begin_grab.?(&surfaces[0], binding, 98, 0);
+    try expect(seat.grab.target == null);
+    server.begin_grab.?(&surfaces[0], binding, 99, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+    try expect(seat.grab.target == null);
+    server.begin_grab.?(&surfaces[0], binding, 99, 0);
+    try expect(seat.grab.target == &surfaces[0] and seat.grab.restore_mode and seat.press_serial == 0);
+    c.seat_motion(seat, null, 1, 21 * 256, 10 * 256);
+    try expect(restore_starts == 0);
+    c.seat_button(seat, null, 2, 2, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.grab.target == null and restore_ends == 0);
+
+    seat.hover = &surfaces[0];
+    seat.buttons = 1;
+    seat.press_serial = 100;
+    seat.press_x = seat.x;
+    seat.press_y = seat.y;
+    server.begin_grab.?(&surfaces[0], binding, 100, 0);
+    c.seat_motion(seat, null, 3, 33 * 256, 10 * 256);
+    try expect(restore_starts == 1 and seat.grab.restore_started);
+    c.seat_motion(seat, null, 4, 40 * 256, 10 * 256);
+    try expect(restore_updates == 1);
+    c.seat_button(seat, null, 5, 5, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(restore_ends == 1 and !restore_cancelled and seat.grab.target == null);
+
+    seat.hover = &surfaces[0];
+    seat.buttons = 1;
+    seat.press_serial = 101;
+    seat.press_x = seat.x;
+    seat.press_y = seat.y;
+    server.begin_grab.?(&surfaces[0], binding, 101, 0);
+    c.seat_motion(seat, null, 6, 52 * 256, 10 * 256);
+    try expect(restore_starts == 2);
+    c.seat_keyboard_events.key.?(seat, null, 7, 7, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(restore_ends == 2 and restore_cancelled and seat.grab.target == null);
+    c.seat_keyboard_events.key.?(seat, null, 8, 8, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+}
+
+test "only a real moved grab can preview and a matching shown target drops on release" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    locks_key = false;
+    seat.inside = true;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    edge_candidate = .{ .kind = 2, .output_id = 19, .box = .{ .width = 320, .height = 480 } };
+    defer edge_candidate = .{};
+    edge_drops = 0;
+    edge_origin = null;
+    defer edge_origin = null;
+    const binding = &slots[8].resource;
+    const Hook = struct {
+        fn press(s: *Seat, resource: *c.struct_wl_resource, serial: u32) void {
+            s.hover = &surfaces[0];
+            s.buttons = 1;
+            s.press_serial = serial;
+            s.press_x = s.x;
+            s.press_y = s.y;
+            server.begin_grab.?(&surfaces[0], resource, serial, 0);
+        }
+        fn release(s: *Seat) void {
+            c.seat_button(s, null, 10, 10, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+        }
+        fn measure(_: [*c]Server, _: bool, _: u64) callconv(.c) bool {
+            return true;
+        }
+    };
+    var result: c.struct_edge_snap = .{};
+    Hook.press(seat, binding, 201);
+    try expect(!server.snap_preview_target.?(&server, &result)); // click
+    Hook.release(seat);
+    try expect(edge_drops == 0);
+    Hook.press(seat, binding, 202);
+    const initial = seat.grab.initial;
+    c.seat_motion(seat, null, 11, 100 * 256, 100 * 256);
+    try expect(server.snap_preview_target.?(&server, &result));
+    server.snap_preview = result;
+    const prior = calls.count(.repaint);
+    c.seat_motion(seat, null, 12, seat.x, seat.y);
+    try expect(calls.count(.repaint) == prior);
+    Hook.release(seat);
+    try expect(edge_drops == 1 and seat.grab.target == null and !server.snap_preview_target.?(&server, &result));
+    try expect(edge_origin != null and std.meta.eql(edge_origin.?, initial));
+    server.snap_preview = .{};
+
+    Hook.press(seat, binding, 203);
+    c.seat_motion(seat, null, 13, 101 * 256, 100 * 256);
+    try expect(server.snap_preview_target.?(&server, &result));
+    server.snap_preview = result;
+    edge_candidate.kind = 3; // monitor/config changed since visible target
+    Hook.release(seat);
+    try expect(edge_drops == 1 and seat.grab.target == null);
+    server.snap_preview = .{};
+
+    Hook.press(seat, binding, 204);
+    c.seat_motion(seat, null, 14, 103 * 256, 100 * 256);
+    try expect(server.snap_preview_target.?(&server, &result));
+    server.snap_preview = result;
+    c.seat_keyboard_events.key.?(seat, null, 15, 15, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(edge_drops == 1 and seat.grab.target == null and !server.snap_preview_target.?(&server, &result));
+    c.seat_keyboard_events.key.?(seat, null, 16, 16, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    server.snap_preview = .{};
+    seat.buttons = 0;
+    server.move_probe = Hook.measure;
+    resize_fixture_bounds = .{ .width = 320, .height = 240 };
+    defer resize_fixture_bounds = null;
+    try expect(server.benchmark_grab.?(&server, &surfaces[0], surfaces[0].map_id, 1, 64, 64));
+    try expect(!server.snap_preview_target.?(&server, &result));
+    try expect(server.benchmark_grab.?(&server, null, surfaces[0].map_id, 3, 0, 0));
+    try expect(edge_drops == 1);
+
+    Hook.press(seat, binding, 205);
+    c.seat_motion(seat, null, 17, 120 * 256, 100 * 256);
+    try expect(server.snap_preview_target.?(&server, &result));
+    server.forget_grab.?(seat, &surfaces[0]);
+    try expect(seat.grab.target == null and !server.snap_preview_target.?(&server, &result));
+
+    Hook.press(seat, binding, 206);
+    c.seat_motion(seat, null, 18, 130 * 256, 100 * 256);
+    try expect(server.snap_preview_target.?(&server, &result));
+    server.snap_preview = result;
+    c.seat_leave(seat, null, 0, null);
+    try expect(edge_drops == 1 and seat.grab.target == null and !seat.inside and !server.snap_preview_target.?(&server, &result));
+}
+
+test "one window menu retains XDG focus, genuine pointer authority, output and action lease" {
+    const Fixture = struct {
+        var id: u64 = 0;
+        var head: u32 = 0;
+        var shown: c.struct_desktop_window_menu_geometry = .{};
+        var x: i32 = 0;
+        var y: i32 = 0;
+        fn show(_: ?*anyopaque, map: u64, px: i32, py: i32, raw: [*c]const c.struct_desktop_window_menu_geometry) callconv(.c) bool {
+            id = map;
+            shown = raw.*;
+            head = shown.head;
+            x = px;
+            y = py;
+            menu = true;
+            panel = true;
+            return true;
+        }
+        fn active(_: ?*anyopaque, output: [*c]u32) callconv(.c) u64 {
+            output.* = head;
+            return id;
+        }
+        fn dismiss(_: ?*anyopaque) callconv(.c) void {
+            id = 0;
+            menu = false;
+            panel = false;
+        }
+    };
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    var host = Host.table;
+    host.show_window_menu = Fixture.show;
+    host.xdg_window_menu = Fixture.active;
+    host.dismiss_xdg_window_menu = Fixture.dismiss;
+    server.desktop_input = &host;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = 0;
+    seat.selected = &surfaces[0];
+    seat.focus = &surfaces[0];
+    seat.hover = &surfaces[0];
+    seat.buttons = 1;
+    seat.press_serial = 42;
+    seat.menu_press_serial = 42;
+    server.head_count = 2;
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    server.heads[1].box = .{ .x = -500, .width = 500, .height = 600 };
+    server.heads[1].usable = .{ .x = -500, .y = 20, .width = 500, .height = 580 };
+    server.heads[1].index = 1;
+    server.heads[1].global = @ptrCast(&opaque_slot);
+    surfaces[0].phase = c.ACKED;
+    trees[0].node.x = -300;
+    surfaces[0].visual.box = .{ .x = -300, .width = 300, .height = 350 };
+    popup = null;
+    modal = null;
+    exclusive = null;
+    menu = false;
+    panel = false;
+    under = 0;
+    inside_target = true;
+    shortcut = c.SHORTCUT_NONE;
+    locks_key = false;
+    serial_ok = true;
+    Fixture.id = 0;
+    toggle_modes = 0;
+    const client = slots[8].resource.client;
+    const binding = &slots[8].resource;
+    const request = server.show_window_menu.?;
+    request(&surfaces[0], client, binding, 41, 20, 20);
+    request(&surfaces[0], client, &slots[9].resource, 42, 20, 20);
+    request(&surfaces[0], client, binding, 42, 9999, 20);
+    serial_ok = false;
+    request(&surfaces[0], client, binding, 42, 20, 20);
+    serial_ok = true;
+    seat.menu_press_serial = 0;
+    request(&surfaces[0], client, binding, 42, 20, 20);
+    try expect(Fixture.id == 0 and seat.xdg_menu_target == 0);
+    seat.menu_press_serial = 42;
+    request(&surfaces[0], client, binding, 42, 20, 20);
+    try expect(Fixture.id == surfaces[0].map_id and Fixture.head == 1 and Fixture.shown.y == 20 and Fixture.x == 220 and Fixture.y == 20);
+    try expect(seat.xdg_menu_opener_grab and seat.press_serial == 0 and seat.focus == &surfaces[0] and seat.hover == null);
+    c.seat_button(seat, null, 0, 1, 273, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(Fixture.id != 0 and !seat.xdg_menu_opener_grab and seat.buttons == 0 and seat.focus == &surfaces[0]);
+    c.seat_keyboard_events.key.?(seat, null, 0, 2, 108, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    c.seat_keyboard_events.key.?(seat, null, 0, 3, 108, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.keys.size == 0 and seat.focus == &surfaces[0]);
+    var state: c.struct_desktop_window_state = .{};
+    try expect(c.desktop_window_state(&server, Fixture.id, &state));
+    // Model dismisses itself before its synchronous action.
+    const id = Fixture.id;
+    Fixture.dismiss(null);
+    c.desktop_window_action(&server, id, c.WINDOW_MAXIMIZE);
+    try expect(toggle_modes == 1 and !last_fullscreen and seat.xdg_menu_target == 0);
+    server.sync_focus.?(seat);
+    request(&surfaces[0], client, binding, 42, 20, 20);
+    try expect(Fixture.id == 0);
+    seat.observed |= c.WL_SEAT_CAPABILITY_POINTER;
+    device(0, 0);
+    c.seat_button(seat, null, 0, 4, 273, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    const open_press = seat.press_serial;
+    c.seat_button(seat, null, 0, 5, 273, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(open_press != 0 and seat.menu_release_target == surfaces[0].map_id and seat.menu_release_press_serial == open_press);
+    request(&surfaces[0], client, binding, seat.menu_release_serial, 20, 20);
+    try expect(Fixture.id != 0 and seat.menu_release_serial == 0);
+    // Retire on exclusive-zone/work-area changes even with no layout epoch.
+    const revision = server.capture_layout_revision;
+    server.heads[1].usable.y = 21;
+    server.heads[1].usable.height = 579;
+    try expect(server.capture_layout_revision == revision and !c.desktop_window_state(&server, Fixture.id, &state));
+    server.sync_focus.?(seat);
+    try expect(Fixture.id == 0);
+    seat.menu_release_target = surfaces[0].map_id;
+    seat.menu_release_serial = 56;
+    request(&surfaces[0], client, binding, 56, 20, 20);
+    try expect(Fixture.id != 0);
+    server.capture_layout_revision += 1;
+    try expect(!c.desktop_window_state(&server, Fixture.id, &state));
+    server.sync_focus.?(seat);
+    try expect(Fixture.id == 0);
+    seat.menu_release_target = surfaces[0].map_id;
+    seat.menu_release_serial = 57;
+    surfaces[0].fullscreen = true;
+    request(&surfaces[0], client, binding, 57, 20, 20);
+    try expect(c.desktop_window_state(&server, Fixture.id, &state) and state.fullscreen);
+    Fixture.dismiss(null);
+    c.desktop_window_action(&server, id, c.WINDOW_EXIT_FULLSCREEN);
+    try expect(toggle_modes == 2 and last_fullscreen);
+    surfaces[0].fullscreen = false;
+    seat.menu_release_target = surfaces[0].map_id;
+    seat.menu_release_serial = 58;
+    request(&surfaces[0], client, binding, 58, 20, 20);
+    try expect(Fixture.id != 0 and !c.seat_touch_focus(seat, &surfaces[0]) and Fixture.id == 0);
+    seat.menu_release_target = surfaces[0].map_id;
+    seat.menu_release_serial = 59;
+    request(&surfaces[0], client, binding, 59, 20, 20);
+    try expect(Fixture.id != 0);
+    surfaces[0].map_id = 99;
+    server.sync_focus.?(seat);
+    try expect(Fixture.id == 0);
+    seat.menu_release_target = surfaces[0].map_id;
+    seat.menu_release_serial = 60;
+    server.locker = &server.guard;
+    request(&surfaces[0], client, binding, 60, 20, 20);
+    try expect(Fixture.id == 0);
+    server.locker = null;
+    seat.keymap = -1;
 }

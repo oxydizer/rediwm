@@ -131,6 +131,12 @@ fn down(data: Data, _: Parent, _: u32, time: u32, _: ?*c.struct_wl_surface, id: 
     const touch = fromData(data);
     const server: *c.struct_server = touch.server;
     c.idle_activity(server.seat);
+    // An unsupported touch opener must not click through a just-retired
+    // XDG window menu. Ordinary taskbar touch behavior is unchanged.
+    if (server.seat.*.xdg_menu_target != 0 or server.seat.*.xdg_menu_opener_grab) {
+        _ = c.seat_touch_focus(server.seat, null);
+        return;
+    }
     var sx: i32 = undefined;
     var sy: i32 = undefined;
     const target = c.surface_at(server, x, y, &sx, &sy);

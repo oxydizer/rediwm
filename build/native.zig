@@ -202,6 +202,7 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module) void {
         .{ .name = "test-native-pointer-preferences", .description = "Test native scalar pointer defaults and checked async persistence", .filters = &.{"native pointer preference"} },
         .{ .name = "test-native-autostart", .description = "Exercise verified native session autostart and shared launcher policy", .filters = &.{ "native autostart", "native shortcut launch" } },
         .{ .name = "test-native-shortcuts", .description = "Exercise configured native compositor shortcut policy", .filters = &.{ "native shortcut mapping", "native shortcut launch" } },
+        .{ .name = "test-native-window-rules", .description = "Exercise shared native Wayland live window-rule resolution", .filters = &.{"native window rules"} },
         .{ .name = "test-native-snap-model", .description = "Exercise shared window geometry and keyboard transitions", .filters = &.{"shared snap model"} },
         .{ .name = "test-native-shell-ime", .description = "Exercise native shell text-field composition and lifetime", .filters = &.{"native shell IME"} },
         .{ .name = "test-native-transfer-subscriber", .description = "Exercise shared Files subscription over a private stream", .filters = &.{ "native transfer subscriber", "native transfer panel" } },

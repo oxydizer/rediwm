@@ -1,0 +1,66 @@
+//! Resolve live native Wayland window rules through the trusted desktop host.
+//! Keep pinned windows above ordinary managed windows, not above shell or lock
+//! surfaces. This runs only on metadata, mapping, owner and raise transitions.
+const c = @import("native_scene");
+const wl = @import("native_resource.zig");
+const isWindow = @import("native_surface_role.zig").isWindow;
+const Surface = c.struct_surface;
+const Server = c.struct_server;
+const Node = c.struct_rediwm_node;
+
+pub fn update(surface: *Surface) bool {
+    const host = surface.server.*.desktop_input;
+    const flags = if (surface.top != null and host != null)
+        if (host.*.window_rules) |resolve|
+            resolve(host.*.context, surface.app_id, surface.title, surface.owner != null)
+        else
+            0
+    else
+        0;
+    if (surface.window_rules == flags) return false;
+    surface.window_rules = flags;
+    return true;
+}
+
+fn pinned(surface: *const Surface) bool {
+    var member: ?*const Surface = surface;
+    while (member) |window| : (member = window.owner) {
+        if (window.window_rules & c.DESKTOP_RULE_PINNED != 0) return true;
+    }
+    return false;
+}
+
+fn windowOf(server: *Server, node: *Node) ?*Surface {
+    // Other scene-root siblings can contain unrelated opaque data. Do not
+    // interpret their data pointers as surfaces.
+    var items = wl.Surfaces.init(&server.surfaces);
+    while (items.next()) |surface| {
+        if (surface.map_id != 0 and isWindow(surface) and surface.tree != null and &surface.tree.*.node == node) return surface;
+    }
+    return null;
+}
+
+/// Stable partition in scene order; owner-relative order is preserved inside
+/// each partition. Normal layer and shell ordering still applies at repaint.
+pub fn reconcile(server: *Server) void {
+    const scene: *c.struct_rediwm_scene = server.scene orelse return;
+    var items = wl.Surfaces.init(&server.surfaces);
+    while (items.next()) |surface| {
+        if (surface.map_id != 0 and isWindow(surface) and surface.window_rules & c.DESKTOP_RULE_PINNED != 0) break;
+    } else return;
+
+    const head = &scene.tree.children;
+    var link = head.next;
+    var floor: ?*Node = null;
+    while (link != head) {
+        const current: *c.struct_wl_list = link;
+        link = current.next;
+        const node: *Node = @fieldParentPtr("link", current);
+        const surface = windowOf(server, node) orelse continue;
+        if (pinned(surface)) {
+            if (floor == null) floor = node;
+        } else if (floor) |anchor| {
+            c.rediwm_node_place_below(node, anchor);
+        }
+    }
+}

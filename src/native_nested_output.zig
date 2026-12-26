@@ -362,6 +362,7 @@ pub export fn run_nested(parent: [*:0]const u8, socket: [*:0]const u8, host: ?*c
     const backend: c.struct_native_output = .{
         .model = "Nested",
         .description = "RediWM virtual output",
+        .single_nested_output = true,
         .data = &nested,
         .start = start,
         .finish = finish,
