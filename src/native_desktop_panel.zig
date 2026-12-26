@@ -82,6 +82,17 @@ pub fn panelVisibility(context: ?*anyopaque, visible: bool) callconv(.c) void {
     }
 }
 
+pub fn showWindowMenu(context: ?*anyopaque, id: u64, x: i32, y: i32) callconv(.c) bool {
+    const self = from(context);
+    const bar = &self.bar;
+    if (!bar.visible or bar.menuOpen() or !bar.window_menu.show(self.server, id, .{ .x = x, .y = y }, bar.work)) return false;
+    self.text_paste.cancel();
+    bar.layoutMenu();
+    bar.dirty = true;
+    _ = self.keys.syncMenu();
+    return true;
+}
+
 pub fn menuOpen(context: ?*anyopaque) callconv(.c) bool {
     return from(context).bar.menuOpen();
 }

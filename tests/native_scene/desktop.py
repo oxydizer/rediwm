@@ -223,6 +223,44 @@ def launch_calculator(ipc, identity, root):
     ipc.key_down_up(28)  # Enter opens the selected launcher.
     return destination
 
+
+def window_menu(ui, identity):
+    menu = ui.client_snapshot(identity).get("menu")
+    if menu is None:
+        return None
+    assert menu["kind"] == "window_menu", menu
+    return [row["id"] for row in menu["rows"]]
+
+
+def exercise_window_menu(ipc, identity, window, left, top, area):
+    from ui_driver import UIDriver
+    ui = UIDriver(ipc)
+    show_menu, invalid_menu = 0x115, 0x116
+    # The raw client requests the menu from a press inside its committed
+    # surface. A fabricated serial must leave input with that client.
+    ipc.move_cursor(left + 1, top + 1)
+    ipc.click(invalid_menu)
+    window.expect(f"button {invalid_menu} 0")
+    assert window_menu(ui, identity) is None
+
+    def choose(action):
+        ipc.click(show_menu)
+        wait_for(lambda: action in (window_menu(ui, identity) or []),
+                 f"missing XDG window action {action}")
+        ui.client_click(identity, {"menu": action})
+        wait_for(lambda: window_menu(ui, identity) is None, "XDG menu stayed open")
+
+    choose("maximize")
+    window.expect(f"configure {round(area['w'])} {round(area['h'])} maximized")
+    ipc.move_cursor(left + 1, top + 1)
+    choose("unmaximize")
+    window.expect("configure 18 14 settled")
+    ipc.move_cursor(left + 1, top + 1)
+    choose("close")
+    window.expect("close requested")
+    print("XDG window menu passed: invalid serial, maximize, restore and close")
+
+
 def exercise_taskbar(ipc, identity, client):
     from ui_driver import UIDriver
 
@@ -255,9 +293,29 @@ def exercise_taskbar(ipc, identity, client):
     client.expect("key 56 0")
     assert not any(event.startswith("key 15 ") for event in client.events)
     wait_for(visible, "keyboard cycling did not restore the window")
+    # Resolve the same mapping after every menu transition, including
+    # while minimized. Escape must return keyboard focus without acting.
+    secondary = 0x111
+    ui.client_click(identity, chip["id"], button=secondary)
+    wait_for(lambda: window_menu(ui, identity) == ["minimize", "maximize", "close"],
+             "taskbar window actions missing")
+    ipc.key_down_up(1)
+    wait_for(lambda: window_menu(ui, identity) is None, "Escape did not dismiss window actions")
+    client.expect("focus 0")
+    assert visible()
+    ui.client_click(identity, chip["id"], button=secondary)
+    ui.client_click(identity, {"menu": "minimize"})
+    wait_for(lambda: not visible(), "menu did not minimize the target")
+    ui.client_click(identity, chip["id"], button=secondary)
+    wait_for(lambda: window_menu(ui, identity) == ["restore", "close"],
+             "minimized target did not offer Restore")
+    ipc.key_down_up(102)  # Home
+    ipc.key_down_up(28)  # Enter
+    wait_for(visible, "keyboard menu action did not restore the target")
+    client.expect("focus 0")
     work = ui.client_snapshot(identity)["viewport"]
     assert 0 < work["h"] < box["height"], work
-    print("Native taskbar passed: live control identity, minimize, restore and keyboard focus")
+    print("Native taskbar passed: live controls, window actions, Escape and keyboard focus")
     return work
 
 

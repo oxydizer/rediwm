@@ -705,6 +705,7 @@ pub fn main(init: std.process.Init) u8 {
         .panel_step = Host.panelStep,
         .panel_visibility = Host.panelVisibility,
         .panel_paint = Host.panelPaint,
+        .show_window_menu = panel_callbacks.showWindowMenu,
         .menu_open = Host.menuOpen,
         .menu_visible = Host.menuVisible,
         .capture_picker_open = Host.capturePickerOpen,

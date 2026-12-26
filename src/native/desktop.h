@@ -142,6 +142,7 @@ struct desktop_host {
                      struct panel_box *box, int *delay);
   void (*panel_visibility)(void *context, bool visible);
   bool (*panel_paint)(void *context, uint32_t *pixels);
+  bool (*show_window_menu)(void *context, uint64_t id, int x, int y);
   bool (*menu_open)(void *context);
   /* Optional nonmodal presentation (notification preview). */
   bool (*menu_visible)(void *context);
@@ -255,6 +256,13 @@ uint64_t desktop_newest_window(void *server);
 bool desktop_activate_app(void *server, const uint8_t *app_id, size_t length);
 bool desktop_activation_token(void *server, uint8_t *name, size_t capacity);
 bool desktop_window_appeared(void *server, int32_t pid, const uint8_t *app_id, size_t length, uint64_t after);
+
+enum desktop_window_action {
+  WINDOW_MINIMIZE, WINDOW_RESTORE, WINDOW_MAXIMIZE, WINDOW_UNMAXIMIZE, WINDOW_CLOSE
+};
+struct desktop_window_state { bool minimized, maximized; };
+bool desktop_window_state(void *server, uint64_t id, struct desktop_window_state *state);
+void desktop_window_action(void *server, uint64_t id, enum desktop_window_action action);
 
 // Window strings are borrowed for the duration of the synchronous layout pass.
 size_t desktop_windows(void *server, struct desktop_window *out, size_t capacity);

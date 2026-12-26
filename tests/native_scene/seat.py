@@ -181,6 +181,9 @@ def exercise_grabs(ipc, identity, window, root, launch, display, child, work=Non
     wait_for(lambda: green(right - 18, bottom - 14) and green(right - 1, bottom - 1)
              and not green(right, bottom - 1) and not green(right - 1, bottom),
              "resize did not preserve the fixed edges")
+    if work is not None:
+        from desktop import exercise_window_menu
+        exercise_window_menu(ipc, identity, window, right - 18, bottom - 14, area)
     # The client's middle-button handler toggles maximize. Its floating
     # position and committed size must both survive the round trip.
     ipc.move_cursor(right - 2, bottom - 2)

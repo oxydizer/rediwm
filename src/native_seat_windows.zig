@@ -39,6 +39,67 @@ fn lastActive(seat: *Seat, owner: *Surface) *Surface {
     return owner;
 }
 
+// The shell keeps a map ID only. Resolve it again for every action so
+// a delayed click cannot affect a replacement window or another workspace.
+fn menuWindow(seat: *Seat, id: u64) ?*Surface {
+    if (!seat.active or seat.server.*.locker != null or id == 0) return null;
+    var windows = wl.Surfaces.init(&seat.server.*.surfaces);
+    while (windows.next()) |surface| {
+        if (surface.map_id != id or !present(surface) or surface.owner != null or surface.fullscreen) continue;
+        if (!surface.minimized and (surface.root == null or c.window_modal(surface) != @as([*c]Surface, surface))) return null;
+        return surface;
+    }
+    return null;
+}
+
+export fn desktop_window_state(server: *c.struct_server, id: u64, state: *c.struct_desktop_window_state) bool {
+    const surface = menuWindow(server.seat orelse return false, id) orelse return false;
+    state.* = .{ .minimized = surface.minimized, .maximized = surface.maximized };
+    return true;
+}
+
+export fn desktop_window_action(server: *c.struct_server, id: u64, action: c.enum_desktop_window_action) void {
+    const seat: *Seat = server.seat orelse return;
+    if (!allowed(seat)) return;
+    const surface = menuWindow(seat, id) orelse return;
+    switch (action) {
+        c.WINDOW_RESTORE => if (surface.minimized) seat_activate_window(seat, lastActive(seat, surface)),
+        c.WINDOW_MINIMIZE => if (!surface.minimized) c.window_minimize(surface),
+        c.WINDOW_MAXIMIZE, c.WINDOW_UNMAXIMIZE => {
+            if (!surface.minimized and surface.maximized == (action == c.WINDOW_UNMAXIMIZE))
+                _ = c.window_toggle_mode(surface, false);
+        },
+        c.WINDOW_CLOSE => c.window_close(surface),
+        else => {},
+    }
+}
+
+pub fn showMenu(raw: [*c]Surface, binding: wl.Resource, serial: u32, x: i32, y: i32) callconv(.c) void {
+    const surface: *Surface = raw;
+    const server: *c.struct_server = surface.server;
+    const host = server.desktop_input orelse return;
+    const show = host.*.show_window_menu orelse return;
+    const seat: *Seat = server.seat orelse return;
+    if (wl.owner(Seat, binding) != seat or seat.focus != raw or seat.transfer != null or seat.grab.target != null or
+        c.popup_grab(server) != null or host.*.menu_open.?(host.*.context) or server.head_count == 0 or
+        menuWindow(seat, surface.map_id) != surface) return;
+    if (seat.buttons != 0 and (seat.press_serial != serial or seat.hover == null or seat.hover.*.root != raw)) return;
+    if (!c.seat_take_serial(seat, c.wl_resource_get_client(binding), serial, c.INPUT_ACTION)) return;
+    // XDG positions are surface-local. The native panel and its popups
+    // live on the primary output and take output-local coordinates.
+    const area = server.heads[0].box;
+    const node = &surface.tree.*.node;
+    const px = c.rediwm_node_coordinate(@as(i64, node.x) + x);
+    const py = c.rediwm_node_coordinate(@as(i64, node.y) + y);
+    if (!c.rediwm_snap_contains(area, @floatFromInt(px), @floatFromInt(py))) return;
+    if (!show(host.*.context, surface.map_id, px - area.x, py - area.y)) return;
+    seat.press_serial = 0;
+    const focus = @import("native_seat_focus.zig");
+    focus.hover(seat, null);
+    focus.sync(seat);
+    c.desktop_changed(server);
+}
+
 pub fn toggle(seat: *Seat, id: u64) void {
     var surfaces = wl.Surfaces.init(&seat.server.*.surfaces);
     while (surfaces.next()) |surface| {
