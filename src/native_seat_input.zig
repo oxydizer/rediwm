@@ -176,7 +176,9 @@ fn selectPressed(seat: *Seat) void {
 
 pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32, code: u32, state: u32) void {
     const seat = from(data);
+    const taken = c.idle_takes(seat, code, state == c.WL_POINTER_BUTTON_STATE_PRESSED);
     c.idle_activity(seat);
+    if (taken) return;
     interruptTouch(seat, pointer);
     // An IME role may retire between pointer motion and the next button.
     // Drop its stale hit before accepting a new press or any held release.
@@ -425,9 +427,10 @@ fn shellKey(seat: *Seat, host: *const c.struct_desktop_host, time: u32, code: u3
 
 fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, state: u32) callconv(.c) void {
     const seat = from(data);
-    c.idle_activity(seat);
-    if (!seat.active) return;
     const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
+    const taken = c.idle_takes(seat, code, pressed);
+    c.idle_activity(seat);
+    if (!seat.active or taken) return;
     if (c.lock_key(seat.server, code, pressed)) return;
     if (pressed and switcher.active(seat)) {
         windows.clearMenuSerial(seat);

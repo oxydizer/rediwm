@@ -79,7 +79,6 @@ fn activity(context: *anyopaque) void {
     native.desktop_note_activity(Host.from(context).server);
 }
 
-/// Clint does not switch displays off yet.
-fn active(_: *anyopaque) bool {
-    return false;
+fn active(context: *anyopaque) bool {
+    return native.desktop_displays_dark(Host.from(context).server);
 }

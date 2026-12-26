@@ -53,6 +53,9 @@ struct server {
   struct wl_list captures;
   uint64_t capture_epoch, capture_ticket, capture_clipboard_sequence;
   bool capture_suspended;
+  /* Off because the session is idle. Null without displays of our own. */
+  bool displays_dark;
+  void (*set_dark)(struct server *, bool);
   // Enabled only for a physical benchmark with KMS timing.
   bool (*idle_probe)(struct server *, struct desktop_idle_sample *);
   bool (*move_probe)(struct server *, bool changed, uint64_t request_ns);
