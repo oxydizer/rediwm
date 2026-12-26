@@ -122,7 +122,9 @@ pub const Kms = struct {
             self.late_move_ns != 0 and at >= self.late_move_ns and at - self.late_move_ns <= 100 * std.time.ns_per_ms and
             !self.server.capture_suspended and self.server.locker == null and output.enabled and output.usesGpu() and
             output.hdr == null and output.path.mode.transform == 0 and !output.bypass and
-            !c.capture_needs_cpu(self.server, output.index);
+            !c.capture_needs_cpu(self.server, output.index) and
+            // The next refresh is not at a known time.
+            !output.vrr.on;
     }
 
     fn captureGuard(self: *Kms, output: *Controller, at: u64, eligible: bool) void {
@@ -381,7 +383,7 @@ pub const Kms = struct {
         server.batch_frames = false;
         @import("native_repaint_origin.zig").emit(server, .kms_show_first_frame);
         if (server.failed != 0 or !self.outputs[0].enabled) return false;
-        for (self.active()) |*output| output.startGamma();
+        for (self.active()) |*output| output.startExtras();
         // The first frame used synchronous modesets on all heads. Subsequent
         // coverage is confirmed by the last pending page flip instead.
         c.lock_presented(server, c.lock_ticket(server));
@@ -516,6 +518,16 @@ pub const Kms = struct {
         return true;
     }
 
+    // Needs no other mode, and goes with the next frame.
+    fn setVrr(self: *Kms, paths: []const c.struct_kms_path) void {
+        for (self.active()) |*output| for (paths) |*path| {
+            if (output.path.connector != path.connector) continue;
+            output.path.vrr = path.vrr;
+            if (output.vrr.setMode(@fromBackingInt(path.vrr))) output.dirty = true;
+        };
+        if (self.server.render_idle == null and !self.submit()) self.fail();
+    }
+
     fn relayout(self: *Kms, paths: []const c.struct_kms_path) bool {
         const server = self.server;
         var modes: [c.MAX_HEADS]c.struct_output_mode = undefined;
@@ -543,6 +555,7 @@ pub const Kms = struct {
             const count = c.kms_discover(self.fd, false, self.host, &paths, &self.inventory);
             if (count < 0) return c.OUTPUTS_REFUSED;
             const wanted = paths[0..@intCast(count)];
+            self.setVrr(wanted);
             if (self.unchanged(wanted)) return c.OUTPUTS_UNCHANGED;
             if (self.sameScanout(wanted)) return if (self.relayout(wanted)) c.OUTPUTS_APPLIED else c.OUTPUTS_REFUSED;
             self.disableOutput();
@@ -765,6 +778,8 @@ fn listOutputs(server: [*c]Server, out: [*c]c.struct_desktop_output_info, capaci
             result.enabled = true;
             result.head = output.index;
             result.hdr_active = output.hdr != null;
+            result.vrr_active = output.vrr.on;
+            result.vrr_needs_modeset = output.vrr.needs_modeset;
             break;
         }
     }

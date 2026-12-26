@@ -77,8 +77,7 @@ fn planLive(self: *Host, patch: Patch) !?Patch {
 fn plan(outputs: []const Info, info: *const Info, saved: Saved, requested: Patch) !?Patch {
     try requested.validate();
     var patch = requested;
-    // Nothing here drives a display with a variable rate yet.
-    if (patch.adaptive_sync != null) return error.Unsupported;
+    if (patch.adaptive_sync != null and !info.vrr_supported) return error.Unsupported;
     if (patch.enabled == false and info.enabled) {
         var on: usize = 0;
         for (outputs) |*other| on += @intFromBool(other.enabled);
@@ -246,6 +245,8 @@ test "native output change plans use the display's own modes and pin both axes" 
     outputs[1].enabled = true;
     try t.expect((try plan(&outputs, first, .{}, .{ .enabled = false })).?.enabled == false);
     try t.expectError(error.Unsupported, plan(&outputs, first, .{}, .{ .adaptive_sync = .always }));
+    outputs[0].vrr_supported = true;
+    try t.expect((try plan(&outputs, first, .{}, .{ .adaptive_sync = .always })).?.adaptive_sync == .always);
     try t.expectError(error.EmptyOutputConfig, plan(&outputs, first, .{}, .{}));
     try t.expectError(error.InvalidOutputConfig, plan(&outputs, first, .{}, .{ .scale = 0 }));
 }

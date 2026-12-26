@@ -21,7 +21,8 @@ KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
 LEFT = 0x110
 KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 108, 103, 28, 14
 KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
-REFUSE_COLOR = "refuse color"
+REFUSE_COLOR, REFUSE_VRR = "refuse color", "refuse variable refresh"
+KEY_F = 33
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
 # Continues the harness's [input] section.
 CONFIG = """pointer_speed = 0.25
@@ -857,6 +858,62 @@ def check_night_light(clint, ui, displays, server, commands, root):
     wait(ui.settled, "Displays page")
 
 
+def check_adaptive_sync(clint, ui, displays, server, root):
+    """A variable rate: for a window that fills the display, always, or never."""
+    def rate():
+        return next((action for action, value in reversed(displays.events) if value == 1 and action in ("variable", "fixed")), "fixed")
+
+    def active():
+        return clint.output("NATIVE-1")["adaptive_sync_active"]
+
+    def fullscreen():
+        ui.inject("k", KEY_SUPER, 1)
+        ui.key(KEY_F)
+        ui.inject("k", KEY_SUPER, 0)
+
+    base = clint.config.read_bytes()
+    first, second = clint.output("NATIVE-1"), clint.output("NATIVE-2")
+    assert first["adaptive_sync"] == "auto" and first["adaptive_sync_supported"] and not second["adaptive_sync_supported"]
+    assert clint.ask({"output": {"output": "NATIVE-2", "adaptive_sync": "always"}}) == "Unsupported"
+    assert rate() == "fixed" and not active()
+    ui.page("displays")
+    if ui.chosen("monitor") != "NATIVE-1":
+        ui.choose("monitor", "NATIVE-1")
+        wait(lambda: ui.settled() and ui.chosen("monitor") == "NATIVE-1", "first display selected")
+    enabled = displays.count("enabled")
+    # Automatic: for as long as the window with the keyboard fills it.
+    fullscreen()
+    wait(lambda: rate() == "variable" and active(), "a window fills the display")
+    fullscreen()
+    # The switch back waits half a second, and for a frame.
+    time.sleep(.6)
+    ui.page("general")
+    ui.page("displays")
+    wait(lambda: rate() == "fixed" and not active(), "back on the desktop")
+    ui.choose("adaptive_sync", "Always")
+    wait(lambda: rate() == "variable" and active(), "always")
+    assert clint.saved_output("NATIVE-1")["adaptive_sync"] == "always"
+    check_idle(server, displays)
+    ui.choose("adaptive_sync", "Off")
+    wait(lambda: clint.saved_output("NATIVE-1")["adaptive_sync"] == "off", "saved")
+    time.sleep(.6)
+    ui.page("general")
+    ui.page("displays")
+    wait(lambda: rate() == "fixed" and not active(), "off")
+    # A driver that needs a new mode for it: said once, and the frames go on.
+    (root / REFUSE_VRR).write_text(f"{errno.EINVAL} 9 ")
+    ui.choose("adaptive_sync", "Always")
+    wait(lambda: clint.output("NATIVE-1")["adaptive_sync_needs_modeset"], "refused")
+    ui.page("general")
+    ui.page("displays")
+    assert (root / REFUSE_VRR).read_text().split()[1] == "8" and rate() == "fixed" and not active()
+    (root / REFUSE_VRR).unlink()
+    assert displays.count("enabled") == enabled, "no display went dark for it"
+    clint.write(base.decode())
+    wait(lambda: clint.output("NATIVE-1")["adaptive_sync"] == "auto", "as before")
+    wait(ui.settled, "Displays page")
+
+
 def check_spawn(clint, root):
     made = root / "made by spawn"
     clint.ipc.request(raw_cmd={"version": 1, "id": 5, "command": "spawn", "params": {"argv": ["touch", str(made)]}})
@@ -961,6 +1018,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_outside_changes(clint, ui, displays)
     check_live_look(clint, ui, displays, storage)
     check_night_light(clint, ui, displays, server, commands, root)
+    check_adaptive_sync(clint, ui, displays, server, root)
     check_spawn(clint, root)
     check_preview(clint)
     check_preview_theme(clint, displays, storage)
