@@ -3,24 +3,24 @@
 const std = @import("std");
 const dbus = @import("dbus");
 const wire = dbus.wire;
-const Lock = @import("lock.zig").Lock;
 const log = std.log.scoped(.power);
-const power_mod = @import("power.zig");
+const power_mod = @import("power_link.zig");
 const login = @import("login_manager.zig");
-const Manager = power_mod.Manager;
+const Manager = power_mod;
 const call_timeout_ms = power_mod.call_timeout_ms;
 const OwnerRequest = Manager.OwnerRequest;
 
 /// REDIWM_LOGIN_SESSION, set only for a login rediwm-session
 /// verified with logind; nested and test sessions have none.
 pub fn loginSessionId(self: *Manager) ?[]const u8 {
-    const id = self.server.environ.getPosix("REDIWM_LOGIN_SESSION") orelse return null;
+    const id = self.session_id orelse return null;
     return if (id.len == 0) null else id;
 }
 
 pub fn watchSession(self: *Manager, conn: *dbus.Connection) void {
-    if (self.server.greeter_mode or self.session_path != null or self.session_pending) return;
-    const id = self.loginSessionId() orelse return;
+    if (self.session_path != null or self.session_pending) return;
+    const id = self.session_id orelse return;
+    if (id.len == 0) return;
     const sender = self.signal_sender orelse return;
     const ctx = self.allocator.create(OwnerRequest) catch return;
     ctx.* = .{ .manager = self, .generation = self.owner_generation };
@@ -39,10 +39,7 @@ pub fn onSession(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connec
     if (ctx.generation != self.owner_generation) return;
     self.session_pending = false;
     if (self.closing) return;
-    defer {
-        self.server.brightness.sessionResolved();
-        self.server.keyboard_brightness.sessionResolved();
-    }
+    defer if (self.session_resolved) |notify| notify(self.context);
     const msg = result catch |err| {
         log.warn("could not look up the logind session: {}", .{err});
         return;
@@ -71,7 +68,7 @@ pub fn onSessionLock(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message)
     const ours = self.session_path orelse return;
     if (!std.mem.eql(u8, msg.headers.path orelse return, ours)) return;
     log.info("logind asked to lock the session", .{});
-    Lock.start(self.server);
+    _ = self.lock(self.context);
 }
 
 pub fn syncLockedHint(self: *Manager) void {

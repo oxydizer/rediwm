@@ -60,3 +60,15 @@ produce a false pass. It verifies a full-size view, a cold thumbnail and
 its metadata, then a warm thumbnail without another decode. Use
 `--allow-old-tiff` only when qualifying a platform without supported
 libtiff. Nix package checks exercise the installed helper separately.
+
+### Native compositor integration
+
+On Linux the isolated image worker is installed by both compositor build
+graphs, even in a minimal native prefix without `-Dnative-apps`. Both use
+the shared off-thread wallpaper decode path; neither links the foreign
+JPEG or WebP decoder into the compositor. A missing worker rejects the
+foreign image instead of falling back to an in-process decode. Native
+qualification builds the worker with the same codec and color profile
+dependencies, tests the installed worker in Debug and ReleaseSafe, and
+checks direct compositor ELF dependencies. The FreeBSD fallback and
+terminal graphics codec are unchanged.

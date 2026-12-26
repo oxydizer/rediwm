@@ -6,6 +6,9 @@ const wl = @import("wayland").server.wl;
 
 const encode = @import("encode.zig");
 const protocol = @import("../ipc/protocol.zig");
+const destination = @import("../capture/destination.zig");
+
+pub const AutoDestination = struct { io: std.Io, env: std.process.Environ, epoch_sec: i64 };
 
 pub const Job = struct {
     job_id: u64,
@@ -20,6 +23,8 @@ pub const Job = struct {
     /// `path` is the shared default-destination *base*: publishing suffixes
     /// around collisions and reports the actual path in the result.
     auto_path: bool = false,
+    /// Native host defers directory lookup and creation to this worker.
+    destination_request: ?AutoDestination = null,
     pixels: []u32,
     crop_applied: ?protocol.RectData = null,
 };
@@ -64,13 +69,29 @@ pub const WorkerPool = struct {
     result_queue: std.ArrayList(Result),
     running: bool = true,
     threads: [max_jobs]std.Thread = undefined,
-    on_complete: *const fn (res: Result) void,
+    thread_count: usize = 0,
+    completion: Completion,
+
+    const Completion = union(enum) {
+        plain: *const fn (Result) void,
+        contextual: struct { owner: *anyopaque, callback: *const fn (*anyopaque, Result) void },
+    };
 
     pub fn init(
         allocator: std.mem.Allocator,
         event_loop: *wl.EventLoop,
         on_complete: *const fn (res: Result) void,
     ) !*WorkerPool {
+        return initInternal(allocator, event_loop, .{ .plain = on_complete }, max_jobs);
+    }
+
+    // One native interactive capture at a time. The owning host can retire
+    // its idle pool after completion without starting permanent threads.
+    pub fn initWithContext(allocator: std.mem.Allocator, event_loop: *wl.EventLoop, owner: *anyopaque, callback: *const fn (*anyopaque, Result) void) !*WorkerPool {
+        return initInternal(allocator, event_loop, .{ .contextual = .{ .owner = owner, .callback = callback } }, 1);
+    }
+
+    fn initInternal(allocator: std.mem.Allocator, event_loop: *wl.EventLoop, completion: Completion, thread_count: usize) !*WorkerPool {
         const pool = try allocator.create(WorkerPool);
         errdefer allocator.destroy(pool);
 
@@ -83,7 +104,7 @@ pub const WorkerPool = struct {
             .job_queue = .initBuffer(&pool.job_slots),
             .result_queue = .initBuffer(&pool.result_slots),
             .running = true,
-            .on_complete = on_complete,
+            .completion = completion,
         };
 
         errdefer pool.destroySync();
@@ -99,10 +120,11 @@ pub const WorkerPool = struct {
         errdefer source.remove();
         var started: usize = 0;
         errdefer pool.stopWorkers(pool.threads[0..started]);
-        for (&pool.threads) |*thread| {
+        for (pool.threads[0..thread_count]) |*thread| {
             thread.* = try std.Thread.spawn(.{}, workerThreadMain, .{pool});
             started += 1;
         }
+        pool.thread_count = started;
         return pool;
     }
 
@@ -137,7 +159,7 @@ pub const WorkerPool = struct {
     }
 
     pub fn deinit(pool: *WorkerPool) void {
-        pool.stopWorkers(&pool.threads);
+        pool.stopWorkers(pool.threads[0..pool.thread_count]);
 
         if (pool.event_source) |source| {
             source.remove();
@@ -195,7 +217,27 @@ pub const WorkerPool = struct {
         }
     }
 
-    fn processJob(allocator: std.mem.Allocator, job: Job) Result {
+    fn processJob(allocator: std.mem.Allocator, original: Job) Result {
+        var job = original;
+        if (job.destination_request) |request| {
+            std.debug.assert(job.path == null and !job.auto_path);
+            job.path = destination.defaultDestination(allocator, request.io, request.env, destination.screenshot, request.epoch_sec) catch |err| {
+                allocator.free(job.pixels);
+                return .{
+                    .job_id = job.job_id,
+                    .client_id = job.client_id,
+                    .request_id = job.request_id,
+                    .width = job.width,
+                    .height = job.height,
+                    .output_name = job.output_name,
+                    .capture_mode = job.capture_mode,
+                    .frame_seq = job.frame_seq,
+                    .crop_applied = job.crop_applied,
+                    .err_msg = std.fmt.allocPrint(allocator, "CaptureFailed: could not prepare screenshot destination ({s})", .{@errorName(err)}) catch null,
+                };
+            };
+            job.auto_path = true;
+        }
         const result = processJobInner(allocator, job);
         // The base of an auto destination is consumed by the published path
         // in the result; an explicit path's ownership only moves on success.
@@ -396,8 +438,83 @@ fn handleEventFd(fd: c_int, mask: wl.EventMask, pool: *WorkerPool) c_int {
         pool.outstanding -= 1;
         pool.unlock();
 
-        pool.on_complete(res);
+        switch (pool.completion) {
+            .plain => |callback| callback(res),
+            .contextual => |context| context.callback(context.owner, res),
+        }
         res.deinit(pool.allocator);
     }
     return 0;
+}
+
+// Exercise the exact worker used by both compositors, without a display or
+// a real clipboard. The fixture only writes inside its disposable HOME.
+test "native screenshot worker saves the actual PNG and clipboard-only does not create a destination" {
+    const t = std.testing;
+    const a = t.allocator;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const home = try tmp.dir.realPathFileAlloc(t.io, ".", a);
+    defer a.free(home);
+    const home_entry = try std.fmt.allocPrintSentinel(a, "HOME={s}", .{home}, 0);
+    defer a.free(home_entry);
+    const config_entry = try std.fmt.allocPrintSentinel(a, "XDG_CONFIG_HOME={s}/config", .{home}, 0);
+    defer a.free(config_entry);
+    const env_entries = [_:null]?[*:0]const u8{ home_entry.ptr, config_entry.ptr };
+    const env: std.process.Environ = .{ .block = .{ .slice = env_entries[0..2 :null] } };
+    for ([_]bool{ false, true }) |save| {
+        const pixels = try a.dupe(u32, &.{0xffab3412});
+        const name = try a.dupe(u8, "NATIVE-1");
+        const mode = try a.dupe(u8, "output");
+        var result = WorkerPool.processJob(a, .{
+            .job_id = 1,
+            .width = 1,
+            .height = 1,
+            .output_name = name,
+            .capture_mode = mode,
+            .frame_seq = 1,
+            .path = null,
+            .pixels = pixels,
+            .destination_request = if (save) .{ .io = t.io, .env = env, .epoch_sec = 1704067200 } else null,
+        });
+        defer result.deinit(a);
+        try t.expect(result.err_msg == null and result.png != null);
+        try t.expect(std.mem.startsWith(u8, result.png.?, "\x89PNG\r\n\x1a\n"));
+        if (save) {
+            const actual = result.path orelse return error.NoPublishedFile;
+            try t.expect(std.mem.startsWith(u8, actual, home));
+            const bytes = try std.Io.Dir.cwd().readFileAlloc(t.io, actual, a, .limited(4096));
+            defer a.free(bytes);
+            try t.expectEqualSlices(u8, result.png.?, bytes);
+        } else {
+            try t.expect(result.path == null);
+            try t.expectError(error.FileNotFound, tmp.dir.access(t.io, "Pictures", .{}));
+        }
+    }
+}
+
+test "native screenshot worker calls the context owner exactly once" {
+    const t = std.testing;
+    const Fixture = struct {
+        calls: usize = 0,
+        png: bool = false,
+        fn complete(raw: *anyopaque, result: Result) void {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            self.calls += 1;
+            self.png = result.png != null and result.path == null;
+        }
+    };
+    const loop = try wl.EventLoop.create();
+    defer loop.destroy();
+    var fixture: Fixture = .{};
+    const pool = try WorkerPool.initWithContext(t.allocator, loop, &fixture, Fixture.complete);
+    defer pool.deinit();
+    try pool.enqueue(.{ .job_id = 1, .width = 1, .height = 1, .output_name = try t.allocator.dupe(u8, "NATIVE-1"), .capture_mode = try t.allocator.dupe(u8, "output"), .frame_seq = 1, .path = null, .pixels = try t.allocator.dupe(u32, &.{0xffaabbcc}) });
+    for (0..10) |_| {
+        if (fixture.calls != 0) break;
+        try loop.dispatch(100);
+    }
+    try t.expectEqual(@as(usize, 1), fixture.calls);
+    try t.expect(fixture.png);
+    try t.expectEqual(@as(usize, 0), pool.outstanding);
 }

@@ -125,6 +125,9 @@ static inline bool scene_desktop_layer(const struct rediwm_node *node, const str
     while (node->parent && node->parent->node.parent) node = &node->parent->node;
     return node == layers[0] || node == layers[1] || node == layers[2];
 }
+static inline struct wlr_box scene_output_box(struct rediwm_snap snap) {
+    return (struct wlr_box){snap.x, snap.y, snap.width, snap.height};
+}
 // Stage 3 parity deliberately retains the legacy layout snap, then snaps
 // output-scaled edges. Removing that first snap is a geometry change, not a
 // renderer switch. No view node position/size is consulted here.

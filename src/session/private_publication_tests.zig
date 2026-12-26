@@ -8,14 +8,16 @@ const Bus = struct {
     other_login: bool = false,
     writes: usize = 0,
     display: []const u8 = "other-display",
+    authority: []const u8 = "other-cookie",
     pub fn conflict(self: *Bus, _: std.mem.Allocator, _: []const u8) !?[]const u8 {
         return if (self.other_login) "another-session" else null;
     }
     pub fn activation(self: *Bus, values: []const publication.Pair) !void {
         self.writes += 1;
-        for (values) |pair| if (std.mem.eql(u8, pair.key, "WAYLAND_DISPLAY")) {
-            self.display = pair.value;
-        };
+        for (values) |pair| {
+            if (std.mem.eql(u8, pair.key, "WAYLAND_DISPLAY")) self.display = pair.value;
+            if (std.mem.eql(u8, pair.key, "XAUTHORITY")) self.authority = pair.value;
+        }
     }
 };
 
@@ -48,4 +50,19 @@ test "owned bus clears its dead display once and rejects non-activation state" {
     try lease.restore();
     try t.expectEqualStrings("", bus.display);
     try t.expectEqual(@as(usize, 2), bus.writes);
+}
+
+test "owned private bus clears only a native authority path this lease published" {
+    var bus: Bus = .{ .owns_user_bus = true };
+    var lease = try Private(Bus).init(t.allocator, &bus, "", "ours");
+    defer lease.deinit();
+    try lease.publish(&.{.{ .key = "WAYLAND_DISPLAY", .value = "ours" }});
+    try lease.restore();
+    try t.expectEqualStrings("other-cookie", bus.authority);
+    try lease.publish(&.{.{ .key = "XAUTHORITY", .value = "native-cookie" }});
+    try t.expectEqualStrings("native-cookie", bus.authority);
+    try lease.retireX11();
+    try t.expectEqualStrings("", bus.authority);
+    try lease.restore();
+    try t.expectEqualStrings("", bus.authority);
 }

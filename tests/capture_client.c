@@ -16,11 +16,13 @@
 #include "xdg-decoration-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #include <assert.h>
-#include <drm/drm_fourcc.h>
 #include <fcntl.h>
+#ifndef CAPTURE_SHM_ONLY
+#include <drm/drm_fourcc.h>
 #include <gbm.h>
 #define WLR_USE_UNSTABLE
 #include <wlr/render/gles2.h>
+#endif
 #include <poll.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -68,20 +70,22 @@ static bool session_done_flag, session_stopped_flag;
 // alignment enters the picture.
 static void *pixels;
 static uint32_t pixels_size;
-static uint32_t active_stride;
+static uint32_t active_stride, pixel_bytes;
 static struct wl_buffer *shm_capture_buffer;
 
 static uint8_t dmabuf_device_bytes[32];
 static size_t dmabuf_device_len;
-static uint32_t dmabuf_format_code;
 struct capture_format { uint32_t fourcc; uint64_t modifier; };
 static struct wl_array capture_formats;
 static bool collect_formats;
 
+#ifndef CAPTURE_SHM_ONLY
+static uint32_t dmabuf_format_code;
 static struct gbm_device *gbm_dev;
 static int gbm_fd = -1;
 static struct gbm_bo *gbm_active_bo;
 static void *gbm_map_data;
+#endif
 
 static void top_configure(void *data, struct xdg_toplevel *top, int32_t w, int32_t h, struct wl_array *states) {
   (void)data; (void)top; (void)w; (void)h; (void)states;
@@ -336,8 +340,8 @@ static void capture_shm_frame(bool announce) {
 // Shared by begin_capture (output source) and begin_window_capture (foreign-
 // toplevel source): create a session on whichever source was just obtained,
 // wait for real buffer_size/shm_format events, then capture one shm frame.
-static void capture_via_source(void) {
-  session = ext_image_copy_capture_manager_v1_create_session(copy_mgr, source, 0);
+static void capture_via_source(uint32_t options) {
+  session = ext_image_copy_capture_manager_v1_create_session(copy_mgr, source, options);
   // Reset per-session/per-frame flags so a second "capture" command in the
   // same process (proving a fresh request recovers after a stopped session)
   // waits for this session's own real events instead of falling straight
@@ -351,7 +355,9 @@ static void capture_via_source(void) {
   assert(have_shm_format);
   assert(buf_width > 0 && buf_height > 0);
 
-  uint32_t stride = buf_width * 4;
+  // wlroots GLES can negotiate tightly packed BGR888 for opaque NVIDIA outputs.
+  pixel_bytes = shm_format == WL_SHM_FORMAT_BGR888 ? 3 : 4;
+  uint32_t stride = buf_width * pixel_bytes;
   active_stride = stride;
   pixels_size = stride * buf_height;
   int fd = memfd_create("capture-shm", MFD_CLOEXEC);
@@ -365,9 +371,9 @@ static void capture_via_source(void) {
   capture_shm_frame(false);
 }
 
-static void begin_capture(void) {
+static void begin_capture(uint32_t options) {
   source = ext_output_image_capture_source_manager_v1_create_source(source_mgr, output);
-  capture_via_source();
+  capture_via_source(options);
 }
 
 // Stage 3 (docs/screen-sharing.md): request a per-window source through
@@ -379,9 +385,9 @@ static void create_window_source(void) {
   source = ext_foreign_toplevel_image_capture_source_manager_v1_create_source(toplevel_source_mgr, fixture_handle);
 }
 
-static void begin_window_capture(void) {
+static void begin_window_capture(uint32_t options) {
   create_window_source();
-  capture_via_source();
+  capture_via_source(options);
 }
 
 static void close_shm_session(void) {
@@ -398,14 +404,14 @@ static void cycle_window_sources(void) {
     create_window_source();
     ext_image_capture_source_v1_destroy(source); // Descriptor never used.
 
-    begin_window_capture();
+    begin_window_capture(0);
     struct ext_image_copy_capture_session_v1 *second =
         ext_image_copy_capture_manager_v1_create_session(copy_mgr, source, 0);
     ext_image_copy_capture_session_v1_destroy(second);
     capture_shm_frame(false);
     assert(!frame_failed_flag);
     close_shm_session();
-    capture_via_source(); // A retained descriptor can start a fresh session.
+    capture_via_source(0); // A retained descriptor can start a fresh session.
     ext_image_capture_source_v1_destroy(source);
     source = NULL;
     capture_shm_frame(false); // The session still owns the source.
@@ -416,6 +422,7 @@ static void cycle_window_sources(void) {
   puts("cycled window sources");
 }
 
+#ifndef CAPTURE_SHM_ONLY
 // The dmabuf_device event carries a raw dev_t. Real clients (and this one)
 // resolve it through sysfs rather than assuming a fixed render node, since
 // nothing in the protocol guarantees which node the compositor will name.
@@ -508,6 +515,7 @@ static void begin_capture_dmabuf(void) {
     return;
   }
 
+  pixel_bytes = 4;
   pixels = gbm_bo_map(bo, 0, 0, buf_width, buf_height, GBM_BO_TRANSFER_READ, &active_stride, &gbm_map_data);
   if (!pixels || pixels == MAP_FAILED) {
     // NVIDIA's tiled renderable buffers need GPU readback. Verify their real
@@ -517,8 +525,17 @@ static void begin_capture_dmabuf(void) {
     struct wlr_texture *texture = wlr_texture_from_dmabuf(reader, &dma);
     active_stride = buf_width * 4;
     pixels = calloc(buf_height, active_stride);
+    // wlroots GLES cannot request a packed RGB10 read on every driver.
+    // Keep reporting the actual DMA-BUF format and identify the independent
+    // reader's sample layout separately.
+    uint32_t read_format = dma.format;
+    if (dma.format == DRM_FORMAT_XBGR2101010 || dma.format == DRM_FORMAT_XRGB2101010 ||
+        dma.format == DRM_FORMAT_ABGR2101010 || dma.format == DRM_FORMAT_ARGB2101010) {
+      read_format = DRM_FORMAT_ABGR8888;
+      printf("readback_format %u\n", read_format);
+    }
     assert(pixels && texture && wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
-        .data = pixels, .format = dma.format, .stride = active_stride}));
+        .data = pixels, .format = read_format, .stride = active_stride}));
     wlr_texture_destroy(texture);
     wlr_renderer_destroy(reader);
   }
@@ -526,18 +543,20 @@ static void begin_capture_dmabuf(void) {
   printf("ready %u %u %u\n", buf_width, buf_height, dmabuf_format_code);
 }
 
+#endif
+
 // Report a color hash and the number of pixels distinct from the first
 // pixel. Ignore the unused X byte so changes track visible color only.
 static void summarize_region(unsigned x, unsigned y, unsigned w, unsigned h) {
   assert(w && h && x < buf_width && y < buf_height && w <= buf_width - x && h <= buf_height - y);
-  const uint8_t *first = (uint8_t *)pixels + y * active_stride + x * 4;
+  const uint8_t *first = (uint8_t *)pixels + y * active_stride + x * pixel_bytes;
   const uint64_t fnv_offset = UINT64_C(14695981039346656037);
   const uint64_t fnv_prime = UINT64_C(1099511628211);
   uint64_t hash = fnv_offset;
   unsigned different = 0;
   for (unsigned row = 0; row < h; ++row) {
     const uint8_t *pixel = first + row * active_stride;
-    for (unsigned column = 0; column < w; ++column, pixel += 4) {
+    for (unsigned column = 0; column < w; ++column, pixel += pixel_bytes) {
       different += memcmp(first, pixel, 3) != 0;
       for (unsigned channel = 0; channel < 3; ++channel) {
         hash = (hash ^ pixel[channel]) * fnv_prime;
@@ -592,7 +611,11 @@ int main(void) {
       char line[128];
       if (!fgets(line, sizeof(line), stdin)) break;
       if (!strncmp(line, "capture_dmabuf", 14)) {
+#ifdef CAPTURE_SHM_ONLY
+        abort();
+#else
         begin_capture_dmabuf();
+#endif
       } else if (!strncmp(line, "end_window_capture", 18)) {
         close_shm_session();
         ext_image_capture_source_v1_destroy(source);
@@ -602,13 +625,13 @@ int main(void) {
       } else if (!strncmp(line, "cycle_window_sources", 20)) {
         cycle_window_sources();
       } else if (!strncmp(line, "window_capture", 14)) {
-        begin_window_capture();
+        begin_window_capture(strstr(line, "cursor") ? EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS : 0);
       } else if (!strncmp(line, "resize", 6)) {
         unsigned w, h;
         assert(sscanf(line, "resize %u %u", &w, &h) == 2);
         resize_surface(w, h);
       } else if (!strncmp(line, "capture", 7)) {
-        begin_capture();
+        begin_capture(strstr(line, "cursor") ? EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS : 0);
       } else if (!strncmp(line, "next_frame", 10)) {
         // Acknowledge the queued request so the driver can overlap teardown.
         capture_shm_frame(true);
@@ -620,8 +643,8 @@ int main(void) {
         unsigned x, y;
         assert(sscanf(line, "sample %u %u", &x, &y) == 2);
         assert(x < buf_width && y < buf_height);
-        uint8_t *p = (uint8_t *)pixels + y * active_stride + x * 4;
-        printf("pixel %u %u %u %u %u %u\n", x, y, p[0], p[1], p[2], p[3]);
+        uint8_t *p = (uint8_t *)pixels + y * active_stride + x * pixel_bytes;
+        printf("pixel %u %u %u %u %u %u\n", x, y, p[0], p[1], p[2], pixel_bytes == 3 ? 255 : p[3]);
       } else if (!strncmp(line, "quit", 4)) {
         break;
       }

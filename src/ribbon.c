@@ -5,19 +5,19 @@
 #include <string.h>
 
 struct ribbon_node {
-    struct wlr_addon addon;
+    struct rediwm_attachment addon;
     struct rediwm_ribbon mesh;
     struct rediwm_ribbon_cutout *cutouts;
     size_t count, capacity;
     bool keep_tint;
 };
-static void destroy(struct wlr_addon *addon) {
+static void destroy(struct rediwm_attachment *addon) {
     struct ribbon_node *r = wl_container_of(addon, r, addon);
-    wlr_addon_finish(addon);
+    rediwm_attachment_finish(addon);
     free(r->cutouts);
     free(r);
 }
-static const struct wlr_addon_interface impl = {"rediwm-ribbon", destroy};
+static const struct rediwm_attachment_type impl = {"rediwm-ribbon", destroy};
 static bool no_input(struct rediwm_buffer *b, double *x, double *y) {
     (void)b; (void)x; (void)y;
     return false;
@@ -28,11 +28,11 @@ struct rediwm_buffer *rediwm_ribbon_create(struct rediwm_tree *parent) {
     struct rediwm_buffer *b = rediwm_buffer_create(parent, NULL);
     if (!b) { free(r); return NULL; }
     b->point_accepts_input = no_input;
-    wlr_addon_init(&r->addon, &b->node.addons, NULL, &impl);
+    rediwm_attachment_init(&r->addon, &b->node.attachments, NULL, &impl);
     return b;
 }
 const struct rediwm_ribbon *rediwm_ribbon_get(struct rediwm_node *node) {
-    struct wlr_addon *addon = wlr_addon_find(&node->addons, NULL, &impl);
+    struct rediwm_attachment *addon = rediwm_attachment_find(&node->attachments, NULL, &impl);
     struct ribbon_node *r;
     return addon ? (r = wl_container_of(addon, r, addon), &r->mesh) : NULL;
 }
@@ -58,7 +58,7 @@ void rediwm_ribbon_update(struct rediwm_buffer *b, const struct rediwm_ribbon *m
 
 void rediwm_ribbon_set_cutouts(struct rediwm_buffer *b, const struct rediwm_ribbon_cutout *faces,
         size_t count, bool keep_tint) {
-    struct wlr_addon *addon = wlr_addon_find(&b->node.addons, NULL, &impl);
+    struct rediwm_attachment *addon = rediwm_attachment_find(&b->node.attachments, NULL, &impl);
     if (!addon) return;
     struct ribbon_node *r = wl_container_of(addon, r, addon);
     if (count == r->count && keep_tint == r->keep_tint &&
@@ -79,7 +79,7 @@ void rediwm_ribbon_set_cutouts(struct rediwm_buffer *b, const struct rediwm_ribb
 
 size_t rediwm_ribbon_cutouts(struct rediwm_node *node,
         const struct rediwm_ribbon_cutout **faces, bool *keep_tint) {
-    struct wlr_addon *addon = wlr_addon_find(&node->addons, NULL, &impl);
+    struct rediwm_attachment *addon = rediwm_attachment_find(&node->attachments, NULL, &impl);
     if (!addon) return 0;
     struct ribbon_node *r = wl_container_of(addon, r, addon);
     *faces = r->cutouts;

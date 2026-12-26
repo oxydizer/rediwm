@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <wlr/backend/drm.h>
-#include <wlr/render/gles2.h>
+#include "gles/interop.h"
 #include "scene_pass.h"
 #include <wlr/util/log.h>
 #include <wlr/types/wlr_alpha_modifier_v1.h>
@@ -352,7 +352,7 @@ struct rediwm_protocols *rediwm_protocols_create(struct wl_display *display,
       { WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_IDENTITY, WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL },
   };
   uint32_t encodings = rediwm_renderer_is_vulkan(renderer) ? renderer->color_encodings :
-      wlr_gles2_renderer_check_ext(renderer, "GL_OES_EGL_image_external") ? UINT32_MAX : 0;
+      gles_extension(renderer, "GL_OES_EGL_image_external") ? UINT32_MAX : 0;
   size_t pair_count = 1;
   for (size_t i = 0; i < sizeof(video) / sizeof(video[0]); i++) {
       if (!(encodings & video[i].encoding)) continue;

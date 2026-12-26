@@ -306,17 +306,7 @@ pub fn buildGeneral(cc: *ControlCenter) void {
     var vol_card = card(&cc.general_volume);
     vol_card.name = "sound";
     cc.append(vol_card);
-    cc.brightness_children = .{ sectionTitle(i18n.tr("Brightness")), label(if (cc.server.state.brightness_failed) i18n.tr("No supported backlight") else i18n.tr("Checking backlight…"), 13, true) };
-    if (cc.server.state.brightness) |level| {
-        cc.brightness_row = .{
-            .{ .kind = .{ .icon = .{ .id = .brightness, .color = palette().fg } }, .width = .{ .fixed = 24 }, .height = .{ .fixed = 24 } },
-            .{ .name = "brightness", .kind = .{ .slider = .{ .style = .settings, .value = level, .min = 0.01, .max = 1, .step = 0.01, .owner = cc, .on_change = brightnessChanged } }, .width = .{ .flex = 1 } },
-            ui.widgets.slider.valuePill(std.fmt.bufPrint(&cc.brightness_percent, "{d}%", .{@as(i32, @intFromFloat(@round(level * 100)))}) catch "", 13, palette().dim),
-        };
-        cc.brightness_row[2].width = .{ .fixed = 52 };
-        cc.brightness_children[1] = .{ .kind = .container, .direction = .row, .gap = 12, .@"align" = .center, .children = &cc.brightness_row };
-    }
-    cc.append(card(&cc.brightness_children));
+    cc.append(@import("presentation.zig").brightnessCard(&cc.brightness_children, &cc.brightness_row, &cc.brightness_percent, cc.server.state.brightness, cc.server.state.brightness_failed, cc, brightnessChanged));
     cc.general_output_text = .{
         sectionTitle(i18n.tr("Audio output")),
         label(if (cc.sound.output_desc_len > 0) cc.sound.output_desc_buf[0..cc.sound.output_desc_len] else i18n.tr("No audio device available"), 13, true),

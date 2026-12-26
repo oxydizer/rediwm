@@ -5,6 +5,22 @@ the path. It's written with commented defaults on first run and reloads when
 you save. A parse error keeps the previous config. You can also reload with
 `rediwm-msg reload`, and check status with `rediwm-msg config`.
 
+## Experimental owned renderers
+
+To try either owned renderer inside an existing Wayland session, use a
+built checkout. The parent compositor must accept DMA-BUFs.
+
+```sh
+WLR_BACKENDS=wayland WLR_RENDERER=owned-vulkan REDIWM_SCALE=1 ./zig-out/bin/rediwm
+WLR_BACKENDS=wayland WLR_RENDERER=owned-gles2 REDIWM_SCALE=1 ./zig-out/bin/rediwm
+```
+
+The override applies to one launch. Check the renderer with
+`rediwm-msg runtime`. The saved GLES2 and Vulkan settings still select
+the stock wlroots renderers. On hybrid-GPU systems use
+`WLR_RENDER_DRM_DEVICE` to select the intended render node.
+See [renderer qualification](../../TESTING.md#rediwm-vulkan-renderer).
+
 ## Sections
 
 `[theme]`, `[input]`, `[input_method]`, `[compositor]`, `[region]`, `[animations.*]`,

@@ -1,7 +1,7 @@
 // Pipelines are lazy and keyed by render-target format, program variant,
 // blending and (for video) the immutable YCbCr sampler conversion.
 #include "internal.h"
-#include <shader_modules.h>
+#include "pipeline_build.h"
 
 struct vk_render_format *vk_render_format(struct vk_device *device, VkFormat format) {
     struct vk_render_format *entry;
@@ -153,98 +153,10 @@ VkPipeline vk_pipeline(struct vk_device *device, struct vk_render_format *format
     entry->family = program->family;
     entry->flags = program->flags;
     entry->blend = blend;
-    const struct shader_pair pair = shader_modules[program->family][program->flags];
-    VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE;
-    if (!pair.vert ||
-        !vk_ok(
-            device,
-            vkCreateShaderModule(device->dev,
-                                 &(VkShaderModuleCreateInfo){.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                                                             .codeSize = pair.vert_bytes,
-                                                             .pCode = pair.vert},
-                                 NULL, &vert),
-            "load vertex shader") ||
-        !vk_ok(
-            device,
-            vkCreateShaderModule(device->dev,
-                                 &(VkShaderModuleCreateInfo){.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                                                             .codeSize = pair.frag_bytes,
-                                                             .pCode = pair.frag},
-                                 NULL, &frag),
-            "load fragment shader"))
-        goto done;
-    const VkPipelineShaderStageCreateInfo stages[] = {
-        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-         .stage = VK_SHADER_STAGE_VERTEX_BIT,
-         .module = vert,
-         .pName = "main"},
-        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-         .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-         .module = frag,
-         .pName = "main"},
-    };
-    const bool ribbon = program->family == SHADER_RIBBON;
-    const VkPipelineColorBlendAttachmentState over = {.blendEnable = blend,
-                                                      .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,
-                                                      .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-                                                      .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
-                                                      .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-                                                      .colorWriteMask = 0xf};
-    vk_ok(
-        device,
-        vkCreateGraphicsPipelines(
-            device->dev, device->cache, 1,
-            &(VkGraphicsPipelineCreateInfo){
-                .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-                .stageCount = 2,
-                .pStages = stages,
-                .pVertexInputState =
-                    &(VkPipelineVertexInputStateCreateInfo){
-                        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-                        .vertexBindingDescriptionCount = 1,
-                        .pVertexBindingDescriptions =
-                            &(VkVertexInputBindingDescription){0, ribbon ? sizeof(float) * 4 : sizeof(float) * 2,
-                                                               VK_VERTEX_INPUT_RATE_VERTEX},
-                        .vertexAttributeDescriptionCount = 1,
-                        .pVertexAttributeDescriptions =
-                            &(VkVertexInputAttributeDescription){
-                                0, 0, ribbon ? VK_FORMAT_R32G32B32A32_SFLOAT : VK_FORMAT_R32G32_SFLOAT, 0}},
-                .pInputAssemblyState =
-                    &(VkPipelineInputAssemblyStateCreateInfo){
-                        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-                        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP},
-                .pViewportState =
-                    &(VkPipelineViewportStateCreateInfo){.sType =
-                                                             VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-                                                         .viewportCount = 1,
-                                                         .scissorCount = 1},
-                .pRasterizationState =
-                    &(VkPipelineRasterizationStateCreateInfo){
-                        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-                        .polygonMode = VK_POLYGON_MODE_FILL,
-                        .cullMode = VK_CULL_MODE_NONE,
-                        .lineWidth = 1},
-                .pMultisampleState =
-                    &(VkPipelineMultisampleStateCreateInfo){
-                        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-                        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT},
-                .pColorBlendState =
-                    &(VkPipelineColorBlendStateCreateInfo){
-                        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-                        .attachmentCount = 1,
-                        .pAttachments = &over},
-                .pDynamicState =
-                    &(VkPipelineDynamicStateCreateInfo){
-                        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-                        .dynamicStateCount = 2,
-                        .pDynamicStates = (VkDynamicState[]){VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR}},
-                .layout = layout->layout,
-                .renderPass = format->pass},
-            NULL, &entry->pipeline),
-        "build scene pipeline");
-done:
-    vkDestroyShaderModule(device->dev, vert, NULL);
-    vkDestroyShaderModule(device->dev, frag, NULL);
+    const char *operation;
+    VkResult result = scene_build_pipeline(device->dev, device->cache, format->pass, layout->layout,
+                                           program->family, program->flags, blend, &entry->pipeline, &operation);
+    vk_ok(device, result, operation);
     if (!entry->pipeline) {
         free(entry);
         return VK_NULL_HANDLE;

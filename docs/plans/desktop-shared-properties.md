@@ -60,8 +60,8 @@ Gate: no new synchronous joins during Desktop destruction, dangling callbacks or
 Headless lifecycle harness (2026-12-05, **passed** in a fresh ReleaseSafe worktree at the pre-merge feature commit):
 `python3 tests/desktop_properties_lifecycle.py` toggles real Desktop creation/destruction
 12 times in each of two isolated compositor sessions, then terminates with a
-Desktop still active. The explicit `REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE`
-hook submits a harmless metadata request for `/` at Desktop creation:
+Desktop still active. The noninstalled compositor fixture now submits a metadata
+request for a temporary test directory at Desktop creation.
 `active` tests Wayland completion dispatch and `paused` leaves a queued read
 for destruction to cancel. The harness checks one server-owned reaper per
 process, balanced Wayland event-source registration/removal, bounded FD/thread
@@ -71,10 +71,8 @@ Separate deterministic non-cooperative barriers now cover both the directory-
 size pool and metadata executor. Their tests verify that each reserved reaper
 handoff returns while the reaper is blocked joining the worker. Neither test
 simulates a kernel thread blocked inside a real filesystem syscall;
-a FUSE/hung-mount qualification remains pending. The temporary hook is gated by
-explicit `REDIWM_TEST_DESKTOP_PROPERTIES_*` environment variables and must
-remain isolated from normal runtime behavior until removed or explicitly
-retained for release testing.
+a FUSE/hung-mount qualification remains pending. Only the test executable reads the
+`REDIWM_TEST_DESKTOP_PROPERTIES_*` environment variables.
 
 ### 3.2 — Shared widget rendering
 

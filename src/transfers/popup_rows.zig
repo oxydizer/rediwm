@@ -12,8 +12,7 @@ const Rect = @import("ui").widgets.field.Rect;
 const IconId = @import("ui").layout.IconId;
 const model_mod = @import("model.zig");
 const glyphs = @import("glyphs.zig");
-const popup_mod = @import("popup.zig");
-const Popup = popup_mod.Popup;
+const popup_mod = @import("panel_contract.zig");
 const Job = model_mod.Job;
 const width = popup_mod.width;
 
@@ -26,7 +25,7 @@ const text_x: f32 = 58;
 const right: f32 = width - 24;
 const mono_size: f32 = 11.5;
 
-pub fn contentHeight(popup: *const Popup, model: *const model_mod.Model) f32 {
+pub fn contentHeight(popup: anytype, model: *const model_mod.Model) f32 {
     const live = model.liveJobs();
     const done = model.doneJobs();
     if (live.len == 0 and done.len == 0) return empty_height;
@@ -74,7 +73,7 @@ pub fn paintTotal(renderer: *paint.Renderer, model: *const model_mod.Model) void
 
 const graph_bottom = popup_mod.graph_height;
 
-pub fn paintList(popup: *Popup, renderer: *paint.Renderer, model: *const model_mod.Model) void {
+pub fn paintList(popup: anytype, renderer: *paint.Renderer, model: *const model_mod.Model) void {
     const palette = renderer.palette.?;
     const live = model.liveJobs();
     const done = model.doneJobs();
@@ -102,7 +101,7 @@ pub fn paintList(popup: *Popup, renderer: *paint.Renderer, model: *const model_m
     }
 }
 
-fn paintRow(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32, h: f32, expanded: bool) void {
+fn paintRow(popup: anytype, renderer: *paint.Renderer, job: *const Job, y: f32, h: f32, expanded: bool) void {
     const palette = renderer.palette.?;
     const row_box: Rect = .{ .x = 12, .y = y, .w = width - 24, .h = h };
     const row_state = popup.addHit(.{ .x = row_box.x, .y = y, .w = row_box.w, .h = row_height }, .row, job.id);
@@ -185,7 +184,7 @@ fn paintRow(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32, h
 
 /// A seeding row's bar: the share ratio toward its limit, in the color of
 /// what is shared.
-fn paintShare(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32, expanded: bool) void {
+fn paintShare(popup: anytype, renderer: *paint.Renderer, job: *const Job, y: f32, expanded: bool) void {
     const palette = renderer.palette.?;
     const bar_w = right - text_x - 44;
     renderer.fillRect(text_x, y + 60, bar_w, 4, .{ .color = inset(palette), .radius = 2 });
@@ -199,7 +198,7 @@ fn paintShare(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32,
 }
 
 /// The expanded row's speed over the last minute and where it writes.
-fn paintDrawer(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32) void {
+fn paintDrawer(popup: anytype, renderer: *paint.Renderer, job: *const Job, y: f32) void {
     const palette = renderer.palette.?;
     const card: Rect = .{ .x = text_x - 6, .y = y, .w = right - text_x + 6, .h = 66 };
     renderer.fillRect(card.x, card.y, card.w, card.h, .{ .color = inset(palette), .radius = 6, .border_width = 1, .border_color = palette.border_soft });
@@ -227,7 +226,7 @@ fn paintDrawer(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32
     button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .leading_icon = .folder, .label = path, .alignment = .left }, state);
 }
 
-fn paintDone(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32) void {
+fn paintDone(popup: anytype, renderer: *paint.Renderer, job: *const Job, y: f32) void {
     const palette = renderer.palette.?;
     const has_place = job.destination.len > 0;
     const row_box: Rect = .{ .x = 12, .y = y, .w = width - 24, .h = done_height };
@@ -366,4 +365,39 @@ fn textWidth(renderer: *const paint.Renderer, value: []const u8, size: f32, fami
 fn rightText(renderer: *paint.Renderer, x_right: f32, y: f32, value: []const u8, size: f32, color: [4]f32, family: @import("ui").layout.TextFamily) void {
     const w = textWidth(renderer, value, size, family);
     renderer.drawText(x_right - w - 1, y, w + 2, size + 8, .{ .content = value, .font_size = size, .color = color, .family = family });
+}
+
+pub fn paintHeader(self: anytype, renderer: *paint.Renderer, summary: model_mod.Summary) void {
+    const palette = renderer.palette.?;
+    const title = i18n.tr("Transfers");
+    renderer.drawText(24, 14, 200, 38, .{ .content = title, .font_size = 21, .color = palette.window_fg, .weight = 700 });
+    const title_w = renderer.textWidth(.{ .content = title, .font_size = 21, .weight = 700, .color = palette.window_fg });
+    var count_buf: [64]u8 = undefined;
+    const count = if (summary.active == 0 and summary.seeding == 0)
+        i18n.tr("Idle")
+    else if (summary.active == 0)
+        i18n.fmt(&count_buf, i18n.tr("{count} seeding"), .{ .count = summary.seeding }) catch ""
+    else
+        i18n.fmt(&count_buf, i18n.tr("{count} active"), .{ .count = summary.active }) catch "";
+    renderer.drawText(24 + title_w + 10, 17, 140, 34, .{ .content = count, .font_size = 12, .color = palette.window_dim, .family = .mono });
+    if (summary.pausable > 0) {
+        const resume_all = summary.all_paused;
+        const box: Rect = .{ .x = width - 24 - 120, .y = 16, .w = 120, .h = 32 };
+        button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .label = if (resume_all) i18n.tr("Resume all") else i18n.tr("Pause all"), .leading_icon = if (resume_all) .play else .pause }, self.hitGlow(box, .pause_all, 0, null));
+    }
+    renderer.fillRect(20, popup_mod.header - 1, width - 40, 1, .{ .color = palette.border });
+}
+
+pub fn paintFooter(self: anytype, renderer: *paint.Renderer, model: *const model_mod.Model) void {
+    const palette = renderer.palette.?;
+    const top = self.height - self.footer_height;
+    renderer.fillRect(20, top + 2, width - 40, 1, .{ .color = palette.border });
+    const files_box: Rect = .{ .x = 22, .y = top + 10, .w = 150, .h = 40 };
+    button.paint(renderer, files_box, .{ .variant = .ghost, .leading_icon = .folder, .label = i18n.tr("Open Files"), .alignment = .left }, self.hitGlow(files_box, .open_files, 0, null));
+    const done = model.doneJobs().len;
+    if (done == 0) return;
+    var label_buf: [64]u8 = undefined;
+    const label = i18n.fmt(&label_buf, i18n.tr("Clear finished ({count})"), .{ .count = done }) catch "";
+    const clear_box: Rect = .{ .x = width - 22 - 176, .y = top + 10, .w = 176, .h = 40 };
+    button.paint(renderer, clear_box, .{ .variant = .ghost, .leading_icon = .trash, .label = label }, self.hitGlow(clear_box, .clear_done, 0, null));
 }

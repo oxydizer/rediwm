@@ -76,6 +76,17 @@ def assert_paced(presented, labels, period_ns):
     assert all(gap >= period_ns // 2 for gap in gaps), f"two updates shared a refresh: gaps {gaps} ns"
 
 
+def submission_rate(log_path, seconds):
+    def submissions():
+        # Mesa can send a second barrier-only commit for the same image
+        # when commit timing is advertised.
+        return log_path.read_text(errors="replace").count(".attach(wl_buffer")
+
+    start, began = submissions(), time.monotonic()
+    time.sleep(seconds)
+    return (submissions() - start) / (time.monotonic() - began)
+
+
 def vkcube_case(tmp, env, ipc, refresh_hz):
     """Mesa's Vulkan WSI in FIFO mode: paced by barriers alone (it asks for
     no frame callbacks once fifo-v1 is offered), 20 Hz while minimized."""
@@ -87,16 +98,6 @@ def vkcube_case(tmp, env, ipc, refresh_hz):
         vk = subprocess.Popen(["vkcube", "--wsi", "wayland"], env=dict(env, WAYLAND_DEBUG="1"),
                               stdout=subprocess.DEVNULL, stderr=output)
     try:
-        def submissions():
-            # Mesa can send a second barrier-only commit for the same image
-            # when commit timing is advertised.
-            return log_path.read_text(errors="replace").count(".attach(wl_buffer")
-
-        def rate(seconds):
-            start, began = submissions(), time.monotonic()
-            time.sleep(seconds)
-            return (submissions() - start) / (time.monotonic() - began)
-
         win = wait_for(lambda: next((w for w in ipc.get_windows() if w["app_id"] != "rediwm.fifo-fixture"), None),
                        "vkcube did not map", timeout=30)
         time.sleep(0.5)
@@ -104,18 +105,18 @@ def vkcube_case(tmp, env, ipc, refresh_hz):
             print("SKIP: vkcube's Vulkan driver does not use wp_fifo_v1")
             return
         ipc.reset_perf()
-        shown = rate(2.0)
+        shown = submission_rate(log_path, 2.0)
         stats = dict(ipc.get_perf().get("fifo") or {})
         assert 0.8 * refresh_hz <= shown <= 1.1 * refresh_hz, (shown, refresh_hz)
         assert stats["late"] == 0 and stats["latched"] > 0, stats
         ipc.minimize(win["id"])
         wait_for(lambda: ipc.get_window_debug(win["id"])["minimized"], "vkcube did not minimize")
         time.sleep(0.5)
-        hidden = rate(2.0)
+        hidden = submission_rate(log_path, 2.0)
         assert 0.6 / HIDDEN_PERIOD <= hidden <= 1.2 / HIDDEN_PERIOD, hidden
         ipc.restore(win["id"])
         time.sleep(1.0)
-        restored = rate(1.0)
+        restored = submission_rate(log_path, 1.0)
         assert restored >= 0.8 * refresh_hz, restored
         text = log_path.read_text(errors="replace")
         frames = text.count(".frame(new id")
@@ -124,6 +125,29 @@ def vkcube_case(tmp, env, ipc, refresh_hz):
     finally:
         vk.terminate()
         vk.wait(timeout=10)
+
+
+ERROR_CASES = (
+    ("already-exists", "error wp_fifo_manager_v1 0"),
+    ("surface-destroyed", "error wp_fifo_v1 0"),
+    ("recreate", "error none 0"),
+    ("timing-duplicate", "error wp_commit_timing_manager_v1 0"),
+    ("timing-nsec", "error wp_commit_timer_v1 0"),
+    ("timing-pending", "error wp_commit_timer_v1 1"),
+    ("timing-orphan", "error wp_commit_timer_v1 2"),
+)
+
+
+def check_timing(command):
+    presented, discarded, other = parse(command("timing"))
+    first, second = map(int, next(line for line in other if line.startswith("targets ")).split()[1:])
+    assert not discarded and first <= presented["first"][1] < second, (presented, discarded)
+    assert second <= presented["second"][1] < presented["untimed"][1], presented
+    presented, discarded, other = parse(command("timing-sub"))
+    target = int(next(line for line in other if line.startswith("target ")).split()[1])
+    assert not discarded and presented["parent"][1] == presented["child"][1] >= target, presented
+    assert "survivor" in presented, presented
+    print("commit timing: ordered timestamps, timer lifetime, FIFO and atomic subsurface presentation")
 
 
 def run():
@@ -180,15 +204,7 @@ def run():
                 def fifo_stats():
                     return dict(ipc.get_perf().get("fifo") or {})
 
-                presented, discarded, other = parse(command("timing"))
-                first, second = map(int, next(line for line in other if line.startswith("targets ")).split()[1:])
-                assert not discarded and first <= presented["first"][1] < second, (presented, discarded)
-                assert second <= presented["second"][1] < presented["untimed"][1], presented
-                presented, discarded, other = parse(command("timing-sub"))
-                target = int(next(line for line in other if line.startswith("target ")).split()[1])
-                assert not discarded and presented["parent"][1] == presented["child"][1] >= target, presented
-                assert "survivor" in presented, presented
-                print("commit timing: ordered timestamps, timer lifetime, FIFO and atomic subsurface presentation")
+                check_timing(command)
 
                 # Control: without barriers a burst collapses into one refresh.
                 presented, discarded, _ = parse(command("plain 6"))
@@ -299,13 +315,7 @@ def run():
 
                 vkcube_case(tmp, env, ipc, refresh_hz)
 
-            for mode, expected in (("already-exists", "error wp_fifo_manager_v1 0"),
-                                   ("surface-destroyed", "error wp_fifo_v1 0"),
-                                   ("recreate", "error none 0"),
-                                   ("timing-duplicate", "error wp_commit_timing_manager_v1 0"),
-                                   ("timing-nsec", "error wp_commit_timer_v1 0"),
-                                   ("timing-pending", "error wp_commit_timer_v1 1"),
-                                   ("timing-orphan", "error wp_commit_timer_v1 2")):
+            for mode, expected in ERROR_CASES:
                 result = subprocess.run([str(tmp / "client"), mode], env=env, capture_output=True,
                                         text=True, timeout=10)
                 assert result.returncode == 0 and expected in result.stdout, (mode, result.stdout, result.stderr)

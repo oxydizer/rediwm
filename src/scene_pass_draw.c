@@ -118,20 +118,6 @@ static void rect_shaped(struct pass *p, const struct wlr_render_rect_options *o,
     apply_dim(p, g);
     scene_pass_draw(p, o->clip);
 }
-static bool wait_point(struct pass *p, struct wlr_drm_syncobj_timeline *timeline, uint64_t point) {
-    if (!timeline) return true;
-    struct rediwm_scene_renderer *r = p->renderer;
-    if (!r->has_sync) return false;
-    int fd = wlr_drm_syncobj_timeline_export_sync_file(timeline, point);
-    if (fd < 0) return false;
-    EGLint attrs[] = {EGL_SYNC_NATIVE_FENCE_FD_ANDROID, fd, EGL_NONE};
-    EGLSyncKHR sync = r->create_sync(p->state.display, EGL_SYNC_NATIVE_FENCE_ANDROID, attrs);
-    if (sync == EGL_NO_SYNC_KHR) { close(fd); return false; }
-    // EGL owns the fd after a successful import. GPU wait, never a CPU poll.
-    bool ok = r->wait_sync(p->state.display, sync, 0) == EGL_TRUE;
-    r->destroy_sync(p->state.display, sync);
-    return ok;
-}
 // D3.6: whether REDIWM_D3_CONTRAST_MEAN keeps the D3.5 arithmetic-mean
 // decision (mode 7) in place of the median for native A/B comparison, and
 // which stratified grid REDIWM_D3_CONTRAST_GRID names for D3.6b (3x3 as
@@ -194,6 +180,10 @@ static void texture_draw(struct pass *p, const struct wlr_render_texture_options
         GLint filter = o->filter_mode == WLR_SCALE_FILTER_NEAREST ? GL_NEAREST : GL_LINEAR;
         glTexParameteri(gl->target, GL_TEXTURE_MIN_FILTER, filter);
         glTexParameteri(gl->target, GL_TEXTURE_MAG_FILTER, filter);
+    }
+    if (external && p->renderer->split_linear_yuv) {
+        glUniform4fv(program->yuv_coefficients, 1, p->yuv_coefficients);
+        glUniform1i(program->chroma_sampler, p->yuv_coefficients[0] ? 2 : 0);
     }
     uniform_1f(program, program->loc.alpha, wlr_render_texture_options_get_alpha(o));
     uniform_1f(program, program->loc.opaque, !(gl ? gl->has_alpha : scene_vk.has_alpha(o->texture)));
@@ -287,14 +277,14 @@ static void texture_add(struct wlr_render_pass *base, const struct wlr_render_te
         texture_draw(p, o, NULL, shape, fog, contrast);
         return;
     }
-    if (!wlr_texture_is_gles2(o->texture) || o->texture->renderer != p->renderer->renderer ||
-            !wait_point(p, o->wait_timeline, o->wait_point)) {
+    struct wlr_gles2_texture_attribs a;
+    if (!gles_texture_get(p->renderer->renderer, o->texture, &a) ||
+            !scene_pass_wait_texture(p, o->texture, o->wait_timeline, o->wait_point)) {
         p->failed = true;
         return;
     }
-    struct wlr_gles2_texture_attribs a;
-    wlr_gles2_texture_get_attribs(o->texture, &a);
-    if (p->source && !scene_pass_yuv_texture(p, &a) && !p->renderer->yuv_warned) {
+    p->yuv_coefficients[0] = 0;
+    if (p->source && !scene_pass_yuv_texture(p, &a, o->filter_mode) && !p->renderer->yuv_warned) {
         wlr_log(WLR_ERROR, "Cannot import declared YCbCr representation; using driver-default conversion");
         p->renderer->yuv_warned = true;
     }
@@ -306,36 +296,21 @@ static void add_texture(struct wlr_render_pass *base, const struct wlr_render_te
 static bool submit(struct wlr_render_pass *base) {
     struct pass *p = wl_container_of(base, p, base);
     struct rediwm_scene_renderer *r = p->renderer;
-    bool ok = !p->failed;
+    bool ok;
     if (p->vk) {
         ok = scene_vk.submit(p);
-        wlr_drm_syncobj_timeline_unref(p->signal_timeline);
         goto done;
     }
-    if (p->signal_timeline) {
-        EGLSyncKHR sync = r->create_sync(p->state.display, EGL_SYNC_NATIVE_FENCE_ANDROID, NULL);
-        if (sync == EGL_NO_SYNC_KHR) {
-            ok = false;
-        } else {
-            glFlush();
-            int fd = r->dup_fence(p->state.display, sync);
-            r->destroy_sync(p->state.display, sync);
-            if (fd < 0) ok = false;
-            else {
-                ok = wlr_drm_syncobj_timeline_import_sync_file(p->signal_timeline, p->signal_point, fd) && ok;
-                close(fd);
-            }
-        }
-        wlr_drm_syncobj_timeline_unref(p->signal_timeline);
-    } else {
-        glFlush();
-    }
-    // Failed submissions must not leave untracked reads in flight: callers
-    // register release points only after success (see explicit_sync.c).
-    if (!ok) glFinish();
+    ok = scene_pass_finish_gles(p);
     if (p->yuv_texture) glDeleteTextures(1, &p->yuv_texture);
+    if (p->chroma_texture) {
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_EXTERNAL_OES, p->saved_chroma);
+        glDeleteTextures(1, &p->chroma_texture);
+    }
     scene_pass_leave(r, &p->state);
 done:
+    wlr_drm_syncobj_timeline_unref(p->signal_timeline);
     wlr_buffer_unlock(p->buffer);
     r->active = false;
     free(p);
@@ -350,16 +325,16 @@ struct wlr_render_pass *rediwm_scene_pass_begin(struct rediwm_scene_renderer *r,
             (options->signal_timeline && !r->has_sync)))) return NULL;
     struct pass *p = calloc(1, sizeof(*p));
     if (!p) return NULL;
+    p->renderer = r;
     GLuint fbo = 0;
     if (r->vk) {
         p->vk = scene_vk.begin(r->vk, buffer);
         if (!p->vk) { free(p); return NULL; }
     } else {
         if (!scene_pass_enter(r, &p->state)) { free(p); return NULL; }
-        fbo = wlr_gles2_renderer_get_buffer_fbo(r->renderer, buffer);
-        if (!fbo) { scene_pass_leave(r, &p->state); free(p); return NULL; }
+        fbo = gles_buffer_fbo(r->renderer, buffer);
+        if (!fbo || !scene_pass_wait_target(p, buffer)) { scene_pass_leave(r, &p->state); free(p); return NULL; }
     }
-    p->renderer = r;
     p->sdr_white = 203.f;
     p->buffer = wlr_buffer_lock(buffer);
     if (options && options->signal_timeline) {

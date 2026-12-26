@@ -111,6 +111,14 @@ pub const Snapshot = struct {
         return true;
     }
 
+    /// The visible selection is part of an action's identity, even when
+    /// the device/stream list itself has not changed.
+    pub fn sameTargets(self: *const Snapshot, other: *const Snapshot) bool {
+        return self.sameTopology(other) and
+            defaultDevice(self.outputs()) == defaultDevice(other.outputs()) and
+            defaultDevice(self.inputs()) == defaultDevice(other.inputs());
+    }
+
     pub fn sameTopology(self: *const Snapshot, other: *const Snapshot) bool {
         if (self.connected != other.connected or self.stream_count != other.stream_count) return false;
         if (!sameDevices(self.outputs(), other.outputs()) or !sameDevices(self.inputs(), other.inputs())) return false;
@@ -194,4 +202,15 @@ test "mixer topology compares stream identity and ignores current levels" {
     try std.testing.expect(!left.sameTopology(&right));
     right.connected = false;
     try std.testing.expect(!left.sameTopology(&right));
+}
+
+test "mixer topology preserves the displayed default as an action target" {
+    var left: Snapshot = .{ .connected = true, .sink_count = 2 };
+    left.sinks[0] = .{ .index = 1, .key = .copy("first"), .description = .{}, .volume = 0.5, .muted = false, .is_default = true };
+    left.sinks[1] = .{ .index = 2, .key = .copy("second"), .description = .{}, .volume = 0.5, .muted = false, .is_default = false };
+    var right = left;
+    right.sinks[0].is_default = false;
+    right.sinks[1].is_default = true;
+    try std.testing.expect(left.sameTopology(&right));
+    try std.testing.expect(!left.sameTargets(&right));
 }

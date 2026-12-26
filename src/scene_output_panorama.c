@@ -22,7 +22,7 @@ bool scene_output_prepare_panorama_wallpaper(struct rediwm_output_renderer *r, s
     const float factor = fmaxf(1, 4 * v->scale);
     if (factor > 64) return true;
 
-    const struct wlr_fbox crop = e->item.content.src_box;
+    const struct wlr_fbox crop = rediwm_wlr_source_box(e->item.content.src_box);
     if (!r->panorama_wallpaper.image || r->panorama_wallpaper.leaf != e->item.id ||
             !wlr_box_equal(&r->panorama_wallpaper.dst, &dst) ||
             !wlr_box_equal(&r->panorama_wallpaper.region, &region) ||

@@ -14,7 +14,7 @@
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 
 struct preview_binding {
-  struct wlr_addon addon;
+  struct rediwm_attachment addon;
   struct rediwm_buffer *preview;
   struct wlr_surface *surface;
   struct wlr_client_buffer *marked;
@@ -29,18 +29,18 @@ static void unmark_buffer(struct preview_binding *binding) {
   binding->marked = NULL;
 }
 
-static void destroy_binding(struct wlr_addon *addon) {
+static void destroy_binding(struct rediwm_attachment *addon) {
   struct preview_binding *binding = wl_container_of(addon, binding, addon);
   unmark_buffer(binding);
   wl_list_remove(&binding->node_destroy.link);
   wl_list_remove(&binding->surface_destroy.link);
   wl_list_remove(&binding->surface_commit.link);
   wl_list_remove(&binding->output_sample.link);
-  wlr_addon_finish(addon);
+  rediwm_attachment_finish(addon);
   free(binding);
 }
 
-static const struct wlr_addon_interface binding_impl = {
+static const struct rediwm_attachment_type binding_impl = {
   .name = "rediwm switcher preview", .destroy = destroy_binding,
 };
 
@@ -72,7 +72,7 @@ static void handle_output_sample(struct wl_listener *listener, void *data) {
 }
 
 static struct preview_binding *find_binding(struct rediwm_buffer *preview) {
-  struct wlr_addon *addon = wlr_addon_find(&preview->node.addons, NULL, &binding_impl);
+  struct rediwm_attachment *addon = rediwm_attachment_find(&preview->node.attachments, NULL, &binding_impl);
   struct preview_binding *binding;
   return addon ? wl_container_of(addon, binding, addon) : NULL;
 }
@@ -115,7 +115,7 @@ static struct preview_binding *create_binding(struct rediwm_buffer *preview) {
   struct preview_binding *binding = calloc(1, sizeof(*binding));
   if (!binding) return NULL;
   binding->preview = preview;
-  wlr_addon_init(&binding->addon, &preview->node.addons, NULL, &binding_impl);
+  rediwm_attachment_init(&binding->addon, &preview->node.attachments, NULL, &binding_impl);
   wl_list_init(&binding->surface_destroy.link);
   wl_list_init(&binding->surface_commit.link);
   binding->surface_commit.notify = handle_surface_commit;

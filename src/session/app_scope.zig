@@ -16,7 +16,6 @@ const dbus = @import("dbus");
 const wire = dbus.wire;
 const request = @import("scope_request.zig");
 const wl = @import("wayland").server.wl;
-const Server = @import("../Server.zig");
 const activation = @import("activation.zig");
 const Native = @import("redinit_scopes.zig").Worker;
 
@@ -30,15 +29,25 @@ const suffix = ".scope";
 const max_unit = 255;
 
 pub fn enabled(environ: std.process.Environ) bool {
-    const flag = environ.getPosix("REDIWM_APP_SCOPES");
+    return enabledFor(environ.getPosix("REDIWM_APP_SCOPES"), !activation.isNested(activation.viewFromEnviron(environ)));
+}
+
+pub fn enabledFor(flag: ?[]const u8, seat_session: bool) bool {
     if (activation.isTruthy(flag)) return true;
     if (activation.isFalsy(flag)) return false;
-    return !activation.isNested(activation.viewFromEnviron(environ));
+    return seat_session;
+}
+
+test "app scopes follow the session type unless explicitly overridden" {
+    try std.testing.expect(enabledFor(null, true));
+    try std.testing.expect(!enabledFor(null, false));
+    try std.testing.expect(!enabledFor("0", true));
+    try std.testing.expect(enabledFor("1", false));
 }
 
 /// Moves `pid` into a scope named after `app_id` (a desktop id without
 /// `.desktop`, or a command name).
-pub fn place(server: *Server, pid: i32, app_id: []const u8) void {
+pub fn place(server: anytype, pid: i32, app_id: []const u8) void {
     if (server.app_scopes) |scopes| scopes.place(pid, app_id);
 }
 

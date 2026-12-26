@@ -1,6 +1,5 @@
 //! Input targets: modifier state, pointer acceleration and which client surface an event reaches.
 
-const std = @import("std");
 const Input = @import("../Input.zig");
 const wlr = @import("wlroots");
 const Keyboard = @import("../Keyboard.zig");
@@ -75,13 +74,7 @@ pub fn updateAccel(input: *Input, profile: AccelProfile, first_point: [2]f32, se
 }
 
 pub fn accelMultiplier(input: *const Input, dx: f64, dy: f64) f64 {
-    switch (input.accel_profile) {
-        .flat => return 1.0,
-        .bezier => {
-            const speed: f32 = @floatCast(std.math.hypot(dx, dy));
-            return @floatCast(input.accel_curve.lookup(speed / input.accel_curve.max_speed));
-        },
-    }
+    return input.accel_curve.multiplier(input.accel_profile, dx, dy);
 }
 
 /// Record where a real hit-test just placed the pointer, in both
@@ -126,7 +119,7 @@ pub fn motionReachesClient(input: *const Input) bool {
     if (input.server.world.mini_map.dragging) return false;
     if (input.desktop_grab or input.seat.drag != null or input.rail_drag != null) return false;
     if (input.window_menu.node != null or input.window_grid.isOpen()) return false;
-    if (server.tray) |tray| if (tray.menu_item != 0) return false;
+    if (server.tray) |tray| if (tray.service.menu_item != 0) return false;
     return input.seat.pointer_state.focused_surface != null;
 }
 
@@ -141,7 +134,7 @@ pub fn directInputReachesClients(input: *Input) bool {
     if (input.server.world.mini_map.dragging) return false;
     if (input.desktop_grab or input.seat.drag != null or input.active_buttons > 0) return false;
     if (input.window_menu.node != null or input.window_grid.isOpen()) return false;
-    if (server.tray) |tray| if (tray.menu_item != 0) return false;
+    if (server.tray) |tray| if (tray.service.menu_item != 0) return false;
     if (input.open_volume != null or input.open_start_menu != null or input.open_power_menu != null or input.open_wifi != null or input.open_transfers != null or input.open_battery != null or input.open_calendar != null) return false;
     // Alt+drag moves and Super pans are pointer gestures.
     if (input.isSuperHeld() or input.isAltHeld()) return false;

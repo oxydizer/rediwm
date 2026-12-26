@@ -22,19 +22,9 @@ const gpa = @import("main.zig").gpa;
 
 const log = std.log.scoped(.input_sources);
 
-pub const Kind = enum { xkb, fcitx };
-
-pub const Source = struct {
-    kind: Kind,
-    /// `de(nodeadkeys)` for a layout, Fcitx's unique name for a method.
-    id: []const u8,
-    /// What Settings and the menu show: "German (no dead keys)", "Mozc".
-    name: []const u8,
-    /// The indicator text.
-    label: []const u8,
-    /// The XKB group of a layout.
-    group: u32 = 0,
-};
+const model = @import("input_sources/model.zig");
+pub const Kind = model.Kind;
+pub const Source = model.Source;
 
 pub const Manager = struct {
     server: *Server,
@@ -222,11 +212,7 @@ pub const Manager = struct {
 
     /// A layout's description from the catalog, or its XKB spelling.
     pub fn describe(self: *const Manager, a: std.mem.Allocator, layout: config_sources.Layout) []const u8 {
-        if (self.catalog) |*catalog| if (catalog.find(layout.layout, layout.variant)) |entry| {
-            if (entry.description.len > 0) return entry.description;
-        };
-        var buf: [160]u8 = undefined;
-        return a.dupe(u8, layout.format(&buf)) catch layout.layout;
+        return model.describe(a, if (self.catalog) |*catalog| catalog else null, layout);
     }
 
     fn rebuild(self: *Manager) void {
@@ -234,46 +220,7 @@ pub const Manager = struct {
         _ = self.list_arena.reset(.retain_capacity);
         const a = self.list_arena.allocator();
         const methods: []const fcitx.Method = if (self.fcitx) |client| (if (client.running()) client.methods else &.{}) else &.{};
-        const total = self.layout_count + methods.len;
-        const list = a.alloc(Source, total) catch {
-            self.list = &.{};
-            return;
-        };
-        var texts: [config_sources.max_layouts + 32]labels.Text = undefined;
-        var explicit: [config_sources.max_layouts + 32]bool = @splat(false);
-        const count = @min(total, texts.len);
-        for (self.configuredLayouts(), 0..) |layout, i| {
-            if (layout.label.len > 0) {
-                texts[i] = .{};
-                texts[i].set(layout.label);
-                explicit[i] = true;
-            } else {
-                const brief = if (self.catalog) |*catalog| (if (catalog.find(layout.layout, layout.variant)) |entry| entry.brief else "") else "";
-                texts[i] = labels.base(brief, layout.layout);
-            }
-            var buf: [160]u8 = undefined;
-            list[i] = .{
-                .kind = .xkb,
-                .id = a.dupe(u8, layout.format(&buf)) catch layout.layout,
-                .name = self.describe(a, layout),
-                .label = "",
-                .group = @intCast(i),
-            };
-        }
-        for (methods, 0..) |method, j| {
-            const i = self.layout_count + j;
-            if (i >= count) break;
-            if (method.label.len > 0) {
-                texts[i] = .{};
-                texts[i].set(method.label);
-                explicit[i] = true;
-            } else texts[i] = labels.base(method.language, method.name);
-            // The client's strings go with its next refresh; keep our own.
-            list[i] = .{ .kind = .fcitx, .id = a.dupe(u8, method.name) catch "", .name = a.dupe(u8, method.display) catch "", .label = "" };
-        }
-        labels.disambiguate(texts[0..count], explicit[0..count]);
-        for (list[0..count], 0..) |*source, i| source.label = a.dupe(u8, texts[i].slice()) catch "";
-        self.list = list[0..count];
+        self.list = model.build(a, if (self.catalog) |*catalog| catalog else null, self.configuredLayouts(), methods) catch return;
         self.announce();
     }
 

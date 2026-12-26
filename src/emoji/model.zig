@@ -178,3 +178,72 @@ test "paging bounds, history promotion and favorite removal" {
     try std.testing.expectEqual(@as(usize, 0), filter(&history, .favorites, "", false, 0).total);
     try std.testing.expectEqual(@as(usize, 0), filter(&history, .flags, "nonsense qqq", false, 100).page);
 }
+
+pub fn Picker(comptime Field: type) type {
+    return struct {
+        focus_generation: u64 = 0,
+        shell_field: ?Field = null,
+        category: Category = .smileys,
+        tones: bool = false,
+        query: [256]u8 = undefined,
+        length: usize = 0,
+        selected: usize = 0,
+        column_count: usize = 1,
+        result: Result = .{},
+        navigating: bool = false,
+        secondary_id: usize = 0,
+
+        pub fn text(self: *const @This()) []const u8 {
+            return self.query[0..self.length];
+        }
+
+        pub fn setQuery(self: *@This(), value: []const u8) void {
+            var len = @min(value.len, self.query.len);
+            while (len > 0 and len < value.len and value[len] & 0xc0 == 0x80) len -= 1;
+            @memcpy(self.query[0..len], value[0..len]);
+            self.length = len;
+            self.result.page = 0;
+            self.selected = 0;
+            self.navigating = false;
+        }
+
+        pub fn move(self: *@This(), history: *const History, delta: isize) void {
+            const result = &self.result;
+            if (result.len == 0) return;
+            const index = std.mem.indexOfScalar(usize, result.visible(), self.selected) orelse 0;
+            const at = @as(isize, @intCast(index)) + delta;
+            if (at < 0 and result.page > 0) {
+                result.page -= 1;
+                self.update(history);
+                self.selected = result.ids[result.len - 1];
+            } else if (at >= result.len and (result.page + 1) * page_size < result.total) {
+                result.page += 1;
+                self.update(history);
+                self.selected = result.ids[0];
+            } else {
+                const safe = std.math.clamp(at, 0, @as(isize, @intCast(result.len - 1)));
+                self.selected = result.ids[@intCast(safe)];
+            }
+            self.navigating = true;
+        }
+
+        pub fn turnPage(self: *@This(), next: bool) bool {
+            if (next) {
+                if ((self.result.page + 1) * page_size >= self.result.total) return false;
+                self.result.page += 1;
+            } else {
+                if (self.result.page == 0) return false;
+                self.result.page -= 1;
+            }
+            self.selected = 0;
+            return true;
+        }
+
+        pub fn update(self: *@This(), history: *const History) void {
+            self.result = filter(history, self.category, self.text(), self.tones, self.result.page);
+            if (std.mem.indexOfScalar(usize, self.result.visible(), self.selected) == null) {
+                self.selected = if (self.result.len > 0) self.result.ids[0] else 0;
+            }
+        }
+    };
+}

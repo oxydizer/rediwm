@@ -21,6 +21,25 @@ def chooser(ipc):
     return next((v["id"] for v in ipc.get_windows() if v["app_id"] == "rediwm-file-chooser"), None)
 
 
+def cancel_chooser(ipc, dialog):
+    # The window can unmap before the player collects the chooser result.
+    # A second Open during that interval still belongs to the first dialog.
+    pid = next(w["pid"] for w in ipc.get_windows() if w["id"] == dialog)
+    assert pid > 0
+    ipc.focus_window(dialog)
+    ipc.key_down_up(1)
+    wait(lambda: not chooser(ipc), "canceled chooser closes")
+
+    def reaped():
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+
+    wait(reaped, "player collected canceled chooser")
+
+
 def open_shortcut(ipc):
     ipc.key(29, True)
     ipc.key_down_up(24)
@@ -119,9 +138,7 @@ def controls(ipc, env, tmp, fixture):
         # Real Files chooser cancellation and filtered selection in the same window.
         open_shortcut(ipc)
         dialog = wait(lambda: chooser(ipc), "Files open dialog")
-        ipc.focus_window(dialog)
-        ipc.key_down_up(1)
-        wait(lambda: not chooser(ipc), "canceled chooser closes")
+        cancel_chooser(ipc, dialog)
         assert next(v["title"] for v in ipc.get_windows() if v["id"] == win) == clip.name
         ipc.focus_window(win)
         box = ipc.get_window_debug(win)["client_box"]
@@ -238,9 +255,7 @@ def check_empty_launch(ipc, env, tmp, binary, sender):
         # button left of Subtitles.
         ipc.click_at(round(box["x"] + box["width"] / 2 + 120), round(box["y"] + box["height"] - 30))
         dialog = wait(lambda: chooser(ipc), "Open File button in the empty window's controls")
-        ipc.focus_window(dialog)
-        ipc.key_down_up(1)
-        wait(lambda: not chooser(ipc), "cancel leaves player open")
+        cancel_chooser(ipc, dialog)
         ipc.focus_window(win)
         for key in (57, 106, 52, 37):  # media shortcuts before the first movie
             ipc.key_down_up(key)

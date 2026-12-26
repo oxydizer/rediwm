@@ -260,14 +260,20 @@ pub fn scroll(app: *App, delta: f64) bool {
 }
 
 pub fn pasted(app: *App, text: []const u8) void {
-    const field = app.notes.focus orelse return;
+    _ = tryPaste(app, text);
+}
+
+pub fn tryPaste(app: *App, text: []const u8) bool {
+    const field = app.notes.focus orelse return false;
+    if (app.notes.items.items.len == 0) return false;
     const note = app.notes.front();
     note.card.editor(field).paste(a, text) catch {
         app.notify("{s}", .{@import("i18n").tr("Clipboard text is invalid or too long")});
-        return;
+        return false;
     };
     app.notes.changed(true);
     app.notes.damageFront();
+    return true;
 }
 
 pub fn key(app: *App, sym: u32, utf8: []const u8) bool {
@@ -295,8 +301,8 @@ pub fn key(app: *App, sym: u32, utf8: []const u8) bool {
         const range = edit.selection();
         if (range[0] != range[1]) {
             if (app.host.vtable.copyText) |copy| {
-                copy(app.host.ctx, edit.text.items[range[0]..range[1]]);
-                if (sym == c.XKB_KEY_x or sym == c.XKB_KEY_X) edit.insert(a, "") catch {};
+                if (copy(app.host.ctx, edit.text.items[range[0]..range[1]]) and (sym == c.XKB_KEY_x or sym == c.XKB_KEY_X))
+                    edit.insert(a, "") catch {};
             }
         }
     } else note.card.key(field, note.rect.w, note.rect.h, note.scale, sym, utf8, app.ctrl, app.shift);

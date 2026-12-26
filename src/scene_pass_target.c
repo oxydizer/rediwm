@@ -4,12 +4,21 @@
 #include <wlr/render/allocator.h>
 #include <wlr/render/drm_format_set.h>
 
+// wlroots 0.20 exposes this renderer callback but no public getter.
+// Window capture and offscreen passes both need renderable modifiers.
+const struct wlr_drm_format *rediwm_scene_render_format(struct wlr_renderer *renderer, uint32_t format) {
+    const struct wlr_renderer_impl *impl = renderer->private.impl;
+    const struct wlr_drm_format_set *set = impl->get_render_formats ? impl->get_render_formats(renderer) : NULL;
+    return set ? wlr_drm_format_set_get(set, format) : NULL;
+}
+
 struct wlr_buffer *rediwm_scene_allocate_buffer(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator,
         uint32_t fourcc, int width, int height) {
     if (r->vk) return scene_vk.allocate(r->vk, fourcc, width, height);
-    uint64_t modifier = DRM_FORMAT_MOD_INVALID;
-    const struct wlr_drm_format format = {.format = fourcc, .len = 1, .capacity = 1, .modifiers = &modifier};
-    return wlr_allocator_create_buffer(allocator, width, height, &format);
+    // Match output negotiation. Forcing implicit tiling can produce a
+    // buffer GBM exports successfully but EGL cannot bind (NVIDIA).
+    const struct wlr_drm_format *format = rediwm_scene_render_format(r->renderer, fourcc);
+    return format ? wlr_allocator_create_buffer(allocator, width, height, format) : NULL;
 }
 
 bool scene_target_size(struct rediwm_scene_renderer *r, struct rediwm_linear_target *target,
@@ -57,7 +66,7 @@ void scene_target_finish(struct rediwm_scene_renderer *r, struct rediwm_linear_t
 void scene_pass_target(struct pass *p, struct rediwm_linear_target *target, int width, int height) {
     if (p->vk) { if (!scene_vk.target(p->vk, target ? target->vk : NULL, width, height)) p->failed = true; return; }
     glBindFramebuffer(GL_FRAMEBUFFER, target ? target->fbo :
-        wlr_gles2_renderer_get_buffer_fbo(p->renderer->renderer, p->buffer));
+        gles_buffer_fbo(p->renderer->renderer, p->buffer));
     glViewport(0, 0, width, height);
 }
 

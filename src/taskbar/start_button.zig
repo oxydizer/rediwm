@@ -11,7 +11,7 @@
 // parameters supplied by Taskbar (the one place that reads `ui_theme.global`
 // for taskbar layout).
 const anim = @import("ui").anim;
-const chrome = @import("../chrome.zig");
+const sdf = @import("ui").sdf;
 
 const Anim = anim.Anim;
 
@@ -24,6 +24,11 @@ const indicator_diameter: f32 = 4;
 const indicator_gap: f32 = 9;
 pub fn top(bar_height: i32, btn_size: i32) f32 {
     return @floatFromInt(@divTrunc(bar_height - btn_size, 2));
+}
+
+/// Conservative lower edge of the body and the open indicator, before feather.
+pub fn paintBottom(bar_height: i32, btn_size: i32) f32 {
+    return top(bar_height, btn_size) + @as(f32, @floatFromInt(btn_size)) + indicator_gap + indicator_diameter;
 }
 
 pub const State = struct {
@@ -113,7 +118,7 @@ pub fn paintPixel(state: Paint, px: f32, py: f32, bar_height: i32, scale: f32, e
     const lx = mapped.x;
     const ly = mapped.y;
 
-    const cov = edgeCoverage(chrome.sdRoundedBox(lx, ly, box_x, box_y, fsize, fsize, theme.global.start_button_radius), scale);
+    const cov = edgeCoverage(sdf.sdRoundedBox(lx, ly, box_x, box_y, fsize, fsize, theme.global.start_button_radius), scale);
     if (cov <= 0) return null;
 
     const highlight = @max(state.hover, open_amt);

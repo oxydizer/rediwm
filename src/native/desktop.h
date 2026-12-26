@@ -1,0 +1,260 @@
+#pragma once
+#include "workspace.h"
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+
+enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION, SHORTCUT_RECORD_SCREEN, SHORTCUT_NOOP, SHORTCUT_START, SHORTCUT_POWER, SHORTCUT_MAXIMIZE, SHORTCUT_FULLSCREEN, SHORTCUT_TILE_LEFT, SHORTCUT_TILE_RIGHT, SHORTCUT_TILE_UP, SHORTCUT_TILE_DOWN, SHORTCUT_FOCUS_LEFT, SHORTCUT_FOCUS_RIGHT, SHORTCUT_FOCUS_UP, SHORTCUT_FOCUS_DOWN, SHORTCUT_SPAWN, SHORTCUT_CUSTOM_COMMAND, SHORTCUT_MONITOR, SHORTCUT_WORKSPACE_NEXT, SHORTCUT_WORKSPACE_PREV, SHORTCUT_LAYOUT_MODE, SHORTCUT_LAYOUT_FLOAT, SHORTCUT_LAYOUT_WORKSPACE, SHORTCUT_LAYOUT_ROTATE, SHORTCUT_LAYOUT_SWAP_LEFT, SHORTCUT_LAYOUT_SWAP_RIGHT, SHORTCUT_LAYOUT_SWAP_UP, SHORTCUT_LAYOUT_SWAP_DOWN, SHORTCUT_LAYOUT_RESIZE_LEFT, SHORTCUT_LAYOUT_RESIZE_RIGHT, SHORTCUT_LAYOUT_RESIZE_UP, SHORTCUT_LAYOUT_RESIZE_DOWN, SHORTCUT_WORKSPACE_SELECT_BASE = 1000, SHORTCUT_WORKSPACE_MOVE_BASE = 1100 };
+
+/* Trusted shell plain-text field, never a password entry. Coordinates
+ * are local to the full desktop or the primary output's panel. */
+struct desktop_ime_field {
+  uint64_t token;
+  bool interrupted, panel, caret;
+  int x, y, width, height;
+};
+struct emoji_target { uint64_t map_id, generation; bool terminal, desktop; };
+
+struct panel_box {
+  int x, y, width, height;
+  int menu_x, menu_y, menu_width, menu_height;
+  int work_x, work_y, work_width, work_height;
+  bool repaint_probe; /* input: provenance enabled */
+  uint32_t repaint_detail; /* opt-in panel-step provenance */
+};
+
+struct osd_box { int x, y, width, height; };
+
+struct desktop_window {
+  uint64_t id;
+  const char *title, *app_id;
+  bool active, minimized;
+};
+
+struct hdr_limits {
+  float white;
+  uint16_t peak, minimum, average;
+};
+
+struct monitor_settings {
+  int width, height, refresh_mhz;
+  int x, y;
+  uint32_t transform;
+  bool enabled, primary, positioned;
+  float hdr_white;
+};
+
+// The input adapter receives a keymap reference and borrows the arrow pixels.
+struct input_settings {
+  void *keymap;
+  int rate, delay;
+  const uint32_t *arrow;
+  int width, height, hotspot_x, hotspot_y;
+};
+
+// Fixed-size, owned key with room for pointer-v1: and a SHA-256 hex digest.
+// An empty key deliberately inherits the global defaults.
+enum { NATIVE_POINTER_ID_CAPACITY = 80, NATIVE_OUTPUT_NAME_CAPACITY = 48 };
+struct pointer_info {
+  char id[NATIVE_POINTER_ID_CAPACITY];
+  bool touchpad;
+};
+
+struct touch_info {
+  char id[NATIVE_POINTER_ID_CAPACITY];
+  char reported_output[NATIVE_OUTPUT_NAME_CAPACITY];
+  bool reported;
+};
+
+enum desktop_tap_map { DESKTOP_TAP_MAP_DEFAULT, DESKTOP_TAP_MAP_LRM, DESKTOP_TAP_MAP_LMR, DESKTOP_TAP_MAP_LRN };
+enum desktop_tap_drag_fingers { DESKTOP_TAP_DRAG_DEFAULT, DESKTOP_TAP_DRAG_SINGLE, DESKTOP_TAP_DRAG_SINGLE_TWO, DESKTOP_TAP_DRAG_SINGLE_TWO_THREE };
+struct pointer_settings {
+  double speed;
+  bool natural_scroll, left_handed, tap, tap_drag, disable_while_typing, click_lock;
+  enum desktop_tap_map tap_map;
+  enum desktop_tap_drag_fingers tap_drag_fingers;
+};
+
+// The host retains its App and worker until the Wayland loop returns.
+struct x11_settings {
+  double scale;
+  char resources[256];
+  size_t length;
+};
+
+struct desktop_host {
+  void *context;
+  int xwayland_fd, wm_fd, ready_fd;
+  void (*x11_settings)(void *context, uint32_t highest, struct x11_settings *settings);
+  bool (*start_x11)(void *context, int *sockets);
+  bool (*x11_display)(void *context, const char *number);
+  size_t clipboard_limit;
+  // Takes ownership of fd and copies bytes before returning.
+  void (*clipboard_send)(void *context, const uint8_t *bytes, size_t length, int fd);
+  /* Retire seat-owned desktop sources before the host is destroyed. */
+  void (*clipboard_retire)(void *context);
+  bool startup_locked;
+  bool (*session_ready)(void *context);
+  void (*guard_key)(void *context, uint32_t code);
+  bool (*guard_paint)(void *context, uint32_t *pixels, int width, int height);
+  void (*guard_clear)(void *context);
+  void (*lock_covered)(void *context);
+  void (*announce_lock)(void *context, bool locked);
+  int (*start)(void *context, void *loop, void *server);
+  void (*stop)(void *context);
+  bool (*allow_global)(void *context, const char *engine, const char *app, const char *name);
+  void (*monitor_settings)(void *context, const char *name, struct monitor_settings *settings);
+  uint32_t (*output_scale)(void *context, const char *name, int width, int height, int width_mm, int height_mm);
+  bool (*input_settings)(void *context, struct input_settings *settings);
+  void (*pointer_info)(void *context, void *device, struct pointer_info *info);
+  void (*pointer_settings)(void *context, const char *id, bool touchpad, struct pointer_settings *settings);
+  double (*pointer_multiplier)(void *context, double dx, double dy);
+  void (*touch_info)(void *context, void *device, struct touch_info *info);
+  bool (*touch_output)(void *context, const char *id, char *name, size_t capacity);
+  bool (*step)(void *context, int width, int height, bool wake, int *delay);
+  bool (*paint)(void *context, uint32_t *pixels);
+  void (*motion)(void *context, double x, double y, bool inside);
+  void (*button)(void *context, uint32_t code, bool pressed);
+  void (*keymap)(void *context, int fd, uint32_t size);
+  void (*modifiers)(void *context, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
+  void (*repeat)(void *context, int rate, int delay);
+  uint32_t (*window_gap)(void *context);
+  bool (*float_app)(void *context, const char *app_id);
+  int (*shortcut)(void *context, uint32_t key);
+  bool (*shell_shortcut)(void *context, int action);
+  bool (*launch_shortcut)(void *context, uint32_t key, int action);
+  bool (*ime_field)(void *context, struct desktop_ime_field *field);
+  void (*ime_clear)(void *context, uint64_t token);
+  void (*ime_apply)(void *context, uint64_t token, const uint8_t *preedit, size_t preedit_len,
+                    int32_t cursor, const uint8_t *commit, size_t commit_len);
+  bool (*ime_offer)(void *context, uint64_t token, uint32_t code);
+  void (*ime_key)(void *context, uint64_t token, uint32_t code, uint32_t depressed,
+                  uint32_t latched, uint32_t locked, uint32_t group);
+  /* Hardware audio and backlight keys may be handled even while a shell menu has focus. */
+  bool (*audio_key)(void *context, uint32_t key);
+  bool (*media_key)(void *context, uint32_t key);
+  bool (*emoji_open)(void *context, const struct emoji_target *target);
+  bool (*capture_open)(void *context, uint32_t head, bool picker);
+  bool (*recording_toggle)(void *context, uint32_t head, bool allow_open);
+  void (*key)(void *context, uint32_t key, bool pressed);
+  void (*blur)(void *context);
+  bool (*panel_step)(void *context, int width, int height, uint64_t revision,
+                     struct panel_box *box, int *delay);
+  void (*panel_visibility)(void *context, bool visible);
+  bool (*panel_paint)(void *context, uint32_t *pixels);
+  bool (*menu_open)(void *context);
+  /* Optional nonmodal presentation (notification preview). */
+  bool (*menu_visible)(void *context);
+  /* A trusted capture picker may cover a fullscreen window. */
+  bool (*capture_picker_open)(void *context);
+  /* Active capture picker output; ordinary panel menus stay on head zero. */
+  uint32_t (*capture_picker_head)(void *context);
+  /* Optional premultiplied ARGB scrim behind a modal menu. */
+  uint32_t (*menu_scrim)(void *context);
+  bool (*menu_paint)(void *context, uint32_t *pixels);
+  /* Optional independent noninteractive on-screen feedback. */
+  bool (*osd_step)(void *context, struct osd_box *box, int *delay);
+  bool (*osd_paint)(void *context, uint32_t *pixels);
+  /* Independent noninteractive tooltip, with immediate validity check. */
+  bool (*tooltip_step)(void *context, struct osd_box *box, uint32_t *head, int *delay);
+  bool (*tooltip_paint)(void *context, uint32_t *pixels);
+  bool (*tooltip_visible)(void *context);
+  bool (*panel_motion)(void *context, double x, double y, bool inside, bool *changed);
+  uint64_t (*panel_button)(void *context, uint32_t code, bool pressed);
+  bool (*panel_scroll)(void *context, double delta, int32_t discrete);
+  void (*bind)(void *context, void *registry, uint32_t name, const char *interface, uint32_t version);
+  void (*attach)(void *context, void *surface);
+  void (*unbind)(void *context);
+};
+
+int run_kms(int fd, const char *path, const char *socket, const struct desktop_host *host);
+int run_nested(const char *parent, const char *socket, const struct desktop_host *host);
+
+bool desktop_hardware_active(void *server);
+bool desktop_keyboard_group_available(void *server);
+bool desktop_set_keyboard_group(void *server, uint32_t group);
+bool desktop_pointer_settings_available(void *server);
+bool desktop_refresh_pointer_settings(void *server);
+void desktop_session_failed(void *server);
+void desktop_session_quit(void *server);
+bool desktop_emoji_valid(void *server, const struct emoji_target *target);
+bool desktop_emoji_paste(void *server, const struct emoji_target *target, uint32_t code, uint32_t modifiers, uint32_t group);
+bool desktop_lock_pending(void *server);
+void desktop_request_cover(void *server);
+void desktop_guard_changed(void *server);
+void desktop_guard_authenticated(void *server);
+bool desktop_clipboard_files(void *server, const uint8_t *uris, size_t length, bool cut);
+// -2: the desktop's own file list (or no source); -1: unavailable;
+// otherwise a close-on-exec read descriptor owned by the caller.
+int desktop_clipboard_paste_files(void *server);
+void desktop_clipboard_clear_owned(void *server);
+bool desktop_clipboard_text_access(void *server);
+bool desktop_clipboard_text(void *server, const uint8_t *bytes, size_t length);
+// Internal capture host only. A delayed encoding result cannot replace a
+// newer user selection or survive a lock, pause, or newer capture request.
+struct capture_clipboard_grant { uint64_t capture_epoch, selection_revision, sequence; };
+bool desktop_clipboard_capture_grant(void *server, struct capture_clipboard_grant *grant);
+bool desktop_clipboard_capture_png(void *server, const struct capture_clipboard_grant *grant,
+                                   const uint8_t *bytes, size_t length);
+// Returns a close-on-exec read descriptor or -1; caller owns the descriptor.
+int desktop_clipboard_paste_text(void *server);
+// Trusted shell capture selection data. Coordinates are output-relative
+// logical pixels for a region; zero width/height selects the full output.
+// A window token is the monotonically assigned map_id, never a raw pointer.
+struct desktop_capture_output {
+  uint64_t layout_revision;
+  uint32_t head;
+  int x, y, width, height;
+  int pixel_width, pixel_height;
+  char name[48];
+};
+struct desktop_capture_window { uint64_t id; int x, y, width, height; };
+/* Private benchmark host only: locate/move the sole floating glxgears window. */
+bool desktop_benchmark_glx(void *server, bool move, bool measure, uint64_t request_ns, int x, int y, struct desktop_capture_window *out);
+/* The private connected harness may move only its named disposable fixture. */
+bool desktop_benchmark_drag(void *server, uint64_t *token, unsigned action, uint64_t request_ns, int x, int y, struct desktop_capture_window *out);
+bool desktop_benchmark_resize(void *server, uint64_t *token, unsigned action, int width, int height, struct desktop_capture_window *out);
+/* Private opt-in KMS idle snapshot. Cumulative counters, never a polling timer. */
+struct desktop_idle_sample {
+  uint64_t repaints, renders, damaged, shell_updates, shell_changes;
+  uint64_t shell_timers, shell_workers, shell_idles, short_arms;
+  uint64_t publishes, requests, attempts, kept, modesets, failed, queued, completed;
+  uint64_t layout_revision;
+  uint32_t pending;
+};
+bool desktop_benchmark_idle(void *server, struct desktop_idle_sample *out);
+bool desktop_capture_window_at(void *server, uint32_t head, uint64_t layout_revision, int x, int y, struct desktop_capture_window *out);
+struct desktop_capture_request {
+  uint64_t id, layout_revision, window;
+  uint32_t head;
+  int x, y, width, height;
+};
+// A non-null pixel array belongs to the receiver (C allocator). Pixels are
+// tightly packed premultiplied ARGB. Null reports cancellation or failure.
+// A rejected request never calls complete; an accepted request calls it once.
+typedef void (*desktop_capture_complete_fn)(void *context, uint64_t id,
+                                             uint32_t *pixels, uint32_t width, uint32_t height);
+size_t desktop_capture_outputs(void *server, struct desktop_capture_output *out, size_t capacity);
+bool desktop_capture_request(void *server, const struct desktop_capture_request *request,
+                             void *context, desktop_capture_complete_fn complete);
+void desktop_capture_cancel(void *server, uint64_t id);
+void desktop_capture_picker_retire(void *server);
+/* A validated managed recorder source. Region coordinates are physical
+ * pixels in the upright output stream; zero dimensions select all pixels. */
+struct desktop_recording_source {
+  bool window;
+  char identifier[48];
+  uint32_t head;
+  int x, y, width, height;
+};
+bool desktop_recording_source(void *server, const struct desktop_capture_request *request, struct desktop_recording_source *out);
+void *desktop_recording_client_create(void *server, int fd);
+bool desktop_capturing(void *server);
+void desktop_stop_capture(void *server);
+uint64_t desktop_newest_window(void *server);
+bool desktop_activate_app(void *server, const uint8_t *app_id, size_t length);
+bool desktop_activation_token(void *server, uint8_t *name, size_t capacity);
+bool desktop_window_appeared(void *server, int32_t pid, const uint8_t *app_id, size_t length, uint64_t after);
+
+// Window strings are borrowed for the duration of the synchronous layout pass.
+size_t desktop_windows(void *server, struct desktop_window *out, size_t capacity);

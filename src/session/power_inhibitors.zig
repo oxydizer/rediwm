@@ -3,28 +3,14 @@
 const std = @import("std");
 const dbus = @import("dbus");
 const wire = dbus.wire;
-const Lock = @import("lock.zig").Lock;
 const log = std.log.scoped(.power);
-const power_mod = @import("power.zig");
+const power_mod = @import("power_link.zig");
 const login = @import("login_manager.zig");
-const Manager = power_mod.Manager;
+const Manager = power_mod;
 const call_timeout_ms = power_mod.call_timeout_ms;
 const sleep_lock_timeout_ms = power_mod.sleep_lock_timeout_ms;
 const Inhibitor = Manager.Inhibitor;
 const OwnerRequest = Manager.OwnerRequest;
-
-pub fn wantsInhibitor(self: *Manager, which: Inhibitor) bool {
-    if (self.server.greeter_mode) return false;
-    // Let logind (or the new active desktop) own lid events after a VT switch.
-    if (which == .lid) if (self.server.session) |session| if (!session.active) return false;
-    return switch (which) {
-        .lid => self.server.power_policy.enabled() or switch (self.server.config.compositor.lid_close) {
-            .ignore, .power_off => true,
-            else => false,
-        },
-        .sleep => self.server.power_policy.lockOnSuspend(self.server),
-    };
-}
 
 pub fn inhibitorFd(self: *Manager, which: Inhibitor) *?std.posix.fd_t {
     return switch (which) {
@@ -50,7 +36,7 @@ pub fn releaseInhibitor(self: *Manager, which: Inhibitor) void {
 /// or idle suspend; the sleep inhibitor only delays sleep for the lock.
 pub fn syncInhibitors(self: *Manager) void {
     for ([_]Inhibitor{ .lid, .sleep }) |which| {
-        if (self.closing or !self.wantsInhibitor(which)) {
+        if (self.closing or !self.wants(self.context, which)) {
             self.releaseInhibitor(which);
             continue;
         }
@@ -78,7 +64,7 @@ pub fn onInhibit(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connectio
     defer self.allocator.destroy(ctx);
     if (ctx.generation != self.owner_generation) return;
     self.inhibitorPending(which).* = false;
-    if (self.closing or !self.wantsInhibitor(which)) return;
+    if (self.closing or !self.wants(self.context, which)) return;
     var msg = result catch |err| {
         log.warn("could not take logind {t} inhibitor: {}", .{ which, err });
         return;
@@ -94,7 +80,7 @@ pub fn onInhibit(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connectio
         return;
     }
     self.inhibitorFd(which).* = owned;
-    if (which == .lid) self.server.power_policy.reconcileLid();
+    if (which == .lid) if (self.lid_acquired) |notify| notify(self.context);
     switch (which) {
         .lid => log.info("logind lid handling inhibited (RediWM policy)", .{}),
         .sleep => log.info("logind sleep delayed until the screen is locked", .{}),
@@ -115,19 +101,15 @@ pub fn resetSignalOwner(self: *Manager) void {
 /// Locks before logind lets the system sleep, holding the delay inhibitor
 /// until the lock has reached every screen.
 pub fn lockForSleep(self: *Manager) void {
-    const server = self.server;
-    if (!self.wantsInhibitor(.sleep)) return self.releaseInhibitor(.sleep);
-    if (server.locker == null) {
-        log.info("locking the session before sleep", .{});
-        Lock.start(server);
-    }
-    const lock = server.locker orelse return self.releaseInhibitor(.sleep);
+    if (!self.wants(self.context, .sleep)) return self.releaseInhibitor(.sleep);
+    log.info("locking the session before sleep", .{});
+    const pending = self.lock(self.context);
     if (self.sleep_fd == null) return;
-    if (lock.covered()) return self.releaseInhibitor(.sleep);
+    if (!pending) return self.releaseInhibitor(.sleep);
     self.sleep_waiting = true;
-    server.scheduleFrames();
+    self.schedule(self.context);
     const timer = self.sleep_timer orelse blk: {
-        const created = server.wl_server.getEventLoop().addTimer(*Manager, onSleepTimeout, self) catch return self.finishSleepWait();
+        const created = self.loop.addTimer(*Manager, onSleepTimeout, self) catch return self.finishSleepWait();
         self.sleep_timer = created;
         break :blk created;
     };

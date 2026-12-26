@@ -13,10 +13,34 @@ const device_iface = manager_mod.device_iface;
 const settings_iface = manager_mod.settings_iface;
 
 pub fn connect(self: *Manager) void {
-    if (self.conn) |old| old.destroy();
-    self.conn = null;
+    if (self.closing or self.opener.callback != null) return;
+    if (self.conn) |old| {
+        self.conn = null;
+        old.destroy();
+    }
     self.reset();
-    const conn = dbus.Connection.openSystem(secure, self.server.wl_server.getEventLoop(), self.server.environ) catch return;
+    // The independent backend must not wait for D-Bus authentication on its
+    // compositor thread. Keep the existing default-host startup behavior.
+    if (self.port.async_connect) {
+        const address = self.port.env.getPosix("DBUS_SYSTEM_BUS_ADDRESS") orelse "unix:path=/var/run/dbus/system_bus_socket";
+        self.opener.startSystem(secure, self.port.loop, address, false, self, opened) catch return;
+    } else {
+        const conn = dbus.Connection.openSystem(secure, self.port.loop, self.port.env) catch return;
+        attached(self, conn);
+    }
+}
+
+fn opened(context: ?*anyopaque, result: anyerror!*dbus.Connection) void {
+    const self: *Manager = @ptrCast(@alignCast(context.?));
+    const conn = result catch return;
+    if (self.closing) {
+        conn.destroy();
+        return;
+    }
+    attached(self, conn);
+}
+
+fn attached(self: *Manager, conn: *dbus.Connection) void {
     conn.wipe_buffers = true;
     self.conn = conn;
     conn.on_disconnect = .{ .owner = self, .callback = disconnected };
@@ -83,8 +107,7 @@ pub fn changed(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) !void
         self.state = try body.uint32();
         self.publishOffline();
     }
-    const settings_open = self.server.settingsShows(.network);
-    const popup_open = if (@import("../service_host.zig").in_settings) false else self.server.input.open_wifi != null;
+    const interested = self.port.interested(self.port.context);
     // Adapters and cables coming and going decide which taskbar items show;
     // access-point churn does not, so it only matters while a page is open.
     const iface = msg.headers.interface orelse "";
@@ -95,5 +118,5 @@ pub fn changed(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) !void
         var body = msg.body;
         topology = topology or std.mem.indexOf(u8, try body.objectPath(), "/AccessPoint/") == null;
     }
-    if (topology or popup_open or settings_open or self.busy or self.wired_pending != null) self.fetch();
+    if (topology or interested or self.busy or self.wired_pending != null) self.fetch();
 }

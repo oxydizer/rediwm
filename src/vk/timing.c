@@ -1,6 +1,6 @@
 // Timestamp pairs bracket all queue work for an output frame. Read completed
 // pairs without stalling the compositor, including across stats generations.
-#include "internal.h"
+#include "owned.h"
 #include "timing.h"
 #include <dlfcn.h>
 #include <math.h>
@@ -66,8 +66,9 @@ VkResult scene_vk_timer_submit(struct wlr_renderer *renderer, VkQueue queue, con
 }
 
 struct vk_timer *scene_vk_timer_create(struct wlr_renderer *renderer) {
-    VkPhysicalDevice physical = wlr_vk_renderer_get_physical_device(renderer);
-    const uint32_t family = wlr_vk_renderer_get_queue_family(renderer);
+    struct owned_vk *owner = vk_owner(renderer);
+    VkPhysicalDevice physical = owner ? owner->gpu.physical : wlr_vk_renderer_get_physical_device(renderer);
+    const uint32_t family = owner ? owner->gpu.family : wlr_vk_renderer_get_queue_family(renderer);
     uint32_t count = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, NULL);
     if (family >= count) return NULL;
@@ -85,7 +86,7 @@ struct vk_timer *scene_vk_timer_create(struct wlr_renderer *renderer) {
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(physical, &properties);
     timer->period = properties.limits.timestampPeriod;
-    timer->device = wlr_vk_renderer_get_device(renderer);
+    timer->device = owner ? owner->gpu.dev : wlr_vk_renderer_get_device(renderer);
     vkGetDeviceQueue(timer->device, family, 0, &timer->queue);
     if (vkCreateQueryPool(timer->device,
                           &(VkQueryPoolCreateInfo){.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
@@ -124,7 +125,7 @@ struct vk_timer *scene_vk_timer_create(struct wlr_renderer *renderer) {
                           &timer->slots[i].complete) != VK_SUCCESS)
             goto fail;
     }
-    timer->set_prefix_hook = (set_prefix_hook_fn)dlsym(RTLD_DEFAULT, "wlr_vk_renderer_set_submit_prefix_hook");
+    if (!owner) timer->set_prefix_hook = (set_prefix_hook_fn)dlsym(RTLD_DEFAULT, "wlr_vk_renderer_set_submit_prefix_hook");
     if (timer->set_prefix_hook) timer->set_prefix_hook(renderer, prepare_prefix, prefix_submitted, timer);
     return timer;
 fail:
@@ -149,7 +150,7 @@ bool scene_vk_timer_begin(struct vk_timer *timer, uint64_t generation) {
     for (int i = 0; i < GPU_TIMER_SLOTS; i++) {
         struct timestamp_pair *pair = &timer->slots[i];
         if (pair->pending) continue;
-        if (timer->set_prefix_hook) {
+        if (timer->set_prefix_hook || vk_owner(timer->renderer)) {
             pair->generation = generation;
             timer->active = i;
             timer->started = false;

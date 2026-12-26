@@ -1,0 +1,354 @@
+// Each acknowledged configure travels with its commit, including across
+// acquire fences. Focus changes must preserve outstanding placement.
+const std = @import("std");
+const c = @import("native_scene");
+const snap = @import("snap_model.zig");
+const wl = @import("native_resource.zig");
+const R = wl.Resource;
+const Client = wl.Client;
+const Surface = c.struct_surface;
+const Server = c.struct_server;
+const Box = c.struct_rediwm_snap;
+const Entry = c.struct_window_configure;
+const xwayland = @hasDecl(c, "xwm_focus");
+
+fn queue(s: *Surface) []Entry {
+    if (s.serials.size == 0) return &.{};
+    const data: [*]Entry = @ptrCast(@alignCast(s.serials.data.?));
+    return data[0 .. s.serials.size / @sizeOf(Entry)];
+}
+fn configure(s: *Surface, box: Box, edges: u32, state: u32, tiled_edges: u32) void {
+    const slot = c.wl_array_add(&s.serials, @sizeOf(Entry)) orelse return c.wl_resource_post_no_memory(s.role);
+    const entry: *Entry = @ptrCast(@alignCast(slot));
+    entry.* = .{ .serial = c.wl_display_next_serial(s.server.*.display), .edges = edges, .state = state, .tiled_edges = tiled_edges, .box = box };
+    if (s.popup.resource != null) {
+        s.popup.configured = box;
+        c.xdg_popup_send_configure(s.popup.resource, box.x, box.y, box.width, box.height);
+    } else {
+        var flags: [6]u32 = undefined;
+        var count: usize = 0;
+        if (state != 0) {
+            flags[count] = state;
+            count += 1;
+        }
+        if (c.wl_resource_get_version(s.top) >= c.XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION) {
+            for ([_]u32{ c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT, c.XDG_TOPLEVEL_RESIZE_EDGE_TOP, c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM }, [_]u32{ c.XDG_TOPLEVEL_STATE_TILED_LEFT, c.XDG_TOPLEVEL_STATE_TILED_RIGHT, c.XDG_TOPLEVEL_STATE_TILED_TOP, c.XDG_TOPLEVEL_STATE_TILED_BOTTOM }) |edge, flag| {
+                if (tiled_edges & edge != 0) {
+                    flags[count] = flag;
+                    count += 1;
+                }
+            }
+        }
+        if (s.map_id != 0 and s.map_id == s.server.*.focused_window) {
+            flags[count] = c.XDG_TOPLEVEL_STATE_ACTIVATED;
+            count += 1;
+        }
+        var states = c.struct_wl_array{ .size = count * @sizeOf(u32), .data = &flags };
+        c.xdg_toplevel_send_configure(s.top, box.width, box.height, &states);
+    }
+    c.xdg_surface_send_configure(s.role, entry.serial);
+    if (s.phase == c.INITIAL) s.phase = c.CONFIGURED;
+}
+fn activationConfigure(s: *Surface) void {
+    const entries = queue(s);
+    const req = if (entries.len != 0) entries[entries.len - 1] else s.pending_window.ack;
+    if (req.serial != 0) return configure(s, req.box, req.edges, req.state, req.tiled_edges);
+    if (s.maximized or s.fullscreen or s.tile != 0 or s.automatic_box.width != 0) return window_configure(s);
+    configure(s, .{}, 0, 0, 0);
+}
+export fn window_focus(server: *Server, target: ?*Surface) void {
+    const previous = server.focused_window;
+    const next = if (target) |s| s.root.*.map_id else 0;
+    if (next == previous) return;
+    server.focused_window = next;
+    if (xwayland and server.xwm != null) c.xwm_focus(server, if (target) |s| s.root else null);
+    if (target) |s| c.window_owner(s.root).*.last_active = next;
+    var it = wl.Surfaces.init(&server.surfaces);
+    while (it.next()) |s| {
+        if (s.base == null or s.top == null or s.map_id == 0) continue;
+        if (s.map_id == next or s.map_id == previous) activationConfigure(s);
+    }
+    c.desktop_windows_changed(server);
+}
+export fn window_take_configure(s: *Surface, serial: u32) bool {
+    const entries = queue(s);
+    for (entries, 0..) |entry, i| {
+        if (entry.serial != serial) continue;
+        s.pending_window.ack = entry;
+        const remaining = entries[i + 1 ..];
+        @memmove(entries[0..remaining.len], remaining);
+        s.serials.size = remaining.len * @sizeOf(Entry);
+        s.phase = c.ACKED;
+        return true;
+    }
+    return false;
+}
+fn surface(r: R) *Surface {
+    return wl.owner(Surface, r).?;
+}
+export fn window_ack(_: Client, r: R, serial: u32) void {
+    if (!window_take_configure(surface(r), serial)) c.wl_resource_post_error(r, c.XDG_SURFACE_ERROR_INVALID_SERIAL, "unexpected configure serial");
+}
+export fn window_geometry(_: Client, r: R, x: i32, y: i32, w: i32, h: i32) void {
+    if (w <= 0 or h <= 0) return c.wl_resource_post_error(r, c.XDG_SURFACE_ERROR_INVALID_SIZE, "empty window geometry");
+    const s = surface(r);
+    const box = Box{ .x = x, .y = y, .width = w, .height = h };
+    if (!std.meta.eql(s.pending_window.geometry, box)) s.geometry_dirty = true;
+    s.pending_window.geometry = box;
+}
+export fn window_bounds(s: *Surface) Box {
+    var box = s.window.geometry;
+    if (box.width == 0) c.rediwm_buffer_size(s.visual.buffer, &box.width, &box.height);
+    box.x = c.rediwm_node_coordinate(@as(i64, s.tree.*.node.x) + box.x);
+    box.y = c.rediwm_node_coordinate(@as(i64, s.tree.*.node.y) + box.y);
+    return box;
+}
+fn shift(s: *Surface, dx: i64, dy: i64) void {
+    const node = &s.tree.*.node;
+    c.rediwm_node_set_position(node, c.rediwm_node_coordinate(node.x + dx), c.rediwm_node_coordinate(node.y + dy));
+}
+export fn window_apply(s: *Surface, update: *c.struct_update) void {
+    const previous = s.window.geometry;
+    if (update.window.ack.serial == 0) {
+        update.window.ack.state = s.window.ack.state;
+        update.window.ack.tiled_edges = s.window.ack.tiled_edges;
+    }
+    s.window = update.window;
+    if (update.image == null) return;
+    const ack = update.window.ack;
+    const dx = @as(i64, s.window.geometry.x) - previous.x;
+    const dy = @as(i64, s.window.geometry.y) - previous.y;
+    if (dx != 0 or dy != 0) {
+        // Popup nodes use the buffer origin. Clients use the visible geometry.
+        var it = wl.Iterator(c.struct_popup, "link").init(&s.server.*.popups);
+        while (it.next()) |popup| if (popup.parent == s) shift(surface(popup.resource), dx, dy);
+        if (ack.box.width == 0 and (s.map_id != 0 or s.popup.parent != null)) shift(s, -dx, -dy);
+    }
+    if (ack.box.width == 0) return;
+    if (ack.state == 0 and ack.edges == 0 and ack.tiled_edges == 0 and !s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0) s.restore = .{};
+    const actual = window_bounds(s);
+    var x = @as(i64, ack.box.x) - s.window.geometry.x;
+    var y = @as(i64, ack.box.y) - s.window.geometry.y;
+    if (s.popup.parent != null) {
+        x += s.popup.parent.*.window.geometry.x;
+        y += s.popup.parent.*.window.geometry.y;
+    }
+    if (ack.edges & c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT != 0) x += @as(i64, ack.box.width) - actual.width;
+    if (ack.edges & c.XDG_TOPLEVEL_RESIZE_EDGE_TOP != 0) y += @as(i64, ack.box.height) - actual.height;
+    c.rediwm_node_set_position(&s.tree.*.node, c.rediwm_node_coordinate(x), c.rediwm_node_coordinate(y));
+}
+export fn window_resize(s: *Surface, box: Box, edges: u32, active: bool) void {
+    configure(s, box, edges, if (active) c.XDG_TOPLEVEL_STATE_RESIZING else 0, 0);
+}
+fn minimum(_: Client, r: R, w: i32, h: i32) callconv(.c) void {
+    if (w < 0 or h < 0) return c.wl_resource_post_error(r, c.XDG_TOPLEVEL_ERROR_INVALID_SIZE, "negative minimum size");
+    const limits = &surface(r).pending_window.limits;
+    limits.min_width = w;
+    limits.min_height = h;
+}
+fn maximum(_: Client, r: R, w: i32, h: i32) callconv(.c) void {
+    if (w < 0 or h < 0) return c.wl_resource_post_error(r, c.XDG_TOPLEVEL_ERROR_INVALID_SIZE, "negative maximum size");
+    const limits = &surface(r).pending_window.limits;
+    limits.max_width = w;
+    limits.max_height = h;
+}
+fn move(_: Client, r: R, seat: R, serial: u32) callconv(.c) void {
+    const s = surface(r);
+    if (s.server.*.begin_grab) |begin| begin(s, seat, serial, 0);
+}
+fn resize(_: Client, r: R, seat: R, serial: u32, edges: u32) callconv(.c) void {
+    switch (edges) {
+        c.XDG_TOPLEVEL_RESIZE_EDGE_NONE => return,
+        c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT, c.XDG_TOPLEVEL_RESIZE_EDGE_TOP, c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM, c.XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT, c.XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT, c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT, c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT => {},
+        else => return c.wl_resource_post_error(r, c.XDG_TOPLEVEL_ERROR_INVALID_RESIZE_EDGE, "invalid resize edge"),
+    }
+    const s = surface(r);
+    if (s.server.*.begin_grab) |begin| begin(s, seat, serial, edges);
+}
+export fn window_close(target: ?*Surface) void {
+    const s = target orelse return;
+    if (s.root == null) return;
+    if (s.top != null) c.xdg_toplevel_send_close(s.top);
+    if (xwayland and s.xwindow != null) c.xwm_close(s);
+}
+fn setText(client: Client, s: *Surface, slot: *[*c]u8, text: [*c]const u8) void {
+    const copy = c.strdup(text);
+    if (copy == null) return c.wl_client_post_no_memory(client);
+    c.free(slot.*);
+    slot.* = copy;
+    if (s.map_id != 0) c.desktop_windows_changed(s.server);
+}
+fn title(client: Client, r: R, text: [*c]const u8) callconv(.c) void {
+    const s = surface(r);
+    if (s.title != null and c.strcmp(s.title, text) == 0) return;
+    setText(client, s, &s.title, text);
+}
+fn appId(client: Client, r: R, text: [*c]const u8) callconv(.c) void {
+    const s = surface(r);
+    setText(client, s, &s.app_id, text);
+}
+export fn window_fullscreen(s: *const Surface) bool {
+    return s.window.ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN;
+}
+export fn window_minimize(target: *Surface) void {
+    var s = target;
+    while (s.modal and s.owner != null) s = s.owner;
+    if (s.server.*.desktop_input == null or s.root == null or s.minimized) return;
+    c.popup_close_children(s);
+    s.minimized = true;
+    c.window_refresh(s.server);
+    @import("native_repaint_origin.zig").emit(s.server, .window_window_minimize);
+}
+fn minimize(_: Client, r: R) callconv(.c) void {
+    window_minimize(surface(r));
+}
+fn advertise(s: *Surface) void {
+    const version = c.wl_resource_get_version(s.top);
+    if (version >= c.XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION) {
+        var actions = [_]u32{ c.XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE, c.XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN, c.XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE };
+        var supported = c.struct_wl_array{ .data = &actions, .size = @sizeOf(@TypeOf(actions)) };
+        if (s.server.*.desktop_input == null) supported.size -= @sizeOf(u32);
+        c.xdg_toplevel_send_wm_capabilities(s.top, &supported);
+    }
+    if (version >= c.XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION) {
+        const area = c.output_area(if (s.owner != null) s.owner else s, false);
+        c.xdg_toplevel_send_configure_bounds(s.top, area.width, area.height);
+    }
+}
+export fn window_configure(s: *Surface) void {
+    if (xwayland and s.xwindow != null) return c.xwm_reconfigure(s);
+    if (s.popup.parent != null) return configure(s, c.popup_placement(s), 0, 0, 0);
+    if (s.phase == c.INITIAL) advertise(s);
+    const state: u32 = if (s.fullscreen) c.XDG_TOPLEVEL_STATE_FULLSCREEN else if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0;
+    const tile: ?snap.Tile = if (state == 0 and s.tile != 0) @fromBackingInt(@intCast(s.tile - 1)) else null;
+    const box = if (state != 0) c.output_area(s, s.fullscreen) else if (tile) |t|
+        snap.tileRect(Box, c.output_area(s, false), t, windowGap(s))
+    else if (s.automatic_box.width != 0)
+        s.automatic_box
+    else
+        s.restore;
+    if (tile != null and (box.width <= 0 or box.height <= 0)) return;
+    if (s.visual.outputs == 0) c.scale_membership(s, 0);
+    configure(s, box, 0, state, if (tile) |t| tiledEdges(t) else if (state == 0) s.automatic_edges else 0);
+}
+fn windowGap(s: *Surface) u32 {
+    const host = s.server.*.desktop_input;
+    if (host != null) if (host.*.window_gap) |gap| return gap(host.*.context);
+    return 0;
+}
+
+fn tiledEdges(tile: snap.Tile) u32 {
+    const l = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+    const r = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    const t = c.XDG_TOPLEVEL_RESIZE_EDGE_TOP;
+    const b = c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    return switch (tile) {
+        .left => l | t | b,
+        .right => r | t | b,
+        .top_left => l | t,
+        .top_right => r | t,
+        .bottom_left => l | b,
+        .bottom_right => r | b,
+    };
+}
+
+fn rememberFloating(s: *Surface) void {
+    if (!s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0 and s.restore.width == 0 and (s.root != null or (s.map_id != 0 and s.tree != null))) s.restore = window_bounds(s);
+}
+
+// Split policy owns the requested rectangle, not the applied surface geometry.
+// Preserve the first untiled geometry and use the normal configure/ack queue.
+export fn window_auto_place(s: *Surface, requested: Box, requested_edges: u32) bool {
+    const x11 = xwayland and s.xwindow != null and !s.x_unmanaged;
+    if ((!x11 and s.top == null) or s.tree == null or s.map_id == 0 or s.tile != 0) return false;
+    const box: Box = if (requested.width > 0 and requested.height > 0) requested else .{};
+    const edges = if (box.width != 0) requested_edges else 0;
+    if (std.meta.eql(s.automatic_box, box) and s.automatic_edges == edges) return false;
+    if (box.width != 0 and !x11) rememberFloating(s);
+    s.automatic_box = box;
+    s.automatic_edges = edges;
+    // X11's mode model retains the placement while a cover owns geometry.
+    if (x11) {
+        window_configure(s);
+        return true;
+    }
+    // A cover still owns its configure; its eventual exit reads this intent.
+    if (!s.maximized and !s.fullscreen and s.phase != c.INITIAL) window_configure(s);
+    return true;
+}
+
+export fn window_tile_step(target: ?*Surface, action: c_int) bool {
+    const s = target orelse return false;
+    const x11 = xwayland and s.xwindow != null and !s.x_unmanaged;
+    if ((!x11 and s.top == null) or s.root == null or s.minimized or s.server.*.locker != null or s.fullscreen) return false;
+    const direction: snap.Direction = switch (action) {
+        c.SHORTCUT_TILE_LEFT => .left,
+        c.SHORTCUT_TILE_RIGHT => .right,
+        c.SHORTCUT_TILE_UP => .up,
+        c.SHORTCUT_TILE_DOWN => .down,
+        else => return false,
+    };
+    const area = c.output_area(s, false);
+    if (area.width < 2 or area.height < 2) return false;
+    const old: snap.Layout = if (s.maximized) .maximized else if (s.tile != 0) .{ .tiled = @fromBackingInt(@intCast(s.tile - 1)) } else .floating;
+    const next = snap.step(old, direction);
+    if (old.eql(next)) return true;
+    if (x11) return c.xwm_apply_snap(s, if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0, next == .maximized);
+    rememberFloating(s);
+    s.automatic_box = .{};
+    s.automatic_edges = 0;
+    s.automatic_output = 0;
+    s.automatic_override = s.server.*.automatic_layout;
+    s.automatic_floating = s.automatic_override;
+    s.maximized = next == .maximized;
+    s.tile = if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0;
+    window_configure(s);
+    return true;
+}
+
+fn mode(s: *Surface, full: bool, enabled: bool) void {
+    // Capture floating bounds once across bursts of mode requests.
+    if (enabled) rememberFloating(s);
+    if (full) {
+        s.fullscreen = enabled;
+    } else {
+        s.maximized = enabled;
+        if (enabled) s.tile = 0;
+    }
+    if (s.phase != c.INITIAL) window_configure(s);
+}
+// The native shell uses the same requested-mode and configure queue as
+// client xdg requests. A second shortcut may precede the first client ack.
+export fn window_toggle_mode(target: ?*Surface, full: bool) bool {
+    const s = target orelse return false;
+    if (s.root == null or s.minimized or s.server.*.locker != null) return false;
+    if (xwayland and s.xwindow != null) return c.xwm_toggle_mode(s, full);
+    if (s.top == null) return false;
+    if (full) {
+        if (s.fullscreen) s.fullscreen_head = null;
+        mode(s, true, !s.fullscreen);
+    } else {
+        // While fullscreen the pending maximize intent may still be selected
+        // for the later exit, exactly as a client maximize request.
+        mode(s, false, !s.maximized);
+    }
+    return true;
+}
+fn maximize(_: Client, r: R) callconv(.c) void {
+    mode(surface(r), false, true);
+}
+fn unmaximize(_: Client, r: R) callconv(.c) void {
+    mode(surface(r), false, false);
+}
+fn fullscreen(_: Client, r: R, output: R) callconv(.c) void {
+    const s = surface(r);
+    s.fullscreen_head = if (output != null) wl.owner(c.struct_output_head, output) else null;
+    mode(s, true, true);
+}
+fn unfullscreen(_: Client, r: R) callconv(.c) void {
+    const s = surface(r);
+    s.fullscreen_head = null;
+    mode(s, true, false);
+}
+fn menu(_: Client, _: R, _: R, _: u32, _: i32, _: i32) callconv(.c) void {}
+export const window_requests = c.struct_xdg_toplevel_interface{ .destroy = wl.destroy_request, .set_parent = c.window_parent, .set_title = title, .set_app_id = appId, .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = maximum, .set_min_size = minimum, .set_maximized = maximize, .unset_maximized = unmaximize, .set_fullscreen = fullscreen, .unset_fullscreen = unfullscreen, .set_minimized = minimize };

@@ -166,9 +166,12 @@ static void frame_ready(void *data, struct zwlr_screencopy_frame_v1 *frame, uint
   (void)sec_lo;
   (void)nsec;
   size_t nonzero = 0;
+  const int bytes = copy.format == WL_SHM_FORMAT_BGR888 ? 3 : 4;
+  assert(copy.stride >= copy.width * bytes);
   for (int y = 0; y < copy.height; y++) {
-    const uint32_t *row = (const uint32_t *)((const uint8_t *)copy.pixels + (size_t)y * (size_t)copy.stride);
-    for (int x = 0; x < copy.width; x++) nonzero += (row[x] & 0x00ffffff) != 0;
+    const uint8_t *pixel = (const uint8_t *)copy.pixels + (size_t)y * copy.stride;
+    for (int x = 0; x < copy.width; x++, pixel += bytes)
+      nonzero += (pixel[0] | pixel[1] | pixel[2]) != 0;
   }
   printf("ready %d %d nonzero=%zu format=%u\n", copy.width, copy.height, nonzero, copy.format);
   copy.finished = true;

@@ -157,8 +157,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     // Native media keys are a fallback, not a replacement for configured
     // shortcuts. Lock/authentication and shortcut capture retain ownership.
     if (state == .pressed and event_keycode < keyboard.hardware_consumed.len and
-        mediaAllowed(server.locker != null, server.input.shortcuts_inhibit.inhibiting(),
-            @import("../input/text_input.zig").isVirtual(keyboard.device), wlr_keyboard.getModifiers()) and
+        mediaAllowed(server.locker != null, server.input.shortcuts_inhibit.inhibiting(), @import("../input/text_input.zig").isVirtual(keyboard.device), wlr_keyboard.getModifiers()) and
         !keyboard.client_pressed[event_keycode] and keyboard.grab_pressed[event_keycode] == 0)
     {
         const mods = wlr_keyboard.getModifiers();
@@ -367,7 +366,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         return;
     }
     if (keyboard.server.tray) |tray| {
-        if (tray.menu_item != 0 and state == .pressed and keyboard.server.screenshot_selector.output == null) {
+        if (tray.service.menu_item != 0 and state == .pressed and keyboard.server.screenshot_selector.output == null) {
             if (event_keycode < keyboard.menu_consumed.len) keyboard.menu_consumed[event_keycode] = true;
             for (xkb_state.keyGetSyms(keycode)) |sym| tray.key(@backingInt(sym));
             return;
@@ -753,15 +752,7 @@ pub fn bindingSyms(keyboard: *Keyboard, key: xkb.Keycode) []const xkb.Keysym {
 }
 
 fn mediaAction(sym: xkb.Keysym) ?@import("media").Action {
-    // XF86 keysyms are not named enum members in the local XKB binding.
-    return switch (@intFromEnum(sym)) {
-        0x1008ff14 => .play_pause,
-        0x1008ff31 => .pause,
-        0x1008ff15 => .stop,
-        0x1008ff17 => .next,
-        0x1008ff16 => .previous,
-        else => null,
-    };
+    return @import("media").keyAction(@backingInt(sym));
 }
 
 fn mediaComplete(_: ?*anyopaque, _: @import("media").Client.CommandResult) void {
@@ -781,10 +772,10 @@ test "native media key mapping excludes unrelated hardware keys" {
         .{ 0x1008ff16, @import("media").Action.previous },
     };
     inline for (cases) |entry| {
-        try std.testing.expectEqual(@as(?@import("media").Action, entry[1]), mediaAction(@enumFromInt(entry[0])));
+        try std.testing.expectEqual(@as(?@import("media").Action, entry[1]), mediaAction(@fromBackingInt(@intCast(entry[0]))));
     }
     for ([_]u32{ 0x1008ff11, 0x1008ff12, 0x1008ff13, 0xff1b, 0x61 }) |sym| {
-        try std.testing.expect(mediaAction(@enumFromInt(sym)) == null);
+        try std.testing.expect(mediaAction(@fromBackingInt(@intCast(sym))) == null);
     }
 }
 
@@ -829,7 +820,7 @@ test "media ownership survives repeat and release across routing changes" {
 }
 
 test "media candidate yields to configured shortcut and existing input owner" {
-    const syms = [_]xkb.Keysym{ @enumFromInt(0x61), @enumFromInt(0x1008ff14) };
+    const syms = [_]xkb.Keysym{ @fromBackingInt(@intCast(0x61)), @fromBackingInt(@intCast(0x1008ff14)) };
     try std.testing.expectEqual(@as(?@import("media").Action, .play_pause), mediaCandidate(&syms, false, false));
     try std.testing.expect(mediaCandidate(&syms, true, false) == null);
     try std.testing.expect(mediaCandidate(&syms, false, true) == null);

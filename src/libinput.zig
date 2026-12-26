@@ -10,10 +10,12 @@ const c = @import("c_libinput");
 const std = @import("std");
 const identity = @import("pointer_identity.zig");
 const presentation = @import("pointer_presentation.zig");
+const backend_identity = @import("libinput_identity.zig");
 
 pub const Identity = identity.Identity;
 pub const Kind = presentation.Kind;
-pub const SetResult = enum { applied, unsupported, failed };
+const extended = @import("libinput_extended.zig");
+pub const SetResult = extended.SetResult;
 
 fn result(status: c.enum_libinput_config_status) SetResult {
     return switch (status) {
@@ -59,14 +61,7 @@ pub fn getFriendlyName(a: std.mem.Allocator, device: *wlr.InputDevice) !?[]const
 /// Libinput's private ModelTrackball quirks are not a public classification API.
 pub fn getKind(device: *wlr.InputDevice) Kind {
     const dev = handle(device) orelse return .pointer;
-    var tags: presentation.Tags = .{ .tap = c.libinput_device_config_tap_get_finger_count(dev) > 0 };
-    if (c.libinput_device_get_udev_device(dev)) |udev| {
-        defer _ = c.udev_device_unref(udev);
-        tags.touchpad = propertyFlag(udev, "ID_INPUT_TOUCHPAD");
-        tags.trackball = propertyFlag(udev, "ID_INPUT_TRACKBALL");
-        tags.mouse = propertyFlag(udev, "ID_INPUT_MOUSE");
-    }
-    return presentation.classify(tags);
+    return backend_identity.kind(dev);
 }
 
 /// Settings defaults to physical pointing devices. Composite HID keyboards
@@ -106,58 +101,17 @@ pub fn isTouchpadCompanion(device: *wlr.InputDevice, touchpad: *wlr.InputDevice)
 /// The returned key owns its bytes and survives removal of the libinput device.
 /// No sysname, sysfs input number, pointer address, or connection index is used.
 pub fn getIdentity(device: *wlr.InputDevice) ?Identity {
-    return identity.build(identity.pointer_prefix, identityFacts(device) orelse return null);
+    return backend_identity.get(handle(device) orelse return null, identity.pointer_prefix);
 }
 
 /// Same hardware facts in the touchscreen record key space.
 pub fn getTouchIdentity(device: *wlr.InputDevice) ?Identity {
-    return identity.build(identity.touch_prefix, identityFacts(device) orelse return null);
+    return backend_identity.get(handle(device) orelse return null, identity.touch_prefix);
 }
 
-fn identityFacts(device: *wlr.InputDevice) ?identity.Facts {
-    const dev = handle(device) orelse return null;
-    const udev = c.libinput_device_get_udev_device(dev) orelse return null;
-    defer _ = c.udev_device_unref(udev);
-    return .{
-        .bus = busType(dev, udev) orelse return null,
-        .vendor = c.libinput_device_get_id_vendor(dev),
-        .product = c.libinput_device_get_id_product(dev),
-        .name = std.mem.span(c.libinput_device_get_name(dev)),
-        .uniq = ancestorAttribute(udev, "uniq"),
-        .serial = property(udev, "ID_SERIAL_SHORT"),
-        .interface = property(udev, "ID_USB_INTERFACE_NUM") orelse ancestorAttribute(udev, "bInterfaceNumber"),
-        .path = property(udev, "ID_PATH"),
-    };
-}
-
-/// libinput_device_get_id_bustype() is new in libinput 1.26 (Ubuntu 24.04 has
-/// 1.25). Older headers read the same value, the kernel's input_id.bustype, from
-/// the input device's sysfs `id/bustype` (hex), which is what udev rules match.
-fn busType(dev: *c.libinput_device, udev: *c.udev_device) ?u32 {
-    if (@hasDecl(c, "libinput_device_get_id_bustype")) return c.libinput_device_get_id_bustype(dev);
-    const text = ancestorAttribute(udev, "id/bustype") orelse return null;
-    return std.fmt.parseUnsigned(u32, std.mem.trim(u8, text, " \n"), 16) catch null;
-}
-
-fn property(device: *c.udev_device, key: [*:0]const u8) ?[]const u8 {
-    const value = c.udev_device_get_property_value(device, key) orelse return null;
-    return std.mem.span(value);
-}
-
-fn propertyFlag(device: *c.udev_device, key: [*:0]const u8) bool {
-    return std.mem.eql(u8, property(device, key) orelse "", "1");
-}
-
-fn ancestorAttribute(device: *c.udev_device, key: [*:0]const u8) ?[]const u8 {
-    var ancestor: ?*c.udev_device = device;
-    while (ancestor) |current| : (ancestor = c.udev_device_get_parent(current)) {
-        if (c.udev_device_get_sysattr_value(current, key)) |value| {
-            const bytes = std.mem.span(value);
-            if (bytes.len != 0) return bytes;
-        }
-    }
-    return null;
-}
+const property = backend_identity.property;
+const propertyFlag = backend_identity.propertyFlag;
+const ancestorAttribute = backend_identity.ancestorAttribute;
 
 pub fn getPointerSpeed(device: *wlr.InputDevice) ?f64 {
     const dev = handle(device) orelse return null;
@@ -252,75 +206,33 @@ pub fn setDisableWhileTyping(device: *wlr.InputDevice, on: bool) SetResult {
     return result(c.libinput_device_config_dwt_set_enabled(dev, state));
 }
 
-// The 1.33 APIs are optional at build time. Older distro headers do not
-// declare them; do not introduce an unconditional dependency on new symbols.
+// Both backends call the same version-gated raw-device policy.
 const InputConfig = @import("config").loader.InputConfig;
 pub const TapButtonMap = InputConfig.TapButtonMap;
 pub const TapDragFingers = InputConfig.TapDragFingers;
 
 pub fn getClickLock(device: *wlr.InputDevice) ?bool {
-    if (!@hasDecl(c, "libinput_device_config_click_lock_get_modes")) return null;
-    const dev = handle(device) orelse return null;
-    if (c.libinput_device_config_click_lock_get_modes(dev) & c.LIBINPUT_CONFIG_CLICK_LOCK_TIMEOUT == 0) return null;
-    return c.libinput_device_config_click_lock_get_mode(dev) == c.LIBINPUT_CONFIG_CLICK_LOCK_TIMEOUT;
+    return extended.getClickLock(c, handle(device) orelse return null);
 }
 
 pub fn setClickLock(device: *wlr.InputDevice, enabled: bool) SetResult {
-    if (!@hasDecl(c, "libinput_device_config_click_lock_set_mode")) return .unsupported;
-    if (getClickLock(device) == null) return .unsupported;
-    return result(c.libinput_device_config_click_lock_set_mode(handle(device).?, if (enabled) c.LIBINPUT_CONFIG_CLICK_LOCK_TIMEOUT else c.LIBINPUT_CONFIG_CLICK_LOCK_DISABLED));
+    return extended.setClickLock(c, handle(device) orelse return .unsupported, enabled);
 }
 
 pub fn getTapButtonMap(device: *wlr.InputDevice) ?TapButtonMap {
-    if (!@hasDecl(c, "LIBINPUT_CONFIG_TAP_MAP_LRN")) return null;
-    const dev = handle(device) orelse return null;
-    if (c.libinput_device_config_tap_get_finger_count(dev) < 3) return null;
-    return switch (c.libinput_device_config_tap_get_button_map(dev)) {
-        c.LIBINPUT_CONFIG_TAP_MAP_LRM => .lrm,
-        c.LIBINPUT_CONFIG_TAP_MAP_LMR => .lmr,
-        c.LIBINPUT_CONFIG_TAP_MAP_LRN => .lrn,
-        else => null,
-    };
+    const map = extended.getTapButtonMap(c, handle(device) orelse return null) orelse return null;
+    return @fromBackingInt(@intCast(@backingInt(map)));
 }
 
 pub fn setTapButtonMap(device: *wlr.InputDevice, map: TapButtonMap) SetResult {
-    if (!@hasDecl(c, "LIBINPUT_CONFIG_TAP_MAP_LRN")) return .unsupported;
-    if (getTapButtonMap(device) == null) return .unsupported;
-    const dev = handle(device).?;
-    const mode: c.enum_libinput_config_tap_button_map = switch (map) {
-        .device_default => c.libinput_device_config_tap_get_default_button_map(dev),
-        .lrm => c.LIBINPUT_CONFIG_TAP_MAP_LRM,
-        .lmr => c.LIBINPUT_CONFIG_TAP_MAP_LMR,
-        .lrn => c.LIBINPUT_CONFIG_TAP_MAP_LRN,
-    };
-    // `device_default` never equals what the getter above reports.
-    if (mode == c.libinput_device_config_tap_get_button_map(dev)) return .applied;
-    return result(c.libinput_device_config_tap_set_button_map(dev, mode));
+    return extended.setTapButtonMap(c, handle(device) orelse return .unsupported, @fromBackingInt(@intCast(@backingInt(map))));
 }
 
 pub fn getTapDragFingers(device: *wlr.InputDevice) ?TapDragFingers {
-    if (!@hasDecl(c, "libinput_device_config_tap_get_multi_finger_drag_enabled")) return null;
-    const dev = handle(device) orelse return null;
-    if (c.libinput_device_config_tap_get_finger_count(dev) < 2) return null;
-    return switch (c.libinput_device_config_tap_get_multi_finger_drag_enabled(dev)) {
-        c.LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_FINGER_ONLY => .single,
-        c.LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_AND_TWO_FINGER => .single_two,
-        c.LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_TWO_THREE_FINGER => .single_two_three,
-        else => null,
-    };
+    const fingers = extended.getTapDragFingers(c, handle(device) orelse return null) orelse return null;
+    return @fromBackingInt(@intCast(@backingInt(fingers)));
 }
 
 pub fn setTapDragFingers(device: *wlr.InputDevice, fingers: TapDragFingers) SetResult {
-    if (!@hasDecl(c, "libinput_device_config_tap_set_multi_finger_drag_enabled")) return .unsupported;
-    if (getTapDragFingers(device) == null) return .unsupported;
-    const dev = handle(device).?;
-    const mode: c.enum_libinput_config_multi_finger_drag_state = switch (fingers) {
-        .device_default => c.libinput_device_config_tap_get_default_multi_finger_drag_enabled(dev),
-        .single => c.LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_FINGER_ONLY,
-        .single_two => c.LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_AND_TWO_FINGER,
-        .single_two_three => c.LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_TWO_THREE_FINGER,
-    };
-    // `device_default` never equals what the getter above reports.
-    if (mode == c.libinput_device_config_tap_get_multi_finger_drag_enabled(dev)) return .applied;
-    return result(c.libinput_device_config_tap_set_multi_finger_drag_enabled(dev, mode));
+    return extended.setTapDragFingers(c, handle(device) orelse return .unsupported, @fromBackingInt(@intCast(@backingInt(fingers))));
 }
