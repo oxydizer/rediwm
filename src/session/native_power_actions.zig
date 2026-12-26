@@ -15,10 +15,10 @@ pub const Manager = struct {
     context: *anyopaque,
     report_failure: *const fn (*anyopaque, []const u8, []const u8) void,
     changed: *const fn (*anyopaque) void,
-    /// Set only by a supervised login that has the seat. Nested and
-    /// inherited-DRM-fd qualification sessions cannot ask to power off. It
-    /// need not be the primary login, or one with a known desktop name: the
-    /// login manager decides who may, as it does for the classic session.
+    /// Set only by a seat-managed login that the supervisor verified with the
+    /// login manager. Nested and inherited-DRM-fd qualification sessions cannot
+    /// ask to power off. It need not be the primary login, which is about
+    /// services of the user that only one session can have.
     managed_login: bool,
     introspect_done: bool = false,
     has_with_flags: bool = false,
@@ -94,11 +94,10 @@ pub const Manager = struct {
             .reboot => self.can_reboot,
             .@"suspend" => self.can_suspend,
         };
-        // Require a completed positive capability probe, which the command
-        // backend otherwise bypasses, and a verified login's own session.
-        const identified = self.link.session_id == null or self.link.session_path != null;
+        // Require an identified login and a completed positive capability
+        // probe. The command backend otherwise bypasses that probe.
         return self.managed_login and !self.closing and self.pending == null and
-            self.link.signal_sender != null and identified and
+            self.link.signal_sender != null and self.link.session_path != null and
             self.capability_generation == self.link.owner_generation and
             !self.link.locked and (cap == .yes or cap == .challenge);
     }
@@ -135,7 +134,6 @@ test "native power actions refuse nested, unknown, locked or unverified power re
     var link: Link = undefined;
     link.signal_sender = null;
     link.session_path = null;
-    link.session_id = "1";
     link.locked = false;
     link.owner_generation = 0;
     var mgr: Manager = .{ .allocator = std.testing.allocator, .io = undefined, .link = &link, .context = &value, .report_failure = ignoreFailure, .changed = ignoreChange, .managed_login = false };
@@ -145,12 +143,9 @@ test "native power actions refuse nested, unknown, locked or unverified power re
     try std.testing.expect(!mgr.canRequest(.poweroff));
     link.signal_sender = ":1.8";
     mgr.capability_generation = 0;
+    // The login manager does not know this session, or not any more.
     try std.testing.expect(!mgr.canRequest(.poweroff));
     link.session_path = @constCast("/session");
-    try std.testing.expect(mgr.canRequest(.poweroff));
-    // A login that could not be verified has no session to wait for.
-    link.session_path = null;
-    link.session_id = null;
     try std.testing.expect(mgr.canRequest(.poweroff));
     mgr.managed_login = false;
     try std.testing.expect(!mgr.canRequest(.poweroff));

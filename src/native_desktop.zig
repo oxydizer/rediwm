@@ -255,7 +255,7 @@ pub const Host = struct {
     const guardKey = session_callbacks.guardKey;
     const guardClear = session_callbacks.guardClear;
     pub const verifiedLogin = session_callbacks.verifiedLogin;
-    pub const seatLogin = session_callbacks.seatLogin;
+    pub const localLogin = session_callbacks.localLogin;
 
     pub const closeBenchmark = benchmark.closeBenchmark;
     pub const benchmarkReply = benchmark.benchmarkReply;
@@ -414,7 +414,7 @@ pub const Host = struct {
                 .context = self,
                 .report_failure = powerFailure,
                 .changed = powerChanged,
-                .managed_login = self.seatLogin(),
+                .managed_login = self.localLogin(),
             };
             self.bar.power_menu.service = &self.power_actions.?;
             _ = self.power.?.connection() catch |err| {
