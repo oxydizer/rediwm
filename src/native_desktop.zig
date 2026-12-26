@@ -685,6 +685,7 @@ pub fn main(init: std.process.Init) u8 {
         .keymap = Host.keymap,
         .modifiers = Host.modifiers,
         .repeat = Host.repeatInfo,
+        .snap_to_edges = if (host.preferences) |*prefs| prefs.compositor.snap_to_edges else true,
         .window_gap = Host.windowGap,
         .float_app = Host.floatApp,
         .shortcut = Host.shortcut,

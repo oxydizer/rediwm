@@ -118,6 +118,7 @@ struct desktop_host {
   void (*keymap)(void *context, int fd, uint32_t size);
   void (*modifiers)(void *context, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
   void (*repeat)(void *context, int rate, int delay);
+  bool snap_to_edges;
   uint32_t (*window_gap)(void *context);
   bool (*float_app)(void *context, const char *app_id);
   int (*shortcut)(void *context, uint32_t key);

@@ -37,6 +37,7 @@ void window_close(struct surface *);
 bool window_fullscreen(const struct surface *surface);
 void window_configure(struct surface *surface);
 bool window_toggle_mode(struct surface *surface, bool fullscreen);
+void window_snap_at(struct surface *, struct rediwm_snap origin, double x, double y);
 bool window_tile_step(struct surface *surface, int action);
 bool window_toggle_floating(struct surface *);
 bool window_layout_action(struct surface *, int action);

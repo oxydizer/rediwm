@@ -164,7 +164,10 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     count(seat, pressed);
     if (seat.buttons == 0) {
         seat.press_serial = 0;
+        const drop = seat.grab;
         grab.end(seat, false);
+        if (drop.target != null and drop.edges == 0 and (seat.x != seat.press_x or seat.y != seat.press_y))
+            c.window_snap_at(drop.target, drop.initial, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y));
     }
     if (seat.desktop_grab) {
         const host = focus.hostOf(seat).?;

@@ -219,10 +219,14 @@ export fn window_configure(s: *Surface) void {
     if (xwayland and s.xwindow != null) return c.xwm_reconfigure(s);
     if (s.popup.parent != null) return configure(s, c.popup_placement(s), 0, 0, 0);
     if (s.phase == c.INITIAL) advertise(s);
+    configureLayout(s, c.output_area(s, s.fullscreen));
+}
+
+fn configureLayout(s: *Surface, area: Box) void {
     const state: u32 = if (s.fullscreen) c.XDG_TOPLEVEL_STATE_FULLSCREEN else if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0;
     const tile: ?snap.Tile = if (state == 0 and s.tile != 0) @fromBackingInt(@intCast(s.tile - 1)) else null;
-    const box = if (state != 0) c.output_area(s, s.fullscreen) else if (tile) |t|
-        snap.tileRect(Box, c.output_area(s, false), t, windowGap(s))
+    const box = if (state != 0) area else if (tile) |t|
+        snap.tileRect(Box, area, t, windowGap(s))
     else if (s.automatic_box.width != 0)
         s.automatic_box
     else
@@ -295,6 +299,11 @@ export fn window_tile_step(target: ?*Surface, action: c_int) bool {
     if (old.eql(next)) return true;
     if (x11) return c.xwm_apply_snap(s, if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0, next == .maximized);
     rememberFloating(s);
+    applyLayout(s, next, area);
+    return true;
+}
+
+fn applyLayout(s: *Surface, next: snap.Layout, area: Box) void {
     s.automatic_box = .{};
     s.automatic_edges = 0;
     s.automatic_output = 0;
@@ -302,8 +311,37 @@ export fn window_tile_step(target: ?*Surface, action: c_int) bool {
     s.automatic_floating = s.automatic_override;
     s.maximized = next == .maximized;
     s.tile = if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0;
-    window_configure(s);
-    return true;
+    configureLayout(s, area);
+}
+
+// Drop on the pointer's output, even if most of the window is still on
+// its neighbor. Membership follows the committed bounds as usual.
+export fn window_snap_at(s: *Surface, origin: Box, x: f64, y: f64) void {
+    const server: *Server = s.server;
+    if (server.desktop_input) |host| if (!host.*.snap_to_edges) return;
+    if (server.locker != null or s.top == null or s.root == null or s.owner != null or
+        s.minimized or s.fullscreen or s.maximized or s.tile != 0 or s.automatic_box.width != 0) return;
+    // A size or mode change during the grab invalidates its floating origin.
+    const current = window_bounds(s);
+    if (s.restore.width != 0 or current.width != origin.width or current.height != origin.height) return;
+    for (server.heads[0..server.head_count]) |*head| {
+        const box = head.box;
+        if (!c.rediwm_snap_contains(box, x, y)) continue;
+        const area = @import("native_output_geometry.zig").usableArea(server, head);
+        if (area.width < 2 or area.height < 2) return;
+        const target = snap.targetAt(x, y, box, area, .{
+            .left = !c.output_contains(server, @floatFromInt(box.x - 1), y),
+            .right = !c.output_contains(server, @floatFromInt(box.x + box.width), y),
+            .top = !c.output_contains(server, x, @floatFromInt(box.y - 1)),
+            .bottom = !c.output_contains(server, x, @floatFromInt(box.y + box.height)),
+        }) orelse return;
+        s.restore = origin;
+        applyLayout(s, switch (target) {
+            .maximize => .maximized,
+            .tile => |tile| .{ .tiled = tile },
+        }, area);
+        return;
+    }
 }
 
 fn mode(s: *Surface, full: bool, enabled: bool) void {

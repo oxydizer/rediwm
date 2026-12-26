@@ -3,6 +3,64 @@ const std = @import("std");
 
 pub const Tile = enum { left, right, top_left, top_right, bottom_left, bottom_right };
 
+/// What releasing a dragged window at the pointer does.
+pub const Target = union(enum) {
+    maximize,
+    tile: Tile,
+};
+
+/// Output edges the pointer can't cross into another output.
+pub const OpenEdges = struct {
+    left: bool = true,
+    right: bool = true,
+    top: bool = true,
+    bottom: bool = true,
+};
+
+/// The pointer snaps within this many layout px of an open output edge.
+pub const edge_px = 2;
+
+/// Length along an edge, from each output corner, that selects a quarter.
+pub fn cornerLength(output: anytype) i32 {
+    return std.math.clamp(@divTrunc(@min(output.width, output.height), 6), 16, 96);
+}
+
+/// The snap zone under layout point (x, y) on `output`, or null away from
+/// the open edges. Left/right edges tile halves, the top edge maximizes, and
+/// the ends of each edge select quarters (the bottom edge only has those:
+/// the taskbar sits along it).
+pub fn targetAt(x: f64, y: f64, output: anytype, usable: @TypeOf(output), open: OpenEdges) ?Target {
+    if (output.width <= 0 or output.height <= 0) return null;
+    const ox: f64 = @floatFromInt(output.x);
+    const oy: f64 = @floatFromInt(output.y);
+    const ow: f64 = @floatFromInt(output.width);
+    const oh: f64 = @floatFromInt(output.height);
+    const edge: f64 = edge_px;
+    const corner: f64 = @floatFromInt(cornerLength(output));
+    const usable_top: f64 = @floatFromInt(usable.y);
+    const usable_bottom: f64 = @floatFromInt(usable.y + usable.height);
+
+    const at_left = open.left and x < ox + edge;
+    const at_right = open.right and x >= ox + ow - edge;
+    if (at_left or at_right) {
+        if (y < usable_top + corner) return .{ .tile = if (at_left) .top_left else .top_right };
+        if (y >= usable_bottom - corner) return .{ .tile = if (at_left) .bottom_left else .bottom_right };
+        return .{ .tile = if (at_left) .left else .right };
+    }
+    const near_left = x < ox + corner;
+    const near_right = x >= ox + ow - corner;
+    if (open.top and y < oy + edge) {
+        if (near_left) return .{ .tile = .top_left };
+        if (near_right) return .{ .tile = .top_right };
+        return .maximize;
+    }
+    if (open.bottom and y >= oy + oh - edge) {
+        if (near_left) return .{ .tile = .bottom_left };
+        if (near_right) return .{ .tile = .bottom_right };
+    }
+    return null;
+}
+
 pub const Layout = union(enum) {
     floating,
     maximized,

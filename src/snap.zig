@@ -13,25 +13,13 @@ const model = @import("snap_model.zig");
 
 pub const Tile = model.Tile;
 
-/// What releasing a dragged window at the pointer does.
-pub const Target = union(enum) {
-    maximize,
-    tile: Tile,
-};
+pub const Target = model.Target;
 
 /// Compositor-owned window placement, as undo records it.
 pub const Layout = model.Layout;
 
-/// Output edges the pointer can't cross into another output.
-pub const OpenEdges = struct {
-    left: bool = true,
-    right: bool = true,
-    top: bool = true,
-    bottom: bool = true,
-};
-
-/// The pointer snaps within this many layout px of an open output edge.
-pub const edge_px = 2;
+pub const OpenEdges = model.OpenEdges;
+pub const edge_px = model.edge_px;
 /// A maximized or tiled window stays put until a drag travels this far.
 pub const unsnap_px = 12;
 /// A press on a control band segment is a click until the pointer travels
@@ -41,46 +29,8 @@ pub const click_slop_px = 5;
 pub const double_click_ms = 400;
 pub const double_click_px = 6;
 
-/// Length along an edge, from each output corner, that selects a quarter.
-pub fn cornerLength(output: wlr.Box) i32 {
-    return std.math.clamp(@divTrunc(@min(output.width, output.height), 6), 16, 96);
-}
-
-/// The snap zone under layout point (x, y) on `output`, or null away from
-/// the open edges. Left/right edges tile halves, the top edge maximizes, and
-/// the ends of each edge select quarters (the bottom edge only has those:
-/// the taskbar sits along it).
-pub fn targetAt(x: f64, y: f64, output: wlr.Box, usable: wlr.Box, open: OpenEdges) ?Target {
-    if (output.width <= 0 or output.height <= 0) return null;
-    const ox: f64 = @floatFromInt(output.x);
-    const oy: f64 = @floatFromInt(output.y);
-    const ow: f64 = @floatFromInt(output.width);
-    const oh: f64 = @floatFromInt(output.height);
-    const edge: f64 = edge_px;
-    const corner: f64 = @floatFromInt(cornerLength(output));
-    const usable_top: f64 = @floatFromInt(usable.y);
-    const usable_bottom: f64 = @floatFromInt(usable.y + usable.height);
-
-    const at_left = open.left and x < ox + edge;
-    const at_right = open.right and x >= ox + ow - edge;
-    if (at_left or at_right) {
-        if (y < usable_top + corner) return .{ .tile = if (at_left) .top_left else .top_right };
-        if (y >= usable_bottom - corner) return .{ .tile = if (at_left) .bottom_left else .bottom_right };
-        return .{ .tile = if (at_left) .left else .right };
-    }
-    const near_left = x < ox + corner;
-    const near_right = x >= ox + ow - corner;
-    if (open.top and y < oy + edge) {
-        if (near_left) return .{ .tile = .top_left };
-        if (near_right) return .{ .tile = .top_right };
-        return .maximize;
-    }
-    if (open.bottom and y >= oy + oh - edge) {
-        if (near_left) return .{ .tile = .bottom_left };
-        if (near_right) return .{ .tile = .bottom_right };
-    }
-    return null;
-}
+pub const cornerLength = model.cornerLength;
+pub const targetAt = model.targetAt;
 
 /// The frame rectangle of `tile` inside `usable`, with `gap` px around and
 /// between tiles. Adjacent tiles share the split exactly, whatever the parity.

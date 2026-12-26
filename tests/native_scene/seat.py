@@ -194,6 +194,27 @@ def exercise_grabs(ipc, identity, window, root, launch, display, child, work=Non
     window.expect("configure 18 14 settled")
     wait_for(lambda: not green(far_x, far_y) and green(right - 18, bottom - 14),
              "unmaximize did not restore floating geometry")
+    # Drop at the live right output edge. Escape at the same edge must
+    # leave the original floating geometry intact. Only release snaps.
+    edge = parent["x"] + parent["width"] - 1
+    middle_y = parent["y"] + parent["height"] // 2
+    left, top = right - 18, bottom - 14
+    for cancel in (True, False):
+        press(primary)
+        ipc.move_cursor(edge, middle_y)
+        wait_for(lambda: green(edge, middle_y) and not green(left, top),
+                 "drag did not reach the output edge")
+        if cancel:
+            ipc.key_down_up(1)
+        ipc.pointer_button(primary, False)
+        if cancel:
+            wait_for(lambda: green(left, top) and not green(edge, middle_y),
+                     "canceling a drag at the edge snapped the window")
+    half = round(area["w"]) // 2
+    window.expect(f"configure {round(area['w']) - half} {round(area['h'])} settled")
+    split = parent["x"] + round(area["x"]) + half
+    wait_for(lambda: green(split, middle_y) and not green(split - 1, middle_y)
+             and green(far_x, far_y), "right edge did not tile the usable half")
     window.process.terminate()
     window.process.wait(timeout=5)
     print("Native grabs passed: move, Escape, constrained top-left resize and final configure")
