@@ -11,6 +11,7 @@ test {
     _ = @import("secret_service/provider_policy.zig");
     _ = @import("secret_service/startup_gate.zig");
     _ = @import("secret_service/session_guard.zig");
+    _ = @import("secret_service/lifecycle_channel.zig");
     _ = @import("secret_service/login_unlock_policy.zig");
     _ = @import("secret_service/provider_discovery.zig");
     _ = @import("secret_service/daemon_state_tests.zig");
