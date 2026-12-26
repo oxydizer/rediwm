@@ -271,3 +271,25 @@ test "inherited stream descriptor is rejected and consumed" {
     try std.testing.expectError(error.InvalidLifecycleDescriptor, Receiver.claimInherited(fds[1]));
     try std.testing.expectEqual(@as(c_int, -1), c.fcntl(fds[1], c.F.GETFD));
 }
+
+test "unexpected ancillary rights retire the channel instead of accepting a descriptor" {
+    var pair = try Pair.create();
+    defer pair.close();
+    var actor: Actor = .{ .locked = false, .routes = true, .prompt = true };
+    var lifecycle: protocol.Lifecycle = .{};
+    const packet = try protocol.encode(1, .ready_unlocked);
+    var iov: posix.iovec_const = .{ .base = &packet, .len = packet.len };
+    const header_data = std.mem.alignForward(usize, @sizeOf(c.cmsghdr), @sizeOf(usize));
+    var control: [std.mem.alignForward(usize, header_data + @sizeOf(c_int), @sizeOf(usize))]u8 align(@alignOf(c.cmsghdr)) = @splat(0);
+    const header: *c.cmsghdr = @ptrCast(&control);
+    header.* = .{ .len = header_data + @sizeOf(c_int), .level = posix.SOL.SOCKET, .type = c.SCM.RIGHTS };
+    @as(*c_int, @ptrCast(@alignCast(&control[header_data]))).* = pair.sender.fd.?;
+    var message: c.msghdr_const = std.mem.zeroes(c.msghdr_const);
+    message.iov = @ptrCast(&iov);
+    message.iovlen = 1;
+    message.control = &control;
+    message.controllen = control.len;
+    try std.testing.expectEqual(@as(isize, packet.len), c.sendmsg(pair.sender.fd.?, &message, posix.MSG.NOSIGNAL));
+    try std.testing.expectEqual(Drain.stopped, pair.receiver.drain(&lifecycle, &actor, &actor));
+    try std.testing.expect(actor.locked and actor.dropped and !actor.routes and !actor.prompt);
+}
