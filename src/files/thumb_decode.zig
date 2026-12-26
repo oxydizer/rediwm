@@ -404,7 +404,7 @@ fn fromOriginal(io: ?std.Io, path: [:0]const u8, edge: i32) ?Outcome {
         .io = io orelse return null,
         .box = .{ .w = edge, .h = edge },
         .max_pixels = max_pixels,
-        .max_pixels_jpeg = max_pixels_jpeg,
+        .max_pixels_photo = max_pixels_jpeg,
         .meta = &meta,
     }) catch return null;
     var result: Decoded = .{

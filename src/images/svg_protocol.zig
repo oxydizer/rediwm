@@ -6,7 +6,7 @@ pub const max_edge = 32768;
 pub const max_pixels = 32 * 1024 * 1024;
 /// JPEG reduces while decoding, so a source may be larger than any raster.
 pub const max_jpeg_pixels = 128 * 1024 * 1024;
-/// A full-size wallpaper, for callers that ask for it: about 400 MiB.
+/// The most a caller may ask for at full size, as wallpapers do: about 400 MiB.
 pub const max_full_pixels = 100 * 1024 * 1024;
 
 // Keep the wire format independent of the renderer module: apps already
@@ -68,15 +68,15 @@ pub const Format = enum {
     }
 
     /// How long the worker may take. libheif decodes on one thread here.
-    pub fn seconds(self: Format, limit: usize) u32 {
-        return if (self == .heif or limit > max_jpeg_pixels / 4) 20 else 5;
+    pub fn seconds(self: Format, limit: usize, reduced: bool) u32 {
+        return if (self == .heif or (limit > max_pixels and !reduced)) 20 else 5;
     }
 
     /// The largest source this format may have when reduced to a box.
     pub fn sourceLimit(self: Format, reduced: bool) usize {
         // JPEG decodes at a fraction, HEIC usually from its own small preview.
         if ((self == .jpeg or self == .heif) and reduced) return max_jpeg_pixels;
-        return if (self.photo()) max_full_pixels else max_pixels;
+        return if (self.photo() or self == .heif) max_full_pixels else max_pixels;
     }
 };
 pub const Exit = enum(u8) { success = 0, bad_image = 1, unavailable = 3, too_large = 4, unsupported_format = 5 };
