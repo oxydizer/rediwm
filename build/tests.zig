@@ -366,6 +366,11 @@ pub fn addZig(ctx: Context, session: Session, settings_helper: *std.Build.Step.C
     daemon_bus.addFileArg(b.path("tests/secret_vault_daemon.py"));
     daemon_bus.addArtifactArg(daemon_fixture);
     b.step("test-secret-vault-daemon-bus", "Qualify the synthetic vault-backed daemon on a private bus").dependOn(&daemon_bus.step);
+    const daemon_controlled = b.addSystemCommand(&.{"python3"});
+    daemon_controlled.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    daemon_controlled.addArtifactArg(daemon_fixture);
+    daemon_controlled.addArg("--controlled");
+    b.step("test-secret-vault-controlled", "Qualify the synthetic vault daemon and owned prompt with private lifecycle control").dependOn(&daemon_controlled.step);
     const daemon_libsecret = b.addSystemCommand(&.{"python3"});
     daemon_libsecret.addFileArg(b.path("tests/secret_vault_daemon.py"));
     daemon_libsecret.addArtifactArg(daemon_fixture);
