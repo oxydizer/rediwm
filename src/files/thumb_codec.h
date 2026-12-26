@@ -4,8 +4,10 @@
  * processes and ignores scaled-decode hints, so a 12 MP JPEG costs ~150 ms.
  * Here JPEG decodes at 1/2, 1/4 or 1/8 size inside the DCT and PNG streams one
  * row at a time into an area-averaging downscaler, so neither ever holds the
- * full raster. Callers fall back to GdkPixbuf for anything reported as
- * unsupported.
+ * full raster. Callers use another decoder for anything reported as unsupported.
+ * Foreign files belong in the isolated image worker (images/photo.zig); Files
+ * itself decodes only the shared thumbnail cache and its video helper's output,
+ * and originals where there is no worker (FreeBSD).
  *
  * Output pixels are premultiplied 0xAARRGGBB (Cairo ARGB32). No GLib headers
  * here: see AGENTS.md, "Build and platform gotchas". */
@@ -27,14 +29,14 @@ typedef struct {
     uint32_t *pixels; /* malloc'd, w * h, release with tc_free */
     int w, h;         /* thumbnail size, fitted inside the requested box */
     int src_w, src_h; /* the file's own image size */
-    int orientation;  /* EXIF orientation 1..8 (JPEG); 1 when absent */
     int64_t thumb_mtime; /* freedesktop Thumb::MTime text, or -1 */
     int64_t thumb_size;  /* freedesktop Thumb::Size text, or -1 */
 } tc_image;
 
-/* `box` is the longest edge of the result. `max_pixels` bounds the source. */
-int tc_jpeg(const uint8_t *data, size_t len, int box, int64_t max_pixels, tc_image *out);
-int tc_png(const uint8_t *data, size_t len, int box, int64_t max_pixels, tc_image *out);
+/* The result fits inside `box_w` x `box_h`, in the file's own direction: the
+ * caller applies any EXIF orientation. `max_pixels` bounds the source. */
+int tc_jpeg(const uint8_t *data, size_t len, int box_w, int box_h, int64_t max_pixels, tc_image *out);
+int tc_png(const uint8_t *data, size_t len, int box_w, int box_h, int64_t max_pixels, tc_image *out);
 void tc_free(tc_image *image);
 
 /* Writes `pixels` (premultiplied ARGB32) as an RGBA PNG with the freedesktop

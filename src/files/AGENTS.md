@@ -474,14 +474,14 @@ configuration is not checked).
 
 ## Thumbnails
 
-* **Decoding avoids GdkPixbuf for JPEG and PNG.** Current gdk-pixbuf routes
-  them through sandboxed glycin loader processes and ignores scaled decode (a
-  12 MP JPEG costs ~150 ms). `thumb_codec.c` decodes JPEG at 1/2–1/8 inside
-  libjpeg's DCT and streams PNG rows into an area-averaging downscaler, so no
-  full raster exists. Whatever it reports unsupported (WebP, GIF, SVG,
-  interlaced PNG, CMYK JPEG) falls back to `images/decode.zig` (`loadWith`
-  with a box), which the viewer's `loader.zig` also re-exports. Re-measure
-  before "simplifying" this.
+* **Originals decode in the isolated worker** (`images/decode.zig`,
+  `loadWith` with a box; the viewer's `loader.zig` shares it), one process per
+  image: opening a folder must not feed foreign files to a C library inside
+  Files. The worker reads JPEG and PNG through `thumb_codec.c`, which decodes
+  JPEG at 1/2–1/8 inside libjpeg's DCT and streams PNG rows into an
+  area-averaging downscaler, so no full raster exists. Files itself calls that
+  codec only for the shared cache, the video helper's output, and originals
+  when no worker is installed (FreeBSD). Re-measure before changing this.
 * **One thumbnail service per process** (`thumbs.zig`): two nice'd workers
   and a single eventfd. The UI gathers current viewport requests from all
   windows, queues visible rows before nearby prefetch, and reserves at most

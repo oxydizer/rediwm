@@ -20,6 +20,9 @@
   libjpeg,
   libpng,
   libwebp,
+  giflib,
+  libtiff,
+  lcms2,
   libGL,
   libgbm,
   ffmpeg,
@@ -78,6 +81,9 @@ stdenv.mkDerivation {
     libjpeg
     libpng
     libwebp
+    giflib
+    libtiff
+    lcms2
     libGL
     libgbm
     ffmpeg
@@ -117,7 +123,7 @@ stdenv.mkDerivation {
     make -j"$NIX_BUILD_CORES" -C tests/native_scene nested input-preferences motion-precision touch-mapping
     zig test src/config/types.zig
     for mode in Debug ReleaseSafe; do
-      zig build -Dnative-desktop=pixman -Doptimize="$mode" -Dcpu=baseline test-clipboard-pipe test-native-desktop-properties test-native-start-view test-native-notification-model test-native-notification-center test-native-power-actions test-native-power-menu test-native-emoji test-native-calendar test-native-audio-service test-native-volume test-native-brightness test-native-osd test-native-media test-native-settings test-native-capture-clipboard test-native-screenshot-worker test-native-screenshot-picker test-native-screenshot-preference test-native-capture-receipt test-native-capture-tooltip test-native-capture-multihead test-native-recording-receipt test-native-recording-manager test-native-recording-controls test-native-battery test-native-network-host test-native-network-view test-native-power-profiles test-native-keyboard-group test-native-input-sources test-native-session-launch test-native-autostart test-native-pointer-preferences test-native-workspaces test-native-shortcuts test-native-snap-model test-native-shell-ime test-native-transfer-subscriber test-native-tray-service
+      zig build -Dnative-desktop=pixman -Doptimize="$mode" -Dcpu=baseline test-clipboard-pipe test-dbus-auth test-native-desktop-properties test-native-start-view test-native-notification-model test-native-notification-center test-native-power-actions test-native-power-menu test-native-emoji test-native-calendar test-native-audio-service test-native-volume test-native-brightness test-native-osd test-native-media test-native-settings test-native-capture-clipboard test-native-screenshot-worker test-native-screenshot-picker test-native-screenshot-preference test-native-capture-receipt test-native-capture-tooltip test-native-capture-multihead test-native-recording-receipt test-native-recording-manager test-native-recording-controls test-native-battery test-native-network-host test-native-network-view test-native-power-profiles test-native-keyboard-group test-native-input-sources test-native-session-launch test-native-autostart test-native-pointer-preferences test-native-workspaces test-native-shortcuts test-native-snap-model test-native-shell-ime test-native-transfer-subscriber test-native-tray-service
       # Socket-free renderer/server/X11 replays. These intentionally retain
       # their independent driver-call records and require no GPU or X server.
       make -C src/native out="../../zig-out/native-replay-ci-$mode" \
@@ -126,6 +132,13 @@ stdenv.mkDerivation {
       zig build -Dnative-desktop=pixman -Dnative-kms=true -Dnative-xwayland=true -Dnative-auth=true -Doptimize="$mode" -Dcpu=baseline \
         -j"$NIX_BUILD_CORES" --prefix "$prefix"
       autoPatchelf "$prefix/bin"
+      test -x "$prefix/bin/rediwm-image-decode"
+      if readelf -d "$prefix/bin/rediwm-native-desktop" | grep -E 'NEEDED.*(libjpeg|libwebp)'; then
+        echo "Unexpected foreign image codec in the native compositor"
+        exit 1
+      fi
+      python3 tests/svg_decode.py "$prefix/bin/rediwm-image-decode"
+      python3 tests/photo_decode.py "$prefix/bin/rediwm-image-decode"
       python3 tests/native_scene/smoke.py zig-out/native-scene --nested \
         --desktop "$prefix/bin/rediwm-native-desktop"
     done
@@ -149,6 +162,11 @@ stdenv.mkDerivation {
         -Dnative-session=true -Dnative-xwayland=true -Dnative-auth=true -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
         --prefix "zig-out/native-ci-$renderer"
       autoPatchelf "zig-out/native-ci-$renderer/bin"
+      test -x "zig-out/native-ci-$renderer/bin/rediwm-image-decode"
+      if readelf -d "zig-out/native-ci-$renderer/bin/rediwm-native-desktop" | grep -E 'NEEDED.*(libjpeg|libwebp)'; then
+        echo "Unexpected foreign image codec in the native compositor"
+        exit 1
+      fi
     done
     python3 tests/native_scene/supervised_launch.py zig-out/native-ci-gles/bin/rediwm-native-session --with-xwayland
     for binary in zig-out/native-{scene,gles,vulkan}/rediwm-native-{headless,nested} \

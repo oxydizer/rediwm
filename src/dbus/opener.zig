@@ -1,7 +1,8 @@
 //! Asynchronous ordered address fallback and authenticated connection adoption.
 const std = @import("std");
 const wl = @import("wayland").server.wl;
-const Connection = @import("connection.zig").Connection;
+const connection = @import("connection.zig");
+const Connection = connection.Connection;
 const address = @import("address.zig");
 const Driver = @import("auth_driver.zig").Driver;
 
@@ -12,6 +13,7 @@ pub const Opener = struct {
     addresses: ?[]u8 = null,
     iterator: address.Iterator = .{ .remaining = "" },
     receive_fds: bool = false,
+    incoming_limit: usize = connection.session_incoming_limit,
     context: ?*anyopaque = null,
     callback: ?Completion = null,
     last_error: anyerror = error.NoSupportedAddress,
@@ -21,11 +23,20 @@ pub const Opener = struct {
     /// Stable storage is required until completion or cancellation.
     /// Submission errors never invoke completion. Hello is explicit.
     pub fn start(self: *Opener, allocator: std.mem.Allocator, loop: *wl.EventLoop, addresses: []const u8, receive_fds: bool, context: ?*anyopaque, callback: Completion) !void {
+        return self.startWithLimit(allocator, loop, addresses, receive_fds, context, callback, connection.session_incoming_limit);
+    }
+
+    /// Async system-bus clients use the same incoming bound as openSystem.
+    pub fn startSystem(self: *Opener, allocator: std.mem.Allocator, loop: *wl.EventLoop, addresses: []const u8, receive_fds: bool, context: ?*anyopaque, callback: Completion) !void {
+        return self.startWithLimit(allocator, loop, addresses, receive_fds, context, callback, connection.system_incoming_limit);
+    }
+
+    fn startWithLimit(self: *Opener, allocator: std.mem.Allocator, loop: *wl.EventLoop, addresses: []const u8, receive_fds: bool, context: ?*anyopaque, callback: Completion, incoming_limit: usize) !void {
         if (self.callback != null) return error.AlreadyStarted;
         // Bound parsing and immediate failed connects in a single dispatch.
         if (addresses.len > 4096 or std.mem.count(u8, addresses, ";") >= 16) return error.TooManyAddresses;
         const owned = try allocator.dupe(u8, addresses);
-        self.* = .{ .allocator = allocator, .loop = loop, .addresses = owned, .iterator = .{ .remaining = owned }, .receive_fds = receive_fds, .context = context, .callback = callback };
+        self.* = .{ .allocator = allocator, .loop = loop, .addresses = owned, .iterator = .{ .remaining = owned }, .receive_fds = receive_fds, .incoming_limit = incoming_limit, .context = context, .callback = callback };
         errdefer self.cancel();
         try self.next();
     }
@@ -65,7 +76,12 @@ pub const Opener = struct {
             self.next() catch |next_err| self.finish(next_err);
             return;
         };
-        self.finish(Connection.adoptAuthenticated(self.allocator, self.loop, fd, self.receive_fds));
+        const conn = Connection.adoptAuthenticated(self.allocator, self.loop, fd, self.receive_fds) catch |err| {
+            self.finish(err);
+            return;
+        };
+        conn.incoming_limit = self.incoming_limit;
+        self.finish(conn);
     }
 };
 
@@ -103,7 +119,7 @@ test "ordered fallback adopts authenticated socket and cancellation is silent" {
     var len: std.posix.socklen_t = @sizeOf(@TypeOf(socket));
     if (c.getsockname(listener, @ptrCast(&socket), &len) != 0) return error.AddressFailed;
     if (c.listen(listener, 4) != 0) return error.ListenFailed;
-    const name = socket.path[1..len - @offsetOf(std.posix.sockaddr.un, "path")];
+    const name = socket.path[1 .. len - @offsetOf(std.posix.sockaddr.un, "path")];
     const addresses = try std.fmt.allocPrint(std.testing.allocator, "unix:path=/dev/null/not-a-socket;unix:abstract={s}", .{name});
     defer std.testing.allocator.free(addresses);
     const Fixture = struct {
@@ -139,6 +155,7 @@ test "ordered fallback adopts authenticated socket and cancellation is silent" {
     try std.testing.expect(fixture.failure == null);
     const conn = fixture.connection orelse return error.NoConnection;
     try std.testing.expect(!conn.closed and !conn.hello_sent);
+    try std.testing.expectEqual(connection.session_incoming_limit, conn.incoming_limit);
     try std.testing.expect(opener.addresses == null and opener.driver.fd == -1);
     const begin_len = c.recv(peer, &buf, buf.len, std.posix.MSG.DONTWAIT);
     try std.testing.expect(begin_len > 0);
@@ -194,13 +211,13 @@ test "asynchronous authentication rejection falls back and completes once" {
     defer _ = c.close(first.fd);
     var second = try Listener.init();
     defer _ = c.close(second.fd);
-    const addresses = try std.fmt.allocPrint(std.testing.allocator, "unix:abstract={s};unix:abstract={s}", .{first.address(), second.address()});
+    const addresses = try std.fmt.allocPrint(std.testing.allocator, "unix:abstract={s};unix:abstract={s}", .{ first.address(), second.address() });
     defer std.testing.allocator.free(addresses);
     var fixture: Fixture = .{};
     defer if (fixture.connection) |conn| conn.destroy();
     var opener: Opener = .{};
     defer opener.cancel();
-    try opener.start(std.testing.allocator, loop, addresses, false, &fixture, Fixture.complete);
+    try opener.startSystem(std.testing.allocator, loop, addresses, false, &fixture, Fixture.complete);
     const rejected_peer = c.accept(first.fd, null, null);
     if (rejected_peer < 0) return error.AcceptFailed;
     defer _ = c.close(rejected_peer);
@@ -224,6 +241,7 @@ test "asynchronous authentication rejection falls back and completes once" {
     }
     try std.testing.expectEqual(@as(usize, 1), fixture.count);
     try std.testing.expect(fixture.failure == null and fixture.connection != null);
+    try std.testing.expectEqual(connection.system_incoming_limit, fixture.connection.?.incoming_limit);
     try std.testing.expectEqual(@as(isize, 0), c.recv(rejected_peer, &buf, buf.len, std.posix.MSG.DONTWAIT));
     try loop.dispatch(0);
     try std.testing.expectEqual(@as(usize, 1), fixture.count);

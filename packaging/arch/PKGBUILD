@@ -29,6 +29,7 @@ depends=(
   'libwebp'
   'giflib'
   'libtiff'
+  'lcms2'
   'readline'
   'glib2'
   'libtorrent-rasterbar'

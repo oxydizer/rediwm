@@ -23,7 +23,7 @@ pub fn connect(self: *Manager) void {
     // compositor thread. Keep the existing default-host startup behavior.
     if (self.port.async_connect) {
         const address = self.port.env.getPosix("DBUS_SYSTEM_BUS_ADDRESS") orelse "unix:path=/var/run/dbus/system_bus_socket";
-        self.opener.start(secure, self.port.loop, address, false, self, opened) catch return;
+        self.opener.startSystem(secure, self.port.loop, address, false, self, opened) catch return;
     } else {
         const conn = dbus.Connection.openSystem(secure, self.port.loop, self.port.env) catch return;
         attached(self, conn);

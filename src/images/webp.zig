@@ -1,5 +1,5 @@
-//! Native still WebP decoding. Animated and orientation/profile-bearing files
-//! continue through the host's existing loader.
+//! Native still WebP decoding, reducing as it decodes. Animated files, and those
+//! with an orientation or a profile (photo.zig reads them), are left to the caller.
 const std = @import("std");
 
 pub const Box = struct { w: i32, h: i32 };
@@ -24,7 +24,7 @@ pub fn load(bytes: []const u8, box: ?Box, max_pixels: i64) !?Raster {
     const h = if (box) |bounds| bounds.h else 0;
     if (box != null and (w <= 0 or h <= 0)) return error.InvalidImage;
     var decoded: Result = undefined;
-    switch (rediwm_image_webp_decode(bytes.ptr, bytes.len, w, h, @min(max_pixels, 32 << 20), &decoded)) {
+    switch (rediwm_image_webp_decode(bytes.ptr, bytes.len, w, h, max_pixels, &decoded)) {
         0 => {
             const len = @as(usize, @intCast(decoded.w)) * @as(usize, @intCast(decoded.h));
             return .{

@@ -1,17 +1,11 @@
-//! The desktop's own wallpaper, decoded by the shared native codec (never
-//! GdkPixbuf, which starts a sandboxed loader process per image) and drawn
-//! with Cairo.
+//! The desktop's own wallpaper, decoded like any other and drawn with Cairo.
 const std = @import("std");
 const c = @import("c_gfx");
-const codec = @import("../wallpaper_codec.zig");
+const wallpaper_load = @import("../wallpaper_load.zig");
 pub const Mode = enum { fill, fit, stretch, center, tile };
 pub const Image = struct { pixels: []u32, w: i32, h: i32, mode: Mode };
-/// Larger files are not wallpapers; this also bounds the read.
-const max_file_bytes = 256 << 20;
 pub fn load(a: std.mem.Allocator, io: std.Io, path: []const u8, mode: Mode) !Image {
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(max_file_bytes));
-    defer a.free(bytes);
-    const image = try codec.decode(a, bytes);
+    const image = try wallpaper_load.decodeFile(a, io, path);
     return .{ .pixels = image.pixels, .w = image.width, .h = image.height, .mode = mode };
 }
 pub fn render(image: Image, cr: *c.cairo_t, w: i32, h: i32) void {

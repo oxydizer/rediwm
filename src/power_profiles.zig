@@ -222,7 +222,7 @@ pub const Manager = struct {
         self.setOwner(null);
         if (self.port.async_connect) {
             const address = self.port.env.getPosix("DBUS_SYSTEM_BUS_ADDRESS") orelse "unix:path=/var/run/dbus/system_bus_socket";
-            self.opener.start(self.allocator, self.port.loop, address, false, self, opened) catch |err|
+            self.opener.startSystem(self.allocator, self.port.loop, address, false, self, opened) catch |err|
                 log.info("system bus unavailable, power profiles disabled: {}", .{err});
         } else {
             const conn = dbus.Connection.openSystem(self.allocator, self.port.loop, self.port.env) catch |err| {

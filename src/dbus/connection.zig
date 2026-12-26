@@ -14,6 +14,11 @@ pub const bus_name = "org.freedesktop.DBus";
 pub const bus_path = "/org/freedesktop/DBus";
 pub const queue_limit = 8 * 1024 * 1024;
 pub const pending_limit = 256;
+/// Incoming messages over these are read past, not kept: any app may send one,
+/// and hanging up would let it take the desktop off the bus. The session bus
+/// carries notification images; 64 MiB holds a raw 5K screenshot.
+pub const session_incoming_limit = 64 << 20;
+pub const system_incoming_limit = 16 << 20;
 
 pub const Connection = struct {
     allocator: std.mem.Allocator,
@@ -32,6 +37,9 @@ pub const Connection = struct {
     /// to the same dispatchIdle() drain, which otherwise can spin forever.
     capacity_callback_active: bool = false,
     read_buf: std.ArrayList(u8) = .empty,
+    incoming_limit: usize = session_incoming_limit,
+    /// Bytes still to come of a message that was over the limit.
+    discard_bytes: usize = 0,
     write_buf: std.ArrayList(u8) = .empty,
     write_offset: usize = 0,
     /// Descriptors queued with their messages; ours until they are sent.
@@ -103,11 +111,16 @@ pub const Connection = struct {
     /// spec; tests use this to point a consumer at a private bus instead of
     /// the host's real system bus.
     pub fn openSystem(allocator: std.mem.Allocator, loop: *wl.EventLoop, environ: std.process.Environ) !*Connection {
-        return open(allocator, loop, environ.getPosix("DBUS_SYSTEM_BUS_ADDRESS") orelse "unix:path=/var/run/dbus/system_bus_socket");
+        return openSystemBus(allocator, loop, environ, false);
     }
     /// Opt in to UNIX_FDs: receiving them, and sending one with `callWithFd`.
     pub fn openSystemWithFds(allocator: std.mem.Allocator, loop: *wl.EventLoop, environ: std.process.Environ) !*Connection {
-        return openWithFds(allocator, loop, environ.getPosix("DBUS_SYSTEM_BUS_ADDRESS") orelse "unix:path=/var/run/dbus/system_bus_socket", true);
+        return openSystemBus(allocator, loop, environ, true);
+    }
+    fn openSystemBus(allocator: std.mem.Allocator, loop: *wl.EventLoop, environ: std.process.Environ, receive_fds: bool) !*Connection {
+        const self = try openWithFds(allocator, loop, environ.getPosix("DBUS_SYSTEM_BUS_ADDRESS") orelse "unix:path=/var/run/dbus/system_bus_socket", receive_fds);
+        self.incoming_limit = system_incoming_limit;
+        return self;
     }
     pub fn open(allocator: std.mem.Allocator, loop: *wl.EventLoop, addresses: []const u8) !*Connection {
         return openWithFds(allocator, loop, addresses, false);

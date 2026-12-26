@@ -249,6 +249,8 @@ pub fn build(b: *std.Build) void {
     const run_clipboard_pipe_tests = b.addRunArtifact(clipboard_pipe_tests);
     b.step("test-clipboard-pipe", "Test bounded clipboard receive, send and cancellation").dependOn(&run_clipboard_pipe_tests.step);
 
+    const image_worker_step = apps.addImageWorker(ctx);
+
     if (native_renderer) |renderer| {
         const desktop_module = b.createModule(.{
             .root_source_file = b.path("src/native_desktop.zig"),
@@ -271,7 +273,7 @@ pub fn build(b: *std.Build) void {
         @import("build/native.zig").add(ctx, desktop_module, renderer, native_kms, xwayland, native_recorder, use_llvm, layout.sysconfdir);
         if (native_recorder) _ = @import("build/recorder.zig").add(ctx);
         if (native_apps) {
-            _ = apps.add(ctx, video_build.add(ctx).install_step, false);
+            _ = apps.add(ctx, video_build.add(ctx).install_step, false, image_worker_step);
             player_build.add(ctx);
             data.wallpapers(b);
             installThemes(b);
@@ -397,7 +399,8 @@ pub fn build(b: *std.Build) void {
     compositor.root_module.linkSystemLibrary("libinput", .{});
     compositor.root_module.linkSystemLibrary("libudev", .{});
     compositor.root_module.linkSystemLibrary("png16", .{});
-    support.addWallpaperCodec(b, compositor.root_module);
+    // On Linux wallpapers and clipboard previews decode in rediwm-image-decode.
+    if (target.result.os.tag != .linux) support.addWallpaperCodec(b, compositor.root_module);
     support.addVolumes(b, compositor.root_module, dbus_mod, wayland, platform_mod);
     // PipeWire's PulseAudio-compat client library — see src/audio/pipewire.zig.
     compositor.root_module.linkSystemLibrary("libpulse", .{});
@@ -433,7 +436,7 @@ pub fn build(b: *std.Build) void {
     b.getInstallStep().dependOn(&install_compositor.step);
     const unicode_license = b.addInstallFileWithDir(b.path("src/emoji/UNICODE-LICENSE.txt"), .prefix, "share/licenses/rediwm/UNICODE-LICENSE.txt");
     b.getInstallStep().dependOn(&unicode_license.step);
-    const install_compositor_only = b.step("install-compositor", "Install only the compositor executable and its Unicode data license");
+    const install_compositor_only = b.step("install-compositor", "Install only the compositor, its image decoder and its Unicode data license");
     install_compositor_only.dependOn(&install_compositor.step);
     install_compositor_only.dependOn(&unicode_license.step);
     if (b.option(bool, "private-input-text", "Look for private HarfBuzz and libinput beside the compositor") orelse false)
@@ -485,7 +488,8 @@ pub fn build(b: *std.Build) void {
     };
     const video = video_build.add(ctx);
     const recorder = @import("build/recorder.zig").add(ctx);
-    const app = apps.add(ctx, video.install_step, true);
+    const app = apps.add(ctx, video.install_step, true, image_worker_step);
+    if (image_worker_step) |step| install_compositor_only.dependOn(step);
     player_build.add(ctx);
     qt_style.add(ctx);
     const files = app.files;
