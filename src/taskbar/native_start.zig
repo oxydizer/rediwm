@@ -261,7 +261,7 @@ fn buildTree(self: *Start) !void {
     const mem = self.arena.allocator();
     const width: f32 = @floatFromInt(self.box.width);
     const height: f32 = @floatFromInt(self.box.height);
-    self.columns = @intFromFloat(std.math.clamp(@floor((width - 2 * view.body_pad_x) / 100), 1, 8));
+    self.columns = view.columnsFor(width, false);
     var spec: view.Spec = .{
         .width = width,
         .columns = self.columns,
@@ -665,6 +665,7 @@ test "native Start view uses production controls, query, clipped rows and histor
     menu.show(&app);
     menu.layout(work, anchor, output);
     try std.testing.expect(menu.open and menu.root != null);
+    try std.testing.expectEqual(@as(usize, 4), menu.columns);
     const root = &menu.root.?;
     try std.testing.expectEqual(view.View.all, menu.view_mode);
     for ([_][]const u8{ "search_input", "results", "view_home", "view_all", "settings", "power" }) |name|

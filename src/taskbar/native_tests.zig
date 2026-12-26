@@ -325,15 +325,24 @@ test "native transfer panel tray follows real model on all taskbar edges and ope
     try t.expect(!bar.transfers.open and bar.transfer_box.width == 0);
 }
 
-test "native workspace selector follows Start section and opens actual numbered cells" {
+test "native workspace selector respects desktop mode visibility and placement and opens actual numbered cells" {
     const t = std.testing;
     var bar: Bar = .{ .workspace_available = true, .workspace_state = .{ .enabled = true, .current = 4, .existing = 9, .occupied = 8 } };
     defer bar.deinit();
     var app: @import("../desktop/app.zig").App = .{ .worker = undefined };
     defer app.deinit();
-    bar.output = .{ .width = 900, .height = 700 };
     for (std.enums.values(config.types.TaskbarPosition)) |position| {
+        bar.output = .{ .width = 1600, .height = 1300 };
         bar.position = position;
+        bar.sections.setVisible(.desktop_mode, false);
+        bar.arrange();
+        try t.expectEqual(@as(i32, 0), bar.workspace_box.width);
+        bar.sections.setVisible(.desktop_mode, true);
+        bar.sections.setSection(.desktop_mode, .center);
+        bar.arrange();
+        const offset = if (position.vertical()) bar.workspace_box.y * 2 + bar.workspace_box.height - bar.box.height else bar.workspace_box.x * 2 + bar.workspace_box.width - bar.box.width;
+        try t.expect(@abs(offset) <= 1);
+        bar.output = .{ .width = 900, .height = 700 };
         bar.arrange();
         try t.expect(bar.workspace_box.width > 0 and bar.workspace_box.height > 0);
         try t.expect(bar.workspace_box.x >= 0 and bar.workspace_box.x + bar.workspace_box.width <= bar.box.width);
@@ -441,4 +450,28 @@ test "native workspace selector and Transfers own key repeat independently of th
     try std.testing.expect(!keys.keyRepeats(xkb.XKB_KEY_Left, ""));
     bar.dismiss();
     try std.testing.expectEqual(Bar.Menu.none, bar.activeMenu());
+}
+
+test "native taskbar raster unread badge uses the taskbar danger override" {
+    const t = std.testing;
+    const saved = ui.theme.taskbar_override;
+    defer ui.theme.taskbar_override = saved;
+    ui.theme.taskbar_override = .{ .danger = .{ 1, 0, 1, 1 } };
+    var m: @import("../notifications/native_manager.zig").Manager = .{ .allocator = t.allocator };
+    defer m.deinit();
+    var bar: Bar = .{ .output = .{ .width = 900, .height = 650 } };
+    defer bar.deinit();
+    bar.notices.manager = &m;
+    bar.arrange();
+    const b = bar.notice_box;
+    try t.expect(b.width > 0);
+    const pixels = try t.allocator.alloc(u32, @intCast(bar.box.width * bar.box.height));
+    defer t.allocator.free(pixels);
+    try bar.paint(pixels.ptr);
+    try t.expect(std.mem.indexOfScalar(u32, pixels, 0xffff00ff) == null);
+    _ = try m.postNotification("Files", 0, "", "Unread", "Message", &.{}, 1, false, false, 20000, "files", null);
+    try bar.paint(pixels.ptr);
+    const at = std.mem.indexOfScalar(u32, pixels, 0xffff00ff) orelse return error.MissingDangerBadge;
+    const stride: usize = @intCast(bar.box.width);
+    try t.expect(b.contains(@floatFromInt(at % stride), @floatFromInt(at / stride)));
 }

@@ -251,13 +251,9 @@ fn paintStatus(self: *Bar, pixels: []u32) void {
         const dnd = if (m) |mgr| mgr.dnd else false;
         const unread = if (m) |mgr| mgr.unreadCount() else 0;
         if (self.hover == notice_id or self.notices.open) r.fillRect(x, y, w, h, .{ .color = palette.surface_hover, .radius = 8 });
-        r.drawIcon(x + (w - 22) / 2, y + (h - 22) / 2, 22, 22, .{ .id = .notification, .color = if (dnd) palette.window_dim else palette.window_fg });
-        if (unread > 0) {
-            var buf: [8]u8 = undefined;
-            const count_label = std.fmt.bufPrint(&buf, "{d}", .{unread}) catch "";
-            r.fillRect(x + w - 17, y + 1, 16, 16, .{ .color = palette.accent, .radius = 8 });
-            r.drawTextCentered(x + w - 17, y + 1, 16, 16, .{ .content = count_label, .font_size = 9, .color = palette.window_fg, .weight = 700 });
-        }
+        const icon_y = y + (h - 20) / 2;
+        r.drawIcon(x + (w - 20) / 2, icon_y, 20, 20, .{ .id = .notification, .color = if (dnd) palette.window_dim else palette.window_fg });
+        @import("notification_badge.zig").paint(&r, x + w, icon_y, unread);
     }
     if (self.battery_box.width > 0) if (self.battery.state.percent) |percent| {
         const b = self.battery_box;
