@@ -87,11 +87,6 @@ pub const List = struct {
         }
     }
 
-    pub fn isOff(self: *const List, connector: u32) bool {
-        for (self.items[0..self.count]) |*item| if (item.connector == connector) return item.off;
-        return false;
-    }
-
     /// Unplugged, or its settings changed and work: next time is a new start.
     pub fn forget(self: *List, connector: u32) void {
         for (self.items[0..self.count], 0..) |*item, i| {
@@ -171,7 +166,7 @@ test "native KMS refusals end when a display has nothing else" {
     try t.expectEqual(.another_mode, list.add(1, &settings, modes[0], &modes));
     try t.expectEqual(1, list.find(1, &settings).?.choose(&modes, 0).?);
     try t.expectEqual(.stays_off, list.add(1, &settings, modes[1], &modes));
-    try t.expect(list.isOff(1) and !list.isOff(2));
+    try t.expect(list.find(1, &settings).?.off);
 }
 
 test "native KMS refusals make room when connectors are gone" {
@@ -182,9 +177,9 @@ test "native KMS refusals make room when connectors are gone" {
     for (0..c.MAX_HEADS) |i| try t.expectEqual(.stays_off, list.add(@intCast(10 + i), &settings, modes[0], &modes));
     // Full is not "off": nothing was remembered, so it must not be retried.
     try t.expectEqual(.no_room, list.add(99, &settings, modes[0], &modes));
-    try t.expect(!list.isOff(99));
+    try t.expect(list.find(99, &settings) == null);
     // The dock came back with other connectors; one display stayed.
     list.retain(&.{ 12, 99 });
-    try t.expect(list.count == 1 and list.isOff(12));
+    try t.expect(list.count == 1 and list.find(12, &settings).?.off);
     try t.expectEqual(.stays_off, list.add(99, &settings, modes[0], &modes));
 }

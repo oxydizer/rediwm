@@ -193,7 +193,7 @@ test "managed takeover requires master and covers existing scanout" {
     try expect(c.kms_discover_managed(3, &host, &paths, null) == 2 and live == 0);
 }
 
-test "managed takeover clears only a display known to refuse its modes" {
+test "managed takeover clears only a display known to stay off" {
     const Refusals = @import("kms_refusals");
     var paths: [c.MAX_HEADS]c.struct_kms_path = undefined;
     var known: [c.MAX_HEADS]c.struct_desktop_output_info = undefined;
@@ -223,7 +223,7 @@ test "managed takeover clears only a display known to refuse its modes" {
     // Probing changes nothing.
     try expect(c.kms_discover(3, false, &host, &paths, &inventory) == 1 and switched_off == null);
     // Shared with a display that refused nothing, or lit for none that is known.
-    connectors = &.{ .{ .possible = 2, .lit = crtc_base + 1 }, .{ .possible = 1, .lit = crtc_base }, .{ .enabled = false, .lit = crtc_base } };
+    connectors = &.{ .{ .possible = 2, .lit = crtc_base + 1 }, .{ .possible = 1, .lit = crtc_base }, .{ .connected = false, .lit = crtc_base } };
     try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
     connectors = &.{ .{ .possible = 2, .lit = crtc_base + 1 }, .{ .possible = 1 } };
     try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
@@ -241,6 +241,26 @@ test "managed takeover clears only a display known to refuse its modes" {
     // An encoder without a controller lights nothing.
     connectors = &.{ .{ .possible = 2, .lit = crtc_base + 1 }, .{ .possible = 1, .lit = crtc_base }, .{ .connected = false, .lit = 0 } };
     try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == 1 and switched_off == crtc_base);
+    switched_off = null;
+
+    // The same for one that is switched off in the settings, without a record.
+    list = .{};
+    connectors = &.{ .{ .possible = 3, .lit = crtc_base + 1 }, .{ .enabled = false, .lit = crtc_base } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == 1 and live == 0);
+    try expect(paths[0].connector == 100 and paths[0].crtc == crtc_base + 1 and switched_off == crtc_base);
+    switched_off = null;
+    // It shows the picture of one that is on, and that one keeps it.
+    connectors = &.{ .{ .possible = 3, .lit = crtc_base }, .{ .enabled = false, .lit = crtc_base } };
+    busy_fb = null;
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == 1 and paths[0].crtc == crtc_base and switched_off == null);
+    // Switched off, but the one that is on cannot be routed: nothing changes.
+    connectors = &.{ .{ .possible = 4 }, .{ .enabled = false, .lit = crtc_base } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
+    // Nor when no display is on, by the settings or by what is plugged in.
+    connectors = &.{ .{ .enabled = false, .lit = crtc_base }, .{ .enabled = false } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
+    connectors = &.{ .{ .enabled = false, .lit = crtc_base }, .{ .connected = false } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
 }
 
 test "mode selection prefers an exact request, then the fastest match, then the preferred timing" {

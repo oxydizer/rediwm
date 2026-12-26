@@ -905,10 +905,13 @@ def prepare_refused(directory, env, scenario):
     env["REDIWM_TEST_REFUSED"] = str(directory / f"{scenario}.modes")
     second = [(1, 1024, 57600), (1, 640, 28800)]
     first = [(0, 1280, 72000), (0, 1280, 90000), (0, 1024, 57600), (0, 800, 36000)]
-    Refusals(env).set(*{"refused-login": first[3:], "refused-display": second, "refused-all": first + second}[scenario])
+    Refusals(env).set(*{"refused-login": first[3:], "refused-display": second, "refused-all": first + second, "refused-disabled": []}[scenario])
     if scenario == "refused-login":
         config = Path(env["REDIWM_CONFIG"])
         config.write_text(config.read_text() + REFUSED)
+    if scenario == "refused-disabled":
+        config = Path(env["REDIWM_CONFIG"])
+        config.write_text(config.read_text() + '[[outputs]]\nname = "NATIVE-2"\nenabled = false\n')
 
 
 def check_refused(env, binary, server, control, source, commands, monitor, launch, scenario):
@@ -973,6 +976,19 @@ def check_refused(env, binary, server, control, source, commands, monitor, launc
         assert mode() == (True, 1280, 800, 60000) and clint.config.read_bytes() == saved
         ui.fills(1280)
         assert ui.process.poll() is None, "the app is still there"
+    elif scenario == "refused-disabled":
+        # Switched off by the user, and lit by the greeter. One modeset, for the
+        # display that is on.
+        assert mode() == (True, 1280, 800, 60000) and not mode("NATIVE-2")[0]
+        assert displays.count("enabled") == 1 and ("disabled", 0) in displays.events and refused() == 0, displays.events
+        pause()
+        away = len(displays.events)
+        commands.sendall(b"e")
+        wait(lambda: mode()[0], "the display that is on")
+        assert ("disabled", 0) in displays.events[away:] and not mode("NATIVE-2")[0]
+        assert clint.config.read_bytes() == before
+        assert clint.ask({"output": {"output": "NATIVE-2", "enabled": True}}) is None
+        assert mode("NATIVE-2") == (True, 1024, 768, 60000)
     else:
         # The second display takes nothing: it stays off, without the picture
         # of the session before, and the first one works.

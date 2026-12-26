@@ -120,8 +120,10 @@ fn record(fd: c_int, inventory: ?*c.struct_kms_inventory, connector: *const c.dr
     known.count += 1;
 }
 
-// Null when the connector is disconnected or disabled in the settings.
-fn describe(fd: c_int, connector: *const c.drmModeConnector, index: usize, host: *const Host, primary: *bool, inventory: ?*c.struct_kms_inventory) Error!?Path {
+// Null when nothing is shown on the connector: it is disconnected, or `off`,
+// which is a connected display that is switched off in the settings or refused
+// all its modes.
+fn describe(fd: c_int, connector: *const c.drmModeConnector, index: usize, host: *const Host, primary: *bool, off: *bool, inventory: ?*c.struct_kms_inventory) Error!?Path {
     if (connector.connection != c.DRM_MODE_CONNECTED) {
         if (refusalsOf(inventory)) |list| list.forget(connector.connector_id);
         return null;
@@ -138,9 +140,15 @@ fn describe(fd: c_int, connector: *const c.drmModeConnector, index: usize, host:
     record(fd, inventory, connector, &mode.name);
     var settings: Settings = undefined;
     host.monitor_settings.?(host.context, &mode.name, &settings);
-    if (!settings.enabled) return null;
+    if (!settings.enabled) {
+        off.* = true;
+        return null;
+    }
     const refused = if (refusalsOf(inventory)) |list| list.find(connector.connector_id, &settings) else null;
-    if (refused) |known| if (known.off) return null;
+    if (refused) |known| if (known.off) {
+        off.* = true;
+        return null;
+    };
     mode.transform = settings.transform;
     mode.positioned = settings.positioned;
     mode.x = settings.x;
@@ -184,11 +192,10 @@ fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MA
         available |= bit;
     }
     const connector_ids: []const u32 = if (resources.count_connectors > 0) resources.connectors[0..@intCast(resources.count_connectors)] else &.{};
-    const refusals = refusalsOf(inventory);
-    if (refusals) |list| list.retain(connector_ids);
-    // Controllers lit for a display that refused all its modes here, and
-    // those lit for any other one.
-    var for_refused: u32 = 0;
+    if (refusalsOf(inventory)) |list| list.retain(connector_ids);
+    // Controllers lit for a display that stays off here, and those lit for
+    // any other connector.
+    var for_off: u32 = 0;
     var for_others: u32 = 0;
     var possible: [c.MAX_HEADS]u32 = @splat(0);
     var count: usize = 0;
@@ -197,11 +204,11 @@ fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MA
         const connector: *c.drmModeConnector = c.drmModeGetConnector(fd, id) orelse return error.Unavailable;
         defer c.drmModeFreeConnector(connector);
         var first = false;
-        const described = try describe(fd, connector, i, host, &first, inventory);
+        var off = false;
+        const described = try describe(fd, connector, i, host, &first, &off, inventory);
         if (policy == .managed_takeover) {
-            const refused = described == null and refusals != null and refusals.?.isOff(id);
             if (drivenBy(fd, connector, crtcs)) |lit| {
-                if (refused) for_refused |= lit else for_others |= lit;
+                if (off) for_off |= lit else for_others |= lit;
             } else for_others = available;
         }
         const path = described orelse continue;
@@ -211,9 +218,10 @@ fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MA
         possible[count] = c.drmModeConnectorGetPossibleCrtcs(fd, connector) & available;
         count += 1;
     }
-    // Another session can light a display that stays off here. That one is
-    // known, so it does not stand in the way of the displays that work.
-    const stale = active & for_refused & ~for_others;
+    // The greeter or another session can light a display that stays off here.
+    // That one is known, so it does not stand in the way of the others. Without
+    // any other, leave it alone.
+    const stale = if (count != 0) active & for_off & ~for_others else 0;
     active &= ~stale;
     var routing: Routing = .{ .preferred = if (policy != .idle_only) active else 0, .possible = possible };
     for (0..count) |output| {
