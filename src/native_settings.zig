@@ -335,6 +335,12 @@ fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?vo
             if (comptime !kms) return error.UnknownDevice;
             var buffer: [max_devices]native.struct_desktop_input_device = undefined;
             const device = findPointer(self, &buffer, id) orelse return error.UnknownDevice;
+            if (!native.desktop_pointer_settings_idle(self.server)) {
+                // Settings asks once, after a failed save. Every device gets
+                // its saved values as soon as the button is up.
+                self.pointer_refresh_pending = !native.desktop_refresh_pointer_settings(self.server);
+                return error.Busy;
+            }
             const handle: *c.libinput_device = @ptrCast(device.handle.?);
             const touchpad = @import("libinput_identity.zig").kind(handle) == .touchpad;
             const records: []const config.input_device.Record = if (self.preferences) |*prefs| prefs.input_devices else &.{};

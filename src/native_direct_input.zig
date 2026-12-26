@@ -7,7 +7,9 @@ const motions = @import("native_direct_motion.zig");
 const strict_dwt = @import("input/strict_dwt.zig");
 const pointer_devices = @import("native_direct_pointer.zig");
 const touch_devices = @import("native_direct_touch.zig");
-const note = @import("native_state_note.zig").changed;
+const state_note = @import("native_state_note.zig");
+const note = state_note.changed;
+const HeldKeys = @import("native_held_keys.zig").For(?*c.struct_libinput_device);
 const keyboard_group = @import("native_keyboard_group.zig");
 const alloc = std.heap.c_allocator;
 const Seat = c.struct_seat;
@@ -49,6 +51,8 @@ const Input = struct {
     keyboards: i32 = 0,
     pointers: i32 = 0,
     touches: i32 = 0,
+    // Every keyboard, and the keys down on it whoever consumed them.
+    held: HeldKeys = .{},
     // Only verified, live physical keyboards and touchpads appear here.
     physical: std.AutoHashMapUnmanaged(*c.struct_libinput_device, Physical) = .empty,
     collecting_probe: bool = false,
@@ -237,7 +241,10 @@ const Input = struct {
             } else self.removePhysical(physical_device);
         }
         const delta: i32 = if (added) 1 else -1;
-        if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_KEYBOARD) != 0) self.keyboards += delta;
+        if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_KEYBOARD) != 0) {
+            if (added) self.held.add(alloc, device) catch return false else self.releaseKeys(device);
+            self.keyboards += delta;
+        }
         if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_TOUCH) != 0) {
             if (added) {
                 var collision: bool = undefined;
@@ -261,6 +268,15 @@ const Input = struct {
         return self.capabilities();
     }
 
+    // libinput normally releases keys before it removes their keyboard. Finish
+    // what it did not, so that no key stays down for the seat or a client.
+    fn releaseKeys(self: *Input, device: ?*c.struct_libinput_device) void {
+        const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+        var codes = self.held.remove(device).iterator(.{});
+        while (codes.next()) |code| self.sendKey(@intCast(code), false, time);
+        if (!self.held.any()) state_note.settled(self.seat.server);
+    }
+
     fn key(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_keyboard) void {
         const pressed = c.libinput_event_keyboard_get_key_state(event) == c.LIBINPUT_KEY_STATE_PRESSED;
         const code = c.libinput_event_keyboard_get_key(event);
@@ -270,10 +286,17 @@ const Input = struct {
             if (physical.keyboard) |*keyboard|
                 keyboard.observe(code, pressed, c.libinput_event_keyboard_get_time_usec(event));
         };
-        const state = self.state orelse return;
+        self.held.observe(device, code, pressed);
+        // After the release has been delivered with the keymap of its press.
+        defer if (!pressed and !self.held.any()) state_note.settled(self.seat.server);
         if (c.libinput_event_keyboard_get_seat_key_count(event) != @intFromBool(pressed)) return;
+        self.sendKey(code, pressed, c.libinput_event_keyboard_get_time(event));
+    }
+
+    fn sendKey(self: *Input, code: u32, pressed: bool, time: u32) void {
+        const state = self.state orelse return;
         const handlers = &c.seat_keyboard_events;
-        handlers.key.?(self.seat, null, 0, c.libinput_event_keyboard_get_time(event), code, @intFromBool(pressed));
+        handlers.key.?(self.seat, null, 0, time, code, @intFromBool(pressed));
         if (c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP) == 0) return;
         self.emitModifiers();
     }
@@ -368,14 +391,15 @@ const Input = struct {
         const target = &seat.touch;
         const handlers = &c.seat_touch_events;
         if (kind == c.LIBINPUT_EVENT_TOUCH_FRAME) return handlers.frame.?(target, null);
-        var mapping: c.struct_touch_mapping = undefined;
-        // A preferred connector may be disconnected; the stored preference
-        // survives, but this device must not interact with a different display.
-        if (!c.direct_touch_mapping(&self.touch_settings, device, seat.server, &mapping)) return c.idle_activity(seat);
+        // A contact ends wherever its device points by now.
         if (kind == c.LIBINPUT_EVENT_TOUCH_CANCEL) return handlers.cancel.?(target, null);
         const time = c.libinput_event_touch_get_time(event);
         const id = c.libinput_event_touch_get_seat_slot(event);
         if (kind == c.LIBINPUT_EVENT_TOUCH_UP) return handlers.up.?(target, null, 0, time, id);
+        var mapping: c.struct_touch_mapping = undefined;
+        // A preferred connector may be disconnected; the stored preference
+        // survives, but this device must not interact with a different display.
+        if (!c.direct_touch_mapping(&self.touch_settings, device, seat.server, &mapping)) return c.idle_activity(seat);
         const local_x = c.libinput_event_touch_get_x_transformed(event, @intCast(c.direct_touch_input_width(&mapping)));
         const local_y = c.libinput_event_touch_get_y_transformed(event, @intCast(c.direct_touch_input_height(&mapping)));
         var px: f64 = undefined;
@@ -514,11 +538,16 @@ fn setKeyboardGroup(context: ?*anyopaque, group: u32) callconv(.c) bool {
 fn refreshPointerSettings(context: ?*anyopaque) callconv(.c) void {
     const input: *Input = @ptrCast(@alignCast(context orelse return));
     c.direct_pointers_refresh(&input.pointer_settings);
-    touch_devices.refresh(&input.touch_settings);
+    // Contacts began in the old coordinates. End them before the next motion.
+    if (touch_devices.refresh(&input.touch_settings)) input.cancelTouch();
 }
 
 fn refreshKeyboard(context: ?*anyopaque) callconv(.c) bool {
     const input: *Input = @ptrCast(@alignCast(context orelse return false));
+    if (input.held.any()) {
+        input.seat.server.*.settings_waiting = true;
+        return false;
+    }
     return input.reloadKeyboard();
 }
 
@@ -601,6 +630,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     if (input.seat.server.*.publish != null) _ = input.capabilities();
     input.seat.cursor.local = false;
     input.physical.deinit(alloc);
+    input.held.deinit(alloc);
     c.direct_pointers_finish(&input.pointer_settings);
     c.direct_touches_finish(&input.touch_settings);
     // Closing the context returns its open devices through closeDevice.

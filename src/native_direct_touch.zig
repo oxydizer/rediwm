@@ -135,11 +135,20 @@ export fn direct_touch_added(touches: *Touches, device: ?*Device, collision: *bo
     return true;
 }
 
-/// Resolve each device from the current host preferences.
-pub fn refresh(touches: *Touches) void {
+/// Resolve each device from the current host preferences. True when one of
+/// them now works somewhere else, or nowhere.
+export fn direct_touches_refresh(touches: *Touches) bool {
+    var moved = false;
     var it = Iterator.init(&touches.devices);
-    while (it.next()) |touch| resolve(touches, touch);
+    while (it.next()) |touch| {
+        const configured = touch.configured;
+        const wanted = touch.wanted;
+        resolve(touches, touch);
+        if (touch.configured != configured or c.strcmp(&touch.wanted, &wanted) != 0) moved = true;
+    }
+    return moved;
 }
+pub const refresh = direct_touches_refresh;
 
 /// Live devices for Settings, with the output each one works on.
 pub fn list(touches: *Touches, server: *const c.struct_server, out: []c.struct_desktop_input_device) usize {

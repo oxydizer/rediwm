@@ -82,7 +82,8 @@ pub fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
     }
     if (self.power) |*power| power.lockChanged(locked);
     self.session_locked = locked;
-    @import("native_settings.zig").changed(self);
+    // An input setting can have waited for the unlock.
+    @import("native_settings.zig").stateChanged(self);
 }
 
 pub fn wantsInhibitor(context: *anyopaque, which: PowerLink.Inhibitor) bool {

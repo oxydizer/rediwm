@@ -7,6 +7,7 @@ const focus = @import("native_seat_focus.zig");
 const grab = @import("native_seat_grab.zig");
 const switcher = @import("native_switcher.zig");
 const windows = @import("native_seat_windows.zig");
+const settled = @import("native_state_note.zig").settled;
 const Seat = c.struct_seat;
 const Server = c.struct_server;
 const Surface = c.struct_surface;
@@ -26,7 +27,7 @@ fn interruptTouch(seat: *Seat, pointer: Pointer) void {
 
 fn count(seat: *Seat, pressed: bool) void {
     if (pressed) seat.buttons += 1 else seat.buttons -|= 1;
-    if (seat.buttons == 0) settled(seat);
+    if (seat.buttons == 0) settled(seat.server);
 }
 
 pub export fn seat_enter(data: ?*anyopaque, pointer: Pointer, parent_serial: u32, _: Window, x: c.wl_fixed_t, y: c.wl_fixed_t) void {
@@ -279,17 +280,8 @@ fn release(seat: *Seat, code: u32) bool {
     const index = std.mem.findScalar(u32, keys, code) orelse return false;
     keys[index] = keys[keys.len - 1];
     seat.keys.size -= @sizeOf(u32);
-    if (seat.keys.size == 0) settled(seat);
+    if (seat.keys.size == 0) settled(seat.server);
     return true;
-}
-
-// A changed keymap or button mapping may have waited for this release. Only a
-// note: it is applied after this dispatch, when grabs have ended too.
-fn settled(seat: *Seat) void {
-    const server: *c.struct_server = seat.server;
-    if (!server.settings_waiting) return;
-    server.settings_waiting = false;
-    @import("native_state_note.zig").changed(server);
 }
 
 // Escape cancels a grab or drag. Its release is swallowed with it.
