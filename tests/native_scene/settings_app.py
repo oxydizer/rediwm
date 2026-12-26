@@ -36,6 +36,8 @@ reduced_motion = "on"
 HELPER = """#!%s
 import os, sys, time
 store = %r
+if os.path.exists(store + ".broken"):
+    sys.exit(1)
 if sys.argv[1] == "read-proxy":
     print(open(store).read() if os.path.exists(store) else "{}")
 elif sys.argv[1] == "write-proxy":
@@ -837,8 +839,19 @@ def check_proxy(clint, ui, root):
     assert started() == manual
     clint.edit(f"key_repeat_rate = {rate + 1}", f"key_repeat_rate = {rate}")
     wait(lambda: clint.state()["key_repeat_rate"] == rate, "file applied")
+    # A helper that fails says nothing about the proxy: the last one stays.
+    broken = root / "proxy.json.broken"
+    broken.touch()
+    assert clint.ask({"proxy_changed": {}}) is None
+    assert started() == manual
     ui.choose("proxy_mode", "Off")
     ui.click("proxy_apply")
+    says = lambda text: any((widget.get("label") or "").startswith(text) for widget in ui.tree()["widgets"])
+    wait(lambda: says("Could not save the proxy"), "Settings says that it is not saved")
+    assert not says("Applied") and started() == manual
+    broken.unlink()
+    ui.click("proxy_apply")
+    wait(lambda: says("Applied"), "saved")
     wait(lambda: started() == inherited, "no proxy but the one of the session")
 
 

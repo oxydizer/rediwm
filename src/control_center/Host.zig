@@ -269,7 +269,10 @@ pub fn saveProxy(server: *Host, config: proxy_mod.Config) void {
         server.proxy_next = config;
         return;
     }
-    server.storeProxy(config) catch |err| log.warn("could not store the system proxy: {t}", .{err});
+    server.storeProxy(config) catch |err| {
+        log.warn("could not store the system proxy: {t}", .{err});
+        server.proxyDone(false);
+    };
 }
 
 fn storeProxy(server: *Host, config: proxy_mod.Config) !void {
@@ -286,12 +289,19 @@ fn storeProxy(server: *Host, config: proxy_mod.Config) !void {
 fn proxyStored(fd: c_int, _: wl.EventMask, server: *Host) c_int {
     platform.wake.drain(fd);
     server.proxy_saving = false;
-    server.link.act(.proxy_changed, null);
+    const stored = @import("../settings_bridge.zig").stored();
+    if (stored) server.link.act(.proxy_changed, null);
     if (server.proxy_next) |config| {
         server.proxy_next = null;
         server.saveProxy(config);
-    }
+    } else server.proxyDone(stored);
     return 0;
+}
+
+fn proxyDone(server: *Host, stored: bool) void {
+    // The page has what was typed. One opened later shows what is saved.
+    if (!stored) server.proxy_loaded = false;
+    if (server.input.open_control_center) |cc| @import("sections/network_proxy.zig").saved(cc, stored);
 }
 
 /// Something a page shows changed: a service, the config or the compositor.

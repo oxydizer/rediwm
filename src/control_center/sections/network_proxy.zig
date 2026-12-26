@@ -172,7 +172,16 @@ fn applyClicked(raw: ?*anyopaque, _: usize) void {
             config.pac.set(url);
         },
     }
+    state.message = "";
     cc.server.saveProxy(config);
-    state.message = if (config.mode == .manual) i18n.tr("Applied. Apps you start from now on use this proxy.") else i18n.tr("Applied.");
+    cc.refresh();
+}
+
+/// The last proxy applied is stored now, or could not be.
+pub fn saved(cc: *panel.ControlCenter, ok: bool) void {
+    const state = &cc.network.proxy;
+    if (!ok) {
+        state.problem = i18n.tr("Could not save the proxy settings.");
+    } else state.message = if (cc.server.proxy.mode == .manual) i18n.tr("Applied. Apps you start from now on use this proxy.") else i18n.tr("Applied.");
     cc.refresh();
 }

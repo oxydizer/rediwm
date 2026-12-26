@@ -71,31 +71,36 @@ pub fn read() proxy.Config {
     return out;
 }
 
-fn writeEndpoint(id: [*:0]const u8, value: proxy.Endpoint) void {
+/// False when the key is locked down.
+fn accepted(result: c_int) !void {
+    if (result == 0) return error.NotWritable;
+}
+
+fn writeEndpoint(id: [*:0]const u8, value: proxy.Endpoint) !void {
     const settings = g_settings_new(id);
     defer g_object_unref(settings);
     var host: [129]u8 = undefined;
     @memcpy(host[0..value.host.len], value.host.slice());
     host[value.host.len] = 0;
-    _ = g_settings_set_string(settings, "host", @ptrCast(&host));
-    _ = g_settings_set_int(settings, "port", value.port);
+    try accepted(g_settings_set_string(settings, "host", @ptrCast(&host)));
+    try accepted(g_settings_set_int(settings, "port", value.port));
 }
 
 /// Stores `config`. Blocks until the backend has it, so call it off the main thread.
-pub fn write(config: *const proxy.Config) void {
-    if (!available()) return;
+pub fn write(config: *const proxy.Config) !void {
+    if (!available()) return error.NoSchemas;
     const settings = g_settings_new(base);
     defer g_object_unref(settings);
-    _ = g_settings_set_string(settings, "mode", switch (config.mode) {
+    try accepted(g_settings_set_string(settings, "mode", switch (config.mode) {
         .off => "none",
         .manual => "manual",
         .auto => "auto",
-    });
+    }));
     if (config.pac.len != 0) {
         var pac: [257]u8 = undefined;
         @memcpy(pac[0..config.pac.len], config.pac.slice());
         pac[config.pac.len] = 0;
-        _ = g_settings_set_string(settings, "autoconfig-url", @ptrCast(&pac));
+        try accepted(g_settings_set_string(settings, "autoconfig-url", @ptrCast(&pac)));
     }
     // The ignore list: one NUL-terminated copy of the text, split in place.
     var text: [513]u8 = undefined;
@@ -111,9 +116,9 @@ pub fn write(config: *const proxy.Config) void {
         count += 1;
         len += entry.len + 1;
     }
-    _ = g_settings_set_strv(settings, "ignore-hosts", &pointers);
-    writeEndpoint(base ++ ".http", config.http);
-    writeEndpoint(base ++ ".https", config.https);
-    writeEndpoint(base ++ ".socks", config.socks);
+    try accepted(g_settings_set_strv(settings, "ignore-hosts", &pointers));
+    try writeEndpoint(base ++ ".http", config.http);
+    try writeEndpoint(base ++ ".https", config.https);
+    try writeEndpoint(base ++ ".socks", config.socks);
     g_settings_sync();
 }

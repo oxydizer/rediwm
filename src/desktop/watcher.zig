@@ -207,6 +207,8 @@ fn systemIcon(cfg: theme.Config, io: std.Io, builtin: Builtin, trash_full: bool,
     return icons.get(cfg, io, appearance.name, size) orelse builtinIcon(appearance.glyph, size);
 }
 
+const proxy_retry_ms = 2000;
+
 pub const Worker = struct {
     io: std.Io,
     environ: std.process.Environ,
@@ -218,6 +220,8 @@ pub const Worker = struct {
     proxy: @import("../network/proxy.zig").Config = .{},
     /// The saved proxy is to be read before the next program starts.
     proxy_stale: std.atomic.Value(bool) = .init(false),
+    /// Only on the worker: when reading it failed. The last good one stays.
+    proxy_failed_at: ?i64 = null,
     /// Copies, moves, duplicates and trash, done by the Files I/O service on
     /// a thread of their own (`transfers.zig`).
     transfers: @import("transfers.zig").Transfers = undefined,
@@ -458,9 +462,18 @@ pub const Worker = struct {
     }
 
     /// Reads the saved proxy, on this thread: the helper can take a while.
-    fn updateProxy(self: *Worker) void {
-        if (!self.proxy_stale.swap(false, .acq_rel)) return;
-        self.proxy = @import("../settings_bridge.zig").read(self.io) orelse .{};
+    /// After a failure the next launch tries again, but not every one: with a
+    /// service that hangs each would wait for it.
+    fn updateProxy(self: *Worker, launching: bool) void {
+        const retry = if (self.proxy_failed_at) |at| launching and platform.clock.monotonicMs() - at >= proxy_retry_ms else false;
+        if (!self.proxy_stale.swap(false, .acq_rel) and !retry) return;
+        self.proxy_failed_at = null;
+        const saved = @import("../settings_bridge.zig").load(self.io) catch |err| {
+            std.log.warn("system proxy not read, keeping the last one: {t}", .{err});
+            self.proxy_failed_at = platform.clock.monotonicMs();
+            return;
+        };
+        self.proxy = saved orelse .{};
         self.applyProxy() catch |err| std.log.warn("system proxy for new apps: {t}", .{err});
     }
 
@@ -857,7 +870,7 @@ pub const Worker = struct {
             _ = c.pthread_mutex_unlock(&self.mutex);
             if (replaced) self.applyProxy() catch |err| std.log.warn("launch environment: {t}", .{err});
             // Nothing starts with a proxy that is known to be out of date.
-            if (commands.items.len != 0) self.updateProxy();
+            if (commands.items.len != 0) self.updateProxy(true);
             var cmds = commands;
             for (cmds.items) |cmd| {
                 self.execute(cmd) catch |err| {
@@ -900,7 +913,7 @@ pub const Worker = struct {
                     if (old) |previous| previous.destroy();
                 } else |err| std.log.warn("desktop scan: {}", .{err});
             }
-            self.updateProxy();
+            self.updateProxy(false);
             var fds = [_]c.struct_pollfd{
                 .{ .fd = self.wake_worker, .events = c.POLLIN, .revents = 0 },
                 .{ .fd = watcher.fd, .events = c.POLLIN, .revents = 0 },
