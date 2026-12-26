@@ -311,6 +311,7 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     if (!kept) old.deinit();
     if (self.app) |*app| Worker.signal(app.worker.wake_main);
     live.changed(self);
+    self.screen_off.update(self);
 }
 
 /// True when `old` was kept because its displays are the ones that work.

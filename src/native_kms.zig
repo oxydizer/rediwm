@@ -34,6 +34,8 @@ pub const Kms = struct {
     device_id: c_int = -1,
     requested: bool = false,
     started: bool = false,
+    /// Idle: they are to come back, outside of the input that asked for it.
+    relighting: bool = false,
     cpu_stale: bool = false,
     repair_enabled: bool = false,
     timing_enabled: bool = false,
@@ -265,8 +267,55 @@ pub const Kms = struct {
         return true;
     }
 
+    fn setDark(server: [*c]Server, dark: bool) callconv(.c) void {
+        const self = backend(server);
+        if (self.session == null or self.fd < 0 or !self.started) return;
+        if (dark) {
+            server.*.displays_darkening = !server.*.displays_dark;
+            self.darken();
+        } else {
+            if (server.*.displays_darkening) {
+                // Still on, so nothing has to come back.
+                server.*.displays_darkening = false;
+                return @import("native_idle.zig").idleChanged(server);
+            }
+            if (!server.*.displays_dark or self.relighting) return;
+            // The hot-plug path looks for the displays afresh. It closes the
+            // input devices, too, which an event of theirs must not do.
+            self.relighting = true;
+            if (c.wl_event_source_timer_update(self.reprobe, 1) != 0) self.fail();
+        }
+    }
+
+    fn darken(self: *Kms) void {
+        if (!self.server.displays_darkening) return;
+        for (self.active()) |*output| if (output.pending) return;
+        self.server.displays_darkening = false;
+        self.cancelLate();
+        const server = self.server;
+        // As in front of another session: nothing is shown, so nothing can be
+        // captured, and a lock covers everything at once.
+        server.capture_suspended = true;
+        if (server.clipboard_access_changed) |notify| notify(server.seat);
+        for (self.active()) |*output| output.stop();
+        // One that is still lit shows the desktop: no lock covers that.
+        if (server.failed != 0) return self.fail();
+        server.displays_dark = true;
+        for (self.active()) |*output| {
+            output.enabled = false;
+            output.tried = false;
+        }
+        c.lock_presented(server, c.lock_ticket(server));
+    }
+
     fn submitReady(self: *Kms, may_hold: bool) bool {
         if (self.fd < 0) return true;
+        self.darken();
+        if (self.server.failed != 0) return false;
+        if (self.server.displays_dark) {
+            c.lock_presented(self.server, c.lock_ticket(self.server));
+            return true;
+        }
         for (self.active()) |*output| {
             if (output.pending or !output.dirty) continue;
             if (self.late_timer != null) {
@@ -361,6 +410,7 @@ pub const Kms = struct {
             if (self.origin_enabled) server.causal_origin = causalOrigin;
         }
         server.request_frame = requestFrame;
+        server.set_dark = setDark;
         if (!c.desktop_configure(server, self.host)) return false;
         if (self.started) c.output_resized(server);
         if (self.session != null) {
@@ -420,6 +470,7 @@ pub const Kms = struct {
                 @import("native_repaint_origin.zig").emit(server, .kms_show_first_frame_2);
             }
             self.started = true;
+            @import("native_idle.zig").returned(server);
             c.ready(server);
             return true;
         }
@@ -427,12 +478,16 @@ pub const Kms = struct {
         for (self.active()) |*output| {
             if (!output.pending) output.dirty = true;
         }
+        @import("native_idle.zig").returned(server);
         return self.submit();
     }
 
     fn disableOutput(self: *Kms) void {
         if (self.fd < 0) return;
         const server = self.server;
+        server.displays_dark = false;
+        server.displays_darkening = false;
+        self.relighting = false;
         server.capture_suspended = true;
         if (server.clipboard_access_changed) |notify| notify(server.seat);
         server.idle_probe = null;
@@ -816,12 +871,14 @@ fn seatEvent(fd: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
 fn probe(data: ?*anyopaque) callconv(.c) c_int {
     const kms = from(data);
     if (!kms.requested or kms.fd < 0) return 0;
+    // Some displays leave when they go off. All are looked for on the way back.
+    if (kms.server.displays_dark and !kms.relighting) return 0;
     // Probe without changing the active controllers. Reacquire a fresh
     // descriptor only when the layout actually changes, so outstanding
     // events from the previous configuration cannot target the new one.
     var paths: Paths = undefined;
     const count = c.kms_discover(kms.fd, false, kms.host, &paths, &kms.inventory);
-    if (count >= 0 and kms.unchanged(paths[0..@intCast(count)])) return 0;
+    if (count >= 0 and !kms.relighting and kms.unchanged(paths[0..@intCast(count)])) return 0;
     kms.disableOutput();
     if (kms.server.failed != 0 or !kms.openCard()) kms.fail();
     return 0;

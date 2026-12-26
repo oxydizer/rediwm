@@ -443,7 +443,14 @@ const Input = struct {
     fn process(self: *Input) bool {
         if (c.libinput_dispatch(self.context) < 0) return false;
         while (c.libinput_get_event(self.context)) |event| {
-            const ok = self.handle(event);
+            const kind = c.libinput_event_get_type(event);
+            // While the displays are off, nobody sees what input would do, so
+            // it only wakes them. That opens the devices afresh, and with them
+            // the modifiers and what is held.
+            const ok = if (self.seat.server.*.displays_dark and kind != c.LIBINPUT_EVENT_DEVICE_ADDED and kind != c.LIBINPUT_EVENT_DEVICE_REMOVED) woken: {
+                c.idle_activity(self.seat);
+                break :woken true;
+            } else self.handle(event);
             c.libinput_event_destroy(event);
             if (!ok) return false;
         }

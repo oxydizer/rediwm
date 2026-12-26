@@ -60,6 +60,9 @@ struct seat {
   bool inhibited;
   /* Asked for over D-Bus, without a surface. */
   bool held_awake;
+  uint64_t last_input_ns;
+  /* Someone records the screen or takes a picture, which needs lit displays. */
+  bool recorded;
   struct activation activation;
   struct pointer_protocols protocols;
   struct cursor cursor;

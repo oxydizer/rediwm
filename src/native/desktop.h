@@ -143,6 +143,8 @@ struct desktop_host {
   bool (*touch_output)(void *context, const char *id, char *name, size_t capacity);
   /* Outputs, input devices or workspaces changed. Optional; only a note. */
   void (*state_changed)(void *context);
+  /* Something keeps the session awake, or no longer; or it is back in front. */
+  void (*idle_changed)(void *context);
   bool (*step)(void *context, int width, int height, bool wake, int *delay);
   bool (*paint)(void *context, uint32_t *pixels);
   void (*motion)(void *context, double x, double y, bool inside);
@@ -216,6 +218,12 @@ bool desktop_hardware_active(void *server);
 void desktop_keep_awake(void *server, bool awake);
 /* As if there had been input. */
 void desktop_note_activity(void *server);
+/* Since the last input. `held`: something keeps the session awake, or another
+   session is in front. */
+uint64_t desktop_idle_ns(void *server, bool *held);
+bool desktop_displays_dark(void *server);
+bool desktop_displays_darkening(void *server);
+void desktop_set_displays_dark(void *server, bool dark);
 bool desktop_keyboard_group_available(void *server);
 bool desktop_set_keyboard_group(void *server, uint32_t group);
 bool desktop_pointer_settings_available(void *server);

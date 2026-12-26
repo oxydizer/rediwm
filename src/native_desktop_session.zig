@@ -45,6 +45,11 @@ pub fn x11Display(context: ?*anyopaque, number: [*c]const u8) callconv(.c) bool 
     return true;
 }
 
+pub fn idleChanged(context: ?*anyopaque) callconv(.c) void {
+    const self = from(context);
+    self.screen_off.update(self);
+}
+
 pub fn sessionReady(context: ?*anyopaque) callconv(.c) bool {
     const self = from(context);
     var map = self.app.?.worker.cloneChildEnv() catch return false;

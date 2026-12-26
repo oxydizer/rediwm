@@ -80,7 +80,7 @@ drmModeResPtr drmModeGetResources(int fd) {
   bool hotplug = !strcmp(scenario, "hotplug") || !strcmp(scenario, "stacked");
   configured = !strcmp(scenario, "settings");
   settings_app = !strcmp(scenario, "settings-app");
-  bool pair = configured || settings_app || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
+  bool pair = configured || settings_app || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "dark") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
   if (!live) dual = pair && connected == 2;
   result->count_crtcs = result->count_connectors = pair ? 2 : 1;
   result->crtcs = malloc(2 * sizeof(uint32_t));
@@ -331,6 +331,13 @@ int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
     event("enabled", front[index]);
   } else {
     assert(front[index] && !count && !mode);
+    static bool refused;
+    if (!strcmp(scenario, "stuck") && !refused) {
+      refused = true;
+      event("stuck", index);
+      errno = EIO;
+      return -1;
+    }
     queued[index] = front[index] = 0;
     event("disabled", index);
   }

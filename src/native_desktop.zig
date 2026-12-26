@@ -151,6 +151,7 @@ pub const Host = struct {
     session_clients: native_session.Clients = .{},
     settings_portal: SettingsPortal.Service = .{},
     keep_awake: @import("native_keep_awake.zig") = .{},
+    screen_off: @import("native_screen_off.zig") = .{},
     xserver: @import("native_xserver.zig") = .{},
     power: ?PowerLink = null,
     power_actions: ?NativePower = null,
@@ -240,6 +241,7 @@ pub const Host = struct {
     const startX11 = session_callbacks.startX11;
     const x11Display = session_callbacks.x11Display;
     const sessionReady = session_callbacks.sessionReady;
+    const idleChanged = session_callbacks.idleChanged;
     const announceLock = session_callbacks.announceLock;
     const wantsInhibitor = session_callbacks.wantsInhibitor;
     const lockForSleep = session_callbacks.lockForSleep;
@@ -422,6 +424,7 @@ pub const Host = struct {
             };
         }
         // Begin before activation publication or autostart can launch a client.
+        self.screen_off.start(self);
         self.keep_awake.start(self) catch |err| std.log.warn("apps cannot keep the session awake: {t}", .{err});
         self.settings_portal.start(self.verifiedLogin(), self.loop, self.io, self.env, if (self.preferences) |*prefs| prefs.compositor.dark_mode else false) catch |err|
             std.log.warn("native Settings portal unavailable: {t}", .{err});
@@ -583,6 +586,7 @@ pub const Host = struct {
         self.session_clients.deinit();
         self.settings_portal.deinit();
         self.keep_awake.deinit();
+        self.screen_off.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
         self.brightness.deinit(self);
@@ -735,6 +739,7 @@ pub fn main(init: std.process.Init) u8 {
         .touch_info = if (kms) Host.touchInfo else null,
         .touch_output = if (kms) Host.touchOutput else null,
         .state_changed = @import("native_settings.zig").stateChanged,
+        .idle_changed = Host.idleChanged,
         .step = Host.step,
         .paint = Host.paint,
         .motion = Host.motion,
@@ -846,6 +851,7 @@ test {
     _ = @import("native_recording.zig");
     _ = @import("taskbar/native_tooltip.zig");
     _ = @import("brightness.zig");
+    _ = @import("native_screen_off.zig");
     _ = @import("taskbar/native_osd.zig");
     _ = @import("taskbar/native_switcher_paint.zig");
     _ = @import("session/native_battery.zig");
