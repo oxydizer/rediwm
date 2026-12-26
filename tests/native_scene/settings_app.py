@@ -90,7 +90,18 @@ class Settings:
         self.path = path.with_name("settings." + path.name)
         self.source = source
         self.process = launch(command, env=env)
-        wait(lambda: self.settled(), "Settings drew its first page", 30)
+        self.fills(1280)
+        # Drawn is not mapped yet: until then a click goes to the desktop.
+        wait(self.takes_input, "the window takes input", 30)
+
+    def fills(self, width):
+        """Settled at the size of the display, so its boxes are where they will stay."""
+        wait(lambda: (self.settled() or {}).get("width") == width, f"Settings {width} wide", 30)
+
+    def takes_input(self):
+        self.click("settings_search")
+        time.sleep(.1)
+        return self.widget("settings_search")["is_focused"]
 
     def tree(self):
         try:
@@ -259,9 +270,11 @@ def check_displays(clint, ui, displays):
     assert displays.count("enabled") == enabled, "a scale change blanked the display"
     wait(lambda: ui.settled() and ui.chosen("scale") == "125%", "Settings shows the scale")
     # The window followed the smaller display, and its widgets still answer.
+    ui.fills(1024)
     ui.choose("scale", "100%")
     wait(lambda: clint.saved_output("NATIVE-1").get("scale") == 1, "scale back")
     wait(lambda: clint.output("NATIVE-1")["logical_width"] == 1280, "scale back in effect")
+    ui.fills(1280)
 
     ui.choose("refresh_rate", "75")
     wait(lambda: clint.saved_output("NATIVE-1").get("refresh_mhz") == 75000, "refresh rate saved")
@@ -445,8 +458,10 @@ def check_outside_changes(clint, ui, displays):
     wait(lambda: clint.output("NATIVE-1")["scale"] == 1.25, "scale from an editor")
     clint.next_change()
     wait(lambda: ui.settled() and ui.chosen("scale") == "125%", "Settings shows the editor's scale")
+    ui.fills(1024)
     clint.write(clint.config.read_text().replace("scale = 1.25", "scale = 1", 1))
     wait(lambda: clint.output("NATIVE-1")["scale"] == 1, "scale back")
+    ui.fills(1280)
     # A broken file changes nothing; the next good one does.
     good = clint.config.read_text()
     clint.write(good + "\n[[outputs]\nscale = = 3\n")
@@ -467,6 +482,7 @@ def check_outside_changes(clint, ui, displays):
     wait(lambda: clint.output("NATIVE-1")["width"] == 1024, "a mode it does have")
     clint.edit("width = 1024\nheight = 768\nrefresh_mhz = 60000", mode)
     wait(lambda: clint.output("NATIVE-1")["refresh_mhz"] == 75000, "file as before")
+    ui.fills(1280)
 
 
 def taskbar_color(clint, displays, storage):
