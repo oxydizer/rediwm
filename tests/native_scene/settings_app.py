@@ -855,6 +855,37 @@ def check_proxy(clint, ui, root):
     wait(lambda: started() == inherited, "no proxy but the one of the session")
 
 
+def check_closing(clint, ui, root, again):
+    """Closing right after two changes: both are stored in order, Clint hears of
+    the last one, and the next window opens after that and shows it."""
+    ui.page("network")
+    ui.choose("proxy_mode", "Manual")
+    wait(lambda: ui.settled() and ui.find("proxy_http_host"), "manual proxy")
+    ui.click("proxy_apply")
+    ui.click("proxy_http_host")
+    ui.key(107)  # End
+    ui.key(46)  # a.bc
+    ui.click("proxy_apply")
+    old = ui.process
+    ui.inject("k", KEY_ALT, 1)
+    ui.key(62)  # Alt+F4 closes the window
+    ui.inject("k", KEY_ALT, 0)
+    time.sleep(.3)
+    assert old.poll() is None, "it did not stay to store them"
+    ui = again()
+    assert old.poll() is not None, "two Settings at once"
+    made = root / "environment"
+    script = "import os, sys; open(sys.argv[1] + '.new', 'w').write(os.environ.get('http_proxy', '')); os.rename(sys.argv[1] + '.new', sys.argv[1])"
+    made.unlink(missing_ok=True)
+    clint.ipc.request(raw_cmd={"version": 1, "id": 5, "command": "spawn", "params": {"argv": [sys.executable, "-c", script, str(made)]}})
+    wait(made.exists, "a new app")
+    assert made.read_text() == "http://a.bc:3128", made.read_text()
+    ui.page("network")
+    wait(lambda: ui.settled() and ui.find("proxy_mode"), "proxy page")
+    assert ui.chosen("proxy_mode") == "Manual"
+    return ui
+
+
 def check_preview(clint):
     before = clint.config.read_text()
     with IPCClient(clint.path) as other:
@@ -942,7 +973,8 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     clint = Clint(path, Path(env["REDIWM_CONFIG"]))
     wait(lambda: len(clint.state()["touchscreens"]) == 1, "devices")
     check_state(clint)
-    ui = Settings(path, source, launch, [binary.parent / "rediwm-settings", "--page", "displays"], env)
+    command = [binary.parent / "rediwm-settings", "--page", "displays"]
+    ui = Settings(path, source, launch, command, env)
     check_displays(clint, ui, displays)
     check_output_requests(clint, displays)
     check_save_failure(clint, displays)
@@ -962,6 +994,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_held_touch(clint, ui, path.parent)
     check_nonsense(clint, server)
     check_lock(clint, launch, env, locker)
+    ui = check_closing(clint, ui, root, lambda: Settings(path, source, launch, command, env))
     check_idle(server, displays)
     assert ui.settled(), "Settings is still there"
     server.terminate()

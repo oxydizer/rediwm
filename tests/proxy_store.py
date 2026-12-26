@@ -54,12 +54,21 @@ def run(helper, tmp):
     assert all(process.poll() is None for process in waiting) and saved() == "second.test"
     fcntl.flock(lock, fcntl.LOCK_UN)
     assert [process.wait(10) for process in waiting] == [0, 0] and saved() == "newest.test"
+    # A value was taken, and its process ended before it was stored. An older
+    # one does not come after it, and the next one does.
+    (runtime / "rediwm-proxy.lock").write_text("%020d" % 550)
+    assert start("older.test", 540).wait(10) == 0 and saved() == "newest.test"
+    assert start("next.test", 560).wait(10) == 0 and saved() == "next.test"
+    # Whoever cannot read the note stores nothing.
+    (runtime / "rediwm-proxy.lock").write_text("half a no")
+    assert start("unordered.test", 570).wait(10) != 0 and saved() == "next.test"
+    (runtime / "rediwm-proxy.lock").write_text("")
     # One that hangs ends by itself, and is no success.
     fcntl.flock(lock, fcntl.LOCK_EX)
     began = time.monotonic()
-    assert start("stuck.test", 600).wait(10) != 0 and 3 < time.monotonic() - began < 6
+    assert start("stuck.test", 600).wait(10) != 0 and 1 < time.monotonic() - began < 4
     os.close(lock)
-    assert saved() == "newest.test"
+    assert saved() == "next.test"
     print("PASS proxy store: in order and bounded, also with two windows")
 
 

@@ -324,11 +324,14 @@ pub fn settingsShows(server: *const Host, page: Page) bool {
 pub fn finishSaves(server: *Host) void {
     const io = server.io;
     const started = std.Io.Clock.awake.now(io);
+    // A helper that is still storing a proxy must not outlive this: nobody
+    // would tell the compositor about it.
+    const limit: i64 = if (server.proxy_saving) 1000 * (@import("../settings_bridge.zig").save_seconds + 1) else 5000;
     while (true) {
         server.wl_server.loop.dispatch(0) catch return;
         server.wl_server.loop.dispatchIdle();
         if (server.idle() and server.theme_job == null) return;
-        if (started.durationTo(std.Io.Clock.awake.now(io)).toMilliseconds() > 5000) return log.warn("closed with a change still pending", .{});
+        if (started.durationTo(std.Io.Clock.awake.now(io)).toMilliseconds() > limit) return log.warn("closed with a change still pending", .{});
         server.wl_server.loop.dispatch(20) catch return;
     }
 }

@@ -56,9 +56,10 @@ pub fn main(init: std.process.Init) !void {
         .min_width = ControlCenter.min_width,
         .min_height = ControlCenter.min_height,
     });
-    // Another launch must get a window of its own from here on.
+    // Another launch must get a window of its own from here on. While a proxy is
+    // being stored it waits for that, so it never shows or changes an old one.
     single.detach();
-    single.close();
+    if (!server.proxy_saving) single.close();
     cc.flushSliderLive();
     server.finishSaves();
 }

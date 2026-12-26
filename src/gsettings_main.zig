@@ -18,9 +18,10 @@ pub fn main(init: std.process.Init) !void {
         const bytes = try input.interface.allocRemaining(arena, .limited(bridge.limit));
         const config = try bridge.decode(arena, bytes);
         const order = try Order.enter(init.minimal.environ);
-        if (order.newer(applied)) return;
-        try proxy.write(&config);
-        return order.written(applied);
+        // Noted before anything is stored. If this process ends halfway, an
+        // older value still cannot follow.
+        if (!try order.take(applied)) return;
+        return proxy.write(&config);
     }
     if (args.len == 3) {
         const border = if (std.mem.eql(u8, args[2], "border")) true else if (std.mem.eql(u8, args[2], "buttons")) false else return error.InvalidMode;
@@ -38,11 +39,12 @@ pub fn main(init: std.process.Init) !void {
 /// one. A Settings window that is closing can still have some to do while the
 /// next window is already open.
 const Order = struct {
-    fd: c_int = -1,
+    fd: c_int,
 
-    /// Held until this process ends.
+    /// Held until this process ends. Without a runtime directory nothing could
+    /// tell which value is newer, so nothing is stored.
     fn enter(environ: std.process.Environ) !Order {
-        const runtime = environ.getPosix("XDG_RUNTIME_DIR") orelse return .{};
+        const runtime = environ.getPosix("XDG_RUNTIME_DIR") orelse return error.NoRuntimeDirectory;
         var path: [4096]u8 = undefined;
         const name = try std.fmt.bufPrintSentinel(&path, "{s}/rediwm-proxy.lock", .{runtime}, 0);
         const fd = std.c.open(name, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true, .NOFOLLOW = true }, @as(c_uint, 0o600));
@@ -51,18 +53,21 @@ const Order = struct {
         return .{ .fd = fd };
     }
 
-    fn newer(self: Order, applied: u64) bool {
-        var text: [32]u8 = undefined;
-        const got = if (self.fd < 0) return false else std.c.pread(self.fd, &text, text.len, 0);
-        if (got <= 0) return false;
-        const last = std.fmt.parseInt(u64, std.mem.trim(u8, text[0..@intCast(got)], " \n"), 10) catch return false;
-        return last > applied;
-    }
+    const digits = 20;
 
-    fn written(self: Order, applied: u64) !void {
-        if (self.fd < 0) return;
-        var text: [32]u8 = undefined;
-        const line = try std.fmt.bufPrint(&text, "{d: <20}\n", .{applied});
+    /// False when a newer value was applied already. The note has one size, so
+    /// a new one replaces the old one whole; anything else in the file is an
+    /// error, and not an empty file.
+    fn take(self: Order, applied: u64) !bool {
+        var text: [digits + 1]u8 = undefined;
+        const got = std.c.pread(self.fd, &text, text.len, 0);
+        if (got < 0) return error.LockFailed;
+        if (got != 0) {
+            const last = try std.fmt.parseInt(u64, text[0..@intCast(got)], 10);
+            if (last > applied) return false;
+        }
+        const line = try std.fmt.bufPrint(&text, "{d:0>20}", .{applied});
         if (std.c.pwrite(self.fd, line.ptr, line.len, 0) != line.len) return error.LockFailed;
+        return true;
     }
 };
