@@ -22,7 +22,7 @@ pub const Section = struct {
                 .name = @tagName(id),
                 .kind = .{ .button = data },
                 .height = .{ .fixed = panel.metrics.control_height },
-                .width = .{ .fixed = ui.measure.buttonWidth(data, panel.metrics.disclosure_width, cc.toplevel.render_scale) },
+                .width = .{ .fixed = ui.measure.buttonWidth(data, panel.metrics.disclosure_width, cc.window.scale) },
             },
             content,
         };

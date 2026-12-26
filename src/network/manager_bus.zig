@@ -83,7 +83,8 @@ pub fn changed(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) !void
         self.state = try body.uint32();
         self.publishOffline();
     }
-    const settings_open = if (self.server.input.open_control_center) |cc| cc.showingPage(.network) else false;
+    const settings_open = self.server.settingsShows(.network);
+    const popup_open = if (@import("../service_host.zig").in_settings) false else self.server.input.open_wifi != null;
     // Adapters and cables coming and going decide which taskbar items show;
     // access-point churn does not, so it only matters while a page is open.
     const iface = msg.headers.interface orelse "";
@@ -94,5 +95,5 @@ pub fn changed(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) !void
         var body = msg.body;
         topology = topology or std.mem.indexOf(u8, try body.objectPath(), "/AccessPoint/") == null;
     }
-    if (topology or self.server.input.open_wifi != null or settings_open or self.busy or self.wired_pending != null) self.fetch();
+    if (topology or popup_open or settings_open or self.busy or self.wired_pending != null) self.fetch();
 }

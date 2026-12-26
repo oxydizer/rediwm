@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const Output = @import("../Output.zig");
-const ControlCenter = @import("../control_center/panel.zig").ControlCenter;
 const StartMenu = @import("../start_menu/panel.zig").StartMenu;
 const PowerMenu = @import("../power_menu.zig").PowerMenu;
 const Taskbar = @import("../Taskbar.zig");
@@ -107,44 +106,17 @@ pub fn syncStartMenu(output: *Output) void {
     if (output.start_menu) |start_menu| start_menu.relayout();
 }
 
-/// Opens or raises settings, reversing an in-flight close if needed.
-/// Opens the settings window on this output, or raises (and restores) the
-/// existing one wherever it is. It keeps its page, position and size.
-pub fn toggleControlCenter(output: *Output) void {
-    if (output.server.input.open_wifi) |popup| popup.output.closeWifi();
-    if (output.server.input.open_transfers) |popup| popup.output.closeTransfers();
-    if (output.server.input.open_battery) |popup| popup.output.closeBattery();
-    if (output.server.input.open_calendar) |calendar| calendar.output.closeCalendar();
-    if (output.start_menu != null) output.closeStartMenu();
-    if (output.power_menu != null) output.closePowerMenu();
-    if (output.server.input.open_control_center) |cc| {
-        cc.present();
-    } else {
-        _ = ControlCenter.create(output.server, output.wlr_output) catch |err| {
-            log.err("openControlCenter: could not create settings window: {}", .{err});
-        };
-    }
-    output.wlr_output.scheduleFrame();
-    if (output.server.ipc) |ipc| ipc.wait_mgr.checkAll();
-}
+/// Opens Settings on this output, or raises the window that is open.
+pub const openSettings = @import("../session/settings_app.zig").open;
 
 /// Opens Settings on its Network page.
 pub fn openNetworkSettings(output: *Output) void {
-    output.toggleControlCenter();
-    if (output.server.input.open_control_center) |cc| cc.selectPage(.network);
+    output.openSettings(.{ .page = .network });
 }
 
 /// Opens Settings on its Region & Language page (the input source list).
 pub fn openInputSettings(output: *Output) void {
-    output.toggleControlCenter();
-    if (output.server.input.open_control_center) |cc| cc.selectPage(.region);
-}
-
-/// Closes the settings window, like its titlebar close button.
-pub fn closeControlCenter(output: *Output) void {
-    const cc = output.server.input.open_control_center orelse return;
-    cc.close();
-    output.wlr_output.scheduleFrame();
+    output.openSettings(.{ .page = .region });
 }
 
 /// Opens (creating one if needed) or closes the power menu modal, and closes

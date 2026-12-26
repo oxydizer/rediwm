@@ -216,7 +216,7 @@ pub fn failed(self: *Self, message: []const u8) void {
 
 pub fn refreshSettings(self: *Self) void {
     const server = self.server orelse return;
-    if (server.input.open_control_center) |cc| if (cc.showingPage(.power)) cc.refresh();
+    server.settingsChanged();
 }
 
 fn batteryActions(self: *Self) void {

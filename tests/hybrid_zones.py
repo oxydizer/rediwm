@@ -37,7 +37,7 @@ def zone_wallpapers(s, w, top, seam):
     def open_zone(first):
         ipc.click_at(w - 144, (top if first else seam + 4) + 16)
         ipc.wait_for_panel_settled("control_center")
-        return next(win["id"] for win in ipc.get_windows() if win["backend"] == "shell")
+        return next(win["id"] for win in ipc.get_windows() if win["app_id"] == "rediwm-settings")
 
     def choose(first, color):
         label = "a" if first else "b"
@@ -97,7 +97,7 @@ def run(tmp):
         ui.click("zone_arrangement", fraction=0.5)
         pair = wait_for(lambda: s.workspace(1).get("zones"), "split into rows")
         assert pair["first"]["zoom"] == 70 and pair["second"]["zoom"] == 100
-        ipc.close_window(next(w["id"] for w in ipc.get_windows() if w["backend"] == "shell"))
+        ipc.close_window(next(w["id"] for w in ipc.get_windows() if w["app_id"] == "rediwm-settings"))
         output = ipc.get_outputs()[0]
         w = output["logical_width"]
         top = output.get("top_exclusion", 0)
@@ -301,7 +301,7 @@ def reconnect(tmp):
         ui.scroll_into_view("zone_arrangement")
         ui.click("zone_arrangement", fraction=.5)
         wait_for(lambda: s.workspace(ws).get("zones"), "split the home display")
-        ipc.close_window(next(w["id"] for w in ipc.get_windows() if w["backend"] == "shell"))
+        ipc.close_window(next(w["id"] for w in ipc.get_windows() if w["app_id"] == "rediwm-settings"))
         lower = s.launch("zone-right-main")
         ipc.click_at(620, 15, output=home["name"])
         upper = s.launch("zone-right-strip")
@@ -332,7 +332,7 @@ def x11(tmp):
         ui.scroll_into_view("zone_arrangement")
         ui.click("zone_arrangement", fraction=.5)
         wait_for(lambda: s.workspace(1).get("zones"), "split")
-        ipc.close_window(next(w["id"] for w in ipc.get_windows() if w["backend"] == "shell"))
+        ipc.close_window(next(w["id"] for w in ipc.get_windows() if w["app_id"] == "rediwm-settings"))
         lower, lower_log = launch_gtk(s, "zone-x11-lower")
         ipc.click_at(620, 15)
         upper, upper_log = launch_gtk(s, "zone-x11-upper")

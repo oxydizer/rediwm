@@ -301,7 +301,7 @@ pub fn apply(server: *Server, snapshot: *Snapshot) bool {
     }
     manager.tiler.flushNow(server);
     manager.refresh(server);
-    if (server.input.open_control_center) |cc| cc.refresh();
+    server.settingsChanged();
     if (snapshot.focus) |id| if (server.findToplevelById(id)) |top| {
         if (!top.minimized) {
             manager.reveal(top);

@@ -236,6 +236,7 @@ def cancellation_check(root, env, binary):
     local_bin = root / 'fixture-bin'
     local_bin.mkdir()
     shutil.copy2(binary, local_bin / 'rediwm')
+    shutil.copy2(Path(binary).with_name('rediwm-settings'), local_bin / 'rediwm-settings')
     pid_file = root / 'helper-pids'
     helper = local_bin / 'rediwm-keys'
     helper.write_text('#!/bin/sh\n/bin/sleep 120 &\nprintf "%s %s\\n" "$$" "$!" > ' + str(pid_file) + '\nwait\n')

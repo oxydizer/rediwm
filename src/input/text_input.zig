@@ -142,7 +142,7 @@ pub fn keyboardGrab(self: *Self, keyboard: *wlr.Keyboard, purpose: GrabPurpose) 
     const input = &self.server.input;
     if (self.server.locker != null or self.server.polkit_dialog != null) return null;
     if (purpose == .new_input and (self.server.switcher.active() or self.server.world.overview.active() or
-        input.open_volume != null or input.open_wifi != null or input.open_transfers != null or input.open_battery != null or input.open_calendar != null or input.open_start_menu != null or (if (input.open_control_center) |cc| cc.hasKeyboardFocus() else false) or input.open_power_menu != null)) return null;
+        input.open_volume != null or input.open_wifi != null or input.open_transfers != null or input.open_battery != null or input.open_calendar != null or input.open_start_menu != null or input.open_power_menu != null)) return null;
     const method = self.method orelse return null;
     const grab = self.grab orelse return null;
     if (keyboard.base.getVirtualKeyboard()) |virtual| {
@@ -528,8 +528,7 @@ pub fn updatePopups(self: *Self) void {
             const active = self.active orelse break :visible false;
             const field: ?shell.Anchor = if (active == .shell) shell.anchor(self.server, active.shell) orelse break :visible false else null;
             if (self.server.locker != null or self.server.polkit_dialog != null or self.server.switcher.active() or self.server.world.overview.active()) break :visible false;
-            if (field == null and (panels.open_start_menu != null or panels.open_volume != null or panels.open_wifi != null or panels.open_transfers != null or panels.open_battery != null or panels.open_calendar != null or panels.open_power_menu != null or
-                (if (panels.open_control_center) |cc| cc.hasKeyboardFocus() else false))) break :visible false;
+            if (field == null and (panels.open_start_menu != null or panels.open_volume != null or panels.open_wifi != null or panels.open_transfers != null or panels.open_battery != null or panels.open_calendar != null or panels.open_power_menu != null)) break :visible false;
             if (!popup.popup.surface.mapped) break :visible false;
             const surface = active.surface();
             var sx: i32 = 0;

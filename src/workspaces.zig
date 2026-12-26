@@ -369,10 +369,7 @@ fn announceMode(server: *Server) void {
     var bars = server.outputs.iterator(.forward);
     while (bars.next()) |output| if (output.taskbar) |bar| bar.applyDesktopMode();
     server.input.window_menu.desktopModeChanged();
-    if (server.input.open_control_center) |cc| {
-        cc.shortcuts.cancel();
-        cc.refresh();
-    }
+    server.settingsChanged();
 }
 
 fn assignOutputs(self: *Self, server: *Server) void {

@@ -175,7 +175,7 @@ pub fn merge(server: *Server, id: u8) void {
     workspaces.tiler.motions[companion - 1] = .{};
     if (workspaces.slots[id - 1].zones) |pair| pair.deinit(gpa);
     workspaces.slots[id - 1].zones = null;
-    if (server.input.open_control_center) |cc| @import("control_center/sections/zone_wallpaper.zig").workspaceMerged(cc, id);
+    server.settingsChanged();
 }
 
 /// Fit a newly mapped floating window, or a Classic window whose header
@@ -257,7 +257,7 @@ pub fn changed(server: *Server, id: u8) void {
     syncUnmanaged(server);
     if (server.scene_outputs.get(out.wlr_output)) |scene| scene.damageWhole();
     server.scheduleFrames();
-    if (server.input.open_control_center) |cc| if (cc.showingPage(.desktop)) cc.refresh();
+    server.settingsChanged();
 }
 
 pub fn panChanged(server: *Server, id: u8) void {
@@ -322,4 +322,19 @@ pub fn round(value: f64) i32 {
 }
 pub fn f(value: anytype) f64 {
     return @floatFromInt(value);
+}
+
+/// Null: the desktop's own wallpaper.
+pub fn setWallpaper(server: *Server, id: u8, path: ?[]const u8) !void {
+    const workspaces = &server.world.workspaces;
+    const zone = edit(workspaces, id) orelse return error.UnknownZone;
+    const owned = if (path) |value| try gpa.dupe(u8, value) else null;
+    if (zone.wallpaper) |old| gpa.free(old);
+    zone.wallpaper = owned;
+    if (workspaces.slots[owner(id) - 1].output) |out| {
+        if (out.workspace_id == owner(id)) out.zone_headers.wallpapers.forZone(id).clear();
+    }
+    if (server.layout_autosave) |save| save.touch(&.{owner(id)});
+    server.settingsChanged();
+    server.scheduleFrames();
 }

@@ -639,10 +639,6 @@ pub const Desktop = struct {
         if (seat.keyboard_state.focused_surface) |previous| {
             if (@import("../Toplevel.zig").fromSurface(self.server, previous)) |toplevel| toplevel.setActivated(false);
         }
-        // A compositor-drawn window holds the keyboard without a surface.
-        if (self.server.world.toplevels.first()) |toplevel| {
-            if (toplevel.backend == .shell) toplevel.setActivated(false);
-        }
         // Clients see a leave, and the text-input relay deactivates any IME.
         seat.keyboardClearFocus();
     }
@@ -874,8 +870,7 @@ pub const Desktop = struct {
             fn f(ctx: ?*anyopaque) anyerror!void {
                 const server = from(ctx).server;
                 const output = server.getDefaultOutput() orelse return;
-                output.toggleControlCenter();
-                if (server.input.open_control_center) |cc| cc.selectPage(.desktop);
+                output.openSettings(.{ .page = .desktop });
             }
         }.f,
         .openAppearance = struct {

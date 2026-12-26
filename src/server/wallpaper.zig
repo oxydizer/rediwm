@@ -126,7 +126,7 @@ pub fn handleCatalogWake(fd: c_int, mask: wl.EventMask, server: *Server) c_int {
     // sync such as arch-run's linking them into ~/.local/share/icons before
     // moving the entries in), which the cached theme index has not seen.
     server.iconRefreshInstalled();
-    if (server.input.open_control_center) |cc| cc.refresh();
+    server.settingsChanged();
     var iterator = server.outputs.iterator(.forward);
     while (iterator.next()) |output| {
         output.dock.invalidate();
@@ -144,7 +144,8 @@ pub fn reloadWallpaper(server: *Server) void {
 }
 
 pub fn saveLoginTheme(server: *Server) void {
-    if (server.greeter_mode) return;
+    // A preview (`settings_preview`) is not kept; its end saves what is.
+    if (server.greeter_mode or server.settings_preview != null) return;
     const writer = server.login_appearance_writer orelse return;
     writer.queueTheme(ui_theme.global) catch |err| {
         log.warn("could not queue login appearance: {s}", .{@errorName(err)});
@@ -230,7 +231,7 @@ pub fn handleWallpaperWake(fd: c_int, mask: wl.EventMask, server: *Server) c_int
     // Removing the source from its own callback is safe; the worker is done.
     server.stopWallpaperLoad();
     server.reveal.onWallpaper();
-    if (server.input.open_control_center) |cc| cc.refresh();
+    server.settingsChanged();
     if (server.ipc) |ipc| ipc.wait_mgr.checkAll();
     return 0;
 }
@@ -258,7 +259,6 @@ pub fn handleIconWake(fd: c_int, mask: wl.EventMask, server: *Server) c_int {
     }
     if (server.notifications) |mgr| mgr.iconsReady();
     server.input.window_menu.iconsReady();
-    if (server.input.open_control_center) |cc| @import("../control_center/sections/appearance.zig").iconsReady(&cc.appearance);
     if (server.tray) |tray| tray.changed();
     server.scheduleFrames();
     return 0;

@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 
+from ipc_client import settings_process
 from printers import (SetupScheduler, CUPS_CONNECT_HOOK, request_attributes,
                       attribute, cups_ready, IPCClient, UIDriver, spawn_compositor,
                       stop_process, wait_for)
@@ -270,8 +271,11 @@ def native_tests():
 
 
 def helper_pids(compositor, zombies=False):
-    """rediwm-cups children of the compositor; a zombie counts only if asked."""
+    """rediwm-cups children of Settings; a zombie counts only if asked."""
     found = []
+    compositor = settings_process(compositor)
+    if compositor is None:
+        return found
     for entry in Path('/proc').iterdir():
         if not entry.name.isdigit():
             continue

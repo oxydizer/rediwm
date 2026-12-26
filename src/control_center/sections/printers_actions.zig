@@ -6,7 +6,7 @@ const panel = @import("../panel.zig");
 const cups = @import("../../printing/cups.zig");
 const ladder = @import("../../printing/ladder.zig");
 const driver_options = @import("../../printing/options.zig");
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const printers = @import("printers.zig");
 const Disclosure = printers.Disclosure;
 const PendingOption = printers.PendingOption;
@@ -90,7 +90,7 @@ pub fn copy(raw: ?*anyopaque, _: usize) void {
         output.writer.print("Recent job: state={s}; sheets={d}\n", .{ cups.jobState(job.state), job.sheets orelse -1 }) catch return;
         count += 1;
     };
-    @import("../../clipboard.zig").copyText(cc.server, output.written());
+    cc.copyText(output.written());
     cc.printers.copied = true;
     cc.refresh();
 }

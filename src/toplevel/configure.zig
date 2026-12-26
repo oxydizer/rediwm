@@ -18,7 +18,7 @@ pub fn setResizing(toplevel: *Toplevel, resizing: bool) void {
     toplevel.wakeCornerAccents();
     switch (toplevel.backend) {
         .xdg => |*adapter| _ = adapter.xdg_toplevel.setResizing(resizing),
-        .xwayland, .placeholder, .shell => {},
+        .xwayland, .placeholder => {},
     }
 }
 
@@ -41,15 +41,6 @@ pub fn requestSize(toplevel: *Toplevel, width: i32, height: i32) ConfigureWait {
             toplevel.syncChrome(true, nowMs()) catch {};
             return .none;
         },
-        .shell => |*shell| {
-            shell.client_width = @max(if (shell.control_center) |cc| cc.minimumWidth() else 1, width);
-            shell.client_height = @max(if (shell.control_center) |cc| cc.minimumHeight() else 1, height);
-            if (shell.control_center) |cc| cc.resize(shell.client_width, shell.client_height);
-            toplevel.positionDuringResize();
-            // Shell windows have no client commit to update their shadow.
-            toplevel.syncChrome(true, nowMs()) catch {};
-            return .none;
-        },
     };
 }
 
@@ -59,7 +50,7 @@ pub fn configureCompleted(toplevel: *const Toplevel, wait: ConfigureWait) bool {
         .x11_commit => false,
         .xdg_serial => |serial| switch (toplevel.backend) {
             .xdg => |*adapter| adapter.xdg_toplevel.base.current.configure_serial >= serial,
-            .xwayland, .placeholder, .shell => false,
+            .xwayland, .placeholder => false,
         },
     };
 }
@@ -67,14 +58,14 @@ pub fn configureCompleted(toplevel: *const Toplevel, wait: ConfigureWait) bool {
 pub fn scheduledSerial(toplevel: *const Toplevel) u32 {
     return switch (toplevel.backend) {
         .xdg => |*adapter| adapter.xdg_toplevel.base.scheduled_serial,
-        .xwayland, .placeholder, .shell => 0,
+        .xwayland, .placeholder => 0,
     };
 }
 
 pub fn ackSerial(toplevel: *const Toplevel) u32 {
     return switch (toplevel.backend) {
         .xdg => |*adapter| adapter.xdg_toplevel.base.current.configure_serial,
-        .xwayland, .placeholder, .shell => 0,
+        .xwayland, .placeholder => 0,
     };
 }
 
@@ -83,20 +74,19 @@ pub fn backendName(toplevel: *const Toplevel) []const u8 {
         .xdg => "xdg",
         .xwayland => "xwayland",
         .placeholder => "placeholder",
-        .shell => "shell",
     };
 }
 
 pub fn x11Class(toplevel: *const Toplevel) ?[]const u8 {
     return switch (toplevel.backend) {
-        .xdg, .placeholder, .shell => null,
+        .xdg, .placeholder => null,
         .xwayland => |*adapter| if (adapter.xsurface.class) |class| std.mem.span(class) else null,
     };
 }
 
 pub fn x11Instance(toplevel: *const Toplevel) ?[]const u8 {
     return switch (toplevel.backend) {
-        .xdg, .placeholder, .shell => null,
+        .xdg, .placeholder => null,
         .xwayland => |*adapter| if (adapter.xsurface.instance) |class| std.mem.span(class) else null,
     };
 }

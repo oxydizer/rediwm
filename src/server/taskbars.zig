@@ -140,21 +140,7 @@ fn keepFloatingBesideTaskbar(toplevel: *@import("../Toplevel.zig"), output: *Out
     const right_limit: f64 = @floatFromInt(usable.x + usable.width);
     if (if (bar.position == .left) position.x >= left_limit else right <= right_limit) return;
 
-    var width = right - position.x;
-    if (width > @as(f64, @floatFromInt(usable.width)) and toplevel.backend == .shell) {
-        if (toplevel.backend.shell.control_center) |cc| {
-            const geometry = toplevel.clientGeometry();
-            const scale = width / @as(f64, @floatFromInt(@max(1, toplevel.chrome_width)));
-            if (scale > 0) {
-                const chrome = toplevel.chrome_width - geometry.width;
-                const target = @max(cc.minimumWidth(), @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.width)) / scale))) - chrome);
-                if (target < geometry.width) {
-                    _ = toplevel.requestSize(target, geometry.height);
-                    width = @as(f64, @floatFromInt(target + chrome)) * scale;
-                }
-            }
-        }
-    }
+    const width = right - position.x;
     const x = if (bar.position == .left) left_limit else right_limit - width;
     const target = world.toWorld(x, position.y);
     toplevel.finishMoveAnimation();

@@ -12,11 +12,11 @@ const ui_slider = @import("ui").widgets.slider;
 const theme = @import("ui").theme;
 const theme_presets = @import("config").theme_pack;
 const Widget = layout.Widget;
-const main = @import("../../main.zig");
+const main = @import("memory");
 const panel = @import("../panel.zig");
 const loader = @import("config").loader;
 const Taskbar = @import("../../Taskbar.zig");
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const dock_mod = @import("../../Dock.zig");
 const taskbar_items = @import("config").taskbar_items;
 const cursor_theme = @import("../../cursor_theme.zig");
@@ -234,6 +234,9 @@ pub const Section = struct {
     /// picking it again retries the save instead of taking the unchanged
     /// fast path.
     cursor_save_pending: bool = false,
+    /// Waiting for the compositor to load it. A null Xcursor name stays as saved.
+    cursor_pick: ?struct { xcursor: ?[]const u8, hyprcursor: []const u8 } = null,
+    cursor_pick_arena: std.heap.ArenaAllocator = .init(std.heap.c_allocator),
     family_row_children: [2]Widget = undefined,
     row_storage: [row_count]Widget = undefined,
     /// The page: `groups`, each one card with a title over its rows.
@@ -425,7 +428,7 @@ pub const StartLogo = struct {
 pub fn startLogoImage(out: *Section, a: std.mem.Allocator, logical: i32) StartLogo {
     const server = out.cc.server;
     const custom = theme.global.start_button_icon;
-    const size_px = geometry.devicePixels(logical, out.cc.toplevel.render_scale);
+    const size_px = geometry.devicePixels(logical, out.cc.window.scale);
     var result: StartLogo = .{ .image = .{ .fallback_icon = null }, .size = logical, .failed = false };
     out.start_logo_pending = false;
 

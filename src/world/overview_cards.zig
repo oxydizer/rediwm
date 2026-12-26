@@ -120,7 +120,6 @@ pub fn picked(self: *Self, world: *World, x: f64, y: f64) ?u64 {
     const top = switch (@import("../scene_data.zig").hitTest(world.server, x, y)) {
         .surface => |hit| hit.toplevel,
         .chrome => |hit| hit.toplevel,
-        .control_center => |hit| hit.cc.toplevel,
         else => return null,
     };
     return if (self.contains(top.id) and top.effectiveOpacity(now) > 0.001) top.id else null;

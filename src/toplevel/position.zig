@@ -195,7 +195,7 @@ pub fn commitPosition(toplevel: *Toplevel, x: i32, y: i32, update_scene: bool) v
                         );
                     }
                 },
-                .xdg, .placeholder, .shell => {},
+                .xdg, .placeholder => {},
             }
         }
         toplevel.syncForeign();

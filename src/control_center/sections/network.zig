@@ -5,7 +5,7 @@ const std = @import("std");
 const panel = @import("../panel.zig");
 const network = @import("../../network/manager.zig");
 const secure = @import("../../network/secure_allocator.zig").allocator;
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const ui = @import("ui");
 const W = ui.layout.Widget;
 const Allocator = std.mem.Allocator;
@@ -153,7 +153,7 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: Allocator) !W {
     const eth_detail = if (eth) |wired| if (wired.connected() and wired.link.v4.address.len != 0) try std.fmt.allocPrint(a, "{s} · {s}", .{ try details.speed(a, wired.*), details.bareAddress(wired.link.v4.address.slice()) }) else try a.dupe(u8, wired.name.slice()) else i18n.tr("No wired adapter");
     const wifi_detail = if (connected_wifi) |net| try std.fmt.allocPrint(a, "{s} · {s}", .{ network.networkName(net), if (net.strength >= 80) @as([]const u8, i18n.tr("Excellent")) else if (net.strength >= 55) i18n.tr("Good") else i18n.tr("Weak") }) else i18n.tr("Wireless connections");
     var description_width: f32 = 0;
-    for ([_][]const u8{ internet_detail, eth_detail, wifi_detail }) |value| description_width = @max(description_width, ui.measure.textNaturalAtScale(value, .sans, 400, 12, cc.toplevel.render_scale).w);
+    for ([_][]const u8{ internet_detail, eth_detail, wifi_detail }) |value| description_width = @max(description_width, ui.measure.textNaturalAtScale(value, .sans, 400, 12, cc.window.scale).w);
     const min_width = 3 * (@min(description_width, 260) + 74);
     const stacked = overviewStacked(cc, min_width);
     var overview = try card(a, &.{
@@ -198,7 +198,7 @@ fn spanning(widget: W) W {
 fn wrapped(cc: *panel.ControlCenter, a: Allocator, widget: W) !W {
     var w = widget;
     const width = @max(80, @as(f32, @floatFromInt(cc.panel_box.width)) - panel.sidebarWidth(cc) - 80);
-    try @import("keys.zig").wrap(cc.toplevel.render_scale, a, &w, width);
+    try @import("keys.zig").wrap(cc.window.scale, a, &w, width);
     return w;
 }
 
@@ -471,14 +471,15 @@ fn airplaneChanged(cc: *panel.ControlCenter, on: bool) void {
     const failed = i18n.tr("Could not change the radios. Check access to /dev/rfkill.");
     if (on) {
         // Without a snapshot, turning airplane mode off unblocks every radio.
-        cc.server.rfkill_before = rfkill.read(rfkill.system) catch null;
+        const link = &cc.server.link;
+        link.act(.{ .remember_radios = rfkill.read(rfkill.system) catch null }, null);
         rfkill.blockAll(true) catch {
-            cc.server.rfkill_before = null;
+            link.act(.{ .remember_radios = null }, null);
             cc.network.airplane_note = failed;
         };
     } else {
-        const before = cc.server.rfkill_before;
-        cc.server.rfkill_before = null;
+        const before = cc.server.state.radios_before;
+        cc.server.link.act(.{ .remember_radios = null }, null);
         if (before) |snapshot| {
             if (snapshot.allBlocked()) rfkill.blockAll(false) catch {
                 cc.network.airplane_note = failed;

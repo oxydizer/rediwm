@@ -86,11 +86,6 @@ pub fn focusSurface(world: *World, requested: *Toplevel, requested_surface: ?*wl
             if (prev != toplevel) prev.setActivated(false);
         }
     }
-    // A compositor-drawn window holds focus without a wl_surface, so the
-    // seat has nothing to leave: deactivate it through the stack instead.
-    if (world.toplevels.first()) |previous| {
-        if (previous != toplevel and previous.backend == .shell) previous.setActivated(false);
-    }
 
     raiseWithOwners(world, toplevel);
     toplevel.link.remove();
@@ -155,7 +150,7 @@ fn modalDialog(world: *World, owner: *Toplevel) ?*Toplevel {
         const parented = switch (candidate.backend) {
             .xdg => |*adapter| adapter.xdg_toplevel.parent != null,
             .xwayland => |*adapter| adapter.xsurface.parent != null,
-            .placeholder, .shell => false,
+            .placeholder => false,
         };
         if (parented and candidate.owner() == owner and candidate.isModal()) return candidate;
     }

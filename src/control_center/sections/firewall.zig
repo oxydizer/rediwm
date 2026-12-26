@@ -80,7 +80,7 @@ pub fn owner(raw: ?*anyopaque) *panel.ControlCenter {
 /// Starts the helper's client when the Network page is built.
 pub fn start(cc: *panel.ControlCenter) void {
     const state = &cc.firewall;
-    if (state.client != null or cc.server.greeter_mode or cc.server.locker != null) return;
+    if (state.client != null or cc.server.locker != null) return;
     if (state.policy == null) state.policy = @import("firewall_client.zig").policyInstalled(cc.server.io);
     if (!state.policy.?) {
         state.message = i18n.tr("Firewall settings are not installed for this build: its polkit policy is missing.");

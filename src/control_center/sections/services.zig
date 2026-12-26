@@ -5,7 +5,7 @@ const ui = @import("ui");
 const cairo = @import("ui").cairo;
 const panel = @import("../panel.zig");
 const systemd = @import("../../systemd.zig");
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const W = ui.layout.Widget;
 
 const Filter = enum { all, enabled, slow, disabled, failed };
@@ -141,7 +141,7 @@ fn secretCard(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator)
         .name = "secret_service_enabled",
         .kind = .{ .toggle = .{
             .on = cc.server.config.secret_service_enabled,
-            .disabled = section.secret_save_pending or cc.server.greeter_mode,
+            .disabled = section.secret_save_pending,
             .owner = cc,
             .on_change = secretChanged,
         } },
@@ -159,13 +159,13 @@ fn desktopOnly(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
 }
 fn secretChanged(raw: ?*anyopaque, _: usize, enabled: bool) void {
     const cc = owner(raw);
-    if (cc.server.greeter_mode or cc.services.secret_save_pending) return;
+    if (cc.services.secret_save_pending) return;
     cc.services.secret_save_pending = true;
     cc.services.secret_save_failed = false;
     @import("../../config_runtime/save_jobs.zig").queue(cc.server, @import("config").setting_save.saveSecretService, .{enabled}, .{ .reload = true, .done = secretSaved }) catch |err| secretSaved(cc.server, err);
     cc.refresh();
 }
-fn secretSaved(server: *@import("../../Server.zig"), result: anyerror!void) void {
+fn secretSaved(server: *@import("../Host.zig"), result: anyerror!void) void {
     const cc = server.input.open_control_center orelse return;
     cc.services.secret_save_pending = false;
     cc.services.secret_save_failed = if (result) |_| false else |_| true;

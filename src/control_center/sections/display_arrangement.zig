@@ -3,10 +3,9 @@
 
 const i18n = @import("i18n");
 const std = @import("std");
-const wlr = @import("wlroots");
 const layout = @import("ui").layout;
 const panel = @import("../panel.zig");
-const Output = @import("../../Output.zig");
+const types = @import("../../ipc/protocol_settings.zig");
 const display = @import("display.zig");
 const Section = display.Section;
 const labelWidget = display.labelWidget;
@@ -20,41 +19,39 @@ pub fn buildArrangement(out: *Section, selected_name: []const u8) void {
     const server = out.cc.server;
     const allocator = out.arena.allocator();
     var count: usize = 0;
-    var iterator = server.outputs.iterator(.forward);
-    while (iterator.next()) |output| {
-        if (arrangeable(output) != null) count += 1;
+    for (server.state.outputs) |output| {
+        if (output.placed) count += 1;
     }
     if (count < 2) return;
     out.arrangement_names = allocator.alloc([]const u8, count) catch return;
     out.arrangement_items = allocator.alloc(layout.ArrangementItem, count) catch return;
     out.arrangement_origins = allocator.alloc(layout.ArrangementItem, count) catch return;
-    const primary = server.effectivePrimaryOutput();
+    const primary = server.state.primary_output orelse "";
     var selected_is_main = false;
     var index: usize = 0;
-    iterator = server.outputs.iterator(.forward);
-    while (iterator.next()) |output| {
-        const box = arrangeable(output) orelse continue;
-        const name = allocator.dupe(u8, std.mem.span(output.wlr_output.name)) catch return;
+    for (server.state.outputs) |output| {
+        if (!output.placed) continue;
+        const name = allocator.dupe(u8, output.name) catch return;
         out.arrangement_names[index] = name;
         // The mode as the screen stands: a portrait screen reads tall.
-        const rotated = switch (transformFromWl(output.wlr_output.transform)) {
+        const rotated = switch (output.transform) {
             .@"90", .@"270", .flipped_90, .flipped_270 => true,
             else => false,
         };
-        const mode_w = if (rotated) output.wlr_output.height else output.wlr_output.width;
-        const mode_h = if (rotated) output.wlr_output.width else output.wlr_output.height;
+        const mode_w = if (rotated) output.height else output.width;
+        const mode_h = if (rotated) output.width else output.height;
         out.arrangement_items[index] = .{
-            .x = box.x,
-            .y = box.y,
-            .width = box.width,
-            .height = box.height,
+            .x = output.x,
+            .y = output.y,
+            .width = output.logical_width,
+            .height = output.logical_height,
             .label = name,
             .detail = std.fmt.allocPrint(allocator, "{d} × {d}", .{ mode_w, mode_h }) catch "",
-            .primary = output == primary,
+            .primary = std.mem.eql(u8, output.name, primary),
         };
         if (std.mem.eql(u8, name, selected_name)) {
             out.arrangement_selected = index;
-            selected_is_main = output == primary;
+            selected_is_main = std.mem.eql(u8, output.name, primary);
         }
         index += 1;
     }
@@ -95,15 +92,6 @@ pub fn buildArrangement(out: *Section, selected_name: []const u8) void {
     out.has_arrangement = true;
 }
 
-/// An output's layout box while it is on and placed.
-fn arrangeable(output: *Output) ?wlr.Box {
-    if (!output.isAvailable()) return null;
-    var box: wlr.Box = undefined;
-    output.server.output_layout.getBox(output.wlr_output, &box);
-    if (box.width <= 0 or box.height <= 0) return null;
-    return box;
-}
-
 fn onMakeMain(owner: ?*anyopaque, _: usize) void {
     const out: *Section = @ptrCast(@alignCast(owner orelse return));
     out.make_main = true;
@@ -116,7 +104,7 @@ fn arrangementData(out: *Section) ?*layout.ArrangementData {
 
 /// After a drop: every display's new position, shifted so the arrangement
 /// starts at 0,0 (X11 has no negative screen coordinates). Section-arena memory.
-pub fn pendingArrangement(out: *Section) ?[]Output.Placement {
+pub fn pendingArrangement(out: *Section) ?[]types.Placement {
     const data = arrangementData(out) orelse return null;
     if (data.drag != null) return null;
     var moved = false;
@@ -130,10 +118,9 @@ pub fn pendingArrangement(out: *Section) ?[]Output.Placement {
     if (!moved) return null;
     // Once: the rebuild that follows applying it starts from the new layout.
     @memcpy(out.arrangement_origins, data.items);
-    const server = out.cc.server;
-    const placements = out.arena.allocator().alloc(Output.Placement, data.items.len) catch return null;
+    const placements = out.arena.allocator().alloc(types.Placement, data.items.len) catch return null;
     for (data.items, out.arrangement_names, placements) |item, name, *placement| {
-        placement.* = .{ .output = server.findOutputByName(name) orelse return null, .x = item.x - min_x, .y = item.y - min_y };
+        placement.* = .{ .name = name, .x = item.x - min_x, .y = item.y - min_y };
     }
     return placements;
 }

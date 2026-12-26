@@ -274,6 +274,8 @@ test "response serializers preserve baseline fields rounding and omissions" {
     const fixtures = @import("../ipc_serializer_fixtures.zig");
     var lines = std.mem.splitScalar(u8, @embedFile("../ipc_serializers.jsonl"), '\n');
     inline for (@typeInfo(protocol.ResponsePayload).@"union".field_names) |field_name| {
+        // Read by rediwm-settings of the same build, straight through std.json.
+        if (comptime std.mem.eql(u8, field_name, "settings_state")) continue;
         inline for (.{ false, true }) |populated| {
             var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
             defer arena.deinit();

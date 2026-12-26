@@ -31,7 +31,7 @@ fn modeSaved(server: *Server, change: ModeChange, result: anyerror!void) void {
     result catch return;
     server.persisted_desktop_mode = change.value;
     applyTemporaryMode(server, change) catch unreachable;
-    if (server.input.open_control_center) |cc| cc.refresh();
+    server.settingsChanged();
 }
 
 fn applyTemporaryMode(server: *Server, change: ModeChange) anyerror!void {
@@ -98,7 +98,7 @@ fn gapSaved(server: *Server, value: u32, result: anyerror!void) void {
 fn applyGap(server: *Server, value: u32) anyerror!void {
     server.config.compositor.window_gap = value;
     server.world.workspaces.tiler.schedule(server);
-    if (server.input.open_control_center) |cc| cc.refresh();
+    server.settingsChanged();
 }
 
 /// Apply a change to the decoration extents of live workspace windows.
@@ -148,7 +148,7 @@ fn applyFloatingApps(server: *Server, values: []const []const u8) anyerror!void 
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |top| @import("../auto_tiling.zig").observe(top);
     server.world.workspaces.tiler.schedule(server);
-    if (server.input.open_control_center) |cc| cc.refresh();
+    server.settingsChanged();
 }
 fn saveFloatingApps(a: std.mem.Allocator, io: std.Io, path: []const u8, values: []const []const u8) !void {
     try config.setting_save.saveCompositor(a, io, path, "floating_apps", values);
@@ -182,5 +182,5 @@ pub fn layout(server: *Server, id: u8, value: ?config.workspace_layout.Layout) v
     if (previous != .scrolling and manager.layoutOf(id) == .scrolling)
         @import("../scroll_tiling.zig").arrangeSnapped(server, id);
     manager.tiler.schedule(server);
-    if (server.input.open_control_center) |cc| cc.refresh();
+    server.settingsChanged();
 }

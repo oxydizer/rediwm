@@ -236,7 +236,7 @@ pub fn clicked(owner: ?*anyopaque, index: usize) void {
             defer server.launch_feedback.clearOrigin();
             @import("../config_runtime/actions.zig").executeAction(server, .{ .spawn = if (shortcut == .files) "default-file-manager" else "default-terminal" });
         },
-        .settings => output.toggleControlCenter(),
+        .settings => output.openSettings(.any),
         .trash => {
             server.launch_feedback.setOrigin(self.launchOrigin(index));
             defer server.launch_feedback.clearOrigin();

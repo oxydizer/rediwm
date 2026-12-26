@@ -44,6 +44,8 @@ install -Dm644 "$release_dir/share/licenses/rediwm/libvterm-LICENSE" "${datadir}
 install -Dm644 "$release_dir/share/licenses/rediwm/libtorrent-LICENSE" "${datadir}/licenses/rediwm/libtorrent-LICENSE"
 install -Dm644 "$release_dir/share/icons/hicolor/256x256/apps/redi-fm-icon.png" "${datadir}/icons/hicolor/256x256/apps/redi-fm-icon.png"
 install -Dm644 "$release_dir/share/applications/rediwm-images.desktop" "${datadir}/applications/rediwm-images.desktop"
+install -Dm644 "$release_dir/share/applications/rediwm-settings.desktop" "${datadir}/applications/rediwm-settings.desktop"
+install -Dm644 "$release_dir/share/icons/hicolor/128x128/apps/rediwm-settings.png" "${datadir}/icons/hicolor/128x128/apps/rediwm-settings.png"
 install -Dm644 "$release_dir/share/applications/rediwm-monitor.desktop" "${datadir}/applications/rediwm-monitor.desktop"
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-monitor.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-monitor.svg"
 install -Dm644 "$release_dir/share/applications/rediwm-calculator.desktop" "${datadir}/applications/rediwm-calculator.desktop"
