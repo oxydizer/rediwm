@@ -17,8 +17,9 @@ pub const Options = struct {
     box: ?Box = null,
     /// Pixel budget for formats that cannot scale while decoding.
     max_pixels: i64 = 32 * 1024 * 1024,
-    /// Budget for JPEG, whose scaled decode needs memory only for the result.
-    max_pixels_jpeg: i64 = 32 * 1024 * 1024,
+    /// Budget for JPEG and HEIC, which phones write at 48 and 50 megapixels. They
+    /// rarely decode the whole raster for a small box.
+    max_pixels_photo: i64 = 64 * 1024 * 1024,
     /// Receives facts about the file; see `Meta`.
     meta: ?*Meta = null,
 };
@@ -64,11 +65,13 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
             if (bounds.w <= 0 or bounds.h <= 0) return error.InvalidImage;
             break :block .{ .width = @intCast(bounds.w), .height = @intCast(bounds.h) };
         } else null;
-        // These two rarely decode the whole raster for a small box.
-        const scales = box != null and (format == .jpeg or format == .heif);
-        const budget = if (scales) options.max_pixels_jpeg else options.max_pixels;
-        const limit: usize = @intCast(std.math.clamp(budget, 1, if (scales) format.sourceLimit(true) else 32 * 1024 * 1024));
-        const result = try worker.load(options.io, fd, format, box, limit);
+        const photo = format == .jpeg or format == .heif;
+        const budget = if (photo) options.max_pixels_photo else options.max_pixels;
+        const limit: usize = @intCast(std.math.clamp(budget, 1, format.sourceLimit(box != null)));
+        const result = if (box == null)
+            try worker.loadFull(a, options.io, fd, format, limit)
+        else
+            try worker.load(options.io, fd, format, box, limit);
         if (options.meta) |meta| meta.* = .{
             .src_w = @intCast(result.header.source.width),
             .src_h = @intCast(result.header.source.height),

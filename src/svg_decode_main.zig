@@ -49,7 +49,7 @@ fn run(init: std.process.Init.Minimal) wire.Exit {
     const answer_limit = wire.header_len + limit * 4;
     if (c.setrlimit(.FSIZE, &.{ .cur = answer_limit, .max = answer_limit }) != 0) return .unavailable;
     // The parent may rely on this deadline: the sandbox allows no way to lift it.
-    _ = c.alarm(format.seconds(limit));
+    _ = c.alarm(format.seconds(limit, width != 0));
     sandbox(format == .heif) catch return .unavailable;
 
     const max_input: usize = if (format == .svg) wire.max_svg_bytes else wire.max_input_bytes;

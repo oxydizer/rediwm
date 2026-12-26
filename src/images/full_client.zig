@@ -1,7 +1,5 @@
 //! Whole pictures from the isolated image worker, for the compositor: wallpapers
-//! and clipboard previews. The answer goes to a memfd, not a pipe, so hundreds of
-//! megabytes need no copy loop and no deadline here: the worker's own alarm and
-//! file size limit hold even if a hostile file takes it over.
+//! and clipboard previews.
 const std = @import("std");
 const png = @import("../png.zig");
 const worker = @import("svg_client.zig");
@@ -21,20 +19,11 @@ pub fn decode(allocator: std.mem.Allocator, io: std.Io, fd: std.posix.fd_t, limi
     const format = wire.Format.sniff(first[0..@intCast(count)]) orelse return error.UnsupportedImage;
     if (!format.photo()) return error.UnsupportedImage;
 
-    const answer = c.memfd_create("rediwm-image", std.os.linux.MFD.CLOEXEC);
-    if (answer < 0) return error.SystemResources;
-    defer _ = c.close(answer);
-    try worker.runInto(io, fd, answer, format, limit);
-
-    var head: [wire.header_len]u8 = undefined;
-    try readAt(answer, &head, 0);
-    const header = try wire.Header.parseSizes(&head, null, limit);
-    const size = header.raster;
-    if (size.width > max_edge or size.height > max_edge) return error.ImageTooLarge;
-    if (c.lseek(answer, 0, c.SEEK.END) != @as(i64, @intCast(header.packetLen()))) return error.InvalidImage;
-    const pixels = try allocator.alloc(u32, @intCast(size.area()));
+    const result = try worker.loadFull(allocator, io, fd, format, limit);
+    const pixels = result.pixels;
     errdefer allocator.free(pixels);
-    try readAt(answer, std.mem.sliceAsBytes(pixels), wire.header_len);
+    const size = result.header.raster;
+    if (size.width > max_edge or size.height > max_edge) return error.ImageTooLarge;
     const has_alpha = for (pixels) |pixel| {
         if (pixel >> 24 != 0xff) break true;
     } else false;
@@ -53,13 +42,4 @@ pub fn decodeBytes(allocator: std.mem.Allocator, io: std.Io, bytes: []const u8, 
         offset += @intCast(n);
     }
     return decode(allocator, io, fd, limit);
-}
-
-fn readAt(fd: std.posix.fd_t, bytes: []u8, start: usize) !void {
-    var offset: usize = 0;
-    while (offset < bytes.len) {
-        const n = c.pread(fd, bytes[offset..].ptr, bytes.len - offset, @intCast(start + offset));
-        if (n <= 0) return error.InvalidImage;
-        offset += @intCast(n);
-    }
 }

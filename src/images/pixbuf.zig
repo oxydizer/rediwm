@@ -86,7 +86,7 @@ pub fn load(fd: c_int, stat_size: usize, options: decode.Options) !Image {
         _ = gdk_pixbuf_loader_close(loader, null);
     };
     const jpeg = bytes.len > 2 and bytes[0] == 0xff and bytes[1] == 0xd8;
-    var state = SizeState{ .box = options.box, .limit = if (jpeg) options.max_pixels_jpeg else options.max_pixels };
+    var state = SizeState{ .box = options.box, .limit = if (jpeg) options.max_pixels_photo else options.max_pixels };
     _ = g_signal_connect_data(loader, "size-prepared", sizePrepared, &state, null, 0);
     var err: ?*GError = null;
     defer if (err) |failure| g_error_free(failure);
@@ -116,7 +116,7 @@ pub fn load(fd: c_int, stat_size: usize, options: decode.Options) !Image {
     const h = gdk_pixbuf_get_height(pixbuf);
     const stride = gdk_pixbuf_get_rowstride(pixbuf);
     const channels = gdk_pixbuf_get_n_channels(pixbuf);
-    if (w <= 0 or h <= 0 or w > 32768 or h > 32768 or @as(i64, w) * h > 32 * 1024 * 1024 or (channels != 3 and channels != 4) or stride < w * channels) return error.InvalidImage;
+    if (w <= 0 or h <= 0 or w > 32768 or h > 32768 or @as(i64, w) * h > state.limit or (channels != 3 and channels != 4) or stride < w * channels) return error.InvalidImage;
     const pixels = try a.alloc(u32, @intCast(@as(i64, w) * h));
     const raw_pixels = gdk_pixbuf_get_pixels(pixbuf);
     const w_usize: usize = @intCast(w);

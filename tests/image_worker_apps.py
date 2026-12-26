@@ -70,7 +70,8 @@ def fixture(tmp, kind):
     directory.mkdir()
     extension = {"tiff": "tif", "pnm": "ppm", "heif": "avif"}.get(kind, kind)
     path = directory / f"source.{extension}"
-    image = Image.new("RGB", (384, 192), SOURCE)
+    # Phones take JPEGs of 48 megapixels; the viewer opens them whole.
+    image = Image.new("RGB", (9600, 4800) if kind == "jpeg" else (384, 192), SOURCE)
     other = Image.new("RGB", image.size, (40, 180, 65))
     if kind == "svg":
         path.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="384" height="192">'

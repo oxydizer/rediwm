@@ -33,12 +33,12 @@ refused.
 | Limit | Value |
 |---|---|
 | Input | 1 GiB; SVG 16 MiB |
-| Pixels | 32 million; JPEG and HEIC reduced to a box 128; a wallpaper 100 |
-| Memory | 768 MiB; HEIC and wallpapers 1.5 GiB |
-| Time | 5 seconds; HEIC and wallpapers 20 |
+| Pixels | 32 million; JPEG and HEIC 64, or 128 reduced to a box; a wallpaper 100 |
+| Memory | 768 MiB; HEIC and pictures over 32 million pixels at full size 1.5 GiB |
+| Time | 5 seconds; the same exceptions 20 |
 
-The compositor (`src/images/full_client.zig`) passes a memfd as stdout and reads
-it only after the worker exits.
+A full-size picture comes back in a memfd, which the caller reads only after the
+worker exits (`loadFull`); a small one through a pipe.
 
 Before wiring in another codec:
 
