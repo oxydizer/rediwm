@@ -171,6 +171,12 @@ pub fn guardClear(context: ?*anyopaque) callconv(.c) void {
     guard.changed();
 }
 
+/// A login on the seat, verified or not: neither nested nor started by hand
+/// on an inherited descriptor.
+pub fn seatLogin(self: *const Host) bool {
+    return self.supervised_session and self.managed_seat and !session_activation.isNested(session_activation.viewFromEnviron(self.env));
+}
+
 pub fn verifiedLogin(self: *const Host) bool {
     return self.supervised_session and self.managed_seat and session_activation.shouldPublish(session_activation.viewFromEnviron(self.env));
 }
