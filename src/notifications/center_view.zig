@@ -24,6 +24,41 @@ const Slot = struct {
     motion: geometry.Motion = .{},
 };
 
+/// Look up the current action by key, never a URL or a retired card's data.
+pub fn invokeDefault(m: anytype, id: u32) bool {
+    for (m.liveActions(id)) |action| {
+        if (!std.mem.eql(u8, action.key, "default")) continue;
+        m.markHistoryRead(id);
+        m.invokeAction(id, "default");
+        return true;
+    }
+    return false;
+}
+
+/// These targets identify a specific displayed history row, not a global
+/// center command. All must belong to the actual painted revision.
+pub fn recordHit(focus: panel.Focus) bool {
+    return switch (focus) {
+        .deck_toggle, .notification_read, .notification_action, .notification_dismiss => true,
+        else => false,
+    };
+}
+
+/// Notification row identity for inspection. Explicit action hits pack the
+/// notification ID in the high half and its action index in the low half.
+pub fn recordId(hit: panel.Hit) ?u32 {
+    if (!recordHit(hit.focus)) return null;
+    return if (hit.focus == .notification_action) @as(u32, @truncate(hit.id >> 32)) else @as(u32, @intCast(hit.id));
+}
+
+test "notification hit inspection identifies the record, not its action index" {
+    try std.testing.expectEqual(@as(?u32, 29), recordId(.{ .box = undefined, .focus = .notification_dismiss, .id = 29 }));
+    try std.testing.expectEqual(@as(?u32, 29), recordId(.{ .box = undefined, .focus = .deck_toggle, .id = 29 }));
+    try std.testing.expectEqual(@as(?u32, 29), recordId(.{ .box = undefined, .focus = .notification_read, .id = 29 }));
+    try std.testing.expectEqual(@as(?u32, 29), recordId(.{ .box = undefined, .focus = .notification_action, .id = (@as(u64, 29) << 32) | 3 }));
+    try std.testing.expectEqual(@as(?u32, null), recordId(.{ .box = undefined, .focus = .notifications_clear }));
+}
+
 pub const State = struct {
     grouping: model.Grouping = .by_app,
     projection: model.Projection = .{},
@@ -98,6 +133,9 @@ pub const State = struct {
 
     pub fn run(self: *State, h: panel.Hit, mgr: anytype, now: i64) void {
         const m = mgr orelse return;
+        // A cached hit describes the painted content, not a later replacement
+        // that reused its ID. The next paint supplies a fresh action target.
+        if (recordHit(h.focus) and self.revision != m.history_revision) return;
         switch (h.focus) {
             .deck_toggle => {
                 for (&self.slots) |*slot| {
@@ -107,7 +145,19 @@ pub const State = struct {
                     break;
                 }
             },
-            .notification_read => m.markHistoryRead(@intCast(h.id)),
+            .notification_read => {
+                const id: u32 = @intCast(h.id);
+                if (!invokeDefault(m, id)) {
+                    m.markHistoryRead(id);
+                    // Preserve body-to-unfold for notices without a default action.
+                    for (&self.slots) |*slot| {
+                        if (slot.anchor != id) continue;
+                        slot.open = !slot.open;
+                        _ = slot.motion.step(now, slot.open);
+                        break;
+                    }
+                }
+            },
             .notification_action => {
                 const id: u32 = @truncate(h.id >> 32);
                 const index: usize = @intCast(h.id & 0xffffffff);
@@ -225,10 +275,11 @@ pub fn paintListFor(popup: anytype, renderer: *ui.paint.Renderer, mgr: anytype, 
 
 pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale: f32, record: *const manager.NotificationRecord, y: f32, row_height: f32, hit_h: f32, count: usize, expanded: bool, artwork: ?ui.paint.Image) void {
     const colors = renderer.palette.?;
-    const box: Rect = .{ .x = inset, .y = y, .w = width - inset * 2, .h = hit_h };
-    const role: panel.Focus = if (count > 1) .deck_toggle else .notification_read;
-    const row_state = popup.addHit(box, role, record.id);
     const card: Rect = .{ .x = inset, .y = y, .w = width - inset * 2, .h = row_height };
+    const controls = cardControls(card, count > 1);
+    // Partially revealed controls must not turn into body-action targets.
+    const box: Rect = .{ .x = card.x, .y = card.y, .w = if (hit_h < control_height + control_inset) controls.text_right - card.x else card.w, .h = hit_h };
+    const row_state = popup.addHit(box, .notification_read, record.id);
     const color = if (row_state.pointer == .hover) colors.surface_hover else colors.notification_bg orelse colors.surface;
     renderer.fillRect(card.x, card.y, card.w, card.h, .{ .color = color, .radius = colors.notification_radius });
     if (record.unread or record.urgency == 2) {
@@ -237,8 +288,8 @@ pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale
     const sample = popup.addGlow(box, true, colors.notification_radius, popup.listClip());
     ui.interaction_surface.paintGlow(renderer, card, colors.notification_radius, sample);
     if (artwork) |image| renderer.drawImageSmooth(card.x + 12, y + 10, 20, 20, 3, image) else renderer.drawIcon(card.x + 12, y + 10, 20, 20, .{ .id = .notification, .color = colors.window_dim });
-    renderer.drawText(card.x + 40, y + 6, card.w - 120, 20, .{ .content = record.app_name, .font_size = 11, .color = colors.window_dim });
-    renderer.drawText(card.x + 40, y + 28, card.w - 60, 22, .{ .content = record.summary, .font_size = 14, .weight = 700, .color = colors.window_fg });
+    renderer.drawText(card.x + 40, y + 6, controls.text_right - (card.x + 40), 20, .{ .content = record.app_name, .font_size = 11, .color = colors.window_dim });
+    renderer.drawText(card.x + 40, y + 28, controls.text_right - (card.x + 40), 22, .{ .content = record.summary, .font_size = 14, .weight = 700, .color = colors.window_fg });
     const body_style: ui.layout.TextStyle = .{ .content = record.body, .font_size = 12, .color = colors.window_dim };
     var wrapped = ui.measure.TextLines.init(body_style, card.w - 60, scale);
     for (0..2) |line_no| {
@@ -265,13 +316,40 @@ pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale
         }
     }
 
-    const dismiss_box: Rect = .{ .x = width - inset - 32, .y = y + 3, .w = 28, .h = 28 };
-    if (hit_h >= 31) button.paint(renderer, dismiss_box, .{ .variant = .ghost, .size = .sm, .icon = .close, .label = i18n.tr("Dismiss") }, popup.hitGlow(dismiss_box, .notification_dismiss, record.id, popup.listClip()));
-    if (count > 1) {
-        var count_buf: [8]u8 = undefined;
-        const text = std.fmt.bufPrint(&count_buf, "{d}", .{count}) catch "";
-        renderer.drawText(width - inset - 88, y + 6, 22, 22, .{ .content = text, .font_size = 12, .color = colors.window_dim });
-        const fold_box: Rect = .{ .x = width - inset - 64, .y = y + 3, .w = 28, .h = 28 };
-        button.paint(renderer, fold_box, .{ .variant = .ghost, .size = .sm, .icon = if (expanded) .chevron_up else .chevron_down }, popup.hitGlow(fold_box, .deck_toggle, record.id, popup.listClip()));
+    if (hit_h >= control_height + control_inset) {
+        if (controls.fold) |fold_box| {
+            var count_buf: [8]u8 = undefined;
+            const label = std.fmt.bufPrint(&count_buf, "{d}", .{count}) catch "";
+            button.paint(renderer, fold_box, .{ .variant = .ghost, .size = .sm, .alignment = .left, .trailing_icon = if (expanded) .chevron_up else .chevron_down, .label = label }, popup.hitGlow(fold_box, .deck_toggle, record.id, popup.listClip()));
+        }
+        button.paint(renderer, controls.dismiss, .{ .variant = .ghost, .size = .sm, .icon = .close }, popup.hitGlow(controls.dismiss, .notification_dismiss, record.id, popup.listClip()));
     }
+}
+
+const control_height: f32 = 44;
+const control_inset: f32 = 4;
+
+const CardControls = struct {
+    dismiss: Rect,
+    fold: ?Rect,
+    text_right: f32,
+};
+
+fn cardControls(card: Rect, grouped: bool) CardControls {
+    const dismiss: Rect = .{ .x = card.x + card.w - control_inset - 44, .y = card.y + control_inset, .w = 44, .h = control_height };
+    const fold: ?Rect = if (grouped) .{ .x = dismiss.x - control_inset - 64, .y = dismiss.y, .w = 64, .h = control_height } else null;
+    return .{ .dismiss = dismiss, .fold = fold, .text_right = (if (fold) |box| box.x else dismiss.x) - control_inset };
+}
+
+test "notification body and grouped controls maintain logical geometry" {
+    const card: Rect = .{ .x = 14, .y = 20, .w = 440, .h = 96 };
+    const grouped = cardControls(card, true);
+    try std.testing.expectEqual(@as(f32, 64), grouped.fold.?.w);
+    try std.testing.expectEqual(@as(f32, 44), grouped.fold.?.h);
+    try std.testing.expectEqual(@as(f32, 44), grouped.dismiss.w);
+    try std.testing.expectEqual(@as(f32, 44), grouped.dismiss.h);
+    try std.testing.expect(grouped.fold.?.x + grouped.fold.?.w < grouped.dismiss.x);
+    try std.testing.expect(grouped.text_right < grouped.fold.?.x);
+    try std.testing.expect(grouped.dismiss.y + grouped.dismiss.h <= card.y + 50);
+    try std.testing.expect(cardControls(card, false).fold == null);
 }

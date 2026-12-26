@@ -19,6 +19,7 @@ pub const Manager = struct {
     rules: []const config.loader.NotificationRule = &.{},
     history: std.ArrayList(history_mod.NotificationRecord) = .empty,
     history_revision: u64 = 0,
+    action_owner_watch_ready: bool = false,
     next_id: u32 = 1,
     dnd: bool = false,
     locked: bool = false,
@@ -44,9 +45,14 @@ pub const Manager = struct {
     pub const clearHistory = History.clearHistory;
     pub const expireQuiet = History.expireQuiet;
     pub const quietWake = History.quietWake;
+    pub const actionOwnerAllows = History.actionOwnerAllows;
+    pub const retireActionOwner = History.retireActionOwner;
 
     pub fn deinit(self: *Manager) void {
-        if (self.conn) |conn| conn.destroy();
+        if (self.conn) |conn| {
+            conn.on_disconnect = null;
+            conn.destroy();
+        }
         self.clearPreview();
         for (self.history.items) |record| record.deinit(self.allocator);
         self.history.deinit(self.allocator);
@@ -74,12 +80,23 @@ pub const Manager = struct {
         try conn.register(.{ .path = path, .interface = interface, .member = "CloseNotification", .owner = self, .callback = method.handleCloseNotification });
         _ = try conn.hello(self, onHello);
         self.conn = conn;
+        conn.on_disconnect = .{ .owner = self, .callback = onDisconnect };
+    }
+
+    fn onDisconnect(owner: ?*anyopaque) void {
+        const self: *Manager = @ptrCast(@alignCast(owner orelse return));
+        self.action_owner_watch_ready = false;
+        self.retireActionOwner(null);
     }
 
     fn onHello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
         _ = result catch |err| {
             log.warn("Hello failed: {t}", .{err});
             return;
+        };
+        const mgr: *Manager = @ptrCast(@alignCast(owner orelse return));
+        handlers.For(Manager).watchActionOwners(mgr, conn) catch |err| {
+            log.warn("Notification owner watch failed: {t}", .{err});
         };
         // DO_NOT_QUEUE: never replace an existing daemon.
         _ = conn.requestName("org.freedesktop.Notifications", 4, owner, onName) catch |err| {
@@ -94,11 +111,15 @@ pub const Manager = struct {
         if (status != 1 and status != 4) log.info("notification service already owned", .{});
     }
 
-    pub fn postNotification(self: *Manager, app_name: []const u8, replaces_id: u32, app_icon: []const u8, summary: []const u8, body: []const u8, actions: []const toast.ActionPair, urgency_arg: u8, resident: bool, _: bool, timeout_ms: i32, desktop_entry: []const u8, image: ?image_mod.DecodedImage) !u32 {
-        return self.postAt(app_name, replaces_id, app_icon, summary, body, actions, urgency_arg, resident, timeout_ms, desktop_entry, image, anim.nowMs());
+    pub fn postNotification(self: *Manager, app_name: []const u8, replaces_id: u32, app_icon: []const u8, summary: []const u8, body: []const u8, actions: []const toast.ActionPair, urgency_arg: u8, resident: bool, transient: bool, timeout_ms: i32, desktop_entry: []const u8, image: ?image_mod.DecodedImage) !u32 {
+        return self.postAtTransient(app_name, replaces_id, app_icon, summary, body, actions, urgency_arg, resident, transient, timeout_ms, desktop_entry, image, anim.nowMs());
     }
 
     pub fn postAt(self: *Manager, app_name: []const u8, replaces_id: u32, app_icon: []const u8, summary: []const u8, body: []const u8, actions: []const toast.ActionPair, urgency_arg: u8, resident: bool, timeout_ms: i32, desktop_entry: []const u8, image: ?image_mod.DecodedImage, now: i64) !u32 {
+        return self.postAtTransient(app_name, replaces_id, app_icon, summary, body, actions, urgency_arg, resident, false, timeout_ms, desktop_entry, image, now);
+    }
+
+    fn postAtTransient(self: *Manager, app_name: []const u8, replaces_id: u32, app_icon: []const u8, summary: []const u8, body: []const u8, actions: []const toast.ActionPair, urgency_arg: u8, resident: bool, transient: bool, timeout_ms: i32, desktop_entry: []const u8, image: ?image_mod.DecodedImage, now: i64) !u32 {
         var owned_image = image;
         defer if (owned_image) |*decoded| decoded.deinit(self.allocator);
         const decision = policy.decide(self.rules, app_name, desktop_entry, urgency_arg, self.dnd or self.game_dnd);
@@ -108,7 +129,7 @@ pub const Manager = struct {
         try self.reserveHistory(id);
         var record = try self.prepareHistory(id, content, decision.urgency, now, desktop_entry);
         errdefer record.deinit(self.allocator);
-        record.quiet = try history_mod.Quiet.init(self.allocator, actions, resident, policy.expiry(decision.urgency, timeout_ms, now));
+        record.quiet = try history_mod.Quiet.init(self.allocator, actions, resident, policy.actionExpiry(decision.urgency, timeout_ms, transient, actions, now));
         if (!replacement) {
             self.next_id +%= 1;
             if (self.next_id == 0) self.next_id = 1;
@@ -149,7 +170,10 @@ pub const Manager = struct {
 
     pub fn liveActions(self: *Manager, id: u32) []const toast.ActionPair {
         const index = self.historyIndex(id) orelse return &.{};
-        const live = self.history.items[index].quiet orelse return &.{};
+        const record = &self.history.items[index];
+        if (record.action_owner != null) if (self.conn) |conn| if (conn.closed) return &.{};
+        const live = record.quiet orelse return &.{};
+        if (live.expire_at_ms) |deadline| if (anim.nowMs() >= deadline) return &.{};
         return live.actions;
     }
 
@@ -157,7 +181,7 @@ pub const Manager = struct {
         if (self.locked) return;
         const index = self.historyIndex(id) orelse return;
         const live = self.history.items[index].quiet orelse return;
-        for (live.actions) |action| if (std.mem.eql(u8, action.key, key)) {
+        for (self.liveActions(id)) |action| if (std.mem.eql(u8, action.key, key)) {
             handlers.emitActionInvoked(self.allocator, self.conn, id, key);
             if (!live.resident) self.closeNotification(id, 2);
             return;
@@ -214,6 +238,8 @@ pub const Manager = struct {
 };
 
 test "native notification model preserves independent preview and action lifetime" {
+    anim.setNowMs(0);
+    defer anim.setNowMs(null);
     var m: Manager = .{ .allocator = std.testing.allocator };
     defer m.deinit();
     const actions = [_]toast.ActionPair{.{ .key = "open", .label = "Open" }};
@@ -273,4 +299,72 @@ test "native notification model expiry folds a retained card and does not claim 
     try std.testing.expect(m.tick(290, false));
     try std.testing.expect(m.preview.id == null);
     try std.testing.expectEqual(@as(usize, 1), m.history.items.len);
+}
+
+test "default actionable notifications fold and remain live only until application close" {
+    var m: Manager = .{ .allocator = std.testing.allocator };
+    defer m.deinit();
+    const actions = [_]toast.ActionPair{.{ .key = "default", .label = "" }};
+    const id = try m.postAt("Browser", 0, "", "Message", "", &actions, 1, false, -1, "", null, 0);
+    try std.testing.expect(m.tick(5000, false));
+    try std.testing.expect(m.tick(5180, false));
+    try std.testing.expect(m.preview.id == null);
+    try std.testing.expectEqual(@as(?i64, null), m.nextDelay(5180));
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(id).len);
+    try std.testing.expect(!m.history.items[0].closed);
+    m.history.items[0].action_owner = try m.allocator.dupe(u8, ":1.5");
+    try std.testing.expect(!m.actionOwnerAllows(id, ":1.6"));
+    m.retireActionOwner(":1.6");
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(id).len);
+    m.retireActionOwner(":1.5");
+    try std.testing.expectEqual(@as(usize, 0), m.liveActions(id).len);
+    try std.testing.expectEqual(@as(?u32, 4), m.history.items[0].close_reason);
+    const new_id = try m.postAt("Browser", id, "", "New", "", &actions, 1, false, -1, "", null, 6000);
+    try std.testing.expect(new_id != id);
+    m.closeNotification(new_id, 3);
+    try std.testing.expectEqual(@as(usize, 0), m.liveActions(new_id).len);
+    const transient_id = try m.postAtTransient("Browser", 0, "", "Transient", "", &actions, 1, false, true, -1, "", null, 6000);
+    _ = m.tick(11000, true);
+    try std.testing.expectEqual(@as(usize, 0), m.liveActions(transient_id).len);
+}
+
+test "native action expiry is checked before a pending timer tick" {
+    anim.setNowMs(1000);
+    defer anim.setNowMs(null);
+    var m: Manager = .{ .allocator = std.testing.allocator };
+    defer m.deinit();
+    const actions = [_]toast.ActionPair{.{ .key = "default", .label = "" }};
+    const timed = try m.postNotification("Browser", 0, "", "Timed", "", &actions, 1, false, false, 100, "", null);
+    const retained = try m.postNotification("Browser", 0, "", "Default", "", &actions, 1, false, false, -1, "", null);
+    const critical = try m.postNotification("Browser", 0, "", "Critical", "", &actions, 2, false, false, 100, "", null);
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(timed).len);
+    anim.setNowMs(1100);
+    // Do not call tick: the input can arrive before the timer callback.
+    try std.testing.expectEqual(@as(usize, 0), m.liveActions(timed).len);
+    m.invokeAction(timed, "default");
+    try std.testing.expect(!m.history.items[m.historyIndex(timed).?].closed);
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(critical).len);
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(retained).len);
+    _ = m.tick(1100, true);
+    try std.testing.expectEqual(@as(?u32, 1), m.history.items[m.historyIndex(timed).?].close_reason);
+    m.invokeAction(retained, "default");
+    try std.testing.expectEqual(@as(?u32, 2), m.history.items[m.historyIndex(retained).?].close_reason);
+}
+
+test "native bus disconnect immediately retires tracked quiet actions without tick" {
+    var m: Manager = .{ .allocator = std.testing.allocator, .action_owner_watch_ready = true };
+    defer m.deinit();
+    const actions = [_]toast.ActionPair{.{ .key = "default", .label = "" }};
+    const id = try m.postAt("Browser", 0, "", "Quiet", "", &actions, 1, false, -1, "", null, 0);
+    m.history.items[0].action_owner = try m.allocator.dupe(u8, ":1.5");
+    _ = m.tick(5000, true);
+    try std.testing.expectEqual(@as(?i64, null), m.nextDelay(5000));
+    const revision = m.history_revision;
+    Manager.onDisconnect(&m);
+    try std.testing.expect(!m.action_owner_watch_ready);
+    try std.testing.expectEqual(revision + 1, m.history_revision);
+    try std.testing.expectEqual(@as(?u32, 4), m.history.items[0].close_reason);
+    try std.testing.expectEqual(@as(usize, 0), m.liveActions(id).len);
+    Manager.onDisconnect(&m);
+    try std.testing.expectEqual(revision + 1, m.history_revision);
 }
