@@ -64,3 +64,15 @@ pub fn reconcile(server: *Server) void {
         }
     }
 }
+
+/// The configured rules changed under windows that are already open.
+export fn desktop_window_rules_refresh(server: *Server) void {
+    var changed = false;
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| {
+        if (surface.map_id != 0 and update(surface)) changed = true;
+    }
+    if (!changed) return;
+    reconcile(server);
+    @import("native_repaint_origin.zig").emit(server, .window_rules_changed);
+}

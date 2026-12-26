@@ -15,7 +15,7 @@ pub const Apps = struct {
     calculator: *std.Build.Step.Compile,
     widget_factory: *std.Build.Step.Compile,
     theme_editor: *std.Build.Step.Compile,
-    settings: ?*std.Build.Step.Compile,
+    settings: *std.Build.Step.Compile,
     clock: *std.Build.Step.Compile,
     rediterm: *std.Build.Step.Compile,
     editor: *std.Build.Step.Compile,
@@ -26,7 +26,7 @@ pub const Apps = struct {
 /// Files (with its terminal and transfers helpers), Images, System Monitor,
 /// Calculator, Clock, RediTerm, the text editor, the PDF viewer and the share picker, with
 /// their desktop entries and build steps.
-pub fn add(ctx: Context, video_install_step: *std.Build.Step, include_settings: bool, image_worker_step: ?*std.Build.Step) Apps {
+pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step: ?*std.Build.Step) Apps {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
@@ -215,8 +215,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, include_settings: 
     // Theme packs: the Material, each item's tokens, the TOML, a nested preview session.
     const theme_editor = utility(ctx, "theme-editor", "theme_editor", "Theme Editor");
     const clock = utility(ctx, "clock", "clock", "Clock");
-    // Native retains its supported interim Settings until the standalone IPC contract is ported.
-    const settings = if (include_settings) utility(ctx, "settings", "settings", "Settings") else null;
+    const settings = utility(ctx, "settings", "settings", "Settings");
 
     // RediTerm runs the Files terminal engine and its PTY helper.
     const rediterm = b.addExecutable(.{
@@ -298,18 +297,16 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, include_settings: 
     inline for (.{ files, images, editor, pdf, share_picker, monitor, calculator, widget_factory, theme_editor, clock, rediterm }) |app|
         ctx.appImports(app.root_module);
     ctx.clockImports(clock.root_module);
-    if (settings) |artifact| {
-        ctx.appImports(artifact.root_module);
-        ctx.clockImports(artifact.root_module);
-        artifact.root_module.addImport("key_file", ctx.key_file_mod);
-        artifact.root_module.addImport("xkbcommon", ctx.xkbcommon);
-        artifact.root_module.addImport("c_pulse", ctx.c.pulse);
-        artifact.root_module.addImport("c_png", ctx.c.png);
-        artifact.root_module.linkSystemLibrary("png16", .{});
-        artifact.root_module.linkSystemLibrary("libpulse", .{});
-        if (target.result.os.tag != .linux) support.addWallpaperCodec(b, artifact.root_module);
-        artifact.root_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    }
+    ctx.appImports(settings.root_module);
+    ctx.clockImports(settings.root_module);
+    settings.root_module.addImport("key_file", ctx.key_file_mod);
+    settings.root_module.addImport("xkbcommon", ctx.xkbcommon);
+    settings.root_module.addImport("c_pulse", ctx.c.pulse);
+    settings.root_module.addImport("c_png", ctx.c.png);
+    settings.root_module.linkSystemLibrary("png16", .{});
+    settings.root_module.linkSystemLibrary("libpulse", .{});
+    if (target.result.os.tag != .linux) support.addWallpaperCodec(b, settings.root_module);
+    settings.root_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .widget_factory = widget_factory, .theme_editor = theme_editor, .settings = settings, .clock = clock, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
 }
 

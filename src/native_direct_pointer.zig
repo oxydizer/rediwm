@@ -8,9 +8,13 @@ const allocator = std.heap.c_allocator;
 const Device = c.struct_libinput_device;
 const Pointers = c.struct_direct_pointers;
 
+/// Never reused, unlike an address: a stale request finds no device.
+var next_token: u64 = 0;
+
 const Pointer = struct {
     link: c.struct_wl_list,
     device: ?*Device,
+    token: u64,
     info: c.struct_pointer_info,
     ambiguous: bool,
     strict: bool = false,
@@ -73,7 +77,8 @@ fn apply(pointers: *Pointers, pointer: *Pointer) void {
 
 export fn direct_pointer_added(pointers: *Pointers, device: ?*Device) bool {
     const pointer = allocator.create(Pointer) catch return false;
-    pointer.* = .{ .link = undefined, .device = c.libinput_device_ref(device), .info = .{}, .ambiguous = false };
+    next_token += 1;
+    pointer.* = .{ .link = undefined, .token = next_token, .device = c.libinput_device_ref(device), .info = .{}, .ambiguous = false };
     pointers.host.*.pointer_info.?(pointers.host.*.context, device, &pointer.info);
     const id = &pointer.info.id;
     id[id.len - 1] = 0;
@@ -96,6 +101,19 @@ export fn direct_pointer_added(pointers: *Pointers, device: ?*Device) bool {
 export fn direct_pointer_removed(pointers: *Pointers, device: ?*Device) void {
     var it = Iterator.init(&pointers.devices);
     while (it.next()) |pointer| if (pointer.device == device) return pointer.release();
+}
+
+/// Live devices for Settings; an ambiguous identity is not editable.
+pub fn list(pointers: *Pointers, out: []c.struct_desktop_input_device) usize {
+    var count: usize = 0;
+    var it = Iterator.init(&pointers.devices);
+    while (it.next()) |pointer| {
+        if (count == out.len) break;
+        out[count] = .{ .token = pointer.token, .handle = pointer.device };
+        if (!pointer.ambiguous) out[count].id = pointer.info.id;
+        count += 1;
+    }
+    return count;
 }
 
 pub fn strictEnabled(pointers: *Pointers, device: ?*Device) bool {

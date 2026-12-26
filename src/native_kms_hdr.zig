@@ -133,14 +133,26 @@ const Hdr = struct {
 
 fn supported(fd: c_int, path: *const Path, limits: *Limits) bool {
     if (path.hdr_white == 0 or path.mode.transform != 0 or c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 1) != 0) return false;
-    const edid = property(fd, path.connector, on_connector, "EDID", null) orelse return false;
-    if (edid.current == 0) return false;
     const previous = property(fd, path.connector, on_connector, "HDR_OUTPUT_METADATA", null) orelse return false;
     if (previous.current != 0) return false;
+    limits.white = path.hdr_white;
+    return displayLimits(fd, path.connector, limits);
+}
+
+fn displayLimits(fd: c_int, connector: u32, limits: *Limits) bool {
+    const edid = property(fd, connector, on_connector, "EDID", null) orelse return false;
+    if (edid.current == 0) return false;
     const blob: *c.drmModePropertyBlobRes = c.drmModeGetPropertyBlob(fd, @truncate(edid.current)) orelse return false;
     defer c.drmModeFreePropertyBlob(blob);
-    limits.white = path.hdr_white;
     return native_hdr_limits(@ptrCast(blob.data), blob.length, limits);
+}
+
+/// What Settings offers: the display takes HDR10 and the driver can send it.
+/// Turning it on still asks the hardware (`kms_hdr_create`).
+export fn kms_hdr_offered(fd: c_int, connector: u32) bool {
+    if (property(fd, connector, on_connector, "HDR_OUTPUT_METADATA", null) == null) return false;
+    var limits: Limits = .{ .white = 203 }; // sdr_white's default
+    return displayLimits(fd, connector, &limits);
 }
 
 export fn kms_hdr_create(fd: c_int, path: *const Path, limits: *Limits) ?*c.struct_kms_hdr {

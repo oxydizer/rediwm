@@ -47,6 +47,28 @@ struct monitor_settings {
   float hdr_white;
 };
 
+/* What Settings shows of a display, off or on. `head` is meaningful while
+ * enabled. Modes are the usable ones the connector advertises. */
+enum { DESKTOP_OUTPUT_MODES = 96 };
+struct desktop_output_mode { int width, height, refresh_mhz; };
+struct desktop_output_info {
+  char name[48];
+  bool enabled, hdr_supported, hdr_active;
+  uint32_t head, scale, transform;
+  int x, y, logical_width, logical_height;
+  int width, height, refresh_mhz;
+  int physical_width, physical_height;
+  uint32_t mode_count;
+  struct desktop_output_mode modes[DESKTOP_OUTPUT_MODES];
+};
+enum desktop_outputs_result {
+  OUTPUTS_UNCHANGED, OUTPUTS_APPLIED,
+  /* The displays are off: put the previous settings back and apply again. */
+  OUTPUTS_REFUSED,
+  /* Nobody to ask now: another session is in front, or a parent decides. */
+  OUTPUTS_UNAVAILABLE
+};
+
 // The input adapter receives a keymap reference and borrows the arrow pixels.
 struct input_settings {
   void *keymap;
@@ -117,6 +139,8 @@ struct desktop_host {
   double (*pointer_multiplier)(void *context, double dx, double dy);
   void (*touch_info)(void *context, void *device, struct touch_info *info);
   bool (*touch_output)(void *context, const char *id, char *name, size_t capacity);
+  /* Outputs, input devices or workspaces changed. Optional; only a note. */
+  void (*state_changed)(void *context);
   bool (*step)(void *context, int width, int height, bool wake, int *delay);
   bool (*paint)(void *context, uint32_t *pixels);
   void (*motion)(void *context, double x, double y, bool inside);
@@ -185,7 +209,27 @@ bool desktop_hardware_active(void *server);
 bool desktop_keyboard_group_available(void *server);
 bool desktop_set_keyboard_group(void *server, uint32_t group);
 bool desktop_pointer_settings_available(void *server);
+/* No button, grab or drag that a changed mapping could strand. */
+bool desktop_pointer_settings_idle(void *server);
 bool desktop_refresh_pointer_settings(void *server);
+/* Reads input_settings again: keymap, key repeat and the default cursor. False
+ * while a key is held or another session is in front: ask again later. */
+bool desktop_refresh_keyboard(void *server);
+size_t desktop_outputs(void *server, struct desktop_output_info *out, size_t capacity);
+/* Reads monitor_settings and output_scale again and applies them. */
+enum desktop_outputs_result desktop_outputs_apply(void *server);
+/* Live devices for Settings. Handles are struct libinput_device, borrowed for
+ * the call; `token` names the device until it goes. */
+struct desktop_input_device {
+  uint64_t token;
+  void *handle;
+  bool touch, touch_mapped;
+  char id[NATIVE_POINTER_ID_CAPACITY]; /* empty: not editable */
+  char output[NATIVE_OUTPUT_NAME_CAPACITY];
+};
+size_t desktop_input_devices(void *server, struct desktop_input_device *out, size_t capacity);
+void desktop_window_rules_refresh(void *server);
+void desktop_repaint(void *server);
 void desktop_session_failed(void *server);
 void desktop_session_quit(void *server);
 bool desktop_emoji_valid(void *server, const struct emoji_target *target);

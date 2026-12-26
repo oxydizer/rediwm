@@ -271,10 +271,16 @@ pub fn build(b: *std.Build) void {
         const native_kms = b.option(bool, "native-kms", "Include the experimental DRM and libseat output") orelse false;
         const native_apps = b.option(bool, "native-apps", "Include standalone RediWM applications in the native prefix") orelse false;
         const native_recorder = b.option(bool, "native-recorder", "Install the shared screen recorder in the native prefix") orelse native_apps;
-        @import("build/native.zig").add(ctx, desktop_module, renderer, native_kms, xwayland, native_recorder, use_llvm, layout.sysconfdir);
+        const native_desktop = @import("build/native.zig").add(ctx, desktop_module, renderer, native_kms, xwayland, native_recorder, use_llvm, layout.sysconfdir);
         if (native_recorder) _ = @import("build/recorder.zig").add(ctx);
         if (native_apps) {
-            _ = apps.add(ctx, video_build.add(ctx).install_step, false, image_worker_step);
+            const native_app = apps.add(ctx, video_build.add(ctx).install_step, image_worker_step);
+            const helper_tests = b.step("test-native-settings-helpers", "Test the key and firewall helpers that Settings runs");
+            @import("build/keys.zig").add(ctx, helper_tests, &.{native_app.settings.root_module});
+            @import("build/firewall.zig").add(ctx, helper_tests, &.{native_app.settings.root_module});
+            const settings_only = b.step("native-settings-app", "Install only the native desktop and rediwm-settings, for tests/native_scene/kms.py --settings-only");
+            settings_only.dependOn(&b.addInstallArtifact(native_desktop, .{}).step);
+            settings_only.dependOn(&b.addInstallArtifact(native_app.settings, .{}).step);
             player_build.add(ctx);
             data.wallpapers(b);
             installThemes(b);
@@ -489,7 +495,7 @@ pub fn build(b: *std.Build) void {
     };
     const video = video_build.add(ctx);
     const recorder = @import("build/recorder.zig").add(ctx);
-    const app = apps.add(ctx, video.install_step, true, image_worker_step);
+    const app = apps.add(ctx, video.install_step, image_worker_step);
     if (image_worker_step) |step| install_compositor_only.dependOn(step);
     player_build.add(ctx);
     qt_style.add(ctx);
@@ -499,7 +505,7 @@ pub fn build(b: *std.Build) void {
     const calculator = app.calculator;
     const widget_factory = app.widget_factory;
     const theme_editor = app.theme_editor;
-    const settings = app.settings.?;
+    const settings = app.settings;
     const clock = app.clock;
     const rediterm = app.rediterm;
     const editor = app.editor;

@@ -62,7 +62,7 @@ pub fn childEnvironment(env: std.process.Environ, prefs: ?*const config.loader.C
     return child;
 }
 
-/// The desktop owns both the worker and the preferences until after deinit.
+/// The desktop owns the worker until after deinit.
 pub const Clients = struct {
     gate: policy.Gate = .{},
     opener: dbus.Opener = .{},
@@ -74,7 +74,8 @@ pub const Clients = struct {
     pub fn start(self: *Clients, verified: bool, prefs: ?*const config.loader.Config, worker: *Worker, loop: *wl.EventLoop, env: std.process.Environ) void {
         if (!verified or self.gate.launched) return;
         self.worker = worker;
-        self.daemon = if (prefs) |value| value.notifications.daemon else "";
+        // The preferences can be replaced before the bus answers.
+        self.daemon = if (prefs) |value| a.dupe(u8, value.notifications.daemon) catch "" else "";
         policy.dispatch(&self.gate, verified, true, if (prefs) |value| value.autostart else &.{}, self.daemon, config.loader.isDesktopClient, worker, enqueue);
         // The ordinary autostart list filters this command to avoid duplicates.
         if (self.daemon.len == 0) return;
@@ -87,6 +88,8 @@ pub const Clients = struct {
         self.worker = null;
         self.opener.cancel();
         if (self.connection) |conn| conn.destroy();
+        a.free(self.daemon);
+        self.daemon = "";
     }
 
     fn enqueue(context: *anyopaque, kind: policy.Launch, command: []const u8) void {

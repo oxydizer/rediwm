@@ -81,6 +81,8 @@ pub fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
         self.notifications.setPresentation(true, false, false);
     }
     if (self.power) |*power| power.lockChanged(locked);
+    self.session_locked = locked;
+    @import("native_settings.zig").changed(self);
 }
 
 pub fn wantsInhibitor(context: *anyopaque, which: PowerLink.Inhibitor) bool {
