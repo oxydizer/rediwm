@@ -22,7 +22,7 @@ const properties = "org.freedesktop.DBus.Properties";
 const daemon = "org.freedesktop.DBus";
 const daemon_path = "/org/freedesktop/DBus";
 
-const Mode = enum { offline, relay_delay_session, relay_delay_lock, relay_delay_sleep, relay_delay_owner, relay_delay_disconnect, relay_delay_timeout, relay_delay_wrong, relay_delay_stale, relay_session, relay_lock, relay_sleep, relay_owner, relay_disconnect, relay_lease, relay_stale, events, wrong_sender, wrong_serial, wrong_path, wrong_identity, inactive, stale_reply, denied_subscription, disconnect, sleep_owner_loss, sleep_malformed, sleep_disconnect, query_disconnect };
+const Mode = enum { offline, relay_delay_session, relay_delay_lock, relay_delay_sleep, relay_delay_owner, relay_delay_disconnect, relay_delay_timeout, relay_delay_wrong, relay_delay_reader, relay_delay_stale, relay_session, relay_lock, relay_sleep, relay_owner, relay_disconnect, relay_lease, relay_stale, events, wrong_sender, wrong_serial, wrong_path, wrong_identity, inactive, stale_reply, denied_subscription, disconnect, sleep_owner_loss, sleep_malformed, sleep_disconnect, query_disconnect };
 
 const LeaseBus = @import("secret_supervisor_fixture_main.zig").FixtureBus;
 
@@ -88,7 +88,7 @@ const Mock = struct {
     path_calls: usize = 0,
     property_calls: usize = 0,
     active: bool = true,
-    pipe_reader: ?c_int = null,
+    pipe_peer: ?c_int = null,
 
     fn install(self: *Mock, conn: *C) !void {
         try conn.register(.{ .path = manager_path, .interface = manager, .member = "Inhibit", .owner = self, .callback = method });
@@ -103,7 +103,7 @@ const Mock = struct {
         var body: wire.Writer = .{ .allocator = allocator };
         defer body.deinit();
         if (std.mem.eql(u8, request.headers.member orelse "", "Inhibit")) {
-            if (self.pipe_reader != null or !std.mem.eql(u8, request.headers.destination orelse "", conn.unique_name.?) or
+            if (self.pipe_peer != null or !std.mem.eql(u8, request.headers.destination orelse "", conn.unique_name.?) or
                 !std.mem.eql(u8, request.headers.signature, "ssss") or !std.mem.eql(u8, try reader.string(), "sleep"))
                 return error.BadDelayRequest;
             _ = try reader.string();
@@ -112,11 +112,13 @@ const Mock = struct {
             try reader.done();
             var pipe: [2]c_int = undefined;
             if (c.pipe(&pipe) != 0) return error.NoPipe;
-            self.pipe_reader = pipe[0];
-            defer _ = c.close(pipe[1]);
+            // The pinned owner can still return the wrong end.
+            const outgoing: usize = if (self.mode == .relay_delay_reader) 0 else 1;
+            self.pipe_peer = pipe[1 - outgoing];
+            defer _ = c.close(pipe[outgoing]);
             if (self.mode == .relay_delay_stale) try lockSignal(conn, selected_path);
             const sender = if (self.mode == .relay_delay_wrong) self.alternate else conn;
-            try sender.replyWithFd(request, pipe[1]);
+            try sender.replyWithFd(request, pipe[outgoing]);
             // Lock and the stale descriptor are separate sendmsg frames.
             if (self.mode == .relay_delay_stale) {
                 try sender.flush();
@@ -285,7 +287,7 @@ const PipeWatch = struct {
     }
 };
 
-fn offlineDelay() !void {
+fn offlineDelay(root: []const u8) !void {
     var pipe: [2]c_int = undefined;
     if (c.pipe(&pipe) != 0) return error.NoPipe;
     defer _ = c.close(pipe[0]);
@@ -300,6 +302,21 @@ fn offlineDelay() !void {
         var bad = msg;
         if (i == 3) bad.headers.unix_fds = 0;
         if (delay.accept(bad, if (i == 0) ":1.6" else ":1.5", if (i == 1) 2 else 3, if (i == 2) 1 else 2, 2)) |_| return error.UntrustedDelay else |_| {}
+    }
+    var broken: [2]c_int = undefined;
+    if (c.pipe(&broken) != 0) return error.NoPipe;
+    _ = c.close(broken[0]);
+    defer _ = c.close(broken[1]);
+    const path = try std.fmt.allocPrintSentinel(allocator, "{s}/regular", .{root}, 0);
+    defer allocator.free(path);
+    const file = try @import("session/login_sys.zig").openZ(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true }, 0o600);
+    defer _ = c.close(file);
+    for ([_]c_int{ pipe[0], file, broken[1] }) |fd| {
+        var malformed = msg;
+        malformed.body.fds = &.{fd};
+        if (delay.accept(malformed, ":1.5", 3, 2, 2)) |_| return error.AcceptedMalformedEndpoint else |err| {
+            if (err != error.InvalidInhibitor or delay.fd != null or delay.outcome != .pending) return error.InvalidRejection;
+        }
     }
     try delay.accept(msg, ":1.5", 3, 2, 2);
     if (delay.accept(msg, ":1.5", 3, 2, 2)) |_| return error.ReplacedDelay else |_| {}
@@ -360,7 +377,7 @@ pub fn main(init: std.process.Init) !void {
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
     if (mode == .offline) {
-        try offlineDelay();
+        try offlineDelay(root);
         // Exercise the lease fence independently of transport availability.
         // Seed pending metadata only. No child, D-Bus query or grant.
         const supervision = @import("session/secret_service_supervision.zig");
@@ -404,7 +421,7 @@ pub fn main(init: std.process.Init) !void {
     const alternate = try C.openWithFds(allocator, loop, address, delayed);
     defer alternate.destroy();
     var mock: Mock = .{ .mode = mode, .alternate = alternate };
-    defer if (mock.pipe_reader) |fd| {
+    defer if (mock.pipe_peer) |fd| {
         _ = c.close(fd);
     };
     try mock.install(primary);
@@ -431,15 +448,15 @@ pub fn main(init: std.process.Init) !void {
         defer relay.stop(null) catch {};
         if (delayed and mode != .relay_delay_session) {
             try relay.publishResult(true, published.verifiedLease());
-            if (mode == .relay_delay_wrong or mode == .relay_delay_stale) {
+            if (mode == .relay_delay_wrong or mode == .relay_delay_reader or mode == .relay_delay_stale) {
                 try pump(&relay, &published, &observer, .retired);
                 if (delay.outcome != .pending or delay.fd != null or observer.reason !=
-                    @as(transport.Reason, if (mode == .relay_delay_wrong) .bad_reply else .lock)) return error.StaleDelay;
+                    @as(transport.Reason, if (mode == .relay_delay_stale) .lock else .bad_reply)) return error.StaleDelay;
             } else {
                 try pump(&relay, &published, &observer, .observed);
                 if (delay.fd == null or relay.grant.pending != null or relay.grant.accepted != null or
                     observer.observation.?.input_confirmed) return error.InvalidDelay;
-                try expectPipe(mock.pipe_reader orelse return error.NoPipe, false);
+                try expectPipe(mock.pipe_peer orelse return error.NoPipe, false);
                 switch (mode) {
                     .relay_delay_lock => try relay.lockChanged(true, lease),
                     .relay_delay_sleep => try phaseSignal(primary, "PrepareForSleep", true),
@@ -453,7 +470,7 @@ pub fn main(init: std.process.Init) !void {
                         try relay.dispatchObservation(&published, 0);
                     },
                     .relay_delay_timeout => {
-                        var reader: PipeWatch = .{ .reader = mock.pipe_reader.? };
+                        var reader: PipeWatch = .{ .reader = mock.pipe_peer.? };
                         const watcher = try std.Thread.spawn(.{}, PipeWatch.run, .{&reader});
                         const start = platform.clock.monotonicMs();
                         {
@@ -471,7 +488,13 @@ pub fn main(init: std.process.Init) !void {
                     if (delay.outcome != .timed_out) return error.FalseDelayReceipt;
                 } else if (delay.outcome != .retired) return error.NoDelayReceipt;
             }
-            try expectPipe(mock.pipe_reader orelse return error.NoPipe, true);
+            if (mode == .relay_delay_reader) {
+                // POLLERR on the retained writer proves even a stray copy
+                // of the malformed reader did not survive dispatch.
+                var fds = [_]std.posix.pollfd{.{ .fd = mock.pipe_peer orelse return error.NoPipe, .events = 0, .revents = 0 }};
+                if (c.poll(&fds, 1, 1000) != 1 or fds[0].revents != std.posix.POLL.ERR)
+                    return error.RetainedDelayReader;
+            } else try expectPipe(mock.pipe_peer orelse return error.NoPipe, true);
             if (!relay.retired or owned.handle != null or try relay.retirementBarrier(lease)) return error.DelayGrantedAuthority;
         } else if (mode == .relay_session or mode == .relay_delay_session) {
             lease_bus.audit_revoke = &relay;
@@ -493,7 +516,7 @@ pub fn main(init: std.process.Init) !void {
                 return error.SupervisorObservationFailed;
             if (delayed) {
                 if (delay.outcome != .retired) return error.NoDelayReceipt;
-                try expectPipe(mock.pipe_reader orelse return error.NoPipe, true);
+                try expectPipe(mock.pipe_peer orelse return error.NoPipe, true);
             }
         } else {
             try relay.publishResult(true, published.verifiedLease());

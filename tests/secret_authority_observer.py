@@ -9,7 +9,7 @@ import tempfile
 import time
 
 
-MODES = ("relay_delay_session", "relay_delay_lock", "relay_delay_sleep", "relay_delay_owner", "relay_delay_disconnect", "relay_delay_timeout", "relay_delay_wrong", "relay_delay_stale",
+MODES = ("relay_delay_session", "relay_delay_lock", "relay_delay_sleep", "relay_delay_owner", "relay_delay_disconnect", "relay_delay_timeout", "relay_delay_wrong", "relay_delay_reader", "relay_delay_stale",
          "relay_session", "relay_lock", "relay_sleep", "relay_owner", "relay_disconnect", "relay_lease", "relay_stale",
          "events", "wrong_sender", "wrong_serial", "wrong_path",
          "wrong_identity", "inactive", "stale_reply", "denied_subscription",

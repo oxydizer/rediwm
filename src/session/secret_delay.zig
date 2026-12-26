@@ -20,6 +20,17 @@ pub const Delay = struct {
         var body = msg.body;
         const borrowed = try body.unixFd();
         try body.done();
+        // This private Linux fixture uses a pipe writer. POLLERR reports
+        // a missing reader without writing or changing shared file flags.
+        const stat = @import("platform").fs.statFd(borrowed) orelse return error.InvalidInhibitor;
+        if (stat.mode & std.posix.S.IFMT != std.posix.S.IFIFO) return error.InvalidInhibitor;
+        const raw = c.fcntl(borrowed, std.posix.F.GETFL);
+        if (raw < 0) return error.InvalidInhibitor;
+        const flags: std.posix.O = @bitCast(@as(u32, @intCast(raw)));
+        if (flags.ACCMODE != .WRONLY) return error.InvalidInhibitor;
+        var fds = [_]std.posix.pollfd{.{ .fd = borrowed, .events = 0, .revents = 0 }};
+        if (c.poll(&fds, 1, 0) != 0) return error.InvalidInhibitor;
+
         const copy = c.fcntl(borrowed, std.posix.F.DUPFD_CLOEXEC, @as(c_int, 3));
         if (copy < 0) return error.InhibitorDupFailed;
         self.fd = copy;
