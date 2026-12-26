@@ -221,7 +221,7 @@ def check_awake(display, launch, env, child, address):
     print("Native keep-awake passed: two apps, someone else's cookie, a client that leaves, activity, the limit and a lost name")
 
 
-def check_dark(display, launch, env, reports, lines, source, commands, monitor, address):
+def check_dark(display, launch, env, reports, lines, source, commands, monitor, address, config):
     """The displays go off without input, and come back for it."""
     F9 = 67
 
@@ -274,6 +274,19 @@ def check_dark(display, launch, env, reports, lines, source, commands, monitor, 
         time.sleep(1.2)
         return heads
 
+    # A longer time is saved at that moment: it counts.
+    heads = frame()
+    saved = config.read_text()
+    config.write_text(saved.replace("blank_after_seconds = 1", "blank_after_seconds = 60"))
+    time.sleep(.7)
+    for head in heads:
+        display.complete(head)
+    assert events(1.5) == [], "the old time counted"
+    config.write_text(saved)
+    dark(time.monotonic() - 1)
+    key(30, 1)
+    lit()
+    key(30, 0)
     # Input at that moment, or an app: they stay on, for the full time.
     for wanted in ("input", "app"):
         heads = frame()
@@ -354,7 +367,7 @@ def check_dark(display, launch, env, reports, lines, source, commands, monitor, 
     print("Native screen off passed: time, apps, first key, hot-plug, session switch, and a lock while off")
 
 
-def check_recorded(display, launch, env, child, client):
+def check_recorded(display, launch, env, child, client, source):
     """A recording needs lit displays, also when nothing moves for long."""
     from seat import Observer
     recorder = Observer(launch([client], env=dict(env, WAYLAND_DISPLAY=child)))
@@ -375,8 +388,18 @@ def check_recorded(display, launch, env, child, client):
 
     quiet(.4)
     recorder.expect("presented")
-    ask("window_capture", "ready")
+    # It begins at the last moment, while a frame is on its way.
+    source.sendall(struct.pack("=iii", ord("a"), 0, 0))
+    quiet(.3)
+    source.sendall(struct.pack("=iii", ord("m"), 3, 3))
+    display.event("queued")
+    time.sleep(1.2)
+    recorder.process.stdin.write("window_capture\n")
+    recorder.process.stdin.flush()
+    time.sleep(.05)
+    display.complete()
     quiet(1.6)
+    recorder.expect("ready")
     began = time.monotonic()
     ask("end_window_capture", "ended window capture")
     while (message := display.control.recv(128).decode().split())[0] == "queued":

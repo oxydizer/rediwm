@@ -222,6 +222,7 @@ void desktop_note_activity(void *server);
    session is in front. */
 uint64_t desktop_idle_ns(void *server, bool *held);
 bool desktop_displays_dark(void *server);
+bool desktop_displays_darkening(void *server);
 void desktop_set_displays_dark(void *server, bool dark);
 bool desktop_keyboard_group_available(void *server);
 bool desktop_set_keyboard_group(void *server, uint32_t group);

@@ -108,7 +108,7 @@ pub export fn idle_sync(seat: *Seat) void {
     const inhibited = seat.held_awake or while (inhibitors.next()) |inhibitor| {
         if (inhibitor.effective()) break true;
     } else false;
-    const recorded = c.wl_list_empty(&seat.server.*.captures) == 0;
+    const recorded = c.wl_list_empty(&seat.server.*.captures) == 0 or seat.server.*.desktop_capture_pending != null;
     if (seat.inhibited == inhibited and seat.recorded == recorded) return;
     const now = c.frame_time_ns();
     const changed = seat.inhibited != inhibited;
@@ -154,6 +154,11 @@ export fn desktop_idle_ns(server: *c.struct_server, held: *bool) u64 {
     // In front of another session, too, there is nothing to switch off.
     held.* = seat.inhibited or seat.recorded or (server.capture_suspended and !server.displays_dark);
     return c.frame_time_ns() -| seat.last_input_ns;
+}
+
+/// Still on, and waiting for a frame that is on its way.
+export fn desktop_displays_darkening(server: *c.struct_server) bool {
+    return server.displays_darkening;
 }
 
 export fn desktop_displays_dark(server: *c.struct_server) bool {

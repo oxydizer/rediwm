@@ -311,6 +311,7 @@ pub const Kms = struct {
     fn submitReady(self: *Kms, may_hold: bool) bool {
         if (self.fd < 0) return true;
         self.darken();
+        if (self.server.failed != 0) return false;
         if (self.server.displays_dark) {
             c.lock_presented(self.server, c.lock_ticket(self.server));
             return true;

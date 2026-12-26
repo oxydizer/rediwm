@@ -34,12 +34,13 @@ pub fn update(self: *ScreenOff, host: *Host) void {
     var held = false;
     const idle_ns = native.desktop_idle_ns(host.server, &held);
     const limit = if (host.preferences) |*prefs| limitMs(prefs, host.battery.state) else 0;
+    const wait = delay(limit, held, idle_ns);
     if (native.desktop_displays_dark(host.server)) {
-        // Off, or about to. Also when the user switched this off in the file meanwhile.
-        if (held or limit == 0) native.desktop_set_displays_dark(host.server, false);
+        // Off, or about to. A longer time counts only while they are still on.
+        if (wait == null or (wait.? > 0 and native.desktop_displays_darkening(host.server)))
+            native.desktop_set_displays_dark(host.server, false);
         return;
     }
-    const wait = delay(limit, held, idle_ns);
     if (wait == 0 or wait == null) {
         timer.timerUpdate(0) catch {};
         if (wait != null) {

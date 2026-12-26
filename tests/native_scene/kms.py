@@ -750,13 +750,14 @@ def run(binary, directory, scenario, driver, editor):
             sleep.check_awake(display, launch, env, child, driver_env["DBUS_SESSION_BUS_ADDRESS"])
             return
         if scenario == "dark":
-            sleep.check_dark(display, launch, env, reports, lines, source, commands, monitor, driver_env["DBUS_SESSION_BUS_ADDRESS"])
+            sleep.check_dark(display, launch, env, reports, lines, source, commands, monitor, driver_env["DBUS_SESSION_BUS_ADDRESS"],
+                             Path(env["REDIWM_CONFIG"]))
             return
         if scenario == "stuck":
             sleep.check_stuck(display, lines, reports)
             return
         if scenario == "record":
-            sleep.check_recorded(display, launch, env, child, driver.parent / "capture/client")
+            sleep.check_recorded(display, launch, env, child, driver.parent / "capture/client", source)
             return
         if supervised:
             sleep.check(display, scenario, lines, reports)

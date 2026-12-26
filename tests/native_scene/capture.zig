@@ -42,6 +42,7 @@ var ticket: u64 = 0;
 export fn repaint(_: *Server) void {
     log(.repaint, .{});
 }
+export fn idle_sync(_: *c.struct_seat) void {}
 export fn desktop_changed(_: *Server) void {
     log(.changed, .{});
 }
