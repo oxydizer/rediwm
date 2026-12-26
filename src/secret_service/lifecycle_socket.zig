@@ -7,7 +7,6 @@
 //! trust comes from the verified supervisor's dedicated spawn/FD custody.
 const std = @import("std");
 const protocol = @import("lifecycle_channel.zig");
-const policy = @import("session_guard.zig");
 const c = std.c;
 const posix = std.posix;
 
@@ -210,7 +209,7 @@ test "private socketpair ordered drain and stale authentication after lock" {
 }
 
 test "packet size mismatch including kernel truncation and EOF terminate" {
-    var valid = try protocol.encode(1, .ready_unlocked);
+    const valid = try protocol.encode(1, .ready_unlocked);
     var oversized: [protocol.packet_len + 1]u8 = @splat(0);
     @memcpy(oversized[0..protocol.packet_len], &valid);
     for ([_][]const u8{ valid[0..0], valid[0..15], &oversized }) |bad| {
