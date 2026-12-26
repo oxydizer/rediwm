@@ -113,8 +113,7 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: A) !W {
     var children: std.ArrayList(W) = .empty;
     var heading = panel.pageTitle(i18n.tr("Bluetooth"));
     heading.width = .{ .flex = 1 };
-    var controls = try group(a, .row, &.{ heading, toggle(cc, "bluetooth_enabled", 0, enabled, chosen == null or busy) });
-    controls.stack_below = 540;
+    const controls = try group(a, .row, &.{ heading, toggle(cc, "bluetooth_enabled", 0, enabled, chosen == null or busy) });
     try children.append(a, controls);
     try children.append(a, panel.description(i18n.tr("Connect and manage your Bluetooth devices.")));
     if (maybe_manager) |manager| if (manager.adapter_count > 1) {
