@@ -4,6 +4,7 @@
 //! backend, dedicated child custody and actual non-activating bus probes.
 const std = @import("std");
 const supervisor = @import("session/secret_service_supervision.zig");
+const session_supervisor = @import("session/supervisor.zig");
 const publication = @import("session/publication.zig");
 const protocol = @import("secret_service/lifecycle_channel.zig");
 const c = std.c;
@@ -11,26 +12,36 @@ const c = std.c;
 const bus_name = "org.rediwm.SecretService.VaultFixture";
 const FixtureBus = struct {
     conflict_detected: bool = false,
+    allow_publication: bool = false,
+    arena: std.heap.ArenaAllocator,
+    env: publication.Env = .empty,
     pub fn conflict(self: *FixtureBus, _: std.mem.Allocator, _: []const u8) !?[]const u8 {
         return if (self.conflict_detected) "synthetic-other-login" else null;
     }
-    // No publication calls are authorized by the fixture. An unexpected
-    // stale journal must fail, not mutate activation state.
-    pub fn environment(_: *FixtureBus, _: std.mem.Allocator) !publication.Env {
-        return error.FixturePublicationForbidden;
+    // Only the session-loop lane permits in-memory synthetic publication.
+    // No real manager or session bus activation state is touched.
+    pub fn environment(self: *FixtureBus, allocator: std.mem.Allocator) !publication.Env {
+        if (!self.allow_publication) return error.FixturePublicationForbidden;
+        var copy: publication.Env = .empty;
+        var it = self.env.iterator();
+        while (it.next()) |entry| try copy.put(allocator, entry.key_ptr.*, entry.value_ptr.*);
+        return copy;
     }
-    pub fn systemd(_: *FixtureBus, _: []const publication.Pair, _: []const []const u8) !void {
-        return error.FixturePublicationForbidden;
+    pub fn systemd(self: *FixtureBus, pairs: []const publication.Pair, absent: []const []const u8) !void {
+        if (!self.allow_publication) return error.FixturePublicationForbidden;
+        const a = self.arena.allocator();
+        for (pairs) |pair| try self.env.put(a, try a.dupe(u8, pair.key), try a.dupe(u8, pair.value));
+        for (absent) |key| _ = self.env.orderedRemove(key);
     }
-    pub fn activation(_: *FixtureBus, _: []const publication.Pair) !void {
-        return error.FixturePublicationForbidden;
+    pub fn activation(self: *FixtureBus, _: []const publication.Pair) !void {
+        if (!self.allow_publication) return error.FixturePublicationForbidden;
     }
 };
 const Lease = publication.Publication(FixtureBus);
 
 pub fn main(init: std.process.Init) !u8 {
     const args = init.minimal.args.vector;
-    if (args.len != 11 or !std.mem.eql(u8, std.mem.span(args[1]), "--fixture-bus") or
+    if ((args.len != 11 and args.len != 13) or !std.mem.eql(u8, std.mem.span(args[1]), "--fixture-bus") or
         !std.mem.eql(u8, std.mem.span(args[3]), "--fixture-dir") or
         !std.mem.eql(u8, std.mem.span(args[5]), "--provider") or
         !std.mem.eql(u8, std.mem.span(args[7]), "--prompt") or
@@ -52,12 +63,20 @@ pub fn main(init: std.process.Init) !u8 {
     if (!std.fs.path.isAbsolute(provider) or !std.mem.eql(u8, std.fs.path.basename(provider), "rediwm-secret-vault-daemon-fixture") or
         !std.fs.path.isAbsolute(prompt) or !std.mem.eql(u8, std.fs.path.basename(prompt), "rediwm-secret-prompt-ui-fixture"))
         return error.ExplicitFixtureRequired;
-    const Mode = enum { enabled, disabled, unverified, unqualified, conflict };
+    const Mode = enum { enabled, disabled, unverified, unqualified, conflict, session_loop };
     const mode = for (std.enums.values(Mode)) |candidate| {
         if (std.mem.eql(u8, std.mem.span(args[10]), @tagName(candidate))) break candidate;
     } else return error.ExplicitFixtureRequired;
 
-    var bus: FixtureBus = .{ .conflict_detected = mode == .conflict };
+    if ((mode == .session_loop) != (args.len == 13)) return error.ExplicitFixtureRequired;
+    const compositor: ?[:0]const u8 = if (mode == .session_loop) blk: {
+        if (!std.mem.eql(u8, std.mem.span(args[11]), "--compositor")) return error.ExplicitFixtureRequired;
+        const path = std.mem.span(args[12]);
+        if (!std.fs.path.isAbsolute(path) or !std.mem.eql(u8, std.fs.path.basename(path), "rediwm-secret-compositor-fixture")) return error.ExplicitFixtureRequired;
+        break :blk path;
+    } else null;
+    var bus: FixtureBus = .{ .conflict_detected = mode == .conflict, .allow_publication = mode == .session_loop, .arena = .init(init.gpa) };
+    defer bus.arena.deinit();
     var lease = try Lease.init(init.gpa, &bus, runtime, "synthetic-local-login");
     defer lease.deinit();
     if (mode != .unverified) lease.acquire() catch {};
@@ -82,6 +101,20 @@ pub fn main(init: std.process.Init) !u8 {
     defer owned.deinit();
     try stdout.interface.print("SUPERVISED {d}\n", .{owned.pid});
     try stdout.interface.flush();
+
+    if (compositor) |path| {
+        // The actual supervisor forks the disposable compositor, which
+        // reports through its inherited private seqpacket endpoint.
+        var relay: supervisor.Relay = .{ .owned = &owned, .receipt = relayReceipt };
+        return session_supervisor.supervise(Lease, .{
+            .allocator = init.gpa,
+            .compositor = path,
+            .env = &env,
+            .log_fd = 2,
+            .publication = &lease,
+            .secret_relay = &relay,
+        });
+    }
 
     // Only this fixture accepts byte reports from its private test harness.
     // The installed session supervisor has no such command source.
@@ -116,6 +149,14 @@ pub fn main(init: std.process.Init) !u8 {
             .compositor_lost, .bus_lost, .session_ended => return exitCode(try owned.stop(event)),
         }
     }
+}
+
+fn relayReceipt(sequence: u64, event: protocol.Event) void {
+    var buf: [80]u8 = undefined;
+    const line = std.fmt.bufPrint(&buf, "REPORTED {d} {d}\n", .{ sequence, @backingInt(event) }) catch return;
+    // One small write to the supervisor-owned diagnostic receipt pipe. This
+    // is fixture-only; production lifecycle dispatch has no stdout receipt.
+    _ = c.write(1, line.ptr, line.len);
 }
 
 fn exitCode(status: u32) u8 {
