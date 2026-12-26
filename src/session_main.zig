@@ -28,7 +28,7 @@ pub fn main(init: std.process.Init) !u8 {
     const environ = init.minimal.environ;
     var env = try environ.createMap(allocator);
     defer env.deinit();
-    for ([_][]const u8{ "REDIWM_LOGIN_SESSION", "REDIWM_SESSION_PRIMARY", "REDIWM_SESSION_FD" }) |key| _ = env.swapRemove(key);
+    for ([_][]const u8{ "REDIWM_LOGIN_SESSION", "REDIWM_SESSION_PRIMARY", "REDIWM_SESSION_FD", @import("session/secret_lifecycle_reports.zig").opt_in }) |key| _ = env.swapRemove(key);
     if (native) native_launch.clearSelectors(&env);
     if (login.owns_session) {
         _ = env.swapRemove("XDG_SESSION_COOKIE");
@@ -118,6 +118,9 @@ fn launch(io: std.Io, arena: std.mem.Allocator, env: *std.process.Environ.Map, l
         .env = env,
         .log_fd = log_fd,
         .publication = lease,
+        // No standard Secret Service provider is qualified for installation.
+        // The private lifecycle relay is exercised by the disposable fixture.
+        .secret_relay = null,
     });
 }
 

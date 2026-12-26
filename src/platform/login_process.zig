@@ -92,13 +92,19 @@ pub fn spawn(compositor: [:0]const u8, envp: [*:null]const ?[*:0]const u8, sessi
 
 /// Peek before reaping: the main loop owns the compositor's exit status.
 pub fn reapAdopted(compositor: std.posix.pid_t) void {
+    reapAdoptedExcept(compositor, null);
+}
+
+/// The independently supervised provider owns its own wait status and
+/// process-group identity, just like the compositor itself.
+pub fn reapAdoptedExcept(compositor: std.posix.pid_t, protected: ?std.posix.pid_t) void {
     while (true) {
         var info = std.mem.zeroes(c.siginfo_t);
         switch (builtin.os.tag) {
             .linux => {
                 if (linux.errno(linux.waitid(.ALL, 0, &info, linux.W.EXITED | linux.W.NOHANG | linux.W.NOWAIT, null)) != .SUCCESS) return;
                 const pid = info.fields.common.first.piduid.pid;
-                if (pid == 0 or pid == compositor) return;
+                if (pid == 0 or pid == compositor or (protected != null and pid == protected.?)) return;
                 if (linux.errno(linux.waitid(.PID, pid, &info, linux.W.EXITED | linux.W.NOHANG, null)) != .SUCCESS) return;
             },
             .freebsd => {
@@ -107,7 +113,7 @@ pub fn reapAdopted(compositor: std.posix.pid_t) void {
                 };
                 // sys/wait.h: P_ALL = 7, P_PID = 0; id_t is int64_t.
                 if (bsd.waitid(7, 0, &info, c.W.EXITED | c.W.NOHANG | c.W.NOWAIT) != 0) return;
-                if (info.pid == 0 or info.pid == compositor) return;
+                if (info.pid == 0 or info.pid == compositor or (protected != null and info.pid == protected.?)) return;
                 if (bsd.waitid(0, info.pid, &info, c.W.EXITED | c.W.NOHANG) != 0) return;
             },
             else => unreachable,

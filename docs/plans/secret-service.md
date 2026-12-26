@@ -549,3 +549,131 @@ vault locked; an unavailable vault must not interfere with login. Verify
 concurrent sessions, logout, lock, suspend, and manual fallback. No
 authentication secrets may be logged, retained, exposed over generic IPC,
 or stored in configuration. Fingerprint support is outside this increment.
+
+### Production vault path prerequisite
+
+The production path resolver opens an existing absolute user-data root by
+walking one component at a time, refusing symlinks, ambiguous components,
+and directories writable by other users. The final data root must belong
+to the desktop user; the fixed `rediwm/app-secrets` child is created private
+and retained through a descriptor. A pre-existing nonprivate vault directory
+is refused without chmod, replacement or data access. The path helper requires
+an already qualified session/startup caller; missing ancestors fail closed.
+Opening the directory is not vault setup and creates no snapshot. Filesystem
+qualification uses disposable synthetic directories only.
+
+This prerequisite does **not** install or start a Secret Service daemon, claim
+`org.freedesktop.secrets`, or promote a fixture. Production setup, trusted
+prompt UI (capture and inspection), and session-owned lock/suspend/logout
+lifecycle must still be qualified. The startup preference remains a policy
+only until that real entry point has independent security and native review.
+
+### Private lifecycle guard prerequisite
+
+The production-use lifecycle model and fixed 16-byte protocol are tested with a disposable vault and synthetic route/prompt actor. Only an inherited, session-owned private ordered channel may carry these packets. The supervisor must use its existing verified compositor lock reporting, trusted suspend and session/bus loss notifications. Sequence errors, malformed packets, unknown events and EOF force terminal retirement. A lock or suspend clears keys, pending prompt state and queued results before the adapter retires child prompts and ephemeral routes. Adapter failure closes the public transport. A subsequent ready/unlocked event permits a local prompt but never unlocks the vault. A stale successful authentication result forces retirement and lock.
+
+This change does not open a socket, start a provider, register a service or grant public access. Before production activation, implement and independently exercise the actual inherited transport and route/child adapter (including socket-peer ownership, complete-packet reads, send-failure shutdown, and polling/draining lifecycle before public dispatch or publishing authentication results). Qualify prompt capture/inspection protection, secure first-use setup, ownership competition, suspend, logout and fail-closed restart on the installed entry point using synthetic data only. No PAM password relay, login unlock, real keyring or real secrets are part of this increment.
+
+### Private lifecycle socket prerequisite
+
+The dedicated supervisor-to-provider transport uses an unnamed AF_UNIX SOCK_SEQPACKET pair, initially nonblocking and close-on-exec. The sender consumes one sequence per packet and closes on partial send, failure or backpressure. The receiver claims the explicitly inherited endpoint and restores close-on-exec before public work. Type/family checks are defensive; endpoint custody must come from the verified supervisor, not a public fd, command-line selection or environment. The receiver uses recvmsg without a control buffer, rejects wrong size, MSG_TRUNC, MSG_CTRUNC, EOF and other failures, and drains in order to EAGAIN before returning. A bounded flood fails closed instead of allowing public work with an unproven control queue. Every terminal result closes the private socket and retires the guard; the future supervisor must stop/reap its provider on send failure.
+
+Synthetic socketpair tests exercise the real kernel packet transport and the lifecycle model; they do not spawn an actual daemon or prove inherited FD custody across an actual exec. The production spawn adapter must close the supervisor copy of the receiver immediately, inherit only the designated fd and prevent all later child leakage. It must integrate verified lock/suspend/bus/logout sources and actual route/child retirement, process control before public work and local authentication results, and stop the daemon when lifecycle authority is lost. No provider is connected or installed here.
+
+The fixed path resolver now requires a successful parent-directory fsync even when the child already exists. A retry cannot treat a directory entry left by a previous failed fsync as durable. Synthetic failure injection verifies that the second failure is still rejected and successful retry reopens the same private directory.
+
+### Controlled private-bus actor qualification
+
+The noninstalled synthetic vault daemon now has an explicit controlled fixture mode. It claims one inherited lifecycle endpoint and uses the shared actor adapter to retire its real session/item/prompt handler owners. The actual event-loop bus source drains control before reading, before writing, and at request/authentication publication boundaries. A trusted lock with queued bus output is terminal: the stream may contain a partial message, so close and wipe it rather than send stale results or discard a suffix and continue. The actor closes and wipes pending prompt input, retires status output, kills the owned child and lets its child watcher collect the process. Terminal shutdown performs final reaping. Desktop ready/resume only permits a new local prompt, not an unlocked vault.
+
+The controlled fixture lane executes a private bus process and the existing noninstalled daemon with one explicit inherited lifecycle descriptor. A disposable headless prompt executable receives only its two private pipe descriptors plus standard streams. It uses only the seeded synthetic password, never a live keyring, real user passphrase or graphical session. The test exercises the real route registrations, locked request gating, owned-child retirement, a new independent synthetic authentication, suspend/resume and EOF shutdown. The existing fixture modes and service name stay unchanged. Use `zig build test-secret-vault-controlled -Doptimize=Debug` (or ReleaseSafe) as a non-root user with a private D-Bus daemon, GIO/gdbus and procfs. This step is not covered by ordinary CI unless explicitly invoked.
+
+This is still not production provider startup. The real supervisor must own the sender and delegate exactly one designated endpoint through its authenticated primary-session spawn path, with explicit stop/reap and verified lock/suspend/logout/bus-loss notifications. The fixture harness exercises exec inheritance and child descriptor closure but not primary-session authority. Before activation, qualify a capture/inspection-protected prompt, separate local first-use setup, secure production authentication path, non-activating duplicate-provider checks and no-queue ownership. A queued control report cannot retract already delivered data; the real session supervisor must sequence screen lock/suspend transitions and provider retirement with the capture/prompt boundary. No login/PAM secret relay or public activation is enabled by this increment.
+
+### Session owner custody and startup prerequisite
+
+The isolated Secret Service stack is reconciled with next's #785 bounded D-Bus receives and image worker changes. Both histories and all original blobs/modes were preserved by an actual two-parent merge. The guarded actor still calls the normal bounded `Connection.read` only after draining lifecycle, drains at every method/result boundary, and drains again before `Connection.write`; oversized frame discard remains intact and does not create a bypass to unguarded output.
+
+The new session-owner module starts nothing without a successfully acquired primary Publication lease, an enabled preference and an independently qualified provider binary. The installed login supervisor must supply the lease from its existing verified local-login path, never an environment flag. The session owner first performs non-activating absence discovery using a fresh explicit bus connection. It creates a dedicated unnamed lifecycle pair and delegates only fd 3 in a separate child process group; the parent closes its receiver copy immediately. The fresh controlled provider restores close-on-exec before any probe, then makes two complete negative probes (ListActivatableNames and NameHasOwner) on fresh connections. Any unavailable, malformed, running or activatable result disables the attempt. It consumes the claim grant once, uses RequestName(DO_NOT_QUEUE) with no replacement, and accepts only PRIMARY_OWNER on its fresh connection. The controlled fixture claims only its disposable fixture name; the existing standard-name read-only compatibility probe uses an isolated test bus.
+
+The supervisor owns a process identity handle plus its private sender. EOF or terminal shutdown closes the sender, waits a bounded grace, and if necessary terminates/kills the still-owned process group before reaping. A send failure terminates its owner; no retry or takeover. The fixture runs actual supervisor and provider exec with a real disposable Publication lock and synthetic login backend, verifies the child PID owns the fixture bus name, checks disabled/unqualified/unverified/conflicting leases, missing/running/activatable-provider refusal without activation, both the parent and fresh child's discovery, concurrent lease contention, actual lock/suspend/child-route retirement, logout/compositor-loss reports, EOF and real bus-loss cleanup. The fixture-only stdin command channel supplies synthetic events; it is not present in any installed entry point.
+
+Run `zig build test-secret-vault test-secret-vault-controlled test-secret-vault-supervised test-secret-provider-probe -Doptimize=Debug --summary all` and ReleaseSafe. The Nix unit-test derivation runs both modes explicitly. This does not yet wire actual session supervisor event sources, claim `org.freedesktop.secrets` on a live bus, install a provider, access a user vault, or activate any default. Production integration must use nonblocking admission while servicing trusted login/compositor notifications, exclude the owned provider from generic adopted-child reaping, verify its unique name/PID and lease, forward verified lock/suspend/logout/bus-loss signals, and preserve bounded shutdown. Capture/inspection-safe masking and protected first-use/local unlock remain separate security gates. Independently review and exercise the actual installed path with disposable data before enabling any production policy. No login/PAM secrets or SSH migration.
+
+### Actual login-supervisor loop integration (private opt-in fixture)
+
+The next integration preserves the Clint #782 merge and X11 retirement changes while retaining the already-qualified #792 private stack. The actual login supervisor's poll loop accepts an optional, separately owned provider relay only when the caller has the acquired primary Publication lease. The installed `rediwm-session` call explicitly supplies null, clears any ambient reporting selector, and never launches a provider. The opt-in selector is set for the supervised compositor only when a relay is active; it merely requests reports, not login or startup authority.
+
+The supervisor handles exact packets on the inherited compositor socket, rejects truncation/ancillary data, and polls the provider process identity alongside the compositor and session signals. It excludes that provider from generic adopted-child reaping. Lock, suspend and loss reports retire the provider's routes or channel; compositor death, EOF, logout, authority loss, publication failure and actual provider bus/process loss stop and reap the owned process before any compositor restart. Provider loss alone does not restart it or end the desktop. The shared compositor activation reporting path verifies the immediate parent socket before optional reports; failure to deliver a lock or defensive report closes its write side so EOF retires provider custody. The authenticated login-manager callbacks send defensive suspend/shutdown/authority-loss reports, with no resume unlock. Neither the generic activation readiness JSON nor an unlock report before separately confirmed authority opens the vault. Only the disposable compositor asserts authority-ready in this increment.
+
+The `test-secret-vault-session-loop` lane uses the real session supervisor, its actual private compositor exec socket, an acquired disposable Publication lock and in-memory login-manager publication backend. It exercises the earlier actor's actual private-bus route and prompt-child tests while verifying readiness/authority fencing, exact ordered lifecycle delivery, lock/suspend, stale prompt-frame retirement, logout, compositor loss, live-compositor channel EOF, oversized packet retirement, and real provider bus loss without terminating the desktop. This lane is included in Debug and ReleaseSafe Nix unit-test qualification alongside all previous private fixtures. No real login manager, session bus, user vault or installed provider participates.
+
+Production activation remains disabled. Before any standard service is installed or claimed, establish an independently verified lifecycle monitoring subscription and login-state evidence, securely bind owner identity to the actual verified primary session, and coordinate lock/suspend/prompt retirement acknowledgements with the relevant screen/capture and inhibitor boundaries (packet send alone does not prove retirement). Implement the protected mask-only local setup/unlock and capture/inspection restrictions on both compositor backends, then independently review and qualify the actual installed path using disposable data. No PAM or real user migration.
+
+
+### Terminal retirement fence before protected input or suspend (private prerequisite)
+
+The login supervisor now has a one-shot terminal retirement request on its
+existing inherited compositor socket. Ordinary session publication is not
+trusted input readiness. A positive response requires a previously established
+primary lease and explicit authority, successful terminal packet delivery,
+voluntary zero-status exit in the first grace interval without any supervisor
+TERM/KILL escalation attempt, collected leader, and absence of its private
+process group. A clean exit code alone does not establish voluntary retirement:
+a TERM handler can exit zero, and a closed peer can exit zero after failed send. The
+supervisor takes a bounded, checked group-membership snapshot while the
+unreaped leader reserves its identity. Any read error (including partial
+Linux directory iteration), known additional member or ambiguous lookup
+prevents positive acknowledgement. For an eligible voluntary candidate it
+requests **no group SIGKILL**: cleanup must not manufacture the absence it
+later checks. Other stop paths retain group cleanup before leader collection.
+After collection it performs only an immediate read-only group absence
+query, never a group signal or wait on a potentially recycled PGID. If the
+candidate still has a group, refuse authorization without numeric PGID
+cleanup. This process-table snapshot is not a general production containment proof;
+qualification of actor post-child-reap acknowledgement or reserved group
+custody remains required. Missing authority, expired lease, ambiguous group status, timeout, forced
+termination, repeated request, or lost transport cannot authorize a positive
+response. The provider does not restart in this login after the request.
+
+This gate is deliberately conservative and private. A suspended or captured
+session with a real future provider must not expose secrets because a
+supervisor merely accepted a control packet. The existing nonterminal lock
+and suspend fixture reports do not constitute this fence. No production
+caller requests it yet. The fixture calls the actual supervisor with an
+isolated process group, synthetic vault, private bus and synthetic prompt.
+Positive receipt requires the provider and prompt to be gone at receipt;
+the separate existing EOF, lock/suspend and bus-loss tests remain.
+
+This is **not** a capture or display-presentation acknowledgement, and
+group absence only covers contained descendants. It does not qualify a
+helper that escapes the group. Before a live provider may start, qualify
+trusted login/power/lock subscription and delay-inhibitor ownership;
+query authoritative current session state after subscription and retire
+on errors, owner changes or ambiguous state. A protected-input gate needs
+a separate renderer/capture epoch and output-presented fence on both
+backends, retirement of active capture/preview/inspection and foreign
+input routes, and generation-bound physical input capability. Resume does
+not unlock. Do not make the terminal barrier a default suspend action;
+the eventual resumable path must await actual prompt child reaping, vault
+key/data retirement and capture fence completion before acknowledgement.
+
+A compositor-owned mask-only modal can enforce the input and capture
+barrier atomically, but putting plaintext in its renderer broadens the
+trusted computing base. Prefer a separately owned prompt capability on a
+private inherited channel if the compositor can restrict input to that
+capability, present only mask count, and enforce capture exclusion before
+admission. A normal Wayland toplevel, app identifier, public IPC selector
+or ordinary readiness token cannot supply this trust. No reveal,
+clipboard, IME/password accessibility exposure, injection, or shared
+app-kit password painting. Separate setup and unlock generations and
+wipe/retire on focus, lock, suspend, display loss and logout. The final
+architecture needs independent security review before real vault access,
+public service ownership or login unlock.
+
+Production blocker: if a lock report cannot be delivered and shuts down the
+compositor's lifecycle write side, the existing restart path can retain stale
+unlocked state. Before enabling a live provider, lose the desktop authority
+fail closed on channel error and either require the next compositor to start
+locked or end the session. Test the failed-lock-report + crash/restart path
+with synthetic inputs in the separate trusted authority increment.

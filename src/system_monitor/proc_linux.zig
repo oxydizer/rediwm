@@ -215,6 +215,23 @@ pub const List = struct {
         }
         return null;
     }
+    /// Security-sensitive callers must distinguish a complete enumeration
+    /// from a readdir failure. Keep the best-effort monitor iterator above
+    /// unchanged; reset errno before each read, including skipped names.
+    pub fn nextChecked(self: *List) Error!?i32 {
+        while (true) {
+            c.__errno_location().* = 0;
+            const entry = c.readdir(self.dir);
+            if (entry == null) {
+                if (c.__errno_location().* != 0) return error.ReadFailed;
+                return null;
+            }
+            const name = std.mem.sliceTo(entry.*.d_name[0..], 0);
+            const pid = std.fmt.parseInt(i32, name, 10) catch continue;
+            if (pid > 0) return pid;
+        }
+    }
+
     pub fn close(self: *List) void {
         _ = c.closedir(self.dir);
     }

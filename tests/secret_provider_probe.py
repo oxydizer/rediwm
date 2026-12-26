@@ -11,7 +11,7 @@ import time
 
 def check_private_claim_race(address, probe, expected_after):
     """Two explicit private-bus peers prove no queue and no replacement."""
-    gio = C.CDLL("libgio-2.0.so.0")
+    gio = C.CDLL(os.environ.get("REDIWM_TEST_LIBGIO", "libgio-2.0.so.0"))
     P, S = C.c_void_p, C.c_char_p
     def bind(name, result, *args):
         function = getattr(gio, name)

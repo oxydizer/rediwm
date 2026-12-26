@@ -37,6 +37,7 @@ pub fn Publication(comptime Bus: type) type {
         lock_path: [:0]u8,
         temp_path: [:0]u8,
         lock: ?i32 = null,
+        primary_verified: bool = false,
         record: ?Journal = null,
         record_arena: std.heap.ArenaAllocator,
 
@@ -67,6 +68,7 @@ pub fn Publication(comptime Bus: type) type {
         }
 
         pub fn acquire(self: *Self) !void {
+            self.primary_verified = false;
             const fd = try sys.openZ(self.lock_path, .{ .ACCMODE = .RDWR, .CREAT = true, .NOFOLLOW = true, .CLOEXEC = true }, 0o600);
             _ = sys.retry(c.flock, .{ fd, std.posix.LOCK.EX | std.posix.LOCK.NB }) catch {
                 sys.close(fd);
@@ -81,6 +83,13 @@ pub fn Publication(comptime Bus: type) type {
                 sys.diagnostic("graphical session {s} already uses this user bus", .{other});
                 return error.GraphicalSessionConflict;
             }
+            self.primary_verified = true;
+        }
+
+        /// Only an acquired, conflict-checked lease qualifies the caller.
+        /// The supervisor must still own the verified local login.
+        pub fn hasPrimaryLease(self: *const Self) bool {
+            return self.primary_verified and self.lock != null;
         }
 
         fn loadJournal(self: *Self) !bool {
@@ -97,6 +106,9 @@ pub fn Publication(comptime Bus: type) type {
         }
 
         pub fn publish(self: *Self, values: []const Pair) !void {
+            // Do not qualify a later provider startup after activation
+            // publication or a fresh conflict check has failed.
+            errdefer self.primary_verified = false;
             for (values) |pair| {
                 if (std.mem.eql(u8, pair.key, owner_key) or !allowed(pair.key)) return error.InvalidActivationEnvironment;
             }
@@ -196,6 +208,7 @@ pub fn Publication(comptime Bus: type) type {
         }
 
         pub fn close(self: *Self) !void {
+            self.primary_verified = false;
             defer if (self.lock) |fd| {
                 sys.close(fd);
                 self.lock = null;

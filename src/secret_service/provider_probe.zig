@@ -15,11 +15,19 @@ pub const Probe = struct {
     connection: ?*Connection = null,
     status: discovery.Status = .idle,
     activatable: bool = false,
+    service_name: []const u8 = discovery.service_name,
     owner: ?*anyopaque = null,
     changed: ?*const fn (?*anyopaque) void = null,
 
     pub fn start(self: *Probe, allocator: std.mem.Allocator, loop: *wl.EventLoop, address: ?[]const u8, owner: ?*anyopaque, changed: *const fn (?*anyopaque) void) void {
+        self.startNamed(allocator, loop, address, discovery.service_name, owner, changed);
+    }
+
+    /// The trusted startup fixture selects its own fixed name. No D-Bus or
+    /// environment value supplies this name.
+    pub fn startNamed(self: *Probe, allocator: std.mem.Allocator, loop: *wl.EventLoop, address: ?[]const u8, comptime name: []const u8, owner: ?*anyopaque, changed: *const fn (?*anyopaque) void) void {
         self.cancel();
+        self.service_name = name;
         self.allocator = allocator;
         self.owner = owner;
         self.changed = changed;
@@ -85,10 +93,10 @@ pub const Probe = struct {
         const self: *Probe = @ptrCast(@alignCast(raw.?));
         if (self.status != .checking) return;
         const msg = result catch return self.finish(.unavailable);
-        self.activatable = discovery.isActivatable(msg) catch return self.finish(.unavailable);
+        self.activatable = discovery.isNameActivatable(msg, self.service_name) catch return self.finish(.unavailable);
         var body: wire.Writer = .{ .allocator = self.allocator };
         defer body.deinit();
-        body.string(discovery.service_name) catch return self.finish(.unavailable);
+        body.string(self.service_name) catch return self.finish(.unavailable);
         _ = conn.callWithFlags(bus_name, bus_path, bus_name, "NameHasOwner", "s", &body, self, ownerReply, 5000, wire.flag_no_auto_start) catch {
             self.finish(.unavailable);
             return;

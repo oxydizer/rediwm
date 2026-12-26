@@ -101,8 +101,38 @@ pub fn takeRequest(environ: std.process.Environ, request: []const u8) bool {
 
 /// Tells rediwm-session whether a crash from now on must restart behind the
 /// lock. Without a supervisor (nested, greeter, tests) there is no one to tell.
+const secret_reports = @import("secret_lifecycle_reports.zig");
+
 pub fn reportLocked(environ: std.process.Environ, locked: bool) void {
-    reportState(environ, if (locked) "locked" else "unlocked");
+    const report: []const u8 = if (locked) "locked" else "unlocked";
+    if (secretReportsRequested(environ)) {
+        reportSecretPacket(environ, report);
+        return;
+    }
+    reportState(environ, report);
+}
+
+fn secretReportsRequested(environ: std.process.Environ) bool {
+    return std.mem.eql(u8, environ.getPosix(secret_reports.opt_in) orelse "", "1");
+}
+
+/// Only the private inherited, parent-verified socket may carry these
+/// defensive lifecycle reports. The installed supervisor requests them
+/// only when an independently owned provider is attached.
+pub fn reportSecretLifecycle(environ: std.process.Environ, report: secret_reports.Report) void {
+    if (secretReportsRequested(environ)) reportSecretPacket(environ, report.packet());
+}
+
+fn reportSecretPacket(environ: std.process.Environ, packet: []const u8) void {
+    const fd = nativeSupervisorFd(environ) orelse return;
+    const sent = std.posix.system.send(fd, packet.ptr, packet.len, std.posix.MSG.NOSIGNAL | std.posix.MSG.DONTWAIT);
+    if (sent != packet.len) {
+        // Do not silently drop a lock or authority-loss report. EOF at the
+        // supervisor retires its provider even if ordinary desktop work can
+        // continue. No retry or blocking in the compositor's input loop.
+        _ = std.c.shutdown(fd, std.c.SHUT.WR);
+        log.warn("secret lifecycle channel lost", .{});
+    }
 }
 
 pub fn reportX11Stopped(environ: std.process.Environ) void {

@@ -6,6 +6,10 @@ import hmac
 import os
 import re
 import shutil
+import select
+import signal
+import socket
+import struct
 from pathlib import Path
 import subprocess
 import sys
@@ -30,7 +34,9 @@ class GError(C.Structure):
 def synthetic_encrypt(key, value):
     # Only a disposable peer on the fixture bus uses this test helper.
     # Use an independent library call, never place a key on a command line.
-    crypto = C.CDLL(ctypes.util.find_library("crypto"))
+    library = os.environ.get("REDIWM_TEST_LIBCRYPTO") or ctypes.util.find_library("crypto")
+    assert library, "Independent OpenSSL test library is unavailable"
+    crypto = C.CDLL(library)
     P = C.c_void_p
     def bind(name, result, *args):
         fn = getattr(crypto, name)
@@ -56,8 +62,8 @@ def synthetic_encrypt(key, value):
         destroy(ctx)
 
 
-def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None, wait_reaped=None):
-    gio = C.CDLL("libgio-2.0.so.0")
+def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None, wait_reaped=None, lifecycle=None):
+    gio = C.CDLL(os.environ.get("REDIWM_TEST_LIBGIO", "libgio-2.0.so.0"))
     P = C.c_void_p
     S = C.c_char_p
     E = C.POINTER(C.POINTER(GError))
@@ -153,6 +159,69 @@ def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None, wait_
     b = None
     try:
         b = peer()
+        if lifecycle is not None:
+            send, wait_child, reap, submit, submit_then_lock, close_control = lifecycle
+            prompt_iface = "org.freedesktop.Secret.Prompt"
+            def locked():
+                return "<true>" in call(a, ALIAS, PROPS, "Get", f"('{COLLECTION_IFACE}', 'Locked')")
+            def offer():
+                response = call(a, ROOT, IFACE, "Unlock", f"([objectpath '{ALIAS}'],)")
+                found = re.findall(re.escape(ROOT) + r"/prompt/[0-9]+", response)
+                assert len(found) == 1, response
+                call(a, found[0], prompt_iface, "Prompt", "('',)")
+                return found[0], wait_child(found[0])
+            def open_must_stay_locked():
+                call(a, ROOT, IFACE, "OpenSession",
+                     "('dh-ietf1024-sha256-aes128-cbc-pkcs7', <@ay [0x02]>)",
+                     expected_error="IsLocked")
+            def authenticate(previous):
+                good_prompt, good_pid = offer()
+                assert good_prompt != previous
+                submit(good_prompt)
+                deadline = time.monotonic() + 15
+                while locked() and time.monotonic() < deadline:
+                    time.sleep(.025)
+                assert not locked(), "new local synthetic authentication did not unlock"
+                reap(good_pid)
+                return good_prompt
+            assert locked()
+            call(a, ROOT, IFACE, "Unlock", f"([objectpath '{ALIAS}'],)", expected_error="AccessDenied")
+            send(1)  # verified desktop ready; not an unlock
+            assert locked()
+            open_must_stay_locked()
+            retired_prompt, retired_pid = offer()
+            submit_then_lock(retired_prompt)  # real prompt frame and trusted lock both queued before dispatch
+            assert locked()
+            reap(retired_pid)
+            call(a, retired_prompt, prompt_iface, "Prompt", "('',)", expected_error="UnknownMethod")
+            call(a, ROOT, IFACE, "Unlock", f"([objectpath '{ALIAS}'],)", expected_error="AccessDenied")
+            send(1)
+            assert locked()
+            open_must_stay_locked()
+
+            # The model deliberately refuses OpenSession on a locked vault.
+            # Establish real session/item routes only after fresh local
+            # authentication, then prove both lock and suspend retire them.
+            previous_prompt = retired_prompt
+            previous_session = None
+            item_path = COLLECTION + "/1"
+            for event in (2, 3):  # verified screen lock, then suspend
+                previous_prompt = authenticate(previous_prompt)
+                call(a, item_path, PROPS, "Get", "('org.freedesktop.Secret.Item', 'Label')")
+                session, _ = open_session(a)
+                assert session != previous_session
+                previous_session = session
+                send(event)
+                assert locked()
+                call(a, item_path, PROPS, "Get", "('org.freedesktop.Secret.Item', 'Label')", expected_error="UnknownMethod")
+                call(a, session, session_iface, "Close", expected_error="UnknownMethod")
+                send(1)
+                assert locked(), "resume unlocked without local consent"
+                open_must_stay_locked()
+            _, final_pid = offer()
+            close_control()  # supervisor EOF while a real child exists
+            reap(final_pid)
+            return
         if prompt_accept is not None:
             signal_type = C.CFUNCTYPE(None, P, S, S, S, S, P, P)
             subscribe = bind("g_dbus_connection_signal_subscribe", C.c_uint,
@@ -686,8 +755,553 @@ def run_libsecret(binary):
             stop(bus)
 
 
+def run_controlled(binary, supervisor=None, session_loop=False):
+    """Actual fixture exec + owned headless prompt on an isolated private bus."""
+    if not Path("/proc/self/fd").exists():
+        raise SystemExit("Controlled fixture FD custody test needs procfs.")
+    with tempfile.TemporaryDirectory(prefix="rediwm-vault-daemon-") as directory:
+        root = Path(directory)
+        vault = root / "vault"
+        vault.mkdir(mode=0o700)
+        env = dict(os.environ, HOME=directory, XDG_RUNTIME_DIR=directory,
+                   XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
+                   XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
+        for name in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+            env.pop(name, None)
+        address = f"unix:path={root / 'bus'}"
+        conf = root / "bus.conf"
+        services = root / "services"
+        services.mkdir()
+        conf.write_text(f"""<busconfig>
+<type>session</type><listen>{address}</listen><auth>EXTERNAL</auth><servicedir>{services}</servicedir>
+<policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
+</busconfig>""")
+        # Existing fixture spawn adapter allows exactly this basename. This
+        # executable is disposable, headless, and knows only the seeded test
+        # password; it is never installed or used for a live prompt.
+        prompt = root / "rediwm-secret-prompt-ui-fixture"
+        prompt.write_text(f"#!{sys.executable}\n" + r'''
+import os, stat, struct, sys, time
+from pathlib import Path
+root = Path(os.environ["XDG_RUNTIME_DIR"])
+generation = int(sys.argv[-1])
+assert sys.argv[1:-1] == ["--synthetic-prompt-pipe", "3", "--unlock", "--status-fd", "4", "--managed-generation"]
+assert stat.S_ISFIFO(os.fstat(3).st_mode) and stat.S_ISFIFO(os.fstat(4).st_mode)
+extra = []
+for value in os.listdir("/proc/self/fd"):
+    fd = int(value)
+    if fd <= 4:
+        continue
+    try:
+        os.fstat(fd)
+    except OSError:
+        continue
+    extra.append(fd)
+assert not extra, extra
+marker = root / ("child-" + str(generation))
+tmp = marker.with_suffix(".tmp")
+tmp.write_text(str(os.getpid()))
+tmp.replace(marker)
+trigger = root / ("submit-" + str(generation))
+deadline = time.monotonic() + 30
+while not trigger.exists() and time.monotonic() < deadline:
+    time.sleep(.01)
+if not trigger.exists():
+    raise SystemExit(2)
+password = b"synthetic private-bus vault password"
+frame = struct.pack("<8sBB2xQHH", b"RDIPRM\x01\x00", 1, 1, generation, len(password), 0) + password
+assert os.write(3, frame) == len(frame)
+os.close(3)
+(root / ("sent-" + str(generation))).touch()
+while time.monotonic() < deadline:
+    try:
+        if os.read(4, 128):
+            break
+        raise SystemExit(3)
+    except BlockingIOError:
+        time.sleep(.01)
+os.close(4)
+''')
+        prompt.chmod(0o700)
+        compositor = root / "rediwm-secret-compositor-fixture"
+        if session_loop:
+            compositor.write_text(f"#!{sys.executable}\n" + r'''
+import os, socket
+from pathlib import Path
+root = Path(os.environ["XDG_RUNTIME_DIR"])
+assert os.environ.get("REDIWM_SECRET_LIFECYCLE") == "1"
+fd = int(os.environ["REDIWM_SESSION_FD"])
+assert fd >= 3
+channel = socket.socket(fileno=fd)
+assert channel.type == socket.SOCK_SEQPACKET
+# Emulate exactly the private compositor readiness exchange, not a public
+# command or logind identity. Before authority, even an explicit unlock
+# report must not make a prompt possible.
+def report(packet):
+    assert channel.send(packet) == len(packet)
+report(b'{"WAYLAND_DISPLAY":"synthetic-only","XDG_CURRENT_DESKTOP":"rediwm"}')
+assert channel.recv(32) == b"ready"
+report(b"unlocked")
+report(b"secret-authority-ready")
+while True:
+    value = os.read(0, 1)
+    if not value or value == b"\x04":
+        break
+    if value == b"\x07":
+        channel.shutdown(socket.SHUT_WR)
+        continue
+    if value == b"\x08":
+        report(b"x" * 16385)  # one byte beyond supervisor packet buffer
+        continue
+    if value == b"\x09":
+        report(b"secret-retire-barrier")
+        channel.settimeout(8)
+        reply = channel.recv(128)
+        channel.settimeout(None)
+        if reply == b"secret-retired":
+            provider, prompt = map(int, (root / "barrier-processes").read_text().split())
+            # Check at receipt, not later after an eventual cleanup wait.
+            assert not Path(f"/proc/{provider}").exists()
+            assert not Path(f"/proc/{prompt}").exists()
+            try:
+                os.killpg(provider, 0)
+            except ProcessLookupError:
+                pass
+            else:
+                raise AssertionError("provider group survived positive retirement receipt")
+        temporary = root / "barrier-reply.tmp"
+        temporary.write_bytes(reply)
+        temporary.replace(root / "barrier-reply")
+        continue
+    packets = {1: b"unlocked", 2: b"locked", 3: b"secret-suspended",
+               5: b"secret-authority-lost", 6: b"secret-session-ended"}
+    report(packets[value[0]])
+    if value == b"\x06":
+        break
+channel.close()
+''')
+            compositor.chmod(0o700)
+        def stop(child):
+            if child is not None and child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+        def ready(child):
+            for _ in range(100):
+                assert child.poll() is None, "controlled fixture exited before ready"
+                reply = subprocess.run(
+                    ["gdbus", "call", "--address", address, "--dest", SERVICE,
+                     "--object-path", ROOT, "--method", IFACE + ".ReadAlias", "default", "--timeout", "2"],
+                    capture_output=True, text=True, timeout=4)
+                if reply.returncode == 0:
+                    assert COLLECTION in reply.stdout
+                    return
+                time.sleep(.025)
+            raise AssertionError("controlled fixture was not ready")
+        bus = seed = daemon = None
+        parent = inherited = None
+        log = root / "controlled.log"
+        supervisor_args = None
+        if supervisor is not None:
+            supervisor_args = [supervisor, "--fixture-bus", address, "--fixture-dir", str(vault),
+                               "--provider", str(Path(binary).resolve()), "--prompt", str(prompt)]
+        def assert_disabled(mode):
+            result = subprocess.run(supervisor_args + ["--mode", mode], env=env,
+                                    capture_output=True, text=True, timeout=20)
+            assert result.returncode == 0 and result.stdout.strip() == "SUPERVISOR_DISABLED", result
+        def assert_child_refused():
+            # Independently exercise the child's fresh negative-probe gate,
+            # not just the parent's earlier absence check.
+            sender, endpoint = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            try:
+                result = subprocess.run([binary, "--fixture-bus", address, "--fixture-dir", str(vault),
+                                         "--locked-prompt-controlled", str(prompt), "--lifecycle-fd", str(endpoint.fileno())],
+                                        env=env, pass_fds=(endpoint.fileno(),), capture_output=True, text=True, timeout=35)
+                assert result.returncode != 0 and "ProviderUnavailable" in result.stderr, result
+            finally:
+                sender.close()
+                endpoint.close()
+        def reload_services():
+            reply = subprocess.run(["gdbus", "call", "--address", address, "--dest", "org.freedesktop.DBus",
+                                    "--object-path", "/org/freedesktop/DBus",
+                                    "--method", "org.freedesktop.DBus.ReloadConfig"],
+                                   capture_output=True, text=True, timeout=5)
+            assert reply.returncode == 0, reply
+        def activatable():
+            reply = subprocess.run(["gdbus", "call", "--address", address, "--dest", "org.freedesktop.DBus",
+                                    "--object-path", "/org/freedesktop/DBus",
+                                    "--method", "org.freedesktop.DBus.ListActivatableNames"],
+                                   capture_output=True, text=True, timeout=5)
+            assert reply.returncode == 0, reply
+            return SERVICE in reply.stdout
+        def receipt(child, timeout=5):
+            # A dedicated pipe is owned solely by the supervisor. Do not
+            # infer packet delivery from a shared seekable diagnostic file.
+            deadline = time.monotonic() + timeout
+            line = bytearray()
+            while len(line) < 128:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([child.stdout], [], [], remaining)[0]:
+                    raise AssertionError(f"supervisor receipt timed out: {bytes(line)!r}")
+                byte = os.read(child.stdout.fileno(), 1)
+                if not byte:
+                    raise AssertionError(f"supervisor closed receipt pipe: {bytes(line)!r}")
+                if byte == b"\n":
+                    return line.decode("ascii")
+                line.extend(byte)
+            raise AssertionError("oversized supervisor receipt")
+        def start_supervised():
+            with log.open("wb") as output:
+                mode_args = ["--mode", "session_loop", "--compositor", str(compositor)] if session_loop else ["--mode", "enabled"]
+                child = subprocess.Popen(supervisor_args + mode_args, env=env,
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=output,
+                                         bufsize=0)
+            try:
+                found = re.fullmatch(r"SUPERVISED ([0-9]+)", receipt(child, timeout=20))
+                ready(child)
+                if session_loop:
+                    authority = receipt(child, timeout=10)
+                    assert authority == "AUTHORITY_READY", authority
+                assert found, "supervisor did not report its owned child"
+                pid = int(found[1])
+                reply = subprocess.run(["gdbus", "call", "--address", address, "--dest", "org.freedesktop.DBus",
+                                        "--object-path", "/org/freedesktop/DBus",
+                                        "--method", "org.freedesktop.DBus.GetConnectionUnixProcessID", SERVICE],
+                                       capture_output=True, text=True, timeout=5)
+                assert reply.returncode == 0 and re.search(r"\b" + str(pid) + r"\b", reply.stdout), reply
+                return child, pid
+            except BaseException:
+                child.stdin.close()
+                stop(child)
+                child.stdout.close()
+                raise
+        try:
+            if supervisor is not None:
+                # Missing explicit bus is unknown, not provider absence.
+                assert_disabled("enabled")
+            bus = subprocess.Popen(["dbus-daemon", "--nofork", f"--config-file={conf}"], env=env)
+            for _ in range(100):
+                if (root / "bus").exists():
+                    break
+                assert bus.poll() is None
+                time.sleep(.025)
+            assert (root / "bus").exists()
+            base = [binary, "--fixture-bus", address, "--fixture-dir", vault]
+            if supervisor is not None:
+                for mode in ("disabled", "unverified", "unqualified", "conflict"):
+                    assert_disabled(mode)
+            seed = subprocess.Popen(base + ["--seed"], env=env)
+            ready(seed)
+            if supervisor is not None:
+                assert_disabled("enabled")  # preserve the running owner
+                assert_child_refused()
+                ready(seed)
+            stop(seed)
+            if supervisor is None:
+                parent, inherited = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+                with log.open("wb") as output:
+                    daemon = subprocess.Popen(base + ["--locked-prompt-controlled", str(prompt),
+                                              "--lifecycle-fd", str(inherited.fileno())],
+                                              env=env, pass_fds=(inherited.fileno(),), stdout=output,
+                                              stderr=subprocess.STDOUT)
+                inherited.close()
+                inherited = None
+                ready(daemon)
+                provider_pid = daemon.pid
+            else:
+                # An activatable provider is not missing. Never call it.
+                activation_marker = root / "unexpected-activation"
+                activation_program = root / "activation-sentinel"
+                activation_program.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nPath({str(activation_marker)!r}).touch()\n")
+                activation_program.chmod(0o700)
+                service = services / (SERVICE + ".service")
+                service.write_text(f"[D-BUS Service]\nName={SERVICE}\nExec={activation_program}\n")
+                reload_services()
+                assert activatable()
+                assert_disabled("enabled")
+                assert_child_refused()
+                assert not activation_marker.exists()
+                service.unlink()
+                reload_services()
+                assert not activatable()
+                daemon, provider_pid = start_supervised()
+                assert_disabled("enabled")  # real primary lease contention
+            sequence = 0
+            def send(event):
+                nonlocal sequence
+                sequence += 1
+                if supervisor is None:
+                    packet = struct.pack("<4sBB2xQ", b"RDSL", 1, event, sequence)
+                    assert parent.send(packet) == len(packet)
+                else:
+                    daemon.stdin.write(bytes([event]))
+                    daemon.stdin.flush()
+                    actual = receipt(daemon)
+                    assert actual == f"REPORTED {sequence} {event}", actual
+            def wait_child(path):
+                marker = root / ("child-" + path.rsplit("/", 1)[-1])
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    assert daemon.poll() is None, "daemon exited while starting child"
+                    if marker.exists():
+                        pid = int(marker.read_text())
+                        assert Path(f"/proc/{pid}").exists(), "child already exited"
+                        return pid
+                    time.sleep(.025)
+                raise AssertionError("owned child did not establish private-only descriptor custody")
+            def reap(pid):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and Path(f"/proc/{pid}").exists():
+                    time.sleep(.025)
+                assert not Path(f"/proc/{pid}").exists(), "owned child still running or unreaped"
+            def submit(path):
+                (root / ("submit-" + path.rsplit("/", 1)[-1])).touch()
+            def submit_then_lock(path):
+                # Suspend just this disposable daemon, not the compositor or
+                # the user session. Queue a complete correct prompt frame and
+                # trusted lock before it can dispatch either event.
+                os.kill(provider_pid, signal.SIGSTOP)
+                try:
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        status = Path(f"/proc/{provider_pid}/status").read_text()
+                        if re.search(r"^State:\s+T", status, re.MULTILINE):
+                            break
+                        time.sleep(.01)
+                    else:
+                        raise AssertionError("fixture did not stop")
+                    submit(path)
+                    sent = root / ("sent-" + path.rsplit("/", 1)[-1])
+                    while time.monotonic() < deadline and not sent.exists():
+                        time.sleep(.01)
+                    assert sent.exists(), "child did not queue synthetic frame"
+                    send(2)
+                finally:
+                    os.kill(provider_pid, signal.SIGCONT)
+            close_control = parent.close if supervisor is None else daemon.stdin.close
+            persistent_sessions(address, None, lifecycle=(send, wait_child, reap, submit, submit_then_lock, close_control))
+            assert daemon.wait(timeout=10) == 0
+            reply = subprocess.run(
+                ["gdbus", "call", "--address", address, "--dest", SERVICE,
+                 "--object-path", ROOT, "--method", IFACE + ".ReadAlias", "default", "--timeout", "2"],
+                capture_output=True, text=True, timeout=4)
+            assert reply.returncode != 0, "fixture bus name survived supervisor EOF"
+            assert log.read_text().count("synthetic prompt child reaped (collected)") >= 2
+            print("PASS: lifecycle exec custody; actual session, item and prompt route retirement; child kill/reap; fresh synthetic auth only; suspend/resume locked; supervisor EOF drops private name")
+            if supervisor is not None:
+                daemon.stdout.close()
+                reap(provider_pid)
+                # Distinct terminal reports and real bus loss must also stop
+                # and reap the exact owned provider without a replacement.
+                for event in (4, 6):
+                    daemon, provider_pid = start_supervised()
+                    daemon.stdin.write(bytes([event]))
+                    daemon.stdin.flush()
+                    assert daemon.wait(timeout=10) == 0
+                    daemon.stdin.close()
+                    daemon.stdout.close()
+                    reap(provider_pid)
+                if session_loop:
+                    # Preserve the preceding active-prompt EOF lane. Run a
+                    # separate actual-supervisor barrier with a fresh actor
+                    # and its final prompt child still running.
+                    for pattern in ("child-*", "submit-*", "sent-*"):
+                        for marker in root.glob(pattern):
+                            marker.unlink()
+                    daemon, provider_pid = start_supervised()
+                    sequence = 0
+                    last_prompt_pid = None
+                    def track_child(path):
+                        nonlocal last_prompt_pid
+                        last_prompt_pid = wait_child(path)
+                        return last_prompt_pid
+                    def barrier(expected):
+                        reply_path = root / "barrier-reply"
+                        reply_path.unlink(missing_ok=True)
+                        daemon.stdin.write(bytes([9]))
+                        daemon.stdin.flush()
+                        deadline = time.monotonic() + 10
+                        while not reply_path.exists() and time.monotonic() < deadline:
+                            assert daemon.poll() is None, "desktop stopped before retirement reply"
+                            time.sleep(.025)
+                        assert reply_path.exists(), "no retirement reply"
+                        assert reply_path.read_bytes() == expected
+                    def retire_barrier():
+                        assert last_prompt_pid is not None
+                        (root / "barrier-processes").write_text(f"{provider_pid} {last_prompt_pid}")
+                        barrier(b"secret-retired")
+                        assert daemon.poll() is None
+                        # The provider is gone at acknowledgement. The actual
+                        # private bus must independently confirm no owner.
+                        reply = subprocess.run(["gdbus", "call", "--address", address, "--dest", "org.freedesktop.DBus",
+                                                "--object-path", "/org/freedesktop/DBus",
+                                                "--method", "org.freedesktop.DBus.NameHasOwner", SERVICE],
+                                               capture_output=True, text=True, timeout=5)
+                        assert reply.returncode == 0 and "false" in reply.stdout, reply
+                        barrier(b"secret-retire-refused")  # one-shot, cannot reuse
+                    persistent_sessions(address, None, lifecycle=(send, track_child, reap, submit, submit_then_lock, retire_barrier))
+                    assert daemon.poll() is None
+                    daemon.stdin.close()
+                    assert daemon.wait(timeout=10) == 0
+                    daemon.stdout.close()
+                    # A stopped provider cannot supply a clean retirement.
+                    # Escalated kill is not a positive acknowledgement.
+                    daemon, provider_pid = start_supervised()
+                    os.kill(provider_pid, signal.SIGSTOP)
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        status = Path(f"/proc/{provider_pid}/status").read_text()
+                        if re.search(r"^State:\s+T", status, re.MULTILINE):
+                            break
+                        time.sleep(.01)
+                    else:
+                        raise AssertionError("fixture provider did not stop before barrier")
+                    barrier(b"secret-retire-refused")
+                    reap(provider_pid)
+                    assert daemon.poll() is None
+                    daemon.stdin.close()
+                    assert daemon.wait(timeout=10) == 0
+                    daemon.stdout.close()
+                    print("PASS: actual supervisor terminal retirement barrier; provider and prompt reaped, group absent at receipt; replay and forced kill refused")
+                    # Exercise the real custody/retirement code with four
+                    # non-serving synthetic children. All exit status zero;
+                    # only the genuinely voluntary isolated exit may qualify.
+                    for mode, evidence in (
+                        ("barrier_term", "BARRIER refused delivered=1 escalated=1 group_leader_only=0 group_cleanup=1 status=0"),
+                        ("barrier_send_failed", "BARRIER refused delivered=0 escalated=0 group_leader_only=0 group_cleanup=1 status=0"),
+                        ("barrier_group_member", "BARRIER refused delivered=1 escalated=0 group_leader_only=0 group_cleanup=1 status=0"),
+                        ("barrier_voluntary", "BARRIER ack delivered=1 escalated=0 group_leader_only=1 group_cleanup=0 status=0"),
+                    ):
+                        child_dir = root / mode
+                        child_dir.mkdir()
+                        probe = child_dir / "rediwm-secret-vault-daemon-fixture"
+                        probe.write_text(f"#!{sys.executable}\n" + r'''
+import os, signal, sys, time
+from pathlib import Path
+root = Path(os.environ["XDG_RUNTIME_DIR"])
+mode = Path(sys.argv[0]).parent.name
+assert root.name.startswith("rediwm-vault-daemon-")
+assert sys.argv[1:] == ["--fixture-bus", "unix:path=" + str(root / "bus"),
+                        "--fixture-dir", str(root / "vault"),
+                        "--locked-prompt-controlled", str(root / "rediwm-secret-prompt-ui-fixture"),
+                        "--lifecycle-fd", "3"]
+if mode == "barrier_term":
+    # Do not consume a terminal packet; terminate cleanly only after
+    # supervisor escalation. Installing the handler precedes readiness.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+elif mode == "barrier_send_failed":
+    os.close(3)
+elif mode == "barrier_group_member":
+    orphan = os.fork()
+    if orphan == 0:
+        os.close(3)
+        (root / (mode + "-orphan")).write_text(str(os.getpid()))
+        while True:
+            signal.pause()
+    deadline = time.monotonic() + 5
+    while not (root / (mode + "-orphan")).exists():
+        if time.monotonic() >= deadline:
+            raise SystemExit(3)
+        time.sleep(.005)
+else:
+    assert mode == "barrier_voluntary"
+(root / (mode + "-ready")).touch()
+if mode == "barrier_term":
+    while True:
+        signal.pause()
+elif mode in ("barrier_group_member", "barrier_voluntary"):
+    os.set_blocking(3, True)
+    packet = os.read(3, 16)
+    assert packet[:6] == b"RDSL\x01\x06" and len(packet) == 16
+    raise SystemExit(0)
+else:
+    deadline = time.monotonic() + 15
+    while not (root / (mode + "-exit")).exists():
+        if time.monotonic() >= deadline:
+            raise SystemExit(3)
+        time.sleep(.005)
+    raise SystemExit(0)
+''')
+                        probe.chmod(0o700)
+                        args = list(supervisor_args)
+                        args[args.index("--provider") + 1] = str(probe)
+                        with log.open("wb") as output:
+                            daemon = subprocess.Popen(args + ["--mode", mode], env=env,
+                                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                      stderr=output, bufsize=0)
+                        found = re.fullmatch(r"SUPERVISED ([0-9]+)", receipt(daemon, timeout=20))
+                        assert found
+                        provider_pid = int(found[1])
+                        deadline = time.monotonic() + 10
+                        while not (root / (mode + "-ready")).exists() and time.monotonic() < deadline:
+                            assert daemon.poll() is None
+                            time.sleep(.01)
+                        assert (root / (mode + "-ready")).exists()
+                        daemon.stdin.write(bytes([1]))
+                        daemon.stdin.flush()
+                        if mode == "barrier_send_failed":
+                            (root / (mode + "-exit")).touch()
+                        assert receipt(daemon, timeout=10) == evidence
+                        assert daemon.wait(timeout=10) == 0
+                        daemon.stdin.close()
+                        daemon.stdout.close()
+                        reap(provider_pid)
+                        if mode == "barrier_group_member":
+                            reap(int((root / (mode + "-orphan")).read_text()))
+                    print("PASS: terminal send failure, SIGTERM escalation or surviving group member refuses ACK even with exit status zero; voluntary ACK without group cleanup")
+                    # Defensive authority loss, EOF while the compositor is
+                    # still alive, and an oversized private packet each retire
+                    # provider custody without restarting the desktop.
+                    for event in (5, 7, 8):
+                        daemon, provider_pid = start_supervised()
+                        daemon.stdin.write(bytes([event]))
+                        daemon.stdin.flush()
+                        reap(provider_pid)
+                        assert daemon.poll() is None, "desktop stopped after defensive retirement"
+                        daemon.stdin.close()
+                        assert daemon.wait(timeout=10) == 0
+                        daemon.stdout.close()
+                daemon, provider_pid = start_supervised()
+                stop(bus)
+                bus = None
+                if session_loop:
+                    # A provider bus disconnect must retire the actual owned
+                    # child without killing the compositor/session supervisor.
+                    reap(provider_pid)
+                    assert daemon.poll() is None, "desktop stopped with provider bus loss"
+                    daemon.stdin.close()
+                    assert daemon.wait(timeout=10) == 0
+                else:
+                    assert daemon.wait(timeout=10) == 0
+                    daemon.stdin.close()
+                    reap(provider_pid)
+                daemon.stdout.close()
+                print("PASS: acquired synthetic lease, disabled/unverified/unqualified/conflicting admission, missing/running/activatable bus refusal without activation, exact child owner PID, terminal and real bus-loss reaping")
+        finally:
+            for endpoint in (parent, inherited):
+                if endpoint is not None:
+                    endpoint.close()
+            if supervisor is not None and daemon is not None and daemon.stdin is not None:
+                daemon.stdin.close()
+            for child in (daemon, seed, bus):
+                stop(child)
+            if supervisor is not None and daemon is not None and daemon.stdout is not None:
+                daemon.stdout.close()
+            if log.exists():
+                print(log.read_text())
+
+
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[2] == "--libsecret":
+    if len(sys.argv) == 4 and sys.argv[2] == "--session-loop":
+        run_controlled(sys.argv[1], sys.argv[3], session_loop=True)
+    elif len(sys.argv) == 4 and sys.argv[2] == "--supervised":
+        run_controlled(sys.argv[1], sys.argv[3])
+    elif len(sys.argv) == 3 and sys.argv[2] == "--controlled":
+        run_controlled(sys.argv[1])
+    elif len(sys.argv) == 3 and sys.argv[2] == "--libsecret":
         run_libsecret(sys.argv[1])
     elif len(sys.argv) == 4 and sys.argv[3] == "--owned":
         run_owned_graphical(sys.argv[1], sys.argv[2])

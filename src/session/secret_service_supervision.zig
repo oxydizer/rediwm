@@ -1,0 +1,278 @@
+//! Session-owner custody for a future provider. No installed entry point or
+//! service activation is wired here. The only caller in this increment is the
+//! disposable supervisor fixture with a real acquired synthetic lease.
+//! Production must supply the actual verified local login Publication, an
+//! independently qualified installed binary and trusted lifecycle events.
+const std = @import("std");
+const platform = @import("platform");
+const probe = @import("../secret_service/startup_probe.zig");
+const socket = @import("../secret_service/lifecycle_socket.zig");
+const protocol = @import("../secret_service/lifecycle_channel.zig");
+const proc = @import("../system_monitor/proc.zig");
+
+const Pid = platform.child.Pid;
+const Handle = platform.child.Handle;
+const c = std.c;
+extern fn rediwm_secret_supervisor_spawn([*:0]const u8, [*:null]const ?[*:0]const u8, [*:null]const ?[*:0]const u8, c_int, *Pid) c_int;
+
+pub const inherited_fd: c_int = 3;
+const first_grace_ms = 1000;
+const term_grace_ms = 1000;
+const kill_grace_ms = 2000;
+
+pub const StopEvidence = struct {
+    terminal_delivered: bool,
+    escalated: bool,
+    group_leader_only: bool,
+    group_cleanup_requested: bool,
+    status: u32,
+
+    pub fn voluntaryTerminal(self: StopEvidence) bool {
+        return self.terminal_delivered and !self.escalated and self.group_leader_only and !self.group_cleanup_requested and std.posix.W.IFEXITED(self.status) and std.posix.W.EXITSTATUS(self.status) == 0;
+    }
+};
+
+pub const Owned = struct {
+    pid: Pid,
+    handle: ?Handle,
+    sender: socket.Sender,
+    status: ?u32 = null,
+    stop_evidence: ?StopEvidence = null,
+
+    /// A report comes from the verified session owner, not a provider client.
+    /// Send failure retires the channel and stops its owned process.
+    pub fn report(self: *Owned, event: protocol.Event) !void {
+        if (self.handle == null) return error.ProviderRetired;
+        self.sender.send(event) catch |err| {
+            _ = self.stop(null) catch {};
+            return err;
+        };
+    }
+
+    /// Poll this handle alongside the session's existing process/signal
+    /// sources. The original child remains unreaped until this owner stops.
+    pub fn exited(self: *const Owned) bool {
+        return if (self.handle) |handle| handle.exited() else true;
+    }
+
+    /// EOF and terminal reports both inhibit further publishing. Keep the
+    /// process identity until it exits, stop the group if it is stuck, and
+    /// never wait indefinitely in a session shutdown.
+    pub fn stop(self: *Owned, terminal_event: ?protocol.Event) !u32 {
+        return self.stopImpl(terminal_event, false);
+    }
+
+    fn stopImpl(self: *Owned, terminal_event: ?protocol.Event, request_proof: bool) !u32 {
+        if (self.handle == null) return self.status orelse error.ProviderNotReaped;
+        self.stop_evidence = null;
+        const terminal_delivered = if (terminal_event) |event| blk: {
+            self.sender.send(event) catch break :blk false;
+            break :blk true;
+        } else false;
+        self.sender.close();
+        var escalated = false;
+        if (!self.awaitExit(first_grace_ms)) {
+            // Record the escalation attempt before signaling. Even if the
+            // child races this signal or handles TERM with exit(0), it did
+            // not meet the voluntary terminal-retirement deadline.
+            escalated = true;
+            self.handle.?.signal(.TERM) catch {};
+            if (!self.awaitExit(term_grace_ms)) {
+                // The unreaped leader reserves its group identity.
+                platform.child.signalGroup(self.pid, .KILL);
+                self.handle.?.signal(.KILL) catch {};
+                if (!self.awaitExit(kill_grace_ms)) return error.ProviderStopTimedOut;
+            }
+        }
+        // Inspect only while the original leader is still reserved. A known
+        // survivor or incomplete scan refuses the proof. For the one eligible
+        // voluntary candidate, do NOT kill the group: forced cleanup must
+        // not make the subsequent absence check falsely positive.
+        const group_leader_only = request_proof and terminal_delivered and !escalated and self.groupLeaderOnly();
+        const group_cleanup_requested = !group_leader_only;
+        if (group_cleanup_requested) platform.child.signalGroup(self.pid, .KILL);
+        // If the candidate still has a group after collection, refuse the
+        // barrier. Never signal or reap a possibly recycled numeric PGID.
+        // This private fixture does not qualify escaped production children.
+        const status = platform.child.reap(self.pid) orelse return error.ProviderNotReaped;
+        self.handle.?.close();
+        self.handle = null;
+        self.status = status;
+        self.stop_evidence = .{ .terminal_delivered = terminal_delivered, .escalated = escalated, .group_leader_only = group_leader_only, .group_cleanup_requested = group_cleanup_requested, .status = status };
+        return status;
+    }
+
+    fn awaitExit(self: *const Owned, timeout_ms: i32) bool {
+        const handle = self.handle orelse return true;
+        const deadline = platform.clock.monotonicMs() + timeout_ms;
+        while (true) {
+            if (handle.exited()) return true;
+            const remaining = deadline - platform.clock.monotonicMs();
+            if (remaining <= 0) return false;
+            var fds = [_]std.posix.pollfd{.{ .fd = handle.fd, .events = std.posix.POLL.IN, .revents = 0 }};
+            const result = c.poll(&fds, 1, @intCast(remaining));
+            if (result == 0) return handle.exited();
+            if (result < 0 and std.posix.errno(result) != .INTR) return false;
+        }
+    }
+
+    /// A bounded process-group snapshot while the unreaped leader reserves
+    /// its identity. A known other group member or an ambiguous lookup
+    /// prevents a positive barrier. This is a private fixture prerequisite,
+    /// not a containment proof for arbitrary escaping production helpers.
+    fn groupLeaderOnly(self: *const Owned) bool {
+        if (self.handle == null or !self.exited()) return false;
+        var list = proc.List.open() orelse return false;
+        defer list.close();
+        const Inspector = struct {
+            deadline: i64,
+
+            pub fn withinDeadline(inspector: @This()) bool {
+                return platform.clock.monotonicMs() < inspector.deadline;
+            }
+
+            pub fn group(_: @This(), pid: i32) error{UnknownGroup}!?i32 {
+                const value = proc.c.getpgid(pid);
+                if (value >= 0) return value;
+                if (std.posix.errno(value) == .SRCH) return null;
+                return error.UnknownGroup;
+            }
+        };
+        return proc.onlyGroupLeader(&list, self.pid, Inspector{ .deadline = platform.clock.monotonicMs() + kill_grace_ms });
+    }
+
+    /// After leader collection, use only a read-only, immediate absence
+    /// check. Never signal or waitpid by a numeric PGID after leader release:
+    /// it may have been reused. Presence or ambiguity refuses acknowledgement.
+    fn groupRetired(self: *const Owned) bool {
+        if (self.handle != null or self.status == null) return false;
+        const result = c.kill(-self.pid, @enumFromInt(0));
+        return result < 0 and std.posix.errno(result) == .SRCH;
+    }
+
+    pub fn deinit(self: *Owned) void {
+        _ = self.stop(null) catch {};
+        // A stuck provider must never cause a replacement launch; caller
+        // must treat stop failure as terminal for its supervised session.
+        if (self.handle) |handle| handle.close();
+        self.handle = null;
+    }
+};
+
+/// No environment-derived primary flag. Only a successfully acquired
+/// Publication from the verified login path qualifies startup. The fixture
+/// instantiates the same lease type with its own synthetic login bus.
+pub fn start(lease: anytype, enabled: bool, qualified_provider_installed: bool, allocator: std.mem.Allocator, address: []const u8, comptime name: []const u8, path: [:0]const u8, argv: [*:null]const ?[*:0]const u8, envp: [*:null]const ?[*:0]const u8) !?Owned {
+    const primary = lease orelse return null;
+    if (!enabled or !qualified_provider_installed or !primary.hasPrimaryLease()) return null;
+    // A first read-only, non-activating probe at the session boundary.
+    // The fresh provider independently performs two complete negative
+    // probes immediately before its own one-shot no-queue claim.
+    if (probe.availability(allocator, address, name) != .none or !primary.hasPrimaryLease()) return null;
+
+    var pair = try socket.Pair.create();
+    defer pair.close();
+    const receiver = try pair.receiver.releaseForSpawn();
+    var receiver_owned = true;
+    defer if (receiver_owned) {
+        _ = c.close(receiver);
+    };
+    var pid: Pid = 0;
+    if (rediwm_secret_supervisor_spawn(path.ptr, argv, envp, receiver, &pid) != 0)
+        return error.ProviderSpawnFailed;
+    _ = c.close(receiver);
+    receiver_owned = false;
+    const handle = Handle.open(pid) catch |err| {
+        pair.sender.close();
+        platform.child.signalGroup(pid, .KILL);
+        // No arbitrary PID signal: this is the current unreaped child.
+        const deadline = platform.clock.monotonicMs() + kill_grace_ms;
+        while (platform.clock.monotonicMs() < deadline) {
+            if (platform.child.reap(pid) != null) return err;
+            var fds = [_]std.posix.pollfd{.{ .fd = -1, .events = 0, .revents = 0 }};
+            _ = c.poll(&fds, 1, 10);
+        }
+        return error.ProviderNotReaped;
+    };
+    const sender = pair.sender;
+    pair.sender.fd = null;
+    return .{ .pid = pid, .handle = handle, .sender = sender };
+}
+
+/// Opt-in bridge inside the real login supervisor's poll loop. The caller
+/// must already own both the verified primary lease and the provider handle.
+/// Generic activation readiness is NOT an attestation of unlocked input.
+/// Authority-ready requires a separately verified lifecycle signal source;
+/// only the synthetic compositor exercises that assertion in this increment.
+pub const Relay = struct {
+    owned: *Owned,
+    published: bool = false,
+    authority: bool = false,
+    retired: bool = false,
+    receipt: ?*const fn (u64, protocol.Event) void = null,
+    authority_receipt: ?*const fn () void = null,
+
+    pub fn active(self: *const Relay) bool {
+        return !self.retired and self.owned.handle != null;
+    }
+
+    pub fn fd(self: *const Relay) c_int {
+        return if (self.active()) self.owned.handle.?.fd else -1;
+    }
+
+    pub fn publishResult(self: *Relay, ok: bool) !void {
+        if (!self.active()) return;
+        if (!ok) return self.stop(.bus_lost);
+        self.published = true;
+    }
+
+    pub fn confirmAuthority(self: *Relay) void {
+        if (self.active() and self.published) {
+            self.authority = true;
+            if (self.authority_receipt) |receipt| receipt();
+        }
+    }
+
+    fn forward(self: *Relay, event: protocol.Event) !void {
+        if (!self.active()) return;
+        try self.owned.report(event);
+        if (self.receipt) |receipt| receipt(self.owned.sender.sequence.next - 1, event);
+    }
+
+    pub fn lockChanged(self: *Relay, locked: bool) !void {
+        if (locked) return self.forward(.screen_locked);
+        if (self.published and self.authority) try self.forward(.ready_unlocked);
+    }
+
+    pub fn suspended(self: *Relay) !void {
+        // Resume is never an automatic unlock. Only a separate verified
+        // compositor unlock report can make a new local prompt possible.
+        try self.forward(.suspended);
+    }
+
+    /// A deliberately terminal retirement fence. Refuse a positive reply
+    /// unless the caller already verified primary lease and authority,
+    /// terminal delivery succeeded, exit was voluntary without escalation,
+    /// and the isolated group is gone. This
+    /// never restarts the provider, even after later ready/unlock reports.
+    pub fn retirementBarrier(self: *Relay, primary: bool) !bool {
+        const qualified = primary and self.active() and self.published and self.authority;
+        if (!qualified) {
+            try self.stop(.session_ended);
+            return false;
+        }
+        self.retired = true;
+        self.authority = false;
+        self.published = false;
+        _ = try self.owned.stopImpl(.session_ended, true);
+        const evidence = self.owned.stop_evidence orelse return false;
+        return evidence.voluntaryTerminal() and self.owned.groupRetired();
+    }
+
+    pub fn stop(self: *Relay, event: ?protocol.Event) !void {
+        self.retired = true;
+        self.authority = false;
+        self.published = false;
+        if (self.owned.handle != null) _ = try self.owned.stop(event);
+    }
+};

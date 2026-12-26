@@ -370,6 +370,41 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     daemon_bus.addFileArg(b.path("tests/secret_vault_daemon.py"));
     daemon_bus.addArtifactArg(daemon_fixture);
     b.step("test-secret-vault-daemon-bus", "Qualify the synthetic vault-backed daemon on a private bus").dependOn(&daemon_bus.step);
+    const daemon_controlled = b.addSystemCommand(&.{"python3"});
+    daemon_controlled.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    daemon_controlled.addArtifactArg(daemon_fixture);
+    daemon_controlled.addArg("--controlled");
+    b.step("test-secret-vault-controlled", "Qualify the synthetic vault daemon and owned prompt with private lifecycle control").dependOn(&daemon_controlled.step);
+    const secret_supervisor_fixture = b.addExecutable(.{
+        .name = "rediwm-secret-supervisor-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_supervisor_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    secret_supervisor_fixture.root_module.addImport("platform", ctx.platform_mod);
+    secret_supervisor_fixture.root_module.addImport("c", ctx.c.libc);
+    secret_supervisor_fixture.root_module.addImport("dbus", dbus_mod);
+    secret_supervisor_fixture.root_module.addImport("wayland", wayland);
+    secret_supervisor_fixture.root_module.linkSystemLibrary("wayland-server", .{});
+    secret_supervisor_fixture.root_module.addCSourceFile(.{
+        .file = b.path("src/secret_service/supervisor_spawn.c"),
+        .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" },
+    });
+    const daemon_supervised = b.addSystemCommand(&.{"python3"});
+    daemon_supervised.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    daemon_supervised.addArtifactArg(daemon_fixture);
+    daemon_supervised.addArg("--supervised");
+    daemon_supervised.addArtifactArg(secret_supervisor_fixture);
+    b.step("test-secret-vault-supervised", "Qualify noninstalled session-owner custody and provider startup").dependOn(&daemon_supervised.step);
+    const daemon_session_loop = b.addSystemCommand(&.{"python3"});
+    daemon_session_loop.addFileArg(b.path("tests/secret_vault_daemon.py"));
+    daemon_session_loop.addArtifactArg(daemon_fixture);
+    daemon_session_loop.addArg("--session-loop");
+    daemon_session_loop.addArtifactArg(secret_supervisor_fixture);
+    b.step("test-secret-vault-session-loop", "Qualify actual login supervisor lifecycle with private disposable peers").dependOn(&daemon_session_loop.step);
     const daemon_libsecret = b.addSystemCommand(&.{"python3"});
     daemon_libsecret.addFileArg(b.path("tests/secret_vault_daemon.py"));
     daemon_libsecret.addArtifactArg(daemon_fixture);

@@ -140,6 +140,18 @@ pub const List = struct {
         return null;
     }
 
+    /// open() already requires a complete sysctl snapshot. Validate every
+    /// record as the strict consumer scans, without changing monitor reads.
+    pub fn nextChecked(self: *List) common.Error!?i32 {
+        while (self.index < self.count) {
+            const entry = &self.entries[self.index];
+            self.index += 1;
+            if (entry.ki_structsize != @sizeOf(Info)) return error.ReadFailed;
+            if (entry.ki_pid > 0) return entry.ki_pid;
+        }
+        return null;
+    }
+
     pub fn close(self: *List) void {
         allocator.free(self.entries);
         self.entries = &.{};

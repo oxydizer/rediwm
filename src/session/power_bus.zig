@@ -6,6 +6,7 @@ const wire = dbus.wire;
 const log = std.log.scoped(.power);
 const power_mod = @import("power_link.zig");
 const login = @import("login_manager.zig");
+const activation = @import("activation.zig");
 const Manager = power_mod;
 const call_timeout_ms = power_mod.call_timeout_ms;
 const onDisconnect = Manager.onDisconnect;
@@ -72,9 +73,15 @@ pub fn onPrepareForSleep(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Mess
     var reader = msg.body;
     const sleep_starting = reader.boolean() catch {
         log.warn("PrepareForSleep: invalid body", .{});
+        activation.reportSecretLifecycle(self.environ, .authority_lost);
+        return;
+    };
+    reader.done() catch {
+        activation.reportSecretLifecycle(self.environ, .authority_lost);
         return;
     };
     if (sleep_starting) {
+        activation.reportSecretLifecycle(self.environ, .suspended);
         log.info("PrepareForSleep(true): system is suspending; preparing session", .{});
         self.lockForSleep();
         if (self.sleep) |sleep| sleep(self.context, true);
@@ -93,9 +100,15 @@ pub fn onPrepareForShutdown(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.M
     var reader = msg.body;
     const shutdown_starting = reader.boolean() catch {
         log.warn("PrepareForShutdown: invalid body", .{});
+        activation.reportSecretLifecycle(self.environ, .authority_lost);
+        return;
+    };
+    reader.done() catch {
+        activation.reportSecretLifecycle(self.environ, .authority_lost);
         return;
     };
     if (shutdown_starting) {
+        activation.reportSecretLifecycle(self.environ, .session_ended);
         // Preparation runs while delay inhibitors are still active. An
         // early logout can make the display manager start a new greeter
         // while those services are preparing devices for poweroff. Like

@@ -26,13 +26,19 @@ pub fn hasOwner(message: wire.Message) !bool {
 }
 
 pub fn isActivatable(message: wire.Message) !bool {
+    return isNameActivatable(message, service_name);
+}
+
+/// Internal caller selects a fixed service name; the disposable fixture uses
+/// its own test name, never a standard provider claim.
+pub fn isNameActivatable(message: wire.Message, name_to_check: []const u8) !bool {
     if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "as")) return error.InvalidReply;
     var body = message.body;
     var names = try body.array(4);
     var found = false;
     while (names.offset < names.bytes.len) {
         const name = try names.string();
-        found = found or std.mem.eql(u8, name, service_name);
+        found = found or std.mem.eql(u8, name, name_to_check);
     }
     try body.done();
     return found;

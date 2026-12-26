@@ -11,6 +11,12 @@ const records = @import("secret_service/vault_records.zig");
 const local_prompt = @import("secret_service/local_prompt.zig");
 const channel = @import("secret_service/prompt_channel.zig");
 const Child = @import("session/child.zig");
+const lifecycle_actor = @import("secret_service/lifecycle_actor.zig");
+const lifecycle_socket = @import("secret_service/lifecycle_socket.zig");
+const lifecycle_policy = @import("secret_service/session_guard.zig");
+const prompt_request = @import("secret_service/prompt_request.zig");
+const startup_gate = @import("secret_service/startup_gate.zig");
+const startup_probe = @import("secret_service/startup_probe.zig");
 extern fn rediwm_prompt_fixture_spawn([*:0]const u8, u64, *platform.child.Pid, *c_int, *c_int) c_int;
 const secure = @import("network/secure_allocator.zig").allocator;
 const wire = dbus.wire;
@@ -40,6 +46,89 @@ const App = struct {
     child: ?*Child = null,
     child_timer: ?*wl.EventSource = null,
     stopping: bool = false,
+    control: ?lifecycle_actor.Runtime = null,
+    claim_gate: startup_gate.Gate = .{},
+    claim_ticket: ?startup_gate.Ticket = null,
+    control_source: ?*wl.EventSource = null,
+    control_ticket: ?lifecycle_policy.Ticket = null,
+    retired_completion: ?prompt_request.Completion = null,
+    retired_locked_change: bool = false,
+
+    /// Called only by the trusted lifecycle model after it has locked state.
+    /// Retire actual registered method routes and owned prompt transport;
+    /// Child.watch remains the sole reaper while the loop is live.
+    pub fn retireRoutesAndPrompt(self: *App) !void {
+        self.control_ticket = null;
+        if (self.state.prompt_completion) |completion| {
+            if (completion.dismissed) self.retired_completion = completion;
+        }
+        if (self.state.change) |event| {
+            if (event == .locked) self.retired_locked_change = true;
+        }
+        self.retirePipe(.cancelled);
+        self.prompt_deadline = 0;
+        const conn = self.conn orelse return error.NoConnection;
+        lifecycle_actor.retireRoutes(conn, &self.routes, &self.item_routes, &self.prompt_route);
+        if (self.prompt_timer) |timer| try timer.timerUpdate(0);
+        if (self.child_timer) |timer| try timer.timerUpdate(0);
+        // Never flush an older success/secret frame after trusted lock.
+        try lifecycle_actor.rejectQueuedOutput(conn);
+    }
+
+    pub fn dropConnection(self: *App) void {
+        self.retired_completion = null;
+        self.retired_locked_change = false;
+        self.stopping = true;
+        if (self.control_source) |source| source.remove();
+        self.control_source = null;
+        if (self.conn) |conn| conn.close();
+    }
+
+    fn drainControl(self: *App) lifecycle_socket.Drain {
+        const control = if (self.control) |*value| value else return .quiet;
+        const result = control.drain(&self.state, self);
+        if (result != .retired) return result;
+        const conn = self.conn orelse {
+            control.stop(&self.state, self);
+            return .stopped;
+        };
+        // A drained burst may contain more than one lock. Preserve only the
+        // retired dismissal, never any previously queued success.
+        self.state.prompt_completion = self.retired_completion;
+        self.retired_completion = null;
+        self.state.change = null;
+        self.emitPrompt(conn) catch {
+            control.stop(&self.state, self);
+            return .stopped;
+        };
+        if (self.retired_locked_change) {
+            self.retired_locked_change = false;
+            notifyChange(conn, .locked) catch {
+                control.stop(&self.state, self);
+                return .stopped;
+            };
+        }
+        return result;
+    }
+
+    fn controlReady(_: c_int, _: wl.EventMask, self: *App) c_int {
+        _ = self.drainControl();
+        return 0;
+    }
+
+    /// Separate drains before read and write, even if the bus fd callback
+    /// was selected before the private control fd by the event loop.
+    fn guardedBusFd(_: c_int, mask: wl.EventMask, self: *App) c_int {
+        const conn = self.conn orelse return 0;
+        if (self.drainControl() == .stopped or conn.closed) return 0;
+        if (mask.readable) conn.read() catch conn.close();
+        if (!conn.closed and self.drainControl() != .stopped and mask.writable)
+            conn.write() catch conn.close();
+        if (mask.hangup or mask.@"error") conn.close();
+        if (!conn.closed) conn.interest() catch conn.close();
+        if (conn.closed) if (self.control) |*control| control.stop(&self.state, self);
+        return 0;
+    }
 
     fn stopRequested(_: c_int, self: *App) c_int {
         self.stopping = true;
@@ -113,6 +202,9 @@ const App = struct {
     }
 
     fn startPipe(self: *App, id: u64) !void {
+        if (self.control) |*control| {
+            self.control_ticket = control.beginPrompt() orelse return error.NoPrompt;
+        }
         if (self.child_path != null) try self.spawnChild(id);
         if (self.pipe_id != id or self.pipe_input < 0 or self.pipe_status < 0 or self.pipe_source != null)
             return error.NoPrompt;
@@ -122,12 +214,15 @@ const App = struct {
     }
 
     fn pipeReady(_: c_int, _: wl.EventMask, self: *App) c_int {
+        if (self.drainControl() != .quiet) return 0;
         const conn = self.conn orelse return 0;
         const pending = self.state.prompts.pending orelse {
             self.retirePipe(.cancelled);
             return 0;
         };
         if (!pending.started or pending.id != self.pipe_id or channel.nowMs(self.state.store.io) >= self.prompt_deadline) {
+            if (self.control) |*control| control.cancelPrompt();
+            self.control_ticket = null;
             self.state.expirePrompt();
             self.retirePipe(.expired);
             self.syncPrompt(conn) catch {
@@ -174,6 +269,19 @@ const App = struct {
     }
 
     fn completePipe(self: *App, conn: *C, id: u64, result: channel.Status) void {
+        // Authentication may have taken time. Drain before exposing its result
+        // on either bus or prompt pipe. Retirement already closes that pipe.
+        if (self.drainControl() != .quiet) return;
+        if (self.control) |*control| {
+            if (result == .success) {
+                const local_ticket = self.control_ticket orelse {
+                    control.stop(&self.state, self);
+                    return;
+                };
+                if (!control.finishPrompt(&self.state, self, local_ticket)) return;
+            } else control.cancelPrompt();
+            self.control_ticket = null;
+        }
         // Detach the status pipe while reconciling the retired request.
         // Success is never sent unless the authenticated store and bus agree.
         const status_fd = self.pipe_status;
@@ -193,6 +301,9 @@ const App = struct {
                 self.failed = true;
             };
         }
+        // The status FD is detached into this stack frame. If the lifecycle
+        // changes now, defer closes it without publishing a stale success.
+        if (self.drainControl() != .quiet) return;
         std.log.info("synthetic graphical prompt result: {s}", .{@tagName(status)});
         if (status_fd >= 0) {
             const packet = channel.encodeStatus(id, status);
@@ -247,7 +358,11 @@ const App = struct {
         const id = if (self.state.prompts.pending) |request| request.id else 0;
         const route = &self.prompt_route;
         if (route.id == id) return;
-        if (self.pipe_id != 0 and self.pipe_id != id) self.retirePipe(.cancelled);
+        if (self.pipe_id != 0 and self.pipe_id != id) {
+            self.retirePipe(.cancelled);
+            if (self.control) |*control| control.cancelPrompt();
+            self.control_ticket = null;
+        }
         conn.unregisterMethodsByOwner(route);
         route.id = 0;
         try self.prompt_timer.?.timerUpdate(0);
@@ -283,6 +398,9 @@ const App = struct {
     }
 
     fn promptTimeout(self: *App) c_int {
+        if (self.drainControl() != .quiet) return 0;
+        if (self.control) |*control| control.cancelPrompt();
+        self.control_ticket = null;
         self.state.expirePrompt();
         if (self.pipe_id != 0) self.retirePipe(.expired);
         const conn = self.conn orelse return 0;
@@ -434,14 +552,22 @@ const App = struct {
             self.failed = true;
             return;
         };
-        self.named = reply.kind == .method_return and (reply.body.uint32() catch 0) == 1;
-        reply.body.done() catch {
-            self.named = false;
+        const valid = reply.kind == .method_return and std.mem.eql(u8, reply.headers.signature, "u");
+        const value = if (valid) reply.body.uint32() catch 0 else 0;
+        const complete = blk: {
+            reply.body.done() catch break :blk false;
+            break :blk true;
         };
+        self.named = valid and complete and value == 1;
+        if (self.claim_ticket) |ticket| {
+            self.claim_ticket = null;
+            self.named = self.claim_gate.claimResult(ticket, if (valid and complete) startup_probe.claimReply(value) else .unavailable);
+        }
         self.failed = !self.named;
     }
 
     fn ownerChanged(owner: ?*anyopaque, conn: *C, message: wire.Message) !void {
+        if (from(owner).drainControl() == .stopped) return;
         if (!std.mem.eql(u8, message.headers.signature, "sss")) return;
         var body = message.body;
         const name = try body.string();
@@ -518,10 +644,19 @@ const App = struct {
 
     fn method(owner: ?*anyopaque, conn: *C, request: wire.Message) !void {
         const self = from(owner);
+        if (self.drainControl() == .stopped) return;
         if (!self.named) return conn.replyError(request, "org.freedesktop.DBus.Error.AccessDenied", "Vault fixture name is not owned");
+        if (self.control) |*control| {
+            const member = request.headers.member orelse "";
+            if (!control.interactive() and !std.mem.eql(u8, member, "ReadAlias") and
+                !std.mem.eql(u8, member, "Get") and !std.mem.eql(u8, member, "GetAll") and
+                !std.mem.eql(u8, member, "Introspect"))
+                return conn.replyError(request, "org.freedesktop.DBus.Error.AccessDenied", "Trusted desktop is not interactive");
+        }
         var out: wire.Writer = .{ .allocator = secure };
         defer out.deinit();
         const sig = self.state.handle(request, &out) catch |err| {
+            if (self.drainControl() == .stopped) return;
             self.syncRoutes(conn) catch {
                 self.failed = true;
                 self.state.lock();
@@ -549,6 +684,14 @@ const App = struct {
             };
             return conn.replyError(request, name, "Vault fixture request could not be completed");
         };
+        switch (self.drainControl()) {
+            .stopped => return,
+            .retired => return conn.replyError(request, "org.freedesktop.DBus.Error.AccessDenied", "Trusted lifecycle retired request"),
+            .quiet => {},
+        }
+        if (self.control) |*control| {
+            if (self.state.isLocked() and std.mem.eql(u8, request.headers.member orelse "", "Lock")) control.localVaultLocked();
+        }
         self.syncRoutes(conn) catch {
             self.failed = true;
             self.state.lock();
@@ -584,6 +727,7 @@ const App = struct {
             };
             return err;
         };
+        if (self.drainControl() != .quiet) return;
         if (self.state.prompt_to_start) |id| {
             self.state.prompt_to_start = null;
             if (self.fixture_pipe_mode) {
@@ -606,7 +750,7 @@ const App = struct {
 
 pub fn main(init: std.process.Init) !void {
     const args = init.minimal.args.vector;
-    if ((args.len != 6 and args.len != 7 and args.len != 10) or !std.mem.eql(u8, std.mem.span(args[1]), "--fixture-bus") or
+    if ((args.len != 6 and args.len != 7 and args.len != 9 and args.len != 10) or !std.mem.eql(u8, std.mem.span(args[1]), "--fixture-bus") or
         !std.mem.eql(u8, std.mem.span(args[3]), "--fixture-dir")) return error.ExplicitFixtureRequired;
     if (std.c.geteuid() == 0) return error.RunAsDesktopUser;
     const address = std.mem.span(args[2]);
@@ -624,18 +768,39 @@ pub fn main(init: std.process.Init) !void {
         return error.ExplicitFixtureRequired;
     const mode = std.mem.span(args[5]);
     const pipe_mode = std.mem.eql(u8, mode, "--locked-prompt-pipe");
-    const child_mode = std.mem.eql(u8, mode, "--locked-prompt-child");
-    if (pipe_mode != (args.len == 10) or child_mode != (args.len == 7)) return error.ExplicitFixtureRequired;
+    const controlled = std.mem.eql(u8, mode, "--locked-prompt-controlled");
+    const child_mode = std.mem.eql(u8, mode, "--locked-prompt-child") or controlled;
+    if (pipe_mode != (args.len == 10) or child_mode != (args.len == 7 or args.len == 9) or controlled != (args.len == 9)) return error.ExplicitFixtureRequired;
     if (!pipe_mode and !child_mode and !std.mem.eql(u8, mode, "--seed") and !std.mem.eql(u8, mode, "--reopen") and !std.mem.eql(u8, mode, "--locked") and !std.mem.eql(u8, mode, "--locked-prompt-accept"))
         return error.ExplicitFixtureRequired;
     try platform.process.denyDumps();
     platform.process.ignoreBrokenPipes();
+    var inherited_control: ?lifecycle_actor.Runtime = null;
+    defer if (inherited_control) |*control| control.close();
+    if (controlled) {
+        if (!std.mem.eql(u8, std.mem.span(args[7]), "--lifecycle-fd")) return error.ExplicitFixtureRequired;
+        const fd = try std.fmt.parseInt(c_int, std.mem.span(args[8]), 10);
+        inherited_control = try lifecycle_actor.Runtime.claimInherited(fd);
+    }
+    // Controlled synthetic provider rechecks the disposable name twice on
+    // fresh connections. This does not acquire org.freedesktop.secrets or
+    // read the vault. The actual claim remains DO_NOT_QUEUE on its own bus.
+    var claim_gate: startup_gate.Gate = .{};
+    const claim_ticket: ?startup_gate.Ticket = if (controlled) startup_probe.prepareClaim(&claim_gate, .{
+        .session = .normal_desktop,
+        .qualified_provider_installed = true, // disposable fixture only
+    }, init.gpa, address, bus_name) orelse return error.ProviderUnavailable else null;
     const dir = try std.Io.Dir.cwd().openDir(init.io, std.mem.span(args[4]), .{ .follow_symlinks = false });
     defer dir.close(init.io);
     const app = try secure.create(App);
     defer secure.destroy(app);
     app.* = .{ .state = try model.StateType(wire).init(dir, init.io, init.gpa), .fixture_prompt_accept = std.mem.eql(u8, mode, "--locked-prompt-accept") };
     defer app.state.deinit();
+    app.claim_gate = claim_gate;
+    app.claim_ticket = claim_ticket;
+    app.control = inherited_control;
+    inherited_control = null;
+    defer if (app.control) |*control| control.close();
     // The harness owns the disposable graphical child. No bus argument
     // controls descriptors, executable paths, or the fixture environment.
     if (pipe_mode) {
@@ -694,6 +859,12 @@ pub fn main(init: std.process.Init) !void {
     const intr = try display.getEventLoop().addSignal(*App, @backingInt(std.posix.SIG.INT), App.stopRequested, app);
     defer intr.remove();
     conn.wipe_buffers = true;
+    defer if (app.control_source) |source| source.remove();
+    if (app.control) |*control| {
+        app.control_source = try app.loop.?.addFd(*App, control.receiver.fd.?, .{ .readable = true }, App.controlReady, app);
+        try lifecycle_actor.installBusSource(conn, app.loop.?, *App, App.guardedBusFd, app);
+        if (app.drainControl() == .stopped) return error.LifecycleRetired;
+    }
     inline for (.{ "ReadAlias", "SearchItems", "Lock", "OpenSession", "GetSecrets", "Unlock", "CreateCollection", "SetAlias" }) |member|
         try conn.register(.{ .path = model.service_path, .interface = model.service_interface, .member = member, .owner = app, .callback = App.method });
     inline for (.{ model.service_path, model.collection_path, model.default_path }) |path| {
@@ -709,6 +880,7 @@ pub fn main(init: std.process.Init) !void {
     try app.syncItems(conn);
     _ = try conn.hello(app, App.hello);
     while (!app.failed and !app.stopping and !conn.closed) try display.getEventLoop().dispatch(-1);
+    if (app.control) |*control| control.stop(&app.state, app);
     if (app.failed or !app.named) return error.NameNotOwned;
 }
 

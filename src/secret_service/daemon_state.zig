@@ -173,6 +173,19 @@ pub fn StateType(comptime wire: type) type {
             self.store.lock();
         }
 
+        /// Trusted lifecycle boundary. A previously queued start, success
+        /// completion, or change may not survive a lock/stop transition.
+        /// The adapter reconciles routes and retires its child before any
+        /// new public dispatch. No lifecycle event can unlock the store.
+        pub fn retireForLifecycle(self: *State) void {
+            const was_locked = self.isLocked();
+            self.prompt_to_start = null;
+            self.prompt_completion = null;
+            self.change = null;
+            self.lock();
+            if (!was_locked) self.change = .locked;
+        }
+
         pub fn retire(self: *State, owner: []const u8) void {
             self.sessions.retire(owner);
             self.prompts.retire(owner);

@@ -10,6 +10,8 @@ const sys = @import("login_sys.zig");
 const log_relay = @import("log_relay.zig");
 const publication = @import("publication.zig");
 const platform = @import("platform");
+const secret_supervision = @import("secret_service_supervision.zig");
+const lifecycle_reports = @import("secret_lifecycle_reports.zig");
 
 const Pid = std.posix.pid_t;
 const Handle = platform.child.Handle;
@@ -40,11 +42,21 @@ pub fn Options(comptime Publication: type) type {
         env: *std.process.Environ.Map,
         log_fd: i32,
         publication: ?*Publication,
+        // No installed caller supplies this until provider/prompt qualification.
+        // The disposable fixture exercises the actual loop with an owned child.
+        secret_relay: ?*secret_supervision.Relay = null,
     };
 }
 
 pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 {
     const allocator = options.allocator;
+    const secret = options.secret_relay;
+    defer if (secret) |relay| relay.stop(.session_ended) catch |err|
+        sys.diagnostic("secret provider retirement incomplete: {t}", .{err});
+    if (secret) |relay| {
+        if (options.publication == null or !options.publication.?.hasPrimaryLease())
+            try relay.stop(.bus_lost);
+    }
     const previous_subreaper = try platform.process.childSubreaper();
     if (!previous_subreaper) try platform.process.setChildSubreaper(true);
     defer if (!previous_subreaper) platform.process.setChildSubreaper(false) catch {};
@@ -55,9 +67,9 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
     var signals = try login_process.Signals.init();
     defer signals.deinit();
 
-    const relay = try log_relay.Relay.init(options.log_fd);
-    defer relay.deinit();
-    sys.diag_fd = relay.producer;
+    const session_log = try log_relay.Relay.init(options.log_fd);
+    defer session_log.deinit();
+    sys.diag_fd = session_log.producer;
     defer sys.diag_fd = 2;
 
     var attempts: std.ArrayList(i64) = .empty;
@@ -107,7 +119,10 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
             };
         }
         var renderer_state: RendererState = .{};
-        const pid = spawn(allocator, options.compositor, options.env, child, relay.producer, &signals.old_mask) catch |err| {
+        // This requests private reports only; it is not login authority.
+        _ = options.env.swapRemove(lifecycle_reports.opt_in);
+        if (secret) |relay| if (relay.active()) try options.env.put(lifecycle_reports.opt_in, "1");
+        const pid = spawn(allocator, options.compositor, options.env, child, session_log.producer, &signals.old_mask) catch |err| {
             sys.close(child);
             return err;
         };
@@ -115,8 +130,15 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
         const process = try Handle.open(pid);
 
         var status: ?u32 = null;
+        var secret_stop_failed = false;
         {
             defer {
+                // Retire the independently owned provider before generic
+                // compositor descendant cleanup or any crash restart.
+                if (secret) |relay| relay.stop(if (stopping) .session_ended else .compositor_lost) catch |err| {
+                    secret_stop_failed = true;
+                    sys.diagnostic("secret provider retirement incomplete: {t}", .{err});
+                };
                 // A first-frame timeout can stop a still-running compositor.
                 // Keep the channel open for any last lock report until exit.
                 status = stopGroup(allocator, pid, process, &preexisting);
@@ -126,8 +148,9 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
                 process.close();
                 if (options.publication) |publication_value| publication_value.restore() catch |err| sys.diagnostic("activation cleanup pending: {t}", .{err});
             }
-            stopping = try waitForExit(allocator, pid, parent, process, &signals, options.publication, &locked, &renderer_state);
+            stopping = try waitForExit(allocator, pid, parent, process, &signals, options.publication, &locked, &renderer_state, secret);
         }
+        if (secret_stop_failed) return 1;
         if (stopping) return 0;
         const raw = status orelse return 1;
         const crashed = std.posix.W.IFSIGNALED(raw) and std.mem.indexOfScalar(std.posix.SIG, &crash_signals, std.posix.W.TERMSIG(raw)) != null;
@@ -149,7 +172,7 @@ const RendererState = @import("renderer_state.zig");
 
 /// Serves readiness handshakes and records lock reports until the compositor
 /// exits (false) or the supervisor is asked to stop (true).
-fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, process: Handle, signals: *login_process.Signals, maybe_publication: anytype, locked: *bool, renderer_state: *RendererState) !bool {
+fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, process: Handle, signals: *login_process.Signals, maybe_publication: anytype, locked: *bool, renderer_state: *RendererState, secret: ?*secret_supervision.Relay) !bool {
     const readiness_deadline = sys.monotonicMs() + readiness_timeout_ms;
     var parent_open = true;
     var packet: [16384]u8 = undefined;
@@ -158,6 +181,7 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             .{ .fd = process.fd, .events = std.posix.POLL.IN, .revents = 0 },
             .{ .fd = signals.fd, .events = std.posix.POLL.IN, .revents = 0 },
             .{ .fd = if (parent_open) parent else -1, .events = std.posix.POLL.IN, .revents = 0 },
+            .{ .fd = if (secret) |relay| relay.fd() else -1, .events = std.posix.POLL.IN, .revents = 0 },
         };
         const deadline = if (renderer_state.ready) renderer_state.frame_deadline else readiness_deadline;
         const timeout: i32 = if (deadline) |at| @intCast(@max(0, at - sys.monotonicMs())) else -1;
@@ -172,25 +196,75 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             return false;
         }
         if (fds[0].revents != 0) return false;
+        if (fds[3].revents != 0) {
+            if (secret) |relay| try relay.stop(null);
+            // Provider loss does not end the desktop or restart the provider.
+        }
         if (fds[1].revents != 0) {
             const sig = signals.next() orelse continue;
             if (sig == .CHLD) {
-                reapAdopted(compositor);
+                const protected: ?Pid = if (secret) |relay| if (relay.owned.handle != null) relay.owned.pid else null else null;
+                login_process.reapAdoptedExcept(compositor, protected);
                 continue;
             }
             return true;
         }
         if (fds[2].revents == 0) continue;
-        const got = sys.retry(c.recvfrom, .{ parent, &packet, packet.len, 0, null, null }) catch |err| switch (err) {
+        var iov: std.posix.iovec = .{ .base = &packet, .len = packet.len };
+        var msg: c.msghdr = std.mem.zeroes(c.msghdr);
+        msg.iov = @ptrCast(&iov);
+        msg.iovlen = 1;
+        const got = sys.retry(c.recvmsg, .{ parent, &msg, 0 }) catch |err| switch (err) {
             error.ConnectionReset => return false,
             else => return err,
         };
         if (got == 0) {
             parent_open = false;
+            if (secret) |relay| try relay.stop(.compositor_lost);
+            continue;
+        }
+        if (got > packet.len or msg.flags & (std.posix.MSG.TRUNC | std.posix.MSG.CTRUNC) != 0) {
+            if (secret) |relay| try relay.stop(.compositor_lost);
             continue;
         }
         if (lockReport(packet[0..got])) |state| {
             locked.* = state;
+            if (secret) |relay| {
+                if (maybe_publication == null or !maybe_publication.?.hasPrimaryLease()) {
+                    try relay.stop(.bus_lost);
+                } else try relay.lockChanged(state);
+            }
+            continue;
+        }
+        if (lifecycle_reports.parse(packet[0..got])) |report| {
+            if (report == .retire_barrier) {
+                // The sole inherited compositor endpoint is the requester.
+                // No positive response for missing, ambiguous or already
+                // retired ownership. Retire even when authority was lost.
+                const primary = maybe_publication != null and maybe_publication.?.hasPrimaryLease();
+                const retired = if (secret) |relay| relay.retirementBarrier(primary) catch |err| blk: {
+                    sys.diagnostic("secret retirement barrier failed: {t}", .{err});
+                    break :blk false;
+                } else false;
+                const verified = retired and maybe_publication != null and maybe_publication.?.hasPrimaryLease();
+                const reply: []const u8 = if (verified) lifecycle_reports.retirement_ack else lifecycle_reports.retirement_refused;
+                const sent = c.sendto(parent, reply.ptr, reply.len, std.posix.MSG.DONTWAIT | std.posix.MSG.NOSIGNAL, null, 0);
+                if (sent != reply.len) {
+                    _ = c.shutdown(parent, c.SHUT.WR);
+                }
+                continue;
+            }
+            if (secret) |relay| switch (report) {
+                .authority_ready => {
+                    if (maybe_publication != null and maybe_publication.?.hasPrimaryLease())
+                        relay.confirmAuthority()
+                    else try relay.stop(.bus_lost);
+                },
+                .suspended => try relay.suspended(),
+                .authority_lost => try relay.stop(.bus_lost),
+                .session_ended => try relay.stop(.session_ended),
+                .retire_barrier => unreachable,
+            };
             continue;
         }
         if (renderer_state.report(packet[0..got])) continue;
@@ -199,7 +273,8 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
                 sys.diagnostic("Xwayland activation cleanup failed: {t}", .{err});
             continue;
         }
-        if (maybe_publication) |target| publish(allocator, target, packet[0..got]);
+        const published = if (maybe_publication) |target| publish(allocator, target, packet[0..got]) else false;
+        if (secret) |relay| try relay.publishResult(published);
         _ = sys.retry(c.sendto, .{ parent, "ready", 5, std.posix.MSG.NOSIGNAL, null, 0 }) catch |err| switch (err) {
             error.BrokenPipe, error.ConnectionReset => return false,
             else => return err,
@@ -214,7 +289,6 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
 /// left hundreds. Peek first (`NOWAIT`): the compositor's own status is
 /// collected by `stopGroup` and must not be consumed here. A zombie compositor
 /// can hide others behind it, but then the loop is already ending.
-const reapAdopted = login_process.reapAdopted;
 
 /// A compositor that locked and then crashed may die before its report is
 /// read; what it left queued still decides how the next one starts.
@@ -230,17 +304,19 @@ fn drainReports(parent: i32, locked: *bool, renderer_state: *RendererState) void
 }
 
 /// Publication failures never block direct launches: the ack is sent regardless.
-fn publish(allocator: std.mem.Allocator, target: anytype, packet: []const u8) void {
+fn publish(allocator: std.mem.Allocator, target: anytype, packet: []const u8) bool {
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
     const values = parseReadiness(arena.allocator(), packet) catch |err| {
         sys.diagnostic("activation unavailable: invalid readiness message ({t}); direct launches remain usable", .{err});
-        return;
+        return false;
     };
     target.publish(values) catch |err| {
         sys.diagnostic("activation unavailable: {t}; direct launches remain usable", .{err});
         target.restore() catch |cleanup| sys.diagnostic("activation rollback pending: {t}", .{cleanup});
+        return false;
     };
+    return true;
 }
 
 fn parseReadiness(arena: std.mem.Allocator, packet: []const u8) ![]publication.Pair {
