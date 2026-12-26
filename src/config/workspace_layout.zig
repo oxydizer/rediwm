@@ -165,7 +165,17 @@ pub const Saved = struct {
 pub fn parse(a: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Saved) {
     // Fields this version no longer writes (a window's tab group) are skipped,
     // not a reason to lose the whole layout.
-    var parsed = try std.json.parseFromSlice(Saved, a, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    return parseKnown(a, bytes, true);
+}
+
+/// An importer that cannot represent unknown fields must refuse them.
+/// Classic keeps its existing backward-compatible reader above.
+pub fn parseStrict(a: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Saved) {
+    return parseKnown(a, bytes, false);
+}
+
+fn parseKnown(a: std.mem.Allocator, bytes: []const u8, ignore_unknown_fields: bool) !std.json.Parsed(Saved) {
+    var parsed = try std.json.parseFromSlice(Saved, a, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = ignore_unknown_fields });
     errdefer parsed.deinit();
     const saved = &parsed.value;
     if (saved.version != 2 and saved.version != 3 and saved.version != 4) return error.UnsupportedLayoutVersion;
