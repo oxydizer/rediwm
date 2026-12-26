@@ -56,6 +56,11 @@ const Input = struct {
     held: HeldKeys = .{},
     // Only verified, live physical keyboards and touchpads appear here.
     physical: std.AutoHashMapUnmanaged(*c.struct_libinput_device, Physical) = .empty,
+    // Lid switches, and whether each is closed.
+    lids: std.AutoHashMapUnmanaged(*c.struct_libinput_device, bool) = .empty,
+    // One appeared: what it reports together with that is how it was before.
+    lid_appeared: bool = false,
+    lid_changed: bool = false,
     collecting_probe: bool = false,
     probe_ns: u64 = 0,
     probe_count: u64 = 0,
@@ -240,6 +245,11 @@ const Input = struct {
             if (added) {
                 if (!self.addPhysical(physical_device)) return false;
             } else self.removePhysical(physical_device);
+            if (c.libinput_device_has_capability(physical_device, c.LIBINPUT_DEVICE_CAP_SWITCH) != 0) {
+                if (added) self.lids.put(alloc, physical_device, false) catch return false else _ = self.lids.remove(physical_device);
+                self.lid_appeared = added;
+                self.lid_changed = true;
+            }
         }
         const delta: i32 = if (added) 1 else -1;
         if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_KEYBOARD) != 0) {
@@ -435,9 +445,37 @@ const Input = struct {
             c.LIBINPUT_EVENT_TOUCH_FRAME,
             c.LIBINPUT_EVENT_TOUCH_CANCEL,
             => self.touch(c.libinput_event_get_device(event), c.libinput_event_get_touch_event(event), kind),
+            c.LIBINPUT_EVENT_SWITCH_TOGGLE => self.toggle(c.libinput_event_get_device(event), c.libinput_event_get_switch_event(event)),
             else => {},
         }
         return true;
+    }
+
+    fn toggle(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_switch) void {
+        // The switch of a convertible, for example, means nothing here yet.
+        if (c.libinput_event_switch_get_switch(event) != c.LIBINPUT_SWITCH_LID) return;
+        const closed = self.lids.getPtr(device orelse return) orelse return;
+        closed.* = c.libinput_event_switch_get_switch_state(event) == c.LIBINPUT_SWITCH_STATE_ON;
+        self.lid_changed = true;
+    }
+
+    /// Only noted: the login manager still decides what a closed lid does. To
+    /// open it is activity, to close it is not.
+    fn settleLid(self: *Input) void {
+        if (!self.lid_changed) return;
+        const arrived = self.lid_appeared;
+        self.lid_changed = false;
+        self.lid_appeared = false;
+        var states = self.lids.valueIterator();
+        const closed = while (states.next()) |state| {
+            if (state.*) break true;
+        } else false;
+        const server: *Server = self.seat.server;
+        if (server.lid_closed == closed) return;
+        server.lid_closed = closed;
+        server.lid_arrived_closed = closed and arrived;
+        std.log.scoped(.lid).info("{s}", .{if (!closed) "opened" else if (arrived) "was closed already" else "closed"});
+        if (!closed) c.idle_activity(self.seat);
     }
 
     fn process(self: *Input) bool {
@@ -447,13 +485,14 @@ const Input = struct {
             // While the displays are off, nobody sees what input would do, so
             // it only wakes them. That opens the devices afresh, and with them
             // the modifiers and what is held.
-            const ok = if (self.seat.server.*.displays_dark and kind != c.LIBINPUT_EVENT_DEVICE_ADDED and kind != c.LIBINPUT_EVENT_DEVICE_REMOVED) woken: {
+            const ok = if (self.seat.server.*.displays_dark and kind != c.LIBINPUT_EVENT_DEVICE_ADDED and kind != c.LIBINPUT_EVENT_DEVICE_REMOVED and kind != c.LIBINPUT_EVENT_SWITCH_TOGGLE) woken: {
                 c.idle_activity(self.seat);
                 break :woken true;
             } else self.handle(event);
             c.libinput_event_destroy(event);
             if (!ok) return false;
         }
+        self.settleLid();
         return true;
     }
 
@@ -642,6 +681,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     input.seat.cursor.local = false;
     input.physical.deinit(alloc);
     input.held.deinit(alloc);
+    input.lids.deinit(alloc);
     c.direct_pointers_finish(&input.pointer_settings);
     c.direct_touches_finish(&input.touch_settings);
     // Closing the context returns its open devices through closeDevice.

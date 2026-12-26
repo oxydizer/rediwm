@@ -64,8 +64,29 @@ int libinput_dispatch(struct libinput *input) {
   return 0;
 }
 
+static bool lid_case(void) {
+  const char *scenario = getenv("REDIWM_TEST_KMS_CASE");
+  return scenario && !strcmp(scenario, "lid");
+}
+
+struct libinput_event_switch *libinput_event_get_switch_event(struct libinput_event *event) {
+  assert(event->type == 'l');
+  return (struct libinput_event_switch *)event;
+}
+enum libinput_switch libinput_event_switch_get_switch(struct libinput_event_switch *event) {
+  return ((struct libinput_event *)event)->second ? LIBINPUT_SWITCH_TABLET_MODE : LIBINPUT_SWITCH_LID;
+}
+enum libinput_switch_state libinput_event_switch_get_switch_state(struct libinput_event_switch *event) {
+  return ((struct libinput_event *)event)->first ? LIBINPUT_SWITCH_STATE_ON : LIBINPUT_SWITCH_STATE_OFF;
+}
+
 struct libinput_event *libinput_get_event(struct libinput *input) {
   if (!input->ready && input->announce) libinput_dispatch(input);
+  // A lid that is closed when its switch appears is reported right after it.
+  if (!input->ready && lid_case() && input->next.type == 'a' && input->next.second) {
+    input->next = (struct libinput_event){.type = 'l', .first = 1};
+    input->ready = true;
+  }
   if (!input->ready) return NULL;
   input->ready = false;
   return &input->next;
@@ -82,6 +103,7 @@ enum libinput_event_type libinput_event_get_type(struct libinput_event *event) {
     case 'u': return LIBINPUT_EVENT_TOUCH_UP;
     case 'b': return LIBINPUT_EVENT_POINTER_BUTTON;
     case 'w': return LIBINPUT_EVENT_POINTER_SCROLL_WHEEL;
+    case 'l': return LIBINPUT_EVENT_SWITCH_TOGGLE;
     default: abort();
   }
 }
@@ -149,6 +171,7 @@ int libinput_device_has_capability(struct libinput_device *device, enum libinput
     return cap == LIBINPUT_DEVICE_CAP_KEYBOARD ? kind == KEYBOARD : cap == LIBINPUT_DEVICE_CAP_TOUCH ? kind == TOUCHSCREEN :
            cap == LIBINPUT_DEVICE_CAP_POINTER && app_pointer(app(device));
   }
+  if (cap == LIBINPUT_DEVICE_CAP_SWITCH) return lid_case();
   return cap == LIBINPUT_DEVICE_CAP_KEYBOARD || cap == LIBINPUT_DEVICE_CAP_POINTER || cap == LIBINPUT_DEVICE_CAP_TOUCH;
 }
 

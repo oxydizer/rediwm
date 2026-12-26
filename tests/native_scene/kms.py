@@ -679,7 +679,7 @@ def run(binary, directory, scenario, driver, editor):
                           REDIWM_TEST_SCANOUT_FD=str(storage.fileno()), REDIWM_TEST_NO_AUDIO="1")
         # Only these two lanes exercise the native login-manager and sleep
         # inhibitor protocol. Keep their real private mock service active.
-        if scenario not in ("sleep", "login", "awake", "deaf", "dark", "record", "stuck"):
+        if scenario not in ("sleep", "login", "awake", "deaf", "dark", "record", "stuck", "lid"):
             driver_env["REDIWM_TEST_NO_LOGIN_MANAGER"] = "1"
         if rotation or scenario in ("input", "acceleration", "hotplug", "stacked", "capture", "plane"):
             from theme_packs import cursor_bytes
@@ -689,7 +689,7 @@ def run(binary, directory, scenario, driver, editor):
             arrow_color = 0xffdd7755
             (theme / "default").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", arrow_color))]))
             driver_env["XCURSOR_PATH"] = str(icons)
-        if rotation or scenario in ("seat", "seat-active", "seat-unowned", "input", "acceleration", "hotplug", "stacked", "capture", "sleep", "login", "awake", "deaf", "dark", "record", "stuck", "plane", "settings-app"):
+        if rotation or scenario in ("seat", "seat-active", "seat-unowned", "input", "acceleration", "hotplug", "stacked", "capture", "sleep", "login", "awake", "deaf", "dark", "record", "stuck", "lid", "plane", "settings-app"):
             monitor, notifications = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(monitor)
             stack.enter_context(notifications)
@@ -710,7 +710,7 @@ def run(binary, directory, scenario, driver, editor):
             driver_env.update(LIBSEAT_BACKEND="fixture", REDIWM_TEST_SEAT_FD=str(broker.fileno()),
                               REDIWM_TEST_DRM_FD=str(device.fileno()))
             backend = ["--seat-card", "/dev/dri/fixture-only"]
-        if scenario in ("sleep", "login", "awake", "deaf", "dark", "record", "stuck"):
+        if scenario in ("sleep", "login", "awake", "deaf", "dark", "record", "stuck", "lid"):
             import sleep
             lines, reports = sleep.prepare(root, launch, env, driver_env, stack, descriptors, scenario)
         if scenario.startswith("hdr"):
@@ -720,9 +720,11 @@ def run(binary, directory, scenario, driver, editor):
             node = str(args.gpu.resolve(strict=True))
             assert node.startswith("/dev/dri/renderD")
             driver_env.update(REDIWM_TEST_GPU_NODE=node, REDIWM_RENDER_DRM_DEVICE=node)
-        supervised = scenario in ("sleep", "login", "awake", "deaf", "dark", "record", "stuck")
+        supervised = scenario in ("sleep", "login", "awake", "deaf", "dark", "record", "stuck", "lid")
         command = [binary] if supervised else [binary, *backend, child]
-        server = launch(command, env=driver_env, pass_fds=descriptors)
+        # What Clint notes about the lid is only in its log.
+        options = dict(stderr=stack.enter_context((root / "session.log").open("w"))) if scenario == "lid" else {}
+        server = launch(command, env=driver_env, pass_fds=descriptors, **options)
         device.close()
 
         display = Scanout(control, storage, server, scenario)
@@ -752,6 +754,9 @@ def run(binary, directory, scenario, driver, editor):
         if scenario == "dark":
             sleep.check_dark(display, launch, env, reports, lines, source, commands, monitor, driver_env["DBUS_SESSION_BUS_ADDRESS"],
                              Path(env["REDIWM_CONFIG"]))
+            return
+        if scenario == "lid":
+            sleep.check_lid(display, reports, source, commands, root / "session.log")
             return
         if scenario == "stuck":
             sleep.check_stuck(display, lines, reports)
@@ -947,7 +952,7 @@ if __name__ == "__main__":
                 print(f"{binary}: inherited active scanout refused; managed seat without master refused; active managed takeover and pause/resume passed")
                 continue
             if args.power:
-                for scenario in ("sleep", "login", "awake", "deaf", "dark", "record", "stuck"):
+                for scenario in ("sleep", "login", "awake", "deaf", "dark", "record", "stuck", "lid"):
                     run(binary, suite, scenario, driver, None)
                 continue
             if args.settings_only:
