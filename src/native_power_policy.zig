@@ -95,6 +95,8 @@ pub const Level = struct {
                 // Out of date from now on, also if the new one has to wait.
                 device.cancelAuto();
                 self.sent = null;
+                // The device may have taken it, so the last answer proves nothing.
+                self.done = null;
             }
         } else if (std.meta.eql(self.done, @as(?Wanted, wanted))) return;
         if (!allowed) return;

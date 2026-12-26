@@ -211,6 +211,28 @@ def check_power_source(display, lines, source, commands):
         assert laptop.screen.read_text() == ("800" if charger else "400"), (turn, laptop.screen.read_text())
         assert laptop.mode() == ("performance" if charger else "power-saver") and laptop.mode() is None, turn
 
+    # Set already, but not answered yet, when the session and then the charger
+    # change: the level from before is no longer in the keyboard.
+    mode = laptop.light.parents[2] / "mode"
+    mode.write_text("late")
+    laptop.plug(False)
+    deadline = time.monotonic() + 5
+    while laptop.light.read_text() != "0":
+        assert time.monotonic() < deadline, "charger out"
+        time.sleep(.01)
+    commands.sendall(b"d")
+    assert commands.recv(32) == b"paused"
+    while display.control.recv(128).decode().split()[0] != "released":
+        pass
+    laptop.plug(True)
+    assert told(draw=False) == [0]
+    mode.write_text("ok")
+    commands.sendall(b"e")
+    display.event("enabled")
+    display.event("enabled")
+    source.sendall(struct.pack("=iii", ord("a"), 0, 0))
+    assert told() == [3] and laptop.light.read_text() == "3", "the charger was in again"
+
     # Only a change by the firmware shows on the screen.
     time.sleep(1.5)
     display.drain_heads()
