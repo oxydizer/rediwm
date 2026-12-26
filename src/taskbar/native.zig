@@ -292,29 +292,71 @@ pub fn stepBatteryDecoration(self: *Bar, now: i64, delay: *c_int) bool {
     return result.dirty;
 }
 
+/// Field names in front-to-back order. A passive notification preview
+/// can be painted with no menu open and never takes keyboard focus.
+pub const Menu = enum {
+    picker,
+    settings,
+    emoji,
+    power_menu,
+    volume,
+    battery,
+    network,
+    tray,
+    sources,
+    calendar,
+    start,
+    workspace_menu,
+    transfers,
+    notices,
+    none,
+
+    pub fn allowsNotices(self: Menu) bool {
+        return self == .none or self == .notices;
+    }
+};
+
+/// Read the live models. Menus can close outside input dispatch when a
+/// service disappears, so a separate active field could become stale.
+pub fn activeMenu(self: *const Bar) Menu {
+    inline for (std.enums.values(Menu)) |menu| {
+        const open = switch (menu) {
+            .none => false,
+            .tray => self.tray.open(),
+            else => @field(self, @tagName(menu)).open,
+        };
+        if (open) return menu;
+    }
+    return .none;
+}
+
 pub fn dismiss(self: *Bar) void {
     if (!self.menuOpen()) return;
-    self.start.dismiss();
-    self.notices.dismiss();
-    self.transfers.dismiss();
+    inline for (std.enums.values(Menu)) |menu| {
+        if (menu != .none) @field(self, @tagName(menu)).dismiss();
+    }
     self.transfer_intent = null;
-    self.workspace_menu.dismiss();
     self.workspace_selection = null;
-    self.power_menu.dismiss();
-    self.emoji.dismiss();
-    self.calendar.dismiss();
-    self.volume.dismiss();
-    self.battery.dismiss();
-    self.network.dismiss();
-    self.sources.dismiss();
-    self.tray.dismiss();
-    self.settings.dismiss();
-    self.picker.dismiss();
     self.dirty = true;
 }
 
 pub fn menuOpen(self: *const Bar) bool {
-    return self.workspace_menu.open or self.transfers.open or self.picker.open or self.start.open or self.notices.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.network.open or self.sources.open or self.tray.open() or self.settings.open;
+    return self.activeMenu() != .none;
+}
+
+pub fn menuBox(self: *const Bar) Box {
+    return switch (self.activeMenu()) {
+        .none => self.notices.box,
+        .tray => self.tray.menu_box,
+        inline else => |menu| @field(self, @tagName(menu)).box,
+    };
+}
+
+pub fn outputBox(self: *const Bar, local: Box) Box {
+    var box = local;
+    box.x += self.box.x;
+    box.y += self.box.y;
+    return box;
 }
 
 pub fn captureTooltip(self: *const Bar) ?@import("native_tooltip.zig").Target {
@@ -367,7 +409,12 @@ pub fn menuVisible(self: *const Bar) bool {
 }
 
 pub fn menuPaint(self: *Bar, pixels: [*c]u32) bool {
-    return if (self.picker.open) self.picker.paint(pixels) else if (self.settings.open) self.settings.paint(pixels) else if (self.emoji.open) self.emoji.paint(pixels) else if (self.power_menu.open) self.power_menu.paint(pixels) else if (self.volume.open) self.volume.paint(pixels) else if (self.battery.open) self.battery.paint(pixels) else if (self.network.open) self.network.paint(pixels) else if (self.tray.open()) self.tray.paintMenu(pixels) else if (self.sources.open) self.sources.paint(pixels) else if (self.calendar.open) self.calendar.paint(pixels) else if (self.start.open) self.start.paint(pixels) else if (self.workspace_menu.open) self.workspace_menu.paint(pixels) else if (self.transfers.open) if (self.transfer_model) |model| self.transfers.paint(model, pixels) else false else self.notices.paint(pixels);
+    return switch (self.activeMenu()) {
+        .none => self.notices.paint(pixels),
+        .tray => self.tray.paintMenu(pixels),
+        .transfers => self.transfers.paint(self.transfer_model orelse return false, pixels),
+        inline else => |menu| @field(self, @tagName(menu)).paint(pixels),
+    };
 }
 
 fn syncRecording(self: *Bar, now: i64, delay: *c_int) bool {
@@ -477,7 +524,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     }
     if (self.dirty) self.arrange();
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height };
-    const menu = if (self.picker.open) self.picker.box else if (self.settings.open) self.settings.box else if (self.emoji.open) self.emoji.box else if (self.power_menu.open) self.power_menu.box else if (self.volume.open) self.volume.box else if (self.battery.open) self.battery.box else if (self.network.open) self.network.box else if (self.tray.open()) self.tray.menu_box else if (self.sources.open) self.sources.box else if (self.calendar.open) self.calendar.box else if (self.start.open) self.start.box else if (self.workspace_menu.open) self.workspace_menu.box else if (self.transfers.open) self.transfers.box else self.notices.box;
+    const menu = self.menuBox();
     result.menu_x = menu.x;
     result.menu_y = menu.y;
     result.menu_width = menu.width;

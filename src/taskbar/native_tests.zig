@@ -392,3 +392,36 @@ test "native battery private legacy control still starts the real connection swe
     try std.testing.expect(bar.battery_diagnostic.?.armed == 1);
     try std.testing.expect(BatteryDecoration.value(bar.battery_decoration, &bar.battery_shimmer, 500) < 1);
 }
+
+test "native workspace selector and Transfers own key repeat independently of the desktop" {
+    const input = @import("../native_desktop_keyboard.zig");
+    const xkb = @import("c_gfx");
+    var bar: Bar = .{};
+    defer bar.deinit();
+    var app: @import("../desktop/app.zig").App = .{ .worker = undefined };
+    defer app.deinit();
+    var keys: input.KeyTarget = .{ .model = &app, .bar = &bar, .host = undefined };
+    try std.testing.expect(keys.keyRepeats(xkb.XKB_KEY_Left, ""));
+    bar.transfers.open = true;
+    try std.testing.expectEqual(Bar.Menu.transfers, bar.activeMenu());
+    try std.testing.expect(!keys.keyRepeats(xkb.XKB_KEY_Left, ""));
+    try std.testing.expect(keys.keyRepeats(xkb.XKB_KEY_Down, ""));
+    var keyboard: input.Keys = .{ .app = &keys, .locale = "C" };
+    try std.testing.expect(keyboard.syncMenu());
+    const down_key = 108;
+    keyboard.key_repeat.press(down_key, true, true, 0);
+    try std.testing.expect(!keyboard.syncMenu());
+    try std.testing.expectEqual(down_key, keyboard.key_repeat.key.?);
+    // A lost transfer subscription can dismiss the panel without a key-up.
+    bar.applyTransfers(null, 0);
+    try std.testing.expect(keyboard.syncMenu());
+    try std.testing.expect(keyboard.key_repeat.key == null);
+    bar.workspace_menu.show(bar.workspace_state);
+    try std.testing.expectEqual(Bar.Menu.workspace_menu, bar.activeMenu());
+    try std.testing.expect(keys.keyRepeats(xkb.XKB_KEY_Left, ""));
+    try std.testing.expect(!keys.keyRepeats(xkb.XKB_KEY_Return, "\r"));
+    keys.ctrl = true;
+    try std.testing.expect(!keys.keyRepeats(xkb.XKB_KEY_Left, ""));
+    bar.dismiss();
+    try std.testing.expectEqual(Bar.Menu.none, bar.activeMenu());
+}

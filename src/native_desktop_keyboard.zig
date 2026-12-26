@@ -23,117 +23,78 @@ pub const KeyTarget = struct {
     alt: bool = false,
 
     pub fn handleKey(self: *KeyTarget, sym: u32, text: []const u8) void {
-        if (self.bar.picker.open) {
-            self.bar.picker.key(sym);
-            self.bar.layoutMenu();
-            self.bar.dirty = true;
-            return;
+        switch (self.bar.activeMenu()) {
+            .none => return self.model.key(sym, text),
+            .picker => self.bar.picker.key(sym),
+            .emoji => {
+                if (self.ctrl and !self.alt and sym == c.XKB_KEY_period) self.bar.emoji.dismiss() else self.bar.emoji.key(sym, if (self.alt or self.ctrl) "" else text, self.ctrl, self.shift);
+                self.host.runEmojiSelection();
+            },
+            .settings => self.bar.settings.key(sym, self.shift),
+            .volume => {
+                self.bar.volume.key(sym, self.shift);
+                self.bar.runMenuRequests();
+            },
+            .tray => {
+                self.bar.tray.authorize(native.desktop_hardware_active(self.host.server));
+                self.bar.tray.key(sym);
+            },
+            .sources => {
+                self.host.updateSourceAuthorization();
+                self.bar.sources.key(sym, self.shift);
+            },
+            .network => {
+                self.host.updateNetworkAuthorization();
+                self.bar.network.key(sym, text, self.ctrl, self.shift, self.alt);
+            },
+            .battery => {
+                self.host.updateNetworkAuthorization();
+                self.bar.battery.key(sym, self.shift);
+            },
+            .calendar => self.bar.calendar.key(sym),
+            .power_menu => {
+                _ = self.bar.power_menu.key(sym, self.shift);
+                self.host.runPowerSelection();
+            },
+            .workspace_menu => {
+                self.bar.workspace_selection = self.bar.workspace_menu.key(sym, self.shift);
+                self.host.runWorkspaceSelection();
+            },
+            .transfers => {
+                if (self.bar.transfer_model) |model| self.bar.transfer_intent = self.bar.transfers.key(model, sym, self.shift);
+                self.host.runTransferIntent();
+            },
+            .notices => _ = self.bar.notices.key(sym, self.shift),
+            .start => {
+                if (self.ctrl and !self.alt) switch (sym) {
+                    c.XKB_KEY_c, c.XKB_KEY_C => return self.host.copyStart(false),
+                    c.XKB_KEY_x, c.XKB_KEY_X => return self.host.copyStart(true),
+                    c.XKB_KEY_v, c.XKB_KEY_V => return self.host.pasteStart(),
+                    else => {},
+                };
+                self.bar.start.key(self.model, sym, if (self.alt or self.ctrl) "" else text, self.ctrl, self.shift);
+                self.bar.runMenuRequests();
+            },
         }
-        if (self.bar.emoji.open) {
-            if (self.ctrl and !self.alt and sym == c.XKB_KEY_period) self.bar.emoji.dismiss() else self.bar.emoji.key(sym, if (self.alt or self.ctrl) "" else text, self.ctrl, self.shift);
-            self.host.runEmojiSelection();
-            self.bar.layoutMenu();
-            self.bar.dirty = true;
-            return;
-        }
-        if (self.bar.settings.open) {
-            self.bar.settings.key(sym, self.shift);
-            self.bar.layoutMenu();
-            self.bar.dirty = true;
-            return;
-        }
-        if (self.bar.volume.open) {
-            self.bar.volume.key(sym, self.shift);
-            self.bar.runMenuRequests();
-            self.bar.layoutMenu();
-            self.bar.dirty = true;
-            return;
-        }
-        if (self.bar.tray.open()) {
-            self.bar.tray.authorize(native.desktop_hardware_active(self.host.server));
-            self.bar.tray.key(sym);
-            self.bar.layoutMenu();
-            self.bar.dirty = true;
-            return;
-        }
-        if (self.bar.sources.open) {
-            self.host.updateSourceAuthorization();
-            self.bar.sources.key(sym, self.shift);
-            self.bar.layoutMenu();
-            self.bar.dirty = true;
-            return;
-        }
-        if (self.bar.network.open) {
-            self.host.updateNetworkAuthorization();
-            self.bar.network.key(sym, text, self.ctrl, self.shift, self.alt);
-            self.bar.layoutMenu();
-            self.bar.dirty = true;
-            return;
-        }
-        if (self.bar.battery.open) {
-            self.host.updateNetworkAuthorization();
-            self.bar.battery.key(sym, self.shift);
-            self.bar.layoutMenu();
-            self.bar.dirty = true;
-            return;
-        }
-        if (self.bar.calendar.open) {
-            self.bar.calendar.key(sym);
-            self.bar.layoutMenu();
-            self.bar.dirty = true;
-            return;
-        }
-        if (self.bar.power_menu.open) {
-            _ = self.bar.power_menu.key(sym, self.shift);
-            self.host.runPowerSelection();
-            self.bar.layoutMenu();
-            self.bar.dirty = true;
-            return;
-        }
-        if (self.bar.workspace_menu.open) {
-            self.bar.workspace_selection = self.bar.workspace_menu.key(sym, self.shift);
-            self.host.runWorkspaceSelection();
-            self.bar.layoutMenu();
-            self.bar.dirty = true;
-            return;
-        }
-        if (self.bar.transfers.open) {
-            if (self.bar.transfer_model) |model| self.bar.transfer_intent = self.bar.transfers.key(model, sym, self.shift);
-            self.host.runTransferIntent();
-            self.bar.layoutMenu();
-            self.bar.dirty = true;
-            return;
-        }
-        if (self.bar.notices.open) {
-            _ = self.bar.notices.key(sym, self.shift);
-            self.bar.layoutMenu();
-            self.bar.dirty = true;
-            return;
-        }
-        if (self.bar.start.open) {
-            if (self.ctrl and !self.alt) switch (sym) {
-                c.XKB_KEY_c, c.XKB_KEY_C => return self.host.copyStart(false),
-                c.XKB_KEY_x, c.XKB_KEY_X => return self.host.copyStart(true),
-                c.XKB_KEY_v, c.XKB_KEY_V => return self.host.pasteStart(),
-                else => {},
-            };
-            self.bar.start.key(self.model, sym, if (self.alt or self.ctrl) "" else text, self.ctrl, self.shift);
-            self.bar.runMenuRequests();
-            self.bar.layoutMenu();
-            self.bar.dirty = true;
-            return;
-        }
-        self.model.key(sym, text);
+        self.bar.layoutMenu();
+        self.bar.dirty = true;
     }
 
     pub fn keyRepeats(self: *KeyTarget, sym: u32, text: []const u8) bool {
-        if (self.bar.network.open) return self.bar.network.keyRepeats(sym, text, self.ctrl, self.alt);
-        if (self.bar.picker.open or self.bar.notices.open or self.bar.power_menu.open or self.bar.emoji.open or self.bar.calendar.open or self.bar.volume.open or self.bar.battery.open or self.bar.sources.open or self.bar.tray.open() or self.bar.settings.open) return false;
-        if (self.bar.start.open) return !self.ctrl and !self.alt and switch (sym) {
-            c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => true,
-            else => text.len > 0 and text[0] >= ' ' and text[0] != 127,
+        return switch (self.bar.activeMenu()) {
+            .none => self.model.keyRepeats(sym, text),
+            .network => self.bar.network.keyRepeats(sym, text, self.ctrl, self.alt),
+            .start => !self.ctrl and !self.alt and switch (sym) {
+                c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => true,
+                else => text.len > 0 and text[0] >= ' ' and text[0] != 127,
+            },
+            .workspace_menu => !self.ctrl and !self.alt and switch (sym) {
+                c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down => true,
+                else => false,
+            },
+            .transfers => !self.ctrl and !self.alt and (sym == c.XKB_KEY_Up or sym == c.XKB_KEY_Down),
+            else => false,
         };
-        return self.model.keyRepeats(sym, text);
     }
 };
 
@@ -144,10 +105,21 @@ pub const Keys = struct {
     xkb_state: ?*c.xkb_state = null,
     compose: ui.compose.Compose = .{},
     key_repeat: ui.key_repeat.KeyRepeat = .{},
+    menu: Bar.Menu = .none,
 
     pub const keyboard = kit.Keyboard(Keys);
     pub const deliverKey = keyboard.deliverKey;
     pub const appRepeats = keyboard.appRepeats;
+
+    // Services can also close a menu between input events. A held key and
+    // an unfinished composition belong to the target that received them.
+    pub fn syncMenu(self: *Keys) bool {
+        const active = self.app.bar.activeMenu();
+        if (active == self.menu) return false;
+        self.menu = active;
+        self.reset();
+        return true;
+    }
 
     pub fn reset(self: *Keys) void {
         self.key_repeat.stop();
@@ -319,7 +291,9 @@ pub fn key(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) void {
     self.text_paste.cancel();
     if (self.app) |*app| self.shell_ime.interrupt(&self.bar, app);
     const state = keys.xkb_state orelse return;
+    _ = keys.syncMenu();
     keys.deliverKey(code);
+    if (keys.syncMenu()) return;
     Keys.keyboard.armRepeat(keys, state, code);
 }
 

@@ -208,44 +208,28 @@ pub fn arrange(self: *Bar) void {
 }
 
 pub fn layoutMenu(self: *Bar) void {
-    var anchor = self.start_box;
-    anchor.x += self.box.x;
-    anchor.y += self.box.y;
+    const anchor = self.outputBox(self.start_box);
     self.start.layout(self.work, anchor, self.output);
-    var workspace_anchor = self.workspace_box;
-    workspace_anchor.x += self.box.x;
-    workspace_anchor.y += self.box.y;
+    const workspace_anchor = self.outputBox(self.workspace_box);
     self.workspace_menu.layout(self.work, workspace_anchor, self.workspace_state);
     if (self.notices.manager) |m| m.setPresentation(m.locked, self.menuOpen(), m.game_dnd);
-    var notice_anchor = self.notice_box;
-    notice_anchor.x += self.box.x;
-    notice_anchor.y += self.box.y;
-    if (self.workspace_menu.open or self.transfers.open or self.picker.open or self.start.open or self.power_menu.open or self.emoji.open or self.calendar.open or self.volume.open or self.battery.open or self.network.open or self.sources.open or self.tray.open() or self.settings.open) self.notices.box = .{} else self.notices.layout(self.work, notice_anchor);
-    var transfer_anchor = self.transfer_box;
-    transfer_anchor.x += self.box.x;
-    transfer_anchor.y += self.box.y;
+    const notice_anchor = self.outputBox(self.notice_box);
+    if (self.activeMenu().allowsNotices()) {
+        self.notices.layout(self.work, notice_anchor);
+    } else self.notices.box = .{};
+    const transfer_anchor = self.outputBox(self.transfer_box);
     if (self.transfer_model) |model| self.transfers.layout(self.work, transfer_anchor, model, self.transfer_epoch) else self.transfers.dismiss();
     self.power_menu.layout(self.output);
     self.emoji.layout(self.output);
-    var clock_anchor = self.clock_box;
-    clock_anchor.x += self.box.x;
-    clock_anchor.y += self.box.y;
+    const clock_anchor = self.outputBox(self.clock_box);
     self.calendar.layout(self.work, clock_anchor, self.position);
-    var volume_anchor = self.volume_box;
-    volume_anchor.x += self.box.x;
-    volume_anchor.y += self.box.y;
+    const volume_anchor = self.outputBox(self.volume_box);
     self.volume.layout(self.work, volume_anchor, self.position);
-    var battery_anchor = self.battery_box;
-    battery_anchor.x += self.box.x;
-    battery_anchor.y += self.box.y;
+    const battery_anchor = self.outputBox(self.battery_box);
     self.battery.layout(self.work, battery_anchor, self.position);
-    var network_anchor = if (self.network.mode == .wifi) self.wifi_box else self.wired_box;
-    network_anchor.x += self.box.x;
-    network_anchor.y += self.box.y;
+    const network_anchor = self.outputBox(if (self.network.mode == .wifi) self.wifi_box else self.wired_box);
     self.network.layout(self.work, network_anchor, self.position);
-    var source_anchor = self.source_box;
-    source_anchor.x += self.box.x;
-    source_anchor.y += self.box.y;
+    const source_anchor = self.outputBox(self.source_box);
     self.sources.layout(self.work, source_anchor, self.position);
     self.tray.layoutMenu(self.work, self.box, self.position);
     self.settings.layout(self.work);

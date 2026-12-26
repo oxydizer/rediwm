@@ -19,7 +19,8 @@ const transfer_id = Bar.transfer_id;
 const workspace_id = Bar.workspace_id;
 
 pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
-    if (self.picker.open) {
+    const menu = self.activeMenu();
+    if (menu == .picker) {
         changed.* = self.picker.motion(x, y, inside, server);
         self.dirty = self.dirty or changed.*;
         return inside;
@@ -41,26 +42,20 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
     if (hit and self.notice_box.contains(local_x, local_y)) id = notice_id;
     if (hit and self.transfer_box.contains(local_x, local_y)) id = transfer_id;
     if (hit and self.workspace_box.contains(local_x, local_y)) id = workspace_id;
-    const workspace_changed = self.workspace_menu.motion(x, y, inside);
-    const transfer_changed = self.transfers.motion(x, y, inside);
     if (hit and self.power_box.contains(local_x, local_y)) id = power_id;
     if (hit and self.clock_box.contains(local_x, local_y)) id = clock_id;
     if (hit and self.volume_box.contains(local_x, local_y)) id = volume_id;
     if (hit and self.battery_box.contains(local_x, local_y)) id = battery_id;
-    const battery_changed = self.battery.motion(x, y, inside);
     if (hit and self.wifi_box.contains(local_x, local_y)) id = wifi_id;
     if (hit and self.wired_box.contains(local_x, local_y)) id = wired_id;
-    const network_changed = self.network.motion(x, y, inside);
     if (hit and self.source_box.contains(local_x, local_y)) id = source_id;
-    const source_changed = self.sources.motion(x, y, inside);
-    const tray_changed = self.tray.motion(x, y, self.box, inside and (!self.menuOpen() or self.tray.open()));
-    const center_changed = self.notices.motion(x, y, inside and !self.workspace_menu.open and !self.transfers.open and !self.start.open and !self.power_menu.open and !self.emoji.open and !self.calendar.open and !self.volume.open and !self.battery.open and !self.network.open and !self.sources.open and !self.tray.open() and !self.settings.open);
-    const power_changed = self.power_menu.motion(x, y, inside);
-    const emoji_changed = self.emoji.motion(x, y, inside);
-    const calendar_changed = self.calendar.motion(x, y, inside);
-    const volume_changed = self.volume.motion(x, y, inside);
-    const settings_changed = self.settings.motion(x, y, inside);
-    changed.* = self.start.motion(x, y, inside) or workspace_changed or transfer_changed or center_changed or power_changed or emoji_changed or calendar_changed or volume_changed or network_changed or battery_changed or source_changed or tray_changed or settings_changed or id != self.hover or (!inside and self.pressed != 0);
+    const tray_changed = self.tray.motion(x, y, self.box, inside and (menu == .none or menu == .tray));
+    const notices_changed = self.notices.motion(x, y, inside and menu.allowsNotices());
+    const menu_changed = switch (menu) {
+        .none, .picker, .tray, .notices => false,
+        inline else => |active| @field(self, @tagName(active)).motion(x, y, inside),
+    };
+    changed.* = menu_changed or notices_changed or tray_changed or id != self.hover or (!inside and self.pressed != 0);
     if (!inside) self.pressed = 0;
     self.hover = id;
     self.dirty = self.dirty or changed.*;
@@ -68,27 +63,25 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
 }
 
 pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@import("../desktop/app.zig").App) u64 {
-    if (self.picker.open) {
-        if (self.picker.pointer) |p| _ = self.picker.motion(@floatFromInt(p.x), @floatFromInt(p.y), true, server);
-        self.picker.button(code, pressed);
+    const menu = self.activeMenu();
+    if (menu == .picker or menu == .emoji) {
+        if (menu == .picker) {
+            if (self.picker.pointer) |point| _ = self.picker.motion(@floatFromInt(point.x), @floatFromInt(point.y), true, server);
+            self.picker.button(code, pressed);
+        } else self.emoji.button(code, pressed);
         self.layoutMenu();
         self.dirty = true;
         return 0;
     }
-    if (self.emoji.open) {
-        self.emoji.button(code, pressed);
-        self.layoutMenu();
-        self.dirty = true;
-        return 0;
-    }
-    if ((self.tray.open() or !self.menuOpen()) and self.tray.button(code, pressed)) {
+    if ((menu == .tray or menu == .none) and self.tray.button(code, pressed)) {
         self.pressed = 0;
         self.layoutMenu();
         self.dirty = true;
         return 0;
     }
     const primary = 0x110;
-    if (code == 0x112 and self.hover == volume_id and (!self.menuOpen() or self.volume.open)) {
+    const middle = 0x112;
+    if (code == middle and self.hover == volume_id and (menu == .none or menu == .volume)) {
         if (pressed) if (self.volume.service) |service| {
             self.audio_feedback = service.hardware(.volume_mute);
         };
@@ -96,75 +89,30 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         return 0;
     }
     if (code != primary) return 0;
-    if (self.workspace_menu.open) {
-        self.workspace_selection = self.workspace_menu.button(pressed);
-        self.layoutMenu();
-        self.dirty = true;
-        return 0;
-    }
-    if (self.transfers.open) {
-        if (pressed and self.transfers.pointer == null) self.transfers.dismiss() else if (self.transfer_model) |model| self.transfer_intent = self.transfers.button(model, pressed);
-        self.layoutMenu();
-        self.dirty = true;
-        return 0;
-    }
-    if (self.settings.open) {
-        self.settings.button(pressed);
-        self.layoutMenu();
-        self.dirty = true;
-        return 0;
-    }
-    if (self.volume.open) {
-        self.volume.button(pressed);
-        self.runMenuRequests();
-        self.layoutMenu();
-        self.dirty = true;
-        return 0;
-    }
-    if (self.sources.open) {
-        self.sources.button(pressed);
-        self.layoutMenu();
-        self.dirty = true;
-        return 0;
-    }
-    if (self.network.open) {
-        self.network.button(pressed);
-        self.layoutMenu();
-        self.dirty = true;
-        return 0;
-    }
-    if (self.battery.open) {
-        self.battery.button(pressed);
-        self.layoutMenu();
-        self.dirty = true;
-        return 0;
-    }
-    if (self.calendar.open) {
-        self.calendar.button(pressed);
-        self.layoutMenu();
-        self.dirty = true;
-        return 0;
-    }
-    if (self.power_menu.open) {
-        self.power_menu.button(pressed);
-        self.layoutMenu();
-        self.dirty = true;
-        return 0;
-    }
-    if (self.start.open) {
-        self.start.button(app, pressed);
-        self.runMenuRequests();
-        self.layoutMenu();
-        self.dirty = true;
-        return 0;
-    }
-    if (self.notices.open or self.notices.pointer != null or self.notices.pressed != null) {
-        if (self.notices.click(pressed)) {
-            self.pressed = 0;
-            self.layoutMenu();
-            self.dirty = true;
-            return 0;
+    if (menu != .none or self.notices.pointer != null or self.notices.pressed != null) {
+        switch (menu) {
+            .picker, .emoji, .tray => return 0,
+            .workspace_menu => self.workspace_selection = self.workspace_menu.button(pressed),
+            .transfers => {
+                if (pressed and self.transfers.pointer == null) self.transfers.dismiss() else if (self.transfer_model) |model| self.transfer_intent = self.transfers.button(model, pressed);
+            },
+            .start => {
+                self.start.button(app, pressed);
+                self.runMenuRequests();
+            },
+            .volume => {
+                self.volume.button(pressed);
+                self.runMenuRequests();
+            },
+            .none, .notices => {
+                _ = self.notices.click(pressed);
+                self.pressed = 0;
+            },
+            inline else => |active| @field(self, @tagName(active)).button(pressed),
         }
+        self.layoutMenu();
+        self.dirty = true;
+        return 0;
     }
     const last = self.pressed;
     self.pressed = if (pressed) self.hover else 0;
@@ -259,15 +207,7 @@ pub fn openSettings(self: *Bar, page: @import("native_settings.zig").Page) void 
 }
 
 pub fn openPower(self: *Bar) void {
-    self.start.dismiss();
-    self.notices.dismiss();
-    self.calendar.dismiss();
-    self.volume.dismiss();
-    self.battery.dismiss();
-    self.network.dismiss();
-    self.sources.dismiss();
-    self.tray.dismiss();
-    self.settings.dismiss();
+    self.dismiss();
     self.power_menu.show();
     self.layoutMenu();
     self.dirty = true;

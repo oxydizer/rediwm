@@ -109,15 +109,26 @@ pub fn panelMotion(context: ?*anyopaque, x: f64, y: f64, inside: bool, changed: 
 
 pub fn panelScroll(context: ?*anyopaque, delta: f64, discrete: i32) callconv(.c) bool {
     const self = from(context);
-    if (self.bar.picker.open or self.bar.workspace_menu.open) return true;
+    const menu = self.bar.activeMenu();
+    if (menu == .picker or menu == .workspace_menu) return true;
     const pixels = ui.widgets.scroll_container.axisDeltaPx(delta, discrete);
     self.bar.tray.authorize(native.desktop_hardware_active(self.server));
-    if ((self.bar.tray.open() or !self.bar.menuOpen()) and self.bar.tray.scroll(pixels, discrete)) {
+    if ((menu == .tray or menu == .none) and self.bar.tray.scroll(pixels, discrete)) {
         self.bar.layoutMenu();
         self.bar.dirty = true;
         return true;
     }
-    const changed = if (self.bar.settings.open) self.bar.settings.scroll(pixels) else if (self.bar.volume.open) self.bar.volume.scroll(delta, discrete, self.target.shift) else if (self.bar.network.open) self.bar.network.scroll(pixels) else if (self.bar.sources.open) self.bar.sources.scroll(pixels) else if (self.bar.emoji.open) self.bar.emoji.wheel(pixels) else if (self.bar.transfers.open) self.bar.transfers.scrollBy(pixels) else if (self.bar.notices.open) self.bar.notices.wheel(pixels) else self.bar.start.scroll(pixels);
+    const changed = switch (menu) {
+        .settings => self.bar.settings.scroll(pixels),
+        .volume => self.bar.volume.scroll(delta, discrete, self.target.shift),
+        .network => self.bar.network.scroll(pixels),
+        .sources => self.bar.sources.scroll(pixels),
+        .emoji => self.bar.emoji.wheel(pixels),
+        .transfers => self.bar.transfers.scrollBy(pixels),
+        .notices => self.bar.notices.wheel(pixels),
+        .start => self.bar.start.scroll(pixels),
+        else => false,
+    };
     if (!changed) return false;
     self.bar.dirty = true;
     return true;
@@ -133,7 +144,6 @@ pub fn panelButton(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) 
         self.bar.dismiss();
         return 0;
     }
-    const open = self.bar.menuOpen();
     const id = self.bar.button(self.server, code, pressed, &self.app.?);
     self.runTransferIntent();
     self.runWorkspaceSelection();
@@ -158,7 +168,7 @@ pub fn panelButton(context: ?*anyopaque, code: u32, pressed: bool) callconv(.c) 
     }
     self.runPowerSelection();
     self.runEmojiSelection();
-    if (open != self.bar.menuOpen()) self.keys.reset();
+    _ = self.keys.syncMenu();
     return id;
 }
 

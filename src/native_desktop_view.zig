@@ -61,6 +61,7 @@ pub fn step(context: ?*anyopaque, width: c_int, height: c_int, wake: bool, delay
         if (self.file_paste_pending and app.worker.drop_done.load(.acquire))
             self.file_paste_pending = false;
     }
+    _ = self.keys.syncMenu();
     Keys.keyboard.repeatDue(&self.keys);
     if (app.geometry.w != width or app.geometry.h != height) {
         app.refreshBottom();
