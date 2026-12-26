@@ -115,11 +115,22 @@ pub const Manager = struct {
         try @import("../session/file_manager_service.zig").register(conn, self.server);
         try @import("../session/screensaver_service.zig").register(conn, self.server);
         self.file_chooser = try @import("../session/file_chooser.zig").Manager.create(self.server, conn);
+        // Both services share this connection. Preserve chooser cleanup and
+        // retire quiet notification actions immediately at bus EOF.
+        conn.on_disconnect = .{ .owner = self, .callback = onDisconnect };
 
         _ = try conn.hello(self, onHello);
     }
 
+    fn onDisconnect(owner: ?*anyopaque) void {
+        const self: *Manager = @ptrCast(@alignCast(owner orelse return));
+        if (self.file_chooser) |chooser| chooser.connectionLost();
+        self.action_owner_watch_ready = false;
+        self.retireActionOwner(null);
+    }
+
     pub fn deinit(self: *Manager) void {
+        if (self.conn) |conn| conn.on_disconnect = null;
         if (self.file_chooser) |chooser| chooser.destroy();
         if (self.timer) |timer| timer.remove();
         self.server.input.clearToastHover();
@@ -466,7 +477,6 @@ pub const Manager = struct {
         // Quiet notifications never need a scene, but their timers still
         // expire while the center is hidden or the screen is locked.
         self.expireQuiet(now_ms);
-        if (self.conn) |conn| if (conn.closed) self.retireActionOwner(null);
 
         // Lock screen suppression
         const is_locked = self.server.locker != null;

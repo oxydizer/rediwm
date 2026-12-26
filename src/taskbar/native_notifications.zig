@@ -74,7 +74,7 @@ pub fn tick(self: *Popup, delay: *c_int) bool {
     self.revision = m.history_revision;
     if (m.nextDelay(now)) |next| updateDelay(delay, next);
     if (self.open) {
-        if (self.focus) |f| if (f.focus == .notification_action and self.paint_revision != m.history_revision) {
+        if (self.focus) |f| if ((f.focus == .notification_action or f.focus == .notification_read) and self.paint_revision != m.history_revision) {
             self.focus = null;
         };
         if (self.center.step(now, self.manager)) changed = true;
@@ -284,6 +284,9 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     if (!self.open and colors.notification_bg == null) colors.notification_bg = colors.popup_bg orelse colors.window_bg;
     renderer.palette = colors;
     self.hit_count = 0;
+    if (self.focus) |f| if ((f.focus == .notification_action or f.focus == .notification_read) and self.paint_revision != m.history_revision) {
+        self.focus = null;
+    };
     self.paint_revision = m.history_revision;
     if (self.open) {
         renderer.fillRect(0, 0, panel.width, self.height, .{ .color = colors.popup_bg orelse colors.window_bg, .radius = colors.popup_radius });
@@ -503,4 +506,30 @@ test "native grouped default body, count-chevron and dismiss are independent" {
         try std.testing.expect(m.historyIndex(newest) == null);
         try std.testing.expectEqual(@as(usize, 1), m.liveActions(old).len);
     }
+}
+
+test "shared notification card dispatch rejects same-id replacement before repaint" {
+    var m: Manager = .{ .allocator = std.testing.allocator };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "default", .label = "" }};
+    const id = try m.postNotification("Browser", 0, "", "Old", "", &actions, 1, false, false, -1, "browser", null);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.show();
+    try renderForTest(&popup, work, anchor);
+    try pointAt(&popup, .notification_read, id);
+    const cached_hit = popup.hitAt().?;
+    popup.focus = cached_hit;
+    try std.testing.expectEqual(id, try m.postNotification("Browser", id, "", "Unseen replacement", "", &actions, 1, false, false, -1, "browser", null));
+    // Classic dispatches the cached painted hit directly into the shared
+    // State.run, not through the native press/release revision guard.
+    popup.center.run(cached_hit, popup.manager, ui.anim.nowMs());
+    try std.testing.expect(m.history.items[0].unread);
+    try std.testing.expect(!m.history.items[0].closed);
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(id).len);
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(popup.focus == null);
+    try clickTest(&popup, .notification_read, id);
+    try std.testing.expectEqual(@as(?u32, 2), m.history.items[0].close_reason);
 }

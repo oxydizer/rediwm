@@ -49,7 +49,10 @@ pub const Manager = struct {
     pub const retireActionOwner = History.retireActionOwner;
 
     pub fn deinit(self: *Manager) void {
-        if (self.conn) |conn| conn.destroy();
+        if (self.conn) |conn| {
+            conn.on_disconnect = null;
+            conn.destroy();
+        }
         self.clearPreview();
         for (self.history.items) |record| record.deinit(self.allocator);
         self.history.deinit(self.allocator);
@@ -77,6 +80,13 @@ pub const Manager = struct {
         try conn.register(.{ .path = path, .interface = interface, .member = "CloseNotification", .owner = self, .callback = method.handleCloseNotification });
         _ = try conn.hello(self, onHello);
         self.conn = conn;
+        conn.on_disconnect = .{ .owner = self, .callback = onDisconnect };
+    }
+
+    fn onDisconnect(owner: ?*anyopaque) void {
+        const self: *Manager = @ptrCast(@alignCast(owner orelse return));
+        self.action_owner_watch_ready = false;
+        self.retireActionOwner(null);
     }
 
     fn onHello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
@@ -163,6 +173,7 @@ pub const Manager = struct {
         const record = &self.history.items[index];
         if (record.action_owner != null) if (self.conn) |conn| if (conn.closed) return &.{};
         const live = record.quiet orelse return &.{};
+        if (live.expire_at_ms) |deadline| if (anim.nowMs() >= deadline) return &.{};
         return live.actions;
     }
 
@@ -209,7 +220,6 @@ pub const Manager = struct {
     pub fn tick(self: *Manager, now: i64, reduced_motion: bool) bool {
         const before = self.history_revision;
         self.expireQuiet(now);
-        if (self.conn) |conn| if (conn.closed) self.retireActionOwner(null);
         const transitioned = self.preview.advance(now, reduced_motion);
         if (transitioned and self.preview.phase == .idle) self.clearPreview();
         if (transitioned) self.historyChanged();
@@ -228,6 +238,8 @@ pub const Manager = struct {
 };
 
 test "native notification model preserves independent preview and action lifetime" {
+    anim.setNowMs(0);
+    defer anim.setNowMs(null);
     var m: Manager = .{ .allocator = std.testing.allocator };
     defer m.deinit();
     const actions = [_]toast.ActionPair{.{ .key = "open", .label = "Open" }};
@@ -314,4 +326,45 @@ test "default actionable notifications fold and remain live only until applicati
     const transient_id = try m.postAtTransient("Browser", 0, "", "Transient", "", &actions, 1, false, true, -1, "", null, 6000);
     _ = m.tick(11000, true);
     try std.testing.expectEqual(@as(usize, 0), m.liveActions(transient_id).len);
+}
+
+test "native action expiry is checked before a pending timer tick" {
+    anim.setNowMs(1000);
+    defer anim.setNowMs(null);
+    var m: Manager = .{ .allocator = std.testing.allocator };
+    defer m.deinit();
+    const actions = [_]toast.ActionPair{.{ .key = "default", .label = "" }};
+    const timed = try m.postNotification("Browser", 0, "", "Timed", "", &actions, 1, false, false, 100, "", null);
+    const retained = try m.postNotification("Browser", 0, "", "Default", "", &actions, 1, false, false, -1, "", null);
+    const critical = try m.postNotification("Browser", 0, "", "Critical", "", &actions, 2, false, false, 100, "", null);
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(timed).len);
+    anim.setNowMs(1100);
+    // Do not call tick: the input can arrive before the timer callback.
+    try std.testing.expectEqual(@as(usize, 0), m.liveActions(timed).len);
+    m.invokeAction(timed, "default");
+    try std.testing.expect(!m.history.items[m.historyIndex(timed).?].closed);
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(critical).len);
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(retained).len);
+    _ = m.tick(1100, true);
+    try std.testing.expectEqual(@as(?u32, 1), m.history.items[m.historyIndex(timed).?].close_reason);
+    m.invokeAction(retained, "default");
+    try std.testing.expectEqual(@as(?u32, 2), m.history.items[m.historyIndex(retained).?].close_reason);
+}
+
+test "native bus disconnect immediately retires tracked quiet actions without tick" {
+    var m: Manager = .{ .allocator = std.testing.allocator, .action_owner_watch_ready = true };
+    defer m.deinit();
+    const actions = [_]toast.ActionPair{.{ .key = "default", .label = "" }};
+    const id = try m.postAt("Browser", 0, "", "Quiet", "", &actions, 1, false, -1, "", null, 0);
+    m.history.items[0].action_owner = try m.allocator.dupe(u8, ":1.5");
+    _ = m.tick(5000, true);
+    try std.testing.expectEqual(@as(?i64, null), m.nextDelay(5000));
+    const revision = m.history_revision;
+    Manager.onDisconnect(&m);
+    try std.testing.expect(!m.action_owner_watch_ready);
+    try std.testing.expectEqual(revision + 1, m.history_revision);
+    try std.testing.expectEqual(@as(?u32, 4), m.history.items[0].close_reason);
+    try std.testing.expectEqual(@as(usize, 0), m.liveActions(id).len);
+    Manager.onDisconnect(&m);
+    try std.testing.expectEqual(revision + 1, m.history_revision);
 }

@@ -155,8 +155,9 @@ pub fn For(comptime Manager: type) type {
             const sender = request.headers.sender orelse "";
             const retained = @import("policy.zig").retainActions(expire_timeout, transient, actions_list.items);
             const tracked = retained and mgr.action_owner_watch_ready and sender.len != 0;
-            // If the bus refused the owner subscription, keep the old finite
-            // server timeout instead of retaining a sender we cannot track.
+            // If the bus refused the owner subscription, use its previous
+            // default timeout policy instead of newly extending retention.
+            // Critical urgency still bypasses expiry, as before.
             const effective_timeout = if (retained and !tracked) 5000 else expire_timeout;
             var action_owner: ?[]const u8 = if (tracked) try mgr.allocator.dupe(u8, sender) else null;
             defer if (action_owner) |value| mgr.allocator.free(value);

@@ -817,6 +817,77 @@ dnd_bypass = true
         log.close()
 
 
+
+def check_bus_eof(tmp_dir):
+    """Retire a folded default action on EOF with no pending preview timer."""
+    from gi.repository import Gio, GLib
+    from xml.sax.saxutils import escape
+
+    # Do not stop dbus-run-session's daemon or a session bus from the
+    # environment. Start a second, owned daemon with no service directories.
+    socket_path = tmp_dir / "notifier-bus"
+    config_path = tmp_dir / "bus.conf"
+    config_path.write_text(
+        '<busconfig><type>session</type>'
+        f'<listen>{escape("unix:path=" + str(socket_path))}</listen>'
+        '<auth>EXTERNAL</auth><policy context="default">'
+        '<allow send_destination="*"/><allow receive_sender="*"/>'
+        '<allow own="*"/></policy></busconfig>')
+    with (tmp_dir / "bus.log").open("w") as bus_log:
+        daemon = subprocess.Popen(
+            ["dbus-daemon", "--nofork", f"--config-file={config_path}", "--print-address=1"],
+            stdout=subprocess.PIPE, stderr=bus_log, text=True)
+        compositor = log = client = None
+        try:
+            assert daemon.stdout is not None
+            if not select.select([daemon.stdout], [], [], 5)[0]:
+                raise RuntimeError("private EOF fixture bus failed to start")
+            address = daemon.stdout.readline().strip()
+            assert address.startswith(f"unix:path={socket_path}"), address
+            home = tmp_dir / "home"
+            home.mkdir()
+            compositor, log = spawn_compositor(
+                tmp_dir, config_content="[notifications]\ndnd = false\n",
+                env_extra={"REDIWM_FORCE_DBUS": "1", "DBUS_SESSION_BUS_ADDRESS": address,
+                           "HOME": str(home), "XDG_CONFIG_HOME": str(tmp_dir / "config"),
+                           "XDG_DATA_HOME": str(tmp_dir / "data"), "XDG_CACHE_HOME": str(tmp_dir / "cache")})
+            with IPCClient(tmp_dir) as ipc:
+                wait_for(lambda: subprocess.run(
+                    ["busctl", f"--address={address}", "status", NAME],
+                    capture_output=True, timeout=2).returncode == 0, "private EOF fixture service")
+                flags = (Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+                         Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION)
+                client = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
+                client.set_exit_on_close(False)
+                args = GLib.Variant("(susssasa{sv}i)", (
+                    "Browser fixture", 0, "", "Idle default", "Disposable", ["default", ""], {}, -1))
+                uid = client.call_sync(NAME, PATH, IFACE, "Notify", args, GLib.VariantType.new("(u)"),
+                                       Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+                ipc.move_cursor(32, 32)
+                wait_for(lambda: UIDriver(ipc).widgets("toast"), "EOF fixture preview")
+                wait_for(lambda: not UIDriver(ipc).widgets("toast"), "EOF fixture folded", timeout=8)
+                def record():
+                    return next(h for h in ipc.get_notifications()["history"] if h["id"] == uid)
+                assert not record()["closed"]
+                assert not ipc.get_notifications()["toasts"], "hidden default kept a scene"
+                # Keep the sender connected until the daemon itself closes.
+                # No mouse input or expiry is needed to retire the quiet action.
+                stop_process(daemon)
+                wait_for(lambda: record()["closed"], "idle bus EOF closes retained action")
+                assert record()["close_reason"] == 4
+                assert compositor.poll() is None, "bus EOF terminated compositor"
+                print("PASS: private bus EOF retires an idle folded action without a preview timer")
+        finally:
+            if client is not None and not client.is_closed():
+                client.close_sync(None)
+            if compositor is not None:
+                stop_process(compositor)
+            if log is not None:
+                log.close()
+            if daemon.poll() is None:
+                stop_process(daemon)
+
+
 def main():
     if "--private" not in sys.argv:
         cmd = ["dbus-run-session", "--", sys.executable, __file__, "--private"]
@@ -824,6 +895,8 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="rediwm-notif-test-") as td:
         test_notifications(Path(td))
+    with tempfile.TemporaryDirectory(prefix="rediwm-notif-eof-") as td:
+        check_bus_eof(Path(td))
 
 
 if __name__ == "__main__":

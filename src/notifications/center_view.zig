@@ -109,6 +109,9 @@ pub const State = struct {
 
     pub fn run(self: *State, h: panel.Hit, mgr: anytype, now: i64) void {
         const m = mgr orelse return;
+        // A cached hit describes the painted content, not a later replacement
+        // that reused its ID. The next paint supplies a fresh action target.
+        if ((h.focus == .notification_action or h.focus == .notification_read) and self.revision != m.history_revision) return;
         switch (h.focus) {
             .deck_toggle => {
                 for (&self.slots) |*slot| {

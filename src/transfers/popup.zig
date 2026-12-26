@@ -413,7 +413,7 @@ pub const Popup = struct {
         const has_live = if (model) |m| m.liveJobs().len > 0 else false;
         self.list_top = header + (if (has_live) graph_height else 0);
         if (self.mode == .notifications) {
-            if (self.focus == .notification_action) {
+            if (self.focus == .notification_action or self.focus == .notification_read) {
                 if (self.output.server.notifications) |mgr| {
                     if (self.center.revision != mgr.history_revision) self.focus = null;
                 }
