@@ -812,8 +812,14 @@ match, and an old challenge serial cannot re-observe a new generation.
 A selected property mutation conservatively invalidates the entire
 snapshot, not merely a cached Active value. Matching Lock, SessionRemoved,
 owner replacement, sleep, shutdown and actual bus EOF independently retire
-it. A resume signal is informational only and a fresh challenge plus all
-new subscription acknowledgements and reads are required. No input proof
+it. After confirmed sleep the same observer refuses new starts without
+tearing down the current subscriptions until a valid resume arrives on
+the same live transport from the pinned unique owner. Owner loss,
+disconnect, malformed signals or selected-session removal during this
+interval make the fence terminal; a delayed old-owner resume cannot clear
+it. Shutdown (including cancellation) is terminal in this scoped adapter.
+A fresh challenge plus all new acknowledgements and reads are required
+after resume; resume does not itself grant authority. No input proof
 is produced: stateComplete is not ready, the observer never calls
 confirmInput or emits positive supervisor authority.
 
@@ -822,12 +828,18 @@ Lock isolation, selected Lock, Active loss, sleep/resume and fresh epoch,
 session removal, owner replacement, shutdown, wrong sender from a second
 bus peer, wrong reply serial, wrong selected path/identity, inactive
 state, a Lock signal before the pending property reply, denied AddMatch
-under private bus policy and actual bus-daemon disconnect. It is compiled
+under private bus policy and actual bus-daemon disconnect. It also refuses
+fresh serials during sleep, refuses shutdown/cancellation restarts, and
+stays fenced after owner loss, malformed lifecycle events or EOF during
+sleep. It is compiled
 and executed as test-secret-authority-observer in both Nix modes. These
 are actual D-Bus transport and mocked manager semantics, not host logind
 qualification. Real integration still needs the supervisor's verified
 lease selection and continuous authority/input/capture retirement contract,
-independent acceptance-time state revocation and delay-inhibitor ownership.
+independent acceptance-time state revocation and delay-inhibitor ownership
+(including the interval before subscriptions are confirmed). A real
+SessionRemoved must retire the supervisor's selected lease; the synthetic
+exercise reuses a fixture lease only to test independent observation paths.
 The current adapter is Linux wire-shaped only; CK2 requires independent
 qualification. Do not wire it to live provider startup or infer input
 authorization from a complete read-only observation.

@@ -20,6 +20,7 @@ pub const fixture_service = "org.rediwm.SecretService.LoginFixture";
 const real_service = "org.freedesktop.login1";
 const timeout_ms = 3000;
 
+const LifecycleFence = enum { open, sleeping, terminal };
 pub const Status = enum { idle, checking, observed, retired };
 pub const Reason = enum { none, transport, bad_reply, bad_signal, stale_request, owner_change, selected_change, lock, removed, sleep, resume_event, shutdown, disconnect };
 const Step = enum {
@@ -53,6 +54,9 @@ pub const Observer = struct {
     /// Informational only. Resume requires a newly issued challenge and
     /// full re-observation; it does not restore input or a previous grant.
     resume_seen: bool = false,
+    /// Not reset by start() or transport destruction. A confirmed sleep
+    /// must end on its original live owner/transport; lost proof is terminal.
+    lifecycle_fence: LifecycleFence = .open,
     late_replies: usize = 0,
 
     pub fn init(allocator: std.mem.Allocator, loop: *wl.EventLoop) Observer {
@@ -85,6 +89,9 @@ pub const Observer = struct {
     /// No host fallback address, automatic reconnect or resume grant.
     /// Call outside dispatch; the Observer must remain at a stable address.
     pub fn start(self: *Observer, address: []const u8, service: []const u8, lease: grant.Lease, challenge: grant.Challenge) !void {
+        // Refuse before touching the existing subscriptions, challenge
+        // serial or resume evidence. A new challenge is not a resume.
+        if (self.lifecycle_fence != .open) return error.LifecyclePending;
         if (!challenge.valid() or challenge.lease_generation != lease.generation or
             challenge.serial <= self.last_serial or lease.session.len == 0 or
             (!std.mem.eql(u8, service, fixture_service) and !std.mem.eql(u8, service, real_service)))
@@ -116,6 +123,13 @@ pub const Observer = struct {
     }
 
     fn invalidate(self: *Observer, reason: Reason) void {
+        if (self.lifecycle_fence == .sleeping) switch (reason) {
+            .owner_change, .disconnect, .bad_signal, .transport, .removed => {
+                self.lifecycle_fence = .terminal;
+                self.resume_seen = false;
+            },
+            else => {},
+        };
         if (self.status == .checking or self.status == .observed) {
             self.generation +|= 1; // never reuse a stale callback epoch
             self.reason = reason;
@@ -326,12 +340,27 @@ pub const Observer = struct {
                 body.done() catch { self.invalidate(.bad_signal); return; };
                 if (std.mem.eql(u8, member, "PrepareForSleep")) {
                     if (beginning) {
+                        if (self.lifecycle_fence == .open) self.lifecycle_fence = .sleeping;
+                        self.resume_seen = false;
                         self.invalidate(.sleep);
                     } else {
-                        if (self.status == .retired and self.reason == .sleep) self.resume_seen = true;
+                        // Sender/path/interface and live connection already
+                        // checked. Owner loss, EOF or malformed traffic makes
+                        // this fence terminal, even if the old peer resumes.
+                        if (self.lifecycle_fence == .sleeping) {
+                            self.lifecycle_fence = .open;
+                            self.resume_seen = true;
+                        }
                         self.invalidate(.resume_event);
                     }
-                } else self.invalidate(.shutdown);
+                } else {
+                    // Even a cancellation is not qualified here. Terminal
+                    // until the observer/login is explicitly replaced by its
+                    // future qualified supervisory owner.
+                    self.lifecycle_fence = .terminal;
+                    self.resume_seen = false;
+                    self.invalidate(.shutdown);
+                }
             }
         }
     }

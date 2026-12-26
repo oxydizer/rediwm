@@ -11,7 +11,7 @@ import time
 
 MODES = ("events", "wrong_sender", "wrong_serial", "wrong_path",
          "wrong_identity", "inactive", "stale_reply", "denied_subscription",
-         "disconnect")
+         "disconnect", "sleep_owner_loss", "sleep_malformed", "sleep_disconnect")
 
 
 def stop(process):
@@ -76,7 +76,7 @@ def run(binary, mode):
                      "--mode", mode], env=env,
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 )
-                if mode == "disconnect":
+                if mode in ("disconnect", "sleep_disconnect"):
                     assert select.select([fixture.stdout], [], [], 15)[0], "no observed state before disconnect"
                     assert fixture.stdout.readline() == b"OBSERVED\n"
                     stop(bus)  # actual EOF on the observer connection

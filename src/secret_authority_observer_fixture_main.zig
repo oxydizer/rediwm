@@ -22,7 +22,7 @@ const properties = "org.freedesktop.DBus.Properties";
 const daemon = "org.freedesktop.DBus";
 const daemon_path = "/org/freedesktop/DBus";
 
-const Mode = enum { events, wrong_sender, wrong_serial, wrong_path, wrong_identity, inactive, stale_reply, denied_subscription, disconnect };
+const Mode = enum { events, wrong_sender, wrong_serial, wrong_path, wrong_identity, inactive, stale_reply, denied_subscription, disconnect, sleep_owner_loss, sleep_malformed, sleep_disconnect };
 
 const LeaseBus = struct {
     pub fn conflict(_: *LeaseBus, _: std.mem.Allocator, _: []const u8) !?[]const u8 {
@@ -215,6 +215,16 @@ fn expectObserved(loop: *wl.EventLoop, observer: *transport.Observer, address: [
     return challenge;
 }
 
+fn expectLifecycleRefused(observer: *transport.Observer, address: []const u8, lease: grant.Lease, serial: u64) !void {
+    const last = observer.last_serial;
+    const conn = observer.conn;
+    if (issue(observer, address, lease, serial)) |_| return error.LifecycleNotFenced else |err| {
+        if (err != error.LifecyclePending) return err;
+    }
+    if (observer.last_serial != last or observer.conn != conn or observer.status != .retired) return error.RefusalChangedTransport;
+    if (observer.observation) |*obs| if (obs.stateComplete() or obs.input_confirmed) return error.UnexpectedPositiveAuthority;
+}
+
 pub fn main(init: std.process.Init) !void {
     const args = init.minimal.args.vector;
     if (args.len != 7 or c.geteuid() == 0 or
@@ -253,13 +263,45 @@ pub fn main(init: std.process.Init) !void {
     defer observer.deinit();
     var stdout = std.Io.File.stdout().writer(init.io, &.{});
 
-    if (mode == .events or mode == .disconnect) {
+    if (mode == .events or mode == .disconnect or mode == .sleep_owner_loss or mode == .sleep_malformed or mode == .sleep_disconnect) {
         _ = try expectObserved(loop, &observer, address, lease, 1);
         if (mode == .disconnect) {
             try stdout.interface.print("OBSERVED\n", .{});
             try stdout.interface.flush();
             try waitStatus(loop, &observer, .retired);
             if (observer.reason != .disconnect) return error.WrongRetirementCause;
+        } else if (mode != .events) {
+            try phaseSignal(primary, "PrepareForSleep", true);
+            try waitStatus(loop, &observer, .retired);
+            if (observer.reason != .sleep) return error.WrongRetirementCause;
+            try expectLifecycleRefused(&observer, address, lease, 2);
+            if (mode == .sleep_disconnect) {
+                try stdout.interface.print("OBSERVED\n", .{});
+                try stdout.interface.flush();
+            } else {
+                if (mode == .sleep_owner_loss) {
+                    try release(loop, primary);
+                    try claim(loop, alternate);
+                } else {
+                    const malformed: wire.Writer = .{ .allocator = allocator };
+                    try primary.signal(manager_path, manager, "PrepareForSleep", "", &malformed);
+                }
+            }
+            const loss_deadline = platform.clock.monotonicMs() + 5000;
+            while (observer.lifecycle_fence != .terminal) {
+                if (platform.clock.monotonicMs() >= loss_deadline) return error.MissingTerminalFence;
+                try loop.dispatch(25);
+            }
+            if (mode != .sleep_disconnect) {
+                // The old exact sender may still emit the old matched signal.
+                // Neither its resume nor a replacement owner's clears loss.
+                try phaseSignal(primary, "PrepareForSleep", false);
+                try phaseSignal(alternate, "PrepareForSleep", false);
+                const resume_settle = platform.clock.monotonicMs() + 500;
+                while (platform.clock.monotonicMs() < resume_settle) try loop.dispatch(25);
+            }
+            if (observer.resume_seen or mock.path_calls != 1 or mock.property_calls != 5) return error.UnexpectedResume;
+            try expectLifecycleRefused(&observer, address, lease, 3);
         } else {
             try lockSignal(primary, other_path);
             const settle = platform.clock.monotonicMs() + 100;
@@ -281,6 +323,7 @@ pub fn main(init: std.process.Init) !void {
             try phaseSignal(primary, "PrepareForSleep", true);
             try waitStatus(loop, &observer, .retired);
             if (observer.reason != .sleep) return error.WrongRetirementCause;
+            try expectLifecycleRefused(&observer, address, lease, 4);
             try phaseSignal(primary, "PrepareForSleep", false);
             const resume_deadline = platform.clock.monotonicMs() + 5000;
             while (!observer.resume_seen) {
@@ -306,6 +349,11 @@ pub fn main(init: std.process.Init) !void {
             try phaseSignal(alternate, "PrepareForShutdown", true);
             try waitStatus(loop, &observer, .retired);
             if (observer.reason != .shutdown) return error.WrongRetirementCause;
+            try expectLifecycleRefused(&observer, address, lease, 7);
+            try phaseSignal(alternate, "PrepareForShutdown", false);
+            const shutdown_settle = platform.clock.monotonicMs() + 100;
+            while (platform.clock.monotonicMs() < shutdown_settle) try loop.dispatch(10);
+            try expectLifecycleRefused(&observer, address, lease, 8);
             if (mock.path_calls != 6 or mock.property_calls != 30) return error.IncompleteActualQueries;
         }
     } else {
