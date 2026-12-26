@@ -31,6 +31,9 @@ pub const max_svg_bytes = 16 << 20;
 pub const header_len = 20;
 pub const Format = enum {
     svg,
+    /// An SVG drawn to fill the box, centered, however small its own size is. The
+    /// answer gives the box as the source.
+    svg_icon,
     webp,
     bmp,
     gif,
@@ -69,6 +72,7 @@ pub const Format = enum {
 
     /// How long the worker may take. libheif decodes on one thread here.
     pub fn seconds(self: Format, limit: usize, reduced: bool) u32 {
+        if (self == .svg_icon) return 2;
         return if (self == .heif or (limit > max_pixels and !reduced)) 20 else 5;
     }
 
