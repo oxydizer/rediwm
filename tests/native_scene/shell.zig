@@ -925,7 +925,7 @@ test "physical Start raster tracks output scale without moving logical geometry 
     const initial = Probe.paints;
     const panel_paints = calls.count(.panel_paint);
     for ([_]i32{ 32, 40, 48 }) |pixels| {
-        server.heads[0].pixels = .{ .x = 80, .y = 0, .width = pixels, .height = pixels * 3 / 4 };
+        server.heads[0].pixels = .{ .x = 80, .y = 0, .width = pixels, .height = @divTrunc(pixels * 3, 4) };
         const before = Probe.paints;
         _ = timer.?(sources[0].data);
         try expect(Probe.paints == before + 1);

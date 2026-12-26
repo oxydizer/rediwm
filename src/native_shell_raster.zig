@@ -50,7 +50,7 @@ test "physical menu Pixman composition preserves every pixel and mapped clip" {
     }
     const t = std.testing;
     for ([_]i32{ 32, 40, 48 }) |width| {
-        const height = width * 3 / 4;
+        const height = @divTrunc(width * 3, 4);
         const logical: Box = .{ .width = 32, .height = 24 };
         const raster = Raster.forMenu(logical, .{ .width = width, .height = height }).?;
         try t.expectEqual(@as(f32, @floatFromInt(width)) / 32, raster.scale);
