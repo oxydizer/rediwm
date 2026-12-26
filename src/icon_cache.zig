@@ -2,11 +2,11 @@
 // borrow from this process-wide cache. IconService decodes its own rasters
 // through lookup and manages their lifetime independently.
 //
-// SVGs use the shared resvg rasterizer. PNGs use png.zig with a Cairo
-// fallback, then area filtering to fit the requested device-pixel size.
+// SVGs use the shared resvg rasterizer. PNGs use png.zig, then area filtering to
+// fit the requested device-pixel size. Any app can name an icon file, so no C
+// decoder may read one here.
 const std = @import("std");
 const Io = std.Io;
-const c = @import("c_gfx");
 
 // `pub`: icon_service.zig frees rasters it evicts with this same allocator,
 // since that's what actually produced the pixel buffers below.
@@ -154,55 +154,9 @@ fn loadPng(path: [:0]const u8, io: Io, size_px: i32) !?[]u32 {
         defer decoded.deinit(gpa);
         return resample(decoded.pixels, decoded.width, decoded.height, size_px) catch null;
     } else |err| {
-        // Fall back to cairo's libpng loader for formats png.zig doesn't handle (e.g. palette/indexed PNGs)
-        if (decodePngViaCairo(path.ptr)) |cairo_img| {
-            defer gpa.free(cairo_img.pixels);
-            return resample(cairo_img.pixels, cairo_img.width, cairo_img.height, size_px) catch null;
-        }
-        if (err != error.UnsupportedPng) {
-            log.warn("lookup: failed to decode icon PNG {s}: {}", .{ path, err });
-        }
+        log.warn("lookup: failed to decode icon PNG {s}: {}", .{ path, err });
         return null;
     }
-}
-
-fn decodePngViaCairo(path: [*:0]const u8) ?struct { pixels: []u32, width: i32, height: i32 } {
-    const surface = c.cairo_image_surface_create_from_png(path);
-    if (surface == null) return null;
-    defer c.cairo_surface_destroy(surface);
-    if (c.cairo_surface_status(surface) != c.CAIRO_STATUS_SUCCESS) return null;
-
-    c.cairo_surface_flush(surface);
-    const data = c.cairo_image_surface_get_data(surface) orelse return null;
-    const width = c.cairo_image_surface_get_width(surface);
-    const height = c.cairo_image_surface_get_height(surface);
-    if (width <= 0 or height <= 0) return null;
-
-    const stride: usize = @intCast(c.cairo_image_surface_get_stride(surface));
-    const format = c.cairo_image_surface_get_format(surface);
-
-    const w: usize = @intCast(width);
-    const h: usize = @intCast(height);
-    const pixels = gpa.alloc(u32, w * h) catch return null;
-    errdefer gpa.free(pixels);
-
-    var y: usize = 0;
-    while (y < h) : (y += 1) {
-        const row_ptr = data + y * stride;
-        if (format == c.CAIRO_FORMAT_ARGB32) {
-            const row: [*]align(4) const u32 = @ptrCast(@alignCast(row_ptr));
-            @memcpy(pixels[y * w ..][0..w], row[0..w]);
-        } else if (format == c.CAIRO_FORMAT_RGB24) {
-            const row: [*]align(4) const u32 = @ptrCast(@alignCast(row_ptr));
-            for (0..w) |x| {
-                pixels[y * w + x] = 0xff000000 | (row[x] & 0x00ffffff);
-            }
-        } else {
-            gpa.free(pixels);
-            return null;
-        }
-    }
-    return .{ .pixels = pixels, .width = width, .height = height };
 }
 
 fn rasterizeSvg(path: []const u8, io: Io, size_px: i32, in_pack: bool) ?[]u32 {
@@ -351,25 +305,6 @@ test "shrinking an icon preserves fine detail across each pixel footprint" {
     const pixels = try resample(&src, 8, 8, 2);
     defer gpa.free(pixels);
     try std.testing.expectEqualSlices(u32, &.{ 0x08080000, 0, 0, 0 }, pixels);
-}
-
-test "decode palette PNG via cairo fallback" {
-    const paths = [_][*:0]const u8{
-        "/usr/share/icons/hicolor/32x32/apps/cups.png",
-        "/usr/share/icons/hicolor/32x32/apps/onlyoffice-desktopeditors.png",
-    };
-    for (paths) |path| {
-        if (std.posix.system.access(path, std.posix.system.R_OK) == 0) {
-            const decoded = decodePngViaCairo(path);
-            try std.testing.expect(decoded != null);
-            if (decoded) |img| {
-                defer gpa.free(img.pixels);
-                try std.testing.expect(img.width > 0);
-                try std.testing.expect(img.height > 0);
-                try std.testing.expectEqual(@as(usize, @intCast(img.width * img.height)), img.pixels.len);
-            }
-        }
-    }
 }
 
 pub fn deinit() void {
