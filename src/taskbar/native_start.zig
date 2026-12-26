@@ -152,6 +152,10 @@ fn showingHome(self: *const Start) bool {
     return self.view_mode == .home and !self.searching();
 }
 
+fn pairedRows(self: *const Start) bool {
+    return self.mode == .launcher and !self.searching() and !self.showingHome();
+}
+
 fn noteActivity(self: *Start) void {
     // Give shared hover animations time to settle, without an idle frame loop.
     self.active_until = ui.anim.nowMs() + 180;
@@ -298,7 +302,7 @@ fn buildTree(self: *Start) !void {
         .settings_available = self.settings_available,
         .power_available = self.power_available,
         .tab_hint = self.mode == .launcher,
-        .two_column_rows = self.mode == .launcher and !self.searching(),
+        .two_column_rows = self.pairedRows(),
         .callbacks = self.callbacks(),
     };
     const results = self.model.results;
@@ -345,7 +349,7 @@ fn buildTree(self: *Start) !void {
     if (self.resultsWidget()) |viewport| {
         Scroll.scrollBy(viewport, old_scroll);
         if (self.ensure_selection) if (findItem(root, self.model.selected_index)) |item| {
-            Scroll.ensureVisibleChild(viewport, if (self.mode == .launcher and !self.searching() and !self.showingHome()) item.parent orelse item else item);
+            Scroll.ensureVisibleChild(viewport, if (self.pairedRows()) item.parent orelse item else item);
         };
     }
     if (self.pointer) |point| {
@@ -571,10 +575,11 @@ fn navigate(self: *Start, delta: isize) void {
 pub fn key(self: *Start, app: *App, sym: u32, text: []const u8, ctrl: bool, shift: bool) void {
     const root = if (self.root) |*root| root else return;
     self.noteActivity();
-    if (self.mode == .launcher and !ctrl and !shift and !self.searching() and (sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right)) {
+    if (self.pairedRows() and !ctrl and !shift and (sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right)) {
         self.navigate(if (sym == c.XKB_KEY_Left) -1 else 1);
         return;
     }
+    const list_stride: isize = if (self.pairedRows()) 2 else 1;
     switch (sym) {
         c.XKB_KEY_Escape => if (self.mode == .launcher and self.searching()) {
             self.model.setQuery("", app.catalog) catch {
@@ -588,10 +593,10 @@ pub fn key(self: *Start, app: *App, sym: u32, text: []const u8, ctrl: bool, shif
             self.ensure_selection = true;
         } else self.dismiss(),
         c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => if (std.mem.indexOfScalar(usize, self.indices, self.model.selected_index) != null) self.launch(app, self.model.selected_index),
-        c.XKB_KEY_Up => self.navigate(if (self.showingHome()) -@as(isize, @intCast(self.columns)) else -1),
-        c.XKB_KEY_Down => self.navigate(if (self.showingHome()) @as(isize, @intCast(self.columns)) else 1),
-        c.XKB_KEY_Page_Up => self.navigate(-5),
-        c.XKB_KEY_Page_Down => self.navigate(5),
+        c.XKB_KEY_Up => self.navigate(if (self.showingHome()) -@as(isize, @intCast(self.columns)) else -list_stride),
+        c.XKB_KEY_Down => self.navigate(if (self.showingHome()) @as(isize, @intCast(self.columns)) else list_stride),
+        c.XKB_KEY_Page_Up => self.navigate(-5 * list_stride),
+        c.XKB_KEY_Page_Down => self.navigate(5 * list_stride),
         c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab => {
             self.pending = .{ .show = if (self.view_mode == .home) .all else .home };
             self.apply(app);
@@ -914,9 +919,33 @@ test "native Start view launcher is centered, paired rows and separate from Star
     try t.expectEqual(@as(usize, 6), menu.columns);
     try t.expect(findNamed(&menu.root.?, "row_pair") != null);
     try t.expectEqualStrings("launcher", menu.snapshot(mem).?.kind);
+    try t.expectEqualStrings("Alpha", menu.model.results[menu.model.selected_index].name);
+    menu.key(&app, c.XKB_KEY_Down, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqualStrings("Gamma", menu.model.results[menu.model.selected_index].name);
+    menu.key(&app, c.XKB_KEY_Up, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqualStrings("Alpha", menu.model.results[menu.model.selected_index].name);
     menu.key(&app, c.XKB_KEY_Right, "", false, false);
     menu.layout(work, anchor, output);
     try t.expectEqual(@as(usize, 1), menu.model.selected_index);
+    // A search renders a single column: arrow keys step one result and
+    // Left returns to caret editing rather than changing result selection.
+    menu.key(&app, c.XKB_KEY_a, "a", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(@as(usize, 3), menu.indices.len);
+    try t.expect(findNamed(&menu.root.?, "row_pair") == null);
+    try t.expectEqual(menu.indices[0], menu.model.selected_index);
+    menu.key(&app, c.XKB_KEY_Down, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(menu.indices[1], menu.model.selected_index);
+    menu.key(&app, c.XKB_KEY_Up, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(menu.indices[0], menu.model.selected_index);
+    menu.key(&app, c.XKB_KEY_Left, "", false, false);
+    try t.expectEqual(@as(usize, 0), menu.cursor);
+    try t.expectEqual(menu.indices[0], menu.model.selected_index);
+    menu.key(&app, c.XKB_KEY_a, "", true, false);
     menu.key(&app, c.XKB_KEY_g, "g", false, false);
     menu.layout(work, anchor, output);
     try t.expectEqualStrings("g", menu.model.query.items);
