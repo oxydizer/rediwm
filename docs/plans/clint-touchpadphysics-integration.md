@@ -52,10 +52,15 @@ names or signatures claimed to exist in upstream:
   finite bounded kinetic deltas/stop/demand for the same gesture token.
   It needs independent horizontal/vertical termination, explicit
   reset/cancel and a bounded lifetime/idle contract.
-- Separate a true end-of-gesture from per-axis zero values. A stopped
+- Separate a true end-of-gesture from per-axis zero values in the
+  adapter ABI. The host converts native libinput stop semantics to
+  explicit marks. Zero data on its own is not an end. A stopped
   horizontal axis does not end ongoing vertical contact. Each active
   axis has one terminal stop or explicit cancellation, never a
-  duplicate end. On known exclusive kinetic targets the host controls
+  duplicate end. A natural kinetic end can terminate each axis
+  independently; demand ceases after the final end. The host must
+  enforce an independent monotonic deadline even if the backend stops
+  returning events. On known exclusive kinetic targets the host controls
   when the logical stop is delivered; ordinary clients retain
   original libinput stop timing.
 - Use a versioned ABI with explicit size/feature negotiation and
@@ -100,8 +105,15 @@ which contains #826.
   Preserve those exact owners. For an adapter-owned stream, cancel
   once and drain remaining source gesture without emitting its tail
   as a new libinput gesture. No pointer/button/gesture ownership
-  transfers in this proposal. Pause/deactivation retires all pending
-  generation handles; no replay on resume.
+  transfers in this proposal. Ownership latches on the first
+  admitted nonzero sample, including ordinary libinput gestures:
+  a newly eligible target or preference cannot steal their partial
+  tail. Loss of DWT admission retires the adapter gesture; subsequent
+  accepted partial data cannot restore it before explicit source end.
+  Device removal prevents all admission until explicit replacement
+  with a new generation. Seat pause/deactivation retires all pending
+  generation handles and blocks new admission until resume; no replay
+  on resume.
 - `src/ipc/protocol_settings.zig`: current PointerValues are nullable
   device values; `pointer` and `pointer_restore` transact live values
   from `src/native_settings.zig` through libinput setters and the
@@ -146,7 +158,11 @@ algorithm or Wayland dispatch. It checks default/unsupported routing,
 non-axis preservation, DWT admission, active single delivery,
 independent axis stops, old focus and stale callback retirement,
 modifiers, lock/unmap/reset, device/seat replacement, backend or target
-capability loss, rejected invalid deltas and quiet state. It is run
+capability loss, source eligibility before/after seat resume and device
+replacement, ordinary ownership across configuration changes, active DWT
+retirement, rejected invalid deltas, independent natural kinetic ends
+and hard expiry without a backend callback. The model uses a test-only
+10-second deadline, not recommended upstream decay tuning. It is run
 without a local library or devices; the model is not a production
 adapter and does not prove the proposed API exists.
 

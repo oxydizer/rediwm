@@ -32,81 +32,135 @@ class ScrollContract:
         self.seat_epoch = 1
         self.focus_epoch = 1
         self.device_epoch = {}
+        self.live_devices = set()
+        self.seat_active = True
+        self.coast_deadline_ms = None
+        self.last_tick_ms = None
         self.sequence = 0
         self.active = None
         self.axes = set()
         self.physical_axes = set()
         self.coasting = False
         self.draining = {}
+        self.ordinary_axes = {}
         self.events = []
         self.adapter_samples = []
 
     def add(self, device):
+        if device in self.live_devices:
+            return
         self.device_epoch[device] = self.device_epoch.get(device, 0) + 1
+        self.live_devices.add(device)
 
     def ordinary(self, device, family, payload):
         # Relative motion (including unaccelerated delta), button, wheel,
         # continuous scroll, touchscreen and gestures never enter the adapter.
-        self.events.append(("libinput", device, family, payload))
+        if self.seat_active and device in self.live_devices:
+            self.events.append(("libinput", device, family, payload))
 
-    def finger(self, device, deltas, *, admitted=True, physical_pad=True,
-               exclusive_target=False):
-        """One already DWT-filtered libinput finger-axis frame."""
+    def finger(self, device, deltas, *, ends=(), admitted=True, physical_pad=True,
+               exclusive_target=False, now_ms=0):
+        """Admitted axis data and explicit end markers from the source.
+
+        Zero delta without an end is just data; source protocol conversion
+        is outside this oracle. The test clock is monotonic milliseconds.
+        """
+        if not self.seat_active or device not in self.live_devices:
+            return
         if not admitted:
+            if self.active is not None and self.active.device == device:
+                self.cancel()
+            # No data or end from a suppressed frame is admitted.
             return
         if device in self.draining:
             # On cancellation mid-stream, retire this gesture. Do not
             # resume forwarding a tail after issuing cancellation stops.
             pending = self.draining[device]
-            for axis, value in deltas.items():
-                if value == 0:
-                    pending.discard(axis)
-                else:
-                    pending.add(axis)
+            pending.update(axis for axis, value in deltas.items() if value != 0)
+            pending.difference_update(ends)
             if not pending:
                 del self.draining[device]
             return
         eligible = (self.opted_in and self.adapter and physical_pad and
-                    exclusive_target and device in self.device_epoch)
+                    exclusive_target and device not in self.ordinary_axes)
         if self.active is not None and (self.active.device != device or not eligible):
             previous = self.active.device
             self.cancel()
             if previous == device and device in self.draining:
-                return self.finger(device, deltas, admitted=admitted,
-                                   physical_pad=physical_pad, exclusive_target=exclusive_target)
+                return self.finger(device, deltas, ends=ends, admitted=admitted,
+                                   physical_pad=physical_pad, exclusive_target=exclusive_target,
+                                   now_ms=now_ms)
         if not eligible:
-            self.ordinary(device, "finger", deltas)
+            if deltas:
+                self.ordinary(device, "finger", deltas)
+            if ends:
+                self.ordinary(device, "finger_end", tuple(ends))
+            # First admitted nonzero sample selects ordinary ownership for
+            # the whole gesture, even if config/target later enables adapter.
+            held = self.ordinary_axes.get(device, set())
+            held.update(axis for axis, value in deltas.items() if value != 0)
+            held.difference_update(ends)
+            if held:
+                self.ordinary_axes[device] = held
+            else:
+                self.ordinary_axes.pop(device, None)
             return
         nonzero = {axis for axis, value in deltas.items() if value != 0}
         if self.coasting:
+            # Duplicate end or zero data during coast is not a fresh gesture.
+            if not nonzero:
+                return
             self.cancel()
         if self.active is None:
             if not nonzero:
-                self.ordinary(device, "finger", deltas)
+                # No owned gesture: no phantom terminal or demand.
                 return
             self.sequence += 1
             self.active = Lease(device, self.device_epoch[device],
                                 self.seat_epoch, self.focus_epoch, self.sequence)
         self.axes.update(nonzero)
         self.physical_axes.update(nonzero)
-        self.physical_axes.difference_update(axis for axis, value in deltas.items() if value == 0)
+        self.physical_axes.difference_update(ends)
         # Active samples are dispatched once and observed by the adapter,
         # not delayed until a frame; no active echo from the library allowed.
         if nonzero:
             self.events.append(("active", self.active,
                                 {axis: deltas[axis] for axis in nonzero}))
-        self.adapter_samples.append((self.active, dict(deltas)))
+        self.adapter_samples.append((self.active, dict(deltas), tuple(ends)))
         if not self.physical_axes:
             self.coasting = True
+            # Test-only hard bound, not upstream decay tuning.
+            self.coast_deadline_ms = now_ms + 10000
+            self.last_tick_ms = now_ms
 
-    def coast(self, lease, deltas):
+    def coast(self, lease, deltas, *, ends=(), now_ms=0):
         if not self.coasting or lease != self.active:
             return
-        if not deltas or any(axis not in self.axes or not math.isfinite(value)
-                             for axis, value in deltas.items()):
+        if (now_ms < self.last_tick_ms or now_ms >= self.coast_deadline_ms or
+                any(axis not in self.axes or not math.isfinite(value)
+                    for axis, value in deltas.items()) or
+                any(axis not in self.axes for axis in ends) or
+                len(set(ends)) != len(ends) or (not deltas and not ends)):
             self.cancel()
             return
-        self.events.append(("coast", lease, dict(deltas)))
+        self.last_tick_ms = now_ms
+        nonzero = {axis: value for axis, value in deltas.items() if value != 0}
+        if nonzero:
+            self.events.append(("coast", lease, nonzero))
+        # Process final samples before their explicit terminal marks.
+        for axis in ends:
+            self.events.append(("stop", lease, axis))
+            self.axes.remove(axis)
+        if not self.axes:
+            self.cancel()
+
+    def expire(self, now_ms):
+        # Independent host deadline; a silent backend cannot retain demand.
+        if self.coasting and now_ms >= self.coast_deadline_ms:
+            self.cancel()
+
+    def demand(self):
+        return self.coasting
 
     def cancel(self):
         if self.active is not None:
@@ -118,6 +172,8 @@ class ScrollContract:
         self.axes.clear()
         self.physical_axes.clear()
         self.coasting = False
+        self.coast_deadline_ms = None
+        self.last_tick_ms = None
 
     def focus_change(self):
         # Stops travel to the old focus while it is still valid.
@@ -126,12 +182,20 @@ class ScrollContract:
 
     def seat_pause(self):
         self.cancel()
+        self.seat_active = False
         self.seat_epoch += 1
+        self.draining.clear()
+        self.ordinary_axes.clear()
+
+    def seat_resume(self):
+        self.seat_active = True
 
     def device_removed(self, device):
         if self.active is not None and self.active.device == device:
             self.cancel()
         self.draining.pop(device, None)
+        self.ordinary_axes.pop(device, None)
+        self.live_devices.discard(device)
         self.device_epoch[device] = self.device_epoch.get(device, 0) + 1
 
     def backend_lost(self):
@@ -151,7 +215,7 @@ class ContractTests(unittest.TestCase):
 
     def fling(self, model):
         lease = self.begin(model)
-        model.finger(7, {"v": 0, "h": 0}, exclusive_target=True)
+        model.finger(7, {}, ends=("v", "h"), exclusive_target=True)
         self.assertTrue(model.coasting)
         return lease
 
@@ -219,10 +283,95 @@ class ContractTests(unittest.TestCase):
         model.seat_pause()
         model.device_removed(7)
         model.add(7)
+        model.seat_resume()
         new = self.fling(model)
         self.assertNotEqual(old, new)
         model.coast(old, {"v": 5})
         self.assertEqual(model.events[-1][0], "active")
+
+    def test_ordinary_gesture_cannot_change_owner_midstream(self):
+        model = self.setup_model(enabled=False)
+        model.finger(7, {"v": 3, "h": 2}, exclusive_target=True)
+        model.opted_in = True
+        model.finger(7, {"v": 2}, exclusive_target=True)
+        model.finger(7, {}, ends=("v",), exclusive_target=True)
+        model.finger(7, {"h": 3}, exclusive_target=True)
+        model.finger(7, {}, ends=("h",), exclusive_target=True)
+        self.assertTrue(all(e[0] == "libinput" for e in model.events))
+        self.assertEqual(model.adapter_samples, [])
+        self.assertIsNotNone(self.begin(model))
+
+    def test_adapter_dwt_suppression_retires_active_lease(self):
+        model = self.setup_model()
+        old = self.begin(model)
+        model.finger(7, {"v": 1}, admitted=False, exclusive_target=True)
+        self.assertEqual(model.events[-2:], [("stop", old, "h"), ("stop", old, "v")])
+        model.coast(old, {"h": 5})
+        model.finger(7, {"v": 1}, exclusive_target=True)
+        self.assertIsNone(model.active)
+        model.finger(7, {}, ends=("v", "h"), exclusive_target=True)
+        self.assertNotEqual(old, self.begin(model))
+
+    def test_removed_device_blocks_until_explicit_replacement(self):
+        model = self.setup_model()
+        old = self.fling(model)
+        model.device_removed(7)
+        before = list(model.events)
+        self.begin(model)
+        model.ordinary(7, "motion", (1, 2))
+        model.coast(old, {"v": 1})
+        self.assertEqual(model.events, before)
+        self.assertIsNone(model.active)
+        model.add(7)
+        new = self.fling(model)
+        self.assertNotEqual(old.device_epoch, new.device_epoch)
+
+    def test_paused_seat_blocks_until_explicit_resume(self):
+        model = self.setup_model()
+        old = self.fling(model)
+        model.seat_pause()
+        before = list(model.events)
+        self.begin(model)
+        model.ordinary(7, "motion", (1, 2))
+        model.coast(old, {"v": 1})
+        self.assertEqual(model.events, before)
+        self.assertIsNone(model.active)
+        model.seat_resume()
+        new = self.fling(model)
+        self.assertNotEqual(old.seat_epoch, new.seat_epoch)
+
+    def test_natural_completion_independent_axis_stops_once(self):
+        model = self.setup_model()
+        old = self.begin(model)
+        model.finger(7, {"v": 0, "h": 0}, exclusive_target=True)
+        self.assertFalse(model.demand())
+        model.finger(7, {}, ends=("v",), exclusive_target=True)
+        self.assertFalse(model.demand())
+        model.finger(7, {}, ends=("h",), exclusive_target=True, now_ms=100)
+        self.assertTrue(model.demand())
+        model.coast(old, {"v": 1}, ends=("v",), now_ms=101)
+        self.assertTrue(model.demand())
+        model.coast(old, {"h": 1}, ends=("h",), now_ms=102)
+        self.assertFalse(model.demand())
+        before = list(model.events)
+        model.coast(old, {"h": 1}, now_ms=103)
+        model.coast(old, {}, ends=("h",), now_ms=104)
+        model.expire(10100)
+        self.assertEqual(model.events, before)
+        self.assertEqual([e for e in before if e[0] == "stop"],
+                         [("stop", old, "v"), ("stop", old, "h")])
+
+    def test_bounded_coast_expires_without_backend_callback(self):
+        model = self.setup_model()
+        old = self.fling(model)
+        model.expire(9999)
+        self.assertTrue(model.demand())
+        model.expire(10000)
+        self.assertFalse(model.demand())
+        before = list(model.events)
+        model.coast(old, {"v": 1}, now_ms=10001)
+        self.assertEqual(model.events, before)
+        self.assertEqual(before[-2:], [("stop", old, "h"), ("stop", old, "v")])
 
     def test_new_device_retires_previous_fling(self):
         model = self.setup_model()
@@ -237,8 +386,8 @@ class ContractTests(unittest.TestCase):
         old = self.begin(model)
         model.backend_lost()
         model.finger(7, {"v": 4}, exclusive_target=True)
-        model.finger(7, {"v": 0}, exclusive_target=True)
-        model.finger(7, {"h": 0}, exclusive_target=True)
+        model.finger(7, {}, ends=("v",), exclusive_target=True)
+        model.finger(7, {}, ends=("h",), exclusive_target=True)
         self.assertEqual(model.events[-2:], [("stop", old, "h"), ("stop", old, "v")])
         model.finger(7, {"v": 6}, exclusive_target=True)
         self.assertEqual(model.events[-1], ("libinput", 7, "finger", {"v": 6}))
@@ -247,7 +396,7 @@ class ContractTests(unittest.TestCase):
         model = self.setup_model()
         old = self.begin(model)
         model.finger(7, {"v": 3}, exclusive_target=False)
-        model.finger(7, {"v": 0, "h": 0}, exclusive_target=False)
+        model.finger(7, {}, ends=("v", "h"), exclusive_target=False)
         self.assertEqual(model.events[-2:], [("stop", old, "h"), ("stop", old, "v")])
         model.finger(7, {"v": 2}, exclusive_target=False)
         self.assertEqual(model.events[-1], ("libinput", 7, "finger", {"v": 2}))
@@ -255,13 +404,13 @@ class ContractTests(unittest.TestCase):
     def test_independent_axis_stops_and_focus_tail(self):
         model = self.setup_model()
         old = self.begin(model)
-        model.finger(7, {"v": 0}, exclusive_target=True)
+        model.finger(7, {}, ends=("v",), exclusive_target=True)
         self.assertFalse(model.coasting)
         model.coast(old, {"h": 1})
         model.focus_change()
         model.finger(7, {"h": 3}, exclusive_target=True)
         self.assertIsNone(model.active)
-        model.finger(7, {"h": 0}, exclusive_target=True)
+        model.finger(7, {}, ends=("h",), exclusive_target=True)
         new = self.begin(model)
         self.assertNotEqual(old, new)
 
