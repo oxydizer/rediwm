@@ -8,6 +8,12 @@ zig build test
 python3 tests/<name>.py
 ```
 
+Run `zig build -Dnative-desktop=pixman test-native-suite` to compile the
+native desktop test groups together. The focused steps, such as
+`test-native-workspaces`, still build just their own tests. Session launch,
+clipboard pipes and D-Bus authentication have separate test roots. The
+real recorder test needs an installed recorder and its private connection.
+
 Run `python3 tests/desktop_properties_lifecycle.py` to build and run the
 noninstalled headless compositor fixture. Use `zig build
 test-desktop-properties-lifecycle -Doptimize=ReleaseSafe` to exercise the
