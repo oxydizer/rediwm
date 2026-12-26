@@ -36,8 +36,22 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
     # Both ends address the same private daemon. Do not pass an inherited
     # system or user bus into the fake service or the managed desktop.
     address = f"unix:path={root}/login-bus"
-    daemon = launch(["dbus-daemon", "--session", "--nofork", "--nopidfile",
-                     f"--address={address}", "--print-address=1"], env=env)
+    # Its own configuration: no file of the system, and no service to start.
+    bus = root / "bus.conf"
+    bus.write_text("""<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>%s</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*"/>
+    <allow receive_sender="*"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+""" % address)
+    daemon = launch(["dbus-daemon", f"--config-file={bus}", "--nofork", "--nopidfile", "--print-address=1"], env=env)
     assert select.select([daemon.stdout], [], [], 5)[0] and daemon.stdout.readline().startswith(address)
     driver_env.update(DBUS_SYSTEM_BUS_ADDRESS=address, REDIWM_LOGIN_SESSION="1")
     mock = start_fake(dict(env, DBUS_SESSION_BUS_ADDRESS=address))
@@ -67,7 +81,7 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
     return FakeLines(mock), reports
 
 
-def check_poweroff(display, lines, source, root, verified):
+def check_poweroff(display, lines, source, root, commands, verified):
     """Restart and Power Off work in a verified login that is not the primary
     one. In one that is not verified, Clint does not even ask."""
     def send(kind, *values):
@@ -110,15 +124,43 @@ def check_poweroff(display, lines, source, root, verified):
         while calls() == before and time.monotonic() < deadline:
             settle()
         assert calls() == [*before, [action]], (action, calls())
+    if verified:
+        # Another session comes to the front with the menu open.
+        before = calls()
+        send("k", 88, 1)
+        send("k", 88, 0)
+        settle()
+        while select.select([lines.fake.stdout], [], [], .1)[0]:
+            lines.next()
+        commands.sendall(b"d")
+        assert commands.recv(32) == b"paused"
+        for _ in range(3):
+            assert display.control.recv(128).decode().split()[0] in ("disabled", "released")
+        time.sleep(.5)
+        assert calls() == before, "a power action while another session was in front"
+        commands.sendall(b"e")
+        display.event("enabled")
+        display.event("enabled")
+        send("a", 0, 0)
+        send("k", 1, 1)
+        send("k", 1, 0)
+        settle()
+        while select.select([lines.fake.stdout], [], [], .1)[0]:
+            lines.next()
+        choose(127)
+        deadline = time.monotonic() + 5
+        while calls() == before and time.monotonic() < deadline:
+            settle()
+        assert calls() == [*before, ["reboot"]], calls()
     display.server.terminate()
     assert display.server.wait(timeout=6) == 0
     print("Native power menu passed: " + ("Restart and Power Off reach the login manager's tool" if verified else "nothing in a login that is not verified"))
 
 
-def check(display, scenario, lines, reports, source, root):
+def check(display, scenario, lines, reports, source, root, commands):
     display.event("enabled")  # second controller
     if scenario.startswith("poweroff"):
-        return check_poweroff(display, lines, source, root, scenario == "poweroff")
+        return check_poweroff(display, lines, source, root, commands, scenario == "poweroff")
     inhibit = {"method": "Inhibit", "what": "sleep", "mode": "delay"}
     if scenario == "sleep":
         assert lines.next() == inhibit
