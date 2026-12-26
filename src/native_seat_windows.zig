@@ -296,6 +296,65 @@ export fn desktop_activate_app(server: *c.struct_server, app_id: [*c]const u8, l
     return true;
 }
 
+// The taskbar intentionally lists only the active workspace. Start and
+// Launcher need all managed owner roots, including minimized and hidden
+// workspace mappings, while preserving the ordinary modal activation path.
+fn launcherListed(surface: *Surface) bool {
+    return presentAny(surface) and surface.owner == null and surface.lock_head == null and surface.layer == null and
+        surface.popup.parent == null and !surface.ime_role and !surface.x_unmanaged and
+        surface.app_id != null and surface.app_id[0] != 0;
+}
+
+export fn desktop_launcher_windows(server: *c.struct_server, out: [*c]c.struct_desktop_launcher_window, capacity: usize, revision: [*c]u64) usize {
+    if (revision != null) revision[0] = server.windows_revision;
+    const seat: *Seat = server.seat orelse return 0;
+    if (!seat.active or server.locker != null or server.desktop_input == null) return 0;
+    const selected: u64 = if (seat.selected) |surface| c.window_owner(surface).*.map_id else 0;
+    var count: usize = 0;
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| {
+        if (!launcherListed(surface)) continue;
+        if (out != null and count < capacity) out[count] = .{
+            .id = surface.map_id,
+            .title = if (surface.title != null) surface.title else "",
+            .app_id = surface.app_id,
+            .workspace = if (server.workspace_enabled) workspace.slot(surface) else 0,
+            .active = selected == surface.map_id,
+            .minimized = surface.minimized,
+        };
+        count += 1;
+    }
+    return count;
+}
+
+fn launcherTarget(server: *c.struct_server, id: u64, app_id: []const u8) ?*Surface {
+    var surfaces = wl.Surfaces.init(&server.surfaces);
+    while (surfaces.next()) |surface| {
+        if (surface.map_id != id or !launcherListed(surface) or !std.mem.eql(u8, std.mem.span(surface.app_id), app_id)) continue;
+        return surface;
+    }
+    return null;
+}
+
+// Only the trusted menu host calls this after dismissing the selected menu.
+// Reject old rows, a different mapping/app, or any higher-priority owner.
+// Unlike a taskbar click, an already focused window is never minimized.
+export fn desktop_launcher_activate(server: *c.struct_server, id: u64, app_id: [*c]const u8, length: usize, revision: u64) bool {
+    const seat: *Seat = server.seat orelse return false;
+    if (!allowed(seat) or !seat.desktop_focus or seat.keymap < 0 or server.desktop_input == null or
+        seat.panel_grab or seat.desktop_grab or seat.dismiss_grab or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or
+        seat.switcher.count != 0 or seat.switcher_pointer_grab or c.touch_active(&seat.touch) or
+        (server.layer_count != 0 and c.layer_keyboard(server) != null) or
+        id == 0 or app_id == null or length == 0 or length > 1024 or revision != server.windows_revision) return false;
+    const identity = app_id[0..length];
+    const target = launcherTarget(server, id, identity) orelse return false;
+    if (!workspace.visible(target) and !switchTo(seat, workspace.slot(target))) return false;
+    const live = launcherTarget(server, id, identity) orelse return false;
+    if (!workspace.visible(live)) return false;
+    seat_activate_window(seat, lastActive(seat, live));
+    return true;
+}
+
 fn allowed(seat: *Seat) bool {
     return seat.active and seat.server.*.locker == null and seat.buttons == 0 and seat.transfer == null and seat.grab.target == null and c.popup_grab(seat.server) == null and
         (seat.focus == null or seat.focus.*.root == null or seat.focus.*.root.*.layer == null);

@@ -502,6 +502,10 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         if (origin_probe) detail |= Origin.detailBit(.panel_windows);
         self.dirty = true;
     }
+    if (self.start.syncWindows(server, revision)) {
+        self.dirty = true;
+        if (origin_probe) detail |= Origin.detailBit(.panel_start);
+    }
     if (self.start.tick(delay)) {
         self.dirty = true;
         if (origin_probe) detail |= Origin.detailBit(.panel_start);

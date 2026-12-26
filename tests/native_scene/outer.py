@@ -750,8 +750,8 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         print("Native startup guard passed: supervisor recovery before first frame")
         sys.exit(0)
 
-    def observe(mode):
-        observer = Observer(launch([out / "client", mode], WAYLAND_DISPLAY=child))
+    def observe(mode, *identity_args):
+        observer = Observer(launch([out / "client", mode, *identity_args], WAYLAND_DISPLAY=child))
         observer.expect("mode 320 240")
         observer.expect("output-done")
         observer.expect("output-enter")
@@ -777,6 +777,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         import desktop
         work = desktop.exercise_taskbar(ipc, identity, client)
         desktop.exercise_start(ipc, identity, client, root, child)
+        desktop.exercise_running_choices(ipc, identity, client, observe)
     overlay = observe("hole")
 
     # The first client still owns keyboard focus underneath the overlay.

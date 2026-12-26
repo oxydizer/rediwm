@@ -332,3 +332,19 @@ void desktop_window_action(void *server, uint64_t id, enum desktop_window_action
 
 // Window strings are borrowed for the duration of the synchronous layout pass.
 size_t desktop_windows(void *server, struct desktop_window *out, size_t capacity);
+
+/* Internal Start/launcher host only, not client IPC. All mapped owner roots
+ * across native workspaces. Strings borrow the scene for this event turn;
+ * copy before retaining. Zero workspace means numbered workspaces are off. */
+struct desktop_launcher_window {
+  uint64_t id;
+  const char *title, *app_id;
+  uint32_t workspace;
+  bool active, minimized;
+};
+size_t desktop_launcher_windows(void *server, struct desktop_launcher_window *out,
+                                size_t capacity, uint64_t *revision);
+/* Focus the selected mapping, never toggle/minimize it. Validate the
+ * displayed revision, exact raw app ID and current seat before switching. */
+bool desktop_launcher_activate(void *server, uint64_t id, const uint8_t *app_id,
+                               size_t length, uint64_t revision);

@@ -14,7 +14,6 @@ const auto_tiling = @import("../auto_tiling.zig");
 const workspaces_mod = @import("../workspaces.zig");
 const zones = @import("../hybrid_zones.zig");
 const applications = @import("applications.zig");
-const placeholder_match = @import("../placeholder_match.zig");
 const view = @import("menu_view_windows.zig");
 const menu_list = @import("menu_list.zig");
 const StartMenu = @import("StartMenu.zig");
@@ -53,8 +52,7 @@ pub fn listed(top: *Toplevel) bool {
 }
 
 pub fn belongs(top: *Toplevel, desktop_id: []const u8, wm_class: ?[]const u8) bool {
-    const app = applications.appIdentity(top.appId());
-    return app.len > 0 and placeholder_match.matchesAppId(app, wm_class, desktop_id);
+    return applications.matchesWindowApp(top.appId(), desktop_id, wm_class);
 }
 
 /// Opens result `index`'s windows; false when it has none (launch instead).

@@ -463,6 +463,90 @@ def exercise_start(ipc, identity, client, root, child):
     print("Native Start and launcher passed: shortcut toggle, IPC mode, search, dismissal and actual app launch focus")
 
 
+def exercise_running_choices(ipc, identity, client, observe):
+    """The actual catalog's running-app drill must choose specific mappings."""
+    from ui_driver import UIDriver
+    ui = UIDriver(ipc)
+    initial = window_ids(ui, identity)
+    assert len(initial) == 1, initial
+
+    def mapped(title):
+        before = window_ids(ui, identity)
+        peer = observe("inset", "rediwm-calculator", title)
+        added = wait_for(lambda: window_ids(ui, identity) - before,
+                         "missing mapped app window", timeout=5)
+        chip, = added
+        return "start/window/" + chip.rsplit("/", 1)[1], peer
+
+    windows = dict((mapped("Alpha"), mapped("Beta")))
+    before = window_ids(ui, identity)
+    assert len(before) == 3, before
+
+    def menu_rows():
+        menu = ui.client_snapshot(identity).get("menu")
+        return [row["id"] for row in menu["rows"]] if menu else None
+
+    def visible_windows():
+        return [row for row in menu_rows() or [] if row.startswith("start/window/")]
+
+    def start_drill():
+        ui.client_click(identity, "taskbar/start")
+        wait_for(lambda: CALCULATOR_ROW in (menu_rows() or []),
+                 "missing running app result")
+        ui.client_click(identity, {"menu": CALCULATOR_ROW})
+        wait_for(visible_windows, "click launched a copy instead of opening choices")
+
+    start_drill()
+    first_row = wait_for(visible_windows, "no visible window card")[0]
+    assert first_row in windows, visible_windows()
+    assert window_ids(ui, identity) == before
+    ui.client_click(identity, {"menu": first_row})
+    wait_for(lambda: menu_rows() is None, "window choice did not close Start")
+    ipc.key_down_up(48)
+    windows[first_row].expect("key 48 1")
+    windows[first_row].expect("key 48 0")
+
+    # The centered launcher uses the same drill and real selection. The
+    # tiny nested output clips cards, so Down must reveal the other row.
+    ipc.key(125, True)
+    ipc.key_down_up(57)
+    ipc.key(125, False)
+    wait_for(lambda: CALCULATOR_ROW in (menu_rows() or []), "launcher did not open")
+    ipc.key_down_up(28)
+    wait_for(visible_windows, "Enter did not open running app choices")
+    assert window_ids(ui, identity) == before
+    other, = set(windows) - {first_row}
+    ipc.key_down_up(108)  # Down
+    wait_for(lambda: other in visible_windows(), "other window was not revealed")
+    ipc.key_down_up(28)
+    wait_for(lambda: menu_rows() is None, "keyboard window choice did not close launcher")
+    ipc.key_down_up(46)
+    windows[other].expect("key 46 1")
+    windows[other].expect("key 46 0")
+
+    # Retire one mapping while the chooser is open. Its stable identity
+    # must disappear; explicit New Window is the only launch action here.
+    start_drill()
+    windows[first_row].process.terminate()
+    windows[first_row].process.wait(timeout=5)
+    wait_for(lambda: len(window_ids(ui, identity)) == 2 and
+             other in visible_windows() and first_row not in visible_windows(),
+             "retired mapping remained in the drill")
+    ui.client_click(identity, {"menu": "start/drill/new"})
+    wait_for(lambda: menu_rows() is None and len(window_ids(ui, identity)) == 3,
+             "explicit New Window did not map the real catalog app", timeout=5)
+    control(ipc, 16)
+    wait_for(lambda: len(window_ids(ui, identity)) == 2,
+             "new real app did not receive focus and exit", timeout=5)
+    windows[other].process.terminate()
+    windows[other].process.wait(timeout=5)
+    wait_for(lambda: window_ids(ui, identity) == initial, "fixture left stale windows")
+    ipc.key_down_up(48)
+    client.expect("key 48 1")
+    client.expect("key 48 0")
+    print("Native running-app chooser passed: two mappings, pointer/keyboard focus, retirement and explicit launch")
+
+
 def launch_from_start(ipc, identity, row=CALCULATOR_ROW):
     from ui_driver import UIDriver
     ui = UIDriver(ipc)
