@@ -6,6 +6,7 @@ const Path = c.struct_kms_path;
 const Host = c.struct_desktop_host;
 const Mode = c.drmModeModeInfo;
 const Settings = c.struct_monitor_settings;
+const Refusals = @import("native_kms_refusals.zig");
 const max_crtcs = @bitSizeOf(u32);
 
 const Routing = struct {
@@ -47,7 +48,7 @@ fn usable(mode: *const Mode) bool {
 
 // Match only timings the connector advertised. Without an explicit rate
 // prefer the fastest matching mode, as in output/modes.zig.
-fn choose(path: *Path, connector: *const c.drmModeConnector, settings: *const Settings) bool {
+fn choose(path: *Path, connector: *const c.drmModeConnector, settings: *const Settings, refused: ?*const Refusals.Refused) bool {
     var fallback: ?*const Mode = null;
     var requested: ?*const Mode = null;
     if (connector.count_modes <= 0) return false;
@@ -60,12 +61,35 @@ fn choose(path: *Path, connector: *const c.drmModeConnector, settings: *const Se
         if (settings.refresh_mhz != 0 and settings.refresh_mhz != rate) continue;
         if (requested == null or rate > refresh(requested.?)) requested = mode;
     }
-    const mode = requested orelse fallback orelse return false;
+    const mode = (if (refused) |known| insteadOf(known, connector, fallback) else requested orelse fallback) orelse return false;
     path.timing = mode.*;
     path.mode.width = mode.hdisplay;
     path.mode.height = mode.vdisplay;
     path.mode.refresh_mhz = refresh(mode);
     return true;
+}
+
+fn insteadOf(refused: *const Refusals.Refused, connector: *const c.drmModeConnector, fallback: ?*const Mode) ?*const Mode {
+    const timings = connector.modes[0..@intCast(connector.count_modes)];
+    var modes: [256]Refusals.Mode = undefined;
+    const count = @min(timings.len, modes.len);
+    var preferred: ?usize = null;
+    for (timings[0..count], modes[0..count]) |*mode, *listed| {
+        listed.* = if (usable(mode)) describeMode(mode) else .{ .width = 0, .height = 0, .refresh_mhz = 0 };
+    }
+    for (timings[0..count], 0..) |*mode, i| if (mode == fallback) {
+        preferred = i;
+    };
+    return &timings[refused.choose(modes[0..count], preferred) orelse return null];
+}
+
+fn describeMode(mode: *const Mode) Refusals.Mode {
+    return .{ .width = mode.hdisplay, .height = mode.vdisplay, .refresh_mhz = refresh(mode) };
+}
+
+fn refusalsOf(inventory: ?*c.struct_kms_inventory) ?*Refusals.List {
+    const known = inventory orelse return null;
+    return @ptrCast(@alignCast(known.refusals));
 }
 
 const Error = error{Unavailable};
@@ -76,7 +100,7 @@ fn listModes(connector: *const c.drmModeConnector, info: *c.struct_desktop_outpu
     next: for (connector.modes[0..@intCast(connector.count_modes)]) |*mode| {
         if (info.mode_count == info.modes.len) return;
         if (!usable(mode)) continue;
-        const listed: c.struct_desktop_output_mode = .{ .width = mode.hdisplay, .height = mode.vdisplay, .refresh_mhz = refresh(mode) };
+        const listed = describeMode(mode);
         for (info.modes[0..info.mode_count]) |known| if (std.meta.eql(known, listed)) continue :next;
         info.modes[info.mode_count] = listed;
         info.mode_count += 1;
@@ -96,9 +120,14 @@ fn record(fd: c_int, inventory: ?*c.struct_kms_inventory, connector: *const c.dr
     known.count += 1;
 }
 
-// Null when the connector is disconnected or disabled in the settings.
-fn describe(fd: c_int, connector: *const c.drmModeConnector, index: usize, host: *const Host, primary: *bool, inventory: ?*c.struct_kms_inventory) Error!?Path {
-    if (connector.connection != c.DRM_MODE_CONNECTED) return null;
+// Null when nothing is shown on the connector: it is disconnected, or `off`,
+// which is a connected display that is switched off in the settings or refused
+// all its modes.
+fn describe(fd: c_int, connector: *const c.drmModeConnector, index: usize, host: *const Host, primary: *bool, off: *bool, inventory: ?*c.struct_kms_inventory) Error!?Path {
+    if (connector.connection != c.DRM_MODE_CONNECTED) {
+        if (refusalsOf(inventory)) |list| list.forget(connector.connector_id);
+        return null;
+    }
     var path: Path = .{ .connector = connector.connector_id };
     const mode = &path.mode;
     mode.identity = connector.connector_id;
@@ -111,16 +140,35 @@ fn describe(fd: c_int, connector: *const c.drmModeConnector, index: usize, host:
     record(fd, inventory, connector, &mode.name);
     var settings: Settings = undefined;
     host.monitor_settings.?(host.context, &mode.name, &settings);
-    if (!settings.enabled) return null;
+    if (!settings.enabled) {
+        off.* = true;
+        return null;
+    }
+    const refused = if (refusalsOf(inventory)) |list| list.find(connector.connector_id, &settings) else null;
+    if (refused) |known| if (known.off) {
+        off.* = true;
+        return null;
+    };
     mode.transform = settings.transform;
     mode.positioned = settings.positioned;
     mode.x = settings.x;
     mode.y = settings.y;
     path.hdr_white = settings.hdr_white;
-    if (!choose(&path, connector, &settings)) return error.Unavailable;
+    if (!choose(&path, connector, &settings, refused)) return error.Unavailable;
     mode.scale = host.output_scale.?(host.context, &mode.name, mode.width, mode.height, mode.physical_width, mode.physical_height);
     primary.* = settings.primary;
     return path;
+}
+
+// The controller that lights a connector, as a bit. Zero: none does. Null: the
+// driver did not say, so any of them could.
+fn drivenBy(fd: c_int, connector: *const c.drmModeConnector, crtcs: []const u32) ?u32 {
+    if (connector.encoder_id == 0) return 0;
+    const encoder: *c.drmModeEncoder = c.drmModeGetEncoder(fd, connector.encoder_id) orelse return null;
+    defer c.drmModeFreeEncoder(encoder);
+    if (encoder.crtc_id == 0) return 0;
+    const index = std.mem.findScalar(u32, crtcs, encoder.crtc_id) orelse return null;
+    return @as(u32, 1) << @intCast(index);
 }
 
 const DiscoveryPolicy = enum { idle_only, probe, managed_takeover };
@@ -143,21 +191,42 @@ fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MA
         }
         available |= bit;
     }
-    var routing: Routing = .{ .preferred = if (policy != .idle_only) active else 0 };
+    const connector_ids: []const u32 = if (resources.count_connectors > 0) resources.connectors[0..@intCast(resources.count_connectors)] else &.{};
+    if (refusalsOf(inventory)) |list| list.retain(connector_ids);
+    // Controllers lit for a display that stays off here, and those lit for
+    // any other connector.
+    var for_off: u32 = 0;
+    var for_others: u32 = 0;
+    var possible: [c.MAX_HEADS]u32 = @splat(0);
     var count: usize = 0;
     var primary: ?usize = null;
-    for (0..@intCast(@max(0, resources.count_connectors))) |i| {
-        const connector: *c.drmModeConnector = c.drmModeGetConnector(fd, resources.connectors[i]) orelse return error.Unavailable;
+    for (connector_ids, 0..) |id, i| {
+        const connector: *c.drmModeConnector = c.drmModeGetConnector(fd, id) orelse return error.Unavailable;
         defer c.drmModeFreeConnector(connector);
         var first = false;
-        const path = try describe(fd, connector, i, host, &first, inventory) orelse continue;
+        var off = false;
+        const described = try describe(fd, connector, i, host, &first, &off, inventory);
+        if (policy == .managed_takeover) {
+            if (drivenBy(fd, connector, crtcs)) |lit| {
+                if (off) for_off |= lit else for_others |= lit;
+            } else for_others = available;
+        }
+        const path = described orelse continue;
         if (count == c.MAX_HEADS) return error.Unavailable;
         if (first and primary == null) primary = count;
         paths[count] = path;
-        routing.possible[count] = c.drmModeConnectorGetPossibleCrtcs(fd, connector) & available;
-        var seen: u32 = 0;
-        if (!routing.assign(count, &seen)) return error.Unavailable;
+        possible[count] = c.drmModeConnectorGetPossibleCrtcs(fd, connector) & available;
         count += 1;
+    }
+    // The greeter or another session can light a display that stays off here.
+    // That one is known, so it does not stand in the way of the others. Without
+    // any other, leave it alone.
+    const stale = if (count != 0) active & for_off & ~for_others else 0;
+    active &= ~stale;
+    var routing: Routing = .{ .preferred = if (policy != .idle_only) active else 0, .possible = possible };
+    for (0..count) |output| {
+        var seen: u32 = 0;
+        if (!routing.assign(output, &seen)) return error.Unavailable;
     }
     // Never leave a previous session's scanout on an unmanaged head.
     // Refuse before any modeset if an active controller is not covered by
@@ -166,6 +235,12 @@ fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MA
         for (routing.owner[0..crtcs.len], 0..) |owner, i| {
             if (active & (@as(u32, 1) << @intCast(i)) != 0 and owner == null) return error.Unavailable;
         }
+    }
+    // Nothing is refused from here on. A stale one that gets a new owner is
+    // replaced by its modeset.
+    for (crtcs, routing.owner[0..crtcs.len], 0..) |id, owner, i| {
+        if (stale & (@as(u32, 1) << @intCast(i)) != 0 and owner == null and
+            c.drmModeSetCrtc(fd, id, 0, 0, 0, null, 0, null) != 0) return error.Unavailable;
     }
     for (crtcs, routing.owner[0..crtcs.len], 0..) |id, owner, i| {
         const path = &paths[owner orelse continue];

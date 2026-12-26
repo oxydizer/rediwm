@@ -112,10 +112,7 @@ pub fn panelPalette(menu: *StartMenu) ui.theme.Theme {
 }
 
 pub fn columnsFor(menu: *const StartMenu, width: f32) usize {
-    // 4 at the start menu's design width, 6 at the launcher's; wider menus
-    // (a theme's own width) get more.
-    const pitch: f32 = if (menu.mode == .launcher) 120 else 100;
-    return std.math.clamp(@as(usize, @intFromFloat(@floor((width - 2 * view.body_pad_x) / pitch))), 4, 8);
+    return view.columnsFor(width, menu.mode == .launcher);
 }
 
 fn callbacks(menu: *StartMenu) view.Callbacks {

@@ -28,6 +28,24 @@ export fn desktop_hardware_active(server: *Server) bool {
     return seat.active and server.locker == null;
 }
 
+// An IPC opener is not a physical shortcut. Never steal a held input
+// sequence, a popup/layer grab, a switcher or a private/locked desktop.
+// Commit the menu and keyboard ownership together in the seat event loop.
+export fn desktop_open_start_menu(server: *Server, launcher: bool) bool {
+    const seat: *Seat = server.seat orelse return false;
+    if (!desktop_hardware_active(server) or seat.keymap < 0 or seat.keys.size != 0 or seat.buttons != 0 or
+        seat.grab.target != null or seat.transfer != null or seat.panel_grab or seat.desktop_grab or seat.dismiss_grab or
+        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or switcher.active(seat) or seat.switcher_pointer_grab or
+        c.touch_active(&seat.touch) or c.popup_grab(server) != null or
+        (server.layer_count != 0 and c.layer_keyboard(server) != null)) return false;
+    const host = focus.hostOf(seat) orelse return false;
+    const open = host.shell_shortcut orelse return false;
+    const opened = open(host.context, if (launcher) c.SHORTCUT_OPEN_LAUNCHER else c.SHORTCUT_OPEN_START);
+    focus.sync(seat);
+    c.desktop_changed(server);
+    return opened;
+}
+
 // A nested parent owns its keymap. Only a live direct keyboard can switch
 // groups; the lock screen may also choose a configured XKB layout.
 export fn desktop_keyboard_group_available(server: *Server) bool {
@@ -109,10 +127,18 @@ export fn desktop_outputs(server: *Server, out: [*c]c.struct_desktop_output_info
 }
 
 export fn desktop_outputs_apply(server: *Server) c.enum_desktop_outputs_result {
+    return applyOutputs(server, false);
+}
+
+export fn desktop_outputs_restore(server: *Server) c.enum_desktop_outputs_result {
+    return applyOutputs(server, true);
+}
+
+fn applyOutputs(server: *Server, restoring: bool) c.enum_desktop_outputs_result {
     const backend = server.backend;
     if (backend == null) return c.OUTPUTS_UNAVAILABLE;
     const apply = backend.*.apply_outputs orelse return c.OUTPUTS_UNAVAILABLE;
-    return @intCast(apply(server));
+    return @intCast(apply(server, restoring));
 }
 
 export fn desktop_repaint(server: *Server) void {
@@ -281,7 +307,8 @@ fn resetInput(raw: [*c]Seat) callconv(.c) void {
     windows.resetMenu(seat);
     seat.touch.emulating = false;
     c.seat_touch_events.cancel.?(&seat.touch, null);
-    seat.buttons = 0;
+    // A cancelled rim grab still owns its outstanding physical releases.
+    if (!seat.band_buttons) seat.buttons = 0;
     seat.press_serial = 0;
     inline for (.{ "panel_hover", "panel_grab", "desktop_grab", "dismiss_grab", "consumed_escape" }) |flag| @field(seat, flag) = false;
     seat.keys.size = 0;

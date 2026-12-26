@@ -517,7 +517,57 @@ test "live native Wayland pinning preserves owner order, focus, geometry and loc
     try fixture.deinit();
 }
 
+// These resources are fixture slots. Inspect the actual configure queue
+// rather than handing synthetic resource pointers to libwayland.
+export fn wl_display_next_serial(_: ?*c.struct_wl_display) u32 {
+    const Serial = struct {
+        var next: u32 = 0;
+    };
+    Serial.next += 1;
+    return Serial.next;
+}
+export fn wl_resource_get_version(_: Resource) c_int {
+    return 6;
+}
+export fn wl_resource_post_event(_: Resource, _: u32, ...) void {}
+extern fn bandClick(server: *Server, x: f64, y: f64, up_x: f64, click: bool) void;
+extern fn fixtureBand(enabled: bool) void;
+extern fn bandHit(server: *Server, x: f64, y: f64) i32;
+extern fn fixtureAccent(enabled: bool) void;
+
 test "actual snap preview scene produces exact scaled pixels, damage and transparent input" {
+    try scaledWindow(.preview);
+}
+
+test "border rim covers only exterior pixels and click queues inset tile then exact floating restore" {
+    try scaledWindow(.controls);
+}
+
+extern fn fixtureStyle(width: i32, fill: u32) void;
+
+test "125 percent fixed rims follow acquired maximized and tiled configures across reload" {
+    try scaledWindow(.maximized);
+    try scaledWindow(.tiled);
+}
+
+fn commitFixed(s: *Surface, w: i32, d: i32, delay: bool) !void {
+    try expect(s.serials.size == @sizeOf(c.struct_window_configure));
+    const entry: *c.struct_window_configure = @ptrCast(@alignCast(s.serials.data.?));
+    const b = entry.box;
+    try expect(b.x == d and b.y == d and b.width == w - 2 * d and b.height == 80 - 2 * d);
+    try expect(c.window_take_configure(s, entry.serial));
+    s.pending_window.geometry = .{ .width = b.width, .height = b.height };
+    if (s.latest) |old| _ = c.pixman_image_unref(old);
+    const img = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, b.width, b.height, null, 0).?;
+    @memset(c.pixman_image_get_data(img)[0..@intCast(b.width * b.height)], 0xffffffff);
+    s.latest = img;
+    s.attached = true;
+    s.geometry_dirty = true;
+    if (delay) held = img;
+    c.tree_commit(s, true);
+}
+
+fn scaledWindow(which: enum { preview, controls, maximized, tiled }) !void {
     const Box = c.struct_rediwm_snap;
     const Policy = struct {
         var wanted: bool = true;
@@ -586,6 +636,74 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
     const at = 3 * 256;
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
 
+    if (which == .maximized or which == .tiled) {
+        defer c.wl_array_release(&surface.serials);
+        defer fixtureBand(false);
+        defer fixtureStyle(4, 0xff00ff00);
+        const w: i32 = if (which == .maximized) 100 else 50;
+        const right: usize = if (which == .maximized) 124 else 62;
+        const row = 50 * stride;
+        surface.maximized = which == .maximized;
+        surface.tile = if (which == .tiled) 1 else 0;
+        c.window_configure(surface);
+        try commitFixed(surface, w, 0, false);
+        _ = try Policy.frame(server);
+        fixtureBand(true);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffffffff and data[row + right] == 0xffffffff);
+        try commitFixed(surface, w, 6, true);
+        _ = try Policy.frame(server);
+        try expect(surface.serials.size == 0 and data[row] == 0xffffffff);
+        // Queue another size while the first ACK is waiting for acquisition.
+        fixtureStyle(6, 0xff00ff00);
+        _ = try Policy.frame(server);
+        held = null;
+        c.tree_resume(server);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffff0000 and data[row + right] == 0xffff0000 and data[row + 8] == 0xffffffff);
+        try commitFixed(surface, w, 8, false);
+        _ = try Policy.frame(server);
+        try expect(data[row + 8] == 0xff00ff00 and data[row + 10] == 0xffffffff);
+        fixtureStyle(6, 0xffffff00);
+        _ = try Policy.frame(server);
+        try expect(surface.serials.size == 0 and data[row + 8] == 0xffffff00);
+        fixtureBand(false);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffff0000);
+        try commitFixed(surface, w, 0, false);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffffffff and data[row + right] == 0xffffffff);
+        if (which == .tiled) try expect(data[row + right + 1] == 0xff000000);
+        try expect((try Policy.frame(server)).width == 0 and surface.serials.size == 0);
+        return;
+    }
+    if (which == .controls) {
+        fixtureBand(true);
+        defer fixtureBand(false);
+        c.rediwm_node_set_position(&surface.tree.*.node, 16, 16);
+        _ = try Policy.frame(server);
+        try expect(data[25 * stride + 13] == 0xffff0000 and data[25 * stride + 16] == 0xff00ff00 and data[25 * stride + 19] == 0xff0000ff);
+        try expect(bandHit(server, 10, 20) == 3 and bandHit(server, 15.99, 20) == 3 and bandHit(server, 16, 20) == -1);
+        try expect(bandHit(server, 10, 10) == 0 and bandHit(server, 30, 20) == -1);
+        try expect((try Policy.frame(server)).width == 0);
+        bandClick(server, 10, 20, 10, false);
+        bandClick(server, 10, 20, 26, true);
+        try expect(surface.serials.size == 0);
+        defer c.wl_array_release(&surface.serials);
+        bandClick(server, 10, 20, 10, true);
+        try expect(surface.tile != 0 and surface.serials.size == @sizeOf(c.struct_window_configure));
+        const entries: [*]c.struct_window_configure = @ptrCast(@alignCast(surface.serials.data.?));
+        try expect(std.meta.eql(entries[0].box, @as(Box, .{ .x = 6, .y = 6, .width = 38, .height = 68 })));
+        bandClick(server, 10, 20, 10, true);
+        try expect(surface.tile == 0 and surface.serials.size == 2 * @sizeOf(c.struct_window_configure));
+        const restored_entries: [*]c.struct_window_configure = @ptrCast(@alignCast(surface.serials.data.?));
+        try expect(std.meta.eql(restored_entries[1].box, c.window_bounds(surface)));
+        surface.fullscreen = true;
+        _ = try Policy.frame(server);
+        try expect(bandHit(server, 10, 20) == -1 and data[25 * stride + 16] == 0xff000000);
+        return;
+    }
+
     server.snap_preview_target = Policy.candidate;
     const first = try Policy.frame(server);
     try expect(std.meta.eql(first, @as(Box, .{ .width = 63, .height = 50 })));
@@ -599,12 +717,22 @@ test "actual snap preview scene produces exact scaled pixels, damage and transpa
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
     try expect((try Policy.frame(server)).width == 0 and server.snap_preview_view == view and view.*.buffer.*.image == pixel);
 
+    fixtureAccent(true);
+    defer fixtureAccent(false);
+    try expect((try Policy.frame(server)).width == 63);
+    try expect(data[30 * stride + 20] == 0xff290000 and data[49 * stride + 62] == 0xff9e0000);
+    try expect(c.surface_at(server, 256, 256, &sx, &sy) == @as([*c]Surface, surface));
+    try expect((try Policy.frame(server)).width == 0);
+    fixtureAccent(false);
+    _ = try Policy.frame(server);
+    const restored = view.*.buffer.*.image;
+
     // Only the old and new target areas require repair when moving to a
     // different corner, with the same 1x1 immutable backing image.
     Policy.pointer_y = 79.5;
     const second = try Policy.frame(server);
     try expect(std.meta.eql(second, @as(Box, .{ .width = 63, .height = 100 })));
-    try expect(view.*.buffer.*.image == pixel and data[3 * stride + 3] == 0xffffffff and data[70 * stride + 20] == 0xff183b35);
+    try expect(view.*.buffer.*.image == restored and data[3 * stride + 3] == 0xffffffff and data[70 * stride + 20] == 0xff183b35);
     Policy.wanted = false;
     const hidden = try Policy.frame(server);
     try expect(std.meta.eql(hidden, @as(Box, .{ .y = 50, .width = 63, .height = 50 })));

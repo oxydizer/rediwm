@@ -5,6 +5,7 @@ const ui = @import("ui");
 const manager = @import("manager.zig");
 const model = @import("center_model.zig");
 const geometry = @import("deck_geometry.zig");
+const countdown = @import("countdown.zig");
 const panel = @import("../transfers/popup.zig");
 const Popup = panel.Popup;
 const Rect = ui.widgets.field.Rect;
@@ -323,6 +324,9 @@ pub fn paintCard(popup: anytype, renderer: *ui.paint.Renderer, m: anytype, scale
             button.paint(renderer, fold_box, .{ .variant = .ghost, .size = .sm, .alignment = .left, .trailing_icon = if (expanded) .chevron_up else .chevron_down, .label = label }, popup.hitGlow(fold_box, .deck_toggle, record.id, popup.listClip()));
         }
         button.paint(renderer, controls.dismiss, .{ .variant = .ghost, .size = .sm, .icon = .close }, popup.hitGlow(controls.dismiss, .notification_dismiss, record.id, popup.listClip()));
+        if (m.countdown(record.id, popup.countdown_painted_ms)) |current| {
+            if (countdown.paint(renderer, controls.dismiss, current) and current.running) popup.countdown_running = true;
+        }
     }
 }
 

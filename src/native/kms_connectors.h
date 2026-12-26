@@ -9,6 +9,7 @@ struct desktop_output_info;
 struct kms_inventory {
   size_t count;
   struct desktop_output_info *outputs; // MAX_HEADS
+  void *refusals; // native_kms_refusals.zig, or NULL
 };
 struct kms_path {
   uint32_t connector, crtc, crtc_index;

@@ -877,3 +877,141 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     assert server.wait(timeout=6) == 0
     assert not path.exists(), "the socket outlived its compositor"
     assert displays.events[-1] == ("released", 0), displays.events[-4:]
+
+
+REFUSED = """[[outputs]]
+name = "NATIVE-1"
+width = 800
+height = 600
+refresh_mhz = 60000
+scale = 1.25
+"""
+
+
+class Refusals:
+    """What the simulated driver refuses from now on: (display, width, clock)."""
+
+    def __init__(self, env):
+        self.path = Path(env["REDIWM_TEST_REFUSED"])
+
+    def set(self, *modes):
+        fresh = self.path.with_name("refused.new")
+        fresh.write_text("".join(f"{display}:{width}:{clock}\n" for display, width, clock in modes))
+        fresh.replace(self.path)
+
+
+def prepare_refused(directory, env, scenario):
+    prepare(directory, env)
+    env["REDIWM_TEST_REFUSED"] = str(directory / f"{scenario}.modes")
+    second = [(1, 1024, 57600), (1, 640, 28800)]
+    first = [(0, 1280, 72000), (0, 1280, 90000), (0, 1024, 57600), (0, 800, 36000)]
+    Refusals(env).set(*{"refused-login": first[3:], "refused-display": second, "refused-all": first + second, "refused-disabled": []}[scenario])
+    if scenario == "refused-login":
+        config = Path(env["REDIWM_CONFIG"])
+        config.write_text(config.read_text() + REFUSED)
+    if scenario == "refused-disabled":
+        config = Path(env["REDIWM_CONFIG"])
+        config.write_text(config.read_text() + '[[outputs]]\nname = "NATIVE-2"\nenabled = false\n')
+
+
+def check_refused(env, binary, server, control, source, commands, monitor, launch, scenario):
+    """A display that does not take its saved mode costs neither the login nor the session."""
+    displays = Displays(control)
+    displays.start()
+    path = Path(env["XDG_RUNTIME_DIR"]) / "rediwm-native-kms.sock"
+    wait(path.exists, "Clint's socket")
+    clint = Clint(path, Path(env["REDIWM_CONFIG"]))
+    for device in (KEYBOARD, MOUSE):
+        source.sendall(struct.pack("=iii", ord("a"), device, 0))
+    wait(lambda: clint.state()["pointers"], "devices")
+    refusals = Refusals(env)
+    before = clint.config.read_bytes()
+    mode = lambda name="NATIVE-1": tuple(clint.output(name)[key] for key in ("enabled", "width", "height", "refresh_mhz"))
+    refused = lambda: displays.count("refused")
+
+    def pause():
+        commands.sendall(b"d")
+        assert commands.recv(32) == b"paused"
+
+    if scenario == "refused-login":
+        # The display's own mode, with the rest of its saved settings.
+        assert mode() == (True, 1280, 800, 60000) and mode("NATIVE-2") == (True, 1024, 768, 60000), (mode(), mode("NATIVE-2"))
+        assert clint.output("NATIVE-1")["scale"] == 1.25
+        assert refused() == 1
+        # The session comes back from another one without asking again.
+        pause()
+        commands.sendall(b"e")
+        wait(lambda: clint.output("NATIVE-1")["enabled"], "display after the return")
+        assert mode() == (True, 1280, 800, 60000) and refused() == 1
+        # Nor for a change of something else, which works.
+        assert clint.ask({"output": {"output": "NATIVE-1", "scale": 1}}) is None
+        assert clint.output("NATIVE-1")["scale"] == 1 and mode()[1] == 1280 and refused() == 1
+        assert clint.saved()["outputs"][0]["width"] == 800, "the saved mode is the user's"
+        # Asked for by name, the answer is honest.
+        saved = clint.config.read_bytes()
+        assert clint.ask({"output": {"output": "NATIVE-1", "width": 800, "height": 600, "refresh_mhz": 60000}}) == "RejectedMode"
+        assert clint.config.read_bytes() == saved and mode() == (True, 1280, 800, 60000)
+        assert clint.ask({"output": {"output": "NATIVE-1", "width": 1280, "height": 800, "refresh_mhz": 75000}}) is None
+        assert mode()[3] == 75000
+
+        # The mode in use stops working while another session is in front.
+        ui = Settings(path, source, launch, [binary.parent / "rediwm-settings", "--page", "displays"], env)
+        saved = clint.config.read_bytes()
+        refusals.set((0, 800, 36000), (0, 1280, 90000))
+        pause()
+        count = refused()
+        commands.sendall(b"e")
+        wait(lambda: mode() == (True, 1280, 800, 60000), "the same size at a calmer rate")
+        assert refused() == count + 1 and clint.config.read_bytes() == saved
+        ui.fills(1280)
+
+        # A refused change, and then the mode from before it is refused too.
+        refusals.set()
+        assert clint.ask({"output": {"output": "NATIVE-1", "width": 1024, "height": 768, "refresh_mhz": 60000}}) is None
+        assert clint.ask({"output": {"output": "NATIVE-1", "width": 1280, "height": 800, "refresh_mhz": 75000}}) is None
+        assert mode()[3] == 75000, "tried again after other settings"
+        saved = clint.config.read_bytes()
+        refusals.set((0, 800, 36000), (0, 1280, 90000))
+        assert clint.ask({"output": {"output": "NATIVE-1", "width": 800, "height": 600, "refresh_mhz": 60000}}) == "RejectedMode"
+        assert mode() == (True, 1280, 800, 60000) and clint.config.read_bytes() == saved
+        ui.fills(1280)
+        assert ui.process.poll() is None, "the app is still there"
+    elif scenario == "refused-disabled":
+        # Switched off by the user, and lit by the greeter. One modeset, for the
+        # display that is on.
+        assert mode() == (True, 1280, 800, 60000) and not mode("NATIVE-2")[0]
+        assert displays.count("enabled") == 1 and ("disabled", 0) in displays.events and refused() == 0, displays.events
+        pause()
+        away = len(displays.events)
+        commands.sendall(b"e")
+        wait(lambda: mode()[0], "the display that is on")
+        assert ("disabled", 0) in displays.events[away:] and not mode("NATIVE-2")[0]
+        assert clint.config.read_bytes() == before
+        assert clint.ask({"output": {"output": "NATIVE-2", "enabled": True}}) is None
+        assert mode("NATIVE-2") == (True, 1024, 768, 60000)
+    else:
+        # The second display takes nothing: it stays off, without the picture
+        # of the session before, and the first one works.
+        assert mode() == (True, 1280, 800, 60000) and not mode("NATIVE-2")[0]
+        # Only the first controller can drive the second display.
+        assert refused() == 2 and ("disabled", 0) in displays.events, displays.events
+        assert clint.config.read_bytes() == before
+        assert clint.ask({"output": {"output": "NATIVE-2", "enabled": True}}) == "RejectedMode"
+        # Another session lights it. The first display comes back anyway, and
+        # that session's picture does not stay on the second one.
+        pause()
+        away = len(displays.events)
+        commands.sendall(b"e")
+        wait(lambda: mode() == (True, 1280, 800, 60000), "the display that works")
+        assert not mode("NATIVE-2")[0] and refused() == 2
+        assert ("disabled", 0) in displays.events[away:], displays.events[away:]
+        # A new cable: plugging it in again is a new start.
+        refusals.set()
+        monitor.sendall(b"1")
+        wait(lambda: len(clint.state()["outputs"]) == 1, "unplugged")
+        monitor.sendall(b"2")
+        wait(lambda: len(clint.state()["outputs"]) == 2 and mode("NATIVE-2") == (True, 1024, 768, 60000), "second display")
+    assert server.poll() is None
+    server.terminate()
+    assert server.wait(timeout=6) == 0
+    assert displays.events[-1] == ("released", 0), displays.events[-4:]

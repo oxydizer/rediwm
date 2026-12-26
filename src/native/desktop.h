@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION, SHORTCUT_RECORD_SCREEN, SHORTCUT_NOOP, SHORTCUT_START, SHORTCUT_POWER, SHORTCUT_MAXIMIZE, SHORTCUT_FULLSCREEN, SHORTCUT_TILE_LEFT, SHORTCUT_TILE_RIGHT, SHORTCUT_TILE_UP, SHORTCUT_TILE_DOWN, SHORTCUT_FOCUS_LEFT, SHORTCUT_FOCUS_RIGHT, SHORTCUT_FOCUS_UP, SHORTCUT_FOCUS_DOWN, SHORTCUT_SPAWN, SHORTCUT_CUSTOM_COMMAND, SHORTCUT_MONITOR, SHORTCUT_WORKSPACE_NEXT, SHORTCUT_WORKSPACE_PREV, SHORTCUT_LAYOUT_MODE, SHORTCUT_LAYOUT_FLOAT, SHORTCUT_LAYOUT_WORKSPACE, SHORTCUT_LAYOUT_ROTATE, SHORTCUT_LAYOUT_SWAP_LEFT, SHORTCUT_LAYOUT_SWAP_RIGHT, SHORTCUT_LAYOUT_SWAP_UP, SHORTCUT_LAYOUT_SWAP_DOWN, SHORTCUT_LAYOUT_RESIZE_LEFT, SHORTCUT_LAYOUT_RESIZE_RIGHT, SHORTCUT_LAYOUT_RESIZE_UP, SHORTCUT_LAYOUT_RESIZE_DOWN, SHORTCUT_WORKSPACE_SELECT_BASE = 1000, SHORTCUT_WORKSPACE_MOVE_BASE = 1100 };
+enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION, SHORTCUT_RECORD_SCREEN, SHORTCUT_NOOP, SHORTCUT_START, SHORTCUT_POWER, SHORTCUT_MAXIMIZE, SHORTCUT_FULLSCREEN, SHORTCUT_TILE_LEFT, SHORTCUT_TILE_RIGHT, SHORTCUT_TILE_UP, SHORTCUT_TILE_DOWN, SHORTCUT_FOCUS_LEFT, SHORTCUT_FOCUS_RIGHT, SHORTCUT_FOCUS_UP, SHORTCUT_FOCUS_DOWN, SHORTCUT_SPAWN, SHORTCUT_CUSTOM_COMMAND, SHORTCUT_MONITOR, SHORTCUT_WORKSPACE_NEXT, SHORTCUT_WORKSPACE_PREV, SHORTCUT_LAYOUT_MODE, SHORTCUT_LAYOUT_FLOAT, SHORTCUT_LAYOUT_WORKSPACE, SHORTCUT_LAYOUT_ROTATE, SHORTCUT_LAYOUT_SWAP_LEFT, SHORTCUT_LAYOUT_SWAP_RIGHT, SHORTCUT_LAYOUT_SWAP_UP, SHORTCUT_LAYOUT_SWAP_DOWN, SHORTCUT_LAYOUT_RESIZE_LEFT, SHORTCUT_LAYOUT_RESIZE_RIGHT, SHORTCUT_LAYOUT_RESIZE_UP, SHORTCUT_LAYOUT_RESIZE_DOWN, SHORTCUT_OPEN_LAUNCHER, SHORTCUT_OPEN_START, SHORTCUT_WORKSPACE_SELECT_BASE = 1000, SHORTCUT_WORKSPACE_MOVE_BASE = 1100 };
 
 /* Trusted shell plain-text field, never a password entry. Coordinates
  * are local to the full desktop or the primary output's panel. */
@@ -213,6 +213,8 @@ int run_kms(int fd, const char *path, const char *socket, const struct desktop_h
 int run_nested(const char *parent, const char *socket, const struct desktop_host *host);
 
 bool desktop_hardware_active(void *server);
+/* Non-input IPC menu opener: refuses live input grabs, lock and absent seat. */
+bool desktop_open_start_menu(void *server, bool launcher);
 bool desktop_keyboard_group_available(void *server);
 bool desktop_set_keyboard_group(void *server, uint32_t group);
 bool desktop_pointer_settings_available(void *server);
@@ -225,6 +227,9 @@ bool desktop_refresh_keyboard(void *server);
 size_t desktop_outputs(void *server, struct desktop_output_info *out, size_t capacity);
 /* Reads monitor_settings and output_scale again and applies them. */
 enum desktop_outputs_result desktop_outputs_apply(void *server);
+/* The same after a refused change. A display that refuses its mode now gets
+ * another one, as at login. */
+enum desktop_outputs_result desktop_outputs_restore(void *server);
 /* Live devices for Settings. Handles are struct libinput_device, borrowed for
  * the call; `token` names the device until it goes. */
 struct desktop_input_device {

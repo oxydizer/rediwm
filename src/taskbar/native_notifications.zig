@@ -3,6 +3,7 @@
 const std = @import("std");
 const ui = @import("ui");
 const view = @import("../notifications/center_view.zig");
+const countdown = @import("../notifications/countdown.zig");
 const Manager = @import("../notifications/native_manager.zig").Manager;
 const panel = @import("../transfers/popup.zig");
 const Box = @import("native.zig").Box;
@@ -14,6 +15,8 @@ const Popup = @This();
 
 manager: ?*Manager = null,
 center: view.State = .{},
+countdown_running: bool = false,
+countdown_painted_ms: i64 = 0,
 open: bool = false,
 box: Box = .{},
 factor: f32 = 1,
@@ -48,6 +51,7 @@ pub fn show(self: *Popup) void {
 pub fn dismiss(self: *Popup) void {
     if (!self.open) return;
     self.open = false;
+    self.countdown_running = false;
     self.pressed = null;
     self.focus = null;
     self.pointer = null;
@@ -73,6 +77,14 @@ pub fn tick(self: *Popup, delay: *c_int) bool {
     changed = changed or self.revision != m.history_revision;
     self.revision = m.history_revision;
     if (m.nextDelay(now)) |next| updateDelay(delay, next);
+    // Only a ring actually painted into the visible popup can request the
+    // existing panel clock. Hidden cards, indefinite expiry and reduced
+    // motion never sustain a redraw loop.
+    if (!self.visible() or m.locked or (!self.open and m.preview.id == null)) self.countdown_running = false;
+    if (self.countdown_running) {
+        if (!countdown.enabled() or countdown.due(now, self.countdown_painted_ms)) changed = true;
+        if (countdown.enabled()) updateDelay(delay, countdown.frame_ms);
+    }
     if (self.open) {
         if (self.focus) |f| if (view.recordHit(f.focus) and self.paint_revision != m.history_revision) {
             self.focus = null;
@@ -284,6 +296,9 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     if (!self.open and colors.notification_bg == null) colors.notification_bg = colors.popup_bg orelse colors.window_bg;
     renderer.palette = colors;
     self.hit_count = 0;
+    const was_countdown_running = self.countdown_running;
+    self.countdown_running = false;
+    self.countdown_painted_ms = ui.anim.nowMs();
     if (self.focus) |f| if (view.recordHit(f.focus) and self.paint_revision != m.history_revision) {
         self.focus = null;
     };
@@ -316,6 +331,12 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
             // Bind dispatch to the revision that actually painted this card.
             self.center.revision = self.paint_revision;
         }
+    }
+    // The panel computes its delay before painting. Wake once when the
+    // first visible ring appears so the next panel step can arm its normal
+    // clock; no history mutation and no separate timer.
+    if (!was_countdown_running and self.countdown_running) {
+        if (m.changed) |callback| callback(m.context);
     }
     return true;
 }
@@ -599,4 +620,75 @@ test "shared notification X and chevron reject a cached front after a newer card
     try std.testing.expect(m.historyIndex(newest) == null);
     try std.testing.expectEqual(@as(usize, 1), m.liveActions(front).len);
     try std.testing.expectEqual(@as(usize, 1), m.liveActions(older).len);
+}
+
+test "native countdown runs only for a painted finite card and uses the panel wake" {
+    const old_enabled = ui.anim.enabled();
+    const old_reduced = ui.anim.reducedMotion();
+    defer {
+        ui.anim.setEnabled(old_enabled);
+        ui.anim.setReducedMotion(old_reduced);
+        ui.anim.setNowMs(null);
+    }
+    ui.anim.setEnabled(true);
+    ui.anim.setReducedMotion(false);
+    ui.anim.setNowMs(1000);
+    const Wake = struct {
+        fn changed(context: ?*anyopaque) void {
+            const count: *usize = @ptrCast(@alignCast(context.?));
+            count.* += 1;
+        }
+    };
+    var wakes: usize = 0;
+    var m: Manager = .{ .allocator = std.testing.allocator, .context = &wakes, .changed = Wake.changed };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "default", .label = "" }};
+    const finite = try m.postNotification("Browser", 0, "", "Finite", "", &actions, 1, false, false, 10000, "browser", null);
+    const indefinite = try m.postNotification("Browser", 0, "", "Retained", "", &actions, 1, false, false, -1, "browser", null);
+    try std.testing.expect(m.countdown(indefinite, 1000) == null);
+    try std.testing.expectEqual(@as(f64, 0.5), m.countdown(finite, 6000).?.fraction);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.show();
+    try renderForTest(&popup, work, anchor);
+    // The finite older row is hidden in the collapsed deck, no timer.
+    try std.testing.expect(!popup.countdown_running);
+    try clickTest(&popup, .deck_toggle, indefinite);
+    ui.anim.setNowMs(2000);
+    _ = popup.center.step(2000, popup.manager);
+    const before = wakes;
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(popup.countdown_running);
+    try std.testing.expectEqual(before + 1, wakes);
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expectEqual(before + 1, wakes);
+    ui.anim.setNowMs(2032);
+    var delay: c_int = 0;
+    try std.testing.expect(popup.tick(&delay));
+    try std.testing.expectEqual(@as(c_int, countdown.frame_ms), delay);
+    try clickTest(&popup, .deck_toggle, indefinite);
+    ui.anim.setNowMs(3000);
+    _ = popup.center.step(3000, popup.manager);
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(!popup.countdown_running);
+    delay = 0;
+    _ = popup.tick(&delay);
+    try std.testing.expect(delay > countdown.frame_ms); // quiet expiry only
+
+    // A finite preview continues to use the true deadline when hovering
+    // extends only the presentation's hold time.
+    popup.dismiss();
+    const preview = try m.postNotification("Other", 0, "", "Timed preview", "", &actions, 1, false, false, 10000, "other", null);
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(popup.countdown_running);
+    try pointAt(&popup, .notification_read, preview);
+    ui.anim.setNowMs(4000);
+    delay = 0;
+    _ = popup.tick(&delay);
+    try std.testing.expectEqual(@as(i64, 9000), m.preview.deadline_ms);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.9), m.countdown(preview, 4000).?.fraction, 0.0001);
+    ui.anim.setReducedMotion(true);
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(!popup.countdown_running);
 }

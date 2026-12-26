@@ -156,7 +156,7 @@ $(out)/kms.zig: $(out)/direct.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmab
 .PHONY: test-kms
 test-kms: $(out)/kms.zig
 	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_kms_modules.zig -Mnative_scene=$< -femit-bin=$(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1)
-	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/kms_outputs.zig -Mnative_scene=$< $(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1)
+	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep kms_refusals -Mroot=../../tests/native_scene/kms_outputs.zig --dep native_scene -Mkms_refusals=../native_kms_refusals.zig -Mnative_scene=$< $(out)/kms-modules-test.o $(shell pkg-config --libs wayland-server pixman-1)
 	zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_kms_repair.zig -Mnative_scene=$<
 
 .PHONY: test-transactions
@@ -226,8 +226,9 @@ test-capture: $(out)/seat.zig $(out)/ext-foreign-list.o $(out)/capture-source.o 
 # Replays use a dummy keymap descriptor. Isolate stdin and inherited FDs so
 # their recorded traces do not depend on the invoking terminal or test runner.
 .PHONY: test-seat test-pointer
+test-seat: seat_test_root := ../native_seat_test.zig
 test-seat test-pointer: test-%: $(out)/seat.zig $(pointer_objects)
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../native_$*.zig -Mnative_scene=$< -femit-bin=$(out)/$*-test.o
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene -Mroot=$(or $(seat_test_root),../native_$*.zig) -Mnative_scene=$< -femit-bin=$(out)/$*-test.o
 	python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, close_fds=True).returncode)' zig test $(ZIG_FLAGS) -lc --dep native_scene -Mroot=../../tests/native_scene/$*.zig -Mnative_scene=$< $(out)/$*-test.o $(filter %.o,$^) $(shell pkg-config --libs wayland-client wayland-server pixman-1)
 
 # Fake syncobj and renderer calls, real descriptors. No device node is opened.

@@ -1,6 +1,8 @@
 // Replays one long pseudo-random session through the seat. Every protocol
 // event, collaborator call and the resulting seat state feed a trace hash.
-// The expected hash was recorded from the original seat.c at 49a3a2cd.
+// The original seat.c trace at 49a3a2cd was 12530981220707638625.
+// Intentional pointer activation now raises/repaints after the first press
+// delivery; the dedicated tests below fence that behavioral change.
 const std = @import("std");
 const c = @import("native_scene");
 const trace = @import("trace.zig");
@@ -10,7 +12,7 @@ const Seat = c.struct_seat;
 const Server = c.struct_server;
 const Resource = trace.Resource;
 const Fixed = c.wl_fixed_t;
-const recorded: u64 = 12530981220707638625;
+const recorded: u64 = 15470512699667004836;
 
 const Call = enum {
     repaint,
@@ -148,8 +150,17 @@ export fn idle_activity(_: *Seat) void {
 export fn idle_sync(_: *Seat) void {
     log(.idle_sync, .{});
 }
-export fn pointer_sync(_: *Seat) void {
+// The focused regression models the real pointer module's current lock.
+var fixture_locked = false;
+export fn pointer_holds_focus(seat: *const Seat) bool {
+    return fixture_locked and seat.active and seat.inside and seat.hover == &surfaces[0] and seat.focus == &surfaces[0] and seat.grab.target == null and seat.transfer == null;
+}
+export fn pointer_sync(seat: *Seat) void {
     log(.pointer_sync, .{});
+    if (fixture_locked and !pointer_holds_focus(seat)) {
+        fixture_locked = false;
+        seat.protocols.active = null;
+    }
 }
 export fn pointer_finish(_: *Seat) void {
     log(.pointer_finish, .{});
@@ -223,6 +234,7 @@ export fn layer_accepts_focus(surface: *Surface) bool {
     return surface.layer == null or exclusive != null;
 }
 export fn remember_input(_: *Seat, resource: Resource, serial: u32) void {
+    if (RimProbe.enabled and (number(resource) == 12 or number(resource) == 13)) RimProbe.remembered[number(resource) - 12] += 1;
     log(.remember, .{ number(resource), serial });
 }
 export fn seat_reset_scroll(_: *Seat) void {
@@ -306,9 +318,36 @@ export fn window_focus(_: *Server, surface: [*c]Surface) void {
 export fn window_minimize(surface: [*c]Surface) void {
     log(.window_minimize, .{index(surface)});
     surface.*.minimized = true;
+    // Match window_minimize -> repaint -> sceneChanged before returning.
+    if (RimProbe.enabled and surface == &surfaces[0]) {
+        under = 1;
+        surface.*.root = null;
+        server.seat.*.selected = &surfaces[1];
+        server.sync_focus.?(server.seat);
+    }
+}
+var raise_probe = false;
+var raised: i64 = -1;
+var wire_buttons: usize = 0;
+var last_button_slot: usize = 0;
+var buttons_before_raise: usize = 0;
+var serial_before_raise: u32 = 0;
+var redirect_after_raise: ?usize = null;
+fn observeButtonWire(slot: usize, opcode: u32) usize {
+    if ((slot == 12 or slot == 13) and opcode == c.WL_POINTER_BUTTON) {
+        wire_buttons += 1;
+        last_button_slot = slot;
+    }
+    return 0;
 }
 export fn window_raise(surface: [*c]Surface) void {
     log(.window_raise, .{index(surface)});
+    if (raise_probe) {
+        raised = index(surface);
+        buttons_before_raise = wire_buttons;
+        serial_before_raise = @as(*Seat, server.seat).press_serial;
+        if (redirect_after_raise) |next| under = next;
+    }
 }
 export fn window_refresh(_: *Server) void {
     log(.window_refresh, .{});
@@ -1718,4 +1757,282 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     shortcut = c.SHORTCUT_NONE;
     under = 0;
     Fixture.mods = 0;
+}
+
+const RimProbe = struct {
+    var enabled = false;
+    var wire: [2]usize = .{ 0, 0 };
+    var remembered: [2]usize = .{ 0, 0 };
+    fn event(id: usize, opcode: u32) usize {
+        if ((id == 12 or id == 13) and opcode == c.WL_POINTER_BUTTON) wire[id - 12] += 1;
+        return 0;
+    }
+    fn button(seat: *Seat, code: u32, down: bool) void {
+        c.seat_button(seat, null, 0, 1, code, @intFromBool(down));
+    }
+};
+export fn bottom_control() ?*Surface {
+    return if (RimProbe.enabled) &surfaces[0] else null;
+}
+
+test "minimizing A by its rim cannot give B a release or input serial" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    const saved = trace.event_arguments;
+    trace.event_arguments = RimProbe.event;
+    defer trace.event_arguments = saved;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    popup = null;
+    panel = false;
+    menu = false;
+    modal = null;
+    exclusive = null;
+    under = null;
+    defer under = null;
+    surfaces[1].owner = null;
+    seat.observed |= c.WL_SEAT_CAPABILITY_POINTER;
+    device(0, 0);
+    device(0, 1);
+    RimProbe.enabled = true;
+    defer RimProbe.enabled = false;
+    RimProbe.wire = @splat(0);
+    RimProbe.remembered = @splat(0);
+    // Losing the target or keyboard cancels the action, not ownership.
+    const Cancel = enum { unmap, keyboard, lock };
+    for (std.enums.values(Cancel)) |why| {
+        RimProbe.button(seat, 272, true);
+        try expect(seat.band_buttons and seat.grab.target == &surfaces[0]);
+        switch (why) {
+            .unmap => server.forget_grab.?(seat, &surfaces[0]),
+            .keyboard => c.seat_keyboard_events.leave.?(seat, null, 0, null),
+            .lock => {
+                server.locker = &server.guard;
+                server.reset_input.?(seat);
+            },
+        }
+        try expect(seat.band_buttons and seat.buttons == 1 and seat.grab.target == null);
+        RimProbe.button(seat, 272, false);
+        try expect(!seat.band_buttons and seat.buttons == 0 and !surfaces[0].minimized);
+        server.locker = null;
+        seat.active = true;
+        server.sync_focus.?(seat);
+    }
+    // Parent leave resets the entire pointer stream, including ownership.
+    RimProbe.button(seat, 272, true);
+    c.seat_leave(seat, null, 0, null);
+    try expect(!seat.band_buttons and seat.buttons == 0 and seat.grab.target == null);
+    c.seat_enter(seat, null, 1, null, 0, 0);
+    // A chord cancels the click but all its buttons remain compositor-owned.
+    for ([_]bool{ false, true }) |left_first| {
+        RimProbe.button(seat, 272, true);
+        RimProbe.button(seat, 273, true);
+        RimProbe.button(seat, if (left_first) 272 else 273, false);
+        try expect(seat.buttons == 1);
+        RimProbe.button(seat, if (left_first) 273 else 272, false);
+        try expect(seat.buttons == 0 and seat.grab.target == null and !surfaces[0].minimized);
+    }
+    RimProbe.button(seat, 272, true);
+    try expect(seat.grab.target == &surfaces[0] and seat.buttons == 1);
+    RimProbe.button(seat, 272, false);
+    try expect(surfaces[0].minimized and seat.hover == &surfaces[1] and seat.focus == &surfaces[1]);
+    try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.wire);
+    try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.remembered);
+    try expect(seat.menu_release_serial == 0 and seat.buttons == 0);
+    // A regular press and release still go to B after the consumed interval.
+    RimProbe.button(seat, 272, true);
+    try expect(seat.press_serial != 0);
+    RimProbe.button(seat, 272, false);
+    try std.testing.expectEqualDeep([2]usize{ 0, 2 }, RimProbe.wire);
+    try std.testing.expectEqualDeep([2]usize{ 0, 2 }, RimProbe.remembered);
+}
+
+test "physical first press raises the managed modal target only after the original pointer delivery" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.keymap = std.c.dup(0);
+    try expect(seat.keymap >= 0);
+    seat.inside = true;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = 1;
+    defer modal = null;
+    inside_target = true;
+    seat.touch.emulating = false;
+    trace.listener(c.struct_wl_seat_listener, 1).capabilities.?(seat, trace.proxy(c.struct_wl_seat, 1), c.WL_SEAT_CAPABILITY_POINTER);
+    device(0, 0);
+    device(0, 1);
+    try expect(slots[12].requests != null and slots[13].requests != null);
+    seat.selected = &surfaces[0];
+    server.sync_focus.?(seat);
+    try expect(seat.hover == &surfaces[0] and seat.selected == &surfaces[1]);
+    const old_hook = trace.event_arguments;
+    trace.event_arguments = observeButtonWire;
+    defer trace.event_arguments = old_hook;
+    raise_probe = true;
+    defer raise_probe = false;
+    redirect_after_raise = 1; // A changed scene hit must not steal the held press.
+    defer redirect_after_raise = null;
+    raised = -1;
+    wire_buttons = 0;
+    const raises = calls.count(.window_raise);
+    const paints = calls.count(.repaint);
+    c.seat_button(seat, null, 5, 5, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(raised == 1 and calls.count(.window_raise) == raises + 1);
+    try expect(calls.count(.repaint) == paints + 1);
+    try expect(buttons_before_raise == 1 and serial_before_raise == seat.press_serial and seat.press_serial != 0);
+    try expect(last_button_slot == 12 and seat.hover == &surfaces[0] and seat.buttons == 1);
+    c.seat_button(seat, null, 6, 6, 273, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    try expect(calls.count(.window_raise) == raises + 1 and wire_buttons == 2 and last_button_slot == 12);
+    c.seat_button(seat, null, 7, 7, 273, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    c.seat_button(seat, null, 8, 8, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(wire_buttons == 4 and last_button_slot == 12 and seat.buttons == 0);
+    try expect(calls.count(.window_raise) == raises + 1 and seat.hover == &surfaces[1]);
+}
+
+test "first press leaves popup layer lock and unmanaged selection ordering alone" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.keymap = std.c.dup(0);
+    try expect(seat.keymap >= 0);
+    seat.inside = true;
+    panel = false;
+    menu = false;
+    exclusive = null;
+    popup = null;
+    modal = null;
+    inside_target = true;
+    defer {
+        under = null;
+        popup = null;
+        exclusive = null;
+    }
+    const raises = calls.count(.window_raise);
+    for (0..4) |mode| {
+        server.locker = null;
+        server.layer_count = 0;
+        popup = null;
+        exclusive = null;
+        surfaces[5].x_unmanaged = false;
+        switch (mode) {
+            0 => {
+                popup = 4;
+                under = 4;
+                surfaces[4].root = &surfaces[0];
+            },
+            1 => {
+                server.layer_count = 1;
+                exclusive = 3;
+                under = 0;
+            },
+            2 => {
+                server.locker = &server.guard;
+                under = 2;
+            },
+            3 => {
+                surfaces[5].x_unmanaged = true;
+                under = 5;
+            },
+            else => unreachable,
+        }
+        server.sync_focus.?(seat);
+        c.seat_button(seat, null, 10, 10, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+        c.seat_button(seat, null, 11, 11, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+        try expect(calls.count(.window_raise) == raises);
+    }
+}
+
+test "locked pointer retains focus through scene occlusion until keyboard focus genuinely changes" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    defer {
+        fixture_locked = false;
+        under = null;
+    }
+    popup = null;
+    panel = false;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = std.c.dup(0);
+    try expect(seat.keymap >= 0);
+    surfaces[1].owner = null;
+    seat.selected = &surfaces[0];
+    seat.focus = &surfaces[0];
+    seat.hover = &surfaces[0];
+    seat.x = c.wl_fixed_from_int(30);
+    seat.y = c.wl_fixed_from_int(40);
+    seat.sx = c.wl_fixed_from_int(10);
+    seat.sy = c.wl_fixed_from_int(20);
+    seat.protocols.active = @ptrCast(&opaque_slot);
+    fixture_locked = true;
+    under = 1;
+    // An unrelated scene change places another window beneath the stationary
+    // locked cursor. Neither pointer focus nor client-local coordinates move.
+    const serials = trace.wire.count(.serial);
+    const events = trace.wire.count(.event);
+    server.sync_focus.?(seat);
+    try expect(fixture_locked and seat.hover == &surfaces[0] and seat.focus == &surfaces[0]);
+    try expect(seat.sx == c.wl_fixed_from_int(10) and seat.sy == c.wl_fixed_from_int(20));
+    try expect(trace.wire.count(.serial) == serials and trace.wire.count(.event) == events);
+    // A genuine selection change releases the lock and repicks in this same
+    // sync; the old game must not retain a stale pointer on the next event.
+    server.pending_focus = surfaces[1].map_id;
+    server.sync_focus.?(seat);
+    try expect(!fixture_locked and seat.protocols.active == null);
+    try expect(seat.focus == &surfaces[1] and seat.hover == &surfaces[1]);
+}
+
+fn retirementPublish(_: [*c]Server) callconv(.c) bool {
+    return true;
+}
+
+test "unhinted lock retirement repicks the occluding client without synthetic motion or repeated sync" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    defer {
+        for (12..14) |i| if (slots[i].requests != null) trace.wl_resource_destroy(&slots[i].resource);
+        under = null;
+    }
+    server.publish = retirementPublish;
+    popup = null;
+    panel = false;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    fixture_locked = false;
+    seat.active = true;
+    seat.inside = true;
+    seat.observed = c.WL_SEAT_CAPABILITY_POINTER;
+    seat.focus = &surfaces[0];
+    seat.hover = &surfaces[0];
+    seat.x = c.wl_fixed_from_int(30);
+    seat.y = c.wl_fixed_from_int(40);
+    seat.protocols.active = null;
+    device(0, 0);
+    device(0, 1);
+    under = 1;
+    const events = trace.wire.count(.event);
+    const serials = trace.wire.count(.serial);
+    const syncs = calls.count(.pointer_sync);
+    c.seat_pointer_lock_released(seat);
+    try expect(seat.hover == &surfaces[1] and seat.focus == &surfaces[0]);
+    // v3 leave, v9 enter + frame, no synthetic motion.
+    try expect(trace.wire.count(.event) == events + 3 and trace.wire.count(.serial) == serials + 2);
+    try expect(calls.count(.pointer_sync) == syncs + 1);
+    c.seat_pointer_lock_released(seat);
+    try expect(trace.wire.count(.event) == events + 3 and trace.wire.count(.serial) == serials + 2);
+    try expect(calls.count(.pointer_sync) == syncs + 1);
 }

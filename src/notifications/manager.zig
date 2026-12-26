@@ -363,6 +363,12 @@ pub const Manager = struct {
         return &.{};
     }
 
+    pub fn countdown(self: *Manager, id: u32, now_ms: i64) ?@import("countdown.zig").Sample {
+        if (self.findToast(id)) |toast| return toast.countdown(now_ms);
+        if (self.historyIndex(id)) |i| return self.history.items[i].countdown(now_ms);
+        return null;
+    }
+
     pub fn invokeAction(self: *Manager, id: u32, action_key: []const u8) void {
         if (self.server.locker != null) return;
         for (self.liveActions(id)) |action| {
@@ -471,7 +477,6 @@ pub const Manager = struct {
     }
 
     pub fn tick(self: *Manager, output: *Output, now_ms: i64) bool {
-        _ = output;
         var animating = false;
 
         // Quiet notifications never need a scene, but their timers still
@@ -568,7 +573,8 @@ pub const Manager = struct {
                 if (out.taskbar) |bar| {
                     if (bar.itemBox(.notifications)) |anchor| {
                         toast.updateAge(now_ms);
-                        if (toast.dirty) toast.paintContent(scale, self.allocator);
+                        const countdown_animating = toast.updateCountdown(now_ms);
+                        if (toast.dirty) toast.paintContent(scale, self.allocator, now_ms);
                         const fold = self.preview.foldProgress(now_ms);
                         const alpha = toast.opacity(now_ms) * (1 - fold);
                         const cx: f32 = @floatFromInt(anchor.x + @divTrunc(anchor.width, 2));
@@ -580,7 +586,7 @@ pub const Manager = struct {
                         toast.buffer_node.setOpacity(alpha);
                         toast.buffer_node.node.setEnabled(alpha > 0);
                         _ = toast.slide.sampleChanged(now_ms, anim.quantum_alpha);
-                        animating = self.preview.needsAnimation() or !toast.slide.settled(now_ms);
+                        animating = self.preview.needsAnimation() or !toast.slide.settled(now_ms) or (countdown_animating and output == out);
                     } else self.clearPreview();
                 } else self.clearPreview();
             } else self.clearPreview();

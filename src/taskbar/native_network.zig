@@ -612,6 +612,17 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     r.fillRect(0, 0, width, self.height, .{ .color = palette.popup_bg orelse palette.window_bg, .radius = palette.calendar_radius, .border_width = 1, .border_color = palette.border });
     label(&r, rect(24, 14, 180, 42), if (self.mode == .wifi) i18n.tr("Wi-Fi") else i18n.tr("Ethernet"), 23, palette.window_fg, true);
     const m = self.manager;
+    if (self.mode == .wifi and self.wifiEnabled() and m.?.searching()) {
+        // Sonar writes premultiplied pixels into a transparent layer.
+        // Use its settled map on service updates without a sweep timer.
+        const sonar = @import("../network/sonar.zig");
+        const side = 48;
+        var layer: [side * side]u32 = @splat(0);
+        var map = ui.paint.Renderer.init(&layer, side, side, side / sonar.size);
+        sonar.paint(&map, m.?.networks[0..m.?.count], null);
+        const inset = (sonar.size - side) / 2;
+        r.drawImageSmooth(100 + inset, 8 + inset, side, side, 0, .{ .pixels = &layer, .width = side, .height = side });
+    }
     for (self.hits[0..self.hit_count]) |entry| switch (entry.action) {
         .toggle => widgets.toggle.paint(&r, entry.rect, .{ .style = .settings, .on = if (m) |manager| manager.enabled else false, .focused = self.highlighted(.toggle), .disabled = !entry.enabled }),
         .scan => widgets.button.paint(&r, entry.rect, .{ .variant = .ghost, .leading_icon = .refresh, .label = i18n.tr("Scan") }, self.buttonLook(entry)),
@@ -775,6 +786,19 @@ test "native network view confirms stable identity, masks credentials, and sends
     const work: Box = .{ .width = 900, .height = 650 };
     const anchor: Box = .{ .x = 800, .y = 650, .width = 36, .height = 36 };
     popup.layout(work, anchor, .bottom);
+    {
+        const raster = try t.allocator.alloc(u32, @intCast(popup.box.width * popup.box.height));
+        defer t.allocator.free(raster);
+        const center: usize = @intCast(35 * popup.box.width + 127);
+        try t.expect(popup.paint(raster.ptr));
+        const idle = raster[center];
+        m.scanning = true;
+        try t.expect(popup.paint(raster.ptr));
+        try t.expect(idle != raster[center]);
+        m.scanning = false;
+        try t.expect(popup.paint(raster.ptr));
+        try t.expectEqual(idle, raster[center]);
+    }
     const pointer_x = @as(f64, @floatFromInt(popup.box.x)) + 80 * popup.factor;
     const pointer_y = @as(f64, @floatFromInt(popup.box.y)) + (header + 20) * popup.factor;
     _ = popup.motion(pointer_x, pointer_y, true);

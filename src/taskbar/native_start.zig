@@ -18,9 +18,12 @@ const Start = @This();
 const a = std.heap.c_allocator;
 const icons = @import("../icon_service.zig");
 
+pub const Mode = enum { start, launcher };
+
 const Action = union(enum) { launch: usize, pin: usize, forget: usize, show: view.View, power, settings };
 
 open: bool = false,
+mode: Mode = .start,
 ime_epoch: u64 = 0,
 power_available: bool = false,
 power_requested: bool = false,
@@ -89,12 +92,17 @@ fn rememberCatalog(self: *Start, app: *const App) void {
 }
 
 pub fn show(self: *Start, app: *App) void {
+    self.showMode(app, .start);
+}
+
+pub fn showMode(self: *Start, app: *App, mode: Mode) void {
     self.model.category = .apps; // Search only the actual app catalog.
     self.settings_requested = false;
     self.model.history = &self.history;
     self.model.setQuery("", app.catalog) catch return;
     self.rememberCatalog(app);
     if (app.catalog.len == 0) app.worker.enqueue(.{ .kind = .catalog, .path = "" });
+    self.mode = mode;
     self.view_mode = if (self.history.isEmpty()) .all else .home;
     self.ime_epoch +%= 1;
     _ = self.dispatcher.setPreedit("", 0);
@@ -144,6 +152,10 @@ fn showingHome(self: *const Start) bool {
     return self.view_mode == .home and !self.searching();
 }
 
+fn pairedRows(self: *const Start) bool {
+    return self.mode == .launcher and !self.searching() and !self.showingHome();
+}
+
 fn noteActivity(self: *Start) void {
     // Give shared hover animations time to settle, without an idle frame loop.
     self.active_until = ui.anim.nowMs() + 180;
@@ -173,19 +185,37 @@ fn nextDelay(delay: *c_int, value: c_int) void {
 
 pub fn layout(self: *Start, work: Box, anchor: Box, output: Box) void {
     if (!self.open or work.width <= 0 or work.height <= 0) {
-        self.box = .{};
+        if (self.open and self.mode == .launcher) self.dismiss() else self.box = .{};
         return;
     }
-    const wanted = size.wanted(ui.theme.global, @floatFromInt(output.width), @floatFromInt(output.height));
-    const width = @min(work.width, @max(1, @as(i32, @intFromFloat(@max(320, wanted.width)))));
-    const height = @min(work.height, @max(1, @as(i32, @intFromFloat(@max(240, wanted.height)))));
-    const changed_size = self.box.width != width or self.box.height != height;
-    self.box = .{
-        .x = std.math.clamp(anchor.x, work.x, work.x + work.width - width),
-        .y = std.math.clamp(anchor.y, work.y, work.y + work.height - height),
-        .width = width,
-        .height = height,
+    const next: Box = if (self.mode == .launcher) blk: {
+        const wanted = size.launcherWanted(ui.theme.global);
+        const rect = @import("../start_menu/launcher_geometry.zig").centered(
+            .{ .x = work.x, .y = work.y, .width = work.width, .height = work.height },
+            .{ .x = output.x, .y = output.y, .width = output.width, .height = output.height },
+            wanted.width,
+            wanted.height,
+        );
+        break :blk .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
+    } else blk: {
+        const wanted = size.wanted(ui.theme.global, @floatFromInt(output.width), @floatFromInt(output.height));
+        const width = @min(work.width, @max(1, @as(i32, @intFromFloat(@max(320, wanted.width)))));
+        const height = @min(work.height, @max(1, @as(i32, @intFromFloat(@max(240, wanted.height)))));
+        break :blk .{
+            .x = std.math.clamp(anchor.x, work.x, work.x + work.width - width),
+            .y = std.math.clamp(anchor.y, work.y, work.y + work.height - height),
+            .width = width,
+            .height = height,
+        };
     };
+    if (next.width <= 0 or next.height <= 0) {
+        self.dismiss();
+        return;
+    }
+    const width = next.width;
+    const height = next.height;
+    const changed_size = self.box.width != width or self.box.height != height;
+    self.box = next;
     if (!changed_size and !self.rebuild and self.root != null) return;
     self.buildTree() catch |err| {
         std.log.warn("build native Start view: {t}", .{err});
@@ -261,7 +291,7 @@ fn buildTree(self: *Start) !void {
     const mem = self.arena.allocator();
     const width: f32 = @floatFromInt(self.box.width);
     const height: f32 = @floatFromInt(self.box.height);
-    self.columns = @intFromFloat(std.math.clamp(@floor((width - 2 * view.body_pad_x) / 100), 1, 8));
+    self.columns = view.columnsFor(width, self.mode == .launcher);
     var spec: view.Spec = .{
         .width = width,
         .columns = self.columns,
@@ -271,13 +301,15 @@ fn buildTree(self: *Start) !void {
         .anchor = self.anchor_pos,
         .settings_available = self.settings_available,
         .power_available = self.power_available,
+        .tab_hint = self.mode == .launcher,
+        .two_column_rows = self.pairedRows(),
         .callbacks = self.callbacks(),
     };
     const results = self.model.results;
     const indices = try mem.alloc(usize, results.len);
     if (self.showingHome()) {
         const pins = self.history.resolve(results, true, indices);
-        const recents = self.history.resolve(results, false, indices[pins..][0..@min(self.columns * 3, results.len - pins)]);
+        const recents = self.history.resolve(results, false, indices[pins..][0..@min(self.columns * @as(usize, if (self.mode == .launcher) 2 else 3), results.len - pins)]);
         self.indices = indices[0 .. pins + recents];
         const items = try mem.alloc(view.Item, self.indices.len);
         for (self.indices, items) |index, *item| item.* = self.itemFor(index);
@@ -316,7 +348,9 @@ fn buildTree(self: *Start) !void {
     self.dispatcher.focused = findNamed(root, "search_input");
     if (self.resultsWidget()) |viewport| {
         Scroll.scrollBy(viewport, old_scroll);
-        if (self.ensure_selection) if (findItem(root, self.model.selected_index)) |item| Scroll.ensureVisibleChild(viewport, item);
+        if (self.ensure_selection) if (findItem(root, self.model.selected_index)) |item| {
+            Scroll.ensureVisibleChild(viewport, if (self.pairedRows()) item.parent orelse item else item);
+        };
     }
     if (self.pointer) |point| {
         self.dispatcher.pointerMotion(root, point[0], point[1]);
@@ -541,13 +575,28 @@ fn navigate(self: *Start, delta: isize) void {
 pub fn key(self: *Start, app: *App, sym: u32, text: []const u8, ctrl: bool, shift: bool) void {
     const root = if (self.root) |*root| root else return;
     self.noteActivity();
+    if (self.pairedRows() and !ctrl and !shift and (sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right)) {
+        self.navigate(if (sym == c.XKB_KEY_Left) -1 else 1);
+        return;
+    }
+    const list_stride: isize = if (self.pairedRows()) 2 else 1;
     switch (sym) {
-        c.XKB_KEY_Escape => self.dismiss(),
+        c.XKB_KEY_Escape => if (self.mode == .launcher and self.searching()) {
+            self.model.setQuery("", app.catalog) catch {
+                self.dismiss();
+                return;
+            };
+            self.cursor = 0;
+            self.anchor_pos = null;
+            self.rebuild = true;
+            self.reset_scroll = true;
+            self.ensure_selection = true;
+        } else self.dismiss(),
         c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => if (std.mem.indexOfScalar(usize, self.indices, self.model.selected_index) != null) self.launch(app, self.model.selected_index),
-        c.XKB_KEY_Up => self.navigate(if (self.showingHome()) -@as(isize, @intCast(self.columns)) else -1),
-        c.XKB_KEY_Down => self.navigate(if (self.showingHome()) @as(isize, @intCast(self.columns)) else 1),
-        c.XKB_KEY_Page_Up => self.navigate(-5),
-        c.XKB_KEY_Page_Down => self.navigate(5),
+        c.XKB_KEY_Up => self.navigate(if (self.showingHome()) -@as(isize, @intCast(self.columns)) else -list_stride),
+        c.XKB_KEY_Down => self.navigate(if (self.showingHome()) @as(isize, @intCast(self.columns)) else list_stride),
+        c.XKB_KEY_Page_Up => self.navigate(-5 * list_stride),
+        c.XKB_KEY_Page_Down => self.navigate(5 * list_stride),
         c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab => {
             self.pending = .{ .show = if (self.view_mode == .home) .all else .home };
             self.apply(app);
@@ -647,7 +696,7 @@ pub fn snapshot(self: *Start, mem: std.mem.Allocator) ?Inspection.MenuState {
     const viewport = self.resultsWidget() orelse return null;
     var rows: std.ArrayList(Inspection.MenuRow) = .empty;
     self.appendRows(viewport, viewport, mem, &rows) catch return null;
-    return .{ .kind = "start", .rows = rows.items };
+    return .{ .kind = if (self.mode == .launcher) "launcher" else "start", .rows = rows.items };
 }
 
 test "native Start view uses production controls, query, clipped rows and history tiles" {
@@ -665,6 +714,7 @@ test "native Start view uses production controls, query, clipped rows and histor
     menu.show(&app);
     menu.layout(work, anchor, output);
     try std.testing.expect(menu.open and menu.root != null);
+    try std.testing.expectEqual(@as(usize, 4), menu.columns);
     const root = &menu.root.?;
     try std.testing.expectEqual(view.View.all, menu.view_mode);
     for ([_][]const u8{ "search_input", "results", "view_home", "view_all", "settings", "power" }) |name|
@@ -835,4 +885,82 @@ test "native Start view opens the available Settings footer" {
     start.button(&app, true);
     start.button(&app, false);
     try std.testing.expect(start.settings_requested and !start.open);
+}
+
+test "native Start view launcher is centered, paired rows and separate from Start" {
+    const t = std.testing;
+    const old_width = ui.theme.global.start_menu_width;
+    const old_height = ui.theme.global.start_menu_max_height;
+    defer {
+        ui.theme.global.start_menu_width = old_width;
+        ui.theme.global.start_menu_max_height = old_height;
+    }
+    ui.theme.global.start_menu_width = 0;
+    ui.theme.global.start_menu_max_height = 0;
+    const entries = [_]@import("../start_menu/applications.zig").AppEntry{
+        .{ .id = "alpha.desktop", .desktop_file_path = "/alpha.desktop", .name = "Alpha", .exec = "alpha" },
+        .{ .id = "beta.desktop", .desktop_file_path = "/beta.desktop", .name = "Beta", .exec = "beta" },
+        .{ .id = "gamma.desktop", .desktop_file_path = "/gamma.desktop", .name = "Gamma", .exec = "gamma" },
+    };
+    var app: App = .{ .worker = undefined, .catalog = &entries };
+    defer app.deinit();
+    var menu: Start = .{};
+    defer menu.deinit();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    const output: Box = .{ .width = 1200, .height = 800 };
+    const work: Box = .{ .width = 1200, .height = 760 };
+    const anchor: Box = .{ .x = 12, .y = 760, .width = 40, .height = 40 };
+    menu.showMode(&app, .launcher);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(Mode.launcher, menu.mode);
+    try t.expectEqual(Box{ .x = 216, .y = 130, .width = 768, .height = 540 }, menu.box);
+    try t.expectEqual(@as(usize, 6), menu.columns);
+    try t.expect(findNamed(&menu.root.?, "row_pair") != null);
+    try t.expectEqualStrings("launcher", menu.snapshot(mem).?.kind);
+    try t.expectEqualStrings("Alpha", menu.model.results[menu.model.selected_index].name);
+    menu.key(&app, c.XKB_KEY_Down, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqualStrings("Gamma", menu.model.results[menu.model.selected_index].name);
+    menu.key(&app, c.XKB_KEY_Up, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqualStrings("Alpha", menu.model.results[menu.model.selected_index].name);
+    menu.key(&app, c.XKB_KEY_Right, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(@as(usize, 1), menu.model.selected_index);
+    // A search renders a single column: arrow keys step one result and
+    // Left returns to caret editing rather than changing result selection.
+    menu.key(&app, c.XKB_KEY_a, "a", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(@as(usize, 3), menu.indices.len);
+    try t.expect(findNamed(&menu.root.?, "row_pair") == null);
+    try t.expectEqual(menu.indices[0], menu.model.selected_index);
+    menu.key(&app, c.XKB_KEY_Down, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(menu.indices[1], menu.model.selected_index);
+    menu.key(&app, c.XKB_KEY_Up, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(menu.indices[0], menu.model.selected_index);
+    menu.key(&app, c.XKB_KEY_Left, "", false, false);
+    try t.expectEqual(@as(usize, 0), menu.cursor);
+    try t.expectEqual(menu.indices[0], menu.model.selected_index);
+    menu.key(&app, c.XKB_KEY_a, "", true, false);
+    menu.key(&app, c.XKB_KEY_g, "g", false, false);
+    menu.layout(work, anchor, output);
+    try t.expectEqualStrings("g", menu.model.query.items);
+    try t.expect(findNamed(&menu.root.?, "row_pair") == null);
+    try t.expectEqualStrings("start/app/gamma.desktop", menu.snapshot(mem).?.rows[0].id);
+    menu.key(&app, c.XKB_KEY_Escape, "", false, false);
+    menu.layout(work, anchor, output);
+    try t.expect(menu.open);
+    try t.expectEqualStrings("", menu.model.query.items);
+    menu.key(&app, c.XKB_KEY_Escape, "", false, false);
+    try t.expect(!menu.open);
+    menu.show(&app);
+    menu.layout(work, anchor, output);
+    try t.expectEqual(Mode.start, menu.mode);
+    try t.expectEqual(anchor.x, menu.box.x);
+    try t.expectEqualStrings("start", menu.snapshot(mem).?.kind);
+    try t.expect(findNamed(&menu.root.?, "row_pair") == null);
 }

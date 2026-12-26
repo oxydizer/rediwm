@@ -87,6 +87,8 @@ pub const Controller = struct {
     enabled: bool = false,
     // A blank frame proved the mode, before the first real one.
     tried: bool = false,
+    // The driver took neither the mode nor this display's first frame.
+    refused: bool = false,
     // From the settings; the controller may not have it.
     wanted_white: f32 = 0,
     pending: bool = false,
@@ -291,12 +293,20 @@ pub const Controller = struct {
 
     fn modeset(self: *Controller, fb: u32) bool {
         const path = &self.path;
-        return c.drmModeSetCrtc(self.kms.fd, path.crtc, fb, 0, 0, &path.connector, 1, &path.timing) == 0;
+        if (c.drmModeSetCrtc(self.kms.fd, path.crtc, fb, 0, 0, &path.connector, 1, &path.timing) == 0) {
+            self.refused = false;
+            return true;
+        }
+        // Losing the card is not about the mode.
+        self.refused = switch (std.c.errno(@as(c_int, -1))) {
+            .ACCES, .PERM, .NODEV, .BADF => false,
+            else => true,
+        };
+        return false;
     }
 
-    // Asks the driver for the mode with a buffer nobody has drawn to. Refusal
-    // here still leaves room to return to the previous settings; a refusal
-    // of the first real frame ends the session.
+    // Asks the driver for the mode with a buffer nobody has drawn to, so that
+    // a change someone asked for is shown whole or not at all.
     pub fn tryMode(self: *Controller) bool {
         self.tried = self.modeset(self.buffers[0].fb);
         return self.tried;
