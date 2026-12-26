@@ -536,14 +536,38 @@ extern fn bandHit(server: *Server, x: f64, y: f64) i32;
 extern fn fixtureAccent(enabled: bool) void;
 
 test "actual snap preview scene produces exact scaled pixels, damage and transparent input" {
-    try scaledWindow(false);
+    try scaledWindow(.preview);
 }
 
 test "border rim covers only exterior pixels and click queues inset tile then exact floating restore" {
-    try scaledWindow(true);
+    try scaledWindow(.controls);
 }
 
-fn scaledWindow(controls: bool) !void {
+extern fn fixtureStyle(width: i32, fill: u32) void;
+
+test "125 percent fixed rims follow acquired maximized and tiled configures across reload" {
+    try scaledWindow(.maximized);
+    try scaledWindow(.tiled);
+}
+
+fn commitFixed(s: *Surface, w: i32, d: i32, delay: bool) !void {
+    try expect(s.serials.size == @sizeOf(c.struct_window_configure));
+    const entry: *c.struct_window_configure = @ptrCast(@alignCast(s.serials.data.?));
+    const b = entry.box;
+    try expect(b.x == d and b.y == d and b.width == w - 2 * d and b.height == 80 - 2 * d);
+    try expect(c.window_take_configure(s, entry.serial));
+    s.pending_window.geometry = .{ .width = b.width, .height = b.height };
+    if (s.latest) |old| _ = c.pixman_image_unref(old);
+    const img = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, b.width, b.height, null, 0).?;
+    @memset(c.pixman_image_get_data(img)[0..@intCast(b.width * b.height)], 0xffffffff);
+    s.latest = img;
+    s.attached = true;
+    s.geometry_dirty = true;
+    if (delay) held = img;
+    c.tree_commit(s, true);
+}
+
+fn scaledWindow(which: enum { preview, controls, maximized, tiled }) !void {
     const Box = c.struct_rediwm_snap;
     const Policy = struct {
         var wanted: bool = true;
@@ -612,7 +636,48 @@ fn scaledWindow(controls: bool) !void {
     const at = 3 * 256;
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, surface));
 
-    if (controls) {
+    if (which == .maximized or which == .tiled) {
+        defer c.wl_array_release(&surface.serials);
+        defer fixtureBand(false);
+        defer fixtureStyle(4, 0xff00ff00);
+        const w: i32 = if (which == .maximized) 100 else 50;
+        const right: usize = if (which == .maximized) 124 else 62;
+        const row = 50 * stride;
+        surface.maximized = which == .maximized;
+        surface.tile = if (which == .tiled) 1 else 0;
+        c.window_configure(surface);
+        try commitFixed(surface, w, 0, false);
+        _ = try Policy.frame(server);
+        fixtureBand(true);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffffffff and data[row + right] == 0xffffffff);
+        try commitFixed(surface, w, 6, true);
+        _ = try Policy.frame(server);
+        try expect(surface.serials.size == 0 and data[row] == 0xffffffff);
+        // Queue another size while the first ACK is waiting for acquisition.
+        fixtureStyle(6, 0xff00ff00);
+        _ = try Policy.frame(server);
+        held = null;
+        c.tree_resume(server);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffff0000 and data[row + right] == 0xffff0000 and data[row + 8] == 0xffffffff);
+        try commitFixed(surface, w, 8, false);
+        _ = try Policy.frame(server);
+        try expect(data[row + 8] == 0xff00ff00 and data[row + 10] == 0xffffffff);
+        fixtureStyle(6, 0xffffff00);
+        _ = try Policy.frame(server);
+        try expect(surface.serials.size == 0 and data[row + 8] == 0xffffff00);
+        fixtureBand(false);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffff0000);
+        try commitFixed(surface, w, 0, false);
+        _ = try Policy.frame(server);
+        try expect(data[row] == 0xffffffff and data[row + right] == 0xffffffff);
+        if (which == .tiled) try expect(data[row + right + 1] == 0xff000000);
+        try expect((try Policy.frame(server)).width == 0 and surface.serials.size == 0);
+        return;
+    }
+    if (which == .controls) {
         fixtureBand(true);
         defer fixtureBand(false);
         c.rediwm_node_set_position(&surface.tree.*.node, 16, 16);

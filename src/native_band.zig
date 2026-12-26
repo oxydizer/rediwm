@@ -25,7 +25,7 @@ const Style = struct {
 
 fn style(s: *Surface) ?Style {
     if (s.top == null or s.fullscreen or s.xwayland) return null;
-    if (fixture and root.fixture_band) return .{ .outer = 1, .band = 4, .inner = 1, .colors = .{ 0xffff0000, 0xff00ff00, 0xff0000ff } };
+    if (fixture and root.fixture_band) return .{ .outer = 1, .band = root.fixture_width, .inner = 1, .colors = .{ 0xffff0000, root.fixture_fill, 0xff0000ff } };
     if (!installed) return null;
     const host = s.server.*.desktop_input orelse return null;
     const prefs = if (root.Host.from(host.*.context orelse return null).preferences) |*prefs| prefs else return null;
@@ -44,6 +44,30 @@ fn style(s: *Surface) ?Style {
     var fill = theme.window_band_fill orelse theme.window_fg;
     if (theme.window_band_fill == null) fill[3] = 0.06;
     return .{ .outer = chrome.outerBorder(), .inner = chrome.innerBorder(), .band = @intFromFloat(@round(std.math.clamp(theme.window_band_width, 4, 12))), .colors = .{ preview.pixel(theme.window_border, 1), preview.pixel(fill, 1), preview.pixel(theme.window_inner_border, 1) } };
+}
+
+pub const Rim = c.struct_window_rim;
+pub fn snapshot(s: *Surface) Rim {
+    const st = style(s) orelse return .{ .fixed = true };
+    return .{ .fixed = true, .outer = st.outer, .inner = st.inner, .band = st.band, .colors = st.colors };
+}
+
+pub fn depth(r: Rim) i32 {
+    return r.outer + r.band + r.inner;
+}
+
+// A newer request can already be in the transaction queue when an older
+// buffer lands. Never infer the latest request from the applied serial.
+fn committed(s: *Surface) ?Style {
+    const live = style(s);
+    const d = if (live) |st| st.depth() else 0;
+    if (s.top != null and !s.fullscreen and !s.xwayland and s.server.*.head_count != 0 and
+        (s.maximized or s.tile != 0 or s.automatic_box.width != 0) and d != s.pending_window.requested_depth)
+        c.window_configure(s);
+    const r = s.window.ack.rim;
+    if (!r.fixed or depth(r) == d) return live;
+    if (r.band == 0) return null;
+    return .{ .outer = r.outer, .inner = r.inner, .band = r.band, .colors = r.colors };
 }
 
 // Only fixed placements reserve the rim. Floating restores already describe
@@ -112,7 +136,7 @@ fn paint(v: *View, b: Box, side: usize, st: Style) bool {
 pub fn sync(s: *Surface) void {
     if ((!installed and !fixture) or s.tree == null) return;
     const prior = Frame.find(s);
-    const st = if (s.visual.buffer.*.image != null and !s.minimized and s.tree.*.node.enabled and !c.window_fullscreen(s) and @import("native_workspace.zig").visible(s)) style(s) else null;
+    const st = if (s.visual.buffer.*.image != null and !s.minimized and s.tree.*.node.enabled and !c.window_fullscreen(s) and @import("native_workspace.zig").visible(s)) committed(s) else null;
     const tokens = st orelse {
         if (prior) |f| f.hide();
         return;

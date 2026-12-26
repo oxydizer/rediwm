@@ -26,3 +26,10 @@ export fn bandClick(server: *@import("native_scene").struct_server, x: f64, y: f
     band.mark(target.surface, target.slot);
     band.release(target.surface, up_x, y, click);
 }
+
+pub var fixture_width: i32 = 4;
+pub var fixture_fill: u32 = 0xff00ff00;
+export fn fixtureStyle(width: i32, fill: u32) void {
+    fixture_width = width;
+    fixture_fill = fill;
+}
