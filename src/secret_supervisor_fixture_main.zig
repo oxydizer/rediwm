@@ -105,7 +105,7 @@ pub fn main(init: std.process.Init) !u8 {
     if (compositor) |path| {
         // The actual supervisor forks the disposable compositor, which
         // reports through its inherited private seqpacket endpoint.
-        var relay: supervisor.Relay = .{ .owned = &owned, .receipt = relayReceipt };
+        var relay: supervisor.Relay = .{ .owned = &owned, .receipt = relayReceipt, .authority_receipt = relayAuthorityReceipt };
         return session_supervisor.supervise(Lease, .{
             .allocator = init.gpa,
             .compositor = path,
@@ -149,6 +149,11 @@ pub fn main(init: std.process.Init) !u8 {
             .compositor_lost, .bus_lost, .session_ended => return exitCode(try owned.stop(event)),
         }
     }
+}
+
+fn relayAuthorityReceipt() void {
+    const line = "AUTHORITY_READY\n";
+    _ = c.write(1, line.ptr, line.len);
 }
 
 fn relayReceipt(sequence: u64, event: protocol.Event) void {
