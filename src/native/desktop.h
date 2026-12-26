@@ -225,6 +225,9 @@ bool desktop_refresh_keyboard(void *server);
 size_t desktop_outputs(void *server, struct desktop_output_info *out, size_t capacity);
 /* Reads monitor_settings and output_scale again and applies them. */
 enum desktop_outputs_result desktop_outputs_apply(void *server);
+/* The same after a refused change. A display that refuses its mode now gets
+ * another one, as at login. */
+enum desktop_outputs_result desktop_outputs_restore(void *server);
 /* Live devices for Settings. Handles are struct libinput_device, borrowed for
  * the call; `token` names the device until it goes. */
 struct desktop_input_device {

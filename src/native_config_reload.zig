@@ -327,7 +327,7 @@ fn applyOutputs(self: *Host, old: *loader.Config, now: *loader.Config) bool {
     log.warn("the saved display settings were refused; keeping the previous ones", .{});
     const kept = working == null;
     state.fallback = working orelse old.*;
-    if (native.desktop_outputs_apply(self.server) == native.OUTPUTS_REFUSED) {
+    if (native.desktop_outputs_restore(self.server) == native.OUTPUTS_REFUSED) {
         log.err("the previous display settings were refused too", .{});
         native.desktop_session_failed(self.server);
     }
