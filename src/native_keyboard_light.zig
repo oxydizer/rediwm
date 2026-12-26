@@ -37,24 +37,33 @@ pub fn deinit(self: *Light) void {
 /// could not be set because another session came to the front is asked again
 /// when this one is back.
 pub fn update(self: *Light, host: *Host) void {
+    if (self.power.enabled == false) return self.withdraw(host, null);
     const battery = host.battery.state;
     if (!battery.valid) return;
     self.source = if (!battery.present) .plugged_in else if (battery.external_power) |external| (if (external) .plugged_in else .on_battery) else self.source;
     const source = self.source orelse return;
-    const wanted: Wanted = .{ .source = source, .level = if (self.power.enabled == false) null else self.power.profile(source).keyboard_brightness };
-    const level = wanted.level orelse {
-        if (self.sent != null) host.keyboard_brightness.cancelAuto();
-        self.sent = null;
-        self.done = wanted;
-        self.failed = false;
-        return;
-    };
+    const wanted: Wanted = .{ .source = source, .level = self.power.profile(source).keyboard_brightness };
+    const level = wanted.level orelse return self.withdraw(host, wanted);
     if (self.sent) |sent| {
-        if (std.meta.eql(sent, wanted) and host.keyboard_brightness.busy()) return;
+        if (std.meta.eql(sent, wanted)) {
+            if (host.keyboard_brightness.busy()) return;
+        } else {
+            // Out of date from now on, also if the new one has to wait.
+            host.keyboard_brightness.cancelAuto();
+            self.sent = null;
+        }
     } else if (std.meta.eql(self.done, @as(?Wanted, wanted))) return;
     if (!host.brightnessAllowed()) return;
     self.sent = wanted;
     host.keyboard_brightness.setAuto(host, @as(f32, @floatFromInt(level)) / 100);
+}
+
+/// Nothing is wanted any more.
+fn withdraw(self: *Light, host: *Host, done: ?Wanted) void {
+    if (self.sent != null) host.keyboard_brightness.cancelAuto();
+    self.sent = null;
+    self.done = done;
+    self.failed = false;
 }
 
 /// The device answered, or was not asked after all.
