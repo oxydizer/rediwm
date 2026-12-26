@@ -6,7 +6,10 @@
   dejavu_fonts,
   ffmpeg,
   git,
+  glib,
+  libsodium,
   makeFontsConf,
+  openssl,
   qpdf,
   shared-mime-info,
 }:
@@ -22,9 +25,16 @@ rediwm.overrideAttrs (old: {
     git
     qpdf
   ];
+  # Vault fixtures are not installed. Keep crypto development inputs in
+  # this test-only derivation; do not add sodium to the desktop closure.
+  buildInputs = old.buildInputs ++ [ libsodium ];
   env = old.env // {
     FONTCONFIG_FILE = makeFontsConf { fontDirectories = [ dejavu_fonts ]; };
     XDG_DATA_DIRS = "${shared-mime-info}/share";
+    # ctypes.util.find_library may rely on ldconfig outside the Nix store.
+    # Pin the independent fixture client libraries, not the provider.
+    REDIWM_TEST_LIBCRYPTO = "${lib.getLib openssl}/lib/libcrypto.so.3";
+    REDIWM_TEST_LIBGIO = "${lib.getLib glib}/lib/libgio-2.0.so.0";
   };
   # The build sandbox has /bin/sh, but none of the other programs in /bin.
   postPatch = old.postPatch + ''
@@ -36,6 +46,13 @@ rediwm.overrideAttrs (old: {
     export HOME="$TMPDIR/home"
     mkdir -p "$HOME"
     zig build test --summary all -Dcpu=baseline -j"$NIX_BUILD_CORES"
+    # Explicit security qualification: aggregate `test` does not execute
+    # these linked vault and real private-bus/owned-child fixture steps.
+    # A sandbox without procfs, private bus sockets or locked memory fails
+    # the gate; do not skip or substitute a live session bus.
+    test -d /proc/self/fd
+    zig build test-secret-vault test-secret-vault-controlled --summary all -Doptimize=Debug -Dcpu=baseline -j"$NIX_BUILD_CORES"
+    zig build test-secret-vault test-secret-vault-controlled --summary all -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES"
     runHook postBuild
   '';
   installPhase = ''
