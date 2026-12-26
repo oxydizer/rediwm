@@ -42,6 +42,7 @@ const c = @import("c_gfx");
 const linux = std.os.linux;
 
 test {
+    _ = @import("files/icon_warmup.zig");
     _ = @import("files/player_link_protocol.zig");
     _ = @import("files/player_link_observer.zig");
     _ = @import("files/player_link.zig");

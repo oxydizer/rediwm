@@ -97,6 +97,7 @@ pub fn create(
     self.app.search_scope = setup.search_scope;
     self.app.search_scope_seen = setup.search_scope.generation;
     self.app.applyFolderView();
+    self.app.requestIcons();
     self.app.service.handle = io_handle;
     self.app.refreshPins();
     if (launch.chooser) |options| try self.app.configureChooser(options);

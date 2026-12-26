@@ -629,11 +629,13 @@ pub fn drawThumb(cr: *c.cairo_t, thumb: thumbs_mod.Thumb, x: f64, y: f64, size: 
 }
 
 pub fn itemIcon(self: *App, item: ViewItem, raster_size: i32) ?icons.Entry {
-    for (item.icon_candidates) |name| {
-        if (icons.get(self.theme_cfg, self.io, name, raster_size)) |entry| return entry;
-    }
-    if (icons.get(self.theme_cfg, self.io, item.icon_name, raster_size)) |entry| return entry;
-    return if (item.is_dir) icons.get(self.theme_cfg, self.io, "folder", raster_size) else null;
+    return @import("icon_warmup.zig").Request.icon(self.theme_cfg, self.io, item.icon_candidates, item.icon_name, item.is_dir, raster_size);
+}
+
+/// Tells the worker which icons the next listing will need.
+pub fn requestIcons(self: *App) void {
+    const size: i32 = if (self.list_view) 24 else @intFromFloat(GridCard.icon_size);
+    self.worker.requestIcons(self.theme_cfg, size * self.scale);
 }
 
 pub fn drawItemIcon(self: *App, cr: *c.cairo_t, item: ViewItem, x: f64, y: f64, size: f64) void {

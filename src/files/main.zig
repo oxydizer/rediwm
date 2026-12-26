@@ -330,6 +330,10 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     @import("app_kit").settings.loadTheme(init.gpa, init.io, init.minimal.environ);
     defer @import("app_kit").settings.deinitTheme();
 
+    var icon_launch: @import("icon_warmup.zig").Launch = .{};
+    if (!service_only) icon_launch.start(init.io, init.minimal.environ);
+    defer icon_launch.finish();
+
     // The Service and Coordinator outlive every window and the compositor
     // connection. On the way out the windows go first, then the connection,
     // then the coordinator drains accepted work headless (threading §10).
