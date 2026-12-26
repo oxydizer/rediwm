@@ -177,10 +177,17 @@ pub fn layoutPoint(surface: *Surface, sx: Fixed, sy: Fixed) ?[2]Fixed {
     return if (c.surface_local(surface, point[0], point[1], false, &local[0], &local[1])) point else null;
 }
 
-fn wantedBy(seat: *Seat) ?*Constraint {
+fn wantedBy(seat: *const Seat) ?*Constraint {
     if (seat.server.*.locker != null or !seat.inside or !seat.active or seat.hover == null or seat.focus == null or
         seat.hover.*.root != seat.focus.*.root or seat.grab.target != null or seat.transfer != null or seat.touch.emulating) return null;
     return @ptrCast(@alignCast(seat.hover.*.constraint));
+}
+
+// A confirmed lock owns the stationary pointer even when another surface
+// covers its anchor. Actual input/focus loss still invalidates eligibility.
+export fn pointer_holds_focus(seat: *const Seat) bool {
+    const constraint = current(seat) orelse return false;
+    return constraint.active and constraint.locked and constraint.surface != null and wantedBy(seat) == constraint;
 }
 
 pub fn sync(seat: *Seat) void {

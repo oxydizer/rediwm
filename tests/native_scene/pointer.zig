@@ -279,3 +279,57 @@ test "pointer protocols replay the recorded order and geometry in both modes" {
     try calls.expectComplete();
     for (recorded, found) |expected, hash| try std.testing.expectEqual(expected, hash);
 }
+
+test "locked relative pointer forwards independent fractional deltas and full microsecond timestamp exactly once" {
+    try setup(true);
+    defer {
+        for (constraint_slot..relative_slot + 2) |id| {
+            if (slots[id].requests != null) trace.wl_resource_destroy(&slots[id].resource);
+        }
+        c.pointer_finish(&seat);
+        for (&surfaces, &regions) |*surface, *region| {
+            c.pixman_region32_fini(&surface.input);
+            c.pixman_region32_fini(region);
+        }
+    }
+    seat.active = true;
+    seat.inside = true;
+    seat.hover = &surfaces[0];
+    seat.focus = &surfaces[0];
+    seat.x = c.wl_fixed_from_int(35);
+    seat.y = c.wl_fixed_from_int(45);
+    const manager = &slots[constraint_manager].resource;
+    const requests = slots[constraint_manager].as(c.struct_zwp_pointer_constraints_v1_interface);
+    requests.lock_pointer.?(@ptrCast(&clients[0]), manager, constraint_slot, surfaces[0].base, &slots[pointer_slot].resource, null, c.ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+    const relative_requests = slots[relative_manager].as(c.struct_zwp_relative_pointer_manager_v1_interface);
+    relative_requests.get_relative_pointer.?(@ptrCast(&clients[0]), &slots[relative_manager].resource, relative_slot, &slots[pointer_slot].resource);
+    // A second client's relative object must receive nothing.
+    trace.bindGlobal(&c.zwp_relative_pointer_manager_v1_interface, &clients[1], &seat, 1, 11);
+    slots[11].as(c.struct_zwp_relative_pointer_manager_v1_interface).get_relative_pointer.?(@ptrCast(&clients[1]), &slots[11].resource, relative_slot + 1, &slots[pointer_slot + 1].resource);
+    try expect(c.pointer_holds_focus(&seat));
+    const before = trace.wire.count(.event);
+    trace.hash = 0;
+    c.pointer_relative(&seat, 0x0000000190abcdef, 1.25, -2.75, -0.5, 3.125);
+    const actual = trace.hash;
+    try expect(trace.wire.count(.event) == before + 1);
+    // Exact protocol event fields, independently specified in 24.8 units.
+    // The trace records the six variadic wire arguments as signed C ints.
+    trace.hash = 0;
+    trace.mix("activity", .{});
+    trace.mix("event", .{ relative_slot, c.ZWP_RELATIVE_POINTER_V1_RELATIVE_MOTION });
+    for ([_]i32{ 1, @bitCast(@as(u32, 0x90abcdef)), 320, -704, -128, 800 }) |argument|
+        trace.mix("argument", .{argument});
+    try std.testing.expectEqual(trace.hash, actual);
+    var x = seat.x + c.wl_fixed_from_int(8);
+    var y = seat.y - c.wl_fixed_from_int(7);
+    try expect(!c.pointer_constrain(&seat, &x, &y));
+    try expect(seat.x == c.wl_fixed_from_int(35) and seat.y == c.wl_fixed_from_int(45));
+    seat.focus = &surfaces[1];
+    c.pointer_sync(&seat);
+    try expect(seat.protocols.active == null and !c.pointer_holds_focus(&seat));
+    seat.focus = &surfaces[0];
+    c.pointer_sync(&seat);
+    try expect(c.pointer_holds_focus(&seat));
+    slots[0].destroyed();
+    try expect(seat.protocols.active == null and !c.pointer_holds_focus(&seat));
+}

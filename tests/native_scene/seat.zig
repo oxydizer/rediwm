@@ -148,8 +148,17 @@ export fn idle_activity(_: *Seat) void {
 export fn idle_sync(_: *Seat) void {
     log(.idle_sync, .{});
 }
-export fn pointer_sync(_: *Seat) void {
+// The focused regression models the real pointer module's current lock.
+var fixture_locked = false;
+export fn pointer_holds_focus(seat: *const Seat) bool {
+    return fixture_locked and seat.active and seat.inside and seat.hover == &surfaces[0] and seat.focus == &surfaces[0] and seat.grab.target == null and seat.transfer == null;
+}
+export fn pointer_sync(seat: *Seat) void {
     log(.pointer_sync, .{});
+    if (fixture_locked and !pointer_holds_focus(seat)) {
+        fixture_locked = false;
+        seat.protocols.active = null;
+    }
 }
 export fn pointer_finish(_: *Seat) void {
     log(.pointer_finish, .{});
@@ -1718,4 +1727,48 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     shortcut = c.SHORTCUT_NONE;
     under = 0;
     Fixture.mods = 0;
+}
+
+test "locked pointer retains focus through scene occlusion until keyboard focus genuinely changes" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    defer {
+        fixture_locked = false;
+        under = null;
+    }
+    popup = null;
+    panel = false;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = std.c.dup(0);
+    try expect(seat.keymap >= 0);
+    surfaces[1].owner = null;
+    seat.selected = &surfaces[0];
+    seat.focus = &surfaces[0];
+    seat.hover = &surfaces[0];
+    seat.x = c.wl_fixed_from_int(30);
+    seat.y = c.wl_fixed_from_int(40);
+    seat.sx = c.wl_fixed_from_int(10);
+    seat.sy = c.wl_fixed_from_int(20);
+    seat.protocols.active = @ptrCast(&opaque_slot);
+    fixture_locked = true;
+    under = 1;
+    // An unrelated scene change places another window beneath the stationary
+    // locked cursor. Neither pointer focus nor client-local coordinates move.
+    const serials = trace.wire.count(.serial);
+    const events = trace.wire.count(.event);
+    server.sync_focus.?(seat);
+    try expect(fixture_locked and seat.hover == &surfaces[0] and seat.focus == &surfaces[0]);
+    try expect(seat.sx == c.wl_fixed_from_int(10) and seat.sy == c.wl_fixed_from_int(20));
+    try expect(trace.wire.count(.serial) == serials and trace.wire.count(.event) == events);
+    // A genuine selection change releases the lock and repicks in this same
+    // sync; the old game must not retain a stale pointer on the next event.
+    server.pending_focus = surfaces[1].map_id;
+    server.sync_focus.?(seat);
+    try expect(!fixture_locked and seat.protocols.active == null);
+    try expect(seat.focus == &surfaces[1] and seat.hover == &surfaces[1]);
 }

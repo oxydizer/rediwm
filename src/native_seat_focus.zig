@@ -150,13 +150,13 @@ pub fn selectable(surface: *Surface) bool {
     return !surface.x_unmanaged and !surface.ime_role and c.layer_accepts_focus(surface);
 }
 
-fn syncPointer(seat: *Seat, popup: ?*Surface) void {
+fn syncPointer(seat: *Seat, popup: ?*Surface) bool {
     if (switcher.active(seat) or seat.switcher_pointer_grab) {
         seat.panel_hover = false;
         _ = c.desktop_panel_motion(seat.server, 0, 0, false);
         hover(seat, null);
         c.desktop_motion(seat.server, 0, 0, false);
-        return;
+        return false;
     }
     const px = c.wl_fixed_to_double(seat.x);
     const py = c.wl_fixed_to_double(seat.y);
@@ -164,7 +164,17 @@ fn syncPointer(seat: *Seat, popup: ?*Surface) void {
         seat.panel_hover = c.desktop_panel_motion(seat.server, px, py, seat.inside and (seat.buttons == 0 or seat.panel_grab));
         hover(seat, null);
         c.desktop_motion(seat.server, 0, 0, false);
-        return;
+        return false;
+    }
+    // A game locked its pointer at the current surface. Scene refreshes
+    // must not hit-test another window under that stationary anchor or send
+    // a new absolute enter. Real modal, shell and keyboard focus changes
+    // still release the lock through the ordinary constraint sync.
+    if (popup == null and mapped(seat.hover) and c.pointer_holds_focus(seat)) {
+        seat.panel_hover = false;
+        _ = c.desktop_panel_motion(seat.server, 0, 0, false);
+        c.desktop_motion(seat.server, 0, 0, false);
+        return true;
     }
     // During a compositor-owned grab, do not send a fresh pointer enter to
     // the client under the anchor. A private benchmark grab has no button
@@ -183,6 +193,7 @@ fn syncPointer(seat: *Seat, popup: ?*Surface) void {
     } else if (!holdsPointer(seat)) hover(seat, null);
     c.desktop_motion(seat.server, px, py, seat.inside and popup == null and seat.hover == null and
         !seat.panel_hover and (free or seat.desktop_grab));
+    return false;
 }
 
 // A window that asked for activation wins, then the topmost window.
@@ -225,7 +236,7 @@ pub fn sync(seat: *Seat) void {
     // A disappearing grab owner must not redirect its releases to a sibling.
     if (seat.grab.target != null and !mapped(seat.grab.target)) seat.grab.target = null;
     const popup: ?*Surface = c.popup_grab(server);
-    syncPointer(seat, popup);
+    const held_lock = syncPointer(seat, popup);
     // Selection survives parent keyboard leave, but never child unmap.
     if (!mapped(seat.selected) or !selectable(seat.selected)) seat.selected = null;
     if (!seat.active or seat.keymap < 0) return;
@@ -238,6 +249,12 @@ pub fn sync(seat: *Seat) void {
         target = null;
     };
     focus(seat, target);
+    // Selection may have changed in this pass. If it released the retained
+    // lock, pick the real pointer target now, not on the next input report.
+    if (held_lock and !c.pointer_holds_focus(seat)) {
+        _ = syncPointer(seat, popup);
+        c.pointer_sync(seat);
+    }
 }
 
 export fn seat_touch_focus(seat: *Seat, touched: ?*Surface) bool {
