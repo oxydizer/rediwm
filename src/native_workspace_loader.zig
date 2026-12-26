@@ -316,9 +316,14 @@ test "workspace worker selection refuses path traversal and unsafe parent" {
         try t.expectError(error.InvalidImportSelection, Request.init(t.allocator, tmp.dir, name, lease, token));
     }
     try tmp.dir.writeFile(t.io, .{ .sub_path = "snapshot.json", .data = sample });
-    try tmp.dir.setPermissions(t.io, .fromMode(0o777));
-    defer tmp.dir.setPermissions(t.io, .fromMode(0o700)) catch {};
-    var completion = try loadFixture(tmp.dir, "snapshot.json", &admission);
+    // tmpDir may carry an O_PATH descriptor on Linux. Open a real
+    // directory descriptor before fchmod/setPermissions, as required
+    // for the actual unsafe-directory fixture.
+    const writable = try tmp.dir.openDir(t.io, ".", .{ .iterate = true, .follow_symlinks = false });
+    defer writable.close(t.io);
+    try writable.setPermissions(t.io, .fromMode(0o777));
+    defer writable.setPermissions(t.io, .fromMode(0o700)) catch {};
+    var completion = try loadFixture(writable, "snapshot.json", &admission);
     defer completion.deinit();
     try t.expectError(error.UnsafeImportDirectory, completion.take(&admission, lease));
 }
