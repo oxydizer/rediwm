@@ -37,7 +37,7 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
     if scenario in ("awake", "dark"):
         # A verified login, whose apps are on the same private bus.
         driver_env.update(REDIWM_SESSION_PRIMARY="1", DBUS_SESSION_BUS_ADDRESS=address)
-    if scenario == "dark":
+    if scenario in ("dark", "record"):
         with open(env["REDIWM_CONFIG"], "a") as config:
             config.write('[idle]\nblank_after_seconds = 1\n[keybinds]\n"F9" = "lock_screen"\n')
     return FakeLines(mock), reports
@@ -279,3 +279,38 @@ def check_dark(display, launch, env, reports, lines, source, commands, monitor, 
     assert display.server.wait(timeout=6) == 0
     assert display.event("released") == 0
     print("Native screen off passed: time, apps, first key, hot-plug, session switch, and a lock while off")
+
+
+def check_recorded(display, launch, env, child, client):
+    """A recording needs lit displays, also when nothing moves for long."""
+    from seat import Observer
+    recorder = Observer(launch([client], env=dict(env, WAYLAND_DISPLAY=child)))
+
+    def quiet(seconds):
+        """Only frames, no display that goes off."""
+        until = time.monotonic() + seconds
+        while (left := until - time.monotonic()) > 0:
+            if select.select([display.control], [], [], left)[0]:
+                display.event("queued")
+                display.complete()
+
+    def ask(command, reply):
+        recorder.process.stdin.write(command + "\n")
+        recorder.process.stdin.flush()
+        quiet(.3)
+        recorder.expect(reply)
+
+    quiet(.4)
+    recorder.expect("presented")
+    ask("window_capture", "ready")
+    quiet(1.6)
+    began = time.monotonic()
+    ask("end_window_capture", "ended window capture")
+    while (message := display.control.recv(128).decode().split())[0] == "queued":
+        display.complete()
+    assert message == ["disabled", "0"] and time.monotonic() - began > .9, message
+    assert "stopped" not in recorder.events
+    recorder.process.kill()
+    display.server.terminate()
+    assert display.server.wait(timeout=6) == 0
+    print("Native recording passed: the displays stay on for it, and go off some time after it")

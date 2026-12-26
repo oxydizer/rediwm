@@ -293,10 +293,12 @@ pub const Kms = struct {
         const server = self.server;
         // As in front of another session: nothing is shown, so nothing can be
         // captured, and a lock covers everything at once.
-        server.displays_dark = true;
         server.capture_suspended = true;
         if (server.clipboard_access_changed) |notify| notify(server.seat);
         for (self.active()) |*output| output.stop();
+        // One that is still lit shows the desktop: no lock covers that.
+        if (server.failed != 0) return self.fail();
+        server.displays_dark = true;
         for (self.active()) |*output| {
             output.enabled = false;
             output.tried = false;

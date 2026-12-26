@@ -108,12 +108,16 @@ pub export fn idle_sync(seat: *Seat) void {
     const inhibited = seat.held_awake or while (inhibitors.next()) |inhibitor| {
         if (inhibitor.effective()) break true;
     } else false;
-    if (seat.inhibited == inhibited) return;
-    seat.inhibited = inhibited;
+    const recorded = c.wl_list_empty(&seat.server.*.captures) == 0;
+    if (seat.inhibited == inhibited and seat.recorded == recorded) return;
     const now = c.frame_time_ns();
+    const changed = seat.inhibited != inhibited;
+    seat.inhibited = inhibited;
+    seat.recorded = recorded;
     // The full time again from here.
     seat.last_input_ns = now;
     idleChanged(seat.server);
+    if (!changed) return;
     var watches = Watches.init(&seat.watches);
     while (watches.next()) |watch| {
         if (!watch.input_only) watch.reset(now, inhibited);
@@ -158,7 +162,7 @@ export fn desktop_idle_ns(server: *c.struct_server, held: *bool) u64 {
         return 0;
     };
     // In front of another session, too, there is nothing to switch off.
-    held.* = seat.inhibited or (server.capture_suspended and !server.displays_dark);
+    held.* = seat.inhibited or seat.recorded or (server.capture_suspended and !server.displays_dark);
     return c.frame_time_ns() -| seat.last_input_ns;
 }
 

@@ -61,6 +61,8 @@ struct seat {
   /* Asked for over D-Bus, without a surface. */
   bool held_awake;
   uint64_t last_input_ns;
+  /* Someone records or shares the screen, which needs lit displays. */
+  bool recorded;
   /* The key or button that switched the displays on. */
   uint32_t wake_code;
   struct activation activation;
