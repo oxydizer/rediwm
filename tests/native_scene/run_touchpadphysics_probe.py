@@ -14,6 +14,9 @@ import subprocess
 import tempfile
 
 UPSTREAM = "256e33c099b09b02492f8145ae86fb73e493220c"
+GIT_TIMEOUT = 15
+COMPILE_TIMEOUT = 120
+REPLAY_TIMEOUT = 30
 SOURCES = (
     "src/physics_model.c", "src/resampler.c", "src/tap_click.c",
     "src/engine.c", "src/evdev_decoder.c",
@@ -29,13 +32,25 @@ def run():
     args = parser.parse_args()
     upstream = args.upstream.resolve(strict=True)
     git = ["git", "-C", str(upstream)]
-    head = subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
+    root = subprocess.check_output(git + ["rev-parse", "--show-toplevel"],
+                                   text=True, timeout=GIT_TIMEOUT).strip()
+    if Path(root).resolve() != upstream:
+        parser.error("--upstream must refer to the checkout root")
+    head = subprocess.check_output(git + ["rev-parse", "HEAD"],
+                                   text=True, timeout=GIT_TIMEOUT).strip()
     if head != UPSTREAM:
         parser.error(f"expected exact upstream {UPSTREAM}, found {head}")
     if subprocess.check_output(
-            git + ["status", "--porcelain", "--untracked-files=no"], text=True).strip():
+            git + ["status", "--porcelain", "--untracked-files=no"],
+            text=True, timeout=GIT_TIMEOUT).strip():
         parser.error("upstream tracked files are dirty")
-    flags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2"]
+    # Refuse extra files even if ignored by upstream Git. A stray header can
+    # silently alter a supposedly pinned build; object files are not needed.
+    if subprocess.check_output(
+            git + ["status", "--porcelain", "--untracked-files=all", "--ignored",
+                   "--", "include", "src"], text=True, timeout=GIT_TIMEOUT).strip():
+        parser.error("upstream include/src contain extra or modified files; use a clean checkout")
+    flags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-UNDEBUG"]
     if args.sanitize:
         flags += ["-g", f"-fsanitize={args.sanitize}", "-fno-omit-frame-pointer"]
     source = Path(__file__).resolve().with_name("touchpadphysics_probe.c")
@@ -44,8 +59,9 @@ def run():
         exe = Path(tmp) / "replay"
         subprocess.run(cc + flags + ["-I", str(upstream / "include"), str(source)]
                        + [str(upstream / name) for name in SOURCES]
-                       + ["-lm", "-o", str(exe)], check=True)
-        result = subprocess.run([str(exe)], check=True, text=True, stdout=subprocess.PIPE)
+                       + ["-lm", "-o", str(exe)], check=True, timeout=COMPILE_TIMEOUT)
+        result = subprocess.run([str(exe)], check=True, text=True, stdout=subprocess.PIPE,
+                                timeout=REPLAY_TIMEOUT)
     print(f"upstream={UPSTREAM} synthetic_immediate_queue_delay_ms=0")
     print(result.stdout, end="")
     rows = {}

@@ -12,7 +12,9 @@ and notices are available.
 
 Upstream: [canadaduane/libtouchpadphysics](https://github.com/canadaduane/libtouchpadphysics/tree/256e33c099b09b02492f8145ae86fb73e493220c)
 commit `256e33c099b09b02492f8145ae86fb73e493220c`. Use an already obtained,
-clean external checkout at that commit. The runner does not fetch anything,
+clean external checkout at that commit. No external build is required: remove
+any previously generated object files from `src` using upstream's `make clean`
+in your separate experiment checkout. The runner does not fetch anything,
 use /dev/input, require root, or start a display server.
 
 ```sh
@@ -22,8 +24,10 @@ python3 tests/native_scene/run_touchpadphysics_probe.py --upstream /path/to/exte
 
 Optionally use `--sanitize address,undefined` on a system with working
 AddressSanitizer and LeakSanitizer. The runner checks the exact external Git
-commit and tracked cleanliness, then compiles its C sources and the original
-probe into a temporary executable. All synthetic tuples pass through the
+commit and tracked cleanliness, rejects untracked or ignored extra files under
+`include` and `src`, and compiles its C sources and the original probe into a
+temporary executable with assertions enabled. Time limits are 15 seconds per
+Git command, 120 seconds for compilation and 30 seconds for replay. All synthetic tuples pass through the
 public Type-B evdev decoder, then the engine. No system-clock sleep is used;
 simulated display ticks occur only while the upstream engine requests them.
 
