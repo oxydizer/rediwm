@@ -33,7 +33,9 @@ class GError(C.Structure):
 def synthetic_encrypt(key, value):
     # Only a disposable peer on the fixture bus uses this test helper.
     # Use an independent library call, never place a key on a command line.
-    crypto = C.CDLL(ctypes.util.find_library("crypto"))
+    library = os.environ.get("REDIWM_TEST_LIBCRYPTO") or ctypes.util.find_library("crypto")
+    assert library, "Independent OpenSSL test library is unavailable"
+    crypto = C.CDLL(library)
     P = C.c_void_p
     def bind(name, result, *args):
         fn = getattr(crypto, name)
@@ -60,7 +62,7 @@ def synthetic_encrypt(key, value):
 
 
 def persistent_sessions(address, lock, prompt_accept=None, launch_ui=None, wait_reaped=None, lifecycle=None):
-    gio = C.CDLL("libgio-2.0.so.0")
+    gio = C.CDLL(os.environ.get("REDIWM_TEST_LIBGIO", "libgio-2.0.so.0"))
     P = C.c_void_p
     S = C.c_char_p
     E = C.POINTER(C.POINTER(GError))
