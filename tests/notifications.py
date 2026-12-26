@@ -204,6 +204,146 @@ def check_center_actions(ipc, tmp_dir, quiet=False):
     ipc.set_dnd(False)
 
 
+
+def check_default_body_after_fold(ipc):
+    """A live sender's default action survives folding and fires only on body click."""
+    from gi.repository import Gio, GLib
+
+    def connection():
+        flags = (Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+                 Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION)
+        return Gio.DBusConnection.new_for_address_sync(
+            os.environ["DBUS_SESSION_BUS_ADDRESS"], flags, None, None)
+
+    def post(conn, summary, timeout=-1, replaces=0, actions=None, transient=False):
+        if actions is None:
+            actions = ["default", ""]
+        hints = {"transient": GLib.Variant("b", True)} if transient else {}
+        args = GLib.Variant("(susssasa{sv}i)", (
+            "Browser fixture", replaces, "", summary, "Synthetic body", actions, hints, timeout))
+        result = conn.call_sync(NAME, PATH, IFACE, "Notify", args, GLib.VariantType.new("(u)"),
+                                Gio.DBusCallFlags.NONE, 5000, None)
+        return result.unpack()[0]
+
+    def close(conn, uid):
+        conn.call_sync(NAME, PATH, IFACE, "CloseNotification", GLib.Variant("(u)", (uid,)),
+                       GLib.VariantType.new("()"), Gio.DBusCallFlags.NONE, 5000, None)
+
+    def record(uid):
+        return next((h for h in ipc.get_notifications()["history"] if h["id"] == uid), None)
+
+    ipc.clear_notifications("all")
+    ipc.set_dnd(False)
+    ipc.move_cursor(32, 32)
+    client, stranger = connection(), connection()
+    actions, closes = [], []
+    subscription = client.signal_subscribe(
+        None, IFACE, "ActionInvoked", PATH, None, Gio.DBusSignalFlags.NONE,
+        lambda _conn, _sender, _path, _iface, _name, args, _data: actions.append(args.unpack()), None)
+    close_subscription = client.signal_subscribe(
+        None, IFACE, "NotificationClosed", PATH, None, Gio.DBusSignalFlags.NONE,
+        lambda _conn, _sender, _path, _iface, _name, args, _data: closes.append(args.unpack()), None)
+    context = GLib.MainContext.default()
+
+    def drain():
+        while context.pending():
+            context.iteration(False)
+        return actions
+
+    bell = UIDriver(ipc).panel_target("taskbar", "tray_notifications")["global_box"]
+    x = bell["x"] + bell["width"] // 2
+    by = bell["y"]
+    center_open = False
+
+    def find(widget):
+        h = ipc.hit_test(x, by - 40)
+        if h["target_type"] != "notification_center":
+            return None
+        left = int(x - h["local_x"])
+        top = int(by - 40 - h["local_y"])
+        for yy in range(max(0, top + 4), by - 12, 8):
+            for xx in range(max(0, left + 10), left + 400, 12):
+                current = ipc.hit_test(xx, yy)
+                if current["target_type"] == "notification_center" and current.get("widget") == widget:
+                    return xx, yy
+        return None
+
+    try:
+        old = post(client, "Earlier", actions=[])
+        uid = post(client, "Current default")
+        assert uid != old
+        wait_for(lambda: UIDriver(ipc).widgets("toast"), "actionable preview appears")
+        wait_for(lambda: not UIDriver(ipc).widgets("toast"), "actionable preview folds", timeout=8)
+        assert not record(uid)["closed"], "fold retired live default action"
+        # Retained action is bound to the real persistent sender, not another
+        # connection which happens to know the notification id.
+        close(stranger, uid)
+        assert not record(uid)["closed"]
+        ipc.click_at(x, by + bell["height"] // 2)
+        center_open = True
+        fold = wait_for(lambda: find("deck_toggle"), "grouped count-and-chevron hit")
+        ipc.click_at(*fold)
+        wait_for(lambda: find("notification_dismiss"), "dismiss hit")
+        assert not drain(), "fold control invoked default"
+        # The topmost body is reached through the actual pointer hit route.
+        body = wait_for(lambda: find("notification_read"), "live card body hit")
+        ipc.click_at(*body)
+        wait_for(lambda: (uid, "default") in drain(), "default action signal from body")
+        assert actions.count((uid, "default")) == 1
+        wait_for(lambda: record(uid)["closed"], "nonresident action closes")
+        wait_for(lambda: (drain() is not None) and (uid, 2) in closes, "action emits close")
+        assert closes.count((uid, 2)) == 1
+        # The X is a separate control, even on a live grouped front card.
+        dismissed = post(client, "Dismiss via X")
+        dismiss = wait_for(lambda: find("notification_dismiss"), "live front X")
+        ipc.click_at(*dismiss)
+        wait_for(lambda: record(dismissed) is None, "X dismisses selected record")
+        assert actions == [(uid, "default")], drain()
+        # Explicit close and timed expiry must not leave stale action hits.
+        ipc.clear_notifications("all")
+        explicit = post(client, "Explicit close")
+        foreign = post(stranger, "Foreign replacement", replaces=explicit)
+        assert foreign != explicit and not record(explicit)["closed"]
+        close(stranger, foreign)
+        assert post(client, "Owner replacement", replaces=explicit) == explicit
+        close(client, explicit)
+        assert record(explicit)["closed"]
+        timed = post(client, "Short expiry", timeout=650)
+        wait_for(lambda: record(timed)["closed"], "explicit expiry closes")
+        transient = post(client, "Transient", transient=True)
+        wait_for(lambda: record(transient)["closed"], "transient default expires", timeout=7)
+        stale_body = wait_for(lambda: find("notification_read"), "closed card body")
+        ipc.click_at(*stale_body)
+        assert drain() == [(uid, "default")], actions
+        ipc.clear_notifications("all")
+        # More live default actions than max_visible remain bounded by
+        # history, not by preview stacking.
+        ids = [post(client, f"Message {i}") for i in range(8)]
+        assert all(not record(i)["closed"] for i in ids)
+        disconnected = post(stranger, "Owner disconnect")
+        stranger.close_sync(None)
+        wait_for(lambda: record(disconnected)["closed"], "owner disconnect retires action")
+        assert record(disconnected)["close_reason"] == 4
+        assert all(not record(i)["closed"] for i in ids)
+        # Capacity is 50, so 51 further records retire the oldest retained id.
+        for i in range(51):
+            post(client, f"Bounded message {i}")
+        wait_for(lambda: record(ids[0]) is None, "bounded history eviction")
+        wait_for(lambda: (drain() is not None) and (ids[0], 1) in closes, "eviction emits close")
+        assert closes.count((ids[0], 1)) == 1
+        assert len(ipc.get_notifications()["history"]) == 50
+        assert actions == [(uid, "default")], actions
+        print("PASS: folded default action, isolated group control, expiry, transient, ownership, disconnect and eviction")
+    finally:
+        client.signal_unsubscribe(subscription)
+        client.signal_unsubscribe(close_subscription)
+        client.close_sync(None)
+        if not stranger.is_closed():
+            stranger.close_sync(None)
+        if center_open:
+            ipc.click_at(x, by + bell["height"] // 2)
+        ipc.clear_notifications("all")
+
 def check_quiet_promotion(ipc):
     ipc.set_dnd(True)
     quiet = bus_call("Notify", "susssasa{sv}i", "Quiet", 0, "", "Quiet first", "No preview",
@@ -388,7 +528,9 @@ dnd_bypass = true
                 "",
                 "Updated Title",
                 "Updated Body",
-                0,
+                2,
+                "default",
+                "Open",
                 0,
                 5000,
             )
@@ -663,6 +805,8 @@ dnd_bypass = true
             print("17. Testing quiet application actions and silent expiry...")
             check_center_actions(ipc, tmp_dir, quiet=True)
             check_quiet_promotion(ipc)
+            print("18. Testing default actions after preview folding...")
+            check_default_body_after_fold(ipc)
             print("All notifications integration tests passed successfully!")
 
     finally:

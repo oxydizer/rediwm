@@ -43,6 +43,8 @@ pub const NotificationRecord = struct {
     app_key: []const u8 = "",
     unread: bool = true,
     quiet: ?Quiet = null,
+    // Only newly retained default-timeout D-Bus actions are sender-bound.
+    action_owner: ?[]const u8 = null,
 
     pub fn deinit(self: NotificationRecord, allocator: std.mem.Allocator) void {
         allocator.free(self.app_name);
@@ -51,6 +53,7 @@ pub const NotificationRecord = struct {
         allocator.free(self.app_icon);
         allocator.free(self.app_key);
         if (self.quiet) |quiet| quiet.deinit();
+        if (self.action_owner) |owner| allocator.free(owner);
     }
 };
 
@@ -81,6 +84,20 @@ pub fn Operations(comptime Manager: type) type {
                 if (record.id == id) return i;
             }
             return null;
+        }
+
+        pub fn actionOwnerAllows(self: *const Manager, id: u32, sender: []const u8) bool {
+            const i = self.historyIndex(id) orelse return true;
+            const owner = self.history.items[i].action_owner orelse return true;
+            return std.mem.eql(u8, owner, sender);
+        }
+
+        pub fn retireActionOwner(self: *Manager, sender: ?[]const u8) void {
+            for (self.history.items) |record| {
+                if (record.closed) continue;
+                const owner = record.action_owner orelse continue;
+                if (sender == null or std.mem.eql(u8, owner, sender.?)) self.closeNotification(record.id, 4);
+            }
         }
 
         pub fn reserveHistory(self: *Manager, id: u32) !void {
@@ -118,7 +135,7 @@ pub fn Operations(comptime Manager: type) type {
                 self.history.orderedRemove(i).deinit(self.allocator);
             } else if (self.history.items.len >= @import("center_model.zig").capacity) {
                 const oldest = self.history.items[0];
-                if (oldest.quiet != null) self.closeNotification(oldest.id, 1);
+                self.closeNotification(oldest.id, 1);
                 self.history.orderedRemove(0).deinit(self.allocator);
             }
             self.history.appendAssumeCapacity(record);

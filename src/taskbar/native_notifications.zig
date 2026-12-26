@@ -216,8 +216,10 @@ pub fn click(self: *Popup, pressed: bool) bool {
     if (m.history_revision != self.paint_revision or m.history_revision != self.press_revision) return true;
     if (old) |a| if (self.hitAt()) |b| if (same(a, b)) {
         if (!self.open and b.focus == .notification_read) {
-            m.markHistoryRead(@intCast(b.id));
-            self.show();
+            if (!view.invokeDefault(m, @intCast(b.id))) {
+                m.markHistoryRead(@intCast(b.id));
+                self.show();
+            }
         } else if (!self.open) {
             switch (b.focus) {
                 .notification_action, .notification_dismiss => self.center.run(b, self.manager, ui.anim.nowMs()),
@@ -459,4 +461,46 @@ test "native notification center folds a preview without taking keyboard focus" 
     try std.testing.expect(bar.notices.box.width < width and !bar.menuOpen());
     m.setPresentation(true, false, false);
     try std.testing.expect(!bar.menuVisible());
+}
+
+test "native grouped default body, count-chevron and dismiss are independent" {
+    inline for (.{ 900, 400 }) |work_width| {
+        var m: Manager = .{ .allocator = std.testing.allocator };
+        defer m.deinit();
+        const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "default", .label = "" }};
+        const old = try m.postNotification("Firefox", 0, "", "Old", "", &actions, 1, false, false, -1, "firefox", null);
+        const newest = try m.postNotification("Firefox", 0, "", "Newest", "", &actions, 1, false, false, -1, "firefox", null);
+        const now = ui.anim.nowMs();
+        _ = m.tick(now + 5200, true);
+        try std.testing.expect(m.preview.id == null);
+        var popup: Popup = .{ .manager = &m, .enabled = true };
+        popup.show();
+        const work: Box = .{ .width = work_width, .height = 650 };
+        const anchor: Box = .{ .x = work_width - 40, .y = 650, .width = 40, .height = 40 };
+        try renderForTest(&popup, work, anchor);
+        try pointAt(&popup, .deck_toggle, newest);
+        const fold = popup.hitAt().?;
+        try std.testing.expectEqual(@as(f32, 64), fold.box.w);
+        try std.testing.expectEqual(@as(f32, 44), fold.box.h);
+        try pointAt(&popup, .notification_dismiss, newest);
+        const dismiss_hit = popup.hitAt().?;
+        try std.testing.expectEqual(@as(f32, 44), dismiss_hit.box.w);
+        try std.testing.expectEqual(@as(f32, 44), dismiss_hit.box.h);
+        try std.testing.expect(fold.box.x + fold.box.w < dismiss_hit.box.x);
+        try clickTest(&popup, .deck_toggle, newest);
+        try std.testing.expectEqual(@as(usize, 1), m.liveActions(newest).len);
+        _ = popup.center.step(now + 10000, popup.manager);
+        try renderForTest(&popup, work, anchor);
+        try clickTest(&popup, .notification_read, newest);
+        try std.testing.expectEqual(@as(usize, 0), m.liveActions(newest).len);
+        try std.testing.expectEqual(@as(usize, 1), m.liveActions(old).len);
+        try renderForTest(&popup, work, anchor);
+        // Keyboard activation of the separately registered dismiss control
+        // must not invoke the body's default action.
+        try pointAt(&popup, .notification_dismiss, newest);
+        popup.focus = popup.hitAt().?;
+        try std.testing.expect(popup.key(@import("c_gfx").XKB_KEY_Return, false));
+        try std.testing.expect(m.historyIndex(newest) == null);
+        try std.testing.expectEqual(@as(usize, 1), m.liveActions(old).len);
+    }
 }

@@ -96,6 +96,7 @@ pub const Toast = struct {
     height: f32 = 0,
 
     closing: bool = false,
+    close_signal_sent: bool = false,
     close_reason: u32 = 1, // 1 = expired, 2 = dismissed by user, 3 = closed by call
     dirty: bool = true,
     button_clicked: bool = false,
@@ -135,7 +136,7 @@ pub const Toast = struct {
             .transient = transient,
             .expire_timeout_ms = expire_timeout_ms,
             .created_at_ms = now_ms,
-            .expire_at_ms = expiry(urgency, expire_timeout_ms, now_ms),
+            .expire_at_ms = @import("policy.zig").actionExpiry(urgency, expire_timeout_ms, transient, content.actions, now_ms),
             .buffer_node = node,
             .manager_ptr = manager_ptr,
         };
@@ -188,7 +189,7 @@ pub const Toast = struct {
         toast.transient = transient;
         toast.expire_timeout_ms = expire_timeout_ms;
         toast.created_at_ms = now_ms;
-        toast.expire_at_ms = expiry(urgency, expire_timeout_ms, now_ms);
+        toast.expire_at_ms = @import("policy.zig").actionExpiry(urgency, expire_timeout_ms, transient, content.actions, now_ms);
     }
 
     pub const expiry = @import("policy.zig").expiry;

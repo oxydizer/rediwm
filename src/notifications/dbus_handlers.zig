@@ -22,6 +22,28 @@ pub fn unowned(result: dbus.Connection.Failure!wire.Message) bool {
 
 pub fn For(comptime Manager: type) type {
     return struct {
+        pub fn watchActionOwners(mgr: *Manager, conn: *dbus.Connection) !void {
+            _ = try conn.subscribe(.{ .sender = "org.freedesktop.DBus", .path = "/org/freedesktop/DBus", .interface = "org.freedesktop.DBus", .member = "NameOwnerChanged", .owner = mgr, .callback = ownerChanged }, mgr, ownerWatchReady);
+        }
+
+        fn ownerWatchReady(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+            const mgr: *Manager = @ptrCast(@alignCast(owner orelse return));
+            const message = result catch return;
+            mgr.action_owner_watch_ready = message.kind == .method_return;
+        }
+
+        fn ownerChanged(owner: ?*anyopaque, _: *dbus.Connection, message: wire.Message) anyerror!void {
+            const mgr: *Manager = @ptrCast(@alignCast(owner orelse return));
+            if (!std.mem.eql(u8, message.headers.sender orelse "", "org.freedesktop.DBus")) return;
+            var body = message.body;
+            const name = try body.string();
+            const old = try body.string();
+            const new = try body.string();
+            try body.done();
+            if (name.len != 0 and name[0] == ':' and std.mem.eql(u8, name, old) and new.len == 0)
+                mgr.retireActionOwner(name);
+        }
+
         pub fn handleGetCapabilities(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) anyerror!void {
             const mgr: *Manager = @ptrCast(@alignCast(owner orelse return error.NoOwner));
             var body: wire.Writer = .{ .allocator = mgr.allocator };
@@ -130,11 +152,19 @@ pub fn For(comptime Manager: type) type {
             const expire_timeout = try body.int(i32);
             try body.done();
 
+            const sender = request.headers.sender orelse "";
+            const retained = @import("policy.zig").retainActions(expire_timeout, transient, actions_list.items);
+            const tracked = retained and mgr.action_owner_watch_ready and sender.len != 0;
+            // If the bus refused the owner subscription, keep the old finite
+            // server timeout instead of retaining a sender we cannot track.
+            const effective_timeout = if (retained and !tracked) 5000 else expire_timeout;
+            var action_owner: ?[]const u8 = if (tracked) try mgr.allocator.dupe(u8, sender) else null;
+            defer if (action_owner) |value| mgr.allocator.free(value);
             const owned_image = image_data;
             image_data = null;
             const id = try mgr.postNotification(
                 app_name,
-                replaces_id,
+                if (mgr.actionOwnerAllows(replaces_id, sender)) replaces_id else 0,
                 app_icon,
                 summary,
                 body_text,
@@ -142,10 +172,15 @@ pub fn For(comptime Manager: type) type {
                 urgency,
                 resident,
                 transient,
-                expire_timeout,
+                effective_timeout,
                 desktop_entry,
                 owned_image,
             );
+
+            if (action_owner) |value| if (mgr.historyIndex(id)) |i| {
+                mgr.history.items[i].action_owner = value;
+                action_owner = null;
+            };
 
             var reply_body: wire.Writer = .{ .allocator = mgr.allocator };
             defer reply_body.deinit();
@@ -159,7 +194,7 @@ pub fn For(comptime Manager: type) type {
             const id = try body.uint32();
             try body.done();
 
-            mgr.closeNotification(id, 3); // 3 = closed by call to CloseNotification
+            if (mgr.actionOwnerAllows(id, request.headers.sender orelse "")) mgr.closeNotification(id, 3); // 3 = closed by call to CloseNotification
 
             var reply_body: wire.Writer = .{ .allocator = mgr.allocator };
             defer reply_body.deinit();

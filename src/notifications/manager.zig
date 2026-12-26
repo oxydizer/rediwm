@@ -45,6 +45,7 @@ pub const Manager = struct {
     toasts: std.ArrayList(*Toast) = .empty,
     history: std.ArrayList(NotificationRecord) = .empty,
     history_revision: u64 = 0,
+    action_owner_watch_ready: bool = false,
     next_id: u32 = 1,
     dnd: bool = false,
     default_timeout_ms: u32 = 5000,
@@ -58,6 +59,8 @@ pub const Manager = struct {
     const History = history_mod.Operations(Manager);
     pub const expireQuiet = History.expireQuiet;
     pub const quietWake = History.quietWake;
+    pub const actionOwnerAllows = History.actionOwnerAllows;
+    pub const retireActionOwner = History.retireActionOwner;
     pub const historyIndex = History.historyIndex;
     pub const reserveHistory = History.reserveHistory;
     pub const prepareHistory = History.prepareHistory;
@@ -168,11 +171,13 @@ pub const Manager = struct {
 
         // In-place update for replaces_id
         if (replaces_id != 0) {
-            if (self.findToast(replaces_id)) |existing| {
+            if (self.findToast(replaces_id)) |existing| if (!existing.closing) {
                 // Prepare both owners before changing either published view.
                 // If allocation fails, the previous toast and history remain intact.
-                const record = try self.prepareHistory(replaces_id, content, urgency, now_ms, desktop_entry);
+                var record = try self.prepareHistory(replaces_id, content, urgency, now_ms, desktop_entry);
                 errdefer record.deinit(self.allocator);
+                if (@import("policy.zig").retainActions(expire_timeout, transient, actions))
+                    record.quiet = try Quiet.init(self.allocator, actions, resident, null);
                 try self.reserveHistory(replaces_id);
                 const old_icon = existing.icon_entry;
                 try existing.updateContent(content, urgency, resident, transient, expire_timeout, now_ms);
@@ -185,9 +190,10 @@ pub const Manager = struct {
                 } else if (self.preview.id == existing.id) self.clearPreview();
                 self.relayoutStack(now_ms);
                 self.broadcastShown(existing.id, existing.content.app_name, existing.content.summary, urgency);
+                self.retireHiddenRetained();
                 self.server.scheduleFrames();
                 return replaces_id;
-            }
+            };
         }
 
         // Replacing a still-live quiet notification retains the same id.
@@ -203,7 +209,7 @@ pub const Manager = struct {
             try self.reserveHistory(id);
             var record = try self.prepareHistory(id, content, urgency, now_ms, desktop_entry);
             errdefer record.deinit(self.allocator);
-            record.quiet = try Quiet.init(self.allocator, actions, resident, Toast.expiry(urgency, expire_timeout, now_ms));
+            record.quiet = try Quiet.init(self.allocator, actions, resident, @import("policy.zig").actionExpiry(urgency, expire_timeout, transient, actions, now_ms));
             self.commitHistory(record);
             return id;
         }
@@ -212,11 +218,16 @@ pub const Manager = struct {
         const toast = try Toast.create(self.allocator, self.server.overlay_tree, self, id, content, urgency, resident, transient, expire_timeout, now_ms);
         owned_image = null;
         errdefer self.destroyToast(toast);
-        try self.addHistory(id, content, urgency, now_ms, desktop_entry);
+        try self.reserveHistory(id);
+        var record = try self.prepareHistory(id, content, urgency, now_ms, desktop_entry);
+        errdefer record.deinit(self.allocator);
+        if (@import("policy.zig").retainActions(expire_timeout, transient, actions))
+            record.quiet = try Quiet.init(self.allocator, actions, resident, null);
+        self.commitHistory(record);
 
         if (self.toasts.items.len >= self.max_visible) {
             for (self.toasts.items) |other| {
-                if (other.urgency != 2 and !other.closing) {
+                if (other.urgency != 2 and !other.closing and other.content.actions.len == 0) {
                     other.beginClose(now_ms, 1);
                     break;
                 }
@@ -229,6 +240,7 @@ pub const Manager = struct {
         self.showPreview(id, now_ms);
         self.relayoutStack(now_ms);
         self.broadcastShown(id, app_name, summary, urgency);
+        self.retireHiddenRetained();
         self.server.scheduleFrames();
 
         return id;
@@ -292,49 +304,84 @@ pub const Manager = struct {
 
     pub fn closeNotification(self: *Manager, id: u32, reason: u32) void {
         const now_ms = anim.nowMs();
-        if (self.findToast(id)) |toast| {
-            toast.beginClose(now_ms, reason);
-            self.updateHistoryClosed(id, reason);
-            self.server.scheduleFrames();
-            return;
-        }
+        const toast = self.findToast(id);
+        if (toast) |t| if (t.closing) return;
+        // Retained default actions are owned by history, even while their
+        // presentation is still visible. Close that lifetime exactly once.
         if (self.historyIndex(id)) |i| {
             const record = &self.history.items[i];
-            const quiet = record.quiet orelse return;
-            record.quiet = null;
-            quiet.deinit();
+            if (record.quiet) |quiet| {
+                record.quiet = null;
+                quiet.deinit();
+                if (toast) |t| {
+                    t.close_signal_sent = true;
+                    t.beginClose(now_ms, reason);
+                }
+                self.updateHistoryClosed(id, reason);
+                self.emitNotificationClosed(id, reason);
+                self.broadcastClosed(id, reason);
+                self.server.scheduleFrames();
+                return;
+            }
+        }
+        if (toast) |t| {
+            t.beginClose(now_ms, reason);
             self.updateHistoryClosed(id, reason);
-            self.emitNotificationClosed(id, reason);
-            self.broadcastClosed(id, reason);
+            self.server.scheduleFrames();
         }
     }
 
     // History contains closed records too; their old actions aren't usable.
     pub fn liveActions(self: *Manager, id: u32) []const ActionPair {
+        if (self.historyIndex(id)) |i| {
+            if (self.history.items[i].action_owner != null) if (self.conn) |conn| if (conn.closed) return &.{};
+        }
         if (self.findToast(id)) |toast| {
-            return if (toast.closing) &.{} else toast.content.actions;
+            if (toast.closing) return &.{};
+            if (toast.expire_at_ms) |deadline| {
+                if (!toast.paused and anim.nowMs() >= deadline) return &.{};
+            }
+            return toast.content.actions;
         }
         if (self.historyIndex(id)) |i| {
-            if (self.history.items[i].quiet) |quiet| return quiet.actions;
+            if (self.history.items[i].quiet) |quiet| {
+                if (quiet.expire_at_ms) |deadline| if (anim.nowMs() >= deadline) return &.{};
+                return quiet.actions;
+            }
         }
         return &.{};
     }
 
     pub fn invokeAction(self: *Manager, id: u32, action_key: []const u8) void {
-        // Emit D-Bus signal ActionInvoked(id, action_key)
-        self.emitActionInvoked(id, action_key);
-
-        // Broadcast IPC event
-        self.broadcastAction(id, action_key);
-
-        if (self.findToast(id)) |toast| {
-            if (!toast.resident) {
-                self.closeNotification(id, 2); // 2 = dismissed by user
+        if (self.server.locker != null) return;
+        for (self.liveActions(id)) |action| {
+            if (!std.mem.eql(u8, action.key, action_key)) continue;
+            self.emitActionInvoked(id, action_key);
+            self.broadcastAction(id, action_key);
+            if (self.findToast(id)) |toast| {
+                if (!toast.resident) self.closeNotification(id, 2);
+            } else if (self.historyIndex(id)) |i| {
+                if (self.history.items[i].quiet) |quiet| {
+                    if (!quiet.resident) self.closeNotification(id, 2);
+                }
             }
-        } else if (self.historyIndex(id)) |i| {
-            if (self.history.items[i].quiet) |quiet| {
-                if (!quiet.resident) self.closeNotification(id, 2);
-            }
+            return;
+        }
+    }
+
+    // The quiet copy was allocated before posting. Once the presentation is
+    // hidden it needs neither a scene node nor an image/icon/paint buffer.
+    fn retireHiddenRetained(self: *Manager) void {
+        var i: usize = 0;
+        while (i < self.toasts.items.len) {
+            const toast = self.toasts.items[i];
+            if (self.preview.id != toast.id and !toast.closing and
+                @import("policy.zig").retainActions(toast.expire_timeout_ms, toast.transient, toast.content.actions))
+            {
+                _ = self.toasts.orderedRemove(i);
+                if (self.server.input.hovered_toast == toast) self.server.input.clearToastHover();
+                self.destroyToast(toast);
+            } else i += 1;
         }
     }
 
@@ -419,6 +466,7 @@ pub const Manager = struct {
         // Quiet notifications never need a scene, but their timers still
         // expire while the center is hidden or the screen is locked.
         self.expireQuiet(now_ms);
+        if (self.conn) |conn| if (conn.closed) self.retireActionOwner(null);
 
         // Lock screen suppression
         const is_locked = self.server.locker != null;
@@ -428,6 +476,7 @@ pub const Manager = struct {
             for (self.toasts.items) |toast| {
                 toast.buffer_node.node.setEnabled(false);
             }
+            self.retireHiddenRetained();
             if (self.timer) |timer| {
                 const delay = self.quietWake(now_ms) orelse 0;
                 timer.timerUpdate(@intCast(delay)) catch {};
@@ -482,9 +531,11 @@ pub const Manager = struct {
                 _ = self.toasts.orderedRemove(i);
                 removed_any = true;
 
-                self.updateHistoryClosed(toast.id, toast.close_reason);
-                self.emitNotificationClosed(toast.id, toast.close_reason);
-                self.broadcastClosed(toast.id, toast.close_reason);
+                if (!toast.close_signal_sent) {
+                    self.updateHistoryClosed(toast.id, toast.close_reason);
+                    self.emitNotificationClosed(toast.id, toast.close_reason);
+                    self.broadcastClosed(toast.id, toast.close_reason);
+                }
 
                 if (self.server.input.hovered_toast == toast) self.server.input.clearToastHover();
                 self.destroyToast(toast);
@@ -525,6 +576,8 @@ pub const Manager = struct {
             } else self.clearPreview();
         }
 
+        self.retireHiddenRetained();
+
         // Wake idle outputs for expiration and relative timestamps without continuous frames.
         var next_wake: i64 = 60000;
         if (self.preview.phase == .showing) next_wake = @min(next_wake, @max(1, self.preview.deadline_ms - now_ms));
@@ -560,10 +613,9 @@ pub const Manager = struct {
     }
 
     pub fn clearNotifications(self: *Manager, which: []const u8) void {
-        const now_ms = anim.nowMs();
         if (std.mem.eql(u8, which, "active") or std.mem.eql(u8, which, "all")) {
             for (self.toasts.items) |toast| {
-                toast.beginClose(now_ms, 2);
+                self.closeNotification(toast.id, 2);
             }
             for (self.history.items) |record| {
                 if (record.quiet != null) self.closeNotification(record.id, 2);
@@ -662,6 +714,9 @@ fn onHello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.F
     };
     const mgr: *Manager = @ptrCast(@alignCast(owner orelse return));
     if (mgr.server.config.notifications.daemon.len == 0) {
+        dbus_handlers.For(Manager).watchActionOwners(mgr, conn) catch |err| {
+            log.warn("Notification owner watch failed: {t}", .{err});
+        };
         // DO_NOT_QUEUE only: never replace an existing notification service.
         _ = conn.requestName(bus_interface, 4, owner, onRequestName) catch |err| {
             log.warn("notifications: RequestName failed: {}", .{err});
