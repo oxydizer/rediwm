@@ -28,8 +28,10 @@ pub const State = struct {
     waiting: bool = false,
     inflight: bool = false,
     dirty: bool = false,
-    /// The client whose unsaved text is shown.
-    preview: ?u64 = null,
+    /// Unsaved text that is shown, or being read.
+    preview: Preview = .{},
+    /// Preferences were applied without their theme (`apply`).
+    look_stale: bool = false,
     /// The mode in the file. The session can have another for now.
     saved_mode: loader.DesktopMode = .classic,
     /// Settings whose displays still work, after a file named a mode the
@@ -37,6 +39,31 @@ pub const State = struct {
     fallback: ?loader.Config = null,
     /// Cursor pixels the input code may still draw.
     retired_cursors: std.ArrayList(ui.xcursor.Theme) = .empty,
+};
+
+/// Whose preview counts. A session lasts until its client ends it or leaves,
+/// another client starts one, or the file is read again. Reading happens on
+/// the worker in order, so steps of one session arrive in order; a step of an
+/// earlier session is dropped.
+const Preview = struct {
+    client: ?u64 = null,
+    ticket: u64 = 0,
+
+    fn begin(self: *Preview, client: u64) u64 {
+        if (self.client != client) self.ticket += 1;
+        self.client = client;
+        return self.ticket;
+    }
+
+    fn end(self: *Preview, client: u64) bool {
+        if (self.client != client) return false;
+        self.client = null;
+        return true;
+    }
+
+    fn shows(self: Preview, ticket: u64) bool {
+        return self.client != null and self.ticket == ticket;
+    }
 };
 
 pub fn start(self: *Host) !void {
@@ -53,7 +80,7 @@ pub fn stop(self: *Host) void {
     if (state.watcher) |*watcher| watcher.deinit();
     state.source = null;
     state.watcher = null;
-    state.preview = null;
+    state.preview.client = null;
     a.free(state.path);
     state.path = "";
 }
@@ -99,28 +126,26 @@ fn ready(_: c_int, _: wl.EventMask, self: *Host) c_int {
 
 pub fn request(self: *Host, purpose: enum { saved, theme }) void {
     const state = &self.config_reload;
+    state.preview.client = null;
     if (purpose == .saved and state.inflight) {
         state.dirty = true;
         return;
     }
-    submit(self, null, purpose == .theme) catch |err| return log.warn("could not reload the config: {t}", .{err});
+    submit(self, null, null, purpose == .theme) catch |err| return log.warn("could not reload the config: {t}", .{err});
     if (purpose == .saved) state.inflight = true;
 }
 
 /// Shows config text nobody saved. Any real save replaces it.
 pub fn preview(self: *Host, client: u64, text: []const u8) !void {
-    try submit(self, text, false);
-    self.config_reload.preview = client;
+    try submit(self, text, self.config_reload.preview.begin(client), false);
 }
 
 /// The saved file is what counts again: the preview ended, or its client left.
 pub fn endPreview(self: *Host, client: u64) void {
-    if (self.config_reload.preview != client) return;
-    self.config_reload.preview = null;
-    request(self, .saved);
+    if (self.config_reload.preview.end(client)) request(self, .saved);
 }
 
-fn submit(self: *Host, text: ?[]const u8, theme_changed: bool) !void {
+fn submit(self: *Host, text: ?[]const u8, ticket: ?u64, theme_changed: bool) !void {
     try self.ensureCaptureDisk();
     var arena = std.heap.ArenaAllocator.init(a);
     errdefer arena.deinit();
@@ -130,6 +155,7 @@ fn submit(self: *Host, text: ?[]const u8, theme_changed: bool) !void {
         .text = if (text) |value| try mem.dupe(u8, value) else null,
         .arena = arena,
         .env = self.env,
+        .preview = ticket,
         .theme_changed = theme_changed,
     });
 }
@@ -139,6 +165,7 @@ const Load = struct {
     arena: std.heap.ArenaAllocator,
     path: []const u8,
     text: ?[]const u8,
+    preview: ?u64,
     env: std.process.Environ,
     theme_changed: bool,
     result: anyerror!loader.Config = error.NotFinished,
@@ -155,13 +182,15 @@ const Load = struct {
 
     pub fn complete(self: *Load, host: *Host) void {
         const state = &host.config_reload;
-        if (self.text == null and !self.theme_changed) {
+        if (self.preview) |ticket| {
+            if (!state.preview.shows(ticket)) return;
+        } else if (!self.theme_changed) {
             state.inflight = false;
             if (state.dirty) {
                 state.dirty = false;
                 return request(host, .saved);
             }
-        } else if (self.text != null and state.preview == null) return;
+        }
         const loaded = self.result catch |err| return log.warn("keeping the previous config: {t}", .{err});
         self.result = error.Transferred;
         const look = self.look;
@@ -297,11 +326,14 @@ fn applyLook(self: *Host, old: *const loader.Config, now: *const loader.Config, 
     const pack_changed = forced or !packEql(old.theme_pack, now.theme_pack);
     const icons_changed = pack_changed or !textEql(old.compositor.icon_theme, now.compositor.icon_theme);
     const palette_changed = if (old.taskbar_theme) |before| (if (now.taskbar_theme) |after| !loader.themeEql(before, after) else true) else now.taskbar_theme != null;
-    const changed = icons_changed or palette_changed or !loader.themeEql(old.theme, now.theme) or
+    // A display change can replace a preview's preferences without their theme.
+    // Its save is read again right after, and brings the theme then.
+    const changed = self.config_reload.look_stale or icons_changed or palette_changed or !loader.themeEql(old.theme, now.theme) or
         old.compositor.dialog_button_order != now.compositor.dialog_button_order or
         old.compositor.text_field_focus_trace != now.compositor.text_field_focus_trace or
         !std.meta.eql(old.compositor.buttonUnderglow(), now.compositor.buttonUnderglow());
     if (look) |update| if (changed) update.apply() else update.deinit();
+    self.config_reload.look_stale = look == null and changed;
     if (self.app) |*app| {
         if (icons_changed) self.reloadIcons();
         if (forced or !textEql(old.compositor.wallpaper, now.compositor.wallpaper))
@@ -360,4 +392,24 @@ fn updateChildEnv(self: *Host) !void {
         if (current.get(name)) |value| try next.put(name, value);
     }
     app.worker.updateChildEnv(next);
+}
+
+test "native config preview drops steps of a session that ended" {
+    const t = std.testing;
+    var preview_state: Preview = .{};
+    // A leaves while its text is still being read, and B has started since.
+    const first = preview_state.begin(1);
+    try t.expect(preview_state.shows(first) and preview_state.end(1));
+    try t.expect(!preview_state.shows(first));
+    const second = preview_state.begin(2);
+    try t.expect(!preview_state.shows(first) and preview_state.shows(second));
+    try t.expect(!preview_state.end(1) and preview_state.shows(second));
+    // One drag is one session: a slow machine still shows its steps.
+    try t.expectEqual(second, preview_state.begin(2));
+    // B replaced without ending, then the file was read again.
+    const third = preview_state.begin(3);
+    try t.expect(!preview_state.shows(second) and preview_state.shows(third));
+    preview_state.client = null;
+    try t.expect(!preview_state.shows(third));
+    try t.expect(preview_state.begin(3) != third and !preview_state.shows(third));
 }

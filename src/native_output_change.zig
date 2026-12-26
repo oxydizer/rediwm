@@ -32,6 +32,9 @@ const Change = struct {
 };
 
 pub fn submit(self: *Host, caller: Ipc.Caller, patches: []const Patch) !void {
+    // A name that is wrong from the start stops the whole request. What only
+    // goes wrong on the way (a display is unplugged) keeps what came before.
+    for (patches) |patch| _ = try planLive(self, patch);
     try self.ensureCaptureDisk();
     const disk = self.capture_disk.?;
     const lease = try disk.beginExclusive();
