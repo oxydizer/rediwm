@@ -10,7 +10,8 @@
 const std = @import("std");
 const wl = @import("wayland").server.wl;
 
-const Server = @import("Server.zig");
+const service_host = @import("service_host.zig");
+const Server = service_host.Server;
 const Keyboard = @import("Keyboard.zig");
 const config_sources = @import("config").input_sources;
 const registry = @import("input_sources/registry.zig");
@@ -73,7 +74,8 @@ pub const Manager = struct {
 
     /// Optional services, after the first desktop frame and never in the greeter.
     pub fn startServices(self: *Manager) void {
-        if (self.server.greeter_mode or self.fcitx != null) return;
+        if (self.fcitx != null) return;
+        if (!service_host.in_settings) if (self.server.greeter_mode) return;
         const client = fcitx.Client.create(gpa, self.server.wl_server.getEventLoop(), self.server.environ) catch return;
         client.on_change = fcitxChanged;
         client.change_owner = self;
@@ -204,7 +206,7 @@ pub const Manager = struct {
         self.job = null;
         if (job.finish()) |found| self.catalog = found else self.catalog_failed = true;
         self.rebuild();
-        if (self.server.input.open_control_center) |cc| cc.refresh();
+        self.server.settingsChanged();
         return 0;
     }
 
@@ -274,6 +276,7 @@ pub const Manager = struct {
     }
 
     fn syncKeyboards(self: *Manager) void {
+        if (service_host.in_settings) return;
         if (self.sync_idle) |source| source.remove();
         self.sync_idle = null;
         // The active keyboard last, so the seat ends on the keyboard in use.
@@ -289,7 +292,15 @@ pub const Manager = struct {
         device_keyboard.setLayoutGroup(self.active_group);
     }
 
+    /// Settings shows the group the compositor reports.
+    pub fn follow(self: *Manager, group: u32) void {
+        if (group >= self.layout_count or group == self.active_group) return;
+        self.active_group = group;
+        self.announce();
+    }
+
     pub fn scheduleSync(self: *Manager) void {
+        if (service_host.in_settings) return;
         if (self.sync_idle != null) return;
         self.sync_idle = self.server.wl_server.getEventLoop().addIdle(*Manager, syncIdle, self) catch null;
     }
@@ -327,12 +338,14 @@ pub const Manager = struct {
         self.announced_count = count;
         self.announced_label.set(label);
         self.generation +%= 1;
+        if (service_host.in_settings) return self.server.settingsChanged();
         var outputs = self.server.outputs.iterator(.forward);
         while (outputs.next()) |output| if (output.taskbar) |bar| bar.applyInputSource(presence_changed);
         self.server.input.window_menu.sourcesChanged();
+        self.server.settingsChanged();
         if (self.server.locker) |lock| lock.inputSourceChanged();
         @import("ipc/events.zig").onInputSourceChanged(self.server);
-        if (self.server.input.open_control_center) |cc| if (cc.page == .input) cc.refresh();
+        self.server.settingsChanged();
     }
 };
 
@@ -340,5 +353,4 @@ test {
     _ = registry;
     _ = labels;
     _ = fcitx;
-    _ = @import("control_center/sections/input_sources.zig");
 }

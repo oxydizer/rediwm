@@ -959,6 +959,11 @@ const Host = struct {
         if (auth_enabled) self.guard = try Guard.create(self.server, self.loop, ui.compose.localeFromEnviron(self.env));
         errdefer if (auth_enabled) self.guard.?.destroy();
         self.bar.init(self.io, self.env, if (self.preferences) |*prefs| prefs else null);
+        // Private physical A/B only; the normal native desktop uses a
+        // static charging icon and has no decoration-only deadline.
+        self.bar.configureBatteryDiagnostic(self.env.getPosix("REDIWM_NATIVE_BATTERY_DIAGNOSTIC"), self.managed_seat and self.supervised_session,
+            std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_DRAG_BENCH") orelse "", "1"),
+            std.mem.eql(u8, self.env.getPosix("REDIWM_NATIVE_ORIGIN_PROBE") orelse "", "1"));
         self.bar.capture_history = &self.screenshot.history;
         self.bar.recording = &self.recording;
         self.bar.power_menu.allow_lock = auth_enabled;
@@ -1530,7 +1535,7 @@ const Host = struct {
     }
 
     fn ensureCaptureDisk(self: *Host) !void {
-        if (self.capture_disk == null) self.capture_disk = try @import("config_runtime/disk_lane.zig").For(Host).createWith(self, self.io, self.loop);
+        if (self.capture_disk == null) self.capture_disk = try @import("config_runtime/disk_lane.zig").For(Host).createWithConfigLock(self, self.io, self.loop, self.env, false);
     }
 
     fn queueRecording(self: *Host, target: @import("native_screenshot_host.zig").Target) !void {

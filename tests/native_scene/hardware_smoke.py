@@ -185,6 +185,7 @@ def main() -> int:
     overlay = parser.add_mutually_exclusive_group()
     overlay.add_argument("--overlay-resize-benchmark", choices=("legacy", "damage", "overlay", "cached", "fast", "capacity", "padded"), help="Fixed real Wayland resize: ordinary primary, full overlay, cached primary, entry-only TEST_ONLY, or reusable window capacity")
     parser.add_argument("--writer-floor", action="store_true", help="Apply conservative independent writer reserve; position candidates remain ambiguous")
+    parser.add_argument("--battery-decoration", choices=("legacy", "static"), help="Private physical native connection decoration comparison")
     parser.add_argument("--origin-probe", action="store_true", help="Record bounded actual repaint callsites and shell reasons")
     parser.add_argument("--availability-probe", action="store_true", help="Record exact late-eligibility guards and upstream scene availability")
     parser.add_argument("--causal-schedule", action="store_true", help="Observe actual scheduler decisions and shadow class reserve without changing scheduling")
@@ -277,6 +278,8 @@ def main() -> int:
         args.xwayland_gl = True
         args.overlay_live = args.overlay_resize_benchmark not in ("legacy", "damage")
         args.overlay_resize = args.overlay_live
+    if args.battery_decoration and (not args.origin_probe or not args.supervised or args.overlay_drag_schedule != "adaptive-aware"):
+        parser.error("--battery-decoration requires supervised adaptive-aware drag with --origin-probe")
     if args.origin_probe and not args.availability_probe:
         parser.error("--origin-probe requires --availability-probe")
     if args.availability_probe and not args.causal_schedule:
@@ -470,6 +473,9 @@ def main() -> int:
     env.pop("REDIWM_NATIVE_WRITER_FLOOR", None)
     if args.writer_floor:
         env["REDIWM_NATIVE_WRITER_FLOOR"] = "1"
+    env.pop("REDIWM_NATIVE_BATTERY_DIAGNOSTIC", None)
+    if args.battery_decoration:
+        env["REDIWM_NATIVE_BATTERY_DIAGNOSTIC"] = args.battery_decoration
     env.pop("REDIWM_NATIVE_ORIGIN_PROBE", None)
     if args.origin_probe:
         env["REDIWM_NATIVE_ORIGIN_PROBE"] = "1"
@@ -628,6 +634,8 @@ def main() -> int:
             print("\n".join(line for line in lines if line.startswith("clint-kms-atomic ")), flush=True)
         if args.causal_schedule:
             print("\n".join(line for line in lines if line.startswith(("clint-causal-", "clint-writer-floor ", "clint-guard-", "clint-origin-"))), flush=True)
+        if args.battery_decoration:
+            print("\n".join(line for line in lines if line.startswith("clint-battery-policy ")), flush=True)
         if args.profile_kms_target:
             details = [line for line in lines if line.startswith(("clint-kms-outlier ", "clint-kms-fence-outlier "))]
             if details:
@@ -872,6 +880,14 @@ def main() -> int:
             if args.origin_probe:
                 from hardware_overlay_schedule_compare import origin_coverage
                 print(origin_coverage(drag_log.splitlines()), flush=True)
+            if args.battery_decoration:
+                from hardware_overlay_schedule_compare import battery_coverage
+                receipt, goal = battery_coverage(drag_log.splitlines(), args.battery_decoration)
+                print(receipt, flush=True)
+                if args.battery_decoration == "static":
+                    print("battery-zero-late-goal-" + ("PASS" if goal else "FAIL"), flush=True)
+                    if not goal:
+                        workload_ok = False
             if args.writer_floor:
                 from hardware_overlay_schedule_compare import writer_floor_coverage
                 print(writer_floor_coverage(drag_log.splitlines()), flush=True)

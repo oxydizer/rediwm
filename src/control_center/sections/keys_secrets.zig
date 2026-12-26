@@ -10,8 +10,7 @@ fn changed(raw: ?*anyopaque) void {
 }
 
 fn probe(cc: *panel.ControlCenter) void {
-    if (cc.server.greeter_mode) return;
-    cc.key_settings.provider.start(@import("../../main.zig").gpa, cc.server.wl_server.getEventLoop(), cc.server.environ.getPosix("DBUS_SESSION_BUS_ADDRESS"), cc, changed);
+    cc.key_settings.provider.start(@import("memory").gpa, cc.server.wl_server.getEventLoop(), cc.server.environ.getPosix("DBUS_SESSION_BUS_ADDRESS"), cc, changed);
 }
 
 fn refresh(raw: ?*anyopaque, _: usize) void {

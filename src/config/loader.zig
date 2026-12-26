@@ -33,6 +33,7 @@ const loader_compare = @import("loader_compare.zig");
 pub const resolvePath = loader_edit.resolvePath;
 pub const replaceThemeSection = loader_edit.replaceThemeSection;
 pub const replaceThemeOverrides = loader_edit.replaceThemeOverrides;
+pub const withThemeOverrides = loader_edit.withThemeOverrides;
 pub const replaceTaskbarThemeSection = loader_edit.replaceTaskbarThemeSection;
 pub const rewriteSection = loader_edit.rewriteSection;
 pub const spliceSection = loader_edit.spliceSection;

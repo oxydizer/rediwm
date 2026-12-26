@@ -15,6 +15,7 @@ pub const Apps = struct {
     calculator: *std.Build.Step.Compile,
     widget_factory: *std.Build.Step.Compile,
     theme_editor: *std.Build.Step.Compile,
+    settings: ?*std.Build.Step.Compile,
     clock: *std.Build.Step.Compile,
     rediterm: *std.Build.Step.Compile,
     editor: *std.Build.Step.Compile,
@@ -25,7 +26,7 @@ pub const Apps = struct {
 /// Files (with its terminal and transfers helpers), Images, System Monitor,
 /// Calculator, Clock, RediTerm, the text editor, the PDF viewer and the share picker, with
 /// their desktop entries and build steps.
-pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
+pub fn add(ctx: Context, video_install_step: *std.Build.Step, include_settings: bool) Apps {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
@@ -63,7 +64,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     const install_files_icon = b.addInstallFileWithDir(
         b.path("assets/icons/redi-fm-icon.png"),
         .prefix,
-        "share/icons/hicolor/256x256/apps/redi-fm-icon.png",
+        "share/icons/hicolor/128x128/apps/redi-fm-icon.png",
     );
     b.getInstallStep().dependOn(&install_files_icon.step);
     // rediwm-files links neither wlroots-server nor libinput/libpulse, so it
@@ -236,6 +237,8 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     // Theme packs: the Material, each item's tokens, the TOML, a nested preview session.
     const theme_editor = utility(ctx, "theme-editor", "theme_editor", "Theme Editor");
     const clock = utility(ctx, "clock", "clock", "Clock");
+    // Native retains its supported interim Settings until the standalone IPC contract is ported.
+    const settings = if (include_settings) utility(ctx, "settings", "settings", "Settings") else null;
 
     // RediTerm runs the Files terminal engine and its PTY helper.
     const rediterm = b.addExecutable(.{
@@ -317,7 +320,19 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     inline for (.{ files, images, editor, pdf, share_picker, monitor, calculator, widget_factory, theme_editor, clock, rediterm }) |app|
         ctx.appImports(app.root_module);
     ctx.clockImports(clock.root_module);
-    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .widget_factory = widget_factory, .theme_editor = theme_editor, .clock = clock, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
+    if (settings) |artifact| {
+        ctx.appImports(artifact.root_module);
+        ctx.clockImports(artifact.root_module);
+        artifact.root_module.addImport("key_file", ctx.key_file_mod);
+        artifact.root_module.addImport("xkbcommon", ctx.xkbcommon);
+        artifact.root_module.addImport("c_pulse", ctx.c.pulse);
+        artifact.root_module.addImport("c_png", ctx.c.png);
+        artifact.root_module.linkSystemLibrary("png16", .{});
+        artifact.root_module.linkSystemLibrary("libpulse", .{});
+        support.addWallpaperCodec(b, artifact.root_module);
+        artifact.root_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    }
+    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .widget_factory = widget_factory, .theme_editor = theme_editor, .settings = settings, .clock = clock, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
 }
 
 /// App-kit utilities have matching desktop IDs, executable and icon names.
@@ -334,7 +349,11 @@ fn utility(ctx: Context, comptime name: []const u8, comptime source: []const u8,
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| app.root_module.linkSystemLibrary(lib, .{});
     const binary = b.addInstallArtifact(app, .{});
     const entry = b.addInstallFileWithDir(localizedData(b, ctx.i18n_tool, ctx.layout.prefix, "data/" ++ id ++ ".desktop"), .prefix, "share/applications/" ++ id ++ ".desktop");
-    const icon = b.addInstallFileWithDir(b.path("data/" ++ id ++ ".svg"), .prefix, "share/icons/hicolor/scalable/apps/" ++ id ++ ".svg");
+    // The Settings icon is a raster, embedded in `ui` too.
+    const icon = if (comptime std.mem.eql(u8, name, "settings"))
+        b.addInstallFileWithDir(b.path("assets/icons/rediwm-settings.png"), .prefix, "share/icons/hicolor/128x128/apps/" ++ id ++ ".png")
+    else
+        b.addInstallFileWithDir(b.path("data/" ++ id ++ ".svg"), .prefix, "share/icons/hicolor/scalable/apps/" ++ id ++ ".svg");
     const build_step = b.step(name, "Build the standalone " ++ title);
     inline for (.{ &binary.step, &entry.step, &icon.step }) |step| {
         b.getInstallStep().dependOn(step);

@@ -9,15 +9,7 @@ pub const metrics = theme.settings;
 
 pub const Page = @import("search_index.zig").Page;
 pub const page_labels = [_]i18n.Message{ i18n.msg("General"), i18n.msg("Input"), i18n.msg("Displays"), i18n.msg("Audio"), i18n.msg("Network"), i18n.msg("Appearance"), i18n.msg("Keyboard Shortcuts"), i18n.msg("Desktop"), i18n.msg("Bluetooth"), i18n.msg("Region & Language"), i18n.msg("Users"), i18n.msg("Printers"), i18n.msg("Services"), i18n.msg("Power & Battery"), i18n.msg("Keys & Certificates") };
-/// Refreshed when a page rebuilds; storage outlives retained widget trees.
-/// Each comptime descriptor list owns its own stable slice.
-pub fn translatedLabels(comptime messages: []const i18n.Message) []const []const u8 {
-    const Storage = struct {
-        var labels: [messages.len][]const u8 = undefined;
-    };
-    inline for (messages, 0..) |message, i| Storage.labels[i] = message.get();
-    return &Storage.labels;
-}
+pub const translatedLabels = i18n.labels;
 
 pub fn pageLabel(id: usize) []const u8 {
     return page_labels[id].get();
@@ -38,7 +30,7 @@ pub const page_icons = [_]layout.IconId{ .settings, .mouse, .display, .music, .w
 pub const max_devices = 16;
 
 pub fn palette() theme.Theme {
-    // Settings paints app surfaces even though its host is compositor-owned.
+    // Settings paints app surfaces regardless of its host.
     var tokens = theme.global.forApp();
     tokens.bg = tokens.window_bg;
     tokens.fg = tokens.window_fg;

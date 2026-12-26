@@ -215,22 +215,7 @@ def run():
 
                 client.action('set_anim_time', {"ms": None})
 
-                client.action('reset_panel_stats')
-                client.open_control_center()
-                client.wait_for("control_center_opened", timeout_ms=5000)
-                # Backlight discovery is asynchronous content, independent of
-                # the slide. Settle it before checking presentation-only close.
-                wait_for(lambda: not any(w["label"] == "Checking backlight…"
-                                        for w in client.get_widget_tree("control_center")["widgets"]),
-                         "backlight discovery did not finish")
-                cc_stats = panel_stats()
-                assert cc_stats["paints"] in (1, 2), cc_stats
-                client.close_panel("control_center")
-                client.wait_for("control_center_closed", timeout_ms=5000)
-                assert panel_stats()["paints"] == cc_stats["paints"], "control center close repainted content"
-
-                print(f"Panel reuse: start/control open+close without extra paints; "
-                      f"alloc={cc_stats['allocated_bytes']} reuse={cc_stats['reused_bytes']}")
+                print("Panel reuse: start menu open+close without extra paints")
         except Exception:
             print((tmp / "compositor.log").read_text())
             raise

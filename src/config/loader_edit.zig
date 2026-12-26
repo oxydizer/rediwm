@@ -60,6 +60,17 @@ pub fn replaceThemeOverrides(allocator: Allocator, io: Io, path: []const u8, the
     rewriteSection(allocator, io, path, "[theme]", buf.items);
 }
 
+/// The text `replaceThemeOverrides` would write.
+pub fn withThemeOverrides(allocator: Allocator, text: []const u8, theme: Theme, defaults: Theme, base: []const u8) ![]u8 {
+    var section: std.ArrayList(u8) = .empty;
+    defer section.deinit(allocator);
+    try theme_mod.writeOverrides(allocator, &section, theme, defaults, base);
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try spliceSection(allocator, &out, text, "[theme]", section.items);
+    return out.toOwnedSlice(allocator);
+}
+
 /// Rewrites `[taskbar_theme]` to `t`'s taskbar tokens, or drops the section
 /// for null so the taskbar follows the main theme again.
 pub fn replaceTaskbarThemeSection(allocator: Allocator, io: Io, path: []const u8, theme: ?Theme) void {

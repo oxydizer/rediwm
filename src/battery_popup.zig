@@ -138,10 +138,8 @@ pub const Popup = struct {
 
     fn openSettings(self: *Popup) void {
         const output = self.output;
-        const cc = output.server.input.open_control_center orelse (@import("control_center/ControlCenter.zig").create(output.server, output.wlr_output) catch return);
-        cc.selectPage(.power);
-        output.server.world.focus(cc.toplevel);
         output.closeBattery();
+        output.openSettings(.{ .page = .power });
     }
 
     pub fn refresh(self: *Popup) void {

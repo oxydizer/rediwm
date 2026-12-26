@@ -23,6 +23,7 @@ CORE_TARGETS = {
     "shell": ("test-native-taskbar-raster", "test-native-start-view", "test-native-notification-model", "test-native-notification-center",
               "test-native-emoji", "test-native-calendar", "test-native-shell-ime"),
     "desktop-properties": ("test-native-desktop-properties",),
+    "battery-decoration": ("test-native-battery",),
     "services": ("test-native-audio-service", "test-native-volume", "test-native-media",
                  "test-native-battery", "test-native-power-actions", "test-native-power-menu",
                  "test-native-power-profiles", "test-native-brightness", "test-native-osd",

@@ -15,7 +15,7 @@ const nowMs = Toplevel.nowMs;
 /// Idempotent: re-applying the clip a window already has is a no-op, so the
 /// per-commit call from `syncChrome` costs nothing once the size settles.
 pub fn setSizeClip(toplevel: *Toplevel, clip: ?wlr.Box) void {
-    if (toplevel.backend == .placeholder or toplevel.backend == .shell) return;
+    if (toplevel.backend == .placeholder) return;
     if (toplevel.last_clip_valid) {
         const same = if (clip) |box|
             if (toplevel.last_clip) |prev| std.meta.eql(prev, box) else false
@@ -35,7 +35,7 @@ pub fn setSizeClip(toplevel: *Toplevel, clip: ?wlr.Box) void {
 
 pub fn applySizeClip(toplevel: *Toplevel) void {
     if (toplevel.backend_gone or toplevel.closing) return;
-    if (toplevel.backend == .placeholder or toplevel.backend == .shell) return;
+    if (toplevel.backend == .placeholder) return;
     // An Xwayland surface can fire property changes (e.g. WM_CLASS, routed
     // here through handleIdentityChanged -> syncChrome) before its X11
     // window is associated with a wl_surface and attachXwaylandScene has run.

@@ -1,7 +1,8 @@
 //! Helper jobs wake once by eventfd; no archive/image work on the event loop.
 const std = @import("std");
 const platform = @import("platform");
-const Server = @import("../Server.zig");
+const service_host = @import("../service_host.zig");
+const Server = service_host.Server;
 const wl = @import("wayland").server.wl;
 const protocol = @import("../ipc/protocol.zig");
 const Client = @import("../ipc/server.zig").Client;
@@ -42,7 +43,7 @@ pub const Job = struct {
 };
 
 pub fn start(server: *Server, args: []const []const u8, client: ?*Client, id: ?protocol.RequestId) !void {
-    if (server.locker != null or server.greeter_mode) return error.SessionLocked;
+    if (server.locker != null or (!service_host.in_settings and server.greeter_mode)) return error.SessionLocked;
     if (server.theme_job != null) return error.ThemeJobBusy;
     var arena = std.heap.ArenaAllocator.init(a);
     errdefer arena.deinit();
@@ -65,10 +66,8 @@ pub fn start(server: *Server, args: []const []const u8, client: ?*Client, id: ?p
     errdefer job.source.?.remove();
     job.thread = try std.Thread.spawn(.{}, Job.run, .{job});
     server.theme_job = job;
-    if (server.input.open_control_center) |cc| {
-        cc.appearance.theme_message = if (std.mem.eql(u8, args[0], "install")) "Installing theme…" else if (std.mem.eql(u8, args[0], "remove")) "Removing theme…" else "Saving theme…";
-        cc.refresh();
-    }
+    if (service_host.in_settings)
+        server.themeMessage(if (std.mem.eql(u8, args[0], "install")) "Installing theme…" else if (std.mem.eql(u8, args[0], "remove")) "Removing theme…" else "Saving theme…");
 }
 fn ready(_: c_int, _: wl.EventMask, job: *Job) c_int {
     job.thread.?.join();
@@ -83,6 +82,7 @@ fn ready(_: c_int, _: wl.EventMask, job: *Job) c_int {
         message = if (success) "Theme saved." else result.stderr;
         const installed_id = std.mem.trim(u8, result.stdout, " \n\r");
         if (success and server.locker == null and (std.mem.eql(u8, installed_id, server.config.theme_base) or (installed_id.len > 0 and std.mem.eql(u8, installed_id, server.config.theme_missing)) or (std.mem.eql(u8, job.argv[1], "remove") and std.mem.eql(u8, job.argv[2], server.config.theme_base)))) {
+            if (service_host.in_settings) server.link.act(.reload_theme, null);
             @import("watcher.zig").reloadActiveTheme(server);
         }
         response = if (success) .{ .ok = .{ .theme_job = .{ .id = std.mem.trim(u8, result.stdout, " \n\r"), .message = message } } } else .{ .err = message };
@@ -90,7 +90,7 @@ fn ready(_: c_int, _: wl.EventMask, job: *Job) c_int {
         message = @errorName(err);
         response = .{ .err = message };
     }
-    if (job.client) |client| {
+    if (!service_host.in_settings) if (job.client) |client| {
         if (server.locker != null) response = .{ .err = "SessionLocked" };
         if (client.sandbox) |sandbox| if (!server.config.sandboxAllowGroups(sandbox.app_id, sandbox.engine).contains(.ipc)) {
             response = .{ .err = "PermissionDenied" };
@@ -98,14 +98,7 @@ fn ready(_: c_int, _: wl.EventMask, job: *Job) c_int {
         const writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
         protocol.stringifyResponseWithId(job.id, response, writer) catch {};
         client.updateFdInterest() catch {};
-    }
-    if (server.input.open_control_center) |cc| {
-        if (std.mem.indexOf(u8, message, "AlreadyInstalled") == null) {
-            if (cc.appearance.theme_pending_path) |path| @import("../main.zig").gpa.free(path);
-            cc.appearance.theme_pending_path = null;
-        }
-        cc.appearance.theme_message = std.fmt.bufPrint(&cc.appearance.theme_message_buf, "{s}", .{message[0 .. std.mem.indexOfScalar(u8, message, '\n') orelse message.len]}) catch "Theme operation failed.";
-        cc.refresh();
-    }
+    };
+    if (service_host.in_settings) server.themeJobEnded(message);
     return 0;
 }

@@ -24,7 +24,7 @@ fn presenceChanged(ctx: *anyopaque, presence: Presence) void {
     var iterator = server.outputs.iterator(.forward);
     while (iterator.next()) |output| if (output.taskbar) |bar| bar.applyNetworkPresence(presence);
     // Settings lists the resolved taskbar items.
-    if (server.input.open_control_center) |cc| cc.refresh();
+    server.settingsChanged();
 }
 
 fn offlineChanged(ctx: *anyopaque, offline: bool) void {
@@ -35,10 +35,10 @@ fn offlineChanged(ctx: *anyopaque, offline: bool) void {
 fn refresh(ctx: *anyopaque) void {
     const server = host(ctx);
     if (server.input.open_wifi) |popup| popup.changed();
-    if (server.input.open_control_center) |cc| if (cc.showingPage(.network)) cc.refresh();
+    if (server.settingsShows(.network)) server.settingsChanged();
 }
 
 fn interested(ctx: *anyopaque) bool {
     const server = host(ctx);
-    return server.input.open_wifi != null or if (server.input.open_control_center) |cc| cc.showingPage(.network) else false;
+    return server.input.open_wifi != null or server.settingsShows(.network);
 }

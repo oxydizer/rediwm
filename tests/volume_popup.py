@@ -260,7 +260,7 @@ def run(scale, top, theme):
                     click_tray()
                     wait(opened, "popup returns to first output")
                     click_main("audio_settings")
-                    wait(lambda: ipc.get_shell_state().get("control_center", {}).get("category") == "audio", "Audio Settings link")
+                    wait(lambda: (ipc.get_shell_state().get("control_center") or {}).get("category") == "audio", "Audio Settings link")
                     click_tray()
                     wait(opened, "mixer reopens after Settings")
                     layout = [

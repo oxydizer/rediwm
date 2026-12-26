@@ -161,6 +161,7 @@ pub fn Keyboard(comptime Client: type) type {
                         if (!self.app.focused) return;
                         readModifiers(self, state);
                         self.updateCursor();
+                        if (@hasDecl(@TypeOf(self.app.*), "modifiersChanged")) self.app.modifiersChanged(state);
                     }
                 },
                 .key => |ev| {

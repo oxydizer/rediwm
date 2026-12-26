@@ -7,7 +7,6 @@
 const wlr = @import("wlroots");
 const sn = @import("node.zig");
 
-const ControlCenter = @import("control_center/panel.zig").ControlCenter;
 const StartMenu = @import("start_menu/panel.zig").StartMenu;
 const PowerMenu = @import("power_menu.zig").PowerMenu;
 const Taskbar = @import("Taskbar.zig");
@@ -33,8 +32,6 @@ pub const SceneData = struct {
         transfers_popup: *@import("transfers/popup.zig").Popup,
         /// Live window preview over a taskbar chip.
         taskbar_preview: *@import("taskbar/preview.zig"),
-        /// Control center panel opened from the taskbar's R button.
-        control_center: *ControlCenter,
         /// Start menu panel opened from the taskbar's start button.
         start_menu: *StartMenu,
         /// Centered session-actions modal opened from the start menu's power button.
@@ -82,7 +79,6 @@ pub const Hit = union(enum) {
     battery_popup: struct { popup: *@import("battery_popup.zig").Popup, sx: f64, sy: f64 },
     calendar: struct { calendar: *@import("calendar.zig").Calendar, sx: f64, sy: f64 },
     taskbar_preview: *@import("taskbar/preview.zig"),
-    control_center: ControlCenterHit,
     start_menu: StartMenuHit,
     power_menu: PowerMenuHit,
     toast: ToastHit,
@@ -113,12 +109,6 @@ pub const Hit = union(enum) {
 
     pub const TaskbarHit = struct {
         bar: *Taskbar,
-        sx: f64,
-        sy: f64,
-    };
-
-    pub const ControlCenterHit = struct {
-        cc: *ControlCenter,
         sx: f64,
         sy: f64,
     };
@@ -187,10 +177,6 @@ fn shellHit(data: *SceneData, lx: f64, ly: f64) Hit {
             .chrome => |toplevel| blk: {
                 const local = toplevel.frameLocal(lx, ly);
                 break :blk .{ .chrome = .{ .toplevel = toplevel, .sx = local.x, .sy = local.y } };
-            },
-            .control_center => |cc| blk: {
-                const local = cc.localPoint(lx, ly);
-                break :blk .{ .control_center = .{ .cc = cc, .sx = local.x, .sy = local.y } };
             },
             .start_menu => |menu| blk: {
                 const local = menu.projector.localPoint(menu.buffer_node, lx, ly);

@@ -121,7 +121,7 @@ stdenv.mkDerivation {
       # Socket-free renderer/server/X11 replays. These intentionally retain
       # their independent driver-call records and require no GPU or X server.
       make -C src/native out="../../zig-out/native-replay-ci-$mode" \
-        ZIG_FLAGS="$ZIG_FLAGS -O $mode" test-server test-gles test-vulkan test-xlaunch test-xwm test-xselection
+        ZIG_FLAGS="$ZIG_FLAGS -O $mode" test-server test-shell test-gles test-vulkan test-xlaunch test-xwm test-xselection
       prefix="zig-out/native-ci-$mode"
       zig build -Dnative-desktop=pixman -Dnative-kms=true -Dnative-xwayland=true -Dnative-auth=true -Doptimize="$mode" -Dcpu=baseline \
         -j"$NIX_BUILD_CORES" --prefix "$prefix"

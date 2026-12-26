@@ -274,6 +274,9 @@ login_appearance_writer: ?*@import("session/login_appearance_writer.zig").Writer
 login_hdr_idle: ?*wl.EventSource = null,
 
 ipc: ?*ipc_server.Server = null,
+/// The IPC client whose unsaved config text is showing (a slider drag).
+settings_preview: ?u64 = null,
+settings_changed_idle: ?*wl.EventSource = null,
 storage_owner: ?*@import("storage/session_owner.zig").Owner = null,
 ipc_socket_path: ?[]const u8 = null,
 wl_server_socket_name: ?[]const u8 = null,
@@ -568,14 +571,26 @@ pub fn syncDesktop(server: *Server) void {
     if (visibility_changed or volumes_changed) desktop.schedule();
 }
 
-/// Shows the control center's Appearance page on the output under the cursor.
+/// Something rediwm-settings shows changed. Told once per event loop turn.
+pub fn settingsChanged(server: *Server) void {
+    if (server.settings_changed_idle != null or server.shutting_down or server.ipc == null) return;
+    server.settings_changed_idle = server.wl_server.getEventLoop().addIdle(*Server, tellSettings, server) catch null;
+}
+
+fn tellSettings(server: *Server) void {
+    server.settings_changed_idle = null;
+    if (server.ipc) |ipc| @import("ipc/events.zig").onSettingsChanged(ipc);
+}
+
+/// `service_host.zig`: which page is open matters only inside Settings.
+pub fn settingsShows(_: *Server, _: anytype) bool {
+    return false;
+}
+
+/// Shows the Appearance page of Settings on the output under the cursor.
 pub fn openAppearance(server: *Server) void {
     const output = server.getDefaultOutput() orelse return;
-    output.toggleControlCenter();
-    if (server.input.open_control_center) |cc| {
-        cc.selectPage(.appearance);
-        cc.requestRepaint();
-    }
+    output.openSettings(.{ .page = .appearance });
 }
 
 pub fn scheduleFrames(server: *Server) void {

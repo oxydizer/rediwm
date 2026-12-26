@@ -271,7 +271,7 @@ pub fn build(b: *std.Build) void {
         @import("build/native.zig").add(ctx, desktop_module, renderer, native_kms, xwayland, native_recorder, use_llvm, layout.sysconfdir);
         if (native_recorder) _ = @import("build/recorder.zig").add(ctx);
         if (native_apps) {
-            _ = apps.add(ctx, video_build.add(ctx).install_step);
+            _ = apps.add(ctx, video_build.add(ctx).install_step, false);
             player_build.add(ctx);
             data.wallpapers(b);
             installThemes(b);
@@ -485,7 +485,7 @@ pub fn build(b: *std.Build) void {
     };
     const video = video_build.add(ctx);
     const recorder = @import("build/recorder.zig").add(ctx);
-    const app = apps.add(ctx, video.install_step);
+    const app = apps.add(ctx, video.install_step, true);
     player_build.add(ctx);
     qt_style.add(ctx);
     const files = app.files;
@@ -494,6 +494,7 @@ pub fn build(b: *std.Build) void {
     const calculator = app.calculator;
     const widget_factory = app.widget_factory;
     const theme_editor = app.theme_editor;
+    const settings = app.settings.?;
     const clock = app.clock;
     const rediterm = app.rediterm;
     const editor = app.editor;
@@ -506,7 +507,7 @@ pub fn build(b: *std.Build) void {
             .install_dir = .lib,
             .install_subdir = "rediwm",
         });
-        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, widget_factory, theme_editor, clock, rediterm, theme_helper, video.executable, recorder }) |exe|
+        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, widget_factory, theme_editor, settings, clock, rediterm, theme_helper, video.executable, recorder }) |exe|
             exe.root_module.addRPathSpecial("$ORIGIN/../lib/rediwm");
     }
     data.add(ctx);
@@ -571,8 +572,8 @@ pub fn build(b: *std.Build) void {
     zig_tests.test_step.dependOn(&run_key_file_tests.step);
     zig_tests.test_step.dependOn(&run_media_tests.step);
     video_build.addTests(ctx, zig_tests.test_step, video.executable);
-    @import("build/keys.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
-    @import("build/firewall.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
+    @import("build/keys.zig").add(ctx, zig_tests.test_step, &.{ settings.root_module, zig_tests.ui_tests_module });
+    @import("build/firewall.zig").add(ctx, zig_tests.test_step, &.{ settings.root_module, zig_tests.ui_tests_module });
     @import("build/printing.zig").add(ctx);
     const ui_tests_module = zig_tests.ui_tests_module;
     ui_tests_module.addImport("media", media_mod);

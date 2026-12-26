@@ -1,16 +1,15 @@
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const panel = @import("../panel.zig");
 const i18n = @import("i18n");
 const ui = @import("ui");
 const W = ui.layout.Widget;
-const panorama = @import("../../world/panorama.zig");
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const Setting = enum { panorama_angle, panorama_width, panorama_peripheral_height, panorama_height, panorama_zoom, panorama_peripheral_zoom };
 
 pub fn build(cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
-    const active = cc.server.world.panorama.requested();
+    const active = cc.server.state.panorama;
     var toggle: W = .{ .kind = .{ .button = .{
         .label = if (active) i18n.tr("Exit Panorama") else i18n.tr("Enter Panorama"),
         .owner = cc,
@@ -69,7 +68,7 @@ fn slider(cc: *panel.ControlCenter, a: std.mem.Allocator, comptime setting: Sett
 
 fn toggleMode(owner: ?*anyopaque, _: usize) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    panorama.toggle(cc.server);
+    cc.server.link.act(.toggle_panorama, null);
 }
 
 fn changed(owner: ?*anyopaque, id: usize, value: f32) void {
@@ -86,16 +85,12 @@ fn apply(cc: *panel.ControlCenter, comptime key: []const u8, value: u32) void {
     if (@import("../slider_live.zig").hold(cc, key)) {
         @field(cc.server.config.compositor, key) = value;
         cc.desktop.message = "";
-        cc.server.world.panorama.sync(cc.server);
-        cc.server.scheduleFrames();
         return;
     }
     const Completion = struct {
         fn done(server: *Server, saved: u32, result: anyerror!void) void {
             if (result) |_| {
                 @field(server.config.compositor, key) = saved;
-                server.world.panorama.sync(server);
-                server.scheduleFrames();
                 if (server.input.open_control_center) |settings| settings.desktop.message = "";
             } else |_| {
                 if (server.input.open_control_center) |settings|

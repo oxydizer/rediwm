@@ -5,8 +5,8 @@ const std = @import("std");
 const wl = @import("wayland").server.wl;
 const ui = @import("ui");
 const panel = @import("panel.zig");
-const Server = @import("../Server.zig");
-const gpa = @import("../main.zig").gpa;
+const Server = @import("Host.zig");
+const gpa = @import("memory").gpa;
 const W = ui.layout.Widget;
 const A = std.mem.Allocator;
 const LayoutChoice = enum { classic, canvas, tiling };
@@ -28,40 +28,6 @@ pub const State = struct {
         state.arena.deinit();
     }
 };
-
-/// Headless compositors have no interactive first launch. Never read or write
-/// user state in the greeter, or take focus from a restored lock.
-pub fn showOnce(server: *Server) void {
-    if (server.greeter_mode or server.locker != null or server.input.open_control_center != null) return;
-    const output = server.getDefaultOutput() orelse return;
-    if (!output.wlr_output.isDrm() and !output.wlr_output.isWl()) return;
-    const dir = (@import("../window_sizes.zig").resolveStateDir(gpa, server.environ) catch return) orelse return;
-    defer gpa.free(dir);
-    const path = std.fmt.allocPrint(gpa, "{s}/welcome-shown", .{dir}) catch return;
-    defer gpa.free(path);
-    if (std.Io.Dir.cwd().openFile(server.io, path, .{})) |file| {
-        file.close(server.io);
-        return;
-    } else |err| {
-        if (err != error.FileNotFound) return;
-    }
-    _ = panel.ControlCenter.createWelcome(server, output.wlr_output) catch |err| {
-        std.log.warn("could not open welcome: {}", .{err});
-        return;
-    };
-    // Record presentation, so closing the window also counts as seeing it.
-    save_jobs.queue(server, rememberPresentation, .{dir}, .{ .path = path }) catch |err|
-        std.log.warn("could not queue welcome state: {}", .{err});
-}
-
-fn rememberPresentation(_: std.mem.Allocator, io: std.Io, path: []const u8, dir: []const u8) !void {
-    try std.Io.Dir.cwd().createDirPath(io, dir);
-    const file = std.Io.Dir.cwd().createFile(io, path, .{ .exclusive = true }) catch |err| switch (err) {
-        error.PathAlreadyExists => return,
-        else => return err,
-    };
-    file.close(io);
-}
 
 pub fn compact(cc: *const panel.ControlCenter) bool {
     return cc.panel_box.height < 740;
@@ -126,7 +92,7 @@ fn tree(cc: *panel.ControlCenter, a: A) !W {
     const narrow = cc.panel_box.width < 680;
     const small = compact(cc);
     var logo: W = .{ .kind = .container, .width = .{ .fixed = 52 }, .height = .{ .fixed = 52 } };
-    if (@import("../icon_cache.zig").get(cc.server.icon_theme_cfg, cc.server.io, "builtin:redi-logo", @intFromFloat(@ceil(52 * cc.toplevel.render_scale)))) |entry| {
+    if (@import("../icon_cache.zig").get(cc.server.icon_theme_cfg, cc.server.io, "builtin:redi-logo", @intFromFloat(@ceil(52 * cc.window.scale)))) |entry| {
         logo.kind = .{ .image = .{ .pixels = entry.pixels, .width = entry.size, .height = entry.size, .fallback_icon = null } };
     }
     var heading = try group(a, .row, &.{ logo, try group(a, .column, &.{ text(i18n.tr("Welcome to RediWM"), if (narrow) 24 else if (small) 26 else 30, false), text(i18n.tr("Choose how your desktop works."), 14, true) }) });
@@ -138,7 +104,7 @@ fn tree(cc: *panel.ControlCenter, a: A) !W {
     const scale_labels = panel.translatedLabels(&.{ i18n.msg("System default"), i18n.msg("100%"), i18n.msg("125%"), i18n.msg("150%"), i18n.msg("175%"), i18n.msg("200%"), i18n.msg("250%"), i18n.msg("300%") });
     var scale_index: ?usize = 0;
     for (cc.server.config.outputs) |config| {
-        if (!std.mem.eql(u8, config.name, std.mem.span(cc.wlr_output.name))) continue;
+        if (!std.mem.eql(u8, config.name, cc.homeOutput().name)) continue;
         if (config.scale) |factor| {
             scale_index = null;
             for (scales, 1..) |scale, i| if (@abs(scale - factor) < 0.001) {
@@ -149,7 +115,7 @@ fn tree(cc: *panel.ControlCenter, a: A) !W {
     }
     var scale = try group(a, .column, &.{
         text(i18n.tr("Interface scale"), 13, true),
-        .{ .name = "welcome_scale", .kind = .{ .select = .{ .labels = scale_labels, .selected = scale_index, .placeholder = i18n.tr("Custom"), .disabled = cc.server.scale_override != null, .owner = cc, .on_change = scaleChanged } }, .width = .{ .percent = 1 }, .height = .{ .fixed = 38 } },
+        .{ .name = "welcome_scale", .kind = .{ .select = .{ .labels = scale_labels, .selected = scale_index, .placeholder = i18n.tr("Custom"), .disabled = cc.server.state.scale_override != null, .owner = cc, .on_change = scaleChanged } }, .width = .{ .percent = 1 }, .height = .{ .fixed = 38 } },
     });
     scale.gap = if (small) 6 else 12;
     scale.width = .{ .percent = if (narrow) 1 else 0.48 };
@@ -281,6 +247,21 @@ pub fn openZoneSettings(cc: *panel.ControlCenter, zone: u8) void {
     schedule(cc);
 }
 
+fn saveLayout(cc: *panel.ControlCenter, mode: @import("config").loader.DesktopMode) void {
+    cc.welcome.message = "";
+    save_jobs.queue(cc.server, @import("config").setting_save.saveCompositor, .{ "desktop_mode", mode }, .{ .reload = true, .done = layoutSaved }) catch |err|
+        layoutSaved(cc.server, err);
+}
+
+fn layoutSaved(server: *Server, result: anyerror!void) void {
+    const cc = server.input.open_control_center orelse return;
+    result catch |err| {
+        std.log.warn("could not save welcome layout: {}", .{err});
+        cc.welcome.message = i18n.tr("Could not save your layout. Please try again.");
+    };
+    cc.refresh();
+}
+
 fn schedule(cc: *panel.ControlCenter) void {
     if (cc.welcome.idle != null) return;
     cc.welcome.idle = cc.server.wl_server.getEventLoop().addIdle(*panel.ControlCenter, apply, cc) catch {
@@ -293,34 +274,20 @@ fn apply(cc: *panel.ControlCenter) void {
     cc.welcome.idle = null;
     switch (cc.welcome.action) {
         .finish, .settings => {
-            const settings = cc.welcome.action == .settings;
-            const zone = if (settings) cc.welcome.action.settings else null;
-            const server = cc.server;
-            const output = cc.wlr_output;
-            cc.close();
-            if (settings) {
-                const next = panel.ControlCenter.create(server, output) catch |err| {
-                    std.log.warn("could not open Settings: {}", .{err});
-                    return;
-                };
-                if (zone) |id| @import("sections/zone_wallpaper.zig").show(next, id);
-            }
-            return;
+            if (cc.welcome.action == .settings) {
+                const zone = cc.welcome.action.settings;
+                cc.leaveWelcome();
+                if (zone) |id| @import("sections/zone_wallpaper.zig").show(cc, id);
+            } else cc.close();
         },
-        .layout => |layout| @import("../config_runtime/workspace_controls.zig").mode(cc.server, switch (layout) {
+        .layout => |layout| saveLayout(cc, switch (layout) {
             .classic => .classic,
             .canvas => .canvas,
-            .tiling => cc.server.world.workspaces.last_tiled,
-        }, true) catch |err| {
-            std.log.warn("could not save welcome layout: {}", .{err});
-            cc.welcome.message = i18n.tr("Could not save your layout. Please try again.");
-        },
+            .tiling => cc.server.state.workspaces.last_tiled,
+        }),
         .scale => {
-            const output = @import("../Output.zig").fromWlr(cc.wlr_output) orelse return;
-            output.applyAndPersist(.{ .scale = cc.welcome.scale, .auto_scale = cc.welcome.scale == null }, .{ .welcome = cc.toplevel.id }) catch |err| {
-                std.log.warn("could not save welcome scale: {}", .{err});
-                cc.welcome.message = i18n.tr("Could not apply or save the display scale.");
-            };
+            cc.welcome.message = "";
+            cc.applyOutputPatch(cc.homeOutput(), .{ .scale = cc.welcome.scale, .auto_scale = cc.welcome.scale == null });
         },
     }
     cc.refresh();

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from pathlib import Path
 import socket
 import subprocess
@@ -36,6 +35,20 @@ os.environ.setdefault("REDIWM_DESKTOP_BUILTINS", "0")
 class IPCError(Exception):
     """Raised when the compositor returns an Err or error payload."""
     pass
+
+
+def settings_process(compositor_pid: int) -> Optional[int]:
+    """The rediwm-settings that compositor started, while it runs."""
+    for entry in Path("/proc").iterdir():
+        try:
+            stat = (entry / "stat").read_text() if entry.name.isdigit() else ""
+        except OSError:
+            continue
+        if "(rediwm-settings)" in stat:
+            state, parent = stat.rsplit(")", 1)[1].split()[:2]
+            if int(parent) == compositor_pid and state != "Z":
+                return int(entry.name)
+    return None
 
 
 class IPCClient:
@@ -165,7 +178,15 @@ class IPCClient:
         return self.request(query=name, params=params, timeout=timeout)
 
     def action(self, name: str, params: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None) -> Any:
-        return self.request(action=name, params=params, timeout=timeout)
+        result = self.request(action=name, params=params, timeout=timeout)
+        if name == "open_control_center":
+            # It starts a program: the command returns before there is a window.
+            # Not its opening animation, which a test may have stopped.
+            self.wait_for("control_center_opened", timeout_ms=15000)
+            self._wait_settings("settings drawn", lambda: self.settings_tree()["settled"], 10000)
+        if name == "close_panel" and params == {"panel": "control_center"}:
+            self.wait_for("control_center_closed", timeout_ms=10000)
+        return result
 
     # --- Convenience Query Methods ---
 
@@ -201,7 +222,13 @@ class IPCClient:
 
     def get_shell_state(self, output: Optional[str] = None) -> Dict[str, Any]:
         params = {"output": output} if output else None
-        return self.query('get_shell_state', params)
+        state = self.query('get_shell_state', params)
+        if isinstance(state.get("control_center"), dict):
+            try:
+                state["control_center"]["category"] = self.settings_tree()["page"]
+            except (IPCError, OSError):
+                pass
+        return state
 
     def get_input_state(self) -> Dict[str, Any]:
         return self.query('get_input_state')
@@ -222,7 +249,100 @@ class IPCClient:
             return res["surfaces"]
         return res if isinstance(res, list) else []
 
+    # --- Settings ---
+    #
+    # rediwm-settings is a client of its own. Suites address it as the
+    # "control_center" panel all the same: its widgets come from the window's
+    # own read-only socket, moved to where the compositor shows it.
+
+    def settings_tree(self) -> Dict[str, Any]:
+        assert self.socket_path is not None
+        name = "settings." + self.socket_path.name
+        path = self.socket_path.with_name(name)
+        state = self.query("get_shell_state").get("control_center")
+        if not state:
+            raise IPCError("PanelNotOpen")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(self.timeout)
+            try:
+                sock.connect(str(path))
+                sock.sendall(b"inspect\n")
+                data = b"".join(iter(lambda: sock.recv(1 << 20), b""))
+            except (ConnectionError, FileNotFoundError) as exc:
+                raise IPCError("PanelNotOpen") from exc
+        if not data:
+            raise IPCError("PanelNotOpen")
+        tree = json.loads(data)
+        shown = state["box"]
+        # Panorama squeezes a window sideways only.
+        zoom_x, zoom_y = shown["width"] / tree["width"], shown["height"] / tree["height"]
+        for node in tree["widgets"]:
+            box = node["box"]
+            node["global_box"] = {
+                "x": round(shown["x"] + box["x"] * zoom_x), "y": round(shown["y"] + box["y"] * zoom_y),
+                "width": round(box["width"] * zoom_x), "height": round(box["height"] * zoom_y)}
+        tree["is_settled"] = tree["settled"] and state["is_settled"]
+        return tree
+
+    def _settings_node(self, path: str) -> Dict[str, Any]:
+        name = path.split("/", 1)[1]
+        nodes = self.settings_tree()["widgets"]
+        for key, wanted in (("path", path), ("name", name), ("label", name), ("semantic_id", name)):
+            for node in nodes:
+                if node.get(key) == wanted:
+                    return node
+        raise IPCError("NotFound")
+
+    def _settings_point(self, path: str, at: Any) -> Dict[str, Any]:
+        node = self._settings_node(path)
+        if not node.get("visible"):
+            raise IPCError("NotVisible")
+        if node.get("is_disabled"):
+            raise IPCError("Disabled")
+        fx, fy = 0.5, 0.5
+        if isinstance(at, dict):
+            fx, fy = at.get("x", 0.5), at.get("y", 0.5)
+        elif isinstance(at, (list, tuple)):
+            fx, fy = at
+        elif at is not None:
+            fx = at
+        box = node["global_box"]
+        x, y = round(box["x"] + box["width"] * fx), round(box["y"] + box["height"] * fy)
+        for output in self.get_outputs():
+            left, top = x - output["x"], y - output["y"]
+            if output["enabled"] and 0 <= left < output["logical_width"] and 0 <= top < output["logical_height"]:
+                self.move_cursor(left, top, output["name"])
+                break
+        else:
+            raise IPCError("InvalidCoordinates: out of bounds")
+        return {"x": x, "y": y, "point": {"x": x, "y": y}}
+
+    def _wait_settings(self, what: str, ready: Any, timeout_ms: int) -> Dict[str, Any]:
+        start = time.monotonic()
+        while True:
+            try:
+                if ready():
+                    return {"condition": what, "elapsed_ms": round((time.monotonic() - start) * 1000)}
+            except IPCError as exc:
+                # A preview or a lock can close it for a moment.
+                if str(exc) not in ("PanelNotOpen", "NotFound"):
+                    raise
+            if time.monotonic() - start > timeout_ms / 1000:
+                raise TimeoutError(f"Wait condition '{what}' timed out after {timeout_ms}ms")
+            time.sleep(.02)
+
+    def _settings_settled(self) -> bool:
+        """Settled twice, a moment apart: input sent just before may still be
+        on its way to the window, and its answer on the way back."""
+        for pause in (.06, 0):
+            if not self.settings_tree()["is_settled"]:
+                return False
+            time.sleep(pause)
+        return True
+
     def get_widget_tree(self, panel: str) -> Dict[str, Any]:
+        if panel == "control_center":
+            return self.settings_tree()
         return self.query('get_widget_tree', {"panel": panel})
 
     def get_client_tree(
@@ -249,7 +369,9 @@ class IPCClient:
         return self.query("get_client_tree", params, timeout=sock_timeout)
 
     def list_panels(self) -> Dict[str, Any]:
-        return self.query("list_panels")
+        result = self.query("list_panels")
+        result["panels"].append({"name": "control_center", "open": bool(self.get_shell_state().get("control_center"))})
+        return result
 
     def get_config(self) -> Dict[str, Any]:
         return self.query('get_config_status')
@@ -343,15 +465,32 @@ class IPCClient:
         return res
 
     def wait_for_widget_present(self, path: str, timeout_ms: int = 5000) -> Dict[str, Any]:
+        if path.startswith("control_center/"):
+            return self._wait_settings(path, lambda: self._settings_node(path), timeout_ms)
         return self.wait_for("widget_present", timeout_ms=timeout_ms, path=path)
 
     def wait_for_widget_absent(self, path: str, timeout_ms: int = 5000) -> Dict[str, Any]:
+        if path == "control_center":
+            return self.wait_for("control_center_closed", timeout_ms=timeout_ms)
+        if path.startswith("control_center/"):
+            def absent() -> bool:
+                try:
+                    self._settings_node(path)
+                    return False
+                except IPCError:
+                    return True
+            return self._wait_settings(f"no {path}", absent, timeout_ms)
         return self.wait_for("widget_absent", timeout_ms=timeout_ms, path=path)
 
     def wait_for_widget_state(self, path: str, field: str, equals: Any, timeout_ms: int = 5000) -> Dict[str, Any]:
+        if path.startswith("control_center/"):
+            return self._wait_settings(f"{path} {field}", lambda: self._settings_node(path).get(field) == equals, timeout_ms)
         return self.wait_for("widget_state", timeout_ms=timeout_ms, path=path, field=field, equals=equals)
 
     def wait_for_panel_settled(self, panel: str, timeout_ms: int = 5000) -> Dict[str, Any]:
+        if panel == "control_center":
+            # A cold start loads fonts and themes before the first frame.
+            return self._wait_settings("settings settled", self._settings_settled, max(timeout_ms, 10000))
         return self.wait_for("panel_settled", timeout_ms=timeout_ms, panel=panel)
 
     def wait_for_frame(self, timeout_ms: int = 5000, output: Optional[str] = None) -> Dict[str, Any]:
@@ -393,6 +532,10 @@ class IPCClient:
         button: Optional[int] = None,
         at: Optional[Union[float, List[float], Tuple[float, float], Dict[str, float]]] = None,
     ) -> Dict[str, Any]:
+        if path.startswith("control_center/"):
+            point = self._settings_point(path, at)
+            self.click(button if button is not None else 0x110)
+            return point
         params: Dict[str, Any] = {"path": path}
         if button is not None:
             params["button"] = button
@@ -405,6 +548,8 @@ class IPCClient:
         path: str,
         at: Optional[Union[float, List[float], Tuple[float, float], Dict[str, float]]] = None,
     ) -> Dict[str, Any]:
+        if path.startswith("control_center/"):
+            return self._settings_point(path, at)
         params: Dict[str, Any] = {"path": path}
         if at is not None:
             params["at"] = at

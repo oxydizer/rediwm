@@ -19,6 +19,7 @@ pub fn For(comptime Owner: type) type {
         // A plain save can still publish on orderly exit; transactions that
         // have not committed hardware must not run after dispatch has stopped.
         finish_on_shutdown: bool,
+        lock_config: bool,
     };
 
     return struct {
@@ -39,22 +40,61 @@ pub fn For(comptime Owner: type) type {
         next_lease: u64 = 0,
         reserved: ?u64 = null,
         active: ?u64 = null,
+        running: bool = false,
+        lock_fd: c_int = -1,
+        lock_all: bool = false,
 
         /// Called before scheduling elevation and before the event loop runs.
         pub fn create(server: *Owner) !*Self {
-            return createWith(server, server.io, server.wl_server.getEventLoop());
+            return createWithConfigLock(server, server.io, server.wl_server.getEventLoop(), server.environ, true);
         }
 
         pub fn createWith(owner: *Owner, io: Io, loop: *wl.EventLoop) !*Self {
+            return createLane(owner, io, loop, -1, false);
+        }
+
+        pub fn createWithConfigLock(owner: *Owner, io: Io, loop: *wl.EventLoop, environ: std.process.Environ, lock_all: bool) !*Self {
+            const lock_fd = openLock(environ);
+            errdefer if (lock_fd >= 0) {
+                _ = sys.close(lock_fd);
+            };
+            return createLane(owner, io, loop, lock_fd, lock_all);
+        }
+
+        fn createLane(owner: *Owner, io: Io, loop: *wl.EventLoop, lock_fd: c_int, lock_all: bool) !*Self {
             const fd = @import("platform").wake.create() orelse return error.ConfigWakeFailed;
             errdefer _ = sys.close(fd);
             const self = try a.create(Self);
             errdefer a.destroy(self);
-            self.* = .{ .owner = owner, .io = io, .fd = fd, .source = undefined, .worker = undefined };
+            self.* = .{ .owner = owner, .io = io, .fd = fd, .source = undefined, .worker = undefined, .lock_fd = lock_fd, .lock_all = lock_all };
             self.source = try loop.addFd(*Self, fd, .{ .readable = true }, ready, self);
             errdefer self.source.remove();
             self.worker = try std.Thread.spawn(.{}, run, .{self});
             return self;
+        }
+
+        fn openLock(environ: std.process.Environ) c_int {
+            const dir = environ.getPosix("XDG_RUNTIME_DIR") orelse return -1;
+            var buf: [std.fs.max_path_bytes:0]u8 = undefined;
+            const path = std.fmt.bufPrintSentinel(&buf, "{s}/rediwm-config.lock", .{dir}, 0) catch return -1;
+            return std.c.open(path, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true }, @as(std.c.mode_t, 0o600));
+        }
+
+        // A suspended writer must not keep another process waiting forever;
+        // existing checked writes still detect a concurrent file edit.
+        fn lockFile(self: *Self) bool {
+            if (self.lock_fd < 0) return false;
+            for (0..200) |_| {
+                if (std.c.flock(self.lock_fd, std.posix.LOCK.EX | std.posix.LOCK.NB) == 0) return true;
+                self.io.sleep(.fromMilliseconds(10), .awake) catch return false;
+            }
+            return false;
+        }
+
+        pub fn idle(self: *Self) bool {
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            return self.len == 0 and !self.running and self.done == null and !self.delivering;
         }
 
         /// Only owned task data crosses threads. Ownership transfers on success.
@@ -122,6 +162,7 @@ pub fn For(comptime Owner: type) type {
                 .complete = Box.publish,
                 .dispose = Box.dispose,
                 .lease = lease,
+                .lock_config = self.lock_all or (if (@hasDecl(Task, "lock_config")) Task.lock_config else false),
                 .finish_on_shutdown = if (@hasDecl(Task, "finishOnShutdown"))
                     ptr.finishOnShutdown()
                 else if (@hasDecl(Task, "finish_on_shutdown"))
@@ -167,12 +208,18 @@ pub fn For(comptime Owner: type) type {
                 self.signal.waitUncancelable(self.io, &self.mutex);
             };
             const closing_before = self.closing;
+            self.running = true;
             self.mutex.unlock(self.io);
 
-            if (!closing_before or entry.finish_on_shutdown) entry.run(entry.context, self.io);
+            if (!closing_before or entry.finish_on_shutdown) {
+                const locked = entry.lock_config and self.lockFile();
+                entry.run(entry.context, self.io);
+                if (locked) _ = std.c.flock(self.lock_fd, std.posix.LOCK.UN);
+            }
 
             self.mutex.lockUncancelable(self.io);
             const closing_now = self.closing;
+            self.running = false;
             if (!closing_now) self.done = entry;
             self.mutex.unlock(self.io);
             if (closing_now) {
@@ -217,6 +264,7 @@ pub fn For(comptime Owner: type) type {
             self.mutex.unlock(self.io);
             self.worker.join();
             _ = sys.close(self.fd);
+            if (self.lock_fd >= 0) _ = sys.close(self.lock_fd);
             a.destroy(self);
         }
     };

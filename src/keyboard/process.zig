@@ -120,21 +120,6 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
             }
         }
     }
-    // Capture before hardware actions so editing volume/brightness keys is inert.
-    if (keyboard.server.locker == null) {
-        if (keyboard.server.input.open_control_center) |cc| {
-            if (cc.hasKeyboardFocus() and cc.page == .shortcuts and cc.shortcuts.editing != null and keyboard.server.input.open_start_menu == null) {
-                keyboard.stopRepeat();
-                if (event_keycode < keyboard.hardware_consumed.len) keyboard.hardware_consumed[event_keycode] = state == .pressed;
-                if (state == .pressed) {
-                    for (xkb_state.keyGetSyms(keycode)) |sym| cc.shortcuts.capture(cc, event_keycode, sym, wlr_keyboard.getModifiers());
-                } else {
-                    cc.shortcuts.release(event_keycode);
-                }
-                return;
-            }
-        }
-    }
     if (event_keycode < keyboard.hardware_consumed.len) {
         if (state == .released and keyboard.hardware_consumed[event_keycode]) {
             keyboard.hardware_consumed[event_keycode] = false;
@@ -148,8 +133,10 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
                 keyboard.hardware_consumed[event_keycode] = true;
                 return;
             }
-            if (keyboard.offerControlCenterText(time_msec, event_keycode)) return;
-            for (keyboard.bindingSyms(keycode)) |sym| {
+            // While Settings records a shortcut, volume and brightness keys are
+            // its to record too.
+            const recording = keyboard.server.locker == null and @import("../session/settings_app.zig").recordsShortcuts(keyboard.server);
+            for (if (recording) &.{} else keyboard.bindingSyms(keycode)) |sym| {
                 const action = keyboard.server.config.lookupKeybind(wlr_keyboard.getModifiers(), sym) orelse continue;
                 if (!keybinds.isHardwareAction(action) and !(keyboard.server.locker != null and keybinds.worksWhileLocked(action))) continue;
                 keyboard.stopRepeat();
@@ -476,29 +463,6 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         return;
     }
 
-    if (keyboard.server.input.open_control_center) |cc| {
-        if (cc.hasKeyboardFocus() and keyboard.server.input.open_start_menu == null) {
-            // Focused text editing was offered the press before bindings.
-            if (state == .pressed and !inhibited) {
-                const mods = wlr_keyboard.getModifiers();
-                for (keyboard.bindingSyms(keycode)) |sym| {
-                    if (keyboard.server.input.handleKeybind(mods, sym)) {
-                        if (event_keycode < keyboard.shortcut_consumed.len) keyboard.shortcut_consumed[event_keycode] = true;
-                        return;
-                    }
-                }
-            }
-            // Shift, Ctrl+Space and the like: the method's own triggers.
-            if (state == .pressed and shell_text_input.offer(keyboard, .{ .control_center = cc }, time_msec, event_keycode)) return;
-            if (state == .pressed) {
-                const repeats = keyboard.shellKeyRepeats(event_keycode, .{ .control_center = cc });
-                keyboard.deliverShell(.{ .control_center = cc }, event_keycode);
-                if (repeats) keyboard.armShellRepeat(event_keycode, .{ .control_center = cc });
-            }
-            return;
-        }
-    }
-
     if (keyboard.server.input.open_start_menu) |menu| {
         // Escape abandons an application dragged out of the menu, not the menu.
         if (state == .pressed and keyboard.server.input.dock_drag.active()) for (xkb_state.keyGetSyms(keycode)) |sym| {
@@ -685,9 +649,6 @@ fn canToggleStart(keyboard: *Keyboard) bool {
         input.open_volume != null or input.open_calendar != null or input.open_battery != null or
         input.open_wifi != null or input.open_transfers != null) return false;
     if (input.cursor_mode != .passthrough or input.active_buttons != 0 or input.seat.drag != null or input.dock_drag.active()) return false;
-    if (input.open_control_center) |cc| {
-        if (cc.hasKeyboardFocus() and cc.page == .shortcuts and cc.shortcuts.editing != null and input.open_start_menu == null) return false;
-    }
     return true;
 }
 

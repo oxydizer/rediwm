@@ -7,7 +7,6 @@ const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
 const Server = @import("../Server.zig");
-const ControlCenter = @import("../control_center/panel.zig").ControlCenter;
 const chrome = @import("../chrome.zig");
 const window_shape = @import("ui").window_shape;
 const geometry = @import("../geometry.zig");
@@ -17,8 +16,6 @@ const events = @import("../ipc/events.zig");
 const protocol = @import("../ipc/protocol.zig");
 const xdg = @import("../xdg.zig");
 const xwayland_surface = @import("../xwayland_surface.zig");
-const settings_app_id = Toplevel.settings_app_id;
-const welcome_app_id = Toplevel.welcome_app_id;
 
 /// Window that owns `surface`, walking xdg popup parents and subsurface roots.
 pub fn fromSurface(server: *Server, candidate: *wlr.Surface) ?*Toplevel {
@@ -46,7 +43,7 @@ pub fn fromSurface(server: *Server, candidate: *wlr.Surface) ?*Toplevel {
             while (xit.next()) |toplevel| {
                 switch (toplevel.backend) {
                     .xwayland => |*adapter| if (adapter.xsurface == xwayland_surface_value) return toplevel,
-                    .xdg, .placeholder, .shell => {},
+                    .xdg, .placeholder => {},
                 }
             }
             if (xwayland_surface_value.parent) |parent| {
@@ -71,7 +68,7 @@ pub fn surface(toplevel: *const Toplevel) ?*wlr.Surface {
     return switch (toplevel.backend) {
         .xdg => |*adapter| adapter.xdg_toplevel.base.surface,
         .xwayland => |*adapter| adapter.xsurface.surface,
-        .placeholder, .shell => null,
+        .placeholder => null,
     };
 }
 
@@ -90,7 +87,6 @@ pub fn titlePtr(toplevel: *const Toplevel) ?[*:0]const u8 {
         .xdg => |*adapter| adapter.xdg_toplevel.title,
         .xwayland => |*adapter| adapter.xsurface.title,
         .placeholder => |*placeholder| placeholder.name.ptr,
-        .shell => |shell| if (shell.welcome) @import("i18n").trZ("Welcome to RediWM").ptr else @import("i18n").trZ("RediWM Settings").ptr,
     };
 }
 
@@ -108,7 +104,6 @@ pub fn appIdPtr(toplevel: *const Toplevel) ?[*:0]const u8 {
         .xdg => |*adapter| adapter.xdg_toplevel.app_id,
         .xwayland => |*adapter| adapter.xsurface.class orelse adapter.xsurface.instance,
         .placeholder => |*placeholder| placeholder.app_id.ptr,
-        .shell => |shell| if (shell.welcome) welcome_app_id.ptr else settings_app_id.ptr,
     };
 }
 
@@ -142,12 +137,6 @@ pub fn clientSurfaceGeometry(toplevel: *const Toplevel) wlr.Box {
             .width = placeholder.client_width,
             .height = placeholder.client_height,
         },
-        .shell => |*shell| .{
-            .x = 0,
-            .y = 0,
-            .width = shell.client_width,
-            .height = shell.client_height,
-        },
     };
 }
 
@@ -169,7 +158,6 @@ pub fn clientPid(toplevel: *const Toplevel) ?i32 {
         },
         .xwayland => |*adapter| adapter.xsurface.pid,
         .placeholder => |*placeholder| placeholder.pid,
-        .shell => null,
     };
 }
 
@@ -179,7 +167,7 @@ pub fn waylandClient(toplevel: *const Toplevel) ?*wl.Client {
             const owned = surface(toplevel) orelse return null;
             return owned.resource.getClient();
         },
-        .xwayland, .placeholder, .shell => null,
+        .xwayland, .placeholder => null,
     };
 }
 
@@ -212,7 +200,6 @@ pub fn setUrgent(toplevel: *Toplevel, urgent: bool) void {
 
 pub fn isMapped(toplevel: *const Toplevel) bool {
     if (toplevel.closing or toplevel.backend_gone) return false;
-    if (toplevel.backend == .shell) return true;
     const owned = surface(toplevel) orelse return false;
     return owned.mapped;
 }
@@ -221,7 +208,7 @@ pub fn isMaximized(toplevel: *const Toplevel) bool {
     if (toplevel.backend_gone) return toplevel.maximized;
     return switch (toplevel.backend) {
         .xdg => |*adapter| adapter.xdg_toplevel.current.maximized,
-        .xwayland, .placeholder, .shell => toplevel.maximized,
+        .xwayland, .placeholder => toplevel.maximized,
     };
 }
 
@@ -229,7 +216,7 @@ pub fn isFullscreen(toplevel: *const Toplevel) bool {
     if (toplevel.backend_gone) return toplevel.fullscreen;
     return switch (toplevel.backend) {
         .xdg => |*adapter| adapter.xdg_toplevel.current.fullscreen,
-        .xwayland, .placeholder, .shell => toplevel.fullscreen,
+        .xwayland, .placeholder => toplevel.fullscreen,
     };
 }
 
@@ -244,7 +231,7 @@ pub fn isInitialized(toplevel: *const Toplevel) bool {
         // tree while the surface stays associated. `scene_attached` is the
         // precise, current state of scene_tree itself.
         .xwayland => |*adapter| adapter.scene_attached,
-        .placeholder, .shell => true,
+        .placeholder => true,
     };
 }
 
@@ -258,7 +245,7 @@ pub fn parentWindow(toplevel: *Toplevel) ?*Toplevel {
                     .xdg => |*other_adapter| {
                         if (other_adapter.xdg_toplevel == parent_xdg) return other;
                     },
-                    .xwayland, .placeholder, .shell => {},
+                    .xwayland, .placeholder => {},
                 }
             }
             return null;
@@ -271,12 +258,12 @@ pub fn parentWindow(toplevel: *Toplevel) ?*Toplevel {
                     .xwayland => |*other_adapter| {
                         if (other_adapter.xsurface == parent_xs) return other;
                     },
-                    .xdg, .placeholder, .shell => {},
+                    .xdg, .placeholder => {},
                 }
             }
             return null;
         },
-        .placeholder, .shell => return null,
+        .placeholder => return null,
     }
 }
 
@@ -288,7 +275,7 @@ pub fn isModal(toplevel: *Toplevel) bool {
     return switch (toplevel.backend) {
         .xdg => |*adapter| @import("../extra_protocols.zig").modal(adapter.xdg_toplevel),
         .xwayland => |*adapter| adapter.xsurface.modal,
-        .placeholder, .shell => false,
+        .placeholder => false,
     };
 }
 
@@ -324,13 +311,6 @@ pub fn sizeConstraints(toplevel: *const Toplevel) resize.SizeConstraints {
             .min_width = 100,
             .max_width = 0,
             .min_height = 100,
-            .max_height = 0,
-            .control_min_width = 100,
-        },
-        .shell => |shell| return .{
-            .min_width = if (shell.control_center) |cc| cc.minimumWidth() else ControlCenter.min_width,
-            .max_width = 0,
-            .min_height = if (shell.control_center) |cc| cc.minimumHeight() else ControlCenter.min_height,
             .max_height = 0,
             .control_min_width = 100,
         },

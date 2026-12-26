@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=Displays, devices, appearance and accounts
+Exec=@BINDIR@/rediwm-settings
+Icon=rediwm-settings
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=preferences;control center;configuration;display;sound;network;
+StartupWMClass=rediwm-settings

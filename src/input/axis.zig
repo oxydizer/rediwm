@@ -4,7 +4,6 @@ const std = @import("std");
 const Input = @import("../Input.zig");
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
-const control_center = @import("../control_center/panel.zig");
 const ui_scroll = @import("ui").widgets.scroll_container;
 const Pointer = @import("../Pointer.zig");
 const libinput = @import("../libinput.zig");
@@ -256,12 +255,6 @@ pub fn processAxis(
             return;
         },
         .mini_map, .zone_control => return,
-        .control_center => |hit| {
-            if (orientation == .vertical_scroll) {
-                control_center.scrollWheel(hit.cc, hit.sx, hit.sy, ui_scroll.axisDeltaPx(delta, delta_discrete), notch);
-            }
-            return;
-        },
         .start_menu => |hit| {
             if (orientation == .vertical_scroll) {
                 hit.menu.scrollWheel(hit.sx, hit.sy, ui_scroll.axisDeltaPx(delta, delta_discrete), notch);

@@ -3,7 +3,7 @@
 //! how to switch and whether the taskbar shows the indicator. Layouts are
 //! written to `xkb_layout`/`xkb_variant`/`xkb_labels` in one save and applied
 //! by the config reload (`input_sources.zig`).
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const i18n = @import("i18n");
@@ -15,7 +15,7 @@ const config_sources = config.input_sources;
 const taskbar_items = config.taskbar_items;
 const fold = ui.fold;
 const panel = @import("../panel.zig");
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 
 const max_results = 40;
 
@@ -148,7 +148,7 @@ pub fn build(section: *Section, cc: *panel.ControlCenter) void {
 fn tree(section: *Section, cc: *panel.ControlCenter, manager: anytype, a: std.mem.Allocator, saved: ?ui.layout.TextInputData) !W {
     var items: std.ArrayList(W) = .empty;
     try items.append(a, panel.sectionTitle(tr("Input Sources")));
-    try items.append(a, try panel.paragraph(cc.toplevel.render_scale, a, tr("The taskbar shows the active source. Click it, or press Super+Shift+Space, to switch."), contentWidth(cc), 12, true));
+    try items.append(a, try panel.paragraph(cc.window.scale, a, tr("The taskbar shows the active source. Click it, or press Super+Shift+Space, to switch."), contentWidth(cc), 12, true));
 
     const layouts = manager.configuredLayouts();
     const sources = manager.sources();
@@ -157,10 +157,10 @@ fn tree(section: *Section, cc: *panel.ControlCenter, manager: anytype, a: std.me
         const label = if (i < sources.len) sources[i].label else layout.layout;
         const name = if (i < sources.len) sources[i].name else layout.layout;
         var id_buf: [160]u8 = undefined;
-        var info = try column(a, &.{ text(name, 13, false), idText(cc.toplevel.render_scale, try a.dupe(u8, layout.format(&id_buf))) }, 2);
+        var info = try column(a, &.{ text(name, 13, false), idText(cc.window.scale, try a.dupe(u8, layout.format(&id_buf))) }, 2);
         info.width = .{ .flex = 1 };
         var line = try row(a, &.{
-            try badge(cc.toplevel.render_scale, a, label),
+            try badge(cc.window.scale, a, label),
             info,
             iconButton(cc, try std.fmt.allocPrint(a, "input_source_up_{d}", .{i}), tr("Move up"), .chevron_up, i, i > 0, moveUp),
             iconButton(cc, try std.fmt.allocPrint(a, "input_source_down_{d}", .{i}), tr("Move down"), .chevron_down, i, i + 1 < layouts.len, moveDown),
@@ -324,7 +324,7 @@ fn resultRow(cc: *panel.ControlCenter, a: std.mem.Allocator, index: usize, name:
         .width = .{ .percent = 1 },
         .height = .{ .fixed = 34 },
         .padding = ui.layout.Edges.xy(10, 0),
-        .children = try a.dupe(W, &.{ label, idText(cc.toplevel.render_scale, spelled) }),
+        .children = try a.dupe(W, &.{ label, idText(cc.window.scale, spelled) }),
     };
 }
 
@@ -385,7 +385,7 @@ fn fcitxBlock(cc: *panel.ControlCenter, manager: anytype, a: std.mem.Allocator, 
             any = true;
             var name = text(source.name, 13, false);
             name.width = .{ .flex = 1 };
-            var line = try row(a, &.{ try badge(cc.toplevel.render_scale, a, source.label), name });
+            var line = try row(a, &.{ try badge(cc.window.scale, a, source.label), name });
             line.name = try std.fmt.allocPrint(a, "input_method_{d}", .{i});
             try items.append(a, line);
         }
@@ -543,7 +543,7 @@ fn searchChanged(ctx: ?*anyopaque, _: usize, _: []const u8) void {
 
 fn configureFcitx(ctx: ?*anyopaque, _: usize) void {
     const cc = owner(ctx);
-    @import("../../config_runtime/actions.zig").executeAction(cc.server, .{ .spawn = "fcitx5-configtool" });
+    cc.server.link.launch(&.{"fcitx5-configtool"});
 }
 
 fn switchWithChanged(ctx: ?*anyopaque, _: usize, index: usize) void {

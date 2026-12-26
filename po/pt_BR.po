@@ -1546,10 +1546,6 @@ msgstr "Não foi possível salvar Notify. Editar serviços exige systemd 256 ou 
 msgid "Could not save Places"
 msgstr "Não foi possível salvar Locais"
 
-#: src/control_center/sections/desktop.zig
-msgid "Could not save desktop mode."
-msgstr "Não foi possível salvar o modo da área de trabalho."
-
 #: src/control_center/sections/portals.zig
 msgid "Could not save portal preferences. Check your configuration directory."
 msgstr "Não foi possível salvar as preferências dos portais. Verifique a pasta de configuração."
@@ -1573,10 +1569,6 @@ msgstr "Não foi possível salvar a configuração de tela."
 #: src/files/app.zig
 msgid "Could not save view preferences"
 msgstr "Não foi possível salvar as preferências de visualização"
-
-#: src/control_center/sections/desktop.zig
-msgid "Could not save window spacing."
-msgstr "Não foi possível salvar o espaçamento entre janelas."
 
 #: src/control_center/welcome.zig
 msgid "Could not save your layout. Please try again."
@@ -1617,6 +1609,10 @@ msgstr "Não foi possível ordenar os nomes das pastas"
 #: src/printing/admin.zig
 msgid "Could not start CUPS administration."
 msgstr "Não foi possível iniciar a administração do CUPS."
+
+#: src/session/settings_app.zig
+msgid "Could not start Settings."
+msgstr "Não foi possível iniciar Configurações."
 
 #: src/files/app_torrents.zig
 msgid "Could not start Transfers"
@@ -4363,10 +4359,6 @@ msgstr "A impressora foi adicionada, mas a ativação ou aceitação de trabalho
 #: src/control_center/panel.zig
 msgid "Printers"
 msgstr "Impressoras"
-
-#: src/control_center/sections/printers.zig
-msgid "Printers are unavailable in the greeter."
-msgstr "As impressoras não estão disponíveis na tela de login."
 
 #: src/printing/cups.zig
 msgid "Printing"
@@ -7989,15 +7981,30 @@ msgctxt "desktop:Comment"
 msgid "Every RediWM control in every state, for checking themes"
 msgstr "Todos os controles do RediWM em todos os estados, para verificar temas"
 
+#: data/rediwm-settings.desktop
+msgctxt "desktop:Comment"
+msgid "Displays, devices, appearance and accounts"
+msgstr "Telas, dispositivos, aparência e contas"
+
 #: data/rediwm-widget-factory.desktop
 msgctxt "desktop:Keywords"
 msgid "theme;controls;widgets;preview;"
 msgstr "tema;controles;widgets;prévia;"
 
+#: data/rediwm-settings.desktop
+msgctxt "desktop:Keywords"
+msgid "preferences;control center;configuration;display;sound;network;"
+msgstr "preferências;central de controle;configuração;tela;som;rede;"
+
 #: data/rediwm-widget-factory.desktop
 msgctxt "desktop:Name"
 msgid "Widget Factory"
 msgstr "Galeria de controles"
+
+#: data/rediwm-settings.desktop
+msgctxt "desktop:Name"
+msgid "Settings"
+msgstr "Configurações"
 
 #: src/battery_popup.zig
 msgid "No power profile service is running."
@@ -9078,10 +9085,6 @@ msgstr "Moldura da janela"
 #: src/control_center/sections/appearance_chrome.zig
 msgid "Cursor theme did not load"
 msgstr "O tema do cursor não foi carregado"
-
-#: src/control_center/sections/appearance_chrome.zig
-msgid "Cursor theme not saved"
-msgstr "O tema do cursor não foi salvo"
 
 #: src/control_center/sections/appearance_chrome.zig
 msgid "The selection is applied but could not be saved, so it is temporary. Pick it again to retry saving."

@@ -8,6 +8,7 @@ pub fn Task(comptime Owner: type) type {
     return struct {
         const Self = @This();
         pub const finish_on_shutdown = true;
+        pub const lock_config = true;
         path: []const u8,
         enabled: bool,
         failure: ?anyerror = null,

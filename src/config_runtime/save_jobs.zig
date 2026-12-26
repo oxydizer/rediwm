@@ -1,7 +1,8 @@
 //! Owned edits for the compositor's configuration lane. The worker saves and
 //! optionally loads the resulting config. Only the main thread applies it.
 const std = @import("std");
-const Server = @import("../Server.zig");
+const service_host = @import("../service_host.zig");
+const Server = service_host.Server;
 const protocol = @import("../ipc/protocol.zig");
 const watcher = @import("watcher.zig");
 const loader = @import("config").loader;
@@ -82,7 +83,7 @@ pub fn queueWith(
             }
             if (self.result) |_| {} else |err| {
                 log.warn("could not save config: {s}", .{@errorName(err)});
-                if (owner.input.open_control_center) |cc| cc.refresh();
+                owner.settingsChanged();
             }
             on_done(owner, self.context, self.result);
             if (self.options.done) |done| done(owner, self.result);
@@ -120,6 +121,8 @@ pub fn ownReply(a: std.mem.Allocator, reply: Reply) !Reply {
 }
 
 pub fn sendReply(server: *Server, reply: Reply, result: anyerror!void) void {
+    // Only the compositor answers IPC clients.
+    if (service_host.in_settings) return;
     const ipc = server.ipc orelse return;
     const client = ipc.findClientById(reply.client_id) orelse return;
     var response: protocol.Response = if (result) |_| .{ .ok = .handled } else |err| .{ .err = @errorName(err) };

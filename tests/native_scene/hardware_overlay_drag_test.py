@@ -115,6 +115,57 @@ class DragTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 origin_coverage([row.replace(old, new) for row in rows])
 
+
+    def test_battery_comparison_requires_actual_ac_and_no_static_entitlement(self):
+        from hardware_overlay_schedule_compare import battery_coverage, battery_compare
+        from contextlib import redirect_stdout
+        from io import StringIO
+        legacy = ["clint-battery-policy mode=legacy updates=2 known=2 plugged=2 charging=2 full=0 dirty=50 armed=60",
+                  "clint-origin-detail id=16 detail=panel_battery_shimmer completed=48 no_move_only=46",
+                  "clint-kms-target matched=2150 later=1 earlier=0 abandoned=0 unclassified=40",
+                  "clint-kms abandoned=0"]
+        static = ["clint-battery-policy mode=static updates=1 known=1 plugged=1 charging=1 full=0 dirty=0 armed=0",
+                  "clint-origin-detail id=16 detail=panel_battery_shimmer completed=0 no_move_only=0",
+                  "clint-kms-target matched=2151 later=0 earlier=0 abandoned=0 unclassified=40",
+                  "clint-kms abandoned=0"]
+        old, old_goal = battery_coverage(legacy, "legacy")
+        new, new_goal = battery_coverage(static, "static")
+        self.assertFalse(old_goal)
+        self.assertTrue(new_goal)
+        with redirect_stdout(StringIO()) as output:
+            battery_compare({"battery-legacy": [old], "battery-static": [new]})
+        self.assertIn("battery-comparison-PASS", output.getvalue())
+        for old_value, new_value in (("plugged=1", "plugged=0"), ("known=1", "known=0"), ("updates=1", "updates=2"), ("dirty=0", "dirty=1"), ("armed=0", "armed=1")):
+            with self.assertRaises(RuntimeError):
+                battery_coverage([row.replace(old_value, new_value) for row in static], "static")
+        with self.assertRaises(RuntimeError):
+            battery_coverage([row.replace("no_move_only=46", "no_move_only=0") for row in legacy], "legacy")
+        with self.assertRaises(RuntimeError):
+            battery_compare({"battery-legacy": [old], "battery-static": [new.replace("charging=1", "charging=0")]})
+        self.assertFalse(battery_coverage([row.replace("later=0", "later=1") for row in static], "static")[1])
+
+    def test_battery_comparison_launches_matched_adaptive_aware_modes(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import hardware_overlay_schedule_compare as compare
+        process = Mock()
+        process.__enter__ = Mock(return_value=process)
+        process.__exit__ = Mock(return_value=None)
+        process.stdout = []
+        process.wait.return_value = 0
+        with patch("sys.argv", ["compare", "--head", "pin", "--prefix", "out", "--card", "/dev/dri/card1", "--battery-comparison"]), \
+                patch.object(compare.subprocess, "Popen", return_value=process) as launch, \
+                patch.object(compare, "compare") as report, patch.object(compare, "battery_compare"), redirect_stdout(StringIO()):
+            self.assertEqual(compare.main(), 0)
+        self.assertEqual(launch.call_count, 2)
+        for mode, call in zip(("legacy", "static"), launch.call_args_list):
+            command = call.args[0]
+            self.assertEqual(command[command.index("--overlay-drag-schedule") + 1], "adaptive-aware")
+            self.assertEqual(command[command.index("--battery-decoration") + 1], mode)
+            for flag in ("--integrated-repair", "--causal-schedule", "--availability-probe", "--origin-probe"):
+                self.assertIn(flag, command)
+        report.assert_called_once()
+
     def test_availability_comparison_launches_two_identical_repair_profiles(self):
         from contextlib import redirect_stdout
         from io import StringIO

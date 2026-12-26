@@ -1,7 +1,7 @@
 //! Compositor-specific owner for the shared configuration disk lane.
 const std = @import("std");
 const wl = @import("wayland").server.wl;
-const Server = @import("../Server.zig");
+const Server = @import("../service_host.zig").Server;
 const Io = std.Io;
 pub const Disk = @import("disk_lane.zig").For(Server);
 
@@ -9,6 +9,7 @@ test "exclusive stages run in order without blocking the submitting thread" {
     const io = std.testing.io;
     var server: Server = undefined;
     server.io = io;
+    server.environ = .empty;
     server.wl_server = try wl.Server.create();
     defer server.wl_server.destroy();
     const disk = try Disk.create(&server);
@@ -33,6 +34,7 @@ test "exclusive stages run in order without blocking the submitting thread" {
         }
         pub fn complete(task: *@This(), _: *Server) void {
             const state = task.state;
+            std.debug.assert(!state.disk.idle());
             state.order[state.count] = task.phase;
             state.count += 1;
             if (task.phase == 2) {
@@ -48,6 +50,7 @@ test "exclusive stages run in order without blocking the submitting thread" {
     defer state.gate.set(io);
     try disk.submit(Task, .{ .state = &state, .phase = 1 });
     state.entered.waitUncancelable(io);
+    try std.testing.expect(!disk.idle());
     const lease = try disk.beginExclusive();
     try disk.submitExclusive(lease, Task, .{ .state = &state, .phase = 2, .lease = lease });
     try disk.submit(Task, .{ .state = &state, .phase = 4 });
@@ -59,4 +62,5 @@ test "exclusive stages run in order without blocking the submitting thread" {
     if (state.err) |err| return err;
     try std.testing.expectEqual(@as(usize, 4), state.count);
     try std.testing.expectEqualSlices(u8, &.{ 1, 2, 3, 4 }, &state.order);
+    try std.testing.expect(disk.idle());
 }

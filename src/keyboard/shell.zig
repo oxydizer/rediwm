@@ -5,7 +5,6 @@ const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
 const xkb = @import("xkbcommon");
 const Server = @import("../Server.zig");
-const ControlCenter = @import("../control_center/panel.zig").ControlCenter;
 const StartMenu = @import("../start_menu/panel.zig").StartMenu;
 const ui = @import("ui");
 const ui_compose = @import("ui").compose;
@@ -17,7 +16,6 @@ pub const ShellTarget = union(enum) {
     polkit,
     /// The built-in lock screen, not an ext-session-lock client.
     lock,
-    control_center: *ControlCenter,
     start_menu: *StartMenu,
     wifi: *@import("../network/popup.zig").Popup,
     desktop,
@@ -25,7 +23,6 @@ pub const ShellTarget = union(enum) {
     pub fn eql(first: ShellTarget, second: ShellTarget) bool {
         return switch (first) {
             .wifi => |wifi| second == .wifi and second.wifi == wifi,
-            .control_center => |cc| second == .control_center and second.control_center == cc,
             .start_menu => |start_menu| second == .start_menu and second.start_menu == start_menu,
             else => std.meta.activeTag(first) == std.meta.activeTag(second),
         };
@@ -34,7 +31,6 @@ pub const ShellTarget = union(enum) {
     /// Whether this target is the freeable panel at `panel`'s address.
     fn isPanel(target: ShellTarget, panel: anytype) bool {
         return switch (target) {
-            .control_center => |cc| @intFromPtr(cc) == @intFromPtr(panel),
             .start_menu => |start_menu| @intFromPtr(start_menu) == @intFromPtr(panel),
             .wifi => |popup| @intFromPtr(popup) == @intFromPtr(panel),
             else => false,
@@ -101,83 +97,9 @@ pub fn panelTarget(server: *Server) ?ShellTarget {
     if (input.window_menu.node != null) return null;
     if (input.open_wifi) |popup| return .{ .wifi = popup };
     if (input.open_volume != null or input.open_transfers != null or input.open_battery != null or input.open_calendar != null or input.open_power_menu != null) return null;
-    if (input.open_control_center) |cc| if (cc.hasKeyboardFocus() and input.open_start_menu == null) {
-        if (cc.page == .shortcuts and cc.shortcuts.editing != null) return null;
-        return .{ .control_center = cc };
-    };
     if (input.open_start_menu) |menu| return .{ .start_menu = menu };
     if (server.desktop) |desktop| if (desktop.keyboard_focused) return .{ .desktop = {} };
     return null;
-}
-
-fn controlCenterKey(sym: xkb.Keysym, mods: wlr.Keyboard.ModifierMask, utf8: []const u8) ?ui.input.Key {
-    const Keysym = xkb.Keysym;
-    if (mods.ctrl and !mods.alt and !mods.logo) switch (sym) {
-        Keysym.a, Keysym.A => return .select_all,
-        Keysym.c, Keysym.C => return .copy,
-        Keysym.x, Keysym.X => return .cut,
-        Keysym.v, Keysym.V => return .{ .paste = "" },
-        else => {},
-    };
-    return switch (sym) {
-        Keysym.Escape => .escape,
-        Keysym.Return, Keysym.KP_Enter => .enter,
-        Keysym.BackSpace => .backspace,
-        Keysym.Delete => .delete,
-        Keysym.Left => .left,
-        Keysym.Right => .right,
-        Keysym.Up => .up,
-        Keysym.Down => .down,
-        Keysym.Home => .home,
-        Keysym.End => .end,
-        Keysym.Page_Up => .page_up,
-        Keysym.Page_Down => .page_down,
-        Keysym.Tab, Keysym.ISO_Left_Tab => .tab,
-        else => if (!mods.ctrl and !mods.alt and !mods.logo and utf8.len > 0 and utf8[0] >= 32 and utf8[0] != 127)
-            .{ .char = utf8 }
-        else
-            null,
-    };
-}
-
-pub fn offerControlCenterText(keyboard: *Keyboard, time_msec: u32, event_keycode: u32) bool {
-    const target = keyboard.currentShellTarget() orelse return false;
-    if (target != .control_center or target.control_center.focusedTextField() == null) return false;
-    const server = keyboard.server;
-    const wlr_keyboard = keyboard.device.toKeyboard();
-    const mods = wlr_keyboard.getModifiers();
-    if (mods.alt or mods.logo) return false;
-    const keycode = event_keycode + 8;
-    const state = wlr_keyboard.xkb_state orelse return false;
-    const sym = state.keyGetOneSym(keycode);
-    if (sym == xkb.Keysym.Escape and server.input.dock_drag.reordering()) return false;
-    if (server.input.shortcuts_inhibit.inhibiting()) {
-        for (keyboard.bindingSyms(keycode)) |binding_sym| {
-            const action = server.config.lookupKeybind(mods, binding_sym) orelse continue;
-            if (action == .restore_shortcuts) return false;
-        }
-    }
-
-    var buf: [64]u8 = @splat(0);
-    defer @import("../session/lock.zig").clearKeyScratch(&buf);
-    const written = state.keyGetUtf8(keycode, &buf);
-    const utf8 = if (written > 0 and written < buf.len) buf[0..@intCast(written)] else "";
-    const composing = !mods.ctrl and (ui_compose.startsSequence(@backingInt(sym)) or
-        (keyboard.compose_target != null and keyboard.compose_target.?.eql(target) and keyboard.compose.pending()));
-    const find = mods.ctrl and (sym == xkb.Keysym.f or sym == xkb.Keysym.F);
-    if (!composing and !find) {
-        const key = controlCenterKey(sym, mods, utf8) orelse return false;
-        // Modified Tab and Enter remain available to application switching
-        // and other shortcuts.
-        if (mods.ctrl and (key == .tab or key == .enter or key == .escape)) return false;
-    }
-
-    if (!find and shell_text_input.offer(keyboard, target, time_msec, event_keycode)) return true;
-    const repeats = keyboard.shellKeyRepeats(event_keycode, target);
-    if (event_keycode < keyboard.shortcut_consumed.len) keyboard.shortcut_consumed[event_keycode] = true;
-    keyboard.deliverShell(target, event_keycode);
-    if (repeats) keyboard.armShellRepeat(event_keycode, target);
-    return true;
 }
 
 /// Whether holding `event_keycode` should repeat it into `target`: the keymap
@@ -206,10 +128,6 @@ pub fn shellKeyRepeats(keyboard: *Keyboard, event_keycode: u32, target: ShellTar
     return switch (target) {
         .polkit => if (server.polkit_dialog) |dialog| dialog.keyRepeats(sym, utf8) else false,
         .lock => if (server.locker) |lock| lock.keyRepeats(sym, utf8) else false,
-        .control_center => |cc| blk: {
-            if (cc.focusedTextField() != null) break :blk @import("../input/repeat_keys.zig").editing(sym, utf8);
-            break :blk @import("../input/repeat_keys.zig").navigation(sym);
-        },
         .start_menu => |start_menu| start_menu.keyRepeats(sym, utf8),
         .wifi => |popup| popup.keyRepeats(sym, utf8),
         .desktop => if (server.desktop) |desktop| desktop.keyRepeats(@backingInt(sym), utf8) else false,
@@ -238,15 +156,6 @@ pub fn deliverShell(keyboard: *Keyboard, target: ShellTarget, event_keycode: u32
     switch (target) {
         .polkit => if (server.polkit_dialog) |dialog| if (syms.len > 0) dialog.key(syms[0], utf8, mods),
         .lock => if (server.locker) |lock| if (syms.len > 0) lock.key(syms[0], utf8, mods),
-        .control_center => |cc| for (syms) |sym| {
-            if (mods.ctrl and !mods.alt and !mods.logo and (sym == xkb.Keysym.f or sym == xkb.Keysym.F)) {
-                cc.focusSearch();
-                break;
-            }
-            if (controlCenterKey(sym, mods, utf8)) |key| {
-                if (key == .paste) cc.pasteText() else _ = cc.selectKey(key, mods.shift);
-            }
-        },
         .wifi => |popup| if (syms.len > 0) popup.key(syms[0], utf8, mods),
         .start_menu => |start_menu| _ = keyboard.deliverStartMenu(start_menu, event_keycode, .pressed),
         .desktop => if (server.desktop) |desktop| desktop.key(@backingInt(typed.sym), utf8),

@@ -288,7 +288,7 @@ def run():
                     assert tomllib.loads(config_file.read_text())["compositor"]["taskbar_items"] == json.loads(default_items)
                     assert clock_x() > 900
                 reset_theme(ipc)
-                assert "taskbar_items" not in tomllib.loads(config_file.read_text())["compositor"]
+                wait_for(lambda: "taskbar_items" not in tomllib.loads(config_file.read_text())["compositor"], "reset not saved")
                 wait_for(lambda: clock_x() < 300, "reset did not restore the pack arrangement")
                 assert "wallpaper" not in cfg["compositor"]
                 assert "dark_mode" not in cfg["compositor"]
@@ -373,6 +373,10 @@ def run():
                 manifest_path = replacement / "theme.toml"
                 manifest_path.write_text(manifest_path.read_text().replace('version = "1.0"', 'version = "2.0"').replace('window_bg = "#142850"', 'window_bg = "#204060"'))
                 ipc.action("theme.install", {"path": str(replacement), "replace": True})
+                def replaced():
+                    return all(abs(a - b) < .001 for a, b in zip(ipc.action("get_theme")["tokens"]["window_bg"], [32/255, 64/255, 96/255, 1]))
+                # The answer means installed; the open desktop reloads right after.
+                wait_for(replaced, "replacement theme not loaded")
                 tokens = ipc.action("get_theme")["tokens"]
                 assert all(abs(a - b) < .001 for a, b in zip(tokens["accent"], [17/255, 34/255, 51/255, 1]))
                 assert all(abs(a - b) < .001 for a, b in zip(tokens["window_bg"], [32/255, 64/255, 96/255, 1]))
@@ -418,6 +422,7 @@ def run():
                 fg = tuple(round(c*255) for c in ipc.action("get_theme")["tokens"]["window_fg"][:3])
                 assert sum(color == fg for color in glyph.getdata()) > 275, "shell glyph override missing"
                 ui.click("theme_reset")
+                wait_for(lambda: tomllib.loads(config_file.read_text())["theme"] == {"base": "test-pack"}, "reset not saved")
                 reset_config = tomllib.loads(config_file.read_text())
                 assert reset_config["theme"] == {"base": "test-pack"}
                 assert "taskbar_theme" not in reset_config
@@ -425,7 +430,7 @@ def run():
                 assert "dark_mode" not in reset_config["compositor"]
                 assert "cursor_theme" not in reset_config["input"]
                 assert reset_config["input"]["pointer_speed"] == .4
-                assert ipc.action("get_theme")["dark_mode"]
+                wait_for(lambda: ipc.action("get_theme")["dark_mode"], "reset not applied")
                 wait_for(lambda: (ipc.query("get_wallpaper")["displayed_path"] or "").endswith("/test.png"), "reset did not restore pack wallpaper")
                 assert ipc.query("theme.list")["active"] == "test-pack"
                 ipc.action("close_panel", {"panel": "control_center"})

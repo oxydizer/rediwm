@@ -9,7 +9,7 @@ const Widget = layout.Widget;
 const panel = @import("../panel.zig");
 const loader = @import("config").loader;
 const Taskbar = @import("../../Taskbar.zig");
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const dock_mod = @import("../../Dock.zig");
 const taskbar_items = @import("config").taskbar_items;
 const folder_picker = @import("../folder_picker.zig");
@@ -164,7 +164,7 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
         out.items_placeholder_body[zone] = .{
             .{ .kind = .container, .width = .{ .flex = 1 } },
             // Slack: a fractional raster scale hints wider than the logical measure.
-            .{ .kind = .{ .text = .{ .content = i18n.tr("Drag items here"), .font_size = theme.global.settings_description_size, .color = pal.dim } }, .min_width = @import("ui").measure.textNaturalAtScale(i18n.tr("Drag items here"), .sans, 400, theme.global.settings_description_size, out.cc.toplevel.render_scale).w + 6 },
+            .{ .kind = .{ .text = .{ .content = i18n.tr("Drag items here"), .font_size = theme.global.settings_description_size, .color = pal.dim } }, .min_width = @import("ui").measure.textNaturalAtScale(i18n.tr("Drag items here"), .sans, 400, theme.global.settings_description_size, out.cc.window.scale).w + 6 },
             .{ .kind = .container, .width = .{ .flex = 1 } },
         };
         out.items_placeholder[zone] = .{.{ .kind = .container, .height = .{ .fixed = item_row_height }, .@"align" = .center, .children = &out.items_placeholder_body[zone] }};
@@ -215,9 +215,8 @@ fn detailRows(rows: []Widget) Widget {
 
 /// The Start menu section: the button logo, menu size and paddings.
 pub fn buildStartMenuSection(out: *Section, arena: std.mem.Allocator, tokens: theme.Theme, pal: theme.Theme) Widget {
-    var output_box: wlr.Box = undefined;
-    out.cc.server.output_layout.getBox(out.cc.wlr_output, &output_box);
-    const menu_now = menu_size.wanted(tokens, @floatFromInt(output_box.width), @floatFromInt(output_box.height));
+    const output = out.cc.homeOutput();
+    const menu_now = menu_size.wanted(tokens, @floatFromInt(output.logical_width), @floatFromInt(output.logical_height));
     const menu_pinned = tokens.start_menu_width > 0 or tokens.start_menu_max_height > 0;
     const menu_width_row = pxGroup(out, px_menu_width, i18n.tr("Menu width"), std.math.clamp(menu_now.width, menu_width_min, menu_width_max), menu_width_min, menu_width_max, 10, &PxHandler(px_menu_width, "start_menu_width", false).changed);
     out.px[px_menu_width].header_children[0].name = "start_menu_width";

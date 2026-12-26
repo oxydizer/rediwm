@@ -302,39 +302,6 @@ def check_resize_settlement(ipc, move, tmp, mixed, config, process):
     assert_idle(ipc, "resize effect kept waking after release")
 
 
-def check_shell_resize(ipc, move):
-    # Settings applies its size synchronously and has no client ack to finish
-    # settlement. It must use the same lag and preserve the fixed right edge.
-    ipc.open_control_center()
-    win = wait_for(lambda: next((w for w in ipc.get_windows() if w.get("app_id") == "rediwm-settings"), None), "Settings did not map")
-    ipc.action("move_window_to", {"id": win["id"], "x": 40, "y": 20})
-    ipc.wait_for("window_geometry_settled", window_id=win["id"])
-    win = next(w for w in ipc.get_windows() if w["id"] == win["id"])
-    ipc.action("set_anim_time", {"ms": 80000})
-    move(win["x"] - 2, win["y"] + 80)
-    ipc.pointer_button(272, True)
-    assert ipc.get_input_state()["cursor_mode"] == "resize"
-    ipc.action("set_anim_time", {"ms": 80100})
-    move(win["x"] - 17, win["y"] + 80)
-    ipc.wait_for_frame()
-    current = next(w for w in ipc.get_windows() if w["id"] == win["id"])
-    assert current["width"] == win["width"], "shell resize skipped lag"
-    ipc.action("set_anim_time", {"ms": 80140})
-    ipc.wait_for_frame()
-    current = next(w for w in ipc.get_windows() if w["id"] == win["id"])
-    assert win["width"] < current["width"] < win["width"] + 15
-    ipc.pointer_button(272, False)
-    ipc.action("set_anim_time", {"ms": 82000})
-    ipc.wait_for("window_geometry_settled", window_id=win["id"])
-    current = next(w for w in ipc.get_windows() if w["id"] == win["id"])
-    assert current["width"] == win["width"] + 15
-    assert current["x"] + current["width"] == win["x"] + win["width"]
-    ipc.action("close_window", {"id": win["id"]})
-    ipc.action("set_anim_time", {"ms": 84000})
-    wait_for(lambda: all(w["id"] != win["id"] for w in ipc.get_windows()), "Settings did not close")
-    ipc.action("set_anim_time", {"ms": None})
-
-
 def check_ghost_trails(ipc, tmp, display, shot, move):
     """Compare the same exposed strip during a fast drag and after its ghosts clear."""
     config = tmp / "rediwm-config.toml"
@@ -670,7 +637,6 @@ def run():
                 # frame leaves the animation "in the future", never settled.
                 ipc.wait_for_frame()
                 check_resize(ipc, ipc.get_windows()[0], shot, move, tmp, mixed, scale, client)
-                check_shell_resize(ipc, move)
                 win = ipc.get_windows()[0]
                 move(win["x"] + 80, win["y"] + 20)
                 ipc.action("pointer_button", {"button": 272, "pressed": True})

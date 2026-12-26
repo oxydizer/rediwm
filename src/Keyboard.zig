@@ -14,7 +14,6 @@ const Keyboard = @This();
 const log = std.log.scoped(.keyboard);
 
 const keybinds = @import("config").keybinds;
-const ControlCenter = @import("control_center/panel.zig").ControlCenter;
 const StartMenu = @import("start_menu/panel.zig").StartMenu;
 const ui_compose = @import("ui").compose;
 
@@ -110,13 +109,6 @@ fn handleModifiers(listener: *wl.Listener(*wlr.Keyboard), wlr_keyboard: *wlr.Key
     _ = keyboard.server.world.peekTarget();
     keyboard.server.scheduleFrames();
     const mods = wlr_keyboard.getModifiers();
-    if (keyboard.server.locker == null) {
-        if (keyboard.server.input.open_control_center) |cc| {
-            if (cc.hasKeyboardFocus() and cc.page == .shortcuts and cc.shortcuts.editing != null and keyboard.server.input.open_start_menu == null) {
-                cc.shortcuts.modifiers(cc, mods);
-            }
-        }
-    }
     if (mods.shift or mods.ctrl or mods.alt or mods.logo) keyboard.stopRepeat();
     const caps = capsActive(wlr_keyboard);
     if (keyboard.caps != caps) {
@@ -273,7 +265,6 @@ pub const ShellTarget = keyboard_shell.ShellTarget;
 pub const composeShell = keyboard_shell.composeShell;
 const ShellRepeat = keyboard_shell.ShellRepeat;
 pub const currentShellTarget = keyboard_shell.currentShellTarget;
-pub const offerControlCenterText = keyboard_shell.offerControlCenterText;
 pub const shellKeyRepeats = keyboard_shell.shellKeyRepeats;
 pub const deliverShell = keyboard_shell.deliverShell;
 pub const deliverStartMenu = keyboard_shell.deliverStartMenu;

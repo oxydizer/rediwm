@@ -18,86 +18,6 @@ def settings_tab(page):
     return f"control_center/settings_sidebar/nav/{page}"
 
 
-def settings_glide(scale):
-    """Keep the pinned-clock glide fixture in its own compositor."""
-    with tempfile.TemporaryDirectory(prefix="rediwm-settings-glide-") as directory:
-        tmp = Path(directory)
-        process, log = spawn_compositor(tmp, scale=scale, env_extra={"DBUS_SESSION_BUS_ADDRESS": ""})
-        try:
-            with IPCClient(tmp, timeout=15) as ipc:
-                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
-                # Settings uses the start-menu curves for hover and selection.
-                ipc.action('set_anim_time', {"ms": 1000})
-                ipc.open_control_center()
-                ipc.action('set_anim_time', {"ms": 2000})
-                ipc.wait_for_frame()
-                ui = UIDriver(ipc)
-                ipc.move_cursor(2, 2)
-
-                def navigation_image(name):
-                    nav = ui.panel_target("control_center", "control_center/settings_sidebar/nav")["global_box"]
-                    path = tmp / ("nav-" + name + ".png")
-                    ipc.screenshot(str(path))
-                    with Image.open(path) as image:
-                        return image.convert("RGB").crop(tuple(round(v * float(scale)) for v in (
-                            nav["x"], nav["y"], nav["x"] + nav["width"], nav["y"] + nav["height"])))
-
-                def navigation_animation(name):
-                    site = f"control_center.{name}"
-                    return next(a for a in ipc.action("get_animations") if a["site"] == site)
-
-                def navigation_row(page):
-                    widgets = ui.widgets("control_center")
-                    root_path = "control_center/settings_sidebar/nav"
-                    parent = next(i for i, node in enumerate(widgets) if node["path"] == root_path)
-                    children = [node for node in widgets if node.get("parent_index") == parent]
-                    return next(i for i, node in enumerate(children) if node["path"] == settings_tab(page))
-
-                input_row = navigation_row("input")
-                displays_row = navigation_row("displays")
-                selection_start = navigation_row(ipc.get_shell_state()["control_center"]["category"])
-                before_hover = navigation_image("baseline")
-                ui.panel_hover("control_center", settings_tab("input"))
-                ipc.action('set_anim_time', {"ms": 3000})
-                ipc.wait_for_frame()
-                first_hover = navigation_image("input")
-                assert ImageChops.difference(before_hover, first_hover).getbbox()
-                ui.panel_hover("control_center", settings_tab("displays"))
-                ipc.action('set_anim_time', {"ms": 3020})
-                ipc.wait_for_frame()
-                moving = navigation_animation("hover")
-                assert moving["target"] == displays_row, moving
-                assert min(input_row, displays_row) < moving["value"] < max(input_row, displays_row), moving
-                assert not moving["settled"], moving
-                midway = navigation_image("mid-glide")
-                assert ImageChops.difference(first_hover, midway).getbbox()
-                ipc.action('reset_panel_stats')
-                for _ in range(3):
-                    ipc.wait_for_frame()
-                assert ipc.action('get_panel_stats')["paints"] == 0, "frozen hover repainted identical pixels"
-                ipc.move_cursor(2, 2)
-                ipc.action('set_anim_time', {"ms": 4000})
-                ipc.wait_for_frame()
-                assert ImageChops.difference(before_hover, navigation_image("left")).getbbox() is None
-                ui.panel_click("control_center", settings_tab("displays"))
-                ipc.action('set_anim_time', {"ms": 4020})
-                ipc.wait_for_frame()
-                moving = navigation_animation("selection")
-                assert moving["target"] == displays_row and not moving["settled"], moving
-                assert min(selection_start, displays_row) < moving["value"] < max(selection_start, displays_row), moving
-                # Live motion also settles immediately when disabled mid-glide.
-                (tmp / "rediwm-config.toml").write_text("[input]\n[animations]\nenabled = false\n")
-                ipc.reload_config()
-                ipc.wait_for_frame()
-                ui.wait_settled("control_center")
-                moving = next((a for a in ipc.action('get_animations') if a["site"] == "control_center.selection"), None)
-                assert moving is None or (moving["settled"] and moving["value"] == displays_row), moving
-            print(f"PASS: Settings hover and selection glides at scale {scale}")
-        finally:
-            stop_process(process)
-            log.close()
-
-
 def wait_for_wallpaper_thumbnails(ipc, tmp, scale, colors):
     """Compare paints with the same decoded thumbnails, not with placeholders."""
     nodes = ipc.get_widget_tree("control_center")["widgets"]
@@ -146,6 +66,8 @@ def settings_resize(ipc, tmp, scale, wallpaper_colors):
         for width in sizes:
             ipc.action("set_window_size", {"id": window["id"], "width": width, "height": 540})
             ui.wait_settled("control_center")
+        ipc.wait_for("window_geometry_settled", window_id=window["id"])
+        time.sleep(.4)  # The frame grows into the last size.
         stats = ipc.action("get_panel_stats")
         assert stats["paints"] <= len(sizes), (page, "duplicate resize paints", stats)
         assert stats["allocated_bytes"] == 0, (page, "resize discarded reusable storage", stats)
@@ -261,6 +183,12 @@ def run(scale):
                         for delta in (40, 80, -80, -40):
                             ipc.scroll(0, delta)
                             time.sleep(.05)
+                        if panel == "control_center":
+                            # Its glide and wheel acceleration run on its own
+                            # clock: go all the way back.
+                            ipc.scroll(0, -400)
+                            ipc.wait_for_panel_settled("control_center")
+                            time.sleep(1.5)  # The bar's highlight fades.
                         assert ImageChops.difference(baseline, capture("scroll-restored")).getbbox() is None, (panel, "scroll left stale pixels")
                     ipc.key_down_up(1)  # Escape
                     ipc.action('set_anim_time', {"ms": 3000})
@@ -281,5 +209,4 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scale", default="1")
     scale = parser.parse_args().scale
-    settings_glide(scale)
     run(scale)

@@ -1155,6 +1155,10 @@ verify that it returns to Default immediately while the others remain unchanged;
 then change a global default and check that the reset device inherits it after
 reload, reconnection and restart.
 
+Settings is the separate program `rediwm-settings`: `python3 tests/settings_process.py`
+kills it, freezes it and sends its requests with nonsense; the session must not
+notice.
+
 Power policy: `python3 tests/power_settings.py` uses private PowerProfiles and
 logind services, redirected sysfs backlights and power events, and a fake
 brightnessctl. It checks device selection, startup writes, repeated keys,

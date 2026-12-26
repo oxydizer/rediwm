@@ -1,4 +1,5 @@
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
+const workspace_count = @import("config").workspace_layout.workspace_count;
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const setting_save = @import("config").setting_save;
 const i18n = @import("i18n");
@@ -7,7 +8,7 @@ const std = @import("std");
 const panel = @import("../panel.zig");
 const ui = @import("ui");
 const W = ui.layout.Widget;
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 
 // Segmented callbacks carry no owner; the open panel's tree owns the widget.
 
@@ -56,7 +57,7 @@ pub fn build(section: *Section, cc: *panel.ControlCenter) void {
 
 fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     if (self.header_zone) |id| {
-        if (@import("../../hybrid_zones.zig").settings(&cc.server.world.workspaces, id) != null) {
+        if (@import("zone_wallpaper.zig").zoneOf(cc, id) != null) {
             const section = @import("zone_wallpaper.zig");
             const items = [_]W{
                 try section.controls(cc, a, id),
@@ -89,7 +90,7 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
         .{ .name = "workspace_window_chrome", .kind = .{ .checkbox = .{ .label = i18n.tr("Show window chrome"), .checked = cfg.workspace_window_chrome, .owner = cc, .on_change = windowChromeChanged } }, .width = .{ .percent = 1 } },
     };
     const mode_card = try card(a, mode_items[0..if (cfg.desktop_mode.tiled()) mode_items.len else mode_items.len - 1]);
-    const zone_id = if (cc.server.world.workspaces.active and self.selected_workspace != 0) self.selected_workspace else if (cc.server.getDefaultOutput()) |out| @max(1, out.workspace_id) else 1;
+    const zone_id = if (cc.server.state.workspaces.active and self.selected_workspace != 0) self.selected_workspace else cc.server.state.active_workspace;
     const panorama_card = try @import("desktop_panorama.zig").build(cc, a);
     const zone_card = try zoneCard(cc, a, zone_id);
     const icons_card = try systemIconsCard(cc, a);
@@ -219,20 +220,21 @@ fn saveIconVisibility(owner: ?*anyopaque, comptime key: []const u8, on: bool) vo
 }
 
 fn zoneCard(cc: *panel.ControlCenter, a: std.mem.Allocator, id: u8) !W {
-    const pair = cc.server.world.workspaces.slots[id - 1].zones;
-    const orientation: usize = if (pair) |found| if (found.orientation == .rows) @as(usize, 1) else 2 else 0;
+    const space = cc.server.workspace(id);
+    const pair = space.zones;
+    const orientation: usize = space.arrangement;
     const items = [_]W{
         panel.sectionTitle(i18n.tr("Hybrid zones")),
         .{ .name = "zone_arrangement", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Single"), i18n.msg("Top / bottom"), i18n.msg("Left / right") }), .selected = orientation, .owner = cc, .id = id, .on_change = zoneArrangement } }, .width = .{ .percent = 1 } },
         text(i18n.tr("Choose each zone’s layout and zoom in its header. Drag the divider to resize the zones."), 12, true),
-        if (pair != null) try @import("zone_wallpaper.zig").controls(cc, a, id + @import("../../workspaces.zig").count) else undefined,
+        if (pair != null) try @import("zone_wallpaper.zig").controls(cc, a, id + workspace_count) else undefined,
         if (pair != null) try @import("zone_wallpaper.zig").controls(cc, a, id) else undefined,
     };
     return card(a, items[0..if (pair != null) items.len else items.len - 2]);
 }
 fn zoneArrangement(raw: ?*anyopaque, id: usize, choice: usize) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(raw orelse return));
-    @import("../../hybrid_zones.zig").setArrangement(cc.server, @intCast(id), choice);
+    cc.server.link.act(.{ .zone_arrangement = .{ .workspace = @intCast(id), .choice = @intCast(choice) } }, null);
 }
 fn mapSelect(cc: *panel.ControlCenter, a: std.mem.Allocator, label: []const u8, name: []const u8, labels: []const []const u8, selected: usize, disabled: bool, callback: *const fn (?*anyopaque, usize, usize) void) !W {
     return panel.allocatedRow(a, label, .{
@@ -261,9 +263,7 @@ fn historyChanged(owner: ?*anyopaque, _: usize, on: bool) void {
 }
 
 fn screenshotSaveChanged(owner: ?*anyopaque, _: usize, on: bool) void {
-    const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    @import("../../screenshot/capture.zig").setSaveToDisk(cc.server, on, desktopSaved) catch |err|
-        desktopSaved(cc.server, err);
+    saveMap(owner, "screenshot_save_to_disk", on);
 }
 
 fn fixedChanged(owner: ?*anyopaque, _: usize, on: bool) void {
@@ -298,14 +298,14 @@ fn minimumZoomChanged(owner: ?*anyopaque, _: usize, value: f32) void {
 }
 
 fn modeChanged(owner: ?*anyopaque, _: usize, index: usize) void {
-    const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
     const modes = std.enums.values(@import("config").loader.DesktopMode);
     if (index >= modes.len) return;
     const mode = modes[index];
-    @import("../../config_runtime/workspace_controls.zig").mode(cc.server, mode, true) catch {
-        cc.desktop.message = i18n.tr("Could not save desktop mode.");
-        cc.refresh();
-    };
+    const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
+    // Back from a temporary mode to the saved one: the file stays as it is.
+    if (cc.server.state.temporary_mode != null and mode == cc.server.saved_mode)
+        return cc.server.link.act(.{ .desktop_mode = mode }, null);
+    saveMap(owner, "desktop_mode", mode);
 }
 
 fn windowChromeChanged(owner: ?*anyopaque, _: usize, on: bool) void {
@@ -317,13 +317,12 @@ fn windowChromeChanged(owner: ?*anyopaque, _: usize, on: bool) void {
 const gaps = [_]u32{ 0, 4, 8, 12, 16, 24, 32 };
 const gap_labels = [_][]const u8{ "0 px", "4 px", "8 px", "12 px", "16 px", "24 px", "32 px" };
 fn workspaceTree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, mode_card: W, panorama_card: W, zone_card: W, icons_card: W) !W {
-    const manager = &cc.server.world.workspaces;
-    const id = if (section.selected_workspace > 0) section.selected_workspace else if (cc.server.getDefaultOutput()) |out| @max(1, out.workspace_id) else 1;
+    const id = if (section.selected_workspace > 0) section.selected_workspace else cc.server.state.active_workspace;
     section.selected_workspace = id;
     const labels = try a.alloc([]const u8, 32);
     for (labels, 0..) |*label, i| label.* = try i18n.allocPrint(a, i18n.tr("Workspace {n}"), .{ .n = i + 1 });
-    const slot = manager.slots[id - 1];
-    const layout_index: usize = switch (manager.layoutOf(id)) {
+    const space = cc.server.workspace(id);
+    const layout_index: usize = switch (space.layout) {
         .split => 0,
         .scrolling => 1,
         .floating => 2,
@@ -332,7 +331,7 @@ fn workspaceTree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocat
         panel.sectionTitle(i18n.tr("Workspace layout")),
         try mapSelect(cc, a, i18n.tr("Workspace"), "workspace_select", labels, id - 1, false, workspaceSelected),
         try mapSelect(cc, a, i18n.tr("Placement"), "workspace_layout", panel.translatedLabels(&.{ i18n.msg("Automatic tiling"), i18n.msg("Scrolling"), i18n.msg("Floating") }), layout_index, false, layoutChanged),
-        text(if (slot.output) |out| try i18n.allocPrint(a, i18n.tr("Output: {name}"), .{ .name = std.mem.span(out.wlr_output.name) }) else i18n.tr("Assigned to the current output when first used."), 12, true),
+        text(if (space.output) |name| try i18n.allocPrint(a, i18n.tr("Output: {name}"), .{ .name = name }) else i18n.tr("Assigned to the current output when first used."), 12, true),
         text(i18n.tr("Layouts and split sizes are saved for your next session."), 12, true),
     });
     var gap_index: usize = 0;
@@ -397,16 +396,14 @@ fn layoutChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     if (index >= layouts.len) return;
     // The mode's own layout follows the mode again; others stay as chosen.
     const choice = layouts[index];
-    const manager = &cc.server.world.workspaces;
-    @import("../../config_runtime/workspace_controls.zig").layout(cc.server, cc.desktop.selected_workspace, if (choice == manager.defaultLayout()) null else choice);
+    cc.server.link.act(.{ .workspace_layout = .{
+        .workspace = cc.desktop.selected_workspace,
+        .layout = if (choice == cc.server.state.workspaces.default_layout) null else choice,
+    } }, null);
 }
 fn gapChanged(owner: ?*anyopaque, _: usize, index: usize) void {
-    const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
     if (index >= gaps.len) return;
-    @import("../../config_runtime/workspace_controls.zig").gap(cc.server, gaps[index], true) catch {
-        cc.desktop.message = i18n.tr("Could not save window spacing.");
-        cc.refresh();
-    };
+    saveMap(owner, "window_gap", gaps[index]);
 }
 
 fn desktopSaved(server: *Server, result: anyerror!void) void {
@@ -418,7 +415,6 @@ fn desktopSaved(server: *Server, result: anyerror!void) void {
 fn automountSaved(server: *Server, enabled: bool, result: anyerror!void) void {
     if (result) |_| {
         server.config.automount_removable = enabled;
-        @import("../../storage/session_owner.zig").configure(server, enabled);
     } else |_| {}
     desktopSaved(server, result);
 }

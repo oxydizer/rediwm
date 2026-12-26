@@ -97,7 +97,9 @@ def run():
                     for _ in range(downs):
                         ipc.key_press("Down")
                     ipc.key_press("Return")
-                    time.sleep(.4)
+                    time.sleep(.1)
+                    # Settled also means saved.
+                    UIDriver(ipc).wait_settled("control_center")
 
                 def loaded(name):
                     return f"Loaded cursor theme '{name}'" in (tmp / "compositor.log").read_text()
@@ -113,7 +115,9 @@ def run():
                     box = widget["box"]
                     ipc.click_at(round(panel["x"] + box["x"] + box["width"] * (index + .5) / 2),
                                  round(panel["y"] + box["y"] + box["height"] / 2))
-                    time.sleep(.4)
+                    time.sleep(.1)
+                    # Settled also means saved.
+                    UIDriver(ipc).wait_settled("control_center")
                 pick_variant("cursor_appearance", 1)
                 assert saved() == "phinger-cursors-dark", config_path.read_text()
                 wait_for(lambda: loaded("phinger-cursors-dark"), "dark theme did not load live")
@@ -165,8 +169,7 @@ def run():
                          "failed save was not reported")
                 assert saved() == "aardvark", config_path.read_text()
                 assert cursor_select()["selected_index"] == order.index("default")
-                notifs = ipc.get_notifications()
-                assert any("not saved" in toast["summary"] for toast in notifs["toasts"] + notifs["history"]), notifs
+                assert any("so it is temporary" in (w.get("label") or "") for w in widgets())
                 tmp.chmod(0o755)
                 pick("default")
                 assert saved() == "phinger-cursors-light", config_path.read_text()

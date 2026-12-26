@@ -1,17 +1,15 @@
 //! Appearance callbacks for fonts, chrome, motion, taskbar position and cursor.
 
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const i18n = @import("i18n");
 const theme = @import("ui").theme;
-const main = @import("../../main.zig");
+const main = @import("memory");
 const setting_save = @import("config").setting_save;
-const settings_portal = @import("../../session/settings_portal.zig");
 const loader = @import("config").loader;
 const cursor_theme = @import("../../cursor_theme.zig");
 const anim = @import("ui").anim;
-const ipc_animations = @import("../../ipc/animations.zig");
 const applyThemeChange = @import("appearance_themes.zig").applyThemeChange;
 const applyThemeChangeImpl = @import("appearance_themes.zig").applyThemeChangeImpl;
 const section = @import("appearance_dock.zig").section;
@@ -38,7 +36,6 @@ pub fn EffectToggle(comptime kind: @import("config").effects.Target) type {
             };
             if (now.enabled == on) return;
             const pinned = effects.setEnabled(kind, on);
-            @import("../../effects/window_move.zig").configure(server);
             save_jobs.queue(server, setting_save.saveEffect, .{ effects.*, kind, pinned }, .{}) catch |err| {
                 std.log.warn("could not save {s} effect: {}", .{ @tagName(kind), err });
             };
@@ -55,7 +52,6 @@ pub fn ClockStyle(comptime key: []const u8) type {
                 @field(chosen, key) = on;
                 save_jobs.queue(server, @import("appearance_themes.zig").saveTaskbarOverride, .{chosen.*}, .{}) catch |err|
                     std.log.warn("could not queue taskbar clock style: {}", .{err});
-                server.refreshTaskbarsGeometry();
                 if (server.input.open_control_center) |cc| cc.refresh();
             } else {
                 @field(theme.global, key) = on;
@@ -113,9 +109,6 @@ pub fn ChromeSetting(comptime key: []const u8) type {
                 return;
             };
             @field(server.config.compositor, key) = mode;
-            var iterator = server.world.toplevels.iterator(.forward);
-            while (iterator.next()) |top| top.refreshDecorations();
-            server.scheduleFrames();
             if (server.input.open_control_center) |cc| cc.refresh();
         }
     };
@@ -206,8 +199,6 @@ pub fn onInactiveDimChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const server = section(owner).cc.server;
     if (server.config.compositor.inactive_dim == on) return;
     server.config.compositor.inactive_dim = on;
-    @import("../../config_runtime/apply.zig").applyWindowOpacity(server);
-    server.scheduleFrames();
     save_jobs.queue(server, setting_save.saveCompositor, .{ "inactive_dim", on }, .{}) catch |err| {
         std.log.warn("could not save inactive_dim: {}", .{err});
     };
@@ -218,8 +209,6 @@ pub fn onInactiveOpacityChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const server = section(owner).cc.server;
     const clamped = std.math.clamp(value, 0.0, 1.0);
     server.config.compositor.inactive_opacity = clamped;
-    @import("../../config_runtime/apply.zig").applyInactiveOpacity(server);
-    server.scheduleFrames();
     const formatted = std.fmt.bufPrint(&self.inactive_opacity_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(clamped * 100.0)))}) catch "?";
     self.inactive_opacity_header_children[1].kind.text.content = formatted;
     self.inactive_opacity_header_children[1].markDirty();
@@ -258,7 +247,6 @@ pub fn onWindowGapChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     self.px[px_window_gap].updateValue(formatted);
     // Snapped windows follow on release while the pointer is dragging.
     if (@import("../slider_live.zig").hold(self.cc, "window_gap")) return;
-    @import("../slider_live.zig").refitTiledWindows(server);
     save_jobs.queue(server, setting_save.saveCompositor, .{ "window_gap", gap }, .{}) catch |err| {
         std.log.warn("could not save window_gap: {}", .{err});
     };
@@ -347,7 +335,6 @@ pub fn onDragScaleChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     // The slider's f32 steps drift (1.0299999); keep the saved value to its step.
     const scale = std.math.clamp(@round(value * 1000) / 1000, loader.drag_scale_min, loader.drag_scale_max);
     server.config.compositor.drag_scale = scale;
-    server.scheduleFrames();
     self.drag_scale_header_children[1].kind.text.content = std.fmt.bufPrint(&self.drag_scale_value_buf, "{d:.3}×", .{scale}) catch "?";
     self.drag_scale_header_children[1].markDirty();
     if (@import("../slider_live.zig").hold(self.cc, "drag_scale")) return;
@@ -359,11 +346,8 @@ pub fn onDragScaleChanged(owner: ?*anyopaque, _: usize, value: f32) void {
 pub fn onAnimationsEnabledChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const server = section(owner).cc.server;
     if (server.config.animations.enabled == on) return;
-    const old_served = anim.servedEnableAnimations(server.config.animations);
     server.config.animations.enabled = on;
-    ipc_animations.reloadSettings(server, server.config.animations);
-    const new_served = anim.servedEnableAnimations(server.config.animations);
-    if (!std.meta.eql(old_served, new_served)) settings_portal.emitEnableAnimations(server, new_served);
+    anim.applySettings(server.config.animations);
     save_jobs.queue(server, setting_save.saveAnimations, .{ "enabled", on }, .{}) catch |err| {
         std.log.warn("could not save animations enabled: {}", .{err});
     };
@@ -375,7 +359,7 @@ pub fn onAnimSpeedChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     const speed = anim_speed_values[index];
     if (server.config.animations.speed == speed) return;
     server.config.animations.speed = speed;
-    ipc_animations.reloadSettings(server, server.config.animations);
+    anim.applySettings(server.config.animations);
     save_jobs.queue(server, setting_save.saveAnimations, .{ "speed", speed }, .{}) catch |err| {
         std.log.warn("could not save animations speed: {}", .{err});
     };
@@ -386,11 +370,8 @@ pub fn onReducedMotionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     if (index >= reduced_motion_values.len) return;
     const motion = reduced_motion_values[index];
     if (server.config.animations.reduced_motion == motion) return;
-    const old_served = anim.servedEnableAnimations(server.config.animations);
     server.config.animations.reduced_motion = motion;
-    ipc_animations.reloadSettings(server, server.config.animations);
-    const new_served = anim.servedEnableAnimations(server.config.animations);
-    if (!std.meta.eql(old_served, new_served)) settings_portal.emitEnableAnimations(server, new_served);
+    anim.applySettings(server.config.animations);
     save_jobs.queue(server, setting_save.saveAnimations, .{ "reduced_motion", motion }, .{}) catch |err| {
         std.log.warn("could not save animations reduced_motion: {}", .{err});
     };
@@ -403,7 +384,7 @@ pub fn onCursorThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
     const options = self.cursor_options orelse return;
     const themes = self.cursor_themes orelse return;
     if (index >= options.len) return;
-    const current = cursor_theme.choiceFor(self.cc.server.input.cursorThemeName(), self.cc.server.input.hyprcursorThemeName());
+    const current = cursor_theme.choiceFor(self.cc.server.cursorThemeName(), self.cc.server.hyprcursorThemeName());
     const picked: cursor_theme.Choice = switch (options[index]) {
         .concrete => |choice| choice,
         .family => |family| cursor_theme.choiceForFamily(themes, family, cursor_theme.variantFor(current.id)) orelse return,
@@ -415,7 +396,7 @@ pub fn onCursorAppearanceChanged(owner: ?*anyopaque, _: usize, index: usize) voi
     const self = section(owner);
     const themes = self.cursor_themes orelse return;
     const appearance = std.enums.fromInt(cursor_theme.Appearance, index) orelse return;
-    const current = cursor_theme.choiceFor(self.cc.server.input.cursorThemeName(), self.cc.server.input.hyprcursorThemeName());
+    const current = cursor_theme.choiceFor(self.cc.server.cursorThemeName(), self.cc.server.hyprcursorThemeName());
     const variant = cursor_theme.variantFor(current.id) orelse return;
     const picked = cursor_theme.choiceForVariant(themes, .{
         .family = variant.family, .appearance = appearance, .hand = variant.hand,
@@ -430,7 +411,7 @@ pub fn onCursorHandChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     const self = section(owner);
     const themes = self.cursor_themes orelse return;
     const hand = std.enums.fromInt(cursor_theme.Hand, index) orelse return;
-    const current = cursor_theme.choiceFor(self.cc.server.input.cursorThemeName(), self.cc.server.input.hyprcursorThemeName());
+    const current = cursor_theme.choiceFor(self.cc.server.cursorThemeName(), self.cc.server.hyprcursorThemeName());
     const variant = cursor_theme.variantFor(current.id) orelse return;
     const picked = cursor_theme.choiceForVariant(themes, .{
         .family = variant.family, .appearance = variant.appearance, .hand = hand,
@@ -441,59 +422,64 @@ pub fn onCursorHandChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     applyCursorChoice(self, picked);
 }
 
-/// Apply before persisting. On failure the existing compositor state remains
-/// live; the UI is rebuilt from the actual current choice. With a matching
-/// Xcursor companion, save both names in one transaction.
+/// The compositor loads the choice first and keeps its own when that fails, so
+/// a broken theme is never saved. With a matching Xcursor companion, both names
+/// are saved at once.
 fn applyCursorChoice(self: *@import("appearance.zig").Section, picked: cursor_theme.Choice) void {
     const server = self.cc.server;
     const themes = self.cursor_themes orelse return;
-    const current = cursor_theme.choiceFor(server.input.cursorThemeName(), server.input.hyprcursorThemeName());
+    const current = cursor_theme.choiceFor(server.cursorThemeName(), server.hyprcursorThemeName());
     const same = picked.format == current.format and std.mem.eql(u8, picked.id, current.id);
     if (same and !self.cursor_save_pending) return;
     const use_hyprcursor = picked.format == .hyprcursor;
     const has_companion = use_hyprcursor and cursor_theme.indexOf(themes, .{ .id = picked.id, .format = .xcursor }) != null;
-    const xcursor = if (has_companion or !use_hyprcursor) picked.id else server.input.cursorThemeName();
+    const xcursor = if (has_companion or !use_hyprcursor) picked.id else server.cursorThemeName();
     const hyprcursor = if (use_hyprcursor) picked.id else "";
-    if (!server.input.applyCursorThemeImpl(xcursor, hyprcursor, server.config.input.cursor_size, false, true)) {
-        self.cc.refresh();
-        reportCursorFailure(server, picked.id);
-        return;
-    }
     self.cursor_save_pending = true;
-    if (use_hyprcursor and !has_companion) {
-        save_jobs.queue(server, setting_save.saveInput, .{ "hyprcursor_theme", hyprcursor }, .{ .done = cursorSaved }) catch |err|
-            cursorSaved(server, err);
-    } else {
-        save_jobs.queue(server, setting_save.saveCursorThemes, .{ xcursor, hyprcursor }, .{ .done = cursorSaved }) catch |err|
-            cursorSaved(server, err);
-    }
+    _ = self.cursor_pick_arena.reset(.retain_capacity);
+    const a = self.cursor_pick_arena.allocator();
+    self.cursor_pick = .{
+        .xcursor = if (use_hyprcursor and !has_companion) null else a.dupe(u8, xcursor) catch return,
+        .hyprcursor = a.dupe(u8, hyprcursor) catch return,
+    };
+    if (server.link.connected())
+        server.link.act(.{ .cursor_theme = .{ .xcursor = xcursor, .hyprcursor = hyprcursor } }, cursorLoaded)
+    else
+        cursorLoaded(server, {});
     self.cc.refresh();
 }
 
-fn reportCursorFailure(server: *@import("../../Server.zig"), id: []const u8) void {
-    std.log.warn("cursor theme '{s}' failed to load", .{id});
-    if (server.notifications) |manager| {
-        _ = manager.postNotification(i18n.tr("Appearance"), 0, "", i18n.tr("Cursor theme did not load"), id, &.{}, 1, false, true, 5000, "", null) catch {};
+fn cursorLoaded(server: *Server, result: anyerror!void) void {
+    const cc = server.input.open_control_center orelse return;
+    const self = &cc.appearance;
+    const pick = self.cursor_pick orelse return;
+    self.cursor_pick = null;
+    result catch |err| {
+        self.cursor_save_pending = false;
+        std.log.warn("the cursor theme did not load: {}", .{err});
+        self.theme_message = i18n.tr("Cursor theme did not load");
+        return cc.refresh();
+    };
+    if (pick.xcursor) |xcursor| {
+        save_jobs.queue(server, setting_save.saveCursorThemes, .{ xcursor, pick.hyprcursor }, .{ .done = cursorSaved }) catch |err|
+            cursorSaved(server, err);
+    } else {
+        save_jobs.queue(server, setting_save.saveInput, .{ "hyprcursor_theme", pick.hyprcursor }, .{ .done = cursorSaved }) catch |err|
+            cursorSaved(server, err);
     }
 }
 
-/// The live selection stays, but it could not be written: tell the user it
-/// is temporary and that picking it again retries the save.
-fn reportCursorSaveFailed(server: *@import("../../Server.zig"), err: anyerror) void {
+fn reportCursorSaveFailed(server: *Server, err: anyerror) void {
     std.log.warn("could not save the cursor theme selection: {}", .{err});
-    if (server.notifications) |manager| {
-        _ = manager.postNotification(i18n.tr("Appearance"), 0, "", i18n.tr("Cursor theme not saved"), i18n.tr("The selection is applied but could not be saved, so it is temporary. Pick it again to retry saving."), &.{}, 1, false, true, 8000, "", null) catch {};
-    }
+    const cc = server.input.open_control_center orelse return;
+    cc.appearance.theme_message = i18n.tr("The selection is applied but could not be saved, so it is temporary. Pick it again to retry saving.");
+    cc.refresh();
 }
 
-/// Live first, then saved: the config watcher's reload then finds nothing
-/// changed and emits no second SettingChanged.
 pub fn onDarkModeChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const server = section(owner).cc.server;
     if (server.config.compositor.dark_mode == on) return;
     server.config.compositor.dark_mode = on;
-    settings_portal.emitColorScheme(server);
-    @import("../../config_runtime/app_colors.zig").sync(server);
     save_jobs.queue(server, setting_save.saveCompositor, .{ "dark_mode", on }, .{}) catch |err| {
         std.log.warn("could not save dark_mode: {}", .{err});
     };
@@ -535,17 +521,6 @@ fn commitChrome(server: *Server, comptime key: []const u8, value: @FieldType(loa
                 return;
             };
             @field(target.config.compositor, key) = saved;
-            if (comptime std.mem.eql(u8, key, "taskbar_position") or
-                std.mem.eql(u8, key, "taskbar_icons_only") or
-                std.mem.eql(u8, key, "taskbar_auto_hide"))
-                target.applyTaskbarPosition();
-            if (comptime std.mem.eql(u8, key, "taskbar_alignment")) target.refreshTaskbarsGeometry();
-            if (comptime std.mem.eql(u8, key, "focus_zoom")) target.world.refreshFocusZoom();
-            if (comptime std.mem.eql(u8, key, "dialog_button_order")) @import("../../config_runtime/apply.zig").applyDialogButtonOrder(target);
-            if (comptime std.mem.startsWith(u8, key, "button_underglow_")) @import("../../config_runtime/apply.zig").applyButtonUnderglow(target);
-            if (comptime std.mem.eql(u8, key, "window_controls")) @import("../../config_runtime/apply.zig").applyWindowControls(target);
-            if (comptime std.mem.eql(u8, key, "taskbar_auto_hide") or
-                std.mem.eql(u8, key, "drag_feedback")) target.scheduleFrames();
             if (target.input.open_control_center) |cc| cc.refresh();
         }
     };

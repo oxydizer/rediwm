@@ -245,8 +245,6 @@ pub fn runFrame(output: *Output) void {
     anim.observeBegin();
     const switcher_animating = output.server.switcher.tick(output, now_ms);
     const dock_animating = output.dock.tick(output, now_ms);
-    // A settings slider drag previews here, once a frame, before the bar paints.
-    if (output.server.input.open_control_center) |cc| cc.applyAppearancePreview();
     const taskbar_started = if (observing) stats.nowNs() else 0;
     var bar_animating = false;
     if (output.taskbar) |bar| bar_animating = bar.tick(now_ms);
@@ -256,12 +254,6 @@ pub fn runFrame(output: *Output) void {
     const chrome_animating = output.server.world.tickHover(now_ms);
     if (observing) stats.global_stats.chrome_cpu.record(stats.nowNs() -% chrome_started);
     const panels_started = if (observing) stats.nowNs() else 0;
-
-    var cc_animating = false;
-    if (output.server.input.open_control_center) |cc| {
-        // A resize may be paced by another output after the window is moved.
-        if (cc.wlr_output == output.wlr_output or !cc.wlr_output.enabled or cc.layout_pending) cc_animating = cc.tick(now_ms);
-    }
 
     var sm_animating = false;
     if (output.start_menu) |start_menu| {
@@ -372,7 +364,7 @@ pub fn runFrame(output: *Output) void {
     // Keep repainting every refresh interval until the last hover/press/FLIP
     // animation settles; otherwise chrome and the bar only redraw when a
     // client does.
-    const keep_going = cube_animating or water_animating or grid_animating or edge_panning or minimize_animating or ribbons_animating or mini_map_animating or indicator_animating or switcher_animating or osd_animating or dock_animating or bar_animating or chrome_animating or cc_animating or sm_animating or pm_animating or taskbar_popup_animating or notif_animating or desktop_animating or tray_animating or lock_animating or polkit_animating or reveal_animating or panorama.active;
+    const keep_going = cube_animating or water_animating or grid_animating or edge_panning or minimize_animating or ribbons_animating or mini_map_animating or indicator_animating or switcher_animating or osd_animating or dock_animating or bar_animating or chrome_animating or sm_animating or pm_animating or taskbar_popup_animating or notif_animating or desktop_animating or tray_animating or lock_animating or polkit_animating or reveal_animating or panorama.active;
     output.late_animating = keep_going;
     // A pinned clock is advanced explicitly by IPC, which schedules its own
     // frame. Global window/taskbar springs must not spin between those steps.

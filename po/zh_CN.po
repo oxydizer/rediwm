@@ -2842,10 +2842,6 @@ msgstr "无法保存时钟"
 msgid "Could not save command"
 msgstr "无法保存命令"
 
-#: src/control_center/sections/desktop.zig
-msgid "Could not save desktop mode."
-msgstr "无法保存桌面模式。"
-
 #: src/control_center/sections/input.zig
 msgid "Could not save or restore the previous settings."
 msgstr "无法保存，也无法恢复先前的设置。"
@@ -2885,10 +2881,6 @@ msgstr "无法保存显示设置。"
 #: src/files/app.zig
 msgid "Could not save view preferences"
 msgstr "无法保存视图偏好"
-
-#: src/control_center/sections/desktop.zig
-msgid "Could not save window spacing."
-msgstr "无法保存窗口间距。"
 
 #: src/control_center/welcome.zig
 msgid "Could not save your layout. Please try again."
@@ -2941,6 +2933,10 @@ msgstr "无法暂存选定的文件"
 #: src/printing/admin.zig
 msgid "Could not start CUPS administration."
 msgstr "无法启动 CUPS 管理。"
+
+#: src/session/settings_app.zig
+msgid "Could not start Settings."
+msgstr "无法启动“设置”。"
 
 #: src/desktop/transfers.zig
 msgid "Could not start Files; nothing was changed"
@@ -3177,10 +3173,6 @@ msgstr "光标主题"
 #: src/control_center/sections/appearance_chrome.zig
 msgid "Cursor theme did not load"
 msgstr "光标主题未能加载"
-
-#: src/control_center/sections/appearance_chrome.zig
-msgid "Cursor theme not saved"
-msgstr "光标主题未保存"
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Custom"
@@ -7925,10 +7917,6 @@ msgstr "打印机已添加，但启用或接受作业失败。请刷新，然后
 #: src/control_center/panel.zig
 msgid "Printers"
 msgstr "打印机"
-
-#: src/control_center/sections/printers.zig
-msgid "Printers are unavailable in the greeter."
-msgstr "登录界面中无法使用打印机。"
 
 #: src/printing/cups.zig
 msgid "Printing"
@@ -13296,6 +13284,11 @@ msgctxt "desktop:Comment"
 msgid "View images with RediWM"
 msgstr "用 RediWM 查看图像"
 
+#: data/rediwm-settings.desktop
+msgctxt "desktop:Comment"
+msgid "Displays, devices, appearance and accounts"
+msgstr "显示器、设备、外观和账户"
+
 #: data/rediwm-files.desktop
 msgctxt "desktop:GenericName"
 msgid "File Manager"
@@ -13340,6 +13333,11 @@ msgstr "主题;控件;部件;预览;"
 msgctxt "desktop:Keywords"
 msgid "world;time;zone;alarm;timer;stopwatch;"
 msgstr "世界;时间;时区;闹钟;计时器;秒表;"
+
+#: data/rediwm-settings.desktop
+msgctxt "desktop:Keywords"
+msgid "preferences;control center;configuration;display;sound;network;"
+msgstr "首选项;控制中心;配置;显示;声音;网络;"
 
 #: data/rediwm-player.desktop
 msgctxt "desktop:Name"
@@ -13415,6 +13413,11 @@ msgstr "视频"
 msgctxt "desktop:Name"
 msgid "Widget Factory"
 msgstr "控件展示"
+
+#: data/rediwm-settings.desktop
+msgctxt "desktop:Name"
+msgid "Settings"
+msgstr "设置"
 
 #: data/org.rediwm.accounts.policy
 msgctxt "polkit"

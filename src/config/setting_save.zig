@@ -297,13 +297,24 @@ pub fn writeValidated(allocator: std.mem.Allocator, io: Io, path: []const u8, re
     try writeChecked(allocator, io, path, result, null);
 }
 
+/// A save takes milliseconds; its temporary file never gets this old.
+fn abandoned(io: Io, temporary: []const u8) bool {
+    const stat = Io.Dir.cwd().statFile(io, temporary, .{}) catch return false;
+    return stat.mtime.durationTo(Io.Clock.real.now(io)).toSeconds() > 30;
+}
+
 pub fn writeChecked(allocator: std.mem.Allocator, io: Io, path: []const u8, result: []const u8, expected: ?[]const u8) !void {
     var checked = try loader.parse(allocator, result, path);
     defer checked.deinit();
     const stat = try Io.Dir.cwd().statFile(io, path, .{});
     const temporary = try std.fmt.allocPrint(allocator, "{s}.setting-save.tmp", .{path});
     defer allocator.free(temporary);
-    const file = try Io.Dir.cwd().createFile(io, temporary, .{ .exclusive = true, .permissions = stat.permissions });
+    const file = Io.Dir.cwd().createFile(io, temporary, .{ .exclusive = true, .permissions = stat.permissions }) catch |err| blk: {
+        // One left by a process that was killed while saving.
+        if (err != error.PathAlreadyExists or !abandoned(io, temporary)) return err;
+        try Io.Dir.cwd().deleteFile(io, temporary);
+        break :blk try Io.Dir.cwd().createFile(io, temporary, .{ .exclusive = true, .permissions = stat.permissions });
+    };
     defer file.close(io);
     errdefer Io.Dir.cwd().deleteFile(io, temporary) catch {};
     try file.writeStreamingAll(io, result);
@@ -823,4 +834,14 @@ test "login unlock preference defaults off and persists independently of service
     try std.testing.expect(reloaded.secret_service_enabled);
     try std.testing.expect(reloaded.secret_service_login_unlock);
     try std.testing.expectError(error.InvalidConfig, loader.parse(a, "[services]\nsecret_service_login_unlock = maybe\n", path));
+}
+
+/// The text a save would write, for a preview nobody saves.
+pub fn withCompositor(a: std.mem.Allocator, text: []const u8, comptime key: []const u8, value: @FieldType(loader.CompositorConfig, key)) ![]u8 {
+    if (@typeInfo(@TypeOf(value)) == .optional) return patch(a, text, "compositor", key, value orelse return error.InvalidValue);
+    return patch(a, text, "compositor", key, value);
+}
+
+pub fn withNightLight(a: std.mem.Allocator, text: []const u8, comptime key: []const u8, value: @FieldType(loader.NightLightConfig, key)) ![]u8 {
+    return patch(a, text, "night_light", key, value);
 }

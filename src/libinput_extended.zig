@@ -44,6 +44,7 @@ pub fn setTapButtonMap(comptime c: type, dev: anytype, map: TapButtonMap) SetRes
         .lmr => c.LIBINPUT_CONFIG_TAP_MAP_LMR,
         .lrn => c.LIBINPUT_CONFIG_TAP_MAP_LRN,
     };
+    if (c.libinput_device_config_tap_get_button_map(dev) == mode) return .applied;
     return result(c, c.libinput_device_config_tap_set_button_map(dev, mode));
 }
 
@@ -67,6 +68,7 @@ pub fn setTapDragFingers(comptime c: type, dev: anytype, fingers: TapDragFingers
         .single_two => c.LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_AND_TWO_FINGER,
         .single_two_three => c.LIBINPUT_CONFIG_MULTI_FINGER_DRAG_SINGLE_TWO_THREE_FINGER,
     };
+    if (c.libinput_device_config_tap_get_multi_finger_drag_enabled(dev) == mode) return .applied;
     return result(c, c.libinput_device_config_tap_set_multi_finger_drag_enabled(dev, mode));
 }
 
@@ -165,6 +167,10 @@ test "configured options and explicit hardware defaults share the raw policy" {
     }
     try testing.expectEqual(SetResult.applied, setTapDragFingers(Fixture, &d, .device_default));
     try testing.expectEqual(@as(?TapDragFingers, .single_two), getTapDragFingers(Fixture, &d));
+    const writes = d.writes;
+    try testing.expectEqual(SetResult.applied, setTapButtonMap(Fixture, &d, .device_default));
+    try testing.expectEqual(SetResult.applied, setTapDragFingers(Fixture, &d, .device_default));
+    try testing.expectEqual(writes, d.writes);
 }
 
 test "unsupported devices are never written and driver failures are reported" {

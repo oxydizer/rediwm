@@ -65,6 +65,9 @@ pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void
         .touchscreens => |screens| {
             try writer.print("{{\"Touchscreens\":{f}}}", .{std.json.fmt(screens, .{})});
         },
+        .settings_state => |data| {
+            try writer.print("{{\"SettingsState\":{f}}}", .{std.json.fmt(data, .{})});
+        },
         .keyboard_layouts => |layouts| {
             try writer.print("{{\"KeyboardLayouts\":{f}}}", .{std.json.fmt(layouts, .{})});
         },
@@ -702,13 +705,14 @@ pub fn stringifyNotifications(result: GetNotificationsResult, writer: anytype) !
 
 pub fn stringifyEvent(event: Event, writer: anytype) !void {
     switch (event) {
-        inline .window_urgency_changed, .keyboard_layouts_changed, .keyboard_layout_switched, .input_source_changed, .config_loaded => |ev, tag| {
+        inline .window_urgency_changed, .keyboard_layouts_changed, .keyboard_layout_switched, .input_source_changed, .config_loaded, .settings_changed => |ev, tag| {
             const name = comptime switch (tag) {
                 .window_urgency_changed => "WindowUrgencyChanged",
                 .keyboard_layouts_changed => "KeyboardLayoutsChanged",
                 .keyboard_layout_switched => "KeyboardLayoutSwitched",
                 .input_source_changed => "InputSourceChanged",
                 .config_loaded => "ConfigLoaded",
+                .settings_changed => "SettingsChanged",
                 else => unreachable,
             };
             try writer.print("{{\"{s}\":{f}}}\n", .{ name, std.json.fmt(ev, .{}) });

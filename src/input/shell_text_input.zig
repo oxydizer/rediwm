@@ -61,11 +61,6 @@ fn focusedWidget(target: keyboard_shell.ShellTarget) ?*Widget {
             if (menu.mode == .emoji and menu.emoji_picker.navigating) return null;
             break :blk menu.dispatcher.focused orelse return null;
         },
-        // A number is typed directly, never composed.
-        .control_center => |cc| blk: {
-            if (@import("../control_center/number.zig").focused(ui.input.current.focused) != null) return null;
-            break :blk cc.focusedTextField() orelse return null;
-        },
         else => return null,
     };
     return if (widget.kind == .text_input) widget else null;
@@ -148,7 +143,6 @@ pub fn deliver(relay: *Relay, field: Field, state: *const wlr.InputMethodV2.Stat
 pub fn clearPreedit(server: *Server, field: Field) void {
     const alive = switch (field.target) {
         .start_menu => |menu| server.input.open_start_menu == menu,
-        .control_center => |cc| server.input.open_control_center == cc,
         .desktop => server.desktop != null,
         else => false,
     };
@@ -158,7 +152,6 @@ pub fn clearPreedit(server: *Server, field: Field) void {
 fn interrupted(server: *Server, field: Field) bool {
     return switch (field.target) {
         .start_menu => |menu| menu.dispatcher.preedit.interrupted,
-        .control_center => ui.input.current.preedit.interrupted,
         .desktop => if (server.desktop) |desktop| desktop.app.preedit.interrupted else false,
         else => false,
     };
@@ -186,7 +179,6 @@ fn typable(text: []const u8) bool {
 fn edit(server: *Server, field: Field, key: ui.input.Key) void {
     switch (field.target) {
         .start_menu => |menu| _ = menu.editKey(key, .{}),
-        .control_center => |cc| _ = cc.selectKey(key, false),
         .desktop => if (server.desktop) |desktop| {
             desktop.app.insertComposed(key.char);
             desktop.schedule();
@@ -200,10 +192,6 @@ fn setPreedit(server: *Server, field: Field, text: []const u8, cursor: i32) void
         .start_menu => |menu| {
             if (!menu.dispatcher.setPreedit(text, cursor)) return;
             menu.requestWidgetRepaint();
-        },
-        .control_center => |cc| {
-            if (!ui.input.current.setPreedit(text, cursor)) return;
-            cc.requestWidgetRepaint();
         },
         .desktop => if (server.desktop) |desktop| {
             if (desktop.app.setPreedit(text, cursor)) desktop.schedule();
@@ -230,18 +218,6 @@ pub fn anchor(server: *Server, field: Field) ?Anchor {
             .rect = caretBox(&menu.dispatcher.caret) orelse return null,
             .toplevel = null,
             .output = Output.fromWlr(menu.wlr_output),
-        },
-        .control_center => |cc| {
-            var x: i32 = 0;
-            var y: i32 = 0;
-            _ = cc.buffer_node.node.coords(&x, &y);
-            return .{
-                .x = @floatFromInt(x),
-                .y = @floatFromInt(y),
-                .rect = caretBox(&ui.input.current.caret) orelse return null,
-                .toplevel = cc.toplevel,
-                .output = null,
-            };
         },
         .desktop => {
             const desktop = server.desktop orelse return null;

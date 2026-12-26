@@ -15,7 +15,7 @@ const known = @import("../../printing/known_devices.zig");
 const notifier = @import("../../printing/notifier.zig");
 const driver_options = @import("../../printing/options.zig");
 const secure = @import("../../network/secure_allocator.zig").allocator;
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const W = ui.layout.Widget;
 const A = std.mem.Allocator;
 const Form = enum { none, add, connection, remove, test_confirm, test_result, queue_rename };
@@ -300,7 +300,6 @@ fn wrapLabels(a: A, widget: *W, available: f32) !void {
     for (widget.children) |*child| try wrapLabels(a, child, if (widget.direction == .row and child.width != .fixed) share else inner);
 }
 fn tree(self: *Section, cc: *panel.ControlCenter, a: A) !W {
-    if (cc.server.greeter_mode) return text(i18n.tr("Printers are unavailable in the greeter."), true);
     if (self.client == null) self.client = printing.Client.create(cc.server.io, cc.server.environ, cc.server.wl_server.getEventLoop(), cc, changed) catch return text(i18n.tr("Could not start printer diagnostics."), true);
     const client = self.client.?;
     var content: std.ArrayList(W) = .empty;

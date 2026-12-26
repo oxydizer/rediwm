@@ -1,5 +1,5 @@
 //! Personal session locale, timezone and shell clock preferences.
-const Server = @import("../../Server.zig");
+const Server = @import("../Host.zig");
 const save_jobs = @import("../../config_runtime/save_jobs.zig");
 const std = @import("std");
 const i18n = @import("i18n");
@@ -7,7 +7,7 @@ const tr = i18n.tr;
 const panel = @import("../panel.zig");
 const ui = @import("ui");
 const W = ui.layout.Widget;
-const gpa = @import("../../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const config = @import("config");
 const wl = @import("wayland").server.wl;
 const Child = @import("../../session/child.zig");
@@ -289,7 +289,7 @@ fn previews(a: std.mem.Allocator, prefs: config.loader.RegionConfig) !W {
 }
 
 pub fn build(section: *Section, cc: *panel.ControlCenter) void {
-    if (!section.loaded and !cc.server.greeter_mode) loadOptions(section, cc) catch {};
+    if (!section.loaded) loadOptions(section, cc) catch {};
     _ = section.arena.reset(.retain_capacity);
     input_sources_section.build(&cc.input_sources, cc);
     section.root = tree(section, cc, section.arena.allocator(), cc.input_sources.root) catch panel.outOfMemory();

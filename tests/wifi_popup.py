@@ -335,21 +335,8 @@ def settings(scale):
                 def labels(): return [w['label'] for w in ui.widgets() if w.get('label')]
                 def find(name): return ui.find(name, panel='control_center')
                 def click(name):
-                    for _ in range(12):
-                        widget = find(name)
-                        if widget['visible'] and not widget['clipped']:
-                            ui.click(widget, panel='control_center')
-                            ui.wait_settled('control_center')
-                            return
-                        outer = next(w for w in ui.widgets() if w['role'] == 'scroll_container')
-                        viewport = find('wifi_networks') if name.startswith('wifi_') and name not in ('wifi_enabled', 'wifi_scan') else outer
-                        if not viewport['visible'] or viewport['clipped']:
-                            widget, viewport = viewport, outer
-                        box = viewport['global_box']
-                        ipc.move_cursor(box['x'] + box['width']//2, box['y'] + box['height']//2)
-                        ipc.scroll(0, -120 if widget['box']['y'] > viewport['box']['y'] else 120)
-                        ui.wait_settled('control_center')
-                    raise AssertionError(f'could not reveal {name}')
+                    ui.click(ui.scroll_into_view(name), panel='control_center')
+                    ui.wait_settled('control_center')
                 def command(**values):
                     fake.stdin.write(json.dumps(values)+'\n'); fake.stdin.flush()
                     assert read_line(fake) == {'done': True}

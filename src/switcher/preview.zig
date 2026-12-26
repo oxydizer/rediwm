@@ -18,12 +18,6 @@ extern fn rediwm_switcher_preview_get_surface(preview: *sn.Buffer) ?*wlr.Surface
 /// The surface the node follows; null once that surface is gone.
 pub const getSurface = rediwm_switcher_preview_get_surface;
 
-extern fn rediwm_switcher_preview_set_owned(preview: *sn.Buffer, source: *sn.Buffer) bool;
-
-/// Mirror a compositor-owned buffer node (a `.shell` window's body). Call after
-/// each present; false when the source has no buffer to share.
-pub const setOwned = rediwm_switcher_preview_set_owned;
-
 /// A client that nests deeper or stacks more than this shows its first layers.
 const max_depth = 8;
 const max_layers = 32;
@@ -171,33 +165,9 @@ pub fn placement(stack: *const Stack, layer: Layer, pw: i32, ph: i32) ?Placement
     } };
 }
 
-/// What `window` shows now: its surfaces, or the body a `.shell` window
-/// (Settings, which has no wl_surface) presents. The content's size in
-/// logical px, or null with nothing shown. Surfaces are followed by the nodes
-/// themselves; a `.shell` body is shared again only by this call, so call it
-/// for one after it presents, not on every frame.
+/// What `window` shows now: its surfaces, which the nodes then follow by
+/// themselves. The content's size in logical px, or null with nothing shown.
 pub fn followWindow(stack: *Stack, window: *@import("../Toplevel.zig")) ?[2]f32 {
-    if (window.backend == .shell) {
-        const cc = window.backend.shell.control_center orelse {
-            stack.clear();
-            return null;
-        };
-        const body = cc.buffer_node;
-        if (stack.layers.items.len == 0 or body.buffer_width <= 0 or body.buffer_height <= 0 or cc.panel_box.width <= 0 or cc.panel_box.height <= 0) {
-            stack.clear();
-            return null;
-        }
-        const layer = &stack.layers.items[0];
-        if (!setOwned(layer.node, body)) {
-            stack.clear();
-            return null;
-        }
-        layer.* = .{ .node = layer.node, .width = cc.panel_box.width, .height = cc.panel_box.height, .source = .{ .x = 0, .y = 0, .width = @floatFromInt(body.buffer_width), .height = @floatFromInt(body.buffer_height) } };
-        stack.shown = 1;
-        stack.width = cc.panel_box.width;
-        stack.height = cc.panel_box.height;
-        return .{ @floatFromInt(stack.width), @floatFromInt(stack.height) };
-    }
     const surface = window.surface() orelse {
         stack.clear();
         return null;
