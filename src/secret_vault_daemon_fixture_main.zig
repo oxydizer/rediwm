@@ -217,6 +217,8 @@ const App = struct {
             return 0;
         };
         if (!pending.started or pending.id != self.pipe_id or channel.nowMs(self.state.store.io) >= self.prompt_deadline) {
+            if (self.control) |*control| control.cancelPrompt();
+            self.control_ticket = null;
             self.state.expirePrompt();
             self.retirePipe(.expired);
             self.syncPrompt(conn) catch {
@@ -295,6 +297,9 @@ const App = struct {
                 self.failed = true;
             };
         }
+        // The status FD is detached into this stack frame. If the lifecycle
+        // changes now, defer closes it without publishing a stale success.
+        if (self.drainControl() != .quiet) return;
         std.log.info("synthetic graphical prompt result: {s}", .{@tagName(status)});
         if (status_fd >= 0) {
             const packet = channel.encodeStatus(id, status);
@@ -711,6 +716,7 @@ const App = struct {
             };
             return err;
         };
+        if (self.drainControl() != .quiet) return;
         if (self.state.prompt_to_start) |id| {
             self.state.prompt_to_start = null;
             if (self.fixture_pipe_mode) {
