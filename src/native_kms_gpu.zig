@@ -49,6 +49,19 @@ const Gpu = struct {
     stamp: c.struct_cursor_stamp = .{},
     cursor_width: u32 = 0,
     cursor_height: u32 = 0,
+    cursor_diagnostics: bool = false,
+    cursor_skip_unchanged: bool = false,
+    cursor_updates: u64 = 0,
+    cursor_invisible: u64 = 0,
+    cursor_unchanged: u64 = 0,
+    cursor_uploads: u64 = 0,
+    cursor_oversize: u64 = 0,
+    cursor_allocation_failed: u64 = 0,
+    cursor_upload_failed: u64 = 0,
+    cursor_moves: u64 = 0,
+    cursor_move_failed: u64 = 0,
+    cursor_hides: u64 = 0,
+    cursor_hide_failed: u64 = 0,
     repair: @import("native_kms_repair.zig").Repair = .{},
     repair_full: u64 = 0,
     repair_partial: u64 = 0,
@@ -81,17 +94,27 @@ const Gpu = struct {
         }
         if (self.primary_experiment) {
             std.debug.print("clint-primary-modifier summary requested={x} selected={x} fallback={d} slot0={d} slot1={d} readback0={d} readback1={d} failed={d} reference=linear\n", .{
-                self.primary_requested, self.primary_selected, @intFromBool(self.primary_fallback),
-                self.primary_presented[0], self.primary_presented[1], self.primary_readbacks[0], self.primary_readbacks[1], self.primary_failed,
+                self.primary_requested,    self.primary_selected,     @intFromBool(self.primary_fallback),
+                self.primary_presented[0], self.primary_presented[1], self.primary_readbacks[0],
+                self.primary_readbacks[1], self.primary_failed,
             });
         }
         if (self.overlay_experiment) std.debug.print("clint-overlay-modifier allocation requested={x} fallback={d} linear={d} tiled={d} background_modifier={x}\n", .{
-            self.overlay_requested, @intFromBool(self.overlay_fallback), self.overlay_linear_allocations, self.overlay_tiled_allocations,
+            self.overlay_requested,                                                           @intFromBool(self.overlay_fallback), self.overlay_linear_allocations, self.overlay_tiled_allocations,
             if (self.targets[0].bo) |bo| c.gbm_bo_get_modifier(bo) else c.NATIVE_MOD_INVALID,
         });
         if (self.overlay_experiment) std.debug.print("clint-overlay-modifier proof slot0={d} slot1={d} failed={d} translucent0={d} translucent1={d} transparent0={d} transparent1={d} padding0={d} padding1={d}\n", .{
             self.overlay_proof_slots[0], self.overlay_proof_slots[1], self.overlay_proof_failed, self.overlay_alpha_translucent[0], self.overlay_alpha_translucent[1], self.overlay_alpha_transparent[0], self.overlay_alpha_transparent[1], self.overlay_padding_pixels[0], self.overlay_padding_pixels[1],
         });
+        if (self.cursor_diagnostics) {
+            const mode = self.server.heads[self.head].mode;
+            std.debug.print("clint-cursor-diagnostics head={d} width={d} height={d} scale120={d} cursor_cap={d}x{d} skip_unchanged={d} updates={d} invisible={d} unchanged={d} uploads={d} oversize={d} allocation_failed={d} upload_failed={d} moves={d} move_failed={d} hides={d} hide_failed={d} visible={d}\n", .{
+                self.head,                                mode.width,                mode.height,           mode.scale,              self.cursor_width,   self.cursor_height,
+                @intFromBool(self.cursor_skip_unchanged), self.cursor_updates,       self.cursor_invisible, self.cursor_unchanged,   self.cursor_uploads, self.cursor_oversize,
+                self.cursor_allocation_failed,            self.cursor_upload_failed, self.cursor_moves,     self.cursor_move_failed, self.cursor_hides,   self.cursor_hide_failed,
+                @intFromBool(self.cursor != null),
+            });
+        }
         // The device is going away even if the kernel refuses to hide it.
         if (!self.hideCursor()) c.gbm_bo_destroy(self.cursor);
         for (&self.clients, &self.targets) |*client, *target| {
@@ -196,7 +219,11 @@ const Gpu = struct {
 
     fn hideCursor(self: *Gpu) bool {
         const cursor = self.cursor orelse return true;
-        if (c.drmModeSetCursor(self.fd, self.crtc, 0, 0, 0) != 0) return false;
+        if (self.cursor_diagnostics) self.cursor_hides += 1;
+        if (c.drmModeSetCursor(self.fd, self.crtc, 0, 0, 0) != 0) {
+            if (self.cursor_diagnostics) self.cursor_hide_failed += 1;
+            return false;
+        }
         c.gbm_bo_destroy(cursor);
         self.cursor = null;
         return true;
@@ -218,28 +245,52 @@ const Gpu = struct {
         if (self.stamp.revision != cursor.stamp.revision or self.stamp.position.width != box.width or
             self.stamp.position.height != box.height) return false;
         if (std.meta.eql(self.stamp, cursor.stamp)) return true;
-        if (c.drmModeMoveCursor(self.fd, self.crtc, box.x, box.y) != 0) return false;
+        if (self.cursor_diagnostics) self.cursor_moves += 1;
+        if (c.drmModeMoveCursor(self.fd, self.crtc, box.x, box.y) != 0) {
+            if (self.cursor_diagnostics) self.cursor_move_failed += 1;
+            return false;
+        }
         self.stamp = cursor.stamp;
         return true;
     }
 
     fn updateCursor(self: *Gpu, cursor: *const Cursor) bool {
-        if (cursor.image == null) return self.hideCursor();
+        if (self.cursor_diagnostics) self.cursor_updates += 1;
+        if (cursor.image == null) {
+            if (self.cursor_diagnostics) self.cursor_invisible += 1;
+            return self.hideCursor();
+        }
+        if (self.cursor != null and std.meta.eql(self.stamp, cursor.stamp)) {
+            if (self.cursor_diagnostics) self.cursor_unchanged += 1;
+            if (self.cursor_skip_unchanged) return true;
+        }
         const box = cursor.stamp.position;
         const old = &self.stamp;
-        if (box.width > self.cursor_width or box.height > self.cursor_height) return false;
+        if (box.width > self.cursor_width or box.height > self.cursor_height) {
+            if (self.cursor_diagnostics) self.cursor_oversize += 1;
+            return false;
+        }
         if (self.cursor == null or old.revision != cursor.stamp.revision or
             old.position.width != box.width or old.position.height != box.height)
         {
-            const bo = c.gbm_bo_create(self.device, self.cursor_width, self.cursor_height, c.DRM_FORMAT_ARGB8888, c.GBM_BO_USE_CURSOR | c.GBM_BO_USE_WRITE) orelse return false;
+            const bo = c.gbm_bo_create(self.device, self.cursor_width, self.cursor_height, c.DRM_FORMAT_ARGB8888, c.GBM_BO_USE_CURSOR | c.GBM_BO_USE_WRITE) orelse {
+                if (self.cursor_diagnostics) self.cursor_allocation_failed += 1;
+                return false;
+            };
             if (!self.uploadCursor(cursor, bo)) {
+                if (self.cursor_diagnostics) self.cursor_upload_failed += 1;
                 c.gbm_bo_destroy(bo);
                 return false;
             }
             if (self.cursor) |previous| c.gbm_bo_destroy(previous);
             self.cursor = bo;
+            if (self.cursor_diagnostics) self.cursor_uploads += 1;
         }
-        if (c.drmModeMoveCursor(self.fd, self.crtc, box.x, box.y) != 0) return false;
+        if (self.cursor_diagnostics) self.cursor_moves += 1;
+        if (c.drmModeMoveCursor(self.fd, self.crtc, box.x, box.y) != 0) {
+            if (self.cursor_diagnostics) self.cursor_move_failed += 1;
+            return false;
+        }
         self.stamp = cursor.stamp;
         return true;
     }
@@ -408,6 +459,10 @@ export fn kms_gpu_create(server: *Server, fd: c_int, path: *const Path, head: c_
         return null;
     };
     gpu.* = .{ .server = server, .fd = fd, .head = head, .crtc = path.crtc, .hdr_white = path.hdr_white };
+    const cursor_diag = c.getenv("REDIWM_NATIVE_CURSOR_DIAGNOSTICS");
+    const cursor_skip = c.getenv("REDIWM_NATIVE_CURSOR_SKIP_UNCHANGED");
+    gpu.cursor_diagnostics = cursor_diag != null and c.strcmp(cursor_diag, "1") == 0;
+    gpu.cursor_skip_unchanged = cursor_skip != null and c.strcmp(cursor_skip, "1") == 0;
     if (@hasDecl(c, "gles_probe_tiled_pattern")) {
         const env = c.getenv("REDIWM_NATIVE_PRIMARY_MODIFIER");
         if (env != null and path.hdr_white == 0 and path.mode.transform == 0) {
@@ -707,10 +762,10 @@ fn createOverlay(handle: ?*c.struct_kms_gpu, width: c_uint, height: c_uint, modi
     target.* = .{ .overlay_experiment = experiment };
     // No implicit modifier fallback. The physical plane and renderer must
     // both accept the exact explicit ARGB render/scanout layout.
-    target.bo = c.gbm_bo_create_with_modifiers2(gpu.device, width, height, c.DRM_FORMAT_ARGB8888,
-        &modifier, 1, c.GBM_BO_USE_SCANOUT | c.GBM_BO_USE_RENDERING);
+    target.bo = c.gbm_bo_create_with_modifiers2(gpu.device, width, height, c.DRM_FORMAT_ARGB8888, &modifier, 1, c.GBM_BO_USE_SCANOUT | c.GBM_BO_USE_RENDERING);
     if (target.bo == null or c.gbm_bo_get_width(target.bo) != width or c.gbm_bo_get_height(target.bo) != height or
-        c.gbm_bo_get_format(target.bo) != c.DRM_FORMAT_ARGB8888 or c.gbm_bo_get_modifier(target.bo) != modifier or !gpu.register(target)) {
+        c.gbm_bo_get_format(target.bo) != c.DRM_FORMAT_ARGB8888 or c.gbm_bo_get_modifier(target.bo) != modifier or !gpu.register(target))
+    {
         gpu.drop(target);
         alloc.destroy(target);
         return null;
@@ -919,7 +974,8 @@ export fn kms_overlay_validate_modifier(handle: ?*c.struct_kms_gpu, raw: ?*c.str
     defer kms_overlay_destroy(handle, exact);
     const reference: *Scan = @ptrCast(@alignCast(exact));
     if (!kms_overlay_render(handle, exact, window, box) or !kms_overlay_render(handle, raw, window, box) or
-        !compareExperiment(gpu, capacity, reference, w, h, slot)) {
+        !compareExperiment(gpu, capacity, reference, w, h, slot))
+    {
         gpu.overlay_proof_failed += 1;
         return false;
     }
@@ -959,7 +1015,7 @@ export fn kms_overlay_background_area(handle: ?*c.struct_kms_gpu, slot: c_uint, 
     for (0..@as(usize, @intCast(whole.height))) |y| {
         for (0..@as(usize, @intCast(whole.width))) |x| {
             if ((a[y * row_a + x] & 0xffffff) != (b[y * row_b + x] & 0xffffff)) {
-                std.debug.print("clint-overlay-background-proof mismatch slot={d} x={d} y={d}\n", .{slot, x, y});
+                std.debug.print("clint-overlay-background-proof mismatch slot={d} x={d} y={d}\n", .{ slot, x, y });
                 return 0;
             }
         }
