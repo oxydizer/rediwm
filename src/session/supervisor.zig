@@ -143,6 +143,14 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
                 // Keep the channel open for any last lock report until exit.
                 status = stopGroup(allocator, pid, process, &preexisting);
                 drainReports(parent, &locked, &renderer_state);
+                // A secret-enabled predecessor can lose its last lock
+                // report on a full socket or crash before sending it. A
+                // replacement must not trust any stale unlocked report.
+                // Apply after draining even if process exit won the poll
+                // race with channel EOF. Ordinary null-relay sessions keep
+                // their existing restart policy; there is no live provider
+                // restart or automatic unlock in this private fixture.
+                if (secret != null) locked = true;
                 sys.close(parent);
                 parent_open = false;
                 process.close();

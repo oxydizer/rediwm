@@ -44,6 +44,8 @@ sleep_waiting: bool = false,
 sleep_timer: ?*wl.EventSource = null,
 /// This login's logind session object, for Lock and LockedHint.
 session_path: ?[]u8 = null,
+// Observed only from a complete reply by the current unique login owner.
+session_generation: ?u64 = null,
 session_pending: bool = false,
 /// What the lock last announced, and what logind was last told.
 locked: bool = false,

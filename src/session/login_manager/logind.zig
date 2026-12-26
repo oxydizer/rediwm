@@ -142,10 +142,7 @@ pub fn signal(event: types.Event, sender: ?[]const u8, owner: ?*anyopaque, callb
 }
 
 pub fn changedOwner(msg: wire.Message) !?[]const u8 {
-    var body = msg.body;
-    if (!std.mem.eql(u8, try body.string(), name)) return null;
-    _ = try body.string();
-    return try body.string();
+    return @import("../authority_observation.zig").changedOwner(msg, name);
 }
 
 fn returned(msg: wire.Message, signature: []const u8) !wire.Reader {

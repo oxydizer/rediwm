@@ -81,7 +81,7 @@ SESSION_XML = ("<node><interface name='org.freedesktop.login1.Session'>"
                "<arg type='s' direction='in'/><arg type='u' direction='in'/></method>"
                "<signal name='Lock'/><signal name='Unlock'/>"
                "</interface></node>")
-SESSION_PATH = "/org/freedesktop/login1/session/_31"
+SESSION_PATH = os.environ.get("FAKE_LOGIND_SESSION_PATH", "/org/freedesktop/login1/session/_31")
 conn = Gio.bus_get_sync(Gio.BusType.SESSION)
 
 unknown_method_once = os.environ.get("FAKE_LOGIND_UNKNOWN_METHOD_ONCE", "no") == "yes"
@@ -1167,7 +1167,56 @@ def test_logind_lock_and_locked_hint(system_bus_address):
     print("power: logind Lock locks only its own session, Unlock is ignored, LockedHint follows the lock")
 
 
+def test_authority_observation(system_bus_address):
+    """An invalid selected path must not become a lock endpoint. A fresh
+    unique owner must independently resolve the current selected login."""
+    invalid = "/org/freedesktop/login1/not_a_session"
+    valid = "/org/freedesktop/login1/session/_31"
+    interface = "org.freedesktop.login1.Session"
+    with tempfile.TemporaryDirectory(prefix="rediwm-authority-observation-") as directory:
+        tmp = Path(directory)
+        fake = start_fake({"FAKE_LOGIND_SESSION_PATH": invalid})
+        process = log = None
+        try:
+            process, log = spawn(tmp, system_bus_address, env_extra={"REDIWM_LOGIN_SESSION": "1"})
+            lines = FakeLines(fake)
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                assert lines.next() == {"method": "GetSession", "id": "1"}
+                wait_for(lambda: "logind has no verified session path" in log_text(tmp), "invalid login path refused")
+                lines.signal("Lock", None, path=invalid, interface=interface)
+                assert not lines.pending and not select.select([fake.stdout], [], [], .25)[0], "invalid path produced a lock hint"
+                ipc.get_state()  # malformed path is never accepted as our session
+                stop_process(fake)
+                fake = start_fake({})
+                lines = FakeLines(fake)
+                assert lines.next() == {"method": "GetSession", "id": "1"}
+                assert lines.next() == {"method": "SetLockedHint", "locked": False}
+                lines.signal("Lock", None, path=invalid, interface=interface)
+                ipc.get_state()
+                lines.signal("Lock", None, path=valid, interface=interface)
+                assert lines.next() == {"method": "SetLockedHint", "locked": True}
+                try:
+                    ipc.get_state()
+                    raise AssertionError("current verified login did not lock")
+                except IPCError as err:
+                    assert "SessionLocked" in str(err), err
+                assert process.poll() is None, log_text(tmp)
+        finally:
+            if process is not None:
+                stop_process(process)
+            if log is not None:
+                log.close()
+            stop_process(fake)
+    print("power: invalid selected path rejected; fresh unique owner resolves and locks only its validated session")
+
+
 def main():
+    if sys.argv[1:] == ["--authority-observation"]:
+        sys.exit(subprocess.call(["dbus-run-session", "--", sys.executable, __file__, "--private", "--authority-observation"]))
+    if "--private" in sys.argv and "--authority-observation" in sys.argv:
+        test_authority_observation(os.environ["DBUS_SESSION_BUS_ADDRESS"])
+        return
     if sys.argv[1:] == ["--power-commands"]:
         test_power_commands()
         return
@@ -1178,6 +1227,7 @@ def main():
     test_lid_inhibitor_late_reply_and_denial(system_bus_address)
     test_lock_on_suspend(system_bus_address)
     test_logind_lock_and_locked_hint(system_bus_address)
+    test_authority_observation(system_bus_address)
     test_power_commands()
     test_power_commands_without_systemd()
     test_systemctl_failure_and_retry()

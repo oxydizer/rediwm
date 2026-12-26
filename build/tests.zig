@@ -334,6 +334,16 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     secret_vault_tests.root_module.linkSystemLibrary("crypto", .{});
     secret_vault_tests.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     secret_vault_tests.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    // Independent login-manager observation parser tests in both build modes.
+    const authority_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/session/authority_observation.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    authority_tests.root_module.addImport("dbus", dbus_mod);
+    b.step("test-secret-authority-observation", "Test checked login owner, session path and generation observations").dependOn(&b.addRunArtifact(authority_tests).step);
+
     const secret_vault_step = b.step("test-secret-vault", "Test encrypted vault snapshots and atomic storage");
     secret_vault_step.dependOn(&b.addRunArtifact(secret_vault_tests).step);
     // Keep the original filesystem helper tests when the vault imports the
@@ -610,6 +620,11 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     power_integration.step.dependOn(b.getInstallStep());
     const power_step = b.step("test-power", "Test poweroff/reboot/suspend against a private mock logind");
     power_step.dependOn(&power_integration.step);
+    const authority_power = b.addSystemCommand(&.{"python3"});
+    authority_power.addFileArg(b.path("tests/power.py"));
+    authority_power.addArg("--authority-observation");
+    authority_power.step.dependOn(b.getInstallStep());
+    b.step("test-power-authority-observation", "Qualify actual selected session path and owner replacement on private mock logind").dependOn(&authority_power.step);
 
     const power_profiles_integration = b.addSystemCommand(&.{"python3"});
     power_profiles_integration.addFileArg(b.path("tests/power_profiles.py"));
