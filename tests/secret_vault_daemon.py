@@ -934,6 +934,9 @@ channel.close()
             try:
                 found = re.fullmatch(r"SUPERVISED ([0-9]+)", receipt(child, timeout=20))
                 ready(child)
+                if session_loop:
+                    authority = receipt(child, timeout=10)
+                    assert authority == "AUTHORITY_READY", authority
                 assert found, "supervisor did not report its owned child"
                 pid = int(found[1])
                 reply = subprocess.run(["gdbus", "call", "--address", address, "--dest", "org.freedesktop.DBus",
