@@ -30,13 +30,29 @@ static bool dual, watch_seat, configured;
 static int connected = 2;
 enum { SECOND_WIDTH = 256, SECOND_HEIGHT = 192 };
 
+// "settings-app" runs the real Settings window, which needs room, several
+// modes to choose from and one the driver refuses. Its scanout slots are larger.
+static bool settings_app;
+enum { APP_PITCH = 1280 * 4 + 64, APP_SEGMENT = 8 << 20 };
+static const struct { int width, height, clock, htotal, vtotal; } app_modes[2][4] = {
+  // Refresh rate = clock * 1000 / (htotal * vtotal): 60, 75, 60 and 60 Hz.
+  {{1280, 800, 72000, 1500, 800}, {1280, 800, 90000, 1500, 800}, {1024, 768, 57600, 1200, 800}, {800, 600, 36000, 1000, 600}},
+  {{1024, 768, 57600, 1200, 800}, {640, 480, 28800, 800, 600}},
+};
+static uint32_t app_width[5], app_height[5]; // by buffer handle
+
+static size_t pitch_of(void) { return settings_app ? APP_PITCH : PITCH; }
+static size_t segment(void) { return settings_app ? APP_SEGMENT : SEGMENT; }
+
 static bool dimensions(unsigned index, uint32_t w, uint32_t h) {
+  if (settings_app) return w >= 640 && w <= 1280 && h >= 480 && h <= 800;
   return index == 0 ? w == WIDTH && h == HEIGHT :
                       dual && index == 1 && w == SECOND_WIDTH && h == SECOND_HEIGHT;
 }
 
 static unsigned head(uint32_t crtc) {
   assert(crtc == CRTC || (dual && crtc == CRTC + 1));
+  if (settings_app) return crtc - CRTC;
   return dual ? CRTC + 1 - crtc : 0;
 }
 static const char *scenario;
@@ -63,7 +79,8 @@ drmModeResPtr drmModeGetResources(int fd) {
   drmModeResPtr result = calloc(1, sizeof *result);
   bool hotplug = !strcmp(scenario, "hotplug") || !strcmp(scenario, "stacked");
   configured = !strcmp(scenario, "settings");
-  bool pair = configured || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
+  settings_app = !strcmp(scenario, "settings-app");
+  bool pair = configured || settings_app || !strcmp(scenario, "sleep") || !strcmp(scenario, "login") || !strcmp(scenario, "dual") || !strcmp(scenario, "lock") || hotplug;
   if (!live) dual = pair && connected == 2;
   result->count_crtcs = result->count_connectors = pair ? 2 : 1;
   result->crtcs = malloc(2 * sizeof(uint32_t));
@@ -91,6 +108,18 @@ drmModeConnectorPtr drmModeGetConnector(int fd, uint32_t id) {
   drmModeConnectorPtr connector = calloc(1, sizeof *connector);
   connector->connector_id = id;
   connector->connection = configured || id - CONNECTOR < (unsigned)connected ? DRM_MODE_CONNECTED : DRM_MODE_DISCONNECTED;
+  if (settings_app) {
+    unsigned index = id - CONNECTOR;
+    connector->mmWidth = 338;
+    connector->mmHeight = 211;
+    connector->count_modes = index ? 2 : 4;
+    connector->modes = calloc(connector->count_modes, sizeof(drmModeModeInfo));
+    for (int i = 0; i < connector->count_modes; i++)
+      connector->modes[i] = (drmModeModeInfo){.hdisplay = app_modes[index][i].width, .vdisplay = app_modes[index][i].height,
+                                              .clock = app_modes[index][i].clock, .htotal = app_modes[index][i].htotal,
+                                              .vtotal = app_modes[index][i].vtotal, .type = i ? 0 : DRM_MODE_TYPE_PREFERRED};
+    return connector;
+  }
   connector->count_modes = 2;
   connector->modes = calloc(2, sizeof(drmModeModeInfo));
   connector->modes[0] = (drmModeModeInfo){.hdisplay = 640, .vdisplay = 480, .clock = 25175,
@@ -136,17 +165,20 @@ int drmGetCap(int fd, uint64_t capability, uint64_t *value) {
 int drmModeCreateDumbBuffer(int fd, uint32_t w, uint32_t h, uint32_t bpp, uint32_t flags,
                             uint32_t *handle, uint32_t *pitch, uint64_t *size) {
   assert(fd == card && dimensions(handles / 2, w, h) && bpp == 32 && !flags);
+  if (settings_app && !live) handles = 0;
   *handle = ++handles;
   assert(handles <= (dual ? 4u : 2u));
   live |= 1u << handles;
-  *pitch = PITCH;
-  *size = BUFFER_SIZE;
+  *pitch = pitch_of();
+  *size = settings_app ? pitch_of() * h : BUFFER_SIZE;
+  app_width[*handle] = w;
+  app_height[*handle] = h;
   return 0;
 }
 
 int drmModeMapDumbBuffer(int fd, uint32_t handle, uint64_t *offset) {
   assert(fd == card && (live & (1u << handle)));
-  *offset = (handle - 1) * SEGMENT;
+  *offset = (handle - 1) * segment();
   return 0;
 }
 
@@ -154,7 +186,8 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
   static void *(*map)(void *, size_t, int, int, int, off_t);
   if (!map) map = dlsym(RTLD_NEXT, "mmap");
   if (card >= 0 && fd == card) {
-    assert(length == BUFFER_SIZE && offset >= 0 && offset < 4 * SEGMENT && offset % SEGMENT == 0);
+    assert(offset >= 0 && (size_t)offset < 4 * segment() && offset % segment() == 0);
+    assert(length == (settings_app ? pitch_of() * app_height[offset / segment() + 1] : BUFFER_SIZE));
     fd = storage;
   }
   return map(addr, length, prot, flags, fd, offset);
@@ -163,7 +196,7 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
 int drmModeAddFB2(int fd, uint32_t w, uint32_t h, uint32_t format, const uint32_t ids[4],
                   const uint32_t pitches[4], const uint32_t offsets[4], uint32_t *id, uint32_t flags) {
   assert(fd == card && dimensions((ids[0] - 1) / 2, w, h) && !offsets[0] && !flags);
-  assert(format == DRM_FORMAT_XRGB8888 && pitches[0] == PITCH);
+  assert(format == DRM_FORMAT_XRGB8888 && pitches[0] == pitch_of() && (!settings_app || (app_width[ids[0]] == w && app_height[ids[0]] == h)));
   if (!strcmp(scenario, "allocation") && ids[0] == 2) return -ENOMEM;
   registered |= 1u << ids[0];
   *id = FIRST_FB + ids[0];
@@ -276,7 +309,19 @@ int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
   unsigned index = head(crtc);
   if (!fb) scanned = flipping = 0;
   assert(fd == card && !x && !y && strcmp(scenario, "active"));
-  if (fb) {
+  if (settings_app && fb) {
+    // A trial of the mode comes before the first real frame.
+    unsigned handle = fb - FIRST_FB;
+    assert(count == 1 && *connectors >= CONNECTOR && *connectors <= CONNECTOR + 1 && !queued[index]);
+    assert(app_width[handle] == mode->hdisplay && app_height[handle] == mode->vdisplay);
+    if (mode->hdisplay == 800) {
+      event("refused", index);
+      errno = EINVAL;
+      return -1;
+    }
+    front[index] = handle;
+    event("enabled", index * 10 + handle);
+  } else if (fb) {
     fb = inspect(fb);
     unsigned expected = configured ? (index ? CONNECTOR : CONNECTOR + 2) : CONNECTOR + index;
     assert(count == 1 && *connectors == expected && dimensions(index, mode->hdisplay, mode->vdisplay) && !front[index]);
@@ -303,7 +348,7 @@ int drmModePageFlip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *da
   if (!strcmp(scenario, "flip")) { errno = EIO; return -1; }
   queued[index] = fb - FIRST_FB;
   cookie[index] = data;
-  event("queued", queued[index]);
+  event("queued", (settings_app ? index * 10 : 0) + queued[index]);
   return 0;
 }
 
@@ -312,6 +357,8 @@ int drmHandleEvent(int fd, drmEventContextPtr context) {
   assert(fd == card && context->version >= 2);
   assert(read(fd, event_data, sizeof event_data) == sizeof event_data);
   unsigned index = event_data[3];
+  // The display was switched off meanwhile. Closing a real card drops these.
+  if (settings_app && !queued[index]) return 0;
   assert(index < 2 && queued[index]);
   if (!strcmp(scenario, "bypass")) {
     scanned = flipping;
@@ -442,11 +489,16 @@ int libseat_close_seat(struct libseat *seat) {
 // (including the EGL implementation) keep their own real contexts.
 #include <libudev.h>
 static int monitor_fd = -1;
-static char monitor_cookie, change_cookie, pointer_cookie;
+static char monitor_cookie, change_cookie, pointer_cookie, app_cookies[4];
 #define MONITOR ((struct udev_monitor *)&monitor_cookie)
 #define CHANGE ((struct udev_device *)&change_cookie)
 #define POINTER ((struct udev_device *)&pointer_cookie)
 struct udev_device *fixture_pointer_udev(void) { return POINTER; }
+struct udev_device *fixture_app_udev(unsigned kind) { return (struct udev_device *)&app_cookies[kind]; }
+static int app_device(struct udev_device *device) {
+  for (int i = 0; i < 4; i++) if (device == fixture_app_udev(i)) return i;
+  return -1;
+}
 #define NEXT(name) ((__typeof__(&name))dlsym(RTLD_NEXT, #name))
 
 struct udev_monitor *udev_monitor_new_from_netlink(struct udev *udev, const char *name) {
@@ -486,6 +538,14 @@ const char *udev_device_get_devnode(struct udev_device *device) {
 }
 
 const char *udev_device_get_property_value(struct udev_device *device, const char *key) {
+  int kind = app_device(device);
+  if (kind >= 0) {
+    static const char *const tags[] = {"ID_INPUT_KEYBOARD", "ID_INPUT_MOUSE", "ID_INPUT_TOUCHPAD", "ID_INPUT_TOUCHSCREEN"};
+    static const char *const serials[] = {"app-keyboard", "app-mouse", "app-touchpad", "app-touchscreen"};
+    if (!strcmp(key, tags[kind])) return "1";
+    if (!strcmp(key, "ID_SERIAL_SHORT")) return serials[kind];
+    return strcmp(key, "ID_USB_INTERFACE_NUM") ? NULL : "00";
+  }
   if (device == POINTER) {
     bool touchscreen = scenario && (!strcmp(scenario, "hotplug") || !strcmp(scenario, "stacked"));
     if (!strcmp(key, "ID_INPUT_TOUCHPAD")) return touchscreen ? NULL : "1";
@@ -500,16 +560,16 @@ const char *udev_device_get_property_value(struct udev_device *device, const cha
 }
 
 const char *udev_device_get_sysattr_value(struct udev_device *device, const char *key) {
-  if (device == POINTER) return !strcmp(key, "id/bustype") ? "0003" : NULL;
+  if (device == POINTER || app_device(device) >= 0) return !strcmp(key, "id/bustype") ? "0003" : NULL;
   return NEXT(udev_device_get_sysattr_value)(device, key);
 }
 
 struct udev_device *udev_device_get_parent(struct udev_device *device) {
-  return device == POINTER ? NULL : NEXT(udev_device_get_parent)(device);
+  return device == POINTER || app_device(device) >= 0 ? NULL : NEXT(udev_device_get_parent)(device);
 }
 
 struct udev_device *udev_device_unref(struct udev_device *device) {
-  return device == CHANGE || device == POINTER ? NULL : NEXT(udev_device_unref)(device);
+  return device == CHANGE || device == POINTER || app_device(device) >= 0 ? NULL : NEXT(udev_device_unref)(device);
 }
 
 struct udev_monitor *udev_monitor_unref(struct udev_monitor *monitor) {

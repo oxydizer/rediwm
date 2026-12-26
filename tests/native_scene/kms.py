@@ -14,6 +14,7 @@ import tempfile
 import time
 
 import orientation
+import settings_app
 from seat import Observer, exercise_constraints
 from desktop import disable_clock
 
@@ -609,7 +610,7 @@ def run(binary, directory, scenario, driver, editor):
         stack.enter_context(device)
         control.settimeout(6)
         storage = stack.enter_context(tempfile.TemporaryFile(dir=root))
-        storage.truncate(4 * SEGMENT)
+        storage.truncate(4 * (settings_app.SEGMENT if scenario == "settings-app" else SEGMENT))
         child = "native-kms"
         env = dict(PATH=os.environ["PATH"], HOME=str(root), XDG_RUNTIME_DIR=str(root),
                    XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
@@ -655,6 +656,9 @@ def run(binary, directory, scenario, driver, editor):
             with Path(env["REDIWM_CONFIG"]).open("a") as settings:
                 settings.write('[[outputs]]\nname = "NATIVE-2"\nscale = 1.6\n')
 
+        if scenario == "settings-app":
+            settings_app.prepare(root, env)
+
         if scenario in ("hotplug", "stacked"):
             key = fixture_device_key(b"touch-v1:", b"Fixture touchscreen", b"fixture-touchscreen-1")
             with Path(env["REDIWM_CONFIG"]).open("a") as settings:
@@ -683,7 +687,7 @@ def run(binary, directory, scenario, driver, editor):
             arrow_color = 0xffdd7755
             (theme / "default").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", arrow_color))]))
             driver_env["XCURSOR_PATH"] = str(icons)
-        if rotation or scenario in ("seat", "seat-active", "seat-unowned", "input", "acceleration", "hotplug", "stacked", "capture", "sleep", "login", "plane"):
+        if rotation or scenario in ("seat", "seat-active", "seat-unowned", "input", "acceleration", "hotplug", "stacked", "capture", "sleep", "login", "plane", "settings-app"):
             monitor, notifications = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(monitor)
             stack.enter_context(notifications)
@@ -732,6 +736,10 @@ def run(binary, directory, scenario, driver, editor):
             child = acknowledge(server, reports)
         else:
             Observer(server).expect("ready native-kms")
+        if scenario == "settings-app":
+            settings_app.check(root, env, binary, server, control, storage, source, launch, driver.parent / "security/fixture")
+            assert not (root / child).exists()
+            return
         front = display.event("enabled")
         if supervised:
             sleep.check(display, scenario, lines, reports)
@@ -852,11 +860,12 @@ if __name__ == "__main__":
     parser.add_argument("--takeover-only", action="store_true", help="Run managed active scanout and ownership refusal cases")
     parser.add_argument("--mixed-scale-only", action="store_true", help="Run the two simulated mixed-scale layouts")
     parser.add_argument("--input-only", action="store_true", help="Run the simulated input preference and input delivery lane")
+    parser.add_argument("--settings-only", action="store_true", help="Drive rediwm-settings, installed beside each binary, against simulated displays and pointers")
     parser.add_argument("--rotations-only", action="store_true", help="Run all simulated output orientation and touch mapping cases")
     parser.add_argument("--gpu", type=Path, help="Allocate scanout on a render node in the simulated KMS fixture")
     parser.add_argument("binaries", nargs="+", type=Path)
     args = parser.parse_args()
-    if sum(bool(flag) for flag in (args.mixed_scale_only, args.input_only, args.gpu, args.power, args.takeover_only)) > 1:
+    if sum(bool(flag) for flag in (args.mixed_scale_only, args.input_only, args.gpu, args.power, args.takeover_only, args.settings_only)) > 1:
         parser.error("Select one qualification mode")
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as directory:
@@ -902,6 +911,10 @@ if __name__ == "__main__":
             if args.power:
                 for scenario in ("sleep", "login"):
                     run(binary, suite, scenario, driver, None)
+                continue
+            if args.settings_only:
+                run(binary, suite, "settings-app", driver, None)
+                print(f"{binary}: rediwm-settings drove displays, pointers, workspaces and live configuration")
                 continue
             if args.input_only:
                 for scenario in ("input", "acceleration"):
