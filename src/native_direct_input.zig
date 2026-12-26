@@ -56,11 +56,11 @@ const Input = struct {
     held: HeldKeys = .{},
     // Only verified, live physical keyboards and touchpads appear here.
     physical: std.AutoHashMapUnmanaged(*c.struct_libinput_device, Physical) = .empty,
-    // Lid switches, and whether each is closed.
-    lids: std.AutoHashMapUnmanaged(*c.struct_libinput_device, bool) = .empty,
-    // One appeared: what it reports together with that is how it was before.
-    lid_appeared: bool = false,
-    lid_changed: bool = false,
+    lids: std.AutoHashMapUnmanaged(*c.struct_libinput_device, Lid) = .empty,
+    // Also for the first look at the devices, which may find no lid any more.
+    lid_changed: bool = true,
+    // The switch of a closed lid went away, which opens nothing.
+    lid_lost: bool = false,
     collecting_probe: bool = false,
     probe_ns: u64 = 0,
     probe_count: u64 = 0,
@@ -245,9 +245,10 @@ const Input = struct {
             if (added) {
                 if (!self.addPhysical(physical_device)) return false;
             } else self.removePhysical(physical_device);
-            if (c.libinput_device_has_capability(physical_device, c.LIBINPUT_DEVICE_CAP_SWITCH) != 0) {
-                if (added) self.lids.put(alloc, physical_device, false) catch return false else _ = self.lids.remove(physical_device);
-                self.lid_appeared = added;
+            // Not the switch of a convertible, for example.
+            if (c.libinput_device_switch_has_switch(physical_device, c.LIBINPUT_SWITCH_LID) == 1) {
+                if (added) self.lids.put(alloc, physical_device, .{}) catch return false else if (self.lids.fetchRemove(physical_device)) |gone|
+                    self.lid_lost = self.lid_lost or gone.value.closed;
                 self.lid_changed = true;
             }
         }
@@ -451,31 +452,51 @@ const Input = struct {
         return true;
     }
 
+    /// One lid switch. libinput reports a closed one together with the device,
+    /// and says nothing about an open one.
+    const Lid = struct { closed: bool = false, appeared: bool = true };
+
     fn toggle(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_switch) void {
-        // The switch of a convertible, for example, means nothing here yet.
         if (c.libinput_event_switch_get_switch(event) != c.LIBINPUT_SWITCH_LID) return;
-        const closed = self.lids.getPtr(device orelse return) orelse return;
-        closed.* = c.libinput_event_switch_get_switch_state(event) == c.LIBINPUT_SWITCH_STATE_ON;
+        const lid = self.lids.getPtr(device orelse return) orelse return;
+        lid.closed = c.libinput_event_switch_get_switch_state(event) == c.LIBINPUT_SWITCH_STATE_ON;
         self.lid_changed = true;
     }
 
-    /// Only noted: the login manager still decides what a closed lid does. To
-    /// open it is activity, to close it is not.
+    /// After every report that came together. Only noted: the login manager
+    /// still decides what a closed lid does. To open it is activity; to close
+    /// it, or to lose its switch, is not.
     fn settleLid(self: *Input) void {
         if (!self.lid_changed) return;
-        const arrived = self.lid_appeared;
         self.lid_changed = false;
-        self.lid_appeared = false;
-        var states = self.lids.valueIterator();
-        const closed = while (states.next()) |state| {
-            if (state.*) break true;
-        } else false;
+        const lost = self.lid_lost;
+        self.lid_lost = false;
         const server: *Server = self.seat.server;
-        if (server.lid_closed == closed) return;
-        server.lid_closed = closed;
-        server.lid_arrived_closed = closed and arrived;
-        std.log.scoped(.lid).info("{s}", .{if (!closed) "opened" else if (arrived) "was closed already" else "closed"});
-        if (!closed) c.idle_activity(self.seat);
+        const before = server.lid;
+        var now: @TypeOf(before) = if (self.lids.count() == 0) c.LID_UNKNOWN else c.LID_OPEN;
+        var by_user = false;
+        var lids = self.lids.valueIterator();
+        while (lids.next()) |lid| {
+            if (lid.closed) {
+                now = c.LID_CLOSED;
+                by_user = by_user or !lid.appeared;
+            }
+            lid.appeared = false;
+        }
+        if (now == before) return;
+        server.lid = now;
+        server.lid_arrived_closed = now == c.LID_CLOSED and !by_user;
+        const log = std.log.scoped(.lid);
+        switch (now) {
+            c.LID_CLOSED => log.info("{s}", .{if (by_user) "closed" else "was closed already"}),
+            c.LID_OPEN => if (lost) {
+                log.info("the closed switch is gone", .{});
+            } else if (before == c.LID_CLOSED) {
+                log.info("opened", .{});
+                c.idle_activity(self.seat);
+            },
+            else => log.info("no lid any more", .{}),
+        }
     }
 
     fn process(self: *Input) bool {

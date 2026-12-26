@@ -18,6 +18,17 @@ struct libinput {
   unsigned announce; // plugged devices this context has yet to report
 };
 
+static bool lid_case(void) {
+  const char *scenario = getenv("REDIWM_TEST_KMS_CASE");
+  return scenario && !strcmp(scenario, "lid");
+}
+
+// "lid": two lids, the switch of a convertible, and a keyboard with a mouse.
+// They keep their state while nobody has them open, as real ones do.
+enum { LID, OTHER_LID, TABLET, KEYS, LID_DEVICES };
+static int lid_devices[LID_DEVICES];
+static bool lid_on[LID_DEVICES];
+
 // By device index. A new context finds what is plugged in, as udev does.
 static unsigned plugged;
 
@@ -32,10 +43,24 @@ struct libinput *libinput_udev_create_context(const struct libinput_interface *i
   return input;
 }
 
+static void lid_note(const struct libinput_event *event) {
+  assert(event->type != 'l' || event->second < KEYS);
+  if (event->type == 'a') plugged |= 1u << event->first;
+  if (event->type == 'r') plugged &= ~(1u << event->first);
+  if (event->type == 'a' && event->first < KEYS) lid_on[event->first] = event->second;
+  if (event->type == 'l') lid_on[event->second] = event->first;
+}
+
 int libinput_udev_assign_seat(struct libinput *input, const char *name) {
   assert(!strcmp(name, "fixture-seat"));
   input->fd = input->interface->open_restricted("/dev/input/fixture-only", O_RDWR | O_NONBLOCK, input->owner);
   assert(input->fd >= 0);
+  if (lid_case()) {
+    // What happened while the devices were closed.
+    struct libinput_event missed;
+    while (recv(input->fd, &missed, sizeof missed, MSG_DONTWAIT) == sizeof missed) lid_note(&missed);
+    input->announce = plugged;
+  }
   return 0;
 }
 
@@ -58,15 +83,11 @@ int libinput_dispatch(struct libinput *input) {
   ssize_t size = recv(input->fd, &input->next, sizeof input->next, MSG_DONTWAIT);
   if (size < 0) return 0;
   assert(size == sizeof input->next);
+  if (lid_case()) lid_note(&input->next);
   if (settings_case() && input->next.type == 'a') plugged |= 1u << input->next.first;
   if (settings_case() && input->next.type == 'r') plugged &= ~(1u << input->next.first);
   input->ready = true;
   return 0;
-}
-
-static bool lid_case(void) {
-  const char *scenario = getenv("REDIWM_TEST_KMS_CASE");
-  return scenario && !strcmp(scenario, "lid");
 }
 
 struct libinput_event_switch *libinput_event_get_switch_event(struct libinput_event *event) {
@@ -74,19 +95,19 @@ struct libinput_event_switch *libinput_event_get_switch_event(struct libinput_ev
   return (struct libinput_event_switch *)event;
 }
 enum libinput_switch libinput_event_switch_get_switch(struct libinput_event_switch *event) {
-  return ((struct libinput_event *)event)->second ? LIBINPUT_SWITCH_TABLET_MODE : LIBINPUT_SWITCH_LID;
+  return ((struct libinput_event *)event)->second == TABLET ? LIBINPUT_SWITCH_TABLET_MODE : LIBINPUT_SWITCH_LID;
 }
 enum libinput_switch_state libinput_event_switch_get_switch_state(struct libinput_event_switch *event) {
   return ((struct libinput_event *)event)->first ? LIBINPUT_SWITCH_STATE_ON : LIBINPUT_SWITCH_STATE_OFF;
 }
 
 struct libinput_event *libinput_get_event(struct libinput *input) {
-  if (!input->ready && input->announce) libinput_dispatch(input);
-  // A lid that is closed when its switch appears is reported right after it.
-  if (!input->ready && lid_case() && input->next.type == 'a' && input->next.second) {
-    input->next = (struct libinput_event){.type = 'l', .first = 1};
+  // A switch that is on when its device appears is reported right after it.
+  if (!input->ready && lid_case() && input->next.type == 'a' && lid_on[input->next.first]) {
+    input->next = (struct libinput_event){.type = 'l', .first = 1, .second = input->next.first};
     input->ready = true;
   }
+  if (!input->ready && input->announce) libinput_dispatch(input);
   if (!input->ready) return NULL;
   input->ready = false;
   return &input->next;
@@ -145,6 +166,7 @@ void libinput_event_destroy(struct libinput_event *event) {
 }
 
 struct libinput_device *libinput_event_get_device(struct libinput_event *event) {
+  if (lid_case()) return (struct libinput_device *)&lid_devices[event->type == 'a' || event->type == 'r' ? event->first : event->type == 'l' ? event->second : KEYS];
   if (!settings_case()) return (struct libinput_device *)event;
   switch (event->type) {
     case 'a': case 'r':
@@ -164,6 +186,12 @@ const char *libinput_device_get_sysname(struct libinput_device *device) {
   return app(device) ? app(device)->sysname : "event9";
 }
 
+int libinput_device_switch_has_switch(struct libinput_device *device, enum libinput_switch kind) {
+  if (!lid_case()) return -1;
+  int index = (int *)device - lid_devices;
+  return index == KEYS ? -1 : kind == (index == TABLET ? LIBINPUT_SWITCH_TABLET_MODE : LIBINPUT_SWITCH_LID);
+}
+
 int libinput_device_has_capability(struct libinput_device *device, enum libinput_device_capability cap) {
   assert(device);
   if (app(device)) {
@@ -171,7 +199,10 @@ int libinput_device_has_capability(struct libinput_device *device, enum libinput
     return cap == LIBINPUT_DEVICE_CAP_KEYBOARD ? kind == KEYBOARD : cap == LIBINPUT_DEVICE_CAP_TOUCH ? kind == TOUCHSCREEN :
            cap == LIBINPUT_DEVICE_CAP_POINTER && app_pointer(app(device));
   }
-  if (cap == LIBINPUT_DEVICE_CAP_SWITCH) return lid_case();
+  if (lid_case()) {
+    bool keys = (int *)device == &lid_devices[KEYS];
+    return cap == LIBINPUT_DEVICE_CAP_SWITCH ? !keys : keys && (cap == LIBINPUT_DEVICE_CAP_KEYBOARD || cap == LIBINPUT_DEVICE_CAP_POINTER);
+  }
   return cap == LIBINPUT_DEVICE_CAP_KEYBOARD || cap == LIBINPUT_DEVICE_CAP_POINTER || cap == LIBINPUT_DEVICE_CAP_TOUCH;
 }
 

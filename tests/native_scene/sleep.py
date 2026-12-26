@@ -465,46 +465,75 @@ def check_lid(display, reports, source, commands, log):
                 seen.append(action)
         return seen
 
-    lid = lambda closed: send("l", closed, 0)
+    LID, OTHER, TABLET, KEYS = range(4)
+    lid = lambda closed, which=LID: send("l", closed, which)
+
+    def wake():
+        send("k", 30, 1)
+        assert events(.3) == ["released", "enabled"]
+
     # Closed already at the login: not activity, so the display goes off in time.
     began = time.monotonic()
-    send("a", 0, 1)
+    for device, on in ((KEYS, 0), (TABLET, 0), (LID, 1)):
+        send("a", device, on)
     assert events(1.4) == ["disabled"] and time.monotonic() - began < 3
     assert noted() == ["was closed already"]
     # Seen while the display is off, too. A switch that is no lid is not one.
-    send("l", 1, 1)
-    send("l", 0, 1)
+    lid(1, TABLET)
+    lid(0, TABLET)
     assert events(.3) == [] and len(noted()) == 1
     lid(0)
     assert events(.3) == ["released", "enabled"]
-    send("a", 0, 0)
     assert noted() == ["was closed already", "opened"]
     # The user closes it: noted at once, and the time goes on.
     time.sleep(.6)
-    began = time.monotonic()
     lid(1)
     assert events(.9)[:1] == ["disabled"] and noted()[2:] == ["closed"]
-    # A key wakes the display. The lid is as before, so nothing new is noted.
-    send("k", 30, 1)
-    assert events(.3) == ["released", "enabled"]
-    send("a", 0, 1)
-    assert events(.2) == [] and len(noted()) == 3
+    # A key wakes the display, which opens the devices afresh. The lid is as
+    # before, so nothing new is noted.
+    wake()
+    assert events(.2) == [] and len(noted()) == 3, noted()
     # Opened while the display is on: the full time from here.
     time.sleep(.4)
     lid(0)
     began = time.monotonic()
     assert events(1.4) == ["disabled"] and time.monotonic() - began > .9 and noted()[3:] == ["opened"]
-    send("k", 30, 1)
-    assert events(.3) == ["released", "enabled"]
-    # Closed while another session is in front: found so on the way back.
-    commands.sendall(b"d")
-    assert commands.recv(32) == b"paused"
-    commands.sendall(b"e")
-    assert events(.3) == ["disabled", "released", "enabled"]
-    send("a", 0, 1)
-    time.sleep(.2)
+    wake()
+
+    def away(*changes):
+        commands.sendall(b"d")
+        assert commands.recv(32) == b"paused"
+        for change in changes:
+            send(*change)
+        commands.sendall(b"e")
+        assert events(.3) == ["disabled", "released", "enabled"]
+
+    # Closed while another session is in front: found so on the way back. Still
+    # closed the next time, and opened the time after.
+    away(("l", 1, LID))
     assert noted()[4:] == ["was closed already"]
+    away()
+    assert len(noted()) == 5
+    away(("l", 0, LID))
+    assert noted()[5:] == ["opened"]
+    # The user closes it just as another switch appears.
+    send("r", TABLET, 0)
+    lid(1)
+    send("a", TABLET, 1)
+    time.sleep(.1)
+    assert noted()[6:] == ["closed"]
+    # Of two lids, one closed is enough, and only the last one opens.
+    send("a", OTHER, 1)
+    lid(0)
+    time.sleep(.1)
+    assert len(noted()) == 7
+    # A lid switch that goes away opens nothing, and does not wake.
+    assert events(1.4) == ["disabled"]
+    send("r", OTHER, 0)
+    assert events(.3) == [] and noted()[7:] == ["the closed switch is gone"], noted()
+    send("r", LID, 0)
+    assert events(.3) == [] and noted()[8:] == ["no lid any more"], noted()
     assert not select.select([reports], [], [], 0)[0], "a lock or an end was reported"
     display.server.terminate()
     assert display.server.wait(timeout=6) == 0
-    print("Native lid passed: closed at login, opened, closed, after a wake and after another session")
+    print("Native lid passed: closed at login, opened, closed, after a wake and another session, two lids, and other switches")

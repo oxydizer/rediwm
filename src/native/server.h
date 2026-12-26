@@ -54,8 +54,9 @@ struct server {
   uint64_t capture_epoch, capture_ticket, capture_clipboard_sequence;
   bool capture_suspended;
   /* Off because the session is idle. Null without displays of our own. */
-  /* As last reported; kept while the input devices are closed. */
-  bool lid_closed;
+  /* As last reported; kept while the input devices are closed. Unknown without
+     a lid switch. */
+  enum lid_state { LID_UNKNOWN, LID_OPEN, LID_CLOSED } lid;
   /* Closed already when its switch appeared: at login, or on return from
      another session. The user did not just close it. */
   bool lid_arrived_closed;
