@@ -1040,8 +1040,8 @@ test "native Start view paints fractional glyphs at physical density without cha
         var mismatch: usize = 0;
         for (y0..y1) |y| for (x0..x1) |x| {
             const at = y * @as(usize, @intCast(width)) + x;
-            const previous_x = @min(@as(usize, @intCast(logical.width - 1)), @intFromFloat((@as(f32, @floatFromInt(x)) + 0.5) / scale));
-            const previous_y = @min(@as(usize, @intCast(logical.height - 1)), @intFromFloat((@as(f32, @floatFromInt(y)) + 0.5) / scale));
+            const previous_x = @min(@as(usize, @intCast(logical.width - 1)), @as(usize, @intFromFloat((@as(f32, @floatFromInt(x)) + 0.5) / scale)));
+            const previous_y = @min(@as(usize, @intCast(logical.height - 1)), @as(usize, @intFromFloat((@as(f32, @floatFromInt(y)) + 0.5) / scale)));
             const previous = previous_y * @as(usize, @intCast(logical.width)) + previous_x;
             const now_ink = physical[at] != without[at];
             const old_ink = baseline[previous] != blank[previous];
