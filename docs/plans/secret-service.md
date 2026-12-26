@@ -567,3 +567,9 @@ This prerequisite does **not** install or start a Secret Service daemon, claim
 prompt UI (capture and inspection), and session-owned lock/suspend/logout
 lifecycle must still be qualified. The startup preference remains a policy
 only until that real entry point has independent security and native review.
+
+### Private lifecycle guard prerequisite
+
+The production-use lifecycle model and fixed 16-byte protocol are tested with a disposable vault and synthetic route/prompt actor. Only an inherited, session-owned private ordered channel may carry these packets. The supervisor must use its existing verified compositor lock reporting, trusted suspend and session/bus loss notifications. Sequence errors, malformed packets, unknown events and EOF force terminal retirement. A lock or suspend clears keys, pending prompt state and queued results before the adapter retires child prompts and ephemeral routes. Adapter failure closes the public transport. A subsequent ready/unlocked event permits a local prompt but never unlocks the vault. A stale successful authentication result forces retirement and lock.
+
+This change does not open a socket, start a provider, register a service or grant public access. Before production activation, implement and independently exercise the actual inherited transport and route/child adapter (including socket-peer ownership, complete-packet reads, send-failure shutdown, and polling/draining lifecycle before public dispatch or publishing authentication results). Qualify prompt capture/inspection protection, secure first-use setup, ownership competition, suspend, logout and fail-closed restart on the installed entry point using synthetic data only. No PAM password relay, login unlock, real keyring or real secrets are part of this increment.
