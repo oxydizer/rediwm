@@ -14,7 +14,7 @@ const Cursor = c.struct_direct_cursor;
 const Image = ?*c.pixman_image_t;
 pub const has_gpu = @hasDecl(c, "kms_gpu_create");
 const Gpu = if (has_gpu) ?*c.struct_kms_gpu else ?*anyopaque;
-const LiveOverlay = if (has_gpu) @import("native_kms_overlay_probe.zig").Live else struct {};
+const LiveOverlay = if (has_gpu) @import("native_kms_overlay.zig").Live else struct {};
 const Hdr = if (has_gpu) ?*c.struct_kms_hdr else ?*anyopaque;
 
 const Scanout = struct {
@@ -410,7 +410,31 @@ pub const Controller = struct {
             const sample = if (resizing) self.live.resizeCandidate(&seat.*.grab) else null;
             if (!resizing or sample != null) {
                 c.kms_gpu_invalidate_repair(self.gpu);
-                if (self.live.promote(kms.fd, &self.path, self.head(), self.gpu, self.front, kms.overlay_reuse, kms.overlay_edge_cursor, kms.overlay_window_clip, resizing, kms.overlay_background_reuse, kms.overlay_window_reuse, kms.overlay_validation_probe, kms.overlay_resize_commit_only, kms.overlay_resize_capacity, kms.overlay_resize_padded, kms.overlay_background_damage, kms.overlay_background_proof, target, cursor, self, if (kms.timing_enabled) &self.timing else null)) {
+                if (self.live.promote(.{
+                    .fd = kms.fd,
+                    .path = &self.path,
+                    .head = self.head(),
+                    .gpu = self.gpu,
+                    .front = self.front,
+                    .resizing = resizing,
+                    .window = target,
+                    .arrow = cursor,
+                    .cookie = self,
+                    .timing = if (kms.timing_enabled) &self.timing else null,
+                    .options = .{
+                        .reuse = kms.overlay_reuse,
+                        .edge_cursor = kms.overlay_edge_cursor,
+                        .window_clip = kms.overlay_window_clip,
+                        .background_reuse = kms.overlay_background_reuse,
+                        .window_reuse = kms.overlay_window_reuse,
+                        .validation_probe = kms.overlay_validation_probe,
+                        .resize_commit_only = kms.overlay_resize_commit_only,
+                        .resize_capacity = kms.overlay_resize_capacity,
+                        .resize_padded = kms.overlay_resize_padded,
+                        .background_damage = kms.overlay_background_damage,
+                        .background_proof = kms.overlay_background_proof,
+                    },
+                })) {
                     if (sample) |frame| self.live.resizeAccepted(frame);
                     self.hardware_cursor = true;
                     self.noteAtomicQueue();
