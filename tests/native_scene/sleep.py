@@ -35,7 +35,7 @@ def power_tools(root):
 def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
     # Both ends address the same private daemon. Do not pass an inherited
     # system or user bus into the fake service or the managed desktop.
-    address = f"unix:path={root}/login-bus"
+    address = f"unix:path={root}/bus"
     # Its own configuration: no file of the system, and no service to start.
     bus = root / "bus.conf"
     bus.write_text("""<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
@@ -69,11 +69,11 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
     with open(env["REDIWM_CONFIG"], "a") as config:
         config.write(f'[compositor]\nlock_on_suspend = {"true" if scenario == "sleep" else "false"}\n'
                      '[theme]\nlock_bg = "#183756"\n')
-    if scenario.startswith("poweroff"):
+    if scenario in ("poweroff", "unproven"):
         # The fixture has no REDIWM_SESSION_PRIMARY: another graphical session
         # of the user is the primary login. Or the supervisor could not verify
         # this one at all.
-        if scenario == "poweroff-unverified":
+        if scenario == "unproven":
             del driver_env["REDIWM_LOGIN_SESSION"]
         driver_env.update(PATH=str(power_tools(root)), FAKE_POWER_TOOL_DIR=str(root))
         with open(env["REDIWM_CONFIG"], "a") as config:
@@ -159,7 +159,7 @@ def check_poweroff(display, lines, source, root, commands, verified):
 
 def check(display, scenario, lines, reports, source, root, commands):
     display.event("enabled")  # second controller
-    if scenario.startswith("poweroff"):
+    if scenario in ("poweroff", "unproven"):
         return check_poweroff(display, lines, source, root, commands, scenario == "poweroff")
     inhibit = {"method": "Inhibit", "what": "sleep", "mode": "delay"}
     if scenario == "sleep":
