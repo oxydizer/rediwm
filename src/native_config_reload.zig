@@ -290,8 +290,8 @@ pub fn apply(self: *Host, loaded: loader.Config, look: ?theme_settings.ThemeUpda
     if (old.notifications.dnd != now.notifications.dnd) self.notifications.setDnd(now.notifications.dnd);
     self.battery_warning.threshold = now.power.low_battery_percent;
     if (state.preview.shown == null) {
-        self.keyboard_light.power = now.power;
-        self.keyboard_light.update(self);
+        self.power_policy.power = now.power;
+        self.power_policy.update(self);
     }
 
     const region_changed = !loader.regionEql(old.region, now.region);
