@@ -8,7 +8,8 @@ struct clipboard {
   struct seat *seat;
   struct wl_client *focus;
   struct data_source *source;
-  struct wl_list devices, offers;
+  struct wl_list devices, offers, control_devices, control_offers;
+  bool control_available;
   bool primary;
   uint32_t owner_serial;
   uint64_t revision;
@@ -27,7 +28,7 @@ struct data_source {
   void (*send_local)(struct data_source *, const char *mime, int fd);
   void (*retire_local)(struct data_source *);
   uint32_t actions;
-  bool used, actions_set;
+  bool used, actions_set, control;
 };
 
 struct wl_resource *source_offer(struct data_source *, struct wl_resource *,

@@ -268,3 +268,58 @@ test "internal desktop text selection is copied, uses preferred text MIME, and f
     try expect(c.desktop_clipboard_paste_text(&server) == -1);
     try expect(c.desktop_clipboard_paste_files(&server) == -2);
 }
+
+fn controlFixturePublish(_: [*c]c.struct_server) callconv(.c) bool {
+    return true;
+}
+
+test "data-control source is single-use and stale offer descriptors close at lock and release" {
+    var server: c.struct_server = .{ .publish = controlFixturePublish };
+    var seat: c.struct_seat = .{ .server = &server, .active = true };
+    server.seat = &seat;
+    const client: *c.struct_wl_client = @ptrCast(&seat);
+    h.globals = 0;
+    h.errors = 0;
+    try expect(c.clipboard_init(&seat, null));
+    try expect(h.globals == 3);
+    h.bindings[2].?(client, &seat, 1, 1);
+    const m = h.entries[1].handle();
+    const manager = h.entries[1].requests(c.struct_ext_data_control_manager_v1_interface);
+    h.entries[7].data = &seat;
+    manager.get_data_device.?(client, m, 2, h.entries[7].handle());
+    const d = h.entries[2].handle();
+    const device = h.entries[2].requests(c.struct_ext_data_control_device_v1_interface);
+    manager.create_data_source.?(client, m, 3);
+    const src = h.entries[3].handle();
+    const source = h.entries[3].requests(c.struct_ext_data_control_source_v1_interface);
+    source.offer.?(client, src, "image/png");
+    device.set_selection.?(client, d, src);
+    try expect(seat.clipboard.source != null and seat.clipboard.source.*.resource == src and seat.primary.source == null);
+    try expect(c.source_advertised(seat.clipboard.source, "image/png"));
+    source.offer.?(client, src, "text/plain");
+    try expect(h.last_error == c.EXT_DATA_CONTROL_SOURCE_V1_ERROR_INVALID_OFFER);
+    device.set_primary_selection.?(client, d, src);
+    try expect(h.last_error == c.EXT_DATA_CONTROL_DEVICE_V1_ERROR_USED_SOURCE and seat.primary.source == null);
+    const stale = h.entries[0].handle();
+    server.locker = &server.guard;
+    server.clipboard_access_changed.?(&seat);
+    try expect(seat.clipboard.source.*.resource == src and !seat.clipboard.control_available);
+    const offer = h.entries[0].requests(c.struct_ext_data_control_offer_v1_interface);
+    var fds: [2]c_int = undefined;
+    try expect(pipe(&fds) == 0);
+    offer.receive.?(client, stale, "image/png", fds[1]);
+    try expect(close(fds[1]) == -1);
+    _ = close(fds[0]);
+    c.wl_resource_destroy(stale);
+    manager.create_data_source.?(client, m, 4);
+    device.set_selection.?(client, d, h.entries[4].handle());
+    try expect(seat.clipboard.source.*.resource == src);
+    server.locker = null;
+    server.clipboard_access_changed.?(&seat);
+    try expect(seat.clipboard.control_available and seat.clipboard.source.*.resource == src);
+    device.set_selection.?(client, d, null);
+    try expect(seat.clipboard.source == null);
+    c.wl_resource_destroy(h.entries[0].handle());
+    for ([_]usize{ 4, 3, 2, 1 }) |index| c.wl_resource_destroy(h.entries[index].handle());
+    h.entries[7] = .{};
+}

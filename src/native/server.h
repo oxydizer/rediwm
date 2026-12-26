@@ -98,6 +98,7 @@ struct server {
   bool presentation_available;
   struct seat *seat;
   void (*reset_input)(struct seat *);
+  void (*clipboard_access_changed)(struct seat *);
   void (*forget_grab)(struct seat *, struct surface *);
   // Set only by the physical input backend; a nested seat observes its parent.
   void *direct_input_owner;

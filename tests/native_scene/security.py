@@ -16,12 +16,26 @@ def compile_listener(directory, out):
     return listener
 
 
+def compile_data_control(directory):
+    protocols = Path(subprocess.check_output(["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], text=True).strip())
+    xml = protocols / "staging/ext-data-control/ext-data-control-v1.xml"
+    header = directory / "ext-data-control-client.h"
+    code = directory / "ext-data-control.c"
+    control = directory / "data-control"
+    subprocess.run(["wayland-scanner", "client-header", xml, header], check=True)
+    subprocess.run(["wayland-scanner", "private-code", xml, code], check=True)
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{directory}",
+                    Path(__file__).with_name("data_control.c"), code, "-lwayland-client", "-o", control], check=True)
+    return control
+
+
 def exercise(root, launch, child, out):
     directory = root / "registry"
     directory.mkdir()
     compile_fixture(directory)
     fixture = directory / "fixture"
     listener = compile_listener(directory, out)
+    control = compile_data_control(directory)
     manager = "wp_security_context_manager_v1"
     windows = "ext_foreign_toplevel_list_v1"
 
@@ -41,13 +55,22 @@ def exercise(root, launch, child, out):
                "ext_foreign_toplevel_image_capture_source_manager_v1"}
     layers = "zwlr_layer_shell_v1"
     idle = "ext_idle_notifier_v1"
-    assert {manager, windows, lock, layers, idle} | capture <= registry(child)
+    clipboard = "ext_data_control_manager_v1"
+    assert {manager, windows, lock, layers, idle, clipboard} | capture <= registry(child)
     private, untrusted = context("private.sock", "org.example.Client")
     allowed, trusted = context("allowed.sock", "org.example.List")
     restricted = registry(private)
     assert {"wl_compositor", "wl_shm", "xdg_wm_base", "wl_seat"} <= restricted
-    assert not ({manager, windows, lock, layers, idle} | capture) & restricted, restricted
+    assert not ({manager, windows, lock, layers, idle, clipboard} | capture) & restricted, restricted
     assert registry(allowed) - restricted == {windows}
+    clipboard_allowed, clipboard_broker = context("clipboard.sock", "org.example.Clipboard")
+    assert registry(clipboard_allowed) - restricted == {clipboard}
+    peer = Observer(launch([control, "basic", private, clipboard_allowed], WAYLAND_DISPLAY=child))
+    peer.expect("data-control-PASS")
+    assert peer.process.wait(timeout=5) == 0
+    clipboard_broker.stdin.write("exit\n")
+    clipboard_broker.stdin.flush()
+    assert clipboard_broker.wait(timeout=5) == 0
     observers = [Observer(launch([listener], WAYLAND_DISPLAY=name)) for name in (child, allowed)]
     for observer in observers:
         observer.expect("watching")
@@ -111,6 +134,8 @@ def exercise_lock(root, launch, child, out, ipc, identity, reports, palette):
                                 (box["width"] - 1, box["height"] - 1)))
 
     recording = exercise_capture(root, launch, child, ipc, identity, palette)
+    control = Observer(launch([root / "registry/data-control", "lock"], WAYLAND_DISPLAY=child))
+    control.expect("control-ready")
     first = lock()
     assert reports.recv(32) == b"locked"
     recording.expect("stopped")
@@ -119,6 +144,9 @@ def exercise_lock(root, launch, child, out, ipc, identity, reports, palette):
     assert recording.process.wait(timeout=5) == 0
     print("Native capture passed: occlusion, themed indicator, Stop sharing and lock revocation")
     first.expect("locked")
+    control.process.stdin.write("locked\n")
+    control.process.stdin.flush()
+    control.expect("control-locked")
     client.expect("blur")
     wait_for(lambda: covered(0xff203040), "lock surface did not cover the client and desktop")
     refused = lock()
@@ -137,6 +165,11 @@ def exercise_lock(root, launch, child, out, ipc, identity, reports, palette):
     replacement.process.stdin.write("unlock\n")
     replacement.process.stdin.flush()
     replacement.expect("unlocked")
+    control.process.stdin.write("unlocked\n")
+    control.process.stdin.flush()
+    control.expect("control-unlocked")
+    control.expect("data-control-PASS")
+    assert control.process.wait(timeout=5) == 0
     assert reports.recv(32) == b"unlocked"
     assert replacement.process.wait(timeout=5) == 0
     client.expect("focus 0")

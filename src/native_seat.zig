@@ -325,6 +325,7 @@ export fn seat_init(server: *Server) bool {
 export fn seat_finish(finished: ?*Seat) void {
     const seat = finished orelse return;
     // Child resources have already been destroyed.
+    seat.server.*.clipboard_access_changed = null;
     seat.server.*.benchmark_grab = null;
     seat.server.*.show_window_menu = null;
     seat.server.*.switcher_valid = null;

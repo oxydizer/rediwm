@@ -242,12 +242,14 @@ fn keyboardIn(data: ?*anyopaque, _: Keyboard, _: u32, _: Window, held: [*c]c.str
     const seat = from(data);
     if (c.wl_array_copy(&seat.keys, held) < 0) return;
     seat.active = true;
+    if (seat.server.*.clipboard_access_changed) |notify| notify(seat);
     focus.sync(seat);
 }
 
 pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.c) void {
     const seat = from(data);
     seat.active = false;
+    if (seat.server.*.clipboard_access_changed) |notify| notify(seat);
     switcher.dismiss(seat);
     seat.switcher_keys = @splat(0);
     // Keyboard loss does not release physical pointer buttons. Preserve

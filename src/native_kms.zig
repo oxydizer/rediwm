@@ -377,6 +377,7 @@ pub const Kms = struct {
             server.render_idle = null;
         }
         server.capture_suspended = false;
+        if (server.clipboard_access_changed) |notify| notify(server.seat);
         server.batch_frames = false;
         @import("native_repaint_origin.zig").emit(server, .kms_show_first_frame);
         if (server.failed != 0 or !self.outputs[0].enabled) return false;
@@ -433,6 +434,7 @@ pub const Kms = struct {
         if (self.fd < 0) return;
         const server = self.server;
         server.capture_suspended = true;
+        if (server.clipboard_access_changed) |notify| notify(server.seat);
         server.idle_probe = null;
         server.move_probe = null;
         server.cursor_motion_probe = null;

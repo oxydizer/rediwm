@@ -62,7 +62,7 @@ endif
 idle_objects := $(out)/ext-idle-notify.o $(out)/idle-inhibit.o
 pointer_protocols := pointer-constraints relative-pointer pointer-warp
 pointer_objects := $(addprefix $(out)/,$(addsuffix .o,$(pointer_protocols)))
-$(protocol_objects) $(pointer_objects) $(idle_objects) $(out)/primary-selection.o $(out)/cursor-shape.o $(out)/tablet.o $(out)/xdg-activation.o $(out)/text-input.o $(out)/input-method.o $(out)/virtual-keyboard.o: $(out)/%.o: $(out)/%.c
+$(protocol_objects) $(pointer_objects) $(idle_objects) $(out)/primary-selection.o $(out)/ext-data-control.o $(out)/cursor-shape.o $(out)/tablet.o $(out)/xdg-activation.o $(out)/text-input.o $(out)/input-method.o $(out)/virtual-keyboard.o: $(out)/%.o: $(out)/%.c
 	$(CC) $(CFLAGS) $(shell pkg-config --cflags wayland-server) -c $< -o $@
 
 $(out):
@@ -83,6 +83,7 @@ $(eval $(call protocol,color-management,$(protocols)/staging/color-management/co
 $(eval $(call protocol,layer-shell,../../protocol/wlr-layer-shell-unstable-v1.xml))
 $(eval $(call protocol,ext-idle-notify,$(protocols)/staging/ext-idle-notify/ext-idle-notify-v1.xml))
 $(eval $(call protocol,idle-inhibit,$(protocols)/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml))
+$(eval $(call protocol,ext-data-control,$(protocols)/staging/ext-data-control/ext-data-control-v1.xml))
 $(eval $(call protocol,primary-selection,$(protocols)/unstable/primary-selection/primary-selection-unstable-v1.xml))
 $(eval $(call protocol,pointer-constraints,$(protocols)/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml))
 $(eval $(call protocol,relative-pointer,$(protocols)/unstable/relative-pointer/relative-pointer-unstable-v1.xml))
@@ -111,10 +112,10 @@ $(eval $(call protocol,alpha-modifier,$(protocols)/staging/alpha-modifier/alpha-
 gles:
 	$(MAKE) renderer=gles all nested
 
-seat_protocols := primary-selection text-input input-method virtual-keyboard cursor-shape xdg-activation ext-idle-notify idle-inhibit
+seat_protocols := primary-selection ext-data-control text-input input-method virtual-keyboard cursor-shape xdg-activation ext-idle-notify idle-inhibit
 seat_headers := $(foreach name,$(pointer_protocols),$(out)/$(name)-client.h $(out)/$(name)-server.h) $(out)/text-input-client.h $(out)/cursor-shape-client.h $(foreach name,$(seat_protocols),$(out)/$(name)-server.h)
 seat_headers += $(foreach name,xdg viewporter fractional-scale presentation-protocol $(if $(gpu_headers),linux-dmabuf),$(out)/$(name)-client.h)
-nested_objects := $(pointer_objects) $(idle_objects) $(out)/primary-selection.o $(out)/text-input.o $(out)/input-method.o $(out)/virtual-keyboard.o $(out)/xdg-activation.o $(out)/cursor-shape.o $(out)/tablet.o
+nested_objects := $(pointer_objects) $(idle_objects) $(out)/primary-selection.o $(out)/ext-data-control.o $(out)/text-input.o $(out)/input-method.o $(out)/virtual-keyboard.o $(out)/xdg-activation.o $(out)/cursor-shape.o $(out)/tablet.o
 .PHONY: nested
 nested: $(out)/rediwm-native-nested
 
