@@ -339,7 +339,7 @@ pub const Host = struct {
             std.log.warn("native notification service unavailable: {t}", .{err});
         if (self.preferences) |*prefs| {
             self.battery_warning.threshold = prefs.power.low_battery_percent;
-            self.battery.wanted_limit = prefs.power.chargeLimit();
+            self.battery.wanted_limit = .init(prefs.power.chargeLimit());
         }
         self.battery.start(self.io, self.loop, self.managed_seat, .{ .context = self, .changed = batteryChanged }) catch |err|
             std.log.warn("native battery observation unavailable: {t}", .{err});

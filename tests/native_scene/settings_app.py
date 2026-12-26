@@ -414,9 +414,13 @@ def check_pointer_requests(clint, ui, record):
     # The save after `pointer` failed: back to what the file says.
     assert clint.ask({"pointer": {"id": mouse["id"], "values": {"pointer_speed": -.5}}}) is None
     assert values()["pointer_speed"] == -.5
-    # Settings may just have saved: Clint restores what it has read by now.
-    wait(lambda: clint.ask({"pointer_restore": mouse["id"]}) is None and
-         abs(values()["pointer_speed"] - record()["pointer_speed"]) < .001, "the saved speed")
+    # Settings may just have saved. Once a later save is in effect, Clint has
+    # read that one too, and a single request restores it.
+    for rate in (31, 30):
+        clint.edit(f"key_repeat_rate = {61 - rate}", f"key_repeat_rate = {rate}")
+        wait(lambda: clint.state()["key_repeat_rate"] == rate, "a later save")
+    assert clint.ask({"pointer_restore": mouse["id"]}) is None
+    assert abs(values()["pointer_speed"] - record()["pointer_speed"]) < .001
     # Never under a held button. Hold it where it clicks nothing: Settings must
     # not save while this test edits the file.
     view = ui.widget("settings_content", "scroll_container")["box"]
@@ -811,6 +815,22 @@ def check_charge_limit(clint, ui, root):
     clint.edit("charge_limit = 70", "charge_limit = 0")
     wait(lambda: not power()["message"] and power()["charge_writable"], "nothing to tell it")
     assert firmware() == 55, "Off leaves the firmware alone"
+    # A preview is not a decision: neither while it shows nor when it ends.
+    base = clint.config.read_text()
+    for leaves in (False, True):
+        with IPCClient(clint.path) as other:
+            text = base.replace("charge_limit = 0", "charge_limit = 60")
+            rate = clint.state()["key_repeat_rate"]
+            text = text.replace(f"key_repeat_rate = {rate}", f"key_repeat_rate = {rate + 7}")
+            assert clint.ask({"preview": text}, other) is None
+            wait(lambda: clint.state()["key_repeat_rate"] == rate + 7, "preview shown")
+            if not leaves:
+                assert clint.ask({"end_preview": {}}, other) is None
+                wait(lambda: clint.state()["key_repeat_rate"] == rate, "preview ended")
+        wait(lambda: clint.state()["key_repeat_rate"] == rate, "preview gone")
+        assert firmware() == 55
+    clint.edit("charge_limit = 0", "charge_limit = 60")
+    wait(lambda: firmware() == 60, "saved")
 
 
 def check_preview(clint):

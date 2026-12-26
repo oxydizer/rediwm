@@ -30,8 +30,9 @@ uevent_fd: c_int = -1,
 scan: Scan = battery.scan,
 limit: Limit = firmwareLimit,
 charge: charge_limit.State = .{},
-/// From the config. 0 leaves the firmware alone.
-wanted_limit: u32 = 0,
+/// From the saved config. 0 leaves the firmware alone. The worker looks again
+/// right before it writes.
+wanted_limit: std.atomic.Value(u32) = .init(0),
 /// The one last asked of the firmware: once per change, not once per read.
 asked_limit: u32 = 0,
 limit_failed: bool = false,
@@ -72,8 +73,7 @@ pub fn deinit(self: *Service) void {
 
 /// The limit from the config; 0 for none.
 pub fn setChargeLimit(self: *Service, percent: u32) void {
-    if (self.wanted_limit == percent) return;
-    self.wanted_limit = percent;
+    if (self.wanted_limit.swap(percent, .acq_rel) == percent) return;
     self.refresh();
 }
 
@@ -92,9 +92,10 @@ pub fn refresh(self: *Service) void {
         self.again = true;
         return;
     }
-    const change: ?u32 = if (self.wanted_limit != self.asked_limit and self.wanted_limit != 0) self.wanted_limit else null;
-    lane.submit(Task, .{ .scan = self.scan, .limit = self.limit, .percent = change }) catch return;
-    self.asked_limit = self.wanted_limit;
+    const wanted = self.wanted_limit.load(.acquire);
+    const change: ?u32 = if (wanted != self.asked_limit and wanted != 0) wanted else null;
+    lane.submit(Task, .{ .scan = self.scan, .limit = self.limit, .percent = change, .wanted = &self.wanted_limit }) catch return;
+    self.asked_limit = wanted;
     self.pending = true;
 }
 
@@ -109,13 +110,18 @@ fn uevent(fd: c_int, _: wl.EventMask, self: *Service) c_int {
     return 0;
 }
 
-fn publish(self: *Service, snapshot: ?battery.Snapshot, limited: Limited, asked: ?u32) void {
+fn publish(self: *Service, snapshot: ?battery.Snapshot, limited: Limited, asked: ?u32, superseded: bool) void {
+    if (superseded) {
+        self.asked_limit = 0;
+        self.again = true;
+    }
     const charge = limited.state;
     var changed = !std.meta.eql(self.charge, charge);
     const failed = if (asked != null) limited.refused else self.limit_failed and self.asked_limit != 0;
     changed = changed or failed != self.limit_failed;
-    // A battery that came back, or a permission that arrived late.
-    if (asked == null and charge.writable and !self.charge.writable and self.asked_limit != 0) {
+    // The first battery with a limit appeared, or the permission arrived late.
+    // Another battery beside one that has it already is not noticed.
+    if (asked == null and !superseded and charge.writable and !self.charge.writable and self.asked_limit != 0) {
         self.asked_limit = 0;
         self.again = true;
     }
@@ -145,14 +151,21 @@ const Task = struct {
     scan: Scan,
     limit: Limit,
     percent: ?u32,
+    wanted: *const std.atomic.Value(u32),
+    superseded: bool = false,
     snapshot: ?battery.Snapshot = null,
     limited: Limited = .{ .state = .{} },
     pub fn run(self: *Task, io: std.Io) void {
+        // Changed since this was queued. A write that has begun stays.
+        if (self.percent) |percent| if (self.wanted.load(.acquire) != percent) {
+            self.percent = null;
+            self.superseded = true;
+        };
         self.limited = self.limit(io, self.percent);
         self.snapshot = self.scan(io, a);
     }
     pub fn complete(self: *Task, service: *Service) void {
-        service.publish(self.snapshot, self.limited, self.percent);
+        service.publish(self.snapshot, self.limited, self.percent, self.superseded);
     }
     pub fn deinit(_: *Task) void {}
 };
@@ -207,7 +220,7 @@ test "native battery worker coalesces reads and publishes only changed snapshots
     try std.testing.expect(!fixture.last.present);
 }
 
-test "the charge limit is asked for once per change, and again when the battery is back" {
+test "the charge limit is asked for once per change, and again when a battery with one appears" {
     const Fixture = struct {
         var firmware: charge_limit.State = .{};
         var writes: u32 = 0;
@@ -241,7 +254,7 @@ test "the charge limit is asked for once per change, and again when the battery 
     const display = try wl.Server.create();
     defer display.destroy();
     const loop = display.getEventLoop();
-    var service: Service = .{ .scan = Fixture.scan, .limit = Fixture.limit, .wanted_limit = 80 };
+    var service: Service = .{ .scan = Fixture.scan, .limit = Fixture.limit, .wanted_limit = .init(80) };
     defer service.deinit();
     try service.startWith(t.io, loop, true, .{ .context = &fixture, .changed = Fixture.changed }, false);
     try Fixture.settle(&service, loop);
@@ -277,8 +290,16 @@ test "the charge limit is asked for once per change, and again when the battery 
     service.refresh();
     try Fixture.settle(&service, loop);
     try t.expect(service.charge.percent == 70 and Fixture.writes == 4);
+    // Changed before the worker got to it: the older value is never written.
+    var queued: Task = .{ .scan = Fixture.scan, .limit = Fixture.limit, .percent = 90, .wanted = &service.wanted_limit };
+    queued.run(t.io);
+    try t.expect(queued.superseded and Fixture.writes == 4 and Fixture.firmware.percent == 70);
+    service.asked_limit = 90;
+    queued.complete(&service);
+    try Fixture.settle(&service, loop);
+    try t.expect(Fixture.writes == 5 and Fixture.firmware.percent == 70);
     // Off leaves the firmware as it is.
     service.setChargeLimit(0);
     try Fixture.settle(&service, loop);
-    try t.expect(service.charge.percent == 70 and Fixture.writes == 4);
+    try t.expect(service.charge.percent == 70 and Fixture.writes == 5);
 }
