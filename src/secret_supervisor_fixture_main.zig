@@ -19,7 +19,7 @@ const c = std.c;
 const platform = @import("platform");
 
 const bus_name = "org.rediwm.SecretService.VaultFixture";
-const FixtureBus = struct {
+pub const FixtureBus = struct {
     conflict_detected: bool = false,
     allow_publication: bool = false,
     arena: std.heap.ArenaAllocator,

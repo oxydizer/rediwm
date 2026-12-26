@@ -840,8 +840,8 @@ GetSession query separately from the observed and sleeping states.
 It is compiled
 and executed as test-secret-authority-observer in both Nix modes. These
 are actual D-Bus transport and mocked manager semantics, not host logind
-qualification. Real integration still needs the supervisor's verified
-lease selection and continuous authority/input/capture retirement contract,
+qualification. Deployment still needs verified host login selection,
+continuous authority and input/capture retirement,
 independent acceptance-time state revocation and delay-inhibitor ownership
 (including the interval before subscriptions are confirmed). A real
 SessionRemoved must retire the supervisor's selected lease; the synthetic
@@ -849,3 +849,29 @@ exercise reuses a fixture lease only to test independent observation paths.
 The current adapter is Linux wire-shaped only; CK2 requires independent
 qualification. Do not wire it to live provider startup or infer input
 authorization from a complete read-only observation.
+
+### Private supervisor observation lifetime
+
+Only the noninstalled fixture supplies a watch to the supervisor relay.
+A successful publication starts one query for the acquired login lease
+and publication generation. The supervisor polls the Wayland loop fd
+beside the existing child and compositor descriptors. It checks the
+current lease and observer generation before and after dispatch, then
+tears down a retired transport outside its callbacks. Owner loss, stale
+identity, selected login invalidation or EOF retires the private child.
+Lock and suspend reports cancel observation before forwarding the
+negative lifecycle event. Unlock and resume cannot restart observation.
+A publication change cancels old callbacks before writing new state.
+
+The observation challenge never enters the grant gate. The watch cannot
+be combined with a synthetic verifier, authorize input, unlock the child
+or satisfy the positive retirement barrier. Installed sessions supply
+neither a watch nor a relay.
+
+`zig build test-secret-observer-revocation` exercises the checked lease
+and revocation paths with seeded pending metadata and no bus. The full
+`zig build test-secret-authority-observer` also requires Unix sockets and a
+private dbus-daemon. Its session case keeps the disposable compositor
+alive until the lifecycle sink sees EOF after a mock login-manager lock
+during a pending query. Other cases exercise the same relay directly
+with real private peers. No case tests host logind or a real vault.

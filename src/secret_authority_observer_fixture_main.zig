@@ -22,22 +22,9 @@ const properties = "org.freedesktop.DBus.Properties";
 const daemon = "org.freedesktop.DBus";
 const daemon_path = "/org/freedesktop/DBus";
 
-const Mode = enum { events, wrong_sender, wrong_serial, wrong_path, wrong_identity, inactive, stale_reply, denied_subscription, disconnect, sleep_owner_loss, sleep_malformed, sleep_disconnect, query_disconnect };
+const Mode = enum { offline, relay_session, relay_lock, relay_sleep, relay_owner, relay_disconnect, relay_lease, relay_stale, events, wrong_sender, wrong_serial, wrong_path, wrong_identity, inactive, stale_reply, denied_subscription, disconnect, sleep_owner_loss, sleep_malformed, sleep_disconnect, query_disconnect };
 
-const LeaseBus = struct {
-    pub fn conflict(_: *LeaseBus, _: std.mem.Allocator, _: []const u8) !?[]const u8 {
-        return null;
-    }
-    pub fn environment(_: *LeaseBus, _: std.mem.Allocator) !publication.Env {
-        return error.FixturePublicationForbidden;
-    }
-    pub fn systemd(_: *LeaseBus, _: []const publication.Pair, _: []const []const u8) !void {
-        return error.FixturePublicationForbidden;
-    }
-    pub fn activation(_: *LeaseBus, _: []const publication.Pair) !void {
-        return error.FixturePublicationForbidden;
-    }
-};
+const LeaseBus = @import("secret_supervisor_fixture_main.zig").FixtureBus;
 
 const Reply = struct {
     done: bool = false,
@@ -152,7 +139,7 @@ const Mock = struct {
         } else if (std.mem.eql(u8, field, "Active")) {
             try body.variant("b");
             try body.boolean(self.mode != .inactive and self.active);
-            if (self.mode == .stale_reply) try lockSignal(conn, selected_path);
+            if (self.mode == .stale_reply or self.mode == .relay_session) try lockSignal(conn, selected_path);
         } else if (std.mem.eql(u8, field, "Remote") or std.mem.eql(u8, field, "LockedHint")) {
             try body.variant("b");
             try body.boolean(false);
@@ -242,8 +229,26 @@ fn expectDisconnected(loop: *wl.EventLoop, observer: *transport.Observer) !void 
         return error.WrongRetirementCause;
 }
 
+fn pump(relay: *@import("session/secret_service_supervision.zig").Relay, published: *publication.Publication(LeaseBus), observer: *transport.Observer, expected: transport.Status) !void {
+    const deadline = platform.clock.monotonicMs() + 5000;
+    while (observer.status != expected) {
+        var fds = [_]std.posix.pollfd{.{ .fd = relay.observationFd(), .events = std.posix.POLL.IN, .revents = 0 }};
+        const remaining = deadline - platform.clock.monotonicMs();
+        if (fds[0].fd < 0 or remaining <= 0 or c.poll(&fds, 1, @intCast(remaining)) <= 0) return error.ObserverNotDispatched;
+        try relay.dispatchObservation(published, fds[0].revents);
+    }
+}
+
 pub fn main(init: std.process.Init) !void {
     const args = init.minimal.args.vector;
+    // A non-serving lifecycle sink. No bus access, environment or secrets.
+    if (args.len == 2 and std.mem.eql(u8, std.mem.span(args[1]), "--sink")) {
+        var fds = [_]std.posix.pollfd{.{ .fd = 3, .events = std.posix.POLL.IN, .revents = 0 }};
+        var packet: [128]u8 = undefined;
+        while (c.poll(&fds, 1, -1) > 0 and c.read(3, &packet, packet.len) > 0) {}
+        _ = c.write(2, "SINK_CLOSED\n", 12);
+        return;
+    }
     if (args.len != 7 or c.geteuid() == 0 or
         !std.mem.eql(u8, std.mem.span(args[1]), "--fixture-bus") or
         !std.mem.eql(u8, std.mem.span(args[3]), "--fixture-dir") or
@@ -259,13 +264,52 @@ pub fn main(init: std.process.Init) !void {
         if (std.mem.eql(u8, std.mem.span(args[6]), @tagName(candidate))) break candidate;
     } else return error.ExplicitFixtureRequired;
 
-    var lease_bus: LeaseBus = .{};
+    var lease_bus: LeaseBus = .{ .arena = .init(allocator), .allow_publication = mode == .relay_session };
+    defer lease_bus.arena.deinit();
     var published = try publication.Publication(LeaseBus).init(allocator, &lease_bus, root, selected_id);
     defer published.deinit();
     try published.acquire();
     const lease = published.verifiedLease() orelse return error.FixtureLeaseFailed;
     const loop = try wl.EventLoop.create();
     defer loop.destroy();
+    if (mode == .offline) {
+        // Exercise the lease fence independently of transport availability.
+        // Seed pending metadata only. No child, D-Bus query or grant.
+        const supervision = @import("session/secret_service_supervision.zig");
+        var inactive: supervision.Owned = .{ .pid = 0, .handle = null, .sender = .{ .fd = null } };
+        for (0..5) |scenario| {
+            var watch = transport.Observer.init(allocator, loop);
+            defer watch.deinit();
+            watch.status = .checking;
+            watch.generation = 1;
+            watch.lease = lease;
+            watch.challenge = .{ .serial = 1, .publication_generation = 1, .lease_generation = lease.generation, .nonce = @splat(1) };
+            var owner: supervision.Relay = .{
+                .owned = &inactive,
+                .watch = .{ .observer = &watch, .address = address },
+                .watch_generation = 1,
+                .published = true,
+                .publication_generation = 1,
+                .published_lease = lease,
+            };
+            try owner.dispatchObservation(&published, 0);
+            if (owner.retired) return error.CurrentLeaseRefused;
+            switch (scenario) {
+                0 => try owner.lockChanged(true, lease),
+                1 => try owner.suspended(),
+                2 => try owner.beforePublication(),
+                3 => owner.publication_generation += 1,
+                else => {
+                    try published.close();
+                    try published.acquire();
+                },
+            }
+            try owner.dispatchObservation(&published, 0);
+            if (watch.status != .retired or watch.challenge != null or owner.watch_generation != null or
+                (scenario >= 3 and !owner.retired)) return error.ObservationSurvivedRevocation;
+        }
+        return;
+    }
     const primary = try C.open(allocator, loop, address);
     defer primary.destroy();
     const alternate = try C.open(allocator, loop, address);
@@ -280,7 +324,86 @@ pub fn main(init: std.process.Init) !void {
     defer observer.deinit();
     var stdout = std.Io.File.stdout().writer(init.io, &.{});
 
-    if (mode == .events or mode == .disconnect or mode == .sleep_owner_loss or mode == .sleep_malformed or mode == .sleep_disconnect) {
+    if (std.mem.startsWith(u8, @tagName(mode), "relay_")) {
+        const supervision = @import("session/secret_service_supervision.zig");
+        var buffer: [platform.exe.max_path]u8 = undefined;
+        const path = try std.fmt.allocPrintSentinel(allocator, "{s}", .{platform.exe.path(&buffer) orelse return error.NoSelfPath}, 0);
+        defer allocator.free(path);
+        const argv = [_:null]?[*:0]const u8{ path.ptr, "--sink" };
+        const envp = [_:null]?[*:0]const u8{};
+        var owned = (try supervision.start(@as(?*@TypeOf(published), &published), true, true, allocator, address, "org.rediwm.SecretService.ObserverSink", path, &argv, &envp)) orelse return error.NoSink;
+        defer owned.deinit();
+        var relay: supervision.Relay = .{ .owned = &owned, .watch = .{ .observer = &observer, .address = address } };
+        defer relay.stop(null) catch {};
+        if (mode == .relay_session) {
+            lease_bus.audit_revoke = &relay;
+            defer lease_bus.audit_revoke = null;
+            const compositor = try std.fmt.allocPrintSentinel(allocator, "{s}/rediwm-secret-compositor-fixture", .{root}, 0);
+            defer allocator.free(compositor);
+            var env = std.process.Environ.Map.init(allocator);
+            defer env.deinit();
+            const result = try @import("session/supervisor.zig").supervise(@TypeOf(published), .{
+                .allocator = allocator,
+                .compositor = compositor,
+                .env = &env,
+                .log_fd = 2,
+                .publication = &published,
+                .secret_relay = &relay,
+            });
+            if (result != 0 or !relay.retired or observer.reason != .lock or observer.conn != null or
+                relay.publication_generation != 1 or owned.handle != null or owned.sender.sequence.next != 2)
+                return error.SupervisorObservationFailed;
+        } else {
+            try relay.publishResult(true, published.verifiedLease());
+            if (observer.status != .checking) return error.UnboundSupervisorObserver;
+            if (mode == .relay_stale) {
+                // Destroy an outstanding Hello, then reuse the same lease.
+                const first = observer.generation;
+                try relay.beforePublication();
+                if (observer.conn != null or observer.generation == first or observer.pending != null)
+                    return error.PendingObservationSurvived;
+                try relay.publishResult(true, published.verifiedLease());
+                if (observer.challenge.?.publication_generation != 2) return error.ReusedPublication;
+            }
+            try pump(&relay, &published, &observer, .observed);
+            const observed = observer.observation orelse return error.NoObservation;
+            const sequence = owned.sender.sequence.next;
+            try relay.lockChanged(false, published.verifiedLease());
+            if (!observed.stateComplete() or observed.input_confirmed or relay.grant.pending != null or
+                relay.grant.accepted != null or sequence != owned.sender.sequence.next) return error.UnexpectedPositiveAuthority;
+
+            switch (mode) {
+                .relay_lock, .relay_sleep => {
+                    if (mode == .relay_lock) try relay.lockChanged(true, lease) else try relay.suspended();
+                    try relay.lockChanged(false, lease);
+                    if (!relay.active() or owned.sender.sequence.next != sequence + 1 or relay.observationFd() >= 0 or
+                        observer.conn != null or observer.observation != null) return error.LifecycleNotFenced;
+                    if (try relay.retirementBarrier(lease)) return error.UnexpectedPositiveAuthority;
+                },
+                .relay_owner => {
+                    try release(loop, primary);
+                    try claim(loop, alternate);
+                    try relay.dispatchObservation(&published, 0);
+                },
+                .relay_disconnect => {
+                    try stdout.interface.print("OBSERVED\n", .{});
+                    try stdout.interface.flush();
+                },
+                .relay_lease => {
+                    try published.close();
+                    try published.acquire();
+                    try relay.dispatchObservation(&published, 0);
+                },
+                .relay_stale => try lockSignal(primary, selected_path),
+                else => unreachable,
+            }
+            try pump(&relay, &published, &observer, .retired);
+            if (!relay.retired or owned.handle != null or observer.observation != null or observer.conn != null or
+                relay.published_lease != null) return error.IncompleteRetirement;
+            if (mode == .relay_owner and observer.reason != .owner_change) return error.WrongRetirementCause;
+            if (mode == .relay_stale and observer.reason != .lock) return error.WrongRetirementCause;
+        }
+    } else if (mode == .events or mode == .disconnect or mode == .sleep_owner_loss or mode == .sleep_malformed or mode == .sleep_disconnect) {
         _ = try expectObserved(loop, &observer, address, lease, 1);
         if (mode == .disconnect) {
             try stdout.interface.print("OBSERVED\n", .{});
