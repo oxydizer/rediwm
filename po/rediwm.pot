@@ -5017,7 +5017,7 @@ msgid "Image"
 msgstr ""
 
 #: src/images/app_thumbs.zig
-msgid "Image exceeds the 32 megapixel preview limit"
+msgid "Image is too large to open"
 msgstr ""
 
 #: src/images/app_thumbs.zig

@@ -66,8 +66,10 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
             break :block .{ .width = @intCast(bounds.w), .height = @intCast(bounds.h) };
         } else null;
         const photo = format == .jpeg or format == .heif;
-        const budget = if (photo) options.max_pixels_photo else options.max_pixels;
-        const limit: usize = @intCast(std.math.clamp(budget, 1, format.sourceLimit(box != null)));
+        const source_limit = format.sourceLimit(box != null);
+        // A PNG for a small box is reduced row by row: its size costs time, not memory.
+        const budget = if (format == .png and box != null) @as(i64, @intCast(source_limit)) else if (photo) options.max_pixels_photo else options.max_pixels;
+        const limit: usize = @intCast(std.math.clamp(budget, 1, source_limit));
         const result = if (box == null)
             try worker.loadFull(a, options.io, fd, format, limit)
         else

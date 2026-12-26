@@ -4,8 +4,8 @@
 const std = @import("std");
 pub const max_edge = 32768;
 pub const max_pixels = 32 * 1024 * 1024;
-/// JPEG reduces while decoding, so a source may be larger than any raster.
-pub const max_jpeg_pixels = 128 * 1024 * 1024;
+/// JPEG and PNG reduce while decoding, so a source may be larger than any raster.
+pub const max_reduced_pixels = 128 * 1024 * 1024;
 /// The most a caller may ask for at full size, as wallpapers do: about 400 MiB.
 pub const max_full_pixels = 100 * 1024 * 1024;
 
@@ -74,8 +74,9 @@ pub const Format = enum {
 
     /// The largest source this format may have when reduced to a box.
     pub fn sourceLimit(self: Format, reduced: bool) usize {
-        // JPEG decodes at a fraction, HEIC usually from its own small preview.
-        if ((self == .jpeg or self == .heif) and reduced) return max_jpeg_pixels;
+        // JPEG decodes at a fraction, PNG row by row, HEIC usually from its own
+        // small preview.
+        if ((self == .jpeg or self == .png or self == .heif) and reduced) return max_reduced_pixels;
         return if (self.photo() or self == .heif) max_full_pixels else max_pixels;
     }
 };

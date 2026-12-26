@@ -6,6 +6,7 @@ const tr = i18n.tr;
 const decoder = @import("loader.zig");
 const view = @import("view.zig");
 const cache_mod = @import("cache.zig");
+const budget = @import("budget.zig");
 const Rect = view.Rect;
 const scrollbar = @import("ui").widgets.scrollbar;
 const ui_theme = @import("ui").theme;
@@ -23,10 +24,19 @@ pub fn queueRequests(self: *App) void {
     var jobs: [8]decoder.Job = undefined;
     var job_count: usize = 0;
 
-    if (self.image == null) {
-        jobs[job_count] = .{ .index = self.selected };
-        job_count += 1;
+    // The selected image alone first: it may need much of the free memory. Its
+    // neighbors follow once it is shown, or has failed.
+    if (self.image == null and self.error_message == null) {
+        jobs[0] = .{ .index = self.selected, .selected = true };
+        self.generation = self.loader.request(jobs[0..1]);
+        return;
     }
+
+    // Neighbors tend to be the same size. Preload only as many as the cache can
+    // keep, or each would push out the one before it.
+    const shown = if (self.image) |image| image.pixels.len * @sizeOf(u32) else 0;
+    const neighbor_count = budget.preloads(self.image_cache.byte_limit, shown);
+    const per_neighbor = if (neighbor_count == 0) 0 else self.image_cache.byte_limit / neighbor_count;
 
     // Speculatively preload immediate neighbors so navigation is instant
     const pos = self.position();
@@ -37,7 +47,7 @@ pub fn queueRequests(self: *App) void {
         self.indexAt(pos -| 2),
     };
 
-    for (neighbors) |idx| {
+    for (neighbors[0..neighbor_count]) |idx| {
         if (idx == self.selected) continue;
         if (self.image_cache.contains(idx)) continue;
         var already = false;
@@ -48,7 +58,7 @@ pub fn queueRequests(self: *App) void {
             }
         }
         if (!already and job_count < jobs.len) {
-            jobs[job_count] = .{ .index = idx };
+            jobs[job_count] = .{ .index = idx, .max_raster_bytes = per_neighbor };
             job_count += 1;
         }
     }
@@ -155,11 +165,13 @@ pub fn sync(self: *App) void {
             // Only cache pixels if the file remained unchanged throughout decoding.
             if (!std.meta.eql(self.image_stamp, cache_mod.Stamp.read(self.paths[self.selected]))) self.image_stamp = null;
             self.error_message = if (result.err) |err| switch (err) {
-                error.ImageTooLarge => tr("Image exceeds the 32 megapixel preview limit"),
+                error.ImageTooLarge => tr("Image is too large to open"),
+                error.OutOfMemory => tr("Not enough memory."),
                 error.UnsupportedImage => tr("Unsupported image, missing decoder, or file unavailable"),
                 else => tr("Could not read this image"),
             } else null;
             self.dirty = true;
+            if (self.image != null or self.error_message != null) self.queueRequests();
         } else {
             // Preloaded neighbor completed: cache it for instant display when navigated to
             if (result.image) |image| {

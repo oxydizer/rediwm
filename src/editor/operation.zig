@@ -69,27 +69,11 @@ fn readInto(fd: c_int, text: *std.ArrayList(u8), hint: usize, max: usize) !void 
         }
     }
 }
-/// Memory the kernel could give a new allocation without swapping, in bytes.
-fn availableMemory() ?usize {
-    const fd = c.open("/proc/meminfo", c.O_RDONLY | c.O_CLOEXEC);
-    if (fd < 0) return null;
-    defer _ = c.close(fd);
-    var buf: [4096]u8 = undefined;
-    const got = c.read(fd, &buf, buf.len);
-    if (got <= 0) return null;
-    const info = buf[0..@intCast(got)];
-    const key = "MemAvailable:";
-    const at = std.mem.indexOf(u8, info, key) orelse return null;
-    var rest = std.mem.trimStart(u8, info[at + key.len ..], " ");
-    rest = rest[0 .. std.mem.indexOfAny(u8, rest, " \n") orelse rest.len];
-    const kib = std.fmt.parseInt(usize, rest, 10) catch return null;
-    return std.math.mul(usize, kib, 1024) catch null;
-}
 /// Opening must not push the machine into swap or the OOM killer: refuse a
 /// file that, with room to edit it, would not fit in free memory.
 fn ensureMemory(size: usize) !void {
     if (size < memory_check_floor) return;
-    const available = availableMemory() orelse return;
+    const available = platform.system.availableMemory() orelse return;
     if (size + size / 8 > available) return error.OutOfMemory;
 }
 pub const Operation = struct {
@@ -368,7 +352,7 @@ test "loading reads one buffer, keeps the BOM aside and refuses binary data earl
 }
 
 test "free memory is read from the kernel" {
-    const available = availableMemory() orelse return;
+    const available = platform.system.availableMemory() orelse return;
     try std.testing.expect(available > 1024 * 1024);
     try ensureMemory(1024);
     try std.testing.expectError(error.OutOfMemory, ensureMemory(available + memory_check_floor));

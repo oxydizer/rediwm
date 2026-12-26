@@ -43,7 +43,10 @@ pub fn load(bytes: []const u8, box: ?wire.Size, limit: usize) !Photo {
             return finish(photo, info.orientation, info.icc);
         }
     }
-    var picture = decodeWhole(bytes, limit) catch |err| {
+    // A box allows a larger source because it is reduced row by row. An interlaced
+    // PNG has to be whole first.
+    const whole = if (box != null and metadata.isPng(bytes)) @min(limit, wire.max_pixels) else limit;
+    var picture = decodeWhole(bytes, whole) catch |err| {
         info.deinit(a);
         return err;
     };

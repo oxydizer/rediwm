@@ -1,6 +1,8 @@
 const std = @import("std");
 const c = @import("c_gfx");
 const loader = @import("images/loader.zig");
+const budget = @import("images/budget.zig");
+const edit = @import("images/edit.zig");
 test {
     _ = @import("images/view.zig");
     _ = @import("images/app.zig");
@@ -81,4 +83,55 @@ test "streaming decoder enforces dimensions before full raster allocation" {
     const raster = @as([32769 * 3]u8, @splat(0));
     try std.testing.expectEqual(@as(isize, raster.len), c.write(fd, &raster, raster.len));
     try std.testing.expectError(error.ImageTooLarge, loader.load(std.testing.io, std.mem.sliceTo(&path, 0), false));
+}
+
+test "a large PNG opens at full size when memory allows, and is never preloaded" {
+    const allocator = std.testing.allocator;
+    const bytes = try @import("image_test_fixtures.zig").largePngFixture();
+    defer allocator.free(bytes);
+    var path = "/tmp/rediwm-images-large-XXXXXX".*;
+    const fd = c.mkstemp(&path);
+    try std.testing.expect(fd >= 0);
+    defer _ = c.close(fd);
+    defer _ = c.unlink(&path);
+    try @import("platform").fs.writeAll(fd, bytes);
+
+    const paths = [_][:0]const u8{std.mem.sliceTo(&path, 0)};
+    const queue = try loader.Loader.init(std.testing.io, &paths);
+    defer queue.deinit();
+
+    const preload = try finish(queue, .{ .index = 0, .max_raster_bytes = 24 << 20 });
+    try std.testing.expect(preload.image == null);
+    try std.testing.expectEqual(@as(?anyerror, error.ImageTooLarge), preload.err);
+
+    // The filmstrip reduces row by row, so it needs no such memory.
+    const tile = try finish(queue, .{ .index = 0, .thumbnail = true });
+    const small = tile.image orelse return tile.err orelse error.MissingResult;
+    defer small.deinit();
+    try std.testing.expectEqual(@as(i32, 240), small.w);
+    try std.testing.expectEqual(@as(i32, 120), small.h);
+
+    const available = @import("platform").system.availableMemory();
+    if (budget.selectedPixels(available) < 8640 * 4320) return error.SkipZigTest;
+    const shown = try finish(queue, .{ .index = 0, .selected = true });
+    const image = shown.image orelse return shown.err orelse error.MissingResult;
+    defer image.deinit();
+    try std.testing.expectEqual(@as(i32, 8640), image.w);
+    try std.testing.expectEqual(@as(i32, 4320), image.h);
+    try std.testing.expectEqual(@as(u32, 0xff125cc9), image.pixels[0]);
+    try std.testing.expectEqual(@as(u32, 0xffd35721), image.pixels[image.pixels.len - 1]);
+    const rotated = try edit.rotate(image);
+    defer rotated.deinit();
+    try std.testing.expectEqual(@as(i32, 4320), rotated.w);
+    try std.testing.expectEqual(@as(i32, 8640), rotated.h);
+    try std.testing.expectEqual(@as(u32, 0xffd35721), rotated.pixels[rotated.pixels.len - 1]);
+}
+
+fn finish(queue: *loader.Loader, job: loader.Job) !loader.Result {
+    const generation = queue.request(&.{job});
+    var wake = c.struct_pollfd{ .fd = queue.fds[0], .events = c.POLLIN, .revents = 0 };
+    try std.testing.expect(c.poll(&wake, 1, 30000) > 0);
+    const result = queue.take() orelse return error.MissingResult;
+    try std.testing.expectEqual(generation, result.generation);
+    return result;
 }

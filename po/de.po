@@ -2768,8 +2768,8 @@ msgid "Image"
 msgstr "Bild"
 
 #: src/images/app_thumbs.zig
-msgid "Image exceeds the 32 megapixel preview limit"
-msgstr "Bild überschreitet die Vorschaugrenze von 32 Megapixeln"
+msgid "Image is too large to open"
+msgstr "Das Bild ist zu groß zum Öffnen"
 
 #: src/images/app_thumbs.zig
 msgid "Images ({position}/{count})"
