@@ -20,7 +20,10 @@ on: bool = false,
 mode: Mode = .off,
 /// For the next frame.
 next: ?bool = null,
-/// The driver switches only with a new mode.
+/// A switch can go with a frame. Without atomic commits it never can, and the
+/// setting counts from the next mode change on.
+with_frames: bool = true,
+/// The driver said so for this setting.
 needs_modeset: bool = false,
 /// Failed in another way; not tried again for this state.
 gave_up: ?bool = null,
@@ -39,7 +42,12 @@ pub fn setMode(self: *Vrr, mode: Mode) bool {
     self.gave_up = null;
     self.busy = 0;
     self.debounce = .{};
-    return self.property != null;
+    return self.property != null and self.with_frames;
+}
+
+/// For Settings: the choice is saved, and waits for a new mode.
+pub fn waitsForMode(self: *const Vrr) bool {
+    return self.needs_modeset or (self.property != null and !self.with_frames);
 }
 
 /// Before each frame. Off waits half a second, so a look at another window
@@ -47,7 +55,7 @@ pub fn setMode(self: *Vrr, mode: Mode) bool {
 pub fn decide(self: *Vrr, game: bool, now_ns: u64) void {
     self.next = null;
     self.wake_ns = null;
-    if (self.property == null or self.needs_modeset) return;
+    if (self.property == null or !self.with_frames or self.needs_modeset) return;
     const wanted = switch (self.mode) {
         .always => true,
         .auto => game,
@@ -135,4 +143,11 @@ test "native refresh rate switch is bounded, whatever the driver says" {
     try t.expect(!vrr.on and !vrr.steady());
     vrr.decide(false, 2 * second);
     try t.expect(vrr.next == null and vrr.wake_ns == null);
+    // Without atomic commits a new setting asks for no frame, ever.
+    vrr = .{ .property = 1, .with_frames = false };
+    for ([_]Mode{ .always, .auto, .off, .always }) |mode| {
+        try t.expect(!vrr.setMode(mode) and vrr.waitsForMode());
+        vrr.decide(true, second);
+        try t.expect(vrr.next == null and vrr.wake_ns == null);
+    }
 }

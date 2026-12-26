@@ -819,7 +819,7 @@ fn listOutputs(server: [*c]Server, out: [*c]c.struct_desktop_output_info, capaci
             result.head = output.index;
             result.hdr_active = output.hdr != null;
             result.vrr_active = output.vrr.on;
-            result.vrr_needs_modeset = output.vrr.needs_modeset;
+            result.vrr_needs_modeset = output.vrr.waitsForMode();
             break;
         }
     }

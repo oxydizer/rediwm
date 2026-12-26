@@ -24,9 +24,10 @@ KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
 # Files that make the display fixture refuse: an errno, and how many times.
 REFUSE_COLOR, REFUSE_REQUEST, REFUSE_FLIP = "refuse color", "refuse request", "refuse flip"
 REFUSE_VRR, REFUSE_VRR_TEST = "refuse variable refresh", "refuse variable refresh test"
+REFUSE_ATOMIC = "refuse atomic"
 REFUSALS = {"REDIWM_TEST_REFUSE_COLOR": REFUSE_COLOR, "REDIWM_TEST_REFUSE_REQUEST": REFUSE_REQUEST,
             "REDIWM_TEST_REFUSE_FLIP": REFUSE_FLIP, "REDIWM_TEST_REFUSE_VRR": REFUSE_VRR,
-            "REDIWM_TEST_REFUSE_VRR_TEST": REFUSE_VRR_TEST}
+            "REDIWM_TEST_REFUSE_VRR_TEST": REFUSE_VRR_TEST, "REDIWM_TEST_REFUSE_ATOMIC": REFUSE_ATOMIC}
 KEY_F = 33
 
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
@@ -822,11 +823,12 @@ def check_night_light(clint, ui, displays, server, commands, root):
     wait(lambda: (root / REFUSE_REQUEST).read_text().split()[1] == "0", "both displays without memory")
     check_idle(server, displays)
     assert displays.count("gamma") == count
-    # At work for the ordinary flip as well: that frame waits, and no other.
+    # At work for the ordinary flip as well: that frame is offered again until
+    # it is taken, and no other goes before it.
     refuse.write_text(f"{errno.EBUSY} 1 ")
-    (root / REFUSE_FLIP).write_text(f"{errno.EBUSY} 1 ")
+    (root / REFUSE_FLIP).write_text(f"{errno.EBUSY} 5 ")
     clint.write(on.replace("temperature = 3400", "temperature = 3000"))
-    wait(lambda: displays.count("waited-flip") == 1, "a frame waited for the controller")
+    wait(lambda: displays.count("flip-busy") == 5, "a frame was offered again")
     wait(lambda: color("NATIVE-1") == color("NATIVE-2") != before, "and the color came with a later one")
     clint.write(on)
     wait(lambda: color("NATIVE-1") == color("NATIVE-2") == before, "the first color again")
@@ -852,12 +854,20 @@ def check_night_light(clint, ui, displays, server, commands, root):
     assert size() == was
     clint.write(on)
     wait(lambda: color("NATIVE-1") == color("NATIVE-2") == before and size() == was, "the previous file")
+    # The way back to neutral is refused, too. The next session still gets it,
+    # because leaving asks once more.
+    refuse.write_text(f"{errno.EINVAL} 2 ")
+    clint.write(base + '\n[night_light]\nschedule = "always"\ntemperature = 6500\n')
+    wait(lambda: refuse.read_text().split()[1] == "0", "neutral refused")
+    check_idle(server, displays)
+    assert color("NATIVE-1") == color("NATIVE-2") == before
     # Another session gets its own colors, and ours come back with us.
     commands.sendall(b"d")
     assert commands.recv(32) == b"paused"
     wait(lambda: color("NATIVE-1") == color("NATIVE-2") == WHITE, "neutral for the other session")
     # In this order: neutral before the card is closed.
     wait(lambda: ("released", 0) in displays.events[max(i for i, (action, _) in enumerate(displays.events) if action == "gamma"):], "card closed")
+    clint.write(on)
     commands.sendall(b"e")
     wait(lambda: warm("NATIVE-1") and warm("NATIVE-2"), "warm again")
     # One display is never tinted, and has its own gamma.
@@ -879,7 +889,7 @@ def check_night_light(clint, ui, displays, server, commands, root):
     wait(ui.settled, "Displays page")
 
 
-def check_adaptive_sync(clint, ui, displays, server, root):
+def check_adaptive_sync(clint, ui, displays, server, commands, root):
     """A variable rate: for a window that fills the display, always, or never."""
     def rate():
         return next((action for action, value in reversed(displays.events) if value == 1 and action in ("variable", "fixed")), "fixed")
@@ -947,6 +957,29 @@ def check_adaptive_sync(clint, ui, displays, server, root):
     assert left(REFUSE_VRR_TEST) == 8 and rate() == "fixed" and not active()
     (root / REFUSE_VRR_TEST).unlink()
     assert displays.count("enabled") == enabled, "no display went dark for it"
+    pick("Off")
+    # A driver without atomic commits, after a session switch: the setting is
+    # saved for the next mode, and no frame is drawn for it over and over.
+    def switch():
+        commands.sendall(b"d")
+        assert commands.recv(32) == b"paused"
+        commands.sendall(b"e")
+        wait(lambda: displays.count("enabled") >= enabled + 2, "both displays are back")
+        return displays.count("enabled")
+
+    (root / REFUSE_ATOMIC).write_text(f"{errno.EOPNOTSUPP} 1000000 ")
+    enabled = switch()
+    check_idle(server, displays)
+    pick("Always")
+    assert clint.output("NATIVE-1")["adaptive_sync_needs_modeset"]
+    check_idle(server, displays)
+    assert rate() == "fixed" and not active() and displays.count("enabled") == enabled
+    enabled = switch()
+    wait(lambda: rate() == "variable" and active(), "on with the next mode")
+    check_idle(server, displays)
+    (root / REFUSE_ATOMIC).unlink()
+    enabled = switch()
+    wait(lambda: rate() == "variable" and active(), "still on")
     clint.write(base.decode())
     wait(lambda: clint.output("NATIVE-1")["adaptive_sync"] == "auto", "as before")
     wait(ui.settled, "Displays page")
@@ -1056,7 +1089,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_outside_changes(clint, ui, displays)
     check_live_look(clint, ui, displays, storage)
     check_night_light(clint, ui, displays, server, commands, root)
-    check_adaptive_sync(clint, ui, displays, server, root)
+    check_adaptive_sync(clint, ui, displays, server, commands, root)
     check_spawn(clint, root)
     check_preview(clint)
     check_preview_theme(clint, displays, storage)

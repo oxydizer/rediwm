@@ -49,14 +49,6 @@ pub fn flip(fd: c_int, path: *const Path, route: ?Route, fb: u32, gamma: *Gamma,
     return result == 0;
 }
 
-/// The controller was busy for the change and then for the ordinary flip too.
-/// Waits for it, two refreshes at most, since nothing would tell when it is
-/// done; losing the frame would end the session.
-pub fn flipWaiting(fd: c_int, path: *const Path, route: ?Route, fb: u32, was_busy: bool, cookie: *anyopaque) bool {
-    if (!was_busy) return false;
-    return commit(fd, path, .{ .frame = .{ .route = route orelse return false, .fb = fb } }, c.DRM_MODE_PAGE_FLIP_EVENT, cookie) == 0;
-}
-
 pub const Change = struct {
     frame: ?struct { route: Route, fb: u32 } = null,
     table: ?struct { id: u32, blob: u32 } = null,
@@ -85,13 +77,12 @@ pub fn variableOffered(fd: c_int, connector: u32) bool {
 /// After the first modeset. Waits for the hardware, like that one. `atomic`:
 /// a switch can go with a frame.
 pub fn startRate(self: *Vrr, fd: c_int, path: *const Path, mode: Vrr.Mode, atomic: bool) void {
-    self.* = .{ .mode = mode };
+    self.* = .{ .mode = mode, .with_frames = atomic };
     const enabled = property(fd, path.crtc, c.DRM_MODE_OBJECT_CRTC, "VRR_ENABLED") orelse return;
     self.on = enabled.value != 0;
     const capable = variableOffered(fd, path.connector);
     if (capable or self.on) setRate(self, fd, path, enabled.id, capable and mode == .always);
     if (capable or self.on) self.property = enabled.id;
-    self.needs_modeset = !atomic;
 }
 
 /// The next session must not inherit it.

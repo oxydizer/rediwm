@@ -364,18 +364,17 @@ int drmModeSetCrtc(int fd, uint32_t crtc, uint32_t fb, uint32_t x, uint32_t y,
 }
 
 // An errno while the controller is at work.
-int fixture_busy(void) __attribute__((weak));
-int fixture_flip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data, bool waited);
+int fixture_busy(uint32_t crtc) __attribute__((weak));
+int fixture_flip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data);
 
 int drmModePageFlip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data) {
-  int error = settings_app && fixture_busy ? fixture_busy() : 0;
-  if (error) { errno = error; return -error; }
-  return fixture_flip(fd, crtc, fb, flags, data, false);
+  int error = settings_app && fixture_busy ? fixture_busy(crtc) : 0;
+  if (error) { event("flip-busy", head(crtc)); errno = error; return -error; }
+  return fixture_flip(fd, crtc, fb, flags, data);
 }
 
-int fixture_flip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data, bool waited) {
+int fixture_flip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data) {
   unsigned index = head(crtc);
-  if (waited) event("waited-flip", index);
   assert(fd == card && flags == DRM_MODE_PAGE_FLIP_EVENT && !queued[index]);
   if (!strcmp(scenario, "bypass")) {
     flipping = fb;

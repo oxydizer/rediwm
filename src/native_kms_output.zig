@@ -103,6 +103,11 @@ pub const Controller = struct {
     timed_variable: bool = false,
     // The display went from HDR to SDR, which has a table again.
     gamma_due: bool = false,
+    // A frame the controller had no time for. It counts as pending, and its
+    // flip is asked for again by a one-shot timer.
+    held: ?u32 = null,
+    held_left: u8 = 0,
+    held_timer: ?*c.wl_event_source = null,
     feedback: c.struct_wl_list = .{},
     sequence: u64 = 0,
     lock_epoch: u64 = 0,
@@ -141,9 +146,11 @@ pub const Controller = struct {
 
     fn startTiming(self: *Controller) void {
         self.move_latency = .{};
-        self.timing = Timing.Trace.init(nowNs(), @intCast(@max(0, self.path.mode.refresh_mhz)));
-        self.timing.target_enabled = self.kms.target_timing_enabled;
-        if (self.kms.move_probe_enabled and self.path.mode.refresh_mhz > 0)
+        // A variable rate has no period and no next refresh to be late for.
+        const variable = self.timed_variable;
+        self.timing = Timing.Trace.init(nowNs(), if (variable) 0 else @intCast(@max(0, self.path.mode.refresh_mhz)));
+        self.timing.target_enabled = self.kms.target_timing_enabled and !variable;
+        if (self.kms.move_probe_enabled and self.path.mode.refresh_mhz > 0 and !variable)
             self.move_latency.period_ns = 1_000_000_000_000 / @as(u64, @intCast(self.path.mode.refresh_mhz));
         self.timing.fence_enabled = self.kms.fence_timing_enabled;
         self.timing.causal_enabled = self.kms.causal_enabled;
@@ -228,6 +235,9 @@ pub const Controller = struct {
     // Leave scanout before any controller releases its buffers.
     pub fn stop(self: *Controller) void {
         const server = self.kms.server;
+        if (self.held_timer) |timer| _ = c.wl_event_source_remove(timer);
+        self.held_timer = null;
+        self.held = null;
         // The next session must not inherit our colors.
         if (self.enabled) Frame.stopRate(&self.vrr, self.kms.fd, &self.path);
         self.gamma.forget(self.kms.fd);
@@ -356,14 +366,50 @@ pub const Controller = struct {
             break :probe if (queried) .{ .sequence = sequence, .vblank_ns = vblank_ns, .queried_ns = returned } else null;
         } else null;
         const queued_at = if (self.kms.timing_enabled) nowNs() else 0;
-        const ok = Frame.flip(self.kms.fd, &self.path, self.route, fb, &self.gamma, &self.vrr, &self.was_busy, self) or
-            c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self) == 0 or
-            Frame.flipWaiting(self.kms.fd, &self.path, self.route, fb, self.was_busy, self);
+        const ok = Frame.flip(self.kms.fd, &self.path, self.route, fb, &self.gamma, &self.vrr, &self.was_busy, self) or ordinary: {
+            const result = c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self);
+            if (result == 0) break :ordinary true;
+            if (result != Frame.busy or !self.was_busy or !self.hold(fb)) break :ordinary false;
+            // Not in the controller yet, so there is no refresh to expect.
+            if (self.kms.timing_enabled) self.timing.accepted(queued_at);
+            if (self.kms.move_probe_enabled) self.move_queue_ns = queued_at;
+            return true;
+        };
         if (ok and self.kms.move_probe_enabled) self.move_queue_ns = queued_at;
         if (ok and self.kms.timing_enabled) {
             if (self.timing.target_enabled) self.timing.acceptedTarget(sample, queued_at, nowNs()) else self.timing.accepted(queued_at);
         }
         return ok;
+    }
+
+    // Busy for the color and for the ordinary flip too. No event tells when
+    // that is over, and losing the frame would end the session.
+    fn hold(self: *Controller, fb: u32) bool {
+        if (self.held_timer == null)
+            self.held_timer = c.wl_event_loop_add_timer(c.wl_display_get_event_loop(self.kms.server.display), heldAgain, self);
+        const timer = self.held_timer orelse return false;
+        if (c.wl_event_source_timer_update(timer, 2) != 0) return false;
+        self.held = fb;
+        self.held_left = 50;
+        return true;
+    }
+
+    fn heldAgain(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Controller = @ptrCast(@alignCast(data.?));
+        const fb = self.held orelse return 0;
+        const at = if (self.kms.timing_enabled) nowNs() else 0;
+        const result = c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self);
+        if (result == 0) {
+            self.held = null;
+            if (self.timing.pending) |*frame| frame.queue_ns = at;
+            return 0;
+        }
+        self.held_left -= 1;
+        if (result == Frame.busy and self.held_left != 0 and c.wl_event_source_timer_update(self.held_timer, 2) == 0) return 0;
+        std.debug.print("native KMS: {s} took no frame, error={d}\n", .{ std.mem.sliceTo(&self.path.mode.name, 0), result });
+        self.held = null;
+        c.desktop_session_failed(self.kms.server);
+        return 0;
     }
 
     fn submitGpu(self: *Controller, fb: u32) bool {
@@ -832,8 +878,11 @@ pub const Controller = struct {
         // Extend the kernel's wrapping 32-bit counter.
         self.sequence += sequence -% @as(u32, @truncate(self.sequence));
         const kernel_ns = @as(u64, seconds) * std.time.ns_per_s + ns;
-        if (self.kms.timing_enabled) self.timing.presented(self.sequence, kernel_ns, callback_ns);
-        if (self.kms.move_probe_enabled) self.move_latency.presented(kernel_ns, callback_ns);
+        // The frame that switched the rate belongs to neither: it is reported
+        // as abandoned, just before the marker of the new rate.
+        const switched = self.timed_variable != self.vrr.on;
+        if (self.kms.timing_enabled and !switched) self.timing.presented(self.sequence, kernel_ns, callback_ns);
+        if (self.kms.move_probe_enabled and !switched) self.move_latency.presented(kernel_ns, callback_ns);
         const rate = self.path.mode.refresh_mhz;
         // Without a fixed rate there is no interval to announce.
         const interval: u32 = if (rate > 0 and !self.vrr.on) @truncate(1_000_000_000_000 / @as(u64, @intCast(rate))) else 0;

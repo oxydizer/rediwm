@@ -66,6 +66,8 @@ pub fn init(self: *Gamma, fd: c_int, path: *const Path, atomic: bool) void {
 /// Waits for the hardware. For a display that just started, or is about to stop.
 pub fn setNow(self: *Gamma, fd: c_int, path: *Path, source: Source) void {
     self.forget(fd);
+    // What a running display refused can work now, and must be tried.
+    self.refused = null;
     if (self.atomic) |atomic| {
         if (!self.prepare(fd, path, source)) return;
         const next = self.next.?;
@@ -75,6 +77,8 @@ pub fn setNow(self: *Gamma, fd: c_int, path: *Path, source: Source) void {
             return self.forget(fd);
         }
         self.forget(fd);
+        // `current` stays: the controller still has what it had.
+        if (self.legacy_size == 0) return self.failed(path, "set");
     }
     var values = Values.create(self.legacy_size) orelse return;
     defer values.destroy();
