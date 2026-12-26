@@ -113,7 +113,7 @@ pub const Manager = struct {
         try conn.register(.{ .path = bus_path, .interface = bus_interface, .member = "CloseNotification", .owner = self, .callback = dbus_handlers.handleCloseNotification });
         try settings_portal.register(conn, self.server);
         try @import("../session/file_manager_service.zig").register(conn, self.server);
-        try @import("../session/screensaver_service.zig").register(conn, self.server);
+        if (self.server.idle) |idle| try idle.serveScreenSaver(conn);
         self.file_chooser = try @import("../session/file_chooser.zig").Manager.create(self.server, conn);
         // Both services share this connection. Preserve chooser cleanup and
         // retire quiet notification actions immediately at bus EOF.
@@ -739,7 +739,7 @@ fn onHello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.F
     if (mgr.file_chooser) |chooser| chooser.start();
     settings_portal.requestName(conn);
     @import("../session/file_manager_service.zig").requestName(conn);
-    @import("../session/screensaver_service.zig").start(conn, mgr.server);
+    if (mgr.server.idle) |idle| @import("../session/screensaver_service.zig").start(conn, &idle.screen_saver);
     settings_portal.startWatching(conn, mgr.server);
     _ = @import("../tray.zig").Tray.create(mgr.server, conn) catch |err| {
         log.warn("could not initialize application tray: {}", .{err});

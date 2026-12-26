@@ -213,6 +213,9 @@ int run_kms(int fd, const char *path, const char *socket, const struct desktop_h
 int run_nested(const char *parent, const char *socket, const struct desktop_host *host);
 
 bool desktop_hardware_active(void *server);
+void desktop_keep_awake(void *server, bool awake);
+/* As if there had been input. */
+void desktop_note_activity(void *server);
 bool desktop_keyboard_group_available(void *server);
 bool desktop_set_keyboard_group(void *server, uint32_t group);
 bool desktop_pointer_settings_available(void *server);

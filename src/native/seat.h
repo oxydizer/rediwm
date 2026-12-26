@@ -58,6 +58,8 @@ struct seat {
   struct clipboard clipboard, primary;
   struct wl_list watches, inhibitors;
   bool inhibited;
+  /* Asked for over D-Bus, without a surface. */
+  bool held_awake;
   struct activation activation;
   struct pointer_protocols protocols;
   struct cursor cursor;

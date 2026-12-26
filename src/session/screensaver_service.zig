@@ -5,13 +5,12 @@
 //! video that resumes while the pointer is elsewhere would let the display
 //! blank. It also calls this interface when the name has an owner, as do SDL,
 //! mpv, VLC and xdg-desktop-portal-gtk's Inhibit backend (Firefox, Flatpak).
-//! Inhibitors live in the IdleManager and go when their sender leaves the bus.
+//! Inhibitors go when their sender leaves the bus. The classic session and the
+//! native one each say what they do about them (`Port`).
 const std = @import("std");
 const dbus = @import("dbus");
 const wire = dbus.wire;
-const Server = @import("../Server.zig");
-const IdleManager = @import("idle.zig").IdleManager;
-const gpa = @import("../main.zig").gpa;
+const gpa = std.heap.c_allocator;
 const log = std.log.scoped(.screensaver_service);
 
 const bus_name = "org.freedesktop.ScreenSaver";
@@ -20,8 +19,22 @@ const object_paths = .{ "/org/freedesktop/ScreenSaver", "/ScreenSaver" };
 const dbus_name = "org.freedesktop.DBus";
 const dbus_path = "/org/freedesktop/DBus";
 
-pub fn register(conn: *dbus.Connection, server: *Server) !void {
-    const idle = server.idle orelse return;
+/// The session. Has to stay in place while the connection lives.
+pub const Port = struct {
+    context: *anyopaque,
+    /// `error.TooManyInhibitors`, or a nonzero cookie. `owner` is a unique
+    /// bus name.
+    inhibit: *const fn (*anyopaque, owner: []const u8, app: []const u8, reason: []const u8) anyerror!u32,
+    /// Only a cookie that `owner` holds.
+    release: *const fn (*anyopaque, owner: []const u8, cookie: u32) void,
+    /// A client left the bus, with whatever it held.
+    left: *const fn (*anyopaque, owner: []const u8) void,
+    activity: *const fn (*anyopaque) void,
+    /// The displays are off.
+    active: *const fn (*anyopaque) bool,
+};
+
+pub fn register(conn: *dbus.Connection, port: *Port) !void {
     inline for (object_paths) |path| {
         inline for (.{
             .{ "Inhibit", inhibit },
@@ -29,15 +42,14 @@ pub fn register(conn: *dbus.Connection, server: *Server) !void {
             .{ "SimulateUserActivity", simulateUserActivity },
             .{ "GetActive", getActive },
         }) |method| {
-            try conn.register(.{ .path = path, .interface = bus_name, .member = method[0], .owner = idle, .callback = method[1] });
+            try conn.register(.{ .path = path, .interface = bus_name, .member = method[0], .owner = port, .callback = method[1] });
         }
     }
 }
 
 /// After Hello: follow departing clients, then take the name.
-pub fn start(conn: *dbus.Connection, server: *Server) void {
-    const idle = server.idle orelse return;
-    _ = conn.subscribe(.{ .sender = dbus_name, .path = dbus_path, .interface = dbus_name, .member = "NameOwnerChanged", .owner = idle, .callback = nameOwnerChanged }, null, null) catch |err| {
+pub fn start(conn: *dbus.Connection, port: *Port) void {
+    _ = conn.subscribe(.{ .sender = dbus_name, .path = dbus_path, .interface = dbus_name, .member = "NameOwnerChanged", .owner = port, .callback = nameOwnerChanged }, null, null) catch |err| {
         // Without departures an inhibitor could outlive its client.
         log.warn("cannot follow bus clients ({}); not serving {s}", .{ err, bus_name });
         return;
@@ -63,19 +75,19 @@ fn onRequestName(_: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Fa
     if (code != 1 and code != 4) log.info("{s} is served by another process", .{bus_name});
 }
 
-fn manager(owner: ?*anyopaque) *IdleManager {
+fn portOf(owner: ?*anyopaque) *Port {
     return @ptrCast(@alignCast(owner.?));
 }
 
 fn inhibit(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
-    const idle = manager(owner);
+    const port = portOf(owner);
     if (!std.mem.eql(u8, msg.headers.signature, "ss")) return error.InvalidArguments;
     const sender = msg.headers.sender orelse return error.InvalidArguments;
     var reader = msg.body;
     const app = try reader.string();
     const reason = try reader.string();
     try reader.done();
-    const cookie = idle.addBusInhibitor(gpa, sender, app, reason) catch |err| switch (err) {
+    const cookie = port.inhibit(port.context, sender, app, reason) catch |err| switch (err) {
         error.TooManyInhibitors => {
             try conn.replyError(msg, "org.freedesktop.DBus.Error.LimitsExceeded", "Too many inhibitors");
             return;
@@ -89,30 +101,32 @@ fn inhibit(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void 
 }
 
 fn uninhibit(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
-    const idle = manager(owner);
+    const port = portOf(owner);
     if (!std.mem.eql(u8, msg.headers.signature, "u")) return error.InvalidArguments;
     const sender = msg.headers.sender orelse return error.InvalidArguments;
     var reader = msg.body;
     const cookie = try reader.uint32();
     try reader.done();
     // Unknown or foreign cookies succeed silently, as on KDE.
-    _ = idle.removeBusInhibitor(gpa, sender, cookie);
+    port.release(port.context, sender, cookie);
     const empty: wire.Writer = .{ .allocator = gpa };
     try conn.reply(msg, "", &empty);
 }
 
 fn simulateUserActivity(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     if (msg.headers.signature.len != 0) return error.InvalidArguments;
-    manager(owner).notifyActivity(.virtual);
+    const port = portOf(owner);
+    port.activity(port.context);
     const empty: wire.Writer = .{ .allocator = gpa };
     try conn.reply(msg, "", &empty);
 }
 
 fn getActive(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     if (msg.headers.signature.len != 0) return error.InvalidArguments;
+    const port = portOf(owner);
     var body: wire.Writer = .{ .allocator = gpa };
     defer body.deinit();
-    try body.boolean(manager(owner).isBlanked());
+    try body.boolean(port.active(port.context));
     try conn.reply(msg, "b", &body);
 }
 
@@ -122,5 +136,6 @@ fn nameOwnerChanged(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) 
     const name = try reader.string();
     _ = try reader.string();
     const new_owner = try reader.string();
-    if (new_owner.len == 0 and name.len > 0 and name[0] == ':') manager(owner).dropBusOwner(gpa, name);
+    const port = portOf(owner);
+    if (new_owner.len == 0 and name.len > 0 and name[0] == ':') port.left(port.context, name);
 }

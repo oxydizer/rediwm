@@ -1,6 +1,10 @@
 """Private login-manager tests. No real login bus, GPU, input device or suspend."""
+import json
+from pathlib import Path
 import select
 import socket
+import sys
+import time
 
 from ipc_client import stop_process
 from power import FakeLines, start_fake
@@ -29,6 +33,9 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
     with open(env["REDIWM_CONFIG"], "a") as config:
         config.write(f'[compositor]\nlock_on_suspend = {"true" if scenario == "sleep" else "false"}\n'
                      '[theme]\nlock_bg = "#183756"\n')
+    if scenario == "awake":
+        # A verified login, whose apps are on the same private bus.
+        driver_env.update(REDIWM_SESSION_PRIMARY="1", DBUS_SESSION_BUS_ADDRESS=address)
     return FakeLines(mock), reports
 
 
@@ -68,3 +75,99 @@ def check(display, scenario, lines, reports):
     assert {display.event("disabled"), display.event("disabled")} == {0, 1}
     assert display.event("released") == 0
     print(f"Native {scenario} passed: session isolation, LockedHint, dual-head coverage and ignored Unlock")
+
+
+SAVER = r"""
+import json, sys
+from gi.repository import Gio, GLib
+address, name = sys.argv[1], "org.freedesktop.ScreenSaver"
+flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+apps = {}
+for line in sys.stdin:
+    app, member, path, signature, arguments = json.loads(line)
+    if member == "leave":
+        apps.pop(app).close_sync(None)
+        reply = ()
+    else:
+        if app not in apps:
+            apps[app] = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
+        value = GLib.Variant(signature, tuple(arguments)) if signature else None
+        try:
+            reply = apps[app].call_sync(name, path, name, member, value, None, Gio.DBusCallFlags.NONE, 3000, None).unpack()
+        except GLib.Error as error:
+            reply = error.message
+    print(json.dumps(reply), flush=True)
+"""
+
+
+def check_awake(display, launch, env, child, address):
+    """Apps keep the session awake over the session bus."""
+    from idle import build_client
+    from seat import Observer
+    folder = Path(env["HOME"]) / "idle"
+    folder.mkdir()
+    build_client(folder)
+    watcher = Observer(launch([folder / "client"], env=dict(env, WAYLAND_DISPLAY=child)))
+    apps = launch([sys.executable, "-c", SAVER, address], env=env)
+
+    def draw():
+        while select.select([display.control], [], [], .05)[0]:
+            display.complete((display.event("queued") - 1) // 2)
+
+    def expect(line):
+        deadline = time.monotonic() + 5
+        while not watcher.pending and not select.select([watcher.process.stdout], [], [], 0)[0]:
+            assert time.monotonic() < deadline, line
+            draw()
+        watcher.expect(line)
+
+    def command(action, reply):
+        watcher.process.stdin.write(action + "\n")
+        watcher.process.stdin.flush()
+        expect(reply)
+
+    def quiet():
+        draw()
+        assert not watcher.pending and not select.select([watcher.process.stdout], [], [], .5)[0], watcher.events
+
+    def ask(app, member, signature=None, *arguments, path="/org/freedesktop/ScreenSaver"):
+        apps.stdin.write(json.dumps([app, member, path, signature, arguments]) + "\n")
+        apps.stdin.flush()
+        assert select.select([apps.stdout], [], [], 5)[0], member
+        return json.loads(apps.stdout.readline())
+
+    expect("ready")
+    command("watch 100", "watching")
+    expect("idled")
+    # The name appears a moment after the start.
+    deadline = time.monotonic() + 5
+    while ask("game", "GetActive") != [False]:
+        assert time.monotonic() < deadline, "the name has no owner"
+        time.sleep(.05)
+    cookie, = ask("game", "Inhibit", "(ss)", "a game", "a gamepad is no input")
+    assert cookie
+    expect("resumed")
+    quiet()
+    # Someone else's cookie does nothing. Two apps, and the last one counts.
+    assert ask("video", "UnInhibit", "(u)", cookie) == []
+    quiet()
+    assert ask("video", "Inhibit", "(ss)", "a video", "", path="/ScreenSaver")[0] not in (0, cookie)
+    assert ask("game", "UnInhibit", "(u)", cookie) == []
+    quiet()
+    # It leaves, or crashes, without a word.
+    ask("video", "leave")
+    expect("idled")
+    assert ask("game", "SimulateUserActivity") == []
+    expect("resumed")
+    expect("idled")
+    # One app cannot ask without end.
+    assert all(ask("game", "Inhibit", "(ss)", "a", "b") for _ in range(256))
+    assert "Too many" in ask("game", "Inhibit", "(ss)", "a", "b")
+    ask("game", "leave")
+    watcher.process.terminate()
+    display.server.terminate()
+    while display.server.poll() is None:
+        if select.select([display.control], [], [], .1)[0]:
+            display.control.recv(128)
+    assert display.server.wait() == 0
+    print("Native keep-awake passed: two apps, someone else's cookie, a client that leaves, activity and the limit")
