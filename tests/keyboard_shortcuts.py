@@ -453,6 +453,8 @@ def run():
                 wait_until(lambda: commands() == {command_id: shell_command}, "edited command autosave failed")
                 assert commands() == {command_id: shell_command}
                 assert mode_bindings()["Super+F12"] == action
+                # Saved, but the compositor may not have read the file yet.
+                ipc.reload_config()
                 chord("F12")
                 expect_command_output("shell result")
 
