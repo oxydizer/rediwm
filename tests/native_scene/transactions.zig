@@ -445,6 +445,7 @@ test "live native Wayland pinning preserves owner order, focus, geometry and loc
     const server = &fixture.server;
     const surfaces = &fixture.surfaces;
     server.desktop_input = &host;
+    server.x11_scale = 1;
     c.wl_list_init(&server.popups);
     server.head_count = 1;
     server.heads[0].box = .{ .width = 100, .height = 100 };
@@ -465,7 +466,13 @@ test "live native Wayland pinning preserves owner order, focus, geometry and loc
         c.tree_commit(&surfaces[i], true);
         surfaces[i].visual.outputs = 1;
     }
-    try expect(surfaces[1].window_rules == c.DESKTOP_RULE_PINNED | c.DESKTOP_RULE_FLOAT);
+    try expect(surfaces[1].window_rules == (c.DESKTOP_RULE_PINNED | c.DESKTOP_RULE_FLOAT));
+    c.tree_stack(server);
+    const at = 3 * 256;
+    var sx: c.wl_fixed_t = undefined;
+    var sy: c.wl_fixed_t = undefined;
+    // Later ordinary maps cannot obscure an already pinned window.
+    try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, &surfaces[1]));
     try expect(c.window_set_owner(&surfaces[1], &surfaces[0]));
     try expect(c.window_set_owner(&surfaces[2], &surfaces[1]));
     // The ancestor is ordinary; the pinned child and its descendant stay
@@ -475,9 +482,6 @@ test "live native Wayland pinning preserves owner order, focus, geometry and loc
     const bounds = c.window_bounds(&surfaces[1]);
     c.window_raise(&surfaces[3]);
     c.tree_stack(server);
-    const at = 3 * 256;
-    var sx: c.wl_fixed_t = undefined;
-    var sy: c.wl_fixed_t = undefined;
     try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, &surfaces[2]));
     try expect(surfaces[1].tree.*.node.link.next == &surfaces[2].tree.*.node.link);
     try expect(server.focused_window == surfaces[3].map_id and std.meta.eql(bounds, c.window_bounds(&surfaces[1])));
@@ -486,6 +490,18 @@ test "live native Wayland pinning preserves owner order, focus, geometry and loc
     c.tree_stack(server);
     try expect(c.wl_list_empty(&server.stack) != 0);
     server.locker = null;
+    // Workspace membership is independent of pinning and the dialog chain.
+    server.workspace_enabled = true;
+    server.workspace_id = 2;
+    surfaces[3].workspace_id = 2;
+    c.window_refresh(server);
+    c.tree_stack(server);
+    try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, &surfaces[3]));
+    server.workspace_id = 1;
+    surfaces[3].workspace_id = 1;
+    c.window_refresh(server);
+    c.tree_stack(server);
+    try expect(c.surface_at(server, at, at, &sx, &sy) == @as([*c]Surface, &surfaces[2]));
     // Changing title re-resolves rules, releases the pinned class, and a
     // normal window can raise above the former pinned group again.
     req.set_title.?(null, surfaces[1].top, "Normal");
