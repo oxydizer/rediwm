@@ -10,9 +10,13 @@ const Mapping = c.struct_touch_mapping;
 const Box = c.struct_rediwm_snap;
 const Name = @FieldType(c.struct_output_mode, "name");
 
+/// Never reused, unlike an address: a stale request finds no device.
+var next_token: u64 = 0;
+
 const Touch = struct {
     link: c.struct_wl_list,
     device: ?*Device,
+    token: u64,
     info: c.struct_touch_info,
     wanted: Name = @splat(0),
     configured: bool = false,
@@ -109,7 +113,8 @@ fn resolve(touches: *Touches, touch: *Touch) void {
 
 export fn direct_touch_added(touches: *Touches, device: ?*Device, collision: *bool) bool {
     const touch = allocator.create(Touch) catch return false;
-    touch.* = .{ .link = undefined, .device = c.libinput_device_ref(device), .info = .{} };
+    next_token += 1;
+    touch.* = .{ .link = undefined, .token = next_token, .device = c.libinput_device_ref(device), .info = .{} };
     touches.host.*.touch_info.?(touches.host.*.context, device, &touch.info);
     const info = &touch.info;
     info.id[info.id.len - 1] = 0;
@@ -128,6 +133,33 @@ export fn direct_touch_added(touches: *Touches, device: ?*Device, collision: *bo
     c.wl_list_insert(&touches.devices, &touch.link);
     resolve(touches, touch);
     return true;
+}
+
+/// Resolve each device from the current host preferences.
+pub fn refresh(touches: *Touches) void {
+    var it = Iterator.init(&touches.devices);
+    while (it.next()) |touch| resolve(touches, touch);
+}
+
+/// Live devices for Settings, with the output each one works on.
+pub fn list(touches: *Touches, server: *const c.struct_server, out: []c.struct_desktop_input_device) usize {
+    var count: usize = 0;
+    var it = Iterator.init(&touches.devices);
+    while (it.next()) |touch| {
+        if (count == out.len) break;
+        const item = &out[count];
+        item.* = .{ .token = touch.token, .handle = touch.device, .touch = true };
+        if (!touch.ambiguous) item.id = touch.info.id;
+        var mapping: Mapping = undefined;
+        if (direct_touch_select(&server.heads, server.head_count, server.logical, touch.configured, &touch.wanted, touch.info.reported, &touch.info.reported_output, &mapping)) {
+            item.touch_mapped = true;
+            if (mapping.output) for (server.heads[0..server.head_count]) |*head| {
+                if (std.meta.eql(head.box, mapping.box)) item.output = head.mode.name;
+            };
+        }
+        count += 1;
+    }
+    return count;
 }
 
 export fn direct_touch_removed(touches: *Touches, device: ?*Device) bool {

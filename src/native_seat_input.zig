@@ -181,6 +181,7 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
         seat.press_serial = 0;
         seat.menu_press_serial = 0;
         grab.end(seat, false);
+        settled(seat);
     }
     if (seat.desktop_grab) {
         const host = focus.hostOf(seat).?;
@@ -265,7 +266,16 @@ fn release(seat: *Seat, code: u32) bool {
     const index = std.mem.findScalar(u32, keys, code) orelse return false;
     keys[index] = keys[keys.len - 1];
     seat.keys.size -= @sizeOf(u32);
+    if (seat.keys.size == 0) settled(seat);
     return true;
+}
+
+// A changed keymap or button mapping may have waited for this release.
+fn settled(seat: *Seat) void {
+    const server: *c.struct_server = seat.server;
+    if (!server.settings_waiting) return;
+    server.settings_waiting = false;
+    @import("native_state_note.zig").changed(server);
 }
 
 // Escape cancels a grab or drag. Its release is swallowed with it.

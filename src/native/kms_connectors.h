@@ -4,6 +4,12 @@
 #include "output.h"
 
 struct desktop_host;
+struct desktop_output_info;
+// Every connected output, those switched off in the settings included.
+struct kms_inventory {
+  size_t count;
+  struct desktop_output_info *outputs; // MAX_HEADS
+};
 struct kms_path {
   uint32_t connector, crtc, crtc_index;
   float hdr_white;
@@ -11,5 +17,5 @@ struct kms_path {
   struct output_mode mode;
 };
 
-int kms_discover(int fd, bool require_idle, const struct desktop_host *, struct kms_path paths[MAX_HEADS]);
-int kms_discover_managed(int fd, const struct desktop_host *, struct kms_path paths[MAX_HEADS]);
+int kms_discover(int fd, bool require_idle, const struct desktop_host *, struct kms_path paths[MAX_HEADS], struct kms_inventory *);
+int kms_discover_managed(int fd, const struct desktop_host *, struct kms_path paths[MAX_HEADS], struct kms_inventory *);

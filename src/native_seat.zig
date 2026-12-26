@@ -46,12 +46,77 @@ export fn desktop_pointer_settings_available(server: *Server) bool {
     return desktop_hardware_active(server) and server.direct_input_owner != null and server.refresh_pointer_settings != null;
 }
 
-export fn desktop_refresh_pointer_settings(server: *Server) bool {
+export fn desktop_pointer_settings_idle(server: *Server) bool {
     if (!desktop_pointer_settings_available(server)) return false;
     const seat: *Seat = server.seat orelse return false;
-    if (seat.buttons != 0 or seat.grab.target != null or seat.transfer != null or c.popup_grab(server) != null) return false;
+    return seat.buttons == 0 and seat.grab.target == null and seat.transfer == null and c.popup_grab(server) == null;
+}
+
+export fn desktop_refresh_pointer_settings(server: *Server) bool {
+    if (!desktop_pointer_settings_idle(server)) {
+        server.settings_waiting = true;
+        return false;
+    }
     server.refresh_pointer_settings.?(server.direct_input_owner);
     return true;
+}
+
+// The same moment as for pointers, and no key may be down: a new keymap or
+// state would lose its release.
+export fn desktop_refresh_keyboard(server: *Server) bool {
+    if (!desktop_hardware_active(server) or server.direct_input_owner == null or server.refresh_keyboard == null) return false;
+    const seat: *Seat = server.seat orelse return false;
+    if (seat.keys.size != 0 or seat.grab.target != null) {
+        server.settings_waiting = true;
+        return false;
+    }
+    return server.refresh_keyboard.?(server.direct_input_owner);
+}
+
+export fn desktop_input_devices(server: *Server, out: [*c]c.struct_desktop_input_device, capacity: usize) usize {
+    if (server.direct_input_owner == null) return 0;
+    return if (server.input_devices) |list| list(server.direct_input_owner, out, capacity) else 0;
+}
+
+// The backend names what is connected; the layout has where it is shown.
+export fn desktop_outputs(server: *Server, out: [*c]c.struct_desktop_output_info, capacity: usize) usize {
+    const backend = server.backend;
+    const count = if (backend != null and backend.*.outputs != null) backend.*.outputs.?(server, out, capacity) else blk: {
+        const heads = @min(server.head_count, capacity);
+        for (server.heads[0..heads], out[0..heads], 0..) |*head, *info, index| {
+            info.* = std.mem.zeroes(c.struct_desktop_output_info);
+            info.name = head.mode.name;
+            info.enabled = true;
+            info.head = @intCast(index);
+        }
+        break :blk heads;
+    };
+    for (out[0..count]) |*info| {
+        if (!info.enabled or info.head >= server.head_count) continue;
+        const head = &server.heads[info.head];
+        info.x = head.box.x;
+        info.y = head.box.y;
+        info.logical_width = head.box.width;
+        info.logical_height = head.box.height;
+        info.width = head.mode.width;
+        info.height = head.mode.height;
+        info.refresh_mhz = head.mode.refresh_mhz;
+        info.scale = head.mode.scale;
+        info.transform = head.mode.transform;
+    }
+    return count;
+}
+
+export fn desktop_outputs_apply(server: *Server) c.enum_desktop_outputs_result {
+    const backend = server.backend;
+    if (backend == null) return c.OUTPUTS_UNAVAILABLE;
+    const apply = backend.*.apply_outputs orelse return c.OUTPUTS_UNAVAILABLE;
+    return @intCast(apply(server));
+}
+
+export fn desktop_repaint(server: *Server) void {
+    server.full_repaint = true;
+    @import("native_repaint_origin.zig").emit(server, .auto_layout_desktop_layout_workspace_toggle);
 }
 
 export fn seat_begin_drag(seat: *Seat) void {

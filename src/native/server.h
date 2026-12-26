@@ -13,6 +13,8 @@
 struct graphics;
 struct gpu_image;
 struct desktop_idle_sample;
+struct desktop_output_info;
+struct desktop_input_device;
 
 enum { WIDTH = 320, HEIGHT = 240, MAX_SIDE = 4096 };
 struct server;
@@ -26,6 +28,9 @@ struct native_output {
   bool (*start)(struct server *);
   void (*finish)(struct server *);
   bool (*paint_cursor)(struct server *, unsigned head, struct surface *window, pixman_image_t *);
+  // Optional. Displays that are off are only known to the backend.
+  size_t (*outputs)(struct server *, struct desktop_output_info *, size_t capacity);
+  int (*apply_outputs)(struct server *);
 };
 
 struct server {
@@ -96,6 +101,9 @@ struct server {
   void *direct_input_owner;
   bool (*change_keyboard_group)(void *, uint32_t);
   void (*refresh_pointer_settings)(void *);
+  bool (*refresh_keyboard)(void *);
+  size_t (*input_devices)(void *, struct desktop_input_device *, size_t capacity);
+  bool settings_waiting; // for held keys or buttons, to change what they mean
   uint32_t direct_keyboard_group; // confirmed locked layout across seat pauses
   struct surface *drag_icon;
   void (*sync_focus)(struct seat *);
