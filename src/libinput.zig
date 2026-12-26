@@ -14,20 +14,11 @@ const backend_identity = @import("libinput_identity.zig");
 
 pub const Identity = identity.Identity;
 pub const Kind = presentation.Kind;
-const extended = @import("libinput_extended.zig");
-pub const SetResult = extended.SetResult;
-
-fn result(status: c.enum_libinput_config_status) SetResult {
-    return switch (status) {
-        c.LIBINPUT_CONFIG_STATUS_SUCCESS => .applied,
-        c.LIBINPUT_CONFIG_STATUS_UNSUPPORTED => .unsupported,
-        else => .failed,
-    };
-}
+const raw = @import("libinput_device.zig");
+pub const SetResult = raw.SetResult;
 
 fn handle(device: *wlr.InputDevice) ?*c.libinput_device {
-    const raw = device.getLibinputDevice() orelse return null;
-    return @ptrCast(raw);
+    return @ptrCast(device.getLibinputDevice() orelse return null);
 }
 
 /// Borrowed strings: copy before retaining beyond the live device's lifetime.
@@ -46,14 +37,7 @@ pub fn getFriendlyName(a: std.mem.Allocator, device: *wlr.InputDevice) !?[]const
     const dev = handle(device) orelse return presentation.friendlyName(a, .{
         .primary = if (device.name) |name| std.mem.span(name) else null,
     });
-    const primary = std.mem.span(c.libinput_device_get_name(dev));
-    if (try presentation.friendlyName(a, .{ .primary = primary })) |name| return name;
-    const udev = c.libinput_device_get_udev_device(dev) orelse return null;
-    defer _ = c.udev_device_unref(udev);
-    return presentation.friendlyName(a, .{
-        .vendor = property(udev, "ID_VENDOR_FROM_DATABASE") orelse property(udev, "ID_VENDOR"),
-        .model = property(udev, "ID_MODEL_FROM_DATABASE") orelse property(udev, "ID_MODEL"),
-    });
+    return raw.friendlyName(a, dev);
 }
 
 /// ID_INPUT_TRACKBALL is supplied by systemd's 70-mouse.hwdb. It recognizes
@@ -64,38 +48,12 @@ pub fn getKind(device: *wlr.InputDevice) Kind {
     return backend_identity.kind(dev);
 }
 
-/// Settings defaults to physical pointing devices. Composite HID keyboards
-/// can expose wheels and even full mouse reports for macros; leave those in
-/// the optional full list. Never filter a touchpad, trackball or pointing stick
-/// merely because it shares a keyboard interface.
 pub fn isSettingsPointer(device: *wlr.InputDevice) bool {
-    const dev = handle(device) orelse return false;
-    const kind = getKind(device);
-    if (kind == .touchpad or kind == .trackball) return true;
-    if (c.libinput_device_get_udev_device(dev)) |udev| {
-        defer _ = c.udev_device_unref(udev);
-        if (propertyFlag(udev, "ID_INPUT_POINTINGSTICK")) return true;
-        if (std.mem.eql(u8, ancestorAttribute(udev, "bInterfaceClass") orelse "", "03") and
-            std.mem.eql(u8, ancestorAttribute(udev, "bInterfaceProtocol") orelse "", "01")) return false;
-    }
-    if (kind == .mouse) return true;
-    if (c.libinput_device_has_capability(dev, c.LIBINPUT_DEVICE_CAP_KEYBOARD) != 0) return false;
-    return getPointerSpeed(device) != null or getNaturalScroll(device) != null or getLeftHanded(device) != null;
+    return raw.isSettingsPointer(handle(device) orelse return false);
 }
 
-/// Some touchpads expose a second, compatibility mouse interface. Only hide
-/// that interface when its actual touchpad is connected in the same libinput
-/// group. A paired pointing stick is a separate physical control.
 pub fn isTouchpadCompanion(device: *wlr.InputDevice, touchpad: *wlr.InputDevice) bool {
-    if (getKind(device) != .mouse or getKind(touchpad) != .touchpad) return false;
-    const dev = handle(device) orelse return false;
-    const pad = handle(touchpad) orelse return false;
-    if (c.libinput_device_get_udev_device(dev)) |udev| {
-        defer _ = c.udev_device_unref(udev);
-        if (propertyFlag(udev, "ID_INPUT_POINTINGSTICK")) return false;
-    }
-    const group = c.libinput_device_get_device_group(dev) orelse return false;
-    return group == c.libinput_device_get_device_group(pad);
+    return raw.isTouchpadCompanion(handle(device) orelse return false, handle(touchpad) orelse return false);
 }
 
 /// The returned key owns its bytes and survives removal of the libinput device.
@@ -109,130 +67,81 @@ pub fn getTouchIdentity(device: *wlr.InputDevice) ?Identity {
     return backend_identity.get(handle(device) orelse return null, identity.touch_prefix);
 }
 
-const property = backend_identity.property;
-const propertyFlag = backend_identity.propertyFlag;
-const ancestorAttribute = backend_identity.ancestorAttribute;
-
-pub fn getPointerSpeed(device: *wlr.InputDevice) ?f64 {
-    const dev = handle(device) orelse return null;
-    if (c.libinput_device_config_accel_is_available(dev) == 0) return null;
-    return c.libinput_device_config_accel_get_speed(dev);
-}
-
 pub fn isTouchpad(device: *wlr.InputDevice) bool {
     return getKind(device) == .touchpad;
 }
 
-pub fn setPointerSpeed(device: *wlr.InputDevice, speed: f64) SetResult {
-    const dev = handle(device) orelse return .unsupported;
-    if (c.libinput_device_config_accel_is_available(dev) == 0) return .unsupported;
-    if (!std.math.isFinite(speed) or speed < -1 or speed > 1) return .failed;
-    return result(c.libinput_device_config_accel_set_speed(dev, speed));
+pub const TapButtonMap = raw.TapButtonMap;
+pub const TapDragFingers = raw.TapDragFingers;
+
+pub fn getPointerSpeed(device: *wlr.InputDevice) ?f64 {
+    return raw.getPointerSpeed(handle(device) orelse return null);
+}
+
+pub fn setPointerSpeed(device: *wlr.InputDevice, value: f64) SetResult {
+    return raw.setPointerSpeed(handle(device) orelse return .unsupported, value);
 }
 
 pub fn getNaturalScroll(device: *wlr.InputDevice) ?bool {
-    const dev = handle(device) orelse return null;
-    if (c.libinput_device_config_scroll_has_natural_scroll(dev) == 0) return null;
-    return c.libinput_device_config_scroll_get_natural_scroll_enabled(dev) != 0;
+    return raw.getNaturalScroll(handle(device) orelse return null);
 }
 
-pub fn setNaturalScroll(device: *wlr.InputDevice, on: bool) SetResult {
-    const dev = handle(device) orelse return .unsupported;
-    if (c.libinput_device_config_scroll_has_natural_scroll(dev) == 0) return .unsupported;
-    return result(c.libinput_device_config_scroll_set_natural_scroll_enabled(dev, if (on) 1 else 0));
+pub fn setNaturalScroll(device: *wlr.InputDevice, value: bool) SetResult {
+    return raw.setNaturalScroll(handle(device) orelse return .unsupported, value);
 }
 
 pub fn getLeftHanded(device: *wlr.InputDevice) ?bool {
-    const dev = handle(device) orelse return null;
-    if (c.libinput_device_config_left_handed_is_available(dev) == 0) return null;
-    return c.libinput_device_config_left_handed_get(dev) != 0;
+    return raw.getLeftHanded(handle(device) orelse return null);
 }
 
-pub fn setLeftHanded(device: *wlr.InputDevice, on: bool) SetResult {
-    const dev = handle(device) orelse return .unsupported;
-    if (c.libinput_device_config_left_handed_is_available(dev) == 0) return .unsupported;
-    return result(c.libinput_device_config_left_handed_set(dev, if (on) 1 else 0));
+pub fn setLeftHanded(device: *wlr.InputDevice, value: bool) SetResult {
+    return raw.setLeftHanded(handle(device) orelse return .unsupported, value);
 }
 
 pub fn getTapToClick(device: *wlr.InputDevice) ?bool {
-    const dev = handle(device) orelse return null;
-    if (c.libinput_device_config_tap_get_finger_count(dev) == 0) return null;
-    return c.libinput_device_config_tap_get_enabled(dev) == c.LIBINPUT_CONFIG_TAP_ENABLED;
+    return raw.getTapToClick(handle(device) orelse return null);
+}
+
+pub fn setTapToClick(device: *wlr.InputDevice, value: bool) SetResult {
+    return raw.setTapToClick(handle(device) orelse return .unsupported, value);
 }
 
 pub fn getTapDrag(device: *wlr.InputDevice) ?bool {
-    const dev = handle(device) orelse return null;
-    if (c.libinput_device_config_tap_get_finger_count(dev) == 0) return null;
-    return c.libinput_device_config_tap_get_drag_enabled(dev) == c.LIBINPUT_CONFIG_DRAG_ENABLED;
+    return raw.getTapDrag(handle(device) orelse return null);
+}
+
+pub fn setTapDrag(device: *wlr.InputDevice, value: bool) SetResult {
+    return raw.setTapDrag(handle(device) orelse return .unsupported, value);
 }
 
 pub fn getDisableWhileTyping(device: *wlr.InputDevice) ?bool {
-    const dev = handle(device) orelse return null;
-    if (c.libinput_device_config_dwt_is_available(dev) == 0) return null;
-    return c.libinput_device_config_dwt_get_enabled(dev) == c.LIBINPUT_CONFIG_DWT_ENABLED;
+    return raw.getDisableWhileTyping(handle(device) orelse return null);
 }
 
-pub fn setTapToClick(device: *wlr.InputDevice, on: bool) SetResult {
-    const dev = handle(device) orelse return .unsupported;
-    if (c.libinput_device_config_tap_get_finger_count(dev) == 0) return .unsupported;
-    const state: c.enum_libinput_config_tap_state = if (on) c.LIBINPUT_CONFIG_TAP_ENABLED else c.LIBINPUT_CONFIG_TAP_DISABLED;
-    return result(c.libinput_device_config_tap_set_enabled(dev, state));
+pub fn setDisableWhileTyping(device: *wlr.InputDevice, value: bool) SetResult {
+    return raw.setDisableWhileTyping(handle(device) orelse return .unsupported, value);
 }
-
-pub fn setTapDrag(device: *wlr.InputDevice, on: bool) SetResult {
-    const dev = handle(device) orelse return .unsupported;
-    if (c.libinput_device_config_tap_get_finger_count(dev) == 0) return .unsupported;
-    const state: c.enum_libinput_config_drag_state = if (on) c.LIBINPUT_CONFIG_DRAG_ENABLED else c.LIBINPUT_CONFIG_DRAG_DISABLED;
-    return result(c.libinput_device_config_tap_set_drag_enabled(dev, state));
-}
-
-// DWT runs inside libinput and requires keyboard/touchpad pairing: an enabled
-// flag alone does not prove typing is being suppressed. The ASUS USB keyboard
-// 0b05:19b6 needs the installed 50-system-asus.quirks entry marking it internal.
-// A malformed /etc/libinput/local-overrides.quirks can prevent the entire quirks
-// database from loading, including that pairing fix. On our host this path was
-// a directory, misleadingly reported by libinput 1.31.3 as "is an empty file".
-// Diagnose with `libinput quirks validate --verbose`, then
-// `libinput quirks list /dev/input/eventN` for the keyboard. Preserve the bad
-// override under a backup name, validate again, and restart the compositor to
-// recreate its libinput context. Test with `libinput debug-events --enable-dwt
-// --show-keycodes --verbose` while typing and moving on the touchpad's center;
-// edge-palm rejection alone is not evidence of DWT. This command creates its
-// own context, so its enabled state does not verify the compositor's setting.
-pub fn setDisableWhileTyping(device: *wlr.InputDevice, on: bool) SetResult {
-    const dev = handle(device) orelse return .unsupported;
-    if (c.libinput_device_config_dwt_is_available(dev) == 0) return .unsupported;
-    const state: c.enum_libinput_config_dwt_state = if (on) c.LIBINPUT_CONFIG_DWT_ENABLED else c.LIBINPUT_CONFIG_DWT_DISABLED;
-    return result(c.libinput_device_config_dwt_set_enabled(dev, state));
-}
-
-// Both backends call the same version-gated raw-device policy.
-const InputConfig = @import("config").loader.InputConfig;
-pub const TapButtonMap = InputConfig.TapButtonMap;
-pub const TapDragFingers = InputConfig.TapDragFingers;
 
 pub fn getClickLock(device: *wlr.InputDevice) ?bool {
-    return extended.getClickLock(c, handle(device) orelse return null);
+    return raw.getClickLock(handle(device) orelse return null);
 }
 
-pub fn setClickLock(device: *wlr.InputDevice, enabled: bool) SetResult {
-    return extended.setClickLock(c, handle(device) orelse return .unsupported, enabled);
+pub fn setClickLock(device: *wlr.InputDevice, value: bool) SetResult {
+    return raw.setClickLock(handle(device) orelse return .unsupported, value);
 }
 
 pub fn getTapButtonMap(device: *wlr.InputDevice) ?TapButtonMap {
-    const map = extended.getTapButtonMap(c, handle(device) orelse return null) orelse return null;
-    return @fromBackingInt(@intCast(@backingInt(map)));
+    return raw.getTapButtonMap(handle(device) orelse return null);
 }
 
-pub fn setTapButtonMap(device: *wlr.InputDevice, map: TapButtonMap) SetResult {
-    return extended.setTapButtonMap(c, handle(device) orelse return .unsupported, @fromBackingInt(@intCast(@backingInt(map))));
+pub fn setTapButtonMap(device: *wlr.InputDevice, value: TapButtonMap) SetResult {
+    return raw.setTapButtonMap(handle(device) orelse return .unsupported, value);
 }
 
 pub fn getTapDragFingers(device: *wlr.InputDevice) ?TapDragFingers {
-    const fingers = extended.getTapDragFingers(c, handle(device) orelse return null) orelse return null;
-    return @fromBackingInt(@intCast(@backingInt(fingers)));
+    return raw.getTapDragFingers(handle(device) orelse return null);
 }
 
-pub fn setTapDragFingers(device: *wlr.InputDevice, fingers: TapDragFingers) SetResult {
-    return extended.setTapDragFingers(c, handle(device) orelse return .unsupported, @fromBackingInt(@intCast(@backingInt(fingers))));
+pub fn setTapDragFingers(device: *wlr.InputDevice, value: TapDragFingers) SetResult {
+    return raw.setTapDragFingers(handle(device) orelse return .unsupported, value);
 }
