@@ -3,6 +3,7 @@
 const std = @import("std");
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
+const windows = @import("native_seat_windows.zig");
 const workspace = @import("native_workspace.zig");
 const wl = @import("native_resource.zig");
 const Seat = c.struct_seat;
@@ -99,6 +100,8 @@ pub fn focus(seat: *Seat, target: ?*Surface) void {
             if (wl.owns(resource, seat.focus)) c.wl_keyboard_send_leave(resource, leave, seat.focus.*.base);
         }
         seat.focus = target;
+        windows.clearMenuSerial(seat);
+        windows.dismissXdgMenu(seat);
         c.seat_reset_serials(seat);
         c.window_focus(seat.server, target);
         var entering = Devices.init(&seat.keyboards);
@@ -148,6 +151,12 @@ pub fn selectable(surface: *Surface) bool {
 fn syncPointer(seat: *Seat, popup: ?*Surface) void {
     const px = c.wl_fixed_to_double(seat.x);
     const py = c.wl_fixed_to_double(seat.y);
+    if (seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab) {
+        seat.panel_hover = c.desktop_panel_motion(seat.server, px, py, seat.inside and (seat.buttons == 0 or seat.panel_grab));
+        hover(seat, null);
+        c.desktop_motion(seat.server, 0, 0, false);
+        return;
+    }
     // During a compositor-owned grab, do not send a fresh pointer enter to
     // the client under the anchor. A private benchmark grab has no button
     // serial, but must retain the same focus/cursor policy as a physical grab.
@@ -196,7 +205,11 @@ fn chooseSelection(seat: *Seat) void {
 pub fn sync(seat: *Seat) void {
     const server: *Server = seat.server;
     c.touch_sync(&seat.touch);
-    if (server.locker != null) return syncLock(seat);
+    if (server.locker != null) {
+        windows.dismissXdgMenu(seat);
+        return syncLock(seat);
+    }
+    const xdg_menu = windows.syncXdgMenu(seat);
     c.drag_sync(seat);
     // A disappearing grab owner must not redirect its releases to a sibling.
     if (seat.grab.target != null and !mapped(seat.grab.target)) seat.grab.target = null;
@@ -210,7 +223,7 @@ pub fn sync(seat: *Seat) void {
     const exclusive: ?*Surface = if (server.layer_count != 0) c.layer_keyboard(server) else null;
     var target: ?*Surface = exclusive orelse seat.selected;
     if (mapped(popup) and (exclusive == null or popup.?.root == @as([*c]Surface, exclusive))) target = popup;
-    if (hostOf(seat)) |host| if (host.menu_open.?(host.context)) {
+    if (hostOf(seat)) |host| if (host.menu_open.?(host.context) and !xdg_menu) {
         target = null;
     };
     focus(seat, target);
@@ -224,6 +237,10 @@ export fn seat_touch_focus(seat: *Seat, touched: ?*Surface) bool {
         seat.selected = target.root;
         syncLock(seat);
         return true;
+    }
+    if (seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab) {
+        windows.dismissXdgMenu(seat);
+        return false;
     }
     if (hostOf(seat)) |host| if (host.menu_open.?(host.context)) return false;
     if (grabRoot(seat)) |popup| {

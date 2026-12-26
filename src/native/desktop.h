@@ -25,6 +25,9 @@ struct panel_box {
 
 struct osd_box { int x, y, width, height; };
 
+/* Resolved live Wayland window rules. No client-side pin request. */
+enum desktop_window_rule { DESKTOP_RULE_PINNED = 1, DESKTOP_RULE_FLOAT = 2, DESKTOP_RULE_TILE = 4 };
+
 struct desktop_window {
   uint64_t id;
   const char *title, *app_id;
@@ -83,6 +86,8 @@ struct x11_settings {
   size_t length;
 };
 
+struct desktop_window_menu_geometry { uint32_t head; int32_t x, y, width, height; };
+
 struct desktop_host {
   void *context;
   int xwayland_fd, wm_fd, ready_fd;
@@ -120,7 +125,9 @@ struct desktop_host {
   void (*modifiers)(void *context, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
   void (*repeat)(void *context, int rate, int delay);
   uint32_t (*window_gap)(void *context);
+  bool (*snap_to_edges)(void *context);
   bool (*float_app)(void *context, const char *app_id);
+  uint32_t (*window_rules)(void *context, const char *app_id, const char *title, bool dialog);
   int (*shortcut)(void *context, uint32_t key);
   bool (*shell_shortcut)(void *context, int action);
   bool (*launch_shortcut)(void *context, uint32_t key, int action);
@@ -143,6 +150,9 @@ struct desktop_host {
                      struct panel_box *box, int *delay);
   void (*panel_visibility)(void *context, bool visible);
   bool (*panel_paint)(void *context, uint32_t *pixels);
+  bool (*show_window_menu)(void *context, uint64_t id, int x, int y, const struct desktop_window_menu_geometry *);
+  uint64_t (*xdg_window_menu)(void *context, uint32_t *head);
+  void (*dismiss_xdg_window_menu)(void *context);
   bool (*menu_open)(void *context);
   /* Optional nonmodal presentation (notification preview). */
   bool (*menu_visible)(void *context);
@@ -256,6 +266,13 @@ uint64_t desktop_newest_window(void *server);
 bool desktop_activate_app(void *server, const uint8_t *app_id, size_t length);
 bool desktop_activation_token(void *server, uint8_t *name, size_t capacity);
 bool desktop_window_appeared(void *server, int32_t pid, const uint8_t *app_id, size_t length, uint64_t after);
+
+enum desktop_window_action {
+  WINDOW_MINIMIZE, WINDOW_RESTORE, WINDOW_MAXIMIZE, WINDOW_UNMAXIMIZE, WINDOW_CLOSE, WINDOW_EXIT_FULLSCREEN
+};
+struct desktop_window_state { uint64_t layout_revision; bool minimized, maximized, fullscreen; };
+bool desktop_window_state(void *server, uint64_t id, struct desktop_window_state *state);
+void desktop_window_action(void *server, uint64_t id, enum desktop_window_action action);
 
 // Window strings are borrowed for the duration of the synchronous layout pass.
 size_t desktop_windows(void *server, struct desktop_window *out, size_t capacity);

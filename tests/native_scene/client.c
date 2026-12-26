@@ -164,6 +164,10 @@ static void size(void *data, struct xdg_toplevel *top, int32_t width, int32_t he
   client->sizes++;
 }
 
+static void close_request(void *data, struct xdg_toplevel *top) {
+  puts("close requested");
+}
+
 static void configure(void *data, struct xdg_surface *role, uint32_t serial) {
   struct client *client = data;
   assert(client->sizes == client->configs + 1);
@@ -418,7 +422,7 @@ int main(int argc, char **argv) {
   struct xdg_toplevel *top = xdg_surface_get_toplevel(role);
   const struct xdg_surface_listener config = {.configure = configure};
   const struct xdg_toplevel_listener dimensions = {
-      .configure = size, .configure_bounds = bounds, .wm_capabilities = capabilities};
+      .configure = size, .close = close_request, .configure_bounds = bounds, .wm_capabilities = capabilities};
   xdg_toplevel_add_listener(top, &dimensions, &client);
   xdg_surface_add_listener(role, &config, &client);
   xdg_toplevel_set_title(top, "SHM sample");

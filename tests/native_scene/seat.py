@@ -181,6 +181,9 @@ def exercise_grabs(ipc, identity, window, root, launch, display, child, work=Non
     wait_for(lambda: green(right - 18, bottom - 14) and green(right - 1, bottom - 1)
              and not green(right, bottom - 1) and not green(right - 1, bottom),
              "resize did not preserve the fixed edges")
+    if work is not None:
+        from desktop import exercise_window_menu
+        exercise_window_menu(ipc, identity, window, right - 18, bottom - 14, area)
     # The client's middle-button handler toggles maximize. Its floating
     # position and committed size must both survive the round trip.
     ipc.move_cursor(right - 2, bottom - 2)
@@ -194,6 +197,61 @@ def exercise_grabs(ipc, identity, window, root, launch, display, child, work=Non
     window.expect("configure 18 14 settled")
     wait_for(lambda: not green(far_x, far_y) and green(right - 18, bottom - 14),
              "unmaximize did not restore floating geometry")
+    # The previous resize fixture deliberately limits the client to 18x14.
+    # A real drop beyond that maximum must NOT tile or show a preview.
+    edge = parent["x"] + parent["width"] - 1
+    middle_y = parent["y"] + parent["height"] // 2
+    left, top = right - 18, bottom - 14
+    press(primary)
+    ipc.move_cursor(edge, middle_y)
+    wait_for(lambda: green(edge, middle_y) and not green(left, top),
+             "size-limited drag unexpectedly previewed a snap")
+    ipc.pointer_button(primary, False)
+    wait_for(lambda: green(edge, middle_y) and not green(far_x, far_y),
+             "size-limited release incorrectly tiled the window")
+    # Bring the tiny visible edge back to the previous floating position.
+    ipc.move_cursor(edge, middle_y)
+    ipc.pointer_button(primary, True)
+    window.expect(f"button {primary} 1")
+    window.expect("leave")
+    ipc.move_cursor(left + 1, top + 1)
+    ipc.pointer_button(primary, False)
+    wait_for(lambda: green(left, top), "floating window did not move back")
+    # Clear the artificial resize limit through the real XDG client; do not
+    # weaken compositor size validation to make the test fit.
+    ipc.move_cursor(left + 1, top + 1)
+    ipc.click(0x117)
+    window.expect("limits cleared")
+
+    def tinted(x, y):
+        ipc.wait_for_frame()
+        pixel = ipc.sample_pixels(x, y)["pixels"][0]
+        # The production preview overlays 0x40183b35 on opaque green.
+        # GLES/Pixman blending may differ by one least-significant unit.
+        return (pixel >> 24 == 255 and
+                all(abs(((pixel >> shift) & 255) - value) <= 1
+                    for shift, value in ((16, 24), (8, 250), (0, 53))))
+
+    # Now the same real edge grab must show the preview, cancel on Escape,
+    # and commit only on release. Pixel checks also prove retirement.
+    for cancel in (True, False):
+        press(primary)
+        ipc.move_cursor(edge, middle_y)
+        wait_for(lambda: tinted(edge, middle_y) and not green(left, top),
+                 "drag did not show the compositor snap preview")
+        if cancel:
+            ipc.key_down_up(1)
+        ipc.pointer_button(primary, False)
+        if cancel:
+            wait_for(lambda: green(left, top) and not tinted(edge, middle_y)
+                     and not green(edge, middle_y),
+                     "Escape failed to restore floating geometry and retire preview")
+    half = round(area["w"]) // 2
+    window.expect(f"configure {round(area['w']) - half} {round(area['h'])} settled")
+    split = parent["x"] + round(area["x"]) + half
+    wait_for(lambda: green(split, middle_y) and not green(split - 1, middle_y)
+             and green(far_x, far_y) and not tinted(edge, middle_y),
+             "right edge did not tile the usable half or retire preview")
     window.process.terminate()
     window.process.wait(timeout=5)
     print("Native grabs passed: move, Escape, constrained top-left resize and final configure")

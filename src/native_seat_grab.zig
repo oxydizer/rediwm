@@ -1,7 +1,9 @@
 // Interactive move and resize. Native client-side decorations are already
 // part of the logical client box, so there are no frame insets.
+const std = @import("std");
 const c = @import("native_scene");
 const resize = @import("resize.zig");
+const snap = @import("snap_model.zig");
 const focus = @import("native_seat_focus.zig");
 const Seat = c.struct_seat;
 const Surface = c.struct_surface;
@@ -52,6 +54,16 @@ pub fn update(seat: *Seat) void {
     const surface: *Surface = grab.target;
     const dx = c.wl_fixed_to_double(seat.x) - c.wl_fixed_to_double(seat.press_x);
     const dy = c.wl_fixed_to_double(seat.y) - c.wl_fixed_to_double(seat.press_y);
+    if (grab.interactive and (dx != 0 or dy != 0)) grab.moved = true;
+    if (grab.restore_mode) {
+        const x = c.wl_fixed_to_double(seat.x);
+        const y = c.wl_fixed_to_double(seat.y);
+        if (!grab.restore_started) {
+            if (@abs(dx) < snap.unsnap_px and @abs(dy) < snap.unsnap_px) return;
+            grab.restore_started = c.window_drag_restore_start(surface, c.wl_fixed_to_double(seat.press_x), c.wl_fixed_to_double(seat.press_y), x, y);
+        } else c.window_drag_restore_update(surface, x, y);
+        return;
+    }
     if (grab.edges == 0) {
         var box = grab.initial;
         box.x = offset(box.x, @intFromFloat(@round(dx)));
@@ -64,13 +76,48 @@ pub fn update(seat: *Seat) void {
     c.window_resize(surface, box, grab.edges, true);
 }
 
+fn candidate(seat: *Seat, result: *c.struct_edge_snap) bool {
+    const grab = &seat.grab;
+    const s: *Surface = grab.target orelse return false;
+    if (!seat.active or !seat.inside or !grab.interactive or !grab.moved or grab.edges != 0 or seat.transfer != null or c.popup_grab(seat.server) != null or
+        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or
+        (grab.restore_mode and (!grab.restore_started or !s.drag_restore.held or s.drag_restore.pending))) return false;
+    if (!grab.restore_mode) {
+        const current = c.window_bounds(s);
+        if (current.width != grab.initial.width or current.height != grab.initial.height) return false;
+    }
+    return c.window_edge_target(s, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), result);
+}
+
+pub fn previewTarget(raw: [*c]c.struct_server, result: [*c]c.struct_edge_snap) callconv(.c) bool {
+    const seat: *Seat = raw.*.seat orelse return false;
+    return seat.buttons != 0 and candidate(seat, result);
+}
+
+// A disappearing role cannot leave a drop lease pointing into freed memory.
+pub fn forget(raw: [*c]Seat, surface: [*c]Surface) callconv(.c) void {
+    const seat: *Seat = raw orelse return;
+    if (seat.grab.target == surface) seat.grab = .{};
+}
+
 pub fn end(seat: *Seat, cancel: bool) void {
     const grab = seat.grab;
+    const server = seat.server;
+    const visible = server.*.snap_preview;
+    var target: c.struct_edge_snap = .{};
+    const drop = !cancel and visible.kind != 0 and candidate(seat, &target) and std.meta.eql(visible, target);
     seat.grab = .{};
     if (grab.target == null) return;
-    if (grab.edges != 0)
-        c.window_resize(grab.target, if (cancel) grab.initial else grab.requested, grab.edges, false)
-    else if (cancel) moveTo(grab.target, grab.initial);
+    if (grab.restore_mode) {
+        if (grab.restore_started) c.window_drag_restore_end(grab.target, cancel);
+    } else if (grab.edges != 0) {
+        c.window_resize(grab.target, if (cancel) grab.initial else grab.requested, grab.edges, false);
+    } else if (cancel) {
+        return moveTo(grab.target, grab.initial);
+    }
+    if (drop) _ = c.window_edge_drop(grab.target, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y), &target, if (grab.restore_mode) null else &grab.initial);
+    // Retire the preview even while the size configure awaits its client.
+    if (visible.kind != 0) @import("native_repaint_origin.zig").emit(server, .seat_grab_move_to);
 }
 
 fn fixedLayout(surface: *const Surface) bool {
@@ -82,21 +129,22 @@ fn fixedLayout(surface: *const Surface) bool {
 pub fn begin(raw: [*c]Surface, binding: [*c]c.struct_wl_resource, event: u32, edges: u32) callconv(.c) void {
     const surface: *Surface = raw;
     const seat: *Seat = surface.server.*.seat;
-    if (fixedLayout(surface)) return;
+    const restore_mode = fixedLayout(surface);
+    if (restore_mode and (edges != 0 or !c.window_drag_restore_can(surface))) return;
     if (c.wl_resource_get_user_data(binding) != @as(?*anyopaque, seat) or seat.buttons == 0 or event != seat.press_serial or
         seat.hover == null or seat.hover.*.root != raw or !focus.mapped(surface)) return;
     const box = c.window_bounds(surface);
     if (box.width < 1 or box.height < 1 or box.width > c.MAX_SIDE or box.height > c.MAX_SIDE) return;
-    startGrab(seat, surface, box, edges);
+    startGrab(seat, surface, box, edges, restore_mode, true);
 }
 
-fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32) void {
+fn startGrab(seat: *Seat, surface: *Surface, box: Box, edges: u32, restore_mode: bool, interactive: bool) void {
     seat.press_serial = 0;
-    seat.grab = .{ .target = surface, .initial = box, .edges = edges };
+    seat.grab = .{ .target = surface, .initial = box, .edges = edges, .restore_mode = restore_mode, .interactive = interactive };
     focus.hover(seat, null);
     c.pointer_sync(seat);
     c.window_raise(surface);
-    if (edges != 0) @import("native_repaint_origin.zig").emit(surface.server, .seat_grab_start_grab);
+    if (edges != 0 or restore_mode) @import("native_repaint_origin.zig").emit(surface.server, .seat_grab_start_grab);
     update(seat);
 }
 
@@ -118,6 +166,7 @@ pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action:
     const surface: *Surface = target orelse return false;
     if (server.move_probe == null or server.locker != null or !seat.active or !seat.inside or seat.buttons != 0 or
         seat.transfer != null or c.popup_grab(server) != null or seat.desktop_grab or seat.panel_grab or
+        seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or
         seat.touch.emulating or !focus.mapped(surface) or fixedLayout(surface)) return false;
     var box = c.window_bounds(surface);
     if (id == 0 or surface.map_id != id) return false;
@@ -136,7 +185,7 @@ pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action:
             seat.y = py;
             seat.press_x = px;
             seat.press_y = py;
-            startGrab(seat, surface, box, edges);
+            startGrab(seat, surface, box, edges, false, false);
             return true;
         }
         if (seat.grab.target != target or seat.grab.edges != edges or seat.grab.initial.x != 128 or seat.grab.initial.y != 128) return false;
@@ -158,7 +207,7 @@ pub fn benchmark(raw: [*c]c.struct_server, target: [*c]Surface, id: u64, action:
         seat.y = py;
         seat.press_x = px;
         seat.press_y = py;
-        startGrab(seat, surface, box, 0);
+        startGrab(seat, surface, box, 0, false, false);
         return true;
     }
     if (action != 2 or seat.grab.target != target or seat.grab.edges != 0) return false;

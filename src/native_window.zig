@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const snap = @import("snap_model.zig");
 const wl = @import("native_resource.zig");
+const rules = @import("native_window_rules.zig");
 const R = wl.Resource;
 const Client = wl.Client;
 const Surface = c.struct_surface;
@@ -17,10 +18,10 @@ fn queue(s: *Surface) []Entry {
     const data: [*]Entry = @ptrCast(@alignCast(s.serials.data.?));
     return data[0 .. s.serials.size / @sizeOf(Entry)];
 }
-fn configure(s: *Surface, box: Box, edges: u32, state: u32, tiled_edges: u32) void {
+fn configure(s: *Surface, box: Box, edges: u32, state: u32, tiled_edges: u32, restore_drag: u32) void {
     const slot = c.wl_array_add(&s.serials, @sizeOf(Entry)) orelse return c.wl_resource_post_no_memory(s.role);
     const entry: *Entry = @ptrCast(@alignCast(slot));
-    entry.* = .{ .serial = c.wl_display_next_serial(s.server.*.display), .edges = edges, .state = state, .tiled_edges = tiled_edges, .box = box };
+    entry.* = .{ .serial = c.wl_display_next_serial(s.server.*.display), .edges = edges, .state = state, .tiled_edges = tiled_edges, .restore_drag = restore_drag, .box = box };
     if (s.popup.resource != null) {
         s.popup.configured = box;
         c.xdg_popup_send_configure(s.popup.resource, box.x, box.y, box.width, box.height);
@@ -52,9 +53,9 @@ fn configure(s: *Surface, box: Box, edges: u32, state: u32, tiled_edges: u32) vo
 fn activationConfigure(s: *Surface) void {
     const entries = queue(s);
     const req = if (entries.len != 0) entries[entries.len - 1] else s.pending_window.ack;
-    if (req.serial != 0) return configure(s, req.box, req.edges, req.state, req.tiled_edges);
+    if (req.serial != 0) return configure(s, req.box, req.edges, req.state, req.tiled_edges, req.restore_drag);
     if (s.maximized or s.fullscreen or s.tile != 0 or s.automatic_box.width != 0) return window_configure(s);
-    configure(s, .{}, 0, 0, 0);
+    configure(s, .{}, 0, 0, 0, 0);
 }
 export fn window_focus(server: *Server, target: ?*Surface) void {
     const previous = server.focused_window;
@@ -124,6 +125,36 @@ export fn window_apply(s: *Surface, update: *c.struct_update) void {
         while (it.next()) |popup| if (popup.parent == s) shift(surface(popup.resource), dx, dy);
         if (ack.box.width == 0 and (s.map_id != 0 or s.popup.parent != null)) shift(s, -dx, -dy);
     }
+    if (ack.restore_drag == 0 and s.drag_restore.pending and ack.serial != 0 and ack.state == 0 and ack.tiled_edges == 0) {
+        // A previously acquired floating commit can retire before the new
+        // tagged configure. Do not consume the drag's restore geometry.
+        if (ack.box.width != 0 and (dx != 0 or dy != 0)) shift(s, -dx, -dy);
+        return;
+    }
+    if (ack.restore_drag != 0) {
+        if (ack.restore_drag == s.drag_restore.generation and !s.drag_restore.pending and s.drag_restore.held and
+            s.server.*.locker == null and s.owner == null and !s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0)
+        {
+            // Activation replies cloned while the restore was pending can
+            // commit a different actual size. Hold the current pointer.
+            dragPosition(s, restoreDragBox(s, window_bounds(s)));
+            return;
+        }
+        // Old or duplicate floating replies can change the committed buffer
+        // size, but must not overwrite the current window position.
+        if (ack.restore_drag != s.drag_restore.generation or !s.drag_restore.pending or
+            s.maximized or s.fullscreen or s.tile != 0 or s.automatic_box.width != 0 or s.owner != null)
+        {
+            if (ack.restore_drag == s.drag_restore.generation and s.drag_restore.pending) interruptRestoreDrag(s);
+            if (dx != 0 or dy != 0) shift(s, -dx, -dy);
+            return;
+        }
+        s.drag_restore.pending = false;
+        s.restore = .{};
+        const box = restoreDragBox(s, window_bounds(s));
+        dragPosition(s, box);
+        return;
+    }
     if (ack.box.width == 0) return;
     if (ack.state == 0 and ack.edges == 0 and ack.tiled_edges == 0 and !s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0) s.restore = .{};
     const actual = window_bounds(s);
@@ -138,7 +169,7 @@ export fn window_apply(s: *Surface, update: *c.struct_update) void {
     c.rediwm_node_set_position(&s.tree.*.node, c.rediwm_node_coordinate(x), c.rediwm_node_coordinate(y));
 }
 export fn window_resize(s: *Surface, box: Box, edges: u32, active: bool) void {
-    configure(s, box, edges, if (active) c.XDG_TOPLEVEL_STATE_RESIZING else 0, 0);
+    configure(s, box, edges, if (active) c.XDG_TOPLEVEL_STATE_RESIZING else 0, 0, 0);
 }
 fn minimum(_: Client, r: R, w: i32, h: i32) callconv(.c) void {
     if (w < 0 or h < 0) return c.wl_resource_post_error(r, c.XDG_TOPLEVEL_ERROR_INVALID_SIZE, "negative minimum size");
@@ -176,7 +207,13 @@ fn setText(client: Client, s: *Surface, slot: *[*c]u8, text: [*c]const u8) void 
     if (copy == null) return c.wl_client_post_no_memory(client);
     c.free(slot.*);
     slot.* = copy;
-    if (s.map_id != 0) c.desktop_windows_changed(s.server);
+    if (s.map_id != 0) {
+        c.desktop_windows_changed(s.server);
+        if (rules.update(s)) {
+            rules.reconcile(s.server);
+            @import("native_repaint_origin.zig").emit(s.server, .window_rules_changed);
+        }
+    }
 }
 fn title(client: Client, r: R, text: [*c]const u8) callconv(.c) void {
     const s = surface(r);
@@ -194,6 +231,7 @@ export fn window_minimize(target: *Surface) void {
     var s = target;
     while (s.modal and s.owner != null) s = s.owner;
     if (s.server.*.desktop_input == null or s.root == null or s.minimized) return;
+    if (s.drag_restore.held) window_drag_restore_end(s, true);
     c.popup_close_children(s);
     s.minimized = true;
     c.window_refresh(s.server);
@@ -205,9 +243,10 @@ fn minimize(_: Client, r: R) callconv(.c) void {
 fn advertise(s: *Surface) void {
     const version = c.wl_resource_get_version(s.top);
     if (version >= c.XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION) {
-        var actions = [_]u32{ c.XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE, c.XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN, c.XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE };
-        var supported = c.struct_wl_array{ .data = &actions, .size = @sizeOf(@TypeOf(actions)) };
-        if (s.server.*.desktop_input == null) supported.size -= @sizeOf(u32);
+        var actions = [_]u32{ c.XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE, c.XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN, c.XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE, c.XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU };
+        const host = s.server.*.desktop_input;
+        const count: usize = if (host == null) 2 else if (s.server.*.show_window_menu != null and host.*.show_window_menu != null and host.*.xdg_window_menu != null and host.*.dismiss_xdg_window_menu != null) 4 else 3;
+        var supported = c.struct_wl_array{ .data = &actions, .size = count * @sizeOf(u32) };
         c.xdg_toplevel_send_wm_capabilities(s.top, &supported);
     }
     if (version >= c.XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION) {
@@ -217,24 +256,131 @@ fn advertise(s: *Surface) void {
 }
 export fn window_configure(s: *Surface) void {
     if (xwayland and s.xwindow != null) return c.xwm_reconfigure(s);
-    if (s.popup.parent != null) return configure(s, c.popup_placement(s), 0, 0, 0);
+    if (s.popup.parent != null) return configure(s, c.popup_placement(s), 0, 0, 0, 0);
     if (s.phase == c.INITIAL) advertise(s);
+    // Preserve an accepted edge-drop anchor through a transient disconnect
+    // of every output. There is no live replacement geometry yet.
+    if (s.manual_snap_output != 0 and s.server.*.head_count == 0 and !s.fullscreen and (s.maximized or s.tile != 0)) return;
     const state: u32 = if (s.fullscreen) c.XDG_TOPLEVEL_STATE_FULLSCREEN else if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0;
     const tile: ?snap.Tile = if (state == 0 and s.tile != 0) @fromBackingInt(@intCast(s.tile - 1)) else null;
-    const box = if (state != 0) c.output_area(s, s.fullscreen) else if (tile) |t|
-        snap.tileRect(Box, c.output_area(s, false), t, windowGap(s))
+    const box = if (state != 0) (if (s.fullscreen) c.output_area(s, true) else manualArea(s)) else if (tile) |t|
+        snap.tileRect(Box, manualArea(s), t, windowGap(s))
     else if (s.automatic_box.width != 0)
         s.automatic_box
     else
         s.restore;
     if (tile != null and (box.width <= 0 or box.height <= 0)) return;
     if (s.visual.outputs == 0) c.scale_membership(s, 0);
-    configure(s, box, 0, state, if (tile) |t| tiledEdges(t) else if (state == 0) s.automatic_edges else 0);
+    const restore_drag = if (s.drag_restore.pending and state == 0 and tile == null and s.automatic_box.width == 0) s.drag_restore.generation else 0;
+    configure(s, box, 0, state, if (tile) |t| tiledEdges(t) else if (state == 0) s.automatic_edges else 0, restore_drag);
 }
 fn windowGap(s: *Surface) u32 {
     const host = s.server.*.desktop_input;
     if (host != null) if (host.*.window_gap) |gap| return gap(host.*.context);
     return 0;
+}
+
+const headArea = @import("native_output_geometry.zig").usableArea;
+
+fn nestedSingleton(server: *const Server) bool {
+    return server.backend != null and server.backend.*.single_nested_output and server.head_count == 1;
+}
+
+// The nested surface has no DRM connector. Its sole logical output has a
+// stable lifetime in this backend, without assigning a fake mode identity
+// or perturbing ordinary wl_output membership. Physical zero IDs still
+// fail closed. Backend mode never changes into a physical session.
+fn snapOutputIdentity(server: *const Server, head: *const c.struct_output_head) u32 {
+    if (head.mode.identity != 0) return head.mode.identity;
+    return if (nestedSingleton(server) and head.index == 0) std.math.maxInt(u32) else 0;
+}
+
+fn pinnedHead(s: *Surface) ?*c.struct_output_head {
+    if (s.manual_snap_output == 0) return null;
+    for (s.server.*.heads[0..s.server.*.head_count]) |*head| {
+        if (snapOutputIdentity(s.server, head) == s.manual_snap_output) return head;
+    }
+    return null;
+}
+
+fn manualArea(s: *Surface) Box {
+    if (pinnedHead(s)) |head| return headArea(s.server, head);
+    // A disconnected target may fall back only after an accepted drop.
+    // With no live output, keep the connector anchor for reconnection.
+    if (s.server.*.head_count != 0) s.manual_snap_output = 0;
+    return c.output_area(s, false);
+}
+
+fn containsOutput(server: *const Server, x: f64, y: f64) bool {
+    return c.output_contains(server, x, y);
+}
+
+fn freePlacement(entry: Entry) bool {
+    return entry.state == 0 and entry.tiled_edges == 0 and entry.edges == 0 and (entry.box.width == 0 or entry.restore_drag != 0);
+}
+
+fn edgeEligible(s: *Surface) bool {
+    const server = s.server;
+    const host = server.*.desktop_input;
+    const enabled = if (host == null) nestedSingleton(server) else if (host.*.snap_to_edges) |snap_enabled|
+        snap_enabled(host.*.context)
+    else
+        false;
+    if (server.*.locker != null or server.*.automatic_layout or !enabled or s.top == null or s.xwayland or s.owner != null or s.root != s or
+        s.base == null or s.map_id == 0 or s.phase == c.INITIAL or s.minimized or s.maximized or s.fullscreen or s.tile != 0 or
+        s.automatic_box.width != 0 or s.drag_restore.pending or s.restore.width != 0 or s.blocked or !c.window_visible(s)) return false;
+    // Applied resize edges describe the completed anchor, not a live grab.
+    if (s.window.ack.state != 0 or s.window.ack.tiled_edges != 0) return false;
+    if (s.pending_window.ack.serial != 0 and !freePlacement(s.pending_window.ack)) return false;
+    for (queue(s)) |entry| if (!freePlacement(entry)) return false;
+    return true;
+}
+
+// This function has no scene or window state side effects. Both hover and
+// release use the same live head, usable area, config and constraints.
+export fn window_edge_target(s: *Surface, x: f64, y: f64, result: *c.struct_edge_snap) bool {
+    result.* = .{};
+    if (!edgeEligible(s)) return false;
+    const server = s.server;
+    for (server.*.heads[0..server.*.head_count]) |*head| {
+        if (!c.rediwm_snap_contains(head.box, x, y)) continue;
+        const output_id = snapOutputIdentity(server, head);
+        if (output_id == 0) return false;
+        const area = headArea(server, head);
+        const open = snap.openEdgesAt(head.box, x, y, server, containsOutput);
+        const target = snap.targetAt(x, y, head.box, area, open) orelse return false;
+        const box = snap.targetRect(Box, area, target, windowGap(s));
+        if (!validRestoreSize(box)) return false;
+        const limits = s.window.limits;
+        if (box.width < limits.min_width or box.height < limits.min_height or
+            (limits.max_width != 0 and box.width > limits.max_width) or
+            (limits.max_height != 0 and box.height > limits.max_height)) return false;
+        result.* = .{ .output_id = output_id, .box = box, .kind = switch (target) {
+            .maximize => 1,
+            .tile => |tile| @as(u32, @backingInt(tile)) + 2,
+        } };
+        return true;
+    }
+    return false;
+}
+
+export fn window_edge_drop(s: *Surface, x: f64, y: f64, expected: *const c.struct_edge_snap, origin: [*c]const Box) bool {
+    var target: c.struct_edge_snap = .{};
+    if (!window_edge_target(s, x, y, &target) or !std.meta.eql(target, expected.*)) return false;
+    // Classic and Alex's nested route preserve the floating box from the
+    // beginning of an ordinary move. A restored fixed window instead uses
+    // its current acknowledged floating box. Reject a size mutation during
+    // an ordinary move. The window stays where it is until configure commits.
+    const before = window_bounds(s);
+    if (!validRestoreSize(before)) return false;
+    const saved = if (origin != null) origin.* else before;
+    if (!validRestoreSize(saved) or saved.width != before.width or saved.height != before.height) return false;
+    s.restore = saved;
+    s.manual_snap_output = target.output_id;
+    s.maximized = target.kind == 1;
+    s.tile = if (s.maximized) 0 else target.kind - 1;
+    configure(s, target.box, 0, if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0, if (s.tile != 0) tiledEdges(@fromBackingInt(@intCast(s.tile - 1))) else 0, 0);
+    return true;
 }
 
 fn tiledEdges(tile: snap.Tile) u32 {
@@ -252,6 +398,143 @@ fn tiledEdges(tile: snap.Tile) u32 {
     };
 }
 
+fn validRestoreSize(box: Box) bool {
+    return box.width > 0 and box.height > 0 and box.width <= c.MAX_SIDE and box.height <= c.MAX_SIDE;
+}
+
+// Only a committed manual XDG placement has a known floating restore box.
+// Fullscreen, automatic tiling, transients, X11 and in-flight mode changes
+// retain their previous policy.
+export fn window_drag_restore_can(s: *Surface) bool {
+    if (s.server.*.locker != null or s.server.*.head_count == 0 or s.top == null or s.xwayland or
+        s.root == null or s.map_id == 0 or s.phase == c.INITIAL or s.minimized or s.owner != null or s.fullscreen or
+        s.automatic_box.width != 0 or s.drag_restore.pending or s.drag_restore.held or !validRestoreSize(s.restore))
+        return false;
+    const ack = s.window.ack;
+    const pending = s.pending_window.ack;
+    if (pending.serial != 0 and !sameFixedPlacement(pending, ack)) return false;
+    for (queue(s)) |entry| if (!sameFixedPlacement(entry, ack)) return false;
+    if (s.maximized) return ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED and ack.tiled_edges == 0;
+    if (s.tile == 0 or ack.state != 0) return false;
+    return ack.tiled_edges == tiledEdges(@fromBackingInt(@intCast(s.tile - 1)));
+}
+
+fn sameFixedPlacement(entry: Entry, applied: Entry) bool {
+    return entry.state == applied.state and entry.tiled_edges == applied.tiled_edges and entry.edges == 0 and entry.restore_drag == 0;
+}
+
+fn float(value: i32) f64 {
+    return @floatFromInt(value);
+}
+
+fn restoreDragBox(s: *Surface, size: Box) Box {
+    const drag = &s.drag_restore;
+    var px = drag.pointer_x;
+    var py = drag.pointer_y;
+    c.output_clamp(s.server, &px, &py);
+    const anchor_x = @min(drag.fraction_x * float(@max(1, size.width)), float(@max(0, size.width - 1)));
+    const anchor_y = @min(drag.offset_y, float(@max(0, size.height - 1)));
+    var box = size;
+    box.x = c.rediwm_node_coordinate(@intFromFloat(@round(px - anchor_x)));
+    box.y = c.rediwm_node_coordinate(@intFromFloat(@round(py - anchor_y)));
+    return box;
+}
+
+fn dragPosition(s: *Surface, box: Box) void {
+    c.rediwm_node_set_position(&s.tree.*.node, c.rediwm_node_coordinate(@as(i64, box.x) - s.window.geometry.x), c.rediwm_node_coordinate(@as(i64, box.y) - s.window.geometry.y));
+}
+
+export fn window_drag_restore_start(s: *Surface, press_x: f64, press_y: f64, x: f64, y: f64) bool {
+    if (!window_drag_restore_can(s)) return false;
+    const initial = window_bounds(s);
+    if (!validRestoreSize(initial)) return false;
+    const generation = s.drag_restore.generation +% 1;
+    const head = pinnedHead(s) orelse &s.server.*.heads[if (s.visual.primary < s.server.*.head_count) s.visual.primary else 0];
+    s.drag_restore = .{
+        .generation = if (generation == 0) 1 else generation,
+        .pending = true,
+        .held = true,
+        .maximized = s.maximized,
+        .tile = s.tile,
+        .automatic_override = s.automatic_override,
+        .automatic_floating = s.automatic_floating,
+        .output_id = snapOutputIdentity(s.server, head),
+        .original_snap_output = s.manual_snap_output,
+        .original_restore = s.restore,
+        .initial = initial,
+        .fraction_x = std.math.clamp((press_x - float(initial.x)) / float(initial.width), 0, 1),
+        .offset_y = std.math.clamp(press_y - float(initial.y), 0, float(initial.height - 1)),
+        .pointer_x = x,
+        .pointer_y = y,
+    };
+    s.maximized = false;
+    s.tile = 0;
+    s.manual_snap_output = 0;
+    if (s.server.*.automatic_layout) {
+        s.automatic_override = true;
+        s.automatic_floating = true;
+    }
+    s.restore = restoreDragBox(s, s.restore);
+    window_configure(s);
+    // The old maximized/tiled buffer stays put until the client commits
+    // the floating configure; do not move or scale it asynchronously.
+    return true;
+}
+
+export fn window_drag_restore_update(s: *Surface, x: f64, y: f64) void {
+    const drag = &s.drag_restore;
+    if (!drag.held) return;
+    if (s.server.*.locker != null) return window_drag_restore_end(s, true);
+    if (s.owner != null or s.minimized or s.maximized or s.fullscreen or s.tile != 0 or s.automatic_box.width != 0) {
+        interruptRestoreDrag(s);
+        return;
+    }
+    drag.pointer_x = x;
+    drag.pointer_y = y;
+    if (drag.pending) return;
+    dragPosition(s, restoreDragBox(s, window_bounds(s)));
+    @import("native_repaint_origin.zig").emit(s.server, .seat_grab_move_to);
+}
+
+fn interruptRestoreDrag(s: *Surface) void {
+    if (s.drag_restore.pending) s.restore = s.drag_restore.original_restore;
+    s.drag_restore.pending = false;
+    s.drag_restore.held = false;
+}
+
+fn cancelledBox(s: *Surface) Box {
+    // Cancel back to the original output if it still exists. If it was
+    // removed, use the current output rather than restoring to a dead head.
+    const server = s.server;
+    if (server.*.head_count == 0) return s.drag_restore.initial;
+    var area = c.output_area(s, false);
+    for (server.*.heads[0..server.*.head_count]) |*head| {
+        if (snapOutputIdentity(server, head) != s.drag_restore.output_id) continue;
+        area = if (head.usable.width > 0) head.usable else if (head.index == 0 and server.*.work_area.width > 0) server.*.work_area else head.box;
+        break;
+    }
+    if (area.width <= 0 or area.height <= 0) return s.drag_restore.initial;
+    if (s.maximized) return area;
+    return snap.tileRect(Box, area, @fromBackingInt(@intCast(s.tile - 1)), windowGap(s));
+}
+
+export fn window_drag_restore_end(s: *Surface, cancel: bool) void {
+    const drag = &s.drag_restore;
+    if (!drag.held) return;
+    if (s.owner != null) return interruptRestoreDrag(s);
+    drag.held = false;
+    if (!cancel) return; // A delayed acknowledge uses the last pointer sample.
+    drag.pending = false;
+    s.restore = drag.original_restore;
+    s.manual_snap_output = drag.original_snap_output;
+    s.maximized = drag.maximized;
+    s.tile = drag.tile;
+    s.automatic_override = drag.automatic_override;
+    s.automatic_floating = drag.automatic_floating;
+    const tiled_edges = if (s.tile != 0) tiledEdges(@fromBackingInt(@intCast(s.tile - 1))) else 0;
+    configure(s, cancelledBox(s), 0, if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0, tiled_edges, 0);
+}
+
 fn rememberFloating(s: *Surface) void {
     if (!s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0 and s.restore.width == 0 and (s.root != null or (s.map_id != 0 and s.tree != null))) s.restore = window_bounds(s);
 }
@@ -264,7 +547,10 @@ export fn window_auto_place(s: *Surface, requested: Box, requested_edges: u32) b
     const box: Box = if (requested.width > 0 and requested.height > 0) requested else .{};
     const edges = if (box.width != 0) requested_edges else 0;
     if (std.meta.eql(s.automatic_box, box) and s.automatic_edges == edges) return false;
-    if (box.width != 0 and !x11) rememberFloating(s);
+    if (box.width != 0 and !x11) {
+        interruptRestoreDrag(s);
+        rememberFloating(s);
+    }
     s.automatic_box = box;
     s.automatic_edges = edges;
     // X11's mode model retains the placement while a cover owns geometry.
@@ -294,6 +580,7 @@ export fn window_tile_step(target: ?*Surface, action: c_int) bool {
     const next = snap.step(old, direction);
     if (old.eql(next)) return true;
     if (x11) return c.xwm_apply_snap(s, if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0, next == .maximized);
+    interruptRestoreDrag(s);
     rememberFloating(s);
     s.automatic_box = .{};
     s.automatic_edges = 0;
@@ -301,12 +588,14 @@ export fn window_tile_step(target: ?*Surface, action: c_int) bool {
     s.automatic_override = s.server.*.automatic_layout;
     s.automatic_floating = s.automatic_override;
     s.maximized = next == .maximized;
+    if (next == .floating) s.manual_snap_output = 0;
     s.tile = if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0;
     window_configure(s);
     return true;
 }
 
 fn mode(s: *Surface, full: bool, enabled: bool) void {
+    if ((if (full) s.fullscreen else s.maximized) != enabled) interruptRestoreDrag(s);
     // Capture floating bounds once across bursts of mode requests.
     if (enabled) rememberFloating(s);
     if (full) {
@@ -314,6 +603,7 @@ fn mode(s: *Surface, full: bool, enabled: bool) void {
     } else {
         s.maximized = enabled;
         if (enabled) s.tile = 0;
+        if (!enabled and s.tile == 0) s.manual_snap_output = 0;
     }
     if (s.phase != c.INITIAL) window_configure(s);
 }
@@ -350,5 +640,8 @@ fn unfullscreen(_: Client, r: R) callconv(.c) void {
     s.fullscreen_head = null;
     mode(s, true, false);
 }
-fn menu(_: Client, _: R, _: R, _: u32, _: i32, _: i32) callconv(.c) void {}
+fn menu(client: Client, r: R, seat: R, serial: u32, x: i32, y: i32) callconv(.c) void {
+    const s = surface(r);
+    if (s.server.*.show_window_menu) |show| show(s, client, seat, serial, x, y);
+}
 export const window_requests = c.struct_xdg_toplevel_interface{ .destroy = wl.destroy_request, .set_parent = c.window_parent, .set_title = title, .set_app_id = appId, .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = maximum, .set_min_size = minimum, .set_maximized = maximize, .unset_maximized = unmaximize, .set_fullscreen = fullscreen, .unset_fullscreen = unfullscreen, .set_minimized = minimize };

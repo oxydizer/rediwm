@@ -11,9 +11,27 @@ struct size_limits {
   int32_t min_width, min_height, max_width, max_height;
 };
 
-struct window_configure {
-  uint32_t serial, edges, state, tiled_edges;
+/* An edge preview and its eventual drop refer to a live connector identity,
+ * never the current largest window intersection or a reusable head slot. */
+struct edge_snap {
+  uint64_t output_id;
+  uint32_t kind; /* 0 none, 1 maximize, 2 + shared tile index */
   struct rediwm_snap box;
+};
+
+struct window_configure {
+  uint32_t serial, edges, state, tiled_edges, restore_drag;
+  struct rediwm_snap box;
+};
+
+/* A manual fixed-layout drag waits for a tagged floating configure commit.
+ * The anchor is in logical coordinates, independent of buffer scale. */
+struct window_restore_drag {
+  uint32_t generation, tile;
+  bool pending, held, maximized, automatic_override, automatic_floating;
+  uint64_t output_id, original_snap_output;
+  struct rediwm_snap original_restore, initial;
+  double fraction_x, offset_y, pointer_x, pointer_y;
 };
 
 struct window_state {
@@ -48,4 +66,10 @@ void window_geometry(struct wl_client *client, struct wl_resource *resource,
 void window_apply(struct surface *surface, struct update *update);
 struct rediwm_snap window_bounds(struct surface *surface);
 void window_resize(struct surface *surface, struct rediwm_snap box, uint32_t edges, bool active);
+bool window_edge_target(struct surface *, double x, double y, struct edge_snap *);
+bool window_edge_drop(struct surface *, double x, double y, const struct edge_snap *, const struct rediwm_snap *floating_origin);
+bool window_drag_restore_can(struct surface *);
+bool window_drag_restore_start(struct surface *, double press_x, double press_y, double x, double y);
+void window_drag_restore_update(struct surface *, double x, double y);
+void window_drag_restore_end(struct surface *, bool cancel);
 extern const struct xdg_toplevel_interface window_requests;

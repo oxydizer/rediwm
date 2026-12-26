@@ -42,6 +42,7 @@ pub export fn seat_leave(data: ?*anyopaque, pointer: Pointer, _: u32, _: Window)
     const seat = from(data);
     interruptTouch(seat, pointer);
     seat.cursor.inside = false;
+    windows.resetMenu(seat);
     c.drag_cancel(seat);
     seat.inside = false;
     grab.end(seat, true);
@@ -95,8 +96,10 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
     if (!c.pointer_constrain(seat, &x, &y)) return;
     const dx = c.wl_fixed_to_int(x) - c.wl_fixed_to_int(seat.x);
     const dy = c.wl_fixed_to_int(y) - c.wl_fixed_to_int(seat.y);
+    const stationary_real_grab = seat.grab.target != null and seat.grab.interactive and x == seat.x and y == seat.y;
     seat.x = x;
     seat.y = y;
+    if (stationary_real_grab) return;
     if (seat.transfer != null) {
         c.drag_motion(seat, time);
         return moveIcon(seat, dx, dy);
@@ -112,6 +115,16 @@ pub export fn seat_motion(data: ?*anyopaque, pointer: Pointer, time: u32, wanted
 
 // Shell-owned presses: a drag, a popup dismissal or a panel.
 fn shellButton(seat: *Seat, code: u32, pressed: bool) bool {
+    // If the menu became invalid between motion and button delivery, this
+    // click still belongs to its retirement, not a newly exposed client.
+    if (seat.xdg_menu_target != 0 and !windows.syncXdgMenu(seat)) seat.xdg_menu_opener_grab = true;
+    if (seat.xdg_menu_opener_grab) {
+        count(seat, pressed);
+        seat.xdg_menu_opener_grab = seat.buttons != 0;
+        if (seat.buttons == 0) seat.panel_grab = false;
+        focus.sync(seat);
+        return true;
+    }
     if (seat.transfer != null) {
         count(seat, pressed);
         if (seat.buttons == 0) c.drag_release(seat);
@@ -157,13 +170,16 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     // Drop its stale hit before accepting a new press or any held release.
     if (seat.hover != null and seat.hover.*.root != null and seat.hover.*.root.*.ime_role and !seat.hover.*.root.*.ime_visible) focus.sync(seat);
     const pressed = state == c.WL_POINTER_BUTTON_STATE_PRESSED;
+    if (pressed) windows.clearMenuSerial(seat);
     if (shellButton(seat, code, pressed)) return;
+    const completed_press = seat.menu_press_serial;
     if (pressed) {
         if (seat.buttons == 0) selectPressed(seat);
     } else if (seat.buttons == 0) return;
     count(seat, pressed);
     if (seat.buttons == 0) {
         seat.press_serial = 0;
+        seat.menu_press_serial = 0;
         grab.end(seat, false);
     }
     if (seat.desktop_grab) {
@@ -175,6 +191,7 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     const event = focus.nextSerial(seat);
     if (pressed and seat.buttons == 1 and seat.hover != null) {
         seat.press_serial = event;
+        if (!seat.touch.emulating) seat.menu_press_serial = event;
         seat.press_x = seat.x;
         seat.press_y = seat.y;
     }
@@ -182,6 +199,13 @@ pub export fn seat_button(data: ?*anyopaque, pointer: Pointer, _: u32, time: u32
     while (pointers.next()) |resource| {
         if (!wl.owns(resource, seat.hover)) continue;
         c.remember_input(seat, resource, event);
+        if (!pressed and seat.buttons == 0 and completed_press != 0 and !seat.touch.emulating and
+            seat.hover != null and seat.focus != null and seat.hover.*.root == seat.focus and seat.focus.*.map_id != 0)
+        {
+            seat.menu_release_target = seat.focus.*.map_id;
+            seat.menu_release_serial = event;
+            seat.menu_release_press_serial = completed_press;
+        }
         c.wl_pointer_send_button(resource, event, time, code, state);
         focus.sendFrame(resource);
     }
@@ -211,6 +235,11 @@ fn keyboardIn(data: ?*anyopaque, _: Keyboard, _: u32, _: Window, held: [*c]c.str
 pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.c) void {
     const seat = from(data);
     seat.active = false;
+    // Keyboard loss does not release physical pointer buttons. Preserve
+    // the menu's consumed pointer grab until its real final release.
+    windows.dismissXdgMenu(seat);
+    windows.clearMenuSerial(seat);
+    seat.xdg_menu_keys = @splat(0);
     if (seat.server.*.locker != null) if (focus.hostOf(seat)) |host| if (host.guard_clear) |clear| clear(host.context);
     c.drag_cancel(seat);
     if (focus.grabRoot(seat)) |popup| c.popup_dismiss(popup);
@@ -377,6 +406,32 @@ fn keyChanged(data: ?*anyopaque, _: Keyboard, _: u32, time: u32, code: u32, stat
     if (!seat.active) return;
     const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
     if (c.lock_key(seat.server, code, pressed)) return;
+    if (pressed) {
+        windows.clearMenuSerial(seat);
+        if (windows.syncXdgMenu(seat)) {
+            // Keep prior child-held keys intact, and swallow only our own
+            // menu presses/releases. No unrelated desktop shortcut or IME
+            // may steal focus while this trusted popup owns new input.
+            if (std.mem.indexOfScalar(u32, heldKeys(seat), code) != null) return;
+            windows.markMenuKey(seat, code);
+            const shell = focus.hostOf(seat).?;
+            if (shell.shortcut.?(shell.context, code) == c.SHORTCUT_LOCK) {
+                windows.dismissXdgMenu(seat);
+                c.lock_local(seat.server);
+                return;
+            }
+            if (!seat.xdg_menu_opener_grab) shell.key.?(shell.context, code, true);
+            focus.sync(seat);
+            c.desktop_changed(seat.server);
+            return;
+        }
+    } else if (windows.takeMenuKey(seat, code)) {
+        if (windows.syncXdgMenu(seat)) {
+            const shell = focus.hostOf(seat).?;
+            shell.key.?(shell.context, code, false);
+        }
+        return;
+    }
     const evdev_escape = 1;
     if (code == evdev_escape and escape(seat, pressed)) return;
     const host = if (seat.server.*.locker != null) null else focus.hostOf(seat);

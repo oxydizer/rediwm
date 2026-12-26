@@ -242,9 +242,16 @@ const Shell = struct {
         return if (self.host.capture_picker_open) |get| get(self.host.context) else false;
     }
 
+    fn xdgMenuHead(self: *const Shell) ?u32 {
+        var head: u32 = 0;
+        const get = self.host.xdg_window_menu orelse return null;
+        if (get(self.host.context, &head) == 0 or head >= self.server.head_count) return null;
+        return head;
+    }
+
     fn menuHead(self: *const Shell) *const c.struct_output_head {
         const server = self.server;
-        const head = if (self.capturePickerOpen()) if (self.host.capture_picker_head) |get| get(self.host.context) else 0 else 0;
+        const head = if (self.capturePickerOpen()) if (self.host.capture_picker_head) |get| get(self.host.context) else 0 else self.xdgMenuHead() orelse 0;
         return &server.heads[if (head < server.head_count and server.heads[head].global != null) head else 0];
     }
 
@@ -257,7 +264,7 @@ const Shell = struct {
         show(nodeOf(&self.panel), visible);
         self.orderScrim(visible);
         const menu_visible = if (self.host.menu_visible) |present| present(self.host.context) else self.host.menu_open.?(self.host.context);
-        show(nodeOf(&self.menu), !self.menu_retired and self.server.locker == null and (visible or self.capturePickerOpen()) and menu_visible);
+        show(nodeOf(&self.menu), !self.menu_retired and self.server.locker == null and (visible or self.capturePickerOpen() or self.xdgMenuHead() != null) and menu_visible);
         if (self.server.locker != null) self.osd_visible = false;
         if (self.osd.buffer != null) show(nodeOf(&self.osd), self.osd_visible and self.server.locker == null);
         if (self.tooltip.buffer != null) show(nodeOf(&self.tooltip), self.tooltip_visible and self.server.locker == null and self.host.tooltip_visible.?(self.host.context));
@@ -409,7 +416,7 @@ export fn desktop_panel_motion(server: *Server, x: f64, y: f64, inside: bool) bo
     const shell = of(server).?;
     const area = shell.menuHead().box;
     var changed = false;
-    const hit = shell.host.panel_motion.?(shell.host.context, x - @as(f64, @floatFromInt(area.x)), y - @as(f64, @floatFromInt(area.y)), inside and (nodeOf(&shell.panel).enabled or shell.capturePickerOpen()), &changed);
+    const hit = shell.host.panel_motion.?(shell.host.context, x - @as(f64, @floatFromInt(area.x)), y - @as(f64, @floatFromInt(area.y)), inside and (nodeOf(&shell.panel).enabled or shell.capturePickerOpen() or shell.xdgMenuHead() != null), &changed);
     if (changed) desktop_changed(server);
     return hit;
 }

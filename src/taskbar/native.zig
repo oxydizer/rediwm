@@ -56,6 +56,7 @@ start_box: Box = .{},
 workspace_available: bool = false,
 workspace_box: Box = .{},
 workspace_state: native.struct_desktop_workspace_state = .{ .current = 1, .existing = 1 },
+window_menu: @import("native_window_menu.zig") = .{},
 workspace_menu: @import("native_workspace_menu.zig") = .{},
 workspace_selection: ?u32 = null,
 notice_box: Box = .{},
@@ -306,6 +307,7 @@ pub const Menu = enum {
     sources,
     calendar,
     start,
+    window_menu,
     workspace_menu,
     transfers,
     notices,
@@ -482,6 +484,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         if (origin_probe) detail |= Origin.detailBit(.panel_capture);
         self.dirty = true;
     }
+    if (self.window_menu.open and !self.window_menu.valid(server)) self.dismiss();
     if (self.revision != revision) {
         self.refreshWindows(server) catch return false;
         self.revision = revision;
