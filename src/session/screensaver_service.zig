@@ -32,6 +32,10 @@ pub const Port = struct {
     activity: *const fn (*anyopaque) void,
     /// The displays are off.
     active: *const fn (*anyopaque) bool,
+    /// Every inhibitor is void.
+    lost: *const fn (*anyopaque) void,
+    /// We have the name, and hear of departing clients.
+    serving: bool = false,
 };
 
 pub fn register(conn: *dbus.Connection, port: *Port) !void {
@@ -47,32 +51,44 @@ pub fn register(conn: *dbus.Connection, port: *Port) !void {
     }
 }
 
-/// After Hello: follow departing clients, then take the name.
+/// After Hello: follow departing clients, and only then take the name. Without
+/// departures an inhibitor could outlive its client.
 pub fn start(conn: *dbus.Connection, port: *Port) void {
-    _ = conn.subscribe(.{ .sender = dbus_name, .path = dbus_path, .interface = dbus_name, .member = "NameOwnerChanged", .owner = port, .callback = nameOwnerChanged }, null, null) catch |err| {
-        // Without departures an inhibitor could outlive its client.
-        log.warn("cannot follow bus clients ({}); not serving {s}", .{ err, bus_name });
-        return;
-    };
-    // A restarted compositor takes the name over from the instance it replaces.
-    _ = conn.requestName(bus_name, 7, null, onRequestName) catch |err| {
-        log.warn("RequestName {s} failed: {}", .{ bus_name, err });
-    };
+    _ = conn.subscribe(.{ .sender = dbus_name, .path = dbus_path, .interface = dbus_name, .member = "NameOwnerChanged", .owner = port, .callback = nameOwnerChanged }, port, following) catch |err|
+        log.warn("cannot follow bus clients ({t}); not serving {s}", .{ err, bus_name });
 }
 
-fn onRequestName(_: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
-    const msg = result catch |err| {
-        log.warn("RequestName {s} reply failed: {}", .{ bus_name, err });
-        return;
-    };
-    if (msg.headers.error_name) |name| {
-        log.warn("RequestName {s} refused: {s}", .{ bus_name, name });
-        return;
-    }
+/// The connection is gone, or another process has the name: nobody can take
+/// back what they asked for here.
+pub fn stop(port: *Port) void {
+    if (!port.serving) return;
+    port.serving = false;
+    port.lost(port.context);
+}
+
+fn following(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+    const msg = result catch |err| return log.warn("cannot follow bus clients ({t}); not serving {s}", .{ err, bus_name });
+    if (msg.headers.error_name) |name| return log.warn("cannot follow bus clients ({s}); not serving {s}", .{ name, bus_name });
+    // A restarted compositor takes the name over from the instance it replaces.
+    _ = conn.requestName(bus_name, 7, owner, onRequestName) catch |err|
+        log.warn("RequestName {s} failed: {t}", .{ bus_name, err });
+}
+
+fn onRequestName(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+    const msg = result catch |err| return log.warn("RequestName {s} reply failed: {t}", .{ bus_name, err });
+    if (msg.headers.error_name) |name| return log.warn("RequestName {s} refused: {s}", .{ bus_name, name });
     var body = msg.body;
     const code = body.uint32() catch return;
     // 1 primary owner, 4 already owner; 3 = exists (DO_NOT_QUEUE).
-    if (code != 1 and code != 4) log.info("{s} is served by another process", .{bus_name});
+    if (code == 1 or code == 4) portOf(owner).serving = true else log.info("{s} is served by another process", .{bus_name});
+}
+
+/// Calls can also come to our unique name, before we have the other one or
+/// after we lost it. Whoever has it answers those.
+fn refused(port: *const Port, conn: *dbus.Connection, msg: wire.Message) !bool {
+    if (port.serving) return false;
+    try conn.replyError(msg, "org.freedesktop.DBus.Error.NotSupported", "Not the screen saver of this session");
+    return true;
 }
 
 fn portOf(owner: ?*anyopaque) *Port {
@@ -81,6 +97,7 @@ fn portOf(owner: ?*anyopaque) *Port {
 
 fn inhibit(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     const port = portOf(owner);
+    if (try refused(port, conn, msg)) return;
     if (!std.mem.eql(u8, msg.headers.signature, "ss")) return error.InvalidArguments;
     const sender = msg.headers.sender orelse return error.InvalidArguments;
     var reader = msg.body;
@@ -102,6 +119,7 @@ fn inhibit(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void 
 
 fn uninhibit(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     const port = portOf(owner);
+    if (try refused(port, conn, msg)) return;
     if (!std.mem.eql(u8, msg.headers.signature, "u")) return error.InvalidArguments;
     const sender = msg.headers.sender orelse return error.InvalidArguments;
     var reader = msg.body;
@@ -114,16 +132,18 @@ fn uninhibit(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !voi
 }
 
 fn simulateUserActivity(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
-    if (msg.headers.signature.len != 0) return error.InvalidArguments;
     const port = portOf(owner);
+    if (try refused(port, conn, msg)) return;
+    if (msg.headers.signature.len != 0) return error.InvalidArguments;
     port.activity(port.context);
     const empty: wire.Writer = .{ .allocator = gpa };
     try conn.reply(msg, "", &empty);
 }
 
 fn getActive(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
-    if (msg.headers.signature.len != 0) return error.InvalidArguments;
     const port = portOf(owner);
+    if (try refused(port, conn, msg)) return;
+    if (msg.headers.signature.len != 0) return error.InvalidArguments;
     var body: wire.Writer = .{ .allocator = gpa };
     defer body.deinit();
     try body.boolean(port.active(port.context));
@@ -137,5 +157,8 @@ fn nameOwnerChanged(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) 
     _ = try reader.string();
     const new_owner = try reader.string();
     const port = portOf(owner);
+    // Our own arrival is reported before the answer to RequestName, so once we
+    // serve, any change of the name means that it is someone else's.
+    if (std.mem.eql(u8, name, bus_name)) return stop(port);
     if (new_owner.len == 0 and name.len > 0 and name[0] == ':') port.left(port.context, name);
 }

@@ -504,8 +504,12 @@ pub const IdleManager = struct {
             fn active(context: *anyopaque) bool {
                 return from(context).isBlanked();
             }
+            fn lost(context: *anyopaque) void {
+                from(context).bus_inhibitors.clear(gpa);
+                from(context).recheckInhibitors();
+            }
         };
-        self.screen_saver = .{ .context = self, .inhibit = calls.inhibit, .release = calls.release, .left = calls.left, .activity = calls.activity, .active = calls.active };
+        self.screen_saver = .{ .context = self, .inhibit = calls.inhibit, .release = calls.release, .left = calls.left, .activity = calls.activity, .active = calls.active, .lost = calls.lost };
         try @import("screensaver_service.zig").register(conn, &self.screen_saver);
     }
 

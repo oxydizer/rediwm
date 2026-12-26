@@ -33,6 +33,18 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
     with open(env["REDIWM_CONFIG"], "a") as config:
         config.write(f'[compositor]\nlock_on_suspend = {"true" if scenario == "sleep" else "false"}\n'
                      '[theme]\nlock_bg = "#183756"\n')
+    if scenario == "deaf":
+        # A session bus that does not say who leaves.
+        folder = root / "deaf"
+        folder.mkdir()
+        (folder / "bus.conf").write_text(f"""<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:path={root}/deaf/bus</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/>
+<deny send_interface="org.freedesktop.DBus" send_member="AddMatch"/></policy></busconfig>""")
+        other = launch(["dbus-daemon", f"--config-file={folder}/bus.conf", "--nofork", "--nopidfile", "--print-address=1"], env=env)
+        assert select.select([other.stdout], [], [], 5)[0] and other.stdout.readline()
+        driver_env.update(REDIWM_SESSION_PRIMARY="1", DBUS_SESSION_BUS_ADDRESS=f"unix:path={root}/deaf/bus")
     if scenario == "awake":
         # A verified login, whose apps are on the same private bus.
         driver_env.update(REDIWM_SESSION_PRIMARY="1", DBUS_SESSION_BUS_ADDRESS=address)
@@ -91,9 +103,22 @@ for line in sys.stdin:
     else:
         if app not in apps:
             apps[app] = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
+        bus = "org.freedesktop.DBus"
+        ask = lambda method, sig, args: apps[app].call_sync(bus, "/org/freedesktop/DBus", bus, method, GLib.Variant(sig, args), None, Gio.DBusCallFlags.NONE, 3000, None).unpack()
+        if member == "take":
+            print(json.dumps(ask("RequestName", "(su)", (name, 6))), flush=True)
+            continue
+        if member == "owner":
+            print(json.dumps(ask("GetNameOwner", "(s)", (name,))), flush=True)
+            continue
+        if member == "everyone":
+            print(json.dumps([n for n in apps[app].call_sync(bus, "/org/freedesktop/DBus", bus, "ListNames", None, None, Gio.DBusCallFlags.NONE, 3000, None).unpack()[0]
+                              if n[0] == ":" and n != apps[app].get_unique_name()]), flush=True)
+            continue
+        to, _, member = member.rpartition(" ")
         value = GLib.Variant(signature, tuple(arguments)) if signature else None
         try:
-            reply = apps[app].call_sync(name, path, name, member, value, None, Gio.DBusCallFlags.NONE, 3000, None).unpack()
+            reply = apps[app].call_sync(to or name, path, name, member, value, None, Gio.DBusCallFlags.NONE, 3000, None).unpack()
         except GLib.Error as error:
             reply = error.message
     print(json.dumps(reply), flush=True)
@@ -163,11 +188,41 @@ def check_awake(display, launch, env, child, address):
     # One app cannot ask without end.
     assert all(ask("game", "Inhibit", "(ss)", "a", "b") for _ in range(256))
     assert "Too many" in ask("game", "Inhibit", "(ss)", "a", "b")
-    ask("game", "leave")
+    # Another program takes the name over: nobody can take back what they asked
+    # for here, so it is void. A call to the old address changes nothing.
+    old, = ask("game", "owner")
+    expect("resumed")
+    assert ask("other", "take") == [1]
+    expect("idled")
+    answer = ask("game", old + " Inhibit", "(ss)", "a", "b")
+    assert "Not the screen saver" in answer, answer
+    quiet()
     watcher.process.terminate()
     display.server.terminate()
     while display.server.poll() is None:
         if select.select([display.control], [], [], .1)[0]:
             display.control.recv(128)
     assert display.server.wait() == 0
-    print("Native keep-awake passed: two apps, someone else's cookie, a client that leaves, activity and the limit")
+    print("Native keep-awake passed: two apps, someone else's cookie, a client that leaves, activity, the limit and a lost name")
+
+
+def check_deaf(display, launch, env, address):
+    """Without news of departing clients, Clint does not take requests."""
+    apps = launch([sys.executable, "-c", SAVER, address], env=env)
+
+    def ask(member, *rest):
+        apps.stdin.write(json.dumps(["game", member, "/org/freedesktop/ScreenSaver", *(rest or (None, []))]) + "\n")
+        apps.stdin.flush()
+        assert select.select([apps.stdout], [], [], 5)[0], member
+        return json.loads(apps.stdout.readline())
+
+    time.sleep(1)
+    everyone = ask("everyone")
+    assert everyone, "Clint is not on the bus"
+    answers = [ask(name + " Inhibit", "(ss)", ["a", "b"]) for name in everyone]
+    assert any("Not the screen saver" in answer for answer in answers) and not any(isinstance(answer, list) for answer in answers), answers
+    assert isinstance(ask("Inhibit", "(ss)", ["a", "b"]), str), "the name has an owner"
+    display.drain_heads()
+    display.server.terminate()
+    assert display.server.wait(timeout=6) == 0
+    print("Native keep-awake passed: nothing is promised without news of departing clients")
