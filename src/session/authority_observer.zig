@@ -141,7 +141,14 @@ pub const Observer = struct {
 
     fn disconnected(owner: ?*anyopaque) void {
         const self: *Observer = @ptrCast(@alignCast(owner orelse return));
+        // Bus shutdown may deliver NameOwnerChanged or fail a pending call
+        // before close() invokes this callback. Actual EOF is stronger
+        // evidence: subscriptions are lost, so no new challenge on this
+        // observer can prove a continuously watched lifecycle.
+        self.lifecycle_fence = .terminal;
+        self.resume_seen = false;
         self.invalidate(.disconnect);
+        self.reason = .disconnect;
     }
 
     fn track(self: *Observer, step: Step, serial: u32, path: []const u8, expected_sender: []const u8) !void {
@@ -215,8 +222,8 @@ pub const Observer = struct {
         const request = self.pending.?;
         self.pending = null;
         // Do not trust the D-Bus dispatcher as our only correlation.
-        const msg = result catch {
-            self.invalidate(.transport);
+        const msg = result catch |err| {
+            self.invalidate(if (err == error.Disconnected) .disconnect else .transport);
             return;
         };
         if (request.generation != self.generation or !checked.correlatedReply(msg, request.serial, request.expected_sender))

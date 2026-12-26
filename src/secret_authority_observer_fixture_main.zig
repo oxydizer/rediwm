@@ -22,7 +22,7 @@ const properties = "org.freedesktop.DBus.Properties";
 const daemon = "org.freedesktop.DBus";
 const daemon_path = "/org/freedesktop/DBus";
 
-const Mode = enum { events, wrong_sender, wrong_serial, wrong_path, wrong_identity, inactive, stale_reply, denied_subscription, disconnect, sleep_owner_loss, sleep_malformed, sleep_disconnect };
+const Mode = enum { events, wrong_sender, wrong_serial, wrong_path, wrong_identity, inactive, stale_reply, denied_subscription, disconnect, sleep_owner_loss, sleep_malformed, sleep_disconnect, query_disconnect };
 
 const LeaseBus = struct {
     pub fn conflict(_: *LeaseBus, _: std.mem.Allocator, _: []const u8) !?[]const u8 {
@@ -120,6 +120,9 @@ const Mock = struct {
             self.path_calls += 1;
             try body.objectPath(if (self.mode == .wrong_path) "/org/freedesktop/login1/not_a_session" else selected_path);
             switch (self.mode) {
+                // Keep the actual correlated query outstanding until the
+                // private daemon is stopped by the test host.
+                .query_disconnect => {},
                 .wrong_sender => try self.alternate.reply(request, "o", &body),
                 .wrong_serial => try conn.send(.method_return, 0, conn.allocateSerial(), .{
                     .destination = request.headers.sender orelse return error.BadSessionRequest,
@@ -225,6 +228,20 @@ fn expectLifecycleRefused(observer: *transport.Observer, address: []const u8, le
     if (observer.observation) |*obs| if (obs.stateComplete() or obs.input_confirmed) return error.UnexpectedPositiveAuthority;
 }
 
+fn expectDisconnected(loop: *wl.EventLoop, observer: *transport.Observer) !void {
+    const deadline = platform.clock.monotonicMs() + 5000;
+    // An owner-loss signal alone is insufficient to test EOF. Wait for
+    // Connection.close(), which completes pending calls then invokes the
+    // observer's actual on_disconnect in the same dispatch turn.
+    while (observer.conn == null or !observer.conn.?.closed) {
+        if (platform.clock.monotonicMs() >= deadline) return error.MissingDisconnect;
+        try loop.dispatch(25);
+    }
+    if (observer.reason != .disconnect or observer.lifecycle_fence != .terminal or
+        observer.status != .retired or observer.pending != null or observer.resume_seen)
+        return error.WrongRetirementCause;
+}
+
 pub fn main(init: std.process.Init) !void {
     const args = init.minimal.args.vector;
     if (args.len != 7 or c.geteuid() == 0 or
@@ -268,8 +285,8 @@ pub fn main(init: std.process.Init) !void {
         if (mode == .disconnect) {
             try stdout.interface.print("OBSERVED\n", .{});
             try stdout.interface.flush();
-            try waitStatus(loop, &observer, .retired);
-            if (observer.reason != .disconnect) return error.WrongRetirementCause;
+            try expectDisconnected(loop, &observer);
+            try expectLifecycleRefused(&observer, address, lease, 2);
         } else if (mode != .events) {
             try phaseSignal(primary, "PrepareForSleep", true);
             try waitStatus(loop, &observer, .retired);
@@ -292,6 +309,7 @@ pub fn main(init: std.process.Init) !void {
                 if (platform.clock.monotonicMs() >= loss_deadline) return error.MissingTerminalFence;
                 try loop.dispatch(25);
             }
+            if (mode == .sleep_disconnect) try expectDisconnected(loop, &observer);
             if (mode != .sleep_disconnect) {
                 // The old exact sender may still emit the old matched signal.
                 // Neither its resume nor a replacement owner's clears loss.
@@ -356,6 +374,18 @@ pub fn main(init: std.process.Init) !void {
             try expectLifecycleRefused(&observer, address, lease, 8);
             if (mock.path_calls != 6 or mock.property_calls != 30) return error.IncompleteActualQueries;
         }
+    } else if (mode == .query_disconnect) {
+        _ = try issue(&observer, address, lease, 1);
+        const query_deadline = platform.clock.monotonicMs() + 5000;
+        while (mock.path_calls == 0) {
+            if (platform.clock.monotonicMs() >= query_deadline or observer.status != .checking) return error.MissingPendingQuery;
+            try loop.dispatch(25);
+        }
+        if (observer.pending == null or mock.property_calls != 0) return error.MissingPendingQuery;
+        try stdout.interface.print("QUERY_PENDING\n", .{});
+        try stdout.interface.flush();
+        try expectDisconnected(loop, &observer);
+        try expectLifecycleRefused(&observer, address, lease, 2);
     } else {
         _ = try issue(&observer, address, lease, 1);
         try waitStatus(loop, &observer, .retired);

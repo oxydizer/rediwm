@@ -812,7 +812,10 @@ match, and an old challenge serial cannot re-observe a new generation.
 A selected property mutation conservatively invalidates the entire
 snapshot, not merely a cached Active value. Matching Lock, SessionRemoved,
 owner replacement, sleep, shutdown and actual bus EOF independently retire
-it. After confirmed sleep the same observer refuses new starts without
+it. Actual transport closure is terminal for this observer/login, even
+when it follows an owner-loss signal or a failed pending call; the close
+callback records disconnect and no start can silently recover lost
+subscriptions. After confirmed sleep the same observer refuses new starts without
 tearing down the current subscriptions until a valid resume arrives on
 the same live transport from the pinned unique owner. Owner loss,
 disconnect, malformed signals or selected-session removal during this
@@ -831,7 +834,10 @@ state, a Lock signal before the pending property reply, denied AddMatch
 under private bus policy and actual bus-daemon disconnect. It also refuses
 fresh serials during sleep, refuses shutdown/cancellation restarts, and
 stays fenced after owner loss, malformed lifecycle events or EOF during
-sleep. It is compiled
+sleep. EOF tests wait for actual closure and verify no waiting query,
+no complete observation or fresh start, including an outstanding
+GetSession query separately from the observed and sleeping states.
+It is compiled
 and executed as test-secret-authority-observer in both Nix modes. These
 are actual D-Bus transport and mocked manager semantics, not host logind
 qualification. Real integration still needs the supervisor's verified
