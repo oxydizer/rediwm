@@ -66,7 +66,7 @@ def exercise(root, launch, child, out):
     clipboard_allowed, clipboard_broker = context("clipboard.sock", "org.example.Clipboard")
     assert registry(clipboard_allowed) - restricted == {clipboard}
     peer = Observer(launch([control, "basic", private, clipboard_allowed], WAYLAND_DISPLAY=child))
-    peer.expect("data-control-PASS")
+    peer.expect("data-control-PASS:")
     assert peer.process.wait(timeout=5) == 0
     clipboard_broker.stdin.write("exit\n")
     clipboard_broker.stdin.flush()
@@ -168,7 +168,7 @@ def exercise_lock(root, launch, child, out, ipc, identity, reports, palette):
     control.process.stdin.write("unlocked\n")
     control.process.stdin.flush()
     control.expect("control-unlocked")
-    control.expect("data-control-PASS")
+    control.expect("data-control-PASS:")
     assert control.process.wait(timeout=5) == 0
     assert reports.recv(32) == b"unlocked"
     assert replacement.process.wait(timeout=5) == 0

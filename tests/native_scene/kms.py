@@ -780,7 +780,7 @@ def run(binary, directory, scenario, driver, editor):
             allowed, allowed_broker = broker("clipboard-allowed.sock", "org.example.Clipboard")
             control = Observer(launch([driver.parent / "security/data-control", "basic",
                                        str(denied), str(allowed)], env=env))
-            control.expect("data-control-PASS")
+            control.expect("data-control-PASS:")
             assert control.process.wait(timeout=5) == 0
             for peer in (denied_broker, allowed_broker):
                 peer.stdin.write("exit\n")
