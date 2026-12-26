@@ -10,7 +10,7 @@ separate 7ff4ff2 diagnostic tree. The latter is absent from this base.
   Use actual monotonic time for these events, wall time for calendar text.
 * At render preparation, after deferral, take one local sample for each
   participating output. Use its intended monotonic presentation timestamp
-  when available, otherwise frame start. Never predict another refresh after
+  when still current, otherwise frame start. Never predict another refresh after
   a miss. Clamp regressions locally for consecutive live samples, including
   a transition to VRR. Pinned test time bypasses the live history.
 * A visible finite transition can request the next frame on that output.
@@ -33,9 +33,10 @@ The existing late renderer supplies a Plan when available. Other paths
 (including unplanned, tearing and variable refresh frames) need no invented
 period. The output ORs tick results into keep_going. Unchanged scenes can
 skip a commit and defer callbacks through the existing vblank timer.
-This patch passes the sample to taskbar tick and its explicit paint calls,
-and converts tray hover and press to the demand API. Nested nowMs reads
-and other consumers retain frame-start time. No global override changes.
+Only tray hover and press use the planned sample for demand, glyph keys
+and rasterization. Chip FLIP, layout, hit testing and drag slots keep the
+host clock. A hover reversal before presentation continues from the
+previous visual sample at the input timestamp. No global override changes.
 
 | Owner | Keep as events or deadlines | Animation work |
 | --- | --- | --- |

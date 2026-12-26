@@ -25,9 +25,9 @@ const trayHit = Taskbar.trayHit;
 
 // Runs once per output frame while anything is unsettled. Returns whether
 // the caller should schedule another frame to keep the animation going.
-pub fn tick(bar: *Taskbar, sample: @import("ui").frame_clock.Frame) bool {
-    var frame = sample;
-    const now_ms = frame.ms;
+pub fn tick(bar: *Taskbar, start_ns: u64, target_ns: ?u64) bool {
+    // Geometry, hit testing and any nested input use the host's frame start.
+    const now_ms = Taskbar.nowMs();
     const was_parked = bar.parked;
     const revealing = reveal.syncReveal(bar, now_ms);
     if (bar.parked != was_parked) {
@@ -175,6 +175,8 @@ pub fn tick(bar: *Taskbar, sample: @import("ui").frame_clock.Frame) bool {
     // Chips that slid under a resting pointer (FLIP, a new window) light up
     // where it now is; a pointer that left clears them.
     if (bar.syncProximity(now_ms)) causes |= paint_chips | paint_hover;
+    // Advance only after pointer reconciliation has retargeted the old sample.
+    var frame = bar.tray_clock.frame(start_ns, target_ns, anim.override_ms);
     for (&bar.tray, 0..) |*item, i| {
         const hover_moved = frame.transition(&item.hover, anim.rasterAlphaQuantum());
         const press_moved = frame.transition(&item.press, press_quantum / @as(f32, @floatFromInt(trayHit())));
@@ -227,7 +229,7 @@ pub fn tick(bar: *Taskbar, sample: @import("ui").frame_clock.Frame) bool {
     // A final changed sample still needs painting after the spring settles;
     // an unsettled sub-pixel tail alone does not need a raster pass.
     if (bar.dirty or causes != 0) {
-        bar.render(now_ms, causes);
+        bar.render(now_ms, frame.ms, causes);
         bar.dirty = bar.background_dirty or (bar.start_dirty and bar.itemLocalBox(.start) != null);
         // An audio/capture event or `markDirty` repaints with no curve behind
         // it; say the picture moved or the frame reads as a wasted wakeup.
@@ -255,9 +257,10 @@ pub fn captureAnimations(
         try anim.captureIfLive(allocator, list, &chip.press, .taskbar_press, now_ms);
         try anim.captureIfLive(allocator, list, &chip.flip, .taskbar_flip, now_ms);
     }
+    const tray_ms = bar.tray_clock.sampleTime(now_ms);
     for (&bar.tray) |*item| {
-        try anim.captureIfLive(allocator, list, &item.hover, .taskbar_hover, now_ms);
-        try anim.captureIfLive(allocator, list, &item.press, .taskbar_press, now_ms);
+        try anim.captureIfLive(allocator, list, &item.hover, .taskbar_hover, tray_ms);
+        try anim.captureIfLive(allocator, list, &item.press, .taskbar_press, tray_ms);
     }
 }
 

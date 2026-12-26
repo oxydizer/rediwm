@@ -98,7 +98,7 @@ pub fn presentBackground(bar: *Taskbar, material_active: bool) void {
     bar.background_material_active = material_active;
 }
 
-pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
+pub fn render(bar: *Taskbar, now_ms: i64, tray_ms: i64, causes: u8) void {
     if (bar.box.width <= 0) return;
     bar.renderAppTray();
     const taskbar_height = bar.box.height;
@@ -116,7 +116,7 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
         const split = glyph_layers.adapts(layers, trayGlyph(bar, i));
         // Going between one raster and two repaints the item.
         if (split != bar.tray_split[i]) dirty.* = true;
-        if (renderTray(bar, now_ms, i, split, dirty) and
+        if (renderTray(bar, tray_ms, i, split, dirty) and
             i == @backingInt(TrayKind.volume) and (causes & paint_audio) != 0) stats.recordTaskbarAudioPaint();
     }
     _ = renderItem(bar, now_ms, .clock, .clock, 0, bar.clock_node, &bar.clock_dirty);

@@ -196,6 +196,7 @@ chips: std.ArrayList(ChipState) = .empty,
 // Stable window IDs in taskbar presentation order. This is deliberately
 // independent of `world.toplevels`, which remains the focus/raise stack.
 chip_order: std.ArrayList(u64) = .empty,
+tray_clock: @import("ui").frame_clock.Clock = .{},
 tray: [tray_count]TrayState = .{ .{ .kind = .volume }, .{ .kind = .wifi }, .{ .kind = .power }, .{ .kind = .wired }, .{ .kind = .input_source }, .{ .kind = .desktop_mode }, .{ .kind = .transfers }, .{ .kind = .notifications } },
 // Touchpad scrolling over the input source item, gathered into steps.
 source_scroll: f32 = 0,

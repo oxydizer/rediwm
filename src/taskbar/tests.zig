@@ -409,3 +409,50 @@ test "tray glyph layers composite to the single raster at every scale" {
 test {
     _ = @import("glyph_layers.zig");
 }
+
+test "planned tray feedback leaves a moving chip under its frame-start hit and drag slot" {
+    const anim = @import("ui").anim;
+    const ms = std.time.ns_per_ms;
+    anim.beginFrame(false, null, 10);
+    defer _ = anim.endFrame();
+
+    const server = try std.testing.allocator.create(@import("../Server.zig"));
+    defer std.testing.allocator.destroy(server);
+    server.config.compositor.taskbar_items = .{ .visible = @splat(false), .auto = @splat(false) };
+    var top: @import("../Toplevel.zig") = undefined;
+    var chips = [_]ChipState{.{
+        .toplevel = &top,
+        .target_x = 400,
+        .width = 40,
+        .flip = .initDuration(-300, 0, 0, 100, .out_cubic),
+    }};
+    var bar: Taskbar = undefined;
+    bar.server = server;
+    bar.position = .bottom;
+    bar.box = .{ .x = 0, .y = 0, .width = 800, .height = default_bar_height };
+    bar.item_layout = .{};
+    bar.network_presence = .{};
+    bar.chips = .initBuffer(&chips);
+    bar.chips.items.len = chips.len;
+    bar.tray_clock = .{};
+    bar.tray[0] = .{ .kind = .volume, .hover = .initDuration(0, 1, 0, 100, .out_cubic) };
+    var tray = bar.tray_clock.frame(10 * ms, 26 * ms, null);
+    try std.testing.expect(tray.transition(&bar.tray[0].hover, anim.rasterAlphaQuantum()));
+    const shown = bar.tray[0].hover.value(tray.ms);
+    bar.setHover(.{ .tray = 0 }, 0, Taskbar.nowMs());
+    try std.testing.expectEqual(shown, bar.tray[0].hover.from);
+    try std.testing.expectEqual(10, bar.tray[0].hover.start_ms);
+
+    // Input is still on the current chip even when its planned box is disjoint.
+    const chip = &chips[0];
+    const area = bar.chipLocalBox(chip, Taskbar.nowMs());
+    const later = bar.chipLocalBox(chip, tray.ms);
+    try std.testing.expect(area.x + area.width < later.x);
+    const x: f64 = @floatFromInt(area.x + area.width - 2);
+    const y: f64 = @floatFromInt(area.y + @divTrunc(area.height, 2));
+    const hit = bar.hitTest(x, y);
+    try std.testing.expect(hit == .chip and hit.chip == &top);
+    try std.testing.expect(bar.hitTest(@floatFromInt(later.x + 2), y) == .none);
+    const slots = [_]taskbar_pointer.ChipSlot{.{ .id = 2, .x = chip.renderX(Taskbar.nowMs()), .width = chip.width }};
+    try std.testing.expect(!taskbar_pointer.insertionTarget(&slots, 1, x).?.before);
+}
