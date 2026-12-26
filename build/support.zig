@@ -130,8 +130,8 @@ pub fn addThumbCodec(build: *std.Build, module: *std.Build.Module) void {
     inline for (.{ "libjpeg", "libpng16" }) |lib| module.linkSystemLibrary(lib, .{});
 }
 
-// Wallpapers decode in-process too (src/wallpaper_codec.c): the compositor never
-// calls GdkPixbuf, which would start a sandboxed glycin loader per image.
+// Whole images through libjpeg, libpng and libwebp (src/wallpaper_codec.c): the
+// image worker, the terminals' PNG graphics, and FreeBSD's compositor.
 pub fn addWallpaperCodec(build: *std.Build, module: *std.Build.Module) void {
     module.addCSourceFile(.{ .file = build.path("src/wallpaper_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     module.addImport("c_wallpaper_codec", cHeader(build, module.resolved_target.?, module.optimize.?, build.path("src/wallpaper_codec.h"), &.{}));

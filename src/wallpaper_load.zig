@@ -3,13 +3,14 @@
 // Appearance page's preview) that the compositor thread wraps in ImageBuffer
 // after the eventfd wake.
 const std = @import("std");
+const builtin = @import("builtin");
 const platform = @import("platform");
 const Allocator = std.mem.Allocator;
 const posix = std.posix;
 const c = std.posix.system;
 
 const png = @import("png.zig");
-const codec = @import("wallpaper_codec.zig");
+const isolated = @import("images/full_client.zig");
 const startup = @import("startup.zig");
 const stats = @import("ipc/stats.zig");
 const wallpapers = @import("wallpapers.zig");
@@ -175,18 +176,34 @@ pub fn freeResult(allocator: Allocator, result: Result) void {
     if (result.thumb) |thumb| thumb.deinit(allocator);
 }
 
-/// png.zig's decoder for the PNGs it supports (the bundled one included), the
-/// native codec (libjpeg, libpng, libwebp: never GdkPixbuf, which starts a
-/// sandboxed loader process per decode) for everything else.
+/// RediWM's own images decode here, by png.zig, so login starts no extra
+/// process. Every other file goes to the isolated image worker: a theme pack or
+/// a download must not reach a C decoder in the compositor. FreeBSD has no
+/// worker yet and uses the native codec for them (never GdkPixbuf).
 pub fn decodeFile(allocator: Allocator, io: std.Io, path: []const u8) !png.Image {
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_file_bytes));
-    defer allocator.free(bytes);
-    if (std.ascii.endsWithIgnoreCase(path, ".png")) {
+    if (isBundled(allocator, io, path)) {
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_file_bytes));
+        defer allocator.free(bytes);
         if (png.decode(allocator, bytes)) |image| return image else |err| switch (err) {
-            // The codec sniffs content, so misnamed files still load.
             error.UnsupportedPng, error.InvalidPng => {},
             else => return err,
         }
     }
-    return codec.decode(allocator, bytes);
+    if (builtin.os.tag == .linux) {
+        const file = try std.Io.Dir.cwd().openFile(io, path, .{});
+        defer file.close(io);
+        const stat = try file.stat(io);
+        if (stat.kind != .file) return error.UnsupportedImage;
+        if (stat.size > max_file_bytes) return error.ImageTooLarge;
+        return isolated.decode(allocator, io, file.handle, isolated.max_pixels);
+    }
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_file_bytes));
+    defer allocator.free(bytes);
+    return @import("wallpaper_codec.zig").decode(allocator, bytes);
+}
+
+fn isBundled(allocator: Allocator, io: std.Io, path: []const u8) bool {
+    const dir = wallpapers.bundledDir(allocator, io) catch return false;
+    defer allocator.free(dir);
+    return std.mem.eql(u8, std.fs.path.dirname(path) orelse return false, dir);
 }

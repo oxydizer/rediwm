@@ -37,16 +37,20 @@ wlroots bindings in `src/wlr/AGENTS.md`.
   premultiplied RGBA bytes to native ARGB32 once. SVG text uses bundled
   Manrope so sandboxed clients do not need to scan system fonts.
 
-* **The compositor never calls GdkPixbuf.** Current gdk-pixbuf starts a
-  sandboxed glycin loader process per decode. Wallpapers (the loader, the
-  Appearance strip, the desktop's own) decode in-process through
-  `wallpaper_codec.c` (libjpeg, libpng, libwebp; `png.zig` stays the fast path
-  for plain PNGs): PNG, JPEG and still WebP only, chosen by content, EXIF
-  orientation ignored, at most 16384 px per edge and 100 Mpx. `nm -D
-  --undefined-only` on `rediwm` must show no `gdk_pixbuf_*`;
-  `python3 tests/wallpaper_codec.py` checks that and every variant against
-  Pillow (`--sanitize` adds ASan/UBSan). The Files and Images apps still fall
-  back to GdkPixbuf for formats their codecs lack (`src/files/AGENTS.md`).
+* **The compositor decodes no foreign image files.** Wallpapers (the loader,
+  the Appearance strip, the desktop's own) and clipboard previews go to the
+  sandboxed `rediwm-image-decode` through `images/full_client.zig`, which
+  receives the pixels in a memfd: PNG, JPEG and still WebP, chosen by content,
+  EXIF orientation and embedded profile applied, at most 16384 px per edge and
+  100 Mpx. RediWM's own wallpapers decode in process with `png.zig`, so login
+  starts nothing extra. FreeBSD has no worker yet and links
+  `wallpaper_codec.c` instead. The compositor never calls GdkPixbuf: `nm -D
+  --undefined-only` on `rediwm` must show no `gdk_pixbuf_*`, and on Linux it
+  links no libjpeg or libwebp. `python3 tests/wallpaper_codec.py` checks the
+  codec against Pillow (`--sanitize` adds ASan/UBSan), and
+  `python3 tests/photo_decode.py` the worker. Files and Images still fall back
+  to GdkPixbuf for the formats the worker lacks (`src/files/AGENTS.md`).
+  Still decoded in the compositor: icons that `png.zig` refuses, through Cairo.
 * `png.zig` reads only 8-bpc non-interlaced truecolor(+alpha).
 
 ## Memory

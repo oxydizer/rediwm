@@ -208,7 +208,7 @@ static int validate_file(const char *file,const char *rel,off_t bytes) {
                 }
             }
         } else {
-            tc_image image={0};int rc=suffix(rel,".png")?tc_png((uint8_t*)data,size,256,16384ll*16384,&image):tc_jpeg((uint8_t*)data,size,256,16384ll*16384,&image);
+            tc_image image={0};int rc=suffix(rel,".png")?tc_png((uint8_t*)data,size,256,256,16384ll*16384,&image):tc_jpeg((uint8_t*)data,size,256,256,16384ll*16384,&image);
             ok=rc==TC_OK;w=image.src_w;h=image.src_h;tc_free(&image);
             if(rc==TC_UNSUPPORTED && suffix(rel,".png"))ok=png_stream_validate(file,&w,&h);
         }
