@@ -196,6 +196,18 @@ fn syncPointer(seat: *Seat, popup: ?*Surface) bool {
     return false;
 }
 
+// External unhinted lock retirement has no absolute input report to refresh
+// pointer focus. Do not send a synthetic motion or change keyboard selection.
+export fn seat_pointer_lock_released(seat: *Seat) void {
+    const server: *Server = seat.server;
+    if (server.publish == null or server.locker != null) return;
+    const previous = seat.hover;
+    _ = syncPointer(seat, c.popup_grab(server));
+    // If another target was picked, reconsider its constraint. On the same
+    // surface do not immediately re-arm a persistent parent lock.
+    if (seat.hover != previous) c.pointer_sync(seat);
+}
+
 // A window that asked for activation wins, then the topmost window.
 fn chooseSelection(seat: *Seat) void {
     const server: *Server = seat.server;

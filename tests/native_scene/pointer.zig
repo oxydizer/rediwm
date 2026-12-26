@@ -43,6 +43,15 @@ var clients: [2]u64 align(16) = undefined;
 var held: ?*Rules = null;
 var hits = true;
 var locks: [4]bool = undefined;
+var retirement_target: ?*Surface = null;
+var retirement_repicks: usize = 0;
+
+export fn seat_pointer_lock_released(target_seat: *Seat) void {
+    if (retirement_target) |target| {
+        target_seat.hover = target;
+        retirement_repicks += 1;
+    }
+}
 
 export fn nested_flush(_: *Server) void {
     log(.flush, .{});
@@ -332,4 +341,85 @@ test "locked relative pointer forwards independent fractional deltas and full mi
     try expect(c.pointer_holds_focus(&seat));
     slots[0].destroyed();
     try expect(seat.protocols.active == null and !c.pointer_holds_focus(&seat));
+}
+
+test "unhinted local destruction and parent unlock repick before the next relative event" {
+    for ([_]bool{ true, false }) |local| {
+        try setup(local);
+        defer {
+            retirement_target = null;
+            for (constraint_slot..relative_slot + 2) |id| {
+                if (slots[id].requests != null) trace.wl_resource_destroy(&slots[id].resource);
+            }
+            c.pointer_finish(&seat);
+            for (&surfaces, &regions) |*surface, *region| {
+                c.pixman_region32_fini(&surface.input);
+                c.pixman_region32_fini(region);
+            }
+        }
+        seat.active = true;
+        seat.inside = true;
+        seat.hover = &surfaces[0];
+        seat.focus = &surfaces[0];
+        seat.x = c.wl_fixed_from_int(35);
+        seat.y = c.wl_fixed_from_int(45);
+        const manager = &slots[constraint_manager].resource;
+        slots[constraint_manager].as(c.struct_zwp_pointer_constraints_v1_interface).lock_pointer.?(@ptrCast(&clients[0]), manager, constraint_slot, surfaces[0].base, &slots[pointer_slot].resource, null, c.ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+        if (!local) trace.listener(c.struct_zwp_locked_pointer_v1_listener, lock).locked.?(trace.proxies[lock].data, null);
+        try expect(c.pointer_holds_focus(&seat));
+        slots[relative_manager].as(c.struct_zwp_relative_pointer_manager_v1_interface).get_relative_pointer.?(@ptrCast(&clients[0]), &slots[relative_manager].resource, relative_slot, &slots[pointer_slot].resource);
+        trace.bindGlobal(&c.zwp_relative_pointer_manager_v1_interface, &clients[1], &seat, 1, 11);
+        slots[11].as(c.struct_zwp_relative_pointer_manager_v1_interface).get_relative_pointer.?(@ptrCast(&clients[1]), &slots[11].resource, relative_slot + 1, &slots[pointer_slot + 1].resource);
+        // The scene now hits another client, although the lock has retained
+        // the original hover. A real release must repick now, not on motion.
+        retirement_target = &surfaces[2];
+        const repicks = retirement_repicks;
+        if (local) trace.wl_resource_destroy(&slots[constraint_slot].resource) else trace.listener(c.struct_zwp_locked_pointer_v1_listener, lock).unlocked.?(trace.proxies[lock].data, null);
+        try expect(retirement_repicks == repicks + 1 and seat.hover == retirement_target.? and seat.protocols.active == null);
+        const before = trace.wire.count(.event);
+        trace.hash = 0;
+        if (local) {
+            c.pointer_relative(&seat, 0x0000000190abcdef, 1.25, -2.75, -0.5, 3.125);
+        } else {
+            trace.listener(c.struct_zwp_relative_pointer_v1_listener, relative).relative_motion.?(&seat, null, 1, 0x90abcdef, 320, -704, -128, 800);
+        }
+        const actual = trace.hash;
+        try expect(trace.wire.count(.event) == before + 1);
+        trace.hash = 0;
+        trace.mix("activity", .{});
+        trace.mix("event", .{ relative_slot + 1, c.ZWP_RELATIVE_POINTER_V1_RELATIVE_MOTION });
+        for ([_]i32{ 1, @bitCast(@as(u32, 0x90abcdef)), 320, -704, -128, 800 }) |argument|
+            trace.mix("argument", .{argument});
+        try std.testing.expectEqual(trace.hash, actual);
+    }
+}
+
+test "valid committed local unlock hint keeps the existing position path" {
+    try setup(true);
+    defer {
+        retirement_target = null;
+        if (slots[constraint_slot].requests != null) trace.wl_resource_destroy(&slots[constraint_slot].resource);
+        c.pointer_finish(&seat);
+        for (&surfaces, &regions) |*surface, *region| {
+            c.pixman_region32_fini(&surface.input);
+            c.pixman_region32_fini(region);
+        }
+    }
+    seat.active = true;
+    seat.inside = true;
+    seat.hover = &surfaces[0];
+    seat.focus = &surfaces[0];
+    seat.x = c.wl_fixed_from_int(35);
+    seat.y = c.wl_fixed_from_int(45);
+    slots[constraint_manager].as(c.struct_zwp_pointer_constraints_v1_interface).lock_pointer.?(@ptrCast(&clients[0]), &slots[constraint_manager].resource, constraint_slot, surfaces[0].base, &slots[pointer_slot].resource, null, c.ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+    slots[constraint_slot].as(c.struct_zwp_locked_pointer_v1_interface).set_cursor_position_hint.?(null, &slots[constraint_slot].resource, c.wl_fixed_from_int(5), c.wl_fixed_from_int(7));
+    // Commit the pending hint snapshot, as the transaction path would.
+    rules_drop(surfaces[0].pointer_rules);
+    surfaces[0].pointer_rules = rules_ref(surfaces[0].pending_rules);
+    retirement_target = &surfaces[2];
+    const repicks = retirement_repicks;
+    const motions = calls.count(.motion);
+    trace.wl_resource_destroy(&slots[constraint_slot].resource);
+    try expect(retirement_repicks == repicks and calls.count(.motion) == motions + 1);
+    try expect(seat.x == c.wl_fixed_from_int(25) and seat.y == c.wl_fixed_from_int(37));
 }

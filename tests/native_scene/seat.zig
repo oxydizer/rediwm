@@ -1772,3 +1772,46 @@ test "locked pointer retains focus through scene occlusion until keyboard focus 
     try expect(!fixture_locked and seat.protocols.active == null);
     try expect(seat.focus == &surfaces[1] and seat.hover == &surfaces[1]);
 }
+
+fn retirementPublish(_: [*c]Server) callconv(.c) bool {
+    return true;
+}
+
+test "unhinted lock retirement repicks the occluding client without synthetic motion or repeated sync" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    defer {
+        for (12..14) |i| if (slots[i].requests != null) trace.wl_resource_destroy(&slots[i].resource);
+        under = null;
+    }
+    server.publish = retirementPublish;
+    popup = null;
+    panel = false;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    fixture_locked = false;
+    seat.active = true;
+    seat.inside = true;
+    seat.observed = c.WL_SEAT_CAPABILITY_POINTER;
+    seat.focus = &surfaces[0];
+    seat.hover = &surfaces[0];
+    seat.x = c.wl_fixed_from_int(30);
+    seat.y = c.wl_fixed_from_int(40);
+    seat.protocols.active = null;
+    device(0, 0);
+    device(0, 1);
+    under = 1;
+    const events = trace.wire.count(.event);
+    const serials = trace.wire.count(.serial);
+    const syncs = calls.count(.pointer_sync);
+    c.seat_pointer_lock_released(seat);
+    try expect(seat.hover == &surfaces[1] and seat.focus == &surfaces[0]);
+    // v3 leave, v9 enter + frame, no synthetic motion.
+    try expect(trace.wire.count(.event) == events + 3 and trace.wire.count(.serial) == serials + 2);
+    try expect(calls.count(.pointer_sync) == syncs + 1);
+    c.seat_pointer_lock_released(seat);
+    try expect(trace.wire.count(.event) == events + 3 and trace.wire.count(.serial) == serials + 2);
+    try expect(calls.count(.pointer_sync) == syncs + 1);
+}

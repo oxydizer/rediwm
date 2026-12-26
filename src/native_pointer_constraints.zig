@@ -151,7 +151,11 @@ fn lockedEvent(data: ?*anyopaque, _: ?*c.struct_zwp_locked_pointer_v1) callconv(
     from(data).activated();
 }
 fn unlockedEvent(data: ?*anyopaque, _: ?*c.struct_zwp_locked_pointer_v1) callconv(.c) void {
-    from(data).deactivate(true);
+    const self = from(data);
+    const seat = self.seat;
+    const held = self.active and self.locked and current(seat) == self;
+    self.deactivate(true);
+    if (held and seat.server.*.publish != null) c.seat_pointer_lock_released(seat);
 }
 fn confinedEvent(data: ?*anyopaque, _: ?*c.struct_zwp_confined_pointer_v1) callconv(.c) void {
     from(data).activated();
@@ -226,6 +230,7 @@ fn hintPoint(self: *Constraint) ?[2]Fixed {
 fn gone(resource: Resource) callconv(.c) void {
     const self = wl.owner(Constraint, resource).?;
     const seat = self.seat;
+    const held = self.active and self.locked and current(seat) == self;
     const hint = hintPoint(self);
     if (hint) |point| if (self.lock) |lock| {
         c.zwp_locked_pointer_v1_set_cursor_position_hint(lock, point[0], point[1]);
@@ -235,10 +240,16 @@ fn gone(resource: Resource) callconv(.c) void {
     self.detach();
     c.pixman_region32_fini(&self.allowed);
     alloc.destroy(self);
-    if (hint) |point| if (seat.protocols.local) {
-        c.seat_motion(seat, null, 0, point[0], point[1]);
-        @import("native_repaint_origin.zig").emit(seat.server, .pointer_constraints_gone);
-    };
+    if (hint) |point| {
+        if (seat.protocols.local) {
+            c.seat_motion(seat, null, 0, point[0], point[1]);
+            @import("native_repaint_origin.zig").emit(seat.server, .pointer_constraints_gone);
+        }
+    } else if (held and seat.server.*.publish != null) {
+        // The retained pointer focus no longer belongs to the lock. Repick
+        // after the resource is detached, before another input report.
+        c.seat_pointer_lock_released(seat);
+    }
 }
 
 fn surfaceGone(listener: [*c]c.struct_wl_listener, _: ?*anyopaque) callconv(.c) void {
