@@ -41,7 +41,9 @@ pub fn init(env: std.process.Environ) Startup {
     };
 }
 
-/// Each step counts once: coming back from another session is no login.
+/// Each step counts once in this process: coming back from another session is
+/// no login. After a crash the next process tells rediwm-dm again, which by
+/// then no longer waits and ignores it.
 pub fn reached(self: *Startup, step: Step) void {
     if (self.seen.contains(step)) return;
     self.seen.insert(step);
