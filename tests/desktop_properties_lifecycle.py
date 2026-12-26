@@ -5,6 +5,7 @@ Only the noninstalled fixture accepts the worker controls.
 No user files or permission bits are modified; scans use a temporary fixture.
 """
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,13 +27,17 @@ def run_mode(binary: Path, mode: str, cycles: int = 12) -> None:
             sub.mkdir()
             (sub / "payload").write_bytes(b"fixture")
 
-        wallpaper = tmp / "wallpaper.png"
+        # Stage the fixture like an install. A wallpaper outside this directory
+        # needs the image worker, which is absent beside a Zig cache artifact.
+        (tmp / "bin").mkdir()
+        binary = Path(shutil.copy2(binary, tmp / "bin"))
+        wallpaper = tmp / "share/rediwm/wallpapers/default.png"
+        wallpaper.parent.mkdir(parents=True)
         wallpaper.symlink_to(Path(__file__).resolve().parents[1] / "assets/wallpapers/default.png")
 
         def config(enabled: bool) -> str:
             return (
                 "[compositor]\nxwayland = false\n"
-                f'wallpaper = "{wallpaper}"\n'
                 "[desktop]\nenabled = " + str(enabled).lower() + "\n"
             )
 
