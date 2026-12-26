@@ -32,6 +32,9 @@ pub fn allowed(managed_seat: bool, private_test: bool, address: ?[]const u8, run
 }
 
 pub fn start(self: *Service, allocator: std.mem.Allocator, loop: *wl.EventLoop, env: std.process.Environ, managed_seat: bool, primary_login: bool) !void {
+    // A managed seat only honors the fixture flag under the KMS interposer.
+    const live_for_fixture = primary_login or (managed_seat and !launch.simulatedKmsFixture(env));
+    if (launch.fixtureDisablesAudio(env, live_for_fixture)) return;
     if (!allowed(managed_seat, launch.isTruthy(env.getPosix("REDIWM_NATIVE_AUDIO_TEST_PRIVATE")), env.getPosix("PULSE_SERVER"), env.getPosix("PIPEWIRE_RUNTIME_DIR") orelse env.getPosix("XDG_RUNTIME_DIR"))) return;
     if (self.manager != null) return;
     const fd = platform.wake.create() orelse return error.AudioWakeUnavailable;
@@ -117,4 +120,21 @@ test "native audio service actions require a confirmed default device" {
     try std.testing.expect(!service.available(.volume_up));
     try std.testing.expectEqual(@as(?Audio.HardwareAction, .mic_mute), keyAction(.mic_mute));
     try std.testing.expectEqual(@as(?Audio.HardwareAction, null), keyAction(.toggle_emoji));
+}
+
+test "native audio service disabled simulated managed fixture creates no manager or wake source" {
+    const env: std.process.Environ = .{ .block = .{ .slice = &.{
+        "REDIWM_TEST_NO_AUDIO=1",     "LIBSEAT_BACKEND=fixture",
+        "REDIWM_TEST_KMS_CASE=input", "REDIWM_TEST_SEAT_FD=8",
+    } } };
+    var service: Service = .{};
+    defer service.deinit();
+    // A real backend start would need a Wayland loop. The fixture policy
+    // must return before allocating a manager, thread, wake fd or timer.
+    for (0..3) |_| {
+        try service.start(std.testing.allocator, undefined, env, true, false);
+        try std.testing.expect(service.manager == null and service.source == null);
+        try std.testing.expect(!service.refresh());
+        try std.testing.expect(!service.available(.volume_up));
+    }
 }

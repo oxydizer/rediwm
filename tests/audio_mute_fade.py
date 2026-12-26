@@ -112,7 +112,7 @@ def check_restart_keeps_playing(tmp, extra, config, command, bus_env):
         (dropins / "rt.conf").write_text(
             f"module.rt.args = {{ rt.time.soft = {rtkit_limit_us} rt.time.hard = {rtkit_limit_us} }}\n")
 
-    process, log = spawn_compositor(directory, env_extra=extra, config_content=config)
+    process, log = spawn_compositor(directory, audio=True, env_extra=extra, config_content=config)
     player = None
     try:
         def ready():
@@ -153,7 +153,7 @@ def check_restart_keeps_playing(tmp, extra, config, command, bus_env):
         assert pauses() == 0, "quitting paused the player"
 
         # Control: a killed compositor cannot step out, so the pause must come.
-        process, killed_log = spawn_compositor(directory, env_extra=extra, config_content=config)
+        process, killed_log = spawn_compositor(directory, audio=True, env_extra=extra, config_content=config)
         log.close()
         log = killed_log
         wait(lambda: plays_into("rediwm.bass."), "the stream on a new filter")
@@ -202,7 +202,7 @@ def check_nested_adds_no_filter(tmp, extra, config, bass_nodes):
     host = bass_nodes()
     directory = tmp / "nested"
     directory.mkdir(mode=0o700)
-    process, log = spawn_compositor(directory, env_extra=extra, config_content=config)
+    process, log = spawn_compositor(directory, audio=True, env_extra=extra, config_content=config)
     try:
         with IPCClient(directory, timeout=15) as ipc:
             ipc.wait_for("wallpaper_presented", timeout_ms=10000)
@@ -257,7 +257,7 @@ def run(tmp):
         extra = {key: env[key] for key in ("PIPEWIRE_RUNTIME_DIR", "PULSE_SERVER", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "DBUS_SESSION_BUS_ADDRESS")}
         config = '[compositor]\nxwayland = false\n[keybinds]\n"F12" = "quit"\n'
         # Headless is nested as far as audio goes: ask for the filter.
-        process, log = spawn_compositor(tmp, env_extra={**extra, "REDIWM_BASS_FILTER": "1"}, config_content=config)
+        process, log = spawn_compositor(tmp, audio=True, env_extra={**extra, "REDIWM_BASS_FILTER": "1"}, config_content=config)
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)

@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     outer = launch([out.parent / "bin/rediwm"], WLR_BACKENDS="headless",
                    WLR_HEADLESS_OUTPUTS="1", WLR_RENDERER="gles2",
                    **({} if "--density" in sys.argv or x11_scale else {"REDIWM_SCALE": "1"}),
-                   REDIWM_CONFIG=str(config), REDIWM_IPC_AUTOMATION="1")
+                   REDIWM_CONFIG=str(config), REDIWM_IPC_AUTOMATION="1", REDIWM_TEST_NO_AUDIO="1")
     ipc = stack.enter_context(IPCClient(root))
     parent, = [path.name for path in root.glob("wayland-*") if path.is_socket()]
     if desktop_binary:

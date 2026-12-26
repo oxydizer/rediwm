@@ -150,6 +150,10 @@ pub fn destroy(server: *Host) void {
 }
 
 fn startAudio(server: *Host) void {
+    const launch = @import("../session/launch_policy.zig");
+    const live = launch.isTruthy(server.environ.getPosix("REDIWM_LOGIN_SESSION")) and
+        launch.isTruthy(server.environ.getPosix("REDIWM_SESSION_PRIMARY"));
+    if (launch.fixtureDisablesAudio(server.environ, live)) return;
     const fd = platform.wake.create() orelse return;
     // The bass filter belongs to the compositor, which outlives this window.
     const manager = AudioManager.createAsync(gpa, false) catch {
