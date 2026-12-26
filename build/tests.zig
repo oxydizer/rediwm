@@ -385,6 +385,7 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
         }),
     });
     secret_supervisor_fixture.root_module.addImport("platform", ctx.platform_mod);
+    secret_supervisor_fixture.root_module.addImport("c", ctx.c.libc);
     secret_supervisor_fixture.root_module.addImport("dbus", dbus_mod);
     secret_supervisor_fixture.root_module.addImport("wayland", wayland);
     secret_supervisor_fixture.root_module.linkSystemLibrary("wayland-server", .{});
