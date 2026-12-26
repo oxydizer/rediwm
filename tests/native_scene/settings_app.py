@@ -414,8 +414,9 @@ def check_pointer_requests(clint, ui, record):
     # The save after `pointer` failed: back to what the file says.
     assert clint.ask({"pointer": {"id": mouse["id"], "values": {"pointer_speed": -.5}}}) is None
     assert values()["pointer_speed"] == -.5
-    assert clint.ask({"pointer_restore": mouse["id"]}) is None
-    assert abs(values()["pointer_speed"] - record()["pointer_speed"]) < .001
+    # Settings may just have saved: Clint restores what it has read by now.
+    wait(lambda: clint.ask({"pointer_restore": mouse["id"]}) is None and
+         abs(values()["pointer_speed"] - record()["pointer_speed"]) < .001, "the saved speed")
     # Never under a held button. Hold it where it clicks nothing: Settings must
     # not save while this test edits the file.
     view = ui.widget("settings_content", "scroll_container")["box"]
