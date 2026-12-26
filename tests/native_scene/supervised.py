@@ -1,8 +1,17 @@
 """Crash only the compositor launched by the private nested supervisor."""
+import json
 import os
 import signal
 from desktop_zoom import wait_for
 from seat import Observer
+
+
+def acknowledge(server, reports):
+    ready = json.loads(reports.recv(16384))
+    child = f"native-session-{server.pid}"
+    assert ready["WAYLAND_DISPLAY"] == child, ready
+    reports.sendall(b"ready")
+    return child
 
 
 def ready_socket(process, root, state, pid=None):

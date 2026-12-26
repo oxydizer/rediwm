@@ -724,7 +724,8 @@ def run(binary, directory, scenario, driver, editor):
             return
 
         if supervised:
-            child = sleep.acknowledge(server, reports)
+            from supervised import acknowledge
+            child = acknowledge(server, reports)
         else:
             Observer(server).expect("ready native-kms")
         front = display.event("enabled")

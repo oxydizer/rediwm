@@ -1,5 +1,4 @@
 """Private login-manager tests. No real login bus, GPU, input device or suspend."""
-import json
 import select
 import socket
 
@@ -31,14 +30,6 @@ def prepare(root, launch, env, driver_env, stack, descriptors, scenario):
         config.write(f'[compositor]\nlock_on_suspend = {"true" if scenario == "sleep" else "false"}\n'
                      '[theme]\nlock_bg = "#183756"\n')
     return FakeLines(mock), reports
-
-
-def acknowledge(server, reports):
-    ready = json.loads(reports.recv(16384))
-    child = f"native-session-{server.pid}"
-    assert ready["WAYLAND_DISPLAY"] == child, ready
-    reports.sendall(b"ready")
-    return child
 
 
 def check(display, scenario, lines, reports):

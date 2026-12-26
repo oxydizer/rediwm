@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
         sys.exit(0)
     if "--auth" in sys.argv:
         import local_lock
-        local_lock.exercise(root, launch, command, ipc, app, child, out)
+        local_lock.exercise(root, launch, desktop_binary, parent, ipc, app, out)
         sys.exit(0)
     if "--owned-xwayland" in sys.argv:
         import rootless

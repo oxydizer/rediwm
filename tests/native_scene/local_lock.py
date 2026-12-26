@@ -5,11 +5,11 @@ import subprocess
 
 from desktop_zoom import wait_for
 from seat import Observer
+from supervised import acknowledge
 from wlr_protocols import compile_fixture
 
 
-def exercise(root, launch, command, ipc, app, child, out):
-    executable = command[0]
+def exercise(root, launch, executable, parent, ipc, app, out):
     assert executable.name == "native-lock-fixture", executable
     defined = subprocess.check_output(["nm", "--defined-only", executable], text=True)
     symbols = {line.split()[-1] for line in defined.splitlines() if line.strip()}
@@ -33,12 +33,13 @@ def exercise(root, launch, command, ipc, app, child, out):
         with reports, endpoint:
             reports.settimeout(6)
             reports.sendall(b"lock")
-            server = Observer(launch(command, WAYLAND_DISPLAY="unused", REDIWM_SESSION_FD=str(endpoint.fileno()),
+            server = Observer(launch([executable], REDIWM_NATIVE_PARENT=parent, REDIWM_NESTED="1",
+                                     REDIWM_SESSION_FD=str(endpoint.fileno()),
                                      REDIWM_CONFIG=str(config), REDIWM_TEST_AUTH_SCENARIO=str(scenario),
                                      pass_fds=(endpoint.fileno(),)))
             endpoint.close()
             assert reports.recv(32) == b"locked"
-            server.expect("ready " + child)
+            child = acknowledge(server.process, reports)
             ipc.wait_for("window_mapped", app_id=app)
             window, = [item for item in ipc.get_windows() if item["app_id"] == app]
             identity = window["id"]
