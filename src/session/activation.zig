@@ -130,7 +130,7 @@ fn reportSecretPacket(environ: std.process.Environ, packet: []const u8) void {
         // Do not silently drop a lock or authority-loss report. EOF at the
         // supervisor retires its provider even if ordinary desktop work can
         // continue. No retry or blocking in the compositor's input loop.
-        _ = std.c.shutdown(fd, std.posix.SHUT.WR);
+        _ = std.c.shutdown(fd, std.c.SHUT.WR);
         log.warn("secret lifecycle channel lost", .{});
     }
 }
