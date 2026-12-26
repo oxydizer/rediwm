@@ -101,6 +101,9 @@ pub fn Publication(comptime Bus: type) type {
         }
 
         pub fn publish(self: *Self, values: []const Pair) !void {
+            // Do not qualify a later provider startup after activation
+            // publication or a fresh conflict check has failed.
+            errdefer self.primary_verified = false;
             for (values) |pair| {
                 if (std.mem.eql(u8, pair.key, owner_key) or !allowed(pair.key)) return error.InvalidActivationEnvironment;
             }
