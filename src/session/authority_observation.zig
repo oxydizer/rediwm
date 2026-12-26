@@ -21,6 +21,13 @@ fn senderMatches(msg: wire.Message, expected: []const u8) bool {
     return std.mem.eql(u8, msg.headers.sender orelse return false, expected);
 }
 
+/// Independently fence a pending request's exact sender and serial before
+/// consuming its typed body, even when the D-Bus dispatcher correlated it.
+pub fn correlatedReply(msg: wire.Message, serial: u32, sender: []const u8) bool {
+    return serial != 0 and msg.kind == .method_return and msg.headers.reply_serial != null and
+        msg.headers.reply_serial.? == serial and senderMatches(msg, sender) and msg.headers.unix_fds == 0;
+}
+
 pub fn busOwnerReply(msg: wire.Message) ![]const u8 {
     if (msg.kind != .method_return or !senderMatches(msg, "org.freedesktop.DBus") or
         !std.mem.eql(u8, msg.headers.signature, "s")) return error.InvalidOwnerReply;
@@ -210,4 +217,22 @@ test "owner re-registration failure cannot preserve a departed generation" {
     try std.testing.expect(manager.sender == null and manager.path == null and manager.observed_generation == null);
     try std.testing.expect(!current(manager.generation, 8));
     try std.testing.expect(!current(manager.generation, manager.observed_generation));
+}
+
+
+test "pending login reply requires exact serial and bus sender" {
+    var msg: wire.Message = .{
+        .kind = .method_return,
+        .serial = 9,
+        .headers = .{ .sender = ":1.42", .reply_serial = 7, .signature = "v" },
+        .body = .{ .bytes = &.{} },
+    };
+    try std.testing.expect(correlatedReply(msg, 7, ":1.42"));
+    try std.testing.expect(!correlatedReply(msg, 8, ":1.42"));
+    try std.testing.expect(!correlatedReply(msg, 7, ":1.43"));
+    msg.headers.reply_serial = null;
+    try std.testing.expect(!correlatedReply(msg, 7, ":1.42"));
+    msg.headers.reply_serial = 7;
+    msg.headers.unix_fds = 1;
+    try std.testing.expect(!correlatedReply(msg, 7, ":1.42"));
 }

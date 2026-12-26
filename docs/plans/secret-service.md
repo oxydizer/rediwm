@@ -784,3 +784,68 @@ separate protected physical input and capture/presentation proofs. A
 one-shot query, selected path, LockedHint, generation token or synthetic
 fixture success does not implement that proof. No user vault, standard
 service claim, Signal, password, PAM or SSH integration is authorized here.
+
+
+### Persistent checked login-manager observer transport
+
+The read-only Linux observer is a reusable adapter on an explicitly supplied
+D-Bus address. It has no installed caller or default host fallback. The
+noninstalled fixture acquires a disposable synthetic Publication lease,
+owns two independent D-Bus connections as its mock login-manager peers and
+uses the actual D-Bus client in a third connection. Neither mock peer
+claims the actual login-manager name. No request activates a service.
+
+The adapter has one pending call at a time; each callback checks the
+captured observer generation, exact reply serial and expected sender in
+addition to the D-Bus dispatcher's correlation. It resolves the unique
+owner, confirms the owner-change AddMatch, rechecks owner identity, resolves
+the exact selected session path, confirms selected state/lock/removal and
+sleep/shutdown subscriptions, and only then submits typed Id/User/Active/
+Remote/LockedHint property requests addressed directly to that unique name.
+A final owner recheck closes the initial lookup/subscription race. An
+unconfirmed or failed subscription, stale/malformed reply or disconnect
+cannot establish a complete observation. The pending path is borrowed
+from the immutable owned observation of that generation; restart destroys
+old transport before replacing it. Lease identity and challenge must
+match, and an old challenge serial cannot re-observe a new generation.
+
+A selected property mutation conservatively invalidates the entire
+snapshot, not merely a cached Active value. Matching Lock, SessionRemoved,
+owner replacement, sleep, shutdown and actual bus EOF independently retire
+it. Actual transport closure is terminal for this observer/login, even
+when it follows an owner-loss signal or a failed pending call; the close
+callback records disconnect and no start can silently recover lost
+subscriptions. After confirmed sleep the same observer refuses new starts without
+tearing down the current subscriptions until a valid resume arrives on
+the same live transport from the pinned unique owner. Owner loss,
+disconnect, malformed signals or selected-session removal during this
+interval make the fence terminal; a delayed old-owner resume cannot clear
+it. Shutdown (including cancellation) is terminal in this scoped adapter.
+A fresh challenge plus all new acknowledgements and reads are required
+after resume; resume does not itself grant authority. No input proof
+is produced: stateComplete is not ready, the observer never calls
+confirmInput or emits positive supervisor authority.
+
+The dedicated disposable fixture covers valid observation, foreign path
+Lock isolation, selected Lock, Active loss, sleep/resume and fresh epoch,
+session removal, owner replacement, shutdown, wrong sender from a second
+bus peer, wrong reply serial, wrong selected path/identity, inactive
+state, a Lock signal before the pending property reply, denied AddMatch
+under private bus policy and actual bus-daemon disconnect. It also refuses
+fresh serials during sleep, refuses shutdown/cancellation restarts, and
+stays fenced after owner loss, malformed lifecycle events or EOF during
+sleep. EOF tests wait for actual closure and verify no waiting query,
+no complete observation or fresh start, including an outstanding
+GetSession query separately from the observed and sleeping states.
+It is compiled
+and executed as test-secret-authority-observer in both Nix modes. These
+are actual D-Bus transport and mocked manager semantics, not host logind
+qualification. Real integration still needs the supervisor's verified
+lease selection and continuous authority/input/capture retirement contract,
+independent acceptance-time state revocation and delay-inhibitor ownership
+(including the interval before subscriptions are confirmed). A real
+SessionRemoved must retire the supervisor's selected lease; the synthetic
+exercise reuses a fixture lease only to test independent observation paths.
+The current adapter is Linux wire-shaped only; CK2 requires independent
+qualification. Do not wire it to live provider startup or infer input
+authorization from a complete read-only observation.
