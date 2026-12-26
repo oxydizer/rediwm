@@ -43,6 +43,50 @@ test "monitor backend lists and describes this process and the machine" {
     try std.testing.expect(proc.ticksPerSecond() > 0 and proc.pageSize() > 0);
 }
 
+test "strict group snapshot refuses incomplete enumeration after seeing leader" {
+    const SyntheticList = struct {
+        index: usize = 0,
+        fail: bool,
+        pub fn nextChecked(self: *@This()) error{ReadFailed}!?i32 {
+            self.index += 1;
+            if (self.index == 1) return 42;
+            if (self.fail) return error.ReadFailed;
+            return null;
+        }
+    };
+    const Inspector = struct {
+        pub fn withinDeadline(_: @This()) bool {
+            return true;
+        }
+        pub fn group(_: @This(), pid: i32) error{Unknown}!?i32 {
+            return pid;
+        }
+    };
+    var incomplete: SyntheticList = .{ .fail = true };
+    try std.testing.expect(!proc.onlyGroupLeader(&incomplete, 42, Inspector{}));
+    try std.testing.expectEqual(@as(usize, 2), incomplete.index);
+    var complete: SyntheticList = .{ .fail = false };
+    try std.testing.expect(proc.onlyGroupLeader(&complete, 42, Inspector{}));
+}
+
+test "Linux strict proc iterator distinguishes readdir error from EOF" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    var list = linux.List.open() orelse return error.OpenFailed;
+    // No readdir has filled the directory buffer yet. Closing this private
+    // test stream's underlying descriptor makes the first read fail. Dispose
+    // the DIR before any test assertion can open another descriptor.
+    const fd = proc.c.dirfd(list.dir);
+    if (fd < 0) {
+        list.close();
+        return error.OpenFailed;
+    }
+    const closed = proc.c.close(fd);
+    const result = list.nextChecked();
+    list.close();
+    try std.testing.expectEqual(@as(c_int, 0), closed);
+    try std.testing.expectError(error.ReadFailed, result);
+}
+
 test "monitor stat parsing preserves tricky names and rejects partial data" {
     const stat = linux.parseStat("123 (a ) strange\nname) S 1 2 3 4 5 6 7 8 9 10 100 50 0 0 20 0 1 0 987654 10000 42\n").?;
     try std.testing.expectEqual(@as(i32, 2), stat.group);

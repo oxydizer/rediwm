@@ -41,6 +41,26 @@ pub const nowNs = common.nowNs;
 
 pub const Process = backend.Process;
 pub const List = backend.List;
+/// Accept only an unambiguous, completed process-group snapshot. A gone
+/// nonleader is harmless, but an unreadable group or partial enumeration
+/// is not proof. The caller supplies a bounded inspector while the leader
+/// identity is reserved; this is not an atomic containment proof.
+pub fn onlyGroupLeader(list: anytype, leader: i32, inspector: anytype) bool {
+    var seen_leader = false;
+    while (true) {
+        if (!inspector.withinDeadline()) return false;
+        const pid = (list.nextChecked() catch return false) orelse return seen_leader and inspector.withinDeadline();
+        const group = (inspector.group(pid) catch return false) orelse {
+            if (pid == leader) return false;
+            continue;
+        };
+        if (pid == leader) {
+            if (group != leader) return false;
+            seen_leader = true;
+        } else if (group == leader) return false;
+    }
+}
+
 pub const cpuTotals = backend.cpuTotals;
 pub const cpuCores = backend.cpuCores;
 pub const memoryTotals = backend.memoryTotals;

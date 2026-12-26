@@ -1166,13 +1166,14 @@ channel.close()
                     assert daemon.wait(timeout=10) == 0
                     daemon.stdout.close()
                     print("PASS: actual supervisor terminal retirement barrier; provider and prompt reaped, group absent at receipt; replay and forced kill refused")
-                    # Exercise the real custody/retirement code with three
+                    # Exercise the real custody/retirement code with four
                     # non-serving synthetic children. All exit status zero;
-                    # neither may qualify as voluntary terminal retirement.
+                    # only the genuinely voluntary isolated exit may qualify.
                     for mode, evidence in (
-                        ("barrier_term", "BARRIER refused delivered=1 escalated=1 group_leader_only=0 status=0"),
-                        ("barrier_send_failed", "BARRIER refused delivered=0 escalated=0 group_leader_only=0 status=0"),
-                        ("barrier_group_member", "BARRIER refused delivered=1 escalated=0 group_leader_only=0 status=0"),
+                        ("barrier_term", "BARRIER refused delivered=1 escalated=1 group_leader_only=0 group_cleanup=1 status=0"),
+                        ("barrier_send_failed", "BARRIER refused delivered=0 escalated=0 group_leader_only=0 group_cleanup=1 status=0"),
+                        ("barrier_group_member", "BARRIER refused delivered=1 escalated=0 group_leader_only=0 group_cleanup=1 status=0"),
+                        ("barrier_voluntary", "BARRIER ack delivered=1 escalated=0 group_leader_only=1 group_cleanup=0 status=0"),
                     ):
                         child_dir = root / mode
                         child_dir.mkdir()
@@ -1193,8 +1194,7 @@ if mode == "barrier_term":
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 elif mode == "barrier_send_failed":
     os.close(3)
-else:
-    assert mode == "barrier_group_member"
+elif mode == "barrier_group_member":
     orphan = os.fork()
     if orphan == 0:
         os.close(3)
@@ -1206,11 +1206,13 @@ else:
         if time.monotonic() >= deadline:
             raise SystemExit(3)
         time.sleep(.005)
+else:
+    assert mode == "barrier_voluntary"
 (root / (mode + "-ready")).touch()
 if mode == "barrier_term":
     while True:
         signal.pause()
-elif mode == "barrier_group_member":
+elif mode in ("barrier_group_member", "barrier_voluntary"):
     os.set_blocking(3, True)
     packet = os.read(3, 16)
     assert packet[:6] == b"RDSL\x01\x06" and len(packet) == 16
@@ -1249,7 +1251,7 @@ else:
                         reap(provider_pid)
                         if mode == "barrier_group_member":
                             reap(int((root / (mode + "-orphan")).read_text()))
-                    print("PASS: terminal send failure, SIGTERM escalation or surviving group member refuses ACK even with exit status zero")
+                    print("PASS: terminal send failure, SIGTERM escalation or surviving group member refuses ACK even with exit status zero; voluntary ACK without group cleanup")
                     # Defensive authority loss, EOF while the compositor is
                     # still alive, and an oversized private packet each retire
                     # provider custody without restarting the desktop.

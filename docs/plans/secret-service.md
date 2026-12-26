@@ -621,12 +621,16 @@ voluntary zero-status exit in the first grace interval without any supervisor
 TERM/KILL escalation attempt, collected leader, and absence of its private
 process group. A clean exit code alone does not establish voluntary retirement:
 a TERM handler can exit zero, and a closed peer can exit zero after failed send. The
-supervisor takes a bounded group-membership snapshot while the unreaped
-leader reserves its identity. Any known additional group member or ambiguous
-snapshot prevents positive acknowledgement. It requests cleanup before
-leader collection and afterward performs only an immediate read-only group
-absence query, never a group signal or wait on a potentially recycled PGID.
-This process-table snapshot is not a general production containment proof;
+supervisor takes a bounded, checked group-membership snapshot while the
+unreaped leader reserves its identity. Any read error (including partial
+Linux directory iteration), known additional member or ambiguous lookup
+prevents positive acknowledgement. For an eligible voluntary candidate it
+requests **no group SIGKILL**: cleanup must not manufacture the absence it
+later checks. Other stop paths retain group cleanup before leader collection.
+After collection it performs only an immediate read-only group absence
+query, never a group signal or wait on a potentially recycled PGID. If the
+candidate still has a group, refuse authorization without numeric PGID
+cleanup. This process-table snapshot is not a general production containment proof;
 qualification of actor post-child-reap acknowledgement or reserved group
 custody remains required. Missing authority, expired lease, ambiguous group status, timeout, forced
 termination, repeated request, or lost transport cannot authorize a positive

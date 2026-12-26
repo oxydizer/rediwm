@@ -64,7 +64,7 @@ pub fn main(init: std.process.Init) !u8 {
     if (!std.fs.path.isAbsolute(provider) or !std.mem.eql(u8, std.fs.path.basename(provider), "rediwm-secret-vault-daemon-fixture") or
         !std.fs.path.isAbsolute(prompt) or !std.mem.eql(u8, std.fs.path.basename(prompt), "rediwm-secret-prompt-ui-fixture"))
         return error.ExplicitFixtureRequired;
-    const Mode = enum { enabled, disabled, unverified, unqualified, conflict, session_loop, barrier_term, barrier_send_failed, barrier_group_member };
+    const Mode = enum { enabled, disabled, unverified, unqualified, conflict, session_loop, barrier_term, barrier_send_failed, barrier_group_member, barrier_voluntary };
     const mode = for (std.enums.values(Mode)) |candidate| {
         if (std.mem.eql(u8, std.mem.span(args[10]), @tagName(candidate))) break candidate;
     } else return error.ExplicitFixtureRequired;
@@ -107,7 +107,7 @@ pub fn main(init: std.process.Init) !u8 {
     try stdout.interface.print("SUPERVISED {d}\n", .{owned.pid});
     try stdout.interface.flush();
 
-    if (mode == .barrier_term or mode == .barrier_send_failed or mode == .barrier_group_member) {
+    if (mode == .barrier_term or mode == .barrier_send_failed or mode == .barrier_group_member or mode == .barrier_voluntary) {
         // This isolated fixture lane uses a non-serving synthetic child, not
         // a real provider or login authority. It exercises the exact stop
         // and barrier implementation with the verified synthetic lease.
@@ -138,8 +138,8 @@ pub fn main(init: std.process.Init) !u8 {
                 }
             }
         }
-        try stdout.interface.print("BARRIER {s} delivered={d} escalated={d} group_leader_only={d} status={d}\n", .{
-            if (acknowledged) "ack" else "refused", @intFromBool(evidence.terminal_delivered), @intFromBool(evidence.escalated), @intFromBool(evidence.group_leader_only), evidence.status,
+        try stdout.interface.print("BARRIER {s} delivered={d} escalated={d} group_leader_only={d} group_cleanup={d} status={d}\n", .{
+            if (acknowledged) "ack" else "refused", @intFromBool(evidence.terminal_delivered), @intFromBool(evidence.escalated), @intFromBool(evidence.group_leader_only), @intFromBool(evidence.group_cleanup_requested), evidence.status,
         });
         try stdout.interface.flush();
         return 0;
