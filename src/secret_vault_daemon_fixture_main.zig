@@ -775,6 +775,13 @@ pub fn main(init: std.process.Init) !void {
         return error.ExplicitFixtureRequired;
     try platform.process.denyDumps();
     platform.process.ignoreBrokenPipes();
+    var inherited_control: ?lifecycle_actor.Runtime = null;
+    defer if (inherited_control) |*control| control.close();
+    if (controlled) {
+        if (!std.mem.eql(u8, std.mem.span(args[7]), "--lifecycle-fd")) return error.ExplicitFixtureRequired;
+        const fd = try std.fmt.parseInt(c_int, std.mem.span(args[8]), 10);
+        inherited_control = try lifecycle_actor.Runtime.claimInherited(fd);
+    }
     // Controlled synthetic provider rechecks the disposable name twice on
     // fresh connections. This does not acquire org.freedesktop.secrets or
     // read the vault. The actual claim remains DO_NOT_QUEUE on its own bus.
@@ -791,12 +798,9 @@ pub fn main(init: std.process.Init) !void {
     defer app.state.deinit();
     app.claim_gate = claim_gate;
     app.claim_ticket = claim_ticket;
+    app.control = inherited_control;
+    inherited_control = null;
     defer if (app.control) |*control| control.close();
-    if (controlled) {
-        if (!std.mem.eql(u8, std.mem.span(args[7]), "--lifecycle-fd")) return error.ExplicitFixtureRequired;
-        const fd = try std.fmt.parseInt(c_int, std.mem.span(args[8]), 10);
-        app.control = try lifecycle_actor.Runtime.claimInherited(fd);
-    }
     // The harness owns the disposable graphical child. No bus argument
     // controls descriptors, executable paths, or the fixture environment.
     if (pipe_mode) {
