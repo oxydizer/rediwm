@@ -194,15 +194,195 @@ def check_center_actions(ipc, tmp_dir, quiet=False):
     assert find_action() is None, "retired action was still present"
     if quiet:
         timed = bus_call("Notify", "susssasa{sv}i", "Action app", 0, "", "Quiet timeout", "Expires silently",
-                         2, "review", "Review", 0, 650)
+                         2, "review", "Review", 0, 2000)
         timed_id = int(timed.stdout.split()[1])
+        # Establish that the action really was present while its explicit
+        # timeout was live. The longer interval only gives the IPC hit scan
+        # time to find it on slow hardware; expiry still occurs unaided.
+        wait_for(find_action, "live timed quiet action")
+        assert any(h["id"] == timed_id and not h["closed"]
+                   for h in ipc.get_notifications()["history"]), "timed quiet action was never live"
         wait_for(lambda: any(h["id"] == timed_id and h["closed"] and h["close_reason"] == 1
                              for h in ipc.get_notifications()["history"]), "quiet notification expiry")
+        # This remains an immediate assertion after model closure, not a
+        # wait for a later scene frame to hide a stale action.
         assert find_action() is None, "expired quiet action was still present"
     ipc.click_at(x, by + bell["height"] // 2)
     ipc.clear_notifications("all")
     ipc.set_dnd(False)
 
+
+
+def check_default_body_after_fold(ipc):
+    """A live sender's default action survives folding and fires only on body click."""
+    from gi.repository import Gio, GLib
+
+    def connection():
+        flags = (Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+                 Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION)
+        return Gio.DBusConnection.new_for_address_sync(
+            os.environ["DBUS_SESSION_BUS_ADDRESS"], flags, None, None)
+
+    def post(conn, summary, timeout=-1, replaces=0, actions=None, transient=False):
+        if actions is None:
+            actions = ["default", ""]
+        hints = {"transient": GLib.Variant("b", True)} if transient else {}
+        args = GLib.Variant("(susssasa{sv}i)", (
+            "Browser fixture", replaces, "", summary, "Synthetic body", actions, hints, timeout))
+        result = conn.call_sync(NAME, PATH, IFACE, "Notify", args, GLib.VariantType.new("(u)"),
+                                Gio.DBusCallFlags.NONE, 5000, None)
+        return result.unpack()[0]
+
+    def close(conn, uid):
+        conn.call_sync(NAME, PATH, IFACE, "CloseNotification", GLib.Variant("(u)", (uid,)),
+                       GLib.VariantType.new("()"), Gio.DBusCallFlags.NONE, 5000, None)
+
+    def record(uid):
+        return next((h for h in ipc.get_notifications()["history"] if h["id"] == uid), None)
+
+    ipc.clear_notifications("all")
+    ipc.set_dnd(False)
+    ipc.move_cursor(32, 32)
+    client, stranger = connection(), connection()
+    actions, closes = [], []
+    subscription = client.signal_subscribe(
+        None, IFACE, "ActionInvoked", PATH, None, Gio.DBusSignalFlags.NONE,
+        lambda _conn, _sender, _path, _iface, _name, args, _data: actions.append(args.unpack()), None)
+    close_subscription = client.signal_subscribe(
+        None, IFACE, "NotificationClosed", PATH, None, Gio.DBusSignalFlags.NONE,
+        lambda _conn, _sender, _path, _iface, _name, args, _data: closes.append(args.unpack()), None)
+    context = GLib.MainContext.default()
+
+    def drain():
+        while context.pending():
+            context.iteration(False)
+        return actions
+
+    bell = UIDriver(ipc).panel_target("taskbar", "tray_notifications")["global_box"]
+    x = bell["x"] + bell["width"] // 2
+    by = bell["y"]
+    center_open = False
+
+    def matches(hit, widget, notification_id):
+        return (hit["target_type"] == "notification_center" and
+                hit.get("widget") == widget and hit.get("notification_id") == notification_id)
+
+    def find(widget, notification_id):
+        h = ipc.hit_test(x, by - 40)
+        if h["target_type"] != "notification_center":
+            return None
+        left = int(x - h["local_x"])
+        top = int(by - 40 - h["local_y"])
+        for yy in range(max(0, top + 4), by - 12, 8):
+            for xx in range(max(0, left + 10), left + 400, 12):
+                # The expanded deck may grow upward while this scan runs.
+                # Never infer the row identity from a previous panel origin.
+                if matches(ipc.hit_test(xx, yy), widget, notification_id):
+                    return xx, yy
+        return None
+
+    def select(widget, notification_id):
+        point = find(widget, notification_id)
+        if point is None:
+            return None
+        ipc.move_cursor(*point)
+        # Pointer movement and another frame can also alter the panel geometry.
+        # Recheck the exact current target before the single real click.
+        hit = ipc.hit_test(*point)
+        return (point, hit) if matches(hit, widget, notification_id) else None
+
+    try:
+        old = post(client, "Earlier", actions=[])
+        uid = post(client, "Current default")
+        assert uid != old
+        wait_for(lambda: UIDriver(ipc).widgets("toast"), "actionable preview appears")
+        wait_for(lambda: not UIDriver(ipc).widgets("toast"), "actionable preview folds", timeout=8)
+        assert not record(uid)["closed"], "fold retired live default action"
+        # Retained action is bound to the real persistent sender, not another
+        # connection which happens to know the notification id.
+        close(stranger, uid)
+        assert not record(uid)["closed"]
+        ipc.click_at(x, by + bell["height"] // 2)
+        center_open = True
+        wait_for(lambda: select("deck_toggle", uid), "grouped count-and-chevron hit for folded sender")
+        ipc.click()
+        wait_for(lambda: find("notification_dismiss", uid), "dismiss hit for folded sender")
+        assert not drain(), "fold control invoked default"
+        # The topmost body is reached through the actual pointer hit route.
+        wait_for(lambda: select("notification_read", uid), "live folded card body hit")
+        ipc.click()
+        wait_for(lambda: (uid, "default") in drain(), "default action signal from body")
+        assert actions.count((uid, "default")) == 1
+        wait_for(lambda: record(uid)["closed"], "nonresident action closes")
+        wait_for(lambda: (drain() is not None) and (uid, 2) in closes, "action emits close")
+        assert closes.count((uid, 2)) == 1
+        # The X is a separate control, even on a live grouped front card.
+        dismissed = post(client, "Dismiss via X")
+        before = ipc.get_notifications()["history"]
+        assert before[-1]["id"] == dismissed and not before[-1]["closed"], before
+        expected = {entry["id"] for entry in before} - {dismissed}
+        # The deck can extend upward between scans. Select the actual
+        # newest record's semantic X, not the first X from an earlier origin.
+        dismiss, selected = wait_for(lambda: select("notification_dismiss", dismissed), "newest record X")
+        assert matches(selected, "notification_dismiss", dismissed), selected
+        ipc.click()
+        try:
+            wait_for(lambda: record(dismissed) is None, "X dismisses selected record")
+        except TimeoutError as error:
+            raise AssertionError(
+                f"X at {dismiss} (hit {selected}) did not remove newest id {dismissed}; "
+                f"expected remaining {sorted(expected)}, "
+                f"actual {ipc.get_notifications()['history']}") from error
+        remaining = {entry["id"] for entry in ipc.get_notifications()["history"]}
+        assert remaining == expected, (dismissed, expected, remaining)
+        wait_for(lambda: (drain() is not None) and (dismissed, 2) in closes, "X emits close")
+        assert closes.count((dismissed, 2)) == 1, closes
+        assert actions == [(uid, "default")], drain()
+        print(f"PASS: X selected notification {selected['notification_id']} at {dismiss}; retained {sorted(remaining)}")
+        # Explicit close and timed expiry must not leave stale action hits.
+        ipc.clear_notifications("all")
+        explicit = post(client, "Explicit close")
+        foreign = post(stranger, "Foreign replacement", replaces=explicit)
+        assert foreign != explicit and not record(explicit)["closed"]
+        close(stranger, foreign)
+        assert post(client, "Owner replacement", replaces=explicit) == explicit
+        close(client, explicit)
+        assert record(explicit)["closed"]
+        timed = post(client, "Short expiry", timeout=650)
+        wait_for(lambda: record(timed)["closed"], "explicit expiry closes")
+        transient = post(client, "Transient", transient=True)
+        wait_for(lambda: record(transient)["closed"], "transient default expires", timeout=7)
+        wait_for(lambda: select("notification_read", transient), "closed card body by ID")
+        ipc.click()
+        assert drain() == [(uid, "default")], actions
+        ipc.clear_notifications("all")
+        # More live default actions than max_visible remain bounded by
+        # history, not by preview stacking.
+        ids = [post(client, f"Message {i}") for i in range(8)]
+        assert all(not record(i)["closed"] for i in ids)
+        disconnected = post(stranger, "Owner disconnect")
+        stranger.close_sync(None)
+        wait_for(lambda: record(disconnected)["closed"], "owner disconnect retires action")
+        assert record(disconnected)["close_reason"] == 4
+        assert all(not record(i)["closed"] for i in ids)
+        # Capacity is 50, so 51 further records retire the oldest retained id.
+        for i in range(51):
+            post(client, f"Bounded message {i}")
+        wait_for(lambda: record(ids[0]) is None, "bounded history eviction")
+        wait_for(lambda: (drain() is not None) and (ids[0], 1) in closes, "eviction emits close")
+        assert closes.count((ids[0], 1)) == 1
+        assert len(ipc.get_notifications()["history"]) == 50
+        assert actions == [(uid, "default")], actions
+        print("PASS: folded default action, isolated group control, expiry, transient, ownership, disconnect and eviction")
+    finally:
+        client.signal_unsubscribe(subscription)
+        client.signal_unsubscribe(close_subscription)
+        client.close_sync(None)
+        if not stranger.is_closed():
+            stranger.close_sync(None)
+        if center_open:
+            ipc.click_at(x, by + bell["height"] // 2)
+        ipc.clear_notifications("all")
 
 def check_quiet_promotion(ipc):
     ipc.set_dnd(True)
@@ -388,7 +568,9 @@ dnd_bypass = true
                 "",
                 "Updated Title",
                 "Updated Body",
-                0,
+                2,
+                "default",
+                "Open",
                 0,
                 5000,
             )
@@ -663,6 +845,8 @@ dnd_bypass = true
             print("17. Testing quiet application actions and silent expiry...")
             check_center_actions(ipc, tmp_dir, quiet=True)
             check_quiet_promotion(ipc)
+            print("18. Testing default actions after preview folding...")
+            check_default_body_after_fold(ipc)
             print("All notifications integration tests passed successfully!")
 
     finally:
@@ -673,6 +857,88 @@ dnd_bypass = true
         log.close()
 
 
+
+def check_bus_eof(tmp_dir):
+    """Retire a folded default action on EOF with no pending preview timer."""
+    from gi.repository import Gio, GLib
+    from xml.sax.saxutils import escape
+
+    # Do not stop dbus-run-session's daemon or a session bus from the
+    # environment. Start a second, owned daemon with no service directories.
+    socket_path = tmp_dir / "notifier-bus"
+    config_path = tmp_dir / "bus.conf"
+    config_path.write_text(
+        '<busconfig><type>session</type>'
+        f'<listen>{escape("unix:path=" + str(socket_path))}</listen>'
+        '<auth>EXTERNAL</auth><policy context="default">'
+        '<allow send_destination="*"/><allow receive_sender="*"/>'
+        '<allow own="*"/></policy></busconfig>')
+    with (tmp_dir / "bus.log").open("w") as bus_log:
+        daemon = subprocess.Popen(
+            ["dbus-daemon", "--nofork", f"--config-file={config_path}", "--print-address=1"],
+            stdout=subprocess.PIPE, stderr=bus_log, text=True)
+        compositor = log = client = None
+        try:
+            assert daemon.stdout is not None
+            if not select.select([daemon.stdout], [], [], 5)[0]:
+                raise RuntimeError("private EOF fixture bus failed to start")
+            address = daemon.stdout.readline().strip()
+            assert address.startswith(f"unix:path={socket_path}"), address
+            home = tmp_dir / "home"
+            home.mkdir()
+            compositor, log = spawn_compositor(
+                tmp_dir, config_content="[notifications]\ndnd = false\n",
+                env_extra={"REDIWM_FORCE_DBUS": "1", "DBUS_SESSION_BUS_ADDRESS": address,
+                           "HOME": str(home), "XDG_CONFIG_HOME": str(tmp_dir / "config"),
+                           "XDG_DATA_HOME": str(tmp_dir / "data"), "XDG_CACHE_HOME": str(tmp_dir / "cache")})
+            with IPCClient(tmp_dir) as ipc:
+                wait_for(lambda: subprocess.run(
+                    ["busctl", f"--address={address}", "status", NAME],
+                    capture_output=True, timeout=2).returncode == 0, "private EOF fixture service")
+                flags = (Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+                         Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION)
+                client = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
+                client.set_exit_on_close(False)
+                args = GLib.Variant("(susssasa{sv}i)", (
+                    "Browser fixture", 0, "", "Idle default", "Disposable", ["default", ""], {}, -1))
+                uid = client.call_sync(NAME, PATH, IFACE, "Notify", args, GLib.VariantType.new("(u)"),
+                                       Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+                ipc.move_cursor(32, 32)
+                wait_for(lambda: UIDriver(ipc).widgets("toast"), "EOF fixture preview")
+                def folded_idle():
+                    # Widget inspection retreats at the start of folding.
+                    # The manager still owns the fading toast until folding
+                    # completes; require its actual retirement as well.
+                    state = ipc.get_notifications()
+                    if state["toasts"] or UIDriver(ipc).widgets("toast"):
+                        return None
+                    return state
+
+                idle_state = wait_for(folded_idle, "EOF fixture folded and scene retired", timeout=8)
+                retained = next((h for h in idle_state["history"] if h["id"] == uid), None)
+                assert retained is not None and not retained["closed"], idle_state
+                assert not idle_state["toasts"], "hidden default kept a scene"
+
+                def record():
+                    return next(h for h in ipc.get_notifications()["history"] if h["id"] == uid)
+                # Keep the sender connected until the daemon itself closes.
+                # No mouse input or expiry is needed to retire the quiet action.
+                stop_process(daemon)
+                wait_for(lambda: record()["closed"], "idle bus EOF closes retained action")
+                assert record()["close_reason"] == 4
+                assert compositor.poll() is None, "bus EOF terminated compositor"
+                print("PASS: private bus EOF retires an idle folded action without a preview timer")
+        finally:
+            if client is not None and not client.is_closed():
+                client.close_sync(None)
+            if compositor is not None:
+                stop_process(compositor)
+            if log is not None:
+                log.close()
+            if daemon.poll() is None:
+                stop_process(daemon)
+
+
 def main():
     if "--private" not in sys.argv:
         cmd = ["dbus-run-session", "--", sys.executable, __file__, "--private"]
@@ -680,6 +946,8 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="rediwm-notif-test-") as td:
         test_notifications(Path(td))
+    with tempfile.TemporaryDirectory(prefix="rediwm-notif-eof-") as td:
+        check_bus_eof(Path(td))
 
 
 if __name__ == "__main__":

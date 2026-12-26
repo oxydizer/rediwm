@@ -284,6 +284,13 @@ pub fn runFrame(output: *Output) void {
     if (output.wifi_popup) |popup| taskbar_popup_animating = popup.tick(now_ms);
     if (output.volume_popup) |popup| taskbar_popup_animating = popup.tick(now_ms) or taskbar_popup_animating;
     if (output.battery_popup) |popup| taskbar_popup_animating = popup.tick(now_ms) or taskbar_popup_animating;
+    // Retire notification lifetimes before painting the center's dependent
+    // hit table. In particular, a quiet expiry must not leave the old action
+    // painted for one more frame after the history record closes.
+    var notif_animating = false;
+    if (output.server.notifications) |mgr| {
+        notif_animating = mgr.tick(output, now_ms);
+    }
     if (output.transfers_popup) |popup| taskbar_popup_animating = popup.tick(now_ms) or taskbar_popup_animating;
     if (output.calendar) |calendar| taskbar_popup_animating = calendar.tick(now_ms) or taskbar_popup_animating;
     if (@import("../taskbar/preview.zig").tick(output, now_ms)) taskbar_popup_animating = true;
@@ -293,11 +300,6 @@ pub fn runFrame(output: *Output) void {
     if (output.server.text_input) |relay| if (relay.active) |active| {
         if (active == .shell) relay.updatePopups();
     };
-
-    var notif_animating = false;
-    if (output.server.notifications) |mgr| {
-        notif_animating = mgr.tick(output, now_ms);
-    }
 
     const desktop_animating = if (output.server.desktop) |desktop| desktop.frame(output) else false;
     const tray_animating = if (output.server.tray) |tray| tray.tickMenu(output.wlr_output, now_ms) else false;

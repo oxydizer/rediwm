@@ -102,8 +102,11 @@ pub const Manager = struct {
     pub fn start(self: *Manager) void {
         _ = self.conn.addMatch("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged'", null, null) catch {};
     }
-    pub fn destroy(self: *Manager) void {
+    pub fn connectionLost(self: *Manager) void {
         while (self.requests.items.len > 0) self.requests.items[0].destroy();
+    }
+    pub fn destroy(self: *Manager) void {
+        self.connectionLost();
         self.requests.deinit(a);
         self.conn.unregisterMethodsByOwner(self);
         self.conn.unregisterSignalsByOwner(self);
@@ -113,7 +116,7 @@ pub const Manager = struct {
 };
 fn disconnected(owner: ?*anyopaque) void {
     const self: *Manager = @ptrCast(@alignCast(owner.?));
-    while (self.requests.items.len > 0) self.requests.items[0].destroy();
+    self.connectionLost();
 }
 fn ownerChanged(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) !void {
     const self: *Manager = @ptrCast(@alignCast(owner.?));

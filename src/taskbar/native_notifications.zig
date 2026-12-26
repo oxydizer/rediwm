@@ -74,7 +74,7 @@ pub fn tick(self: *Popup, delay: *c_int) bool {
     self.revision = m.history_revision;
     if (m.nextDelay(now)) |next| updateDelay(delay, next);
     if (self.open) {
-        if (self.focus) |f| if (f.focus == .notification_action and self.paint_revision != m.history_revision) {
+        if (self.focus) |f| if (view.recordHit(f.focus) and self.paint_revision != m.history_revision) {
             self.focus = null;
         };
         if (self.center.step(now, self.manager)) changed = true;
@@ -216,8 +216,10 @@ pub fn click(self: *Popup, pressed: bool) bool {
     if (m.history_revision != self.paint_revision or m.history_revision != self.press_revision) return true;
     if (old) |a| if (self.hitAt()) |b| if (same(a, b)) {
         if (!self.open and b.focus == .notification_read) {
-            m.markHistoryRead(@intCast(b.id));
-            self.show();
+            if (!view.invokeDefault(m, @intCast(b.id))) {
+                m.markHistoryRead(@intCast(b.id));
+                self.show();
+            }
         } else if (!self.open) {
             switch (b.focus) {
                 .notification_action, .notification_dismiss => self.center.run(b, self.manager, ui.anim.nowMs()),
@@ -282,6 +284,9 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     if (!self.open and colors.notification_bg == null) colors.notification_bg = colors.popup_bg orelse colors.window_bg;
     renderer.palette = colors;
     self.hit_count = 0;
+    if (self.focus) |f| if (view.recordHit(f.focus) and self.paint_revision != m.history_revision) {
+        self.focus = null;
+    };
     self.paint_revision = m.history_revision;
     if (self.open) {
         renderer.fillRect(0, 0, panel.width, self.height, .{ .color = colors.popup_bg orelse colors.window_bg, .radius = colors.popup_radius });
@@ -307,6 +312,9 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
                 }
             };
             view.paintCard(self, &renderer, m, self.factor, rec, 8, h, h, 0, false, artwork);
+            // Preview hits use State.run too, but never build a deck projection.
+            // Bind dispatch to the revision that actually painted this card.
+            self.center.revision = self.paint_revision;
         }
     }
     return true;
@@ -459,4 +467,136 @@ test "native notification center folds a preview without taking keyboard focus" 
     try std.testing.expect(bar.notices.box.width < width and !bar.menuOpen());
     m.setPresentation(true, false, false);
     try std.testing.expect(!bar.menuVisible());
+}
+
+test "native grouped default body, count-chevron and dismiss are independent" {
+    inline for (.{ 900, 400 }) |work_width| {
+        var m: Manager = .{ .allocator = std.testing.allocator };
+        defer m.deinit();
+        const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "default", .label = "" }};
+        const old = try m.postNotification("Firefox", 0, "", "Old", "", &actions, 1, false, false, -1, "firefox", null);
+        const newest = try m.postNotification("Firefox", 0, "", "Newest", "", &actions, 1, false, false, -1, "firefox", null);
+        const now = ui.anim.nowMs();
+        _ = m.tick(now + 5200, true);
+        try std.testing.expect(m.preview.id == null);
+        var popup: Popup = .{ .manager = &m, .enabled = true };
+        popup.show();
+        const work: Box = .{ .width = work_width, .height = 650 };
+        const anchor: Box = .{ .x = work_width - 40, .y = 650, .width = 40, .height = 40 };
+        try renderForTest(&popup, work, anchor);
+        try pointAt(&popup, .deck_toggle, newest);
+        const fold = popup.hitAt().?;
+        try std.testing.expectEqual(@as(f32, 64), fold.box.w);
+        try std.testing.expectEqual(@as(f32, 44), fold.box.h);
+        try pointAt(&popup, .notification_dismiss, newest);
+        const dismiss_hit = popup.hitAt().?;
+        try std.testing.expectEqual(@as(f32, 44), dismiss_hit.box.w);
+        try std.testing.expectEqual(@as(f32, 44), dismiss_hit.box.h);
+        try std.testing.expect(fold.box.x + fold.box.w < dismiss_hit.box.x);
+        try clickTest(&popup, .deck_toggle, newest);
+        try std.testing.expectEqual(@as(usize, 1), m.liveActions(newest).len);
+        _ = popup.center.step(now + 10000, popup.manager);
+        try renderForTest(&popup, work, anchor);
+        try clickTest(&popup, .notification_read, newest);
+        try std.testing.expectEqual(@as(usize, 0), m.liveActions(newest).len);
+        try std.testing.expectEqual(@as(usize, 1), m.liveActions(old).len);
+        try renderForTest(&popup, work, anchor);
+        // Keyboard activation of the separately registered dismiss control
+        // must not invoke the body's default action.
+        try pointAt(&popup, .notification_dismiss, newest);
+        popup.focus = popup.hitAt().?;
+        try std.testing.expect(popup.key(@import("c_gfx").XKB_KEY_Return, false));
+        try std.testing.expect(m.historyIndex(newest) == null);
+        try std.testing.expectEqual(@as(usize, 1), m.liveActions(old).len);
+    }
+}
+
+test "shared notification card dispatch rejects same-id replacement before repaint" {
+    var m: Manager = .{ .allocator = std.testing.allocator };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "default", .label = "" }};
+    const id = try m.postNotification("Browser", 0, "", "Old", "", &actions, 1, false, false, -1, "browser", null);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.show();
+    try renderForTest(&popup, work, anchor);
+    try pointAt(&popup, .notification_read, id);
+    const cached_hit = popup.hitAt().?;
+    popup.focus = cached_hit;
+    try std.testing.expectEqual(id, try m.postNotification("Browser", id, "", "Unseen replacement", "", &actions, 1, false, false, -1, "browser", null));
+    // Classic dispatches the cached painted hit directly into the shared
+    // State.run, not through the native press/release revision guard.
+    popup.center.run(cached_hit, popup.manager, ui.anim.nowMs());
+    try std.testing.expect(m.history.items[0].unread);
+    try std.testing.expect(!m.history.items[0].closed);
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(id).len);
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(popup.focus == null);
+    try clickTest(&popup, .notification_read, id);
+    try std.testing.expectEqual(@as(?u32, 2), m.history.items[0].close_reason);
+}
+
+test "native preview dispatch accepts fresh explicit buttons and rejects stale replacement press" {
+    var m: Manager = .{ .allocator = std.testing.allocator };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "open", .label = "Open" }};
+    const replacement = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "review", .label = "Review" }};
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+
+    const fresh = try m.postNotification("Files", 0, "", "Fresh preview", "", &actions, 1, false, false, 20000, "files", null);
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(!popup.open);
+    try clickTest(&popup, .notification_action, @as(u64, fresh) << 32);
+    try std.testing.expectEqual(@as(usize, 0), m.liveActions(fresh).len);
+    try std.testing.expectEqual(@as(?u32, 2), m.history.items[m.historyIndex(fresh).?].close_reason);
+
+    const id = try m.postNotification("Files", 0, "", "Old preview", "", &actions, 1, false, false, 20000, "files", null);
+    try renderForTest(&popup, work, anchor);
+    try pointAt(&popup, .notification_action, @as(u64, id) << 32);
+    try std.testing.expect(popup.click(true));
+    try std.testing.expectEqual(id, try m.postNotification("Files", id, "", "New preview", "", &replacement, 1, false, false, 20000, "files", null));
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(!popup.open);
+    try pointAt(&popup, .notification_action, @as(u64, id) << 32);
+    try std.testing.expect(popup.click(false));
+    try std.testing.expectEqualStrings("review", m.liveActions(id)[0].key);
+    try std.testing.expect(!m.history.items[m.historyIndex(id).?].closed);
+    try clickTest(&popup, .notification_action, @as(u64, id) << 32);
+    try std.testing.expectEqual(@as(?u32, 2), m.history.items[m.historyIndex(id).?].close_reason);
+}
+
+test "shared notification X and chevron reject a cached front after a newer card arrives" {
+    var m: Manager = .{ .allocator = std.testing.allocator };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "default", .label = "" }};
+    const older = try m.postNotification("Browser", 0, "", "Older", "", &actions, 1, false, false, -1, "browser", null);
+    const front = try m.postNotification("Browser", 0, "", "Front", "", &actions, 1, false, false, -1, "browser", null);
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+    popup.show();
+    try renderForTest(&popup, work, anchor);
+    try pointAt(&popup, .deck_toggle, front);
+    const cached_fold = popup.hitAt().?;
+    try pointAt(&popup, .notification_dismiss, front);
+    const cached_x = popup.hitAt().?;
+    popup.focus = cached_x;
+
+    const newest = try m.postNotification("Browser", 0, "", "New front", "", &actions, 1, false, false, -1, "browser", null);
+    // Classic dispatches the painted hit directly into State.run. Neither
+    // stale row control may act on the deck before its new front is painted.
+    popup.center.run(cached_fold, popup.manager, ui.anim.nowMs());
+    popup.center.run(cached_x, popup.manager, ui.anim.nowMs());
+    try std.testing.expect(!popup.center.slots[0].open);
+    try std.testing.expect(m.historyIndex(older) != null and m.historyIndex(front) != null and m.historyIndex(newest) != null);
+
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(popup.focus == null);
+    try clickTest(&popup, .notification_dismiss, newest);
+    try std.testing.expect(m.historyIndex(newest) == null);
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(front).len);
+    try std.testing.expectEqual(@as(usize, 1), m.liveActions(older).len);
 }

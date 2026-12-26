@@ -43,6 +43,16 @@ pub fn decide(rules: []const config.loader.NotificationRule, app_name: []const u
     return .{ .urgency = urgency, .show = should_show_toast };
 }
 
+/// Default-timeout actionable notices outlive the temporary preview. Explicit
+/// timeouts and transient notices retain the existing expiry policy.
+pub fn retainActions(timeout_ms: i32, transient: bool, actions: []const @import("toast.zig").ActionPair) bool {
+    return timeout_ms == -1 and !transient and actions.len != 0;
+}
+
+pub fn actionExpiry(urgency: u8, timeout_ms: i32, transient: bool, actions: []const @import("toast.zig").ActionPair, now_ms: i64) ?i64 {
+    return if (retainActions(timeout_ms, transient, actions)) null else expiry(urgency, timeout_ms, now_ms);
+}
+
 pub fn expiry(urgency: u8, timeout_ms: i32, now_ms: i64) ?i64 {
     if (urgency == 2 or timeout_ms == 0) return null;
     return now_ms + if (timeout_ms > 0) timeout_ms else 5000;
