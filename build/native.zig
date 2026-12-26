@@ -141,6 +141,9 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     support.addVolumes(b, module, ctx.dbus_mod, ctx.wayland, ctx.platform_mod);
     inline for (.{ "wayland-server", "wayland-client", "pixman-1", "cairo", "freetype2", "harfbuzz", "fontconfig", "xkbcommon", "m" }) |lib| module.linkSystemLibrary(lib, .{});
     addDesktopTests(b, module);
+    const strict_dwt_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/input/strict_dwt.zig"), .target = target, .optimize = module.optimize.? }) });
+    b.step("test-native-strict-dwt", "Test strict physical touchpad event filtering and sequence lifetimes").dependOn(&b.addRunArtifact(strict_dwt_tests).step);
+    addSettingsPortalTest(b, module, use_llvm);
     // Requires a separate installed recorder and private Wayland connection.
     const real_recording_tests = b.addTest(.{ .root_module = module, .filters = &.{"native recording real private protocol"} });
     const run_real_recording_tests = b.addRunArtifact(real_recording_tests);
@@ -178,6 +181,7 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module) void {
         .{ .name = "test-native-osd", .description = "Exercise native confirmed hardware feedback and idle deadlines", .filters = &.{"native OSD"} },
         .{ .name = "test-native-media", .description = "Exercise native media service routing and private bus policy", .filters = &.{"native media service"} },
         .{ .name = "test-native-settings", .description = "Exercise retained native Settings and service guards", .filters = &.{"native settings"} },
+        .{ .name = "test-native-settings-portal", .description = "Exercise native Settings portal session authority and live scheme", .filters = &.{"native settings portal"} },
         .{ .name = "test-native-capture-clipboard", .description = "Exercise capture clipboard grant retirement", .filters = &.{"native capture clipboard"} },
         .{ .name = "test-native-screenshot-worker", .description = "Exercise shared screenshot worker publication and callback lifetime", .filters = &.{"native screenshot worker"} },
         .{ .name = "test-native-screenshot-picker", .description = "Exercise native screenshot selection geometry and stable window tokens", .filters = &.{"native screenshot picker"} },
@@ -211,6 +215,25 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module) void {
     }
     const suite = b.addTest(.{ .root_module = module, .filters = filters.items });
     b.step("test-native-suite", "Run the native desktop unit tests together").dependOn(&b.addRunArtifact(suite).step);
+}
+
+fn addSettingsPortalTest(b: *std.Build, module: *std.Build.Module, use_llvm: bool) void {
+    const fixture = b.addExecutable(.{
+        .name = "native-settings-portal-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/native_settings_portal_fixture.zig"),
+            .target = module.resolved_target.?,
+            .optimize = module.optimize.?,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    fixture.root_module.addImport("desktop", module);
+    const run = b.addSystemCommand(&.{"python3"});
+    run.addFileArg(b.path("tests/native_settings_portal.py"));
+    run.addArtifactArg(fixture);
+    b.step("test-native-settings-portal-bus", "Exercise native appearance portal over a fresh private D-Bus daemon").dependOn(&run.step);
 }
 
 fn addLockTest(b: *std.Build, module: *std.Build.Module, use_llvm: bool) void {

@@ -147,6 +147,8 @@ pub const InputConfig = struct {
     tap_drag_fingers: TapDragFingers = .device_default,
     disable_while_typing: bool = true,
     disable_while_typing_touchpad: bool = true,
+    /// Optional strict physical-seat filter (native KMS only).
+    strict_disable_while_typing: bool = false,
     key_repeat_delay: u32 = 400,
     key_repeat_rate: u32 = 25,
     cursor_theme: []const u8 = "default",

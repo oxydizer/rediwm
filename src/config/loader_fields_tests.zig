@@ -55,6 +55,10 @@ test "config field parsing preserves ranges and derived zoom state" {
     try std.testing.expect(input.disable_while_typing_touchpad);
     try applyInputKey(&input, a, "disable_while_typing_touchpad", "false");
     try std.testing.expect(!input.disable_while_typing_touchpad);
+    try std.testing.expect(!input.strict_disable_while_typing);
+    try applyInputKey(&input, a, "strict_disable_while_typing", "true");
+    try std.testing.expect(input.strict_disable_while_typing);
+    try std.testing.expect(!input.disable_while_typing_touchpad);
     inline for (.{ "-1.01", "1.01", "nan", "inf" }) |v| {
         try std.testing.expectError(error.InvalidValue, applyInputKey(&input, a, "pointer_speed", v));
     }

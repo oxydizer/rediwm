@@ -116,6 +116,7 @@ pub const Dialog = struct {
         server.input.seat.pointerClearFocus();
         server.input.setDefaultCursor();
         ui.input.reset();
+        server.laser.noteInput(server, anim.nowMs());
         dialog.relayout();
         if (server.ipc) |ipc| @import("../ipc/events.zig").onPolkitPrompt(ipc, true);
     }
@@ -507,7 +508,7 @@ pub const Dialog = struct {
             .radius = ui.widgets.field.metrics(.md, ui.theme.shellPalette()).radius * self.fit,
             .scale = self.output.scale,
         } else null;
-        const tracing = self.trace.frame(now_ms, target);
+        const tracing = self.trace.frame(now_ms, self.server.laser.rim, target);
         const feedback = self.stepButtons(now_ms);
         if (!feedback.damage.isEmpty()) self.paint();
         return self.caret.frame(now_ms) or tracing or feedback.active;

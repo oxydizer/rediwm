@@ -4,6 +4,8 @@ const std = @import("std");
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const motions = @import("native_direct_motion.zig");
+const strict_dwt = @import("input/strict_dwt.zig");
+const pointer_devices = @import("native_direct_pointer.zig");
 const keyboard_group = @import("native_keyboard_group.zig");
 const alloc = std.heap.c_allocator;
 const Seat = c.struct_seat;
@@ -11,6 +13,12 @@ const Server = c.struct_server;
 const Cursor = c.struct_direct_cursor;
 const EventType = c.enum_libinput_event_type;
 const Devices = wl.Iterator(Device, "link");
+
+const Physical = struct {
+    seat: *c.struct_libinput_seat,
+    keyboard: ?strict_dwt.Keyboard,
+    pad: ?strict_dwt.Pointer,
+};
 
 const Device = struct {
     link: c.struct_wl_list = .{},
@@ -37,6 +45,8 @@ const Input = struct {
     keyboards: i32 = 0,
     pointers: i32 = 0,
     touches: i32 = 0,
+    // Only verified, live physical keyboards and touchpads appear here.
+    physical: std.AutoHashMapUnmanaged(*c.struct_libinput_device, Physical) = .empty,
     collecting_probe: bool = false,
     probe_ns: u64 = 0,
     probe_count: u64 = 0,
@@ -120,7 +130,60 @@ const Input = struct {
         c.seat_touch_events.cancel.?(&self.seat.touch, null);
     }
 
+    fn addPhysical(self: *Input, device: *c.struct_libinput_device) bool {
+        const seat = c.libinput_device_get_seat(device) orelse return true;
+        const keyboard = c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_KEYBOARD) != 0 and
+            strict_dwt.physical(c, device, "ID_INPUT_KEYBOARD");
+        const pad = c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_POINTER) != 0 and
+            strict_dwt.physical(c, device, "ID_INPUT_TOUCHPAD") and
+            !strict_dwt.physical(c, device, "ID_INPUT_POINTINGSTICK");
+        if (!keyboard and !pad) return true;
+        self.physical.put(alloc, device, .{
+            .seat = seat,
+            .keyboard = if (keyboard) .{} else null,
+            .pad = if (pad) .{} else null,
+        }) catch return false;
+        return true;
+    }
+
+    fn removePhysical(self: *Input, device: *c.struct_libinput_device) void {
+        const removed = self.physical.fetchRemove(device) orelse return;
+        const pad = removed.value.pad orelse return;
+        if (!pad.enabled_once and !pointer_devices.strictEnabled(&self.pointer_settings, device)) return;
+        // libinput normally emits releases before removal. If one was not
+        // delivered, close only a sequence that this device forwarded.
+        const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+        var buttons = pad.forwarded.iterator(.{});
+        while (buttons.next()) |code|
+            c.seat_button(self.seat, null, 0, time, @intCast(code), 0);
+        const handlers = &c.seat_pointer_events;
+        var stopped = false;
+        inline for (.{ c.WL_POINTER_AXIS_VERTICAL_SCROLL, c.WL_POINTER_AXIS_HORIZONTAL_SCROLL }, 0..) |axis, index| {
+            if (pad.axes[index] == .forwarded) {
+                handlers.axis_stop.?(self.seat, null, time, axis);
+                stopped = true;
+            }
+        }
+        if (stopped) handlers.frame.?(self.seat, null);
+    }
+
+    fn typing(self: *Input, seat: *c.struct_libinput_seat, now: u64) bool {
+        var devices = self.physical.valueIterator();
+        while (devices.next()) |device| {
+            if (device.seat != seat) continue;
+            if (device.keyboard) |*keyboard| {
+                if (keyboard.active(now)) return true;
+            }
+        }
+        return false;
+    }
+
     fn changeDevice(self: *Input, device: ?*c.struct_libinput_device, added: bool) bool {
+        if (device) |physical_device| {
+            if (added) {
+                if (!self.addPhysical(physical_device)) return false;
+            } else self.removePhysical(physical_device);
+        }
         const delta: i32 = if (added) 1 else -1;
         if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_KEYBOARD) != 0) self.keyboards += delta;
         if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_TOUCH) != 0) {
@@ -145,11 +208,17 @@ const Input = struct {
         return self.capabilities();
     }
 
-    fn key(self: *Input, event: ?*c.struct_libinput_event_keyboard) void {
+    fn key(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_keyboard) void {
         const pressed = c.libinput_event_keyboard_get_key_state(event) == c.LIBINPUT_KEY_STATE_PRESSED;
+        const code = c.libinput_event_keyboard_get_key(event);
+        // Observe real physical key transitions before libinput's seat-wide
+        // duplicate-key collapse. This cannot consume a keyboard event.
+        if (device) |source| if (self.physical.getPtr(source)) |physical| {
+            if (physical.keyboard) |*keyboard|
+                keyboard.observe(code, pressed, c.libinput_event_keyboard_get_time_usec(event));
+        };
         const state = self.state orelse return;
         if (c.libinput_event_keyboard_get_seat_key_count(event) != @intFromBool(pressed)) return;
-        const code = c.libinput_event_keyboard_get_key(event);
         const handlers = &c.seat_keyboard_events;
         handlers.key.?(self.seat, null, 0, c.libinput_event_keyboard_get_time(event), code, @intFromBool(pressed));
         if (c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP) == 0) return;
@@ -170,7 +239,29 @@ const Input = struct {
         );
     }
 
-    fn pointer(self: *Input, event: ?*c.struct_libinput_event_pointer, kind: EventType) void {
+    fn pointer(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_pointer, kind: EventType) void {
+        var axes = [2]bool{ true, true };
+        if (device) |source| if (self.physical.getPtr(source)) |physical| {
+            if (physical.pad) |*pad| {
+                const enabled = pointer_devices.strictEnabled(&self.pointer_settings, source);
+                pad.enabled_once = pad.enabled_once or enabled;
+                const blocked = enabled and self.typing(physical.seat, c.libinput_event_pointer_get_time_usec(event));
+                switch (kind) {
+                    c.LIBINPUT_EVENT_POINTER_BUTTON => {
+                        const pressed = c.libinput_event_pointer_get_button_state(event) == c.LIBINPUT_BUTTON_STATE_PRESSED;
+                        if (!pad.button(c.libinput_event_pointer_get_button(event), pressed, blocked)) return;
+                    },
+                    c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER, c.LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS => {
+                        inline for (.{ c.LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL, c.LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL }, 0..) |axis, index| {
+                            axes[index] = c.libinput_event_pointer_has_axis(event, axis) != 0 and
+                                pad.axis(index, c.libinput_event_pointer_get_scroll_value(event, axis) != 0, blocked);
+                        }
+                        if (!axes[0] and !axes[1]) return;
+                    },
+                    else => if (blocked) return,
+                }
+            }
+        };
         const seat = self.seat;
         const server: *Server = seat.server;
         const dispatch_ns = if (server.cursor_motion_probe != null) @import("platform").clock.monotonicNs() else 0;
@@ -183,7 +274,7 @@ const Input = struct {
             },
             c.LIBINPUT_EVENT_POINTER_MOTION => false,
             c.LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE => true,
-            else => return scroll(seat, event, kind),
+            else => return scroll(seat, event, kind, axes),
         };
         const layout = server.logical;
         var x: f64 = undefined;
@@ -249,14 +340,14 @@ const Input = struct {
         const kind = c.libinput_event_get_type(event);
         switch (kind) {
             c.LIBINPUT_EVENT_DEVICE_ADDED, c.LIBINPUT_EVENT_DEVICE_REMOVED => return self.changeDevice(c.libinput_event_get_device(event), kind == c.LIBINPUT_EVENT_DEVICE_ADDED),
-            c.LIBINPUT_EVENT_KEYBOARD_KEY => self.key(c.libinput_event_get_keyboard_event(event)),
+            c.LIBINPUT_EVENT_KEYBOARD_KEY => self.key(c.libinput_event_get_device(event), c.libinput_event_get_keyboard_event(event)),
             c.LIBINPUT_EVENT_POINTER_MOTION,
             c.LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE,
             c.LIBINPUT_EVENT_POINTER_BUTTON,
             c.LIBINPUT_EVENT_POINTER_SCROLL_WHEEL,
             c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER,
             c.LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS,
-            => self.pointer(c.libinput_event_get_pointer_event(event), kind),
+            => self.pointer(c.libinput_event_get_device(event), c.libinput_event_get_pointer_event(event), kind),
             c.LIBINPUT_EVENT_TOUCH_DOWN,
             c.LIBINPUT_EVENT_TOUCH_MOTION,
             c.LIBINPUT_EVENT_TOUCH_UP,
@@ -296,7 +387,7 @@ const Input = struct {
     }
 };
 
-fn scroll(seat: *Seat, event: ?*c.struct_libinput_event_pointer, kind: EventType) void {
+fn scroll(seat: *Seat, event: ?*c.struct_libinput_event_pointer, kind: EventType, axes: [2]bool) void {
     const time = c.libinput_event_pointer_get_time(event);
     const wheel = kind == c.LIBINPUT_EVENT_POINTER_SCROLL_WHEEL;
     const handlers = &c.seat_pointer_events;
@@ -308,9 +399,9 @@ fn scroll(seat: *Seat, event: ?*c.struct_libinput_event_pointer, kind: EventType
     inline for (.{
         .{ c.WL_POINTER_AXIS_VERTICAL_SCROLL, c.LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL },
         .{ c.WL_POINTER_AXIS_HORIZONTAL_SCROLL, c.LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL },
-    }) |pair| {
+    }, 0..) |pair, index| {
         const axis, const direction = pair;
-        if (c.libinput_event_pointer_has_axis(event, direction) != 0) {
+        if (axes[index] and c.libinput_event_pointer_has_axis(event, direction) != 0) {
             const value = c.libinput_event_pointer_get_scroll_value(event, direction);
             if (wheel)
                 handlers.axis_value120.?(seat, null, axis, @intFromFloat(@round(c.libinput_event_pointer_get_scroll_value_v120(event, direction))));
@@ -427,6 +518,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     input.touches = 0;
     if (input.seat.server.*.publish != null) _ = input.capabilities();
     input.seat.cursor.local = false;
+    input.physical.deinit(alloc);
     c.direct_pointers_finish(&input.pointer_settings);
     c.direct_touches_finish(&input.touch_settings);
     // Closing the context returns its open devices through closeDevice.

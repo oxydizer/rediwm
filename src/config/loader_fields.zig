@@ -84,6 +84,7 @@ pub const input_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(InputConfig)
     .tap_drag_fingers = .enumeration,
     .disable_while_typing = .boolean,
     .disable_while_typing_touchpad = .boolean,
+    .strict_disable_while_typing = .boolean,
     .key_repeat_delay = .{ .uint = .{ .min = 1, .max = 5000 } },
     .key_repeat_rate = .{ .uint = .{ .min = 1, .max = 200 } },
     .cursor_theme = .string,
