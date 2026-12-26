@@ -70,7 +70,7 @@ jobs:
           name: pinned-spirv
           path: ${{ runner.temp }}/spirv
       # Keep flake-wide output evaluation, then run all checks except the
-      # native derivation, which has its own concurrent job below.
+      # native derivations, which have their own concurrent jobs below.
       - run: nix flake check --no-build --print-build-logs
       - name: Build regular flake checks
         run: |
@@ -78,7 +78,7 @@ jobs:
           targets=()
           while IFS= read -r check; do
             test -n "$check" || continue
-            test "$check" != native-compositor || continue
+            case "$check" in native-compositor*) continue ;; esac
             targets+=(".#checks.x86_64-linux.$check")
           done <<< "$checks"
           if (( ${#targets[@]} )); then
@@ -117,12 +117,16 @@ jobs:
         with:
           primary-key: nix-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'patches/wlroots/**', 'build.zig.zon') }}
 
-  # Native builds, replays and nested/simulated tests run independently.
-  # Nothing in this job saves a snapshot: only build owns the cache.
+  # Each native mode/renderer has its own runner. All gates must pass.
+  # Nothing in these jobs saves a snapshot: only build owns the cache.
   native-compositor:
-    name: native compositor
+    name: native compositor (${{ matrix.lane }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [debug, release-safe, gles, vulkan]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -138,16 +142,17 @@ jobs:
       - name: Build and qualify the native compositor
         run: |
           checks=$(nix eval --raw .#checks.x86_64-linux --apply 'checks: builtins.concatStringsSep "\n" (builtins.attrNames checks)')
-          if ! grep -Fxq native-compositor <<< "$checks"; then
-            echo "This checkout does not define a native compositor check."
-            exit 0
+          target="native-compositor-${{ matrix.lane }}"
+          if ! grep -Fxq "$target" <<< "$checks"; then
+            echo "::error::Missing native qualification lane: $target"
+            exit 1
           fi
-          output=$(nix eval --raw .#checks.x86_64-linux.native-compositor.outPath)
+          output=$(nix eval --raw ".#checks.x86_64-linux.$target.outPath")
           if test -e "$output"; then
             echo "::error::Dependency cache contains a RediWM native output: $output"
             exit 1
           fi
-          nix build --no-link --print-build-logs .#checks.x86_64-linux.native-compositor
+          nix build --no-link --print-build-logs ".#checks.x86_64-linux.$target"
 
   # The unit tests report on their own, beside the package build.
   unit-tests:
