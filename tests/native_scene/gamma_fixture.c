@@ -21,7 +21,7 @@ static bool settings_app(void) { return !strcmp(getenv("REDIWM_TEST_KMS_CASE"), 
 
 int drmSetClientCap(int fd, uint64_t cap, uint64_t value) {
   (void)fd;
-  assert(value == 1);
+  assert(value <= 1);
   // The other scenarios have a driver without atomic commits.
   if (cap == DRM_CLIENT_CAP_ATOMIC && settings_app()) return 0;
   return -EOPNOTSUPP;

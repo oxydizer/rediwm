@@ -111,6 +111,8 @@ pub fn flip(self: *Gamma, fd: c_int, path: *const Path, fb: u32, cookie: *anyopa
     defer c.drmModeAtomicFree(request);
     if (c.drmModeAtomicAddProperty(request, atomic.plane, atomic.fb, fb) < 0 or
         c.drmModeAtomicAddProperty(request, path.crtc, atomic.lut, next.blob) < 0) return false;
+    // The modifier and overlay probes switch this off when they are done.
+    _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 1);
     const result = c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie);
     if (result != 0) {
         // The controller is still at work, so the frame after this one asks again.
