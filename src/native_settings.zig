@@ -292,7 +292,7 @@ fn power(self: *Host, a: A) !settings.Power {
         .status = if (battery.present) battery.status() else "",
         .source = if (battery.external_power) |external| (if (external) .plugged_in else .on_battery) else null,
     };
-    if (self.keyboard_light.failed) result.message = @import("i18n").tr("Brightness could not be changed. Check backlight support and permissions.");
+    if (self.power_policy.message()) |text| result.message = text;
     var buffer: [192]u8 = undefined;
     if (battery.estimate(&buffer)) |text| result.estimate = try a.dupe(u8, text);
     if (self.power_profiles) |manager| {
