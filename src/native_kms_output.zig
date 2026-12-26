@@ -340,7 +340,8 @@ pub const Controller = struct {
         } else null;
         const queued_at = if (self.kms.timing_enabled) nowNs() else 0;
         const ok = self.gamma.flip(self.kms.fd, &self.path, fb, self) or
-            c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self) == 0;
+            c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self) == 0 or
+            self.gamma.flipWaiting(self.kms.fd, &self.path, fb, self);
         if (ok and self.kms.move_probe_enabled) self.move_queue_ns = queued_at;
         if (ok and self.kms.timing_enabled) {
             if (self.timing.target_enabled) self.timing.acceptedTarget(sample, queued_at, nowNs()) else self.timing.accepted(queued_at);

@@ -12,11 +12,13 @@
 #include <xf86drmMode.h>
 
 void fixture_gamma(uint32_t crtc, bool carried, const uint16_t *r, const uint16_t *g, const uint16_t *b, uint32_t size);
+int fixture_flip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data, bool waited);
 uint64_t fixture_table[2]; // GAMMA_LUT of each controller
 
 enum { CRTC = 41, PLANE = 71, TYPE = 1, FB, LUT, LUT_SIZE, BLOBS = 500, SIZE = 1024 };
 static const char *names[] = {NULL, "type", "FB_ID", "GAMMA_LUT", "GAMMA_LUT_SIZE"};
 static struct drm_color_lut *blobs[8];
+static bool at_work;
 static bool settings_app(void) { return !strcmp(getenv("REDIWM_TEST_KMS_CASE"), "settings-app"); }
 
 int drmSetClientCap(int fd, uint64_t cap, uint64_t value) {
@@ -90,8 +92,11 @@ int drmModeDestroyPropertyBlob(int fd, uint32_t id) {
   return 0;
 }
 
-struct _drmModeAtomicReq { uint32_t crtc, fb; uint64_t lut; unsigned count; };
-drmModeAtomicReq *drmModeAtomicAlloc(void) { return calloc(1, sizeof(drmModeAtomicReq)); }
+struct _drmModeAtomicReq { uint32_t crtc, fb; uint64_t lut; bool colors; };
+static int refusal(const char *name);
+drmModeAtomicReq *drmModeAtomicAlloc(void) {
+  return refusal("REDIWM_TEST_REFUSE_REQUEST") ? NULL : calloc(1, sizeof(drmModeAtomicReq));
+}
 void drmModeAtomicFree(drmModeAtomicReq *request) { free(request); }
 
 int drmModeAtomicAddProperty(drmModeAtomicReq *request, uint32_t id, uint32_t key, uint64_t value) {
@@ -99,15 +104,17 @@ int drmModeAtomicAddProperty(drmModeAtomicReq *request, uint32_t id, uint32_t ke
     request->crtc = CRTC + id - PLANE;
     request->fb = value;
   } else {
-    assert(key == LUT && request->crtc == id);
+    assert(key == LUT && (!request->crtc || request->crtc == id));
+    request->crtc = id;
+    request->colors = true;
     request->lut = value;
   }
-  return ++request->count;
+  return 1;
 }
 
 // The test asks for refusals with a file: an errno, and how many times.
-static int refusal(void) {
-  const char *path = getenv("REDIWM_TEST_REFUSE_COLOR");
+static int refusal(const char *name) {
+  const char *path = getenv(name);
   FILE *file = path ? fopen(path, "r+") : NULL;
   if (!file) return 0;
   int error = 0, times = 0;
@@ -121,8 +128,15 @@ static int refusal(void) {
 }
 
 int drmModeAtomicCommit(int fd, drmModeAtomicReq *request, uint32_t flags, void *data) {
-  assert(request->count == 2 && request->fb && flags == (DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT));
-  int error = refusal();
+  if (!request->colors) {
+    // Waits for a controller at work, which this one no longer is.
+    assert(request->fb && flags == DRM_MODE_PAGE_FLIP_EVENT);
+    return fixture_flip(fd, request->crtc, request->fb, DRM_MODE_PAGE_FLIP_EVENT, data, true);
+  }
+  bool carried = request->fb;
+  assert(flags == (carried ? DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT : 0) && carried == !!data);
+  int error = carried ? refusal("REDIWM_TEST_REFUSE_COLOR") : 0;
+  at_work = error == EBUSY;
   if (error) return -error;
   uint16_t r[SIZE], g[SIZE], b[SIZE];
   const struct drm_color_lut *table = request->lut ? blobs[request->lut - BLOBS] : NULL;
@@ -134,6 +148,13 @@ int drmModeAtomicCommit(int fd, drmModeAtomicReq *request, uint32_t flags, void 
     b[i] = table ? table[i].blue : linear;
   }
   fixture_table[request->crtc - CRTC] = request->lut;
-  fixture_gamma(request->crtc, true, r, g, b, SIZE);
-  return drmModePageFlip(fd, request->crtc, request->fb, DRM_MODE_PAGE_FLIP_EVENT, data);
+  fixture_gamma(request->crtc, carried, r, g, b, SIZE);
+  return carried ? fixture_flip(fd, request->crtc, request->fb, DRM_MODE_PAGE_FLIP_EVENT, data, false) : 0;
+}
+
+// Only for the frame that was just refused with its table.
+int fixture_busy(void) {
+  bool asked = at_work;
+  at_work = false;
+  return asked ? refusal("REDIWM_TEST_REFUSE_FLIP") : 0;
 }

@@ -4,7 +4,8 @@
 //! after a mode change and the way out, which wait anyway, set it directly.
 //!
 //! A driver without atomic commits, or without GAMMA_LUT, gets its table at the
-//! next mode change only: its call can wait for a refresh.
+//! next mode change only: its call can wait for a refresh. A driver that
+//! refuses the neutral table on the way out leaves ours to the next session.
 const std = @import("std");
 const c = @import("native_scene");
 const Path = c.struct_kms_path;
@@ -44,6 +45,7 @@ next: ?struct { table: Table, blob: u32 } = null,
 /// Refused, and not asked for again.
 refused: ?Table = null,
 busy: u8 = 0,
+was_busy: bool = false,
 said: bool = false,
 
 /// After the first modeset, when the primary plane has its controller.
@@ -66,6 +68,16 @@ pub fn init(self: *Gamma, fd: c_int, path: *const Path) void {
 /// Waits for the hardware. For a display that just started, or is about to stop.
 pub fn setNow(self: *Gamma, fd: c_int, path: *Path, source: Source) void {
     self.forget(fd);
+    if (self.atomic) |atomic| {
+        if (!self.prepare(fd, path, source)) return;
+        const next = self.next.?;
+        const result = commit(fd, path, atomic, next.blob, null, 0, null);
+        if (result == 0) {
+            self.current = next.table;
+            return self.forget(fd);
+        }
+        self.forget(fd);
+    }
     var values = Values.create(self.legacy_size) orelse return;
     defer values.destroy();
     const table = values.fill(path, source);
@@ -104,19 +116,14 @@ pub fn prepare(self: *Gamma, fd: c_int, path: *Path, source: Source) bool {
 
 /// The page flip of a frame, with the table. False: the ordinary flip has to
 /// do it, because there is no table to take or the driver does not want it.
+/// Then the table is given up, except while the controller is at work.
 pub fn flip(self: *Gamma, fd: c_int, path: *const Path, fb: u32, cookie: *anyopaque) bool {
+    self.was_busy = false;
     const next = self.next orelse return false;
-    const atomic = self.atomic orelse return false;
-    const request: ?*c.drmModeAtomicReq = c.drmModeAtomicAlloc() orelse return false;
-    defer c.drmModeAtomicFree(request);
-    if (c.drmModeAtomicAddProperty(request, atomic.plane, atomic.fb, fb) < 0 or
-        c.drmModeAtomicAddProperty(request, path.crtc, atomic.lut, next.blob) < 0) return false;
-    // The modifier and overlay probes switch this off when they are done.
-    _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 1);
-    const result = c.drmModeAtomicCommit(fd, request, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie);
+    const result = commit(fd, path, self.atomic.?, next.blob, fb, c.DRM_MODE_ATOMIC_NONBLOCK | c.DRM_MODE_PAGE_FLIP_EVENT, cookie);
     if (result != 0) {
-        // The controller is still at work, so the frame after this one asks again.
-        if (result == -@as(c_int, @backingInt(std.posix.E.BUSY)) and self.busy < 3) {
+        self.was_busy = result == busy_error;
+        if (self.was_busy and self.busy < 3) {
             self.busy += 1;
             return false;
         }
@@ -131,6 +138,28 @@ pub fn flip(self: *Gamma, fd: c_int, path: *const Path, fb: u32, cookie: *anyopa
     // The controller has its own reference.
     self.forget(fd);
     return true;
+}
+
+/// The controller was busy for the table and then for the ordinary flip too.
+/// Waits for it, two refreshes at most, since nothing would tell when it is
+/// done; losing the frame would end the session.
+pub fn flipWaiting(self: *const Gamma, fd: c_int, path: *const Path, fb: u32, cookie: *anyopaque) bool {
+    if (!self.was_busy) return false;
+    return commit(fd, path, self.atomic orelse return false, null, fb, c.DRM_MODE_PAGE_FLIP_EVENT, cookie) == 0;
+}
+
+const busy_error = -@as(c_int, @backingInt(std.posix.E.BUSY));
+
+/// Zero, or a negative errno.
+fn commit(fd: c_int, path: *const Path, atomic: Atomic, table: ?u32, fb: ?u32, flags: u32, cookie: ?*anyopaque) c_int {
+    const no_memory = -@as(c_int, @backingInt(std.posix.E.NOMEM));
+    const request: ?*c.drmModeAtomicReq = c.drmModeAtomicAlloc() orelse return no_memory;
+    defer c.drmModeAtomicFree(request);
+    if (fb) |id| if (c.drmModeAtomicAddProperty(request, atomic.plane, atomic.fb, id) < 0) return no_memory;
+    if (table) |blob| if (c.drmModeAtomicAddProperty(request, path.crtc, atomic.lut, blob) < 0) return no_memory;
+    // The modifier and overlay probes switch this off when they are done.
+    _ = c.drmSetClientCap(fd, c.DRM_CLIENT_CAP_ATOMIC, 1);
+    return c.drmModeAtomicCommit(fd, request, flags, cookie);
 }
 
 pub fn pending(self: *const Gamma) bool {

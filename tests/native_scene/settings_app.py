@@ -21,7 +21,10 @@ KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
 LEFT = 0x110
 KEY_DOWN, KEY_UP, KEY_ENTER, KEY_BACKSPACE = 108, 103, 28, 14
 KEY_1, KEY_2, KEY_SUPER, KEY_ALT, KEY_TAB = 2, 3, 125, 56, 15
-REFUSE_COLOR = "refuse color"
+# Files that make the display fixture refuse: an errno, and how many times.
+REFUSE_COLOR, REFUSE_REQUEST, REFUSE_FLIP = "refuse color", "refuse request", "refuse flip"
+REFUSALS = {"REDIWM_TEST_REFUSE_COLOR": REFUSE_COLOR, "REDIWM_TEST_REFUSE_REQUEST": REFUSE_REQUEST,
+            "REDIWM_TEST_REFUSE_FLIP": REFUSE_FLIP}
 TITLEBAR = 32  # app_kit's, above the content that the widget tree describes
 # Continues the harness's [input] section.
 CONFIG = """pointer_speed = 0.25
@@ -808,6 +811,21 @@ def check_night_light(clint, ui, displays, server, commands, root):
     assert displays.count("gamma") == count
     clint.write(on)
     wait(lambda: color("NATIVE-1") == color("NATIVE-2") == before, "the next color is taken")
+    # No memory for the request: given up as well, and quiet after it.
+    (root / REFUSE_REQUEST).write_text(f"{errno.ENOMEM} 2 ")
+    count = displays.count("gamma")
+    clint.write(on.replace("temperature = 3400", "temperature = 2500"))
+    wait(lambda: (root / REFUSE_REQUEST).read_text().split()[1] == "0", "both displays without memory")
+    check_idle(server, displays)
+    assert displays.count("gamma") == count
+    # At work for the ordinary flip as well: that frame waits, and no other.
+    refuse.write_text(f"{errno.EBUSY} 1 ")
+    (root / REFUSE_FLIP).write_text(f"{errno.EBUSY} 1 ")
+    clint.write(on.replace("temperature = 3400", "temperature = 3000"))
+    wait(lambda: displays.count("waited-flip") == 1, "a frame waited for the controller")
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") != before, "and the color came with a later one")
+    clint.write(on)
+    wait(lambda: color("NATIVE-1") == color("NATIVE-2") == before, "the first color again")
     assert displays.count("waited") == waited
     # The same color again is no work for the controller, and no timer runs.
     count = displays.count("gamma")
@@ -834,8 +852,8 @@ def check_night_light(clint, ui, displays, server, commands, root):
     commands.sendall(b"d")
     assert commands.recv(32) == b"paused"
     wait(lambda: color("NATIVE-1") == color("NATIVE-2") == WHITE, "neutral for the other session")
-    last = max(i for i, (action, _) in enumerate(displays.events) if action == "gamma")
-    assert displays.events.index(("released", 0), last), "before the card is closed"
+    # In this order: neutral before the card is closed.
+    wait(lambda: ("released", 0) in displays.events[max(i for i, (action, _) in enumerate(displays.events) if action == "gamma"):], "card closed")
     commands.sendall(b"e")
     wait(lambda: warm("NATIVE-1") and warm("NATIVE-2"), "warm again")
     # One display is never tinted, and has its own gamma.
