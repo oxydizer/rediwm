@@ -90,7 +90,9 @@ pub fn onInhibit(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connectio
 pub fn resetSignalOwner(self: *Manager) void {
     self.releaseInhibitor(.lid);
     self.releaseInhibitor(.sleep);
-    self.owner_generation +%= 1;
+    // Never recycle an authority generation. At saturation, observation
+    // refuses new authority rather than accepting a stale ticket.
+    self.owner_generation +|= 1;
     self.lid_pending = false;
     self.sleep_pending = false;
     self.forgetSession();

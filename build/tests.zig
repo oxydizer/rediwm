@@ -252,6 +252,21 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     wallpaper_codec_check.addFileArg(b.path("tests/wallpaper_codec.py"));
     wallpaper_codec_check.step.dependOn(b.getInstallStep());
     b.step("test-wallpaper-codec", "Test the native wallpaper decoder against Pillow and hand-written PNGs").dependOn(&wallpaper_codec_check.step);
+    const classic_capture = b.createModule(.{
+        .root_source_file = b.path("src/classic_capture_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    classic_capture.addImport("wayland", wayland);
+    classic_capture.addImport("platform", ctx.platform_mod);
+    classic_capture.addImport("c", ctx.c.libc);
+    classic_capture.addImport("c_png", ctx.c.png);
+    classic_capture.linkSystemLibrary("png16", .{});
+    classic_capture.linkSystemLibrary("wayland-server", .{});
+    const run_classic_capture = b.addRunArtifact(b.addTest(.{ .root_module = classic_capture, .filters = &.{"classic prompt"} }));
+    test_step.dependOn(&run_classic_capture.step);
+    b.step("test-classic-prompt-capture", "Fence asynchronous classic screenshot delivery").dependOn(&run_classic_capture.step);
     // Capture destinations: XDG resolution, local-time filenames and
     // collision-safe allocation, shared by screenshots and recordings.
     const capture_destination_tests = b.addTest(.{ .root_module = b.createModule(.{
@@ -335,6 +350,16 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     secret_vault_tests.root_module.linkSystemLibrary("crypto", .{});
     secret_vault_tests.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     secret_vault_tests.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    // Independent login-manager observation parser tests in both build modes.
+    const authority_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/session/authority_observation.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    authority_tests.root_module.addImport("dbus", dbus_mod);
+    b.step("test-secret-authority-observation", "Test checked login owner, session path and generation observations").dependOn(&b.addRunArtifact(authority_tests).step);
+
     const secret_vault_step = b.step("test-secret-vault", "Test encrypted vault snapshots and atomic storage");
     secret_vault_step.dependOn(&b.addRunArtifact(secret_vault_tests).step);
     // Keep the original filesystem helper tests when the vault imports the
@@ -429,6 +454,23 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     prompt_test.addFileArg(b.path("tests/secret_prompt_transport.py"));
     prompt_test.addArtifactArg(prompt_fixture);
     b.step("test-secret-prompt-transport", "Qualify the private synthetic prompt pipe").dependOn(&prompt_test.step);
+
+    const editor_fixture = b.addExecutable(.{
+        .name = "rediwm-private-editor-fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/secret_editor_fixture_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    editor_fixture.root_module.addImport("platform", ctx.platform_mod);
+    const editor_test = b.addSystemCommand(&.{"python3"});
+    editor_test.addFileArg(b.path("tests/secret_private_editor.py"));
+    editor_test.addArtifactArg(editor_fixture);
+    b.step("test-secret-private-editor", "Exec isolated synthetic editor and worker with separate descriptors").dependOn(&editor_test.step);
 
     const prompt_ui_fixture = b.addExecutable(.{
         .name = "rediwm-secret-prompt-ui-fixture",
@@ -611,6 +653,11 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     power_integration.step.dependOn(b.getInstallStep());
     const power_step = b.step("test-power", "Test poweroff/reboot/suspend against a private mock logind");
     power_step.dependOn(&power_integration.step);
+    const authority_power = b.addSystemCommand(&.{"python3"});
+    authority_power.addFileArg(b.path("tests/power.py"));
+    authority_power.addArg("--authority-observation");
+    authority_power.step.dependOn(b.getInstallStep());
+    b.step("test-power-authority-observation", "Qualify actual selected session path and owner replacement on private mock logind").dependOn(&authority_power.step);
 
     const power_profiles_integration = b.addSystemCommand(&.{"python3"});
     power_profiles_integration.addFileArg(b.path("tests/power_profiles.py"));

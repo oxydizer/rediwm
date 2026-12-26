@@ -118,7 +118,9 @@ pub fn main(init: std.process.Init) !u8 {
             if (got < 0 and std.posix.errno(got) == .INTR) continue;
             return error.FixtureControlFailed;
         }
-        var relay: supervisor.Relay = .{ .owned = &owned, .published = true, .authority = true };
+        var relay: supervisor.Relay = .{ .owned = &owned };
+        try relay.publishResult(true);
+        relay.confirmAuthority();
         const acknowledged = try relay.retirementBarrier(lease.hasPrimaryLease());
         const evidence = owned.stop_evidence orelse return error.FixtureControlFailed;
         if (mode == .barrier_group_member) {

@@ -84,7 +84,7 @@ fn eligible(bar: *Taskbar, output: *Output, window: *Toplevel) bool {
     const server = bar.server;
     const input = &server.input;
     return !server.shutting_down and output.taskbar == bar and output.isAvailable() and usable(bar) and
-        laser_scene.enabled(server, .preview) and server.locker == null and server.polkit_dialog == null and
+        laser_scene.enabled(server, .preview) and !server.prompt_capture.blocked and server.locker == null and server.polkit_dialog == null and
         !server.switcher.active() and !server.world.overview.active() and server.screenshot_selector.output == null and
         input.open_start_menu == null and input.window_menu.node == null and input.cursor_mode == .passthrough and
         input.active_buttons == 0 and input.seat.drag == null and input.taskbar_drag == null and
@@ -307,7 +307,7 @@ pub fn tick(output: *Output, now_ms: i64) bool {
     if (server.input.open_start_menu != null)
         return self.destroyAnimating();
     const window = server.findToplevelById(self.window_id) orelse return self.destroyAnimating();
-    if (!usable(bar) or server.locker != null or !output.isAvailable() or server.switcher.active() or !laser_scene.enabled(server, .preview))
+    if (!usable(bar) or server.prompt_capture.blocked or server.locker != null or !output.isAvailable() or server.switcher.active() or !laser_scene.enabled(server, .preview))
         return self.destroyAnimating();
     // A Wayland window is followed by its nodes, commit by commit; which
     // surfaces it is made of is read again here.

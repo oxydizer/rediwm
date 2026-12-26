@@ -105,6 +105,7 @@ pub const Manager = struct {
         entry_count: u32,
         timeout_ms: u64,
     ) protocol.Response {
+        if (self.server.prompt_capture.blocked) return .{ .err = "AuthenticationActive" };
         const toplevel = @import("ipc/handlers_data.zig").findToplevelById(self.server, window_id) orelse
             return .{ .err = "UnknownWindow" };
         const obj = toplevel.client_inspection orelse
