@@ -141,6 +141,7 @@ fn state(context: *anyopaque, a: A) !settings.State {
     if (self.brightnessAllowed()) {
         result.brightness = self.brightness.level;
         result.brightness_failed = self.brightness.failed;
+        result.keyboard_brightness = self.keyboard_brightness.level;
     }
     if (effectiveMode(self) != self.config_reload.saved_mode) result.temporary_mode = effectiveMode(self);
     result.outputs = try outputs(self, a);
@@ -291,6 +292,7 @@ fn power(self: *Host, a: A) !settings.Power {
         .status = if (battery.present) battery.status() else "",
         .source = if (battery.external_power) |external| (if (external) .plugged_in else .on_battery) else null,
     };
+    if (self.keyboard_light.failed) result.message = @import("i18n").tr("Brightness could not be changed. Check backlight support and permissions.");
     var buffer: [192]u8 = undefined;
     if (battery.estimate(&buffer)) |text| result.estimate = try a.dupe(u8, text);
     if (self.power_profiles) |manager| {
@@ -367,7 +369,10 @@ fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?vo
             if (!self.brightnessAllowed()) return error.Unavailable;
             self.brightness.set(self, level);
         },
-        .query_brightness => if (self.brightnessAllowed()) self.brightness.query(self),
+        .query_brightness => if (self.brightnessAllowed()) {
+            self.brightness.query(self);
+            self.keyboard_brightness.query(self);
+        },
         // Only that it loads: the save that follows is what applies it.
         .cursor_theme => |theme| {
             if (theme.hyprcursor.len != 0) return error.Unsupported;

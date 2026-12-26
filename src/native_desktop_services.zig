@@ -111,6 +111,7 @@ pub fn updateNetworkAuthorization(self: *Host) void {
 
 pub fn batteryChanged(context: *anyopaque, state: @import("taskbar/battery.zig").State) void {
     const self = from(context);
+    self.keyboard_light.update(self);
     @import("native_settings.zig").changed(self);
     _ = self.bar.applyBattery(state);
     const i18n = @import("i18n");
@@ -217,6 +218,6 @@ pub fn setSettingsBrightness(context: *anyopaque, level: f32) void {
 
 pub fn brightnessAllowed(self: *Host) bool {
     return self.managed_seat and native.desktop_hardware_active(self.server) and
-        self.verifiedLogin() and
+        self.localLogin() and
         self.power != null and self.power.?.loginSessionId() != null;
 }

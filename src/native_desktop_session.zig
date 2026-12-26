@@ -113,6 +113,7 @@ pub fn powerUnavailable(context: *anyopaque, err: @import("dbus").Connection.Fai
 
 pub fn powerSessionResolved(context: *anyopaque) void {
     from(context).brightness.sessionResolved();
+    from(context).keyboard_brightness.sessionResolved();
     powerChanged(context);
 }
 

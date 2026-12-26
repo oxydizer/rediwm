@@ -186,9 +186,14 @@ pub fn startDesktopService(server: *Server, step: usize) bool {
         },
         7 => {
             if (@import("builtin").os.tag != .linux) return false;
-            server.keyboard_backlight_watch = @import("../keyboard_backlight.zig").create(server, @import("../main.zig").gpa) catch null;
+            server.keyboard_backlight_watch = @import("../keyboard_backlight.zig").create(@import("../main.zig").gpa, server.wl_server.getEventLoop(), server.environ, .{ .context = server, .changed = keyboardLightChanged }) catch null;
         },
         else => return false,
     }
     return true;
+}
+
+fn keyboardLightChanged(context: *anyopaque, current: u32, maximum: u32) void {
+    const server: *Server = @ptrCast(@alignCast(context));
+    @import("../osd.zig").show(server, .{ .kind = .keyboard_backlight, .keyboard = .{ .current = current, .maximum = maximum } });
 }

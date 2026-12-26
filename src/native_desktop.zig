@@ -69,8 +69,14 @@ const NativeBrightness = backlight.For(Host, struct {
         return a;
     }
     pub fn manual(_: *Host) void {}
-    pub fn changed(host: *Host, _: backlight.Kind, request: backlight.Request, level: ?f32) void {
+    pub fn changed(host: *Host, kind: backlight.Kind, request: backlight.Request, level: ?f32) void {
         @import("native_settings.zig").changed(host);
+        if (kind == .keyboard) {
+            // Settings says so. No notification at every login of a keyboard
+            // without a light.
+            if (request != .query) host.keyboard_light.failed = level == null;
+            return;
+        }
         if (level) |confirmed| {
             if (request == .steps and allowed(host)) host.osd.show(.{ .kind = .brightness, .level = confirmed }, ui.anim.nowMs());
         }
@@ -163,6 +169,8 @@ pub const Host = struct {
     network_private: bool = false,
     network_last_available: bool = false,
     brightness: NativeBrightness = .{},
+    keyboard_brightness: NativeBrightness = .{ .kind = .keyboard },
+    keyboard_light: @import("native_keyboard_light.zig") = .{},
     osd: @import("taskbar/native_osd.zig") = .{},
     tooltip: @import("taskbar/native_tooltip.zig") = .{},
     media: @import("media/native_service.zig") = .{},
@@ -420,6 +428,7 @@ pub const Host = struct {
             _ = self.power.?.connection() catch |err| {
                 std.log.warn("native login manager unavailable: {t}", .{err});
             };
+            self.keyboard_light.start(self);
         }
         // Begin before activation publication or autostart can launch a client.
         self.settings_portal.start(self.verifiedLogin(), self.loop, self.io, self.env, if (self.preferences) |*prefs| prefs.compositor.dark_mode else false) catch |err|
@@ -583,7 +592,9 @@ pub const Host = struct {
         self.settings_portal.deinit();
         if (@import("native_options").xwayland) self.xserver.deinit();
         if (self.power_actions) |*actions| actions.deinit();
+        self.keyboard_light.deinit();
         self.brightness.deinit(self);
+        self.keyboard_brightness.deinit(self);
         if (self.power) |*power| power.deinit();
         if (auth_enabled) self.guard.?.destroy();
         self.keys.deinit();
