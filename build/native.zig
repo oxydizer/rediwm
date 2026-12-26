@@ -128,7 +128,12 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     module.addImport("native_scene", b.createModule(.{ .root_source_file = scene.getOutput() }));
     module.addImport("c_native", support.cHeader(b, module.resolved_target.?, module.optimize.?, b.path("src/native/desktop.h"), &.{}));
     // Linux foreign wallpapers decode in the separately installed sandboxed image worker.
-    if (target.result.os.tag != .linux) support.addWallpaperCodec(b, module);
+    // The native screenshot worker still encodes compositor-owned pixels with libpng.
+    if (target.result.os.tag == .linux) {
+        module.linkSystemLibrary("libpng16", .{});
+    } else {
+        support.addWallpaperCodec(b, module);
+    }
     module.addImport("c_pulse", ctx.c.pulse);
     module.linkSystemLibrary("libpulse", .{});
     support.addBass(b, module);
