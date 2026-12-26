@@ -312,6 +312,9 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
                 }
             };
             view.paintCard(self, &renderer, m, self.factor, rec, 8, h, h, 0, false, artwork);
+            // Preview hits use State.run too, but never build a deck projection.
+            // Bind dispatch to the revision that actually painted this card.
+            self.center.revision = self.paint_revision;
         }
     }
     return true;
@@ -532,4 +535,35 @@ test "shared notification card dispatch rejects same-id replacement before repai
     try std.testing.expect(popup.focus == null);
     try clickTest(&popup, .notification_read, id);
     try std.testing.expectEqual(@as(?u32, 2), m.history.items[0].close_reason);
+}
+
+test "native preview dispatch accepts fresh explicit buttons and rejects stale replacement press" {
+    var m: Manager = .{ .allocator = std.testing.allocator };
+    defer m.deinit();
+    const actions = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "open", .label = "Open" }};
+    const replacement = [_]@import("../notifications/toast.zig").ActionPair{.{ .key = "review", .label = "Review" }};
+    var popup: Popup = .{ .manager = &m, .enabled = true };
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 850, .y = 650, .width = 40, .height = 40 };
+
+    const fresh = try m.postNotification("Files", 0, "", "Fresh preview", "", &actions, 1, false, false, 20000, "files", null);
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(!popup.open);
+    try clickTest(&popup, .notification_action, @as(u64, fresh) << 32);
+    try std.testing.expectEqual(@as(usize, 0), m.liveActions(fresh).len);
+    try std.testing.expectEqual(@as(?u32, 2), m.history.items[m.historyIndex(fresh).?].close_reason);
+
+    const id = try m.postNotification("Files", 0, "", "Old preview", "", &actions, 1, false, false, 20000, "files", null);
+    try renderForTest(&popup, work, anchor);
+    try pointAt(&popup, .notification_action, @as(u64, id) << 32);
+    try std.testing.expect(popup.click(true));
+    try std.testing.expectEqual(id, try m.postNotification("Files", id, "", "New preview", "", &replacement, 1, false, false, 20000, "files", null));
+    try renderForTest(&popup, work, anchor);
+    try std.testing.expect(!popup.open);
+    try pointAt(&popup, .notification_action, @as(u64, id) << 32);
+    try std.testing.expect(popup.click(false));
+    try std.testing.expectEqualStrings("review", m.liveActions(id)[0].key);
+    try std.testing.expect(!m.history.items[m.historyIndex(id).?].closed);
+    try clickTest(&popup, .notification_action, @as(u64, id) << 32);
+    try std.testing.expectEqual(@as(?u32, 2), m.history.items[m.historyIndex(id).?].close_reason);
 }
