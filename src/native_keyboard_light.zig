@@ -51,6 +51,8 @@ pub fn update(self: *Light, host: *Host) void {
             // Out of date from now on, also if the new one has to wait.
             host.keyboard_brightness.cancelAuto();
             self.sent = null;
+            // The device may have taken it, so the last answer proves nothing.
+            self.done = null;
         }
     } else if (std.meta.eql(self.done, @as(?Wanted, wanted))) return;
     if (!host.brightnessAllowed()) return;
