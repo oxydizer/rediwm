@@ -171,10 +171,10 @@ pub fn For(comptime Host: type, comptime Hooks: type) type {
         }
 
         fn onRead(self: *Brightness) void {
-            const link = Hooks.link(self.server.?) orelse return self.finish(null);
             if (self.device != null) {
                 // Readback after a write. Never repeat an adjustment if confirmation
                 // was lost, and never publish a result from a previous login owner.
+                const link = Hooks.link(self.server.?) orelse return self.finish(null);
                 if (link.owner_generation != self.generation) return self.discardStale();
                 return self.finish(if (self.snapshot) |device| device.level() else null);
             }
@@ -192,6 +192,7 @@ pub fn For(comptime Host: type, comptime Hooks: type) type {
             const device = self.snapshot orelse return self.fallback();
             if (self.active.? == .query or self.active.?.target(self.kind, device) == device.current)
                 return self.finish(device.level());
+            const link = Hooks.link(self.server.?) orelse return self.finish(null);
             self.device = device;
             // The initial power policy can run before the asynchronous GetSession.
             const conn = link.connection() catch return self.fallback();
@@ -209,9 +210,9 @@ pub fn For(comptime Host: type, comptime Hooks: type) type {
         }
 
         fn writeNative(self: *Brightness) void {
+            if (self.withdrawn or !Hooks.active(self.server.?)) return self.interrupt();
             const link = Hooks.link(self.server.?) orelse return self.finish(null);
             const device = &self.device.?;
-            if (self.withdrawn or !Hooks.active(self.server.?)) return self.interrupt();
             const path = link.session_path orelse return self.fallback();
             const sender = link.signal_sender orelse return self.fallback();
             self.generation = link.owner_generation;
