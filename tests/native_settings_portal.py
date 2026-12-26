@@ -2,6 +2,7 @@
 """Exercise the production native Settings portal on a fresh private bus."""
 import os
 import select
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -103,6 +104,12 @@ def run(exe, home):
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit("usage: native_settings_portal.py FIXTURE")
+    # These include the helpers called from settings_portal.py. Fail before
+    # launching the daemon if the qualification closure omits a client tool.
+    missing = [tool for tool in ("dbus-daemon", "dbus-monitor", "busctl")
+               if shutil.which(tool) is None]
+    if missing:
+        raise SystemExit("native Settings portal test tools missing from PATH: " + ", ".join(missing))
     # Never reuse the invoking user's bus, even if environment is inherited.
     with tempfile.TemporaryDirectory(prefix="native-portal-") as directory:
         home = Path(directory)
