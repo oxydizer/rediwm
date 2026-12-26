@@ -19,6 +19,7 @@ test {
     _ = @import("secret_service/local_prompt.zig");
     _ = @import("secret_service/prompt_channel.zig");
     _ = @import("secret_service/prompt_mask.zig");
+    _ = @import("secret_service/prompt_privacy_tests.zig");
     _ = @import("secret_service/prompt_layout.zig");
 }
 
