@@ -46,6 +46,7 @@ pub fn start(self: *Host) !void {
         .state = state,
         .action = action,
         .spawn = spawn,
+        .open_menu = openMenu,
         .gone = gone,
     });
 }
@@ -114,6 +115,12 @@ fn spawn(context: *anyopaque, argv: []const []const u8) !void {
     defer a.free(joined);
     // Without launch feedback: a program need not open a window to end it.
     if (!app.worker.launchShortcut(.argv, joined, 0)) return error.Unavailable;
+}
+
+fn openMenu(context: *anyopaque, launcher: bool) !void {
+    const self = from(context);
+    if (locked(context)) return error.SessionLocked;
+    if (!native.desktop_open_start_menu(self.server, launcher)) return error.Unavailable;
 }
 
 fn gone(context: *anyopaque, client: u64) void {

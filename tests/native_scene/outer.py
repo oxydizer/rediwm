@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     config.write_text('[compositor]\nxwayland = false\nother_app_chrome = "never"\n'
                       # The host inherits Ctrl+period even with an empty bindings table.
                       # Pass it through to the nested emoji picker.
-                      '[animations]\nenabled = false\n[keybinds]\n"Ctrl+period" = "noop"\n')
+                      '[animations]\nenabled = false\n[keybinds]\n"Ctrl+period" = "noop"\n"Super+space" = "noop"\n')
     x11_scale = sys.argv[sys.argv.index("--x11-scale") + 1] if "--x11-scale" in sys.argv else None
     if x11_scale:
         assert "--xwayland" in sys.argv
@@ -776,7 +776,7 @@ with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
     if desktop_binary:
         import desktop
         work = desktop.exercise_taskbar(ipc, identity, client)
-        desktop.exercise_start(ipc, identity, client)
+        desktop.exercise_start(ipc, identity, client, root, child)
     overlay = observe("hole")
 
     # The first client still owns keyboard focus underneath the overlay.

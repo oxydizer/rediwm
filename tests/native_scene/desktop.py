@@ -362,17 +362,29 @@ def exercise_taskbar(ipc, identity, client):
 CALCULATOR_ROW = "start/app/rediwm-calculator.desktop"
 
 
-def exercise_start(ipc, identity, client):
+def exercise_start(ipc, identity, client, root, child):
     from ui_driver import UIDriver
     ui = UIDriver(ipc)
 
+    def menu():
+        return ui.client_snapshot(identity).get("menu")
+
     def rows():
-        menu = ui.client_snapshot(identity).get("menu")
-        return [row["id"] for row in menu["rows"]] if menu else None
+        current = menu()
+        return [row["id"] for row in current["rows"]] if current else None
+
+    def kind():
+        current = menu()
+        return current["kind"] if current else None
+
+    def toggle_launcher():
+        ipc.key(125, True)  # Left Super
+        ipc.key_down_up(57)  # Space
+        ipc.key(125, False)
 
     ui.client_click(identity, "taskbar/start")
     client.expect("blur")
-    wait_for(lambda: rows() == [CALCULATOR_ROW], "missing private Calculator result", timeout=5)
+    wait_for(lambda: rows() == [CALCULATOR_ROW] and kind() == "start", "missing anchored Start result", timeout=5)
     ipc.key_down_up(44)  # z
     wait_for(lambda: rows() == [], "query did not filter Start results")
     ipc.key_down_up(14)  # Backspace
@@ -380,10 +392,41 @@ def exercise_start(ipc, identity, client):
     ipc.key_down_up(1)  # Escape
     wait_for(lambda: rows() is None, "Escape did not dismiss Start")
     client.expect("focus 0")
-    # Launch over a focused client. The new process must receive Ctrl+Q,
-    # then focus must return to the original window without a leaked Enter.
-    ui.client_click(identity, "taskbar/start")
+    # The configured shortcut opens the centered launcher, not anchored
+    # Start. Repeating it dismisses that same mode; a held Super does not
+    # turn a newly opened menu into a client keyboard event.
+    toggle_launcher()
     client.expect("blur")
+    wait_for(lambda: kind() == "launcher" and rows() == [CALCULATOR_ROW],
+             "Win+Space did not open the launcher", timeout=5)
+    toggle_launcher()
+    wait_for(lambda: kind() is None, "Win+Space did not dismiss launcher")
+    client.expect("focus 0")
+
+    from ipc_client import IPCClient
+    # Connect to the actual inner native IPC, not the outer Classic
+    # automation socket that injects keyboard and pointer events.
+    with IPCClient(root / f"rediwm-{child}.sock") as native:
+        native.action("open_launcher")
+        client.expect("blur")
+        wait_for(lambda: kind() == "launcher" and rows() == [CALCULATOR_ROW],
+                 "native IPC did not open launcher", timeout=5)
+        ipc.key_down_up(44)  # z: filter the single private application.
+        wait_for(lambda: rows() == [], "launcher query did not filter")
+        native.action("open_launcher")
+        assert kind() == "launcher" and rows() == [], "IPC re-open changed the search"
+        ipc.key_down_up(1)  # Escape clears the query before closing launcher.
+        wait_for(lambda: kind() == "launcher" and rows() == [CALCULATOR_ROW],
+                 "first Escape did not clear launcher search")
+        native.action("open_start_menu")
+        wait_for(lambda: kind() == "start" and rows() == [CALCULATOR_ROW],
+                 "native IPC did not change to anchored Start")
+        native.action("open_start_menu")
+        assert kind() == "start", "idempotent Start IPC closed menu"
+
+    # Ctrl+Q must reach the actual new process, then focus returns without
+    # leaking the triggering Enter. Test the original Start route as well
+    # as the newly added launcher route against the same private app.
     ipc.key_down_up(28)
     client.expect("focus 0")  # Enter closes the menu.
     client.expect("blur")  # The directly launched process took focus.
@@ -398,8 +441,26 @@ def exercise_start(ipc, identity, client):
     ipc.key_down_up(48)
     client.expect("key 48 1")
     client.expect("key 48 0")
-    assert not any(event.startswith(("key 28 ", "key 1 ")) for event in client.events), client.events
-    print("Native Start passed: app catalog, keyboard search, dismissal and launch focus")
+    assert not any(event.startswith(("key 28 ", "key 1 ", "key 57 ")) for event in client.events), client.events
+
+    toggle_launcher()
+    client.expect("blur")
+    wait_for(lambda: kind() == "launcher" and rows() == [CALCULATOR_ROW],
+             "launcher did not restore the private app after Start launch")
+    ipc.key_down_up(28)
+    client.expect("focus 0")
+    client.expect("blur")
+    wait_for(lambda: len(window_controls(ui, identity)) == 2,
+             "launcher did not map a second window", timeout=5)
+    control(ipc, 16)
+    wait_for(lambda: len(window_controls(ui, identity)) == 1,
+             "launcher app did not get keyboard focus", timeout=5)
+    client.expect("focus")
+    ipc.key_down_up(48)
+    client.expect("key 48 1")
+    client.expect("key 48 0")
+    assert not any(event.startswith(("key 28 ", "key 1 ", "key 57 ")) for event in client.events), client.events
+    print("Native Start and launcher passed: shortcut toggle, IPC mode, search, dismissal and actual app launch focus")
 
 
 def launch_from_start(ipc, identity, row=CALCULATOR_ROW):

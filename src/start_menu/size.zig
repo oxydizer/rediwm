@@ -47,6 +47,15 @@ pub fn wanted(theme: Theme, output_w: f32, output_h: f32) Size {
     };
 }
 
+/// The keyboard launcher has the Classic centered design size. Both hosts
+/// honor the same explicit theme dimensions.
+pub fn launcherWanted(theme: Theme) Size {
+    return .{
+        .width = if (theme.start_menu_width > 0) theme.start_menu_width else 768,
+        .height = if (theme.start_menu_max_height > 0) theme.start_menu_max_height else 540,
+    };
+}
+
 test "the design output gets the design size and larger ones do not grow it" {
     const at_design = automatic(2560.0 / 1.5, 1600.0 / 1.5);
     try std.testing.expectEqual(design_width, at_design.width);
