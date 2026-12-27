@@ -354,6 +354,7 @@ pub const Kms = struct {
         self.events = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.display), self.fd, c.WL_EVENT_READABLE, dispatch, self);
         if (self.events == null or (!self.started and !c.seat_init(server))) return false;
         if (!self.started and !c.text_init_direct(server.seat orelse return false)) return false;
+        c.outside_keyboards_init(server.seat);
         server.publish = publish;
         if (self.availability_enabled) {
             server.causal_repaint = causalRepaint;

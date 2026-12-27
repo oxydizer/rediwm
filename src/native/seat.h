@@ -63,6 +63,10 @@ struct seat {
   struct cursor cursor;
   struct touch touch;
   struct text_relay text;
+  // Typing from outside brings its own layout. Set while that one is in use:
+  // lets go of its keys, before the caller puts the real layout back.
+  void (*leave_layout)(struct seat *);
+  void (*outside_keyboard)(struct seat *, struct wl_client *, uint32_t id);
   uint32_t input_serials[INPUT_HISTORY];
   unsigned input_next, input_count, primary_count;
   bool dismiss_grab, scrolling;
@@ -83,6 +87,7 @@ void seat_reset_serials(struct seat *);
 bool seat_take_serial(struct seat *, struct wl_client *, uint32_t serial, enum serial_use);
 bool idle_init(struct seat *);
 bool virtual_pointer_init(struct seat *);
+void outside_keyboards_init(struct seat *);
 void idle_activity(struct seat *);
 void idle_sync(struct seat *);
 bool seat_init(struct server *server);
