@@ -57,11 +57,13 @@ pub const History = struct {
         return if (h.index(app_id)) |i| h.entries[i].pinned else false;
     }
 
-    /// Move matching pins first, retaining relevance order within both groups.
+    /// Prefer pins only within equal relevance scores. Search already orders
+    /// results by score; preserve its deterministic order within each group.
     pub fn prioritize(h: *const History, results: []@import("search.zig").SearchResult) void {
         var next: usize = 0;
         for (0..results.len) |i| {
             const result = results[i];
+            if (i == 0 or result.score != results[i - 1].score) next = i;
             if (result.app_entry == null or !h.pinned(result.id)) continue;
             std.mem.copyBackwards(@import("search.zig").SearchResult, results[next + 1 .. i + 1], results[next..i]);
             results[next] = result;
@@ -220,4 +222,50 @@ test "pins keep the order they were made in and are not limited to five" {
     var out: [4]usize = undefined;
     try std.testing.expectEqualSlices(usize, &.{ 1, 3 }, out[0..history.resolve(&results, true, &out)]);
     try std.testing.expectEqualSlices(usize, &.{ 2, 0 }, out[0..history.resolve(&results, false, &out)]);
+}
+
+test "launcher model ranks relevance above pins and preserves stable ties and home order" {
+    const Model = @import("model.zig").Model;
+    const AppEntry = @import("applications.zig").AppEntry;
+    var history: History = .{};
+    // Files is pinned but its hidden comment is a much weaker match.
+    // Deliberately pin the equal-score applications in reverse search order.
+    for ([_][]const u8{ "files.desktop", "local-z.desktop", "local-b.desktop" }) |id| {
+        history.remember(id);
+        history.toggleAt(history.index(id).?);
+    }
+    const apps = [_]AppEntry{
+        .{ .id = "files.desktop", .desktop_file_path = "", .name = "RediWM Files", .generic_name = "File Manager", .comment = "Manage local files", .exec = "files" },
+        .{ .id = "local-z.desktop", .desktop_file_path = "", .name = "Local Z", .exec = "z" },
+        .{ .id = "localsend.desktop", .desktop_file_path = "", .name = "LocalSend", .exec = "localsend" },
+        .{ .id = "local-b.desktop", .desktop_file_path = "", .name = "Local B", .exec = "b" },
+        .{ .id = "local-a.desktop", .desktop_file_path = "", .name = "Local A", .exec = "a" },
+        .{ .id = "local-c.desktop", .desktop_file_path = "", .name = "Local C", .exec = "c" },
+    };
+    var model = Model.init(std.testing.allocator);
+    defer model.deinit();
+    model.history = &history;
+    // Isolate the reported Files vs LocalSend behavior first.
+    const reported = [_]AppEntry{ apps[0], apps[2] };
+    try model.setQuery("local", &reported);
+    try std.testing.expectEqualStrings("localsend.desktop", model.selectedResult().?.id);
+    try std.testing.expect(model.results[0].score > model.results[1].score);
+    try std.testing.expectEqualStrings("File Manager", model.results[1].description);
+
+    // Equal scores promote pins without changing their original search order.
+    try model.setQuery("local", &apps);
+    try std.testing.expectEqual(@as(usize, 6), model.results.len);
+    const expected = [_][]const u8{ "local-b.desktop", "local-z.desktop", "local-a.desktop", "local-c.desktop", "localsend.desktop", "files.desktop" };
+    for (expected, model.results) |id, result| try std.testing.expectEqualStrings(id, result.id);
+
+    // Empty search retains normal catalog order. Home resolves its pins
+    // independently in the order they were pinned, not relevance order.
+    try model.setQuery("", &apps);
+    try std.testing.expectEqualStrings("local-a.desktop", model.results[0].id);
+    var indices: [History.capacity]usize = undefined;
+    const count = history.resolve(model.results, true, &indices);
+    try std.testing.expectEqual(@as(usize, 3), count);
+    for ([_][]const u8{ "files.desktop", "local-z.desktop", "local-b.desktop" }, indices[0..count]) |id, i| {
+        try std.testing.expectEqualStrings(id, model.results[i].id);
+    }
 }
