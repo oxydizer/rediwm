@@ -16,9 +16,19 @@ static void cursor_frame(void *data, struct wl_callback *callback, uint32_t time
   puts("cursor frame");
 }
 
+struct wp_cursor_shape_manager_v1 *observed_shapes;
+static uint32_t shape_serial;
+static void ask_shape(struct wl_pointer *pointer, uint32_t serial, uint32_t shape) {
+  assert(observed_shapes);
+  struct wp_cursor_shape_device_v1 *device = wp_cursor_shape_manager_v1_get_pointer(observed_shapes, pointer);
+  wp_cursor_shape_device_v1_set_shape(device, serial, shape);
+  wp_cursor_shape_device_v1_destroy(device);
+}
+
 static void enter(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface,
                   wl_fixed_t x, wl_fixed_t y) {
   assert(surface && serial);
+  shape_serial = serial;
   struct window_observer *window = data;
   if (window && surface == window->surface) {
     static const struct wl_callback_listener listener = {.done = cursor_frame};
@@ -87,6 +97,10 @@ static void open_popup(struct window_observer *window, uint32_t serial) {
 static void button(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time,
                    uint32_t code, uint32_t state) {
   printf("button %u %u %u\n", code, state, serial);
+  if (state == WL_POINTER_BUTTON_STATE_PRESSED && code == 0x118)
+    ask_shape(pointer, shape_serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT);
+  if (state == WL_POINTER_BUTTON_STATE_PRESSED && code == 0x119)
+    ask_shape(pointer, shape_serial - 1, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER);
   struct window_observer *window = data;
   if (!window || state != WL_POINTER_BUTTON_STATE_PRESSED) return;
   enum { primary = 0x110, secondary = 0x111, middle = 0x112, side = 0x113, extra = 0x114 };
