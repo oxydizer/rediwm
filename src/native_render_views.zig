@@ -9,6 +9,8 @@ const Draw = c.struct_scene_draw;
 const Box = c.struct_rediwm_snap;
 const Image = c.pixman_image_t;
 const Views = wl.Iterator(View, "link");
+const pair = @import("native_pair_presentation.zig");
+const geometry = @import("native_model_geometry.zig");
 
 // One draw for each output that a view touches, cropped to that output.
 fn layoutView(server: *Server, view: *View) bool {
@@ -16,15 +18,20 @@ fn layoutView(server: *Server, view: *View) bool {
     c.output_membership(view, c.output_intersections(server, view));
     if (view.item.content.opacity == 0) return true;
     const box = view.box;
+    var clipping: ?Box = null;
+    if (view.surface) |surface| if (pair.plan(surface)) |p| {
+        clipping = geometry.fromModel(geometry.toModel(box).intersection(p.retained) orelse return true);
+    };
+    const visible = clipping orelse box;
     for (server.heads[0..server.head_count], 0..) |*head, i| {
         if (view.outputs & @as(u32, 1) << @intCast(i) == 0) continue;
-        const x = @max(box.x, head.box.x);
-        const y = @max(box.y, head.box.y);
+        const x = @max(visible.x, head.box.x);
+        const y = @max(visible.y, head.box.y);
         const crop: c.struct_surface_crop = .{
             .x = x - box.x,
             .y = y - box.y,
-            .width = head.box.x + head.box.width - x,
-            .height = head.box.y + head.box.height - y,
+            .width = if (clipping != null) @min(head.box.x + head.box.width, visible.x + visible.width) - x else head.box.x + head.box.width - x,
+            .height = if (clipping != null) @min(head.box.y + head.box.height, visible.y + visible.height) - y else head.box.y + head.box.height - y,
         };
         var source: c.struct_surface_layout = .{
             .width = @floatFromInt(box.width),

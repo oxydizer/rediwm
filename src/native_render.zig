@@ -109,7 +109,19 @@ export fn repaint(server: *Server) void {
     @import("native_auto_layout.zig").desktop_layout_sync(server);
     c.cull_covered(server);
     if (server.ime_order == null) c.capture_sync(server);
+    const pair = @import("native_pair_presentation.zig");
+    const had_pair = pair.active(server);
     if (server.sync_focus) |sync| sync(server.seat);
+    // Focus validation can retire a grab during scene synchronization. Do
+    // not publish its visually staged strips with an already-retired input
+    // lease. Rebuild once in this same dispatch; never request another tick.
+    if (had_pair and !pair.active(server)) {
+        c.tree_stack(server);
+        if (!views_render.render_layout_scene(server)) return c.desktop_session_failed(server);
+        c.cull_covered(server);
+        if (server.sync_focus) |sync| sync(server.seat);
+        if (server.ime_order == null) c.capture_sync(server);
+    }
     // IME candidates belong to the *confirmed* focused text field. Resolve
     // them after focus and surface geometry, before rendering or capture.
     // The second bounded pass also retires a popup hidden by focus sync.

@@ -69,6 +69,14 @@ struct half_placement {
   int32_t rim_depth; /* box and base are outer geometry; configure is client geometry */
 };
 
+/* A desired two-window presentation is separate from the acquired states.
+ * Identifiers, never borrowed surface pointers, survive release/settlement. */
+struct pair_presentation {
+  uint64_t ids[2];
+  struct half_placement halves[2];
+  bool settling;
+};
+
 struct window_state {
   struct rediwm_snap geometry;
   struct size_limits limits;

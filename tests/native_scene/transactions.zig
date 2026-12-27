@@ -599,6 +599,11 @@ fn commitFixed(s: *Surface, w: i32, d: i32, delay: bool) !void {
 extern fn fixtureButtonsSurface(surface: ?*Surface) void;
 extern fn fixtureResizeEdges(server: *Server, x: f64, y: f64) u32;
 
+extern fn fixturePairPublish(server: *Server, a: *Surface, first: *const c.struct_half_placement, b: *Surface, second: *const c.struct_half_placement) bool;
+extern fn fixturePairSettle(server: *Server) void;
+extern fn fixturePairActive(server: *Server) bool;
+extern fn fixturePairFrame(s: *Surface, out: *c.struct_rediwm_snap, acquired: bool) bool;
+
 test "live paired half intent uses actual rendered unequal Buttons and Border rims and client ACKs" {
     const Box = c.struct_rediwm_snap;
     const Policy = struct {
@@ -618,7 +623,7 @@ test "live paired half intent uses actual rendered unequal Buttons and Border ri
             const entries: [*]const c.struct_window_configure = @ptrCast(@alignCast(s.serials.data.?));
             return entries[s.serials.size / @sizeOf(c.struct_window_configure) - 1];
         }
-        fn commit(s: *Surface, entry: c.struct_window_configure) !void {
+        fn commit(s: *Surface, entry: c.struct_window_configure, delay: bool) !void {
             try expect(c.window_take_configure(s, entry.serial));
             const b = entry.box;
             s.pending_window.geometry = .{ .width = b.width, .height = b.height };
@@ -628,6 +633,7 @@ test "live paired half intent uses actual rendered unequal Buttons and Border ri
             s.latest = img;
             s.attached = true;
             s.geometry_dirty = true;
+            if (delay) held = img;
             c.tree_commit(s, true);
         }
     };
@@ -670,7 +676,7 @@ test "live paired half intent uses actual rendered unequal Buttons and Border ri
         s.tile = @intCast(position + 1);
         s.restore = .{ .x = 40, .y = 50, .width = 300, .height = 220 };
         c.window_configure(s);
-        try Policy.commit(s, Policy.last(s));
+        try Policy.commit(s, Policy.last(s), false);
     }
     server.full_repaint = true;
     _ = try Policy.frame(server);
@@ -695,16 +701,53 @@ test "live paired half intent uses actual rendered unequal Buttons and Border ri
         try expect(req.box.y == outer.y + half.rim_depth and req.box.height == outer.height - 2 * half.rim_depth);
         try expect(req.rim.outer + req.rim.band + req.rim.inner == half.rim_depth);
         half.box = outer;
-        try expect(c.window_half_resize(s, half, outer, false));
     }
-    // Neither a configure nor the peer's ACK moves the other client's
-    // applied buffer. Only the corresponding acquired commit changes it.
+    try expect(fixturePairPublish(server, pair[0], &halves[0], pair[1], &halves[1]));
+    const receipt = struct {
+        fn check(members: [2]*Surface, expected: [2]Box) !void {
+            for (members, expected) |s, outer| {
+                var shown: Box = undefined;
+                try expect(fixturePairFrame(s, &shown, false));
+                try expect(std.meta.eql(shown, outer));
+            }
+        }
+    }.check;
+    _ = try Policy.frame(server);
+    try receipt(pair, desired);
+    // Both desired rims are presented while neither client has ACKed. The
+    // acquired bounds are real, untouched and intentionally different.
     try expect(std.meta.eql(c.window_bounds(pair[0]), prior[0]) and std.meta.eql(c.window_bounds(pair[1]), prior[1]));
-    try Policy.commit(pair[0], Policy.last(pair[0]));
+    var actual_frame: Box = undefined;
+    try expect(!fixturePairFrame(pair[0], &actual_frame, true) and !fixturePairFrame(pair[1], &actual_frame, true));
+    const pixels = c.pixman_image_get_data(server.output);
+    const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(server.output), 4));
+    // A missing strip is themed; the old shrinking peer is clipped behind
+    // it even before the peer commits. Retained outer pixels stay white.
+    try expect(pixels[250 * stride + 475] == 0xffffffff);
+    try expect(pixels[250 * stride + 525] != 0xffffffff and pixels[250 * stride + 525] != pixels[250 * stride + 562]);
+    var sx: c.wl_fixed_t = 0;
+    var sy: c.wl_fixed_t = 0;
+    try expect(c.surface_at(server, 420 * 256, 200 * 256, &sx, &sy) == null);
+    try expect(c.surface_at(server, 500 * 256, 200 * 256, &sx, &sy) == @as([*c]Surface, pair[1]) and sx == (500 - prior[1].x) * 256);
+    // Release the divider while the growing client is still stopped.
+    for (pair, &halves, desired) |s, *half, outer| try expect(c.window_half_resize(s, half, outer, false));
+    fixturePairSettle(server);
+    try Policy.commit(pair[1], Policy.last(pair[1]), false);
     _ = try Policy.frame(server);
-    try expect(std.meta.eql(c.window_bounds(pair[1]), prior[1]));
-    try Policy.commit(pair[1], Policy.last(pair[1]));
+    try receipt(pair, desired);
+    try expect(fixturePairActive(server) and std.meta.eql(c.window_bounds(pair[0]), prior[0]));
+    try expect(fixturePairFrame(pair[1], &actual_frame, true));
+    try expect((try Policy.frame(server)).width == 0);
+    // An ACK with a blocked acquire still cannot replace retained pixels.
+    try Policy.commit(pair[0], Policy.last(pair[0]), true);
     _ = try Policy.frame(server);
+    try receipt(pair, desired);
+    try expect(fixturePairActive(server) and std.meta.eql(c.window_bounds(pair[0]), prior[0]));
+    held = null;
+    c.tree_resume(server);
+    _ = try Policy.frame(server);
+    try receipt(pair, desired);
+    try expect(!fixturePairActive(server) and pixels[250 * stride + 525] == 0xffffffff);
     for (pair, &halves, desired) |s, *half, outer| {
         try expect(c.window_half_target(s, half, true) and std.meta.eql(half.box, outer));
         try expect(s.restore.width == 300 and s.serials.size == 0);
@@ -712,6 +755,22 @@ test "live paired half intent uses actual rendered unequal Buttons and Border ri
     try expect(halves[1].box.x - (halves[0].box.x + halves[0].box.width) == 8);
     try expect(c.window_bounds(pair[1]).width == 300);
     try expect((try Policy.frame(server)).width == 0);
+    // A later movement must clear BOTH staged rims if either peer retires.
+    var more = desired;
+    more[0].width -= 20;
+    more[1].x -= 20;
+    more[1].width += 20;
+    for (pair, &halves, more) |s, *half, box| {
+        try expect(c.window_half_resize(s, half, box, true));
+        half.box = box;
+    }
+    try expect(fixturePairPublish(server, pair[0], &halves[0], pair[1], &halves[1]));
+    _ = try Policy.frame(server);
+    try receipt(pair, more);
+    pair[1].minimized = true;
+    _ = try Policy.frame(server);
+    try expect(!fixturePairActive(server));
+    try expect(fixturePairFrame(pair[0], &actual_frame, true) and std.meta.eql(actual_frame, desired[0]));
 }
 
 test "acquired Buttons rim stays painted until the next border configure is acquired" {

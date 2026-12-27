@@ -5,6 +5,8 @@ const isWindow = @import("native_surface_role.zig").isWindow;
 const workspace = @import("native_workspace.zig");
 const rules = @import("native_window_rules.zig");
 const wl = @import("native_resource.zig");
+const pair = @import("native_pair_presentation.zig");
+const band = @import("native_band.zig");
 const Surface = c.struct_surface;
 const Server = c.struct_server;
 const View = c.struct_scene_view;
@@ -82,15 +84,32 @@ fn collect(raw: [*c]c.struct_rediwm_buffer, x: c_int, y: c_int, data: ?*anyopaqu
 
 pub export fn tree_stack(server: *Server) void {
     c.wl_list_init(&server.stack);
+    pair.validate(server);
     var surfaces = wl.Surfaces.init(&server.surfaces);
-    while (surfaces.next()) |surface| {
-        @import("native_band.zig").sync(surface);
+    if (pair.active(server)) {
+        var valid = true;
+        while (surfaces.next()) |surface| if (!band.sync(surface)) {
+            valid = false;
+        };
+        // No partially prepared pair may reach stack collection or drawing.
+        if (!valid) {
+            pair.clear(server, true);
+            surfaces = wl.Surfaces.init(&server.surfaces);
+            while (surfaces.next()) |surface| _ = band.sync(surface);
+        }
+        surfaces = wl.Surfaces.init(&server.surfaces);
+        while (surfaces.next()) |surface| surface.root = null;
+    } else while (surfaces.next()) |surface| {
+        _ = band.sync(surface);
         surface.root = null;
     }
     c.rediwm_node_for_each_buffer(&server.scene.*.tree.node, collect, server);
 }
 
 pub export fn surface_local(surface: *Surface, x: Fixed, y: Fixed, grabbed: bool, sx: *Fixed, sy: *Fixed) bool {
+    if (!grabbed) if (pair.plan(surface)) |p| {
+        if (!p.retained.containsPoint(c.wl_fixed_to_double(x), c.wl_fixed_to_double(y))) return false;
+    };
     var local_x: f64 = undefined;
     var local_y: f64 = undefined;
     if (!c.rediwm_item_local(&surface.visual.item, surface.visual.box, surface.visual.buffer, c.wl_fixed_to_double(x), c.wl_fixed_to_double(y), grabbed, &local_x, &local_y)) return false;
@@ -110,7 +129,7 @@ pub export fn scene_view_at(server: *Server, x: Fixed, y: Fixed, sx: *Fixed, sy:
     var link: *c.struct_wl_list = server.stack.prev;
     while (link != &server.stack) : (link = link.prev) {
         const view: *View = @fieldParentPtr("link", link);
-        if (view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view) or @import("native_snap_preview.zig").owns(server, view)) continue;
+        if (view.outputs == 0 or view == @as(?*View, server.osd_view) or view == @as(?*View, server.tooltip_view) or @import("native_snap_preview.zig").owns(server, view) or (pair.active(server) and band.isFeather(view))) continue;
         const surface: *Surface = view.surface orelse {
             // A compositor-owned leaf blocks everything beneath it.
             if (c.rediwm_snap_contains(view.box, px, py)) return view;

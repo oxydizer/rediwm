@@ -6,7 +6,7 @@ ZIG_FLAGS ?=
 # desktop. Only the pure painter paths are used; no UI toolkit discovery.
 band_ui_dep := --dep ui
 band_ui_modules := --dep border_glow -Mui=../ui/mod.zig -Mborder_glow=../border_glow.zig
-band_ui_sources := ../native_band.zig ../ui/mod.zig ../ui/control_band_ink.zig ../ui/control_band_raster.zig ../ui/blend.zig ../ui/window_chrome.zig ../ui/window_shape.zig ../ui/sdf.zig ../border_glow.zig
+band_ui_sources := ../native_band.zig ../native_pair_presentation.zig ../ui/mod.zig ../ui/control_band_ink.zig ../ui/control_band_raster.zig ../ui/blend.zig ../ui/window_chrome.zig ../ui/window_shape.zig ../ui/sdf.zig ../border_glow.zig
 out := ../../zig-out/native-scene
 ifneq ($(renderer),pixman)
 out := ../../zig-out/native-$(renderer)
