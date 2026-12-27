@@ -914,6 +914,93 @@ pub fn launchStarted(context: *anyopaque, caller: u64, token: u64) !bool {
     return host.fixture_launches.started(caller, current, token);
 }
 
+fn retainedPanel(panel: []const u8) bool {
+    for ([_][]const u8{ "taskbar", "start_menu", "launcher", "emoji_picker", "power_menu", "volume_popup" }) |name|
+        if (std.mem.eql(u8, name, panel)) return true;
+    return false;
+}
+
+fn startFamily(panel: []const u8) bool {
+    return std.mem.eql(u8, panel, "start_menu") or std.mem.eql(u8, panel, "launcher") or std.mem.eql(u8, panel, "emoji_picker");
+}
+
+/// Predicate only over the same compositor-owned, painted retained tree as
+/// get_widget_tree. No external client's controls, no unqualified cross-panel
+/// searches, no retained label copy or request to lay out/paint/present.
+pub fn widgetWait(context: *anyopaque, condition: p.WaitCondition) !bool {
+    const host = Host.from(context);
+    if (!@import("native_test_motion.zig").isolatedFixture(host)) return error.PermissionDenied;
+    _ = try epoch(host);
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    const tree = @import("native_widget_tree.zig");
+    const shell = @import("native_shell.zig");
+    const predicate = @import("ipc/widget_predicate.zig");
+    const path = switch (condition) {
+        .widget_present => |args| args.path,
+        .widget_absent => |args| args.path,
+        .widget_state => |args| args.path,
+        .panel_settled => |args| args.panel,
+        else => return error.Unsupported,
+    };
+    const slash = std.mem.indexOfScalar(u8, path, '/');
+    const prefix = if (slash) |index| path[0..index] else path;
+    const panel = if (condition == .panel_settled and std.mem.eql(u8, prefix, "menu")) "start_menu" else prefix;
+    if (!retainedPanel(panel)) return error.Unsupported;
+    if (condition == .panel_settled) {
+        if (slash != null or std.mem.eql(u8, panel, "volume_popup")) return error.Unsupported;
+    }
+    if (condition == .widget_state and !predicate.supportedField(condition.widget_state.field)) return error.Unsupported;
+    if (condition == .panel_settled) {
+        tree.settled(scene, &host.bar, panel) catch |err| return switch (err) {
+            error.Busy, error.PanelNotOpen => false,
+            else => err,
+        };
+        if (startFamily(panel)) {
+            const receipt = @import("native_menu_wait.zig");
+            return receipt.opened(receipt.current(&host.bar), host.test_menu_painted, shell.menuViewVisible(scene));
+        }
+        if (std.mem.eql(u8, panel, "power_menu")) {
+            const receipt = @import("native_menu_wait.zig");
+            return receipt.powerOpened(receipt.current(&host.bar), host.test_menu_painted, shell.menuViewVisible(scene));
+        }
+        return true;
+    }
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const result = tree.query(scene, &host.bar, arena.allocator(), panel) catch |err| return switch (err) {
+        error.Busy => false,
+        // A closed model is not absence while its old native view might
+        // still be visible. Conservative for a different visible menu.
+        error.PanelNotOpen => condition == .widget_absent and
+            (if (std.mem.eql(u8, panel, "taskbar")) !shell.panelViewVisible(scene) else !shell.menuViewVisible(scene)),
+        else => err,
+    };
+    if (startFamily(panel)) {
+        const receipt = @import("native_menu_wait.zig");
+        if (!receipt.opened(receipt.current(&host.bar), host.test_menu_painted, shell.menuViewVisible(scene))) return false;
+    }
+    if (std.mem.eql(u8, panel, "power_menu")) {
+        const receipt = @import("native_menu_wait.zig");
+        if (!receipt.powerOpened(receipt.current(&host.bar), host.test_menu_painted, shell.menuViewVisible(scene))) return false;
+    }
+    const nodes = switch (result) {
+        .ok => |value| switch (value) {
+            .widget_tree => |widgets| widgets.widgets,
+            else => return error.Unsupported,
+        },
+        else => return error.Unavailable,
+    };
+    const subpath = if (slash) |index| path[index + 1 ..] else path;
+    const node: ?p.WidgetNodeData = if (predicate.findWidgetInNodes(nodes, path, subpath)) |found| found else
+        if (slash == null and nodes.len != 0) nodes[0] else null;
+    return switch (condition) {
+        .widget_present => node != null,
+        .widget_absent => node == null,
+        .widget_state => |args| if (node) |found| predicate.checkWidgetState(found, args.field, args.equals) else false,
+        else => unreachable,
+    };
+}
+
 pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
     const host = Host.from(context);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));

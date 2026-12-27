@@ -42,7 +42,7 @@ pub fn start(self: *Host) !void {
     self.ipc = try Ipc.create(self.loop, self.env, self.socket, .{
         .context = self,
         .observer = if (@import("native_options").test_waits and self.preferences != null and self.preferences.?.ipc.automation)
-            .{ .epoch = @import("native_ipc.zig").epoch, .matches = @import("native_ipc.zig").matches, .frame_layout = @import("native_ipc.zig").frameLayout,  .output_exists = @import("native_ipc.zig").outputExists, .launch_token = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_ipc.zig").launchToken else null, .launch_started = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_ipc.zig").launchStarted else null }
+            .{ .epoch = @import("native_ipc.zig").epoch, .matches = @import("native_ipc.zig").matches, .frame_layout = @import("native_ipc.zig").frameLayout,  .output_exists = @import("native_ipc.zig").outputExists, .launch_token = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_ipc.zig").launchToken else null, .launch_started = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_ipc.zig").launchStarted else null, .widget_wait = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_ipc.zig").widgetWait else null }
         else
             null,
         .test_motion = if (@import("native_options").test_input and kms and @import("native_test_motion.zig").fixture(self)) @import("native_test_motion.zig").dispatch else null,
