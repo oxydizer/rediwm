@@ -51,6 +51,8 @@ struct seat {
   struct grab grab;
   struct data_drag *transfer;
   bool consumed_escape;
+  // Scoped only to synchronous dispatch of a clean menu-owned Enter press.
+  bool launcher_enter_dispatch;
   int keymap;
   uint32_t format, size, depressed, latched, locked, group;
   int32_t rate, delay;

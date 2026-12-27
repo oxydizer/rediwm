@@ -21,7 +21,7 @@ struct panel_box {
   int work_x, work_y, work_width, work_height;
   bool repaint_probe; /* input: provenance enabled */
   uint32_t repaint_detail; /* opt-in panel-step provenance */
-  bool menu_physical_raster; /* opt-in Start/launcher only; logical box unchanged */
+  bool menu_physical_raster; /* opt-in Start/launcher and notifications; logical box unchanged */
 };
 
 struct osd_box { int x, y, width, height; };
@@ -182,6 +182,8 @@ struct desktop_host {
                      struct panel_box *box, int *delay);
   void (*panel_visibility)(void *context, bool visible);
   bool (*panel_paint)(void *context, uint32_t *pixels);
+  /* Optional device-density raster; the panel work area remains logical. */
+  bool (*panel_paint_physical)(void *context, uint32_t *pixels, int width, int height, float scale);
   bool (*show_window_menu)(void *context, uint64_t id, int x, int y, const struct desktop_window_menu_geometry *);
   uint64_t (*xdg_window_menu)(void *context, uint32_t *head);
   void (*dismiss_xdg_window_menu)(void *context);
@@ -338,3 +340,24 @@ void desktop_window_action(void *server, uint64_t id, enum desktop_window_action
 
 // Window strings are borrowed for the duration of the synchronous layout pass.
 size_t desktop_windows(void *server, struct desktop_window *out, size_t capacity);
+
+/* Internal Start/launcher host only, not client IPC. All mapped owner roots
+ * across native workspaces. Strings borrow the scene for this event turn;
+ * copy before retaining. Zero workspace means numbered workspaces are off. */
+struct desktop_launcher_window {
+  uint64_t id;
+  const char *title, *app_id;
+  uint32_t workspace;
+  bool active, minimized;
+};
+/* SIZE_MAX means refused/unavailable, not an empty desktop. */
+size_t desktop_launcher_windows(void *server, struct desktop_launcher_window *out,
+                                size_t capacity, uint64_t *revision);
+/* Validate a physical menu action. A keyboard action owns exactly the
+ * synchronous Enter lease from trusted shell dispatch; a pointer action owns
+ * the released click and has no held keys. */
+bool desktop_launcher_action_allowed(void *server, bool keyboard);
+/* Focus the selected mapping, never toggle/minimize it. Validate the
+ * displayed revision, exact raw app ID and current seat before switching. */
+bool desktop_launcher_activate(void *server, uint64_t id, const uint8_t *app_id,
+                               size_t length, uint64_t revision, bool keyboard);

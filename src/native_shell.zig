@@ -14,6 +14,7 @@ const View = c.struct_scene_view;
 const Box = c.struct_rediwm_snap;
 const Node = c.struct_rediwm_node;
 const Paint = *const fn (?*anyopaque, [*c]u32) callconv(.c) bool;
+const PhysicalPaint = *const fn (?*anyopaque, [*c]u32, c_int, c_int, f32) callconv(.c) bool;
 const xwayland = @hasDecl(c, "xwm_init");
 
 comptime {
@@ -40,6 +41,7 @@ const Shell = struct {
     foreign_revision: u64 = 0,
     panel_visible: bool = false,
     menu_retired: bool = false,
+    panel_raster: ?Raster = null,
     menu_raster: ?Raster = null,
     wake: ?*c.struct_wl_event_source = null,
     timer: ?*c.struct_wl_event_source = null,
@@ -138,6 +140,13 @@ const Shell = struct {
         if (c.wl_event_source_timer_update(self.timer, delay) < 0) return error.Failed;
 
         const bar = within(primary, panel.x, panel.y, panel.width, panel.height);
+        const primary_head = &server.heads[0];
+        const panel_raster: ?Raster = if (host.panel_paint_physical != null and
+            primary.width > 0 and primary.height > 0 and primary_head.pixels.width > 0 and primary_head.pixels.height > 0)
+            Raster.forPanel(bar, c.output_pixels(primary_head, bar))
+        else
+            null;
+        const panel_dirty = bar_dirty or !std.meta.eql(self.panel_raster, panel_raster);
         const menu_head = self.menuHead();
         const menu = within(menu_head.box, panel.menu_x, panel.menu_y, panel.menu_width, panel.menu_height);
         const raster: ?Raster = if (panel.menu_physical_raster and host.menu_paint_physical != null and
@@ -146,28 +155,31 @@ const Shell = struct {
         else
             null;
         const menu_dirty = bar_dirty or !std.meta.eql(self.menu_raster, raster);
-        if (bar_dirty) {
-            try paintView(&self.panel, bar, host.panel_paint.?, host.context);
+        if (panel_dirty) {
+            if (panel_raster) |density| {
+                try paintPhysicalView(&self.panel, bar, density, host.panel_paint_physical.?, host.context);
+            } else try paintView(&self.panel, bar, host.panel_paint.?, host.context);
+            self.panel_raster = panel_raster;
         } else c.rediwm_node_set_position(nodeOf(&self.panel), bar.x, bar.y);
         if (menu_dirty) {
             if (raster) |density| {
-                try paintPhysicalMenu(&self.menu, menu, density, host);
+                try paintPhysicalView(&self.menu, menu, density, host.menu_paint_physical.?, host.context);
             } else try paintView(&self.menu, menu, host.menu_paint.?, host.context);
             self.menu_raster = raster;
             self.menu_retired = false;
         } else c.rediwm_node_set_position(nodeOf(&self.menu), menu.x, menu.y);
-        if (bar_dirty) self.panel_visible = panel.width > 0 and panel.height > 0;
+        if (panel_dirty) self.panel_visible = panel.width > 0 and panel.height > 0;
         if (dirty) {
             try paintView(&self.view, server.logical, host.paint.?, host.context);
         } else c.rediwm_node_set_position(nodeOf(&self.view), server.logical.x, server.logical.y);
         if (server.causal_origin != null) {
             self.repaint_detail = panel.repaint_detail;
-            if (menu_dirty) self.repaint_detail |= Origin.detailBit(.panel);
+            if (panel_dirty or menu_dirty) self.repaint_detail |= Origin.detailBit(.panel);
             if (dirty) self.repaint_detail |= Origin.detailBit(.desktop);
             if (osd_dirty) self.repaint_detail |= Origin.detailBit(.osd);
             if (tooltip_dirty) self.repaint_detail |= Origin.detailBit(.tooltip);
         }
-        return dirty or menu_dirty or osd_dirty or tooltip_dirty;
+        return dirty or panel_dirty or menu_dirty or osd_dirty or tooltip_dirty;
     }
 
     fn dispatch(self: *Shell, wake: bool, origin: Origin.Site) void {
@@ -350,10 +362,10 @@ fn paintView(view: *View, box: Box, paint: Paint, context: ?*anyopaque) error{Fa
     c.rediwm_buffer_set_dest_size(view.buffer, box.width, box.height);
 }
 
-fn paintPhysicalMenu(view: *View, box: Box, raster: Raster, host: *const Host) error{Failed}!void {
+fn paintPhysicalView(view: *View, box: Box, raster: Raster, paint: PhysicalPaint, context: ?*anyopaque) error{Failed}!void {
     const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, raster.width, raster.height, null, 0) orelse return error.Failed;
     defer _ = c.pixman_image_unref(image);
-    if (!host.menu_paint_physical.?(host.context, c.pixman_image_get_data(image), raster.width, raster.height, raster.scale)) return error.Failed;
+    if (!paint(context, c.pixman_image_get_data(image), raster.width, raster.height, raster.scale)) return error.Failed;
     c.rediwm_node_set_position(nodeOf(view), box.x, box.y);
     c.replace_image(view, image);
     view.physical_raster = true;

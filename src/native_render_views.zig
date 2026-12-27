@@ -106,5 +106,6 @@ pub export fn render_layout_scene(server: *Server) bool {
     server.draws.size = 0;
     var views = Views.init(&server.stack);
     while (views.next()) |view| if (!layoutView(server, view)) return false;
+    @import("native_band.zig").refreshHighlights(server);
     return true;
 }

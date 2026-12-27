@@ -13,11 +13,20 @@ const View = c.struct_scene_view;
 const Box = c.struct_rediwm_snap;
 const preview = @import("native_snap_preview.zig");
 const alloc = std.heap.c_allocator;
+const paint_util = if (installed) @import("ui").paint else @import("ui/paint.zig");
+const Surfaces = @import("native_resource.zig").Surfaces;
+
+fn over(dst: u32, src: u32) u32 {
+    return paint_util.blendConstOver(dst, src, 255 - (src >> 24));
+}
 const Style = struct {
     outer: i32,
     band: i32,
     inner: i32,
     colors: [3]u32,
+    hover_color: u32 = 0,
+    active_color: u32 = 0,
+    pressed_color: u32 = 0,
     fn depth(self: Style) i32 {
         return self.outer + self.band + self.inner;
     }
@@ -25,7 +34,15 @@ const Style = struct {
 
 fn style(s: *Surface) ?Style {
     if (s.top == null or s.fullscreen or s.xwayland) return null;
-    if (fixture and root.fixture_band) return .{ .outer = 1, .band = root.fixture_width, .inner = 1, .colors = .{ 0xffff0000, root.fixture_fill, 0xff0000ff } };
+    if (fixture and root.fixture_band) return .{
+        .outer = 1,
+        .band = root.fixture_width,
+        .inner = 1,
+        .colors = .{ over(root.fixture_backing, root.fixture_ink[0]), over(root.fixture_backing, root.fixture_fill), over(root.fixture_backing, root.fixture_ink[2]) },
+        .hover_color = root.fixture_hover_tint,
+        .active_color = root.fixture_active_tint,
+        .pressed_color = root.fixture_hover_tint,
+    };
     if (!installed) return null;
     const host = s.server.*.desktop_input orelse return null;
     const prefs = if (root.Host.from(host.*.context orelse return null).preferences) |*prefs| prefs else return null;
@@ -41,15 +58,28 @@ fn style(s: *Surface) ?Style {
         if (mode == .client) return null;
     } else if (cfg.other_app_chrome == .never and !std.mem.startsWith(u8, id, "rediwm-")) return null;
     const theme = &@import("ui").theme.global;
-    var fill = theme.window_band_fill orelse theme.window_fg;
-    if (theme.window_band_fill == null) fill[3] = 0.06;
-    return .{ .outer = chrome.outerBorder(), .inner = chrome.innerBorder(), .band = @intFromFloat(@round(std.math.clamp(theme.window_band_width, 4, 12))), .colors = .{ preview.pixel(theme.window_border, 1), preview.pixel(fill, 1), preview.pixel(theme.window_inner_border, 1) } };
+    // Classic paints the three translucent rings over its window chrome
+    // fill, not directly over the wallpaper. Keep the configured alpha:
+    // a deliberately transparent window_bg must remain transparent.
+    const backing = preview.pixel(theme.window_bg, 1);
+    const fill = preview.pixel(theme.window_band_fill orelse theme.window_fg, if (theme.window_band_fill == null) 0.06 else 1);
+    const hover = theme.window_band_hover orelse theme.accent;
+    const hover_strength: f32 = if (theme.window_band_hover == null) 0.4 else 1;
+    return .{
+        .outer = chrome.outerBorder(),
+        .inner = chrome.innerBorder(),
+        .band = @intFromFloat(@round(std.math.clamp(theme.window_band_width, 4, 12))),
+        .colors = .{ over(backing, preview.pixel(theme.window_border, 1)), over(backing, fill), over(backing, preview.pixel(theme.window_inner_border, 1)) },
+        .hover_color = preview.pixel(hover, hover_strength),
+        .active_color = preview.pixel(theme.accent, theme.window_band_active_alpha),
+        .pressed_color = preview.pixel(hover, hover_strength * 1.5),
+    };
 }
 
 pub const Rim = c.struct_window_rim;
 pub fn snapshot(s: *Surface) Rim {
     const st = style(s) orelse return .{ .fixed = true };
-    return .{ .fixed = true, .outer = st.outer, .inner = st.inner, .band = st.band, .colors = st.colors };
+    return .{ .fixed = true, .outer = st.outer, .inner = st.inner, .band = st.band, .colors = st.colors, .hover_color = st.hover_color, .active_color = st.active_color, .pressed_color = st.pressed_color };
 }
 
 pub fn depth(r: Rim) i32 {
@@ -67,7 +97,7 @@ fn committed(s: *Surface) ?Style {
     const r = s.window.ack.rim;
     if (!r.fixed or depth(r) == d) return live;
     if (r.band == 0) return null;
-    return .{ .outer = r.outer, .inner = r.inner, .band = r.band, .colors = r.colors };
+    return .{ .outer = r.outer, .inner = r.inner, .band = r.band, .colors = r.colors, .hover_color = r.hover_color, .active_color = r.active_color, .pressed_color = r.pressed_color };
 }
 
 // Only fixed placements reserve the rim. Floating restores already describe
@@ -78,6 +108,50 @@ pub fn inset(s: *Surface, b: Box) Box {
     return .{ .x = b.x + d, .y = b.y + d, .width = b.width - 2 * d, .height = b.height - 2 * d };
 }
 
+const Highlight = struct {
+    active: ?chrome.Slot = null,
+    hovered: ?chrome.Slot = null,
+    pressed: ?chrome.Slot = null,
+
+    // Only repaint strips that actually show the changed segments.
+    fn forSide(self: Highlight, side: usize) Highlight {
+        if (!installed and !fixture) return .{};
+        const slots: [3]chrome.Slot = switch (side) {
+            0 => .{ .top_left, .top, .top_right },
+            1 => .{ .bottom_left, .bottom, .bottom_right },
+            2 => .{ .top_left, .left, .bottom_left },
+            else => .{ .top_right, .right, .bottom_right },
+        };
+        var result: Highlight = .{};
+        inline for (.{ "active", "hovered", "pressed" }) |field| {
+            if (@field(self, field)) |slot| for (slots) |shown| {
+                if (shown == slot) @field(result, field) = slot;
+            };
+        }
+        return result;
+    }
+};
+
+fn activeSlot(s: *const Surface) ?chrome.Slot {
+    if (!installed and !fixture) return null;
+    const ack = s.window.ack;
+    if (s.automatic_box.width != 0) return null;
+    if (ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED) return .top;
+    const l = c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+    const r = c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    const t = c.XDG_TOPLEVEL_RESIZE_EDGE_TOP;
+    const b = c.XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    return switch (ack.tiled_edges) {
+        l | t | b => .left,
+        r | t | b => .right,
+        l | t => .top_left,
+        r | t => .top_right,
+        l | b => .bottom_left,
+        r | b => .bottom_right,
+        else => null,
+    };
+}
+
 const attachment_type = c.struct_rediwm_attachment_type{ .name = "control band", .destroy = destroy };
 const Frame = struct {
     attachment: c.struct_rediwm_attachment = .{},
@@ -85,9 +159,12 @@ const Frame = struct {
     cached: ?Style = null,
     box: Box = .{},
     pressed: ?chrome.Slot = null,
+    hovered: ?chrome.Slot = null,
+    painted: [4]Highlight = @splat(.{}),
     map_id: u64 = 0,
 
     fn find(s: *Surface) ?*Frame {
+        if (s.tree == null) return null;
         const item: *c.struct_rediwm_attachment = c.rediwm_attachment_find(&s.tree.*.node.attachments, s, &attachment_type) orelse return null;
         return @fieldParentPtr("attachment", item);
     }
@@ -99,7 +176,9 @@ const Frame = struct {
     }
     fn hide(f: *Frame) void {
         f.pressed = null;
+        f.hovered = null;
         f.cached = null;
+        f.painted = @splat(.{});
         for (&f.sides) |*v| if (v.buffer != null) {
             c.rediwm_node_set_enabled(&v.buffer.*.node, false);
         };
@@ -111,11 +190,19 @@ fn destroy(raw: [*c]c.struct_rediwm_attachment) callconv(.c) void {
     alloc.destroy(@as(*Frame, @fieldParentPtr("attachment", item)));
 }
 
-fn paint(v: *View, b: Box, side: usize, st: Style) bool {
+fn paint(v: *View, b: Box, side: usize, st: Style, frame: Box, highlight: Highlight) bool {
     const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, b.width, b.height, null, 0) orelse return false;
     defer _ = c.pixman_image_unref(image);
     const data = c.pixman_image_get_data(image);
     const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(image), 4));
+    const fill = st.colors[1];
+    const d = st.depth();
+    const active_fill = over(fill, st.active_color);
+    const hover_fill = over(fill, st.hover_color);
+    const pressed_fill = over(fill, st.pressed_color);
+    const active_hover = over(active_fill, st.hover_color);
+    const active_pressed = over(active_fill, st.pressed_color);
+    const show_segments = highlight.active != null or highlight.hovered != null or highlight.pressed != null;
     for (0..@intCast(b.height)) |y| for (0..@intCast(b.width)) |x| {
         const i: i32 = @intCast(x);
         const j: i32 = @intCast(y);
@@ -125,7 +212,21 @@ fn paint(v: *View, b: Box, side: usize, st: Style) bool {
             2 => i,
             else => b.width - 1 - i,
         };
-        data[y * stride + x] = st.colors[if (distance < st.outer) @as(usize, 0) else if (distance < st.outer + st.band) @as(usize, 1) else 2];
+        const ring: usize = if (distance < st.outer) 0 else if (distance < st.outer + st.band) 1 else 2;
+        var color = st.colors[ring];
+        if (show_segments and ring == 1) {
+            const fx = i + if (side == 3) frame.width - d else @as(i32, 0);
+            const fy = j + switch (side) {
+                0 => @as(i32, 0),
+                1 => frame.height - d,
+                else => d,
+            };
+            if (chrome.bandSlotAt(frame.width, frame.height, d, @as(f64, @floatFromInt(fx)) + 0.5, @as(f64, @floatFromInt(fy)) + 0.5)) |slot| {
+                const active = highlight.active == slot;
+                color = if (highlight.pressed == slot) (if (active) active_pressed else pressed_fill) else if (highlight.hovered == slot) (if (active) active_hover else hover_fill) else if (active) active_fill else fill;
+            }
+        }
+        data[y * stride + x] = color;
     };
     c.replace_image(v, image);
     c.rediwm_buffer_set_source(v.buffer, .{ .width = @floatFromInt(b.width), .height = @floatFromInt(b.height) });
@@ -154,6 +255,10 @@ pub fn sync(s: *Surface) void {
     }
     const box: Box = .{ .x = client.x - d, .y = client.y - d, .width = client.width + 2 * d, .height = client.height + 2 * d };
     const redraw = f.box.width != box.width or f.box.height != box.height or !std.meta.eql(f.cached, st);
+    if (f.map_id != s.map_id or redraw) {
+        f.pressed = null;
+        f.hovered = null;
+    }
     const x = box.x - s.tree.*.node.x;
     const y = box.y - s.tree.*.node.y;
     for (&f.sides, [_]Box{
@@ -166,11 +271,14 @@ pub fn sync(s: *Surface) void {
             v.buffer = c.rediwm_buffer_create_bound(s.tree, null, null) orelse return f.hide();
             v.buffer.*.node.data = v;
         }
-        if (redraw and !paint(v, b, i, tokens)) return f.hide();
+        const state = highlights(s, f).forSide(i);
+        if (redraw or !std.meta.eql(f.painted[i], state)) {
+            if (!paint(v, b, i, tokens, box, state)) return f.hide();
+            f.painted[i] = state;
+        }
         c.rediwm_node_set_position(&v.buffer.*.node, b.x, b.y);
         c.rediwm_node_set_enabled(&v.buffer.*.node, true);
     }
-    if (f.map_id != s.map_id or redraw) f.pressed = null;
     f.map_id = s.map_id;
     f.box = box;
     f.cached = st;
@@ -199,9 +307,91 @@ pub fn hit(server: *c.struct_server, x: f64, y: f64) ?Hit {
     return null;
 }
 
+// Layout refreshes output membership and surface stacking before this
+// query. Use the same hit path as the press, so an occluding window or a
+// popup cannot light a control behind it.
+fn hoveredTarget(server: *c.struct_server) ?Hit {
+    if (fixture) {
+        const pos = root.fixture_hover orelse return null;
+        return hit(server, pos[0], pos[1]);
+    }
+    if (!installed) return null;
+    const seat: *c.struct_seat = server.seat orelse return null;
+    if (!seat.active or !seat.inside or seat.panel_hover or seat.buttons != 0 or seat.grab.target != null or
+        seat.transfer != null or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or
+        seat.switcher_pointer_grab or seat.touch.emulating or seat.protocols.active != null or c.popup_grab(server) != null) return null;
+    const result = hit(server, c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y)) orelse return null;
+    if (c.window_modal(result.surface) != result.surface) return null;
+    return result;
+}
+
+fn highlights(s: *const Surface, f: *const Frame) Highlight {
+    return .{ .active = activeSlot(s), .hovered = f.hovered, .pressed = f.pressed };
+}
+
+// Pixels only change: the existing layout, source rectangles, input and
+// frame geometry remain valid. On allocations failing leave the old
+// strip visible, then retry from its stale memo on the next real repaint.
+pub fn refreshHighlights(server: *c.struct_server) void {
+    if (!installed and !fixture) return;
+    const target = hoveredTarget(server);
+    var it = Surfaces.init(&server.surfaces);
+    while (it.next()) |s| {
+        const f = Frame.find(s) orelse continue;
+        const st = f.cached orelse continue;
+        f.hovered = if (target != null and target.?.surface == s) target.?.slot else null;
+        const state = highlights(s, f);
+        for (&f.sides, 0..) |*v, i| {
+            const shown = state.forSide(i);
+            if (std.meta.eql(f.painted[i], shown)) continue;
+            const b = Box{ .width = v.item.width, .height = v.item.height };
+            if (b.width <= 0 or b.height <= 0) continue;
+            if (paint(v, b, i, st, f.box, shown)) f.painted[i] = shown;
+        }
+    }
+}
+
+// The fixed 64-bit provenance table has no spare Site; tag band-only
+// requests with an explicit Detail so the established IDs remain stable.
+fn repaintBand(server: *c.struct_server) void {
+    const origin = @import("native_repaint_origin.zig");
+    origin.emitDetail(server, .unknown, origin.detailBit(.band_visual));
+}
+
+// Compare the final pointer state with the retained highlight. This works
+// even when a button release or keyboard focus transition produces no motion.
+pub fn hoverNeedsFrame(server: *c.struct_server) bool {
+    if ((!installed and !fixture) or server.publish == null or server.failed != 0 or server.scene == null) return false;
+    const target = hoveredTarget(server);
+    var it = Surfaces.init(&server.surfaces);
+    while (it.next()) |s| {
+        const f = Frame.find(s) orelse continue;
+        if (f.cached == null) continue;
+        const next = if (target != null and target.?.surface == s) target.?.slot else null;
+        if (next != f.hovered) return true;
+    }
+    return false;
+}
+
+pub fn inputHoverChanged(seat: *c.struct_seat) void {
+    if (!installed) return;
+    const server: *c.struct_server = seat.server;
+    if (hoverNeedsFrame(server)) repaintBand(server);
+}
+
+// Real KMS motion and capability changes already request a normal repaint.
+// Nested motion/keyboard focus may not. A final button dispatch in either
+// backend also calls inputHoverChanged after all ownership bookkeeping.
+pub fn nestedHoverChanged(seat: *c.struct_seat) void {
+    if (!installed or seat.cursor.local) return;
+    inputHoverChanged(seat);
+}
+
 pub fn mark(s: *Surface, slot: ?chrome.Slot) void {
     if ((installed or fixture) and s.tree != null) if (Frame.find(s)) |f| {
+        if (f.pressed == slot) return;
         f.pressed = slot;
+        if (installed) repaintBand(s.server);
     };
 }
 pub fn release(s: *Surface, x: f64, y: f64, click: bool) void {
@@ -210,6 +400,12 @@ pub fn release(s: *Surface, x: f64, y: f64, click: bool) void {
     const f = Frame.find(s) orelse return;
     const slot = f.pressed orelse return;
     f.pressed = null;
+    // Process the existing action first; do not repick the input before
+    // validating the press. Clearing the tint afterwards is a visual-only
+    // repaint, even when the click did not queue a configure.
+    defer if (installed) {
+        repaintBand(s.server);
+    };
     if (!click or c.window_modal(s) != s) return;
     const current = hit(s.server, x, y) orelse return;
     if (current.surface != s or current.slot != slot) return;

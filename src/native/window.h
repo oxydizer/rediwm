@@ -24,6 +24,7 @@ struct window_rim {
   bool fixed;
   int outer, band, inner;
   uint32_t colors[3];
+  uint32_t hover_color, active_color, pressed_color;
 };
 struct window_configure {
   struct window_rim rim;

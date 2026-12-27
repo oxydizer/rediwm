@@ -463,6 +463,105 @@ def exercise_start(ipc, identity, client, root, child):
     print("Native Start and launcher passed: shortcut toggle, IPC mode, search, dismissal and actual app launch focus")
 
 
+def exercise_running_choices(ipc, identity, client, observe):
+    """The actual catalog's running-app drill must choose specific mappings."""
+    from ui_driver import UIDriver
+    ui = UIDriver(ipc)
+    initial = window_ids(ui, identity)
+    assert len(initial) == 1, initial
+
+    def mapped(title):
+        before = window_ids(ui, identity)
+        peer = observe("inset", "rediwm-calculator", title)
+        added = wait_for(lambda: window_ids(ui, identity) - before,
+                         "missing mapped app window", timeout=5)
+        chip, = added
+        return "start/window/" + chip.rsplit("/", 1)[1], peer
+
+    windows = dict((mapped("Alpha"), mapped("Beta")))
+    before = window_ids(ui, identity)
+    assert len(before) == 3, before
+
+    def menu_rows():
+        menu = ui.client_snapshot(identity).get("menu")
+        return [row["id"] for row in menu["rows"]] if menu else None
+
+    def visible_windows():
+        return [row for row in menu_rows() or [] if row.startswith("start/window/")]
+
+    def start_drill():
+        ui.client_click(identity, "taskbar/start")
+        wait_for(lambda: CALCULATOR_ROW in (menu_rows() or []),
+                 "missing running app result")
+        ui.client_click(identity, {"menu": CALCULATOR_ROW})
+        wait_for(visible_windows, "click launched a copy instead of opening choices")
+
+    start_drill()
+    first_row = wait_for(visible_windows, "no visible window card")[0]
+    assert first_row in windows, visible_windows()
+    assert window_ids(ui, identity) == before
+    ui.client_click(identity, {"menu": first_row})
+    wait_for(lambda: menu_rows() is None, "window choice did not close Start")
+    ipc.key_down_up(48)
+    windows[first_row].expect("key 48 1")
+    windows[first_row].expect("key 48 0")
+
+    # The centered launcher uses the same drill and real selection. The
+    # tiny nested output clips cards, so Down must reveal the other row.
+    ipc.key(125, True)
+    ipc.key_down_up(57)
+    ipc.key(125, False)
+    wait_for(lambda: CALCULATOR_ROW in (menu_rows() or []), "launcher did not open")
+    ipc.key_down_up(28)
+    wait_for(visible_windows, "Enter did not open running app choices")
+    assert window_ids(ui, identity) == before
+    other, = set(windows) - {first_row}
+    ipc.key_down_up(108)  # Down
+    wait_for(lambda: other in visible_windows(), "other window was not revealed")
+    ipc.key_down_up(28)
+    wait_for(lambda: menu_rows() is None, "keyboard window choice did not close launcher")
+    ipc.key_down_up(46)
+    windows[other].expect("key 46 1")
+    windows[other].expect("key 46 0")
+
+    # Hold a real pointer press on a painted choice, retire that mapping,
+    # then release over the rebuilt drill with two surviving same-app
+    # mappings. No stale focus, fallthrough launch or retargeted click.
+    gamma_row, gamma_peer = mapped("Gamma")
+    windows[gamma_row] = gamma_peer
+    start_drill()
+    retiring = wait_for(visible_windows, "no painted row to retire")[0]
+    item = ui.client_locate(identity, {"menu": retiring})
+    x, y = ui.client_point(identity, item)
+    ipc.move_cursor(x, y)
+    ipc.pointer_button(0x110, True)
+    try:
+        windows[retiring].process.terminate()
+        windows[retiring].process.wait(timeout=5)
+        wait_for(lambda: len(window_ids(ui, identity)) == 3 and
+                 visible_windows() and retiring not in visible_windows(),
+                 "retired mapping remained in the drill")
+    finally:
+        ipc.pointer_button(0x110, False)
+    del windows[retiring]
+    assert menu_rows() is not None and visible_windows(), "stale release closed chooser"
+    assert len(window_ids(ui, identity)) == 3, "stale release spawned another instance"
+    ui.client_click(identity, {"menu": "start/drill/new"})
+    wait_for(lambda: menu_rows() is None and len(window_ids(ui, identity)) == 4,
+             "explicit New Window did not map the real catalog app", timeout=5)
+    control(ipc, 16)
+    wait_for(lambda: len(window_ids(ui, identity)) == 3,
+             "new real app did not receive focus and exit", timeout=5)
+    for peer in windows.values():
+        peer.process.terminate()
+        peer.process.wait(timeout=5)
+    wait_for(lambda: window_ids(ui, identity) == initial, "fixture left stale windows")
+    ipc.key_down_up(48)
+    client.expect("key 48 1")
+    client.expect("key 48 0")
+    print("Native running-app chooser passed: two mappings, pointer/keyboard focus, stale held release and explicit launch")
+
+
 def launch_from_start(ipc, identity, row=CALCULATOR_ROW):
     from ui_driver import UIDriver
     ui = UIDriver(ipc)

@@ -33,3 +33,28 @@ export fn fixtureStyle(width: i32, fill: u32) void {
     fixture_width = width;
     fixture_fill = fill;
 }
+
+pub var fixture_backing: u32 = 0;
+pub var fixture_ink: [3]u32 = .{ 0xffff0000, 0xff00ff00, 0xff0000ff };
+pub var fixture_hover: ?[2]f64 = null;
+pub var fixture_hover_tint: u32 = 0;
+pub var fixture_active_tint: u32 = 0;
+export fn fixtureChrome(backing: u32, outer: u32, inner: u32, tint: u32, active: u32) void {
+    fixture_backing = backing;
+    fixture_ink = .{ outer, fixture_fill, inner };
+    fixture_hover_tint = tint;
+    fixture_active_tint = active;
+}
+export fn fixtureHover(x: f64, y: f64, inside: bool) void {
+    fixture_hover = if (inside) .{ x, y } else null;
+}
+
+export fn fixturePressed(server: *@import("native_scene").struct_server, x: f64, y: f64, pressed: bool) void {
+    const band = @import("native_band.zig");
+    const target = band.hit(server, x, y) orelse return;
+    band.mark(target.surface, if (pressed) target.slot else null);
+}
+
+export fn fixtureHoverNeedsFrame(server: *@import("native_scene").struct_server) bool {
+    return @import("native_band.zig").hoverNeedsFrame(server);
+}

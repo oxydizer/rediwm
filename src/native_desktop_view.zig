@@ -117,8 +117,7 @@ pub fn menuPaint(context: ?*anyopaque, pixels: [*c]u32) callconv(.c) bool {
 
 pub fn menuPaintPhysical(context: ?*anyopaque, pixels: [*c]u32, width: c_int, height: c_int, scale: f32) callconv(.c) bool {
     const bar = &from(context).bar;
-    if (bar.activeMenu() != .start) return false;
-    return bar.start.paintAtScale(pixels, width, height, scale);
+    return bar.menuPaintPhysical(pixels, width, height, scale);
 }
 
 pub fn paintLayer(self: *Host, pixels: [*c]u32) bool {
