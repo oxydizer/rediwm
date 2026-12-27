@@ -266,6 +266,17 @@ test "managed takeover clears only a display known to stay off" {
     try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == 1 and live == 0 and switched_off == crtc_base + 1);
     try expect(paths[0].connector == 100 and paths[0].crtc == crtc_base and inventory.count == 2);
     switched_off = null;
+    // The first choice cannot be routed, or its controller is not there: the
+    // other one goes on.
+    busy_fb = null;
+    for ([_]u32{ 4, 0 }) |possible| {
+        connectors = &.{ .{ .enabled = false, .possible = possible }, .{ .enabled = false, .possible = 3, .lit = crtc_base } };
+        try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == 1 and live == 0 and switched_off == null);
+        try expect(paths[0].connector == 101 and paths[0].crtc == crtc_base and inventory.count == 2);
+    }
+    // A controller that is lit for something unknown still stops all of it.
+    connectors = &.{ .{ .enabled = false, .possible = 4 }, .{ .enabled = false, .possible = 2 } };
+    try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
     // Not one that cannot be routed, and then nothing changes.
     connectors = &.{.{ .enabled = false, .possible = 4, .lit = crtc_base }};
     try expect(c.kms_discover_managed(3, &host, &paths, &inventory) == -1 and live == 0 and switched_off == null);
