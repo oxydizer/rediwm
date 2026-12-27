@@ -362,6 +362,16 @@ def check_save_failure(clint, displays):
 
 def check_pointers(clint, ui):
     ui.page("input")
+    # Strict DWT is a global native policy, not a selected-device libinput
+    # property. Exercise the real standalone Settings row and saved reload.
+    assert clint.state()["strict_disable_while_typing"] is False
+    records = clint.saved().get("input_device", [])
+    for enabled in (True, False):
+        ui.click("strict_disable_while_typing")
+        wait(lambda: clint.saved()["input"].get("strict_disable_while_typing", False) is enabled
+             and clint.state()["strict_disable_while_typing"] is enabled,
+             f"strict DWT saved and accepted: {enabled}")
+        assert clint.saved().get("input_device", []) == records
     mouse = clint.pointer("Fixture mouse")
     for name in ("Fixture touchpad", "Fixture mouse"):
         ui.choose("pointer_device", name)
