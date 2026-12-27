@@ -36,16 +36,35 @@ const Box = Bar.Box;
 const Chip = Bar.Chip;
 
 pub fn drawChip(self: *Bar, chip: Chip, pixels: []u32) !void {
+    return drawChipAtScale(self, chip, pixels, self.box.width, self.box.height, 1);
+}
+
+fn scaledEdge(logical: i32, scale: f32) i32 {
+    return @intFromFloat(@round(@as(f32, @floatFromInt(logical)) * scale));
+}
+
+fn iconSize(logical: i32, scale: f32) i32 {
+    return @max(1, scaledEdge(logical, scale));
+}
+
+fn drawChipAtScale(self: *Bar, chip: Chip, pixels: []u32, width: i32, height: i32, scale: f32) !void {
     const box = chip.box;
     if (box.width < 1 or box.height < 1) return;
-    const count: usize = @intCast(box.width * box.height);
+    const x0 = scaledEdge(box.x, scale);
+    const y0 = scaledEdge(box.y, scale);
+    // Use shared edges so adjacent logical boxes do not overlap or leave
+    // gaps when their extents are rounded to device pixels.
+    const w = scaledEdge(box.x + box.width, scale) - x0;
+    const h = scaledEdge(box.y + box.height, scale) - y0;
+    if (w <= 0 or h <= 0) return;
+    const count = try std.math.mul(usize, @intCast(w), @intCast(h));
     try self.scratch.resize(a, count);
     const active = chip.active and !chip.minimized;
     const kind = classify.classifyText(chip.app_id, chip.title);
     const chip_paint = types.ChipPaint{
         .width = @floatFromInt(box.width),
         .kind = kind,
-        .icon = self.lookup(@import("../server/icons.zig").iconNameForEntries(self.catalog, chip.app_id), metrics.tileSize()),
+        .icon = self.lookup(@import("../server/icons.zig").iconNameForEntries(self.catalog, chip.app_id), iconSize(metrics.tileSize(), scale)),
         .x = 0,
         .bar_height = box.height,
         .palette = chip_button.palette(),
@@ -53,26 +72,26 @@ pub fn drawChip(self: *Bar, chip: Chip, pixels: []u32) !void {
         .icons_only = self.icons_only or box.width < metrics.chipSize(),
     };
     const layer = self.scratch.items;
-    raster.paintChip(&chip_paint, layer, box.width, box.height, 0, 0, 1);
+    raster.paintChip(&chip_paint, layer, w, h, 0, 0, scale);
     if (chip_paint.icon == null and (kind == .other or kind == .terminal)) {
         var storage: [4]u8 = undefined;
         const label = if (kind == .terminal) ">_" else classify.monogram(chip.app_id, chip.title, &storage);
-        chip_text.drawMonogram(layer, box.width, box.height, @intFromFloat(@round(chip_paint.tileX())), @divTrunc(box.height - metrics.tileSize(), 2), label, 1);
+        chip_text.drawMonogram(layer, w, h, @intFromFloat(@round(chip_paint.tileX())), @divTrunc(box.height - metrics.tileSize(), 2), label, scale);
     }
     if (!chip_paint.icons_only) if (chip_text.chipTitleRect(0, box.height, chip_paint.width, 0, 0)) |rect| {
         const color = if (chip.minimized) Color.clock_date() else Color.chip_title_idle();
-        chip_text.drawChipTitle(layer, box.width, box.height, rect, chip.title, color, 1);
+        chip_text.drawChipTitle(layer, w, h, rect, chip.title, color, scale);
     };
     for (layer, 0..) |pixel, index| {
-        const x = box.x + @mod(@as(i32, @intCast(index)), box.width);
-        const y = box.y + @divTrunc(@as(i32, @intCast(index)), box.width);
-        if (x < 0 or y < 0 or x >= self.box.width or y >= self.box.height or pixel == 0) continue;
-        const at: usize = @intCast(y * self.box.width + x);
+        const x = x0 + @mod(@as(i32, @intCast(index)), w);
+        const y = y0 + @divTrunc(@as(i32, @intCast(index)), w);
+        if (x < 0 or y < 0 or x >= width or y >= height or pixel == 0) continue;
+        const at = @as(usize, @intCast(y)) * @as(usize, @intCast(width)) + @as(usize, @intCast(x));
         pixels[at] = Color.fromPremultiplied(pixel).over(Color.fromPremultiplied(pixels[at])).argb();
     }
 }
 
-// Native taskbar strip uses device scale 1. Sample the expensive foreground
+// Sample the expensive device-density foreground
 // SDFs and icon only where they can contribute (including feather and the
 // open indicator). Keep the straight-alpha blend even for transparent
 // samples, so the resulting pixel quantization agrees with the full paint.
@@ -86,6 +105,10 @@ pub const StripPaint = struct {
     capture_press: f32,
 
     pub fn render(self: StripPaint, pixels: []u32, width: i32, height: i32, comptime clip: bool) void {
+        self.renderAtScale(pixels, width, height, 1, clip);
+    }
+
+    pub fn renderAtScale(self: StripPaint, pixels: []u32, width: i32, height: i32, scale: f32, comptime clip: bool) void {
         const fill = Color.bar_fill();
         const outline = Color.outline();
         const transparent = Color{ .r = 0, .g = 0, .b = 0, .a = 0 };
@@ -102,15 +125,15 @@ pub const StripPaint = struct {
         const capture_bottom = capture_top + @as(f32, @floatFromInt(metrics.trayHit()));
         const stride: usize = @intCast(width);
         for (0..@as(usize, @intCast(height))) |dy| {
-            const py = @as(f32, @floatFromInt(dy)) + 0.5;
+            const py = (@as(f32, @floatFromInt(dy)) + 0.5) / scale;
             const start_row = !clip or (py >= start_top - 1 and py <= start_bottom + 1);
             const capture_row = !clip or (py >= capture_top - 1 and py <= capture_bottom + 1);
             for (pixels[dy * stride ..][0..stride], 0..) |*pixel, dx| {
-                const px = @as(f32, @floatFromInt(dx)) + 0.5;
-                var color = shape.background(Color, self.look, px, py, 1, fill, outline);
+                const px = (@as(f32, @floatFromInt(dx)) + 0.5) / scale;
+                var color = shape.background(Color, self.look, px, py, scale, fill, outline);
                 if (self.start.width > 0) {
                     const foreground = if (start_row and (!clip or (px >= start_x - 1 and px <= start_right + 1)))
-                        raster.paintStartPixel(self.start.x, self.logo, self.sample, self.start.height, px, py - start_y, 1, .all)
+                        raster.paintStartPixel(self.start.x, self.logo, self.sample, self.start.height, px, py - start_y, scale, .all)
                     else
                         transparent;
                     color = foreground.over(color);
@@ -119,7 +142,7 @@ pub const StripPaint = struct {
                     // A pressed capture button shrinks about its center; the
                     // unpressed bounds still contain the full painted button.
                     const foreground = if (capture_row and (!clip or (px >= capture_x - 1 and px <= capture_x + capture_width + 1)))
-                        Taskbar.paintCapturePixel(self.capture.height, self.capture_hover, self.capture_press, capture_x, capture_width, px, py - capture_y, 1)
+                        Taskbar.paintCapturePixel(self.capture.height, self.capture_hover, self.capture_press, capture_x, capture_width, px, py - capture_y, scale)
                     else
                         transparent;
                     color = foreground.over(color);
@@ -131,17 +154,21 @@ pub const StripPaint = struct {
 };
 
 pub fn paint(self: *Bar, ptr: [*c]u32) !void {
-    const width = self.box.width;
-    const height = self.box.height;
-    const pixels = ptr[0..@intCast(width * height)];
-    const radius = shape.effectiveRadius(ui.theme.global.taskbar_radius, @min(width, height));
-    const look = shape.Look{ .width = @floatFromInt(width), .height = @floatFromInt(height), .radius = radius, .outline = ui.theme.global.taskbar_outline_width, .flush = shape.flush(self.output, self.box, radius, false), .top = self.position == .top, .side = if (self.position.vertical()) self.position else null };
+    return paintAtScale(self, ptr, self.box.width, self.box.height, 1);
+}
+
+pub fn paintAtScale(self: *Bar, ptr: [*c]u32, width: i32, height: i32, scale: f32) !void {
+    if (ptr == null or width <= 0 or height <= 0 or scale <= 0 or !std.math.isFinite(scale)) return error.InvalidRaster;
+    const count = try std.math.mul(usize, @intCast(width), @intCast(height));
+    const pixels = ptr[0..count];
+    const radius = shape.effectiveRadius(ui.theme.global.taskbar_radius, @min(self.box.width, self.box.height));
+    const look = shape.Look{ .width = @floatFromInt(self.box.width), .height = @floatFromInt(self.box.height), .radius = radius, .outline = ui.theme.global.taskbar_outline_width, .flush = shape.flush(self.output, self.box, radius, false), .top = self.position == .top, .side = if (self.position.vertical()) self.position else null };
     const capture = self.capture_box;
     const start = self.start_box;
     // Only borrow service rasters for this synchronous paint. The service
     // publishes/evicts on the same event loop, never from its worker.
     const custom = ui.theme.global.start_button_icon;
-    const logo = if (start.width > 0) self.lookup(if (custom.len > 0) custom else start_button.builtin_logo, metrics.startIconSize()) else null;
+    const logo = if (start.width > 0) self.lookup(if (custom.len > 0) custom else start_button.builtin_logo, iconSize(metrics.startIconSize(), scale)) else null;
     const sample = start_button.Paint{ .hover = if (self.hover == start_id) 1 else 0, .open_amt = if (self.start.open or self.pressed == start_id) 1 else 0 };
     (StripPaint{
         .look = look,
@@ -151,21 +178,19 @@ pub fn paint(self: *Bar, ptr: [*c]u32) !void {
         .capture = if (self.recording_status == .idle) capture else .{},
         .capture_hover = if (self.hover == capture_id) 1 else 0,
         .capture_press = if (self.pressed == capture_id) Taskbar.press_scale else 1,
-    }).render(pixels, width, height, true);
-    for (self.chips.items) |chip| try self.drawChip(chip, pixels);
-    paintCapture(self, pixels);
-    paintWorkspaceAndClock(self, pixels);
-    paintStatus(self, pixels);
+    }).renderAtScale(pixels, width, height, scale, true);
+    for (self.chips.items) |chip| try drawChipAtScale(self, chip, pixels, width, height, scale);
+    paintCapture(self, pixels, width, height, scale);
+    paintWorkspaceAndClock(self, pixels, width, height, scale);
+    paintStatus(self, pixels, width, height, scale);
     self.dirty = false;
 }
 
-fn paintCapture(self: *Bar, pixels: []u32) void {
-    const width = self.box.width;
-    const height = self.box.height;
+fn paintCapture(self: *Bar, pixels: []u32, width: i32, height: i32, scale: f32) void {
     const capture = self.capture_box;
-    if (capture.width > 0 and self.recording_status == .idle) chip_text.drawCaptureLabel(pixels, width, height, Taskbar.capture_label, capture.x, capture.width, capture.height, 0, -capture.y, 1);
+    if (capture.width > 0 and self.recording_status == .idle) chip_text.drawCaptureLabel(pixels, width, height, Taskbar.capture_label, capture.x, capture.width, capture.height, 0, -capture.y, scale);
     if (capture.width > 0 and self.recording_status != .idle) {
-        var renderer = ui.paint.Renderer.init(pixels, width, height, 1);
+        var renderer = ui.paint.Renderer.init(pixels, width, height, scale);
         const palette = ui.theme.shellPalette();
         renderer.palette = palette;
         const duration = self.recording_duration_box;
@@ -175,7 +200,7 @@ fn paintCapture(self: *Bar, pixels: []u32) void {
         ui.widgets.button.paint(&renderer, .{ .x = @floatFromInt(capture.x), .y = @floatFromInt(capture.y), .w = @floatFromInt(capture.width), .h = @floatFromInt(capture.height) }, .{ .variant = .secondary, .size = .sm, .icon = .stop, .destructive = true }, .{ .pointer = if (self.recording_status == .saving) .disabled else if (self.pressed == capture_id and self.hover == capture_id) .press else if (self.hover == capture_id) .hover else .idle });
     }
     if (self.capture_folder_box.width > 0) {
-        var renderer = ui.paint.Renderer.init(pixels, width, height, 1);
+        var renderer = ui.paint.Renderer.init(pixels, width, height, scale);
         renderer.palette = ui.theme.shellPalette();
         const buttons = ui.widgets.button;
         for ([_]Box{ self.capture_folder_box, self.capture_dismiss_box }, [_]u64{ capture_folder_id, capture_dismiss_id }, [_]@FieldType(ui.widgets.button.Options, "icon"){ .folder, .close }) |bounds, id, icon| {
@@ -193,13 +218,11 @@ fn paintCapture(self: *Bar, pixels: []u32) void {
     }
 }
 
-fn paintWorkspaceAndClock(self: *Bar, pixels: []u32) void {
-    const width = self.box.width;
-    const height = self.box.height;
+fn paintWorkspaceAndClock(self: *Bar, pixels: []u32, width: i32, height: i32, scale: f32) void {
     if (self.workspace_box.width > 0) {
         const area_w = self.workspace_box;
         const palette = ui.theme.shellPalette();
-        var r = ui.paint.Renderer.init(pixels, width, height, 1);
+        var r = ui.paint.Renderer.init(pixels, width, height, scale);
         r.palette = palette;
         const x: f32 = @floatFromInt(area_w.x);
         const y: f32 = @floatFromInt(area_w.y);
@@ -213,20 +236,18 @@ fn paintWorkspaceAndClock(self: *Bar, pixels: []u32) void {
     const area = self.clock_box;
     if (area.width > 0) {
         if (self.hover == clock_id or self.calendar.open) {
-            var r = ui.paint.Renderer.init(pixels, width, height, 1);
+            var r = ui.paint.Renderer.init(pixels, width, height, scale);
             r.fillRect(@floatFromInt(area.x), @floatFromInt(area.y), @floatFromInt(area.width), @floatFromInt(area.height), .{ .color = ui.theme.shellPalette().surface_hover, .radius = 8 });
         }
         const time = std.mem.trimStart(u8, std.mem.sliceTo(&self.clock_time, 0), " ");
         const date = std.mem.sliceTo(&self.clock_date, 0);
-        chip_text.drawClock(pixels, width, height, 1, date, clock.makeLine(time, 1, self.clock_cell) catch null, area.x, area.width, area.height, 0, -area.y, !self.position.vertical() and self.region.clock_date_position == .beside);
+        chip_text.drawClock(pixels, width, height, scale, date, clock.makeLine(time, scale, self.clock_cell) catch null, area.x, area.width, area.height, 0, -area.y, !self.position.vertical() and self.region.clock_date_position == .beside);
     }
 }
 
-fn paintStatus(self: *Bar, pixels: []u32) void {
-    const width = self.box.width;
-    const height = self.box.height;
+fn paintStatus(self: *Bar, pixels: []u32, width: i32, height: i32, scale: f32) void {
     if (self.transfer_box.width > 0) if (self.transfer_model) |model| {
-        var r = ui.paint.Renderer.init(pixels, width, height, 1);
+        var r = ui.paint.Renderer.init(pixels, width, height, scale);
         const palette = ui.theme.shellPalette();
         r.palette = palette;
         const area_t = self.transfer_box;
@@ -241,7 +262,7 @@ fn paintStatus(self: *Bar, pixels: []u32) void {
     if (self.notice_box.width > 0) {
         const area_n = self.notice_box;
         const palette = ui.theme.shellPalette();
-        var r = ui.paint.Renderer.init(pixels, width, height, 1);
+        var r = ui.paint.Renderer.init(pixels, width, height, scale);
         r.palette = palette;
         const x: f32 = @floatFromInt(area_n.x);
         const y: f32 = @floatFromInt(area_n.y);
@@ -258,15 +279,15 @@ fn paintStatus(self: *Bar, pixels: []u32) void {
     if (self.battery_box.width > 0) if (self.battery.state.percent) |percent| {
         const b = self.battery_box;
         const badge = ui.widgets.battery;
-        const scale = @min(1, @min(@as(f32, @floatFromInt(b.width)) / badge.width, @as(f32, @floatFromInt(b.height)) / badge.default_height));
+        const factor = @min(1, @min(@as(f32, @floatFromInt(b.width)) / badge.width, @as(f32, @floatFromInt(b.height)) / badge.default_height));
         const x = @as(f32, @floatFromInt(b.x));
         const y = @as(f32, @floatFromInt(b.y));
         const bh = @as(f32, @floatFromInt(b.height));
-        var r = ui.paint.Renderer.init(pixels, width, height, 1);
+        var r = ui.paint.Renderer.init(pixels, width, height, scale);
         if (self.hover == battery_id or self.battery.open) r.fillRect(x, y, @floatFromInt(b.width), bh, .{ .color = ui.theme.taskbar(.surface_hover), .radius = 8 });
-        r.scale = scale;
+        r.scale = scale * factor;
         r.palette = ui.theme.taskbar_override orelse ui.theme.global;
-        badge.paint(&r, x / scale, (y + (bh - badge.default_height * scale) / 2) / scale, .{
+        badge.paint(&r, x / factor, (y + (bh - badge.default_height * factor) / 2) / factor, .{
             .percent = percent,
             .plugged = self.battery.state.plugged,
             .shimmer = BatteryDecoration.value(self.battery_decoration, &self.battery_shimmer, if (self.battery_decoration == .legacy) ui.anim.nowMs() else 0),
@@ -275,7 +296,7 @@ fn paintStatus(self: *Bar, pixels: []u32) void {
     for ([_]Box{ self.wifi_box, self.wired_box }, [_]u64{ wifi_id, wired_id }, [_]ui.layout.IconId{ .wifi, .ethernet }) |b, id, icon| {
         if (b.width <= 0) continue;
         const palette = ui.theme.shellPalette();
-        var r = ui.paint.Renderer.init(pixels, width, height, 1);
+        var r = ui.paint.Renderer.init(pixels, width, height, scale);
         r.palette = palette;
         const x: f32 = @floatFromInt(b.x);
         const y: f32 = @floatFromInt(b.y);
@@ -289,7 +310,7 @@ fn paintStatus(self: *Bar, pixels: []u32) void {
     if (self.source_box.width > 0) if (self.sources.model) |model| {
         const source_box = self.source_box;
         const palette = ui.theme.shellPalette();
-        var r = ui.paint.Renderer.init(pixels, width, height, 1);
+        var r = ui.paint.Renderer.init(pixels, width, height, scale);
         r.palette = palette;
         const x: f32 = @floatFromInt(source_box.x);
         const y: f32 = @floatFromInt(source_box.y);
@@ -298,14 +319,14 @@ fn paintStatus(self: *Bar, pixels: []u32) void {
         if (self.hover == source_id or self.sources.open) r.fillRect(x, y, w, h, .{ .color = palette.surface_hover, .radius = 8 });
         const label = model.activeLabel();
         var size: f32 = 13;
-        const measured: f32 = @floatFromInt(ui.text.measureWidth(label, .manrope_heavy, size, 1) catch 0);
+        const measured: f32 = @floatFromInt(ui.text.measureWidth(label, .manrope_heavy, size, scale) catch 0);
         if (measured > w - 4) size = @max(6, size * (w - 4) / measured);
         r.drawTextCentered(x, y, w, h, .{ .content = label, .font_size = size, .weight = 700, .color = palette.window_fg });
     };
     if (self.volume_box.width > 0) {
         const v = self.volume_box;
         const palette = ui.theme.shellPalette();
-        var r = ui.paint.Renderer.init(pixels, width, height, 1);
+        var r = ui.paint.Renderer.init(pixels, width, height, scale);
         r.palette = palette;
         const x: f32 = @floatFromInt(v.x);
         const y: f32 = @floatFromInt(v.y);
@@ -322,7 +343,7 @@ fn paintStatus(self: *Bar, pixels: []u32) void {
     if (self.power_box.width > 0) {
         const p = self.power_box;
         const palette = ui.theme.shellPalette();
-        var r = ui.paint.Renderer.init(pixels, width, height, 1);
+        var r = ui.paint.Renderer.init(pixels, width, height, scale);
         r.palette = palette;
         const x: f32 = @floatFromInt(p.x);
         const y: f32 = @floatFromInt(p.y);
@@ -331,6 +352,6 @@ fn paintStatus(self: *Bar, pixels: []u32) void {
         if (self.hover == power_id or self.power_menu.open) r.fillRect(x, y, w, h, .{ .color = palette.surface_hover, .radius = 8 });
         r.drawIcon(x + (w - 22) / 2, y + (h - 22) / 2, 22, 22, .{ .id = .power, .color = palette.window_fg });
     }
-    var tray_renderer = ui.paint.Renderer.init(pixels, width, height, 1);
+    var tray_renderer = ui.paint.Renderer.init(pixels, width, height, scale);
     self.tray.paintIcons(&tray_renderer, self.icon_service);
 }

@@ -1,4 +1,4 @@
-//! One physical-pixel raster for the full logical Start/launcher rectangle.
+//! One physical-pixel raster for the full logical shell rectangle.
 //! GPU composition already honors the scene source box. Software composition
 //! uses this explicit crop mapping only for a marked physical menu image.
 const std = @import("std");
@@ -15,6 +15,17 @@ pub const Raster = struct {
         const sx = @as(f32, @floatFromInt(physical.width)) / @as(f32, @floatFromInt(logical.width));
         const sy = @as(f32, @floatFromInt(physical.height)) / @as(f32, @floatFromInt(logical.height));
         return .{ .width = physical.width, .height = physical.height, .scale = @min(sx, sy) };
+    }
+
+    /// A one-pixel rounding difference on a strip's short axis must not
+    /// stretch or shrink the entire row of logical controls along its length.
+    pub fn forPanel(logical: Box, physical: Box) ?Raster {
+        var raster = forMenu(logical, physical) orelse return null;
+        raster.scale = if (logical.width >= logical.height)
+            @as(f32, @floatFromInt(physical.width)) / @as(f32, @floatFromInt(logical.width))
+        else
+            @as(f32, @floatFromInt(physical.height)) / @as(f32, @floatFromInt(logical.height));
+        return raster;
     }
 };
 
@@ -96,4 +107,13 @@ test "physical menu extent uses the real shared edges for offset and rotated hea
     const rotated = c.struct_output_head{ .box = .{ .x = 20, .y = -30, .width = 24, .height = 32 }, .pixels = .{ .x = 120, .width = 30, .height = 40 } };
     const rotated_menu: Box = .{ .x = 22, .y = -27, .width = 13, .height = 17 };
     try t.expectEqual(Box{ .x = 123, .y = 4, .width = 16, .height = 21 }, c.output_pixels(&rotated, rotated_menu));
+}
+
+test "physical panel uses long-axis density despite short-axis rounding" {
+    const t = std.testing;
+    const horizontal = Raster.forPanel(.{ .width = 1200, .height = 37 }, .{ .width = 1500, .height = 46 }).?;
+    try t.expectEqual(Raster{ .width = 1500, .height = 46, .scale = 1.25 }, horizontal);
+    const vertical = Raster.forPanel(.{ .width = 37, .height = 1200 }, .{ .width = 46, .height = 1500 }).?;
+    try t.expectEqual(Raster{ .width = 46, .height = 1500, .scale = 1.25 }, vertical);
+    try t.expect(Raster.forPanel(.{}, .{}) == null);
 }

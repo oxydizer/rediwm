@@ -421,6 +421,14 @@ pub fn menuVisible(self: *const Bar) bool {
     return !m.locked and m.preview.id != null and self.notices.visible();
 }
 
+pub fn menuPaintPhysical(self: *Bar, pixels: [*c]u32, width: i32, height: i32, scale: f32) bool {
+    return switch (self.activeMenu()) {
+        .start => self.start.paintAtScale(pixels, width, height, scale),
+        .notices, .none => self.notices.paintAtScale(pixels, width, height, scale),
+        else => false,
+    };
+}
+
 pub fn menuPaint(self: *Bar, pixels: [*c]u32) bool {
     return switch (self.activeMenu()) {
         .none => self.notices.paint(pixels),
@@ -543,7 +551,11 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     result.menu_y = menu.y;
     result.menu_width = menu.width;
     result.menu_height = menu.height;
-    result.menu_physical_raster = self.activeMenu() == .start;
+    result.menu_physical_raster = switch (self.activeMenu()) {
+        .start, .notices => true,
+        .none => self.notices.visible(),
+        else => false,
+    };
     result.repaint_detail = detail;
     return self.dirty;
 }
@@ -552,6 +564,7 @@ const bar_paint = @import("native_bar_paint.zig");
 pub const drawChip = bar_paint.drawChip;
 pub const StripPaint = bar_paint.StripPaint;
 pub const paint = bar_paint.paint;
+pub const paintAtScale = bar_paint.paintAtScale;
 
 const bar_input = @import("native_bar_input.zig");
 pub const motion = bar_input.motion;

@@ -958,3 +958,73 @@ test "physical Start raster tracks output scale without moving logical geometry 
     try expect(Probe.paints == before and !menu.physical_raster);
     try expect(menu.buffer.*.dst_width == 17 and menu.buffer.*.src_box.width == 17);
 }
+
+test "physical panel raster follows output density and keeps work area and input logical" {
+    const Probe = struct {
+        var paints: usize = 0;
+        var width: i32 = 0;
+        var height: i32 = 0;
+        var scale: f32 = 0;
+        var px: f64 = 0;
+        var py: f64 = 0;
+        fn paint(_: ?*anyopaque, pixels: [*c]u32, w: c_int, h: c_int, density: f32) callconv(.c) bool {
+            paints += 1;
+            width = w;
+            height = h;
+            scale = density;
+            physical_pixels = @ptrCast(pixels);
+            return true;
+        }
+        fn motion(_: ?*anyopaque, x: f64, y: f64, inside: bool, changed: [*c]bool) callconv(.c) bool {
+            px = x;
+            py = y;
+            changed.* = false;
+            return inside;
+        }
+    };
+    var host = App.host;
+    host.panel_paint_physical = Probe.paint;
+    host.panel_motion = Probe.motion;
+    paint_fails = false;
+    bar_dirty = true;
+    dirty = false;
+    menu_open = false;
+    fullscreen = false;
+    other_output = false;
+    delays = .{ 60_000, 60_000 };
+    panel = .{ .x = 2, .y = 19, .width = 28, .height = 5, .work_width = 32, .work_height = 19 };
+    try setupWithHost(&host);
+    defer c.rediwm_node_destroy(&server.scene.*.tree.node);
+    defer c.desktop_finish(&server);
+    defer {
+        physical_pixels = null;
+        physical_view = null;
+        fullscreen = false;
+    }
+    server.heads[0].box.x = -40;
+    server.heads[0].box.y = 10;
+    bar_dirty = false;
+    const logical = Box{ .x = -38, .y = 29, .width = 28, .height = 5 };
+    const menu_paints = calls.count(.menu_paint);
+    for ([_]i32{ 32, 40, 48, 32 }) |pixels| {
+        server.heads[0].pixels = .{ .x = 80, .width = pixels, .height = @divTrunc(pixels * 3, 4) };
+        const before = Probe.paints;
+        _ = timer.?(sources[0].data);
+        try expect(Probe.paints == before + 1);
+        const view = physical_view orelse return error.TestUnexpectedResult;
+        const buffer: *c.struct_rediwm_buffer = view.buffer;
+        const expected = output_pixels(&server.heads[0], logical);
+        try expect(Probe.width == expected.width and Probe.height == expected.height);
+        try expect(Probe.scale == @as(f32, @floatFromInt(expected.width)) / 28);
+        try expect(view.physical_raster and buffer.node.x == logical.x and buffer.node.y == logical.y);
+        try expect(buffer.dst_width == logical.width and buffer.dst_height == logical.height);
+        try expect(buffer.src_box.width == @as(f64, @floatFromInt(expected.width)) and buffer.src_box.height == @as(f64, @floatFromInt(expected.height)));
+        try expect(std.meta.eql(server.work_area, Box{ .x = -40, .y = 10, .width = 32, .height = 19 }));
+        c.desktop_order(&server);
+        try expect(buffer.node.enabled);
+        try expect(c.desktop_panel_motion(&server, -30, 31, true));
+        try expect(Probe.px == 10 and Probe.py == 21);
+        _ = timer.?(sources[0].data);
+        try expect(Probe.paints == before + 1 and calls.count(.menu_paint) == menu_paints and last_timer_delay == 60_000);
+    }
+}

@@ -553,6 +553,7 @@ pub const Host = struct {
     pub const menuVisible = panel_callbacks.menuVisible;
     const menuScrim = panel_callbacks.menuScrim;
     const panelPaint = panel_callbacks.panelPaint;
+    const panelPaintPhysical = panel_callbacks.panelPaintPhysical;
     const panelMotion = panel_callbacks.panelMotion;
     const panelScroll = panel_callbacks.panelScroll;
     const panelButton = panel_callbacks.panelButton;
@@ -765,6 +766,7 @@ pub fn main(init: std.process.Init) u8 {
         .panel_step = Host.panelStep,
         .panel_visibility = Host.panelVisibility,
         .panel_paint = Host.panelPaint,
+        .panel_paint_physical = Host.panelPaintPhysical,
         .show_window_menu = panel_callbacks.showWindowMenu,
         .xdg_window_menu = panel_callbacks.xdgWindowMenu,
         .dismiss_xdg_window_menu = panel_callbacks.dismissXdgWindowMenu,

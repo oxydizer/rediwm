@@ -21,7 +21,7 @@ struct panel_box {
   int work_x, work_y, work_width, work_height;
   bool repaint_probe; /* input: provenance enabled */
   uint32_t repaint_detail; /* opt-in panel-step provenance */
-  bool menu_physical_raster; /* opt-in Start/launcher only; logical box unchanged */
+  bool menu_physical_raster; /* opt-in Start/launcher and notifications; logical box unchanged */
 };
 
 struct osd_box { int x, y, width, height; };
@@ -182,6 +182,8 @@ struct desktop_host {
                      struct panel_box *box, int *delay);
   void (*panel_visibility)(void *context, bool visible);
   bool (*panel_paint)(void *context, uint32_t *pixels);
+  /* Optional device-density raster; the panel work area remains logical. */
+  bool (*panel_paint_physical)(void *context, uint32_t *pixels, int width, int height, float scale);
   bool (*show_window_menu)(void *context, uint64_t id, int x, int y, const struct desktop_window_menu_geometry *);
   uint64_t (*xdg_window_menu)(void *context, uint32_t *head);
   void (*dismiss_xdg_window_menu)(void *context);

@@ -475,3 +475,62 @@ test "native taskbar raster unread badge uses the taskbar danger override" {
     const stride: usize = @intCast(bar.box.width);
     try t.expect(b.contains(@floatFromInt(at % stride), @floatFromInt(at / stride)));
 }
+
+test "native taskbar raster paints chip glyphs at device density while keeping hit boxes logical" {
+    const t = std.testing;
+    const mem = t.allocator;
+    var bar: Bar = .{ .output = .{ .width = 400, .height = 300 }, .box = .{ .x = 7, .y = 245, .width = 386, .height = 54 } };
+    defer bar.deinit();
+    const chip: Bar.Chip = .{ .id = 99, .box = .{ .x = 13, .width = 180, .height = 54 }, .active = true, .minimized = false, .title = "Sample glyph fi 123", .app_id = "firefox" };
+    try bar.chips.append(std.heap.c_allocator, chip);
+    const logical = bar.box;
+    const count: usize = @intCast(logical.width * logical.height);
+    const baseline = try mem.alloc(u32, count);
+    defer mem.free(baseline);
+    const blank = try mem.alloc(u32, count);
+    defer mem.free(blank);
+    try bar.paint(baseline.ptr);
+    bar.chips.items[0].title = "";
+    try bar.paint(blank.ptr);
+    bar.chips.items[0].title = chip.title;
+    var stub: u8 = 0;
+    for ([_]f32{ 1.25, 1.5, 1 }) |scale| {
+        const width: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.width)) * scale));
+        const height: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical.height)) * scale));
+        const size: usize = @intCast(width * height);
+        const pixels = try mem.alloc(u32, size + 1);
+        defer mem.free(pixels);
+        const without = try mem.alloc(u32, size);
+        defer mem.free(without);
+        pixels[size] = 0x12345678;
+        try bar.paintAtScale(pixels.ptr, width, height, scale);
+        try t.expectEqual(@as(u32, 0x12345678), pixels[size]);
+        bar.chips.items[0].title = "";
+        try bar.paintAtScale(without.ptr, width, height, scale);
+        bar.chips.items[0].title = chip.title;
+        var ink: usize = 0;
+        var mismatch: usize = 0;
+        for (0..@as(usize, @intCast(height))) |y| for (0..@as(usize, @intCast(width))) |x| {
+            const at = y * @as(usize, @intCast(width)) + x;
+            const old_x = @min(@as(usize, @intCast(logical.width - 1)), @as(usize, @intFromFloat((@as(f32, @floatFromInt(x)) + 0.5) / scale)));
+            const old_y = @min(@as(usize, @intCast(logical.height - 1)), @as(usize, @intFromFloat((@as(f32, @floatFromInt(y)) + 0.5) / scale)));
+            const old = old_y * @as(usize, @intCast(logical.width)) + old_x;
+            const actual_ink = pixels[at] != without[at];
+            const old_ink = baseline[old] != blank[old];
+            ink += @intFromBool(actual_ink);
+            mismatch += @intFromBool(actual_ink != old_ink);
+        };
+        try t.expect(ink > 0);
+        if (scale == 1) {
+            try t.expectEqualSlices(u32, baseline, pixels[0..size]);
+        } else try t.expect(mismatch > 0);
+        try t.expectEqual(logical, bar.box);
+        try t.expectEqual(chip.box, bar.chips.items[0].box);
+        try t.expect(!bar.dirty);
+        const target = bar.outputBox(bar.chips.items[0].box);
+        var changed = false;
+        try t.expect(bar.motion(&stub, @floatFromInt(target.x + @divTrunc(target.width, 2)), @floatFromInt(target.y + @divTrunc(target.height, 2)), true, &changed));
+        try t.expectEqual(chip.id, bar.hover);
+        _ = bar.motion(&stub, 0, 0, false, &changed);
+    }
+}
