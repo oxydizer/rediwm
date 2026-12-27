@@ -27,6 +27,15 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
             .last_reload_error = state.outcome.last_error,
         } } };
     }
+    if (request == .get_theme) {
+        // A display commit may temporarily replace preferences without
+        // applying its look. Do not combine stale visual tokens with new
+        // metadata; the ordinary saved-config replay finishes that handoff.
+        if (host.config_reload.look_stale) return error.Unavailable;
+        const theme = @import("ui").theme;
+        const dark = if (host.preferences) |*prefs| prefs.compositor.dark_mode else (@import("config").loader.CompositorConfig{}).dark_mode;
+        return @import("ipc/theme_snapshot.zig").capture(a, &theme.global, theme.resolvePath(host.env), dark);
+    }
     if (request == .hit_test) return self.hitTest(a, request.hit_test);
     if (request == .get_window_debug) return self.windowDebug(a, request.get_window_debug.id);
     if (request == .get_shell_state) {
@@ -894,4 +903,34 @@ test {
     _ = @import("native_shell_state.zig");
     _ = @import("native_test_motion.zig");
     _ = @import("native_test_screenshot.zig");
+}
+
+test "native read IPC theme reports the current applied tokens and refuses a partial look handoff" {
+    const t = std.testing;
+    const theme = @import("ui").theme;
+    const previous = theme.global;
+    defer theme.global = previous;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const scene = try a.create(c.struct_server);
+    scene.* = std.mem.zeroes(c.struct_server);
+    const host = try a.create(Host);
+    host.* = .{ .io = t.io, .env = .empty, .socket = "fixture", .managed_seat = false, .server = scene };
+    host.preferences = .{ .arena = .init(a), .compositor = .{ .dark_mode = true } };
+    defer host.preferences.?.deinit();
+    // The native compositor actually renders these tokens; never substitute
+    // a raw saved theme or undo the application's currently applied palette.
+    theme.global.radius_lg = 7.25;
+    theme.global.accent = .{ 0.2, 0.3, 0.4, 0.5 };
+    const result = (try query(host, a, .get_theme)).ok.theme;
+    try t.expect(result.dark_mode and result.path == null);
+    for (result.tokens.entries) |entry| {
+        if (std.mem.eql(u8, entry.name, "radius_lg")) try t.expectEqual(@as(?f32, 7.25), entry.number);
+        if (std.mem.eql(u8, entry.name, "accent")) try t.expectEqual(theme.global.accent, entry.color.?);
+    }
+    host.config_reload.look_stale = true;
+    try t.expectError(error.Unavailable, query(host, a, .get_theme));
+    scene.locker = &scene.guard;
+    try t.expectError(error.SessionLocked, query(host, a, .get_theme));
 }
