@@ -638,13 +638,13 @@ test "native read IPC hit picks applied overlapping surfaces and logical output 
     // Exactly on the right edge is outside this half-open client box.
     try t.expectEqualStrings("none", (try query(host, a, .{ .hit_test = .{ .x = 200, .y = 110, .output = "B" } })).ok.hit_test.target_type);
 
-    // The production scene picker declines noninteractive preview leaves.
+    // The production scene picker declines noninteractive OSD leaves.
     var overlay: c.struct_scene_view = .{ .outputs = 2, .box = box };
     c.wl_list_insert(scene.stack.prev, &overlay.link);
-    scene.snap_preview_view = &overlay;
+    scene.osd_view = &overlay;
     try t.expectEqual(@as(?u64, 20), (try query(host, a, point)).ok.hit_test.window_id);
     // An unknown compositor-owned leaf must not expose the window behind it.
-    scene.snap_preview_view = null;
+    scene.osd_view = null;
     try t.expectError(error.UnsupportedHitTarget, query(host, a, point));
     c.wl_list_remove(&overlay.link);
     // A hidden workspace no longer receives input, even if its old leaf
