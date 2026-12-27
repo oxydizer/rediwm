@@ -1,11 +1,15 @@
 //! Spatial resistance for a window move, not pointer motion. A lease can
 //! arm only while approaching a shared edge from its own output. The pointer
 //! continues freely; the dragged window and target hold at the edge until
-//! it enters the neighbor by more than resistance_px. No time or delta debt.
+//! it enters the neighbor by more than resistance_px. A wider origin-side
+//! drop zone previews the shared edge without moving the window off the
+//! raw pointer. No time or delta debt.
 const std = @import("std");
 const snap = @import("snap_model.zig");
 
 pub const resistance_px: f64 = 12;
+/// Origin-side acquisition in logical layout pixels, only at shared edges.
+pub const drop_zone_px: f64 = 24;
 const inward: f64 = 1.0 / 256.0;
 pub const Point = struct { x: f64, y: f64 };
 pub const Box = struct { x: i32, y: i32, width: i32, height: i32 };
@@ -40,9 +44,9 @@ pub const State = struct {
             const distance = outside(origin.box, side, p);
             if (!outward) continue;
             if (stays) {
-                if (distance > 0 or distance < -@as(f64, snap.edge_px)) continue;
+                if (distance > 0 or distance < -drop_zone_px) continue;
             } else if (distance < 0 or distance > resistance_px) continue;
-            // Fast/high-DPI input may skip the 2px zone. Arm on a crossing
+            // Fast/high-DPI input may skip the origin zone. Arm on a crossing
             // landing within the strip, but only if its actual intersection
             // with the origin edge lies on the same shared segment.
             const crossing = if (stays) p else blk: {
@@ -103,7 +107,7 @@ fn same(actual: ?Output, expected: Output) bool {
 // two leased heads, not a third head or disconnected space.
 pub fn resolve(lease: Lease, p: Point, context: anytype, comptime at: anytype) ?Holding {
     const distance = outside(lease.origin.box, lease.side, p);
-    if (distance < -@as(f64, snap.edge_px) or distance > resistance_px) return null;
+    if (distance < -drop_zone_px or distance > resistance_px) return null;
     const edge = edgePoints(lease.origin.box, lease.side, p);
     if (!same(at(context, edge.before.x, edge.before.y), lease.origin) or
         !same(at(context, edge.after.x, edge.after.y), lease.neighbor)) return null;
@@ -117,7 +121,9 @@ pub fn resolve(lease: Lease, p: Point, context: anytype, comptime at: anytype) ?
         .top = lease.side == .top,
         .bottom = lease.side == .bottom,
     };
-    const target = snap.targetAt(effective.x, effective.y, lease.origin.box, lease.origin.usable, open) orelse return null;
+    // Select the existing snap target at the seam, while retaining raw
+    // motion on the origin side. Do not widen ordinary open edges.
+    const target = snap.targetAt(edge.before.x, edge.before.y, lease.origin.box, lease.origin.usable, open) orelse return null;
     return .{ .point = effective, .output = lease.origin, .target = target };
 }
 
@@ -171,7 +177,7 @@ test "jump across unarmed, reverse, partial seam, corner and topology change" {
     try std.testing.expectEqual(@as(u64, 2), s.lease.?.origin.id);
     const held = s.update(.{ .x = -3, .y = -400 }, &layout, Layout.at).?;
     try std.testing.expectEqual(@as(f64, 0), held.point.x);
-    try std.testing.expect(s.update(.{ .x = 8, .y = -400 }, &layout, Layout.at) == null);
+    try std.testing.expect(s.update(.{ .x = 24.25, .y = -400 }, &layout, Layout.at) == null);
     s = .{ .previous = .{ .x = -20, .y = -900 } };
     try std.testing.expect(s.update(.{ .x = -1, .y = -900 }, &layout, Layout.at) == null); // exposed partial seam
     try std.testing.expect(s.update(.{ .x = 10, .y = -790 }, &layout, Layout.at) == null); // diagonal crossed exposed edge, not shared segment
@@ -210,4 +216,42 @@ test "vertical seams preserve top maximize and bottom quarter policy" {
     try std.testing.expectEqual(@as(f64, -inward), corner.point.y);
     s = .{}; // cancellation drops the entire lease, with no carried delta
     try std.testing.expect(s.update(.{ .x = -795, .y = 4 }, &layout, Layout.at) == null);
+}
+
+test "shared seam acquisition includes 24 logical origin pixels without extending penetration" {
+    const layout = fixture(); // 125% left, 100% right, non-origin partial overlap
+    for ([_]struct { side: Side, direction: f64, origin: u64 }{
+        .{ .side = .right, .direction = 1, .origin = 1 },
+        .{ .side = .left, .direction = -1, .origin = 2 },
+    }) |arm| {
+        const d = arm.direction;
+        var s = State{ .previous = .{ .x = -40 * d, .y = -400 } };
+        try std.testing.expect(s.update(.{ .x = -24.25 * d, .y = -400 }, &layout, Layout.at) == null);
+        const near = Point{ .x = -24 * d, .y = -400 };
+        const candidate = s.update(near, &layout, Layout.at);
+        try std.testing.expect(candidate != null);
+        const held = candidate.?;
+        try std.testing.expectEqual(near, held.point); // no window/cursor warp
+        try std.testing.expectEqual(arm.origin, held.output.id);
+        try std.testing.expectEqual(snap.Target{ .tile = if (arm.side == .right) .right else .left }, held.target);
+        try std.testing.expectEqual(held, resolve(s.lease.?, near, &layout, Layout.at).?);
+        const cross = s.update(.{ .x = 12 * d, .y = -400 }, &layout, Layout.at).?;
+        try std.testing.expectEqual(arm.origin, cross.output.id);
+        try std.testing.expect(s.update(.{ .x = 12.25 * d, .y = -400 }, &layout, Layout.at) == null);
+        try std.testing.expect(s.lease == null);
+        try std.testing.expect(s.update(.{ .x = 30 * d, .y = -400 }, &layout, Layout.at) == null);
+        // No resistance or target if a raw move jumps beyond penetration.
+        s = .{ .previous = .{ .x = -40 * d, .y = -400 } };
+        try std.testing.expect(s.update(.{ .x = 13 * d, .y = -400 }, &layout, Layout.at) == null);
+        // Leaving the origin acquisition zone invalidates a live preview.
+        s = .{ .previous = .{ .x = -40 * d, .y = -400 } };
+        _ = s.update(near, &layout, Layout.at).?;
+        try std.testing.expect(s.update(.{ .x = -24.25 * d, .y = -400 }, &layout, Layout.at) == null);
+        try std.testing.expect(s.lease == null);
+    }
+    // An exposed part of the same edge never gains the shared seam zone.
+    var s = State{ .previous = .{ .x = -40, .y = -900 } };
+    try std.testing.expect(s.update(.{ .x = -10, .y = -900 }, &layout, Layout.at) == null);
+    // Ordinary open edges still have their original narrow snap zone.
+    try std.testing.expect(snap.targetAt(-10, -900, layout.heads[0].box, layout.heads[0].usable, .{}) == null);
 }
