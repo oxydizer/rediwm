@@ -934,6 +934,8 @@ def check_lock(clint, launch, env, locker):
     before = clint.config.read_bytes()
     for request in ({"command": "windows"}, {"command": "focused_window"}, {"command": "get_settings_state"},
                     {"command": "get_shell_state"},
+                    {"command": "open_control_center", "params": {"page": "input"}},
+                    {"command": "close_panel", "params": {"panel": "control_center"}},
                     {"command": "move_cursor", "params": {"x": 0, "y": 0}},
                     {"command": "screenshot", "params": {}},
                     {"command": "key", "params": {"keycode": KEY_ALT, "pressed": True}},

@@ -80,6 +80,41 @@ def check_focus(tmp, ipc):
             stop_process(client)
 
 
+def check_settings(ipc):
+    from desktop_zoom import wait_for
+
+    assert not ipc.query("get_shell_state").get("control_center")
+    assert ipc.wait_for("control_center_closed")["condition"] == "control_center_closed"
+    ipc.action("open_control_center", {"page": "input"})
+    wait_for(lambda: ipc.settings_tree()["page"] == "input", "Settings Input page")
+    ipc.wait_for_panel_settled("control_center")
+    rows = [row for row in ipc.get_windows() if row["app_id"] == "rediwm-settings"]
+    assert len(rows) == 1 and rows[0]["pid"], rows
+    window = rows[0]
+    assert ipc.wait_for("window_focused", window_id=window["id"], timeout_ms=10000)["condition"] == "window_focused"
+    assert ipc.get_focused_window()["id"] == window["id"], window
+    tree = ipc.settings_tree()
+    panel = ipc.query("get_shell_state")["control_center"]
+    assert panel["box"] == {"x": window["x"], "y": window["y"] + 32,
+                              "width": window["width"], "height": window["height"] - 32}, panel
+    assert tree["width"] == panel["box"]["width"] and tree["height"] == panel["box"]["height"], panel
+    # The actual content coordinates must focus the search field using the
+    # existing Classic widget helper, not just look plausible.
+    ipc.click_widget("control_center/settings_search")
+    ipc.wait_for_widget_state("control_center/settings_search", "is_focused", True)
+
+    ipc.open_control_center()
+    assert ipc.settings_tree()["page"] == "input"
+    ipc.action("open_control_center", {"page": "general"})
+    wait_for(lambda: ipc.settings_tree()["page"] == "general", "Settings General page")
+    ipc.wait_for_panel_settled("control_center")
+    again = [row for row in ipc.get_windows() if row["app_id"] == "rediwm-settings"]
+    assert len(again) == 1 and again[0]["id"] == window["id"] and again[0]["pid"] == window["pid"], again
+    ipc.close_panel("control_center")
+    assert not ipc.query("get_shell_state").get("control_center")
+    assert not any(row["app_id"] == "rediwm-settings" for row in ipc.get_windows())
+
+
 def run(outputs):
     with tempfile.TemporaryDirectory(prefix="clint-ipc-") as directory:
         tmp = Path(directory)
@@ -104,6 +139,7 @@ def run(outputs):
                         assert image.size == (1280, 720)
                         assert image.convert("RGB").getpixel((640, 360)) == (42, 83, 129)
                 if outputs == 1:
+                    check_settings(ipc)
                     check_focus(tmp, ipc)
         except BaseException:
             print((tmp / "compositor.log").read_text(errors="replace"))

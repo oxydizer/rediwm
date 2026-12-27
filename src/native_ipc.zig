@@ -25,7 +25,9 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
             break :blk std.mem.eql(u8, name, primary_name);
         } else true;
         const primary_head = self.scene.heads[0].box;
-        return .{ .ok = .{ .shell_state = try @import("native_shell_state.zig").detail(&host.bar, .{ .name = primary_name, .x = primary_head.x, .y = primary_head.y }, selected, a) } };
+        var detail = try @import("native_shell_state.zig").detail(&host.bar, .{ .name = primary_name, .x = primary_head.x, .y = primary_head.y }, selected, a);
+        if (settingsState(self.scene)) |panel| detail.control_center = panel;
+        return .{ .ok = .{ .shell_state = detail } };
     }
     if (request == .get_state) {
         const ipc = host.ipc orelse return error.Unsupported;
@@ -243,7 +245,78 @@ pub fn workspaces(self: Desktop, a: A) ![]const p.WorkspaceData {
 fn shellSnapshot(self: Desktop) p.ShellStateData {
     if (self.scene.head_count == 0) return .{};
     const head = self.scene.heads[0].box;
-    return @import("native_shell_state.zig").summary(&self.host.bar, .{ .name = headName(self.scene, 0).?, .x = head.x, .y = head.y }, true);
+    var summary = @import("native_shell_state.zig").summary(&self.host.bar, .{ .name = headName(self.scene, 0).?, .x = head.x, .y = head.y }, true);
+    if (settingsState(self.scene)) |panel| summary.control_center = panel;
+    return summary;
+}
+
+/// A Settings window is an ordinary mapped XDG client, not a bar panel.
+/// As on Classic, the app identity is the normal desktop identity, and the
+/// welcome instance also counts. Do not consult a launch token or an old
+/// inspection socket to claim that it mapped.
+fn settingsWindow(scene: *c.struct_server) ?*c.struct_surface {
+    var newest: ?*c.struct_surface = null;
+    var it = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
+    while (it.next()) |s| {
+        if (s.xwayland or s.top == null or s.owner != null or s.app_id == null or !@import("native_seat_windows.zig").presentAny(s)) continue;
+        const id = std.mem.span(s.app_id);
+        if (!std.mem.eql(u8, id, "rediwm-settings") and !std.mem.eql(u8, id, "rediwm-welcome")) continue;
+        if (scene.focused_window == s.map_id) return s;
+        if (newest == null or newest.?.map_id < s.map_id) newest = s;
+    }
+    return newest;
+}
+
+fn settingsState(scene: *c.struct_server) ?p.PanelStateData {
+    const top = settingsWindow(scene) orelse return null;
+    // This base does not advertise xdg-decoration: its installed AppKit
+    // Settings always draws the CSD titlebar. The inspection socket describes
+    // the body beneath it. Use the same AppKit constant, not a scaled guess.
+    // Once server-side decorations are negotiated, use the actual mode here.
+    const geometry = @import("native_settings_panel_geometry.zig");
+    const body = geometry.bodyBox(rect(c.window_bounds(top)), @import("app_kit").window.CSD_TITLEBAR_H) orelse return null;
+    return .{
+        .state = if (top.minimized) "minimized" else "open",
+        .is_settled = geometrySettled(scene, top),
+        .box = body,
+    };
+}
+
+/// A test request takes the same real focus and worker launch path as the
+/// desktop, not synthetic IPC state. The existing private fixture authority
+/// and active-seat epoch are rechecked on each request.
+pub fn settingsPanel(context: *anyopaque, action: p.Action) !void {
+    if (!@import("native_options").kms or !@import("native_options").test_input) return error.Unsupported;
+    const host = Host.from(context);
+    if (!@import("native_test_motion.zig").fixture(host)) return error.PermissionDenied;
+    _ = try epoch(host);
+    const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
+    const seat = scene.seat orelse return error.Unavailable;
+    if (seat.*.buttons != 0 or seat.*.transfer != null or seat.*.grab.target != null or
+        c.popup_grab(scene) != null or seat.*.switcher.count != 0 or seat.*.switcher_pointer_grab or
+        seat.*.xdg_menu_target != 0 or seat.*.xdg_menu_opener_grab or
+        (seat.*.focus != null and seat.*.focus.*.root != null and seat.*.focus.*.root.*.layer != null)) return error.Busy;
+    const existing = settingsWindow(scene);
+    switch (action) {
+        .open_control_center => |args| {
+            if (!settings.installed() or host.app == null) return error.Unavailable;
+            if (existing) |top| {
+                if (c.seat_focus_window_id(seat, top.map_id) != 1) return error.Busy;
+            }
+            // Close only actual shell UI, and coalesce the normal dispatch.
+            // Do not make wait predicates request rendering.
+            if (host.bar.menuOpen()) {
+                host.bar.dismiss();
+                c.desktop_changed(scene);
+            }
+            try settings.requestExternal(host, args.page, existing != null);
+        },
+        .close_panel => |args| {
+            if (!std.mem.eql(u8, args.panel, "control_center")) return error.Unsupported;
+            if (existing) |top| c.window_close(top);
+        },
+        else => return error.Unsupported,
+    }
 }
 test "native read IPC scene snapshots follow head removal and fractional scale" {
     const t = std.testing;
@@ -375,6 +448,69 @@ test "native read IPC scene snapshots follow head removal and fractional scale" 
     try t.expect((try query(host, a, .focused_window)).ok.focused_window == null);
 }
 
+test "native read IPC Settings waits and shell state track actual mapped toplevel" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const scene = try a.create(c.struct_server);
+    scene.* = std.mem.zeroes(c.struct_server);
+    c.wl_list_init(&scene.surfaces);
+    c.wl_list_init(&scene.transactions);
+    scene.head_count = 1;
+    @memcpy(scene.heads[0].mode.name[0..4], "TEST");
+    scene.heads[0].box = .{ .x = -1200, .width = 1200, .height = 720 };
+    const host = try a.create(Host);
+    host.* = .{ .io = t.io, .env = .empty, .socket = "fixture", .managed_seat = false, .server = scene };
+    try t.expect(!matches(host, .control_center_opened));
+    try t.expect(matches(host, .control_center_closed));
+    try t.expect((try query(host, a, .{ .get_shell_state = .{} })).ok.shell_state.control_center == null);
+
+    var resource: c.struct_wl_resource = undefined;
+    var tree: c.struct_rediwm_tree = .{};
+    var buffer: c.struct_rediwm_buffer = .{};
+    const image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 16, 16, null, 0) orelse return error.OutOfMemory;
+    defer _ = c.pixman_image_unref(image);
+    buffer.image = image;
+    var identity = "rediwm-settings".*;
+    var surface: c.struct_surface = .{
+        .base = &resource,
+        .top = &resource,
+        .app_id = &identity,
+        .map_id = 8,
+        .server = scene,
+        .tree = &tree,
+        .debug_configure_serial = 7,
+        .debug_applied_ack_serial = 7,
+    };
+    surface.visual.buffer = &buffer;
+    surface.window.geometry = .{ .width = 960, .height = 672 };
+    tree.node.x = -1000;
+    tree.node.y = 16;
+    c.wl_list_insert(&scene.surfaces, &surface.link);
+    defer c.wl_list_remove(&surface.link);
+
+    try t.expect(matches(host, .control_center_opened));
+    try t.expect(!matches(host, .control_center_closed));
+    const state = (try query(host, a, .{ .get_shell_state = .{} })).ok.shell_state.control_center.?;
+    try t.expectEqualStrings("open", state.state);
+    try t.expectEqual(p.RectData{ .x = -1000, .y = 48, .width = 960, .height = 640 }, state.box);
+    try t.expect(state.is_settled);
+    surface.pending_window.ack.serial = 9;
+    try t.expect(!settingsState(scene).?.is_settled);
+    surface.pending_window.ack.serial = 0;
+    surface.minimized = true;
+    try t.expectEqualStrings("minimized", settingsState(scene).?.state);
+    // A committed, mapped window with some other app ID is not Settings.
+    var foreign = "not-settings".*;
+    surface.app_id = &foreign;
+    try t.expect(!matches(host, .control_center_opened));
+    try t.expect(matches(host, .control_center_closed));
+    surface.app_id = &identity;
+    buffer.image = null;
+    try t.expect(matches(host, .control_center_closed));
+}
+
 pub fn epoch(context: *anyopaque) !u64 {
     const host = Host.from(context);
     const scene: *c.struct_server = @ptrCast(@alignCast(host.server));
@@ -402,6 +538,8 @@ pub fn matches(context: *anyopaque, condition: p.WaitCondition) bool {
         const scope = wallpaperScope(host) orelse return false;
         return host.wallpaper_receipt.ready(scope);
     }
+    if (condition == .control_center_opened) return settingsWindow(scene) != null;
+    if (condition == .control_center_closed) return settingsWindow(scene) == null;
     if (condition == .window_focused and condition.window_focused.id == null)
         return scene.seat != null and scene.seat.*.focus == null;
     var it = @import("native_resource.zig").Surfaces.init(&scene.surfaces);

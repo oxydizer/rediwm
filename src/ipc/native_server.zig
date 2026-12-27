@@ -33,6 +33,9 @@ pub const Port = struct {
     test_click: ?*const fn (*anyopaque, u64, u32) anyerror!protocol.Response = null,
     test_button: ?*const fn (*anyopaque, u64, @FieldType(protocol.Action, "pointer_button")) anyerror!protocol.Response = null,
     test_button_close: ?*const fn (*anyopaque, u64) void = null,
+    // The Settings window uses the real desktop launch/close path. Only a
+    // private simulated test host installs this action adapter.
+    test_settings_panel: ?*const fn (*anyopaque, protocol.Action) anyerror!void = null,
     locked: *const fn (*anyopaque) bool,
     /// `[[sandbox_allow]]` grants this sandboxed caller the ipc group.
     allowed: *const fn (*anyopaque, socket.SandboxCaller) bool,
@@ -392,6 +395,13 @@ pub const Client = struct {
             .action => |action| switch (action) {
                 .wait_for => |params| return Wait.begin(self, id, params),
                 .wait_for_frame => |params| return Wait.beginFrame(self, id, params),
+                .open_control_center, .close_panel => {
+                    // Only the external Settings window is implemented here.
+                    if (action == .close_panel and !std.mem.eql(u8, action.close_panel.panel, "control_center")) return error.Unsupported;
+                    const panel = port.test_settings_panel orelse return error.Unsupported;
+                    if (self.sandbox != null) return error.PermissionDenied;
+                    try panel(port.context, action);
+                },
                 .move_cursor, .move_cursor_relative, .focus_window => {
                     const move = port.test_motion orelse return error.Unsupported;
                     if (self.sandbox != null) return error.PermissionDenied;
@@ -717,6 +727,7 @@ const Wait = struct {
         var condition = params.condition;
         const layout: ?u64 = switch (condition) {
             .window_mapped, .window_closed, .window_focused, .window_geometry_settled => null,
+            .control_center_opened, .control_center_closed => if (server.port.test_settings_panel != null) null else return error.Unsupported,
             .wallpaper_presented => blk: {
                 const generation = observer.frame_layout orelse return error.Unsupported;
                 _ = try generation(server.port.context);
@@ -1291,4 +1302,55 @@ test "native read IPC screenshot replies fence the captured epoch and layout" {
     fixture.locked = true;
     server.replyCapture(caller, 1, 3, image);
     try t.expect(std.mem.indexOf(u8, client.output.items, "SessionLocked") != null);
+}
+
+test "native read IPC Settings actions require a private adapter before dispatch" {
+    const t = std.testing;
+    const Fixture = struct {
+        locked: bool = false,
+        open: usize = 0,
+        close: usize = 0,
+
+        fn lock(context: *anyopaque) bool {
+            return (@as(*@This(), @ptrCast(@alignCast(context)))).locked;
+        }
+        fn panel(context: *anyopaque, action: protocol.Action) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            switch (action) {
+                .open_control_center => |args| {
+                    try t.expectEqual(@as(?protocol.SettingsPage, .input), args.page);
+                    self.open += 1;
+                },
+                .close_panel => |args| {
+                    try t.expectEqualStrings("control_center", args.panel);
+                    self.close += 1;
+                },
+                else => return error.Unsupported,
+            }
+        }
+    };
+    var fixture: Fixture = .{};
+    var server: Server = undefined;
+    server.port.context = &fixture;
+    server.port.locked = Fixture.lock;
+    server.port.test_settings_panel = null;
+    var client: Client = .{ .id = 1, .server = &server, .source = undefined, .fd = -1, .sandbox = null };
+    const open: protocol.Request = .{ .action = .{ .open_control_center = .{ .page = .input } } };
+    const close: protocol.Request = .{ .action = .{ .close_panel = .{ .panel = "control_center" } } };
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, open));
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, close));
+    server.port.test_settings_panel = Fixture.panel;
+    client.sandbox = .{};
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, open));
+    try t.expectError(error.PermissionDenied, client.answer(t.allocator, null, close));
+    client.sandbox = null;
+    fixture.locked = true;
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, open));
+    try t.expectError(error.SessionLocked, client.answer(t.allocator, null, close));
+    fixture.locked = false;
+    try t.expectError(error.Unsupported, client.answer(t.allocator, null, .{ .action = .{ .close_panel = .{ .panel = "start_menu" } } }));
+    try t.expect(fixture.open == 0 and fixture.close == 0);
+    try t.expect((try client.answer(t.allocator, null, open)).?.ok == .handled);
+    try t.expect((try client.answer(t.allocator, null, close)).?.ok == .handled);
+    try t.expect(fixture.open == 1 and fixture.close == 1);
 }
