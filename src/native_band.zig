@@ -13,6 +13,9 @@ const View = c.struct_scene_view;
 const Box = c.struct_rediwm_snap;
 const preview = @import("native_snap_preview.zig");
 const alloc = std.heap.c_allocator;
+const band_ink = if (installed) @import("ui").control_band_ink else @import("ui/control_band_ink.zig");
+const band_raster = if (installed) @import("ui").control_band_raster else @import("ui/control_band_raster.zig");
+const border_glow = if (installed) @import("ui").border_glow else @import("border_glow.zig");
 const Surfaces = @import("native_resource.zig").Surfaces;
 
 // Blend a premultiplied ring/tint over a premultiplied backing. The native
@@ -34,6 +37,8 @@ const Style = struct {
     hover_color: u32 = 0,
     active_color: u32 = 0,
     pressed_color: u32 = 0,
+    lighting: band_ink.Lighting = .{},
+    glow: border_glow.Light = .{},
     fn depth(self: Style) i32 {
         return self.outer + self.band + self.inner;
     }
@@ -49,6 +54,8 @@ fn style(s: *Surface) ?Style {
         .hover_color = root.fixture_hover_tint,
         .active_color = root.fixture_active_tint,
         .pressed_color = root.fixture_hover_tint,
+        .lighting = root.fixture_lighting,
+        .glow = root.fixture_glow,
     };
     if (!installed) return null;
     const host = s.server.*.desktop_input orelse return null;
@@ -80,13 +87,46 @@ fn style(s: *Surface) ?Style {
         .hover_color = preview.pixel(hover, hover_strength),
         .active_color = preview.pixel(theme.accent, theme.window_band_active_alpha),
         .pressed_color = preview.pixel(hover, hover_strength * 1.5),
+        .lighting = .{
+            .rest = band_ink.reliefFor(theme.window_band_relief),
+            .hover = band_ink.reliefFor(theme.window_band_hover_relief),
+            .depth = theme.relief_depth,
+            .angle = theme.relief_light_angle,
+            .dark = theme.relief_dark,
+            .light = theme.relief_light,
+        },
+        .glow = if (theme.border_glow_enabled) .{
+            .reach = theme.border_glow_reach,
+            .radius = @max(0.5 * theme.border_glow_length, 1),
+            .depth = @max(theme.border_glow_depth, 0),
+            .color = theme.border_glow,
+        } else .{},
     };
 }
 
 pub const Rim = c.struct_window_rim;
 pub fn snapshot(s: *Surface) Rim {
     const st = style(s) orelse return .{ .fixed = true };
-    return .{ .fixed = true, .outer = st.outer, .inner = st.inner, .band = st.band, .colors = st.colors, .hover_color = st.hover_color, .active_color = st.active_color, .pressed_color = st.pressed_color };
+    return .{
+        .fixed = true,
+        .outer = st.outer,
+        .inner = st.inner,
+        .band = st.band,
+        .colors = st.colors,
+        .hover_color = st.hover_color,
+        .active_color = st.active_color,
+        .pressed_color = st.pressed_color,
+        .rest_relief = @backingInt(st.lighting.rest),
+        .hover_relief = @backingInt(st.lighting.hover),
+        .relief_depth = st.lighting.depth,
+        .light_angle = st.lighting.angle,
+        .relief_dark = st.lighting.dark,
+        .relief_light = st.lighting.light,
+        .glow_reach = st.glow.reach,
+        .glow_radius = st.glow.radius,
+        .glow_depth = st.glow.depth,
+        .glow_color = st.glow.color,
+    };
 }
 
 pub fn depth(r: Rim) i32 {
@@ -104,7 +144,17 @@ fn committed(s: *Surface) ?Style {
     const r = s.window.ack.rim;
     if (!r.fixed or depth(r) == d) return live;
     if (r.band == 0) return null;
-    return .{ .outer = r.outer, .inner = r.inner, .band = r.band, .colors = r.colors, .hover_color = r.hover_color, .active_color = r.active_color, .pressed_color = r.pressed_color };
+    return .{
+        .outer = r.outer,
+        .inner = r.inner,
+        .band = r.band,
+        .colors = r.colors,
+        .hover_color = r.hover_color,
+        .active_color = r.active_color,
+        .pressed_color = r.pressed_color,
+        .lighting = .{ .rest = @fromBackingInt(@intCast(r.rest_relief)), .hover = @fromBackingInt(@intCast(r.hover_relief)), .depth = r.relief_depth, .angle = r.light_angle, .dark = r.relief_dark, .light = r.relief_light },
+        .glow = .{ .reach = r.glow_reach, .radius = r.glow_radius, .depth = r.glow_depth, .color = r.glow_color },
+    };
 }
 
 // Only fixed placements reserve the rim. Floating restores already describe
@@ -119,21 +169,29 @@ const Highlight = struct {
     active: ?chrome.Slot = null,
     hovered: ?chrome.Slot = null,
     pressed: ?chrome.Slot = null,
+    glow: ?border_glow.Probe = null,
 
     // Only repaint strips that actually show the changed segments.
-    fn forSide(self: Highlight, side: usize) Highlight {
+    fn forSide(self: Highlight, side: usize, frame: Box, st: Style) Highlight {
         if (!installed and !fixture) return .{};
-        const slots: [3]chrome.Slot = switch (side) {
-            0 => .{ .top_left, .top, .top_right },
-            1 => .{ .bottom_left, .bottom, .bottom_right },
-            2 => .{ .top_left, .left, .bottom_left },
-            else => .{ .top_right, .right, .bottom_right },
-        };
+        const slots = band_raster.stripSlots(band_raster.edges[side]);
         var result: Highlight = .{};
         inline for (.{ "active", "hovered", "pressed" }) |field| {
             if (@field(self, field)) |slot| for (slots) |shown| {
                 if (shown == slot) @field(result, field) = slot;
             };
+        }
+        if (self.glow) |p| {
+            const d: f32 = @floatFromInt(st.depth());
+            const w: f32 = @floatFromInt(frame.width);
+            const h: f32 = @floatFromInt(frame.height);
+            const distance = switch (side) {
+                0 => @max(0, p.y - d),
+                1 => @max(0, h - d - p.y),
+                2 => @max(0, p.x - d),
+                else => @max(0, w - d - p.x),
+            };
+            if (distance < st.glow.radius) result.glow = p;
         }
         return result;
     }
@@ -167,6 +225,7 @@ const Frame = struct {
     box: Box = .{},
     pressed: ?chrome.Slot = null,
     hovered: ?chrome.Slot = null,
+    glow: ?border_glow.Probe = null,
     painted: [4]Highlight = @splat(.{}),
     map_id: u64 = 0,
 
@@ -184,6 +243,7 @@ const Frame = struct {
     fn hide(f: *Frame) void {
         f.pressed = null;
         f.hovered = null;
+        f.glow = null;
         f.cached = null;
         f.painted = @splat(.{});
         for (&f.sides) |*v| if (v.buffer != null) {
@@ -202,14 +262,17 @@ fn paint(v: *View, b: Box, side: usize, st: Style, frame: Box, highlight: Highli
     defer _ = c.pixman_image_unref(image);
     const data = c.pixman_image_get_data(image);
     const stride: usize = @intCast(@divTrunc(c.pixman_image_get_stride(image), 4));
-    const fill = st.colors[1];
     const d = st.depth();
-    const active_fill = over(fill, st.active_color);
-    const hover_fill = over(fill, st.hover_color);
-    const pressed_fill = over(fill, st.pressed_color);
-    const active_hover = over(active_fill, st.hover_color);
-    const active_pressed = over(active_fill, st.pressed_color);
+    const ink: band_ink.Ink = .{
+        .fill = @splat(0),
+        .active = band_ink.straight(st.active_color),
+        .hover = band_ink.straight(st.hover_color),
+        .pressed = band_ink.straight(st.pressed_color),
+        .disabled = @splat(0),
+    };
+    const bevel = st.lighting.prepare();
     const show_segments = highlight.active != null or highlight.hovered != null or highlight.pressed != null;
+    const sculpted = bevel.mode(.{}) != .flat or bevel.mode(.{ .hovered = true }) != .flat;
     for (0..@intCast(b.height)) |y| for (0..@intCast(b.width)) |x| {
         const i: i32 = @intCast(x);
         const j: i32 = @intCast(y);
@@ -221,17 +284,42 @@ fn paint(v: *View, b: Box, side: usize, st: Style, frame: Box, highlight: Highli
         };
         const ring: usize = if (distance < st.outer) 0 else if (distance < st.outer + st.band) 1 else 2;
         var color = st.colors[ring];
-        if (show_segments and ring == 1) {
-            const fx = i + if (side == 3) frame.width - d else @as(i32, 0);
-            const fy = j + switch (side) {
-                0 => @as(i32, 0),
-                1 => frame.height - d,
-                else => d,
-            };
+        const fx = i + if (side == 3) frame.width - d else @as(i32, 0);
+        const fy = j + switch (side) {
+            0 => @as(i32, 0),
+            1 => frame.height - d,
+            else => d,
+        };
+        if (ring == 1 and (show_segments or sculpted)) {
             if (chrome.bandSlotAt(frame.width, frame.height, d, @as(f64, @floatFromInt(fx)) + 0.5, @as(f64, @floatFromInt(fy)) + 0.5)) |slot| {
-                const active = highlight.active == slot;
-                color = if (highlight.pressed == slot) (if (active) active_pressed else pressed_fill) else if (highlight.hovered == slot) (if (active) active_hover else hover_fill) else if (active) active_fill else fill;
+                const state: band_ink.State = .{ .active = highlight.active == slot, .hovered = highlight.hovered == slot, .pressed = highlight.pressed == slot };
+                if (show_segments) ink.paint(&color, 1, state, false);
+                if (bevel.mode(state) != .flat) {
+                    // The native frame is still rectangular; use that actual
+                    // visible outline rather than claiming a rounded hit mask.
+                    const left = fx;
+                    const right = frame.width - 1 - fx;
+                    const top = fy;
+                    const bottom = frame.height - 1 - fy;
+                    var nx: f32 = if (left == distance) -1 else if (right == distance) 1 else 0;
+                    var ny: f32 = if (top == distance) -1 else if (bottom == distance) 1 else 0;
+                    const length = @sqrt(nx * nx + ny * ny);
+                    if (length > 0) {
+                        nx /= length;
+                        ny /= length;
+                        const midpoint = @as(f32, @floatFromInt(st.band)) / 2;
+                        const across = (@as(f32, @floatFromInt(distance - st.outer)) + 0.5 - midpoint) / midpoint;
+                        bevel.paint(&color, state, across, nx, ny, 1);
+                    }
+                }
             }
+        }
+        if (highlight.glow) |p| {
+            const px: f32 = @as(f32, @floatFromInt(fx)) + 0.5;
+            const py: f32 = @as(f32, @floatFromInt(fy)) + 0.5;
+            const inward: f32 = @as(f32, @floatFromInt(distance)) + 0.5;
+            const coverage = st.glow.coverage(p, px, py, inward, @floatFromInt(st.outer));
+            if (coverage > 0) band_ink.blend(&color, st.glow.color, coverage);
         }
         data[y * stride + x] = color;
     };
@@ -265,6 +353,7 @@ pub fn sync(s: *Surface) void {
     if (f.map_id != s.map_id or redraw) {
         f.pressed = null;
         f.hovered = null;
+        f.glow = null;
     }
     const x = box.x - s.tree.*.node.x;
     const y = box.y - s.tree.*.node.y;
@@ -278,7 +367,7 @@ pub fn sync(s: *Surface) void {
             v.buffer = c.rediwm_buffer_create_bound(s.tree, null, null) orelse return f.hide();
             v.buffer.*.node.data = v;
         }
-        const state = highlights(s, f).forSide(i);
+        const state = highlights(s, f).forSide(i, box, tokens);
         if (redraw or !std.meta.eql(f.painted[i], state)) {
             if (!paint(v, b, i, tokens, box, state)) return f.hide();
             f.painted[i] = state;
@@ -332,8 +421,39 @@ fn hoveredTarget(server: *c.struct_server) ?Hit {
     return result;
 }
 
+fn glowFor(s: *Surface, f: *const Frame, st: Style, target: ?Hit) ?border_glow.Probe {
+    if (!(st.glow.reach > 0 and st.glow.radius > 0 and st.glow.color[3] > 0) or
+        s.window.ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED or s.server.*.locker != null or
+        !@import("native_workspace.zig").visible(s)) return null;
+    const point: [2]f64 = if (fixture) root.fixture_hover orelse return null else blk: {
+        if (!installed) return null;
+        const seat: *c.struct_seat = s.server.*.seat orelse return null;
+        if (!seat.active or !seat.inside or seat.panel_hover or seat.buttons != 0 or seat.grab.target != null or
+            seat.transfer != null or seat.xdg_menu_target != 0 or seat.xdg_menu_opener_grab or seat.switcher.count != 0 or
+            seat.switcher_pointer_grab or seat.touch.emulating or seat.protocols.active != null or c.popup_grab(s.server) != null)
+            return null;
+        // Like Classic, a picked band owns the glow. Otherwise only the
+        // focused window can light, and never through another surface.
+        if (target) |hit_target| {
+            if (hit_target.surface != s) return null;
+        } else {
+            if (seat.focus == null or seat.focus.*.root != s) return null;
+            if (seat.hover != null and seat.hover.*.root != s) return null;
+        }
+        if (c.window_modal(s) != s) return null;
+        break :blk .{ c.wl_fixed_to_double(seat.x), c.wl_fixed_to_double(seat.y) };
+    };
+    if (fixture and (target == null or target.?.surface != s)) return null;
+    if (!c.output_contains(s.server, point[0], point[1])) return null;
+    const w: f32 = @floatFromInt(f.box.width);
+    const h: f32 = @floatFromInt(f.box.height);
+    const x: f32 = @floatCast(point[0] - @as(f64, @floatFromInt(f.box.x)));
+    const y: f32 = @floatCast(point[1] - @as(f64, @floatFromInt(f.box.y)));
+    return border_glow.quantized(border_glow.probe(w, h, 0, x, y, st.glow.reach));
+}
+
 fn highlights(s: *const Surface, f: *const Frame) Highlight {
-    return .{ .active = activeSlot(s), .hovered = f.hovered, .pressed = f.pressed };
+    return .{ .active = activeSlot(s), .hovered = f.hovered, .pressed = f.pressed, .glow = f.glow };
 }
 
 // Pixels only change: the existing layout, source rectangles, input and
@@ -347,9 +467,10 @@ pub fn refreshHighlights(server: *c.struct_server) void {
         const f = Frame.find(s) orelse continue;
         const st = f.cached orelse continue;
         f.hovered = if (target != null and target.?.surface == s) target.?.slot else null;
+        f.glow = glowFor(s, f, st, target);
         const state = highlights(s, f);
         for (&f.sides, 0..) |*v, i| {
-            const shown = state.forSide(i);
+            const shown = state.forSide(i, f.box, st);
             if (std.meta.eql(f.painted[i], shown)) continue;
             const b = Box{ .width = v.item.width, .height = v.item.height };
             if (b.width <= 0 or b.height <= 0) continue;
@@ -373,9 +494,9 @@ pub fn hoverNeedsFrame(server: *c.struct_server) bool {
     var it = Surfaces.init(&server.surfaces);
     while (it.next()) |s| {
         const f = Frame.find(s) orelse continue;
-        if (f.cached == null) continue;
+        const st = f.cached orelse continue;
         const next = if (target != null and target.?.surface == s) target.?.slot else null;
-        if (next != f.hovered) return true;
+        if (next != f.hovered or !std.meta.eql(glowFor(s, f, st, target), f.glow)) return true;
     }
     return false;
 }

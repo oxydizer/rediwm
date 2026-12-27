@@ -58,3 +58,10 @@ export fn fixturePressed(server: *@import("native_scene").struct_server, x: f64,
 export fn fixtureHoverNeedsFrame(server: *@import("native_scene").struct_server) bool {
     return @import("native_band.zig").hoverNeedsFrame(server);
 }
+
+pub var fixture_lighting: @import("ui/control_band_ink.zig").Lighting = .{};
+pub var fixture_glow: @import("border_glow.zig").Light = .{};
+export fn fixtureSculpt(enabled: bool) void {
+    fixture_lighting = if (enabled) .{ .rest = .raised, .hover = .inset, .depth = 1, .angle = 0, .dark = .{ 0, 0, 0, 0.6 }, .light = .{ 1, 1, 1, 0.15 } } else .{};
+    fixture_glow = if (enabled) .{ .reach = 20, .radius = 10, .depth = 3, .color = .{ 1, 0, 0, 0.75 } } else .{};
+}

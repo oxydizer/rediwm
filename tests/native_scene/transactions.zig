@@ -547,10 +547,15 @@ extern fn fixtureStyle(width: i32, fill: u32) void;
 extern fn fixtureChrome(backing: u32, outer: u32, inner: u32, tint: u32, active: u32) void;
 extern fn fixtureHover(x: f64, y: f64, inside: bool) void;
 extern fn fixtureHoverNeedsFrame(server: *Server) bool;
+extern fn fixtureSculpt(enabled: bool) void;
 extern fn fixturePressed(server: *Server, x: f64, y: f64, pressed: bool) void;
 
 test "translucent rim retains chrome backing and actual hovered segment at 125 percent" {
     try scaledWindow(.themed_controls);
+}
+
+test "125 percent native rim paints relief and a retained moving edge light without touching client pixels" {
+    try scaledWindow(.sculpted_controls);
 }
 
 test "125 percent fixed rims follow acquired maximized and tiled configures across reload" {
@@ -575,7 +580,7 @@ fn commitFixed(s: *Surface, w: i32, d: i32, delay: bool) !void {
     c.tree_commit(s, true);
 }
 
-fn scaledWindow(which: enum { preview, controls, themed_controls, maximized, tiled }) !void {
+fn scaledWindow(which: enum { preview, controls, themed_controls, sculpted_controls, maximized, tiled }) !void {
     const Box = c.struct_rediwm_snap;
     const Policy = struct {
         var wanted: bool = true;
@@ -683,6 +688,55 @@ fn scaledWindow(which: enum { preview, controls, themed_controls, maximized, til
         try expect(data[row] == 0xffffffff and data[row + right] == 0xffffffff);
         if (which == .tiled) try expect(data[row + right + 1] == 0xff000000);
         try expect((try Policy.frame(server)).width == 0 and surface.serials.size == 0);
+        return;
+    }
+    if (which == .sculpted_controls) {
+        fixtureBand(true);
+        fixtureStyle(4, 0xff808080);
+        fixtureChrome(0, 0xff505050, 0xff505050, 0, 0);
+        defer fixtureBand(false);
+        defer fixtureStyle(4, 0xff00ff00);
+        defer fixtureChrome(0, 0xffff0000, 0xff0000ff, 0, 0);
+        defer fixtureHover(0, 0, false);
+        defer fixtureSculpt(false);
+        c.rediwm_node_set_position(&surface.tree.*.node, 16, 16);
+        _ = try Policy.frame(server);
+        const row = 25 * stride;
+        const old_outer = data[row + 15];
+        const old_inner = data[row + 18];
+        const old_edge = data[row + 13];
+        try expect(old_outer == old_inner);
+        fixtureSculpt(true);
+        _ = try Policy.frame(server);
+        // Raised left edge is dark on the outside, bright on the inside.
+        try expect((data[row + 15] & 255) < (old_outer & 255));
+        try expect((data[row + 18] & 255) > (old_inner & 255));
+        const sculpted = data[row + 15];
+        const sculpted_inner = data[row + 18];
+        try expect(data[row + 20] == 0xffffffff);
+        try expect((try Policy.frame(server)).width == 0);
+        fixtureHover(12, 20, true);
+        try expect(fixtureHoverNeedsFrame(server));
+        _ = try Policy.frame(server);
+        const lit = data[row + 13];
+        try expect((lit >> 16 & 255) > (old_edge >> 16 & 255));
+        // Inside edge lies beyond the light depth: inset switches the old
+        // raised highlight to shadow, independent of the red edge light.
+        try expect((data[row + 18] & 255) < (sculpted_inner & 255));
+        try expect(data[row + 20] == 0xffffffff);
+        try expect(!fixtureHoverNeedsFrame(server));
+        try expect((try Policy.frame(server)).width == 0);
+        // Still in the same segment; the retained glow point moves.
+        fixtureHover(12, 21, true);
+        try expect(fixtureHoverNeedsFrame(server));
+        try expect((try Policy.frame(server)).width != 0);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(12, 21.01, true);
+        try expect(!fixtureHoverNeedsFrame(server));
+        fixtureHover(0, 0, false);
+        _ = try Policy.frame(server);
+        try expect(data[row + 13] == old_edge and data[row + 15] == sculpted and data[row + 18] == sculpted_inner);
+        try expect((try Policy.frame(server)).width == 0);
         return;
     }
     if (which == .themed_controls) {

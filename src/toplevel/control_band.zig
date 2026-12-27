@@ -14,62 +14,13 @@ const window_commands = @import("../window_commands.zig");
 const ui = @import("ui");
 const Rect = ui.window_chrome.Rect;
 const Slot = ui.window_chrome.Slot;
+const band_ink = ui.control_band_ink;
 const log = std.log.scoped(.control_band);
 
-const Edge = enum { top, bottom, left, right };
-const edges = [_]Edge{ .top, .bottom, .left, .right };
-
-/// The segments a strip shows, in order along it.
-fn stripSlots(edge: Edge) [3]Slot {
-    return switch (edge) {
-        .top => .{ .top_left, .top, .top_right },
-        .bottom => .{ .bottom_left, .bottom, .bottom_right },
-        .left => .{ .top_left, .left, .bottom_left },
-        .right => .{ .top_right, .right, .bottom_right },
-    };
-}
-
-const SlotSet = std.EnumSet(Slot);
-
-/// What a strip's pixels depend on. Per strip, so a hover change repaints
-/// only the strips that show that segment.
-const Memo = struct {
-    width: i32,
-    height: i32,
-    scale: f32,
-    radius: f32,
-    shape: u64,
-    ring: i32,
-    border: i32,
-    fill: [4]f32,
-    hover_color: [4]f32,
-    active_color: [4]f32,
-    rest_relief: ui.theme.Relief,
-    hover_relief: ui.theme.Relief,
-    relief_depth: f32,
-    light_angle: f32,
-    relief_dark: [4]f32,
-    relief_light: [4]f32,
-    hover: ?Slot,
-    pressed: ?Slot,
-    active: ?Slot,
-    /// The hovered or pressed segment when it can do nothing for this window
-    /// now: it shows as unavailable instead of lighting up.
-    disabled: ?Slot,
-    disabled_color: [4]f32,
-
-    /// This memo as one strip sees it: segment states off that strip drop out.
-    fn forEdge(memo: Memo, edge: Edge) Memo {
-        var seen = memo;
-        const shown = SlotSet.initMany(&stripSlots(edge));
-        inline for (.{ "hover", "pressed", "active", "disabled" }) |field| {
-            if (@field(seen, field)) |slot| {
-                if (!shown.contains(slot)) @field(seen, field) = null;
-            }
-        }
-        return seen;
-    }
-};
+const raster = ui.control_band_raster;
+const Edge = raster.Edge;
+const edges = raster.edges;
+const Memo = raster.Memo;
 
 pub const State = struct {
     layer: ?*sn.Tree = null,
@@ -164,8 +115,8 @@ pub fn syncControlBand(toplevel: *Toplevel) !void {
         .fill = tokens.window_band_fill orelse withAlpha(tokens.window_fg, 0.06),
         .hover_color = tokens.window_band_hover orelse withAlpha(accent, 0.4),
         .active_color = withAlpha(accent, std.math.clamp(tokens.window_band_active_alpha, 0, 1)),
-        .rest_relief = tokens.window_band_relief,
-        .hover_relief = tokens.window_band_hover_relief,
+        .rest_relief = band_ink.reliefFor(tokens.window_band_relief),
+        .hover_relief = band_ink.reliefFor(tokens.window_band_hover_relief),
         .relief_depth = tokens.relief_depth,
         .light_angle = tokens.relief_light_angle,
         .relief_dark = tokens.relief_dark,
@@ -191,7 +142,7 @@ pub fn syncControlBand(toplevel: *Toplevel) !void {
 fn repaint(toplevel: *Toplevel, memo: Memo, stale: std.EnumSet(Edge)) !void {
     const state = &toplevel.control_band;
     const polygon = toplevel.shapePolygon(memo.width, memo.height);
-    for (edges, &state.nodes, &state.memos, strips(memo, polygon)) |edge, *slot, *previous, box| {
+    for (edges, &state.nodes, &state.memos, raster.strips(memo, polygon)) |edge, *slot, *previous, box| {
         if (!stale.contains(edge)) continue;
         const seen = memo.forEdge(edge);
         previous.* = seen;
@@ -211,123 +162,11 @@ fn repaint(toplevel: *Toplevel, memo: Memo, stale: std.EnumSet(Edge)) !void {
     }
 }
 
-/// Top and bottom run the full width; the sides fill in between. Each is as
-/// deep as the frame border plus the corner's curve or cut, so every part of
-/// the band lies in one strip (the same reach as `inner_border.zig`).
-fn strips(memo: Memo, polygon: ?ui.window_shape.Resolved) [4]Rect {
-    const w: f64 = @floatFromInt(memo.width);
-    const h: f64 = @floatFromInt(memo.height);
-    var reach: f64 = @min(memo.radius, @min(w, h) / 2);
-    if (polygon) |shape| {
-        reach = 0;
-        for (shape.points[0..shape.count], 0..) |from, i| {
-            const to = shape.points[(i + 1) % shape.count];
-            const edge_reach = @min(@max(from[0], to[0]), @max(w - from[0], w - to[0]), @max(from[1], to[1]), @max(h - from[1], h - to[1]));
-            reach = @max(reach, edge_reach);
-        }
-    }
-    const depth: i32 = @intFromFloat(@ceil(reach + @as(f64, @floatFromInt(memo.border)) + 1));
-    const sy = @min(depth, @divTrunc(memo.height + 1, 2));
-    const sx = @min(depth, @divTrunc(memo.width + 1, 2));
-    const bottom = @min(depth, memo.height - sy);
-    const right = @min(depth, memo.width - sx);
-    return .{
-        .{ .x = 0, .y = 0, .w = memo.width, .h = sy },
-        .{ .x = 0, .y = memo.height - bottom, .w = memo.width, .h = bottom },
-        .{ .x = 0, .y = sy, .w = sx, .h = memo.height - sy - bottom },
-        .{ .x = memo.width - right, .y = sy, .w = right, .h = memo.height - sy - bottom },
-    };
-}
-
-fn withAlpha(rgba: [4]f32, alpha: f32) [4]f32 {
-    return .{ rgba[0], rgba[1], rgba[2], rgba[3] * alpha };
-}
-
-fn color(rgba: [4]f32) ui.text.Color {
-    return .{ .r = rgba[0], .g = rgba[1], .b = rgba[2], .a = rgba[3] };
-}
+const withAlpha = band_ink.withAlpha;
 
 fn paint(buffer: *PanelBuffer, memo: Memo, polygon: ?ui.window_shape.Resolved, box: Rect) void {
-    paintPixels(buffer.pixels, @intCast(buffer.width), @intCast(buffer.height), memo, polygon, box);
+    raster.paintPixels(buffer.pixels, @intCast(buffer.width), @intCast(buffer.height), memo, polygon, box);
 }
-
-/// How bright a bevel is: -1 fully in shadow, 1 fully lit, for a point at
-/// `across` (-1 at the ring's outer edge, 1 at its inner edge) whose outline
-/// normal points along (`nx`, `ny`). A raised ring faces out on its outer
-/// half and in on its inner half; a groove the other way round.
-fn bevel(relief: ui.theme.Relief, across: f32, nx: f32, ny: f32, light_x: f32, light_y: f32) f32 {
-    const facing: f32 = switch (relief) {
-        .flat => return 0,
-        .raised => -across,
-        .inset => across,
-    };
-    return std.math.clamp(facing * (nx * light_x + ny * light_y), -1, 1);
-}
-
-/// `pixels` is `width` × `height` device pixels covering `box`.
-fn paintPixels(pixels: []u32, width: usize, height: usize, memo: Memo, polygon: ?ui.window_shape.Resolved, box: Rect) void {
-    @memset(pixels, 0);
-    const scale = memo.scale;
-    const ring: f32 = @floatFromInt(memo.ring);
-    const border: f32 = @floatFromInt(memo.border);
-    // The band's own ring, a pixel clear of the outer ring and of the client
-    // so the two read as concentric rings.
-    const middle = (ring + border) / 2;
-    const half = @max(0.75, (border - ring) / 2 - 1);
-    const sculpted = memo.relief_depth > 0;
-    const radians = memo.light_angle * (std.math.pi / 180.0);
-    const light_x = @cos(radians);
-    const light_y = -@sin(radians);
-    // Theme relief colors are tuned for soft shadows around controls; a
-    // bevel a few pixels wide needs them stronger to read.
-    const dark = withAlpha(memo.relief_dark, 1.3);
-    const light = withAlpha(memo.relief_light, 4);
-    const outline = struct {
-        fn at(shape: ?ui.window_shape.Resolved, m: Memo, x: f32, y: f32) f32 {
-            if (shape) |polygon_shape| return @floatCast(ui.window_shape.sdPolygon(polygon_shape, x, y));
-            return ui.sdf.sdRoundedBox(x, y, 0, 0, @floatFromInt(m.width), @floatFromInt(m.height), m.radius);
-        }
-    }.at;
-    for (0..height) |dy| {
-        const py = (@as(f32, @floatFromInt(dy)) + 0.5) / scale + @as(f32, @floatFromInt(box.y));
-        for (0..width) |dx| {
-            const px = (@as(f32, @floatFromInt(dx)) + 0.5) / scale + @as(f32, @floatFromInt(box.x));
-            const distance = outline(polygon, memo, px, py);
-            const depth = -distance;
-            const coverage = ui.sdf.coverage((@abs(depth - middle) - half) * scale);
-            if (coverage <= 0) continue;
-            const slot = ui.window_chrome.bandSlotAt(memo.width, memo.height, memo.border, px, py) orelse continue;
-            const pixel = &pixels[dy * width + dx];
-            ui.text.blendPixel(pixel, color(memo.fill), coverage);
-            const acts = memo.disabled != slot;
-            if (!acts) ui.text.blendPixel(pixel, color(memo.disabled_color), coverage);
-            if (acts and memo.active == slot) ui.text.blendPixel(pixel, color(memo.active_color), coverage);
-            const hovered = acts and memo.hover == slot;
-            const pressed = acts and memo.pressed == slot;
-            if (hovered or pressed) {
-                var tint = memo.hover_color;
-                if (pressed) tint[3] = @min(1, tint[3] * 1.5);
-                ui.text.blendPixel(pixel, color(tint), coverage);
-            }
-            if (!sculpted) continue;
-            const relief = if (hovered or pressed) memo.hover_relief else memo.rest_relief;
-            // The outline's outward normal, from the distance field.
-            const step = 0.5 / scale;
-            var nx = outline(polygon, memo, px + step, py) - outline(polygon, memo, px - step, py);
-            var ny = outline(polygon, memo, px, py + step) - outline(polygon, memo, px, py - step);
-            const length = @sqrt(nx * nx + ny * ny);
-            if (length <= 0) continue;
-            nx /= length;
-            ny /= length;
-            const across = std.math.clamp((depth - middle) / half, -1, 1);
-            const strength: f32 = if (pressed) 1.4 else 1;
-            const shade = bevel(relief, across, nx, ny, light_x, light_y) * strength;
-            if (shade > 0) ui.text.blendPixel(pixel, color(light), @min(1, shade) * coverage);
-            if (shade < 0) ui.text.blendPixel(pixel, color(dark), @min(1, -shade) * coverage);
-        }
-    }
-}
-
 
 test "window control band stays above early and late rail overlays without picking input" {
     const Fixture = struct {
@@ -357,4 +196,17 @@ test "window control band stays above early and late rail overlays without picki
     try std.testing.expectEqual(&late_tabs.node, Fixture.rediwm_node_at(&frame.node, 50, 3, &sx, &sy).?);
     late_tabs.node.setEnabled(false);
     try std.testing.expectEqual(&early_tabs.node, Fixture.rediwm_node_at(&frame.node, 50, 3, &sx, &sy).?);
+}
+
+test "shared band ink matches Classic text blend rounding" {
+    for ([_]u32{ 0, 0xff808080, 0x800f2438 }) |background| {
+        for ([_]f32{ 0, 0.25, 1 }) |coverage| {
+            var wanted = background;
+            var got = background;
+            const color_value: [4]f32 = .{ 0.25, 0.5, 0.75, 0.4 };
+            ui.text.blendPixel(&wanted, .{ .r = color_value[0], .g = color_value[1], .b = color_value[2], .a = color_value[3] }, coverage);
+            band_ink.blend(&got, color_value, coverage);
+            try std.testing.expectEqual(wanted, got);
+        }
+    }
 }

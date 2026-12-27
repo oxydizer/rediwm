@@ -25,6 +25,9 @@ struct window_rim {
   int outer, band, inner;
   uint32_t colors[3];
   uint32_t hover_color, active_color, pressed_color;
+  uint32_t rest_relief, hover_relief;
+  float relief_depth, light_angle, relief_dark[4], relief_light[4];
+  float glow_reach, glow_radius, glow_depth, glow_color[4];
 };
 struct window_configure {
   struct window_rim rim;
