@@ -49,10 +49,19 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     if (old.ipc.automation != new.ipc.automation) log.warn("[ipc] automation = {} takes effect after restart", .{new.ipc.automation});
     if (old.polkit.enable != new.polkit.enable or !std.mem.eql(u8, old.polkit.helper_socket, new.polkit.helper_socket)) server.configurePolkit(new.polkit);
     if (!outputsLayoutEql(old.outputs, new.outputs)) {
-        var output_it = server.outputs.iterator(.forward);
-        while (output_it.next()) |output| output.applyConfig();
-        @import("../Output.zig").syncLayout(server);
-        @import("../Output.zig").keepOneOn(server);
+        // Those that are on come first: the windows of one that goes off need
+        // a place.
+        const Output = @import("../Output.zig");
+        Output.keepOneOnFirst(server);
+        for ([_]bool{ true, false }) |on| {
+            var output_it = server.outputs.iterator(.forward);
+            while (output_it.next()) |output| {
+                const saved = Output.configured(server, output.wlr_output);
+                if ((output.kept_on or (if (saved) |config| config.enabled else true)) == on) output.applyConfig();
+            }
+        }
+        Output.syncLayout(server);
+        Output.keepOneOn(server);
     }
     // Adaptive sync is decided per frame (output/vrr.zig); a frame applies it.
     if (!loader.outputsAdaptiveSyncEql(old.outputs, new.outputs)) server.scheduleFrames();

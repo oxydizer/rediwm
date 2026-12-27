@@ -117,6 +117,8 @@ pub const Section = struct {
     initial_hdr: ?output_config.Hdr = null,
     /// Null while there is nothing to choose: only one display is connected.
     initial_enabled: ?bool = null,
+    /// The display that the switch was drawn for.
+    enabled_name: []const u8 = "",
     initial_sdr_white: ?f32 = null,
     tearing_group_children: [2]Widget = undefined,
     /// Shown only on machines with a lid switch.
@@ -394,6 +396,7 @@ fn buildEnabled(out: *Section, output: *const Output) bool {
     var others: usize = 0;
     for (outputs) |other| others += @intFromBool(other.enabled and !std.mem.eql(u8, other.name, output.name));
     const last = output.enabled and others == 0;
+    out.enabled_name = out.arena.allocator().dupe(u8, output.name) catch return false;
     out.initial_enabled = output.enabled;
     out.row_children[row_enabled] = .{
         labelWidget(i18n.tr("Use this display")),

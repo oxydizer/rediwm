@@ -243,19 +243,22 @@ fn discover(fd: c_int, policy: DiscoveryPolicy, host: *const Host, paths: *[c.MA
     if (count == 0) {
         var displays: [c.MAX_HEADS]last_display.Display = undefined;
         for (displays[0..spare_count], spare[0..spare_count]) |*display, *known| display.* = .{ .name = std.mem.sliceTo(&known.name, 0), .on = false };
-        if (last_display.choose(displays[0..spare_count], false)) |chosen| {
+        while (last_display.choose(displays[0..spare_count], false)) |chosen| {
+            // Another one is tried if this cannot be shown. No modeset so far.
+            displays[chosen].broken = true;
             const i = spare[chosen].index;
             const connector: *c.drmModeConnector = c.drmModeGetConnector(fd, connector_ids[i]) orelse return error.Unavailable;
             defer c.drmModeFreeConnector(connector);
             var off: Off = .ignored;
             var first = false;
-            if (try describe(fd, connector, i, host, &first, &off, inventory)) |path| {
-                paths[0] = path;
-                possible[0] = c.drmModeConnectorGetPossibleCrtcs(fd, connector) & available;
-                count = 1;
-                // Lit for this one, so it is no longer in the way.
-                if (policy == .managed_takeover) for_others |= drivenBy(fd, connector, crtcs) orelse available;
-            }
+            const path = (describe(fd, connector, i, host, &first, &off, inventory) catch null) orelse continue;
+            possible[0] = c.drmModeConnectorGetPossibleCrtcs(fd, connector) & available;
+            if (possible[0] == 0) continue;
+            paths[0] = path;
+            count = 1;
+            // Lit for this one, so it is no longer in the way.
+            if (policy == .managed_takeover) for_others |= drivenBy(fd, connector, crtcs) orelse available;
+            break;
         }
     }
     // The greeter or another session can light a display that stays off here.
