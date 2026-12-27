@@ -122,7 +122,6 @@ start_button_indicator = "rgba(0,0,0,0.5)"
 # Selection and focus accents across shell surfaces.
 switcher_border = "rgba(14,165,160,0.65)"
 switcher_selected_border = "#0EA5A0"
-screenshot_border = "#0EA5A0"
 desktop_selected = "rgba(14,165,160,0.12)"
 desktop_selection = "rgba(14,165,160,0.15)"
 desktop_selection_border = "#0EA5A0"

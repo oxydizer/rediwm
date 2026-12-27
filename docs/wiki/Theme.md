@@ -356,7 +356,8 @@ switcher_item_bg = "rgba(23,26,31,1)"  switcher_item_border = "rgba(255,255,255,
 switcher_fg = "rgba(240,242,247,1)"  switcher_dim = "rgba(153,158,168,1)"
 switcher_icon_bg = "rgba(26,28,33,1)"  switcher_selected_border = "rgba(255,31,51,1)"
 calendar_border = "rgba(255,255,255,0.16)"  osd_border = "rgba(255,255,255,0.12)"
-screenshot_shade = "rgba(0,0,0,0.36)"  screenshot_border = "rgba(255,6,23,1)"
+# Omit screenshot_border (or use "inherit") to follow the shell accent. An explicit color overrides it.
+screenshot_shade = "rgba(0,0,0,0.36)"  screenshot_border = "inherit"
 screenshot_fg = "rgba(255,255,255,1)"  screenshot_label_bg = "rgba(10,13,15,0.95)"
 screenshot_label_border = "rgba(255,255,255,0.2)"  polkit_backdrop = "rgba(0,0,0,0.55)"
 power_menu_backdrop = "rgba(0,0,0,0.45)"  lock_bg = "rgba(4,5,7,1)"  lock_fg = "rgba(247,247,250,1)"
