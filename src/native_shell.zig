@@ -68,7 +68,7 @@ const Shell = struct {
         const fd = host.start.?(host.context, loop, server);
         if (fd < 0) return false;
         server.desktop_input = host;
-        if (!c.security_init(server) or !c.foreign_init(server) or !c.lock_init(server) or !c.capture_init(server)) return false;
+        if (!c.security_init(server) or !c.foreign_init(server) or !c.foreign_manager_init(server) or !c.lock_init(server) or !c.capture_init(server)) return false;
         if (xwayland) {
             if ((host.xwayland_fd >= 0 or host.start_x11 != null) and !c.xwm_init(server)) return false;
         }
@@ -85,6 +85,8 @@ const Shell = struct {
             c.foreign_sync(server);
             self.foreign_revision = server.windows_revision;
         }
+        // Window modes and displays are no part of that revision.
+        if (server.docks) |docks| docks.*.sync.?(server);
         var panel: c.struct_panel_box = .{ .repaint_probe = server.causal_origin != null };
         var panel_delay: c_int = 0;
         const primary = server.heads[0].box;

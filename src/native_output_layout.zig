@@ -57,6 +57,7 @@ fn bind(client: wl.Client, data: ?*anyopaque, version: u32, id: u32) callconv(.c
         c.wl_output_send_description(resource, description);
     }
     sendMode(head, resource);
+    if (server.docks) |docks| docks.*.output_bound.?(head, resource);
     const bit = @as(u32, 1) << @intCast(head.index);
     var surfaces = wl.Surfaces.init(&server.surfaces);
     while (surfaces.next()) |surface| {

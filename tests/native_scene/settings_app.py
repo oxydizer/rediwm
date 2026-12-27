@@ -5,15 +5,18 @@ import os
 from pathlib import Path
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import time
 import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from desktop_zoom import build_client
 from ipc_client import IPCClient
 from touch_mapping import TouchPeer
 
+ROOT = Path(__file__).resolve().parents[2]
 SEGMENT = 8 << 20  # one scanout slot, as in kms_fixture.c
 PITCH = 1280 * 4 + 64
 KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
@@ -758,6 +761,123 @@ def check_lost_keyboard(clint, ui, runtime):
     ui.fills(1280)
 
 
+class Dock:
+    """tests/dock_client.c, and what it knows of each window."""
+
+    def __init__(self, launch, env, directory):
+        directory.mkdir()
+        protocol = ROOT / "protocol/wlr-foreign-toplevel-management-unstable-v1.xml"
+        for mode, name in (("client-header", "wlr-foreign-toplevel-client-protocol.h"), ("private-code", "wlr-foreign.c")):
+            subprocess.run(["wayland-scanner", mode, protocol, directory / name], check=True)
+        subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{directory}", ROOT / "tests/dock_client.c",
+                        directory / "wlr-foreign.c", "-lwayland-client", "-o", directory / "dock"], check=True)
+        self.states, self.outputs, self.parents, self.events = {}, {}, {}, []
+        self.process = launch([directory / "dock"], env=env)
+        self.read()
+
+    def read(self):
+        """Everything up to the next answer to a roundtrip."""
+        while True:
+            line = self.process.stdout.readline()
+            assert line, self.events[-20:]
+            kind, _, rest = line.strip().partition(" ")
+            if kind == "sync":
+                return
+            self.events.append(line.strip())
+            app, *values = rest.split(" ") if rest else [""]
+            if kind == "state":
+                self.states[app] = set(values)
+            elif kind == "enter":
+                self.outputs.setdefault(app, set()).add(values[0])
+            elif kind == "leave":
+                self.outputs[app].remove(values[0])
+            elif kind == "parent":
+                self.parents[app] = values[0]
+            elif kind == "closed":
+                del self.states[app]
+
+    def ask(self, command="sync"):
+        self.process.stdin.write(command + "\n")
+        self.process.stdin.flush()
+        self.read()
+
+    def until(self, predicate, description):
+        def seen():
+            self.ask()
+            return predicate()
+        try:
+            wait(seen, description, timeout=5)
+        except AssertionError as error:
+            raise AssertionError(f"{error}: {self.states} {self.outputs} {self.events[-20:]}") from None
+
+    def shows(self, app, *states):
+        self.until(lambda: self.states.get(app) == set(states), f"{app} is {states}")
+
+
+def check_dock(clint, ui, launch, env, directory):
+    """A dock from outside follows the windows and controls them."""
+    settings = "rediwm-settings"
+    dock = Dock(launch, env, directory / "dock")
+    dock.shows(settings, "activated")
+    assert dock.outputs[settings] == {"NATIVE-1"}, dock.outputs
+    build_client(directory / "dock")
+    peer = launch([directory / "dock/client", "--app-id", "test.peer", "--title", "Two words"],
+                  env=dict(env, REDIWM_TEST_NO_CHILD="1"))
+    dock.until(lambda: "test.peer" in dock.states, "the new window is listed")
+    dock.until(lambda: dock.outputs.get("test.peer") == {"NATIVE-1"}, "and on its display")
+    assert any(event.endswith("Two words") for event in dock.events), dock.events
+    dock.ask("activate test.peer")
+    dock.shows("test.peer", "activated")
+    dock.shows(settings)
+    dock.ask("maximize test.peer")
+    dock.shows("test.peer", "activated", "maximized")
+    dock.ask("maximize test.peer")  # asked twice, still maximized
+    dock.shows("test.peer", "activated", "maximized")
+    dock.ask("unmaximize test.peer")
+    dock.shows("test.peer", "activated")
+    dock.ask("fullscreen test.peer NATIVE-2")
+    dock.shows("test.peer", "activated", "fullscreen")
+    dock.until(lambda: dock.outputs["test.peer"] == {"NATIVE-2"}, "fullscreen where the dock said")
+    assert clint.ask({"output": {"output": "NATIVE-2", "enabled": False}}) is None
+    dock.until(lambda: dock.outputs["test.peer"] == {"NATIVE-1"}, "moved from the display that went away")
+    assert clint.ask({"output": {"output": "NATIVE-2", "enabled": True}}) is None
+    wait(lambda: clint.output("NATIVE-2")["enabled"], "the display came back")
+    dock.ask()  # and meet the new output
+    dock.ask("fullscreen test.peer NATIVE-2")
+    dock.until(lambda: dock.outputs["test.peer"] == {"NATIVE-2"}, "fullscreen on the display that came back")
+    dock.ask("unfullscreen test.peer")
+    dock.shows("test.peer", "activated")
+    dock.until(lambda: dock.outputs["test.peer"] == {"NATIVE-1"}, "back again")
+    dock.ask("minimize test.peer")
+    dock.until(lambda: "minimized" in dock.states["test.peer"], "minimized")
+    assert dock.outputs["test.peer"] == {"NATIVE-1"}, "a minimized window keeps its display"
+    dock.ask("activate test.peer")
+    dock.shows("test.peer", "activated")
+
+    # From another workspace, the dock brings the user to the window.
+    ui.inject("k", KEY_SUPER, 1)
+    ui.key(KEY_2)
+    ui.inject("k", KEY_SUPER, 0)
+    dock.shows("test.peer")
+    assert dock.outputs["test.peer"] == {"NATIVE-1"}, "out of view, not gone"
+    dock.ask(f"activate {settings}")
+    dock.shows(settings, "activated")
+
+    dock.ask("close test.peer")
+    dock.until(lambda: "test.peer" not in dock.states, "closed")
+    peer.wait(timeout=5)
+    dock.ask("stop")
+    dock.until(lambda: "finished" in dock.events, "no news of new windows")
+    # What it knows already stays usable.
+    dock.ask(f"minimize {settings}")
+    dock.until(lambda: "minimized" in dock.states[settings], "minimized after the end of the list")
+    dock.ask(f"unminimize {settings}")
+    dock.shows(settings, "activated")
+    dock.process.stdin.close()
+    assert dock.process.wait(timeout=5) == 0
+    ui.fills(1280)
+
+
 def check_spawn(clint, root):
     made = root / "made by spawn"
     clint.ipc.request(raw_cmd={"version": 1, "id": 5, "command": "spawn", "params": {"argv": ["touch", str(made)]}})
@@ -866,6 +986,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_preview_theme(clint, displays, storage)
     check_preview_race(clint, path.parent)
     check_preview_owner(clint, path.parent)
+    check_dock(clint, ui, launch, env, root)
     check_held_keys(clint, ui, commands)
     check_lost_keyboard(clint, ui, path.parent)
     check_held_touch(clint, ui, path.parent)

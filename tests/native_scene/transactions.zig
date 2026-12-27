@@ -47,6 +47,7 @@ fn slot(resource: Resource) *Slot {
 export fn wl_resource_create(_: ?*c.struct_wl_client, _: [*c]const c.struct_wl_interface, _: c_int, id: u32) Resource {
     return if (id < slots.len) &slots[id].resource else null;
 }
+export fn desktop_changed(_: *c.struct_server) void {}
 export fn wl_client_post_no_memory(_: ?*c.struct_wl_client) void {}
 export fn wl_resource_set_implementation(resource: Resource, requests: ?*const anyopaque, data: ?*anyopaque, gone: c.wl_resource_destroy_func_t) void {
     const target = slot(resource);
