@@ -41,6 +41,10 @@ const pointer_settings = if (kms) .{
 pub fn start(self: *Host) !void {
     self.ipc = try Ipc.create(self.loop, self.env, self.socket, .{
         .context = self,
+        .observer = if (@import("native_options").test_waits and self.preferences != null and self.preferences.?.ipc.automation)
+            .{ .epoch = @import("native_ipc.zig").epoch, .matches = @import("native_ipc.zig").matches }
+        else
+            null,
         .locked = locked,
         .allowed = allowed,
         .query = @import("native_ipc.zig").query,
@@ -73,9 +77,14 @@ fn bassState(self: *Host) settings.Bass {
 pub fn stateChanged(context: ?*anyopaque) callconv(.c) void {
     const self = from(context);
     changed(self);
+    windowWaitChanged(context);
     // `step` tries a waiting input change again.
     if (self.pointer_refresh_pending or self.keyboard_refresh_pending) if (self.app) |*app|
         @import("desktop/watcher.zig").Worker.signal(app.worker.wake_main);
+}
+
+pub fn windowWaitChanged(context: ?*anyopaque) callconv(.c) void {
+    if (from(context).ipc) |ipc| ipc.windowsChanged();
 }
 
 fn locked(context: *anyopaque) bool {

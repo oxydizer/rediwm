@@ -8,6 +8,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
     const b = ctx.b;
     const auth = b.option(bool, "native-auth", "Enable local PAM unlock for the native desktop") orelse false;
     const options = b.addOptions();
+    options.addOption(bool, "test_waits", b.option(bool, "native-test-waits", "Enable private window wait qualification with [ipc] automation") orelse false);
     options.addOption(bool, "auth", auth);
     if (auth) support.addSessionAuth(b, module, sysconfdir);
     options.addOption(bool, "kms", kms);

@@ -249,6 +249,7 @@ fn keyboardIn(data: ?*anyopaque, _: Keyboard, _: u32, _: Window, held: [*c]c.str
 pub fn keyboardOut(data: ?*anyopaque, _: Keyboard, _: u32, _: Window) callconv(.c) void {
     const seat = from(data);
     seat.active = false;
+    @import("native_state_note.zig").windows(seat.server);
     if (seat.server.*.clipboard_access_changed) |notify| notify(seat);
     switcher.dismiss(seat);
     seat.switcher_keys = @splat(0);
