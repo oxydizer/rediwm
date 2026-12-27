@@ -5,15 +5,19 @@ import os
 from pathlib import Path
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import time
 import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from desktop_zoom import build_client
 from ipc_client import IPCClient
+from seat import Observer
 from touch_mapping import TouchPeer
 
+ROOT = Path(__file__).resolve().parents[2]
 SEGMENT = 8 << 20  # one scanout slot, as in kms_fixture.c
 PITCH = 1280 * 4 + 64
 KEYBOARD, MOUSE, TOUCHPAD, TOUCHSCREEN = range(4)
@@ -758,6 +762,97 @@ def check_lost_keyboard(clint, ui, runtime):
     ui.fills(1280)
 
 
+def check_virtual_pointer(clint, ui, launch, env, locker, directory):
+    """tests/virtual_pointer_client.c points, clicks and scrolls, with and
+    without a mouse, but not on the lock screen."""
+    directory.mkdir()
+    protocol = ROOT / "protocol/wlr-virtual-pointer-unstable-v1.xml"
+    for mode, name in (("client-header", "wlr-virtual-pointer-client-protocol.h"), ("private-code", "wlr-virtual-pointer.c")):
+        subprocess.run(["wayland-scanner", mode, protocol, directory / name], check=True)
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{directory}", ROOT / "tests/virtual_pointer_client.c",
+                    directory / "wlr-virtual-pointer.c", "-lwayland-client", "-o", directory / "remote"], check=True)
+    build_client(directory)
+
+    def remote(*output):
+        pointer = Observer(launch([directory / "remote", *output], env=env))
+        pointer.expect("ok")
+        return pointer
+
+    def ask(pointer, *request):
+        pointer.process.stdin.write(" ".join(map(str, request)) + "\n")
+        pointer.process.stdin.flush()
+        pointer.expect("ok")
+
+    def quit(pointer):
+        pointer.process.stdin.close()
+        assert pointer.process.wait(timeout=5) == 0
+
+    def place(line):
+        return [float(value) for value in line.split()[-2:]]
+
+    window = Observer(launch([directory / "client", "--app-id", "test.remote"],
+                             env=dict(env, REDIWM_TEST_NO_CHILD="1", REDIWM_TEST_DECORATION="absent")))
+    window.expect("frame")
+    time.sleep(.5)  # tiled: the right half of the first display
+    pointer = remote("NATIVE-1")
+    ask(pointer, "to", 3, 1, 4, 2)
+    x, y = place(window.expect("enter main"))
+    ask(pointer, "move", 10, -5)
+    assert place(window.expect("motion")) == [x + 10, y - 5]
+    # Twice down is down, and twice up is up.
+    for state in (1, 1, 0, 0):
+        ask(pointer, "button", LEFT, state)
+    ask(pointer, "wheel", 15, 1)
+    window.expect("axis 15.000")
+    assert [line for line in window.events if line.startswith("button")] == [f"button {LEFT} 1", f"button {LEFT} 0"], window.events
+    # One that goes away does not leave its button down.
+    ask(pointer, "button", LEFT, 1)
+    window.expect(f"button {LEFT} 1")
+    quit(pointer)
+    window.expect(f"button {LEFT} 0")
+
+    # Without an output, positions span all displays.
+    everywhere = remote()
+    first, second = clint.output("NATIVE-1"), clint.output("NATIVE-2")
+    extent = first["logical_width"], first["logical_height"] + second["logical_height"]
+    ask(everywhere, "to", 640, extent[1] - 200, *extent)
+    ask(everywhere, "to", 960, 400, *extent)
+    assert place(window.expect("enter main")) == [x, y]
+    quit(everywhere)
+
+    # Remote control of a machine without a mouse.
+    for device in (MOUSE, TOUCHPAD, TOUCHSCREEN):
+        ui.inject("r", device)
+    wait(lambda: not clint.state()["touchscreens"], "no pointing device left")
+    pointer = remote("NATIVE-1")
+    ask(pointer, "to", 3, 1, 4, 2)
+    assert place(window.expect("enter main")) == [x, y]
+
+    # The lock screen is for whoever sits there.
+    screen = Observer(launch([locker, "lock"], env=env))
+    screen.expect("locked")
+    clint.next_change(locked=True)
+    before = len(window.events)
+    ask(pointer, "button", LEFT, 1)
+    ask(pointer, "move", 5, 5)
+    screen.process.stdin.write("unlock\n")
+    screen.process.stdin.flush()
+    assert screen.process.wait(timeout=5) == 0
+    clint.next_change()
+    ask(pointer, "button", LEFT, 0)
+    ask(pointer, "to", 3, 1, 4, 2)
+    ask(pointer, "wheel", 30, 2)
+    window.expect("axis 30.000")
+    assert not any(line.startswith("button") for line in window.events[before:]), window.events[before:]
+    quit(pointer)
+    for device in (MOUSE, TOUCHPAD, TOUCHSCREEN):
+        ui.inject("a", device)
+    wait(lambda: len(clint.state()["touchscreens"]) == 1, "devices are back")
+    window.process.terminate()
+    window.process.wait(timeout=5)
+    ui.fills(1280)
+
+
 def check_spawn(clint, root):
     made = root / "made by spawn"
     clint.ipc.request(raw_cmd={"version": 1, "id": 5, "command": "spawn", "params": {"argv": ["touch", str(made)]}})
@@ -866,6 +961,7 @@ def check(root, env, binary, server, control, storage, source, commands, launch,
     check_preview_theme(clint, displays, storage)
     check_preview_race(clint, path.parent)
     check_preview_owner(clint, path.parent)
+    check_virtual_pointer(clint, ui, launch, env, locker, root / "remote")
     check_held_keys(clint, ui, commands)
     check_lost_keyboard(clint, ui, path.parent)
     check_held_touch(clint, ui, path.parent)

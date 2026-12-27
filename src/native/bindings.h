@@ -17,6 +17,7 @@
 #include "text-input-server.h"
 #include "input-method-server.h"
 #include "virtual-keyboard-server.h"
+#include "virtual-pointer-server.h"
 #include <sys/stat.h>
 #include <unistd.h>
 #include "primary-selection-server.h"
